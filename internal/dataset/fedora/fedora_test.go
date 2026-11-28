@@ -465,8 +465,8 @@ func TestRefusesWhatWasNotKeptForTheHost(t *testing.T) {
 		"a bugfix": {gzipped(keptHead + strings.Replace(updateOf("Fedora 44", pkg), `type="security"`, `type="bugfix"`, 1) + keptTail), f44,
 			"it is a bugfix update, not a security update"},
 		"after its end":       {gzipped(keptHead + updateOf("Fedora 44", pkg) + keptTail + "<updates/>"), f44, "an element after its end"},
-		"data after the gzip": {append(slices.Clone(kept), "trailing"...), f44, "data follows the updates kept"},
-		"a second member":     {append(slices.Clone(kept), gzipped(keptHead+keptTail)...), f44, "data follows the updates kept"},
+		"data after the gzip": {append(slices.Clone(kept), "trailing"...), f44, "data follows the kept updateinfo"},
+		"a second member":     {append(slices.Clone(kept), gzipped(keptHead+keptTail)...), f44, "data follows the kept updateinfo"},
 	} {
 		if _, err := (Updates{}).Check(bytes.NewReader(tt.data), tt.host); err == nil || !strings.Contains(err.Error(), tt.what) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)
@@ -491,7 +491,7 @@ func TestExpandsPastTheLimit(t *testing.T) {
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Updates{}).Check(&b, f44); err == nil || !strings.Contains(err.Error(), "the updates kept expand past") {
+	if _, err := (Updates{}).Check(&b, f44); err == nil || !strings.Contains(err.Error(), "the kept updateinfo expands past") {
 		t.Errorf("what was kept past the limit gave %v", err)
 	}
 }

@@ -510,6 +510,16 @@ func TestCheckRefuses(t *testing.T) {
 			t.Errorf("%s: gave %v, want it refused naming %q", name, err, tt.reason)
 		}
 	}
+
+	whole := keptData(t, head, line, tail)
+	for name, data := range map[string][]byte{
+		"data after the gzip": append(slices.Clone(whole), "trailing"...),
+		"a second member":     append(slices.Clone(whole), whole...),
+	} {
+		if _, err := d.Check(bytes.NewReader(data), alpine); err == nil || !strings.Contains(err.Error(), "data follows the kept OSV data") {
+			t.Errorf("%s: gave %v, want it refused as data following the records", name, err)
+		}
+	}
 }
 
 // Records gives every kept record, in order, as Check judges it; an error the

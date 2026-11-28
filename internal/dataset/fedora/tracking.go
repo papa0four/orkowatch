@@ -3,7 +3,6 @@
 package fedora
 
 import (
-	"bufio"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -411,18 +410,15 @@ func (t TrackingBugs) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	compressed := bufio.NewReader(data)
-	gz, err := gzip.NewReader(compressed)
+	stored, err := dataset.OpenGzipped(data, maxTrackingExpanded, "the kept tracking bugs")
 	if err != nil {
 		return dataset.Facts{}, fmt.Errorf("not the tracking bugs kept: %w", err)
 	}
-	gz.Multistream(false)
-	counted := dataset.Limited(gz, maxTrackingExpanded)
-	dec := json.NewDecoder(counted)
+	dec := json.NewDecoder(stored)
 	dec.DisallowUnknownFields()
 	var head trackedHeader
 	if err := dec.Decode(&head); err != nil {
-		return dataset.Facts{}, readError(counted, fmt.Errorf("not the tracking bugs kept: %w", err))
+		return dataset.Facts{}, stored.Err(fmt.Errorf("not the tracking bugs kept: %w", err))
 	}
 	switch {
 	case head.Release != release:
@@ -436,7 +432,7 @@ func (t TrackingBugs) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 	for i := range head.Bugs {
 		var b tracked
 		if err := dec.Decode(&b); err != nil {
-			return dataset.Facts{}, readError(counted, fmt.Errorf("bug %d of %d cannot be read: %w", i+1, head.Bugs, err))
+			return dataset.Facts{}, stored.Err(fmt.Errorf("bug %d of %d cannot be read: %w", i+1, head.Bugs, err))
 		}
 		changed, err := b.record(release, each)
 		if err != nil {
@@ -446,7 +442,11 @@ func (t TrackingBugs) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 			newest = changed
 		}
 	}
-	if err := trailing(dec, compressed, counted); err != nil {
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return dataset.Facts{}, stored.Err(errors.New("text follows the tracking bugs the header counts"))
+	}
+	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
 	if *head.Active && head.Bugs == 0 {
@@ -485,29 +485,4 @@ func (b tracked) record(release string, each func(vulnrecord.Record) error) (tim
 			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}},
 	}
 	return changed, each(rec)
-}
-
-// readError is err, or that the kept bugs expand past their limit when they
-// ran past it.
-func readError(counted *dataset.Counted, err error) error {
-	if counted.Past() {
-		return fmt.Errorf("the tracking bugs kept expand past %d bytes", maxTrackingExpanded)
-	}
-	return err
-}
-
-// trailing refuses anything after the bugs the header counts: more text,
-// more than the limit, or data after the gzip member.
-func trailing(dec *json.Decoder, compressed *bufio.Reader, counted *dataset.Counted) error {
-	var extra json.RawMessage
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return readError(counted, errors.New("text follows the tracking bugs the header counts"))
-	}
-	if counted.Past() {
-		return fmt.Errorf("the tracking bugs kept expand past %d bytes", maxTrackingExpanded)
-	}
-	if _, err := compressed.ReadByte(); !errors.Is(err, io.EOF) {
-		return errors.New("data follows the tracking bugs kept")
-	}
-	return nil
 }

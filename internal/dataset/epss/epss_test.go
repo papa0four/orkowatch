@@ -123,8 +123,8 @@ func TestCheckRefuses(t *testing.T) {
 		{"cut short", compressed[:len(compressed)/2], "damaged or cut short"},
 		{"cut short by its last bytes", compressed[:len(compressed)-4], "damaged or cut short"},
 		{"a byte changed", flipped(compressed), "damaged or cut short"},
-		{"bytes after the member", append(bytes.Clone(compressed), 'x'), "data follows the compressed scores"},
-		{"a second member", append(bytes.Clone(compressed), compressed...), "data follows the compressed scores"},
+		{"bytes after the member", append(bytes.Clone(compressed), 'x'), "data follows the scores file"},
+		{"a second member", append(bytes.Clone(compressed), compressed...), "data follows the scores file"},
 
 		{"no comment line", packed(t, changed(t, text, recordedComment, "")), "its first line is not"},
 		{"a comment with no date", packed(t, changed(t, text, ",score_date:2026-11-23T12:00:23Z", "")), "its first line is not"},
@@ -226,7 +226,7 @@ func flipped(data []byte) []byte {
 func TestCheckStopsAtTheExpandedLimit(t *testing.T) {
 	compressed, text := recorded(t)
 	size := int64(len(text))
-	if _, _, err := read(bytes.NewReader(compressed), size-1, nil); err == nil || !strings.Contains(err.Error(), "it expands past") {
+	if _, _, err := read(bytes.NewReader(compressed), size-1, nil); err == nil || !strings.Contains(err.Error(), "the scores file expands past") {
 		t.Errorf("a limit one byte under the data gave %v, want it refused for its size", err)
 	}
 	if _, _, err := read(bytes.NewReader(compressed), size, nil); err != nil {

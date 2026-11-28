@@ -11,7 +11,6 @@
 package fedora
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/xml"
@@ -308,26 +307,21 @@ func (u Updates) Records(data io.Reader, host *osfingerprint.OSInfo, each func(v
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	// gzip reads a byte at a time from a reader that allows it, so nothing
-	// past the member's end is taken from compressed, and what follows it
-	// can be refused.
-	compressed := bufio.NewReader(data)
-	gz, err := gzip.NewReader(compressed)
+	stored, err := dataset.OpenGzipped(data, maxKeptExpanded, "the kept updateinfo")
 	if err != nil {
 		return dataset.Facts{}, fmt.Errorf("not the updates kept: %w", err)
 	}
-	gz.Multistream(false)
-	counted := dataset.Limited(gz, maxKeptExpanded)
-	r := &reader{dec: xml.NewDecoder(counted), release: release, each: each, kept: true}
+	r := &reader{dec: xml.NewDecoder(stored), release: release, each: each, kept: true}
 	facts, err := r.read()
-	switch {
-	case counted.Past() && r.stopped == nil:
-		return dataset.Facts{}, fmt.Errorf("the updates kept expand past %d bytes", maxKeptExpanded)
-	case err != nil:
+	if err != nil {
+		// An error each returned is its own, wherever the read stopped.
+		if r.stopped == nil {
+			err = stored.Err(err)
+		}
 		return dataset.Facts{}, err
 	}
-	if _, err := compressed.ReadByte(); !errors.Is(err, io.EOF) {
-		return dataset.Facts{}, errors.New("data follows the updates kept")
+	if err := stored.End(); err != nil {
+		return dataset.Facts{}, err
 	}
 	return facts, nil
 }

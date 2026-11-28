@@ -15,7 +15,6 @@ package osv
 
 import (
 	"archive/zip"
-	"bufio"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -282,13 +281,11 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	gz, err := gzip.NewReader(data)
+	stored, err := dataset.OpenGzipped(data, maxKeptExpanded, "the kept OSV data")
 	if err != nil {
 		return dataset.Facts{}, fmt.Errorf("not kept OSV records: %w", err)
 	}
-	gz.Multistream(false)
-	counted := dataset.Limited(gz, maxKeptExpanded)
-	dec := json.NewDecoder(bufio.NewReader(counted))
+	dec := json.NewDecoder(stored)
 	dec.DisallowUnknownFields()
 
 	var head header
@@ -303,13 +300,10 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 	for {
 		var line keptLine
 		if err := dec.Decode(&line); err != nil {
-			if counted.Past() {
-				return dataset.Facts{}, fmt.Errorf("the records expand past %d bytes", maxKeptExpanded)
-			}
-			return dataset.Facts{}, fmt.Errorf("the records end before their trailer: %w", err)
+			return dataset.Facts{}, stored.Err(fmt.Errorf("the records end before their trailer: %w", err))
 		}
 		if line.Records != nil {
-			return finish(dec, gz, counted, got, line, rel)
+			return finish(dec, stored, got, line, rel)
 		}
 		if err := line.valid(rel); err != nil {
 			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
@@ -324,19 +318,18 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 }
 
 // finish judges the trailer and what follows it, and gives the facts.
-func finish(dec *json.Decoder, gz *gzip.Reader, counted *dataset.Counted, got trailer, line keptLine, rel release) (dataset.Facts, error) {
+func finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLine, rel release) (dataset.Facts, error) {
 	var rest onlySpace
-	if _, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), counted)); err != nil {
+	if _, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), stored)); err != nil {
 		return dataset.Facts{}, fmt.Errorf("the records are damaged: %w", err)
 	}
-	if err := gz.Close(); err != nil {
+	if rest.other {
+		return dataset.Facts{}, stored.Err(errors.New("text follows the records' trailer"))
+	}
+	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
 	switch {
-	case rest.other:
-		return dataset.Facts{}, errors.New("text follows the records' trailer")
-	case counted.Past():
-		return dataset.Facts{}, fmt.Errorf("the records expand past %d bytes", maxKeptExpanded)
 	case *line.Records != got.Records:
 		return dataset.Facts{}, fmt.Errorf("the trailer counts %d records where %d came before it", *line.Records, got.Records)
 	case line.Modified != got.Modified:
