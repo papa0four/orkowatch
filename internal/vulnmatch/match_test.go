@@ -671,7 +671,7 @@ func TestCombining(t *testing.T) {
 // trackingBug is an open record that tracks cve against the source package
 // source at every version, as a tracking bug does.
 func trackingBug(id, cve, source string) vulnrecord.Record {
-	return vulnrecord.Record{ID: id, CVEs: []string{cve}, Open: true, Affected: []vulnrecord.Affected{
+	return vulnrecord.Record{ID: id, CVEs: []string{cve}, Claim: vulnrecord.Tracks, Affected: []vulnrecord.Affected{
 		{Package: source, Source: true, Ranges: [][]vulnrecord.Bound{events("introduced", "0")}},
 	}}
 }
@@ -748,6 +748,63 @@ func TestTrackingBugs(t *testing.T) {
 		if c := v.Counts; c.Tracked != 1 || c.PackagesWithTracked != 1 || c.FixAvailable != 1 || c.Unfixed != 0 {
 			t.Errorf("%v: counts %+v", combining, c)
 		}
+	}
+}
+
+// unversioned is a record that names a fix for cve on name and no version
+// that carries it, as Microsoft names an update with no build.
+func unversioned(id, cve, name string) vulnrecord.Record {
+	return vulnrecord.Record{ID: id, CVEs: []string{cve}, Claim: vulnrecord.FixUnversioned, Affected: []vulnrecord.Affected{
+		{Package: name, Ranges: [][]vulnrecord.Bound{events("introduced", "0")}},
+	}}
+}
+
+// A record that names a fix and no version is shown as that, never as
+// unfixed; a fix another record gives that the installed version has reached
+// clears it; and beside a tracking bug it is what is shown, since it says a
+// fix exists. The match counts it, says so in its summary, and lists it in a
+// section of its own.
+func TestFixUnversioned(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "zstd", Version: "1.5.7-1.fc44", Manager: "rpm", Source: "zstd"}}
+	fixed := vulnrecord.Record{ID: "FEDORA-1", CVEs: []string{"CVE-2026-1"}, Affected: []vulnrecord.Affected{
+		{Package: "zstd", Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", "1.5.0-1.fc44")}},
+	}}
+	fix := unversioned("CVE-2026-1", "CVE-2026-1", "zstd")
+	for _, combining := range []vulnrecord.Combining{vulnrecord.FixClears, vulnrecord.AnyRange} {
+		for name, tt := range map[string]struct {
+			records []vulnrecord.Record
+			want    map[string]string
+		}{
+			"alone":               {[]vulnrecord.Record{fix}, map[string]string{"zstd CVE-2026-1": "no fixed version stated  CVE-2026-1"}},
+			"beside a fix":        {[]vulnrecord.Record{fix, fixed}, map[string]string{}},
+			"beside a bug":        {[]vulnrecord.Record{trackingBug("rhbz#1", "CVE-2026-1", "zstd"), fix}, map[string]string{"zstd CVE-2026-1": "no fixed version stated  rhbz#1,CVE-2026-1"}},
+			"a bug, then the fix": {[]vulnrecord.Record{fix, trackingBug("rhbz#1", "CVE-2026-1", "zstd")}, map[string]string{"zstd CVE-2026-1": "no fixed version stated  CVE-2026-1,rhbz#1"}},
+		} {
+			if got := statuses(combined(t, combining, entries, tt.records...)); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("%v, %s: %v, want %v", combining, name, got, tt.want)
+			}
+		}
+	}
+
+	v := matched(t, "rpm", entries, fix)
+	v.Use = dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows", Version: "x", DataDate: "2026-11-10", State: dataset.StateCurrent}}
+	if c := v.Counts; c.Unversioned != 1 || c.PackagesWithUnversioned != 1 || c.Unfixed != 0 {
+		t.Errorf("counts %+v", c)
+	}
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"No fixed version stated, 1 vulnerability in 1 package; the source names a fix and no version that carries it, which does not say whether it is installed:",
+		"  CVE-2026-1           zstd 1.5.7-1.fc44, CVE-2026-1",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text holds no %q:\n%s", want, b.String())
+		}
+	}
+	if got := v.Summary(); got != "matched against msrc-windows: 0 vulnerabilities with a fix available, 0 unfixed, 1 with no fixed version stated" {
+		t.Errorf("summary %q", got)
 	}
 }
 

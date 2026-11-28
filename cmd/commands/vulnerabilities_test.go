@@ -345,7 +345,7 @@ func (t testTracking) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 	if err != nil {
 		return facts, err
 	}
-	err = each(vulnrecord.Record{ID: "bug-1", CVEs: []string{"CVE-2026-0002"}, Open: true,
+	err = each(vulnrecord.Record{ID: "bug-1", CVEs: []string{"CVE-2026-0002"}, Claim: vulnrecord.Tracks,
 		Affected: []vulnrecord.Affected{{Package: "openssl", Source: true, Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}}})
 	if err == nil && t.fails {
 		err = errors.New("the tracking data is damaged")

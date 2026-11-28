@@ -173,7 +173,7 @@ func TestKeepsTheOpenTrackingBugs(t *testing.T) {
 	var got []string
 	for _, r := range records {
 		a := r.Affected[0]
-		if !r.Open || !a.Source || len(r.Affected) != 1 || r.Advisory != "https://bugzilla.redhat.com/show_bug.cgi?id="+strings.TrimPrefix(r.ID, "rhbz#") || len(a.Ranges) != 1 || len(a.Ranges[0]) != 1 {
+		if r.Claim != vulnrecord.Tracks || !a.Source || len(r.Affected) != 1 || r.Advisory != "https://bugzilla.redhat.com/show_bug.cgi?id="+strings.TrimPrefix(r.ID, "rhbz#") || len(a.Ranges) != 1 || len(a.Ranges[0]) != 1 {
 			t.Errorf("record %+v", r)
 		}
 		got = append(got, r.ID+" "+a.Package+" "+strings.Join(r.CVEs, ","))

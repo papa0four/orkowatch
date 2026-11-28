@@ -91,12 +91,15 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 }
 
 // / statusOptions are the statuses the tab filters by: those every match has,
-// and an open tracking bug when the match holds one, which only a source of
-// tracking bugs gives.
+// and an open tracking bug or a fix with no version stated when the match
+// holds one, which only some sources give.
 func statusOptions(v vulnmatch.View) []string {
 	options := []string{tui.All, vulnmatch.StatusFixAvailable, vulnmatch.StatusUnfixed}
 	if v.Counts.Tracked > 0 {
 		options = append(options, vulnmatch.StatusTracked)
+	}
+	if v.Counts.Unversioned > 0 {
+		options = append(options, vulnmatch.StatusUnversioned)
 	}
 	return append(options, statusNotMatched)
 }

@@ -157,7 +157,7 @@ func (m *Matcher) Add(r vulnrecord.Record) error {
 		for _, u := range units {
 			u.covered = true
 			j, err := judge(u.version, a.Ranges, m.compare)
-			j.open = r.Open
+			j.claim = r.Claim
 			for _, id := range ids {
 				m.pair(pairKey{id: id, name: u.name, version: u.version, system: u.system}).note(r, a, j, err)
 			}
@@ -258,7 +258,12 @@ func (m *Matcher) Result() View {
 
 // statusOrder puts the vulnerabilities with a fix available ahead of the
 // unfixed.
-var statusOrder = map[string]string{StatusFixAvailable: "0", StatusUnfixed: "1", StatusTracked: "2"}
+var statusOrder = map[string]string{StatusFixAvailable: "0", StatusUnfixed: "1", StatusTracked: "2", StatusUnversioned: "3"}
+
+// claimStatus is the status of a vulnerability that only records making
+// each claim name: a fix named without a version outranks a tracking bug,
+// since it says a fix exists.
+var claimStatus = map[vulnrecord.Claim]string{vulnrecord.Tracks: StatusTracked, vulnrecord.FixUnversioned: StatusUnversioned}
 
 // vulnerabilityOrder is the one order every view lists vulnerabilities in,
 // within a package and across packages. Those known to be exploited come
@@ -316,27 +321,29 @@ func (m *Matcher) packageOf(affected map[unitKey]*PackageMatches, key pairKey) *
 // does. Fixed versions that cannot be ordered among themselves are an error.
 func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 	var above []string
-	in, fixed, tracked := false, false, false
+	in, fixed := false, false
+	var claimed vulnrecord.Claim
 	for _, j := range p.judgments {
 		switch {
 		case j.verdict == cleared && m.combining == vulnrecord.FixClears:
 			return Vulnerability{}, false, nil
 		case j.verdict == cleared:
 			fixed = true
-		case j.verdict == inside && j.open:
-			tracked = true
+		case j.verdict == inside && j.claim != vulnrecord.Affects:
+			claimed = max(claimed, j.claim)
 		case j.verdict == inside:
 			in = true
 			above = append(above, j.above...)
 		}
 	}
 	if !in {
-		// A record only tracking the vulnerability says nothing of a
-		// version a fix another record gives has reached.
-		if !tracked || fixed {
+		// A record that does not say the version is affected says nothing
+		// of a version a fix another record gives has reached.
+		status, ok := claimStatus[claimed]
+		if !ok || fixed {
 			return Vulnerability{}, false, nil
 		}
-		return Vulnerability{ID: key.id, Status: StatusTracked, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records}, true, nil
+		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records}, true, nil
 	}
 	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records}
 	if len(above) > 0 {

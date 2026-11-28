@@ -480,7 +480,7 @@ func (b tracked) record(release string, each func(vulnrecord.Record) error) (tim
 		CVEs:     b.CVEs,
 		Modified: changed.UTC().Format(time.RFC3339),
 		Advisory: bugPage + strconv.Itoa(b.ID),
-		Open:     true,
+		Claim:    vulnrecord.Tracks,
 		Affected: []vulnrecord.Affected{{Package: b.Component, Ecosystem: release, Source: true,
 			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}},
 	}

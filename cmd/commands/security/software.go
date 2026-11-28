@@ -98,10 +98,10 @@ func matchedOptions(found vulnmatch.PackageMatches, affected bool) []string {
 }
 
 // packageSummary counts a package's vulnerabilities, those with a fix,
-// those unfixed, and those with a tracking bug open, and names the worst
-// severity among them, in its tone.
+// those unfixed, those with a tracking bug open, and those with a fix and no
+// version stated, and names the worst severity among them, in its tone.
 func packageSummary(found vulnmatch.PackageMatches) tui.Line {
-	fixable, unfixed, tracked := 0, 0, 0
+	fixable, unfixed, tracked, unversioned := 0, 0, 0, 0
 	worst := vulnmatch.Severity{Level: vulnmatch.LevelNone}
 	for _, v := range found.Vulnerabilities {
 		switch v.Status {
@@ -109,6 +109,8 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 			fixable++
 		case vulnmatch.StatusTracked:
 			tracked++
+		case vulnmatch.StatusUnversioned:
+			unversioned++
 		default:
 			unfixed++
 		}
@@ -125,6 +127,9 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 	}
 	if tracked > 0 {
 		parts = append(parts, fmt.Sprintf("%d with a tracking bug open", tracked))
+	}
+	if unversioned > 0 {
+		parts = append(parts, fmt.Sprintf("%d with no fixed version stated", unversioned))
 	}
 	summary := tui.Plain(strings.Join(parts, ", "))
 	if worst.Level != vulnmatch.LevelNone {
