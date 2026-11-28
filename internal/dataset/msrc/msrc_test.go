@@ -1,0 +1,424 @@
+// internal/dataset/msrc/msrc_test.go
+
+package msrc
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
+)
+
+// The pages below are written for the tests in the form the Security Update
+// Guide answers a query of affected products; none is a copy of Microsoft's
+// data.
+
+const (
+	product26300 = "Windows 11 Version 26H2 for x64-based Systems"
+	vector       = "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+)
+
+// testHost is a Windows host at build on arch, of installation, named
+// platform.
+func testHost(build, arch, installation, platform string) *osfingerprint.OSInfo {
+	info := map[string]string{}
+	if installation != "" {
+		info["InstallationType"] = installation
+	}
+	return &osfingerprint.OSInfo{OS: "windows", Platform: platform, PlatformVersion: build, Architecture: arch, AdditionalInfo: info}
+}
+
+// client is a Windows 11 26H2 host behind November's update.
+var client = testHost("10.0.26300.9711", "amd64", "Client", "Microsoft Windows 11 Pro")
+
+// testRow is a row of 26H2 on x64 as the guide gives it, released on day of
+// November 2026, fixed by articles.
+func testRow(id, cve string, day int, articles ...article) row {
+	return row{ID: id, CVE: cve, Initial: "2026-10-14T07:00:00Z", Released: time.Date(2026, 11, day, 8, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		Product: product26300, ProductID: 12345, Base: "10.0.26300.0", Arch: "x64", Severity: "Important", Impact: "Elevation of Privilege",
+		Vector: vector, Articles: articles}
+}
+
+// update is an article of kb, at build, of the update type download.
+func update(kb, build, download string) article {
+	return article{Name: kb, URL: "https://support.microsoft.com/help/" + kb, Download: download, Build: build}
+}
+
+// pagesOf is the pages as a fetch writes them, one answer after another,
+// each stating count.
+func pagesOf(t *testing.T, count int, pages ...[]row) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	for _, p := range pages {
+		if err := json.NewEncoder(&b).Encode(map[string]any{"@odata.count": count, "value": p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return b.Bytes()
+}
+
+// keep is what Keep keeps of fetched for host.
+func keep(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
+	var kept bytes.Buffer
+	err := Guide{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, &kept)
+	return kept.Bytes(), err
+}
+
+// asRead is data read as a file is, not as a bytes.Reader, which gzip would
+// read a byte at a time and so never read past its member.
+func asRead(data []byte) io.Reader { return struct{ io.Reader }{bytes.NewReader(data)} }
+
+// recordsOf is the records what was kept gives for host, and its facts.
+func recordsOf(t *testing.T, kept []byte, host *osfingerprint.OSInfo) ([]vulnrecord.Record, dataset.Facts) {
+	t.Helper()
+	var records []vulnrecord.Record
+	facts, err := Guide{}.Records(asRead(kept), host, func(r vulnrecord.Record) error {
+		records = append(records, r)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return records, facts
+}
+
+// gzipped is lines, one a line, compressed as Keep writes them.
+func gzipped(t *testing.T, lines ...string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	if _, err := io.WriteString(gz, strings.Join(lines, "\n")+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// The guide is a dataset that keeps less than it fetches, of the host's
+// Windows as one unit of its system, fetched from the guide's count of the
+// rows of the host's product, in pages.
+func TestGuideStatesItself(t *testing.T) {
+	g := Guide{}
+	var _ dataset.Keeper = g
+	if g.ID() != "msrc-windows" || !dataset.ValidID(g.ID()) || !g.AppliesTo(client) || g.AppliesTo(nil) ||
+		g.Manager() != softwarelist.ManagerWindows || g.Combining() != vulnrecord.FixClears {
+		t.Errorf("states %q, %q, %v", g.ID(), g.Manager(), g.Combining())
+	}
+	if rel, err := g.Release(client); err != nil || rel != "10.0.26300 x64 client" {
+		t.Errorf("release %q, %v", rel, err)
+	}
+	want := []softwarelist.SoftwareEntry{{Name: "Microsoft Windows 11 Pro", Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
+	if got := g.Systems(client); !slices.Equal(got, want) {
+		t.Errorf("systems %+v", got)
+	}
+	o := g.Origin(client)
+	u, err := url.Parse(o.URL)
+	if err != nil || u.Host != "api.msrc.microsoft.com" || u.Path != "/sug/v2.0/en-US/affectedProduct" || o.Pages == nil || o.Index != nil || o.Pages.MaxPages != 64 {
+		t.Fatalf("origin %+v, %v", o, err)
+	}
+	if _, err := o.Hosts(); err != nil {
+		t.Errorf("hosts: %v", err)
+	}
+	q := u.Query()
+	if q.Get("$filter") != "baseProductVersion eq '10.0.26300.0' and architecture eq 'x64' and not contains(product,'Server')" || q.Get("$top") != "1" || q.Get("$count") != "true" {
+		t.Errorf("the listing is %s", o.URL)
+	}
+	if !strings.Contains(o.License, "No license stated") || !strings.Contains(o.Attribution, "https://msrc.microsoft.com/update-guide") {
+		t.Errorf("terms %q, %q", o.License, o.Attribution)
+	}
+	linux := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64"}
+	if g.AppliesTo(linux) || g.Systems(linux) != nil || g.Origin(linux).URL != "" {
+		t.Error("the guide applies to Linux")
+	}
+}
+
+// A host's product is its base build, its architecture as the guide names
+// it, and the installation type it states, or for a target, which states
+// none, a client or a server as its platform says.
+func TestProductOf(t *testing.T) {
+	for name, tt := range map[string]struct {
+		host    *osfingerprint.OSInfo
+		release string
+		filter  string
+	}{
+		"a client":    {client, "10.0.26300 x64 client", "not contains(product,'Server')"},
+		"a server":    {testHost("10.0.26100.7462", "amd64", "Server", "Microsoft Windows Server 2025 Datacenter"), "10.0.26100 x64 server", "contains(product,'Server') and not contains(product,'Server Core')"},
+		"Server Core": {testHost("10.0.26100.7462", "amd64", "Server Core", "Microsoft Windows Server 2025 Datacenter"), "10.0.26100 x64 server core", "contains(product,'Server Core')"},
+		"a target of a server": {&osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows Server 2022 Standard", PlatformVersion: "10.0.20348.4529", Architecture: "amd64"},
+			"10.0.20348 x64 server", "contains(product,'Server') and not contains(product,'Server Core')"},
+		"a target of a client": {&osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 10 Pro", PlatformVersion: "10.0.19045.6456", Architecture: "386"},
+			"10.0.19045 x86 client", "not contains(product,'Server')"},
+		"ARM64": {testHost("10.0.26100.7462", "arm64", "Client", "Microsoft Windows 11 Pro"), "10.0.26100 ARM client", "not contains(product,'Server')"},
+	} {
+		p, err := productOf(tt.host)
+		if err != nil || p.release() != tt.release || !strings.HasSuffix(p.filter(), " and "+tt.filter) {
+			t.Errorf("%s: %q, %q, %v", name, p.release(), p.filter(), err)
+		}
+	}
+	for name, host := range map[string]*osfingerprint.OSInfo{
+		"no host":             nil,
+		"Linux":               {OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64"},
+		"a three-part build":  testHost("10.0.26300", "amd64", "Client", "Microsoft Windows 11 Pro"),
+		"32-bit ARM":          testHost("10.0.26300.9711", "arm", "Client", "Microsoft Windows 11 Pro"),
+		"another install":     testHost("10.0.26300.9711", "amd64", "Nano Server", "Microsoft Windows Server"),
+		"an escaping install": testHost("10.0.26300.9711", "amd64", "Client\x1b[2J", "Microsoft Windows 11 Pro"),
+	} {
+		if _, err := productOf(host); err == nil {
+			t.Errorf("%s was taken as a product", name)
+		}
+	}
+}
+
+// The listing gives a page of 1,000 rows at a time, each in the order of the
+// rows' identifiers and stating the count again, up to the pages the dataset
+// may take; a listing of no rows, with no count, or of more rows than that
+// is refused.
+func TestListingGivesThePages(t *testing.T) {
+	at, err := url.Parse(Guide{}.Origin(client).URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := list(strings.NewReader(`{"@odata.count":2500,"value":[]}`), at)
+	if err != nil || len(pages) != 3 {
+		t.Fatalf("pages %q, %v", pages, err)
+	}
+	for i, p := range pages {
+		u, err := url.Parse(p)
+		if err != nil || u.Host != at.Host || u.Path != at.Path {
+			t.Fatalf("page %q, %v", p, err)
+		}
+		q := u.Query()
+		if q.Get("$filter") != at.Query().Get("$filter") || q.Get("$top") != "1000" || q.Get("$skip") != []string{"0", "1000", "2000"}[i] ||
+			q.Get("$orderby") != "id" || q.Get("$count") != "true" {
+			t.Errorf("page %d is %s", i, p)
+		}
+	}
+	if pages, err := list(strings.NewReader(`{"@odata.count":64000,"value":[]}`), at); err != nil || len(pages) != 64 {
+		t.Errorf("the most rows gave %d pages, %v", len(pages), err)
+	}
+	for name, listing := range map[string]string{
+		"no rows":       `{"@odata.count":0,"value":[]}`,
+		"no count":      `{"value":[]}`,
+		"too many rows": `{"@odata.count":64001,"value":[]}`,
+		"huge":          `{"@odata.count":4611686018427387904,"value":[]}`,
+		"not JSON":      `<html>`,
+	} {
+		if _, err := list(strings.NewReader(listing), at); err == nil {
+			t.Errorf("%s was listed", name)
+		}
+	}
+}
+
+// What is kept is each vulnerability of the product named by a CVE or an
+// advisory, with each update that fixes it; a row named by neither and a
+// fixed build that is not four numbers are left out and counted in the note.
+// An ordinary fix is a range below its build, and a vulnerability with none
+// is a fix named with no version. The data is dated by the latest change.
+func TestKeepsTheProductsVulnerabilities(t *testing.T) {
+	fetched := pagesOf(t, 4, []row{
+		testRow("a1", "CVE-2026-1001", 11,
+			update("5070001", "10.0.26300.10075", "Security Update"),
+			update("5070002", "10.0.26300.10070", "Security Hotpatch Update")),
+		testRow("a2", "ADV260001", 18, update("5070001", "10.0.26300.10075", "Security Update")),
+	}, []row{
+		testRow("a3", "MS26-001", 12, update("5070001", "10.0.26300.10075", "Security Update")),
+		testRow("a4", "CVE-2026-1004", 12, update("5070003", "10.0.26300.\u200b10075", "Security Update")),
+	})
+	kept, err := keep(fetched, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, facts := recordsOf(t, kept, client)
+	wantNote := product26300 + "; 1 left out, their identifiers neither a CVE nor an advisory; 1 fixed builds left out, not four numbers"
+	if facts.Version != "10.0.26300 x64 client" || !facts.Date.Equal(time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)) || facts.Note != wantNote {
+		t.Errorf("facts %+v", facts)
+	}
+	if len(records) != 3 {
+		t.Fatalf("records %+v", records)
+	}
+	cve := records[0]
+	below := [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "10.0.26300.10075"}}}
+	if cve.ID != "CVE-2026-1001" || !slices.Equal(cve.CVEs, []string{"CVE-2026-1001"}) || cve.Claim != vulnrecord.Affects || cve.Rating != "Important" ||
+		cve.Advisory != "https://support.microsoft.com/help/5070001" || !slices.Equal(cve.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: vector}}) ||
+		len(cve.Affected) != 1 || cve.Affected[0].Package != "Microsoft Windows 11 Pro" || !equalRanges(cve.Affected[0].Ranges, below) {
+		t.Errorf("the CVE is %+v", cve)
+	}
+	if adv := records[1]; adv.ID != "ADV260001" || adv.CVEs != nil || len(adv.Affected) != 1 || !equalRanges(adv.Affected[0].Ranges, below) {
+		t.Errorf("the advisory is %+v", adv)
+	}
+	if none := records[2]; none.ID != "CVE-2026-1004" || none.Claim != vulnrecord.FixUnversioned || len(none.Affected) != 1 ||
+		!equalRanges(none.Affected[0].Ranges, [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}) {
+		t.Errorf("the CVE with its build left out is %+v", none)
+	}
+}
+
+// equalRanges reports whether a and b are the same ranges.
+func equalRanges(a, b [][]vulnrecord.Bound) bool {
+	return slices.EqualFunc(a, b, func(x, y []vulnrecord.Bound) bool { return slices.Equal(x, y) })
+}
+
+// A fixed build the guide names by a release that shares the product's
+// updates is kept on the product's own base with its update revision.
+func TestKeepMovesBuildsOntoTheBase(t *testing.T) {
+	host := testHost("10.0.22631.5300", "amd64", "Client", "Microsoft Windows 11 Pro")
+	r := testRow("b1", "CVE-2026-1101", 11, update("5058405", "10.0.22621.5335", "Security Update"))
+	r.Base, r.Product = "10.0.22631.0", "Windows 11 Version 23H2 for x64-based Systems"
+	kept, err := keep(pagesOf(t, 1, []row{r}), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, _ := recordsOf(t, kept, host)
+	if len(records) != 1 || len(records[0].Affected) != 1 || records[0].Affected[0].Ranges[0][1].Version != "10.0.22631.5335" {
+		t.Errorf("records %+v", records)
+	}
+}
+
+// Pages that do not state one count, hold a row twice or of another product,
+// hold fewer rows than they count, leave no vulnerability, or hold a time
+// that is not one or text a terminal would act on, are refused whole.
+func TestKeepRefuses(t *testing.T) {
+	one := func(id, cve string) row {
+		return testRow(id, cve, 11, update("5070001", "10.0.26300.10075", "Security Update"))
+	}
+	otherBase := one("c3", "CVE-2026-1203")
+	otherBase.Base = "10.0.26100.0"
+	otherArch := one("c4", "CVE-2026-1204")
+	otherArch.Arch = "x86"
+	otherProduct := one("c5", "CVE-2026-1205")
+	otherProduct.ProductID = 99
+	badTime := one("c6", "CVE-2026-1206")
+	badTime.Released = "yesterday"
+	escaped := testRow("c7", "CVE-2026-1207", 11, update("5070001\x1b[2J", "10.0.26300.10075", "Security Update"))
+	for name, tt := range map[string]struct {
+		fetched []byte
+		what    string
+	}{
+		"two counts":       {append(pagesOf(t, 2, []row{one("c1", "CVE-2026-1201")}), pagesOf(t, 3, []row{one("c2", "CVE-2026-1202")})...), "do not state one count"},
+		"a row twice":      {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201")}, []row{one("c1", "CVE-2026-1201")}), "row c1 is on two pages"},
+		"a CVE twice":      {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201")}, []row{one("c2", "CVE-2026-1201")}), "CVE-2026-1201 is named twice"},
+		"another base":     {pagesOf(t, 1, []row{otherBase}), "is of 10.0.26100.0 on x64"},
+		"another arch":     {pagesOf(t, 1, []row{otherArch}), "is of 10.0.26300.0 on x86"},
+		"two products":     {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201"), otherProduct}), "the rows name two products"},
+		"rows short":       {pagesOf(t, 3, []row{one("c1", "CVE-2026-1201"), one("c2", "CVE-2026-1202")}), "hold 2 rows of the 3"},
+		"no vulnerability": {pagesOf(t, 1, []row{one("c1", "MS26-001")}), "no vulnerability named by a CVE or an advisory"},
+		"a bad time":       {pagesOf(t, 1, []row{badTime}), `"yesterday" is not a time`},
+		"an escape":        {pagesOf(t, 1, []row{escaped}), "its KB holds a control character"},
+		"not JSON":         {[]byte(`<html>`), "is not the guide's answer"},
+	} {
+		if _, err := keep(tt.fetched, client); err == nil || !strings.Contains(err.Error(), tt.what) {
+			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)
+		}
+	}
+	linux := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64"}
+	if _, err := keep(pagesOf(t, 1, []row{one("c1", "CVE-2026-1201")}), linux); err == nil {
+		t.Error("pages were kept for Linux")
+	}
+}
+
+// What was kept is refused when it is not gzip, was kept for another
+// product, counts more or fewer vulnerabilities than follow, holds a field or
+// a kind it does not write or a build off its base, or has anything after it.
+func TestRecordsRefuse(t *testing.T) {
+	const head = `{"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
+	const vuln = `{"id":"CVE-2026-1301","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","fixes":[{"kb":"5070001","build":"10.0.26300.10075"}]}`
+	if _, err := (Guide{}).Check(asRead(gzipped(t, head, vuln)), client); err != nil {
+		t.Fatalf("the kept data written by hand is refused: %v", err)
+	}
+	server := testHost("10.0.26300.9711", "amd64", "Server", "Microsoft Windows Server")
+	for name, tt := range map[string]struct {
+		data []byte
+		host *osfingerprint.OSInfo
+		what string
+	}{
+		"not gzip":         {[]byte(head), client, "not the guide's data kept"},
+		"another product":  {gzipped(t, head, vuln), server, "was kept for 10.0.26300 x64 client, not 10.0.26300 x64 server"},
+		"none counted":     {gzipped(t, strings.Replace(head, `"records":1`, `"records":0`, 1)), client, "counts no vulnerability"},
+		"fewer than count": {gzipped(t, strings.Replace(head, `"records":1`, `"records":2`, 1), vuln), client, "vulnerability 2 of 2 cannot be read"},
+		"more than count":  {gzipped(t, head, vuln, vuln), client, "text follows the vulnerabilities"},
+		"a field":          {gzipped(t, head, strings.Replace(vuln, `"fixes"`, `"summary":"x","fixes"`, 1)), client, "unknown field"},
+		"a kind":           {gzipped(t, head, strings.Replace(vuln, `"kb":"5070001"`, `"kb":"5070001","kind":"preview"`, 1)), client, `its kind "preview" is not one kept`},
+		"off the base":     {gzipped(t, head, strings.Replace(vuln, "10.0.26300.10075", "10.0.26100.10075", 1)), client, "is not on 10.0.26300.0"},
+		"named twice":      {gzipped(t, strings.Replace(head, `"records":1`, `"records":2`, 1), vuln, vuln), client, "is named twice"},
+	} {
+		if _, err := (Guide{}).Check(asRead(tt.data), tt.host); err == nil || !strings.Contains(err.Error(), tt.what) {
+			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)
+		}
+	}
+}
+
+// Matched, the host's build is judged against each ordinary fix in the order
+// of its numbers, not of its text: a build that reaches any ordinary fix has
+// the vulnerability fixed, a hotpatch's build and a servicing stack update's
+// are not compared, and a vulnerability with no ordinary fix is a fix named
+// with no version, whatever the build.
+func TestTheHostsBuildIsMatched(t *testing.T) {
+	fetched := pagesOf(t, 4, []row{
+		testRow("d1", "CVE-2026-1401", 11, update("5070001", "10.0.26300.10075", "Security Update")),
+		testRow("d2", "CVE-2026-1402", 11, update("5070001", "10.0.26300.10075", "Security Update"), update("5070004", "10.0.26300.10070", "Security Update")),
+		testRow("d3", "CVE-2026-1403", 11, update("5070005", "10.0.26300.10070", "ServicingStackUpdate"), update("5070001", "10.0.26300.10075", "Security Update")),
+		testRow("d4", "CVE-2026-1404", 11, update("5070002", "10.0.26300.10070", "SecurityHotpatchUpdate")),
+	})
+	kept, err := keep(fetched, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixAt := func(build string) found { return found{vulnmatch.StatusFixAvailable, build} }
+	unversioned := found{status: vulnmatch.StatusUnversioned}
+	for build, want := range map[string]map[string]found{
+		"10.0.26300.9711": {"CVE-2026-1401": fixAt("10.0.26300.10075"), "CVE-2026-1402": fixAt("10.0.26300.10070"),
+			"CVE-2026-1403": fixAt("10.0.26300.10075"), "CVE-2026-1404": unversioned},
+		"10.0.26300.10070": {"CVE-2026-1401": fixAt("10.0.26300.10075"), "CVE-2026-1403": fixAt("10.0.26300.10075"), "CVE-2026-1404": unversioned},
+		"10.0.26300.10075": {"CVE-2026-1404": unversioned},
+	} {
+		got := matchedAt(t, kept, build)
+		if len(got) != len(want) {
+			t.Errorf("%s: found %v, want %v", build, got, want)
+		}
+		for id, w := range want {
+			if got[id] != w {
+				t.Errorf("%s: %s is %+v, want %+v", build, id, got[id], w)
+			}
+		}
+	}
+}
+
+// found is a vulnerability a match found: its status and the build that
+// fixes it.
+type found struct{ status, fixed string }
+
+// matchedAt is what a match of the Windows host at build finds of kept, by
+// vulnerability.
+func matchedAt(t *testing.T, kept []byte, build string) map[string]found {
+	t.Helper()
+	host := testHost(build, "amd64", "Client", "Microsoft Windows 11 Pro")
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Guide{}).Records(asRead(kept), host, m.Add); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]found{}
+	for _, p := range m.Result().Packages {
+		if !p.System || p.Package != "Microsoft Windows 11 Pro" || p.Installed != build {
+			t.Errorf("%s: matched %+v", build, p)
+		}
+		for _, v := range p.Vulnerabilities {
+			got[v.ID] = found{v.Status, v.Fixed}
+		}
+	}
+	return got
+}

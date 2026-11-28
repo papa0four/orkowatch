@@ -1,0 +1,645 @@
+// internal/dataset/msrc/msrc.go
+
+// Package msrc is Microsoft's Security Update Guide as a dataset: the CVEs and
+// advisories of the one Windows product a host runs, each with the builds of
+// the updates that fix it, kept in a form that names no source, and given to
+// matching as records of the host's system.
+package msrc
+
+import (
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/pkgversion"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
+)
+
+const (
+	guideID = "msrc-windows"
+
+	// guide is the Security Update Guide's rows of affected products, one
+	// row for each vulnerability of each product.
+	guide = "https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct"
+
+	// pageSize is how many rows each page asks for: about 1.9 MB a page on
+	// 2026-11-28.
+	pageSize = 1000
+
+	// maxListing bounds the listing, one row and the count: about 2 KiB on
+	// 2026-11-28. maxPages bounds the pages it may call for: Windows Server
+	// 2019, the most rows of any product read, was 5,794 rows.
+	maxListing = 64 << 10
+	maxPages   = 64
+
+	// maxFetched bounds the pages together: Windows Server 2019's were
+	// 9.5 MB. maxKept bounds what is kept, compressed, and maxExpanded what
+	// it may expand to: under 100 KB compressed for every product read.
+	maxFetched  = 64 << 20
+	maxKept     = 4 << 20
+	maxExpanded = 64 << 20
+
+	license     = "No license stated for the data; owatch keeps facts of each vulnerability alone"
+	attribution = "Microsoft Security Update Guide, https://msrc.microsoft.com/update-guide"
+)
+
+// The kinds of update a fix is kept as when the build Windows reports cannot
+// show it installed, so its build is kept and not compared. Every other
+// update is ordinary, and its build is compared.
+const (
+	// kindHotpatch is a hotpatch, which a host enrolled in hotpatching
+	// installs without the build an ordinary update brings.
+	kindHotpatch = "hotpatch"
+
+	// kindServicingStack is a servicing stack update, which updates the
+	// component that installs updates and does not move the build Windows
+	// reports.
+	kindServicingStack = "servicing stack"
+)
+
+// installationFilters pick a product of a build and architecture by its
+// installation type, as Windows states it: the guide names a Server Core
+// installation as a product of its own.
+var installationFilters = map[string]string{
+	"Client":      "not contains(product,'Server')",
+	"Server":      "contains(product,'Server') and not contains(product,'Server Core')",
+	"Server Core": "contains(product,'Server Core')",
+}
+
+// guideArchitectures name each architecture a host is named by as the guide
+// names it.
+var guideArchitectures = map[string]string{"amd64": "x64", "386": "x86", "arm64": "ARM"}
+
+// advisoryPattern is the identifier of a Microsoft security advisory, as
+// ADV230002, which the guide gives in place of a CVE.
+var advisoryPattern = regexp.MustCompile(`^ADV[0-9]{6}$`)
+
+type (
+	// Guide is the Security Update Guide as a dataset of the host's
+	// product.
+	Guide struct{}
+
+	// product is the product of the guide a host runs: its base build, as
+	// 10.0.26300.0, its architecture as the guide names it, and its
+	// installation type.
+	product struct{ base, arch, installation string }
+
+	// page is the guide's answer: the count of rows the query matches, and
+	// rows of it.
+	page struct {
+		Count *int  `json:"@odata.count"`
+		Value []row `json:"value"`
+	}
+
+	// row is one vulnerability of one product as the guide gives it.
+	row struct {
+		ID        string    `json:"id"`
+		CVE       string    `json:"cveNumber"`
+		Initial   string    `json:"initialReleaseDate"`
+		Released  string    `json:"releaseDate"`
+		Product   string    `json:"product"`
+		ProductID int       `json:"productId"`
+		Base      string    `json:"baseProductVersion"`
+		Arch      string    `json:"architecture"`
+		Severity  string    `json:"severity"`
+		Impact    string    `json:"impact"`
+		Vector    string    `json:"vectorString"`
+		Articles  []article `json:"kbArticles"`
+	}
+
+	// article is an update that fixes a row's vulnerability.
+	article struct {
+		Name     string `json:"articleName"`
+		URL      string `json:"articleUrl"`
+		Download string `json:"downloadName"`
+		Build    string `json:"fixedBuildNumber"`
+	}
+
+	// keptHeader opens what is kept: the release it was kept for, the
+	// product the guide named, how many records follow, and how many rows
+	// and fixed builds the guide gave that were left out.
+	keptHeader struct {
+		Release    string `json:"release"`
+		Product    string `json:"product"`
+		Records    int    `json:"records"`
+		LeftIDs    int    `json:"left_ids"`
+		LeftBuilds int    `json:"left_builds"`
+	}
+
+	// kept is a vulnerability as owatch keeps it.
+	kept struct {
+		ID        string `json:"id"`
+		Published string `json:"published"`
+		Modified  string `json:"modified"`
+		Severity  string `json:"severity,omitempty"`
+		Impact    string `json:"impact,omitempty"`
+		Vector    string `json:"vector,omitempty"`
+		Fixes     []fix  `json:"fixes,omitempty"`
+	}
+
+	// fix is an update that fixes a kept vulnerability: its KB, its article,
+	// the build it brings the product to on the product's own base, or none
+	// where the guide states none, and its kind when its build is not
+	// compared.
+	fix struct {
+		KB    string `json:"kb"`
+		URL   string `json:"url,omitempty"`
+		Build string `json:"build,omitempty"`
+		Kind  string `json:"kind,omitempty"`
+	}
+)
+
+// ID names the dataset.
+func (Guide) ID() string { return guideID }
+
+// AppliesTo reports whether host runs a Windows product the guide could name.
+func (Guide) AppliesTo(host *osfingerprint.OSInfo) bool {
+	_, err := productOf(host)
+	return err == nil
+}
+
+// Gives is what the guide gives a run.
+func (Guide) Gives() string { return "the CVEs the host's Windows build is missing the fixes of" }
+
+// MaxBytes is the most what is kept may hold, compressed.
+func (Guide) MaxBytes() int64 { return maxKept }
+
+// FetchMaxBytes is the most the pages may hold together.
+func (Guide) FetchMaxBytes() int64 { return maxFetched }
+
+// Manager is the manager of the system the guide's builds name.
+func (Guide) Manager() string { return softwarelist.ManagerWindows }
+
+// Combining is how records combine: a build that has reached any ordinary
+// fix of a vulnerability has it.
+func (Guide) Combining() vulnrecord.Combining { return vulnrecord.FixClears }
+
+// Release is the product a match of host reads, as its build, architecture,
+// and installation type, which the version of what was kept states.
+func (Guide) Release(host *osfingerprint.OSInfo) (string, error) {
+	p, err := productOf(host)
+	if err != nil {
+		return "", err
+	}
+	return p.release(), nil
+}
+
+// Systems is the host's Windows at its full build, the one unit the guide's
+// records name.
+func (Guide) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+	if _, err := productOf(host); err != nil {
+		return nil
+	}
+	return []softwarelist.SoftwareEntry{{Name: host.Platform, Version: host.PlatformVersion, Manager: softwarelist.ManagerWindows}}
+}
+
+// Origin is the guide's count of the rows of host's product, which names
+// the pages they are fetched in, pageSize a page. It is no origin at all for
+// a host the dataset does not apply to, which a fetch refuses.
+func (Guide) Origin(host *osfingerprint.OSInfo) dataset.Origin {
+	p, err := productOf(host)
+	if err != nil {
+		return dataset.Origin{License: license, Attribution: attribution}
+	}
+	query := url.Values{"$filter": {p.filter()}, "$top": {"1"}, "$count": {"true"}}
+	return dataset.Origin{
+		URL:         guide + "?" + query.Encode(),
+		Pages:       &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list},
+		License:     license,
+		Attribution: attribution,
+	}
+}
+
+// productOf is the product host runs: a Windows build of four numbers, an
+// architecture the guide names, and the installation type the host states,
+// or, for a host named by a target, which states none, a client or a server
+// as its platform says.
+func productOf(host *osfingerprint.OSInfo) (product, error) {
+	if host == nil || host.OS != "windows" {
+		return product{}, errors.New("msrc-windows is for Windows hosts")
+	}
+	if _, err := pkgversion.Windows(host.PlatformVersion, host.PlatformVersion); err != nil {
+		return product{}, fmt.Errorf("the host's build: %w", err)
+	}
+	arch, ok := guideArchitectures[host.Architecture]
+	if !ok {
+		return product{}, fmt.Errorf("the guide names no product of architecture %q", host.Architecture)
+	}
+	installation := host.AdditionalInfo["InstallationType"]
+	if installation == "" {
+		installation = "Client"
+		if strings.Contains(host.Platform, "Server") {
+			installation = "Server"
+		}
+	}
+	if _, ok := installationFilters[installation]; !ok {
+		return product{}, fmt.Errorf("the guide names no product of installation type %q", dataset.Printable(installation))
+	}
+	parts := strings.Split(host.PlatformVersion, ".")
+	return product{base: strings.Join(parts[:3], ".") + ".0", arch: arch, installation: installation}, nil
+}
+
+// filter is the guide's query of the product's rows.
+func (p product) filter() string {
+	return fmt.Sprintf("baseProductVersion eq '%s' and architecture eq '%s' and %s", p.base, p.arch, installationFilters[p.installation])
+}
+
+// release names the product as 10.0.26300 x64 client.
+func (p product) release() string {
+	return strings.TrimSuffix(p.base, ".0") + " " + p.arch + " " + strings.ToLower(p.installation)
+}
+
+// list reads the guide's count of the product's rows for the pages that
+// hold them, in the order of their identifiers, each asking for the count
+// again so the pages can be held to it. A count of none is a product the
+// guide does not name, which is refused rather than kept as one with nothing,
+// and a count more pages than the dataset may take hold is refused before any
+// page is named.
+func list(r io.Reader, at *url.URL) ([]string, error) {
+	var l page
+	if err := json.NewDecoder(r).Decode(&l); err != nil {
+		return nil, fmt.Errorf("not the guide's answer: %w", err)
+	}
+	switch {
+	case l.Count == nil:
+		return nil, errors.New("the guide's answer states no count of rows")
+	case *l.Count <= 0:
+		return nil, errors.New("the Security Update Guide names no Windows product of this host's build, architecture, and installation type")
+	case *l.Count > maxPages*pageSize:
+		return nil, fmt.Errorf("the guide counts %d rows, more than the %d pages of %d it may take hold", *l.Count, maxPages, pageSize)
+	}
+	var pages []string
+	for skip := 0; skip < *l.Count; skip += pageSize {
+		q := at.Query()
+		q.Set("$top", strconv.Itoa(pageSize))
+		q.Set("$skip", strconv.Itoa(skip))
+		q.Set("$orderby", "id")
+		q.Set("$count", "true")
+		u := *at
+		u.RawQuery = q.Encode()
+		pages = append(pages, u.String())
+	}
+	return pages, nil
+}
+
+// Keep reads the pages and writes the product's vulnerabilities as owatch
+// keeps them, compressed with gzip. Every page must state the one count the
+// rows add up to, and no row may be on two pages, so pages of rows that
+// changed while they were fetched are refused. Every row must be of host's
+// product. A row whose identifier is neither a CVE nor an advisory, and a
+// fixed build that is not four numbers, are left out and counted, and pages
+// that leave no vulnerability are refused, since Check refuses data of none.
+func (Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, w io.Writer) error {
+	p, err := productOf(host)
+	if err != nil {
+		return err
+	}
+	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
+	g := gathered{product: p, head: keptHeader{Release: p.release()}, count: -1, seen: map[string]bool{}, named: map[string]bool{}}
+	for {
+		var pg page
+		err := dec.Decode(&pg)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("a page is not the guide's answer: %w", err)
+		}
+		if err := g.page(pg); err != nil {
+			return err
+		}
+	}
+	if g.count <= 0 || g.rows != g.count {
+		return fmt.Errorf("the pages hold %d rows of the %d the guide counts", g.rows, g.count)
+	}
+	if len(g.records) == 0 {
+		return errors.New("the guide gave no vulnerability named by a CVE or an advisory")
+	}
+	g.head.Records = len(g.records)
+	return writeKept(w, g.head, g.records)
+}
+
+// gathered is what Keep has read of the pages of product: the header and
+// records it keeps, the count the pages state, or -1 before the first, the
+// rows read, the product they name, and the rows and vulnerabilities seen.
+type gathered struct {
+	product     product
+	head        keptHeader
+	records     []kept
+	count, rows int
+	productID   int
+	seen, named map[string]bool
+}
+
+// page reads pg, which must state the count every page before it stated.
+func (g *gathered) page(pg page) error {
+	if pg.Count == nil || (g.count >= 0 && *pg.Count != g.count) {
+		return errors.New("the pages do not state one count of rows; the rows changed while they were fetched")
+	}
+	g.count = *pg.Count
+	for _, r := range pg.Value {
+		if err := g.add(r); err != nil {
+			return err
+		}
+	}
+	g.rows += len(pg.Value)
+	return nil
+}
+
+// add reads r, which must be a row of the product on no page before it, and
+// keeps it or counts it left out.
+func (g *gathered) add(r row) error {
+	switch {
+	case g.seen[r.ID]:
+		return fmt.Errorf("row %s is on two pages; the rows changed while they were fetched", dataset.Printable(r.ID))
+	case r.Base != g.product.base || r.Arch != g.product.arch:
+		return fmt.Errorf("row %s is of %s on %s, not %s on %s", dataset.Printable(r.ID), dataset.Printable(r.Base), dataset.Printable(r.Arch), g.product.base, g.product.arch)
+	case g.productID != 0 && r.ProductID != g.productID:
+		return fmt.Errorf("the rows name two products, %d and %d", g.productID, r.ProductID)
+	}
+	g.seen[r.ID], g.productID = true, r.ProductID
+	if g.head.Product == "" {
+		if err := dataset.CheckText("the product", r.Product); err != nil {
+			return err
+		}
+		g.head.Product = r.Product
+	}
+	k, leftBuilds, ok, err := r.kept(g.product.base)
+	if err != nil {
+		return fmt.Errorf("%s: %w", dataset.Printable(r.CVE), err)
+	}
+	g.head.LeftBuilds += leftBuilds
+	switch {
+	case !ok:
+		g.head.LeftIDs++
+	case g.named[k.ID]:
+		return fmt.Errorf("%s is named twice", k.ID)
+	default:
+		g.named[k.ID] = true
+		g.records = append(g.records, k)
+	}
+	return nil
+}
+
+// kept is the row as owatch keeps it, with how many of its fixed builds
+// were left out, or not ok when its identifier is neither a CVE nor an
+// advisory. A fixed build is kept on the product's own base with its update
+// revision, since the guide names some by a release that shares the
+// product's updates, as 10.0.22621.5335 for Windows 11 23H2.
+func (r row) kept(base string) (kept, int, bool, error) {
+	if !dataset.ValidCVE(r.CVE) && !advisoryPattern.MatchString(r.CVE) {
+		return kept{}, 0, false, nil
+	}
+	k := kept{ID: r.CVE, Published: r.Initial, Modified: r.Released, Severity: r.Severity, Impact: r.Impact, Vector: r.Vector}
+	if _, err := k.valid(); err != nil {
+		return kept{}, 0, false, err
+	}
+	left := 0
+	for _, a := range r.Articles {
+		f := fix{KB: a.Name, URL: a.URL, Kind: kindOf(a.Download)}
+		if a.Build != "" {
+			build, ok := onBase(a.Build, base)
+			if !ok {
+				left++
+				continue
+			}
+			f.Build = build
+		}
+		if err := f.valid(base); err != nil {
+			return kept{}, 0, false, err
+		}
+		k.Fixes = append(k.Fixes, f)
+	}
+	return k, left, true, nil
+}
+
+// onBase is build moved onto base with its update revision, or not ok when
+// build is not four numbers.
+func onBase(build, base string) (string, bool) {
+	parts := strings.Split(build, ".")
+	if len(parts) != 4 {
+		return "", false
+	}
+	moved := strings.TrimSuffix(base, ".0") + "." + parts[3]
+	if _, err := pkgversion.Windows(moved, moved); err != nil {
+		return "", false
+	}
+	return moved, true
+}
+
+// kindOf is the kind of the update a type names when its build is not
+// compared, or none for an ordinary update, its spaces and case set aside:
+// the guide writes Security Hotpatch Update, SecurityHotpatchUpdate,
+// Security HotPatch Update, and AzureHotpatch for a hotpatch, and Servicing
+// Stack Update and ServicingStackUpdate for a servicing stack update.
+func kindOf(download string) string {
+	switch folded := strings.ToLower(strings.Join(strings.Fields(download), "")); {
+	case strings.Contains(folded, "hotpatch"):
+		return kindHotpatch
+	case strings.Contains(folded, "servicingstack"):
+		return kindServicingStack
+	}
+	return ""
+}
+
+// valid refuses a kept vulnerability whose identifier, dates, or text are
+// not as Keep keeps them, and gives when it was last modified.
+func (k kept) valid() (time.Time, error) {
+	if !dataset.ValidCVE(k.ID) && !advisoryPattern.MatchString(k.ID) {
+		return time.Time{}, fmt.Errorf("%s is neither a CVE nor an advisory", dataset.Printable(k.ID))
+	}
+	if _, err := time.Parse(time.RFC3339, k.Published); err != nil {
+		return time.Time{}, fmt.Errorf("its published time %q is not a time", dataset.Printable(k.Published))
+	}
+	modified, err := time.Parse(time.RFC3339, k.Modified)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("its modified time %q is not a time", dataset.Printable(k.Modified))
+	}
+	for what, text := range map[string]string{"severity": k.Severity, "impact": k.Impact, "vector": k.Vector} {
+		if text == "" {
+			continue
+		}
+		if err := dataset.CheckText("its "+what, text); err != nil {
+			return time.Time{}, err
+		}
+	}
+	return modified, nil
+}
+
+// valid refuses a fix whose KB or article is not text, whose kind is not one
+// Keep keeps, or whose build is not four numbers on base.
+func (f fix) valid(base string) error {
+	if err := dataset.CheckText("its KB", f.KB); err != nil {
+		return err
+	}
+	if f.URL != "" {
+		if err := dataset.CheckText("its article", f.URL); err != nil {
+			return err
+		}
+	}
+	if f.Kind != "" && f.Kind != kindHotpatch && f.Kind != kindServicingStack {
+		return fmt.Errorf("its kind %q is not one kept", dataset.Printable(f.Kind))
+	}
+	if f.Build == "" {
+		return nil
+	}
+	if !strings.HasPrefix(f.Build, strings.TrimSuffix(base, ".0")+".") {
+		return fmt.Errorf("its build %s is not on %s", dataset.Printable(f.Build), base)
+	}
+	_, err := pkgversion.Windows(f.Build, f.Build)
+	return err
+}
+
+// writeKept writes the header and the records, one JSON object a line,
+// compressed with gzip.
+func writeKept(w io.Writer, head keptHeader, records []kept) error {
+	gz := gzip.NewWriter(w)
+	enc := json.NewEncoder(gz)
+	if err := enc.Encode(head); err != nil {
+		return err
+	}
+	for _, k := range records {
+		if err := enc.Encode(k); err != nil {
+			return err
+		}
+	}
+	return gz.Close()
+}
+
+// Check reads what was kept whole and refuses it unless it is host's
+// product's vulnerabilities as Keep keeps them.
+func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
+	return g.Records(data, host, nil)
+}
+
+// Records is Check that gives each kept vulnerability to each as a record of
+// the host's system, as its platform names it. A build at or above any of
+// its ordinary fixes has it. A hotpatch's build and a servicing stack
+// update's are kept and not compared: an ordinary build can fall between a
+// vulnerability's hotpatch fix and its ordinary fix, and a servicing stack
+// update does not move the build. One with no ordinary fixed build is a fix
+// named with no version. The data's date is the newest change, its version
+// the release, and its note the product the guide named and what was left
+// out of it.
+func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
+	p, err := productOf(host)
+	if err != nil {
+		return dataset.Facts{}, err
+	}
+	release := p.release()
+	stored, err := dataset.OpenGzipped(data, maxExpanded, "the kept guide data")
+	if err != nil {
+		return dataset.Facts{}, fmt.Errorf("not the guide's data kept: %w", err)
+	}
+	dec := json.NewDecoder(stored)
+	dec.DisallowUnknownFields()
+	var head keptHeader
+	if err := dec.Decode(&head); err != nil {
+		return dataset.Facts{}, stored.Err(fmt.Errorf("not the guide's data kept: %w", err))
+	}
+	if err := head.check(release); err != nil {
+		return dataset.Facts{}, err
+	}
+	var newest time.Time
+	named := map[string]bool{}
+	for i := range head.Records {
+		var k kept
+		if err := dec.Decode(&k); err != nil {
+			return dataset.Facts{}, stored.Err(fmt.Errorf("vulnerability %d of %d cannot be read: %w", i+1, head.Records, err))
+		}
+		rec, modified, err := k.record(host.Platform, release, p.base)
+		if err != nil {
+			return dataset.Facts{}, fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
+		}
+		if named[k.ID] {
+			return dataset.Facts{}, fmt.Errorf("%s is named twice", k.ID)
+		}
+		named[k.ID] = true
+		if modified.After(newest) {
+			newest = modified
+		}
+		if each != nil {
+			if err := each(rec); err != nil {
+				return dataset.Facts{}, err
+			}
+		}
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return dataset.Facts{}, stored.Err(errors.New("text follows the vulnerabilities the header counts"))
+	}
+	if err := stored.End(); err != nil {
+		return dataset.Facts{}, err
+	}
+	return dataset.Facts{Date: newest, Version: release, Note: head.note()}, nil
+}
+
+// record is the kept vulnerability as a record of system, after judging it
+// as Keep would have kept it, and when it last changed. Each ordinary fix is
+// a package of its own, so the build that reaches any one of them is cleared
+// by it, as FixClears settles.
+func (k kept) record(system, release, base string) (vulnrecord.Record, time.Time, error) {
+	modified, err := k.valid()
+	if err != nil {
+		return vulnrecord.Record{}, time.Time{}, err
+	}
+	rec := vulnrecord.Record{ID: k.ID, Published: k.Published, Modified: k.Modified, Rating: k.Severity}
+	if dataset.ValidCVE(k.ID) {
+		rec.CVEs = []string{k.ID}
+	}
+	if strings.HasPrefix(k.Vector, "CVSS:3") {
+		rec.Scores = []vulnrecord.Score{{Type: "CVSS_V3", Score: k.Vector}}
+	}
+	for _, f := range k.Fixes {
+		if err := f.valid(base); err != nil {
+			return vulnrecord.Record{}, time.Time{}, err
+		}
+		if f.Build == "" || f.Kind != "" {
+			continue
+		}
+		if rec.Advisory == "" {
+			rec.Advisory = f.URL
+		}
+		rec.Affected = append(rec.Affected, vulnrecord.Affected{Package: system, Ecosystem: release,
+			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: f.Build}}}})
+	}
+	if len(rec.Affected) == 0 {
+		rec.Claim = vulnrecord.FixUnversioned
+		rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release, Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}}
+	}
+	return rec, modified, nil
+}
+
+// check refuses a header not kept for release, counting no vulnerability, or
+// naming a product that is not text.
+func (h keptHeader) check(release string) error {
+	switch {
+	case h.Release != release:
+		return fmt.Errorf("the guide's data was kept for %s, not %s", dataset.Printable(h.Release), release)
+	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftBuilds < 0:
+		return errors.New("the guide's data kept counts no vulnerability")
+	}
+	return dataset.CheckText("the product", h.Product)
+}
+
+// note is the product the guide named, and what of its rows was left out.
+func (h keptHeader) note() string {
+	note := h.Product
+	if h.LeftIDs > 0 {
+		note += fmt.Sprintf("; %d left out, their identifiers neither a CVE nor an advisory", h.LeftIDs)
+	}
+	if h.LeftBuilds > 0 {
+		note += fmt.Sprintf("; %d fixed builds left out, not four numbers", h.LeftBuilds)
+	}
+	return note
+}
