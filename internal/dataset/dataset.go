@@ -54,6 +54,11 @@ type (
 		// dataset states one; a held dataset whose check gives none is
 		// shown as unusable.
 		Version string
+
+		// Note is what the check found to say of the data beyond its date and
+		// version: which product it is of, or what the source gave that the
+		// dataset left out. It is empty when there is nothing to say.
+		Note string
 	}
 )
 

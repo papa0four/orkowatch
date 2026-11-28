@@ -96,8 +96,9 @@ func WriteOperatorText(w io.Writer, o *Operator) error {
 
 // Provenance is what a dataset read was: the dataset and its state then and,
 // for one that was held, what its manifest and its data say, the date of its
-// data as time.DateOnly writes it, the version its source gives the data, its
-// fetch time as time.RFC3339 writes it, and the terms its data comes under.
+// data as time.DateOnly writes it, the version its source gives the data,
+// what its check notes of the data, its fetch time as time.RFC3339 writes it,
+// and the terms its data comes under.
 // The store's status and every result read from a dataset state it in this
 // one form, so a report names its data as status does.
 type Provenance struct {
@@ -107,6 +108,7 @@ type Provenance struct {
 	Standing    string `json:"standing,omitempty" yaml:"standing,omitempty"`
 	DataDate    string `json:"data_date,omitempty" yaml:"data_date,omitempty"`
 	Version     string `json:"version,omitempty" yaml:"version,omitempty"`
+	Note        string `json:"note,omitempty" yaml:"note,omitempty"`
 	Fetched     string `json:"fetched,omitempty" yaml:"fetched,omitempty"`
 	License     string `json:"license,omitempty" yaml:"license,omitempty"`
 	Attribution string `json:"attribution,omitempty" yaml:"attribution,omitempty"`
@@ -115,11 +117,15 @@ type Provenance struct {
 // About names the data on one line as every report names the data a result
 // was read from: the dataset, the version of its data, the date of its data,
 // its state, and the standing of the place it was fetched from, when that
-// place has one.
+// place has one, and what its check notes of the data, when it notes
+// anything.
 func (p Provenance) About() string {
 	about := fmt.Sprintf("%s, %s, data of %s, %s", p.ID, p.Version, p.DataDate, p.State)
 	if p.Standing != "" {
 		about += "; " + p.Standing
+	}
+	if p.Note != "" {
+		about += "; " + p.Note
 	}
 	return about
 }
@@ -138,6 +144,7 @@ func ProvenanceOf(id string, m Manifest, facts Facts, now time.Time) Provenance 
 		Standing:    m.Standing,
 		DataDate:    facts.Date.UTC().Format(time.DateOnly),
 		Version:     facts.Version,
+		Note:        facts.Note,
 		Fetched:     m.Fetched.UTC().Format(time.RFC3339),
 		License:     m.License,
 		Attribution: m.Attribution,
@@ -216,6 +223,9 @@ func WriteText(w io.Writer, v View) error {
 		}
 		if r.Standing != "" {
 			ew.Printf("%-*s  standing %s\n", width, "", render.HostText(r.Standing))
+		}
+		if r.Note != "" {
+			ew.Printf("%-*s  note %s\n", width, "", render.HostText(r.Note))
 		}
 		if r.License != "" || r.Attribution != "" {
 			ew.Printf("%-*s  license %s\n", width, "", render.HostText(r.License+"; "+r.Attribution))

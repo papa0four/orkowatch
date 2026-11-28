@@ -282,16 +282,25 @@ func TestDatasetsTabSaysWhatWasInstalled(t *testing.T) {
 }
 
 // A held dataset's record gives the date of its data and, after it, the
-// version its source gives the data.
-func TestDatasetsTabShowsTheVersion(t *testing.T) {
-	tab := datasetsTab(&dataset.View{Store: "/store", Datasets: []dataset.Row{
-		{Provenance: dataset.Provenance{ID: "kev", State: dataset.StateCurrent, DataDate: "2026-11-23", Version: "2026.11.23"}},
-	}}, nil)
-	var got []string
-	for _, f := range tab.Records[0].Fields {
-		got = append(got, f.Label+"="+f.Value)
-	}
-	if want := "state=current; date of the data=2026-11-23; version=2026.11.23; store=/store"; strings.Join(got, "; ") != want {
-		t.Errorf("the record's fields are %q, want %q", strings.Join(got, "; "), want)
+// version its source gives the data; and a record whose check notes something
+// of its data gives the note after the standing.
+func TestDatasetsTabShowsTheData(t *testing.T) {
+	for _, tt := range []struct {
+		row  dataset.Provenance
+		want string
+	}{
+		{dataset.Provenance{ID: "kev", State: dataset.StateCurrent, DataDate: "2026-11-23", Version: "2026.11.23"},
+			"state=current; date of the data=2026-11-23; version=2026.11.23; store=/store"},
+		{dataset.Provenance{ID: "msrc-windows", State: dataset.StateCurrent, Standing: "a standing", Note: "Windows 11 Version 26H2 for x64-based Systems"},
+			"state=current; standing=a standing; note=Windows 11 Version 26H2 for x64-based Systems; store=/store"},
+	} {
+		tab := datasetsTab(&dataset.View{Store: "/store", Datasets: []dataset.Row{{Provenance: tt.row}}}, nil)
+		var got []string
+		for _, f := range tab.Records[0].Fields {
+			got = append(got, f.Label+"="+f.Value)
+		}
+		if strings.Join(got, "; ") != tt.want {
+			t.Errorf("%s: the record's fields are %q, want %q", tt.row.ID, strings.Join(got, "; "), tt.want)
+		}
 	}
 }
