@@ -204,53 +204,54 @@ type NotMatched struct {
 func (v *View) count() {
 	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched)}
 	for _, pkg := range v.Packages {
-		c := pkg.counts()
-		v.Counts.FixAvailable += c.fixable
-		v.Counts.Unfixed += c.unfixed
-		v.Counts.Tracked += c.tracked
-		v.Counts.Unversioned += c.unversioned
-		v.Counts.KnownExploited += c.known
+		c := pkg.Tally()
+		v.Counts.FixAvailable += c.Fixable
+		v.Counts.Unfixed += c.Unfixed
+		v.Counts.Tracked += c.Tracked
+		v.Counts.Unversioned += c.Unversioned
+		v.Counts.KnownExploited += c.Known
 		if pkg.System {
 			continue
 		}
-		if c.fixable > 0 {
+		if c.Fixable > 0 {
 			v.Counts.PackagesWithFix++
 		}
-		if c.unfixed > 0 {
+		if c.Unfixed > 0 {
 			v.Counts.PackagesWithUnfixed++
 		}
-		if c.tracked > 0 {
+		if c.Tracked > 0 {
 			v.Counts.PackagesWithTracked++
 		}
-		if c.unversioned > 0 {
+		if c.Unversioned > 0 {
 			v.Counts.PackagesWithUnversioned++
 		}
 	}
 }
 
-// statusCounts is how many of a package's vulnerabilities have a fix
-// available, are unfixed, have a tracking bug open, or have a fix with no
-// version stated, and how many are known to be exploited.
-type statusCounts struct {
-	fixable, unfixed, tracked, unversioned, known int
+// Tally is how many of a package's vulnerabilities have a fix available, are
+// unfixed, have a tracking bug open, or have a fix with no version stated,
+// and how many are known to be exploited. Every view that counts a package's
+// vulnerabilities reads it, so a status is counted in one place.
+type Tally struct {
+	Fixable, Unfixed, Tracked, Unversioned, Known int
 }
 
-// counts counts the package's vulnerabilities by their status.
-func (p PackageMatches) counts() statusCounts {
-	var c statusCounts
+// Tally counts the package's vulnerabilities by their status.
+func (p PackageMatches) Tally() Tally {
+	var c Tally
 	for _, found := range p.Vulnerabilities {
 		if found.KnownExploited != nil {
-			c.known++
+			c.Known++
 		}
 		switch found.Status {
 		case StatusFixAvailable:
-			c.fixable++
+			c.Fixable++
 		case StatusTracked:
-			c.tracked++
+			c.Tracked++
 		case StatusUnversioned:
-			c.unversioned++
+			c.Unversioned++
 		default:
-			c.unfixed++
+			c.Unfixed++
 		}
 	}
 	return c
@@ -303,7 +304,7 @@ func WriteText(w io.Writer, v View) error {
 	if c.Unfixed > 0 {
 		ew.Printf("\nUnfixed, by package:\n")
 		for _, pkg := range v.Packages {
-			if unfixed := pkg.counts().unfixed; unfixed > 0 {
+			if unfixed := pkg.Tally().Unfixed; unfixed > 0 {
 				ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %s", pkg.Package, pkg.Installed, render.Count(unfixed, "unfixed", "unfixed"))))
 			}
 		}
@@ -326,11 +327,11 @@ func WriteText(w io.Writer, v View) error {
 func systemLine(v View, s System) string {
 	for _, pkg := range v.Packages {
 		if pkg.System && pkg.Package == s.Name && pkg.Installed == s.Installed {
-			c := pkg.counts()
+			c := pkg.Tally()
 			found := append([]string{
-				render.Count(c.fixable, "vulnerability", "vulnerabilities") + " with a fix available",
-				render.Count(c.unfixed, "unfixed", "unfixed"),
-			}, claimedParts(c.tracked, c.unversioned)...)
+				render.Count(c.Fixable, "vulnerability", "vulnerabilities") + " with a fix available",
+				render.Count(c.Unfixed, "unfixed", "unfixed"),
+			}, claimedParts(c.Tracked, c.Unversioned)...)
 			return fmt.Sprintf("The system, %s %s: %s", s.Name, s.Installed, strings.Join(found, ", "))
 		}
 	}

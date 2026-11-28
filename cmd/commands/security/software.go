@@ -97,39 +97,30 @@ func matchedOptions(found vulnmatch.PackageMatches, affected bool) []string {
 	return options
 }
 
-// packageSummary counts a package's vulnerabilities, those with a fix,
-// those unfixed, those with a tracking bug open, and those with a fix and no
-// version stated, and names the worst severity among them, in its tone.
+// packageSummary states a package's tally, those with a fix, those unfixed,
+// those with a tracking bug open, and those with a fix and no version stated,
+// and names the worst severity among them, in its tone.
 func packageSummary(found vulnmatch.PackageMatches) tui.Line {
-	fixable, unfixed, tracked, unversioned := 0, 0, 0, 0
 	worst := vulnmatch.Severity{Level: vulnmatch.LevelNone}
 	for _, v := range found.Vulnerabilities {
-		switch v.Status {
-		case vulnmatch.StatusFixAvailable:
-			fixable++
-		case vulnmatch.StatusTracked:
-			tracked++
-		case vulnmatch.StatusUnversioned:
-			unversioned++
-		default:
-			unfixed++
-		}
 		if v.Severity.Worse(worst) {
 			worst = v.Severity
 		}
 	}
+	c := found.Tally()
 	var parts []string
-	if fixable > 0 {
-		parts = append(parts, fmt.Sprintf("%d fixable", fixable))
-	}
-	if unfixed > 0 {
-		parts = append(parts, fmt.Sprintf("%d unfixed", unfixed))
-	}
-	if tracked > 0 {
-		parts = append(parts, fmt.Sprintf("%d with a tracking bug open", tracked))
-	}
-	if unversioned > 0 {
-		parts = append(parts, fmt.Sprintf("%d with no fixed version stated", unversioned))
+	for _, part := range []struct {
+		count int
+		word  string
+	}{
+		{c.Fixable, "fixable"},
+		{c.Unfixed, "unfixed"},
+		{c.Tracked, "with a tracking bug open"},
+		{c.Unversioned, "with no fixed version stated"},
+	} {
+		if part.count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", part.count, part.word))
+		}
 	}
 	summary := tui.Plain(strings.Join(parts, ", "))
 	if worst.Level != vulnmatch.LevelNone {
