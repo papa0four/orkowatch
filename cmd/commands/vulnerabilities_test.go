@@ -7,7 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -247,16 +250,48 @@ func TestVulnerabilitiesInTheReports(t *testing.T) {
 
 // The software module matches what it lists: on any host whose inventory can
 // be read, the run carries a vulnerabilities section, a match or why none was
-// made.
+// made. The run reads a store of the test's own and leaves the process's
+// store as it was: run elevated, the process's store installs what the
+// account behind it holds, which a test must not do.
 func TestSoftwareModuleMatches(t *testing.T) {
+	before := storeFiles(t)
 	result := &ScanResult{}
-	collectSoftware(context.Background(), held.ForHost(), result)
+	collectSoftware(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store")), held.Known()...), result)
+	if after := storeFiles(t); !maps.Equal(before, after) {
+		t.Errorf("the run changed the process's store: %v, then %v", before, after)
+	}
 	if ran := result.Modules[len(result.Modules)-1]; ran.Result == finding.ResultError {
 		t.Skipf("this host's inventory cannot be read: %s", ran.Reason)
 	}
 	if result.Vulns == nil || (result.Vulns.NotDone == "" && result.Vulns.ID == "") {
 		t.Errorf("the software module's run carries %+v", result.Vulns)
 	}
+}
+
+// storeFiles is each file of the process's own store with its size and when
+// it was last written, or none when the store has not been made.
+func storeFiles(t *testing.T) map[string]string {
+	t.Helper()
+	s, err := store.ForProcess(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	err = filepath.WalkDir(s.Root(), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		files[path] = fmt.Sprintf("%d %s", info.Size(), info.ModTime().Format(time.RFC3339Nano))
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return files
 }
 
 // The software module's row is an inventory's, neither passing nor failing,
