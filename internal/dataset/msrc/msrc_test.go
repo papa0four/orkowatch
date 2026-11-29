@@ -72,7 +72,7 @@ func pagesOf(t *testing.T, count int, pages ...[]row) []byte {
 // keep is what Keep keeps of fetched for host.
 func keep(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	var kept bytes.Buffer
-	err := Guide{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, &kept)
+	err := Guide{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, Guide{}.Origin(host).Places()[0], &kept)
 	return kept.Bytes(), err
 }
 

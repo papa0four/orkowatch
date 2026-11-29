@@ -202,7 +202,7 @@ func stage(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset.
 		m.OriginSHA256, m.OriginSize = sum, size
 		data = filepath.Join(dir, keptName)
 		if err := step(p, d.ID(), StepKeep, 1, func() (err error) {
-			m.SHA256, m.Size, err = keep(k, download, data, host)
+			m.SHA256, m.Size, err = keep(k, download, data, host, from)
 			return err
 		}); err != nil {
 			return err
@@ -237,10 +237,10 @@ func writeCounted(path string, limit int64, write func(io.Writer) error) (string
 }
 
 // keep writes to the file at to what k keeps for host from the fetched file
-// at from, held to what k may keep. It returns the checksum and size of what
-// was kept.
-func keep(k dataset.Keeper, from, to string, host *osfingerprint.OSInfo) (sum string, size int64, err error) {
-	fetched, err := fspath.OpenRegular(from)
+// at download, which came from source, held to what k may keep. It returns
+// the checksum and size of what was kept.
+func keep(k dataset.Keeper, download, to string, host *osfingerprint.OSInfo, source dataset.Place) (sum string, size int64, err error) {
+	fetched, err := fspath.OpenRegular(download)
 	if err != nil {
 		return "", 0, err
 	}
@@ -250,7 +250,7 @@ func keep(k dataset.Keeper, from, to string, host *osfingerprint.OSInfo) (sum st
 		return "", 0, err
 	}
 	return writeCounted(to, k.MaxBytes(), func(out io.Writer) error {
-		return k.Keep(fetched, info.Size(), host, out)
+		return k.Keep(fetched, info.Size(), host, source, out)
 	})
 }
 

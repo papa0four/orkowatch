@@ -1037,7 +1037,9 @@ type keeping struct{ datasettest.Dataset }
 
 func (keeping) FetchMaxBytes() int64 { return 2 * datasettest.MaxBytes }
 
-func (keeping) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, io.Writer) error { return nil }
+func (keeping) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+	return nil
+}
 
 // A dataset that keeps less than its origin serves is fetched up to the
 // origin's limit, not its own, and past it is refused.
@@ -1150,7 +1152,9 @@ type wide struct{ datasettest.Dataset }
 
 func (wide) FetchMaxBytes() int64 { return 2 * floorRate }
 
-func (wide) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, io.Writer) error { return nil }
+func (wide) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+	return nil
+}
 
 // A download whose size the server does not state is allowed the time the
 // most its origin may serve needs, not only the floor.

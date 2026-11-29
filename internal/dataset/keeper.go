@@ -20,10 +20,13 @@ type Keeper interface {
 	FetchMaxBytes() int64
 
 	// Keep reads the fetched file, size bytes, and writes to kept what host
-	// needs of it. It refuses a file that is not what the source publishes,
-	// as Check refuses data, so nothing is kept from a file that would not
-	// pass.
-	Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, kept io.Writer) error
+	// needs of it. from is where the file came from, its address and its
+	// place's standing as the manifest records them: a listing's address for
+	// data in pages, and the file's own for data an index named, so a source
+	// that publishes the same facts in more than one form reads each in its
+	// own. It refuses a file that is not what the source publishes, as Check
+	// refuses data, so nothing is kept from a file that would not pass.
+	Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, from Place, kept io.Writer) error
 }
 
 // FetchLimit is the most the file d's origin serves may hold: what d keeps

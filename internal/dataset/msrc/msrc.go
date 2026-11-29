@@ -299,7 +299,7 @@ func list(r io.Reader, at *url.URL) ([]string, error) {
 // product. A row whose identifier is neither a CVE nor an advisory, and a
 // fixed build that is not four numbers, are left out and counted, and pages
 // that leave no vulnerability are refused, since Check refuses data of none.
-func (Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, w io.Writer) error {
+func (Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, w io.Writer) error {
 	p, err := productOf(host)
 	if err != nil {
 		return err

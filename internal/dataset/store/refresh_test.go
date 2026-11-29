@@ -232,20 +232,45 @@ func TestRefreshToADirectoryThenImport(t *testing.T) {
 
 // keeping is the served test dataset keeping less than its origin serves:
 // the origin may serve 4 KiB, and what is kept is the fetched file's first
-// keep bytes, or an error when keep is negative.
+// keep bytes, or an error when keep is negative. When gave is set, Keep
+// records there where the file came from.
 type keeping struct {
 	testDataset
 	keep int
+	gave *dataset.Place
 }
 
 func (keeping) FetchMaxBytes() int64 { return 4 << 10 }
 
-func (k keeping) Keep(fetched io.ReaderAt, size int64, _ *osfingerprint.OSInfo, kept io.Writer) error {
+func (k keeping) Keep(fetched io.ReaderAt, size int64, _ *osfingerprint.OSInfo, from dataset.Place, kept io.Writer) error {
+	if k.gave != nil {
+		*k.gave = from
+	}
 	if k.keep < 0 {
 		return errors.New("not what the source publishes")
 	}
 	_, err := io.Copy(kept, io.NewSectionReader(fetched, 0, min(size, int64(k.keep))))
 	return err
+}
+
+// What a dataset keeps from is given the place its download came from, as
+// the fetch found it, which is also the place the manifest records.
+func TestKeepIsGivenWhereTheDownloadCameFrom(t *testing.T) {
+	var gave dataset.Place
+	d := keeping{testDataset: served, keep: len(content), gave: &gave}
+	s, _ := stores(t)
+	from := dataset.Place{URL: "https://archive.example/wanted", Standing: "from the archive"}
+	fetch := func(_ context.Context, _ dataset.Dataset, w io.Writer) (dataset.Place, error) {
+		_, err := io.WriteString(w, content+"more")
+		return from, err
+	}
+	outcomes, err := s.Refresh(context.Background(), fetch, []dataset.Dataset{d}, &osfingerprint.OSInfo{}, now)
+	if err != nil || len(outcomes) != 1 || outcomes[0].Result != Installed {
+		t.Fatalf("outcomes %+v, %v", outcomes, err)
+	}
+	if gave != from {
+		t.Errorf("Keep was given %+v, want %+v", gave, from)
+	}
 }
 
 // A dataset that keeps less than its origin serves is fetched up to the

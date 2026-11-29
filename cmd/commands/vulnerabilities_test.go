@@ -510,7 +510,7 @@ func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 		t.Fatalf("%s keeps what it fetches whole", guide.ID())
 	}
 	var kept bytes.Buffer
-	if err := keeper.Keep(strings.NewReader(guidePage), int64(len(guidePage)), windows11, &kept); err != nil {
+	if err := keeper.Keep(strings.NewReader(guidePage), int64(len(guidePage)), windows11, guide.Origin(windows11).Places()[0], &kept); err != nil {
 		t.Fatal(err)
 	}
 	s := store.At(filepath.Join(t.TempDir(), "store"))

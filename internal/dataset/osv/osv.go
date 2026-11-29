@@ -174,7 +174,7 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 // release that is not in that form refuses the dump, naming it, so nothing
 // is kept from a dump that would not pass whole. A dump with no record of the
 // release is refused, naming the releases it holds.
-func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, kept io.Writer) error {
+func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
 	rel, err := d.releaseOf(host)
 	if err != nil {
 		return err

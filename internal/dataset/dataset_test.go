@@ -178,7 +178,7 @@ type testKeeper struct{ testDataset }
 
 func (testKeeper) FetchMaxBytes() int64 { return 4 << 10 }
 
-func (testKeeper) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, io.Writer) error { return nil }
+func (testKeeper) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, Place, io.Writer) error { return nil }
 
 // A dataset's fetch limit is its own limit unless it keeps less than its
 // origin serves, and then the limit it states for the origin's file.
