@@ -287,7 +287,7 @@ func WriteText(w io.Writer, v View) error {
 		}
 	}
 	for _, s := range v.Systems {
-		ew.Printf("%s\n", render.HostText(systemLine(v, s)))
+		ew.Printf("%s\n", render.HostText("The system, "+s.Name+" "+s.Installed+": "+v.SystemFound(s)))
 	}
 	c := v.Counts
 	if c.Packages > 0 || len(v.Systems) == 0 {
@@ -309,8 +309,8 @@ func WriteText(w io.Writer, v View) error {
 			}
 		}
 	}
-	writeListed(ew, v, StatusTracked, "Tracking bugs open", "a bug says a vulnerability is tracked against a package, not that the package is affected", c.Tracked, c.PackagesWithTracked)
-	writeListed(ew, v, StatusUnversioned, "No fixed version stated", "the source names a fix and no version that carries it, which does not say whether it is installed", c.Unversioned, c.PackagesWithUnversioned)
+	writeListed(ew, v, StatusTracked, "Tracking bugs open", "a bug says a vulnerability is tracked against a package, not that the package is affected", c.Tracked)
+	writeListed(ew, v, StatusUnversioned, "No fixed version stated", "the source names a fix and no version that carries it, which does not say whether it is installed", c.Unversioned)
 	if len(v.NotMatched) > 0 {
 		ew.Printf("\nNot matched:\n")
 		for _, n := range v.NotMatched {
@@ -321,10 +321,10 @@ func WriteText(w io.Writer, v View) error {
 	return ew.Err()
 }
 
-// systemLine is a unit of the host's system on the line the text report gives
-// it: what was found in it, or that nothing was, which does not say it has
-// nothing.
-func systemLine(v View, s System) string {
+// SystemFound is what the match found in s, a unit of the host's system, as
+// every view states it: the count of each status found, or that nothing was,
+// which does not say it has nothing.
+func (v View) SystemFound(s System) string {
 	for _, pkg := range v.Packages {
 		if pkg.System && pkg.Package == s.Name && pkg.Installed == s.Installed {
 			c := pkg.Tally()
@@ -332,10 +332,10 @@ func systemLine(v View, s System) string {
 				render.Count(c.Fixable, "vulnerability", "vulnerabilities") + " with a fix available",
 				render.Count(c.Unfixed, "unfixed", "unfixed"),
 			}, claimedParts(c.Tracked, c.Unversioned)...)
-			return fmt.Sprintf("The system, %s %s: %s", s.Name, s.Installed, strings.Join(found, ", "))
+			return strings.Join(found, ", ")
 		}
 	}
-	return fmt.Sprintf("The system, %s %s: no vulnerability matched; this does not say it has none", s.Name, s.Installed)
+	return "no vulnerability matched; this does not say it has none"
 }
 
 // Summary is the match on one line, as a run's account of its modules states
@@ -372,19 +372,43 @@ func claimedParts(tracked, unversioned int) []string {
 	return parts
 }
 
-// writeListed writes each vulnerability of v with status, under its title
-// and what the status says, with the records that name it.
-func writeListed(ew *render.ErrWriter, v View, status, title, says string, count, packages int) {
+// writeListed writes each vulnerability of v with status, count of them,
+// under its title, the units they are in, and what the status says, with the
+// records that name it.
+func writeListed(ew *render.ErrWriter, v View, status, title, says string, count int) {
 	if count == 0 {
 		return
 	}
 	ew.Printf("\n%s\n", render.HostText(fmt.Sprintf("%s, %s in %s; %s:",
-		title, render.Count(count, "vulnerability", "vulnerabilities"), render.Count(packages, "package", "packages"), says)))
+		title, render.Count(count, "vulnerability", "vulnerabilities"), unitsOf(v, status), says)))
 	for _, l := range v.InOrder() {
 		if found := l.Vulnerability; found.Status == status {
 			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s, %s", found.ID, l.Package.Package, l.Package.Installed, strings.Join(found.Records, ", "))))
 		}
 	}
+}
+
+// unitsOf names the units v has vulnerabilities of status in: the packages,
+// counted, the host's system, or both.
+func unitsOf(v View, status string) string {
+	packages, system := 0, false
+	for _, pkg := range v.Packages {
+		if !slices.ContainsFunc(pkg.Vulnerabilities, func(found Vulnerability) bool { return found.Status == status }) {
+			continue
+		}
+		if pkg.System {
+			system = true
+		} else {
+			packages++
+		}
+	}
+	switch {
+	case system && packages == 0:
+		return "the system"
+	case system:
+		return render.Count(packages, "package", "packages") + " and the system"
+	}
+	return render.Count(packages, "package", "packages")
 }
 
 // Listed is one vulnerability of an affected package.

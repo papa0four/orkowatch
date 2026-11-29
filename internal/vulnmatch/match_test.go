@@ -353,6 +353,49 @@ func TestWriteTextSystem(t *testing.T) {
 	}
 }
 
+// What the match found in a unit of the host's system is one sentence every
+// view states, and a section that lists vulnerabilities of one status names
+// the units they are in: the packages counted, the system, or both.
+func TestListedUnits(t *testing.T) {
+	const windows = "Microsoft Windows 11 Home"
+	unversioned := func(id string) Vulnerability {
+		return Vulnerability{ID: id, Status: StatusUnversioned, Records: []string{"KB5132043"}}
+	}
+	system := PackageMatches{Package: windows, Installed: "10.0.26300.10075", System: true, Vulnerabilities: []Vulnerability{unversioned("CVE-2026-1")}}
+	pkg := func(name string) PackageMatches {
+		return PackageMatches{Package: name, Installed: "1.0", Vulnerabilities: []Vulnerability{unversioned("CVE-2026-2")}}
+	}
+	use := dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows", Version: "10.0.26300 x64 client", DataDate: "2026-11-10", State: dataset.StateCurrent}}
+	for name, tt := range map[string]struct {
+		packages []PackageMatches
+		want     string
+	}{
+		"the system":               {[]PackageMatches{system}, "No fixed version stated, 1 vulnerability in the system;"},
+		"packages":                 {[]PackageMatches{pkg("a"), pkg("b")}, "No fixed version stated, 2 vulnerabilities in 2 packages;"},
+		"a package and the system": {[]PackageMatches{system, pkg("a")}, "No fixed version stated, 2 vulnerabilities in 1 package and the system;"},
+		"beside another status": {[]PackageMatches{pkg("a"), {Package: "b", Installed: "2.0", Vulnerabilities: []Vulnerability{{ID: "CVE-2026-3", Status: StatusFixAvailable, Fixed: "2.1"}}}},
+			"No fixed version stated, 1 vulnerability in 1 package;"},
+	} {
+		v := View{Use: use, Order: "windows", Systems: []System{{Name: windows, Installed: "10.0.26300.10075"}}, Packages: tt.packages}
+		v.count()
+		var b strings.Builder
+		if err := WriteText(&b, v); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), tt.want) {
+			t.Errorf("%s: the text lacks %q:\n%s", name, tt.want, b.String())
+		}
+	}
+	v := View{Use: use, Order: "windows", Systems: []System{{Name: windows, Installed: "10.0.26300.10075"}}, Packages: []PackageMatches{system}}
+	v.count()
+	if got := v.SystemFound(v.Systems[0]); got != "0 vulnerabilities with a fix available, 0 unfixed, 1 with no fixed version stated" {
+		t.Errorf("found in the system: %q", got)
+	}
+	if got := v.SystemFound(System{Name: windows, Installed: "10.0.26300.9711"}); got != "no vulnerability matched; this does not say it has none" {
+		t.Errorf("found in a unit not matched: %q", got)
+	}
+}
+
 // catalog is a catalog of known-exploited vulnerabilities listing the
 // identifiers it holds.
 type catalog map[string]kev.Entry
