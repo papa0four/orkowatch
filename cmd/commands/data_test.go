@@ -325,6 +325,21 @@ func TestDataStatusRefusesAnOpenStore(t *testing.T) {
 	}
 }
 
+// The help of owatch data names every dataset owatch knows by its name, OSV's
+// by the first of them and the others, so a dataset added is named there.
+func TestDataHelpNamesEveryDataset(t *testing.T) {
+	help := dataCommand(&dataCmd{}).Long
+	for _, k := range held.Known() {
+		name := "(" + k.ID() + ")"
+		if strings.HasPrefix(k.ID(), "osv-") {
+			name = "(osv-almalinux and the others)"
+		}
+		if !strings.Contains(help, name) {
+			t.Errorf("the help of owatch data does not name %s", name)
+		}
+	}
+}
+
 // matchedHosts are a host of each system owatch matches.
 var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "almalinux", PlatformVersion: "9.4"},

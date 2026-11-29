@@ -95,8 +95,11 @@ Rocky Linux, and Ubuntu (osv-almalinux and the others), of which a host holds
 its own distribution's; on Fedora the updateinfo of the host's release
 (fedora-updates), the file dnf reads, and the release's open security tracking
 bugs in Red Hat Bugzilla (fedora-tracking-bugs), about 320 requests a refresh,
-which one asks about first; and on FreeBSD the FreeBSD project's VuXML
-(vuxml), the document pkg audit reads, kept as it is fetched. OSV publishes
+which one asks about first; on FreeBSD the FreeBSD project's VuXML
+(vuxml), the document pkg audit reads, kept as it is fetched; and on Windows
+Microsoft's Security Update Guide (msrc-windows), of which owatch keeps the
+vulnerabilities of the host's own product, by its build, architecture, and
+installation type, with the updates that fix each. OSV publishes
 every release of a distribution in one file, and owatch keeps the records of
 the host's release alone; of the updateinfo, owatch keeps the release's
 security updates alone; and status shows which release that is. A Fedora

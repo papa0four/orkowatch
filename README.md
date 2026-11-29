@@ -29,13 +29,17 @@ and open an issue against this doc.
   and find nothing on a localized Windows; and files owned by a SID that no
   longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
   audit checks are not affected.
-- **CVE matching covers six distributions' packages and FreeBSD's.**
+- **CVE matching covers six distributions' packages, FreeBSD's, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
   Alpine, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, and Ubuntu
   against the dataset held for the host, OSV's for a distribution, the
-  release's updateinfo on Fedora, and VuXML on FreeBSD,
-  shown in the results browser's Vulnerabilities tab. The operating
-  system and kernel as such are not matched. A finding names no CVE of its own;
+  release's updateinfo on Fedora, and VuXML on FreeBSD, and on Windows the
+  system's build against Microsoft's Security Update Guide,
+  shown in the results browser's Vulnerabilities tab. Applications installed
+  on Windows are not matched, and on the other systems the operating
+  system and kernel as such are not matched. Windows states no hotpatch
+  enrollment a program running unelevated can read, so a hotpatched host can
+  be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
   catalog are of its weakness class.
   There is no `--enrich` flag; passing it fails as an unknown flag.
@@ -172,13 +176,17 @@ version, not its port's origin. Each record's ranges are evaluated as the OSV sc
 states, in the distribution's own version order; a Fedora update affects each binary
 package it ships before the build it ships, in RPM's order, as dnf judges its
 advisories; and VuXML's ranges are evaluated as `pkg audit` evaluates them, in pkg's
-version order. For each CVE and package:
+version order. On Windows the unit matched is the system at its build, as
+`10.0.26100.9974`, not a package: a build at or above the build of any ordinary
+update that fixes a CVE has the fix, in the order of the build's four numbers. For
+each CVE and package:
 
 | Result | Meaning |
 |---|---|
 | Fix available | The installed version is below the lowest version any record gives as fixing it |
 | Unfixed | The installed version is in an affected range and no record gives a fixed version |
 | Tracking bug open | A tracking bug tracks the vulnerability against the package's source, and no record gives a fix the installed version is below or has reached; the bug does not say the package is affected |
+| No fixed version stated | The source names an update that fixes the vulnerability and no build the host's can be compared with, as a hotpatch or a servicing stack update; this does not say whether it is installed |
 | Not matched | The versions cannot be compared, or the package is a module build and the records give fixes for several module streams without saying which is its |
 | Not covered | No record names the package; this is not a statement that it is clean |
 
@@ -191,7 +199,7 @@ Each vulnerability has a severity, and says what it rests on:
 | Basis | Where | Severity |
 |---|---|---|
 | Ubuntu priority | Ubuntu | The priority its records state: critical, high, medium, low, or negligible |
-| Advisory rating | AlmaLinux, Rocky Linux | The rating the advisory's title opens with: Critical, Important, Moderate, or Low. It is the advisory's, so every CVE the advisory names carries it |
+| Advisory rating | AlmaLinux, Rocky Linux, Windows | The rating the advisory's title opens with: Critical, Important, Moderate, or Low, or, on Windows, the severity Microsoft states. It is the advisory's, so every CVE the advisory names carries it |
 | CVSS base score | Where the records state neither, as on Red Hat and Alpine | The CVSS band (critical, high, medium, low) of the highest base score among the vectors the records give, computed from the vector and shown with its version and score |
 
 The label shown is the source's own word. For filtering and ordering, Important is
@@ -600,6 +608,7 @@ gives for it:
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
 | `kev` | CISA's Known Exploited Vulnerabilities catalog | `www.cisa.gov` | Every host | CC0 1.0 |
+| `msrc-windows` | Microsoft's Security Update Guide for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
@@ -666,6 +675,18 @@ such as `3.5.*,1`, is ordered as pkg orders it. VuXML states no severity, so non
 stated for its matches. Its license, which owatch's notices reproduce, asks that any
 copy keep its copyright notice and conditions.
 
+Microsoft's Security Update Guide lists, for each Windows product, the CVEs and
+advisories that affect it and the updates that fix each. `refresh` asks it for the
+rows of the host's own product alone, found by its base build, architecture, and
+installation type (client, server, or Server Core), 1,000 rows a request: 3 requests
+and 2.7 MiB for Windows 11 26H2 on 2026-11-28, kept as 15 KiB. `status` shows its
+version as the product, as `10.0.26300 x64 client`, and its note names the product
+as Microsoft does. Each update is a record named by its KB. A hotpatch's build and a
+servicing stack update's are kept and not compared, since the build Windows reports
+moves only with ordinary updates; a CVE or advisory Microsoft names no update for is
+counted in the note and not matched. Microsoft states no license for the data;
+owatch keeps facts of each vulnerability alone.
+
 EPSS scores are from FIRST, https://www.first.org/epss, and are generated by
 Empirical Security. FIRST publishes them free of charge, names no license, and
 asks for attribution where they are used.
@@ -726,9 +747,10 @@ the host needs, the check, and the install are each named as they run; on a
 terminal the line is rewritten in place, and anywhere else each step gets a line
 as it begins and as it ends. `import` names its check and install the same way.
 `--for` names another
-host by the `Target` line `owatch osinfo` prints there, `os/platform/version/architecture`,
+host by the `Target` line `owatch osinfo` prints there, `os/platform/version/architecture`
+and on Windows the installation type,
 copied as printed and quoted when it holds a space, as on Windows. A target an
-earlier owatch printed, without the architecture, still reads. It needs
+earlier owatch printed, without the architecture or the installation type, still reads. It needs
 `--to`. `refresh` never runs as root or from an elevated terminal, and no flag
 changes that: a host whose only account is root imports datasets fetched
 elsewhere.
