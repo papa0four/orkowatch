@@ -272,8 +272,12 @@ func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo) (
 		}
 		if !p.stated {
 			// The server did not say, so the most its file may hold is
-			// what a fetch could read.
-			p.size = dataset.FetchLimit(w)
+			// what a fetch could read: what its place may serve, or what
+			// the dataset's origin may when it could not be located.
+			p.size = src.Limit
+			if err != nil {
+				p.size = dataset.FetchLimit(w)
+			}
 		}
 		p.allowed = f.TimeLimit(p.size)
 		plan.datasets = append(plan.datasets, p)

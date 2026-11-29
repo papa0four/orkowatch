@@ -69,7 +69,7 @@ func (o *origin) at(path string) dataset.Dataset {
 // finds an origin with no index.
 func fetchDirect(c *Client, d dataset.Dataset, w io.Writer) error {
 	o := d.Origin(nil)
-	return c.Fetch(context.Background(), d, Source{Origin: o, URL: o.URL}, w)
+	return c.Fetch(context.Background(), d, Source{Origin: o, URL: o.URL, Limit: dataset.FetchLimit(d)}, w)
 }
 
 // received returns the requests the origin has been sent.
@@ -394,6 +394,59 @@ func TestAPlaceStatesItsOwnPages(t *testing.T) {
 	}
 	if asked := len(o.received()) - before; asked != 0 {
 		t.Errorf("the server was asked %d times for an origin refused as stated", asked)
+	}
+}
+
+// A place that states its own limit is held to it: its pages together, the
+// size an index there gives, and what a plain address there may send, each
+// within it, where the origin's own place is held to the dataset's. A place
+// that states a limit below none or above what the dataset's origin may serve
+// is refused before anything is asked.
+func TestAPlaceStatesItsOwnLimit(t *testing.T) {
+	page := strings.Repeat("x", 600)
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":  status(http.StatusGone),
+		"/open":  send(t, "d/1", true),
+		"/docs":  send(t, "d/1,d/2", true),
+		"/d/1":   send(t, page, true),
+		"/d/2":   send(t, page, true),
+		"/index": send(t, fmt.Sprintf("file %s %d", sumOf(datasettest.Content), len(datasettest.Content)), true),
+		"/file":  send(t, datasettest.Content, true),
+	})
+	docs := dataset.Place{URL: o.URL + "/docs", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing}, MaxBytes: 1000}
+	d := o.paged("/list", 10)
+	d.From.Elsewhere = []dataset.Place{docs}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil || src.Size != 1000 || src.Limit != 1000 || src.Stated {
+		t.Fatalf("a place limited to 1000 bytes located %+v, %v", src, err)
+	}
+	if err := o.client.Fetch(context.Background(), d, src, io.Discard); !refused(err, "of the 1000") {
+		t.Errorf("two pages of 600 bytes at a place of 1000 gave %v, want them refused", err)
+	}
+	if src, err := o.client.Locate(context.Background(), o.paged("/open", 10), nil); err != nil || src.Size != datasettest.MaxBytes || src.Limit != datasettest.MaxBytes {
+		t.Errorf("the origin's own place located %+v, %v, want the dataset's limit", src, err)
+	}
+
+	indexed := o.indexed("/list", "/index")
+	indexed.From.Elsewhere[0].MaxBytes = 5
+	if _, err := o.client.Locate(context.Background(), indexed, nil); !refused(err, "may serve 1 to 5") {
+		t.Errorf("an index giving more than its place may hold gave %v", err)
+	}
+	plain := datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + "/list", Elsewhere: []dataset.Place{{URL: o.URL + "/file", MaxBytes: 100}}}}
+	if src, err := o.client.Locate(context.Background(), plain, nil); err != nil || src.Limit != 100 {
+		t.Errorf("a plain address at a place of 100 bytes located %+v, %v", src, err)
+	}
+
+	for _, limit := range []int64{-1, datasettest.MaxBytes + 1} {
+		over := o.paged("/list", 10)
+		over.From.Elsewhere = []dataset.Place{{URL: o.URL + "/docs", MaxBytes: limit}}
+		before := len(o.received())
+		if _, err := o.client.Locate(context.Background(), over, nil); !refused(err, fmt.Sprintf("may hold %d bytes, where its origin may serve 1 to %d", limit, datasettest.MaxBytes)) {
+			t.Errorf("a place of %d bytes gave %v", limit, err)
+		}
+		if asked := len(o.received()) - before; asked != 0 {
+			t.Errorf("a place of %d bytes: the server was asked %d times", limit, asked)
+		}
 	}
 }
 

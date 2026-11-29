@@ -87,11 +87,15 @@ type Gate struct {
 // the manifest of a copy fetched from it records and every report shows. A
 // place with nothing to say has no standing. Pages, when set, is how the data
 // is found in pages there in place of the origin's, as a source that
-// publishes the same facts in another form lists them its own way.
+// publishes the same facts in another form lists them its own way. MaxBytes,
+// when set, is the most the data there may hold, less than the dataset's
+// origin may serve, as the same facts take less room in one form than
+// another.
 type Place struct {
 	URL      string
 	Standing string
 	Pages    *Pages
+	MaxBytes int64
 }
 
 // Location is where an index places the data: its address, the SHA-256 the
@@ -115,6 +119,15 @@ func (o Origin) PagesAt(place Place) *Pages {
 		return place.Pages
 	}
 	return o.Pages
+}
+
+// Limit is the most the data at p may hold for d: what p states, or the most
+// d's origin may serve when it states none.
+func (p Place) Limit(d Dataset) int64 {
+	if p.MaxBytes > 0 {
+		return p.MaxBytes
+	}
+	return FetchLimit(d)
 }
 
 // Hosts returns the hosts a fetch of the data may reach: those of its places

@@ -22,12 +22,14 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
 
-// served stands in for the datasets' origins: the size each states, the
+// served stands in for the datasets' origins: the size each states, the most
+// its place may serve when that is less than its dataset's limit, the
 // address each is found at when it is not its origin's own, or the error
 // locating it gives; what each sends; and a record of which were located and
 // which fetched, and from where.
 type served struct {
 	sizes      map[string]int64
+	limits     map[string]int64
 	pages      map[string]int
 	addresses  map[string]string
 	standings  map[string]string
@@ -49,7 +51,11 @@ func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 		address = origin.URL
 	}
 	size, stated := s.sizes[d.ID()]
-	src := fetch.Source{Origin: origin, URL: address, Standing: s.standings[d.ID()], Size: size, Stated: stated}
+	limit, ok := s.limits[d.ID()]
+	if !ok {
+		limit = dataset.FetchLimit(d)
+	}
+	src := fetch.Source{Origin: origin, URL: address, Standing: s.standings[d.ID()], Size: size, Stated: stated, Limit: limit}
 	for i := range s.pages[d.ID()] {
 		src.Pages = append(src.Pages, fmt.Sprintf("%s?page=%d", address, i))
 	}
@@ -256,6 +262,21 @@ func TestDataRefreshRefusesElevated(t *testing.T) {
 	}
 	if len(origins.fetched) != 0 || holds(s.Root(), "wanted") {
 		t.Errorf("an elevated refresh fetched %q", origins.fetched)
+	}
+}
+
+// A dataset whose size is not stated is planned at the most its place may
+// serve, which a place may state below the dataset's limit.
+func TestPlanRefreshTakesThePlacesLimit(t *testing.T) {
+	d, _, origins := refreshing(t, false, "")
+	delete(origins.sizes, "wanted")
+	origins.limits = map[string]int64{"wanted": 512}
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu"})
+	if err != nil || len(plan.datasets) != 1 {
+		t.Fatalf("plan %+v, %v", plan, err)
+	}
+	if p := plan.datasets[0]; p.stated || p.size != 512 || p.String() != "wanted: up to 512 B from https://data.example/wanted, allowed 10m0s" {
+		t.Errorf("planned as %+v, %q", p, p.String())
 	}
 }
 

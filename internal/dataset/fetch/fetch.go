@@ -164,9 +164,9 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 // Source is where the data of a dataset is fetched from for one host: the
 // origin it was located through, the data's address, the standing of the
 // place it was found at, the SHA-256 the origin's index states for it, empty
-// when the origin has no index, and its size when Stated. For an origin with
-// pages, URL is the listing and Pages the addresses it named, fetched in
-// order.
+// when the origin has no index, its size when Stated, and the most the place
+// may serve, which a fetch reads no more than. For an origin with pages, URL
+// is the listing and Pages the addresses it named, fetched in order.
 type Source struct {
 	Origin   dataset.Origin
 	URL      string
@@ -174,6 +174,7 @@ type Source struct {
 	SHA256   string
 	Size     int64
 	Stated   bool
+	Limit    int64
 	Pages    []string
 }
 
@@ -211,12 +212,16 @@ func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerpr
 
 // checkWays refuses an origin whose index, or whose pages at any of its
 // places, cannot be read as stated: an index with pages, and an index, pages,
-// or a gate without what reading it needs.
+// or a gate without what reading it needs, and a place that may hold more
+// than the origin may serve.
 func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 	if origin.Index != nil && (origin.Index.MaxBytes <= 0 || origin.Index.Locate == nil) {
 		return lasting("%s states an index without its limit and reader", d.ID())
 	}
 	for _, place := range origin.Places() {
+		if place.MaxBytes < 0 || place.MaxBytes > dataset.FetchLimit(d) {
+			return lasting("%s states that %s may hold %d bytes, where its origin may serve 1 to %d", d.ID(), place.URL, place.MaxBytes, dataset.FetchLimit(d))
+		}
 		switch pages := origin.PagesAt(place); {
 		case pages == nil:
 		case origin.Index != nil:
@@ -234,7 +239,7 @@ func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 // the pages it states or the origin's, the source taking the place's
 // standing.
 func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset.Origin, place dataset.Place) (src Source, err error) {
-	pages := origin.PagesAt(place)
+	pages, limit := origin.PagesAt(place), place.Limit(d)
 	method := http.MethodHead
 	if origin.Index != nil || pages != nil {
 		method = http.MethodGet
@@ -242,7 +247,7 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 	if pages != nil && pages.Gate != nil {
 		standing, err := c.readGate(ctx, origin, pages.Gate)
 		if err != nil || standing != "" {
-			return Source{Origin: origin, URL: place.URL, Standing: standing, Size: dataset.FetchLimit(d), Pages: []string{pages.Gate.URL}}, err
+			return Source{Origin: origin, URL: place.URL, Standing: standing, Size: limit, Limit: limit, Pages: []string{pages.Gate.URL}}, err
 		}
 	}
 	resp, err := c.do(ctx, method, origin, place.URL)
@@ -252,11 +257,11 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	switch {
 	case origin.Index != nil:
-		src, err = c.readIndex(ctx, d, origin, place.URL, resp.Body)
+		src, err = c.readIndex(ctx, d, origin, place, resp.Body)
 	case pages != nil:
-		src, err = c.readListing(ctx, d, origin, pages, place.URL, resp.Body)
+		src, err = c.readListing(ctx, d, origin, pages, place, resp.Body)
 	default:
-		return Source{Origin: origin, URL: place.URL, Standing: place.Standing, Size: resp.ContentLength, Stated: resp.ContentLength >= 0}, nil
+		return Source{Origin: origin, URL: place.URL, Standing: place.Standing, Size: resp.ContentLength, Stated: resp.ContentLength >= 0, Limit: limit}, nil
 	}
 	src.Standing = place.Standing
 	return src, err
@@ -298,67 +303,69 @@ func (c *Client) readGate(ctx context.Context, origin dataset.Origin, gate *data
 }
 
 // readIndex reads the index at place from body for where the data of d is.
-func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin dataset.Origin, place string, body io.Reader) (Source, error) {
-	index, at, err := readLimited(ctx, body, origin.Index.MaxBytes, place, "index")
+func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin dataset.Origin, place dataset.Place, body io.Reader) (Source, error) {
+	index, at, err := readLimited(ctx, body, origin.Index.MaxBytes, place.URL, "index")
 	if err != nil {
 		return Source{}, err
 	}
 	loc, err := origin.Index.Locate(bytes.NewReader(index), at)
 	if err != nil {
-		return Source{}, lasting("the index at %s: %w", place, err)
+		return Source{}, lasting("the index at %s: %w", place.URL, err)
 	}
 	return located(d, origin, place, loc)
 }
 
 // readListing reads the listing at place from body by how, for the pages the
 // data of d is in, each held to origin, no more than it may name. The size is
-// not stated: the most the dataset's origin may serve is what the pages may
-// hold together.
-func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place string, body io.Reader) (Source, error) {
-	listing, at, err := readLimited(ctx, body, how.MaxBytes, place, "listing")
+// not stated: the most its place may serve is what the pages may hold
+// together.
+func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, body io.Reader) (Source, error) {
+	listing, at, err := readLimited(ctx, body, how.MaxBytes, place.URL, "listing")
 	if err != nil {
 		return Source{}, err
 	}
 	pages, err := how.List(bytes.NewReader(listing), at)
 	switch {
 	case err != nil:
-		return Source{}, lasting("the listing at %s: %w", place, err)
+		return Source{}, lasting("the listing at %s: %w", place.URL, err)
 	case len(pages) > how.MaxPages:
-		return Source{}, lasting("the listing at %s names %d pages, more than the %d %s may take", place, len(pages), how.MaxPages, d.ID())
+		return Source{}, lasting("the listing at %s names %d pages, more than the %d %s may take", place.URL, len(pages), how.MaxPages, d.ID())
 	}
 	for _, page := range pages {
 		u, err := url.Parse(page)
 		if err != nil {
-			return Source{}, lasting("the listing at %s names %q, which is not an address", place, dataset.Printable(page))
+			return Source{}, lasting("the listing at %s names %q, which is not an address", place.URL, dataset.Printable(page))
 		}
 		if err := origin.Allows(u); err != nil {
-			return Source{}, lasting("the listing at %s names a page that is refused: %w", place, err)
+			return Source{}, lasting("the listing at %s names a page that is refused: %w", place.URL, err)
 		}
 	}
 	if how.Gate != nil {
 		pages = append([]string{how.Gate.URL}, pages...)
 	}
-	return Source{Origin: origin, URL: place, Size: dataset.FetchLimit(d), Pages: pages}, nil
+	limit := place.Limit(d)
+	return Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Pages: pages}, nil
 }
 
 // located is the source an index at place gives, held to origin: an address
-// the origin allows, a SHA-256 written in full, and a size the dataset's
-// origin may serve.
-func located(d dataset.Dataset, origin dataset.Origin, place string, loc dataset.Location) (Source, error) {
+// the origin allows, a SHA-256 written in full, and a size its place may
+// serve.
+func located(d dataset.Dataset, origin dataset.Origin, place dataset.Place, loc dataset.Location) (Source, error) {
 	u, err := url.Parse(loc.URL)
 	if err != nil {
-		return Source{}, lasting("the index at %s gives %q, which is not an address", place, loc.URL)
+		return Source{}, lasting("the index at %s gives %q, which is not an address", place.URL, loc.URL)
 	}
 	if err := origin.Allows(u); err != nil {
-		return Source{}, lasting("the index at %s gives an address that is refused: %w", place, err)
+		return Source{}, lasting("the index at %s gives an address that is refused: %w", place.URL, err)
 	}
 	if !sumPattern.MatchString(loc.SHA256) {
-		return Source{}, lasting("the index at %s gives no SHA-256 for %s", place, u.Redacted())
+		return Source{}, lasting("the index at %s gives no SHA-256 for %s", place.URL, u.Redacted())
 	}
-	if limit := dataset.FetchLimit(d); loc.Size <= 0 || loc.Size > limit {
-		return Source{}, lasting("the index at %s gives %s as %d bytes, where the dataset's origin may serve 1 to %d", place, u.Redacted(), loc.Size, limit)
+	limit := place.Limit(d)
+	if loc.Size <= 0 || loc.Size > limit {
+		return Source{}, lasting("the index at %s gives %s as %d bytes, where the dataset's origin may serve 1 to %d", place.URL, u.Redacted(), loc.Size, limit)
 	}
-	return Source{Origin: origin, URL: loc.URL, SHA256: loc.SHA256, Size: loc.Size, Stated: true}, nil
+	return Source{Origin: origin, URL: loc.URL, SHA256: loc.SHA256, Size: loc.Size, Stated: true, Limit: limit}, nil
 }
 
 // pagesInFlight is the most pages of one fetch asked for or held at once.
@@ -402,7 +409,7 @@ func (d *drawing) Read(p []byte) (int, error) {
 }
 
 // Fetch writes the data of d to w from src, where Locate found it. It reads
-// at most what d's origin may serve, and refuses data whose checksum is not
+// at most what src's place may serve, and refuses data whose checksum is not
 // the one src's index states. Each download is allowed the time its stated
 // size needs, or the most it may serve when the server does not say, and is
 // ended when it receives nothing for the stall time. A source in pages has
@@ -410,7 +417,7 @@ func (d *drawing) Read(p []byte) (int, error) {
 // in the order its listing gave them; a page that cannot be fetched ends the
 // fetch.
 func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, w io.Writer) error {
-	left := newBudget(dataset.FetchLimit(d))
+	left := newBudget(src.Limit)
 	if len(src.Pages) == 0 {
 		return c.fetchOne(ctx, src, src.URL, left, w)
 	}
