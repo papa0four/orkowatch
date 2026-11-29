@@ -395,7 +395,8 @@ func (g *gathered) add(r row) error {
 // were left out, or not ok when its identifier is neither a CVE nor an
 // advisory. A fixed build is kept on the product's own base with its update
 // revision, since the guide names some by a release that shares the
-// product's updates, as 10.0.22621.5335 for Windows 11 23H2.
+// product's updates, as 10.0.22621.5335 for Windows 11 23H2. An update whose
+// build is left out is kept without one, since the guide named it.
 func (r row) kept(base string) (kept, int, bool, error) {
 	if !dataset.ValidCVE(r.CVE) && !advisoryPattern.MatchString(r.CVE) {
 		return kept{}, 0, false, nil
@@ -411,7 +412,6 @@ func (r row) kept(base string) (kept, int, bool, error) {
 			build, ok := onBase(a.Build, base)
 			if !ok {
 				left++
-				continue
 			}
 			f.Build = build
 		}
@@ -528,30 +528,23 @@ func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts,
 // update's are kept and not compared: an ordinary build can fall between a
 // vulnerability's hotpatch fix and its ordinary fix, and a servicing stack
 // update does not move the build. One with no ordinary fixed build is a fix
-// named with no version. The data's date is the newest change, its version
-// the release, and its note the product the guide named and what was left
-// out of it.
+// named with no version, and one the guide names no update for, as an
+// advisory that is not a vulnerability, is checked, counted in the note, and
+// not given, since no build has or lacks it. The data's date is the newest
+// change, its version the release, and its note the product the guide named
+// and what was left out of it.
 func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	p, err := productOf(host)
 	if err != nil {
 		return dataset.Facts{}, err
 	}
 	release := p.release()
-	stored, err := dataset.OpenGzipped(data, maxExpanded, "the kept guide data")
+	stored, dec, head, err := openKept(data, release)
 	if err != nil {
-		return dataset.Facts{}, fmt.Errorf("not the guide's data kept: %w", err)
-	}
-	dec := json.NewDecoder(stored)
-	dec.DisallowUnknownFields()
-	var head keptHeader
-	if err := dec.Decode(&head); err != nil {
-		return dataset.Facts{}, stored.Err(fmt.Errorf("not the guide's data kept: %w", err))
-	}
-	if err := head.check(release); err != nil {
 		return dataset.Facts{}, err
 	}
 	var newest time.Time
-	named := map[string]bool{}
+	named, unnamed := map[string]bool{}, 0
 	for i := range head.Records {
 		var k kept
 		if err := dec.Decode(&k); err != nil {
@@ -568,6 +561,10 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 		if modified.After(newest) {
 			newest = modified
 		}
+		if len(k.Fixes) == 0 {
+			unnamed++
+			continue
+		}
 		if each != nil {
 			if err := each(rec); err != nil {
 				return dataset.Facts{}, err
@@ -581,7 +578,24 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Date: newest, Version: release, Note: head.note()}, nil
+	return dataset.Facts{Date: newest, Version: release, Note: head.note(unnamed)}, nil
+}
+
+// openKept opens data as what Keep kept for release: the data, a decoder of
+// the vulnerabilities that follow its header, which admits no field Keep does
+// not write, and the header.
+func openKept(data io.Reader, release string) (*dataset.Gzipped, *json.Decoder, keptHeader, error) {
+	stored, err := dataset.OpenGzipped(data, maxExpanded, "the kept guide data")
+	if err != nil {
+		return nil, nil, keptHeader{}, fmt.Errorf("not the guide's data kept: %w", err)
+	}
+	dec := json.NewDecoder(stored)
+	dec.DisallowUnknownFields()
+	var head keptHeader
+	if err := dec.Decode(&head); err != nil {
+		return nil, nil, keptHeader{}, stored.Err(fmt.Errorf("not the guide's data kept: %w", err))
+	}
+	return stored, dec, head, head.check(release)
 }
 
 // record is the kept vulnerability as a record of system, after judging it
@@ -632,14 +646,18 @@ func (h keptHeader) check(release string) error {
 	return dataset.CheckText("the product", h.Product)
 }
 
-// note is the product the guide named, and what of its rows was left out.
-func (h keptHeader) note() string {
+// note is the product the guide named, what of its rows was left out, and
+// how many of its vulnerabilities, unnamed, it names no update for.
+func (h keptHeader) note(unnamed int) string {
 	note := h.Product
 	if h.LeftIDs > 0 {
 		note += fmt.Sprintf("; %d left out, their identifiers neither a CVE nor an advisory", h.LeftIDs)
 	}
 	if h.LeftBuilds > 0 {
 		note += fmt.Sprintf("; %d fixed builds left out, not four numbers", h.LeftBuilds)
+	}
+	if unnamed > 0 {
+		note += fmt.Sprintf("; %d not matched, the guide naming no update for them", unnamed)
 	}
 	return note
 }

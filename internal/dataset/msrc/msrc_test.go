@@ -246,10 +246,12 @@ func TestListingGivesThePages(t *testing.T) {
 // What is kept is each vulnerability of the product named by a CVE or an
 // advisory, with each update that fixes it; a row named by neither and a
 // fixed build that is not four numbers are left out and counted in the note.
-// An ordinary fix is a range below its build, and a vulnerability with none
-// is a fix named with no version. The data is dated by the latest change.
+// An ordinary fix is a range below its build, and a vulnerability with none,
+// its update's build left out among them, is a fix named with no version.
+// One the guide names no update for is counted in the note and gives no
+// record. The data is dated by the latest change.
 func TestKeepsTheProductsVulnerabilities(t *testing.T) {
-	fetched := pagesOf(t, 4, []row{
+	fetched := pagesOf(t, 5, []row{
 		testRow("a1", "CVE-2026-1001", 11,
 			update("5070001", "10.0.26300.10075", "Security Update"),
 			update("5070002", "10.0.26300.10070", "Security Hotpatch Update")),
@@ -257,13 +259,15 @@ func TestKeepsTheProductsVulnerabilities(t *testing.T) {
 	}, []row{
 		testRow("a3", "MS26-001", 12, update("5070001", "10.0.26300.10075", "Security Update")),
 		testRow("a4", "CVE-2026-1004", 12, update("5070003", "10.0.26300.\u200b10075", "Security Update")),
+		testRow("a5", "ADV260002", 12),
 	})
 	kept, err := keep(fetched, client)
 	if err != nil {
 		t.Fatal(err)
 	}
 	records, facts := recordsOf(t, kept, client)
-	wantNote := product26300 + "; 1 left out, their identifiers neither a CVE nor an advisory; 1 fixed builds left out, not four numbers"
+	wantNote := product26300 + "; 1 left out, their identifiers neither a CVE nor an advisory; 1 fixed builds left out, not four numbers" +
+		"; 1 not matched, the guide naming no update for them"
 	if facts.Version != "10.0.26300 x64 client" || !facts.Date.Equal(time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)) || facts.Note != wantNote {
 		t.Errorf("facts %+v", facts)
 	}
