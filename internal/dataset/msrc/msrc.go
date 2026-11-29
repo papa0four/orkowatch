@@ -169,7 +169,7 @@ func (Guide) AppliesTo(host *osfingerprint.OSInfo) bool {
 }
 
 // Gives is what the guide gives a run.
-func (Guide) Gives() string { return "the CVEs the host's Windows build is missing the fixes of" }
+func (Guide) Gives() string { return "matching of the host's Windows build" }
 
 // MaxBytes is the most what is kept may hold, compressed.
 func (Guide) MaxBytes() int64 { return maxKept }

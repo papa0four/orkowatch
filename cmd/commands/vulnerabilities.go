@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -26,11 +27,11 @@ type inventoryMatching struct {
 	coverage string
 }
 
-// coverage names the systems whose packages matching covers, as a match not
-// made and the help of owatch software name them: OSV's distributions,
-// Fedora, whose updates repository covers its packages, and FreeBSD, whose
-// packages VuXML covers.
-const coverage = "AlmaLinux, Alpine, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, and Ubuntu"
+// coverage names the systems matching covers, as a match not made and the
+// help of owatch software name them: OSV's distributions, Fedora, whose
+// updates repository covers its packages, FreeBSD, whose packages VuXML
+// covers, and Windows, whose build Microsoft's Security Update Guide covers.
+const coverage = "AlmaLinux, Alpine, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, Ubuntu, and Windows"
 
 // hostMatching is inventoryMatching that reads this host.
 func hostMatching() inventoryMatching {
@@ -90,7 +91,7 @@ func (m inventoryMatching) run(ctx context.Context, data *held.Run, host *osfing
 func (m inventoryMatching) recordSources(host *osfingerprint.OSInfo) ([]held.Source, *vulnmatch.View) {
 	sources := m.sources(host)
 	if len(sources) == 0 {
-		return nil, notDone("", fmt.Sprintf("no dataset owatch knows covers this host's packages; matching covers %s", m.coverage))
+		return nil, notDone("", m.uncovered())
 	}
 	for _, source := range sources[1:] {
 		if source.Manager() != sources[0].Manager() || source.Combining() != sources[0].Combining() {
@@ -98,6 +99,12 @@ func (m inventoryMatching) recordSources(host *osfingerprint.OSInfo) ([]held.Sou
 		}
 	}
 	return sources, nil
+}
+
+// uncovered is why no match is made of a host no dataset covers, which names
+// the systems matching covers.
+func (m inventoryMatching) uncovered() string {
+	return "no dataset owatch knows covers this host; matching covers " + m.coverage
 }
 
 // systemsOf is the units of host's system the sources name. A unit two
@@ -161,7 +168,7 @@ func (m inventoryMatching) source(host *osfingerprint.OSInfo) held.Source {
 func (m inventoryMatching) release(host *osfingerprint.OSInfo) (id, release string, err error) {
 	source := m.source(host)
 	if source == nil {
-		return "", "", fmt.Errorf("no dataset owatch knows covers this host's packages; matching covers %s", m.coverage)
+		return "", "", errors.New(m.uncovered())
 	}
 	release, err = source.Release(host)
 	return source.ID(), release, err

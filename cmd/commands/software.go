@@ -21,7 +21,9 @@ the packages are then matched against the host's dataset, which owatch data
 refresh fetches: OSV's data of the host's distribution, on Fedora the
 updateinfo of the host's release, the file dnf reads, with the release's open
 security tracking bugs, or on FreeBSD the FreeBSD project's VuXML, the document
-pkg audit reads. A tracking bug says a vulnerability is tracked against a
+pkg audit reads. On Windows it is the system's build that is matched, against
+Microsoft's Security Update Guide for the host's product, and not the
+applications installed. A tracking bug says a vulnerability is tracked against a
 package, not that the package is affected, and is shown as that. The report
 gains a
 Vulnerabilities section: each CVE that CISA's Known Exploited Vulnerabilities

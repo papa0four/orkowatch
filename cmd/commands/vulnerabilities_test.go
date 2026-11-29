@@ -277,17 +277,19 @@ func TestSoftwareModuleStatesTheMatch(t *testing.T) {
 	}
 }
 
-// A Fedora host's packages are matched against its release's updates, and a
-// FreeBSD host's against VuXML: each is a dataset owatch knows, a match of it
-// carries the release it reads, and the coverage a match not made names the
-// system among those matching covers.
-func TestMatchingCoversFedoraAndFreeBSD(t *testing.T) {
+// A Fedora host's packages are matched against its release's updates, a
+// FreeBSD host's against VuXML, and a Windows host's build against
+// Microsoft's Security Update Guide: each is a dataset owatch knows, a match
+// of it carries the release it reads, and the coverage a match not made names
+// the system among those matching covers.
+func TestMatchingCoversFedoraFreeBSDAndWindows(t *testing.T) {
 	for _, tt := range []struct {
 		host                 *osfingerprint.OSInfo
 		id, release, covered string
 	}{
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}, "fedora-updates", "Fedora 44", "Fedora"},
 		{&osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}, "vuxml", "FreeBSD ports", "FreeBSD"},
+		{windows11, "msrc-windows", "10.0.26300 x64 client", "Windows"},
 	} {
 		m := hostMatching()
 		if source := m.source(tt.host); source == nil || source.ID() != tt.id {
@@ -302,6 +304,28 @@ func TestMatchingCoversFedoraAndFreeBSD(t *testing.T) {
 		}
 		if !slices.ContainsFunc(held.Known(), func(d dataset.Dataset) bool { return d.ID() == tt.id }) {
 			t.Errorf("owatch does not know %s", tt.id)
+		}
+	}
+}
+
+// A host no dataset covers has no release to match, for the reason a match
+// not made of it gives, which names the systems matching covers; and the help
+// of owatch software names those systems, and that on Windows it is the
+// system's build that is matched.
+func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
+	m := hostMatching()
+	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
+	want := "no dataset owatch knows covers this host; matching covers " + coverage
+	if _, _, err := m.release(mac); err == nil || err.Error() != want {
+		t.Errorf("the release of a host not covered: %v", err)
+	}
+	if v := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), mac, nil); v.NotDone != want {
+		t.Errorf("the match of a host not covered: %q", v.NotDone)
+	}
+	help := strings.Join(strings.Fields(newSoftwareCmd().Long), " ")
+	for _, says := range []string{"On " + coverage + ", the packages are then matched", "On Windows it is the system's build that is matched, against Microsoft's Security Update Guide"} {
+		if !strings.Contains(help, says) {
+			t.Errorf("the help of owatch software does not say %q", says)
 		}
 	}
 }
@@ -420,6 +444,55 @@ func TestMatchingGivesTheSystem(t *testing.T) {
 	v := m.run(context.Background(), heldIn(s, records, one, two), debian, installed("3.0.11-1"))
 	if v.NotDone != "" || !slices.Equal(v.Systems, []vulnmatch.System{{Name: "debian", Installed: "12"}}) {
 		t.Errorf("systems %+v, not done %q", v.Systems, v.NotDone)
+	}
+}
+
+// windows11 is a Windows 11 host behind the update that fixes CVE-2026-0003.
+var windows11 = &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64",
+	AdditionalInfo: map[string]string{"InstallationType": "Client"}}
+
+// guidePage is one page in the form Microsoft's Security Update Guide
+// answers, written for the tests: one CVE of windows11's product, fixed at
+// build 10.0.26300.10075.
+const guidePage = `{"@odata.count":1,"value":[{"id":"r1","cveNumber":"CVE-2026-0003","initialReleaseDate":"2026-11-10T08:00:00Z",` +
+	`"releaseDate":"2026-11-10T08:00:00Z","product":"Windows 11 Version 26H2 for x64-based Systems","productId":1,` +
+	`"baseProductVersion":"10.0.26300.0","architecture":"x64","severity":"Important","impact":"Elevation of Privilege",` +
+	`"kbArticles":[{"articleName":"5070001","articleUrl":"https://support.microsoft.com/help/5070001","downloadName":"Security Update","fixedBuildNumber":"10.0.26300.10075"}]}]}`
+
+// A Windows host is matched against Microsoft's guide among the datasets
+// owatch knows: the match is of the host's product, names the system at its
+// build, and finds what the build is missing under it, with none of the
+// installed applications, which no dataset covers, counted as a package.
+func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
+	m := hostMatching()
+	guide := m.source(windows11)
+	if guide == nil {
+		t.Fatal("no dataset owatch knows covers a Windows host")
+	}
+	keeper, ok := guide.(dataset.Keeper)
+	if !ok {
+		t.Fatalf("%s keeps what it fetches whole", guide.ID())
+	}
+	var kept bytes.Buffer
+	if err := keeper.Keep(strings.NewReader(guidePage), int64(len(guidePage)), windows11, &kept); err != nil {
+		t.Fatal(err)
+	}
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	datasettest.Put(t, s.Root(), guide, kept.String(), dataNow.Add(-time.Hour), nil)
+	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}
+	v := m.run(context.Background(), heldIn(s, held.Known()...), windows11, apps)
+	if v.NotDone != "" || v.ID != "msrc-windows" || v.Version != "10.0.26300 x64 client" ||
+		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "Microsoft Windows 11 Pro", Installed: "10.0.26300.9711"}}) || v.Counts.Packages != 0 {
+		t.Fatalf("the match is %+v", v)
+	}
+	if len(v.Packages) != 1 || !v.Packages[0].System || len(v.Packages[0].Vulnerabilities) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	if found := v.Packages[0].Vulnerabilities[0]; found.ID != "CVE-2026-0003" || found.Status != vulnmatch.StatusFixAvailable || found.Fixed != "10.0.26300.10075" {
+		t.Errorf("found %+v", found)
+	}
+	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), windows11, apps); !strings.Contains(got.NotDone, "msrc-windows is not held") {
+		t.Errorf("with the guide not held: %q", got.NotDone)
 	}
 }
 

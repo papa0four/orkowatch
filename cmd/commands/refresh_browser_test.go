@@ -77,7 +77,7 @@ func TestLiveRefreshOffered(t *testing.T) {
 		t.Error("a run matched against records offers no refresh")
 	}
 	uncovered := unmatched()
-	uncovered.Vulns = notDone("", "no dataset owatch knows covers this host's packages")
+	uncovered.Vulns = notDone("", "no dataset owatch knows covers this host")
 	for name, result := range map[string]*ScanResult{"no dataset covers it": uncovered, "no inventory matched": {}} {
 		if liveRefreshFor(d, m, data, result, "owatch all", "", textOut(t)) != nil {
 			t.Errorf("%s: a refresh is offered", name)

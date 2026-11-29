@@ -43,8 +43,9 @@ func check(d dataset.Dataset) func(io.Reader) (dataset.Facts, error) {
 }
 
 // Every dataset owatch knows says what a run lacks without it: matching for
-// each distribution's records, known exploitation for the catalog, and
-// exploit prediction for the scores.
+// each distribution's records, matching of the Windows build for Microsoft's
+// guide, known exploitation for the catalog, and exploit prediction for the
+// scores.
 func TestKnownGive(t *testing.T) {
 	for _, d := range Known() {
 		want := "matching of the installed packages"
@@ -55,6 +56,8 @@ func TestKnownGive(t *testing.T) {
 			want = "exploit prediction"
 		case "fedora-tracking-bugs":
 			want = "the open tracking bugs of the installed packages"
+		case "msrc-windows":
+			want = "matching of the host's Windows build"
 		}
 		if got := d.Gives(); got != want {
 			t.Errorf("%s gives %q, want %q", d.ID(), got, want)
