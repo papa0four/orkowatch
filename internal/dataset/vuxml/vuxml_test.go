@@ -121,7 +121,7 @@ func TestRecordsOfTheExcerpt(t *testing.T) {
 	}
 
 	psgi := got["a22c60b3-e987-11f1-97dc-40b034429ecf"]
-	if !slices.Equal(psgi.CVEs, []string{"CVE-2026-120637", "CVE-2026-120638", "CVE-2026-120639", "CVE-2026-120647"}) ||
+	if !slices.Equal(psgi.Vulnerabilities, []string{"CVE-2026-120637", "CVE-2026-120638", "CVE-2026-120639", "CVE-2026-120647"}) ||
 		psgi.Advisory != "https://vuxml.FreeBSD.org/freebsd/a22c60b3-e987-11f1-97dc-40b034429ecf.html" ||
 		!reflect.DeepEqual(ranges(psgi, "p5-CGI-PSGI"), [][]vulnrecord.Bound{{from("0"), before("0.16")}}) ||
 		psgi.Affected[0].Ecosystem != "FreeBSD ports" {
@@ -141,7 +141,7 @@ func TestRecordsOfTheExcerpt(t *testing.T) {
 			t.Errorf("%s: %s has %+v, want %+v", name, c.pkg, r, c.want)
 		}
 	}
-	if cves := got["8cfb6f42-d2b0-11da-a672-000e0c2e438a"].CVEs; len(cves) != 0 {
+	if cves := got["8cfb6f42-d2b0-11da-a672-000e0c2e438a"].Vulnerabilities; len(cves) != 0 {
 		t.Errorf("a CAN- name was given as a CVE: %q", cves)
 	}
 	if _, ok := got["187ab98e-2953-4495-b379-4060bd4b75ee"]; ok {

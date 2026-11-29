@@ -642,7 +642,7 @@ func TestRecordMatching(t *testing.T) {
 			{{"introduced": "1.0"}, {"last_affected": "1.9"}, {"limit": "2.0"}},
 		}}}}
 	got := kept.matching()
-	want := vulnrecord.Record{ID: "USN-1-1", CVEs: []string{"CVE-2026-1"}, Published: "2026-11-01T00:00:00Z", Modified: "2026-11-02T00:00:00Z",
+	want := vulnrecord.Record{ID: "USN-1-1", Vulnerabilities: []string{"CVE-2026-1"}, Published: "2026-11-01T00:00:00Z", Modified: "2026-11-02T00:00:00Z",
 		Advisory: "https://ubuntu.com/security/notices/USN-1-1", Rating: "Important",
 		Scores: []vulnrecord.Score{{Type: "Ubuntu", Score: "medium"}},
 		Affected: []vulnrecord.Affected{{Package: "openssl", Ecosystem: "Ubuntu:26.04", Ranges: [][]vulnrecord.Bound{

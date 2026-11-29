@@ -97,7 +97,7 @@ func TestJudge(t *testing.T) {
 
 // record is a record naming cves, affecting package with ranges.
 func record(id string, cves []string, pkg string, ranges ...[]vulnrecord.Bound) vulnrecord.Record {
-	return vulnrecord.Record{ID: id, CVEs: cves, Modified: "2026-11-23T10:00:00Z",
+	return vulnrecord.Record{ID: id, Vulnerabilities: cves, Modified: "2026-11-23T10:00:00Z",
 		Scores:   []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
 		Affected: []vulnrecord.Affected{{Package: pkg, Ecosystem: "Test:1", Ranges: ranges}}}
 }
@@ -671,7 +671,7 @@ func TestCombining(t *testing.T) {
 // trackingBug is an open record that tracks cve against the source package
 // source at every version, as a tracking bug does.
 func trackingBug(id, cve, source string) vulnrecord.Record {
-	return vulnrecord.Record{ID: id, CVEs: []string{cve}, Claim: vulnrecord.Tracks, Affected: []vulnrecord.Affected{
+	return vulnrecord.Record{ID: id, Vulnerabilities: []string{cve}, Claim: vulnrecord.Tracks, Affected: []vulnrecord.Affected{
 		{Package: source, Source: true, Ranges: [][]vulnrecord.Bound{events("introduced", "0")}},
 	}}
 }
@@ -716,7 +716,7 @@ func TestTrackingBugs(t *testing.T) {
 		{Name: "openclaw", Version: "2.0-1.fc44", Manager: "rpm", Source: "openclaw-bundle"},
 	}
 	update := func(fixed string) vulnrecord.Record {
-		return vulnrecord.Record{ID: "FEDORA-2026-0000000001", CVEs: []string{"CVE-2026-1"}, Affected: []vulnrecord.Affected{
+		return vulnrecord.Record{ID: "FEDORA-2026-0000000001", Vulnerabilities: []string{"CVE-2026-1"}, Affected: []vulnrecord.Affected{
 			{Package: "libzstd", Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}},
 		}}
 	}
@@ -754,7 +754,7 @@ func TestTrackingBugs(t *testing.T) {
 // unversioned is a record that names a fix for cve on name and no version
 // that carries it, as Microsoft names an update with no build.
 func unversioned(id, cve, name string) vulnrecord.Record {
-	return vulnrecord.Record{ID: id, CVEs: []string{cve}, Claim: vulnrecord.FixUnversioned, Affected: []vulnrecord.Affected{
+	return vulnrecord.Record{ID: id, Vulnerabilities: []string{cve}, Claim: vulnrecord.FixUnversioned, Affected: []vulnrecord.Affected{
 		{Package: name, Ranges: [][]vulnrecord.Bound{events("introduced", "0")}},
 	}}
 }
@@ -766,7 +766,7 @@ func unversioned(id, cve, name string) vulnrecord.Record {
 // section of its own.
 func TestFixUnversioned(t *testing.T) {
 	entries := []softwarelist.SoftwareEntry{{Name: "zstd", Version: "1.5.7-1.fc44", Manager: "rpm", Source: "zstd"}}
-	fixed := vulnrecord.Record{ID: "FEDORA-1", CVEs: []string{"CVE-2026-1"}, Affected: []vulnrecord.Affected{
+	fixed := vulnrecord.Record{ID: "FEDORA-1", Vulnerabilities: []string{"CVE-2026-1"}, Affected: []vulnrecord.Affected{
 		{Package: "zstd", Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", "1.5.0-1.fc44")}},
 	}}
 	fix := unversioned("CVE-2026-1", "CVE-2026-1", "zstd")

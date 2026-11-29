@@ -221,7 +221,7 @@ type wanted struct {
 // check fails the test where r does not say what is wanted of it.
 func (want wanted) check(t *testing.T, r vulnrecord.Record) {
 	t.Helper()
-	if !slices.Equal(r.CVEs, want.cves) || r.Rating != want.rating || r.Published != want.published || r.Modified != want.modif || r.Advisory != "https://bodhi.fedoraproject.org/updates/"+r.ID {
+	if !slices.Equal(r.Vulnerabilities, want.cves) || r.Rating != want.rating || r.Published != want.published || r.Modified != want.modif || r.Advisory != "https://bodhi.fedoraproject.org/updates/"+r.ID {
 		t.Errorf("%s: %+v", r.ID, r)
 	}
 	if len(r.Affected) != want.packages {
@@ -279,8 +279,8 @@ func TestRecordsOfTheExcerpt(t *testing.T) {
 		t.Errorf("mingw-speex's update affects %+v, want its six binary packages and not its source", speex.Affected)
 	}
 	soup := got["FEDORA-2026-f06a7887af"]
-	if len(soup.CVEs) != 13 || soup.CVEs[0] != "CVE-2026-3099" || soup.CVEs[12] != "CVE-2026-103399" {
-		t.Errorf("libsoup3's update names %q", soup.CVEs)
+	if len(soup.Vulnerabilities) != 13 || soup.Vulnerabilities[0] != "CVE-2026-3099" || soup.Vulnerabilities[12] != "CVE-2026-103399" {
+		t.Errorf("libsoup3's update names %q", soup.Vulnerabilities)
 	}
 	names := map[string]int{}
 	for _, a := range soup.Affected {

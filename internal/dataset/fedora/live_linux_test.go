@@ -173,7 +173,7 @@ func TestFedoraLiveByCVE(t *testing.T) {
 			t.Errorf("dnf lists %s, which the updateinfo does not hold", id)
 			continue
 		}
-		ids := r.CVEs
+		ids := r.Vulnerabilities
 		if len(ids) == 0 {
 			ids = []string{r.ID}
 		}

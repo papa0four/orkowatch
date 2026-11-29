@@ -276,12 +276,12 @@ func TestKeepsTheProductsVulnerabilities(t *testing.T) {
 	}
 	cve := records[0]
 	below := [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "10.0.26300.10075"}}}
-	if cve.ID != "CVE-2026-1001" || !slices.Equal(cve.CVEs, []string{"CVE-2026-1001"}) || cve.Claim != vulnrecord.Affects || cve.Rating != "Important" ||
+	if cve.ID != "CVE-2026-1001" || !slices.Equal(cve.Vulnerabilities, []string{"CVE-2026-1001"}) || cve.Claim != vulnrecord.Affects || cve.Rating != "Important" ||
 		cve.Advisory != "https://support.microsoft.com/help/5070001" || !slices.Equal(cve.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: vector}}) ||
 		len(cve.Affected) != 1 || cve.Affected[0].Package != "Microsoft Windows 11 Pro" || !equalRanges(cve.Affected[0].Ranges, below) {
 		t.Errorf("the CVE is %+v", cve)
 	}
-	if adv := records[1]; adv.ID != "ADV260001" || adv.CVEs != nil || len(adv.Affected) != 1 || !equalRanges(adv.Affected[0].Ranges, below) {
+	if adv := records[1]; adv.ID != "ADV260001" || adv.Vulnerabilities != nil || len(adv.Affected) != 1 || !equalRanges(adv.Affected[0].Ranges, below) {
 		t.Errorf("the advisory is %+v", adv)
 	}
 	if none := records[2]; none.ID != "CVE-2026-1004" || none.Claim != vulnrecord.FixUnversioned || len(none.Affected) != 1 ||

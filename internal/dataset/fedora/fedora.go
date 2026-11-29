@@ -450,11 +450,11 @@ func (u update) record(release string) (*vulnrecord.Record, time.Time, error) {
 		latest = updated
 	}
 	r := vulnrecord.Record{
-		ID:        u.ID,
-		CVEs:      u.cves(),
-		Published: issued.Format(time.RFC3339),
-		Modified:  latest.Format(time.RFC3339),
-		Advisory:  updatePage + u.ID,
+		ID:              u.ID,
+		Vulnerabilities: u.cves(),
+		Published:       issued.Format(time.RFC3339),
+		Modified:        latest.Format(time.RFC3339),
+		Advisory:        updatePage + u.ID,
 	}
 	if u.Severity != "None" && u.Severity != "" {
 		if err := dataset.CheckText("its severity", u.Severity); err != nil {

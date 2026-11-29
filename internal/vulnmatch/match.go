@@ -145,7 +145,7 @@ func Named(e softwarelist.SoftwareEntry) (string, string) {
 // the name, or for a package named as a source, each installed package built
 // from it.
 func (m *Matcher) Add(r vulnrecord.Record) error {
-	ids := r.CVEs
+	ids := r.Vulnerabilities
 	if len(ids) == 0 {
 		ids = []string{r.ID}
 	}

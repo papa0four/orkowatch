@@ -176,7 +176,7 @@ func TestKeepsTheOpenTrackingBugs(t *testing.T) {
 		if r.Claim != vulnrecord.Tracks || !a.Source || len(r.Affected) != 1 || r.Advisory != "https://bugzilla.redhat.com/show_bug.cgi?id="+strings.TrimPrefix(r.ID, "rhbz#") || len(a.Ranges) != 1 || len(a.Ranges[0]) != 1 {
 			t.Errorf("record %+v", r)
 		}
-		got = append(got, r.ID+" "+a.Package+" "+strings.Join(r.CVEs, ","))
+		got = append(got, r.ID+" "+a.Package+" "+strings.Join(r.Vulnerabilities, ","))
 	}
 	want := []string{"rhbz#101 zstd CVE-2026-1001", "rhbz#102 openclaw CVE-2026-1002,CVE-2026-1003", "rhbz#107 python-a CVE-2026-1007", "rhbz#107 python-b CVE-2026-1007", "rhbz#108 qux CVE-2026-1008"}
 	if !slices.Equal(got, want) {

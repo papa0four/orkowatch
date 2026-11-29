@@ -609,7 +609,7 @@ func (k kept) record(system, release, base string) (vulnrecord.Record, time.Time
 	}
 	rec := vulnrecord.Record{ID: k.ID, Published: k.Published, Modified: k.Modified, Rating: k.Severity}
 	if dataset.ValidCVE(k.ID) {
-		rec.CVEs = []string{k.ID}
+		rec.Vulnerabilities = []string{k.ID}
 	}
 	if strings.HasPrefix(k.Vector, "CVSS:3") {
 		rec.Scores = []vulnrecord.Score{{Type: "CVSS_V3", Score: k.Vector}}

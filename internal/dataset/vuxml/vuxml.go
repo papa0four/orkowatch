@@ -285,8 +285,8 @@ func (e entry) record() (*vulnrecord.Record, time.Time, error) {
 	}
 	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html"}
 	for _, cve := range e.CVEs {
-		if dataset.ValidCVE(cve) && !slices.Contains(r.CVEs, cve) {
-			r.CVEs = append(r.CVEs, cve)
+		if dataset.ValidCVE(cve) && !slices.Contains(r.Vulnerabilities, cve) {
+			r.Vulnerabilities = append(r.Vulnerabilities, cve)
 		}
 	}
 	for _, p := range e.Packages {

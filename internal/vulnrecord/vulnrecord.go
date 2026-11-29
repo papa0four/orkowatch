@@ -10,20 +10,23 @@
 package vulnrecord
 
 type (
-	// Record is one record of vulnerabilities: its identifier, the CVEs it
-	// covers, when it was published and last modified, the advisory it
-	// names, the source's own rating of it, its scores, and the packages it
-	// affects, and what it claims of them.
+	// Record is one record of vulnerabilities: its identifier, the
+	// vulnerabilities it covers, when it was published and last modified, the
+	// advisory it names, the source's own rating of it, its scores, and the
+	// packages it affects, and what it claims of them. Vulnerabilities names
+	// each by its CVE, or by the identifier its source gives one that has
+	// none, as Microsoft names an advisory; a record that names none is the
+	// vulnerability itself, named by its ID.
 	Record struct {
-		ID        string
-		CVEs      []string
-		Published string
-		Modified  string
-		Advisory  string
-		Rating    string
-		Scores    []Score
-		Affected  []Affected
-		Claim     Claim
+		ID              string
+		Vulnerabilities []string
+		Published       string
+		Modified        string
+		Advisory        string
+		Rating          string
+		Scores          []Score
+		Affected        []Affected
+		Claim           Claim
 	}
 
 	// Affected is a package a record affects, the ecosystem it names the

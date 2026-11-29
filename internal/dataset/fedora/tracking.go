@@ -476,11 +476,11 @@ func (b tracked) record(release string, each func(vulnrecord.Record) error) (tim
 		return changed, nil
 	}
 	rec := vulnrecord.Record{
-		ID:       fmt.Sprintf("rhbz#%d", b.ID),
-		CVEs:     b.CVEs,
-		Modified: changed.UTC().Format(time.RFC3339),
-		Advisory: bugPage + strconv.Itoa(b.ID),
-		Claim:    vulnrecord.Tracks,
+		ID:              fmt.Sprintf("rhbz#%d", b.ID),
+		Vulnerabilities: b.CVEs,
+		Modified:        changed.UTC().Format(time.RFC3339),
+		Advisory:        bugPage + strconv.Itoa(b.ID),
+		Claim:           vulnrecord.Tracks,
 		Affected: []vulnrecord.Affected{{Package: b.Component, Ecosystem: release, Source: true,
 			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}},
 	}

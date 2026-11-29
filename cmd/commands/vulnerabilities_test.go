@@ -54,7 +54,7 @@ func (r testRecords) Records(data io.Reader, host *osfingerprint.OSInfo, each fu
 		return facts, err
 	}
 	facts.Version = "Debian:12"
-	return facts, each(vulnrecord.Record{ID: "DSA-1", CVEs: []string{"CVE-2026-0001"}, Modified: "2026-11-20T00:00:00Z",
+	return facts, each(vulnrecord.Record{ID: "DSA-1", Vulnerabilities: []string{"CVE-2026-0001"}, Modified: "2026-11-20T00:00:00Z",
 		Affected: []vulnrecord.Affected{{Package: "openssl", Ecosystem: "Debian:12", Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "3.0.15-1"}}}}}})
 }
 
@@ -369,7 +369,7 @@ func (t testTracking) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 	if err != nil {
 		return facts, err
 	}
-	err = each(vulnrecord.Record{ID: "bug-1", CVEs: []string{"CVE-2026-0002"}, Claim: vulnrecord.Tracks,
+	err = each(vulnrecord.Record{ID: "bug-1", Vulnerabilities: []string{"CVE-2026-0002"}, Claim: vulnrecord.Tracks,
 		Affected: []vulnrecord.Affected{{Package: "openssl", Source: true, Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}}})
 	if err == nil && t.fails {
 		err = errors.New("the tracking data is damaged")
