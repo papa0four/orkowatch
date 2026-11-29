@@ -524,15 +524,17 @@ func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts,
 
 // Records is Check that gives each kept vulnerability to each as records of
 // the host's system, as its platform names it, one for each update that fixes
-// it, named by its KB. A build at or above any of its ordinary fixes has it. A hotpatch's build and a servicing stack
-// update's are kept and not compared: an ordinary build can fall between a
-// vulnerability's hotpatch fix and its ordinary fix, and a servicing stack
-// update does not move the build. One with no ordinary fixed build is a fix
-// named with no version, and one the guide names no update for, as an
-// advisory that is not a vulnerability, is checked, counted in the note, and
-// not given, since no build has or lacks it. The data's date is the newest
-// change, its version the release, and its note the product the guide named
-// and what was left out of it.
+// it, named by its KB. A build at or above any of its ordinary fixes has it. A
+// hotpatch's build and a servicing stack update's are kept and not compared:
+// an ordinary build can fall between a vulnerability's hotpatch fix and its
+// ordinary fix, and a servicing stack update does not move the build. One
+// with no ordinary fixed build is a fix named with no version, and one the
+// guide names no update for, as an advisory that is not a vulnerability, is
+// checked, counted in the note, and not given, since no build has or lacks
+// it. One whose ordinary updates the guide states no build for is given
+// last, once every update is dated, bounded as cumulative's bar settles. The
+// data's date is the newest change, its version the release, and its note
+// the product the guide named and what was left out of it.
 func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	p, err := productOf(host)
 	if err != nil {
@@ -545,12 +547,13 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	}
 	var newest time.Time
 	named, unnamed := map[string]bool{}, 0
+	later := cumulative{first: map[string]time.Time{}, last: map[string]time.Time{}, builds: map[string]string{}}
 	for i := range head.Records {
 		var k kept
 		if err := dec.Decode(&k); err != nil {
 			return dataset.Facts{}, stored.Err(fmt.Errorf("vulnerability %d of %d cannot be read: %w", i+1, head.Records, err))
 		}
-		recs, modified, err := k.records(host.Platform, release, p.base)
+		recs, modified, err := k.records(host.Platform, release, p.base, nil)
 		if err != nil {
 			return dataset.Facts{}, fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
 		}
@@ -564,7 +567,7 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 		if len(recs) == 0 {
 			unnamed++
 		}
-		if err := give(each, recs); err != nil {
+		if err := later.take(each, k, recs); err != nil {
 			return dataset.Facts{}, err
 		}
 	}
@@ -573,6 +576,9 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 		return dataset.Facts{}, stored.Err(errors.New("text follows the vulnerabilities the header counts"))
 	}
 	if err := stored.End(); err != nil {
+		return dataset.Facts{}, err
+	}
+	if err := later.give(each, host.Platform, release, p.base); err != nil {
 		return dataset.Facts{}, err
 	}
 	return dataset.Facts{Date: newest, Version: release, Note: head.note(unnamed)}, nil
@@ -589,6 +595,160 @@ func give(each func(vulnrecord.Record) error, records []vulnrecord.Record) error
 		}
 	}
 	return nil
+}
+
+// cumulative is what Records gathers to bound an ordinary update the guide
+// states no build for by the build that has it, since each update of the
+// product holds every one before it: the earliest and the latest each update
+// was published, as the vulnerabilities it fixes date it, the build of each
+// ordinary update, and the vulnerabilities held back to be bounded.
+type cumulative struct {
+	first, last map[string]time.Time
+	builds      map[string]string
+	held        []kept
+}
+
+// take dates k's updates and gives each its records, or holds k back for give
+// when every ordinary update it names has no build.
+func (c *cumulative) take(each func(vulnrecord.Record) error, k kept, recs []vulnrecord.Record) error {
+	published, err := time.Parse(time.RFC3339, k.Published)
+	if err != nil {
+		return fmt.Errorf("%s: its published time %q is not a time", dataset.Printable(k.ID), dataset.Printable(k.Published))
+	}
+	for _, f := range k.Fixes {
+		c.date(f, published)
+	}
+	if k.unbuilt() {
+		c.held = append(c.held, k)
+		return nil
+	}
+	return give(each, recs)
+}
+
+// date dates f's update by published when it is ordinary, and notes its
+// build.
+func (c *cumulative) date(f fix, published time.Time) {
+	if f.Kind != "" {
+		return
+	}
+	if first, ok := c.first[f.KB]; !ok || published.Before(first) {
+		c.first[f.KB] = published
+	}
+	if last, ok := c.last[f.KB]; !ok || published.After(last) {
+		c.last[f.KB] = published
+	}
+	if f.Build != "" {
+		c.builds[f.KB] = f.Build
+	}
+}
+
+// floor is the highest ordinary build that may have been published by by, or
+// none.
+func (c *cumulative) floor(by time.Time) (string, error) {
+	floor := ""
+	for kb, build := range c.builds {
+		if c.first[kb].After(by) {
+			continue
+		}
+		higher, err := above(build, floor)
+		if err != nil {
+			return "", err
+		}
+		if higher {
+			floor = build
+		}
+	}
+	return floor, nil
+}
+
+// bar is the build that has the ordinary update kb, which the guide states no
+// build for: the lowest ordinary build published after it and above floor,
+// or none. kb is dated by the latest of its vulnerabilities and every other
+// update by the earliest of its own, so none is taken as published after kb
+// that may not have been; a build below one published by then is not a
+// cumulative update of the product and is passed over.
+func (c *cumulative) bar(kb string) (string, error) {
+	by := c.last[kb]
+	floor, err := c.floor(by)
+	if err != nil {
+		return "", err
+	}
+	bar := ""
+	for other, build := range c.builds {
+		if !c.first[other].After(by) {
+			continue
+		}
+		over, err := above(build, floor)
+		if err != nil {
+			return "", err
+		}
+		if !over {
+			continue
+		}
+		if bar != "" {
+			lower, err := above(bar, build)
+			if err != nil {
+				return "", err
+			}
+			if !lower {
+				continue
+			}
+		}
+		bar = build
+	}
+	return bar, nil
+}
+
+// give gives each the records of every vulnerability held back, each update
+// with no build bounded by its bar.
+func (c *cumulative) give(each func(vulnrecord.Record) error, system, release, base string) error {
+	for _, k := range c.held {
+		bars := map[string]string{}
+		for _, f := range k.Fixes {
+			if f.Build != "" || f.Kind != "" {
+				continue
+			}
+			bar, err := c.bar(f.KB)
+			if err != nil {
+				return fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
+			}
+			bars[f.KB] = bar
+		}
+		recs, _, err := k.records(system, release, base, bars)
+		if err != nil {
+			return fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
+		}
+		if err := give(each, recs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unbuilt reports whether every ordinary update k names has no build, and it
+// names one.
+func (k kept) unbuilt() bool {
+	plain := false
+	for _, f := range k.Fixes {
+		switch {
+		case f.Kind != "":
+		case f.Build != "":
+			return false
+		default:
+			plain = true
+		}
+	}
+	return plain
+}
+
+// above reports whether build a is above build b, as every build is above
+// none.
+func above(a, b string) (bool, error) {
+	if b == "" {
+		return true, nil
+	}
+	n, err := pkgversion.Windows(a, b)
+	return n > 0, err
 }
 
 // openKept opens data as what Keep kept for release: the data, a decoder of
@@ -613,9 +773,9 @@ func openKept(data io.Reader, release string) (*dataset.Gzipped, *json.Decoder, 
 // judging it as Keep would have kept it, and when it last changed. Each
 // ordinary fix is a record of its own, so the build that reaches any one of
 // them is cleared by it, as FixClears settles; with none, each update is a
-// fix named with no version. A vulnerability the guide names no update for
-// gives none.
-func (k kept) records(system, release, base string) ([]vulnrecord.Record, time.Time, error) {
+// fix named with no version, below the build bars names for its KB when
+// there is one. A vulnerability the guide names no update for gives none.
+func (k kept) records(system, release, base string, bars map[string]string) ([]vulnrecord.Record, time.Time, error) {
 	modified, err := k.valid()
 	if err != nil {
 		return nil, time.Time{}, err
@@ -633,7 +793,11 @@ func (k kept) records(system, release, base string) ([]vulnrecord.Record, time.T
 			Advisory: f.URL, Rating: k.Severity, Scores: scores}
 		if f.Build == "" || f.Kind != "" {
 			rec.Claim = vulnrecord.FixUnversioned
-			rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release, Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}}
+			bounds := []vulnrecord.Bound{{Kind: vulnrecord.From, Version: vulnrecord.First}}
+			if bar := bars[f.KB]; bar != "" {
+				bounds = append(bounds, vulnrecord.Bound{Kind: vulnrecord.Before, Version: bar})
+			}
+			rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release, Ranges: [][]vulnrecord.Bound{bounds}}}
 			unversioned = append(unversioned, rec)
 			continue
 		}

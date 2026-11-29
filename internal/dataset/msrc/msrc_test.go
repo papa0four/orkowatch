@@ -324,6 +324,64 @@ func TestEachUpdateIsARecord(t *testing.T) {
 	}
 }
 
+// An ordinary update the guide states no build for is installed on a build
+// at or above the lowest ordinary build published after it and above every
+// one published by then; below it, its vulnerability is a fix named with no
+// version, as is one with no such build. The update is dated by the latest of
+// its vulnerabilities, every other by the earliest of its own, and a
+// hotpatch's or a servicing stack update's build is not one of them.
+func TestAnUpdateWithNoBuildIsBoundedByALaterBuild(t *testing.T) {
+	on := func(published string, r row) row {
+		r.Initial = published + "T07:00:00Z"
+		return r
+	}
+	fetched := pagesOf(t, 11, []row{
+		on("2026-06-09", testRow("f1", "CVE-2026-1601", 11, update("5070010", "10.0.26300.8000", "Security Update"))),
+		on("2026-07-14", testRow("f2", "CVE-2026-1602", 11, update("5070011", "", "Security Update"))),
+		on("2026-05-12", testRow("f3", "CVE-2026-1603", 11, update("5070011", "", "Security Update"))),
+		on("2026-07-14", testRow("f4", "CVE-2026-1604", 11, update("5070017", "10.0.26300.8800", "Security Update"))),
+		on("2026-09-08", testRow("f5", "CVE-2026-1605", 11, update("5070017", "10.0.26300.8800", "Security Update"))),
+		on("2026-07-14", testRow("f6", "CVE-2026-1606", 11, update("5070015", "10.0.26300.9200", "Servicing Stack Update"))),
+		on("2026-08-11", testRow("f7", "CVE-2026-1607", 11, update("5070012", "10.0.26300.7900", "Security Update"))),
+		on("2026-08-11", testRow("f8", "CVE-2026-1608", 11, update("5070016", "10.0.26300.8900", "Security Hotpatch Update"))),
+		on("2026-09-08", testRow("f9", "CVE-2026-1609", 11, update("5070013", "10.0.26300.9000", "Security Update"))),
+		on("2026-10-13", testRow("f10", "CVE-2026-1610", 11, update("5070014", "10.0.26300.9500", "Security Update"))),
+		on("2026-10-13", testRow("f11", "CVE-2026-1611", 11, update("5070018", "", "Security Update"))),
+	})
+	kept, err := keep(fetched, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, _ := recordsOf(t, kept, client)
+	bounds := map[string][][]vulnrecord.Bound{}
+	for _, r := range records {
+		bounds[r.ID+" "+r.Vulnerabilities[0]] = r.Affected[0].Ranges
+	}
+	from := vulnrecord.Bound{Kind: vulnrecord.From, Version: vulnrecord.First}
+	below := [][]vulnrecord.Bound{{from, {Kind: vulnrecord.Before, Version: "10.0.26300.9000"}}}
+	for key, want := range map[string][][]vulnrecord.Bound{
+		"KB5070011 CVE-2026-1602": below,
+		"KB5070011 CVE-2026-1603": below,
+		"KB5070018 CVE-2026-1611": {{from}},
+	} {
+		if !equalRanges(bounds[key], want) {
+			t.Errorf("%s ranges %+v, want %+v", key, bounds[key], want)
+		}
+	}
+	unversioned := func(kb string) found { return found{status: vulnmatch.StatusUnversioned, records: kb} }
+	for build, want := range map[string]map[string]found{
+		"10.0.26300.8999": {"CVE-2026-1602": unversioned("KB5070011"), "CVE-2026-1603": unversioned("KB5070011"), "CVE-2026-1611": unversioned("KB5070018")},
+		"10.0.26300.9000": {"CVE-2026-1602": {}, "CVE-2026-1603": {}, "CVE-2026-1611": unversioned("KB5070018")},
+	} {
+		got := matchedAt(t, kept, build)
+		for id, w := range want {
+			if got[id] != w {
+				t.Errorf("%s: %s is %+v, want %+v", build, id, got[id], w)
+			}
+		}
+	}
+}
+
 // equalRanges reports whether a and b are the same ranges.
 func equalRanges(a, b [][]vulnrecord.Bound) bool {
 	return slices.EqualFunc(a, b, func(x, y []vulnrecord.Bound) bool { return slices.Equal(x, y) })
