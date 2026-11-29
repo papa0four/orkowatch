@@ -328,8 +328,9 @@ func TestEachUpdateIsARecord(t *testing.T) {
 // at or above the lowest ordinary build published after it and above every
 // one published by then; below it, its vulnerability is a fix named with no
 // version, as is one with no such build. The update is dated by the latest of
-// its vulnerabilities, every other by the earliest of its own, and a
-// hotpatch's or a servicing stack update's build is not one of them.
+// its vulnerabilities, every other by the day most of its own were published,
+// the earlier on a tie, and a hotpatch's or a servicing stack update's build
+// is not one of them.
 func TestAnUpdateWithNoBuildIsBoundedByALaterBuild(t *testing.T) {
 	on := func(published string, r row) row {
 		r.Initial = published + "T07:00:00Z"
@@ -377,6 +378,46 @@ func TestAnUpdateWithNoBuildIsBoundedByALaterBuild(t *testing.T) {
 		for id, w := range want {
 			if got[id] != w {
 				t.Errorf("%s: %s is %+v, want %+v", build, id, got[id], w)
+			}
+		}
+	}
+}
+
+// An update is dated by the day most of the vulnerabilities it fixes were
+// published, so one an old vulnerability was revised to name is dated with
+// the rest; a day is the date as its time is written, in its own zone; and a
+// build-less update is dated by the latest day of its own vulnerabilities.
+func TestUpdatesAreDatedByTheDayMostOfTheirVulnerabilitiesWerePublished(t *testing.T) {
+	at := func(published string, r row) row {
+		r.Initial = published
+		return r
+	}
+	fetched := pagesOf(t, 7, []row{
+		at("2026-07-14T00:00:00Z", testRow("g1", "CVE-2026-1701", 11, update("5070021", "", "Security Update"))),
+		at("2026-05-12T00:00:00Z", testRow("g2", "CVE-2026-1702", 11, update("5070021", "", "Security Update"))),
+		at("2026-10-13T00:00:00Z", testRow("g3", "CVE-2026-1703", 11, update("5070022", "10.0.26300.9900", "Security Update"))),
+		at("2026-10-13T00:00:00Z", testRow("g4", "CVE-2026-1704", 11, update("5070022", "10.0.26300.9900", "Security Update"))),
+		at("2026-06-09T00:00:00Z", testRow("g5", "CVE-2026-1705", 11, update("5070022", "10.0.26300.9900", "Security Update"))),
+		at("2026-07-14T23:30:00-08:00", testRow("g6", "CVE-2026-1706", 11, update("5070023", "10.0.26300.8500", "Security Update"))),
+		at("2026-09-08T00:00:00Z", testRow("g7", "CVE-2026-1707", 11, update("5070024", "10.0.26300.9000", "Security Update"))),
+	})
+	kept, err := keep(fetched, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, _ := recordsOf(t, kept, client)
+	below := [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "10.0.26300.9000"}}}
+	for _, r := range records {
+		if r.ID == "KB5070021" && !equalRanges(r.Affected[0].Ranges, below) {
+			t.Errorf("%s of %s ranges %+v, want %+v", r.ID, r.Vulnerabilities[0], r.Affected[0].Ranges, below)
+		}
+	}
+	unversioned := found{status: vulnmatch.StatusUnversioned, records: "KB5070021"}
+	for build, want := range map[string]found{"10.0.26300.8999": unversioned, "10.0.26300.9000": {}} {
+		got := matchedAt(t, kept, build)
+		for _, id := range []string{"CVE-2026-1701", "CVE-2026-1702"} {
+			if got[id] != want {
+				t.Errorf("%s: %s is %+v, want %+v", build, id, got[id], want)
 			}
 		}
 	}

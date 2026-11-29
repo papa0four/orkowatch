@@ -12,8 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -547,7 +549,7 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	}
 	var newest time.Time
 	named, unnamed := map[string]bool{}, 0
-	later := cumulative{first: map[string]time.Time{}, last: map[string]time.Time{}, builds: map[string]string{}}
+	later := cumulative{days: map[string]map[string]int{}, builds: map[string]string{}}
 	for i := range head.Records {
 		var k kept
 		if err := dec.Decode(&k); err != nil {
@@ -599,13 +601,16 @@ func give(each func(vulnrecord.Record) error, records []vulnrecord.Record) error
 
 // cumulative is what Records gathers to bound an ordinary update the guide
 // states no build for by the build that has it, since each update of the
-// product holds every one before it: the earliest and the latest each update
-// was published, as the vulnerabilities it fixes date it, the build of each
-// ordinary update, and the vulnerabilities held back to be bounded.
+// product holds every one before it: for each ordinary update, how many of
+// the vulnerabilities it fixes were published on each day, the build of each
+// ordinary update, and the vulnerabilities held back to be bounded. A day is
+// the date a publish time is written in, in its own zone: the guide writes
+// one Patch Tuesday in zones up to nine hours apart, and Microsoft's monthly
+// documents in none, so only the day is the same in both.
 type cumulative struct {
-	first, last map[string]time.Time
-	builds      map[string]string
-	held        []kept
+	days   map[string]map[string]int
+	builds map[string]string
+	held   []kept
 }
 
 // take dates k's updates and gives each its records, or holds k back for give
@@ -615,8 +620,9 @@ func (c *cumulative) take(each func(vulnrecord.Record) error, k kept, recs []vul
 	if err != nil {
 		return fmt.Errorf("%s: its published time %q is not a time", dataset.Printable(k.ID), dataset.Printable(k.Published))
 	}
+	day := published.Format(time.DateOnly)
 	for _, f := range k.Fixes {
-		c.date(f, published)
+		c.date(f, day)
 	}
 	if k.unbuilt() {
 		c.held = append(c.held, k)
@@ -625,29 +631,51 @@ func (c *cumulative) take(each func(vulnrecord.Record) error, k kept, recs []vul
 	return give(each, recs)
 }
 
-// date dates f's update by published when it is ordinary, and notes its
-// build.
-func (c *cumulative) date(f fix, published time.Time) {
+// date counts day as one more on which f's update fixed a vulnerability
+// when it is ordinary, and notes its build.
+func (c *cumulative) date(f fix, day string) {
 	if f.Kind != "" {
 		return
 	}
-	if first, ok := c.first[f.KB]; !ok || published.Before(first) {
-		c.first[f.KB] = published
+	if c.days[f.KB] == nil {
+		c.days[f.KB] = map[string]int{}
 	}
-	if last, ok := c.last[f.KB]; !ok || published.After(last) {
-		c.last[f.KB] = published
-	}
+	c.days[f.KB][day]++
 	if f.Build != "" {
 		c.builds[f.KB] = f.Build
 	}
 }
 
-// floor is the highest ordinary build that may have been published by by, or
+// dated is the day of each ordinary update: the day most of the
+// vulnerabilities it fixes were published, and the earliest such day when
+// two are as common. Microsoft revises old vulnerabilities to name newer
+// updates, so an update's earliest vulnerability can be years before it,
+// where most of them are published with it.
+func (c *cumulative) dated() map[string]string {
+	dated := map[string]string{}
+	for kb, counts := range c.days {
+		best := ""
+		for day, n := range counts {
+			if best == "" || n > counts[best] || (n == counts[best] && day < best) {
+				best = day
+			}
+		}
+		dated[kb] = best
+	}
+	return dated
+}
+
+// latest is the latest day a vulnerability kb fixes was published.
+func (c *cumulative) latest(kb string) string {
+	return slices.Max(slices.Collect(maps.Keys(c.days[kb])))
+}
+
+// floor is the highest ordinary build of an update dated on or before by, or
 // none.
-func (c *cumulative) floor(by time.Time) (string, error) {
+func (c *cumulative) floor(by string, dated map[string]string) (string, error) {
 	floor := ""
 	for kb, build := range c.builds {
-		if c.first[kb].After(by) {
+		if dated[kb] > by {
 			continue
 		}
 		higher, err := above(build, floor)
@@ -662,20 +690,20 @@ func (c *cumulative) floor(by time.Time) (string, error) {
 }
 
 // bar is the build that has the ordinary update kb, which the guide states no
-// build for: the lowest ordinary build published after it and above floor,
-// or none. kb is dated by the latest of its vulnerabilities and every other
-// update by the earliest of its own, so none is taken as published after kb
-// that may not have been; a build below one published by then is not a
-// cumulative update of the product and is passed over.
-func (c *cumulative) bar(kb string) (string, error) {
-	by := c.last[kb]
-	floor, err := c.floor(by)
+// build for: the lowest ordinary build of an update dated after it and above
+// floor, or none. kb is dated by the latest day of its vulnerabilities, so no
+// update is taken as published after kb on a day kb's own vulnerabilities
+// reach; a build below one dated by then is not a cumulative update of the
+// product and is passed over.
+func (c *cumulative) bar(kb string, dated map[string]string) (string, error) {
+	by := c.latest(kb)
+	floor, err := c.floor(by, dated)
 	if err != nil {
 		return "", err
 	}
 	bar := ""
 	for other, build := range c.builds {
-		if !c.first[other].After(by) {
+		if dated[other] <= by {
 			continue
 		}
 		over, err := above(build, floor)
@@ -702,13 +730,14 @@ func (c *cumulative) bar(kb string) (string, error) {
 // give gives each the records of every vulnerability held back, each update
 // with no build bounded by its bar.
 func (c *cumulative) give(each func(vulnrecord.Record) error, system, release, base string) error {
+	dated := c.dated()
 	for _, k := range c.held {
 		bars := map[string]string{}
 		for _, f := range k.Fixes {
 			if f.Build != "" || f.Kind != "" {
 				continue
 			}
-			bar, err := c.bar(f.KB)
+			bar, err := c.bar(f.KB, dated)
 			if err != nil {
 				return fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
 			}
