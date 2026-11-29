@@ -18,9 +18,14 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 )
 
-// targetParts is the number of parts a target holds: an operating system, a
-// platform, a platform version, and an architecture.
-const targetParts = 4
+// targetParts is the most parts a target holds: an operating system, a
+// platform, a platform version, an architecture, and the installation type
+// of a Windows host, which names the product its updates are published for.
+const targetParts = 5
+
+// InstallationType is the key of AdditionalInfo a Windows host states its
+// installation type under: Client, Server, or Server Core.
+const InstallationType = "InstallationType"
 
 // supportedOS are the operating systems a target can name, as OS holds them.
 var supportedOS = []string{"darwin", "freebsd", "linux", "netbsd", "openbsd", "windows"}
@@ -92,13 +97,14 @@ func (o *OSInfo) DistinctKernelVersion() string {
 	return o.KernelVersion
 }
 
-// Target returns o named as os/platform/version/architecture, with trailing
-// empty parts dropped, so that ParseTarget on another host reads back the
+// Target returns o named as os/platform/version/architecture, and on Windows
+// the installation type the host states after them, with trailing empty parts
+// dropped, so that ParseTarget on another host reads back the
 // fields a dataset decides by as this host reports them. It returns the empty
 // string when o cannot be named that way: an operating system or architecture
 // a target cannot name, or a part that holds a slash.
 func (o *OSInfo) Target() string {
-	parts := []string{o.OS, o.Platform, o.PlatformVersion, o.Architecture}
+	parts := []string{o.OS, o.Platform, o.PlatformVersion, o.Architecture, o.AdditionalInfo[InstallationType]}
 	if !slices.Contains(supportedOS, o.OS) || (o.Architecture != "" && !slices.Contains(supportedArch, o.Architecture)) ||
 		slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "/") }) {
 		return ""
@@ -109,21 +115,28 @@ func (o *OSInfo) Target() string {
 	return strings.Join(parts, "/")
 }
 
-// ParseTarget reads a target as Target writes it, os/platform/version/architecture,
-// or the shorter forms that leave the later parts out. The operating system
-// and architecture are read in any case. The platform and version are kept as
-// given, since a dataset compares them with what the named host reports.
+// ParseTarget reads a target as Target writes it, os/platform/version/architecture
+// and on Windows the installation type, or the shorter forms that leave the
+// later parts out. The operating system and architecture are read in any
+// case. The platform, version, and installation type are kept as given, since
+// a dataset compares them with what the named host reports. Only a Windows
+// host states an installation type, so one on another system is refused.
 func ParseTarget(value string) (*OSInfo, error) {
 	parts := strings.Split(value, "/")
 	if len(parts) < targetParts {
 		parts = append(parts, make([]string, targetParts-len(parts))...)
 	}
-	system, arch := strings.ToLower(parts[0]), strings.ToLower(parts[targetParts-1])
-	if len(parts) > targetParts || !slices.Contains(supportedOS, system) || (arch != "" && !slices.Contains(supportedArch, arch)) {
-		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version/architecture, where os is one of %s and architecture one of %s",
+	system, arch, installation := strings.ToLower(parts[0]), strings.ToLower(parts[3]), parts[4]
+	if len(parts) > targetParts || !slices.Contains(supportedOS, system) || (arch != "" && !slices.Contains(supportedArch, arch)) ||
+		(installation != "" && system != "windows") {
+		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version/architecture and on Windows the installation type, where os is one of %s and architecture one of %s",
 			value, strings.Join(supportedOS, ", "), strings.Join(supportedArch, ", "))
 	}
-	return &OSInfo{OS: system, Platform: parts[1], PlatformVersion: parts[2], Architecture: arch}, nil
+	host := &OSInfo{OS: system, Platform: parts[1], PlatformVersion: parts[2], Architecture: arch}
+	if installation != "" {
+		host.AdditionalInfo = map[string]string{InstallationType: installation}
+	}
+	return host, nil
 }
 
 // GetOSFingerprint reads the running host's identity. It reads only the

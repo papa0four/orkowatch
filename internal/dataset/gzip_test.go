@@ -1,0 +1,93 @@
+// internal/dataset/gzip_test.go
+
+package dataset
+
+import (
+	"bytes"
+	"compress/gzip"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// gzipOf is text compressed as one gzip member.
+func gzipOf(t *testing.T, text string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	if _, err := gz.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// A sound member is read whole and ends; one that expands past its limit, is
+// cut short, has a byte changed, or is followed by bytes or a second member
+// is refused, naming the data.
+func TestGzipped(t *testing.T) {
+	const text = "the data kept"
+	member := gzipOf(t, text)
+	changed := slices.Clone(member)
+	changed[len(changed)-5] ^= 0xff
+
+	for name, tt := range map[string]struct {
+		data  []byte
+		limit int64
+		want  string
+	}{
+		"sound":              {member, int64(len(text)), ""},
+		"past its limit":     {member, int64(len(text)) - 1, "the test data expands past 12 bytes"},
+		"cut short":          {member[:len(member)-4], int64(len(text)), "the test data is damaged or cut short"},
+		"a byte changed":     {changed, int64(len(text)), "the test data is damaged or cut short"},
+		"bytes after it":     {append(slices.Clone(member), 'x'), int64(len(text)), "data follows the test data"},
+		"a second member":    {append(slices.Clone(member), member...), int64(len(text)), "data follows the test data"},
+		"read in part first": {member, int64(len(text)), ""},
+	} {
+		// The data is read as a file is, through a reader that does not
+		// read a byte at a time, so gzip would read past the member's end
+		// if nothing stopped it.
+		g, err := OpenGzipped(struct{ io.Reader }{bytes.NewReader(tt.data)}, tt.limit, "the test data")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if name == "read in part first" {
+			if _, err := io.ReadFull(g, make([]byte, 3)); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		err = g.End()
+		switch {
+		case tt.want == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+			t.Errorf("%s: gave %v, want %q", name, err, tt.want)
+		}
+	}
+
+	if _, err := OpenGzipped(strings.NewReader("plain text"), 1, "the test data"); err == nil {
+		t.Error("text that is not gzip was opened")
+	}
+}
+
+// Err names a read that failed past the limit as that, and leaves any other
+// error as it was.
+func TestGzippedErr(t *testing.T) {
+	g, err := OpenGzipped(bytes.NewReader(gzipOf(t, "0123456789")), 4, "the test data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := io.ErrUnexpectedEOF
+	if got := g.Err(other); got != other {
+		t.Errorf("before the limit: %v", got)
+	}
+	if _, err := io.ReadAll(g); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.Err(other); got == nil || got.Error() != "the test data expands past 4 bytes" {
+		t.Errorf("past the limit: %v", got)
+	}
+}

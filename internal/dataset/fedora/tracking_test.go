@@ -173,10 +173,10 @@ func TestKeepsTheOpenTrackingBugs(t *testing.T) {
 	var got []string
 	for _, r := range records {
 		a := r.Affected[0]
-		if !r.Open || !a.Source || len(r.Affected) != 1 || r.Advisory != "https://bugzilla.redhat.com/show_bug.cgi?id="+strings.TrimPrefix(r.ID, "rhbz#") || len(a.Ranges) != 1 || len(a.Ranges[0]) != 1 {
+		if r.Claim != vulnrecord.Tracks || !a.Source || len(r.Affected) != 1 || r.Advisory != "https://bugzilla.redhat.com/show_bug.cgi?id="+strings.TrimPrefix(r.ID, "rhbz#") || len(a.Ranges) != 1 || len(a.Ranges[0]) != 1 {
 			t.Errorf("record %+v", r)
 		}
-		got = append(got, r.ID+" "+a.Package+" "+strings.Join(r.CVEs, ","))
+		got = append(got, r.ID+" "+a.Package+" "+strings.Join(r.Vulnerabilities, ","))
 	}
 	want := []string{"rhbz#101 zstd CVE-2026-1001", "rhbz#102 openclaw CVE-2026-1002,CVE-2026-1003", "rhbz#107 python-a CVE-2026-1007", "rhbz#107 python-b CVE-2026-1007", "rhbz#108 qux CVE-2026-1008"}
 	if !slices.Equal(got, want) {
@@ -197,7 +197,7 @@ func TestTrackingBugsMatchBySource(t *testing.T) {
 	m, err := vulnmatch.New(softwarelist.ManagerRPM, TrackingBugs{}.Combining(), []softwarelist.SoftwareEntry{
 		{Name: "libzstd", Version: "1.5.7-1.fc44", Manager: softwarelist.ManagerRPM, Source: "zstd"},
 		{Name: "zstd-extra", Version: "1.0-1.fc44", Manager: softwarelist.ManagerRPM, Source: "zstd-extra"},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestTrackingRecordsRefuse(t *testing.T) {
 		"a field not written":  {gzipped(`{"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `"status"`, `"summary":"x","status"`, 1)), "44", "cannot be read"},
 		"no CVE":               {gzipped(`{"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `["CVE-2026-1001"]`, `[]`, 1)), "44", "names no CVE"},
 		"none":                 {gzipped(`{"release":"Fedora 44","active":true,"bugs":0}`), "44", "no open tracking bug of Fedora 44 is kept"},
-		"data after the gzip":  {append(slices.Clone(kept), "trailing"...), "44", "data follows the tracking bugs kept"},
+		"data after the gzip":  {append(slices.Clone(kept), "trailing"...), "44", "data follows the kept tracking bugs"},
 	} {
 		host := f44
 		if tt.host == "42" {

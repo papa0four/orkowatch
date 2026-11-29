@@ -52,7 +52,7 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 			Title:    safeLines(n.ID + "  " + n.Package),
 			Subtitle: tui.Plain(statusNotMatched),
 			Fields: []tui.SummaryLine{
-				{Label: "package", Value: safeLines(n.Package)},
+				{Label: unitLabel(n.System), Value: safeLines(n.Package)},
 				{Label: "installed", Value: safeLines(n.Installed)},
 				{Label: "not matched", Value: safeLines(n.Reason)},
 				{Label: "matched against", Value: against},
@@ -91,12 +91,15 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 }
 
 // / statusOptions are the statuses the tab filters by: those every match has,
-// and an open tracking bug when the match holds one, which only a source of
-// tracking bugs gives.
+// and an open tracking bug or a fix with no version stated when the match
+// holds one, which only some sources give.
 func statusOptions(v vulnmatch.View) []string {
 	options := []string{tui.All, vulnmatch.StatusFixAvailable, vulnmatch.StatusUnfixed}
 	if v.Counts.Tracked > 0 {
 		options = append(options, vulnmatch.StatusTracked)
+	}
+	if v.Counts.Unversioned > 0 {
+		options = append(options, vulnmatch.StatusUnversioned)
 	}
 	return append(options, statusNotMatched)
 }
@@ -186,7 +189,7 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		}
 		subtitle = append(subtitle, part)
 	}
-	fields := []tui.SummaryLine{{Label: "package", Value: safeLines(pkg.Package)}}
+	fields := []tui.SummaryLine{{Label: unitLabel(pkg.System), Value: safeLines(pkg.Package)}}
 	if len(pkg.Binaries) > 0 {
 		fields = append(fields, tui.SummaryLine{Label: "installed packages built from it", Value: safeLines(strings.Join(pkg.Binaries, ", "))})
 	}
@@ -229,6 +232,15 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		record.Filters = append(record.Filters, []string{record.Band})
 	}
 	return record
+}
+
+// unitLabel is what a record calls the unit a vulnerability is of: the host's
+// system, or a package.
+func unitLabel(system bool) string {
+	if system {
+		return "system"
+	}
+	return "package"
 }
 
 // severityText is a severity with what it rests on: the source's label and

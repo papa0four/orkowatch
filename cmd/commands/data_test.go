@@ -325,7 +325,22 @@ func TestDataStatusRefusesAnOpenStore(t *testing.T) {
 	}
 }
 
-// matchedHosts are a host of each system whose packages owatch matches.
+// The help of owatch data names every dataset owatch knows by its name, OSV's
+// by the first of them and the others, so a dataset added is named there.
+func TestDataHelpNamesEveryDataset(t *testing.T) {
+	help := dataCommand(&dataCmd{}).Long
+	for _, k := range held.Known() {
+		name := "(" + k.ID() + ")"
+		if strings.HasPrefix(k.ID(), "osv-") {
+			name = "(osv-almalinux and the others)"
+		}
+		if !strings.Contains(help, name) {
+			t.Errorf("the help of owatch data does not name %s", name)
+		}
+	}
+}
+
+// matchedHosts are a host of each system owatch matches.
 var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "almalinux", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.3"},
@@ -334,6 +349,7 @@ var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "rocky", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"},
 	{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"},
+	{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"},
 }
 
 // fetchable fails the test unless k applies to a host of the systems owatch
@@ -360,7 +376,7 @@ func fetchable(t *testing.T, k dataset.Dataset) {
 // applies to, an origin a fetch for that host can start from, a limit on what
 // it may hold, and a license its manifest records. They are listed in name
 // order. CISA's catalog, FIRST's scores, OSV's data for five distributions,
-// Fedora's updates and tracking bugs, and VuXML are among them, and a store without them lists
+// Fedora's updates and tracking bugs, Microsoft's Security Update Guide, and VuXML are among them, and a store without them lists
 // each that applies to the host as not held.
 func TestKnownDatasets(t *testing.T) {
 	seen := map[string]bool{}
@@ -374,7 +390,7 @@ func TestKnownDatasets(t *testing.T) {
 		ids = append(ids, id)
 		fetchable(t, k)
 	}
-	for _, id := range []string{"epss", "fedora-tracking-bugs", "fedora-updates", "kev", "osv-almalinux", "osv-alpine", "osv-redhat", "osv-rocky", "osv-ubuntu", "vuxml"} {
+	for _, id := range []string{"epss", "fedora-tracking-bugs", "fedora-updates", "kev", "msrc-windows", "osv-almalinux", "osv-alpine", "osv-redhat", "osv-rocky", "osv-ubuntu", "vuxml"} {
 		if !seen[id] {
 			t.Errorf("the known datasets are %v, want %s among them", ids, id)
 		}

@@ -22,7 +22,7 @@ const currentVersionKey = `SOFTWARE\Microsoft\Windows NT\CurrentVersion`
 // shownValues are the values of currentVersionKey shown as they are stated.
 // Windows releases before DisplayVersion was introduced do not hold it, so a
 // shown value that is absent is left out rather than refused.
-var shownValues = []string{"DisplayVersion", "EditionID", "InstallationType"}
+var shownValues = []string{"DisplayVersion", "EditionID", InstallationType}
 
 // nativeMachines names the machines IsWow64Process2 reports as Go names
 // their architectures. It names no 32-bit ARM machine: Go has no windows/arm

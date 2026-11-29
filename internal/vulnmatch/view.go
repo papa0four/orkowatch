@@ -30,6 +30,11 @@ const (
 	// or clears: it says the vulnerability is tracked, not that the package
 	// is affected.
 	StatusTracked = "tracking bug open"
+
+	// StatusUnversioned is a package whose records name a fix for the
+	// vulnerability and no version that carries it, which no other record
+	// affects or clears: it says a fix exists, not whether it is installed.
+	StatusUnversioned = "no fixed version stated"
 )
 
 // View is the serializable projection of a match of a host's packages: the
@@ -59,6 +64,11 @@ type View struct {
 	// why it was not, for a match that was made.
 	ExploitPrediction *dataset.Use `json:"exploit_prediction_data,omitempty" yaml:"exploit_prediction_data,omitempty"`
 
+	// Systems are the units of the host's system the match judged, whether
+	// or not any vulnerability was found in them, so a report says the
+	// system was judged when nothing was found in it.
+	Systems []System `json:"systems,omitempty" yaml:"systems,omitempty"`
+
 	Counts     Counts           `json:"counts" yaml:"counts"`
 	Packages   []PackageMatches `json:"packages" yaml:"packages"`
 	NotMatched []NotMatched     `json:"not_matched,omitempty" yaml:"not_matched,omitempty"`
@@ -83,17 +93,29 @@ type Counts struct {
 	PackagesWithTracked int `json:"packages_with_tracking_bugs_open,omitempty" yaml:"packages_with_tracking_bugs_open,omitempty"`
 	KnownExploited      int `json:"known_exploited" yaml:"known_exploited"`
 	NotMatched          int `json:"not_matched" yaml:"not_matched"`
+
+	Unversioned             int `json:"no_fixed_version_stated,omitempty" yaml:"no_fixed_version_stated,omitempty"`
+	PackagesWithUnversioned int `json:"packages_with_no_fixed_version_stated,omitempty" yaml:"packages_with_no_fixed_version_stated,omitempty"`
 }
 
 // PackageMatches is one affected package: the package as the records name it,
 // its installed version, and the installed packages built from it, given
 // once, with each of its vulnerabilities under it in the order every view
-// lists them.
+// lists them. System is set for a unit of the host's system, such as Windows
+// at its build, which is not an installed package.
 type PackageMatches struct {
 	Package         string          `json:"package" yaml:"package"`
 	Installed       string          `json:"installed" yaml:"installed"`
+	System          bool            `json:"system,omitempty" yaml:"system,omitempty"`
 	Binaries        []string        `json:"binaries,omitempty" yaml:"binaries,omitempty"`
 	Vulnerabilities []Vulnerability `json:"vulnerabilities" yaml:"vulnerabilities"`
+}
+
+// System is a unit of the host's system a match judged, such as Windows at
+// its build, named as the records name it.
+type System struct {
+	Name      string `json:"name" yaml:"name"`
+	Installed string `json:"installed" yaml:"installed"`
 }
 
 // Vulnerability is one vulnerability of a package: its identifier, a CVE or,
@@ -167,63 +189,78 @@ func (v *View) arrange() {
 }
 
 // NotMatched is a vulnerability of an installed package that could not be
-// judged, and why.
+// judged, and why. System is set for a unit of the host's system, such as
+// Windows at its build, which is not an installed package.
 type NotMatched struct {
 	ID        string `json:"id" yaml:"id"`
 	Package   string `json:"package" yaml:"package"`
 	Installed string `json:"installed" yaml:"installed"`
+	System    bool   `json:"system,omitempty" yaml:"system,omitempty"`
 	Reason    string `json:"reason" yaml:"reason"`
 }
 
-// count fills the counts from what the view holds.
+// count fills the counts from what the view holds. The vulnerability totals
+// count the host's system's; the package counts do not.
 func (v *View) count() {
 	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched)}
 	for _, pkg := range v.Packages {
-		c := pkg.counts()
-		v.Counts.FixAvailable += c.fixable
-		v.Counts.Unfixed += c.unfixed
-		v.Counts.Tracked += c.tracked
-		v.Counts.KnownExploited += c.known
-		if c.fixable > 0 {
+		c := pkg.Tally()
+		v.Counts.FixAvailable += c.Fixable
+		v.Counts.Unfixed += c.Unfixed
+		v.Counts.Tracked += c.Tracked
+		v.Counts.Unversioned += c.Unversioned
+		v.Counts.KnownExploited += c.Known
+		if pkg.System {
+			continue
+		}
+		if c.Fixable > 0 {
 			v.Counts.PackagesWithFix++
 		}
-		if c.unfixed > 0 {
+		if c.Unfixed > 0 {
 			v.Counts.PackagesWithUnfixed++
 		}
-		if c.tracked > 0 {
+		if c.Tracked > 0 {
 			v.Counts.PackagesWithTracked++
+		}
+		if c.Unversioned > 0 {
+			v.Counts.PackagesWithUnversioned++
 		}
 	}
 }
 
-// statusCounts is how many of a package's vulnerabilities have a fix
-// available, are unfixed, or have a tracking bug open, and how many are known
-// to be exploited.
-type statusCounts struct {
-	fixable, unfixed, tracked, known int
+// Tally is how many of a package's vulnerabilities have a fix available, are
+// unfixed, have a tracking bug open, or have a fix with no version stated,
+// and how many are known to be exploited. Every view that counts a package's
+// vulnerabilities reads it, so a status is counted in one place.
+type Tally struct {
+	Fixable, Unfixed, Tracked, Unversioned, Known int
 }
 
-// counts counts the package's vulnerabilities by their status.
-func (p PackageMatches) counts() statusCounts {
-	var c statusCounts
+// Tally counts the package's vulnerabilities by their status.
+func (p PackageMatches) Tally() Tally {
+	var c Tally
 	for _, found := range p.Vulnerabilities {
 		if found.KnownExploited != nil {
-			c.known++
+			c.Known++
 		}
 		switch found.Status {
 		case StatusFixAvailable:
-			c.fixable++
+			c.Fixable++
 		case StatusTracked:
-			c.tracked++
+			c.Tracked++
+		case StatusUnversioned:
+			c.Unversioned++
 		default:
-			c.unfixed++
+			c.Unfixed++
 		}
 	}
 	return c
 }
 
 // WriteText writes v as the vulnerabilities section of a text report: the
-// dataset, or why no match was made; the counts; the EPSS scores file, or why
+// dataset, or why no match was made; each unit of the host's system on its own
+// line, and the packages' counts, left out when the match judged the system
+// alone; the EPSS scores file, or why
 // it was not read; every vulnerability known to be exploited, fixed or not, or
 // why that was not read; the rest of those with a fix available, one a line
 // led by its severity and, when the scores were read, its EPSS score; and for
@@ -249,12 +286,17 @@ func WriteText(w io.Writer, v View) error {
 			ew.Printf("  %s\n", render.HostText(also.Attribution))
 		}
 	}
+	for _, s := range v.Systems {
+		ew.Printf("%s\n", render.HostText("The system, "+s.Name+" "+s.Installed+": "+v.SystemFound(s)))
+	}
 	c := v.Counts
-	ew.Printf("%s\n", render.HostText(fmt.Sprintf("%s matched: %s with a fix available in %s, %s in %s, %s not matched, %s no record covers",
-		render.Count(c.Packages, "package", "packages"),
-		render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), render.Count(c.PackagesWithFix, "package", "packages"),
-		render.Count(c.Unfixed, "unfixed", "unfixed"), render.Count(c.PackagesWithUnfixed, "package", "packages"),
-		render.Count(c.NotMatched, "pair", "pairs"), render.Count(c.NotCovered, "package", "packages"))))
+	if c.Packages > 0 || len(v.Systems) == 0 {
+		ew.Printf("%s\n", render.HostText(fmt.Sprintf("%s matched: %s with a fix available in %s, %s in %s, %s not matched, %s no record covers",
+			render.Count(c.Packages, "package", "packages"),
+			render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), render.Count(c.PackagesWithFix, "package", "packages"),
+			render.Count(c.Unfixed, "unfixed", "unfixed"), render.Count(c.PackagesWithUnfixed, "package", "packages"),
+			render.Count(c.NotMatched, "pair", "pairs"), render.Count(c.NotCovered, "package", "packages"))))
+	}
 
 	writePredicted(ew, v)
 	writeKnownExploited(ew, v)
@@ -262,12 +304,13 @@ func WriteText(w io.Writer, v View) error {
 	if c.Unfixed > 0 {
 		ew.Printf("\nUnfixed, by package:\n")
 		for _, pkg := range v.Packages {
-			if unfixed := pkg.counts().unfixed; unfixed > 0 {
+			if unfixed := pkg.Tally().Unfixed; unfixed > 0 {
 				ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %s", pkg.Package, pkg.Installed, render.Count(unfixed, "unfixed", "unfixed"))))
 			}
 		}
 	}
-	writeTracked(ew, v)
+	writeListed(ew, v, StatusTracked, "Tracking bugs open", "a bug says a vulnerability is tracked against a package, not that the package is affected", c.Tracked)
+	writeListed(ew, v, StatusUnversioned, "No fixed version stated", "the source names a fix and no version that carries it, which does not say whether it is installed", c.Unversioned)
 	if len(v.NotMatched) > 0 {
 		ew.Printf("\nNot matched:\n")
 		for _, n := range v.NotMatched {
@@ -276,6 +319,23 @@ func WriteText(w io.Writer, v View) error {
 	}
 	ew.Printf("\nEvery match, the unfixed included, is in the JSON and YAML reports and the results browser.\n")
 	return ew.Err()
+}
+
+// SystemFound is what the match found in s, a unit of the host's system, as
+// every view states it: the count of each status found, or that nothing was,
+// which does not say it has nothing.
+func (v View) SystemFound(s System) string {
+	for _, pkg := range v.Packages {
+		if pkg.System && pkg.Package == s.Name && pkg.Installed == s.Installed {
+			c := pkg.Tally()
+			found := append([]string{
+				render.Count(c.Fixable, "vulnerability", "vulnerabilities") + " with a fix available",
+				render.Count(c.Unfixed, "unfixed", "unfixed"),
+			}, claimedParts(c.Tracked, c.Unversioned)...)
+			return strings.Join(found, ", ")
+		}
+	}
+	return "no vulnerability matched; this does not say it has none"
 }
 
 // Summary is the match on one line, as a run's account of its modules states
@@ -290,29 +350,65 @@ func (v View) Summary() string {
 		render.Count(c.FixAvailable, "vulnerability", "vulnerabilities") + " with a fix available",
 		render.Count(c.Unfixed, "unfixed", "unfixed"),
 	}
-	if c.Tracked > 0 {
-		found = append(found, render.Count(c.Tracked, "tracking bug open", "tracking bugs open"))
-	}
+	found = append(found, claimedParts(c.Tracked, c.Unversioned)...)
 	if v.KnownExploited != nil && v.KnownExploited.NotDone == "" {
 		found = append(found, render.Count(c.KnownExploited, "known exploited", "known exploited"))
 	}
 	return "matched against " + v.ID + ": " + strings.Join(found, ", ")
 }
 
-// writeTracked writes each vulnerability of v a tracking bug is open for,
-// with the records that track it: that the vulnerability is tracked against
-// the package, which does not say the package is affected.
-func writeTracked(ew *render.ErrWriter, v View) {
-	if v.Counts.Tracked == 0 {
+// claimedParts are the counts of vulnerabilities only records that do not
+// say a version is affected name, as a line of what was found states them:
+// those a tracking bug is open for, and those with a fix and no version
+// stated, each where there are any.
+func claimedParts(tracked, unversioned int) []string {
+	var parts []string
+	if tracked > 0 {
+		parts = append(parts, render.Count(tracked, "tracking bug open", "tracking bugs open"))
+	}
+	if unversioned > 0 {
+		parts = append(parts, render.Count(unversioned, "with no fixed version stated", "with no fixed version stated"))
+	}
+	return parts
+}
+
+// writeListed writes each vulnerability of v with status, count of them,
+// under its title, the units they are in, and what the status says, with the
+// records that name it.
+func writeListed(ew *render.ErrWriter, v View, status, title, says string, count int) {
+	if count == 0 {
 		return
 	}
-	ew.Printf("\n%s\n", render.HostText(fmt.Sprintf("Tracking bugs open, %s in %s; a bug says a vulnerability is tracked against a package, not that the package is affected:",
-		render.Count(v.Counts.Tracked, "vulnerability", "vulnerabilities"), render.Count(v.Counts.PackagesWithTracked, "package", "packages"))))
+	ew.Printf("\n%s\n", render.HostText(fmt.Sprintf("%s, %s in %s; %s:",
+		title, render.Count(count, "vulnerability", "vulnerabilities"), unitsOf(v, status), says)))
 	for _, l := range v.InOrder() {
-		if found := l.Vulnerability; found.Status == StatusTracked {
+		if found := l.Vulnerability; found.Status == status {
 			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s, %s", found.ID, l.Package.Package, l.Package.Installed, strings.Join(found.Records, ", "))))
 		}
 	}
+}
+
+// unitsOf names the units v has vulnerabilities of status in: the packages,
+// counted, the host's system, or both.
+func unitsOf(v View, status string) string {
+	packages, system := 0, false
+	for _, pkg := range v.Packages {
+		if !slices.ContainsFunc(pkg.Vulnerabilities, func(found Vulnerability) bool { return found.Status == status }) {
+			continue
+		}
+		if pkg.System {
+			system = true
+		} else {
+			packages++
+		}
+	}
+	switch {
+	case system && packages == 0:
+		return "the system"
+	case system:
+		return render.Count(packages, "package", "packages") + " and the system"
+	}
+	return render.Count(packages, "package", "packages")
 }
 
 // Listed is one vulnerability of an affected package.
@@ -337,12 +433,12 @@ func (v View) InOrder() []Listed {
 
 // writeFixAvailable writes the vulnerabilities of v with a fix available that
 // are not known to be exploited, which are listed before them, one a line led
-// by its severity.
+// by its severity and ending with the records that name it.
 func writeFixAvailable(ew *render.ErrWriter, v View) {
 	var lines []string
 	for _, l := range v.InOrder() {
 		if found := l.Vulnerability; found.Status == StatusFixAvailable && found.KnownExploited == nil {
-			lines = append(lines, fmt.Sprintf("%-11s %s%-20s %s %s, fixed in %s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.Fixed))
+			lines = append(lines, fmt.Sprintf("%-11s %s%-20s %s %s, fixed in %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.Fixed, namedBy(found)))
 		}
 	}
 	if len(lines) == 0 {
@@ -354,8 +450,19 @@ func writeFixAvailable(ew *render.ErrWriter, v View) {
 	}
 }
 
+// namedBy is the part of a line of the text report that names the records
+// that name found, as the update or advisory an operator installs from, or
+// nothing for a vulnerability no record names.
+func namedBy(found Vulnerability) string {
+	if len(found.Records) == 0 {
+		return ""
+	}
+	return "; named by " + strings.Join(found.Records, ", ")
+}
+
 // writeKnownExploited writes the vulnerabilities of v the catalog of
-// known-exploited vulnerabilities lists, fixed or not, under the catalog's
+// known-exploited vulnerabilities lists, fixed or not, with the records that
+// name each, under the catalog's
 // data and attribution; that none is listed; or why the
 // catalog was not read.
 func writeKnownExploited(ew *render.ErrWriter, v View) {
@@ -382,6 +489,7 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 		if found.Status == StatusFixAvailable {
 			state = "fixed in " + found.Fixed
 		}
+		state += namedBy(found)
 		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s; added %s, ransomware use %s",
 			severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, found.KnownExploited.Added, found.KnownExploited.Ransomware)))
 	}

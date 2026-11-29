@@ -11,7 +11,6 @@
 package fedora
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/xml"
@@ -199,6 +198,11 @@ func (Updates) Manager() string { return softwarelist.ManagerRPM }
 // earlier one named and ship a later build.
 func (Updates) Combining() vulnrecord.Combining { return vulnrecord.AnyRange }
 
+// Systems is none yet: the running kernel is a unit of the system the
+// updates name, and it is given here by the work that matches the operating
+// system release and kernel.
+func (Updates) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
+
 // Release is the release a match of host reads, the Version that match
 // carries.
 func (u Updates) Release(host *osfingerprint.OSInfo) (string, error) {
@@ -303,26 +307,21 @@ func (u Updates) Records(data io.Reader, host *osfingerprint.OSInfo, each func(v
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	// gzip reads a byte at a time from a reader that allows it, so nothing
-	// past the member's end is taken from compressed, and what follows it
-	// can be refused.
-	compressed := bufio.NewReader(data)
-	gz, err := gzip.NewReader(compressed)
+	stored, err := dataset.OpenGzipped(data, maxKeptExpanded, "the kept updateinfo")
 	if err != nil {
 		return dataset.Facts{}, fmt.Errorf("not the updates kept: %w", err)
 	}
-	gz.Multistream(false)
-	counted := dataset.Limited(gz, maxKeptExpanded)
-	r := &reader{dec: xml.NewDecoder(counted), release: release, each: each, kept: true}
+	r := &reader{dec: xml.NewDecoder(stored), release: release, each: each, kept: true}
 	facts, err := r.read()
-	switch {
-	case counted.Past() && r.stopped == nil:
-		return dataset.Facts{}, fmt.Errorf("the updates kept expand past %d bytes", maxKeptExpanded)
-	case err != nil:
+	if err != nil {
+		// An error each returned is its own, wherever the read stopped.
+		if r.stopped == nil {
+			err = stored.Err(err)
+		}
 		return dataset.Facts{}, err
 	}
-	if _, err := compressed.ReadByte(); !errors.Is(err, io.EOF) {
-		return dataset.Facts{}, errors.New("data follows the updates kept")
+	if err := stored.End(); err != nil {
+		return dataset.Facts{}, err
 	}
 	return facts, nil
 }
@@ -451,11 +450,11 @@ func (u update) record(release string) (*vulnrecord.Record, time.Time, error) {
 		latest = updated
 	}
 	r := vulnrecord.Record{
-		ID:        u.ID,
-		CVEs:      u.cves(),
-		Published: issued.Format(time.RFC3339),
-		Modified:  latest.Format(time.RFC3339),
-		Advisory:  updatePage + u.ID,
+		ID:              u.ID,
+		Vulnerabilities: u.cves(),
+		Published:       issued.Format(time.RFC3339),
+		Modified:        latest.Format(time.RFC3339),
+		Advisory:        updatePage + u.ID,
 	}
 	if u.Severity != "None" && u.Severity != "" {
 		if err := dataset.CheckText("its severity", u.Severity); err != nil {

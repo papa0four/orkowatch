@@ -366,7 +366,7 @@ func TestFilterSwitch(t *testing.T) {
 // so the end of the reason it gives is not cut off at the pane's edge.
 func TestNoteWrapsInTheDetail(t *testing.T) {
 	const width = 60
-	note := "Matching was not done: no dataset owatch knows covers this host's packages; " +
+	note := "Matching was not done: no dataset owatch knows covers this host; " +
 		"matching covers AlmaLinux, Alpine, Red Hat Enterprise Linux, Rocky Linux, and Ubuntu"
 	p := newRecordPane(Tab{ID: TabVulnerabilities, Name: "Vulnerabilities", Note: note})
 	p.refilter("")

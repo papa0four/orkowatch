@@ -221,7 +221,7 @@ type wanted struct {
 // check fails the test where r does not say what is wanted of it.
 func (want wanted) check(t *testing.T, r vulnrecord.Record) {
 	t.Helper()
-	if !slices.Equal(r.CVEs, want.cves) || r.Rating != want.rating || r.Published != want.published || r.Modified != want.modif || r.Advisory != "https://bodhi.fedoraproject.org/updates/"+r.ID {
+	if !slices.Equal(r.Vulnerabilities, want.cves) || r.Rating != want.rating || r.Published != want.published || r.Modified != want.modif || r.Advisory != "https://bodhi.fedoraproject.org/updates/"+r.ID {
 		t.Errorf("%s: %+v", r.ID, r)
 	}
 	if len(r.Affected) != want.packages {
@@ -279,8 +279,8 @@ func TestRecordsOfTheExcerpt(t *testing.T) {
 		t.Errorf("mingw-speex's update affects %+v, want its six binary packages and not its source", speex.Affected)
 	}
 	soup := got["FEDORA-2026-f06a7887af"]
-	if len(soup.CVEs) != 13 || soup.CVEs[0] != "CVE-2026-3099" || soup.CVEs[12] != "CVE-2026-103399" {
-		t.Errorf("libsoup3's update names %q", soup.CVEs)
+	if len(soup.Vulnerabilities) != 13 || soup.Vulnerabilities[0] != "CVE-2026-3099" || soup.Vulnerabilities[12] != "CVE-2026-103399" {
+		t.Errorf("libsoup3's update names %q", soup.Vulnerabilities)
 	}
 	names := map[string]int{}
 	for _, a := range soup.Affected {
@@ -300,7 +300,7 @@ func TestMatchesAsDnfDoes(t *testing.T) {
 	data := mustKeep(t, testdata(t, excerpt, excerptSum), f44)
 	match := func(name, version string) []string {
 		t.Helper()
-		m, err := vulnmatch.New(softwarelist.ManagerRPM, Updates{}.Combining(), []softwarelist.SoftwareEntry{{Name: name, Version: version, Manager: softwarelist.ManagerRPM, Architecture: "x86_64"}})
+		m, err := vulnmatch.New(softwarelist.ManagerRPM, Updates{}.Combining(), []softwarelist.SoftwareEntry{{Name: name, Version: version, Manager: softwarelist.ManagerRPM, Architecture: "x86_64"}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -465,8 +465,8 @@ func TestRefusesWhatWasNotKeptForTheHost(t *testing.T) {
 		"a bugfix": {gzipped(keptHead + strings.Replace(updateOf("Fedora 44", pkg), `type="security"`, `type="bugfix"`, 1) + keptTail), f44,
 			"it is a bugfix update, not a security update"},
 		"after its end":       {gzipped(keptHead + updateOf("Fedora 44", pkg) + keptTail + "<updates/>"), f44, "an element after its end"},
-		"data after the gzip": {append(slices.Clone(kept), "trailing"...), f44, "data follows the updates kept"},
-		"a second member":     {append(slices.Clone(kept), gzipped(keptHead+keptTail)...), f44, "data follows the updates kept"},
+		"data after the gzip": {append(slices.Clone(kept), "trailing"...), f44, "data follows the kept updateinfo"},
+		"a second member":     {append(slices.Clone(kept), gzipped(keptHead+keptTail)...), f44, "data follows the kept updateinfo"},
 	} {
 		if _, err := (Updates{}).Check(bytes.NewReader(tt.data), tt.host); err == nil || !strings.Contains(err.Error(), tt.what) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)
@@ -491,7 +491,7 @@ func TestExpandsPastTheLimit(t *testing.T) {
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Updates{}).Check(&b, f44); err == nil || !strings.Contains(err.Error(), "the updates kept expand past") {
+	if _, err := (Updates{}).Check(&b, f44); err == nil || !strings.Contains(err.Error(), "the kept updateinfo expands past") {
 		t.Errorf("what was kept past the limit gave %v", err)
 	}
 }
@@ -528,7 +528,7 @@ func TestALaterUpdateOfTheSameCVE(t *testing.T) {
 		securityUpdate("FEDORA-2026-000000000a", "2026-01-02 03:04:05", "2026-01-03 03:04:05", "CVE-2026-1001", "1.0") +
 		securityUpdate("FEDORA-2026-000000000b", "2026-06-01 00:00:00", "2026-06-02 00:00:00", "CVE-2026-1001", "2.0") +
 		`</updates>`
-	m, err := vulnmatch.New(softwarelist.ManagerRPM, Updates{}.Combining(), []softwarelist.SoftwareEntry{{Name: "speex", Version: "1.5-4.fc44", Manager: softwarelist.ManagerRPM}})
+	m, err := vulnmatch.New(softwarelist.ManagerRPM, Updates{}.Combining(), []softwarelist.SoftwareEntry{{Name: "speex", Version: "1.5-4.fc44", Manager: softwarelist.ManagerRPM}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,7 +28,7 @@ var boundOf = map[string]vulnrecord.Kind{
 // it names. A kept record's ranges hold those four events alone, each naming
 // one version, as validRange holds them.
 func (r Record) matching() vulnrecord.Record {
-	m := vulnrecord.Record{ID: r.ID, CVEs: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating}
+	m := vulnrecord.Record{ID: r.ID, Vulnerabilities: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating}
 	for _, s := range r.Severity {
 		m.Scores = append(m.Scores, vulnrecord.Score{Type: s.Type, Score: s.Score})
 	}

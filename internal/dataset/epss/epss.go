@@ -8,7 +8,6 @@ package epss
 import (
 	"bufio"
 	"bytes"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -160,42 +159,26 @@ func (Scores) Read(data io.Reader, wanted func(cve string) bool) (Index, dataset
 // read is Read with the most the data may expand to given, so a test can
 // reach the limit without a file of that size.
 func read(data io.Reader, limit int64, wanted func(cve string) bool) (Index, dataset.Facts, error) {
-	// gzip reads a byte at a time from a reader that allows it, so nothing
-	// past the member's end is taken from compressed.
-	compressed := bufio.NewReader(data)
-	expanded, err := gzip.NewReader(compressed)
+	scores, err := dataset.OpenGzipped(data, limit, "the scores file")
 	if err != nil {
 		return Index{}, dataset.Facts{}, fmt.Errorf("not a gzip file: %w", err)
 	}
-	expanded.Multistream(false)
-
-	// One byte more than the limit is allowed through, so an allowance that
-	// ran out is data past the limit and not data that ends on it.
-	allowed := &io.LimitedReader{R: expanded, N: limit + 1}
-	lines := bufio.NewScanner(allowed)
+	lines := bufio.NewScanner(scores)
 	lines.Buffer(make([]byte, 0, maxLine), maxLine)
 	lines.Split(splitLines)
 
 	x, facts, err := readScores(lines, wanted)
-	damage := lines.Err()
-	if err != nil && damage == nil {
-		// A line that is not the scores' may be what damaged data expanded
-		// to. Reading on to the end lets gzip judge its length and checksum,
-		// so a download that was corrupted is called that and not a bad row.
-		_, damage = io.Copy(io.Discard, allowed)
-	}
-	switch {
-	case allowed.N == 0:
-		return Index{}, dataset.Facts{}, fmt.Errorf("it expands past the %d MiB the scores may hold", limit>>20)
-	case errors.Is(damage, bufio.ErrTooLong):
+	if errors.Is(lines.Err(), bufio.ErrTooLong) && !scores.Past() {
 		return Index{}, dataset.Facts{}, fmt.Errorf("a line holds more than %d bytes", maxLine)
-	case damage != nil:
-		return Index{}, dataset.Facts{}, fmt.Errorf("the compressed data is damaged or cut short: %w", damage)
-	case err != nil:
-		return Index{}, dataset.Facts{}, err
 	}
-	if _, err := compressed.ReadByte(); !errors.Is(err, io.EOF) {
-		return Index{}, dataset.Facts{}, errors.New("data follows the compressed scores")
+	// A line that is not the scores' may be what damaged data expanded to.
+	// The end is judged first, so a download that was corrupted is called
+	// that and not a bad row.
+	if endErr := scores.End(); endErr != nil {
+		return Index{}, dataset.Facts{}, endErr
+	}
+	if err != nil {
+		return Index{}, dataset.Facts{}, err
 	}
 	return x, facts, nil
 }

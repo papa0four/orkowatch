@@ -47,6 +47,30 @@ func TestAboutStatesTheStanding(t *testing.T) {
 	}
 }
 
+// What a check notes of its data is carried from its facts, named after the
+// standing on the line a report names the data on, written in JSON, and
+// given its own line in status; a check that notes nothing adds nothing.
+func TestTheNote(t *testing.T) {
+	note := "Windows 11 Version 26H2 for x64-based Systems; 1 row left out, its id not a CVE or advisory"
+	p := ProvenanceOf("msrc-windows", Manifest{Standing: "a standing", Fetched: now}, Facts{Date: now, Version: "10.0.26300 x64 client", Note: note}, now)
+	if p.Note != note {
+		t.Fatalf("the provenance's note is %q", p.Note)
+	}
+	if got := p.About(); got != "msrc-windows, 10.0.26300 x64 client, data of "+now.UTC().Format(time.DateOnly)+", current; a standing; "+note {
+		t.Errorf("about %q", got)
+	}
+	if asJSON, err := json.Marshal(p); err != nil || !strings.Contains(string(asJSON), `"note":"`+note+`"`) {
+		t.Errorf("JSON %s, %v", asJSON, err)
+	}
+	var b strings.Builder
+	if err := WriteText(&b, View{Store: "/store", Datasets: []Row{{Provenance: p}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "\n              note "+note+"\n") {
+		t.Errorf("status wrote\n%s", b.String())
+	}
+}
+
 // Each row is written with what bears on its state, a held dataset with its
 // source, the standing of the place it was fetched from when it has one, and
 // its license under it, and an empty store says so. A name holding a

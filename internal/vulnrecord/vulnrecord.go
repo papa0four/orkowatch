@@ -10,23 +10,23 @@
 package vulnrecord
 
 type (
-	// Record is one record of vulnerabilities: its identifier, the CVEs it
-	// covers, when it was published and last modified, the advisory it
-	// names, the source's own rating of it, its scores, and the packages it
-	// affects. An Open record says a vulnerability is tracked against its
-	// packages, as a tracking bug does, and not that their versions are
-	// affected: a fix another record gives clears it, and with none it is
-	// shown as tracked.
+	// Record is one record of vulnerabilities: its identifier, the
+	// vulnerabilities it covers, when it was published and last modified, the
+	// advisory it names, the source's own rating of it, its scores, and the
+	// packages it affects, and what it claims of them. Vulnerabilities names
+	// each by its CVE, or by the identifier its source gives one that has
+	// none, as Microsoft names an advisory; a record that names none is the
+	// vulnerability itself, named by its ID.
 	Record struct {
-		ID        string
-		CVEs      []string
-		Published string
-		Modified  string
-		Advisory  string
-		Rating    string
-		Scores    []Score
-		Affected  []Affected
-		Open      bool
+		ID              string
+		Vulnerabilities []string
+		Published       string
+		Modified        string
+		Advisory        string
+		Rating          string
+		Scores          []Score
+		Affected        []Affected
+		Claim           Claim
 	}
 
 	// Affected is a package a record affects, the ecosystem it names the
@@ -50,6 +50,9 @@ type (
 
 	// Kind is what a bound says of the versions of its range.
 	Kind string
+
+	// Claim is what a record says of the packages it names.
+	Claim int
 
 	// Score is a score a record carries, of the type it names, as a CVSS
 	// vector or a distribution's own word. Its keys are those a view of a
@@ -86,6 +89,22 @@ const (
 
 	// Limit ends the range: no version at or past Version is in it.
 	Limit Kind = "limit"
+)
+
+// The claims a record makes. A record that does not say its packages are
+// affected says nothing of a version a fix another record gives has reached:
+// that fix clears it, and with none it is shown for what it claims.
+const (
+	// Affects says the versions in the record's ranges are affected.
+	Affects Claim = iota
+
+	// Tracks says a vulnerability is tracked against the packages, as a
+	// tracking bug does, and not that their versions are affected.
+	Tracks
+
+	// FixUnversioned says the source names a fix for the packages and no
+	// version that carries it, as Microsoft names an update with no build.
+	FixUnversioned
 )
 
 // Combining is how the records of one source that name one vulnerability
