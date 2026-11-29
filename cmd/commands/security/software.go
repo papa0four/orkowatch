@@ -21,7 +21,9 @@ const (
 	affectedSwitchKey = "a"
 )
 
-// softwareTab is the installed packages, one record each. When the software
+// softwareTab is the installed packages, one record each, after a record for
+// each unit of the host's system a match judged, such as Windows at its
+// build, which is shown as a package is. When the software
 // was matched, each package of the manager matched shows how many
 // vulnerabilities it has with a fix available and unfixed and the worst
 // severity among them, lists them in its detail, and the tab filters to the
@@ -31,17 +33,26 @@ const (
 // With no match made, the tab is the inventory, and each package says why.
 func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabSoftware, Name: "Software"}
-	matches := map[[2]string]vulnmatch.PackageMatches{}
+	matches := map[unitKey]vulnmatch.PackageMatches{}
 	matched := vulns != nil && vulns.NotDone == ""
 	if matched {
 		for _, pkg := range vulns.Packages {
-			matches[[2]string{pkg.Package, pkg.Installed}] = pkg
+			matches[unitKey{pkg.Package, pkg.Installed, pkg.System}] = pkg
 		}
 		tab.Filters = []tui.Filter{{Name: matchedFilter, Options: []string{tui.All, optionAffected, optionFixable}, Start: tui.All}}
 		tab.Switch = tui.Switch{Key: affectedSwitchKey, Filter: matchedFilter, A: tui.All, B: optionAffected, Hint: "affected or all"}
 	}
 
 	tab.Records = make([]tui.Record, 0, len(software.Packages))
+	if matched {
+		for _, s := range vulns.Systems {
+			found, affected := matches[unitKey{s.Name, s.Installed, true}]
+			record := tui.Record{Title: safeLines(s.Name), Subtitle: tui.Plain(safeLines(s.Installed))}
+			record.Fields = withMatch(&record, []tui.SummaryLine{{Label: "system", Value: safeLines(s.Name)}, {Label: "installed", Value: safeLines(s.Installed)}},
+				s.Installed, found, affected, *vulns, "the system")
+			tab.Records = append(tab.Records, record)
+		}
+	}
 	for _, pkg := range software.Packages {
 		fields := []tui.SummaryLine{{Label: "name", Value: safeLines(pkg.Name)}}
 		for _, field := range []tui.SummaryLine{
@@ -59,17 +70,8 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		switch {
 		case matched && pkg.Manager == vulns.Order:
 			name, version := vulnmatch.Named(pkg)
-			found, affected := matches[[2]string{name, version}]
-			record.Filters = [][]string{matchedOptions(found, affected)}
-			if affected {
-				summary := packageSummary(found)
-				record.Subtitle = append(tui.Plain(safeLines(pkg.Version+"  ")), summary...)
-				fields = append(fields,
-					tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()},
-					tui.SummaryLine{Label: "matched against " + matchedAgainst(*vulns), Value: safeLines(vulnerabilityLines(found))})
-			} else {
-				fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: "none matched; this does not say the package has none"})
-			}
+			found, affected := matches[unitKey{name, version, false}]
+			fields = withMatch(&record, fields, pkg.Version, found, affected, *vulns, "the package")
 		case matched:
 			record.Filters = [][]string{nil}
 		case vulns != nil:
@@ -79,6 +81,31 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		tab.Records = append(tab.Records, record)
 	}
 	return tab
+}
+
+// unitKey joins a record of the Software tab to its match: the unit's name
+// and version as the records name them, and whether it is a unit of the
+// host's system, so a package is never joined to the system's match.
+type unitKey struct {
+	name, version string
+	system        bool
+}
+
+// withMatch is fields with what vulns found in a unit at version, noun naming
+// it: how many vulnerabilities and the worst severity, which record's subtitle
+// also states after the version, and each of them; or that none was found,
+// which does not say it has none. It puts record under the filter's options
+// the unit falls under.
+func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, found vulnmatch.PackageMatches, affected bool, vulns vulnmatch.View, noun string) []tui.SummaryLine {
+	record.Filters = [][]string{matchedOptions(found, affected)}
+	if !affected {
+		return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: "none matched; this does not say " + noun + " has none"})
+	}
+	summary := packageSummary(found)
+	record.Subtitle = append(tui.Plain(safeLines(version+"  ")), summary...)
+	return append(fields,
+		tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()},
+		tui.SummaryLine{Label: "matched against " + matchedAgainst(vulns), Value: safeLines(vulnerabilityLines(found))})
 }
 
 // matchedOptions are the options of the Software tab's filter a package

@@ -90,7 +90,7 @@ func BrowserReport(src BrowserSource) tui.Report {
 func sourceTabs(src BrowserSource) []tui.Tab {
 	var tabs []tui.Tab
 	if src.System != nil {
-		tabs = append(tabs, systemTab(*src.System))
+		tabs = append(tabs, systemTab(*src.System, src.Vulns))
 	} else {
 		tabs = append(tabs, tui.Tab{ID: tui.TabSystem, Name: "System", Note: notRun(src.Modules, selection.NameOS)})
 	}
@@ -262,8 +262,11 @@ func moduleNote(modules []ModuleNote, name string) (string, bool) {
 	return "", false
 }
 
-// systemTab is the host's fingerprint as one record, shown whole.
-func systemTab(system osfingerprint.SystemView) tui.Tab {
+// systemTab is the host's fingerprint as one record, shown whole, with what
+// the match vulns found in each unit of the host's system it judged, as
+// every view states it. A match not made judged no system, and the Software
+// and Vulnerabilities tabs say why.
+func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	fields := []tui.SummaryLine{{Label: "os", Value: safeLines(system.OS)}}
 	add := func(label, value string) {
 		if value != "" {
@@ -283,6 +286,11 @@ func systemTab(system osfingerprint.SystemView) tui.Tab {
 	slices.Sort(extra)
 	for _, name := range extra {
 		add(name, system.AdditionalInfo[name])
+	}
+	if vulns != nil {
+		for _, s := range vulns.Systems {
+			add("vulnerabilities", s.Name+" "+s.Installed+": "+vulns.SystemFound(s))
+		}
 	}
 	return tui.Tab{ID: tui.TabSystem, Name: "System", Records: []tui.Record{{
 		Title:    safeLines(system.Hostname),
