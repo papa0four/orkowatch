@@ -130,7 +130,8 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 }
 
 // vulnerabilityLines lists a package's vulnerabilities, one a line, in the
-// match's order: those with a fix first, then by severity.
+// match's order: those with a fix first, then by severity, each with the
+// records that name it.
 func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 	lines := make([]string, 0, len(found.Vulnerabilities))
 	for _, v := range found.Vulnerabilities {
@@ -140,6 +141,9 @@ func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 		}
 		if v.Severity.Label != "" {
 			line += "  " + v.Severity.Label
+		}
+		if len(v.Records) > 0 {
+			line += "  " + strings.Join(v.Records, ", ")
 		}
 		lines = append(lines, line)
 	}

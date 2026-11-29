@@ -283,13 +283,14 @@ func TestMatchCannotCompare(t *testing.T) {
 	}
 }
 
-// The text section gives the counts, each vulnerability with a fix available,
-// the unfixed counted by package, and those not matched; with no match made,
-// why.
+// The text section gives the counts, each vulnerability with a fix available
+// with the records that name it, the unfixed counted by package, and those
+// not matched; with no match made, why.
 func TestWriteText(t *testing.T) {
 	v := View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu", Version: "Ubuntu:22.04", DataDate: "2026-11-24", State: dataset.StateCurrent}}, Order: "dpkg",
 		Packages: []PackageMatches{{Package: "openssl", Installed: "3.0.2-1", Vulnerabilities: []Vulnerability{
-			{ID: "CVE-2026-1", Status: StatusFixAvailable, Fixed: "3.0.2-2", Severity: Severity{Label: "medium", Level: LevelMedium, Basis: "Ubuntu priority"}},
+			{ID: "CVE-2026-1", Status: StatusFixAvailable, Fixed: "3.0.2-2", Severity: Severity{Label: "medium", Level: LevelMedium, Basis: "Ubuntu priority"},
+				Records: []string{"UBUNTU-CVE-2026-1", "USN-1-1"}},
 			{ID: "CVE-2026-2", Status: StatusUnfixed},
 			{ID: "CVE-2026-3", Status: StatusUnfixed},
 		}}},
@@ -303,7 +304,7 @@ func TestWriteText(t *testing.T) {
 	for _, want := range []string{
 		"Matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current",
 		"3 packages matched: 1 vulnerability with a fix available in 1 package, 2 unfixed in 1 package, 1 pair not matched, 1 package no record covers",
-		"medium      CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2",
+		"medium      CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2; named by UBUNTU-CVE-2026-1, USN-1-1\n",
 		"openssl 3.0.2-1: 2 unfixed",
 		"CVE-2026-4           nodejs x: a module build",
 	} {
@@ -502,11 +503,14 @@ func TestOnePrecedence(t *testing.T) {
 }
 
 // The text lists every vulnerability known to be exploited first and apart,
-// fixed or not, the most severe first, with the catalog's data and
-// attribution, and leaves them out of the list of the rest with a fix
-// available. With none listed, or the catalog not read, it says so.
+// fixed or not, the most severe first, with the records that name it where it
+// has any, the catalog's data and attribution, and leaves them out of the list
+// of the rest with a fix available. With none listed, or the catalog not read,
+// it says so.
 func TestWriteTextKnownExploited(t *testing.T) {
 	v := exploitedView()
+	openssl := v.Packages[1].Vulnerabilities
+	openssl[1].Records, openssl[2].Records = []string{"USN-2-1"}, []string{"UBUNTU-CVE-2026-3"}
 	v.MarkExploited(catalog{
 		"CVE-2026-2":  {Added: "2026-11-20", Ransomware: "Known"},
 		"CVE-2026-3":  {Added: "2026-11-21", Ransomware: "Unknown"},
@@ -518,9 +522,9 @@ func TestWriteTextKnownExploited(t *testing.T) {
 	}
 	text := b.String()
 	want := "\n3 vulnerabilities known to be exploited, by kev, 2026.11.23, data of 2026-11-23, current:\n" +
-		"  critical    CVE-2026-3           openssl 3.0.2-1, unfixed; added 2026-11-21, ransomware use Unknown\n" +
+		"  critical    CVE-2026-3           openssl 3.0.2-1, unfixed; named by UBUNTU-CVE-2026-3; added 2026-11-21, ransomware use Unknown\n" +
 		"  medium      CVE-2026-10          bash 5.1, fixed in 5.2; added 2026-11-19, ransomware use Unknown\n" +
-		"  low         CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2; added 2026-11-20, ransomware use Known\n" +
+		"  low         CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2; named by USN-2-1; added 2026-11-20, ransomware use Known\n" +
 		"  Attributed as the catalog asks.\n" +
 		"\nFix available:\n" +
 		"  high        CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2\n"

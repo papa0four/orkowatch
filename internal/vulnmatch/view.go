@@ -409,12 +409,12 @@ func (v View) InOrder() []Listed {
 
 // writeFixAvailable writes the vulnerabilities of v with a fix available that
 // are not known to be exploited, which are listed before them, one a line led
-// by its severity.
+// by its severity and ending with the records that name it.
 func writeFixAvailable(ew *render.ErrWriter, v View) {
 	var lines []string
 	for _, l := range v.InOrder() {
 		if found := l.Vulnerability; found.Status == StatusFixAvailable && found.KnownExploited == nil {
-			lines = append(lines, fmt.Sprintf("%-11s %s%-20s %s %s, fixed in %s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.Fixed))
+			lines = append(lines, fmt.Sprintf("%-11s %s%-20s %s %s, fixed in %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.Fixed, namedBy(found)))
 		}
 	}
 	if len(lines) == 0 {
@@ -426,8 +426,19 @@ func writeFixAvailable(ew *render.ErrWriter, v View) {
 	}
 }
 
+// namedBy is the part of a line of the text report that names the records
+// that name found, as the update or advisory an operator installs from, or
+// nothing for a vulnerability no record names.
+func namedBy(found Vulnerability) string {
+	if len(found.Records) == 0 {
+		return ""
+	}
+	return "; named by " + strings.Join(found.Records, ", ")
+}
+
 // writeKnownExploited writes the vulnerabilities of v the catalog of
-// known-exploited vulnerabilities lists, fixed or not, under the catalog's
+// known-exploited vulnerabilities lists, fixed or not, with the records that
+// name each, under the catalog's
 // data and attribution; that none is listed; or why the
 // catalog was not read.
 func writeKnownExploited(ew *render.ErrWriter, v View) {
@@ -454,6 +465,7 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 		if found.Status == StatusFixAvailable {
 			state = "fixed in " + found.Fixed
 		}
+		state += namedBy(found)
 		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s; added %s, ransomware use %s",
 			severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, found.KnownExploited.Added, found.KnownExploited.Ransomware)))
 	}

@@ -40,7 +40,8 @@ func recordOf(t *testing.T, tab tui.Tab, title string) tui.Record {
 
 // Each package of the manager matched shows its counts and worst severity,
 // joined to its match by the source the records name, so both binaries of
-// openssl share its vulnerabilities; its detail lists them in the match's order;
+// openssl share its vulnerabilities; its detail lists them in the match's order,
+// each with the records that name it;
 // it falls under affected, and under fix available when one has a fix; a
 // package nothing is matched to says so without being called clean; and one
 // of another manager is left as the inventory has it.
@@ -54,7 +55,7 @@ func TestSoftwareTabCounts(t *testing.T) {
 		if r.Subtitle.String() != "3.0.2-1  1 fixable, 1 unfixed; worst Important" || !slices.Equal(r.Filters[0], []string{"affected", "fix available"}) {
 			t.Errorf("%s: %q under %q", name, r.Subtitle.String(), r.Filters)
 		}
-		if got := field(r, "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-1  fix 3.0.2-2  Important\nCVE-2026-2  unfixed  low" {
+		if got := field(r, "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-1  fix 3.0.2-2  Important  UBUNTU-CVE-2026-1, USN-1-1\nCVE-2026-2  unfixed  low  UBUNTU-CVE-2026-2" {
 			t.Errorf("%s lists %q", name, got)
 		}
 	}
