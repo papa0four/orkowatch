@@ -29,7 +29,9 @@ type Origin struct {
 
 	// Pages is set when the data is in pages a listing at URL names, as a
 	// tracker that answers a fixed number of entries a request is read, and
-	// is nil otherwise. An origin has an index or pages, not both.
+	// is nil otherwise. It is also how the data is found at each place of
+	// Elsewhere that states no pages of its own. An origin with an index has
+	// no pages at any place.
 	Pages *Pages
 
 	// RedirectHosts are the hosts, other than those of URL and Elsewhere,
@@ -83,10 +85,13 @@ type Gate struct {
 // Place is an address data may be at, and its standing: what holding the data
 // there says of it, as an archive says a release receives no updates, which
 // the manifest of a copy fetched from it records and every report shows. A
-// place with nothing to say has no standing.
+// place with nothing to say has no standing. Pages, when set, is how the data
+// is found in pages there in place of the origin's, as a source that
+// publishes the same facts in another form lists them its own way.
 type Place struct {
 	URL      string
 	Standing string
+	Pages    *Pages
 }
 
 // Location is where an index places the data: its address, the SHA-256 the
@@ -101,6 +106,15 @@ type Location struct {
 // URL, which has no standing, then each of Elsewhere.
 func (o Origin) Places() []Place {
 	return append([]Place{{URL: o.URL}}, o.Elsewhere...)
+}
+
+// PagesAt is how the data is found in pages at place: the place's own, or
+// the origin's when it states none.
+func (o Origin) PagesAt(place Place) *Pages {
+	if place.Pages != nil {
+		return place.Pages
+	}
+	return o.Pages
 }
 
 // Hosts returns the hosts a fetch of the data may reach: those of its places

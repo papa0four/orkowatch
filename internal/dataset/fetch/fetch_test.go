@@ -325,6 +325,78 @@ func lineListing(listing io.Reader, at *url.URL) ([]string, error) {
 	return pages, nil
 }
 
+// commaListing reads a listing of relative addresses separated by commas,
+// resolving each against where the listing was fetched from.
+func commaListing(listing io.Reader, at *url.URL) ([]string, error) {
+	data, err := io.ReadAll(listing)
+	if err != nil {
+		return nil, err
+	}
+	var pages []string
+	for _, part := range strings.Split(strings.TrimSpace(string(data)), ",") {
+		ref, err := url.Parse(part)
+		if err != nil {
+			return nil, err
+		}
+		pages = append(pages, at.ResolveReference(ref).String())
+	}
+	return pages, nil
+}
+
+// A place that states its own pages is read by them, with its own limits,
+// where the origin's place is read by the origin's: past a listing that is
+// gone, the documents' listing is read as the documents list themselves, its
+// standing taken, and its pages fetched in order. A gate its own pages state
+// is read before its listing, and one that stands it down leaves it unread.
+// Its own pages without a reader are refused before anything is asked.
+func TestAPlaceStatesItsOwnPages(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":     status(http.StatusGone),
+		"/docs":     send(t, "d/1,d/2", true),
+		"/d/1":      send(t, " one", true),
+		"/d/2":      send(t, " two", true),
+		"/inactive": send(t, "inactive", true),
+	})
+	d := o.paged("/list", 10)
+	docs := dataset.Place{URL: o.URL + "/docs", Standing: "from the documents", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing}}
+	d.From.Elsewhere = []dataset.Place{docs}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil || src.Standing != "from the documents" || !slices.Equal(src.Pages, []string{o.URL + "/d/1", o.URL + "/d/2"}) {
+		t.Fatalf("located %+v, %v", src, err)
+	}
+	var got bytes.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, &got); err != nil || got.String() != " one two" {
+		t.Errorf("fetched %q, %v", got.String(), err)
+	}
+
+	docs.Pages = &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 1, List: commaListing}
+	d.From.Elsewhere = []dataset.Place{docs}
+	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "names 2 pages, more than the 1") {
+		t.Errorf("the place's own page limit gave %v", err)
+	}
+	docs.Pages = &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing, Gate: o.gated(o.URL + "/inactive").From.Pages.Gate}
+	d.From.Elsewhere = []dataset.Place{docs}
+	before := len(o.received())
+	src, err = o.client.Locate(context.Background(), d, nil)
+	if err != nil || src.Standing != "the release is not one the tracker files for" || !slices.Equal(src.Pages, []string{o.URL + "/inactive"}) {
+		t.Errorf("a gate the place's pages state located %+v, %v", src, err)
+	}
+	for _, r := range o.received()[before:] {
+		if r.URL.Path == "/docs" {
+			t.Error("the place's listing was read past its gate that stood it down")
+		}
+	}
+	docs.Pages = &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2}
+	d.From.Elsewhere = []dataset.Place{docs}
+	before = len(o.received())
+	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states pages without their limits and reader") {
+		t.Errorf("a place's pages with no reader gave %v", err)
+	}
+	if asked := len(o.received()) - before; asked != 0 {
+		t.Errorf("the server was asked %d times for an origin refused as stated", asked)
+	}
+}
+
 // paged is the test dataset whose listing is at path of o, read by
 // lineListing within 1 KiB and naming at most maxPages pages.
 func (o *origin) paged(path string, maxPages int) datasettest.Dataset {

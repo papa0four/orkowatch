@@ -274,7 +274,7 @@ func TestOriginHosts(t *testing.T) {
 func TestOriginPlaces(t *testing.T) {
 	o := Origin{URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://Archive.example/k", Standing: "archived"}, {URL: "https://data.example/old/k"}}}
 	if got := o.Places(); len(got) != 3 || got[0] != (Place{URL: o.URL}) || got[1] != o.Elsewhere[0] || got[2] != o.Elsewhere[1] {
-		t.Errorf("places %q", got)
+		t.Errorf("places %+v", got)
 	}
 	hosts, err := o.Hosts()
 	if err != nil || len(hosts) != 2 || hosts[0] != "data.example" || hosts[1] != "archive.example" {
