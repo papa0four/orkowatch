@@ -650,7 +650,7 @@ Bugzilla, filed against the package's source and the release, or against rawhide
 every release when its summary says `[fedora-all]`. `refresh` asks Bugzilla,
 anonymously, for the identifiers of the open tracking bugs of the host's release and
 of rawhide, then for the bugs 20 at a time, the most Bugzilla gives an anonymous
-request: 327 requests, fetched in under 3 minutes, for Fedora 44 on 2026-11-27, so a
+request: 328 requests, four at a time, fetched in under a minute, for Fedora 44 on 2026-11-29, so a
 refresh asks first, and `--yes` skips the question. It keeps each public bug's number,
 component, status, last change, and the CVEs its summary opens with, and not its
 summary; a bug naming no CVE is left out. A tracking bug is matched to each installed
@@ -732,7 +732,7 @@ size at 256 KiB a second and never less than 10 minutes, and gives up on one tha
 receives nothing for a minute. A proxy named by `HTTPS_PROXY` is used, and no
 other environment variable changes where it connects. It prints each dataset's
 size and the time its download is allowed before fetching it, and the number of
-requests for a source that answers in pages, fetched one page at a time, and asks
+requests for a source that answers in pages, fetched up to four pages at a time, and asks
 before one larger than 100 MiB or of more than 100 requests; `--yes` skips the
 question. What is fetched is checked as any
 dataset is before it replaces the copy held, a download that fails because a

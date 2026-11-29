@@ -55,9 +55,9 @@ type Index struct {
 // Pages is how a dataset finds its data in pages a listing names: the most
 // the listing may hold, the most pages it may name, and how to read their
 // addresses from it. List is given the address the listing was fetched
-// from. The pages are fetched in series, in the order List gives them, and
-// kept as one file, so the set is the one the listing named however long the
-// fetch takes.
+// from. The pages are fetched a few at a time and kept as one file in the
+// order List gives them, so the set is the one the listing named however long
+// the fetch takes.
 //
 // A Gate, when set, is read before the listing. Its answer can stand the
 // listing down, as a tracker says a release is no longer one it files for:

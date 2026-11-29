@@ -78,7 +78,7 @@ connects.
 Each dataset's size, and the time its download is allowed, is printed before it
 is fetched: its size at 256 KiB a second, and never less than ten minutes. A
 dataset whose source answers in pages, a set number of entries a request, is
-fetched one page at a time and states how many requests it takes. One larger
+fetched up to four pages at a time and states how many requests it takes. One larger
 than 100 MiB, or that takes more than 100 requests, is asked about first;
 --yes skips the question, and is needed for such a dataset when no one is at
 the terminal. What is fetched is

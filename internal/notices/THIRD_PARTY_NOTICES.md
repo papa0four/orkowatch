@@ -385,7 +385,7 @@ Every report that reads the updateinfo states owatch's own attribution of it: "F
 
 ## Fedora's security tracking bugs
 
-What owatch reads: the open security tracking bugs of a Fedora release, and those filed on rawhide for every release, in Red Hat Bugzilla at https://bugzilla.redhat.com/rest/bug, which `owatch data refresh` asks for anonymously on a Fedora host, in series and with only the fields it needs. owatch keeps facts of each public bug alone, its number, component, status, last change, and the CVEs its summary names, and not its summary or anything naming a person. owatch does not carry the bugs; its tests carry data written for them in Bugzilla's form, and no copy of a real bug.
+What owatch reads: the open security tracking bugs of a Fedora release, and those filed on rawhide for every release, in Red Hat Bugzilla at https://bugzilla.redhat.com/rest/bug, which `owatch data refresh` asks for anonymously on a Fedora host, at most four requests at a time and with only the fields it needs. owatch keeps facts of each public bug alone, its number, component, status, last change, and the CVEs its summary names, and not its summary or anything naming a person. owatch does not carry the bugs; its tests carry data written for them in Bugzilla's form, and no copy of a real bug.
 
 Red Hat Bugzilla's software is licensed under the Mozilla Public License 2.0 and its documentation under CC BY-SA 4.0; neither license covers the bugs filed in it, and no license states the terms of the bug data. Red Hat Product Security files the tracking bugs, which, as each bug states, are "created by Red Hat Product Security team on a best effort basis", and "Package maintainers are required to ascertain if the flaw indeed affects their package". Fedora Legal, asked about this use in November 2026, stated no terms for it and named no one who could.
 
@@ -393,7 +393,7 @@ Every report that reads the bugs states owatch's own attribution of them: "Fedor
 
 ## Microsoft Security Update Guide
 
-What owatch reads: the rows of Microsoft's Security Update Guide for one Windows product, at https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct, which `owatch data refresh` asks for on a Windows host, or for one named with `--for`, in series and for that host's product alone. owatch keeps facts of each vulnerability alone: its CVE or advisory identifier, its dates, severity, impact, and CVSS vector, and each update that fixes it by its KB, its article's address, and its fixed build. owatch does not carry the guide's data; its tests carry rows written for them in the guide's form, and no copy of Microsoft's.
+What owatch reads: the rows of Microsoft's Security Update Guide for one Windows product, at https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct, which `owatch data refresh` asks for on a Windows host, or for one named with `--for`, at most four requests at a time and for that host's product alone. owatch keeps facts of each vulnerability alone: its CVE or advisory identifier, its dates, severity, impact, and CVSS vector, and each update that fixes it by its KB, its article's address, and its fixed build. owatch does not carry the guide's data; its tests carry rows written for them in the guide's form, and no copy of Microsoft's.
 
 No license states the terms of the guide's data.
 
