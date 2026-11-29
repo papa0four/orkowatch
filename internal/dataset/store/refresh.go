@@ -36,7 +36,9 @@ const (
 // Fetch writes the data of d, as its origin serves it, to w, and returns the
 // place it was fetched from, whose address and standing the manifest records:
 // an origin may name more than one place, or an index of where the data is.
-// The store does not know how data is fetched, and what fetches it does not
+// scratch is a directory the fetch may hold its own files in while it runs,
+// removed with them when the refresh ends, and by the next refresh when one
+// did not end. The store does not know how data is fetched, and what fetches it does not
 // know how the store keeps it. A failure that says it is Unreachable means no
 // connection could be made at all.
 type Fetch func(ctx context.Context, d dataset.Dataset, scratch string, w io.Writer) (from dataset.Place, err error)
