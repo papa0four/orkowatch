@@ -9,20 +9,31 @@ package osfingerprint
 import (
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
 
-	"github.com/shirou/gopsutil/host"
+	"github.com/shirou/gopsutil/v4/host"
 )
 
-// targetParts is the number of parts a target holds: an operating system, a
-// platform, and a platform version.
-const targetParts = 3
+// targetParts is the most parts a target holds: an operating system, a
+// platform, a platform version, an architecture, and the installation type
+// of a Windows host, which names the product its updates are published for.
+const targetParts = 5
+
+// InstallationType is the key of AdditionalInfo a Windows host states its
+// installation type under: Client, Server, or Server Core.
+const InstallationType = "InstallationType"
 
 // supportedOS are the operating systems a target can name, as OS holds them.
 var supportedOS = []string{"darwin", "freebsd", "linux", "netbsd", "openbsd", "windows"}
+
+// supportedArch are the architectures a host is named by, in Go's names. Each
+// system's reading of its machine gives one of them, so a target written on
+// one system is read alike on every other.
+var supportedArch = []string{"386", "amd64", "arm", "arm64"}
 
 type (
 	// OSInfo holds operating system fingerprint details retrieved from the host.
@@ -86,14 +97,16 @@ func (o *OSInfo) DistinctKernelVersion() string {
 	return o.KernelVersion
 }
 
-// Target returns o named as os/platform/version, with trailing empty parts
-// dropped, so that ParseTarget on another host reads back the fields a
-// dataset decides by as this host reports them. It returns the empty string
-// when o cannot be named that way: an operating system a target cannot name,
-// or a part that holds a slash.
+// Target returns o named as os/platform/version/architecture, and on Windows
+// the installation type the host states after them, with trailing empty parts
+// dropped, so that ParseTarget on another host reads back the
+// fields a dataset decides by as this host reports them. It returns the empty
+// string when o cannot be named that way: an operating system or architecture
+// a target cannot name, or a part that holds a slash.
 func (o *OSInfo) Target() string {
-	parts := []string{o.OS, o.Platform, o.PlatformVersion}
-	if !slices.Contains(supportedOS, o.OS) || slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "/") }) {
+	parts := []string{o.OS, o.Platform, o.PlatformVersion, o.Architecture, o.AdditionalInfo[InstallationType]}
+	if !slices.Contains(supportedOS, o.OS) || (o.Architecture != "" && !slices.Contains(supportedArch, o.Architecture)) ||
+		slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "/") }) {
 		return ""
 	}
 	for parts[len(parts)-1] == "" {
@@ -102,54 +115,61 @@ func (o *OSInfo) Target() string {
 	return strings.Join(parts, "/")
 }
 
-// ParseTarget reads a target as Target writes it: os, os/platform, or
-// os/platform/version. The operating system is read in any case. The platform
-// and version are kept as given, since a dataset compares them with what the
-// named host reports.
+// ParseTarget reads a target as Target writes it, os/platform/version/architecture
+// and on Windows the installation type, or the shorter forms that leave the
+// later parts out. The operating system and architecture are read in any
+// case. The platform, version, and installation type are kept as given, since
+// a dataset compares them with what the named host reports. Only a Windows
+// host states an installation type, so one on another system is refused.
 func ParseTarget(value string) (*OSInfo, error) {
 	parts := strings.Split(value, "/")
-	parts[0] = strings.ToLower(parts[0])
-	if len(parts) > targetParts || !slices.Contains(supportedOS, parts[0]) {
-		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version, where os is one of %s",
-			value, strings.Join(supportedOS, ", "))
+	if len(parts) < targetParts {
+		parts = append(parts, make([]string, targetParts-len(parts))...)
 	}
-	parts = append(parts, make([]string, targetParts-len(parts))...)
-	return &OSInfo{OS: parts[0], Platform: parts[1], PlatformVersion: parts[2]}, nil
+	system, arch, installation := strings.ToLower(parts[0]), strings.ToLower(parts[3]), parts[4]
+	if len(parts) > targetParts || !slices.Contains(supportedOS, system) || (arch != "" && !slices.Contains(supportedArch, arch)) ||
+		(installation != "" && system != "windows") {
+		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version/architecture and on Windows the installation type, where os is one of %s and architecture one of %s",
+			value, strings.Join(supportedOS, ", "), strings.Join(supportedArch, ", "))
+	}
+	host := &OSInfo{OS: system, Platform: parts[1], PlatformVersion: parts[2], Architecture: arch}
+	if installation != "" {
+		host.AdditionalInfo = map[string]string{InstallationType: installation}
+	}
+	return host, nil
 }
 
-// GetOSFingerprint retrieves OS-Specific fingerprinting information
+// GetOSFingerprint reads the running host's identity. It reads only the
+// fields owatch reports, rather than gopsutil's whole host record, whose boot
+// time, process count, and other reads would each fail the fingerprint on a
+// host where they cannot be read. What gopsutil cannot read exactly is read by
+// platformDetails, which each build of owatch defines for the systems it runs
+// on.
 func GetOSFingerprint() (*OSInfo, error) {
-	info, err := host.Info()
+	hostname, err := os.Hostname()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("osfingerprint: hostname: %w", err)
+	}
+	platform, family, version, err := host.PlatformInformation()
+	if err != nil {
+		return nil, fmt.Errorf("osfingerprint: platform: %w", err)
+	}
+	kernel, err := host.KernelVersion()
+	if err != nil {
+		return nil, fmt.Errorf("osfingerprint: kernel version: %w", err)
 	}
 
 	osInfo := &OSInfo{
-		OS:              info.OS,
-		Platform:        info.Platform,
-		PlatformVersion: info.PlatformVersion,
-		KernelVersion:   info.KernelVersion,
-		Hostname:        info.Hostname,
-		Architecture:    runtime.GOARCH,
+		OS:              runtime.GOOS,
+		Platform:        platform,
+		PlatformVersion: version,
+		KernelVersion:   kernel,
+		Hostname:        hostname,
 		AdditionalInfo:  make(map[string]string),
 	}
-
-	// Check the platform (Windows, Unix, MacOS, etc.)
-	switch runtime.GOOS {
-	case "windows":
-		osInfo.AdditionalInfo["ProductName"] = "Windows"
-		osInfo.AdditionalInfo["EditionID"] = info.PlatformFamily // Windows-specific details
-	case "darwin":
-		osInfo.AdditionalInfo["ProductName"] = "MacOS"
-		osInfo.AdditionalInfo["HardwareModel"] = runtime.GOARCH // Specific to MacOS
-	case "linux":
-		osInfo.AdditionalInfo["DistroFamily"] = info.PlatformFamily // Linux/Unix distribution
-	case "freebsd":
-		osInfo.AdditionalInfo["ProductName"] = "FreeBSD"
-	default:
-		osInfo.AdditionalInfo["ProductName"] = "Unknown"
+	if err := platformDetails(osInfo, family); err != nil {
+		return nil, err
 	}
-
 	return osInfo, nil
 }
 

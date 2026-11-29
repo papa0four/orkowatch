@@ -97,7 +97,7 @@ func TestJudge(t *testing.T) {
 
 // record is a record naming cves, affecting package with ranges.
 func record(id string, cves []string, pkg string, ranges ...[]vulnrecord.Bound) vulnrecord.Record {
-	return vulnrecord.Record{ID: id, CVEs: cves, Modified: "2026-11-23T10:00:00Z",
+	return vulnrecord.Record{ID: id, Vulnerabilities: cves, Modified: "2026-11-23T10:00:00Z",
 		Scores:   []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
 		Affected: []vulnrecord.Affected{{Package: pkg, Ecosystem: "Test:1", Ranges: ranges}}}
 }
@@ -126,7 +126,14 @@ func flatten(v View) []match {
 // matched runs a matcher of manager's entries over records.
 func matched(t *testing.T, manager string, entries []softwarelist.SoftwareEntry, records ...vulnrecord.Record) View {
 	t.Helper()
-	m, err := New(manager, vulnrecord.FixClears, entries)
+	return matchedWith(t, manager, entries, nil, records...)
+}
+
+// matchedWith runs a matcher of manager's entries and the host's system units
+// in systems over records.
+func matchedWith(t *testing.T, manager string, entries, systems []softwarelist.SoftwareEntry, records ...vulnrecord.Record) View {
+	t.Helper()
+	m, err := New(manager, vulnrecord.FixClears, entries, systems)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +143,40 @@ func matched(t *testing.T, manager string, entries []softwarelist.SoftwareEntry,
 		}
 	}
 	return m.Result()
+}
+
+// The host's system is judged in its own manager's order, as Windows orders
+// its builds, ahead of the packages and apart from them: it is not counted as
+// a package, a system unit and a package of one name and version stay two,
+// and a system unit of another manager is refused.
+func TestMatchSystem(t *testing.T) {
+	const windows = "Microsoft Windows 11 Home"
+	system := []softwarelist.SoftwareEntry{{Name: windows, Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
+	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}
+	v := matchedWith(t, softwarelist.ManagerWindows, apps, system,
+		record("CVE-2026-1", []string{"CVE-2026-1"}, windows, events("introduced", vulnrecord.First, "fixed", "10.0.26300.9974")),
+		record("CVE-2026-2", []string{"CVE-2026-2"}, windows, events("introduced", vulnrecord.First, "fixed", "10.0.26300.10075")),
+		record("CVE-2026-3", []string{"CVE-2026-3"}, windows, events("introduced", vulnrecord.First, "fixed", "10.0.26300.9000")))
+	if len(v.Packages) != 1 || !v.Packages[0].System || v.Counts.Packages != 0 || v.Counts.NotCovered != 0 || v.Counts.PackagesWithFix != 0 || v.Counts.FixAvailable != 2 {
+		t.Fatalf("got %+v; want the system alone, with two fixes available and no package counted", v)
+	}
+	if !slices.Equal(v.Systems, []System{{Name: windows, Installed: "10.0.26300.9711"}}) || len(v.Packages[0].Binaries) != 0 {
+		t.Errorf("systems %+v, binaries %v; want the Windows unit judged, built from nothing", v.Systems, v.Packages[0].Binaries)
+	}
+	if got := statuses(v); got[windows+" CVE-2026-1"] != "fix available 10.0.26300.9974 CVE-2026-1" || got[windows+" CVE-2026-2"] != "fix available 10.0.26300.10075 CVE-2026-2" || len(got) != 2 {
+		t.Errorf("got %v; want the fixes at 9974 and 10075 above 9711, and 9000 cleared", got)
+	}
+
+	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.8.0-1-generic", Version: "6.8.0-1.1", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "6.8.0-1.1"}
+	v = matchedWith(t, softwarelist.ManagerDpkg, []softwarelist.SoftwareEntry{kernel}, []softwarelist.SoftwareEntry{kernel},
+		record("CVE-2026-4", []string{"CVE-2026-4"}, "linux", events("introduced", vulnrecord.First, "fixed", "6.8.0-2.1")))
+	if len(v.Packages) != 2 || !v.Packages[0].System || v.Packages[1].System || v.Counts.Packages != 1 || v.Counts.PackagesWithFix != 1 || v.Counts.FixAvailable != 2 || len(v.Systems) != 1 {
+		t.Errorf("got %+v; want the system and the package apart, the package alone counted", v)
+	}
+
+	if _, err := New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, system); err == nil {
+		t.Error("a system unit of another manager was taken")
+	}
 }
 
 // A dpkg package is matched by its source and the source's version, and the
@@ -237,18 +278,19 @@ func TestMatchCannotCompare(t *testing.T) {
 	if len(flatten(v)) != 0 || len(v.NotMatched) != 1 || !strings.Contains(v.NotMatched[0].Reason, "cannot be compared") {
 		t.Errorf("an empty version: %+v, %+v", flatten(v), v.NotMatched)
 	}
-	if _, err := New("pacman", vulnrecord.FixClears, nil); err == nil {
+	if _, err := New("pacman", vulnrecord.FixClears, nil, nil); err == nil {
 		t.Error("a manager with no known order was matched")
 	}
 }
 
-// The text section gives the counts, each vulnerability with a fix available,
-// the unfixed counted by package, and those not matched; with no match made,
-// why.
+// The text section gives the counts, each vulnerability with a fix available
+// with the records that name it, the unfixed counted by package, and those
+// not matched; with no match made, why.
 func TestWriteText(t *testing.T) {
 	v := View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu", Version: "Ubuntu:22.04", DataDate: "2026-11-24", State: dataset.StateCurrent}}, Order: "dpkg",
 		Packages: []PackageMatches{{Package: "openssl", Installed: "3.0.2-1", Vulnerabilities: []Vulnerability{
-			{ID: "CVE-2026-1", Status: StatusFixAvailable, Fixed: "3.0.2-2", Severity: Severity{Label: "medium", Level: LevelMedium, Basis: "Ubuntu priority"}},
+			{ID: "CVE-2026-1", Status: StatusFixAvailable, Fixed: "3.0.2-2", Severity: Severity{Label: "medium", Level: LevelMedium, Basis: "Ubuntu priority"},
+				Records: []string{"UBUNTU-CVE-2026-1", "USN-1-1"}},
 			{ID: "CVE-2026-2", Status: StatusUnfixed},
 			{ID: "CVE-2026-3", Status: StatusUnfixed},
 		}}},
@@ -262,7 +304,7 @@ func TestWriteText(t *testing.T) {
 	for _, want := range []string{
 		"Matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current",
 		"3 packages matched: 1 vulnerability with a fix available in 1 package, 2 unfixed in 1 package, 1 pair not matched, 1 package no record covers",
-		"medium      CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2",
+		"medium      CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2; named by UBUNTU-CVE-2026-1, USN-1-1\n",
 		"openssl 3.0.2-1: 2 unfixed",
 		"CVE-2026-4           nodejs x: a module build",
 	} {
@@ -277,6 +319,80 @@ func TestWriteText(t *testing.T) {
 	b.Reset()
 	if err := WriteText(&b, View{Use: dataset.Use{NotDone: "no OSV dataset is held for this host; run owatch data refresh"}}); err != nil || !strings.HasPrefix(b.String(), "Matching was not done: no OSV dataset") {
 		t.Errorf("a match not made wrote %q, %v", b.String(), err)
+	}
+}
+
+// The text report gives each unit of the host's system its own line, with
+// what was found in it or that nothing was, and leaves out the packages' line
+// when the match judged the system alone.
+func TestWriteTextSystem(t *testing.T) {
+	const windows = "Microsoft Windows 11 Home"
+	use := dataset.Use{Provenance: dataset.Provenance{ID: "msrc", Version: "Windows 11 Version 26H2 for x64-based Systems", DataDate: "2026-11-10", State: dataset.StateCurrent}}
+	affected := View{Use: use, Order: "windows", Systems: []System{{Name: windows, Installed: "10.0.26300.9711"}},
+		Packages: []PackageMatches{{Package: windows, Installed: "10.0.26300.9711", System: true, Vulnerabilities: []Vulnerability{
+			{ID: "CVE-2026-1", Status: StatusFixAvailable, Fixed: "10.0.26300.9974", Severity: Severity{Label: "Important", Level: LevelHigh, Basis: "Microsoft severity"}},
+		}}}}
+	affected.count()
+	clean := View{Use: use, Order: "windows", Systems: []System{{Name: windows, Installed: "10.0.26300.10075"}}, Packages: []PackageMatches{}}
+	clean.count()
+	for _, tt := range []struct {
+		name string
+		v    View
+		want string
+	}{
+		{"affected", affected, "The system, Microsoft Windows 11 Home 10.0.26300.9711: 1 vulnerability with a fix available, 0 unfixed"},
+		{"clean", clean, "The system, Microsoft Windows 11 Home 10.0.26300.10075: no vulnerability matched; this does not say it has none"},
+	} {
+		var b strings.Builder
+		if err := WriteText(&b, tt.v); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), tt.want) || strings.Contains(b.String(), "packages matched") {
+			t.Errorf("%s: the text lacks %q or counts packages:\n%s", tt.name, tt.want, b.String())
+		}
+	}
+}
+
+// What the match found in a unit of the host's system is one sentence every
+// view states, and a section that lists vulnerabilities of one status names
+// the units they are in: the packages counted, the system, or both.
+func TestListedUnits(t *testing.T) {
+	const windows = "Microsoft Windows 11 Home"
+	unversioned := func(id string) Vulnerability {
+		return Vulnerability{ID: id, Status: StatusUnversioned, Records: []string{"KB5132043"}}
+	}
+	system := PackageMatches{Package: windows, Installed: "10.0.26300.10075", System: true, Vulnerabilities: []Vulnerability{unversioned("CVE-2026-1")}}
+	pkg := func(name string) PackageMatches {
+		return PackageMatches{Package: name, Installed: "1.0", Vulnerabilities: []Vulnerability{unversioned("CVE-2026-2")}}
+	}
+	use := dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows", Version: "10.0.26300 x64 client", DataDate: "2026-11-10", State: dataset.StateCurrent}}
+	for name, tt := range map[string]struct {
+		packages []PackageMatches
+		want     string
+	}{
+		"the system":               {[]PackageMatches{system}, "No fixed version stated, 1 vulnerability in the system;"},
+		"packages":                 {[]PackageMatches{pkg("a"), pkg("b")}, "No fixed version stated, 2 vulnerabilities in 2 packages;"},
+		"a package and the system": {[]PackageMatches{system, pkg("a")}, "No fixed version stated, 2 vulnerabilities in 1 package and the system;"},
+		"beside another status": {[]PackageMatches{pkg("a"), {Package: "b", Installed: "2.0", Vulnerabilities: []Vulnerability{{ID: "CVE-2026-3", Status: StatusFixAvailable, Fixed: "2.1"}}}},
+			"No fixed version stated, 1 vulnerability in 1 package;"},
+	} {
+		v := View{Use: use, Order: "windows", Systems: []System{{Name: windows, Installed: "10.0.26300.10075"}}, Packages: tt.packages}
+		v.count()
+		var b strings.Builder
+		if err := WriteText(&b, v); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), tt.want) {
+			t.Errorf("%s: the text lacks %q:\n%s", name, tt.want, b.String())
+		}
+	}
+	v := View{Use: use, Order: "windows", Systems: []System{{Name: windows, Installed: "10.0.26300.10075"}}, Packages: []PackageMatches{system}}
+	v.count()
+	if got := v.SystemFound(v.Systems[0]); got != "0 vulnerabilities with a fix available, 0 unfixed, 1 with no fixed version stated" {
+		t.Errorf("found in the system: %q", got)
+	}
+	if got := v.SystemFound(System{Name: windows, Installed: "10.0.26300.9711"}); got != "no vulnerability matched; this does not say it has none" {
+		t.Errorf("found in a unit not matched: %q", got)
 	}
 }
 
@@ -430,11 +546,14 @@ func TestOnePrecedence(t *testing.T) {
 }
 
 // The text lists every vulnerability known to be exploited first and apart,
-// fixed or not, the most severe first, with the catalog's data and
-// attribution, and leaves them out of the list of the rest with a fix
-// available. With none listed, or the catalog not read, it says so.
+// fixed or not, the most severe first, with the records that name it where it
+// has any, the catalog's data and attribution, and leaves them out of the list
+// of the rest with a fix available. With none listed, or the catalog not read,
+// it says so.
 func TestWriteTextKnownExploited(t *testing.T) {
 	v := exploitedView()
+	openssl := v.Packages[1].Vulnerabilities
+	openssl[1].Records, openssl[2].Records = []string{"USN-2-1"}, []string{"UBUNTU-CVE-2026-3"}
 	v.MarkExploited(catalog{
 		"CVE-2026-2":  {Added: "2026-11-20", Ransomware: "Known"},
 		"CVE-2026-3":  {Added: "2026-11-21", Ransomware: "Unknown"},
@@ -446,9 +565,9 @@ func TestWriteTextKnownExploited(t *testing.T) {
 	}
 	text := b.String()
 	want := "\n3 vulnerabilities known to be exploited, by kev, 2026.11.23, data of 2026-11-23, current:\n" +
-		"  critical    CVE-2026-3           openssl 3.0.2-1, unfixed; added 2026-11-21, ransomware use Unknown\n" +
+		"  critical    CVE-2026-3           openssl 3.0.2-1, unfixed; named by UBUNTU-CVE-2026-3; added 2026-11-21, ransomware use Unknown\n" +
 		"  medium      CVE-2026-10          bash 5.1, fixed in 5.2; added 2026-11-19, ransomware use Unknown\n" +
-		"  low         CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2; added 2026-11-20, ransomware use Known\n" +
+		"  low         CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2; named by USN-2-1; added 2026-11-20, ransomware use Known\n" +
 		"  Attributed as the catalog asks.\n" +
 		"\nFix available:\n" +
 		"  high        CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2\n"
@@ -581,7 +700,7 @@ func TestCombining(t *testing.T) {
 		{"5.0.9", vulnrecord.FixClears, false},
 		{"5.0.9", vulnrecord.AnyRange, false},
 	} {
-		m, err := New("pkg", c.combining, []softwarelist.SoftwareEntry{{Name: "py39-configobj", Version: c.version, Manager: "pkg"}})
+		m, err := New("pkg", c.combining, []softwarelist.SoftwareEntry{{Name: "py39-configobj", Version: c.version, Manager: "pkg"}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -599,7 +718,7 @@ func TestCombining(t *testing.T) {
 // trackingBug is an open record that tracks cve against the source package
 // source at every version, as a tracking bug does.
 func trackingBug(id, cve, source string) vulnrecord.Record {
-	return vulnrecord.Record{ID: id, CVEs: []string{cve}, Open: true, Affected: []vulnrecord.Affected{
+	return vulnrecord.Record{ID: id, Vulnerabilities: []string{cve}, Claim: vulnrecord.Tracks, Affected: []vulnrecord.Affected{
 		{Package: source, Source: true, Ranges: [][]vulnrecord.Bound{events("introduced", "0")}},
 	}}
 }
@@ -608,7 +727,7 @@ func trackingBug(id, cve, source string) vulnrecord.Record {
 // combining states.
 func combined(t *testing.T, combining vulnrecord.Combining, entries []softwarelist.SoftwareEntry, records ...vulnrecord.Record) View {
 	t.Helper()
-	m, err := New("rpm", combining, entries)
+	m, err := New("rpm", combining, entries, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +763,7 @@ func TestTrackingBugs(t *testing.T) {
 		{Name: "openclaw", Version: "2.0-1.fc44", Manager: "rpm", Source: "openclaw-bundle"},
 	}
 	update := func(fixed string) vulnrecord.Record {
-		return vulnrecord.Record{ID: "FEDORA-2026-0000000001", CVEs: []string{"CVE-2026-1"}, Affected: []vulnrecord.Affected{
+		return vulnrecord.Record{ID: "FEDORA-2026-0000000001", Vulnerabilities: []string{"CVE-2026-1"}, Affected: []vulnrecord.Affected{
 			{Package: "libzstd", Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}},
 		}}
 	}
@@ -676,6 +795,63 @@ func TestTrackingBugs(t *testing.T) {
 		if c := v.Counts; c.Tracked != 1 || c.PackagesWithTracked != 1 || c.FixAvailable != 1 || c.Unfixed != 0 {
 			t.Errorf("%v: counts %+v", combining, c)
 		}
+	}
+}
+
+// unversioned is a record that names a fix for cve on name and no version
+// that carries it, as Microsoft names an update with no build.
+func unversioned(id, cve, name string) vulnrecord.Record {
+	return vulnrecord.Record{ID: id, Vulnerabilities: []string{cve}, Claim: vulnrecord.FixUnversioned, Affected: []vulnrecord.Affected{
+		{Package: name, Ranges: [][]vulnrecord.Bound{events("introduced", "0")}},
+	}}
+}
+
+// A record that names a fix and no version is shown as that, never as
+// unfixed; a fix another record gives that the installed version has reached
+// clears it; and beside a tracking bug it is what is shown, since it says a
+// fix exists. The match counts it, says so in its summary, and lists it in a
+// section of its own.
+func TestFixUnversioned(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "zstd", Version: "1.5.7-1.fc44", Manager: "rpm", Source: "zstd"}}
+	fixed := vulnrecord.Record{ID: "FEDORA-1", Vulnerabilities: []string{"CVE-2026-1"}, Affected: []vulnrecord.Affected{
+		{Package: "zstd", Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", "1.5.0-1.fc44")}},
+	}}
+	fix := unversioned("CVE-2026-1", "CVE-2026-1", "zstd")
+	for _, combining := range []vulnrecord.Combining{vulnrecord.FixClears, vulnrecord.AnyRange} {
+		for name, tt := range map[string]struct {
+			records []vulnrecord.Record
+			want    map[string]string
+		}{
+			"alone":               {[]vulnrecord.Record{fix}, map[string]string{"zstd CVE-2026-1": "no fixed version stated  CVE-2026-1"}},
+			"beside a fix":        {[]vulnrecord.Record{fix, fixed}, map[string]string{}},
+			"beside a bug":        {[]vulnrecord.Record{trackingBug("rhbz#1", "CVE-2026-1", "zstd"), fix}, map[string]string{"zstd CVE-2026-1": "no fixed version stated  rhbz#1,CVE-2026-1"}},
+			"a bug, then the fix": {[]vulnrecord.Record{fix, trackingBug("rhbz#1", "CVE-2026-1", "zstd")}, map[string]string{"zstd CVE-2026-1": "no fixed version stated  CVE-2026-1,rhbz#1"}},
+		} {
+			if got := statuses(combined(t, combining, entries, tt.records...)); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("%v, %s: %v, want %v", combining, name, got, tt.want)
+			}
+		}
+	}
+
+	v := matched(t, "rpm", entries, fix)
+	v.Use = dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows", Version: "x", DataDate: "2026-11-10", State: dataset.StateCurrent}}
+	if c := v.Counts; c.Unversioned != 1 || c.PackagesWithUnversioned != 1 || c.Unfixed != 0 {
+		t.Errorf("counts %+v", c)
+	}
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"No fixed version stated, 1 vulnerability in 1 package; the source names a fix and no version that carries it, which does not say whether it is installed:",
+		"  CVE-2026-1           zstd 1.5.7-1.fc44, CVE-2026-1",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text holds no %q:\n%s", want, b.String())
+		}
+	}
+	if got := v.Summary(); got != "matched against msrc-windows: 0 vulnerabilities with a fix available, 0 unfixed, 1 with no fixed version stated" {
+		t.Errorf("summary %q", got)
 	}
 }
 

@@ -26,6 +26,60 @@ func inventory() softwarelist.SoftwareView {
 	})
 }
 
+// windowsMatch is a match of a Windows host's build, which found one
+// vulnerability with no fixed version stated in it when found is set and
+// nothing otherwise, and the host's applications, which no dataset covers.
+func windowsMatch(found bool) (softwarelist.SoftwareView, vulnmatch.View) {
+	const windows, build = "Microsoft Windows 11 Home", "10.0.26300.10075"
+	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows", Version: "10.0.26300 x64 client", DataDate: "2026-11-10", State: dataset.StateCurrent}},
+		Order: "windows", Systems: []vulnmatch.System{{Name: windows, Installed: build}}, Packages: []vulnmatch.PackageMatches{}}
+	if found {
+		v.Packages = []vulnmatch.PackageMatches{{Package: windows, Installed: build, System: true, Vulnerabilities: []vulnmatch.Vulnerability{
+			{ID: "CVE-2026-1", Status: vulnmatch.StatusUnversioned, Severity: vulnmatch.Severity{Label: "Important", Level: vulnmatch.LevelHigh, Basis: "advisory rating"}, Records: []string{"KB5132043"}},
+		}}}
+		v.Counts.Unversioned = 1
+	}
+	apps := softwarelist.View([]softwarelist.SoftwareEntry{{Name: windows, Version: build}, {Name: "An Application", Version: "1.0"}})
+	return apps, v
+}
+
+// A unit of the host's system a match judged is a record of its own before
+// the packages, which falls under affected when anything was found in it, so
+// the switch between all and the affected shows it, and says so when nothing
+// was; an application no dataset covers, even one named as the system is,
+// falls under no option and is not joined to the system's match; and a match
+// that judged no system adds no record.
+func TestSoftwareTabSystem(t *testing.T) {
+	apps, v := windowsMatch(true)
+	tab := softwareTab(apps, &v)
+	if len(tab.Records) != 3 {
+		t.Fatalf("records %+v", tab.Records)
+	}
+	system := tab.Records[0]
+	if system.Title != "Microsoft Windows 11 Home" || system.Subtitle.String() != "10.0.26300.10075  1 with no fixed version stated; worst Important" ||
+		!slices.Equal(system.Filters[0], []string{"affected"}) || field(system, "system") != "Microsoft Windows 11 Home" || field(system, "installed") != "10.0.26300.10075" ||
+		field(system, "matched against msrc-windows, 10.0.26300 x64 client, data of 2026-11-10, current") != "CVE-2026-1  no fixed version stated  Important  KB5132043" {
+		t.Errorf("the system is %q under %q, %+v", system.Subtitle.String(), system.Filters, system.Fields)
+	}
+	for _, app := range tab.Records[1:] {
+		if app.Filters[0] != nil || field(app, "vulnerabilities") != "" {
+			t.Errorf("the application %s is under %q with %+v", app.Title, app.Filters, app.Fields)
+		}
+	}
+
+	apps, v = windowsMatch(false)
+	if system := softwareTab(apps, &v).Records[0]; system.Filters[0] != nil || system.Subtitle.String() != "10.0.26300.10075" ||
+		field(system, "vulnerabilities") != "none matched; this does not say the system has none" {
+		t.Errorf("a system nothing was found in is %q under %q, %+v", system.Subtitle.String(), system.Filters, system.Fields)
+	}
+
+	linux := matchedView()
+	linux.Order = "dpkg"
+	if got := len(softwareTab(inventory(), &linux).Records); got != len(inventory().Packages) {
+		t.Errorf("a match of no system gives %d records for %d packages", got, len(inventory().Packages))
+	}
+}
+
 // record returns the record titled title.
 func recordOf(t *testing.T, tab tui.Tab, title string) tui.Record {
 	t.Helper()
@@ -40,7 +94,8 @@ func recordOf(t *testing.T, tab tui.Tab, title string) tui.Record {
 
 // Each package of the manager matched shows its counts and worst severity,
 // joined to its match by the source the records name, so both binaries of
-// openssl share its vulnerabilities; its detail lists them in the match's order;
+// openssl share its vulnerabilities; its detail lists them in the match's order,
+// each with the records that name it;
 // it falls under affected, and under fix available when one has a fix; a
 // package nothing is matched to says so without being called clean; and one
 // of another manager is left as the inventory has it.
@@ -54,7 +109,7 @@ func TestSoftwareTabCounts(t *testing.T) {
 		if r.Subtitle.String() != "3.0.2-1  1 fixable, 1 unfixed; worst Important" || !slices.Equal(r.Filters[0], []string{"affected", "fix available"}) {
 			t.Errorf("%s: %q under %q", name, r.Subtitle.String(), r.Filters)
 		}
-		if got := field(r, "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-1  fix 3.0.2-2  Important\nCVE-2026-2  unfixed  low" {
+		if got := field(r, "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-1  fix 3.0.2-2  Important  UBUNTU-CVE-2026-1, USN-1-1\nCVE-2026-2  unfixed  low  UBUNTU-CVE-2026-2" {
 			t.Errorf("%s lists %q", name, got)
 		}
 	}

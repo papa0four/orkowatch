@@ -15,7 +15,6 @@ package osv
 
 import (
 	"archive/zip"
-	"bufio"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -48,13 +47,13 @@ const (
 	// of one record, and maxExpanded what one dump may expand to. Ubuntu's
 	// dump of 2026-11-24 held 75,722 records, the largest 5.9 MB, expanding
 	// to 8.86 GB, the most of the five.
-	maxEntries  = 1_000_000
-	maxRecord   = 64 << 20
-	maxExpanded = 64 << 30
+	maxEntries        = 1_000_000
+	maxRecord         = 64 << 20
+	maxExpanded int64 = 64 << 30
 
 	// maxKeptExpanded bounds what kept data may expand to. Ubuntu 22.04's
 	// records expanded to 110 MB on 2026-11-24.
-	maxKeptExpanded = 2 << 30
+	maxKeptExpanded int64 = 2 << 30
 
 	// maxEcosystemsNamed bounds how many releases a refusal names.
 	maxEcosystemsNamed = 10
@@ -94,17 +93,17 @@ type Dump struct {
 
 // Datasets returns the distributions whose OSV data owatch keeps, in name
 // order.
-func Datasets() []dataset.Dataset {
-	return []dataset.Dataset{
-		Dump{id: "osv-almalinux", directory: "AlmaLinux", platform: "almalinux", manager: softwarelist.ManagerRPM, license: "MIT",
+func Datasets() []Dump {
+	return []Dump{
+		{id: "osv-almalinux", directory: "AlmaLinux", platform: "almalinux", manager: softwarelist.ManagerRPM, license: "MIT",
 			fetchMax: 256 << 20, keptMax: 32 << 20, release: major("AlmaLinux")},
-		Dump{id: "osv-alpine", directory: "Alpine", platform: "alpine", manager: softwarelist.ManagerAPK, license: "CC-BY-SA 4.0",
+		{id: "osv-alpine", directory: "Alpine", platform: "alpine", manager: softwarelist.ManagerAPK, license: "CC-BY-SA 4.0",
 			fetchMax: 256 << 20, keptMax: 32 << 20, release: alpine},
-		Dump{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
+		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
 			fetchMax: 512 << 20, keptMax: 32 << 20, release: redHat},
-		Dump{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
+		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
 			fetchMax: 256 << 20, keptMax: 32 << 20, release: major("Rocky Linux")},
-		Dump{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
+		{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
 			fetchMax: 4 << 30, keptMax: 64 << 20, release: ubuntu},
 	}
 }
@@ -148,6 +147,11 @@ func (d Dump) Origin(*osfingerprint.OSInfo) dataset.Origin {
 		Attribution: attribution,
 	}
 }
+
+// Systems is none yet: the running kernel is a unit of the system the
+// distribution's records name, and it is given here by the work that matches
+// the operating system release and kernel.
+func (Dump) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
 
 // Release is the name of the release whose records a match of host reads,
 // the Version that match carries, so a saved match can be judged against the
@@ -277,13 +281,11 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	gz, err := gzip.NewReader(data)
+	stored, err := dataset.OpenGzipped(data, maxKeptExpanded, "the kept OSV data")
 	if err != nil {
 		return dataset.Facts{}, fmt.Errorf("not kept OSV records: %w", err)
 	}
-	gz.Multistream(false)
-	counted := dataset.Limited(gz, maxKeptExpanded)
-	dec := json.NewDecoder(bufio.NewReader(counted))
+	dec := json.NewDecoder(stored)
 	dec.DisallowUnknownFields()
 
 	var head header
@@ -298,13 +300,10 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 	for {
 		var line keptLine
 		if err := dec.Decode(&line); err != nil {
-			if counted.Past() {
-				return dataset.Facts{}, fmt.Errorf("the records expand past %d bytes", maxKeptExpanded)
-			}
-			return dataset.Facts{}, fmt.Errorf("the records end before their trailer: %w", err)
+			return dataset.Facts{}, stored.Err(fmt.Errorf("the records end before their trailer: %w", err))
 		}
 		if line.Records != nil {
-			return finish(dec, gz, counted, got, line, rel)
+			return finish(dec, stored, got, line, rel)
 		}
 		if err := line.valid(rel); err != nil {
 			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
@@ -319,19 +318,18 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 }
 
 // finish judges the trailer and what follows it, and gives the facts.
-func finish(dec *json.Decoder, gz *gzip.Reader, counted *dataset.Counted, got trailer, line keptLine, rel release) (dataset.Facts, error) {
+func finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLine, rel release) (dataset.Facts, error) {
 	var rest onlySpace
-	if _, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), counted)); err != nil {
+	if _, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), stored)); err != nil {
 		return dataset.Facts{}, fmt.Errorf("the records are damaged: %w", err)
 	}
-	if err := gz.Close(); err != nil {
+	if rest.other {
+		return dataset.Facts{}, stored.Err(errors.New("text follows the records' trailer"))
+	}
+	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
 	switch {
-	case rest.other:
-		return dataset.Facts{}, errors.New("text follows the records' trailer")
-	case counted.Past():
-		return dataset.Facts{}, fmt.Errorf("the records expand past %d bytes", maxKeptExpanded)
 	case *line.Records != got.Records:
 		return dataset.Facts{}, fmt.Errorf("the trailer counts %d records where %d came before it", *line.Records, got.Records)
 	case line.Modified != got.Modified:

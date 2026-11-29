@@ -58,7 +58,7 @@ func dump(t *testing.T, id string) Dump {
 	t.Helper()
 	for _, d := range Datasets() {
 		if d.ID() == id {
-			return d.(Dump)
+			return d
 		}
 	}
 	t.Fatalf("no dataset %s", id)
@@ -117,8 +117,7 @@ func TestDatasets(t *testing.T) {
 		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925,
 	}
 	var ids []string
-	for _, ds := range Datasets() {
-		d := ds.(Dump)
+	for _, d := range Datasets() {
 		ids = append(ids, d.ID())
 		if !dataset.ValidID(d.ID()) || d.FetchMaxBytes() < 4*measured[d.ID()] || d.MaxBytes() <= 0 {
 			t.Errorf("%s: id %q may fetch %d and keep %d bytes", d.ID(), d.ID(), d.FetchMaxBytes(), d.MaxBytes())
@@ -511,6 +510,16 @@ func TestCheckRefuses(t *testing.T) {
 			t.Errorf("%s: gave %v, want it refused naming %q", name, err, tt.reason)
 		}
 	}
+
+	whole := keptData(t, head, line, tail)
+	for name, data := range map[string][]byte{
+		"data after the gzip": append(slices.Clone(whole), "trailing"...),
+		"a second member":     append(slices.Clone(whole), whole...),
+	} {
+		if _, err := d.Check(bytes.NewReader(data), alpine); err == nil || !strings.Contains(err.Error(), "data follows the kept OSV data") {
+			t.Errorf("%s: gave %v, want it refused as data following the records", name, err)
+		}
+	}
 }
 
 // Records gives every kept record, in order, as Check judges it; an error the
@@ -633,7 +642,7 @@ func TestRecordMatching(t *testing.T) {
 			{{"introduced": "1.0"}, {"last_affected": "1.9"}, {"limit": "2.0"}},
 		}}}}
 	got := kept.matching()
-	want := vulnrecord.Record{ID: "USN-1-1", CVEs: []string{"CVE-2026-1"}, Published: "2026-11-01T00:00:00Z", Modified: "2026-11-02T00:00:00Z",
+	want := vulnrecord.Record{ID: "USN-1-1", Vulnerabilities: []string{"CVE-2026-1"}, Published: "2026-11-01T00:00:00Z", Modified: "2026-11-02T00:00:00Z",
 		Advisory: "https://ubuntu.com/security/notices/USN-1-1", Rating: "Important",
 		Scores: []vulnrecord.Score{{Type: "Ubuntu", Score: "medium"}},
 		Affected: []vulnrecord.Affected{{Package: "openssl", Ecosystem: "Ubuntu:26.04", Ranges: [][]vulnrecord.Bound{

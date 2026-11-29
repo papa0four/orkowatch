@@ -7,7 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -45,13 +48,16 @@ func (testRecords) Combining() vulnrecord.Combining { return vulnrecord.FixClear
 // them carries.
 func (testRecords) Release(*osfingerprint.OSInfo) (string, error) { return "Debian:12", nil }
 
+// Systems is none: the test records name packages alone.
+func (testRecords) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
+
 func (r testRecords) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	facts, err := r.Check(data, host)
 	if err != nil {
 		return facts, err
 	}
 	facts.Version = "Debian:12"
-	return facts, each(vulnrecord.Record{ID: "DSA-1", CVEs: []string{"CVE-2026-0001"}, Modified: "2026-11-20T00:00:00Z",
+	return facts, each(vulnrecord.Record{ID: "DSA-1", Vulnerabilities: []string{"CVE-2026-0001"}, Modified: "2026-11-20T00:00:00Z",
 		Affected: []vulnrecord.Affected{{Package: "openssl", Ecosystem: "Debian:12", Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "3.0.15-1"}}}}}})
 }
 
@@ -65,7 +71,7 @@ func matching(t *testing.T) (inventoryMatching, *held.Run, store.Store) {
 	records := testRecords{datasettest.Dataset{Name: "records", Applies: true}}
 	return inventoryMatching{
 		host:     func() (*osfingerprint.OSInfo, error) { return debian, nil },
-		matched:  []dataset.Dataset{records},
+		matched:  []held.Source{records},
 		coverage: "Debian",
 	}, heldIn(s, records), s
 }
@@ -244,16 +250,48 @@ func TestVulnerabilitiesInTheReports(t *testing.T) {
 
 // The software module matches what it lists: on any host whose inventory can
 // be read, the run carries a vulnerabilities section, a match or why none was
-// made.
+// made. The run reads a store of the test's own and leaves the process's
+// store as it was: run elevated, the process's store installs what the
+// account behind it holds, which a test must not do.
 func TestSoftwareModuleMatches(t *testing.T) {
+	before := storeFiles(t)
 	result := &ScanResult{}
-	collectSoftware(context.Background(), held.ForHost(), result)
+	collectSoftware(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store")), held.Known()...), result)
+	if after := storeFiles(t); !maps.Equal(before, after) {
+		t.Errorf("the run changed the process's store: %v, then %v", before, after)
+	}
 	if ran := result.Modules[len(result.Modules)-1]; ran.Result == finding.ResultError {
 		t.Skipf("this host's inventory cannot be read: %s", ran.Reason)
 	}
 	if result.Vulns == nil || (result.Vulns.NotDone == "" && result.Vulns.ID == "") {
 		t.Errorf("the software module's run carries %+v", result.Vulns)
 	}
+}
+
+// storeFiles is each file of the process's own store with its size and when
+// it was last written, or none when the store has not been made.
+func storeFiles(t *testing.T) map[string]string {
+	t.Helper()
+	s, err := store.ForProcess(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	err = filepath.WalkDir(s.Root(), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		files[path] = fmt.Sprintf("%d %s", info.Size(), info.ModTime().Format(time.RFC3339Nano))
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return files
 }
 
 // The software module's row is an inventory's, neither passing nor failing,
@@ -274,17 +312,19 @@ func TestSoftwareModuleStatesTheMatch(t *testing.T) {
 	}
 }
 
-// A Fedora host's packages are matched against its release's updates, and a
-// FreeBSD host's against VuXML: each is a dataset owatch knows, a match of it
-// carries the release it reads, and the coverage a match not made names the
-// system among those matching covers.
-func TestMatchingCoversFedoraAndFreeBSD(t *testing.T) {
+// A Fedora host's packages are matched against its release's updates, a
+// FreeBSD host's against VuXML, and a Windows host's build against
+// Microsoft's Security Update Guide: each is a dataset owatch knows, a match
+// of it carries the release it reads, and the coverage a match not made names
+// the system among those matching covers.
+func TestMatchingCoversFedoraFreeBSDAndWindows(t *testing.T) {
 	for _, tt := range []struct {
 		host                 *osfingerprint.OSInfo
 		id, release, covered string
 	}{
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}, "fedora-updates", "Fedora 44", "Fedora"},
 		{&osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}, "vuxml", "FreeBSD ports", "FreeBSD"},
+		{windows11, "msrc-windows", "10.0.26300 x64 client", "Windows"},
 	} {
 		m := hostMatching()
 		if source := m.source(tt.host); source == nil || source.ID() != tt.id {
@@ -299,6 +339,28 @@ func TestMatchingCoversFedoraAndFreeBSD(t *testing.T) {
 		}
 		if !slices.ContainsFunc(held.Known(), func(d dataset.Dataset) bool { return d.ID() == tt.id }) {
 			t.Errorf("owatch does not know %s", tt.id)
+		}
+	}
+}
+
+// A host no dataset covers has no release to match, for the reason a match
+// not made of it gives, which names the systems matching covers; and the help
+// of owatch software names those systems, and that on Windows it is the
+// system's build that is matched.
+func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
+	m := hostMatching()
+	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
+	want := "no dataset owatch knows covers this host; matching covers " + coverage
+	if _, _, err := m.release(mac); err == nil || err.Error() != want {
+		t.Errorf("the release of a host not covered: %v", err)
+	}
+	if v := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), mac, nil); v.NotDone != want {
+		t.Errorf("the match of a host not covered: %q", v.NotDone)
+	}
+	help := strings.Join(strings.Fields(newSoftwareCmd().Long), " ")
+	for _, says := range []string{"On " + coverage + ", the packages are then matched", "On Windows it is the system's build that is matched, against Microsoft's Security Update Guide"} {
+		if !strings.Contains(help, says) {
+			t.Errorf("the help of owatch software does not say %q", says)
 		}
 	}
 }
@@ -319,12 +381,16 @@ func TestKnownHoldsWhatIsMatched(t *testing.T) {
 
 // testTracking is a second source of records for Debian hosts, which tracks
 // CVE-2026-0002 against openssl's source and, when it fails, gives that one
-// record and then stops with an error; manager is the manager it names.
+// record and then stops with an error; manager is the manager it names, and
+// systems the units of the host's system it names.
 type testTracking struct {
 	datasettest.Dataset
 	manager string
 	fails   bool
+	systems []softwarelist.SoftwareEntry
 }
+
+func (t testTracking) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return t.systems }
 
 func (testTracking) AppliesTo(host *osfingerprint.OSInfo) bool { return host.Platform == "debian" }
 func (t testTracking) Manager() string                         { return t.manager }
@@ -338,7 +404,7 @@ func (t testTracking) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 	if err != nil {
 		return facts, err
 	}
-	err = each(vulnrecord.Record{ID: "bug-1", CVEs: []string{"CVE-2026-0002"}, Open: true,
+	err = each(vulnrecord.Record{ID: "bug-1", Vulnerabilities: []string{"CVE-2026-0002"}, Claim: vulnrecord.Tracks,
 		Affected: []vulnrecord.Affected{{Package: "openssl", Source: true, Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}}})
 	if err == nil && t.fails {
 		err = errors.New("the tracking data is damaged")
@@ -361,7 +427,7 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 		s := store.At(filepath.Join(t.TempDir(), "store"))
 		records := testRecords{datasettest.Dataset{Name: "records", Applies: true}}
 		tracking.Dataset = datasettest.Dataset{Name: "tracking", Applies: true}
-		return inventoryMatching{matched: []dataset.Dataset{records, tracking}, coverage: "Debian"}, heldIn(s, records, tracking), s
+		return inventoryMatching{matched: []held.Source{records, tracking}, coverage: "Debian"}, heldIn(s, records, tracking), s
 	}
 
 	m, data, s := both(testTracking{manager: softwarelist.ManagerDpkg})
@@ -395,6 +461,75 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 	put(s, "records", "tracking")
 	if v := m.run(context.Background(), data, debian, installed("3.0.11-1")); !strings.Contains(v.NotDone, "records and tracking cannot be matched together") {
 		t.Errorf("datasets of different managers gave %+v", v)
+	}
+}
+
+// The units of the host's system every source names reach the match, each
+// once, and the view names them.
+func TestMatchingGivesTheSystem(t *testing.T) {
+	system := []softwarelist.SoftwareEntry{{Name: "debian", Version: "12", Manager: softwarelist.ManagerDpkg}}
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	records := testRecords{datasettest.Dataset{Name: "records", Applies: true}}
+	one := testTracking{Dataset: datasettest.Dataset{Name: "tracking", Applies: true}, manager: softwarelist.ManagerDpkg, systems: system}
+	two := testTracking{Dataset: datasettest.Dataset{Name: "tracking-two", Applies: true}, manager: softwarelist.ManagerDpkg, systems: system}
+	for _, name := range []string{"records", "tracking", "tracking-two"} {
+		datasettest.Put(t, s.Root(), datasettest.Dataset{Name: name}, datasettest.Content, dataNow.Add(-time.Hour), nil)
+	}
+	m := inventoryMatching{matched: []held.Source{records, one, two}, coverage: "Debian"}
+	v := m.run(context.Background(), heldIn(s, records, one, two), debian, installed("3.0.11-1"))
+	if v.NotDone != "" || !slices.Equal(v.Systems, []vulnmatch.System{{Name: "debian", Installed: "12"}}) {
+		t.Errorf("systems %+v, not done %q", v.Systems, v.NotDone)
+	}
+}
+
+// windows11 is a Windows 11 host behind the update that fixes CVE-2026-0003.
+var windows11 = &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64",
+	AdditionalInfo: map[string]string{"InstallationType": "Client"}}
+
+// guidePage is one page in the form Microsoft's Security Update Guide
+// answers, written for the tests: one CVE of windows11's product, fixed at
+// build 10.0.26300.10075.
+const guidePage = `{"@odata.count":1,"value":[{"id":"r1","cveNumber":"CVE-2026-0003","initialReleaseDate":"2026-11-10T08:00:00Z",` +
+	`"releaseDate":"2026-11-10T08:00:00Z","product":"Windows 11 Version 26H2 for x64-based Systems","productId":1,` +
+	`"baseProductVersion":"10.0.26300.0","architecture":"x64","severity":"Important","impact":"Elevation of Privilege",` +
+	`"kbArticles":[{"articleName":"5070001","articleUrl":"https://support.microsoft.com/help/5070001","downloadName":"Security Update","fixedBuildNumber":"10.0.26300.10075"}]}]}`
+
+// A Windows host is matched against Microsoft's guide among the datasets
+// owatch knows: the match is of the host's product, names the system at its
+// build, and finds what the build is missing under it, with none of the
+// installed applications, which no dataset covers, counted as a package; the
+// record that names what was found is the update that fixes it, by its KB.
+func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
+	m := hostMatching()
+	guide := m.source(windows11)
+	if guide == nil {
+		t.Fatal("no dataset owatch knows covers a Windows host")
+	}
+	keeper, ok := guide.(dataset.Keeper)
+	if !ok {
+		t.Fatalf("%s keeps what it fetches whole", guide.ID())
+	}
+	var kept bytes.Buffer
+	if err := keeper.Keep(strings.NewReader(guidePage), int64(len(guidePage)), windows11, &kept); err != nil {
+		t.Fatal(err)
+	}
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	datasettest.Put(t, s.Root(), guide, kept.String(), dataNow.Add(-time.Hour), nil)
+	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}
+	v := m.run(context.Background(), heldIn(s, held.Known()...), windows11, apps)
+	if v.NotDone != "" || v.ID != "msrc-windows" || v.Version != "10.0.26300 x64 client" ||
+		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "Microsoft Windows 11 Pro", Installed: "10.0.26300.9711"}}) || v.Counts.Packages != 0 {
+		t.Fatalf("the match is %+v", v)
+	}
+	if len(v.Packages) != 1 || !v.Packages[0].System || len(v.Packages[0].Vulnerabilities) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	if found := v.Packages[0].Vulnerabilities[0]; found.ID != "CVE-2026-0003" || found.Status != vulnmatch.StatusFixAvailable || found.Fixed != "10.0.26300.10075" ||
+		!slices.Equal(found.Records, []string{"KB5070001"}) {
+		t.Errorf("found %+v", found)
+	}
+	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), windows11, apps); !strings.Contains(got.NotDone, "msrc-windows is not held") {
+		t.Errorf("with the guide not held: %q", got.NotDone)
 	}
 }
 

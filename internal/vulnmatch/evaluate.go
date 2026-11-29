@@ -32,7 +32,7 @@ const (
 type judgment struct {
 	verdict verdict
 	above   []string
-	open    bool
+	claim   vulnrecord.Claim
 }
 
 // judge evaluates the ranges of one package of a record against an installed

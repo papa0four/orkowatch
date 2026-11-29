@@ -96,6 +96,24 @@ func TestVulnerabilitiesTab(t *testing.T) {
 	}
 }
 
+// A vulnerability of the host's system names the system, not a package, and
+// no installed packages built from it.
+func TestVulnerabilitiesTabSystem(t *testing.T) {
+	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc", DataDate: "2026-11-10", State: dataset.StateCurrent}},
+		Packages: []vulnmatch.PackageMatches{{Package: "Microsoft Windows 11 Home", Installed: "10.0.26300.9711", System: true, Vulnerabilities: []vulnmatch.Vulnerability{
+			{ID: "CVE-2026-1", Status: vulnmatch.StatusFixAvailable, Fixed: "10.0.26300.9974", Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"CVE-2026-1"}},
+		}}},
+		NotMatched: []vulnmatch.NotMatched{{ID: "CVE-2026-2", Package: "Microsoft Windows 11 Home", Installed: "10.0.26300.9711", System: true, Reason: "x"}},
+		Counts:     vulnmatch.Counts{FixAvailable: 1, NotMatched: 1},
+	}
+	tab := vulnerabilitiesTab(v)
+	for _, r := range tab.Records {
+		if field(r, "system") != "Microsoft Windows 11 Home" || field(r, "package") != "" || field(r, "installed packages built from it") != "" {
+			t.Errorf("%s: system %q, package %q", r.Title, field(r, "system"), field(r, "package"))
+		}
+	}
+}
+
 // With the catalog read, the vulnerabilities it lists come first under their
 // own band, the most severe first and whether fixed or not, marked on the row
 // with the entry and the catalog in the detail; the rest follow under theirs;
@@ -289,6 +307,23 @@ func TestVulnerabilitiesTabTracked(t *testing.T) {
 		t.Errorf("the record names the further dataset as %q", got)
 	}
 	if got := packageSummary(v.Packages[len(v.Packages)-1]).String(); got != "1 with a tracking bug open" {
+		t.Errorf("the package's summary is %q", got)
+	}
+}
+
+// A match with a fix named and no version stated filters by that status, and
+// the package's summary counts it.
+func TestVulnerabilitiesTabUnversioned(t *testing.T) {
+	v := matchedView()
+	v.Packages = append(v.Packages, vulnmatch.PackageMatches{Package: "zstd", Installed: "1.5.7-1.fc44", Vulnerabilities: []vulnmatch.Vulnerability{
+		{ID: "CVE-2026-5", Status: vulnmatch.StatusUnversioned, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"CVE-2026-5"}},
+	}})
+	v.Counts.Unversioned, v.Counts.PackagesWithUnversioned = 1, 1
+	tab := vulnerabilitiesTab(v)
+	if !slices.Equal(tab.Filters[0].Options, []string{tui.All, "fix available", "unfixed", "no fixed version stated", "not matched"}) {
+		t.Errorf("status options %q", tab.Filters[0].Options)
+	}
+	if got := packageSummary(v.Packages[len(v.Packages)-1]).String(); got != "1 with no fixed version stated" {
 		t.Errorf("the package's summary is %q", got)
 	}
 }

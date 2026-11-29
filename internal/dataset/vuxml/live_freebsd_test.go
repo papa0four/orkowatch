@@ -85,7 +85,7 @@ func liveDocument(t *testing.T) live {
 // CVE or the identifier of an entry that names none, by package and version.
 func (l live) owatch(t *testing.T, entries []softwarelist.SoftwareEntry) map[string][]string {
 	t.Helper()
-	m, err := vulnmatch.New(softwarelist.ManagerPkg, Document{}.Combining(), entries)
+	m, err := vulnmatch.New(softwarelist.ManagerPkg, Document{}.Combining(), entries, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,8 +151,8 @@ func (l live) audit(t *testing.T, nameVersion string) map[string][]string {
 // identifier when it names none. An entry the document does not hold, which
 // pkg could only name from another file, is reported as its identifier.
 func (l live) reported(vid string) []string {
-	if r, ok := l.byID[vid]; ok && len(r.CVEs) > 0 {
-		return r.CVEs
+	if r, ok := l.byID[vid]; ok && len(r.Vulnerabilities) > 0 {
+		return r.Vulnerabilities
 	}
 	return []string{vid}
 }

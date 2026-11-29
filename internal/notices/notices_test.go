@@ -10,6 +10,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
+	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
@@ -32,6 +33,7 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		{vuxml.Document{}, nil, ""},
 		{fedora.Updates{}, fedora44, "44"},
 		{fedora.TrackingBugs{}, fedora44, ""},
+		{msrc.Guide{}, &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"}, ""},
 	} {
 		origin := tt.d.Origin(tt.host)
 		stated, _, _ := strings.Cut(origin.URL, "?")
