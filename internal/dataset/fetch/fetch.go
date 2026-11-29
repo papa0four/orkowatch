@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -139,6 +140,7 @@ func newClient(roots *x509.CertPool, proxy func(*http.Request) (*url.URL, error)
 			TLSHandshakeTimeout:   connectTimeout,
 			ResponseHeaderTimeout: headerTimeout,
 			ForceAttemptHTTP2:     true,
+			MaxIdleConnsPerHost:   pagesInFlight,
 			DisableCompression:    true,
 		},
 	}
@@ -344,6 +346,12 @@ func located(d dataset.Dataset, origin dataset.Origin, place string, loc dataset
 	return Source{Origin: origin, URL: loc.URL, SHA256: loc.SHA256, Size: loc.Size, Stated: true}, nil
 }
 
+// pagesInFlight is the most pages of one fetch asked for or held at once.
+// Measured on 40 pages of Fedora's tracking bugs: 21.4 s one at a time,
+// 5.4 s four at a time, and 3.0 s eight at a time; four takes nearly all of
+// the gain at half the load of eight on servers that state no limit.
+const pagesInFlight = 4
+
 // budget is what a dataset's origin may still serve of one fetch: its limit,
 // less what the fetch has received. Every download of a fetch draws on the
 // one budget, so pages fetched together hold to the one limit. It is safe
@@ -383,22 +391,76 @@ func (d *drawing) Read(p []byte) (int, error) {
 // the one src's index states. Each download is allowed the time its stated
 // size needs, or the most it may serve when the server does not say, and is
 // ended when it receives nothing for the stall time. A source in pages has
-// each page fetched in turn, never two at once, and written one after
-// another; a page that cannot be fetched ends the fetch there.
+// them fetched up to pagesInFlight at a time and written one after another
+// in the order its listing gave them; a page that cannot be fetched ends the
+// fetch.
 func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, w io.Writer) error {
 	left := newBudget(dataset.FetchLimit(d))
 	if len(src.Pages) == 0 {
 		return c.fetchOne(ctx, src, src.URL, left, w)
 	}
-	for _, page := range src.Pages {
-		if err := ctx.Err(); err != nil {
-			return &Error{err: err}
+	return c.fetchPages(ctx, src, left, w)
+}
+
+// fetchPages writes src's pages to w in the order its listing gave them,
+// fetching up to pagesInFlight at a time. A page takes a slot before it is
+// asked for and gives it back once it is written, so no more are asked for or
+// held than that, whatever order they arrive in. Only the caller's goroutine
+// writes to w. A page that cannot be fetched delivers nothing: it ends the
+// fetch with its failure as the cause, so the first to fail is the fetch's
+// failure and no page it ended is taken for it. No page's download outlives
+// the call.
+func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, w io.Writer) error {
+	var fetching sync.WaitGroup
+	defer fetching.Wait()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	slots := make(chan struct{}, pagesInFlight)
+	arrived := make([]chan []byte, len(src.Pages))
+	for i := range arrived {
+		arrived[i] = make(chan []byte, 1)
+	}
+	fetching.Go(func() {
+		for i, address := range src.Pages {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			fetching.Go(func() {
+				var page bytes.Buffer
+				if err := c.fetchOne(ctx, Source{Origin: src.Origin}, address, left, &page); err != nil {
+					cancel(err)
+					return
+				}
+				arrived[i] <- page.Bytes()
+			})
 		}
-		if err := c.fetchOne(ctx, Source{Origin: src.Origin}, page, left, w); err != nil {
-			return err
+	})
+
+	for i := range src.Pages {
+		select {
+		case page := <-arrived[i]:
+			if _, err := w.Write(page); err != nil {
+				return failure(ctx, fmt.Errorf("write the pages: %w", err))
+			}
+			<-slots
+		case <-ctx.Done():
+			return ended(ctx)
 		}
 	}
 	return nil
+}
+
+// ended is why a fetch of pages ended early: the failure of the first page
+// that could not be fetched, as it was judged, or the caller's own ending.
+func ended(ctx context.Context) error {
+	cause := context.Cause(ctx)
+	if fe := (*Error)(nil); errors.As(cause, &fe) {
+		return cause
+	}
+	return &Error{err: cause}
 }
 
 // fetchOne writes what address, one of src's, answers to w, drawing what it

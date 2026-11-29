@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -330,16 +331,105 @@ func (o *origin) paged(path string, maxPages int) datasettest.Dataset {
 	return datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + path, Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: maxPages, List: lineListing}}}
 }
 
+// patience is how long a test waits for what must happen before it fails, so
+// a fetch that would hang fails its test instead of the run.
+const patience = 10 * time.Second
+
+// await fails the test unless c is closed or sent to within patience.
+func await(t *testing.T, what string, c <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(patience):
+		t.Fatalf("%s did not happen", what)
+	}
+}
+
+// held answers with then once until is closed, or not at all when the
+// request ends first.
+func held(until <-chan struct{}, then http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-until:
+			then(w, r)
+		case <-r.Context().Done():
+		case <-time.After(patience):
+		}
+	}
+}
+
+// before answers with h and then closes done.
+func before(done chan struct{}, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h(w, r)
+		close(done)
+	}
+}
+
+// untilEnded holds a request until the client ends it, then closes ended.
+func untilEnded(ended chan struct{}) http.HandlerFunc {
+	return func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			close(ended)
+		case <-time.After(patience):
+		}
+	}
+}
+
+// numbered is a listing of n pages, p/1 to p/n.
+func numbered(n int) string {
+	var pages []string
+	for i := 1; i <= n; i++ {
+		pages = append(pages, "p/"+strconv.Itoa(i))
+	}
+	return strings.Join(pages, " ")
+}
+
+// fetching starts a fetch of the n pages the origin's /list names, and
+// returns what it wrote and where its result will come.
+func (o *origin) fetching(ctx context.Context, t *testing.T, n int) (*bytes.Buffer, <-chan error) {
+	t.Helper()
+	d := o.paged("/list", n)
+	src, err := o.client.Locate(ctx, d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- o.client.Fetch(ctx, d, src, &got) }()
+	return &got, done
+}
+
+// result is what a fetch started with fetching came to, or fails the test
+// when it has not ended within patience.
+func result(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(patience):
+		t.Fatal("the fetch did not end")
+		return nil
+	}
+}
+
+// asked reports whether the origin was asked for path.
+func (o *origin) asked(path string) bool {
+	return slices.ContainsFunc(o.received(), func(r *http.Request) bool { return r.URL.Path == path })
+}
+
 // An origin with pages is located by reading its listing, each page's
-// address held to the origin, and fetched one page after another in the
-// listing's order, each written after the one before; the size is not
+// address held to the origin, and its pages are kept in the listing's order
+// whatever order they are answered in, here the first last; the size is not
 // stated, so the most the dataset's origin may serve is planned for.
-func TestPagesAreFetchedInTurn(t *testing.T) {
+func TestPagesAreKeptInTheListingsOrder(t *testing.T) {
+	two, three := make(chan struct{}), make(chan struct{})
 	o := serve(t, map[string]http.HandlerFunc{
 		"/list":   send(t, "p/1\np/2\np/3\n", true),
-		"/p/1":    send(t, "one ", true),
-		"/p/2":    send(t, "two ", false),
-		"/p/3":    send(t, "three", true),
+		"/p/1":    held(three, send(t, "one ", true)),
+		"/p/2":    before(two, send(t, "two ", false)),
+		"/p/3":    held(two, before(three, send(t, "three", true))),
 		"/unused": send(t, "never", true),
 	})
 	d := o.paged("/list", 3)
@@ -348,14 +438,17 @@ func TestPagesAreFetchedInTurn(t *testing.T) {
 	if err != nil || !slices.Equal(src.Pages, want) || src.Requests() != 3 || src.Stated || src.Size != dataset.FetchLimit(d) || src.URL != o.URL+"/list" {
 		t.Fatalf("located %+v, %v", src, err)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
+	defer cancel()
 	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), d, src, &got); err != nil || got.String() != "one two three" {
+	if err := o.client.Fetch(ctx, d, src, &got); err != nil || got.String() != "one two three" {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
 	var asked []string
 	for _, r := range o.received() {
 		asked = append(asked, r.Method+" "+r.URL.Path)
 	}
+	slices.Sort(asked)
 	if !slices.Equal(asked, []string{"GET /list", "GET /p/1", "GET /p/2", "GET /p/3"}) {
 		t.Errorf("the server was asked %q", asked)
 	}
@@ -364,79 +457,248 @@ func TestPagesAreFetchedInTurn(t *testing.T) {
 	}
 }
 
-// A page that cannot be fetched ends the fetch there, naming it, and the
-// pages after it are not asked for; pages that together pass what the
-// dataset's origin may serve are refused for good.
+// Pages are asked for up to four at a time and no more: with every page held
+// until four have been asked for, four are in flight at the most. The client
+// keeps a connection for each of them.
+func TestPagesInFlight(t *testing.T) {
+	const pages = 9
+	var inFlight, peak atomic.Int64
+	arrived, release := make(chan struct{}, pages), make(chan struct{})
+	handlers := map[string]http.HandlerFunc{"/list": send(t, numbered(pages), true)}
+	for i := 1; i <= pages; i++ {
+		handlers["/p/"+strconv.Itoa(i)] = func(w http.ResponseWriter, r *http.Request) {
+			now := inFlight.Add(1)
+			for seen := peak.Load(); now > seen && !peak.CompareAndSwap(seen, now); seen = peak.Load() {
+			}
+			arrived <- struct{}{}
+			held(release, send(t, strconv.Itoa(i)+" ", true))(w, r)
+			inFlight.Add(-1)
+		}
+	}
+	o := serve(t, handlers)
+	freed := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(freed)
+
+	got, done := o.fetching(context.Background(), t, pages)
+	for range pagesInFlight {
+		await(t, "a page of the first four being asked for", arrived)
+	}
+	freed()
+	if err := result(t, done); err != nil || got.String() != "1 2 3 4 5 6 7 8 9 " {
+		t.Errorf("fetched %q, %v", got.String(), err)
+	}
+	if peak.Load() != 4 {
+		t.Errorf("%d pages were in flight at the most, want 4", peak.Load())
+	}
+	if kept := o.client.transport.(*http.Transport).MaxIdleConnsPerHost; kept != pagesInFlight {
+		t.Errorf("the client keeps %d idle connections a host, want %d", kept, pagesInFlight)
+	}
+}
+
+// A page that has arrived and waits for those before it still holds its
+// place: with the first page held and the next three answered, the fifth is
+// not asked for until the first is written. That it is not asked for can
+// only be shown by waiting, so the test waits a moment for a request that
+// must not come.
+func TestAPageHeldCountsAsInFlight(t *testing.T) {
+	const pages = 6
+	release, answered, fifth := make(chan struct{}), make(chan struct{}, pages), make(chan struct{}, pages)
+	var released, early atomic.Bool
+	handlers := map[string]http.HandlerFunc{
+		"/list": send(t, numbered(pages), true),
+		"/p/1":  held(release, send(t, "1 ", true)),
+	}
+	for i := 2; i <= pages; i++ {
+		handlers["/p/"+strconv.Itoa(i)] = func(w http.ResponseWriter, r *http.Request) {
+			if i > pagesInFlight {
+				if !released.Load() {
+					early.Store(true)
+				}
+				fifth <- struct{}{}
+			}
+			send(t, strconv.Itoa(i)+" ", true)(w, r)
+			answered <- struct{}{}
+		}
+	}
+	o := serve(t, handlers)
+	freed := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(freed)
+
+	got, done := o.fetching(context.Background(), t, pages)
+	for range pagesInFlight - 1 {
+		await(t, "a page after the first being answered", answered)
+	}
+	select {
+	case <-fifth:
+	case <-time.After(200 * time.Millisecond):
+	}
+	released.Store(true)
+	freed()
+	if err := result(t, done); err != nil || got.String() != "1 2 3 4 5 6 " {
+		t.Errorf("fetched %q, %v", got.String(), err)
+	}
+	if early.Load() {
+		t.Error("a fifth page was asked for while four were in flight or held")
+	}
+}
+
+// counted counts the answers whose bodies are open, for a test to see that
+// none is when a fetch has returned, and tells began of each answer as it
+// begins to arrive.
+type counted struct {
+	http.RoundTripper
+	open  *atomic.Int64
+	began func(path string)
+}
+
+func (c counted) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.RoundTripper.RoundTrip(r)
+	if err == nil {
+		c.open.Add(1)
+		resp.Body = closing{resp.Body, c.open}
+		c.began(r.URL.Path)
+	}
+	return resp, err
+}
+
+// closing counts its body closed, once.
+type closing struct {
+	io.ReadCloser
+	open *atomic.Int64
+}
+
+func (c closing) Close() error {
+	c.open.Add(-1)
+	return c.ReadCloser.Close()
+}
+
+// A page that cannot be fetched ends the fetch with its own failure, marked
+// as it was judged, here one that may clear, and not with that of a page it
+// ended: the first page, asked for and not yet answered when the second
+// fails, has its request ended; the third, whose answer had begun, is no
+// longer being read when the fetch returns, so no page's download outlives
+// it; and no page beyond those in flight is asked for. Pages that together
+// pass what the dataset's origin may serve are refused for good.
 func TestAPageThatFailsEndsTheFetch(t *testing.T) {
+	const pages = 9
 	half := strings.Repeat("x", datasettest.MaxBytes/2+1)
-	o := serve(t, map[string]http.HandlerFunc{
-		"/list":  send(t, "p/1 p/2 p/3", true),
+	arrived, ended, streaming, cut := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	both := make(chan struct{})
+	go func() {
+		<-arrived
+		<-streaming
+		close(both)
+	}()
+	handlers := map[string]http.HandlerFunc{
+		"/list":  send(t, numbered(pages), true),
 		"/large": send(t, "big/1 big/2", true),
-		"/p/1":   send(t, "one", true),
-		"/p/2":   status(http.StatusServiceUnavailable),
-		"/p/3":   send(t, "three", true),
+		"/p/1": func(w http.ResponseWriter, r *http.Request) {
+			close(arrived)
+			untilEnded(ended)(w, r)
+		},
+		"/p/2": held(both, status(http.StatusServiceUnavailable)),
+		"/p/3": func(w http.ResponseWriter, r *http.Request) {
+			w.(http.Flusher).Flush()
+			untilEnded(cut)(w, r)
+		},
 		"/big/1": send(t, half, true),
 		"/big/2": send(t, half, false),
-	})
-	d := o.paged("/list", 3)
-	src, err := o.client.Locate(context.Background(), d, nil)
-	if err != nil {
-		t.Fatal(err)
 	}
+	for i := 4; i <= pages; i++ {
+		handlers["/p/"+strconv.Itoa(i)] = send(t, "x", true)
+	}
+	o := serve(t, handlers)
+	var open atomic.Int64
+	o.client.transport = counted{o.client.transport, &open, func(path string) {
+		if path == "/p/3" {
+			close(streaming)
+		}
+	}}
+
+	_, done := o.fetching(context.Background(), t, pages)
 	var fe *Error
-	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), d, src, &got); !errors.As(err, &fe) || !fe.Passing() || !strings.Contains(err.Error(), "/p/2") {
+	if err := result(t, done); !errors.As(err, &fe) || !fe.Passing() || !strings.Contains(err.Error(), "/p/2 answered") {
 		t.Errorf("a page the server could not answer gave %v", err)
 	}
-	for _, r := range o.received() {
-		if r.URL.Path == "/p/3" {
-			t.Error("a page after the one that failed was asked for")
+	if n := open.Load(); n != 0 {
+		t.Errorf("%d answers were still being read when the fetch returned", n)
+	}
+	await(t, "the request of the page not yet answered being ended", ended)
+	await(t, "the request of the page being read being ended", cut)
+	for i := pagesInFlight + 1; i <= pages; i++ {
+		if path := "/p/" + strconv.Itoa(i); o.asked(path) {
+			t.Errorf("%s, beyond the pages in flight, was asked for", path)
 		}
 	}
 
 	big := o.paged("/large", 2)
-	src, err = o.client.Locate(context.Background(), big, nil)
+	src, err := o.client.Locate(context.Background(), big, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var got bytes.Buffer
 	if err := o.client.Fetch(context.Background(), big, src, &got); !refused(err, "the dataset's origin may serve") {
 		t.Errorf("pages past the limit together gave %v, want them refused for good", err)
 	}
 }
 
-// Every page of a fetch draws on the one size the dataset's origin may serve:
-// a page that states more than the pages before it left, or sends more
+// A fetch its caller ends is ended, with the caller's ending as its failure,
+// which will not clear.
+func TestPagesEndWithTheirCaller(t *testing.T) {
+	ended := make(chan struct{})
+	arrived := make(chan struct{})
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list": send(t, numbered(2), true),
+		"/p/1": func(w http.ResponseWriter, r *http.Request) {
+			close(arrived)
+			untilEnded(ended)(w, r)
+		},
+		"/p/2": send(t, "two", true),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, done := o.fetching(ctx, t, 2)
+	await(t, "the first page being asked for", arrived)
+	cancel()
+	var fe *Error
+	if err := result(t, done); !errors.As(err, &fe) || fe.Passing() || !errors.Is(err, context.Canceled) {
+		t.Errorf("a fetch its caller ended gave %v", err)
+	}
+	await(t, "the request of the page in flight being ended", ended)
+}
+
+// Every download of a fetch draws on the one size the dataset's origin may
+// serve: one that states more than those before it left, or sends more
 // without stating it, is refused for good, naming what was left and the
-// limit; pages that together reach the limit and no more are fetched.
-func TestPagesShareTheLimit(t *testing.T) {
+// limit, and downloads that together reach the limit and no more are
+// fetched. Pages fetched together draw on it too, in the order they arrive,
+// so which of them is refused is not fixed, and is shown one after another.
+func TestDownloadsShareTheLimit(t *testing.T) {
 	most, rest := strings.Repeat("x", datasettest.MaxBytes-10), strings.Repeat("y", 10)
 	o := serve(t, map[string]http.HandlerFunc{
-		"/exact":         send(t, "most rest", true),
-		"/stated":        send(t, "most over-stated", true),
-		"/unstated":      send(t, "most over-unstated", true),
 		"/most":          send(t, most, true),
 		"/rest":          send(t, rest, false),
 		"/over-stated":   send(t, rest+"z", true),
 		"/over-unstated": send(t, rest+"z", false),
 	})
-	fetch := func(listing string) (string, error) {
-		d := o.paged(listing, 2)
-		src, err := o.client.Locate(context.Background(), d, nil)
-		if err != nil {
+	after := func(second string) (string, error) {
+		left := newBudget(datasettest.MaxBytes)
+		src := Source{Origin: o.at("/most").Origin(nil)}
+		var got bytes.Buffer
+		if err := o.client.fetchOne(context.Background(), src, o.URL+"/most", left, &got); err != nil {
 			t.Fatal(err)
 		}
-		var got bytes.Buffer
-		err = o.client.Fetch(context.Background(), d, src, &got)
+		err := o.client.fetchOne(context.Background(), src, o.URL+second, left, &got)
 		return got.String(), err
 	}
-	if got, err := fetch("/exact"); err != nil || got != most+rest {
-		t.Errorf("pages that together reach the limit gave %d bytes, %v", len(got), err)
+	if got, err := after("/rest"); err != nil || got != most+rest {
+		t.Errorf("downloads that together reach the limit gave %d bytes, %v", len(got), err)
 	}
-	if _, err := fetch("/stated"); !refused(err, "/over-stated is 11 bytes, more than the 10 left of the 1024 the dataset's origin may serve") {
-		t.Errorf("a page stating more than was left gave %v", err)
+	if _, err := after("/over-stated"); !refused(err, "/over-stated is 11 bytes, more than the 10 left of the 1024 the dataset's origin may serve") {
+		t.Errorf("a download stating more than was left gave %v", err)
 	}
-	if _, err := fetch("/unstated"); !refused(err, "/over-unstated sent more than was left of the 1024 bytes the dataset's origin may serve") {
-		t.Errorf("a page sending more than was left gave %v", err)
+	if _, err := after("/over-unstated"); !refused(err, "/over-unstated sent more than was left of the 1024 bytes the dataset's origin may serve") {
+		t.Errorf("a download sending more than was left gave %v", err)
 	}
 }
 
