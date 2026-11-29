@@ -222,8 +222,8 @@ func (Guide) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 
 // productOf is the product host runs: a Windows build of four numbers, an
 // architecture the guide names, and the installation type the host states,
-// or, for a host named by a target, which states none, a client or a server
-// as its platform says.
+// or, for a host named by a target that states none, a client or a server as
+// its platform says.
 func productOf(host *osfingerprint.OSInfo) (product, error) {
 	if host == nil || host.OS != "windows" {
 		return product{}, errors.New("msrc-windows is for Windows hosts")
@@ -235,7 +235,7 @@ func productOf(host *osfingerprint.OSInfo) (product, error) {
 	if !ok {
 		return product{}, fmt.Errorf("the guide names no product of architecture %q", host.Architecture)
 	}
-	installation := host.AdditionalInfo["InstallationType"]
+	installation := host.AdditionalInfo[osfingerprint.InstallationType]
 	if installation == "" {
 		installation = "Client"
 		if strings.Contains(host.Platform, "Server") {

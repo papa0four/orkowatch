@@ -182,6 +182,27 @@ func TestProductOf(t *testing.T) {
 	}
 }
 
+// A host named by its target on another machine is the product it is at
+// home: the target states the installation type, so a Server Core host's
+// data is fetched for Server Core, and a target that states none is a client
+// or a server as its platform says.
+func TestATargetNamesTheProduct(t *testing.T) {
+	core := testHost("10.0.26100.7462", "amd64", "Server Core", "Microsoft Windows Server 2025 Datacenter")
+	for target, release := range map[string]string{
+		core.Target():   "10.0.26100 x64 server core",
+		client.Target(): "10.0.26300 x64 client",
+		"windows/Microsoft Windows Server 2025 Datacenter/10.0.26100.7462/amd64": "10.0.26100 x64 server",
+	} {
+		host, err := osfingerprint.ParseTarget(target)
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		if got, err := (Guide{}).Release(host); err != nil || got != release {
+			t.Errorf("%s is %q, %v, want %q", target, got, err, release)
+		}
+	}
+}
+
 // The listing gives a page of 1,000 rows at a time, each in the order of the
 // rows' identifiers and stating the count again, up to the pages the dataset
 // may take; a listing of no rows, with no count, or of more rows than that

@@ -689,7 +689,7 @@ owatch data refresh --to /media/usb/owatch-datasets
 owatch data refresh --to /media/usb/owatch-datasets --for linux/ubuntu/22.04/amd64
 
 # Fetch them for a Windows host, quoting its target since it holds spaces
-owatch data refresh --to D:\owatch-datasets --for "windows/Microsoft Windows 11 Home/10.0.26300.10075/amd64"
+owatch data refresh --to D:\owatch-datasets --for "windows/Microsoft Windows 11 Home/10.0.26300.10075/amd64/Client"
 
 # Install the datasets in a directory, such as one carried from another host
 owatch data import /media/usb/owatch-datasets
