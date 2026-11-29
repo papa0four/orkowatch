@@ -404,6 +404,42 @@ func TestAPageThatFailsEndsTheFetch(t *testing.T) {
 	}
 }
 
+// Every page of a fetch draws on the one size the dataset's origin may serve:
+// a page that states more than the pages before it left, or sends more
+// without stating it, is refused for good, naming what was left and the
+// limit; pages that together reach the limit and no more are fetched.
+func TestPagesShareTheLimit(t *testing.T) {
+	most, rest := strings.Repeat("x", datasettest.MaxBytes-10), strings.Repeat("y", 10)
+	o := serve(t, map[string]http.HandlerFunc{
+		"/exact":         send(t, "most rest", true),
+		"/stated":        send(t, "most over-stated", true),
+		"/unstated":      send(t, "most over-unstated", true),
+		"/most":          send(t, most, true),
+		"/rest":          send(t, rest, false),
+		"/over-stated":   send(t, rest+"z", true),
+		"/over-unstated": send(t, rest+"z", false),
+	})
+	fetch := func(listing string) (string, error) {
+		d := o.paged(listing, 2)
+		src, err := o.client.Locate(context.Background(), d, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		err = o.client.Fetch(context.Background(), d, src, &got)
+		return got.String(), err
+	}
+	if got, err := fetch("/exact"); err != nil || got != most+rest {
+		t.Errorf("pages that together reach the limit gave %d bytes, %v", len(got), err)
+	}
+	if _, err := fetch("/stated"); !refused(err, "/over-stated is 11 bytes, more than the 10 left of the 1024 the dataset's origin may serve") {
+		t.Errorf("a page stating more than was left gave %v", err)
+	}
+	if _, err := fetch("/unstated"); !refused(err, "/over-unstated sent more than was left of the 1024 bytes the dataset's origin may serve") {
+		t.Errorf("a page sending more than was left gave %v", err)
+	}
+}
+
 // A listing past its limit, one that names more pages than the dataset may
 // take, one its reader refuses, or a page that is not HTTPS or is on another
 // host, is refused for good before any page is fetched; so is an origin with
