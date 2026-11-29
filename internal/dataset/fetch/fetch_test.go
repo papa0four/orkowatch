@@ -450,6 +450,20 @@ func TestAPlaceStatesItsOwnLimit(t *testing.T) {
 			t.Errorf("a place of %d bytes: the server was asked %d times", limit, asked)
 		}
 	}
+
+	own := o.paged("/open", 10)
+	own.From.MaxBytes = 1000
+	if src, err := o.client.Locate(context.Background(), own, nil); err != nil || src.URL != o.URL+"/open" || src.Size != 1000 || src.Limit != 1000 {
+		t.Errorf("an origin limiting its own place to 1000 bytes located %+v, %v", src, err)
+	}
+	own.From.MaxBytes = datasettest.MaxBytes + 1
+	before := len(o.received())
+	if _, err := o.client.Locate(context.Background(), own, nil); !refused(err, fmt.Sprintf("may hold %d bytes, where its origin may serve 1 to %d", datasettest.MaxBytes+1, datasettest.MaxBytes)) {
+		t.Errorf("an origin's own place over the dataset's limit gave %v", err)
+	}
+	if asked := len(o.received()) - before; asked != 0 {
+		t.Errorf("an origin's own place over the dataset's limit: the server was asked %d times", asked)
+	}
 }
 
 // paged is the test dataset whose listing is at path of o, read by

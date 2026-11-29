@@ -267,17 +267,16 @@ func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo) (
 	for _, w := range wanted {
 		src, err := f.Locate(ctx, w, host)
 		p := planned{dataset: w, source: src, missed: err, address: src.URL, size: src.Size, stated: src.Stated && err == nil}
-		if err != nil {
-			p.address = w.Origin(host).URL
-		}
 		if !p.stated {
 			// The server did not say, so the most its file may hold is
-			// what a fetch could read: what its place may serve, or what
-			// the dataset's origin may when it could not be located.
+			// what a fetch could read: what its place may serve.
 			p.size = src.Limit
-			if err != nil {
-				p.size = dataset.FetchLimit(w)
-			}
+		}
+		if err != nil {
+			// It could not be located, so it is planned by its origin's
+			// own place: that address, and the most it may serve.
+			own := w.Origin(host).Places()[0]
+			p.address, p.size = own.URL, own.Limit(w)
 		}
 		p.allowed = f.TimeLimit(p.size)
 		plan.datasets = append(plan.datasets, p)

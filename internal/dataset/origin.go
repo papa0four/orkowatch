@@ -17,6 +17,12 @@ type Origin struct {
 	// set.
 	URL string
 
+	// MaxBytes, when set, is the most the data at URL may hold, less than
+	// the dataset's origin may serve, as a place of Elsewhere states its
+	// own: a dataset whose places hold the same facts in forms of different
+	// sizes states each.
+	MaxBytes int64
+
 	// Elsewhere are further places of the same thing, tried in order when
 	// the one before answers that it holds nothing there, as a release moved
 	// to an archive does. Any other failure ends the fetch.
@@ -107,9 +113,10 @@ type Location struct {
 }
 
 // Places returns the places the origin names, in the order they are tried:
-// URL, which has no standing, then each of Elsewhere.
+// URL, which has no standing, with the limit the origin states for it, then
+// each of Elsewhere.
 func (o Origin) Places() []Place {
-	return append([]Place{{URL: o.URL}}, o.Elsewhere...)
+	return append([]Place{{URL: o.URL, MaxBytes: o.MaxBytes}}, o.Elsewhere...)
 }
 
 // PagesAt is how the data is found in pages at place: the place's own, or

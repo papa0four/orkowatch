@@ -432,6 +432,23 @@ func TestPlanRefreshWithALocateThatFails(t *testing.T) {
 	}
 }
 
+// A dataset that could not be located is planned at the most its origin's
+// own place may serve, when the origin states less than the dataset's limit.
+func TestPlanRefreshOfAnUnlocatedDatasetTakesItsOwnPlacesLimit(t *testing.T) {
+	d, _, origins := refreshing(t, false, "")
+	from := at("wanted")
+	from.MaxBytes = 512
+	d.known = []dataset.Dataset{datasettest.Dataset{Name: "wanted", Applies: true, From: from}}
+	origins.locateErrs = map[string]error{"wanted": errors.New("HEAD answered 500")}
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	if err != nil || len(plan.datasets) != 1 {
+		t.Fatalf("plan %+v, %v", plan, err)
+	}
+	if p := plan.datasets[0]; p.stated || p.size != 512 || p.String() != "wanted: up to 512 B from https://data.example/wanted, allowed 10m0s" {
+		t.Errorf("planned %+v as %q", p, p.String())
+	}
+}
+
 // A dataset found somewhere other than its origin's own address is named by
 // where it was found, fetched from there without being located again, and
 // held with where it was found and that place's standing.

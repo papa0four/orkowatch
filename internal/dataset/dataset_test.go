@@ -280,6 +280,10 @@ func TestOriginPlaces(t *testing.T) {
 	if err != nil || len(hosts) != 2 || hosts[0] != "data.example" || hosts[1] != "archive.example" {
 		t.Errorf("hosts %q, %v", hosts, err)
 	}
+	o.MaxBytes = 512
+	if got := o.Places(); got[0] != (Place{URL: o.URL, MaxBytes: 512}) || got[0].Limit(testDataset{}) != 512 || got[1] != o.Elsewhere[0] {
+		t.Errorf("with a limit for its own place, places %+v", got)
+	}
 }
 
 // An origin allows an HTTPS address on one of its hosts, in any case and on
