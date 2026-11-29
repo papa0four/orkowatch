@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/url"
 	"slices"
@@ -276,17 +277,50 @@ func TestKeepsTheProductsVulnerabilities(t *testing.T) {
 	}
 	cve := records[0]
 	below := [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "10.0.26300.10075"}}}
-	if cve.ID != "CVE-2026-1001" || !slices.Equal(cve.Vulnerabilities, []string{"CVE-2026-1001"}) || cve.Claim != vulnrecord.Affects || cve.Rating != "Important" ||
+	if cve.ID != "KB5070001" || !slices.Equal(cve.Vulnerabilities, []string{"CVE-2026-1001"}) || cve.Claim != vulnrecord.Affects || cve.Rating != "Important" ||
 		cve.Advisory != "https://support.microsoft.com/help/5070001" || !slices.Equal(cve.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: vector}}) ||
 		len(cve.Affected) != 1 || cve.Affected[0].Package != "Microsoft Windows 11 Pro" || !equalRanges(cve.Affected[0].Ranges, below) {
 		t.Errorf("the CVE is %+v", cve)
 	}
-	if adv := records[1]; adv.ID != "ADV260001" || adv.Vulnerabilities != nil || len(adv.Affected) != 1 || !equalRanges(adv.Affected[0].Ranges, below) {
+	if adv := records[1]; adv.ID != "KB5070001" || !slices.Equal(adv.Vulnerabilities, []string{"ADV260001"}) || len(adv.Affected) != 1 || !equalRanges(adv.Affected[0].Ranges, below) {
 		t.Errorf("the advisory is %+v", adv)
 	}
-	if none := records[2]; none.ID != "CVE-2026-1004" || none.Claim != vulnrecord.FixUnversioned || len(none.Affected) != 1 ||
+	if none := records[2]; none.ID != "KB5070003" || !slices.Equal(none.Vulnerabilities, []string{"CVE-2026-1004"}) || none.Claim != vulnrecord.FixUnversioned || len(none.Affected) != 1 ||
 		!equalRanges(none.Affected[0].Ranges, [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}) {
 		t.Errorf("the CVE with its build left out is %+v", none)
+	}
+}
+
+// Each update that fixes a vulnerability is a record of its own, named by its
+// KB: every ordinary update when there is one, and otherwise every update,
+// each a fix named with no version.
+func TestEachUpdateIsARecord(t *testing.T) {
+	fetched := pagesOf(t, 2, []row{
+		testRow("e1", "CVE-2026-1501", 11,
+			update("5070001", "10.0.26300.10075", "Security Update"),
+			update("5070004", "10.0.26300.10070", "Security Only"),
+			update("5070002", "10.0.26300.10060", "Security Hotpatch Update")),
+		testRow("e2", "CVE-2026-1502", 11,
+			update("5070002", "10.0.26300.10060", "Security Hotpatch Update"),
+			update("5070005", "10.0.26300.10050", "Servicing Stack Update")),
+	})
+	kept, err := keep(fetched, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, _ := recordsOf(t, kept, client)
+	var got []string
+	for _, r := range records {
+		got = append(got, fmt.Sprintf("%s %s %d %d", r.ID, strings.Join(r.Vulnerabilities, ","), r.Claim, len(r.Affected)))
+	}
+	want := []string{
+		fmt.Sprintf("KB5070001 CVE-2026-1501 %d 1", vulnrecord.Affects),
+		fmt.Sprintf("KB5070004 CVE-2026-1501 %d 1", vulnrecord.Affects),
+		fmt.Sprintf("KB5070002 CVE-2026-1502 %d 1", vulnrecord.FixUnversioned),
+		fmt.Sprintf("KB5070005 CVE-2026-1502 %d 1", vulnrecord.FixUnversioned),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("records %q, want %q", got, want)
 	}
 }
 
@@ -400,12 +434,14 @@ func TestTheHostsBuildIsMatched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixAt := func(build string) found { return found{vulnmatch.StatusFixAvailable, build} }
-	unversioned := found{status: vulnmatch.StatusUnversioned}
+	fixAt := func(build string, records ...string) found {
+		return found{vulnmatch.StatusFixAvailable, build, strings.Join(records, ",")}
+	}
+	unversioned := found{status: vulnmatch.StatusUnversioned, records: "KB5070002"}
 	for build, want := range map[string]map[string]found{
-		"10.0.26300.9711": {"CVE-2026-1401": fixAt("10.0.26300.10075"), "CVE-2026-1402": fixAt("10.0.26300.10070"),
-			"CVE-2026-1403": fixAt("10.0.26300.10075"), "CVE-2026-1404": unversioned},
-		"10.0.26300.10070": {"CVE-2026-1401": fixAt("10.0.26300.10075"), "CVE-2026-1403": fixAt("10.0.26300.10075"), "CVE-2026-1404": unversioned},
+		"10.0.26300.9711": {"CVE-2026-1401": fixAt("10.0.26300.10075", "KB5070001"), "CVE-2026-1402": fixAt("10.0.26300.10070", "KB5070001", "KB5070004"),
+			"CVE-2026-1403": fixAt("10.0.26300.10075", "KB5070001"), "CVE-2026-1404": unversioned},
+		"10.0.26300.10070": {"CVE-2026-1401": fixAt("10.0.26300.10075", "KB5070001"), "CVE-2026-1403": fixAt("10.0.26300.10075", "KB5070001"), "CVE-2026-1404": unversioned},
 		"10.0.26300.10075": {"CVE-2026-1404": unversioned},
 	} {
 		got := matchedAt(t, kept, build)
@@ -420,9 +456,9 @@ func TestTheHostsBuildIsMatched(t *testing.T) {
 	}
 }
 
-// found is a vulnerability a match found: its status and the build that
-// fixes it.
-type found struct{ status, fixed string }
+// found is a vulnerability a match found: its status, the build that fixes
+// it, and the records that name it.
+type found struct{ status, fixed, records string }
 
 // matchedAt is what a match of the Windows host at build finds of kept, by
 // vulnerability.
@@ -442,7 +478,7 @@ func matchedAt(t *testing.T, kept []byte, build string) map[string]found {
 			t.Errorf("%s: matched %+v", build, p)
 		}
 		for _, v := range p.Vulnerabilities {
-			got[v.ID] = found{v.Status, v.Fixed}
+			got[v.ID] = found{v.Status, v.Fixed, strings.Join(v.Records, ",")}
 		}
 	}
 	return got

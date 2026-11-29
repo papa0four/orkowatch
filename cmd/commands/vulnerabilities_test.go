@@ -462,7 +462,8 @@ const guidePage = `{"@odata.count":1,"value":[{"id":"r1","cveNumber":"CVE-2026-0
 // A Windows host is matched against Microsoft's guide among the datasets
 // owatch knows: the match is of the host's product, names the system at its
 // build, and finds what the build is missing under it, with none of the
-// installed applications, which no dataset covers, counted as a package.
+// installed applications, which no dataset covers, counted as a package; the
+// record that names what was found is the update that fixes it, by its KB.
 func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 	m := hostMatching()
 	guide := m.source(windows11)
@@ -488,7 +489,8 @@ func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 	if len(v.Packages) != 1 || !v.Packages[0].System || len(v.Packages[0].Vulnerabilities) != 1 {
 		t.Fatalf("matched %+v", v.Packages)
 	}
-	if found := v.Packages[0].Vulnerabilities[0]; found.ID != "CVE-2026-0003" || found.Status != vulnmatch.StatusFixAvailable || found.Fixed != "10.0.26300.10075" {
+	if found := v.Packages[0].Vulnerabilities[0]; found.ID != "CVE-2026-0003" || found.Status != vulnmatch.StatusFixAvailable || found.Fixed != "10.0.26300.10075" ||
+		!slices.Equal(found.Records, []string{"KB5070001"}) {
 		t.Errorf("found %+v", found)
 	}
 	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), windows11, apps); !strings.Contains(got.NotDone, "msrc-windows is not held") {

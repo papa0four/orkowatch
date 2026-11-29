@@ -522,9 +522,9 @@ func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts,
 	return g.Records(data, host, nil)
 }
 
-// Records is Check that gives each kept vulnerability to each as a record of
-// the host's system, as its platform names it. A build at or above any of
-// its ordinary fixes has it. A hotpatch's build and a servicing stack
+// Records is Check that gives each kept vulnerability to each as records of
+// the host's system, as its platform names it, one for each update that fixes
+// it, named by its KB. A build at or above any of its ordinary fixes has it. A hotpatch's build and a servicing stack
 // update's are kept and not compared: an ordinary build can fall between a
 // vulnerability's hotpatch fix and its ordinary fix, and a servicing stack
 // update does not move the build. One with no ordinary fixed build is a fix
@@ -550,7 +550,7 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 		if err := dec.Decode(&k); err != nil {
 			return dataset.Facts{}, stored.Err(fmt.Errorf("vulnerability %d of %d cannot be read: %w", i+1, head.Records, err))
 		}
-		rec, modified, err := k.record(host.Platform, release, p.base)
+		recs, modified, err := k.records(host.Platform, release, p.base)
 		if err != nil {
 			return dataset.Facts{}, fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
 		}
@@ -561,14 +561,11 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 		if modified.After(newest) {
 			newest = modified
 		}
-		if len(k.Fixes) == 0 {
+		if len(recs) == 0 {
 			unnamed++
-			continue
 		}
-		if each != nil {
-			if err := each(rec); err != nil {
-				return dataset.Facts{}, err
-			}
+		if err := give(each, recs); err != nil {
+			return dataset.Facts{}, err
 		}
 	}
 	var extra json.RawMessage
@@ -579,6 +576,19 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 		return dataset.Facts{}, err
 	}
 	return dataset.Facts{Date: newest, Version: release, Note: head.note(unnamed)}, nil
+}
+
+// give gives each of records to each, when there is one to give them to.
+func give(each func(vulnrecord.Record) error, records []vulnrecord.Record) error {
+	if each == nil {
+		return nil
+	}
+	for _, r := range records {
+		if err := each(r); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // openKept opens data as what Keep kept for release: the data, a decoder of
@@ -598,40 +608,43 @@ func openKept(data io.Reader, release string) (*dataset.Gzipped, *json.Decoder, 
 	return stored, dec, head, head.check(release)
 }
 
-// record is the kept vulnerability as a record of system, after judging it
-// as Keep would have kept it, and when it last changed. Each ordinary fix is
-// a package of its own, so the build that reaches any one of them is cleared
-// by it, as FixClears settles.
-func (k kept) record(system, release, base string) (vulnrecord.Record, time.Time, error) {
+// records are the kept vulnerability as records of system, one for each
+// update that fixes it, named by its KB as the guide names the update, after
+// judging it as Keep would have kept it, and when it last changed. Each
+// ordinary fix is a record of its own, so the build that reaches any one of
+// them is cleared by it, as FixClears settles; with none, each update is a
+// fix named with no version. A vulnerability the guide names no update for
+// gives none.
+func (k kept) records(system, release, base string) ([]vulnrecord.Record, time.Time, error) {
 	modified, err := k.valid()
 	if err != nil {
-		return vulnrecord.Record{}, time.Time{}, err
+		return nil, time.Time{}, err
 	}
-	rec := vulnrecord.Record{ID: k.ID, Published: k.Published, Modified: k.Modified, Rating: k.Severity}
-	if dataset.ValidCVE(k.ID) {
-		rec.Vulnerabilities = []string{k.ID}
-	}
+	var scores []vulnrecord.Score
 	if strings.HasPrefix(k.Vector, "CVSS:3") {
-		rec.Scores = []vulnrecord.Score{{Type: "CVSS_V3", Score: k.Vector}}
+		scores = []vulnrecord.Score{{Type: "CVSS_V3", Score: k.Vector}}
 	}
+	var ordinary, unversioned []vulnrecord.Record
 	for _, f := range k.Fixes {
 		if err := f.valid(base); err != nil {
-			return vulnrecord.Record{}, time.Time{}, err
+			return nil, time.Time{}, err
 		}
+		rec := vulnrecord.Record{ID: "KB" + f.KB, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified,
+			Advisory: f.URL, Rating: k.Severity, Scores: scores}
 		if f.Build == "" || f.Kind != "" {
+			rec.Claim = vulnrecord.FixUnversioned
+			rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release, Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}}
+			unversioned = append(unversioned, rec)
 			continue
 		}
-		if rec.Advisory == "" {
-			rec.Advisory = f.URL
-		}
-		rec.Affected = append(rec.Affected, vulnrecord.Affected{Package: system, Ecosystem: release,
-			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: f.Build}}}})
+		rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release,
+			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: f.Build}}}}}
+		ordinary = append(ordinary, rec)
 	}
-	if len(rec.Affected) == 0 {
-		rec.Claim = vulnrecord.FixUnversioned
-		rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release, Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}}
+	if len(ordinary) > 0 {
+		return ordinary, modified, nil
 	}
-	return rec, modified, nil
+	return unversioned, modified, nil
 }
 
 // check refuses a header not kept for release, counting no vulnerability, or
