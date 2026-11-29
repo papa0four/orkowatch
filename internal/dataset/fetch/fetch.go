@@ -164,9 +164,10 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 // Source is where the data of a dataset is fetched from for one host: the
 // origin it was located through, the data's address, the standing of the
 // place it was found at, the SHA-256 the origin's index states for it, empty
-// when the origin has no index, its size when Stated, and the most the place
-// may serve, which a fetch reads no more than. For an origin with pages, URL
-// is the listing and Pages the addresses it named, fetched in order.
+// when the origin has no index, its size when Stated, the most the place
+// may serve, which a fetch reads no more than, and the media type its pages
+// are asked for in, when they state one. For an origin with pages, URL is the
+// listing and Pages the addresses it named, fetched in order.
 type Source struct {
 	Origin   dataset.Origin
 	URL      string
@@ -175,6 +176,7 @@ type Source struct {
 	Size     int64
 	Stated   bool
 	Limit    int64
+	Accept   string
 	Pages    []string
 }
 
@@ -245,12 +247,16 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 		method = http.MethodGet
 	}
 	if pages != nil && pages.Gate != nil {
-		standing, err := c.readGate(ctx, origin, pages.Gate)
+		standing, err := c.readGate(ctx, origin, pages.Gate, pages.Accept)
 		if err != nil || standing != "" {
-			return Source{Origin: origin, URL: place.URL, Standing: standing, Size: limit, Limit: limit, Pages: []string{pages.Gate.URL}}, err
+			return Source{Origin: origin, URL: place.URL, Standing: standing, Size: limit, Limit: limit, Accept: pages.Accept, Pages: []string{pages.Gate.URL}}, err
 		}
 	}
-	resp, err := c.do(ctx, method, origin, place.URL)
+	accept := ""
+	if pages != nil {
+		accept = pages.Accept
+	}
+	resp, err := c.do(ctx, method, origin, place.URL, accept)
 	if err != nil {
 		return Source{}, err
 	}
@@ -286,8 +292,8 @@ func readLimited(ctx context.Context, body io.Reader, limit int64, place, what s
 
 // readGate reads gate, held to origin and its limit, and gives the standing
 // its reader gives when the listing is not to be read.
-func (c *Client) readGate(ctx context.Context, origin dataset.Origin, gate *dataset.Gate) (string, error) {
-	resp, err := c.do(ctx, http.MethodGet, origin, gate.URL)
+func (c *Client) readGate(ctx context.Context, origin dataset.Origin, gate *dataset.Gate, accept string) (string, error) {
+	resp, err := c.do(ctx, http.MethodGet, origin, gate.URL, accept)
 	if err != nil {
 		return "", err
 	}
@@ -344,7 +350,7 @@ func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin data
 		pages = append([]string{how.Gate.URL}, pages...)
 	}
 	limit := place.Limit(d)
-	return Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Pages: pages}, nil
+	return Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Accept: how.Accept, Pages: pages}, nil
 }
 
 // located is the source an index at place gives, held to origin: an address
@@ -513,7 +519,7 @@ func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scrat
 			}
 			fetching.Go(func() {
 				page := &heldPage{dir: scratch}
-				if err := c.fetchOne(ctx, Source{Origin: src.Origin}, address, left, page); err != nil {
+				if err := c.fetchOne(ctx, Source{Origin: src.Origin, Accept: src.Accept}, address, left, page); err != nil {
 					cancel(errors.Join(err, page.discard()))
 					return
 				}
@@ -565,7 +571,7 @@ func ended(ctx context.Context) error {
 func (c *Client) fetchOne(ctx context.Context, src Source, address string, left *budget, w io.Writer) (err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	resp, err := c.do(ctx, http.MethodGet, src.Origin, address)
+	resp, err := c.do(ctx, http.MethodGet, src.Origin, address, src.Accept)
 	if err != nil {
 		return err
 	}
@@ -620,10 +626,11 @@ func (w *watched) Read(p []byte) (int, error) {
 
 // do sends one request for address, one of origin's, and returns the answer
 // when it is 200. The address and every redirect are held to origin's hosts,
-// and the request carries the fixed headers and no other that owatch
-// chooses. An answer that the server holds nothing there is a failure marked
-// missing, so a fetch can look in the origin's next place.
-func (c *Client) do(ctx context.Context, method string, origin dataset.Origin, address string) (*http.Response, error) {
+// and the request carries the fixed headers, and the media type accept
+// names when it names one, and no other that owatch chooses. An answer that
+// the server holds nothing there is a failure marked missing, so a fetch can
+// look in the origin's next place.
+func (c *Client) do(ctx context.Context, method string, origin dataset.Origin, address, accept string) (*http.Response, error) {
 	u, err := url.Parse(address)
 	if err != nil {
 		return nil, &Error{err: err}
@@ -637,6 +644,9 @@ func (c *Client) do(ctx context.Context, method string, origin dataset.Origin, a
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept-Encoding", "identity")
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
 
 	client := &http.Client{Transport: c.transport, CheckRedirect: redirectWithin(origin)}
 	resp, err := client.Do(req)

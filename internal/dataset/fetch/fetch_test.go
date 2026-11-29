@@ -399,6 +399,56 @@ func TestAPlaceStatesItsOwnPages(t *testing.T) {
 	}
 }
 
+// Pages that state a media type ask for it with the gate, the listing, and
+// every page, and pages that state none ask for none.
+func TestPagesAskForTheirMediaType(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":   status(http.StatusGone),
+		"/active": send(t, "active", true),
+		"/docs":   send(t, "d/1,d/2", true),
+		"/d/1":    send(t, " one", true),
+		"/d/2":    send(t, " two", true),
+		"/open":   send(t, "p/1", true),
+		"/p/1":    send(t, " page", true),
+	})
+	gated := o.gated(o.URL + "/active")
+	gate := gated.From.Pages.Gate
+	d := o.paged("/list", 10)
+	d.From.Elsewhere = []dataset.Place{{URL: o.URL + "/docs", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing, Gate: gate, Accept: "application/json"}}}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	plain := o.paged("/open", 10)
+	src, err = o.client.Locate(context.Background(), plain, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.client.Fetch(context.Background(), plain, src, t.TempDir(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"/active": "application/json", "/docs": "application/json", "/d/1": "application/json", "/d/2": "application/json", "/open": "", "/p/1": ""}
+	asked := map[string]int{}
+	for _, r := range o.received() {
+		w, ok := want[r.URL.Path]
+		if !ok {
+			continue
+		}
+		asked[r.URL.Path]++
+		if got := r.Header.Get("Accept"); got != w {
+			t.Errorf("%s asked for %q, want %q", r.URL.Path, got, w)
+		}
+	}
+	for path := range want {
+		if asked[path] == 0 {
+			t.Errorf("%s was not asked for", path)
+		}
+	}
+}
+
 // A place that states its own limit is held to it: its pages together, the
 // size an index there gives, and what a plain address there may send, each
 // within it, where the origin's own place is held to the dataset's. A place

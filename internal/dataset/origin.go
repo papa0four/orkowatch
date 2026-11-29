@@ -72,11 +72,17 @@ type Index struct {
 // the listing is then not read, the gate's answer is the data, and its
 // standing is recorded. Otherwise the gate's answer opens the data, before
 // the pages.
+//
+// Accept, when set, is the media type asked for with the gate, the listing,
+// and every page, for a source that answers in more than one form and
+// chooses by the request's Accept header, as Microsoft's CVRF documents
+// answer XML unless asked for JSON.
 type Pages struct {
 	MaxBytes int64
 	MaxPages int
 	List     func(listing io.Reader, at *url.URL) ([]string, error)
 	Gate     *Gate
+	Accept   string
 }
 
 // Gate is an address read before a listing: the most its answer may hold,
