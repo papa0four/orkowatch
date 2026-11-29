@@ -39,7 +39,7 @@ const (
 // The store does not know how data is fetched, and what fetches it does not
 // know how the store keeps it. A failure that says it is Unreachable means no
 // connection could be made at all.
-type Fetch func(ctx context.Context, d dataset.Dataset, w io.Writer) (from dataset.Place, err error)
+type Fetch func(ctx context.Context, d dataset.Dataset, scratch string, w io.Writer) (from dataset.Place, err error)
 
 // ErrUnreachable means a refresh stopped because no connection could be made,
 // as on a host with no network, and fetched none of the datasets after the
@@ -177,7 +177,7 @@ func stage(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset.
 	)
 	if err := step(p, d.ID(), StepDownload, attempt, func() (err error) {
 		sum, size, err = writeCounted(download, dataset.FetchLimit(d), func(out io.Writer) (err error) {
-			from, err = fetch(ctx, d, &receiving{w: out, p: p, id: d.ID()})
+			from, err = fetch(ctx, d, dir, &receiving{w: out, p: p, id: d.ID()})
 			return err
 		})
 		return err

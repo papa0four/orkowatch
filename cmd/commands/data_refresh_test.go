@@ -65,7 +65,7 @@ func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 // TimeLimit allows every download ten minutes.
 func (*served) TimeLimit(int64) time.Duration { return 10 * time.Minute }
 
-func (s *served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, w io.Writer) error {
+func (s *served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, _ string, w io.Writer) error {
 	s.fetched = append(s.fetched, d.ID())
 	s.from = append(s.from, src.URL)
 	if err := s.fails[d.ID()]; err != nil {

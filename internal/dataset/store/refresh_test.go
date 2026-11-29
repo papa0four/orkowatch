@@ -33,7 +33,7 @@ func (errBrief) Passing() bool { return true }
 // writes data, and a count of how many times it ran.
 func serving(data string, fails ...error) (Fetch, *int) {
 	calls := new(int)
-	return func(_ context.Context, d dataset.Dataset, w io.Writer) (dataset.Place, error) {
+	return func(_ context.Context, d dataset.Dataset, _ string, w io.Writer) (dataset.Place, error) {
 		*calls++
 		source := dataset.Place{URL: d.Origin(nil).URL}
 		if *calls <= len(fails) {
@@ -100,7 +100,7 @@ func TestRefreshInstalls(t *testing.T) {
 func TestRefreshRecordsWhereItFetched(t *testing.T) {
 	s, _ := stores(t)
 	from := func(address, standing string) Fetch {
-		return func(_ context.Context, _ dataset.Dataset, w io.Writer) (dataset.Place, error) {
+		return func(_ context.Context, _ dataset.Dataset, _ string, w io.Writer) (dataset.Place, error) {
 			_, err := io.WriteString(w, content)
 			return dataset.Place{URL: address, Standing: standing}, err
 		}
@@ -253,6 +253,36 @@ func (k keeping) Keep(fetched io.ReaderAt, size int64, _ *osfingerprint.OSInfo, 
 	return err
 }
 
+// A fetch is given the dataset's own directory in the refresh's staging, in
+// the store, where it may hold its files while it runs, and the directory is
+// gone once the refresh ends.
+func TestAFetchIsGivenTheDatasetsStagingDirectory(t *testing.T) {
+	s, _ := stores(t)
+	var gave string
+	fetch := func(_ context.Context, d dataset.Dataset, scratch string, w io.Writer) (dataset.Place, error) {
+		gave = scratch
+		held := filepath.Join(scratch, "page-1")
+		if err := os.WriteFile(held, []byte("held"), 0o600); err != nil {
+			return dataset.Place{}, err
+		}
+		if err := os.Remove(held); err != nil {
+			return dataset.Place{}, err
+		}
+		_, err := io.WriteString(w, content)
+		return dataset.Place{URL: d.Origin(nil).URL}, err
+	}
+	if got := refresh(t, s, fetch); got.Result != Installed {
+		t.Fatalf("outcome %+v, want it installed", got)
+	}
+	staging := filepath.Dir(gave)
+	if filepath.Base(gave) != "wanted" || !strings.HasPrefix(filepath.Base(staging), stagingPrefix) || filepath.Dir(staging) != s.Root() {
+		t.Errorf("the fetch was given %s, want the dataset's directory in the store's staging", gave)
+	}
+	if _, err := os.Stat(gave); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s is left after the refresh: %v", gave, err)
+	}
+}
+
 // What a dataset keeps from is given the place its download came from, as
 // the fetch found it, which is also the place the manifest records.
 func TestKeepIsGivenWhereTheDownloadCameFrom(t *testing.T) {
@@ -260,7 +290,7 @@ func TestKeepIsGivenWhereTheDownloadCameFrom(t *testing.T) {
 	d := keeping{testDataset: served, keep: len(content), gave: &gave}
 	s, _ := stores(t)
 	from := dataset.Place{URL: "https://archive.example/wanted", Standing: "from the archive"}
-	fetch := func(_ context.Context, _ dataset.Dataset, w io.Writer) (dataset.Place, error) {
+	fetch := func(_ context.Context, _ dataset.Dataset, _ string, w io.Writer) (dataset.Place, error) {
 		_, err := io.WriteString(w, content+"more")
 		return from, err
 	}
@@ -346,7 +376,7 @@ func TestRefreshStopsWhenUnreachable(t *testing.T) {
 	s, _ := stores(t)
 	other := testDataset{Name: "other", Applies: true, From: served.From}
 	var fetched []string
-	fetch := func(_ context.Context, d dataset.Dataset, _ io.Writer) (dataset.Place, error) {
+	fetch := func(_ context.Context, d dataset.Dataset, _ string, _ io.Writer) (dataset.Place, error) {
 		fetched = append(fetched, d.ID())
 		return dataset.Place{}, errAway{}
 	}

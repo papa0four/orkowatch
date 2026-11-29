@@ -40,7 +40,7 @@ const (
 type fetcher interface {
 	Locate(ctx context.Context, d dataset.Dataset, host *osfingerprint.OSInfo) (fetch.Source, error)
 	TimeLimit(size int64) time.Duration
-	Fetch(ctx context.Context, d dataset.Dataset, src fetch.Source, w io.Writer) error
+	Fetch(ctx context.Context, d dataset.Dataset, src fetch.Source, scratch string, w io.Writer) error
 }
 
 // newFetcher returns the fetcher that connects to the datasets' origins.
@@ -297,7 +297,7 @@ func (p refreshPlan) fetch(ctx context.Context, dest store.Store, chosen []plann
 		datasets[i] = chosen[i].dataset
 		found[chosen[i].dataset.ID()] = &chosen[i]
 	}
-	from := func(ctx context.Context, d dataset.Dataset, w io.Writer) (dataset.Place, error) {
+	from := func(ctx context.Context, d dataset.Dataset, scratch string, w io.Writer) (dataset.Place, error) {
 		c := found[d.ID()]
 		if c.missed != nil {
 			src, err := p.f.Locate(ctx, d, p.host)
@@ -306,7 +306,7 @@ func (p refreshPlan) fetch(ctx context.Context, dest store.Store, chosen []plann
 			}
 			c.source, c.missed = src, nil
 		}
-		return dataset.Place{URL: c.source.URL, Standing: c.source.Standing}, p.f.Fetch(ctx, d, c.source, w)
+		return dataset.Place{URL: c.source.URL, Standing: c.source.Standing}, p.f.Fetch(ctx, d, c.source, scratch, w)
 	}
 	return dest.Reporting(progress).Refresh(ctx, from, datasets, p.host, now)
 }

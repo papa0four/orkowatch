@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,7 +71,7 @@ func (o *origin) at(path string) dataset.Dataset {
 // finds an origin with no index.
 func fetchDirect(c *Client, d dataset.Dataset, w io.Writer) error {
 	o := d.Origin(nil)
-	return c.Fetch(context.Background(), d, Source{Origin: o, URL: o.URL, Limit: dataset.FetchLimit(d)}, w)
+	return c.Fetch(context.Background(), d, Source{Origin: o, URL: o.URL, Limit: dataset.FetchLimit(d)}, os.TempDir(), w)
 }
 
 // received returns the requests the origin has been sent.
@@ -188,7 +190,7 @@ func TestLocateThroughAnIndex(t *testing.T) {
 		t.Fatalf("located %+v, %v; want %+v", src, err, want)
 	}
 	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), d, src, &got); err != nil || got.String() != datasettest.Content {
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != datasettest.Content {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
 	var asked []string
@@ -214,7 +216,7 @@ func TestLocatedChecksum(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), d, src, &got); !refused(err, "is not the file its index names") || !strings.Contains(err.Error(), stated) || !strings.Contains(err.Error(), sumOf(datasettest.Content)) {
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); !refused(err, "is not the file its index names") || !strings.Contains(err.Error(), stated) || !strings.Contains(err.Error(), sumOf(datasettest.Content)) {
 		t.Errorf("a file that is not the one its index names gave %v, want it refused for good", err)
 	}
 }
@@ -365,7 +367,7 @@ func TestAPlaceStatesItsOwnPages(t *testing.T) {
 		t.Fatalf("located %+v, %v", src, err)
 	}
 	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), d, src, &got); err != nil || got.String() != " one two" {
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != " one two" {
 		t.Errorf("fetched %q, %v", got.String(), err)
 	}
 
@@ -420,7 +422,7 @@ func TestAPlaceStatesItsOwnLimit(t *testing.T) {
 	if err != nil || src.Size != 1000 || src.Limit != 1000 || src.Stated {
 		t.Fatalf("a place limited to 1000 bytes located %+v, %v", src, err)
 	}
-	if err := o.client.Fetch(context.Background(), d, src, io.Discard); !refused(err, "of the 1000") {
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), io.Discard); !refused(err, "of the 1000") {
 		t.Errorf("two pages of 600 bytes at a place of 1000 gave %v, want them refused", err)
 	}
 	if src, err := o.client.Locate(context.Background(), o.paged("/open", 10), nil); err != nil || src.Size != datasettest.MaxBytes || src.Limit != datasettest.MaxBytes {
@@ -522,8 +524,105 @@ func (o *origin) fetching(ctx context.Context, t *testing.T, n int) (*bytes.Buff
 	}
 	var got bytes.Buffer
 	done := make(chan error, 1)
-	go func() { done <- o.client.Fetch(ctx, d, src, &got) }()
+	go func() { done <- o.client.Fetch(ctx, d, src, t.TempDir(), &got) }()
 	return &got, done
+}
+
+// roomy is a dataset that keeps less than its origin serves, whose origin
+// may serve pages past spillAt.
+type roomy struct{ datasettest.Dataset }
+
+func (roomy) FetchMaxBytes() int64 { return 4 * spillAt }
+
+func (roomy) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+	return nil
+}
+
+// filesIn is the names of the files in dir.
+func filesIn(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// awaitFile fails the test unless dir comes to hold one file of size bytes
+// within patience.
+func awaitFile(t *testing.T, dir string, size int64) {
+	t.Helper()
+	deadline := time.Now().Add(patience)
+	for time.Now().Before(deadline) {
+		if names := filesIn(t, dir); len(names) == 1 {
+			if info, err := os.Stat(filepath.Join(dir, names[0])); err == nil && info.Size() == size {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s did not come to hold one file of %d bytes: %q", dir, size, filesIn(t, dir))
+}
+
+// A page past spillAt is held in a file of the fetch's scratch directory
+// while it waits its turn, written in its place, and removed, both once the
+// fetch is done and when a page before it fails. A fetch given no directory
+// is refused before anything is asked.
+func TestAPageLargerThanSpillAtIsHeldInAFile(t *testing.T) {
+	big := strings.Repeat("b", spillAt+1)
+	for _, fails := range []bool{false, true} {
+		release, arrived := make(chan struct{}), make(chan struct{})
+		first := send(t, "one ", true)
+		if fails {
+			first = status(http.StatusForbidden)
+		}
+		o := serve(t, map[string]http.HandlerFunc{
+			"/list": send(t, numbered(3), true),
+			"/p/1":  held(release, first),
+			"/p/2":  before(arrived, send(t, big, true)),
+			"/p/3":  send(t, " three", true),
+		})
+		d := roomy{o.paged("/list", 3)}
+		src, err := o.client.Locate(context.Background(), d, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scratch := t.TempDir()
+		var got bytes.Buffer
+		done := make(chan error, 1)
+		go func() { done <- o.client.Fetch(context.Background(), d, src, scratch, &got) }()
+		await(t, "the second page", arrived)
+		awaitFile(t, scratch, int64(len(big)))
+		close(release)
+		err = result(t, done)
+		switch {
+		case !fails && (err != nil || got.String() != "one "+big+" three"):
+			t.Errorf("fetched %d bytes, %v, want the three pages in order", got.Len(), err)
+		case fails && (err == nil || !strings.Contains(err.Error(), "/p/1")):
+			t.Errorf("a first page that failed gave %v, want its failure", err)
+		}
+		if left := filesIn(t, scratch); len(left) != 0 {
+			t.Errorf("fails %v: the fetch left %q", fails, left)
+		}
+	}
+
+	o := serve(t, map[string]http.HandlerFunc{"/list": send(t, "p/1", true), "/p/1": send(t, "one", true)})
+	d := o.paged("/list", 1)
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(o.received())
+	if err := o.client.Fetch(context.Background(), d, src, "", io.Discard); !refused(err, "no directory to hold its pages in") {
+		t.Errorf("a fetch with no directory gave %v", err)
+	}
+	if asked := len(o.received()) - before; asked != 0 {
+		t.Errorf("a fetch with no directory asked %d times", asked)
+	}
 }
 
 // result is what a fetch started with fetching came to, or fails the test
@@ -566,7 +665,7 @@ func TestPagesAreKeptInTheListingsOrder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
 	var got bytes.Buffer
-	if err := o.client.Fetch(ctx, d, src, &got); err != nil || got.String() != "one two three" {
+	if err := o.client.Fetch(ctx, d, src, t.TempDir(), &got); err != nil || got.String() != "one two three" {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
 	var asked []string
@@ -762,7 +861,7 @@ func TestAPageThatFailsEndsTheFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), big, src, &got); !refused(err, "the dataset's origin may serve") {
+	if err := o.client.Fetch(context.Background(), big, src, t.TempDir(), &got); !refused(err, "the dataset's origin may serve") {
 		t.Errorf("pages past the limit together gave %v, want them refused for good", err)
 	}
 }
@@ -916,7 +1015,7 @@ func TestGateBeforeTheListing(t *testing.T) {
 		}
 	}
 	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), down, src, &got); err != nil || got.String() != "inactive" {
+	if err := o.client.Fetch(context.Background(), down, src, t.TempDir(), &got); err != nil || got.String() != "inactive" {
 		t.Errorf("fetched %q, %v", got.String(), err)
 	}
 
@@ -926,7 +1025,7 @@ func TestGateBeforeTheListing(t *testing.T) {
 		t.Fatalf("an open gate located %+v, %v", src, err)
 	}
 	got.Reset()
-	if err := o.client.Fetch(context.Background(), up, src, &got); err != nil || got.String() != "active one two" {
+	if err := o.client.Fetch(context.Background(), up, src, t.TempDir(), &got); err != nil || got.String() != "active one two" {
 		t.Errorf("fetched %q, %v", got.String(), err)
 	}
 }

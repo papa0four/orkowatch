@@ -374,6 +374,61 @@ func located(d dataset.Dataset, origin dataset.Origin, place dataset.Place, loc 
 // the gain at half the load of eight on servers that state no limit.
 const pagesInFlight = 4
 
+// spillAt is the most of a page held in memory while it waits its turn;
+// past it the page is held in a file. The Security Update Guide's pages,
+// about 1.9 MB, and Fedora's tracking bugs stay in memory; 14 of Microsoft's
+// 218 monthly CVRF documents, up to 32 MB, went to a file on 2026-11-29. So
+// pages in flight hold at most pagesInFlight times this in memory, whatever
+// a source serves.
+const spillAt = 4 << 20
+
+// heldPage is a page fetched ahead of its turn: in memory until it passes
+// spillAt, then in a file of dir.
+type heldPage struct {
+	dir  string
+	mem  bytes.Buffer
+	file *os.File
+}
+
+// Write holds p, moving what is held to a file once it would pass spillAt.
+func (h *heldPage) Write(p []byte) (int, error) {
+	if h.file == nil && h.mem.Len()+len(p) > spillAt {
+		f, err := os.CreateTemp(h.dir, "page-*")
+		if err != nil {
+			return 0, err
+		}
+		h.file = f
+		if _, err := h.mem.WriteTo(f); err != nil {
+			return 0, err
+		}
+	}
+	if h.file != nil {
+		return h.file.Write(p)
+	}
+	return h.mem.Write(p)
+}
+
+// writeTo writes the page to w.
+func (h *heldPage) writeTo(w io.Writer) error {
+	if h.file == nil {
+		_, err := h.mem.WriteTo(w)
+		return err
+	}
+	if _, err := h.file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	_, err := io.Copy(w, h.file)
+	return err
+}
+
+// discard removes the page's file, when it has one.
+func (h *heldPage) discard() error {
+	if h.file == nil {
+		return nil
+	}
+	return errors.Join(h.file.Close(), os.Remove(h.file.Name()))
+}
+
 // budget is what a dataset's origin may still serve of one fetch: its limit,
 // less what the fetch has received. Every download of a fetch draws on the
 // one budget, so pages fetched together hold to the one limit. It is safe
@@ -415,13 +470,17 @@ func (d *drawing) Read(p []byte) (int, error) {
 // ended when it receives nothing for the stall time. A source in pages has
 // them fetched up to pagesInFlight at a time and written one after another
 // in the order its listing gave them; a page that cannot be fetched ends the
-// fetch.
-func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, w io.Writer) error {
+// fetch. A page past spillAt is held in a file in scratch while it waits its
+// turn, and every such file is removed before Fetch returns.
+func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scratch string, w io.Writer) error {
+	if scratch == "" {
+		return lasting("%s: no directory to hold its pages in was given", d.ID())
+	}
 	left := newBudget(src.Limit)
 	if len(src.Pages) == 0 {
 		return c.fetchOne(ctx, src, src.URL, left, w)
 	}
-	return c.fetchPages(ctx, src, left, w)
+	return c.fetchPages(ctx, src, left, scratch, w)
 }
 
 // fetchPages writes src's pages to w in the order its listing gave them,
@@ -431,18 +490,20 @@ func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, w io.
 // writes to w. A page that cannot be fetched delivers nothing: it ends the
 // fetch with its failure as the cause, so the first to fail is the fetch's
 // failure and no page it ended is taken for it. No page's download outlives
-// the call.
-func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, w io.Writer) error {
+// the call. A page that cannot be fetched, and one that arrived after the
+// fetch ended, has its file removed.
+func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scratch string, w io.Writer) (err error) {
+	arrived := make([]chan *heldPage, len(src.Pages))
+	for i := range arrived {
+		arrived[i] = make(chan *heldPage, 1)
+	}
+	defer func() { err = errors.Join(err, discardArrived(arrived)) }()
 	var fetching sync.WaitGroup
 	defer fetching.Wait()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
 	slots := make(chan struct{}, pagesInFlight)
-	arrived := make([]chan []byte, len(src.Pages))
-	for i := range arrived {
-		arrived[i] = make(chan []byte, 1)
-	}
 	fetching.Go(func() {
 		for i, address := range src.Pages {
 			select {
@@ -451,12 +512,12 @@ func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, w io.
 				return
 			}
 			fetching.Go(func() {
-				var page bytes.Buffer
-				if err := c.fetchOne(ctx, Source{Origin: src.Origin}, address, left, &page); err != nil {
-					cancel(err)
+				page := &heldPage{dir: scratch}
+				if err := c.fetchOne(ctx, Source{Origin: src.Origin}, address, left, page); err != nil {
+					cancel(errors.Join(err, page.discard()))
 					return
 				}
-				arrived[i] <- page.Bytes()
+				arrived[i] <- page
 			})
 		}
 	})
@@ -464,7 +525,7 @@ func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, w io.
 	for i := range src.Pages {
 		select {
 		case page := <-arrived[i]:
-			if _, err := w.Write(page); err != nil {
+			if err := errors.Join(page.writeTo(w), page.discard()); err != nil {
 				return failure(ctx, fmt.Errorf("write the pages: %w", err))
 			}
 			<-slots
@@ -473,6 +534,20 @@ func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, w io.
 		}
 	}
 	return nil
+}
+
+// discardArrived removes the file of each page that arrived and was not
+// written, once nothing more can arrive.
+func discardArrived(arrived []chan *heldPage) error {
+	var err error
+	for _, a := range arrived {
+		select {
+		case page := <-a:
+			err = errors.Join(err, page.discard())
+		default:
+		}
+	}
+	return err
 }
 
 // ended is why a fetch of pages ended early: the failure of the first page
