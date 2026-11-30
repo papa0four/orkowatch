@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/render"
 )
@@ -82,7 +83,7 @@ func readFailure(dir string) (rec failure, found bool, err error) {
 		return failure{}, false, err
 	}
 	if len(data) > maxFailureBytes {
-		return failure{}, false, fmt.Errorf("larger than %d KiB", maxFailureBytes>>10)
+		return failure{}, false, fmt.Errorf("larger than %s", dataset.Size(maxFailureBytes))
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()

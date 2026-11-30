@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 // Where the kernel lists the mounts of this process's namespace and the
@@ -30,10 +31,8 @@ const (
 	mountInfoEnd      = "-"
 
 	octalEscape = 3
-	octalBase   = 8
 	byteBits    = 8
 	deviceBits  = 32
-	decimalBase = 10
 )
 
 // nodevKinds judges the filesystem types that need no block device, which is
@@ -182,8 +181,8 @@ func parseMountInfoLine(text string, backed map[string]bool) (mountInfoLine, err
 		return malformed("no parent identifier")
 	}
 	major, minor, ok := strings.Cut(fields[mountInfoDevice], ":")
-	high, errHigh := strconv.ParseUint(major, decimalBase, deviceBits)
-	low, errLow := strconv.ParseUint(minor, decimalBase, deviceBits)
+	high, errHigh := strconv.ParseUint(major, radix.Decimal, deviceBits)
+	low, errLow := strconv.ParseUint(minor, radix.Decimal, deviceBits)
 	if !ok || errHigh != nil || errLow != nil {
 		return malformed("no device")
 	}
@@ -211,7 +210,7 @@ func unescapeMountInfo(field string) string {
 	var path strings.Builder
 	for i := 0; i < len(field); i++ {
 		if field[i] == '\\' && i+octalEscape < len(field) {
-			if code, err := strconv.ParseUint(field[i+1:i+1+octalEscape], octalBase, byteBits); err == nil {
+			if code, err := strconv.ParseUint(field[i+1:i+1+octalEscape], radix.Octal, byteBits); err == nil {
 				path.WriteByte(byte(code))
 				i += octalEscape
 				continue

@@ -120,8 +120,9 @@ type System struct {
 
 // Vulnerability is one vulnerability of a package: its identifier, a CVE or,
 // for a record that names none, the record's own; whether a fix is available,
-// and the version that fixes it; its severity and what that rests on; its
-// scores as the records give them; the records that name it; when CISA's
+// and the version that fixes it; its severity and what that rests on, the
+// most severe its records give; its scores as the records give them; the
+// records that name it, and each with what it states of it; when CISA's
 // catalog lists it as known to be exploited, the catalog's entry; and when
 // EPSS scores it, its score and percentile.
 type Vulnerability struct {
@@ -131,8 +132,22 @@ type Vulnerability struct {
 	Severity          Severity           `json:"severity" yaml:"severity"`
 	Scores            []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
 	Records           []string           `json:"records" yaml:"records"`
+	Advisories        []Advisory         `json:"advisories" yaml:"advisories"`
 	KnownExploited    *kev.Entry         `json:"known_exploited,omitempty" yaml:"known_exploited,omitempty"`
 	ExploitPrediction *epss.Prediction   `json:"exploit_prediction,omitempty" yaml:"exploit_prediction,omitempty"`
+}
+
+// Advisory is one record that names a vulnerability, as its source states
+// it: its identifier, the address of its advisory, its severity from its own
+// rating or scores, the fixed versions its own ranges give, and its own
+// scores. A source that gives no address, rating, fixed version, or score
+// leaves that empty, so where sources disagree each is shown with its own.
+type Advisory struct {
+	ID       string             `json:"id" yaml:"id"`
+	Address  string             `json:"address,omitempty" yaml:"address,omitempty"`
+	Severity Severity           `json:"severity" yaml:"severity"`
+	Fixed    []string           `json:"fixed,omitempty" yaml:"fixed,omitempty"`
+	Scores   []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
 }
 
 // Exploited is a catalog of vulnerabilities known to be exploited, as a
@@ -383,7 +398,7 @@ func writeListed(ew *render.ErrWriter, v View, status, title, says string, count
 		title, render.Count(count, "vulnerability", "vulnerabilities"), unitsOf(v, status), says)))
 	for _, l := range v.InOrder() {
 		if found := l.Vulnerability; found.Status == status {
-			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s, %s", found.ID, l.Package.Package, l.Package.Installed, strings.Join(found.Records, ", "))))
+			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s, %s", found.ID, l.Package.Package, l.Package.Installed, recordsOf(found))))
 		}
 	}
 }
@@ -457,7 +472,31 @@ func namedBy(found Vulnerability) string {
 	if len(found.Records) == 0 {
 		return ""
 	}
-	return "; named by " + strings.Join(found.Records, ", ")
+	return "; named by " + recordsOf(found)
+}
+
+// recordsOf is the records that name found, each with its rating beside it
+// where two of them rate it differently, so a report never reads sources
+// that disagree as one, and as a plain list where they agree.
+func recordsOf(found Vulnerability) string {
+	labels := map[string]bool{}
+	for _, a := range found.Advisories {
+		if a.Severity.Label != "" {
+			labels[a.Severity.Label] = true
+		}
+	}
+	if len(labels) < 2 {
+		return strings.Join(found.Records, ", ")
+	}
+	parts := make([]string, 0, len(found.Advisories))
+	for _, a := range found.Advisories {
+		part := a.ID
+		if a.Severity.Label != "" {
+			part += " (" + a.Severity.Label + ")"
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // writeKnownExploited writes the vulnerabilities of v the catalog of

@@ -159,6 +159,10 @@ const (
 	reasonNotSelected = "not among the checks this run selected"
 )
 
+// defaultTimeout is how long an audit runs before it is canceled, when
+// --timeout does not say.
+const defaultTimeout = 10 * time.Minute
+
 // NewCmd returns the security audit command.
 func NewCmd() *cobra.Command {
 	_, cmd := newAuditCmd()
@@ -225,7 +229,7 @@ known-exploited vulnerabilities in each finding's weakness class.
 
 	cmd.Flags().BoolVarP(&c.verbose, "verbose", "v", false,
 		"Enable verbose output")
-	cmd.Flags().DurationVar(&c.timeout, "timeout", 10*time.Minute,
+	cmd.Flags().DurationVar(&c.timeout, "timeout", defaultTimeout,
 		"Maximum time to run the audit")
 	cmd.Flags().BoolVar(&c.checkSSH, "ssh", false,
 		"Run SSH configuration check")

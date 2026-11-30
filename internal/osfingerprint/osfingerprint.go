@@ -18,10 +18,18 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 )
 
-// targetParts is the most parts a target holds: an operating system, a
-// platform, a platform version, an architecture, and the installation type
-// of a Windows host, which names the product its updates are published for.
-const targetParts = 5
+// The places of a target's parts, in the order Target writes them: an
+// operating system, a platform, a platform version, an architecture, and the
+// installation type of a Windows host, which names the product its updates
+// are published for. targetParts is the most parts a target holds.
+const (
+	targetOS = iota
+	targetPlatform
+	targetVersion
+	targetArchitecture
+	targetInstallation
+	targetParts
+)
 
 // InstallationType is the key of AdditionalInfo a Windows host states its
 // installation type under: Client, Server, or Server Core.
@@ -104,7 +112,10 @@ func (o *OSInfo) DistinctKernelVersion() string {
 // string when o cannot be named that way: an operating system or architecture
 // a target cannot name, or a part that holds a slash.
 func (o *OSInfo) Target() string {
-	parts := []string{o.OS, o.Platform, o.PlatformVersion, o.Architecture, o.AdditionalInfo[InstallationType]}
+	var named [targetParts]string
+	named[targetOS], named[targetPlatform], named[targetVersion] = o.OS, o.Platform, o.PlatformVersion
+	named[targetArchitecture], named[targetInstallation] = o.Architecture, o.AdditionalInfo[InstallationType]
+	parts := named[:]
 	if !slices.Contains(supportedOS, o.OS) || (o.Architecture != "" && !slices.Contains(supportedArch, o.Architecture)) ||
 		slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "/") }) {
 		return ""
@@ -126,13 +137,13 @@ func ParseTarget(value string) (*OSInfo, error) {
 	if len(parts) < targetParts {
 		parts = append(parts, make([]string, targetParts-len(parts))...)
 	}
-	system, arch, installation := strings.ToLower(parts[0]), strings.ToLower(parts[3]), parts[4]
+	system, arch, installation := strings.ToLower(parts[targetOS]), strings.ToLower(parts[targetArchitecture]), parts[targetInstallation]
 	if len(parts) > targetParts || !slices.Contains(supportedOS, system) || (arch != "" && !slices.Contains(supportedArch, arch)) ||
 		(installation != "" && system != "windows") {
 		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version/architecture and on Windows the installation type, where os is one of %s and architecture one of %s",
 			value, strings.Join(supportedOS, ", "), strings.Join(supportedArch, ", "))
 	}
-	host := &OSInfo{OS: system, Platform: parts[1], PlatformVersion: parts[2], Architecture: arch}
+	host := &OSInfo{OS: system, Platform: parts[targetPlatform], PlatformVersion: parts[targetVersion], Architecture: arch}
 	if installation != "" {
 		host.AdditionalInfo = map[string]string{InstallationType: installation}
 	}

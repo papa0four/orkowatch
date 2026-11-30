@@ -2,7 +2,11 @@
 
 package pkgversion
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/papa0four/orkowatch/internal/radix"
+)
 
 const apkScheme = "apk"
 
@@ -117,7 +121,7 @@ func (r *apkReader) token() int64 {
 			return -1
 		}
 		for i := range used {
-			value = value*decimal + int64(r.rest[i]-'0')
+			value = value*radix.Decimal + int64(r.rest[i]-'0')
 		}
 	case r.kind == apkLetter:
 		value, used = int64(r.rest[0]), 1
@@ -199,6 +203,3 @@ func (r *apkReader) advance() {
 	}
 	r.kind = next
 }
-
-// decimal is the base version numbers are written in.
-const decimal = 10

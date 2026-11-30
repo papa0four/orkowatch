@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -153,12 +154,11 @@ func checkPasswordPolicy(r *report) {
 // policyAge renders a policy duration, naming the case where no limit is set.
 // Password ages are whole days, and are shown as such.
 func policyAge(d time.Duration) string {
-	const day = 24 * time.Hour
 	switch {
 	case d == 0:
 		return "not set"
-	case d%day == 0:
-		return fmt.Sprintf("%d days", d/day)
+	case d%duration.Day == 0:
+		return fmt.Sprintf("%d days", d/duration.Day)
 	default:
 		return d.String()
 	}

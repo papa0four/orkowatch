@@ -22,20 +22,23 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
 
-// served stands in for the datasets' origins: the size each states, the
+// served stands in for the datasets' origins: the size each states, the most
+// its place may serve when that is less than its dataset's limit, the
 // address each is found at when it is not its origin's own, or the error
 // locating it gives; what each sends; and a record of which were located and
 // which fetched, and from where.
 type served struct {
-	sizes      map[string]int64
-	pages      map[string]int
-	addresses  map[string]string
-	standings  map[string]string
-	locateErrs map[string]error
-	fails      map[string]error
-	located    []string
-	fetched    []string
-	from       []string
+	sizes        map[string]int64
+	limits       map[string]int64
+	attributions map[string]string
+	pages        map[string]int
+	addresses    map[string]string
+	standings    map[string]string
+	locateErrs   map[string]error
+	fails        map[string]error
+	located      []string
+	fetched      []string
+	from         []string
 }
 
 func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprint.OSInfo) (fetch.Source, error) {
@@ -49,7 +52,11 @@ func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 		address = origin.URL
 	}
 	size, stated := s.sizes[d.ID()]
-	src := fetch.Source{Origin: origin, URL: address, Standing: s.standings[d.ID()], Size: size, Stated: stated}
+	limit, ok := s.limits[d.ID()]
+	if !ok {
+		limit = dataset.FetchLimit(d)
+	}
+	src := fetch.Source{Origin: origin, URL: address, Standing: s.standings[d.ID()], Attribution: s.attributions[d.ID()], Size: size, Stated: stated, Limit: limit}
 	for i := range s.pages[d.ID()] {
 		src.Pages = append(src.Pages, fmt.Sprintf("%s?page=%d", address, i))
 	}
@@ -59,7 +66,7 @@ func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 // TimeLimit allows every download ten minutes.
 func (*served) TimeLimit(int64) time.Duration { return 10 * time.Minute }
 
-func (s *served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, w io.Writer) error {
+func (s *served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, _ string, w dataset.Sink) error {
 	s.fetched = append(s.fetched, d.ID())
 	s.from = append(s.from, src.URL)
 	if err := s.fails[d.ID()]; err != nil {
@@ -259,6 +266,21 @@ func TestDataRefreshRefusesElevated(t *testing.T) {
 	}
 }
 
+// A dataset whose size is not stated is planned at the most its place may
+// serve, which a place may state below the dataset's limit.
+func TestPlanRefreshTakesThePlacesLimit(t *testing.T) {
+	d, _, origins := refreshing(t, false, "")
+	delete(origins.sizes, "wanted")
+	origins.limits = map[string]int64{"wanted": 512}
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu"})
+	if err != nil || len(plan.datasets) != 1 {
+		t.Fatalf("plan %+v, %v", plan, err)
+	}
+	if p := plan.datasets[0]; p.stated || p.size != 512 || p.String() != "wanted: up to 512 B from https://data.example/wanted, allowed 10m0s" {
+		t.Errorf("planned as %+v, %q", p, p.String())
+	}
+}
+
 // A plan holds each dataset that applies to the host with its download as its
 // origin states it, or the most a fetch may read when it states none, and
 // whether it is large; it fetches nothing, builds no fetcher when nothing
@@ -406,8 +428,25 @@ func TestPlanRefreshWithALocateThatFails(t *testing.T) {
 	if _, err := plan.fetch(context.Background(), s, plan.datasets, dataNow, &steps{}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(origins.located, []string{"wanted", "wanted"}) || !slices.Equal(origins.from, []string{"https://mirror.example/wanted"}) {
+	if !slices.Equal(origins.located, []string{"wanted", "wanted"}) || !fetchedOnly(origins.from, "https://mirror.example/wanted") {
 		t.Errorf("located %q and fetched from %q", origins.located, origins.from)
+	}
+}
+
+// A dataset that could not be located is planned at the most its origin's
+// own place may serve, when the origin states less than the dataset's limit.
+func TestPlanRefreshOfAnUnlocatedDatasetTakesItsOwnPlacesLimit(t *testing.T) {
+	d, _, origins := refreshing(t, false, "")
+	from := at("wanted")
+	from.MaxBytes = 512
+	d.known = []dataset.Dataset{datasettest.Dataset{Name: "wanted", Applies: true, From: from}}
+	origins.locateErrs = map[string]error{"wanted": errors.New("HEAD answered 500")}
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	if err != nil || len(plan.datasets) != 1 {
+		t.Fatalf("plan %+v, %v", plan, err)
+	}
+	if p := plan.datasets[0]; p.stated || p.size != 512 || p.String() != "wanted: up to 512 B from https://data.example/wanted, allowed 10m0s" {
+		t.Errorf("planned %+v as %q", p, p.String())
 	}
 }
 
@@ -418,6 +457,7 @@ func TestPlanRefreshNamesWhereItWasFound(t *testing.T) {
 	d, s, origins := refreshing(t, false, "")
 	origins.addresses = map[string]string{"wanted": "https://mirror.example/repodata/0123-wanted.zst"}
 	origins.standings = map[string]string{"wanted": "the release is archived"}
+	origins.attributions = map[string]string{"wanted": "The mirror's own publication"}
 	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
 	if err != nil || len(plan.datasets) != 1 {
 		t.Fatalf("plan %+v, %v", plan, err)
@@ -428,12 +468,13 @@ func TestPlanRefreshNamesWhereItWasFound(t *testing.T) {
 	if _, err := plan.fetch(context.Background(), s, plan.datasets, dataNow, &steps{}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(origins.located, []string{"wanted"}) || !slices.Equal(origins.from, []string{"https://mirror.example/repodata/0123-wanted.zst"}) {
+	if !slices.Equal(origins.located, []string{"wanted"}) || !fetchedOnly(origins.from, "https://mirror.example/repodata/0123-wanted.zst") {
 		t.Errorf("located %q and fetched from %q", origins.located, origins.from)
 	}
 	view, err := s.Status(d.known, &osfingerprint.OSInfo{}, dataNow)
-	if err != nil || len(view.Datasets) != 1 || view.Datasets[0].Source != "https://mirror.example/repodata/0123-wanted.zst" || view.Datasets[0].Standing != "the release is archived" {
-		t.Errorf("the store holds %+v, %v, want the source where it was found", view, err)
+	if err != nil || len(view.Datasets) != 1 || view.Datasets[0].Source != "https://mirror.example/repodata/0123-wanted.zst" || view.Datasets[0].Standing != "the release is archived" ||
+		view.Datasets[0].Attribution != "The mirror's own publication" {
+		t.Errorf("the store holds %+v, %v, want the source where it was found and its attribution", view, err)
 	}
 }
 

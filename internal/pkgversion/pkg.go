@@ -5,6 +5,8 @@ package pkgversion
 import (
 	"math"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 const pkgScheme = "pkg"
@@ -281,10 +283,10 @@ func leadingNumber(s string) uint64 {
 	var n uint64
 	for i := 0; i < len(s) && isDigit(s[i]); i++ {
 		digit := uint64(s[i] - '0')
-		if n > (math.MaxUint64-digit)/decimal {
+		if n > (math.MaxUint64-digit)/radix.Decimal {
 			return math.MaxUint64
 		}
-		n = n*decimal + digit
+		n = n*radix.Decimal + digit
 	}
 	return n
 }
@@ -295,10 +297,10 @@ func saturatingNumber(digits string) int64 {
 	var n int64
 	for i := range len(digits) {
 		digit := int64(digits[i] - '0')
-		if n > (math.MaxInt64-digit)/decimal {
+		if n > (math.MaxInt64-digit)/radix.Decimal {
 			return math.MaxInt64
 		}
-		n = n*decimal + digit
+		n = n*radix.Decimal + digit
 	}
 	return n
 }

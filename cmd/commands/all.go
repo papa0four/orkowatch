@@ -110,6 +110,10 @@ type (
 	}
 )
 
+// allTimeout is how long all runs, every module and the audit together,
+// before it is canceled, when --timeout does not say.
+const allTimeout = 30 * time.Minute
+
 // newAllCmd returns the command that combines all scanning modules
 func newAllCmd() *cobra.Command {
 	c := &allCmd{}
@@ -160,7 +164,7 @@ Results can be output in various formats and saved to a file.
 	cliargs.NameList(cmd, &c.skipModules, "skip-modules",
 		fmt.Sprintf("Modules to skip (comma-separated: %s)", selection.ValidNamesFor(selection.CategoryModule)),
 		selection.AcceptedNames(selection.CategoryModule))
-	cmd.Flags().DurationVar(&c.timeout, "timeout", 30*time.Minute,
+	cmd.Flags().DurationVar(&c.timeout, "timeout", allTimeout,
 		"Maximum time to run all scans")
 
 	c.audit = security.BindAudit(cmd)

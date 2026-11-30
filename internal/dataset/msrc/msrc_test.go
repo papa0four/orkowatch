@@ -72,7 +72,7 @@ func pagesOf(t *testing.T, count int, pages ...[]row) []byte {
 // keep is what Keep keeps of fetched for host.
 func keep(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	var kept bytes.Buffer
-	err := Guide{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, &kept)
+	err := Guide{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, Guide{}.Origin(host).Places()[0], &kept)
 	return kept.Bytes(), err
 }
 
@@ -139,6 +139,15 @@ func TestGuideStatesItself(t *testing.T) {
 	}
 	if !strings.Contains(o.License, "No license stated") || !strings.Contains(o.Attribution, "https://msrc.microsoft.com/update-guide") {
 		t.Errorf("terms %q, %q", o.License, o.Attribution)
+	}
+	if o.MaxBytes != 64<<20 || g.FetchMaxBytes() != 1<<30 || len(o.Elsewhere) != 1 {
+		t.Fatalf("the guide's place may hold %d of the %d the dataset may serve, with %d places elsewhere", o.MaxBytes, g.FetchMaxBytes(), len(o.Elsewhere))
+	}
+	if docs := o.Elsewhere[0]; docs.URL != "https://api.msrc.microsoft.com/cvrf/v3.0/updates" || docs.MaxBytes != 1<<30 || docs.Pages == nil ||
+		docs.Pages.MaxBytes != 256<<10 || docs.Pages.MaxPages != 512 || docs.Pages.Accept != "application/json" ||
+		!strings.Contains(docs.Standing, "monthly CVRF documents") || docs.License != o.License ||
+		docs.Attribution != "Microsoft Security Response Center, monthly CVRF documents, https://api.msrc.microsoft.com/cvrf/v3.0/updates" {
+		t.Errorf("the documents' place is %+v", docs)
 	}
 	linux := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64"}
 	if g.AppliesTo(linux) || g.Systems(linux) != nil || g.Origin(linux).URL != "" {
@@ -268,7 +277,7 @@ func TestKeepsTheProductsVulnerabilities(t *testing.T) {
 	}
 	records, facts := recordsOf(t, kept, client)
 	wantNote := product26300 + "; 1 left out, their identifiers neither a CVE nor an advisory; 1 fixed builds left out, not four numbers" +
-		"; 1 not matched, the guide naming no update for them"
+		"; 1 not matched, Microsoft naming no update for them"
 	if facts.Version != "10.0.26300 x64 client" || !facts.Date.Equal(time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)) || facts.Note != wantNote {
 		t.Errorf("facts %+v", facts)
 	}
@@ -328,8 +337,9 @@ func TestEachUpdateIsARecord(t *testing.T) {
 // at or above the lowest ordinary build published after it and above every
 // one published by then; below it, its vulnerability is a fix named with no
 // version, as is one with no such build. The update is dated by the latest of
-// its vulnerabilities, every other by the earliest of its own, and a
-// hotpatch's or a servicing stack update's build is not one of them.
+// its vulnerabilities, every other by the day most of its own were published,
+// the earlier on a tie, and a hotpatch's or a servicing stack update's build
+// is not one of them.
 func TestAnUpdateWithNoBuildIsBoundedByALaterBuild(t *testing.T) {
 	on := func(published string, r row) row {
 		r.Initial = published + "T07:00:00Z"
@@ -377,6 +387,46 @@ func TestAnUpdateWithNoBuildIsBoundedByALaterBuild(t *testing.T) {
 		for id, w := range want {
 			if got[id] != w {
 				t.Errorf("%s: %s is %+v, want %+v", build, id, got[id], w)
+			}
+		}
+	}
+}
+
+// An update is dated by the day most of the vulnerabilities it fixes were
+// published, so one an old vulnerability was revised to name is dated with
+// the rest; a day is the date as its time is written, in its own zone; and a
+// build-less update is dated by the latest day of its own vulnerabilities.
+func TestUpdatesAreDatedByTheDayMostOfTheirVulnerabilitiesWerePublished(t *testing.T) {
+	at := func(published string, r row) row {
+		r.Initial = published
+		return r
+	}
+	fetched := pagesOf(t, 7, []row{
+		at("2026-07-14T00:00:00Z", testRow("g1", "CVE-2026-1701", 11, update("5070021", "", "Security Update"))),
+		at("2026-05-12T00:00:00Z", testRow("g2", "CVE-2026-1702", 11, update("5070021", "", "Security Update"))),
+		at("2026-10-13T00:00:00Z", testRow("g3", "CVE-2026-1703", 11, update("5070022", "10.0.26300.9900", "Security Update"))),
+		at("2026-10-13T00:00:00Z", testRow("g4", "CVE-2026-1704", 11, update("5070022", "10.0.26300.9900", "Security Update"))),
+		at("2026-06-09T00:00:00Z", testRow("g5", "CVE-2026-1705", 11, update("5070022", "10.0.26300.9900", "Security Update"))),
+		at("2026-07-14T23:30:00-08:00", testRow("g6", "CVE-2026-1706", 11, update("5070023", "10.0.26300.8500", "Security Update"))),
+		at("2026-09-08T00:00:00Z", testRow("g7", "CVE-2026-1707", 11, update("5070024", "10.0.26300.9000", "Security Update"))),
+	})
+	kept, err := keep(fetched, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, _ := recordsOf(t, kept, client)
+	below := [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "10.0.26300.9000"}}}
+	for _, r := range records {
+		if r.ID == "KB5070021" && !equalRanges(r.Affected[0].Ranges, below) {
+			t.Errorf("%s of %s ranges %+v, want %+v", r.ID, r.Vulnerabilities[0], r.Affected[0].Ranges, below)
+		}
+	}
+	unversioned := found{status: vulnmatch.StatusUnversioned, records: "KB5070021"}
+	for build, want := range map[string]found{"10.0.26300.8999": unversioned, "10.0.26300.9000": {}} {
+		got := matchedAt(t, kept, build)
+		for _, id := range []string{"CVE-2026-1701", "CVE-2026-1702"} {
+			if got[id] != want {
+				t.Errorf("%s: %s is %+v, want %+v", build, id, got[id], want)
 			}
 		}
 	}
@@ -445,6 +495,55 @@ func TestKeepRefuses(t *testing.T) {
 	}
 }
 
+// An update that states a severity of its own is given that severity as its
+// rating, where every other update of the vulnerability carries the
+// vulnerability's; the note counts the vulnerability, and a match lists each
+// update with its own rating, the most severe the vulnerability's.
+func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
+	data := gzipped(t,
+		`{"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`,
+		`{"id":"CVE-2026-1801","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","severity":"Important",`+
+			`"fixes":[{"kb":"5070001","build":"10.0.26300.10075"},{"kb":"5070002","build":"10.0.26300.10080","severity":"Critical"}]}`)
+	records, facts := recordsOf(t, data, client)
+	var rated []string
+	for _, r := range records {
+		rated = append(rated, r.ID+" "+r.Rating)
+	}
+	if !slices.Equal(rated, []string{"KB5070001 Important", "KB5070002 Critical"}) {
+		t.Errorf("records rated %q", rated)
+	}
+	if !strings.HasSuffix(facts.Note, "; 1 rated differently for different updates, each rating kept with its update") {
+		t.Errorf("note %q", facts.Note)
+	}
+	host := testHost("10.0.26300.9711", "amd64", "Client", "Microsoft Windows 11 Pro")
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Guide{}).Records(asRead(data), host, m.Add); err != nil {
+		t.Fatal(err)
+	}
+	v := m.Result()
+	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	found := v.Packages[0].Vulnerabilities[0]
+	var listed []string
+	for _, a := range found.Advisories {
+		listed = append(listed, a.ID+" "+a.Severity.Label+" "+a.Severity.Level+" "+strings.Join(a.Fixed, ","))
+	}
+	if found.Severity.Label != "Critical" || !slices.Equal(listed, []string{"KB5070001 Important high 10.0.26300.10075", "KB5070002 Critical critical 10.0.26300.10080"}) {
+		t.Errorf("severity %+v, advisories %q", found.Severity, listed)
+	}
+	var b strings.Builder
+	if err := vulnmatch.WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "named by KB5070001 (Important), KB5070002 (Critical)") {
+		t.Errorf("the text names the updates as:\n%s", b.String())
+	}
+}
+
 // What was kept is refused when it is not gzip, was kept for another
 // product, counts more or fewer vulnerabilities than follow, holds a field or
 // a kind it does not write or a build off its base, or has anything after it.
@@ -469,6 +568,10 @@ func TestRecordsRefuse(t *testing.T) {
 		"a kind":           {gzipped(t, head, strings.Replace(vuln, `"kb":"5070001"`, `"kb":"5070001","kind":"preview"`, 1)), client, `its kind "preview" is not one kept`},
 		"off the base":     {gzipped(t, head, strings.Replace(vuln, "10.0.26300.10075", "10.0.26100.10075", 1)), client, "is not on 10.0.26300.0"},
 		"named twice":      {gzipped(t, strings.Replace(head, `"records":1`, `"records":2`, 1), vuln, vuln), client, "is named twice"},
+		"a severity escaping": {gzipped(t, head, strings.Replace(vuln, `"kb":"5070001"`, `"kb":"5070001","severity":"Critical\u001b[2J"`, 1)), client,
+			"its severity holds a control character"},
+		"its own severity twice": {gzipped(t, head, strings.Replace(strings.Replace(vuln, `"kb":"5070001"`, `"kb":"5070001","severity":"Important"`, 1), `"fixes"`, `"severity":"Important","fixes"`, 1)), client,
+			"its update 5070001 states the vulnerability's own severity as its own"},
 	} {
 		if _, err := (Guide{}).Check(asRead(tt.data), tt.host); err == nil || !strings.Contains(err.Error(), tt.what) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)

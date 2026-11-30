@@ -22,9 +22,9 @@ const (
 	RefTypeURL  = "URL"
 )
 
-// referenceRank orders the citations on a finding: the weakness, the controls,
-// the benchmarks, then vendor and distribution documents.
-var referenceRank = map[string]int{RefTypeCWE: 0, RefTypeNIST: 1, RefTypeCIS: 2, RefTypeURL: 3}
+// referenceOrder is the order of the citations on a finding: the weakness,
+// the controls, the benchmarks, then vendor and distribution documents.
+var referenceOrder = []string{RefTypeCWE, RefTypeNIST, RefTypeCIS, RefTypeURL}
 
 // verifiedLayout is the date format of a reference's verified field.
 const verifiedLayout = "2006-01-02"
@@ -140,7 +140,7 @@ func (d FindingDefinition) ToReferences() []finding.Reference {
 		}
 	}
 	slices.SortStableFunc(out, func(a, b finding.Reference) int {
-		return referenceRank[a.Type] - referenceRank[b.Type]
+		return slices.Index(referenceOrder, a.Type) - slices.Index(referenceOrder, b.Type)
 	})
 	return out
 }

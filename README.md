@@ -34,7 +34,8 @@ and open an issue against this doc.
   Alpine, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, and Ubuntu
   against the dataset held for the host, OSV's for a distribution, the
   release's updateinfo on Fedora, and VuXML on FreeBSD, and on Windows the
-  system's build against Microsoft's Security Update Guide,
+  system's build against Microsoft's Security Update Guide, or its monthly
+  CVRF documents when the guide's address is gone,
   shown in the results browser's Vulnerabilities tab. Applications installed
   on Windows are not matched, and on the other systems the operating
   system and kernel as such are not matched. Windows states no hotpatch
@@ -207,6 +208,13 @@ placed with high and Moderate with medium. A CVSS v3.0 vector has the metrics of
 v3.1 one and is scored with the v3.1 base equations, and is named as v3.0. A
 vulnerability whose records give nothing that can be read has none stated.
 
+Every report also gives each record that names a vulnerability with what that
+record states of it: its advisory's address, its own rating, the fixed versions it
+gives, and its scores. Records of one CVE can disagree, as two advisories of one CVE
+rate it Important and Moderate; the vulnerability's severity is then the most
+severe, and the text report names each record with its rating beside it, as
+`named by ALSA-2022:5799 (Important), ALSA-2022:8098 (Moderate)`.
+
 A matched vulnerability that CISA's Known Exploited Vulnerabilities catalog lists
 is known to be exploited, and is marked with the date CISA added it, the date by
 which CISA directs US federal agencies to act on it, and whether its use in
@@ -237,7 +245,9 @@ JSON and YAML reports hold every match under `vulnerabilities.packages`, each af
 package once with its installed version and the binaries built from it, and its
 vulnerabilities under it, those known to be exploited first, with their status,
 fixed version, `severity` (its label, level, and basis), `scores` as the records
-give them, the records that name them, `known_exploited` (`date_added`,
+give them, the records that name them, `advisories` (each record's `id`,
+`address`, `severity`, `fixed`, and `scores`, as that record states them),
+`known_exploited` (`date_added`,
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, beside `not_matched`, `counts` (with
@@ -381,7 +391,8 @@ exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
 from it, the installed and fixed versions, the severity and its basis, the
 scores as the records give them, the catalog's entry for a CVE known to be
-exploited, the CVE's EPSS score and percentile, the records that name the CVE, the
+exploited, the CVE's EPSS score and percentile, the records that name the CVE, each
+on a line with its rating, fixed versions, and advisory's address, the
 dataset, the catalog's data or why it was not read, and the scores file's data or
 why it was not read; a finding's detail in
 Findings gives how many vulnerabilities known to be exploited are of its
@@ -608,7 +619,7 @@ gives for it:
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
 | `kev` | CISA's Known Exploited Vulnerabilities catalog | `www.cisa.gov` | Every host | CC0 1.0 |
-| `msrc-windows` | Microsoft's Security Update Guide for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
+| `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
@@ -687,8 +698,21 @@ moves only with ordinary updates; a CVE or advisory Microsoft names no update fo
 counted in the note and not matched. An ordinary update Microsoft states no build for
 is installed on a build at or above the lowest ordinary build published after it and
 above every one published by then, since each update holds every one before it;
-below that build, its CVEs read no fixed version stated. Microsoft states no license
-for the data; owatch keeps facts of each vulnerability alone.
+below that build, its CVEs read no fixed version stated. Each update is dated by the
+day most of the CVEs it fixes were published, since Microsoft revises old CVEs to
+name newer updates and writes one day's times in zones hours apart. Microsoft states
+no license for the data; owatch keeps facts of each vulnerability alone.
+
+When the guide's address answers that it is gone, `refresh` reads Microsoft's
+monthly CVRF documents in its place: every document their listing names, asked
+for as JSON, 218 requests in 36 seconds for Windows 11 26H2 on 2026-11-29, so a
+refresh asks first. The host's product is the one most of whose fixed builds are
+on its base build, of the architecture and installation type its name states. A
+vulnerability is kept from the newest document that names it, with every update
+that document names for it, and an update the document rates apart from the
+vulnerability keeps its own rating. The data is kept in the same form as the
+guide's, and `status` and every report that reads it say it was fetched from the
+documents and credit them as their own source.
 
 EPSS scores are from FIRST, https://www.first.org/epss, and are generated by
 Empirical Security. FIRST publishes them free of charge, names no license, and

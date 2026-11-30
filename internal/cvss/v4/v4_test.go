@@ -119,10 +119,11 @@ func TestScoresMatchFIRSTGuides(t *testing.T) {
 // scoresFile is a list of vectors with the scores a source publishes for them.
 type scoresFile struct {
 	Entries []struct {
-		Vector   string  `json:"vector"`
-		Score    float64 `json:"score"`
-		Severity string  `json:"severity"`
-		CVE      string  `json:"cve"`
+		Vector      string  `json:"vector"`
+		MacroVector string  `json:"macroVector"`
+		Score       float64 `json:"score"`
+		Severity    string  `json:"severity"`
+		CVE         string  `json:"cve"`
 	} `json:"entries"`
 }
 
@@ -150,6 +151,29 @@ func TestScoresMatchFIRSTExamples(t *testing.T) {
 	for _, e := range file.Entries {
 		if got := mustParse(t, e.Vector).Score(); math.Abs(got-e.Score) > 1e-9 {
 			t.Errorf("%s scores %.1f, FIRST prints %.1f", e.Vector, got, e.Score)
+		}
+	}
+}
+
+// The vectors FIRST's reference calculator scored with EQ6 at 1 and EQ3 at 0 or
+// 1, where the next lower MacroVector of the pair is reached by lowering EQ3,
+// fall in the MacroVector and score here as the calculator gives them. Neither
+// the Examples page nor the NVD sample reaches that step.
+func TestScoresMatchFIRSTCalculator(t *testing.T) {
+	file := loadScores(t, "testdata/first_calculator.json")
+	if len(file.Entries) == 0 {
+		t.Fatal("the calculator's file holds no vectors")
+	}
+	for _, e := range file.Entries {
+		if eq3, eq6 := e.MacroVector[atEQ3], e.MacroVector[atEQ6]; eq6 != '1' || (eq3 != '0' && eq3 != '1') {
+			t.Errorf("%s is in MacroVector %s, which does not lower EQ3 for the pair", e.Vector, e.MacroVector)
+		}
+		v := mustParse(t, e.Vector)
+		if got := v.macroVector(); got != e.MacroVector {
+			t.Errorf("%s is in MacroVector %s, the calculator puts it in %s", e.Vector, got, e.MacroVector)
+		}
+		if got := v.Score(); math.Abs(got-e.Score) > 1e-9 {
+			t.Errorf("%s scores %.1f, the calculator gives %.1f", e.Vector, got, e.Score)
 		}
 	}
 }

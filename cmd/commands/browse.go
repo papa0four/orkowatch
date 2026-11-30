@@ -231,7 +231,7 @@ func readReport(path string) ([]byte, error) {
 		return nil, fmt.Errorf("read report: %w", err)
 	}
 	if len(data) > maxReportBytes {
-		return nil, fmt.Errorf("%s is larger than %d MiB, more than browse will read", path, maxReportBytes>>20)
+		return nil, fmt.Errorf("%s is larger than %s, more than browse will read", path, dataset.Size(maxReportBytes))
 	}
 	return data, nil
 }

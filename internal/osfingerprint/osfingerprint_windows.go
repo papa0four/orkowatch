@@ -13,6 +13,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 // currentVersionKey states the running Windows build, release, edition, and
@@ -70,7 +72,7 @@ func readWindows(key values, version *windows.OsVersionInfoEx, o *OSInfo) error 
 	revision, err := integerValue(key, "UBR")
 	switch {
 	case err == nil:
-		o.PlatformVersion += "." + strconv.FormatUint(revision, 10)
+		o.PlatformVersion += "." + strconv.FormatUint(revision, radix.Decimal)
 	case !errors.Is(err, registry.ErrNotExist):
 		return err
 	}

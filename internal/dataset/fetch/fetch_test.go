@@ -3,7 +3,6 @@
 package fetch
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
@@ -11,9 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,18 +26,28 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
+	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
 
 // origin is a TLS server standing in for the source of a dataset, with the
-// client that trusts it and a record of what it was sent.
+// client that trusts it, a record of what it was sent, and the waits the
+// client made between tries, which it records in place of waiting.
 type origin struct {
 	*httptest.Server
 	client *Client
 
 	mu       sync.Mutex
 	requests []*http.Request
+	waits    []time.Duration
+}
+
+// waited returns the waits the client has made.
+func (o *origin) waited() []time.Duration {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.waits)
 }
 
 // serve starts an origin whose paths answer with handlers.
@@ -57,6 +69,12 @@ func serve(t *testing.T, handlers map[string]http.HandlerFunc) *origin {
 	roots := x509.NewCertPool()
 	roots.AddCert(o.Certificate())
 	o.client = newClient(roots, nil)
+	o.client.pause = func(ctx context.Context, d time.Duration) error {
+		o.mu.Lock()
+		o.waits = append(o.waits, d)
+		o.mu.Unlock()
+		return ctx.Err()
+	}
 	return o
 }
 
@@ -67,9 +85,9 @@ func (o *origin) at(path string) dataset.Dataset {
 
 // fetchDirect fetches d with c from its origin's own address, where Locate
 // finds an origin with no index.
-func fetchDirect(c *Client, d dataset.Dataset, w io.Writer) error {
+func fetchDirect(c *Client, d dataset.Dataset, w dataset.Sink) error {
 	o := d.Origin(nil)
-	return c.Fetch(context.Background(), d, Source{Origin: o, URL: o.URL}, w)
+	return c.Fetch(context.Background(), d, Source{Origin: o, URL: o.URL, Limit: dataset.FetchLimit(d)}, os.TempDir(), w)
 }
 
 // received returns the requests the origin has been sent.
@@ -97,7 +115,7 @@ func send(t *testing.T, body string, stated bool) http.HandlerFunc {
 // names what.
 func refused(err error, what string) bool {
 	var fe *Error
-	return errors.As(err, &fe) && !fe.Passing() && strings.Contains(err.Error(), what)
+	return errors.As(err, &fe) && !fe.passing && strings.Contains(err.Error(), what)
 }
 
 // The data is written as served, its size is what the server states, and
@@ -111,7 +129,7 @@ func TestFetchAndWhatItSends(t *testing.T) {
 	if err != nil || !src.Stated || src.Size != int64(len(datasettest.Content)) || src.URL != o.URL+"/data" || src.SHA256 != "" {
 		t.Errorf("located %+v, %v", src, err)
 	}
-	var got bytes.Buffer
+	var got datasettest.Buffer
 	if err := fetchDirect(o.client, d, &got); err != nil || got.String() != datasettest.Content {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
@@ -187,8 +205,8 @@ func TestLocateThroughAnIndex(t *testing.T) {
 	if err != nil || src.URL != want.URL || src.SHA256 != want.SHA256 || src.Size != want.Size || !src.Stated {
 		t.Fatalf("located %+v, %v; want %+v", src, err, want)
 	}
-	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), d, src, &got); err != nil || got.String() != datasettest.Content {
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != datasettest.Content {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
 	var asked []string
@@ -213,9 +231,95 @@ func TestLocatedChecksum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), d, src, &got); !refused(err, "is not the file its index names") || !strings.Contains(err.Error(), stated) || !strings.Contains(err.Error(), sumOf(datasettest.Content)) {
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); !refused(err, "is not the file its index names") || !strings.Contains(err.Error(), stated) || !strings.Contains(err.Error(), sumOf(datasettest.Content)) {
 		t.Errorf("a file that is not the one its index names gave %v, want it refused for good", err)
+	}
+}
+
+// redirectedGuide is the Windows dataset with the addresses of its two
+// places moved to a test server, its limits and its reading its own.
+type redirectedGuide struct {
+	msrc.Guide
+	from dataset.Origin
+}
+
+func (r redirectedGuide) Origin(*osfingerprint.OSInfo) dataset.Origin { return r.from }
+
+// The Windows dataset's own origin falls back to Microsoft's monthly
+// documents when the guide answers that it is gone: the documents' listing
+// is read, its documents named, its standing, terms, and limit taken, and
+// every request of that place asks for JSON, where the guide's asked for
+// none. A guide that answers otherwise ends the search there.
+func TestTheWindowsDatasetFallsBackToTheDocuments(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64",
+		AdditionalInfo: map[string]string{osfingerprint.InstallationType: "Client"}}
+	guideAnswer := status(http.StatusGone)
+	var listing string
+	o := serve(t, map[string]http.HandlerFunc{
+		"/sug":          func(w http.ResponseWriter, r *http.Request) { guideAnswer(w, r) },
+		"/cvrf/listing": func(w http.ResponseWriter, r *http.Request) { send(t, listing, true)(w, r) },
+		"/cvrf/d/1":     send(t, " one", true),
+		"/cvrf/d/2":     send(t, " two", true),
+	})
+	listing = fmt.Sprintf(`{"value":[{"ID":"2026-Oct","CvrfUrl":"%s/cvrf/d/1"},{"ID":"2026-Nov","CvrfUrl":"%s/cvrf/d/2"}]}`, o.URL, o.URL)
+	from := msrc.Guide{}.Origin(host)
+	from.URL = o.URL + "/sug"
+	from.Elsewhere[0].URL = o.URL + "/cvrf/listing"
+	d := redirectedGuide{from: from}
+
+	src, err := o.client.Locate(context.Background(), d, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	documents := msrc.Guide{}.Origin(host).Elsewhere[0]
+	if src.URL != o.URL+"/cvrf/listing" || src.Standing != documents.Standing || src.Attribution != documents.Attribution || src.Limit != 1<<30 ||
+		src.Accept != "application/json" || !slices.Equal(src.Pages, []string{o.URL + "/cvrf/d/1", o.URL + "/cvrf/d/2"}) {
+		t.Fatalf("located %+v", src)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != " one two" {
+		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	for _, r := range o.received() {
+		want := "application/json"
+		if r.URL.Path == "/sug" {
+			want = ""
+		}
+		if got := r.Header.Get("Accept"); got != want {
+			t.Errorf("%s asked for %q, want %q", r.URL.Path, got, want)
+		}
+	}
+
+	guideAnswer = status(http.StatusServiceUnavailable)
+	before, waited := len(o.received()), len(o.waited())
+	if _, err := o.client.Locate(context.Background(), d, host); err == nil {
+		t.Error("a guide answering 503 was passed over")
+	}
+	o.triedOnly(t, "/sug", before, waited)
+}
+
+// triedOnly checks the requests the origin received since its first before
+// and the waits the client made since its first waited: all were of path, and
+// each try after the first followed a wait within the bound backoff sets for
+// it.
+func (o *origin) triedOnly(t *testing.T, path string, before, waited int) {
+	t.Helper()
+	asked, waits := o.received()[before:], o.waited()[waited:]
+	for _, r := range asked {
+		if r.URL.Path != path {
+			t.Errorf("%s was asked for after %s, which ends the search", r.URL.Path, path)
+		}
+	}
+	if len(asked) != len(waits)+1 {
+		t.Errorf("%s was asked %d times after %d waits, want one more ask than waits", path, len(asked), len(waits))
+	}
+	bound := firstRetryWait
+	for i, w := range waits {
+		if w < 0 || w > bound {
+			t.Errorf("wait %d was %s, want 0 to %s", i+1, w, bound)
+		}
+		bound *= retryGrowth
 	}
 }
 
@@ -245,18 +349,25 @@ func TestLocateMovesOnFromMissing(t *testing.T) {
 	if src, err := o.client.Locate(context.Background(), plain, nil); err != nil || src.URL != o.URL+"/data" || src.Standing != "" {
 		t.Errorf("data at the origin's own address: %+v, %v, want no standing", src, err)
 	}
+	termed := datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + "/gone", License: "CC0 1.0", Attribution: "The source",
+		Elsewhere: []dataset.Place{{URL: o.URL + "/data", Attribution: "The other publication"}}}}
+	if src, err := o.client.Locate(context.Background(), termed, nil); err != nil || src.License != "CC0 1.0" || src.Attribution != "The other publication" {
+		t.Errorf("data at a place stating its attribution: %+v, %v", src, err)
+	}
+	termed.From.URL = o.URL + "/data"
+	if src, err := o.client.Locate(context.Background(), termed, nil); err != nil || src.License != "CC0 1.0" || src.Attribution != "The source" {
+		t.Errorf("data at the origin's own address: %+v, %v, want the origin's terms", src, err)
+	}
 	for _, first := range []string{"/down", "/forbidden"} {
-		before := len(o.received())
+		before, waited := len(o.received()), len(o.waited())
 		_, err := o.client.Locate(context.Background(), o.indexed(first, "/archive/idx"), nil)
 		if err == nil || !strings.Contains(err.Error(), first) {
 			t.Errorf("%s first gave %v, want its own failure", first, err)
 		}
-		if asked := len(o.received()) - before; asked != 1 {
-			t.Errorf("%s first: the server was asked %d times, want once", first, asked)
-		}
+		o.triedOnly(t, first, before, waited)
 	}
 	var fe *Error
-	if _, err := o.client.Locate(context.Background(), o.indexed("/gone", "/removed"), nil); !errors.As(err, &fe) || fe.Passing() || !strings.Contains(err.Error(), "/removed") {
+	if _, err := o.client.Locate(context.Background(), o.indexed("/gone", "/removed"), nil); !errors.As(err, &fe) || fe.passing || !strings.Contains(err.Error(), "/removed") {
 		t.Errorf("only missing places gave %v, want the last place's failure", err)
 	}
 }
@@ -325,6 +436,195 @@ func lineListing(listing io.Reader, at *url.URL) ([]string, error) {
 	return pages, nil
 }
 
+// commaListing reads a listing of relative addresses separated by commas,
+// resolving each against where the listing was fetched from.
+func commaListing(listing io.Reader, at *url.URL) ([]string, error) {
+	data, err := io.ReadAll(listing)
+	if err != nil {
+		return nil, err
+	}
+	var pages []string
+	for _, part := range strings.Split(strings.TrimSpace(string(data)), ",") {
+		ref, err := url.Parse(part)
+		if err != nil {
+			return nil, err
+		}
+		pages = append(pages, at.ResolveReference(ref).String())
+	}
+	return pages, nil
+}
+
+// A place that states its own pages is read by them, with its own limits,
+// where the origin's place is read by the origin's: past a listing that is
+// gone, the documents' listing is read as the documents list themselves, its
+// standing taken, and its pages fetched in order. A gate its own pages state
+// is read before its listing, and one that stands it down leaves it unread.
+// Its own pages without a reader are refused before anything is asked.
+func TestAPlaceStatesItsOwnPages(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":     status(http.StatusGone),
+		"/docs":     send(t, "d/1,d/2", true),
+		"/d/1":      send(t, " one", true),
+		"/d/2":      send(t, " two", true),
+		"/inactive": send(t, "inactive", true),
+	})
+	d := o.paged("/list", 10)
+	docs := dataset.Place{URL: o.URL + "/docs", Standing: "from the documents", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing}}
+	d.From.Elsewhere = []dataset.Place{docs}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil || src.Standing != "from the documents" || !slices.Equal(src.Pages, []string{o.URL + "/d/1", o.URL + "/d/2"}) {
+		t.Fatalf("located %+v, %v", src, err)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != " one two" {
+		t.Errorf("fetched %q, %v", got.String(), err)
+	}
+
+	docs.Pages = &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 1, List: commaListing}
+	d.From.Elsewhere = []dataset.Place{docs}
+	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "names 2 pages, more than the 1") {
+		t.Errorf("the place's own page limit gave %v", err)
+	}
+	docs.Pages = &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing, Gate: o.gated(o.URL + "/inactive").From.Pages.Gate}
+	d.From.Elsewhere = []dataset.Place{docs}
+	before := len(o.received())
+	src, err = o.client.Locate(context.Background(), d, nil)
+	if err != nil || src.Standing != "the release is not one the tracker files for" || !slices.Equal(src.Pages, []string{o.URL + "/inactive"}) {
+		t.Errorf("a gate the place's pages state located %+v, %v", src, err)
+	}
+	for _, r := range o.received()[before:] {
+		if r.URL.Path == "/docs" {
+			t.Error("the place's listing was read past its gate that stood it down")
+		}
+	}
+	docs.Pages = &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2}
+	d.From.Elsewhere = []dataset.Place{docs}
+	before = len(o.received())
+	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states pages without their limits and reader") {
+		t.Errorf("a place's pages with no reader gave %v", err)
+	}
+	if asked := len(o.received()) - before; asked != 0 {
+		t.Errorf("the server was asked %d times for an origin refused as stated", asked)
+	}
+}
+
+// Pages that state a media type ask for it with the gate, the listing, and
+// every page, and pages that state none ask for none.
+func TestPagesAskForTheirMediaType(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":   status(http.StatusGone),
+		"/active": send(t, "active", true),
+		"/docs":   send(t, "d/1,d/2", true),
+		"/d/1":    send(t, " one", true),
+		"/d/2":    send(t, " two", true),
+		"/open":   send(t, "p/1", true),
+		"/p/1":    send(t, " page", true),
+	})
+	gated := o.gated(o.URL + "/active")
+	gate := gated.From.Pages.Gate
+	d := o.paged("/list", 10)
+	d.From.Elsewhere = []dataset.Place{{URL: o.URL + "/docs", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing, Gate: gate, Accept: "application/json"}}}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &datasettest.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	plain := o.paged("/open", 10)
+	src, err = o.client.Locate(context.Background(), plain, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.client.Fetch(context.Background(), plain, src, t.TempDir(), &datasettest.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"/active": "application/json", "/docs": "application/json", "/d/1": "application/json", "/d/2": "application/json", "/open": "", "/p/1": ""}
+	asked := map[string]int{}
+	for _, r := range o.received() {
+		w, ok := want[r.URL.Path]
+		if !ok {
+			continue
+		}
+		asked[r.URL.Path]++
+		if got := r.Header.Get("Accept"); got != w {
+			t.Errorf("%s asked for %q, want %q", r.URL.Path, got, w)
+		}
+	}
+	for path := range want {
+		if asked[path] == 0 {
+			t.Errorf("%s was not asked for", path)
+		}
+	}
+}
+
+// A place that states its own limit is held to it: its pages together, the
+// size an index there gives, and what a plain address there may send, each
+// within it, where the origin's own place is held to the dataset's. A place
+// that states a limit below none or above what the dataset's origin may serve
+// is refused before anything is asked.
+func TestAPlaceStatesItsOwnLimit(t *testing.T) {
+	page := strings.Repeat("x", 600)
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":  status(http.StatusGone),
+		"/open":  send(t, "d/1", true),
+		"/docs":  send(t, "d/1,d/2", true),
+		"/d/1":   send(t, page, true),
+		"/d/2":   send(t, page, true),
+		"/index": send(t, fmt.Sprintf("file %s %d", sumOf(datasettest.Content), len(datasettest.Content)), true),
+		"/file":  send(t, datasettest.Content, true),
+	})
+	docs := dataset.Place{URL: o.URL + "/docs", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing}, MaxBytes: 1000}
+	d := o.paged("/list", 10)
+	d.From.Elsewhere = []dataset.Place{docs}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil || src.Size != 1000 || src.Limit != 1000 || src.Stated {
+		t.Fatalf("a place limited to 1000 bytes located %+v, %v", src, err)
+	}
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &datasettest.Buffer{}); !refused(err, "of the 1000") {
+		t.Errorf("two pages of 600 bytes at a place of 1000 gave %v, want them refused", err)
+	}
+	if src, err := o.client.Locate(context.Background(), o.paged("/open", 10), nil); err != nil || src.Size != datasettest.MaxBytes || src.Limit != datasettest.MaxBytes {
+		t.Errorf("the origin's own place located %+v, %v, want the dataset's limit", src, err)
+	}
+
+	indexed := o.indexed("/list", "/index")
+	indexed.From.Elsewhere[0].MaxBytes = 5
+	if _, err := o.client.Locate(context.Background(), indexed, nil); !refused(err, "may serve 1 to 5") {
+		t.Errorf("an index giving more than its place may hold gave %v", err)
+	}
+	plain := datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + "/list", Elsewhere: []dataset.Place{{URL: o.URL + "/file", MaxBytes: 100}}}}
+	if src, err := o.client.Locate(context.Background(), plain, nil); err != nil || src.Limit != 100 {
+		t.Errorf("a plain address at a place of 100 bytes located %+v, %v", src, err)
+	}
+
+	for _, limit := range []int64{-1, datasettest.MaxBytes + 1} {
+		over := o.paged("/list", 10)
+		over.From.Elsewhere = []dataset.Place{{URL: o.URL + "/docs", MaxBytes: limit}}
+		before := len(o.received())
+		if _, err := o.client.Locate(context.Background(), over, nil); !refused(err, fmt.Sprintf("may hold %d bytes, where its origin may serve 1 to %d", limit, datasettest.MaxBytes)) {
+			t.Errorf("a place of %d bytes gave %v", limit, err)
+		}
+		if asked := len(o.received()) - before; asked != 0 {
+			t.Errorf("a place of %d bytes: the server was asked %d times", limit, asked)
+		}
+	}
+
+	own := o.paged("/open", 10)
+	own.From.MaxBytes = 1000
+	if src, err := o.client.Locate(context.Background(), own, nil); err != nil || src.URL != o.URL+"/open" || src.Size != 1000 || src.Limit != 1000 {
+		t.Errorf("an origin limiting its own place to 1000 bytes located %+v, %v", src, err)
+	}
+	own.From.MaxBytes = datasettest.MaxBytes + 1
+	before := len(o.received())
+	if _, err := o.client.Locate(context.Background(), own, nil); !refused(err, fmt.Sprintf("may hold %d bytes, where its origin may serve 1 to %d", datasettest.MaxBytes+1, datasettest.MaxBytes)) {
+		t.Errorf("an origin's own place over the dataset's limit gave %v", err)
+	}
+	if asked := len(o.received()) - before; asked != 0 {
+		t.Errorf("an origin's own place over the dataset's limit: the server was asked %d times", asked)
+	}
+}
+
 // paged is the test dataset whose listing is at path of o, read by
 // lineListing within 1 KiB and naming at most maxPages pages.
 func (o *origin) paged(path string, maxPages int) datasettest.Dataset {
@@ -388,17 +688,114 @@ func numbered(n int) string {
 
 // fetching starts a fetch of the n pages the origin's /list names, and
 // returns what it wrote and where its result will come.
-func (o *origin) fetching(ctx context.Context, t *testing.T, n int) (*bytes.Buffer, <-chan error) {
+func (o *origin) fetching(ctx context.Context, t *testing.T, n int) (*datasettest.Buffer, <-chan error) {
 	t.Helper()
 	d := o.paged("/list", n)
 	src, err := o.client.Locate(ctx, d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got bytes.Buffer
+	var got datasettest.Buffer
 	done := make(chan error, 1)
-	go func() { done <- o.client.Fetch(ctx, d, src, &got) }()
+	go func() { done <- o.client.Fetch(ctx, d, src, t.TempDir(), &got) }()
 	return &got, done
+}
+
+// roomy is a dataset that keeps less than its origin serves, whose origin
+// may serve pages past spillAt.
+type roomy struct{ datasettest.Dataset }
+
+func (roomy) FetchMaxBytes() int64 { return 4 * spillAt }
+
+func (roomy) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+	return nil
+}
+
+// filesIn is the names of the files in dir.
+func filesIn(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// awaitFile fails the test unless dir comes to hold one file of size bytes
+// within patience.
+func awaitFile(t *testing.T, dir string, size int64) {
+	t.Helper()
+	deadline := time.Now().Add(patience)
+	for time.Now().Before(deadline) {
+		if names := filesIn(t, dir); len(names) == 1 {
+			if info, err := os.Stat(filepath.Join(dir, names[0])); err == nil && info.Size() == size {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s did not come to hold one file of %d bytes: %q", dir, size, filesIn(t, dir))
+}
+
+// A page past spillAt is held in a file of the fetch's scratch directory
+// while it waits its turn, written in its place, and removed, both once the
+// fetch is done and when a page before it fails. A fetch given no directory
+// is refused before anything is asked.
+func TestAPageLargerThanSpillAtIsHeldInAFile(t *testing.T) {
+	big := strings.Repeat("b", spillAt+1)
+	for _, fails := range []bool{false, true} {
+		release, arrived := make(chan struct{}), make(chan struct{})
+		first := send(t, "one ", true)
+		if fails {
+			first = status(http.StatusForbidden)
+		}
+		o := serve(t, map[string]http.HandlerFunc{
+			"/list": send(t, numbered(3), true),
+			"/p/1":  held(release, first),
+			"/p/2":  before(arrived, send(t, big, true)),
+			"/p/3":  send(t, " three", true),
+		})
+		d := roomy{o.paged("/list", 3)}
+		src, err := o.client.Locate(context.Background(), d, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scratch := t.TempDir()
+		var got datasettest.Buffer
+		done := make(chan error, 1)
+		go func() { done <- o.client.Fetch(context.Background(), d, src, scratch, &got) }()
+		await(t, "the second page", arrived)
+		awaitFile(t, scratch, int64(len(big)))
+		close(release)
+		err = result(t, done)
+		switch {
+		case !fails && (err != nil || got.String() != "one "+big+" three"):
+			t.Errorf("fetched %d bytes, %v, want the three pages in order", got.Len(), err)
+		case fails && (err == nil || !strings.Contains(err.Error(), "/p/1")):
+			t.Errorf("a first page that failed gave %v, want its failure", err)
+		}
+		if left := filesIn(t, scratch); len(left) != 0 {
+			t.Errorf("fails %v: the fetch left %q", fails, left)
+		}
+	}
+
+	o := serve(t, map[string]http.HandlerFunc{"/list": send(t, "p/1", true), "/p/1": send(t, "one", true)})
+	d := o.paged("/list", 1)
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(o.received())
+	if err := o.client.Fetch(context.Background(), d, src, "", &datasettest.Buffer{}); !refused(err, "no directory to hold its pages in") {
+		t.Errorf("a fetch with no directory gave %v", err)
+	}
+	if asked := len(o.received()) - before; asked != 0 {
+		t.Errorf("a fetch with no directory asked %d times", asked)
+	}
 }
 
 // result is what a fetch started with fetching came to, or fails the test
@@ -440,8 +837,8 @@ func TestPagesAreKeptInTheListingsOrder(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
-	var got bytes.Buffer
-	if err := o.client.Fetch(ctx, d, src, &got); err != nil || got.String() != "one two three" {
+	var got datasettest.Buffer
+	if err := o.client.Fetch(ctx, d, src, t.TempDir(), &got); err != nil || got.String() != "one two three" {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
 	var asked []string
@@ -617,7 +1014,7 @@ func TestAPageThatFailsEndsTheFetch(t *testing.T) {
 
 	_, done := o.fetching(context.Background(), t, pages)
 	var fe *Error
-	if err := result(t, done); !errors.As(err, &fe) || !fe.Passing() || !strings.Contains(err.Error(), "/p/2 answered") {
+	if err := result(t, done); !errors.As(err, &fe) || !fe.passing || !strings.Contains(err.Error(), "/p/2 answered") {
 		t.Errorf("a page the server could not answer gave %v", err)
 	}
 	if n := open.Load(); n != 0 {
@@ -636,8 +1033,8 @@ func TestAPageThatFailsEndsTheFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), big, src, &got); !refused(err, "the dataset's origin may serve") {
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), big, src, t.TempDir(), &got); !refused(err, "the dataset's origin may serve") {
 		t.Errorf("pages past the limit together gave %v, want them refused for good", err)
 	}
 }
@@ -661,7 +1058,7 @@ func TestPagesEndWithTheirCaller(t *testing.T) {
 	await(t, "the first page being asked for", arrived)
 	cancel()
 	var fe *Error
-	if err := result(t, done); !errors.As(err, &fe) || fe.Passing() || !errors.Is(err, context.Canceled) {
+	if err := result(t, done); !errors.As(err, &fe) || fe.passing || !errors.Is(err, context.Canceled) {
 		t.Errorf("a fetch its caller ended gave %v", err)
 	}
 	await(t, "the request of the page in flight being ended", ended)
@@ -684,7 +1081,7 @@ func TestDownloadsShareTheLimit(t *testing.T) {
 	after := func(second string) (string, error) {
 		left := newBudget(datasettest.MaxBytes)
 		src := Source{Origin: o.at("/most").Origin(nil)}
-		var got bytes.Buffer
+		var got datasettest.Buffer
 		if err := o.client.fetchOne(context.Background(), src, o.URL+"/most", left, &got); err != nil {
 			t.Fatal(err)
 		}
@@ -790,8 +1187,8 @@ func TestGateBeforeTheListing(t *testing.T) {
 			t.Error("the listing was read past a gate that stood it down")
 		}
 	}
-	var got bytes.Buffer
-	if err := o.client.Fetch(context.Background(), down, src, &got); err != nil || got.String() != "inactive" {
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), down, src, t.TempDir(), &got); err != nil || got.String() != "inactive" {
 		t.Errorf("fetched %q, %v", got.String(), err)
 	}
 
@@ -801,7 +1198,7 @@ func TestGateBeforeTheListing(t *testing.T) {
 		t.Fatalf("an open gate located %+v, %v", src, err)
 	}
 	got.Reset()
-	if err := o.client.Fetch(context.Background(), up, src, &got); err != nil || got.String() != "active one two" {
+	if err := o.client.Fetch(context.Background(), up, src, t.TempDir(), &got); err != nil || got.String() != "active one two" {
 		t.Errorf("fetched %q, %v", got.String(), err)
 	}
 }
@@ -824,7 +1221,7 @@ func TestGateRefuses(t *testing.T) {
 	} {
 		_, err := o.client.Locate(context.Background(), o.gated(tt.gate), nil)
 		var fe *Error
-		if err == nil || !strings.Contains(err.Error(), tt.what) || !errors.As(err, &fe) || fe.Passing() {
+		if err == nil || !strings.Contains(err.Error(), tt.what) || !errors.As(err, &fe) || fe.passing {
 			t.Errorf("%s: gave %v, want it refused for good: %s", name, err, tt.what)
 		}
 	}
@@ -856,7 +1253,7 @@ func TestRedirects(t *testing.T) {
 		"/loop":      to(func() string { return "/loop" }),
 	})
 
-	var got bytes.Buffer
+	var got datasettest.Buffer
 	if err := fetchDirect(o.client, o.at("/moved"), &got); err != nil || got.String() != datasettest.Content {
 		t.Fatalf("a redirect on the same host: %q, %v", got.String(), err)
 	}
@@ -912,7 +1309,9 @@ type keeping struct{ datasettest.Dataset }
 
 func (keeping) FetchMaxBytes() int64 { return 2 * datasettest.MaxBytes }
 
-func (keeping) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, io.Writer) error { return nil }
+func (keeping) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+	return nil
+}
 
 // A dataset that keeps less than its origin serves is fetched up to the
 // origin's limit, not its own, and past it is refused.
@@ -921,7 +1320,7 @@ func TestFetchLimitOfAKeepingDataset(t *testing.T) {
 	past := strings.Repeat("x", 2*datasettest.MaxBytes+1)
 	o := serve(t, map[string]http.HandlerFunc{"/within": send(t, within, true), "/past": send(t, past, false)})
 
-	var got bytes.Buffer
+	var got datasettest.Buffer
 	if err := fetchDirect(o.client, keeping{o.at("/within").(datasettest.Dataset)}, &got); err != nil || got.String() != within {
 		t.Errorf("a file within the origin's limit gave %v and %d bytes", err, got.Len())
 	}
@@ -946,7 +1345,7 @@ func TestLimits(t *testing.T) {
 	})
 	t.Cleanup(func() { close(release) })
 
-	var got bytes.Buffer
+	var got datasettest.Buffer
 	for _, path := range []string{"/stated", "/unstated"} {
 		if err := fetchDirect(o.client, o.at(path), &got); !refused(err, "the dataset's origin may serve") {
 			t.Errorf("%s gave %v, want it refused for good", path, err)
@@ -1007,10 +1406,10 @@ func TestStall(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 	o.client.stall = 150 * time.Millisecond
 
-	var got bytes.Buffer
+	var got datasettest.Buffer
 	err := fetchDirect(o.client, o.at("/stalls"), &got)
 	var fetchErr *Error
-	if !errors.As(err, &fetchErr) || !fetchErr.Passing() || !strings.Contains(err.Error(), "nothing was received for 150ms") {
+	if !errors.As(err, &fetchErr) || !fetchErr.passing || !strings.Contains(err.Error(), "nothing was received for 150ms") {
 		t.Errorf("a stalled download gave %v, want a failure that may clear naming the stall", err)
 	}
 	got.Reset()
@@ -1025,7 +1424,9 @@ type wide struct{ datasettest.Dataset }
 
 func (wide) FetchMaxBytes() int64 { return 2 * floorRate }
 
-func (wide) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, io.Writer) error { return nil }
+func (wide) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+	return nil
+}
 
 // A download whose size the server does not state is allowed the time the
 // most its origin may serve needs, not only the floor.
@@ -1043,7 +1444,7 @@ func TestUnstatedSizeIsAllowedTheMost(t *testing.T) {
 	})
 	o.client.timeout = 300 * time.Millisecond
 
-	var got bytes.Buffer
+	var got datasettest.Buffer
 	if err := fetchDirect(o.client, wide{o.at("/unstated").(datasettest.Dataset)}, &got); err != nil || got.Len() != 8 {
 		t.Errorf("a download of unstated size within the most its origin may serve gave %v and %d bytes", err, got.Len())
 	}
@@ -1060,10 +1461,10 @@ func TestWhichFailuresPass(t *testing.T) {
 		"/forbidden":   status(http.StatusForbidden),
 		"/data":        send(t, datasettest.Content, true),
 	})
-	var got bytes.Buffer
+	var got datasettest.Buffer
 	for path, passing := range map[string]bool{"/unavailable": true, "/throttled": true, "/missing": false, "/forbidden": false} {
 		var fe *Error
-		if err := fetchDirect(o.client, o.at(path), &got); !errors.As(err, &fe) || fe.Passing() != passing {
+		if err := fetchDirect(o.client, o.at(path), &got); !errors.As(err, &fe) || fe.passing != passing {
 			t.Errorf("%s gave %v, want a failure with passing %v", path, err, passing)
 		}
 	}
@@ -1085,7 +1486,7 @@ func TestWhichFailuresPass(t *testing.T) {
 // that says no connection could be made; one that answers is not.
 func TestUnreachable(t *testing.T) {
 	o := serve(t, map[string]http.HandlerFunc{"/missing": status(http.StatusNotFound)})
-	var got bytes.Buffer
+	var got datasettest.Buffer
 	var fe *Error
 	if err := fetchDirect(o.client, o.at("/missing"), &got); !errors.As(err, &fe) || fe.Unreachable() {
 		t.Errorf("a server that answered gave %v, want a failure that reached it", err)
@@ -1094,8 +1495,158 @@ func TestUnreachable(t *testing.T) {
 	gone := o.at("/missing")
 	o.Close()
 	err := fetchDirect(o.client, gone, &got)
-	if !errors.As(err, &fe) || !fe.Unreachable() || !fe.Passing() || !strings.Contains(err.Error(), "no connection could be made") {
+	if !errors.As(err, &fe) || !fe.Unreachable() || !fe.passing || !strings.Contains(err.Error(), "no connection could be made") {
 		t.Errorf("a server nothing answers at gave %v, want a failure that says no connection could be made", err)
+	}
+	if waits := len(o.waited()); waits != unreachableRetries {
+		t.Errorf("a server nothing answers at was tried again %d times, want %d", waits, unreachableRetries)
+	}
+}
+
+// A request that fails for a reason that may clear is tried again until it
+// has waited with the bound at the most, each wait drawn within its bound,
+// and the failure says how many times it was tried; one that will not clear
+// is not tried again.
+func TestTriesAgain(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/unavailable": status(http.StatusServiceUnavailable),
+		"/forbidden":   status(http.StatusForbidden),
+	})
+	var got datasettest.Buffer
+	err := fetchDirect(o.client, o.at("/unavailable"), &got)
+	tries := 1
+	for bound := firstRetryWait; bound <= maxRetryWait; bound *= retryGrowth {
+		tries++
+	}
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("(tried %d times)", tries)) {
+		t.Errorf("a server that stayed unavailable gave %v, want it tried %d times", err, tries)
+	}
+	o.triedOnly(t, "/unavailable", 0, 0)
+	if len(o.received()) != tries {
+		t.Errorf("the server was asked %d times, want %d", len(o.received()), tries)
+	}
+
+	before := len(o.received())
+	if err := fetchDirect(o.client, o.at("/forbidden"), &got); err == nil || len(o.received())-before != 1 {
+		t.Errorf("a failure that will not clear gave %v after %d asks, want one", err, len(o.received())-before)
+	}
+}
+
+// A data file whose download broke partway is fetched again from its start,
+// the sink restarted, so nothing of the broken download is kept, and what the
+// broken download drew is given back to the budget: the file is more than
+// half of what the origin may serve, so a second download drawing on what
+// the first left would be refused.
+func TestABrokenDownloadStartsOver(t *testing.T) {
+	whole := strings.Repeat("x", datasettest.MaxBytes/2+1)
+	var asks atomic.Int64
+	o := serve(t, map[string]http.HandlerFunc{
+		"/data": func(w http.ResponseWriter, r *http.Request) {
+			if asks.Add(1) == 1 {
+				// The length promised is not sent, so the client sees
+				// the connection end partway.
+				w.Header().Set("Content-Length", strconv.Itoa(len(whole)))
+				if _, err := w.Write([]byte(whole[1:])); err != nil {
+					t.Logf("the test server could not answer: %v", err)
+				}
+				return
+			}
+			send(t, whole, true)(w, r)
+		},
+	})
+	var got datasettest.Buffer
+	if err := fetchDirect(o.client, o.at("/data"), &got); err != nil || got.String() != whole {
+		t.Errorf("a download that broke and was tried again gave %v and %d bytes, want the %d of the data once", err, got.Len(), len(whole))
+	}
+	if asks.Load() != 2 {
+		t.Errorf("the data was asked for %d times, want twice", asks.Load())
+	}
+}
+
+// A page that fails is fetched again by itself: the pages that arrived are
+// not asked for again, and the data is whole.
+func TestAPageIsTriedAgainAlone(t *testing.T) {
+	var asks atomic.Int64
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list": send(t, numbered(3), true),
+		"/p/1":  send(t, "one", true),
+		"/p/2": func(w http.ResponseWriter, r *http.Request) {
+			if asks.Add(1) == 1 {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			send(t, " two", true)(w, r)
+		},
+		"/p/3": send(t, " three", true),
+	})
+	got, done := o.fetching(context.Background(), t, 3)
+	if err := result(t, done); err != nil || got.String() != "one two three" {
+		t.Fatalf("pages with one tried again gave %v and %q", err, got.String())
+	}
+	count := map[string]int{}
+	for _, r := range o.received() {
+		count[r.URL.Path]++
+	}
+	if count["/list"] != 1 || count["/p/1"] != 1 || count["/p/2"] != 2 || count["/p/3"] != 1 {
+		t.Errorf("the server was asked %v, want the failed page twice and every other once", count)
+	}
+}
+
+// A server that asks a wait with Retry-After is waited that long; one that
+// asks past the most owatch waits ends the trying at once, saying so.
+func TestRetryAfterIsWaited(t *testing.T) {
+	var asks atomic.Int64
+	o := serve(t, map[string]http.HandlerFunc{
+		"/throttled": func(w http.ResponseWriter, r *http.Request) {
+			if asks.Add(1) == 1 {
+				w.Header().Set("Retry-After", "3")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			send(t, datasettest.Content, true)(w, r)
+		},
+		"/away": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", strconv.Itoa(int((maxRetryWait+time.Second)/time.Second)))
+			w.WriteHeader(http.StatusServiceUnavailable)
+		},
+	})
+	var got datasettest.Buffer
+	if err := fetchDirect(o.client, o.at("/throttled"), &got); err != nil || got.String() != datasettest.Content {
+		t.Errorf("a server asking a wait gave %v and %q", err, got.String())
+	}
+	if waits := o.waited(); !slices.Equal(waits, []time.Duration{3 * time.Second}) {
+		t.Errorf("the client waited %v, want the 3s asked", waits)
+	}
+
+	before := len(o.received())
+	err := fetchDirect(o.client, o.at("/away"), &got)
+	if err == nil || !strings.Contains(err.Error(), "asks to be asked again in 33s") || len(o.received())-before != 1 {
+		t.Errorf("a server asking past the most owatch waits gave %v after %d asks, want one ask naming its wait", err, len(o.received())-before)
+	}
+}
+
+// Retry-After is read as seconds or as an HTTP-date, and as no wait when it
+// is absent, in neither form, or names a time past; seconds too many to hold
+// are the longest wait.
+func TestRetryAfter(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	for value, want := range map[string]time.Duration{
+		"":                              0,
+		"120":                           2 * time.Minute,
+		"0":                             0,
+		"-5":                            0,
+		"soon":                          0,
+		"Mon, 30 Nov 2026 12:00:45 GMT": 45 * time.Second,
+		"Mon, 30 Nov 2026 11:59:00 GMT": 0,
+		"99999999999999999":             math.MaxInt64,
+	} {
+		h := http.Header{}
+		if value != "" {
+			h.Set("Retry-After", value)
+		}
+		if got := retryAfter(h, now); got != want {
+			t.Errorf("Retry-After %q is %s, want %s", value, got, want)
+		}
 	}
 }
 

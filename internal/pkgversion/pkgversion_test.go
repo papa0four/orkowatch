@@ -158,6 +158,29 @@ func TestWindowsReadsOnlyWhatWindowsWrites(t *testing.T) {
 	}
 }
 
+// A build's base is the build at update revision zero, and a build moved onto
+// a base takes the base's first three numbers and the build's revision. Either
+// refuses what Windows does not read as a build.
+func TestWindowsBase(t *testing.T) {
+	if base, err := WindowsBase("10.0.26100.9974"); err != nil || base != "10.0.26100.0" {
+		t.Errorf("the base of 10.0.26100.9974 is %q, %v", base, err)
+	}
+	if moved, err := WindowsOnBase("10.0.26200.7462", "10.0.26100.0"); err != nil || moved != "10.0.26100.7462" {
+		t.Errorf("10.0.26200.7462 on 10.0.26100.0 is %q, %v", moved, err)
+	}
+	for _, build := range []string{"10.0.26100", "10.0.26100.9974 ", "10.0.26100.4294967296"} {
+		if base, err := WindowsBase(build); err == nil {
+			t.Errorf("%q has the base %q", build, base)
+		}
+		if moved, err := WindowsOnBase(build, "10.0.26100.0"); err == nil {
+			t.Errorf("%q was moved onto a base as %q", build, moved)
+		}
+		if moved, err := WindowsOnBase("10.0.26100.9974", build); err == nil {
+			t.Errorf("a build was moved onto %q as %q", build, moved)
+		}
+	}
+}
+
 // No pair of strings makes a comparison panic, and whatever two strings a
 // comparison orders it orders the other way round when they are swapped.
 func FuzzCompare(f *testing.F) {

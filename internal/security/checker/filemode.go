@@ -2,7 +2,22 @@
 
 package checker
 
-import "io/fs"
+import (
+	"io/fs"
+	"strings"
+)
+
+// triad is how ls writes one class's permissions: read, write, and execute.
+const triad = "rwx"
+
+// The classes a mode's permissions are given to, in the order ls writes
+// their triads, and classes, how many there are.
+const (
+	ownerClass = iota
+	groupClass
+	otherClass
+	classes
+)
 
 // formatMode renders mode the way ls does: a type character followed by nine
 // permission characters, with the setuid, setgid and sticky bits shown in the
@@ -11,7 +26,8 @@ import "io/fs"
 // binary as "urwxr-xr-x" where an operator reading a security report expects
 // "-rwsr-xr-x".
 func formatMode(mode fs.FileMode) string {
-	out := []byte("----------")
+	permChars := strings.Repeat(triad, classes)
+	out := []byte(strings.Repeat("-", 1+len(permChars)))
 
 	switch {
 	case mode&fs.ModeDir != 0:
@@ -20,7 +36,6 @@ func formatMode(mode fs.FileMode) string {
 		out[0] = 'l'
 	}
 
-	const permChars = "rwxrwxrwx"
 	perm := mode.Perm()
 	for i := range permChars {
 		if perm&(1<<(len(permChars)-1-i)) != 0 {
@@ -29,24 +44,27 @@ func formatMode(mode fs.FileMode) string {
 	}
 
 	special := []struct {
-		pos   int
+		class int
 		bit   fs.FileMode
 		withX byte
 		noX   byte
 	}{
-		{3, fs.ModeSetuid, 's', 'S'},
-		{6, fs.ModeSetgid, 's', 'S'},
-		{9, fs.ModeSticky, 't', 'T'},
+		{ownerClass, fs.ModeSetuid, 's', 'S'},
+		{groupClass, fs.ModeSetgid, 's', 'S'},
+		{otherClass, fs.ModeSticky, 't', 'T'},
 	}
 	for _, sp := range special {
 		if mode&sp.bit == 0 {
 			continue
 		}
-		if out[sp.pos] == 'x' {
-			out[sp.pos] = sp.withX
+		// The class's execute character follows the type character and
+		// every triad up to its own.
+		pos := (sp.class + 1) * len(triad)
+		if out[pos] == 'x' {
+			out[pos] = sp.withX
 			continue
 		}
-		out[sp.pos] = sp.noX
+		out[pos] = sp.noX
 	}
 
 	return string(out)

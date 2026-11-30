@@ -24,6 +24,30 @@ import (
 // step is the size of one level of a metric in a severity distance.
 const step = 0.1
 
+// The equivalence classes of a MacroVector, by their place in its key, and how
+// many there are.
+const (
+	atEQ1 = iota
+	atEQ2
+	atEQ3
+	atEQ4
+	atEQ5
+	atEQ6
+	classes
+)
+
+// classLevels holds a level for each equivalence class, indexed by its place.
+type classLevels [classes]int
+
+// lowerIn is the step to the next lower MacroVector in each class named.
+func lowerIn(at ...int) classLevels {
+	var delta classLevels
+	for _, i := range at {
+		delta[i] = 1
+	}
+	return delta
+}
+
 // levels gives each metric value its position on the metric's severity scale:
 // 0 is the most severe. A severity distance is the difference of two positions.
 var levels = map[string]map[string]float64{
@@ -109,7 +133,7 @@ var (
 // where the calculator gives 5.3 and 5.1. Neither difference is a fault in the
 // port, which reproduces the calculator exactly; see v4_test.go for the evidence.
 func (v Vector) Score() float64 {
-	return math.Floor(v.raw()*10+0.5) / 10
+	return math.Floor(v.raw()*cvss.Tenths+0.5) / cvss.Tenths
 }
 
 // raw is the score before it is rounded to one decimal place. It is separate so
@@ -130,25 +154,25 @@ func (v Vector) raw() float64 {
 	macro := v.macroVector()
 	value := lookupScore(macro)
 
-	eq := [6]int{}
+	var eq classLevels
 	for i := range eq {
 		eq[i] = int(macro[i] - '0')
 	}
 
 	// The score of the next lower MacroVector of each equivalence class, or NaN
 	// where there is none.
-	next := func(delta [6]int) float64 {
+	next := func(delta classLevels) float64 {
 		var key strings.Builder
 		for i, level := range eq {
 			fmt.Fprintf(&key, "%d", level+delta[i])
 		}
 		return lookupScore(key.String())
 	}
-	lower1 := next([6]int{1, 0, 0, 0, 0, 0})
-	lower2 := next([6]int{0, 1, 0, 0, 0, 0})
+	lower1 := next(lowerIn(atEQ1))
+	lower2 := next(lowerIn(atEQ2))
 	lower36 := v.lowerEQ3EQ6(eq, next)
-	lower4 := next([6]int{0, 0, 0, 1, 0, 0})
-	lower5 := next([6]int{0, 0, 0, 0, 1, 0})
+	lower4 := next(lowerIn(atEQ4))
+	lower5 := next(lowerIn(atEQ5))
 
 	d := v.severityDistance(eq)
 
@@ -157,10 +181,10 @@ func (v Vector) raw() float64 {
 	current36 := d["VC"] + d["VI"] + d["VA"] + d["CR"] + d["IR"] + d["AR"]
 	current4 := d["SC"] + d["SI"] + d["SA"]
 
-	depth1 := maxSeverityEQ1[eq[0]] * step
-	depth2 := maxSeverityEQ2[eq[1]] * step
-	depth36 := maxSeverityEQ3EQ6[eq[2]][eq[5]] * step
-	depth4 := maxSeverityEQ4[eq[3]] * step
+	depth1 := maxSeverityEQ1[eq[atEQ1]] * step
+	depth2 := maxSeverityEQ2[eq[atEQ2]] * step
+	depth36 := maxSeverityEQ3EQ6[eq[atEQ3]][eq[atEQ6]] * step
+	depth4 := maxSeverityEQ4[eq[atEQ4]] * step
 
 	// The mean, over the equivalence classes that have a lower MacroVector, of the
 	// share of the available score difference the vector sits below its highest
@@ -187,7 +211,7 @@ func (v Vector) raw() float64 {
 		mean = sum / float64(existing)
 	}
 	value -= mean
-	return math.Min(math.Max(value, 0), 10)
+	return math.Min(math.Max(value, 0), cvss.MaxScore)
 }
 
 // lookupScore is the score FIRST's table gives a MacroVector, or NaN when no
@@ -203,21 +227,21 @@ func lookupScore(macro string) float64 {
 // EQ6, which are not independent. From 00 two lower ones exist, and the higher
 // of the two is taken; a comparison with a missing one is false, so a missing
 // one on the left loses and a missing one on the right is what is taken.
-func (v Vector) lowerEQ3EQ6(eq [6]int, next func([6]int) float64) float64 {
+func (v Vector) lowerEQ3EQ6(eq classLevels, next func(classLevels) float64) float64 {
 	switch {
-	case eq[2] == 1 && eq[5] == 1, eq[2] == 0 && eq[5] == 1:
-		return next([6]int{0, 0, 1, 0, 0, 0})
-	case eq[2] == 1 && eq[5] == 0:
-		return next([6]int{0, 0, 0, 0, 0, 1})
-	case eq[2] == 0 && eq[5] == 0:
-		left := next([6]int{0, 0, 0, 0, 0, 1})
-		right := next([6]int{0, 0, 1, 0, 0, 0})
+	case eq[atEQ3] == 1 && eq[atEQ6] == 1, eq[atEQ3] == 0 && eq[atEQ6] == 1:
+		return next(lowerIn(atEQ3))
+	case eq[atEQ3] == 1 && eq[atEQ6] == 0:
+		return next(lowerIn(atEQ6))
+	case eq[atEQ3] == 0 && eq[atEQ6] == 0:
+		left := next(lowerIn(atEQ6))
+		right := next(lowerIn(atEQ3))
 		if left > right {
 			return left
 		}
 		return right
 	default:
-		return next([6]int{0, 0, 1, 0, 0, 1})
+		return next(lowerIn(atEQ3, atEQ6))
 	}
 }
 
@@ -225,7 +249,7 @@ func (v Vector) lowerEQ3EQ6(eq [6]int, next func([6]int) float64) float64 {
 // severity vector it is measured against: the first of the composed highest
 // severity vectors of its MacroVector that no metric of the vector exceeds. As in
 // the reference, if none qualifies the last one tried is used.
-func (v Vector) severityDistance(eq [6]int) map[string]float64 {
+func (v Vector) severityDistance(eq classLevels) map[string]float64 {
 	var last map[string]float64
 	for _, composed := range composeMaxVectors(eq) {
 		max := parseFragments(composed)
@@ -248,9 +272,9 @@ func (v Vector) severityDistance(eq [6]int) map[string]float64 {
 // composeMaxVectors lists the highest severity vectors of a MacroVector in the
 // order the reference tries them: every combination of the highest severity
 // vectors of its equivalence classes, the first class varying slowest.
-func composeMaxVectors(eq [6]int) []string {
+func composeMaxVectors(eq classLevels) []string {
 	composed := []string{""}
-	for _, group := range [][]string{maxEQ1[eq[0]], maxEQ2[eq[1]], maxEQ3EQ6[eq[2]][eq[5]], maxEQ4[eq[3]], maxEQ5[eq[4]]} {
+	for _, group := range [][]string{maxEQ1[eq[atEQ1]], maxEQ2[eq[atEQ2]], maxEQ3EQ6[eq[atEQ3]][eq[atEQ6]], maxEQ4[eq[atEQ4]], maxEQ5[eq[atEQ5]]} {
 		var next []string
 		for _, head := range composed {
 			for _, fragment := range group {

@@ -3,6 +3,7 @@
 package dataset
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"net/url"
@@ -17,6 +18,12 @@ type Origin struct {
 	// set.
 	URL string
 
+	// MaxBytes, when set, is the most the data at URL may hold, less than
+	// the dataset's origin may serve, as a place of Elsewhere states its
+	// own: a dataset whose places hold the same facts in forms of different
+	// sizes states each.
+	MaxBytes int64
+
 	// Elsewhere are further places of the same thing, tried in order when
 	// the one before answers that it holds nothing there, as a release moved
 	// to an archive does. Any other failure ends the fetch.
@@ -29,7 +36,9 @@ type Origin struct {
 
 	// Pages is set when the data is in pages a listing at URL names, as a
 	// tracker that answers a fixed number of entries a request is read, and
-	// is nil otherwise. An origin has an index or pages, not both.
+	// is nil otherwise. It is also how the data is found at each place of
+	// Elsewhere that states no pages of its own. An origin with an index has
+	// no pages at any place.
 	Pages *Pages
 
 	// RedirectHosts are the hosts, other than those of URL and Elsewhere,
@@ -64,11 +73,17 @@ type Index struct {
 // the listing is then not read, the gate's answer is the data, and its
 // standing is recorded. Otherwise the gate's answer opens the data, before
 // the pages.
+//
+// Accept, when set, is the media type asked for with the gate, the listing,
+// and every page, for a source that answers in more than one form and
+// chooses by the request's Accept header, as Microsoft's CVRF documents
+// answer XML unless asked for JSON.
 type Pages struct {
 	MaxBytes int64
 	MaxPages int
 	List     func(listing io.Reader, at *url.URL) ([]string, error)
 	Gate     *Gate
+	Accept   string
 }
 
 // Gate is an address read before a listing: the most its answer may hold,
@@ -83,10 +98,22 @@ type Gate struct {
 // Place is an address data may be at, and its standing: what holding the data
 // there says of it, as an archive says a release receives no updates, which
 // the manifest of a copy fetched from it records and every report shows. A
-// place with nothing to say has no standing.
+// place with nothing to say has no standing. Pages, when set, is how the data
+// is found in pages there in place of the origin's, as a source that
+// publishes the same facts in another form lists them its own way. MaxBytes,
+// when set, is the most the data there may hold, less than the dataset's
+// origin may serve, as the same facts take less room in one form than
+// another. License and Attribution, when set, are the terms of the data
+// there where they are not the origin's, as a second publication of the same
+// facts is attributed to itself, so no copy credits a source it did not come
+// from.
 type Place struct {
-	URL      string
-	Standing string
+	URL         string
+	Standing    string
+	Pages       *Pages
+	MaxBytes    int64
+	License     string
+	Attribution string
 }
 
 // Location is where an index places the data: its address, the SHA-256 the
@@ -98,15 +125,40 @@ type Location struct {
 }
 
 // Places returns the places the origin names, in the order they are tried:
-// URL, which has no standing, then each of Elsewhere.
+// URL, which has no standing, with the limit the origin states for it, then
+// each of Elsewhere.
 func (o Origin) Places() []Place {
-	return append([]Place{{URL: o.URL}}, o.Elsewhere...)
+	return append([]Place{{URL: o.URL, MaxBytes: o.MaxBytes}}, o.Elsewhere...)
+}
+
+// PagesAt is how the data is found in pages at place: the place's own, or
+// the origin's when it states none.
+func (o Origin) PagesAt(place Place) *Pages {
+	if place.Pages != nil {
+		return place.Pages
+	}
+	return o.Pages
+}
+
+// TermsAt is the license and attribution of the data at place: each the
+// place's own where it states one, and the origin's otherwise.
+func (o Origin) TermsAt(place Place) (license, attribution string) {
+	return cmp.Or(place.License, o.License), cmp.Or(place.Attribution, o.Attribution)
+}
+
+// Limit is the most the data at p may hold for d: what p states, or the most
+// d's origin may serve when it states none.
+func (p Place) Limit(d Dataset) int64 {
+	if p.MaxBytes > 0 {
+		return p.MaxBytes
+	}
+	return FetchLimit(d)
 }
 
 // Hosts returns the hosts a fetch of the data may reach: those of its places
 // and the redirect hosts, in lower case, each once. It refuses an origin with
-// a place that is not an HTTPS address of a host or whose standing a terminal
-// would act on, or that lists an empty redirect host, so a fetch never starts from an origin it could not hold to
+// a place that is not an HTTPS address of a host or whose standing or terms a
+// terminal would act on, or that lists an empty redirect host, so a fetch never starts from an origin it could not hold to
 // its list.
 func (o Origin) Hosts() ([]string, error) {
 	var hosts []string
@@ -119,8 +171,10 @@ func (o Origin) Hosts() ([]string, error) {
 		if err := validSource(place.URL); err != nil {
 			return nil, err
 		}
-		if err := validText("standing", place.Standing); err != nil {
-			return nil, err
+		for name, text := range map[string]string{"standing": place.Standing, "license": place.License, "attribution": place.Attribution} {
+			if err := validText(name, text); err != nil {
+				return nil, err
+			}
 		}
 		u, err := url.Parse(place.URL)
 		if err != nil {

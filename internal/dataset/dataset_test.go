@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
 
@@ -135,6 +136,10 @@ func TestDecodeManifestRefuses(t *testing.T) {
 			t.Errorf("%s: gave %v, want ErrManifest", name, err)
 		}
 	}
+	large := `{"id":"` + strings.Repeat("a", maxManifestBytes) + `"}`
+	if _, err := DecodeManifest(strings.NewReader(large)); err == nil || !strings.Contains(err.Error(), "larger than "+Size(maxManifestBytes)) {
+		t.Errorf("a manifest too large gave %v, want its limit named as sizes are", err)
+	}
 }
 
 // Each way a manifest can misdescribe its dataset is refused.
@@ -178,7 +183,7 @@ type testKeeper struct{ testDataset }
 
 func (testKeeper) FetchMaxBytes() int64 { return 4 << 10 }
 
-func (testKeeper) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, io.Writer) error { return nil }
+func (testKeeper) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, Place, io.Writer) error { return nil }
 
 // A dataset's fetch limit is its own limit unless it keeps less than its
 // origin serves, and then the limit it states for the origin's file.
@@ -224,20 +229,19 @@ func TestValidateTheFetchedFile(t *testing.T) {
 // rather than taken from the constants, so a change to either is a change
 // this test sees.
 func TestStateAt(t *testing.T) {
-	const day = 24 * time.Hour
 	fetched := now
 	for _, tt := range []struct {
 		age  time.Duration
 		want State
 	}{
 		{0, StateCurrent},
-		{6 * day, StateCurrent},
-		{7 * day, StateCurrent},
-		{7*day + time.Second, StateOutOfSync},
-		{13 * day, StateOutOfSync},
-		{14 * day, StateOutOfSync},
-		{14*day + time.Second, StateStale},
-		{30 * day, StateStale},
+		{6 * duration.Day, StateCurrent},
+		{7 * duration.Day, StateCurrent},
+		{7*duration.Day + time.Second, StateOutOfSync},
+		{13 * duration.Day, StateOutOfSync},
+		{14 * duration.Day, StateOutOfSync},
+		{14*duration.Day + time.Second, StateStale},
+		{30 * duration.Day, StateStale},
 	} {
 		if got := StateAt(fetched, fetched.Add(tt.age)); got != tt.want {
 			t.Errorf("at %v after the fetch the state is %q, want %q", tt.age, got, tt.want)
@@ -274,11 +278,34 @@ func TestOriginHosts(t *testing.T) {
 func TestOriginPlaces(t *testing.T) {
 	o := Origin{URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://Archive.example/k", Standing: "archived"}, {URL: "https://data.example/old/k"}}}
 	if got := o.Places(); len(got) != 3 || got[0] != (Place{URL: o.URL}) || got[1] != o.Elsewhere[0] || got[2] != o.Elsewhere[1] {
-		t.Errorf("places %q", got)
+		t.Errorf("places %+v", got)
 	}
 	hosts, err := o.Hosts()
 	if err != nil || len(hosts) != 2 || hosts[0] != "data.example" || hosts[1] != "archive.example" {
 		t.Errorf("hosts %q, %v", hosts, err)
+	}
+	o.MaxBytes = 512
+	if got := o.Places(); got[0] != (Place{URL: o.URL, MaxBytes: 512}) || got[0].Limit(testDataset{}) != 512 || got[1] != o.Elsewhere[0] {
+		t.Errorf("with a limit for its own place, places %+v", got)
+	}
+}
+
+// The terms of the data at a place are the place's own where it states them,
+// each apart, and the origin's otherwise; a place's terms that a terminal
+// would act on are refused as its standing is.
+func TestTermsAtAPlace(t *testing.T) {
+	o := Origin{URL: "https://data.example/k", License: "CC0 1.0", Attribution: "The source",
+		Elsewhere: []Place{{URL: "https://other.example/k", Attribution: "The other publication"}}}
+	places := o.Places()
+	if license, attribution := o.TermsAt(places[0]); license != "CC0 1.0" || attribution != "The source" {
+		t.Errorf("the origin's own place has %q, %q", license, attribution)
+	}
+	if license, attribution := o.TermsAt(places[1]); license != "CC0 1.0" || attribution != "The other publication" {
+		t.Errorf("a place stating its attribution has %q, %q", license, attribution)
+	}
+	o.Elsewhere[0].Attribution = "The other\x1b[2J"
+	if _, err := o.Hosts(); err == nil {
+		t.Error("a place's attribution holding an escape was taken")
 	}
 }
 

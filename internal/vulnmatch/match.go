@@ -68,12 +68,13 @@ type pairKey struct {
 
 // pair is what every record naming one vulnerability and one unit said.
 type pair struct {
-	judgments []judgment
-	fixes     []string
-	records   []string
-	severity  []vulnrecord.Score
-	ratings   []string
-	err       string
+	judgments  []judgment
+	fixes      []string
+	records    []string
+	advisories []Advisory
+	severity   []vulnrecord.Score
+	ratings    []string
+	err        string
 }
 
 // New returns a matcher of the packages in entries that manager installed,
@@ -167,15 +168,23 @@ func (m *Matcher) Add(r vulnrecord.Record) error {
 }
 
 // note records what r said of the pair through its package a: the record,
-// and its judgment, fixed versions, and scores, or that the versions could
-// not be compared.
+// with what it states of it as its own, and its judgment, fixed versions,
+// and scores, or that the versions could not be compared.
 func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err error) {
 	if !slices.Contains(p.records, r.ID) {
 		p.records = append(p.records, r.ID)
+		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: severityOf(r.Scores, ratingOf(r))})
 	}
 	if err != nil {
 		p.err = cmp.Or(p.err, err.Error())
 		return
+	}
+	own := &p.advisories[slices.Index(p.records, r.ID)]
+	own.Fixed = appendNew(own.Fixed, fixedIn(a.Ranges)...)
+	for _, s := range r.Scores {
+		if !slices.Contains(own.Scores, s) {
+			own.Scores = append(own.Scores, s)
+		}
 	}
 	p.judgments = append(p.judgments, j)
 	p.fixes = appendNew(p.fixes, fixedIn(a.Ranges)...)
@@ -187,6 +196,14 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 			p.severity = append(p.severity, s)
 		}
 	}
+}
+
+// ratingOf is r's rating as severityOf reads ratings, or none.
+func ratingOf(r vulnrecord.Record) []string {
+	if r.Rating == "" {
+		return nil
+	}
+	return []string{r.Rating}
 }
 
 // pair returns the pair of key, made when it is new.
@@ -343,9 +360,9 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 		if !ok || fixed {
 			return Vulnerability{}, false, nil
 		}
-		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records}, true, nil
+		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: p.advisories}, true, nil
 	}
-	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records}
+	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: p.advisories}
 	if len(above) > 0 {
 		lowest, err := m.lowest(above)
 		if err != nil {

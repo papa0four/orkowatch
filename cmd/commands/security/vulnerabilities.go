@@ -125,6 +125,26 @@ func alsoText(v vulnmatch.View) string {
 	return safeLines(strings.Join(lines, "\n"))
 }
 
+// advisoryLines is each record that names found on a line of its own, with
+// what it states: its rating, the fixed versions it gives, and its address.
+func advisoryLines(found vulnmatch.Vulnerability) string {
+	lines := make([]string, 0, len(found.Advisories))
+	for _, a := range found.Advisories {
+		parts := []string{a.ID}
+		if a.Severity.Label != "" {
+			parts = append(parts, a.Severity.Label)
+		}
+		if len(a.Fixed) > 0 {
+			parts = append(parts, "fixed in "+strings.Join(a.Fixed, ", "))
+		}
+		if a.Address != "" {
+			parts = append(parts, a.Address)
+		}
+		lines = append(lines, strings.Join(parts, "  "))
+	}
+	return safeLines(strings.Join(lines, "\n"))
+}
+
 // matchedAgainst names the dataset a match was made against, its release, its
 // date, and its state, on one line.
 func matchedAgainst(v vulnmatch.View) string {
@@ -141,12 +161,12 @@ type matchData struct {
 	banded                                  bool
 }
 
-// / fields are what a record of found shows of the match as a whole: the
-// records that name found, the datasets it was matched against, and the
-// catalog and scores it was marked and scored from.
+// fields are what a record of found shows of the match as a whole: the
+// records that name found, each with what it states, the datasets it was
+// matched against, and the catalog and scores it was marked and scored from.
 func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 	fields := []tui.SummaryLine{
-		{Label: "records", Value: safeLines(strings.Join(found.Records, ", "))},
+		{Label: "records", Value: advisoryLines(found)},
 		{Label: "matched against", Value: data.against},
 	}
 	for _, f := range []tui.SummaryLine{

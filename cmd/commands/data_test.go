@@ -19,6 +19,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
+	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/notices"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/tui"
@@ -235,7 +236,7 @@ func TestDataRefusesAnOpenStore(t *testing.T) {
 // first; its text is the store's own text.
 func TestDataStatusReport(t *testing.T) {
 	d, s := testData(t, false, "")
-	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "wanted"}, datasettest.Content, dataNow.Add(-8*24*time.Hour), nil)
+	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "wanted"}, datasettest.Content, dataNow.Add(-8*duration.Day), nil)
 	dir := t.TempDir()
 
 	for _, format := range []string{"json", "yaml"} {
@@ -341,8 +342,9 @@ func TestDataHelpNamesEveryDataset(t *testing.T) {
 	}
 }
 
-// The help of owatch data refresh and the notices state how many pages of a
-// source are asked for at a time, the number a fetch holds to.
+// The help of owatch data refresh, and the notices for each place fetched in
+// pages, state how many pages are asked for at a time, the number a fetch
+// holds to.
 func TestTextsStateThePagesAtATime(t *testing.T) {
 	refresh, _, err := dataCommand(&dataCmd{}).Find([]string{"refresh"})
 	if err != nil {
@@ -351,8 +353,19 @@ func TestTextsStateThePagesAtATime(t *testing.T) {
 	if !strings.Contains(refresh.Long, "fetched up to four pages at a time") {
 		t.Error("the help of owatch data refresh does not say pages are fetched up to four at a time")
 	}
-	if n := strings.Count(notices.Text(), "at most four requests at a time"); n != 2 {
-		t.Errorf("the notices say at most four requests at a time of %d sources, want the 2 fetched in pages", n)
+	paged := 0
+	for _, k := range held.Known() {
+		if at := slices.IndexFunc(matchedHosts, k.AppliesTo); at >= 0 {
+			origin := k.Origin(matchedHosts[at])
+			for _, place := range origin.Places() {
+				if origin.PagesAt(place) != nil {
+					paged++
+				}
+			}
+		}
+	}
+	if n := strings.Count(notices.Text(), "at most four requests at a time"); n != paged {
+		t.Errorf("the notices say at most four requests at a time of %d places, want the %d fetched in pages", n, paged)
 	}
 }
 

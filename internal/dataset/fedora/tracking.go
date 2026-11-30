@@ -267,7 +267,7 @@ func list(r io.Reader, _ *url.URL) ([]string, error) {
 // names no CVE, or has been closed since it was listed, is left out. A page
 // that holds an error, or a bug that is not public, refuses the pages, so
 // nothing is kept from them.
-func (t TrackingBugs) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, kept io.Writer) error {
+func (t TrackingBugs) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
 	release, err := t.Release(host)
 	if err != nil {
 		return err

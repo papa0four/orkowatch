@@ -40,7 +40,7 @@ const (
 type fetcher interface {
 	Locate(ctx context.Context, d dataset.Dataset, host *osfingerprint.OSInfo) (fetch.Source, error)
 	TimeLimit(size int64) time.Duration
-	Fetch(ctx context.Context, d dataset.Dataset, src fetch.Source, w io.Writer) error
+	Fetch(ctx context.Context, d dataset.Dataset, src fetch.Source, scratch string, w dataset.Sink) error
 }
 
 // newFetcher returns the fetcher that connects to the datasets' origins.
@@ -267,13 +267,16 @@ func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo) (
 	for _, w := range wanted {
 		src, err := f.Locate(ctx, w, host)
 		p := planned{dataset: w, source: src, missed: err, address: src.URL, size: src.Size, stated: src.Stated && err == nil}
-		if err != nil {
-			p.address = w.Origin(host).URL
-		}
 		if !p.stated {
 			// The server did not say, so the most its file may hold is
-			// what a fetch could read.
-			p.size = dataset.FetchLimit(w)
+			// what a fetch could read: what its place may serve.
+			p.size = src.Limit
+		}
+		if err != nil {
+			// It could not be located, so it is planned by its origin's
+			// own place: that address, and the most it may serve.
+			own := w.Origin(host).Places()[0]
+			p.address, p.size = own.URL, own.Limit(w)
 		}
 		p.allowed = f.TimeLimit(p.size)
 		plan.datasets = append(plan.datasets, p)
@@ -293,7 +296,7 @@ func (p refreshPlan) fetch(ctx context.Context, dest store.Store, chosen []plann
 		datasets[i] = chosen[i].dataset
 		found[chosen[i].dataset.ID()] = &chosen[i]
 	}
-	from := func(ctx context.Context, d dataset.Dataset, w io.Writer) (dataset.Place, error) {
+	from := func(ctx context.Context, d dataset.Dataset, scratch string, w dataset.Sink) (dataset.Place, error) {
 		c := found[d.ID()]
 		if c.missed != nil {
 			src, err := p.f.Locate(ctx, d, p.host)
@@ -302,7 +305,7 @@ func (p refreshPlan) fetch(ctx context.Context, dest store.Store, chosen []plann
 			}
 			c.source, c.missed = src, nil
 		}
-		return dataset.Place{URL: c.source.URL, Standing: c.source.Standing}, p.f.Fetch(ctx, d, c.source, w)
+		return dataset.Place{URL: c.source.URL, Standing: c.source.Standing, License: c.source.License, Attribution: c.source.Attribution}, p.f.Fetch(ctx, d, c.source, scratch, w)
 	}
 	return dest.Reporting(progress).Refresh(ctx, from, datasets, p.host, now)
 }

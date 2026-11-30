@@ -51,7 +51,7 @@ func pagesOf(t *testing.T, pages ...[]bug) []byte {
 // keptBugs is what Keep keeps of fetched for Fedora 44.
 func keptBugs(fetched []byte) ([]byte, error) {
 	var kept bytes.Buffer
-	err := TrackingBugs{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), f44, &kept)
+	err := TrackingBugs{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), f44, TrackingBugs{}.Origin(f44).Places()[0], &kept)
 	return kept.Bytes(), err
 }
 
@@ -320,7 +320,7 @@ func TestActiveVersion(t *testing.T) {
 func TestKeepsNoneOnAnInactiveRelease(t *testing.T) {
 	var kept bytes.Buffer
 	fetched := []byte(versionsOf)
-	if err := (TrackingBugs{}).Keep(bytes.NewReader(fetched), int64(len(fetched)), f42, &kept); err != nil {
+	if err := (TrackingBugs{}).Keep(bytes.NewReader(fetched), int64(len(fetched)), f42, TrackingBugs{}.Origin(f42).Places()[0], &kept); err != nil {
 		t.Fatal(err)
 	}
 	given := 0
@@ -330,7 +330,7 @@ func TestKeepsNoneOnAnInactiveRelease(t *testing.T) {
 	}
 	withPages := pagesOf(t, []bug{testBug(301, "rawhide", "CVE-2026-3001 a: b [fedora-all]", "a")})
 	kept.Reset()
-	if err := (TrackingBugs{}).Keep(bytes.NewReader(withPages), int64(len(withPages)), f42, &kept); err == nil || !strings.Contains(err.Error(), "pages follow the answer that Fedora 42 is not an active version") {
+	if err := (TrackingBugs{}).Keep(bytes.NewReader(withPages), int64(len(withPages)), f42, TrackingBugs{}.Origin(f42).Places()[0], &kept); err == nil || !strings.Contains(err.Error(), "pages follow the answer that Fedora 42 is not an active version") {
 		t.Errorf("pages after an inactive answer gave %v", err)
 	}
 }

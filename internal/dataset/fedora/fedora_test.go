@@ -80,7 +80,7 @@ func compressed(t *testing.T, document string) []byte {
 // keptOf is what Keep keeps for host of fetched, a file as Fedora serves it.
 func keptOf(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	var kept bytes.Buffer
-	err := Updates{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, &kept)
+	err := Updates{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, Updates{}.Origin(host).Places()[0], &kept)
 	return kept.Bytes(), err
 }
 

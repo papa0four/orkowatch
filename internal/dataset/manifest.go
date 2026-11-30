@@ -65,7 +65,7 @@ func DecodeManifest(r io.Reader) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("read manifest: %w", err)
 	}
 	if len(data) > maxManifestBytes {
-		return Manifest{}, refuse("larger than %d KiB", maxManifestBytes>>10)
+		return Manifest{}, refuse("larger than %s", Size(maxManifestBytes))
 	}
 
 	var m Manifest

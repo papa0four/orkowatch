@@ -1,0 +1,55 @@
+{
+ "about": "CVSS v4.0 vectors scored on 2026-11-30 by FIRST's reference calculator, https://github.com/FIRSTdotorg/cvss-v4-calculator at commit c5b0d409ae9f57c44264c6ce5f27d89298e1d32a, through its own macroVector and cvss_score functions. Each vector rates below High every Security Requirement whose impact is High, which puts its EQ6 at 1 with its EQ3 at 0 or 1; neither FIRST's Examples page nor the NVD sample holds a vector of that kind.",
+ "entries": [
+  {
+   "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N/CR:L/IR:L",
+   "macroVector": "000201",
+   "score": 8.9
+  },
+  {
+   "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/CR:M/IR:M/AR:L",
+   "macroVector": "000201",
+   "score": 9.0
+  },
+  {
+   "vector": "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/CR:L/IR:L/AR:L",
+   "macroVector": "100101",
+   "score": 8.6
+  },
+  {
+   "vector": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:P/VC:H/VI:H/VA:L/SC:L/SI:N/SA:N/E:P/CR:M/IR:L",
+   "macroVector": "110211",
+   "score": 5.7
+  },
+  {
+   "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:L/VA:L/SC:N/SI:N/SA:N/CR:L",
+   "macroVector": "001201",
+   "score": 8.0
+  },
+  {
+   "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:L/VI:H/VA:N/SC:N/SI:N/SA:N/IR:M",
+   "macroVector": "101201",
+   "score": 5.7
+  },
+  {
+   "vector": "CVSS:4.0/AV:A/AC:L/AT:N/PR:N/UI:N/VC:N/VI:L/VA:H/SC:H/SI:L/SA:N/AR:L",
+   "macroVector": "101101",
+   "score": 7.3
+  },
+  {
+   "vector": "CVSS:4.0/AV:L/AC:H/AT:N/PR:H/UI:A/VC:H/VI:N/VA:H/SC:N/SI:N/SA:H/E:U/CR:L/AR:M",
+   "macroVector": "211121",
+   "score": 0.6
+  },
+  {
+   "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:A/CR:L/IR:L/AR:L",
+   "macroVector": "000201",
+   "score": 8.9
+  },
+  {
+   "vector": "CVSS:4.0/AV:P/AC:L/AT:P/PR:L/UI:P/VC:H/VI:L/VA:N/SC:L/SI:L/SA:L/CR:M",
+   "macroVector": "211201",
+   "score": 1.8
+  }
+ ]
+}

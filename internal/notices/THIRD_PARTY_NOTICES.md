@@ -393,8 +393,10 @@ Every report that reads the bugs states owatch's own attribution of them: "Fedor
 
 ## Microsoft Security Update Guide
 
-What owatch reads: the rows of Microsoft's Security Update Guide for one Windows product, at https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct, which `owatch data refresh` asks for on a Windows host, or for one named with `--for`, at most four requests at a time and for that host's product alone. owatch keeps facts of each vulnerability alone: its CVE or advisory identifier, its dates, severity, impact, and CVSS vector, and each update that fixes it by its KB, its article's address, and its fixed build. owatch does not carry the guide's data; its tests carry rows written for them in the guide's form, and no copy of Microsoft's.
+What owatch reads: the rows of Microsoft's Security Update Guide for one Windows product, at https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct, which `owatch data refresh` asks for on a Windows host, or for one named with `--for`, at most four requests at a time and for that host's product alone. When that address answers that it is gone, `owatch data refresh` reads Microsoft's monthly CVRF documents in its place: the listing at https://api.msrc.microsoft.com/cvrf/v3.0/updates and every document it names, at most four requests at a time, and keeps the same facts of the host's product from them. owatch keeps facts of each vulnerability alone: its CVE or advisory identifier, its dates, severity, impact, and CVSS vector, and each update that fixes it by its KB, its article's address, and its fixed build. owatch does not carry the guide's data; its tests carry rows and documents written for them in the guide's and the documents' forms, and no copy of Microsoft's.
 
-No license states the terms of the guide's data.
+No license states the terms of the guide's data or the documents'.
 
 Every report that reads the data states owatch's own attribution of it: "Microsoft Security Update Guide, https://msrc.microsoft.com/update-guide".
+
+Every report that reads data fetched from the documents states instead: "Microsoft Security Response Center, monthly CVRF documents, https://api.msrc.microsoft.com/cvrf/v3.0/updates".

@@ -86,11 +86,11 @@ func ipfwLoaded() bool {
 // by its rules: with none, every packet passes.
 func parsePfState(output []byte) firewallState {
 	for _, line := range strings.Split(string(output), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || fields[0] != "Status:" {
+		status, ok := after(line, "Status:")
+		if !ok || len(status) == 0 {
 			continue
 		}
-		switch fields[1] {
+		switch status[0] {
 		case "Enabled":
 			return firewallEnabled
 		case "Disabled":

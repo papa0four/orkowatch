@@ -3,11 +3,15 @@
 package store
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/papa0four/orkowatch/internal/dataset"
 )
 
 // recorded is a Progress that writes down what it is told, one line an event,
@@ -50,7 +54,7 @@ func eventsMatch(events []string, pattern string) bool {
 func TestRefreshReportsEachStep(t *testing.T) {
 	s, _ := stores(t)
 	p := &recorded{}
-	fetch, _ := serving(content, errBrief{})
+	fetch, _ := serving(content, errPassing)
 	if o := refresh(t, s.Reporting(p), fetch); o.Result != Installed {
 		t.Fatalf("outcome %+v", o)
 	}
@@ -61,6 +65,38 @@ func TestRefreshReportsEachStep(t *testing.T) {
 	}
 	if p.received != int64(len(content)) {
 		t.Errorf("the download was reported at %d bytes, want %d", p.received, len(content))
+	}
+}
+
+// A download the fetch restarts begins its next attempt within the step, its
+// progress told the attempt and counted from nothing, and what is installed
+// is what the last attempt wrote, its checksum and size that attempt's alone.
+func TestARestartedDownloadIsCountedAgain(t *testing.T) {
+	s, _ := stores(t)
+	p := &recorded{}
+	fetch := func(_ context.Context, d dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
+		if _, err := io.WriteString(w, content[:len(content)/2]); err != nil {
+			return dataset.Place{}, err
+		}
+		if err := w.Restart(); err != nil {
+			return dataset.Place{}, err
+		}
+		_, err := io.WriteString(w, content)
+		return dataset.Place{URL: d.Origin(nil).URL}, err
+	}
+	if o := refresh(t, s.Reporting(p), fetch); o.Result != Installed {
+		t.Fatalf("outcome %+v", o)
+	}
+	want := "wanted began download 1\nwanted began download 2\nwanted ended download ok\n" +
+		"wanted began check 1\nwanted ended check ok\n" + tried("install")
+	if !eventsMatch(p.events, want) {
+		t.Errorf("events\n%s\ndo not match\n%s", strings.Join(p.events, "\n"), want)
+	}
+	if p.received != int64(len(content)) {
+		t.Errorf("the download was reported at %d bytes, want %d", p.received, len(content))
+	}
+	if row := rowOf(t, s, []dataset.Dataset{served}, "wanted"); row.Size != int64(len(content)) || row.Attention != "" {
+		t.Errorf("row %+v, want the data of the last attempt alone", row)
 	}
 }
 
