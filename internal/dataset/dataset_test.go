@@ -136,6 +136,10 @@ func TestDecodeManifestRefuses(t *testing.T) {
 			t.Errorf("%s: gave %v, want ErrManifest", name, err)
 		}
 	}
+	large := `{"id":"` + strings.Repeat("a", maxManifestBytes) + `"}`
+	if _, err := DecodeManifest(strings.NewReader(large)); err == nil || !strings.Contains(err.Error(), "larger than "+Size(maxManifestBytes)) {
+		t.Errorf("a manifest too large gave %v, want its limit named as sizes are", err)
+	}
 }
 
 // Each way a manifest can misdescribe its dataset is refused.
