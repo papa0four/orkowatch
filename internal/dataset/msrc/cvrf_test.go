@@ -548,3 +548,33 @@ func TestAVulnerabilityANewerDocumentNamesElsewhereIsLeftOut(t *testing.T) {
 	}
 }
 
+// An update's article is read in either form Microsoft writes it: of type
+// remedyArticle named by its subtype, or of type remedyArticleDescribed with
+// no subtype named by its description. An update given both keeps the first
+// form's.
+func TestAnArticleIsReadInEitherForm(t *testing.T) {
+	const pid = "21946"
+	r := "2026-11-10T08:00:00"
+	described := func(kb, url string) map[string]any {
+		return map[string]any{"Description": map[string]string{"Value": kb}, "URL": url, "ProductID": []string{pid}, "Type": remedyArticleDescribed}
+	}
+	second := testVuln("CVE-2026-6001", r, "Important", "Spoofing", vector, pid, testFix{"5070601", "10.0.26300.10075", "Security Update", false})
+	second["Remediations"] = append(second["Remediations"].([]map[string]any), described("5070601", "https://support.microsoft.com/help/5070601"))
+	both := testVuln("CVE-2026-6002", r, "Important", "Spoofing", vector, pid, testFix{"5070602", "10.0.26300.10075", "Security Update", true})
+	both["Remediations"] = append(both["Remediations"].([]map[string]any), described("5070602", "https://support.microsoft.com/help/other"))
+	fetched := documentsOf(t, testDoc{id: "2026-Nov", released: r, products: map[string]string{pid: product26300}, vulns: []map[string]any{second, both}})
+	out, err := keepDocs(fetched, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, _ := recordsOf(t, out, client)
+	var got []string
+	for _, rec := range records {
+		got = append(got, rec.ID+" "+rec.Advisory)
+	}
+	slices.Sort(got)
+	want := []string{"KB5070601 https://support.microsoft.com/help/5070601", "KB5070602 https://support.microsoft.com/help/5070602"}
+	if !slices.Equal(got, want) {
+		t.Errorf("articles %q, want %q", got, want)
+	}
+}

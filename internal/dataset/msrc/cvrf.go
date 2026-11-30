@@ -44,13 +44,17 @@ const (
 )
 
 // The types of a document's threats and remediations that Keep reads.
-// Microsoft writes an update's article as a remediation of type
-// remedyArticle named by the update's KB.
+// Microsoft writes an update's article in two forms: a remediation of type
+// remedyArticle whose subtype is the update's KB, and one of type
+// remedyArticleDescribed with no subtype whose description is the KB. The
+// 218 documents of 2026-11-30 held 80,786 of the first and 60,707 of the
+// second.
 const (
-	threatImpact    = 0
-	threatSeverity  = 3
-	remedyVendorFix = 2
-	remedyArticle   = 3
+	threatImpact           = 0
+	threatSeverity         = 3
+	remedyVendorFix        = 2
+	remedyArticle          = 3
+	remedyArticleDescribed = 6
 )
 
 // documentLayouts are the forms a document writes a time in: with no zone,
@@ -625,10 +629,20 @@ func only(what string, values []string) (string, error) {
 // article where the document names one, its build moved onto base, and its
 // kind, and how many builds were left out as not four numbers.
 func (v vulnerability) fixes(picked map[string]string, base string) ([]fix, int, error) {
-	articles := map[string]string{}
+	articles, described := map[string]string{}, map[string]string{}
 	for _, r := range v.Remediations {
-		if r.Type == remedyArticle && r.ofAny(picked) {
+		switch {
+		case !r.ofAny(picked):
+		case r.Type == remedyArticle:
 			articles[r.SubType] = r.URL
+		case r.Type == remedyArticleDescribed && r.SubType == "":
+			described[r.Description.Value] = r.URL
+		}
+	}
+	// An update with an article in both forms keeps the first form's.
+	for kb, url := range described {
+		if _, ok := articles[kb]; !ok {
+			articles[kb] = url
 		}
 	}
 	var fixes []fix
