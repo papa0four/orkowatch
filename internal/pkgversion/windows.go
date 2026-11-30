@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 const windowsScheme = "windows"
@@ -43,7 +45,7 @@ func windowsBuild(build string) ([windowsParts]uint64, error) {
 		return numbers, notVersion(windowsScheme, build, "it is not four numbers")
 	}
 	for i, part := range parts {
-		n, err := strconv.ParseUint(part, 10, 32)
+		n, err := strconv.ParseUint(part, radix.Decimal, 32)
 		if err != nil {
 			return numbers, notVersion(windowsScheme, build, "a part is not a 32-bit number in digits")
 		}

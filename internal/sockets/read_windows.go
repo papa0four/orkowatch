@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/papa0four/orkowatch/internal/elevation"
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 const (
@@ -54,8 +55,6 @@ const (
 	// Windows has is 32,767 characters and its terminator.
 	imagePath      = 1024
 	imagePathLimit = 32768
-
-	decimalBase = 10
 
 	// tcpListen is MIB_TCP_STATE_LISTEN.
 	tcpListen = 2
@@ -233,7 +232,7 @@ func word(b []byte) uint32 { return binary.LittleEndian.Uint32(b) }
 func endpoint(ip net.IP, scope uint32, portNumber int) string {
 	host := ip.String()
 	if scope != 0 {
-		host += "%" + strconv.FormatUint(uint64(scope), decimalBase)
+		host += "%" + strconv.FormatUint(uint64(scope), radix.Decimal)
 	}
 	return net.JoinHostPort(host, strconv.Itoa(portNumber))
 }
@@ -242,7 +241,7 @@ func stateName(state uint32) string {
 	if name, ok := tcpStates[state]; ok {
 		return name
 	}
-	return strconv.FormatUint(uint64(state), decimalBase)
+	return strconv.FormatUint(uint64(state), radix.Decimal)
 }
 
 // remoteEnd is the peer of a connected TCP endpoint, empty for one that has

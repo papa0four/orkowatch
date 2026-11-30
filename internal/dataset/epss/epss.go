@@ -18,6 +18,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 const (
@@ -243,10 +244,10 @@ func keyOf(cve string) cveKey {
 	const yearAt, numberAt = len("CVE-"), len("CVE-0000-")
 	k := cveKey{digits: len(cve) - numberAt}
 	for i := yearAt; i < numberAt-1; i++ {
-		k.year = k.year*10 + int(cve[i]-'0')
+		k.year = k.year*radix.Decimal + int(cve[i]-'0')
 	}
 	for i := numberAt; i < len(cve); i++ {
-		k.number = k.number*10 + uint64(cve[i]-'0')
+		k.number = k.number*radix.Decimal + uint64(cve[i]-'0')
 	}
 	return k
 }

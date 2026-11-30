@@ -5,6 +5,8 @@ package pkgversion
 import (
 	"strconv"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 const dpkgScheme = "dpkg"
@@ -70,7 +72,7 @@ func parseDpkg(version string) (dpkgVersion, error) {
 				return v, notVersion(dpkgScheme, version, "its epoch is not a number")
 			}
 		}
-		if _, err := strconv.ParseUint(epoch, decimal, dpkgEpochBits); err != nil {
+		if _, err := strconv.ParseUint(epoch, radix.Decimal, dpkgEpochBits); err != nil {
 			return v, notVersion(dpkgScheme, version, "its epoch is too large")
 		}
 		if after == "" {

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/papa0four/orkowatch/internal/radix"
 	"github.com/papa0four/orkowatch/internal/render"
 )
 
@@ -193,10 +194,8 @@ const (
 	// unitBytes is the step between the units sizes are written in.
 	unitBytes = 1 << 10
 
-	// decimalBase and floatBits describe how a size is written: base-10
-	// digits, from a 64-bit float.
-	decimalBase = 10
-	floatBits   = 64
+	// floatBits is the width of the float a size is written from.
+	floatBits = 64
 )
 
 // WriteText writes v as status prints it: the store, then one line per
@@ -258,7 +257,7 @@ func rowDetail(r Row) string {
 // Size writes a size in bytes in the largest unit that keeps it at least 1.
 func Size(n int64) string {
 	if n < unitBytes {
-		return strconv.FormatInt(n, decimalBase) + " B"
+		return strconv.FormatInt(n, radix.Decimal) + " B"
 	}
 	value, unit := float64(n), 0
 	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
