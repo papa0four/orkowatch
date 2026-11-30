@@ -49,22 +49,22 @@ func ubuntu(version string) (release, error) {
 // alpine is the Alpine release of a version, its major and minor numbers:
 // 3.20.10 is Alpine:v3.20.
 func alpine(version string) (release, error) {
-	parts, err := numbers("Alpine", version, 2)
+	major, minor, err := majorMinorOf("Alpine", version)
 	if err != nil {
 		return release{}, err
 	}
-	return exact(fmt.Sprintf("Alpine:v%d.%d", parts[0], parts[1])), nil
+	return exact(fmt.Sprintf("Alpine:v%d.%d", major, minor)), nil
 }
 
 // major returns the release of a version of the distribution OSV names
 // distribution, its major number: 9.9 is AlmaLinux:9.
 func major(distribution string) func(string) (release, error) {
 	return func(version string) (release, error) {
-		parts, err := numbers(distribution, version, 1)
+		n, err := majorOf(distribution, version)
 		if err != nil {
 			return release{}, err
 		}
-		return exact(fmt.Sprintf("%s:%d", distribution, parts[0])), nil
+		return exact(fmt.Sprintf("%s:%d", distribution, n)), nil
 	}
 }
 
@@ -75,16 +75,16 @@ func major(distribution string) func(string) (release, error) {
 // Extended-support streams are not the release: a host's version does not
 // show them.
 func redHat(version string) (release, error) {
-	parts, err := numbers("Red Hat Enterprise Linux", version, 2)
+	major, minor, err := majorMinorOf("Red Hat Enterprise Linux", version)
 	if err != nil {
 		return release{}, err
 	}
-	streams := fmt.Sprintf("Red Hat:enterprise_linux:%d::", parts[0])
-	if parts[0] < firstOwnReleaseNamed {
+	streams := fmt.Sprintf("Red Hat:enterprise_linux:%d::", major)
+	if major < firstOwnReleaseNamed {
 		name := strings.TrimSuffix(streams, "::")
 		return release{name: name, accepts: func(eco string) bool { return strings.HasPrefix(eco, streams) }}, nil
 	}
-	name := fmt.Sprintf("Red Hat:enterprise_linux:%d.%d", parts[0], parts[1])
+	name := fmt.Sprintf("Red Hat:enterprise_linux:%d.%d", major, minor)
 	return release{name: name, accepts: func(eco string) bool { return eco == name || strings.HasPrefix(eco, streams) }}, nil
 }
 
@@ -93,15 +93,34 @@ func exact(name string) release {
 	return release{name: name, accepts: func(eco string) bool { return eco == name }}
 }
 
-// numbers reads at least want numbers from a dotted version of distribution.
-func numbers(distribution, version string, want int) ([]int, error) {
+// majorOf reads the major number of a dotted version of distribution.
+func majorOf(distribution, version string) (int, error) {
+	parts, err := numbers(distribution, version)
+	if err != nil {
+		return 0, err
+	}
+	return parts[0], nil
+}
+
+// majorMinorOf reads the major and minor numbers of a dotted version of
+// distribution, refusing one that states no minor.
+func majorMinorOf(distribution, version string) (major, minor int, err error) {
+	parts, err := numbers(distribution, version)
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(parts) == 1 {
+		return 0, 0, notRelease(distribution, version)
+	}
+	return parts[0], parts[1], nil
+}
+
+// numbers reads the numbers of a dotted version of distribution.
+func numbers(distribution, version string) ([]int, error) {
 	if !dotted.MatchString(version) {
 		return nil, notRelease(distribution, version)
 	}
 	fields := strings.Split(version, ".")
-	if len(fields) < want {
-		return nil, notRelease(distribution, version)
-	}
 	parts := make([]int, len(fields))
 	for i, f := range fields {
 		n, err := strconv.Atoi(f)
