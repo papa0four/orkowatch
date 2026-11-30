@@ -33,23 +33,30 @@ const (
 	changedPenaltyPower  = 15
 	exploitabilityScale  = 8.22
 	changedScopeFactor   = 1.08
-	maxScore             = 10.0
 
 	// roundScale and roundStep are the integer arithmetic of the
 	// specification's Roundup function, which avoids the floating point
-	// error that rounding a decimal up directly would introduce. tenths turns
-	// the result back into a score with one decimal.
+	// error that rounding a decimal up directly would introduce.
 	roundScale = 100000
 	roundStep  = 10000
-	tenths     = 10.0
+
+	scopeChanged = 'C'
+)
+
+// The bounds, precision, and severity bands of a score, which CVSS v3.1 and
+// v4.0 share.
+const (
+	// MaxScore is the highest score a vector can have.
+	MaxScore = 10.0
+
+	// Tenths scales a score to its one decimal place and back.
+	Tenths = 10.0
 
 	// The score at which each severity band starts, from the specification's
 	// qualitative severity rating scale.
 	mediumFloor   = 4.0
 	highFloor     = 7.0
 	criticalFloor = 9.0
-
-	scopeChanged = 'C'
 )
 
 type (
@@ -181,7 +188,7 @@ func (v Vector) BaseScore() float64 {
 	if changed {
 		total *= changedScopeFactor
 	}
-	return roundUp(math.Min(total, maxScore))
+	return roundUp(math.Min(total, MaxScore))
 }
 
 // roundUp is the specification's Roundup: the smallest number with one decimal
@@ -191,7 +198,7 @@ func roundUp(x float64) float64 {
 	if n%roundStep == 0 {
 		return float64(n) / roundScale
 	}
-	return float64(n/roundStep+1) / tenths
+	return float64(n/roundStep+1) / Tenths
 }
 
 // Band returns the severity a score falls in: NONE for 0.0, LOW below 4.0,

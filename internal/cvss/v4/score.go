@@ -109,7 +109,7 @@ var (
 // where the calculator gives 5.3 and 5.1. Neither difference is a fault in the
 // port, which reproduces the calculator exactly; see v4_test.go for the evidence.
 func (v Vector) Score() float64 {
-	return math.Floor(v.raw()*10+0.5) / 10
+	return math.Floor(v.raw()*cvss.Tenths+0.5) / cvss.Tenths
 }
 
 // raw is the score before it is rounded to one decimal place. It is separate so
@@ -187,7 +187,7 @@ func (v Vector) raw() float64 {
 		mean = sum / float64(existing)
 	}
 	value -= mean
-	return math.Min(math.Max(value, 0), 10)
+	return math.Min(math.Max(value, 0), cvss.MaxScore)
 }
 
 // lookupScore is the score FIRST's table gives a MacroVector, or NaN when no
