@@ -45,9 +45,10 @@ const (
 	maxListing = 64 << 10
 	maxPages   = 64
 
-	// maxFetched bounds the pages together: Windows Server 2019's were
-	// 9.5 MB. maxKept bounds what is kept, compressed, and maxExpanded what
-	// it may expand to: under 100 KB compressed for every product read.
+	// maxFetched bounds the guide's pages together, the most its place may
+	// serve: Windows Server 2019's were 9.5 MB. maxKept bounds what is kept,
+	// compressed, and maxExpanded what it may expand to: under 100 KB
+	// compressed for every product read, from the guide or the documents.
 	maxFetched  = 64 << 20
 	maxKept     = 4 << 20
 	maxExpanded = 64 << 20
@@ -181,8 +182,9 @@ func (Guide) Gives() string { return "matching of the host's Windows build" }
 // MaxBytes is the most what is kept may hold, compressed.
 func (Guide) MaxBytes() int64 { return maxKept }
 
-// FetchMaxBytes is the most the pages may hold together.
-func (Guide) FetchMaxBytes() int64 { return maxFetched }
+// FetchMaxBytes is the most either place may serve: the monthly documents,
+// the larger, since the guide's own place states its own.
+func (Guide) FetchMaxBytes() int64 { return maxDocumentsFetched }
 
 // Manager is the manager of the system the guide's builds name.
 func (Guide) Manager() string { return softwarelist.ManagerWindows }
@@ -211,7 +213,9 @@ func (Guide) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
 }
 
 // Origin is the guide's count of the rows of host's product, which names
-// the pages they are fetched in, pageSize a page. It is no origin at all for
+// the pages they are fetched in, pageSize a page, and then Microsoft's
+// listing of its monthly documents, which names each document, tried when
+// the guide answers that it holds nothing there. It is no origin at all for
 // a host the dataset does not apply to, which a fetch refuses.
 func (Guide) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 	p, err := productOf(host)
@@ -220,8 +224,12 @@ func (Guide) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 	}
 	query := url.Values{"$filter": {p.filter()}, "$top": {"1"}, "$count": {"true"}}
 	return dataset.Origin{
-		URL:         guide + "?" + query.Encode(),
-		Pages:       &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list},
+		URL:      guide + "?" + query.Encode(),
+		MaxBytes: maxFetched,
+		Pages:    &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list},
+		Elsewhere: []dataset.Place{{URL: documentsListing, Standing: documentsStanding, MaxBytes: maxDocumentsFetched,
+			Pages:   &dataset.Pages{MaxBytes: maxDocumentsListing, MaxPages: maxDocuments, List: listDocuments, Accept: "application/json"},
+			License: license, Attribution: documentsAttribution}},
 		License:     license,
 		Attribution: attribution,
 	}

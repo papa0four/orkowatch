@@ -429,6 +429,39 @@ func TestDocumentsKeepRefuses(t *testing.T) {
 	}
 }
 
+// The documents' listing names each document by its address, in the order it
+// gives them; a listing of none, an entry with no address, an address named
+// twice, more documents than the dataset may take, and an answer that is not
+// a listing are refused.
+func TestTheDocumentsListingNamesEachDocument(t *testing.T) {
+	entry := func(id string) string {
+		return fmt.Sprintf(`{"ID":%q,"Alias":%q,"CvrfUrl":"https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/%s"}`, id, id, id)
+	}
+	listing := func(entries ...string) string {
+		return `{"@odata.context":"x","value":[` + strings.Join(entries, ",") + `]}`
+	}
+	pages, err := listDocuments(strings.NewReader(listing(entry("2026-Oct"), entry("1999-Sep"), entry("2026-Nov"))), nil)
+	want := []string{"https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Oct", "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/1999-Sep", "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Nov"}
+	if err != nil || !slices.Equal(pages, want) {
+		t.Errorf("listed %q, %v", pages, err)
+	}
+	many := make([]string, 513)
+	for i := range many {
+		many[i] = entry(fmt.Sprintf("D%d", i))
+	}
+	for name, tt := range map[string]struct{ listing, what string }{
+		"none":             {listing(), "names no document"},
+		"no address":       {listing(`{"ID":"2026-Nov","CvrfUrl":""}`), "gives document 2026-Nov no address"},
+		"an address twice": {listing(entry("2026-Nov"), entry("2026-Nov")), "names https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Nov twice"},
+		"too many":         {listing(many...), "names 513 documents, more than the 512"},
+		"not a listing":    {"<html>", "not Microsoft's listing of its documents"},
+	} {
+		if _, err := listDocuments(strings.NewReader(tt.listing), nil); err == nil || !strings.Contains(err.Error(), tt.what) {
+			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)
+		}
+	}
+}
+
 // matchedWindows is what a match of the Windows host at build finds of
 // kept, as a view.
 func matchedWindows(t *testing.T, kept []byte, build string) vulnmatch.View {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +21,27 @@ import (
 // documentsListing is Microsoft's listing of its monthly CVRF documents,
 // each a month's security updates as Microsoft has revised them since.
 const documentsListing = "https://api.msrc.microsoft.com/cvrf/v3.0/updates"
+
+const (
+	// documentsStanding is what holding data fetched from the monthly
+	// documents says of it, which every report shows.
+	documentsStanding = "fetched from Microsoft's monthly CVRF documents, as the Security Update Guide's address answers that it is gone"
+
+	// documentsAttribution is owatch's attribution of data fetched from the
+	// monthly documents, naming the address it is fetched from.
+	documentsAttribution = "Microsoft Security Response Center, monthly CVRF documents, " + documentsListing
+
+	// maxDocumentsListing bounds the listing, 55 KB of 218 documents on
+	// 2026-11-29, 253 bytes an entry; maxDocuments bounds the documents it
+	// may name, 218 then and 12 more a year.
+	maxDocumentsListing = 256 << 10
+	maxDocuments        = 512
+
+	// maxDocumentsFetched bounds the documents together: 322 MiB on
+	// 2026-11-29, of which the eleven documents of 2026 were 122 MB, as
+	// Microsoft revises recent documents to add products.
+	maxDocumentsFetched = 1 << 30
+)
 
 // The types of a document's threats and remediations that Keep reads.
 // Microsoft writes an update's article as a remediation of type
@@ -133,6 +155,41 @@ func keepDocuments(fetched io.ReaderAt, size int64, p product, w io.Writer) erro
 		return err
 	}
 	return writeKept(w, head, records)
+}
+
+// listDocuments reads Microsoft's listing of its monthly documents for the
+// address of each, in the order it gives them. A listing of none, an entry
+// with no address, an address named twice, and more documents than the
+// dataset may take are refused before any document is asked for.
+func listDocuments(r io.Reader, _ *url.URL) ([]string, error) {
+	var l struct {
+		Value []struct {
+			ID      string `json:"ID"`
+			CvrfURL string `json:"CvrfUrl"`
+		} `json:"value"`
+	}
+	if err := json.NewDecoder(r).Decode(&l); err != nil {
+		return nil, fmt.Errorf("not Microsoft's listing of its documents: %w", err)
+	}
+	switch {
+	case len(l.Value) == 0:
+		return nil, errors.New("the listing names no document")
+	case len(l.Value) > maxDocuments:
+		return nil, fmt.Errorf("the listing names %d documents, more than the %d the dataset may take", len(l.Value), maxDocuments)
+	}
+	seen := map[string]bool{}
+	pages := make([]string, 0, len(l.Value))
+	for _, d := range l.Value {
+		switch {
+		case d.CvrfURL == "":
+			return nil, fmt.Errorf("the listing gives document %s no address", dataset.Printable(d.ID))
+		case seen[d.CvrfURL]:
+			return nil, fmt.Errorf("the listing names %s twice", dataset.Printable(d.CvrfURL))
+		}
+		seen[d.CvrfURL] = true
+		pages = append(pages, d.CvrfURL)
+	}
+	return pages, nil
 }
 
 // eachDocument reads the documents one after another, as a fetch writes

@@ -140,6 +140,15 @@ func TestGuideStatesItself(t *testing.T) {
 	if !strings.Contains(o.License, "No license stated") || !strings.Contains(o.Attribution, "https://msrc.microsoft.com/update-guide") {
 		t.Errorf("terms %q, %q", o.License, o.Attribution)
 	}
+	if o.MaxBytes != 64<<20 || g.FetchMaxBytes() != 1<<30 || len(o.Elsewhere) != 1 {
+		t.Fatalf("the guide's place may hold %d of the %d the dataset may serve, with %d places elsewhere", o.MaxBytes, g.FetchMaxBytes(), len(o.Elsewhere))
+	}
+	if docs := o.Elsewhere[0]; docs.URL != "https://api.msrc.microsoft.com/cvrf/v3.0/updates" || docs.MaxBytes != 1<<30 || docs.Pages == nil ||
+		docs.Pages.MaxBytes != 256<<10 || docs.Pages.MaxPages != 512 || docs.Pages.Accept != "application/json" ||
+		!strings.Contains(docs.Standing, "monthly CVRF documents") || docs.License != o.License ||
+		docs.Attribution != "Microsoft Security Response Center, monthly CVRF documents, https://api.msrc.microsoft.com/cvrf/v3.0/updates" {
+		t.Errorf("the documents' place is %+v", docs)
+	}
 	linux := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64"}
 	if g.AppliesTo(linux) || g.Systems(linux) != nil || g.Origin(linux).URL != "" {
 		t.Error("the guide applies to Linux")

@@ -26,6 +26,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
+	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
@@ -218,6 +219,70 @@ func TestLocatedChecksum(t *testing.T) {
 	var got bytes.Buffer
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); !refused(err, "is not the file its index names") || !strings.Contains(err.Error(), stated) || !strings.Contains(err.Error(), sumOf(datasettest.Content)) {
 		t.Errorf("a file that is not the one its index names gave %v, want it refused for good", err)
+	}
+}
+
+// redirectedGuide is the Windows dataset with the addresses of its two
+// places moved to a test server, its limits and its reading its own.
+type redirectedGuide struct {
+	msrc.Guide
+	from dataset.Origin
+}
+
+func (r redirectedGuide) Origin(*osfingerprint.OSInfo) dataset.Origin { return r.from }
+
+// The Windows dataset's own origin falls back to Microsoft's monthly
+// documents when the guide answers that it is gone: the documents' listing
+// is read, its documents named, its standing, terms, and limit taken, and
+// every request of that place asks for JSON, where the guide's asked for
+// none. A guide that answers otherwise ends the search there.
+func TestTheWindowsDatasetFallsBackToTheDocuments(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64",
+		AdditionalInfo: map[string]string{osfingerprint.InstallationType: "Client"}}
+	guideAnswer := status(http.StatusGone)
+	var listing string
+	o := serve(t, map[string]http.HandlerFunc{
+		"/sug":          func(w http.ResponseWriter, r *http.Request) { guideAnswer(w, r) },
+		"/cvrf/listing": func(w http.ResponseWriter, r *http.Request) { send(t, listing, true)(w, r) },
+		"/cvrf/d/1":     send(t, " one", true),
+		"/cvrf/d/2":     send(t, " two", true),
+	})
+	listing = fmt.Sprintf(`{"value":[{"ID":"2026-Oct","CvrfUrl":"%s/cvrf/d/1"},{"ID":"2026-Nov","CvrfUrl":"%s/cvrf/d/2"}]}`, o.URL, o.URL)
+	from := msrc.Guide{}.Origin(host)
+	from.URL = o.URL + "/sug"
+	from.Elsewhere[0].URL = o.URL + "/cvrf/listing"
+	d := redirectedGuide{from: from}
+
+	src, err := o.client.Locate(context.Background(), d, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	documents := msrc.Guide{}.Origin(host).Elsewhere[0]
+	if src.URL != o.URL+"/cvrf/listing" || src.Standing != documents.Standing || src.Attribution != documents.Attribution || src.Limit != 1<<30 ||
+		src.Accept != "application/json" || !slices.Equal(src.Pages, []string{o.URL + "/cvrf/d/1", o.URL + "/cvrf/d/2"}) {
+		t.Fatalf("located %+v", src)
+	}
+	var got bytes.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != " one two" {
+		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	for _, r := range o.received() {
+		want := "application/json"
+		if r.URL.Path == "/sug" {
+			want = ""
+		}
+		if got := r.Header.Get("Accept"); got != want {
+			t.Errorf("%s asked for %q, want %q", r.URL.Path, got, want)
+		}
+	}
+
+	guideAnswer = status(http.StatusServiceUnavailable)
+	before := len(o.received())
+	if _, err := o.client.Locate(context.Background(), d, host); err == nil {
+		t.Error("a guide answering 503 was passed over")
+	}
+	if asked := len(o.received()) - before; asked != 1 {
+		t.Errorf("a guide answering 503: the server was asked %d times, want once", asked)
 	}
 }
 
