@@ -23,11 +23,16 @@ func matchedView() vulnmatch.View {
 	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu", Version: "Ubuntu:22.04", DataDate: "2026-11-24", State: dataset.StateCurrent}},
 		Packages: []vulnmatch.PackageMatches{
 			{Package: "bash", Installed: "5.1-6ubuntu1", Vulnerabilities: []vulnmatch.Vulnerability{
-				{ID: "CVE-2026-3", Status: vulnmatch.StatusUnfixed, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"UBUNTU-CVE-2026-3"}},
+				{ID: "CVE-2026-3", Status: vulnmatch.StatusUnfixed, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"UBUNTU-CVE-2026-3"},
+					Advisories: []vulnmatch.Advisory{{ID: "UBUNTU-CVE-2026-3", Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}}}},
 			}},
 			{Package: "openssl", Installed: "3.0.2-1", Binaries: []string{"libssl3", "openssl"}, Vulnerabilities: []vulnmatch.Vulnerability{
 				{ID: "CVE-2026-1", Status: vulnmatch.StatusFixAvailable, Fixed: "3.0.2-2", Severity: vulnmatch.Severity{Label: "Important", Level: vulnmatch.LevelHigh, Basis: "advisory rating"},
-					Scores: []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N"}}, Records: []string{"UBUNTU-CVE-2026-1", "USN-1-1"}},
+					Scores: []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N"}}, Records: []string{"UBUNTU-CVE-2026-1", "USN-1-1"},
+					Advisories: []vulnmatch.Advisory{
+						{ID: "UBUNTU-CVE-2026-1", Address: "https://ubuntu.com/security/CVE-2026-1", Severity: vulnmatch.Severity{Label: "medium", Level: vulnmatch.LevelMedium, Basis: "Ubuntu priority"}, Fixed: []string{"3.0.2-2"}},
+						{ID: "USN-1-1", Address: "https://ubuntu.com/security/notices/USN-1-1", Severity: vulnmatch.Severity{Label: "Important", Level: vulnmatch.LevelHigh, Basis: "advisory rating"}, Fixed: []string{"3.0.2-2"}},
+					}},
 				{ID: "CVE-2026-2", Status: vulnmatch.StatusUnfixed, Severity: vulnmatch.Severity{Label: "low", Level: vulnmatch.LevelLow, Basis: "CVSS v3.1 base 3.1"}, Records: []string{"UBUNTU-CVE-2026-2"}},
 			}},
 		},
@@ -84,12 +89,16 @@ func TestVulnerabilitiesTab(t *testing.T) {
 		"fixed in":                         "3.0.2-2",
 		"severity":                         "Important, placed with high (advisory rating)",
 		"scores, as the records give them": "CVSS_V3: CVSS:3.1/AV:N",
-		"records":                          "UBUNTU-CVE-2026-1, USN-1-1",
-		"matched against":                  "osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current",
+		"records": "UBUNTU-CVE-2026-1  medium  fixed in 3.0.2-2  https://ubuntu.com/security/CVE-2026-1\n" +
+			"USN-1-1  Important  fixed in 3.0.2-2  https://ubuntu.com/security/notices/USN-1-1",
+		"matched against": "osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current",
 	} {
 		if got := field(fixable, label); got != value {
 			t.Errorf("%s: %q, want %q", label, got, value)
 		}
+	}
+	if got := field(tab.Records[2], "records"); got != "UBUNTU-CVE-2026-3" {
+		t.Errorf("a record that states no rating, fix, or address is listed as %q", got)
 	}
 	if got := field(tab.Records[3], "not matched"); got != "a module build" {
 		t.Errorf("the pair not matched gives %q", got)

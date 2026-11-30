@@ -207,6 +207,13 @@ placed with high and Moderate with medium. A CVSS v3.0 vector has the metrics of
 v3.1 one and is scored with the v3.1 base equations, and is named as v3.0. A
 vulnerability whose records give nothing that can be read has none stated.
 
+Every report also gives each record that names a vulnerability with what that
+record states of it: its advisory's address, its own rating, the fixed versions it
+gives, and its scores. Records of one CVE can disagree, as two advisories of one CVE
+rate it Important and Moderate; the vulnerability's severity is then the most
+severe, and the text report names each record with its rating beside it, as
+`named by ALSA-2022:5799 (Important), ALSA-2022:8098 (Moderate)`.
+
 A matched vulnerability that CISA's Known Exploited Vulnerabilities catalog lists
 is known to be exploited, and is marked with the date CISA added it, the date by
 which CISA directs US federal agencies to act on it, and whether its use in
@@ -237,7 +244,9 @@ JSON and YAML reports hold every match under `vulnerabilities.packages`, each af
 package once with its installed version and the binaries built from it, and its
 vulnerabilities under it, those known to be exploited first, with their status,
 fixed version, `severity` (its label, level, and basis), `scores` as the records
-give them, the records that name them, `known_exploited` (`date_added`,
+give them, the records that name them, `advisories` (each record's `id`,
+`address`, `severity`, `fixed`, and `scores`, as that record states them),
+`known_exploited` (`date_added`,
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, beside `not_matched`, `counts` (with
@@ -381,7 +390,8 @@ exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
 from it, the installed and fixed versions, the severity and its basis, the
 scores as the records give them, the catalog's entry for a CVE known to be
-exploited, the CVE's EPSS score and percentile, the records that name the CVE, the
+exploited, the CVE's EPSS score and percentile, the records that name the CVE, each
+on a line with its rating, fixed versions, and advisory's address, the
 dataset, the catalog's data or why it was not read, and the scores file's data or
 why it was not read; a finding's detail in
 Findings gives how many vulnerabilities known to be exploited are of its

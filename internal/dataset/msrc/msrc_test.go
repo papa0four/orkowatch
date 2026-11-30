@@ -486,6 +486,55 @@ func TestKeepRefuses(t *testing.T) {
 	}
 }
 
+// An update that states a severity of its own is given that severity as its
+// rating, where every other update of the vulnerability carries the
+// vulnerability's; the note counts the vulnerability, and a match lists each
+// update with its own rating, the most severe the vulnerability's.
+func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
+	data := gzipped(t,
+		`{"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`,
+		`{"id":"CVE-2026-1801","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","severity":"Important",`+
+			`"fixes":[{"kb":"5070001","build":"10.0.26300.10075"},{"kb":"5070002","build":"10.0.26300.10080","severity":"Critical"}]}`)
+	records, facts := recordsOf(t, data, client)
+	var rated []string
+	for _, r := range records {
+		rated = append(rated, r.ID+" "+r.Rating)
+	}
+	if !slices.Equal(rated, []string{"KB5070001 Important", "KB5070002 Critical"}) {
+		t.Errorf("records rated %q", rated)
+	}
+	if !strings.HasSuffix(facts.Note, "; 1 rated differently for different updates, each rating kept with its update") {
+		t.Errorf("note %q", facts.Note)
+	}
+	host := testHost("10.0.26300.9711", "amd64", "Client", "Microsoft Windows 11 Pro")
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Guide{}).Records(asRead(data), host, m.Add); err != nil {
+		t.Fatal(err)
+	}
+	v := m.Result()
+	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	found := v.Packages[0].Vulnerabilities[0]
+	var listed []string
+	for _, a := range found.Advisories {
+		listed = append(listed, a.ID+" "+a.Severity.Label+" "+a.Severity.Level+" "+strings.Join(a.Fixed, ","))
+	}
+	if found.Severity.Label != "Critical" || !slices.Equal(listed, []string{"KB5070001 Important high 10.0.26300.10075", "KB5070002 Critical critical 10.0.26300.10080"}) {
+		t.Errorf("severity %+v, advisories %q", found.Severity, listed)
+	}
+	var b strings.Builder
+	if err := vulnmatch.WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "named by KB5070001 (Important), KB5070002 (Critical)") {
+		t.Errorf("the text names the updates as:\n%s", b.String())
+	}
+}
+
 // What was kept is refused when it is not gzip, was kept for another
 // product, counts more or fewer vulnerabilities than follow, holds a field or
 // a kind it does not write or a build off its base, or has anything after it.
@@ -510,6 +559,10 @@ func TestRecordsRefuse(t *testing.T) {
 		"a kind":           {gzipped(t, head, strings.Replace(vuln, `"kb":"5070001"`, `"kb":"5070001","kind":"preview"`, 1)), client, `its kind "preview" is not one kept`},
 		"off the base":     {gzipped(t, head, strings.Replace(vuln, "10.0.26300.10075", "10.0.26100.10075", 1)), client, "is not on 10.0.26300.0"},
 		"named twice":      {gzipped(t, strings.Replace(head, `"records":1`, `"records":2`, 1), vuln, vuln), client, "is named twice"},
+		"a severity escaping": {gzipped(t, head, strings.Replace(vuln, `"kb":"5070001"`, `"kb":"5070001","severity":"Critical\u001b[2J"`, 1)), client,
+			"its severity holds a control character"},
+		"its own severity twice": {gzipped(t, head, strings.Replace(strings.Replace(vuln, `"kb":"5070001"`, `"kb":"5070001","severity":"Important"`, 1), `"fixes"`, `"severity":"Important","fixes"`, 1)), client,
+			"its update 5070001 states the vulnerability's own severity as its own"},
 	} {
 		if _, err := (Guide{}).Check(asRead(tt.data), tt.host); err == nil || !strings.Contains(err.Error(), tt.what) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)
