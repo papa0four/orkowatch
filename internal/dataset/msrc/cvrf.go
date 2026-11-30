@@ -443,9 +443,13 @@ func (d *documentEntries) vulnerability(v vulnerability) error {
 // impacts, or vectors are a conflict, since one is kept and nothing says
 // which; it stands only if no newer document names the vulnerability.
 func (e *entry) merge(k kept, left int) {
-	for _, field := range [][3]string{{"publish time", e.k.Published, k.Published}, {"impact", e.k.Impact, k.Impact}, {"vector", e.k.Vector, k.Vector}} {
-		if field[1] != field[2] && e.conflict == nil {
-			e.conflict = fmt.Errorf("%s is named twice in the document of %s with two of its %s, %s and %s", e.k.ID, e.released.Format(time.RFC3339), field[0], dataset.Printable(field[1]), dataset.Printable(field[2]))
+	for _, field := range []struct{ name, held, other string }{
+		{"publish time", e.k.Published, k.Published},
+		{"impact", e.k.Impact, k.Impact},
+		{"vector", e.k.Vector, k.Vector},
+	} {
+		if field.held != field.other && e.conflict == nil {
+			e.conflict = fmt.Errorf("%s is named twice in the document of %s with two of its %s, %s and %s", e.k.ID, e.released.Format(time.RFC3339), field.name, dataset.Printable(field.held), dataset.Printable(field.other))
 		}
 	}
 	if e.conflict != nil {
