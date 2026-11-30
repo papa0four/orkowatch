@@ -7,6 +7,7 @@
 package msrc
 
 import (
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -151,13 +152,17 @@ type (
 
 	// fix is an update that fixes a kept vulnerability: its KB, its article,
 	// the build it brings the product to on the product's own base, or none
-	// where the guide states none, and its kind when its build is not
-	// compared.
+	// where the guide states none, its kind when its build is not compared,
+	// and its own severity when it is not the vulnerability's: Microsoft's
+	// monthly documents can name a vulnerability twice in one document
+	// with different severities, and each is kept with the update its
+	// entry names, so neither is lost.
 	fix struct {
-		KB    string `json:"kb"`
-		URL   string `json:"url,omitempty"`
-		Build string `json:"build,omitempty"`
-		Kind  string `json:"kind,omitempty"`
+		KB       string `json:"kb"`
+		URL      string `json:"url,omitempty"`
+		Build    string `json:"build,omitempty"`
+		Kind     string `json:"kind,omitempty"`
+		Severity string `json:"severity,omitempty"`
 	}
 )
 
@@ -489,6 +494,11 @@ func (f fix) valid(base string) error {
 			return err
 		}
 	}
+	if f.Severity != "" {
+		if err := dataset.CheckText("its severity", f.Severity); err != nil {
+			return err
+		}
+	}
 	if f.Kind != "" && f.Kind != kindHotpatch && f.Kind != kindServicingStack {
 		return fmt.Errorf("its kind %q is not one kept", dataset.Printable(f.Kind))
 	}
@@ -548,7 +558,7 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 		return dataset.Facts{}, err
 	}
 	var newest time.Time
-	named, unnamed := map[string]bool{}, 0
+	named, unnamed, ratedApart := map[string]bool{}, 0, 0
 	later := cumulative{days: map[string]map[string]int{}, builds: map[string]string{}}
 	for i := range head.Records {
 		var k kept
@@ -569,6 +579,7 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 		if len(recs) == 0 {
 			unnamed++
 		}
+		ratedApart += k.ratedApart()
 		if err := later.take(each, k, recs); err != nil {
 			return dataset.Facts{}, err
 		}
@@ -583,7 +594,7 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	if err := later.give(each, host.Platform, release, p.base); err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Date: newest, Version: release, Note: head.note(unnamed)}, nil
+	return dataset.Facts{Date: newest, Version: release, Note: head.note(unnamed, ratedApart)}, nil
 }
 
 // give gives each of records to each, when there is one to give them to.
@@ -818,8 +829,11 @@ func (k kept) records(system, release, base string, bars map[string]string) ([]v
 		if err := f.valid(base); err != nil {
 			return nil, time.Time{}, err
 		}
+		if f.Severity != "" && f.Severity == k.Severity {
+			return nil, time.Time{}, fmt.Errorf("its update %s states the vulnerability's own severity as its own", dataset.Printable(f.KB))
+		}
 		rec := vulnrecord.Record{ID: "KB" + f.KB, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified,
-			Advisory: f.URL, Rating: k.Severity, Scores: scores}
+			Advisory: f.URL, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores}
 		if f.Build == "" || f.Kind != "" {
 			rec.Claim = vulnrecord.FixUnversioned
 			bounds := []vulnrecord.Bound{{Kind: vulnrecord.From, Version: vulnrecord.First}}
@@ -840,6 +854,18 @@ func (k kept) records(system, release, base string, bars map[string]string) ([]v
 	return unversioned, modified, nil
 }
 
+// ratedApart is 1 when an update of k states a severity of its own, and 0
+// otherwise, so Records can count the vulnerabilities whose updates are
+// rated apart.
+func (k kept) ratedApart() int {
+	for _, f := range k.Fixes {
+		if f.Severity != "" {
+			return 1
+		}
+	}
+	return 0
+}
+
 // check refuses a header not kept for release, counting no vulnerability, or
 // naming a product that is not text.
 func (h keptHeader) check(release string) error {
@@ -852,9 +878,10 @@ func (h keptHeader) check(release string) error {
 	return dataset.CheckText("the product", h.Product)
 }
 
-// note is the product the guide named, what of its rows was left out, and
-// how many of its vulnerabilities, unnamed, it names no update for.
-func (h keptHeader) note(unnamed int) string {
+// note is the product the guide named, what of its rows was left out, how
+// many of its vulnerabilities, unnamed, it names no update for, and how many,
+// ratedApart, are rated differently for different updates.
+func (h keptHeader) note(unnamed, ratedApart int) string {
 	note := h.Product
 	if h.LeftIDs > 0 {
 		note += fmt.Sprintf("; %d left out, their identifiers neither a CVE nor an advisory", h.LeftIDs)
@@ -864,6 +891,9 @@ func (h keptHeader) note(unnamed int) string {
 	}
 	if unnamed > 0 {
 		note += fmt.Sprintf("; %d not matched, the guide naming no update for them", unnamed)
+	}
+	if ratedApart > 0 {
+		note += fmt.Sprintf("; %d rated differently for different updates, each rating kept with its update", ratedApart)
 	}
 	return note
 }
