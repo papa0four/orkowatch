@@ -4,7 +4,10 @@
 
 package checker
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // filterLines returns the trimmed lines of output that keep accepts. Every
 // firewall tool's rule listing is reduced this way; only the predicate
@@ -19,4 +22,16 @@ func filterLines(output []byte, keep func(string) bool) []string {
 		}
 	}
 	return lines
+}
+
+// after is the words of line that follow key, its leading words, and whether
+// line begins with them, as each firewall tool states a setting by the words
+// that begin its line: "Status: active" is ["active"] after "Status:", and
+// "-P INPUT DROP" is ["DROP"] after "-P" and "INPUT".
+func after(line string, key ...string) ([]string, bool) {
+	words := strings.Fields(line)
+	if len(words) < len(key) || !slices.Equal(words[:len(key)], key) {
+		return nil, false
+	}
+	return words[len(key):], true
 }

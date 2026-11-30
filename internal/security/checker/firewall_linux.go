@@ -55,14 +55,9 @@ func parseIptablesState(output []byte) firewallState {
 	var inputRules int
 
 	for _, line := range strings.Split(string(output), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || fields[1] != "INPUT" {
-			continue
-		}
-		switch {
-		case fields[0] == "-P" && len(fields) == 3:
-			policy = fields[2]
-		case fields[0] == "-A":
+		if target, ok := after(line, "-P", "INPUT"); ok && len(target) == 1 {
+			policy = target[0]
+		} else if _, ok := after(line, "-A", "INPUT"); ok {
 			inputRules++
 		}
 	}
@@ -90,11 +85,11 @@ func parseIptablesRules(output []byte) []string {
 // 22.04 as the single line "Status: inactive" when ufw is off.
 func parseUfwState(output []byte) firewallState {
 	for _, line := range strings.Split(string(output), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 || fields[0] != "Status:" {
+		status, ok := after(line, "Status:")
+		if !ok || len(status) != 1 {
 			continue
 		}
-		switch strings.ToLower(fields[1]) {
+		switch strings.ToLower(status[0]) {
 		case "active":
 			return firewallEnforcing
 		case "inactive":

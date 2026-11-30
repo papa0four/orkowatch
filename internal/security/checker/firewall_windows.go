@@ -131,10 +131,9 @@ func parseWindowsFirewallStatus(output string) []firewallProfile {
 			}
 		}
 
-		fields := strings.Fields(line)
-		if current != "" && len(fields) == 2 && fields[0] == "State" {
+		if state, ok := after(line, "State"); current != "" && ok && len(state) == 1 {
 			seen[current] = true
-			active[current] = strings.EqualFold(fields[1], "ON")
+			active[current] = strings.EqualFold(state[0], "ON")
 		}
 	}
 
