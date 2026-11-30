@@ -277,7 +277,7 @@ func TestKeepsTheProductsVulnerabilities(t *testing.T) {
 	}
 	records, facts := recordsOf(t, kept, client)
 	wantNote := product26300 + "; 1 left out, their identifiers neither a CVE nor an advisory; 1 fixed builds left out, not four numbers" +
-		"; 1 not matched, the guide naming no update for them"
+		"; 1 not matched, Microsoft naming no update for them"
 	if facts.Version != "10.0.26300 x64 client" || !facts.Date.Equal(time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)) || facts.Note != wantNote {
 		t.Errorf("facts %+v", facts)
 	}

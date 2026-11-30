@@ -1,6 +1,7 @@
 // internal/dataset/msrc/msrc.go
 
-// Package msrc is Microsoft's Security Update Guide as a dataset: the CVEs and
+// Package msrc is Microsoft's Security Update Guide as a dataset, read from
+// its monthly CVRF documents when the guide's address is gone: the CVEs and
 // advisories of the one Windows product a host runs, each with the builds of
 // the updates that fix it, kept in a form that names no source, and given to
 // matching as records of the host's system.
@@ -913,7 +914,7 @@ func (h keptHeader) note(unnamed, ratedApart int) string {
 		note += fmt.Sprintf("; %d fixed builds left out, not four numbers", h.LeftBuilds)
 	}
 	if unnamed > 0 {
-		note += fmt.Sprintf("; %d not matched, the guide naming no update for them", unnamed)
+		note += fmt.Sprintf("; %d not matched, Microsoft naming no update for them", unnamed)
 	}
 	if ratedApart > 0 {
 		note += fmt.Sprintf("; %d rated differently for different updates, each rating kept with its update", ratedApart)

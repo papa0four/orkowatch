@@ -30,7 +30,8 @@ type inventoryMatching struct {
 // coverage names the systems matching covers, as a match not made and the
 // help of owatch software name them: OSV's distributions, Fedora, whose
 // updates repository covers its packages, FreeBSD, whose packages VuXML
-// covers, and Windows, whose build Microsoft's Security Update Guide covers.
+// covers, and Windows, whose build Microsoft's Security Update Guide and its
+// monthly CVRF documents cover.
 const coverage = "AlmaLinux, Alpine, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, Ubuntu, and Windows"
 
 // hostMatching is inventoryMatching that reads this host.
