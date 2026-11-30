@@ -428,7 +428,7 @@ func TestPlanRefreshWithALocateThatFails(t *testing.T) {
 	if _, err := plan.fetch(context.Background(), s, plan.datasets, dataNow, &steps{}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(origins.located, []string{"wanted", "wanted"}) || !slices.Equal(origins.from, []string{"https://mirror.example/wanted"}) {
+	if !slices.Equal(origins.located, []string{"wanted", "wanted"}) || !fetchedOnly(origins.from, "https://mirror.example/wanted") {
 		t.Errorf("located %q and fetched from %q", origins.located, origins.from)
 	}
 }
@@ -468,7 +468,7 @@ func TestPlanRefreshNamesWhereItWasFound(t *testing.T) {
 	if _, err := plan.fetch(context.Background(), s, plan.datasets, dataNow, &steps{}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(origins.located, []string{"wanted"}) || !slices.Equal(origins.from, []string{"https://mirror.example/repodata/0123-wanted.zst"}) {
+	if !slices.Equal(origins.located, []string{"wanted"}) || !fetchedOnly(origins.from, "https://mirror.example/repodata/0123-wanted.zst") {
 		t.Errorf("located %q and fetched from %q", origins.located, origins.from)
 	}
 	view, err := s.Status(d.known, &osfingerprint.OSInfo{}, dataNow)
