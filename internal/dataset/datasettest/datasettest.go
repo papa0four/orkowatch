@@ -169,3 +169,12 @@ func Put(t *testing.T, root string, d dataset.Dataset, data string, fetched time
 		t.Fatal(err)
 	}
 }
+
+// Buffer is a dataset.Sink held in memory, which Restart empties.
+type Buffer struct{ bytes.Buffer }
+
+// Restart empties the buffer.
+func (b *Buffer) Restart() error {
+	b.Reset()
+	return nil
+}

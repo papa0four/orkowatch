@@ -111,7 +111,7 @@ func (s Store) stageOwned(from, staging string, owner Owner, d dataset.Dataset, 
 	if err != nil {
 		return errors.Join(err, os.RemoveAll(dir))
 	}
-	err = writeNew(filepath.Join(dir, dataName), func(out io.Writer) error {
+	err = writeNew(filepath.Join(dir, dataName), func(out *os.File) error {
 		n, err := io.Copy(out, io.LimitReader(in, m.Size+1))
 		if err == nil && n != m.Size {
 			err = fmt.Errorf("the data held %d bytes when copied, where its manifest says %d", n, m.Size)

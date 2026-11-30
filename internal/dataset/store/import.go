@@ -63,7 +63,9 @@ const (
 	fileMode os.FileMode = 0o600
 )
 
-// retryWaits are the waits before the second and third attempts.
+// retryWaits are the waits before the second and third attempts of a step
+// that failed because a file was briefly held, as a virus scanner holds a new
+// file while it reads it.
 var retryWaits = [maxAttempts - 1]time.Duration{100 * time.Millisecond, 500 * time.Millisecond}
 
 // Outcome is what an import did with one entry of the directory it read.
@@ -189,20 +191,14 @@ func checkWith(d dataset.Dataset, host *osfingerprint.OSInfo) func(io.Reader) er
 	}
 }
 
-// passes reports whether err is a failure worth trying again: one the system
-// reports as passing, or one that says so itself, as a fetch does of a
-// timeout or of a server that is briefly unable to answer.
-func passes(err error) bool {
-	var self interface{ Passing() bool }
-	return transient(err) || (errors.As(err, &self) && self.Passing())
-}
-
-// retry runs step until it succeeds, fails for a reason that does not pass,
-// or has been tried maxAttempts times, and says how many times it ran.
+// retry runs step until it succeeds, fails for a reason that is not
+// transient, or has been tried maxAttempts times, and says how many times it
+// ran. A failure of the network is not tried again here: a fetch tries its
+// own requests, and trying the whole fetch again would multiply its tries.
 func retry(ctx context.Context, step func() error) (int, error) {
 	for attempt := 1; ; attempt++ {
 		err := step()
-		if err == nil || attempt == maxAttempts || !passes(err) {
+		if err == nil || attempt == maxAttempts || !transient(err) {
 			return attempt, err
 		}
 		select {

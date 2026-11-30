@@ -2,7 +2,7 @@
 
 package store
 
-import "io"
+import "github.com/papa0four/orkowatch/internal/dataset"
 
 // Step is a stage of bringing one dataset into the store.
 type Step string
@@ -58,12 +58,14 @@ func step(p Progress, id string, s Step, attempt int, do func() error) error {
 }
 
 // receiving writes to w and tells its Progress how much of the dataset id has
-// been received.
+// been received in the download's attempt under way. Restart begins the next
+// attempt, which its Progress is told of.
 type receiving struct {
-	w    io.Writer
-	p    Progress
-	id   string
-	seen int64
+	w       dataset.Sink
+	p       Progress
+	id      string
+	attempt int
+	seen    int64
 }
 
 func (r *receiving) Write(b []byte) (int, error) {
@@ -71,4 +73,14 @@ func (r *receiving) Write(b []byte) (int, error) {
 	r.seen += int64(n)
 	r.p.Received(r.id, r.seen)
 	return n, err
+}
+
+func (r *receiving) Restart() error {
+	if err := r.w.Restart(); err != nil {
+		return err
+	}
+	r.attempt++
+	r.seen = 0
+	r.p.Began(r.id, StepDownload, r.attempt)
+	return nil
 }

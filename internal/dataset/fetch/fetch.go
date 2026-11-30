@@ -5,8 +5,11 @@
 // each dataset states of itself: the address its data is at, and the hosts a
 // redirect from that address may lead to. It sends nothing about the host it
 // runs on, reads no more than the dataset's origin may serve, and gives up
-// when a download runs past the time its size allows or stalls. It never runs elevated: a privileged process that reads what a server
-// sends puts that server's input in front of everything the process can do.
+// when a download runs past the time its size allows or stalls. A request
+// that fails for a reason that may clear is tried again, each wait longer
+// than the last. It never runs elevated: a privileged process that reads what
+// a server sends puts that server's input in front of everything the process
+// can do.
 package fetch
 
 import (
@@ -19,11 +22,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,6 +37,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 const (
@@ -59,6 +66,24 @@ const (
 	// maxRedirects is how many redirects one request follows.
 	maxRedirects = 5
 
+	// The waits before a request is tried again: truncated binary
+	// exponential backoff, with the defaults Google states for gcloud
+	// storage (base_retry_delay 1, exponential_sleep_multiplier 2, and
+	// max_retry_delay 32 seconds, read on 2026-11-30). Each wait is drawn at
+	// random up to its bound, the jitter Google's retry strategy for Cloud
+	// Storage advises, so clients that failed together do not come back
+	// together. A request is tried until it has waited up to maxRetryWait
+	// once, six tries after the first, where gcloud's 32 tries would hold a
+	// refresh for minutes on one request.
+	firstRetryWait = time.Second
+	retryGrowth    = 2
+	maxRetryWait   = 32 * time.Second
+
+	// unreachableRetries is how many times a request that reached no server
+	// is tried again: enough to tell a host with no network from a moment's
+	// loss of one, without a host that has none waiting out the backoff.
+	unreachableRetries = 2
+
 	// proxyVariable names the proxy requests go through, when it is set. It
 	// is the one environment variable owatch reads for where it connects:
 	// many networks reach the internet no other way, and TLS still
@@ -69,24 +94,22 @@ const (
 // ErrElevated means the process is elevated, where nothing is fetched.
 var ErrElevated = errors.New("datasets are never fetched by an elevated run")
 
-// Error is a fetch that failed. Passing says whether trying again could
-// succeed: a server briefly unable to answer or a dropped connection may
-// clear, where a refused redirect, a certificate that does not verify, or a
-// body past the limit will not. Unreachable says no connection could be made
-// at all, as on a host with no network, where no other dataset can be fetched
-// either.
+// Error is a fetch that failed. One that may clear, a server briefly unable
+// to answer or a dropped connection, is passing, and was tried again before
+// it was returned; a refused redirect, a certificate that does not verify, or
+// a body past the limit is not. after is the wait the server asked for before
+// another request. Unreachable says no connection could be made at all, as on
+// a host with no network, where no other dataset can be fetched either.
 type Error struct {
 	err         error
 	passing     bool
 	unreachable bool
 	missing     bool
+	after       time.Duration
 }
 
 func (e *Error) Error() string { return e.err.Error() }
 func (e *Error) Unwrap() error { return e.err }
-
-// Passing reports whether the failure is one that may clear.
-func (e *Error) Passing() bool { return e.passing }
 
 // Unreachable reports whether no connection could be made: the server's name
 // could not be resolved, or nothing answered where it or the proxy is.
@@ -97,11 +120,83 @@ func lasting(format string, args ...any) *Error {
 	return &Error{err: fmt.Errorf(format, args...)}
 }
 
-// Client fetches datasets.
+// again runs try, which makes one request, until it succeeds or fails for a
+// reason that will not clear. Before each new try it waits what the server
+// asked, or a time drawn at random up to a bound that starts at
+// firstRetryWait and grows by retryGrowth; once it has waited with the bound
+// at maxRetryWait it tries no more. A request that reached no server is tried
+// unreachableRetries times more. A wait the server asks past maxRetryWait, or
+// one that would run past ctx's deadline, ends the trying at once. The failure
+// returned says how many times the request was tried.
+func (c *Client) again(ctx context.Context, try func() error) error {
+	bound := firstRetryWait
+	for tries := 1; ; tries++ {
+		err := try()
+		var fe *Error
+		if err == nil || !errors.As(err, &fe) || !fe.passing {
+			return err
+		}
+		wait := fe.after
+		if wait <= 0 {
+			wait = rand.N(bound + 1) // #nosec G404 -- jitter spreads retries over time; it guards nothing
+		}
+		deadline, bounded := ctx.Deadline()
+		switch {
+		case bound > maxRetryWait, fe.unreachable && tries > unreachableRetries:
+			fe.err = fmt.Errorf("%w (tried %d times)", fe.err, tries)
+			return err
+		case fe.after > maxRetryWait:
+			fe.err = fmt.Errorf("%w (tried %d times; the server asks to be asked again in %s, past the %s owatch waits)", fe.err, tries, fe.after, maxRetryWait)
+			return err
+		case bounded && time.Until(deadline) < wait:
+			fe.err = fmt.Errorf("%w (tried %d times; another try would pass the time allowed)", fe.err, tries)
+			return err
+		}
+		if perr := c.pause(ctx, wait); perr != nil {
+			return &Error{err: fmt.Errorf("%w (tried %d times): %w", fe.err, tries, perr)}
+		}
+		bound *= retryGrowth
+	}
+}
+
+// wait waits d, or until ctx ends.
+func wait(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// retryAfter is the wait the Retry-After field of h asks for, written as
+// seconds or as an HTTP-date (RFC 9110, section 10.2.3), measured from now;
+// zero when it asks none, asks it in neither form, or names a time past.
+func retryAfter(h http.Header, now time.Time) time.Duration {
+	value := h.Get("Retry-After")
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseInt(value, radix.Decimal, 64); err == nil {
+		if seconds > math.MaxInt64/int64(time.Second) {
+			return math.MaxInt64
+		}
+		return max(0, time.Duration(seconds)*time.Second)
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(0, at.Sub(now))
+	}
+	return 0
+}
+
+// Client fetches datasets. pause waits between the tries of a request.
 type Client struct {
 	transport http.RoundTripper
 	timeout   time.Duration
 	stall     time.Duration
+	pause     func(context.Context, time.Duration) error
 }
 
 // errTimeLimit and errStalled are why a download was ended before it
@@ -133,6 +228,7 @@ func newClient(roots *x509.CertPool, proxy func(*http.Request) (*url.URL, error)
 	return &Client{
 		timeout: downloadTimeout,
 		stall:   stallTimeout,
+		pause:   wait,
 		transport: &http.Transport{
 			Proxy:                 proxy,
 			DialContext:           (&net.Dialer{Timeout: connectTimeout}).DialContext,
@@ -205,7 +301,11 @@ func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerpr
 	defer cancel()
 	places := origin.Places()
 	for i, place := range places {
-		src, err := c.locateAt(ctx, d, origin, place)
+		var src Source
+		err := c.again(ctx, func() (err error) {
+			src, err = c.locateAt(ctx, d, origin, place)
+			return err
+		})
 		src.License, src.Attribution = origin.TermsAt(place)
 		var fe *Error
 		if err == nil || !errors.As(err, &fe) || !fe.missing || i == len(places)-1 {
@@ -454,17 +554,19 @@ func newBudget(limit int64) *budget {
 	return b
 }
 
-// drawing reads r, drawing what it reads from its budget, and ends the read,
-// over, once the budget is spent, so a source that sends more than it may is
-// told from one that ended within it.
+// drawing reads r, drawing what it reads from its budget and counting it in
+// n, and ends the read, over, once the budget is spent, so a source that
+// sends more than it may is told from one that ended within it.
 type drawing struct {
 	r    io.Reader
 	from *budget
+	n    int64
 	over bool
 }
 
 func (d *drawing) Read(p []byte) (int, error) {
 	n, err := d.r.Read(p)
+	d.n += int64(n)
 	if n > 0 && d.from.left.Add(-int64(n)) < 0 {
 		d.over = true
 		return n, io.EOF
@@ -480,14 +582,25 @@ func (d *drawing) Read(p []byte) (int, error) {
 // them fetched up to pagesInFlight at a time and written one after another
 // in the order its listing gave them; a page that cannot be fetched ends the
 // fetch. A page past spillAt is held in a file in scratch while it waits its
-// turn, and every such file is removed before Fetch returns.
-func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scratch string, w io.Writer) error {
+// turn, and every such file is removed before Fetch returns. A download that
+// fails for a reason that may clear is tried again: a page by itself, and
+// data in one file from its start, w restarted first.
+func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scratch string, w dataset.Sink) error {
 	if scratch == "" {
 		return lasting("%s: no directory to hold its pages in was given", d.ID())
 	}
 	left := newBudget(src.Limit)
 	if len(src.Pages) == 0 {
-		return c.fetchOne(ctx, src, src.URL, left, w)
+		tried := false
+		return c.again(ctx, func() error {
+			if tried {
+				if err := w.Restart(); err != nil {
+					return err
+				}
+			}
+			tried = true
+			return c.fetchOne(ctx, src, src.URL, left, w)
+		})
 	}
 	return c.fetchPages(ctx, src, left, scratch, w)
 }
@@ -521,9 +634,9 @@ func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scrat
 				return
 			}
 			fetching.Go(func() {
-				page := &heldPage{dir: scratch}
-				if err := c.fetchOne(ctx, Source{Origin: src.Origin, Accept: src.Accept}, address, left, page); err != nil {
-					cancel(errors.Join(err, page.discard()))
+				page, err := c.fetchPage(ctx, src, address, left, scratch)
+				if err != nil {
+					cancel(err)
 					return
 				}
 				arrived[i] <- page
@@ -543,6 +656,25 @@ func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scrat
 		}
 	}
 	return nil
+}
+
+// fetchPage fetches address, one of src's pages, into a page held in scratch,
+// drawing on left. A try that fails for a reason that may clear is followed
+// by one from an empty page, so a page is fetched again by itself. A page
+// that cannot be fetched has its file removed.
+func (c *Client) fetchPage(ctx context.Context, src Source, address string, left *budget, scratch string) (*heldPage, error) {
+	page := &heldPage{dir: scratch}
+	err := c.again(ctx, func() error {
+		if err := page.discard(); err != nil {
+			return err
+		}
+		*page = heldPage{dir: scratch}
+		return c.fetchOne(ctx, Source{Origin: src.Origin, Accept: src.Accept}, address, left, page)
+	})
+	if err != nil {
+		return nil, errors.Join(err, page.discard())
+	}
+	return page, nil
 }
 
 // discardArrived removes the file of each page that arrived and was not
@@ -598,6 +730,13 @@ func (c *Client) fetchOne(ctx context.Context, src Source, address string, left 
 
 	hash := sha256.New()
 	drawn := &drawing{r: body, from: left}
+	defer func() {
+		if err != nil {
+			// What a failed try drew is not held, so a try after it
+			// draws from the budget as the first did.
+			left.left.Add(drawn.n)
+		}
+	}()
 	_, err = io.Copy(io.MultiWriter(w, hash), drawn)
 	switch {
 	case err != nil:
@@ -661,6 +800,10 @@ func (c *Client) do(ctx context.Context, method string, origin dataset.Origin, a
 			err:     fmt.Errorf("%s answered %s", address, resp.Status),
 			passing: resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout,
 			missing: resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone,
+		}
+		// RFC 9110 states Retry-After for a 503, and RFC 6585 for a 429.
+		if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests {
+			status.after = retryAfter(resp.Header, time.Now())
 		}
 		return nil, errors.Join(status, resp.Body.Close())
 	}

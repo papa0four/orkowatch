@@ -23,17 +23,17 @@ var served = testDataset{Name: "wanted", Applies: true, From: dataset.Origin{
 	URL: "https://data.example/wanted", License: "CC0 1.0", Attribution: "Served for the tests",
 }}
 
-// errBrief is a failure that says it passes, as a fetch says of a timeout.
+// errBrief is a failure of the network, which a fetch has tried again itself
+// before it returns it.
 type errBrief struct{}
 
 func (errBrief) Error() string { return "the server is briefly unable to answer" }
-func (errBrief) Passing() bool { return true }
 
 // serving returns a fetch that fails with each of fails in turn and then
 // writes data, and a count of how many times it ran.
 func serving(data string, fails ...error) (Fetch, *int) {
 	calls := new(int)
-	return func(_ context.Context, d dataset.Dataset, _ string, w io.Writer) (dataset.Place, error) {
+	return func(_ context.Context, d dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
 		*calls++
 		source := dataset.Place{URL: d.Origin(nil).URL}
 		if *calls <= len(fails) {
@@ -100,7 +100,7 @@ func TestRefreshInstalls(t *testing.T) {
 func TestRefreshRecordsWhereItFetched(t *testing.T) {
 	s, _ := stores(t)
 	from := func(address, standing string) Fetch {
-		return func(_ context.Context, _ dataset.Dataset, _ string, w io.Writer) (dataset.Place, error) {
+		return func(_ context.Context, _ dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
 			_, err := io.WriteString(w, content)
 			return dataset.Place{URL: address, Standing: standing}, err
 		}
@@ -124,12 +124,12 @@ func TestRefreshRecordsWhereItFetched(t *testing.T) {
 	}
 }
 
-// A fetch that fails for a reason that passes is tried again, and what it
-// serves once it clears is installed.
+// A staging that fails because a file is briefly held is tried again, and
+// what is fetched once it clears is installed.
 func TestRefreshRetriesAPassingFailure(t *testing.T) {
 	s, _ := stores(t)
 	put(t, s, served, content, now.Add(-48*time.Hour), nil)
-	fetch, calls := serving(strings.Replace(content, "2026-11-20", "2026-11-21", 1), errBrief{}, errBrief{})
+	fetch, calls := serving(strings.Replace(content, "2026-11-20", "2026-11-21", 1), errPassing, errPassing)
 
 	if got := refresh(t, s, fetch); got.Result != Installed || *calls != 3 {
 		t.Fatalf("outcome %+v after %d fetches, want it installed on the third", got, *calls)
@@ -139,12 +139,14 @@ func TestRefreshRetriesAPassingFailure(t *testing.T) {
 	}
 }
 
-// A fetch that never clears fails after three attempts, and one that fails
-// for a lasting reason after one. Either leaves the copy held as it was and
-// is recorded for status.
+// A staging whose file stays held fails after three attempts, and one that
+// fails for a lasting reason after one, as does a failure of the network,
+// which the fetch has already tried again. Each leaves the copy held as it
+// was and is recorded for status.
 func TestRefreshRecordsAFailure(t *testing.T) {
 	for name, fails := range map[string][]error{
-		"never clears": {errBrief{}, errBrief{}, errBrief{}},
+		"never clears": {errPassing, errPassing, errPassing},
+		"the network":  {errBrief{}},
 		"lasting":      {errors.New("the server answered 404")},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -264,7 +266,7 @@ func TestTheManifestRecordsThePlacesTerms(t *testing.T) {
 		"the origin's":  {dataset.Place{URL: "https://data.example/wanted"}, served.From.Attribution},
 	} {
 		s, _ := stores(t)
-		fetch := func(_ context.Context, _ dataset.Dataset, _ string, w io.Writer) (dataset.Place, error) {
+		fetch := func(_ context.Context, _ dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
 			_, err := io.WriteString(w, content)
 			return tt.from, err
 		}
@@ -287,7 +289,7 @@ func TestTheManifestRecordsThePlacesTerms(t *testing.T) {
 func TestAFetchIsGivenTheDatasetsStagingDirectory(t *testing.T) {
 	s, _ := stores(t)
 	var gave string
-	fetch := func(_ context.Context, d dataset.Dataset, scratch string, w io.Writer) (dataset.Place, error) {
+	fetch := func(_ context.Context, d dataset.Dataset, scratch string, w dataset.Sink) (dataset.Place, error) {
 		gave = scratch
 		held := filepath.Join(scratch, "page-1")
 		if err := os.WriteFile(held, []byte("held"), 0o600); err != nil {
@@ -318,7 +320,7 @@ func TestKeepIsGivenWhereTheDownloadCameFrom(t *testing.T) {
 	d := keeping{testDataset: served, keep: len(content), gave: &gave}
 	s, _ := stores(t)
 	from := dataset.Place{URL: "https://archive.example/wanted", Standing: "from the archive"}
-	fetch := func(_ context.Context, _ dataset.Dataset, _ string, w io.Writer) (dataset.Place, error) {
+	fetch := func(_ context.Context, _ dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
 		_, err := io.WriteString(w, content+"more")
 		return from, err
 	}
@@ -394,7 +396,6 @@ func TestRefreshKeepsLessThanItFetches(t *testing.T) {
 type errAway struct{}
 
 func (errAway) Error() string     { return "no connection could be made" }
-func (errAway) Passing() bool     { return true }
 func (errAway) Unreachable() bool { return true }
 
 // A fetch that can make no connection stops the refresh there: the datasets
@@ -404,7 +405,7 @@ func TestRefreshStopsWhenUnreachable(t *testing.T) {
 	s, _ := stores(t)
 	other := testDataset{Name: "other", Applies: true, From: served.From}
 	var fetched []string
-	fetch := func(_ context.Context, d dataset.Dataset, _ string, _ io.Writer) (dataset.Place, error) {
+	fetch := func(_ context.Context, d dataset.Dataset, _ string, _ dataset.Sink) (dataset.Place, error) {
 		fetched = append(fetched, d.ID())
 		return dataset.Place{}, errAway{}
 	}

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -41,10 +42,13 @@ const (
 // in place of the origin's.
 // scratch is a directory the fetch may hold its own files in while it runs,
 // removed with them when the refresh ends, and by the next refresh when one
-// did not end. The store does not know how data is fetched, and what fetches it does not
-// know how the store keeps it. A failure that says it is Unreachable means no
-// connection could be made at all.
-type Fetch func(ctx context.Context, d dataset.Dataset, scratch string, w io.Writer) (from dataset.Place, err error)
+// did not end. The store does not know how data is fetched, and what fetches
+// it does not know how the store keeps it. A fetch tries its own requests
+// again, restarting w before it fetches the data again from its start, and
+// the store does not try a fetch again for a failure of the network. A
+// failure that says it is Unreachable means no connection could be made at
+// all.
+type Fetch func(ctx context.Context, d dataset.Dataset, scratch string, w dataset.Sink) (from dataset.Place, err error)
 
 // ErrUnreachable means a refresh stopped because no connection could be made,
 // as on a host with no network, and fetched none of the datasets after the
@@ -54,10 +58,11 @@ var ErrUnreachable = errors.New("the network could not be reached")
 // Refresh fetches each of datasets and brings it into the store, one outcome
 // per dataset in name order. What is fetched is staged in the store's own
 // layout, with a manifest recording the address it was fetched from and that
-// place's standing, its origin's terms, the time now, and its checksum, and then enters the store by the path an imported dataset does:
-// checked, installed over the copy held only when it passes, and recorded
-// when it does not. A fetch that fails for a reason that passes is tried
-// again; a dataset that cannot be fetched leaves the copy held in place and is
+// place's standing, its origin's terms, the time now, and its checksum, and
+// then enters the store by the path an imported dataset does: checked,
+// installed over the copy held only when it passes, and recorded when it does
+// not. A staging that fails because a file is briefly held is tried again; a
+// dataset that cannot be fetched leaves the copy held in place and is
 // recorded beside it. A fetch that could make no connection at all stops the
 // refresh there: what was fetched before it is still brought in, its outcomes
 // are returned, and the error is ErrUnreachable with the fetch's reason. The
@@ -92,9 +97,9 @@ func (s Store) Refresh(ctx context.Context, fetch Fetch, datasets []dataset.Data
 	return outcomes, unreached
 }
 
-// stageAll fetches each of datasets into staging, trying again a fetch that
-// fails for a reason that passes, and returns the outcome of each that could
-// not be fetched. What a failed fetch staged is removed, so only whole
+// stageAll fetches each of datasets into staging, trying again a staging that
+// fails because a file is briefly held, and returns the outcome of each that
+// could not be fetched. What a failed fetch staged is removed, so only whole
 // datasets are left to install. A dataset that keeps less than it fetches
 // keeps what host needs. A fetch that could make no connection at all stops
 // the staging, and unreached is ErrUnreachable with its reason.
@@ -181,8 +186,8 @@ func stage(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset.
 		from dataset.Place
 	)
 	if err := step(p, d.ID(), StepDownload, attempt, func() (err error) {
-		sum, size, err = writeCounted(download, dataset.FetchLimit(d), func(out io.Writer) (err error) {
-			from, err = fetch(ctx, d, dir, &receiving{w: out, p: p, id: d.ID()})
+		sum, size, err = writeCounted(download, dataset.FetchLimit(d), func(out dataset.Sink) (err error) {
+			from, err = fetch(ctx, d, dir, &receiving{w: out, p: p, id: d.ID(), attempt: attempt})
 			return err
 		})
 		return err
@@ -229,16 +234,15 @@ func stage(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset.
 // writeCounted creates the file at path, which must not exist, and writes it
 // with write, refusing the write that would pass limit. It returns the
 // checksum of what was written, in lower-case hexadecimal, and its size.
-func writeCounted(path string, limit int64, write func(io.Writer) error) (string, int64, error) {
-	hash := sha256.New()
-	limited := &limitedWriter{limit: limit}
-	if err := writeNew(path, func(out io.Writer) error {
-		limited.w = io.MultiWriter(out, hash)
-		return write(limited)
+func writeCounted(path string, limit int64, write func(dataset.Sink) error) (string, int64, error) {
+	c := &counted{hash: sha256.New(), limit: limit}
+	if err := writeNew(path, func(f *os.File) error {
+		c.f = f
+		return write(c)
 	}); err != nil {
 		return "", 0, err
 	}
-	return hex.EncodeToString(hash.Sum(nil)), limited.n, nil
+	return hex.EncodeToString(c.hash.Sum(nil)), c.n, nil
 }
 
 // keep writes to the file at to what k keeps for host from the fetched file
@@ -254,14 +258,14 @@ func keep(k dataset.Keeper, download, to string, host *osfingerprint.OSInfo, sou
 	if err != nil {
 		return "", 0, err
 	}
-	return writeCounted(to, k.MaxBytes(), func(out io.Writer) error {
+	return writeCounted(to, k.MaxBytes(), func(out dataset.Sink) error {
 		return k.Keep(fetched, info.Size(), host, source, out)
 	})
 }
 
 // writeNew creates the file at path, which must not exist, and writes it
 // with write, flushed to disk.
-func writeNew(path string, write func(io.Writer) error) error {
+func writeNew(path string, write func(*os.File) error) error {
 	f, err := fspath.CreateNew(path, fileMode)
 	if err != nil {
 		return err
@@ -278,19 +282,34 @@ func writeNew(path string, write func(io.Writer) error) error {
 // errOverLimit means a fetch wrote more than the dataset may hold.
 var errOverLimit = errors.New("the data is larger than the dataset may hold")
 
-// limitedWriter writes to w and counts, and refuses the write that would
-// pass limit.
-type limitedWriter struct {
-	w     io.Writer
+// counted writes to f, hashing and counting what it writes, and refuses the
+// write that would pass limit. Restart empties f and starts the hash and the
+// count again.
+type counted struct {
+	f     *os.File
+	hash  hash.Hash
 	limit int64
 	n     int64
 }
 
-func (l *limitedWriter) Write(p []byte) (int, error) {
-	if l.n+int64(len(p)) > l.limit {
-		return 0, fmt.Errorf("%w: more than %d bytes", errOverLimit, l.limit)
+func (c *counted) Write(p []byte) (int, error) {
+	if c.n+int64(len(p)) > c.limit {
+		return 0, fmt.Errorf("%w: more than %d bytes", errOverLimit, c.limit)
 	}
-	n, err := l.w.Write(p)
-	l.n += int64(n)
+	n, err := c.f.Write(p)
+	c.hash.Write(p[:n])
+	c.n += int64(n)
 	return n, err
+}
+
+func (c *counted) Restart() error {
+	if err := c.f.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := c.f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	c.hash.Reset()
+	c.n = 0
+	return nil
 }
