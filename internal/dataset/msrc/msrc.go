@@ -299,18 +299,33 @@ func list(r io.Reader, at *url.URL) ([]string, error) {
 	return pages, nil
 }
 
-// Keep reads the pages and writes the product's vulnerabilities as owatch
-// keeps them, compressed with gzip. Every page must state the one count the
-// rows add up to, and no row may be on two pages, so pages of rows that
-// changed while they were fetched are refused. Every row must be of host's
-// product. A row whose identifier is neither a CVE nor an advisory, and a
-// fixed build that is not four numbers, are left out and counted, and pages
-// that leave no vulnerability are refused, since Check refuses data of none.
-func (Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, w io.Writer) error {
+// Keep reads what was fetched in the form of the place it came from, the
+// guide's pages from the guide's own address or Microsoft's monthly CVRF
+// documents from their listing, and writes the product's vulnerabilities as
+// owatch keeps them, compressed with gzip, in the one form either is kept
+// in. A download from anywhere else is refused.
+func (g Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, from dataset.Place, w io.Writer) error {
 	p, err := productOf(host)
 	if err != nil {
 		return err
 	}
+	switch from.URL {
+	case g.Origin(host).URL:
+		return keepPages(fetched, size, p, w)
+	case documentsListing:
+		return keepDocuments(fetched, size, p, w)
+	}
+	return fmt.Errorf("the data came from %s, which is neither the guide nor Microsoft's monthly documents", dataset.Printable(from.URL))
+}
+
+// keepPages reads the guide's pages of p and writes its vulnerabilities.
+// Every page must state the one count the rows add up to, and no row may be
+// on two pages, so pages of rows that changed while they were fetched are
+// refused. Every row must be of p. A row whose identifier is neither a CVE
+// nor an advisory, and a fixed build that is not four numbers, are left out
+// and counted, and pages that leave no vulnerability are refused, since Check
+// refuses data of none.
+func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
 	g := gathered{product: p, head: keptHeader{Release: p.release()}, count: -1, seen: map[string]bool{}, named: map[string]bool{}}
 	for {

@@ -1,0 +1,583 @@
+// internal/dataset/msrc/cvrf.go
+
+package msrc
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/pkgversion"
+)
+
+// documentsListing is Microsoft's listing of its monthly CVRF documents,
+// each a month's security updates as Microsoft has revised them since.
+const documentsListing = "https://api.msrc.microsoft.com/cvrf/v3.0/updates"
+
+// The types of a document's threats and remediations that Keep reads.
+// Microsoft writes an update's article as a remediation of type
+// remedyArticle named by the update's KB.
+const (
+	threatImpact    = 0
+	threatSeverity  = 3
+	remedyVendorFix = 2
+	remedyArticle   = 3
+)
+
+// documentLayouts are the forms a document writes a time in: with no zone,
+// read as UTC, and in UTC marked Z, which Microsoft writes in 40 of its 218
+// documents on 2026-11-29, those of 2016 on among them.
+var documentLayouts = []string{"2006-01-02T15:04:05", "2006-01-02T15:04:05Z"}
+
+type (
+	// tracking is what a document states of itself: its identifier, as
+	// 2026-Nov, and when it was first released.
+	tracking struct {
+		Identification struct {
+			ID struct {
+				Value string `json:"Value"`
+			} `json:"ID"`
+		} `json:"Identification"`
+		InitialReleaseDate string `json:"InitialReleaseDate"`
+	}
+
+	// productTree is a document's products, each named once.
+	productTree struct {
+		FullProductName []struct {
+			ProductID string `json:"ProductID"`
+			Value     string `json:"Value"`
+		} `json:"FullProductName"`
+	}
+
+	// ofProducts is the products a part of a vulnerability is of.
+	ofProducts struct {
+		ProductID []string `json:"ProductID"`
+	}
+
+	// text is a document's text, as a description writes it.
+	text struct {
+		Value string `json:"Value"`
+	}
+
+	// vulnerability is one vulnerability of a document, as far as Keep
+	// reads it.
+	vulnerability struct {
+		CVE             string        `json:"CVE"`
+		Threats         []threat      `json:"Threats"`
+		CVSSScoreSets   []scoreSet    `json:"CVSSScoreSets"`
+		Remediations    []remediation `json:"Remediations"`
+		ProductStatuses []ofProducts  `json:"ProductStatuses"`
+		RevisionHistory []struct {
+			Date string `json:"Date"`
+		} `json:"RevisionHistory"`
+	}
+
+	// threat is a vulnerability's severity or impact for some products.
+	threat struct {
+		ofProducts
+		Type        int  `json:"Type"`
+		Description text `json:"Description"`
+	}
+
+	// scoreSet is a vulnerability's CVSS vector for some products.
+	scoreSet struct {
+		ofProducts
+		Vector string `json:"Vector"`
+	}
+
+	// remediation is an update that fixes a vulnerability for some
+	// products, or the article of one.
+	remediation struct {
+		ofProducts
+		Type        int    `json:"Type"`
+		SubType     string `json:"SubType"`
+		Description text   `json:"Description"`
+		URL         string `json:"URL"`
+		FixedBuild  string `json:"FixedBuild"`
+	}
+)
+
+// keepDocuments reads the documents and writes p's vulnerabilities as owatch
+// keeps them, in two passes: the first picks the products of p the documents
+// name, and the second keeps their vulnerabilities.
+func keepDocuments(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
+	all := windowsProducts{names: map[string]string{}, bases: map[string]map[string]int{}}
+	if err := eachDocument(io.NewSectionReader(fetched, 0, size), all.tree, all.vulnerability); err != nil {
+		return err
+	}
+	picked := all.picked(p)
+	if len(picked) == 0 {
+		return errors.New("the monthly CVRF documents name no Windows product of this host's build, architecture, and installation type")
+	}
+	d := documentEntries{base: p.base, picked: picked, entries: map[string]*entry{}}
+	if err := eachDocument(io.NewSectionReader(fetched, 0, size), d.document, d.vulnerability); err != nil {
+		return err
+	}
+	records, left, err := d.records()
+	if err != nil {
+		return err
+	}
+	if len(records) == 0 {
+		return errors.New("the monthly CVRF documents give no vulnerability of this host's product named by a CVE or an advisory")
+	}
+	names := slices.Sorted(maps.Values(picked))
+	head := keptHeader{Release: p.release(), Product: strings.Join(names, " and "), Records: len(records), LeftIDs: d.leftIDs, LeftBuilds: left}
+	if err := dataset.CheckText("the product", head.Product); err != nil {
+		return err
+	}
+	return writeKept(w, head, records)
+}
+
+// eachDocument reads the documents one after another, as a fetch writes
+// them, and gives tree each one's tracking and products and each its
+// vulnerabilities one at a time, so no document is held whole. A page
+// that is not a document, and one that names its vulnerabilities before its
+// products, are refused.
+func eachDocument(r io.Reader, tree func(tracking, productTree) error, each func(vulnerability) error) error {
+	dec := json.NewDecoder(r)
+	for n := 1; ; n++ {
+		_, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("document %d is not a CVRF document: %w", n, err)
+		}
+		if err := readDocument(dec, tree, each); err != nil {
+			return fmt.Errorf("document %d: %w", n, err)
+		}
+	}
+}
+
+// readDocument reads one document's members after its opening brace, and
+// its closing brace.
+func readDocument(dec *json.Decoder, tree func(tracking, productTree) error, each func(vulnerability) error) error {
+	var t tracking
+	treed := false
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch key {
+		case "DocumentTracking":
+			err = dec.Decode(&t)
+		case "ProductTree":
+			var products productTree
+			if err = dec.Decode(&products); err == nil {
+				treed = true
+				err = tree(t, products)
+			}
+		case "Vulnerability":
+			if !treed {
+				return errors.New("it names its vulnerabilities before its products")
+			}
+			err = eachVulnerability(dec, each)
+		default:
+			var skipped json.RawMessage
+			err = dec.Decode(&skipped)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err := dec.Token()
+	return err
+}
+
+// eachVulnerability reads a document's array of vulnerabilities one at a
+// time, giving them to each in turn.
+func eachVulnerability(dec *json.Decoder, each func(vulnerability) error) error {
+	if _, err := dec.Token(); err != nil {
+		return err
+	}
+	for dec.More() {
+		var v vulnerability
+		if err := dec.Decode(&v); err != nil {
+			return err
+		}
+		if err := each(v); err != nil {
+			return fmt.Errorf("%s: %w", dataset.Printable(v.CVE), err)
+		}
+	}
+	_, err := dec.Token()
+	return err
+}
+
+// windowsProducts is what the documents state of each Windows product: its
+// name, and how many of its ordinary fixed builds are on each base.
+type windowsProducts struct {
+	names map[string]string
+	bases map[string]map[string]int
+}
+
+// tree notes the name of each Windows product a document names, its spaces
+// folded, as Microsoft writes a name with one space or two.
+func (w *windowsProducts) tree(_ tracking, t productTree) error {
+	for _, n := range t.FullProductName {
+		name := strings.Join(strings.Fields(n.Value), " ")
+		lower := strings.ToLower(name)
+		if strings.HasPrefix(lower, "windows 10") || strings.HasPrefix(lower, "windows 11") || strings.HasPrefix(lower, "windows server") {
+			if _, ok := w.names[n.ProductID]; !ok {
+				w.names[n.ProductID] = name
+			}
+		}
+	}
+	return nil
+}
+
+// vulnerability counts the base of each ordinary fixed build v gives a
+// Windows product.
+func (w *windowsProducts) vulnerability(v vulnerability) error {
+	for _, r := range v.Remediations {
+		if r.Type != remedyVendorFix || kindOf(r.SubType) != "" {
+			continue
+		}
+		if _, err := pkgversion.Windows(r.FixedBuild, r.FixedBuild); err != nil {
+			continue
+		}
+		parts := strings.Split(r.FixedBuild, ".")
+		base := strings.Join(parts[:3], ".") + ".0"
+		for _, id := range r.ProductID {
+			if _, ok := w.names[id]; !ok {
+				continue
+			}
+			if w.bases[id] == nil {
+				w.bases[id] = map[string]int{}
+			}
+			w.bases[id][base]++
+		}
+	}
+	return nil
+}
+
+// picked is the products of p, by identifier and name: each Windows product
+// whose ordinary fixed builds are mostly on p's base, and whose name states
+// p's architecture and installation type. A product whose two most common
+// bases are as common has no base, and is not picked.
+func (w windowsProducts) picked(p product) map[string]string {
+	picked := map[string]string{}
+	for id, name := range w.names {
+		if baseOf(w.bases[id]) == p.base && archOfName(name) == p.arch && installationOfName(name) == p.installation {
+			picked[id] = name
+		}
+	}
+	return picked
+}
+
+// baseOf is the base most of counts are on, or none when two are as common.
+func baseOf(counts map[string]int) string {
+	best, tied := "", false
+	for base, n := range counts {
+		switch {
+		case best == "" || n > counts[best]:
+			best, tied = base, false
+		case n == counts[best]:
+			tied = true
+		}
+	}
+	if tied {
+		return ""
+	}
+	return best
+}
+
+// archOfName is the architecture a product's name states, as the guide names
+// it, and a server's when it states none, since Windows Server is built for
+// x64 alone from Windows Server 2016 on.
+func archOfName(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.Contains(lower, "x64-based"):
+		return "x64"
+	case strings.Contains(lower, "32-bit"):
+		return "x86"
+	case strings.Contains(lower, "arm64-based"):
+		return "ARM"
+	case strings.HasPrefix(lower, "windows server"):
+		return "x64"
+	}
+	return ""
+}
+
+// installationOfName is the installation type a product's name states, as
+// Windows states it.
+func installationOfName(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.Contains(lower, "server core"):
+		return "Server Core"
+	case strings.Contains(lower, "server"):
+		return "Server"
+	}
+	return "Client"
+}
+
+// documentEntries is what Keep keeps of the picked products'
+// vulnerabilities as it reads the documents: the release of the document
+// being read, each vulnerability's entry in the newest document that names
+// it, and how many identifiers were left out.
+type documentEntries struct {
+	base     string
+	picked   map[string]string
+	released time.Time
+	entries  map[string]*entry
+	leftIDs  int
+}
+
+// entry is a vulnerability as kept from the newest document that names it:
+// what is kept, the fixed builds left out of it, the release of its
+// document, and why that document's entries of it cannot be kept together,
+// which counts only once no newer document names it.
+type entry struct {
+	k        kept
+	left     int
+	released time.Time
+	conflict error
+}
+
+// document notes the release of the document whose vulnerabilities follow.
+func (d *documentEntries) document(t tracking, _ productTree) error {
+	if t.InitialReleaseDate == "" {
+		return errors.New("it states no release")
+	}
+	released, err := documentTime(t.InitialReleaseDate)
+	if err != nil {
+		return fmt.Errorf("its release: %w", err)
+	}
+	d.released = released
+	return nil
+}
+
+// vulnerability keeps v when it is of a picked product, in place of an entry
+// from an older document or merged with another entry of the same
+// document, or counts its identifier left out.
+func (d *documentEntries) vulnerability(v vulnerability) error {
+	if !v.of(d.picked) {
+		return nil
+	}
+	if !dataset.ValidCVE(v.CVE) && !advisoryPattern.MatchString(v.CVE) {
+		d.leftIDs++
+		return nil
+	}
+	k, left, err := v.kept(d.picked, d.base)
+	if err != nil {
+		return err
+	}
+	switch e, ok := d.entries[v.CVE]; {
+	case !ok || d.released.After(e.released):
+		d.entries[v.CVE] = &entry{k: k, left: left, released: d.released}
+	case d.released.Equal(e.released):
+		e.merge(k, left)
+	}
+	return nil
+}
+
+// merge keeps in e a second entry of its vulnerability in the same document,
+// k, so nothing either states is lost: every fix of both, each of k's stating
+// k's severity where it is not e's, and a severity only one gives as the
+// vulnerability's. Two entries that give the vulnerability two publish times,
+// impacts, or vectors are a conflict, since one is kept and nothing says
+// which; it stands only if no newer document names the vulnerability.
+func (e *entry) merge(k kept, left int) {
+	for _, field := range [][3]string{{"publish time", e.k.Published, k.Published}, {"impact", e.k.Impact, k.Impact}, {"vector", e.k.Vector, k.Vector}} {
+		if field[1] != field[2] && e.conflict == nil {
+			e.conflict = fmt.Errorf("%s is named twice in the document of %s with two of its %s, %s and %s", e.k.ID, e.released.Format(time.RFC3339), field[0], dataset.Printable(field[1]), dataset.Printable(field[2]))
+		}
+	}
+	if e.conflict != nil {
+		return
+	}
+	if e.k.Severity == "" {
+		e.k.Severity = k.Severity
+	}
+	for _, f := range k.Fixes {
+		if k.Severity != "" && k.Severity != e.k.Severity {
+			f.Severity = k.Severity
+		}
+		if !slices.Contains(e.k.Fixes, f) {
+			e.k.Fixes = append(e.k.Fixes, f)
+		}
+	}
+	slices.SortFunc(e.k.Fixes, func(a, b fix) int {
+		return cmp.Or(strings.Compare(a.KB, b.KB), strings.Compare(a.Build, b.Build), strings.Compare(a.Severity, b.Severity))
+	})
+	e.left += left
+}
+
+// records is every vulnerability kept, in the order of their identifiers,
+// and the fixed builds left out of them. A vulnerability whose newest
+// document names it twice in conflict is refused.
+func (d *documentEntries) records() ([]kept, int, error) {
+	var records []kept
+	left := 0
+	for _, id := range slices.Sorted(maps.Keys(d.entries)) {
+		e := d.entries[id]
+		if e.conflict != nil {
+			return nil, 0, e.conflict
+		}
+		records = append(records, e.k)
+		left += e.left
+	}
+	return records, left, nil
+}
+
+// of reports whether v names a fix or a status of any of picked.
+func (v vulnerability) of(picked map[string]string) bool {
+	for _, r := range v.Remediations {
+		if r.ofAny(picked) {
+			return true
+		}
+	}
+	for _, s := range v.ProductStatuses {
+		if s.ofAny(picked) {
+			return true
+		}
+	}
+	return false
+}
+
+// ofAny reports whether the part is of any of picked.
+func (o ofProducts) ofAny(picked map[string]string) bool {
+	return slices.ContainsFunc(o.ProductID, func(id string) bool {
+		_, ok := picked[id]
+		return ok
+	})
+}
+
+// kept is v as owatch keeps it for the picked products on base, judged as
+// the guide's rows are, with how many of its fixed builds were left out.
+func (v vulnerability) kept(picked map[string]string, base string) (kept, int, error) {
+	published, err := v.published()
+	if err != nil {
+		return kept{}, 0, err
+	}
+	k := kept{ID: v.CVE, Published: published, Modified: published}
+	if k.Severity, err = only("severity", v.threats(threatSeverity, picked)); err != nil {
+		return kept{}, 0, err
+	}
+	if k.Impact, err = only("impact", v.threats(threatImpact, picked)); err != nil {
+		return kept{}, 0, err
+	}
+	var vectors []string
+	for _, s := range v.CVSSScoreSets {
+		if s.ofAny(picked) {
+			vectors = append(vectors, s.Vector)
+		}
+	}
+	if k.Vector, err = only("vector", vectors); err != nil {
+		return kept{}, 0, err
+	}
+	fixes, left, err := v.fixes(picked, base)
+	if err != nil {
+		return kept{}, 0, err
+	}
+	k.Fixes = fixes
+	if _, err := k.valid(); err != nil {
+		return kept{}, 0, err
+	}
+	return k, left, nil
+}
+
+// published is the earliest time v was revised, the time it was published,
+// as RFC 3339 in UTC, in whichever form the document writes it; only its day
+// is read.
+func (v vulnerability) published() (string, error) {
+	var earliest time.Time
+	for _, r := range v.RevisionHistory {
+		t, err := documentTime(r.Date)
+		if err != nil {
+			return "", fmt.Errorf("its revision: %w", err)
+		}
+		if earliest.IsZero() || t.Before(earliest) {
+			earliest = t
+		}
+	}
+	if earliest.IsZero() {
+		return "", errors.New("it states no revision")
+	}
+	return earliest.Format(time.RFC3339), nil
+}
+
+// documentTime is a time as a document writes it, in one of
+// documentLayouts, as UTC. Any other form is refused, since nothing says
+// which time it is.
+func documentTime(s string) (time.Time, error) {
+	for _, layout := range documentLayouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("%q is not a time as a document writes one", dataset.Printable(s))
+}
+
+// threats is the descriptions of v's threats of type for the picked
+// products.
+func (v vulnerability) threats(kind int, picked map[string]string) []string {
+	var values []string
+	for _, t := range v.Threats {
+		if t.Type == kind && t.ofAny(picked) {
+			values = append(values, t.Description.Value)
+		}
+	}
+	return values
+}
+
+// only is the one value of what among values, none when values give none,
+// and an error when they give two.
+func only(what string, values []string) (string, error) {
+	one := ""
+	for _, v := range values {
+		switch {
+		case v == "" || v == one:
+		case one == "":
+			one = v
+		default:
+			return "", fmt.Errorf("it names two of its %s, %s and %s", what, dataset.Printable(one), dataset.Printable(v))
+		}
+	}
+	return one, nil
+}
+
+// fixes is each update that fixes v for the picked products, each distinct
+// update kept once, in the order of its KB and then its build, with its
+// article where the document names one, its build moved onto base, and its
+// kind, and how many builds were left out as not four numbers.
+func (v vulnerability) fixes(picked map[string]string, base string) ([]fix, int, error) {
+	articles := map[string]string{}
+	for _, r := range v.Remediations {
+		if r.Type == remedyArticle && r.ofAny(picked) {
+			articles[r.SubType] = r.URL
+		}
+	}
+	var fixes []fix
+	left := 0
+	for _, r := range v.Remediations {
+		if r.Type != remedyVendorFix || !r.ofAny(picked) {
+			continue
+		}
+		f := fix{KB: r.Description.Value, URL: articles[r.Description.Value], Kind: kindOf(r.SubType)}
+		if r.FixedBuild != "" {
+			build, ok := onBase(r.FixedBuild, base)
+			if !ok {
+				left++
+			}
+			f.Build = build
+		}
+		if err := f.valid(base); err != nil {
+			return nil, 0, err
+		}
+		if !slices.Contains(fixes, f) {
+			fixes = append(fixes, f)
+		}
+	}
+	slices.SortFunc(fixes, func(a, b fix) int { return cmp.Or(strings.Compare(a.KB, b.KB), strings.Compare(a.Build, b.Build)) })
+	return fixes, left, nil
+}
