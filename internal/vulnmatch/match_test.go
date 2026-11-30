@@ -3,6 +3,7 @@
 package vulnmatch
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -267,6 +268,73 @@ func TestMatchModuleBuild(t *testing.T) {
 	v = matched(t, "rpm", []softwarelist.SoftwareEntry{nodejs}, streams[1])
 	if len(flatten(v)) != 1 || flatten(v)[0].Status != StatusFixAvailable || len(v.NotMatched) != 0 {
 		t.Errorf("a module build with one fix: %+v, %+v", flatten(v), v.NotMatched)
+	}
+}
+
+// Each record that names a vulnerability is listed with what it states of
+// it, its own address, rating, fixed versions, and scores, beside the
+// vulnerability's most severe rating and lowest fix, in the JSON as well.
+func TestEachRecordIsListedWithWhatItStates(t *testing.T) {
+	one := record("ALSA-1", []string{"CVE-2026-50"}, "openssl", events("introduced", "0", "fixed", "1.2-1"))
+	one.Advisory, one.Rating = "https://errata.example/ALSA-1", "Important"
+	two := record("ALSA-2", []string{"CVE-2026-50"}, "openssl", events("introduced", "0", "fixed", "1.3-1"))
+	two.Advisory, two.Rating, two.Scores = "https://errata.example/ALSA-2", "Moderate", nil
+	v := matched(t, "dpkg", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "dpkg"}}, one, two)
+	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	found := v.Packages[0].Vulnerabilities[0]
+	want := []Advisory{
+		{ID: "ALSA-1", Address: "https://errata.example/ALSA-1", Severity: Severity{Label: "Important", Level: LevelHigh, Basis: basisRating}, Fixed: []string{"1.2-1"}, Scores: one.Scores},
+		{ID: "ALSA-2", Address: "https://errata.example/ALSA-2", Severity: Severity{Label: "Moderate", Level: LevelMedium, Basis: basisRating}, Fixed: []string{"1.3-1"}},
+	}
+	if !reflect.DeepEqual(found.Advisories, want) {
+		t.Errorf("advisories %+v, want %+v", found.Advisories, want)
+	}
+	if found.Severity.Label != "Important" || found.Fixed != "1.2-1" || !slices.Equal(found.Records, []string{"ALSA-1", "ALSA-2"}) {
+		t.Errorf("the vulnerability is %+v", found)
+	}
+	data, err := json.Marshal(found)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"advisories":[{"id":"ALSA-1","address":"https://errata.example/ALSA-1","severity":{"label":"Important","level":"high","basis":"advisory rating"},"fixed":["1.2-1"]`) {
+		t.Errorf("the JSON is %s", data)
+	}
+}
+
+// Where the records of a vulnerability rate it differently, the text names
+// each record with its rating, in the lines of fixes available and of fixes
+// with no version stated alike; where they agree, it names them as before.
+func TestRecordsThatDisagreeAreNamedWithTheirRatings(t *testing.T) {
+	rated := func(id, cve, rating, fixed string) vulnrecord.Record {
+		bounds := events("introduced", "0", "fixed", fixed)
+		if fixed == "" {
+			bounds = events("introduced", "0")
+		}
+		r := record(id, []string{cve}, "openssl", bounds)
+		r.Rating = rating
+		if fixed == "" {
+			r.Claim = vulnrecord.FixUnversioned
+		}
+		return r
+	}
+	v := matched(t, "dpkg", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "dpkg"}},
+		rated("ALSA-1", "CVE-2026-51", "Important", "1.2-1"), rated("ALSA-2", "CVE-2026-51", "Moderate", "1.3-1"),
+		rated("ALSA-3", "CVE-2026-52", "Important", "1.2-1"), rated("ALSA-4", "CVE-2026-52", "Important", "1.3-1"),
+		rated("KB1", "CVE-2026-53", "Important", ""), rated("KB2", "CVE-2026-53", "Low", ""))
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"CVE-2026-51          openssl 1.0-1, fixed in 1.2-1; named by ALSA-1 (Important), ALSA-2 (Moderate)\n",
+		"CVE-2026-52          openssl 1.0-1, fixed in 1.2-1; named by ALSA-3, ALSA-4\n",
+		"CVE-2026-53          openssl 1.0-1, KB1 (Important), KB2 (Low)\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, b.String())
+		}
 	}
 }
 
