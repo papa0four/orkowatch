@@ -138,7 +138,7 @@ func keepDocuments(fetched io.ReaderAt, size int64, p product, w io.Writer) erro
 	if len(picked) == 0 {
 		return errors.New("the monthly CVRF documents name no Windows product of this host's build, architecture, and installation type")
 	}
-	d := documentEntries{base: p.base, picked: picked, entries: map[string]*entry{}}
+	d := documentEntries{base: p.base, picked: picked, entries: map[string]*entry{}, named: map[string]time.Time{}}
 	if err := eachDocument(io.NewSectionReader(fetched, 0, size), d.document, d.vulnerability); err != nil {
 		return err
 	}
@@ -379,12 +379,14 @@ func installationOfName(name string) string {
 // documentEntries is what Keep keeps of the picked products'
 // vulnerabilities as it reads the documents: the release of the document
 // being read, each vulnerability's entry in the newest document that names
-// it, and how many identifiers were left out.
+// it for the picked products, the release of the newest document that names
+// it for any product, and how many identifiers were left out.
 type documentEntries struct {
 	base     string
 	picked   map[string]string
 	released time.Time
 	entries  map[string]*entry
+	named    map[string]time.Time
 	leftIDs  int
 }
 
@@ -414,8 +416,13 @@ func (d *documentEntries) document(t tracking, _ productTree) error {
 
 // vulnerability keeps v when it is of a picked product, in place of an entry
 // from an older document or merged with another entry of the same
-// document, or counts its identifier left out.
+// document, or counts its identifier left out. Every v is noted as named by
+// the document, whatever its products, since a newer document that names a
+// vulnerability without the picked products takes them out of it.
 func (d *documentEntries) vulnerability(v vulnerability) error {
+	if newest, ok := d.named[v.CVE]; !ok || d.released.After(newest) {
+		d.named[v.CVE] = d.released
+	}
 	if !v.of(d.picked) {
 		return nil
 	}
@@ -473,13 +480,20 @@ func (e *entry) merge(k kept, left int) {
 }
 
 // records is every vulnerability kept, in the order of their identifiers,
-// and the fixed builds left out of them. A vulnerability whose newest
+// and the fixed builds left out of them. A vulnerability a newer document
+// names without the picked products is not theirs: Microsoft restates a
+// vulnerability it named against the wrong products for those it affects,
+// as the September 2022 document does CVE-2020-35538 for CBL-Mariner alone
+// after August's named it against Windows. A vulnerability whose newest
 // document names it twice in conflict is refused.
 func (d *documentEntries) records() ([]kept, int, error) {
 	var records []kept
 	left := 0
 	for _, id := range slices.Sorted(maps.Keys(d.entries)) {
 		e := d.entries[id]
+		if d.named[id].After(e.released) {
+			continue
+		}
 		if e.conflict != nil {
 			return nil, 0, e.conflict
 		}

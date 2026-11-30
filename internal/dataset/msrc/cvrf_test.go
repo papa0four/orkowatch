@@ -504,3 +504,47 @@ func TestTwoRatingsOfOneDocumentAreMatchedApart(t *testing.T) {
 		t.Errorf("severity %+v, advisories %q", found.Severity, listed)
 	}
 }
+
+// A vulnerability a newer document names for other products alone is not the
+// host's, whichever document comes first: Microsoft restates a vulnerability
+// it named against the wrong products for those it affects. One the newer
+// document still names for the host's product is kept from it.
+func TestAVulnerabilityANewerDocumentNamesElsewhereIsLeftOut(t *testing.T) {
+	const pid, mariner = "21946", "11111"
+	products := map[string]string{pid: product26300, mariner: "CBL Mariner 2.0 x64"}
+	aug, sep := "2026-08-11T07:00:00", "2026-09-08T07:00:00"
+	wrong := testFix{"5070501", "10.0.26300.10075", "Security Update", true}
+	kept := testFix{"5070502", "10.0.26300.10075", "Security Update", true}
+	older := testDoc{id: "2026-Aug", released: aug, products: products, vulns: []map[string]any{
+		testVuln("CVE-2026-5001", aug, "Important", "Spoofing", vector, pid, wrong),
+		testVuln("CVE-2026-5002", aug, "Important", "Spoofing", vector, pid, kept),
+	}}
+	newer := testDoc{id: "2026-Sep", released: sep, products: products, vulns: []map[string]any{
+		testVuln("CVE-2026-5001", aug, "Important", "Spoofing", vector, mariner),
+	}}
+	ids := func(t *testing.T, fetched []byte) []string {
+		t.Helper()
+		out, err := keepDocs(fetched, client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, _ := recordsOf(t, out, client)
+		var got []string
+		for _, rec := range records {
+			got = append(got, rec.ID+" "+strings.Join(rec.Vulnerabilities, ","))
+		}
+		slices.Sort(got)
+		return got
+	}
+	for name, fetched := range map[string][]byte{"older first": documentsOf(t, older, newer), "newer first": documentsOf(t, newer, older)} {
+		if got := ids(t, fetched); !slices.Equal(got, []string{"KB5070502 CVE-2026-5002"}) {
+			t.Errorf("%s: kept %q, want only the vulnerability the newer document does not take from the product", name, got)
+		}
+	}
+	still := newer
+	still.vulns = []map[string]any{testVuln("CVE-2026-5001", aug, "Important", "Spoofing", vector, pid, wrong)}
+	if got := ids(t, documentsOf(t, older, still)); !slices.Equal(got, []string{"KB5070501 CVE-2026-5001", "KB5070502 CVE-2026-5002"}) {
+		t.Errorf("a vulnerability the newer document names for the product kept as %q", got)
+	}
+}
+
