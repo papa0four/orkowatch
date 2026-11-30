@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
 
@@ -224,20 +225,19 @@ func TestValidateTheFetchedFile(t *testing.T) {
 // rather than taken from the constants, so a change to either is a change
 // this test sees.
 func TestStateAt(t *testing.T) {
-	const day = 24 * time.Hour
 	fetched := now
 	for _, tt := range []struct {
 		age  time.Duration
 		want State
 	}{
 		{0, StateCurrent},
-		{6 * day, StateCurrent},
-		{7 * day, StateCurrent},
-		{7*day + time.Second, StateOutOfSync},
-		{13 * day, StateOutOfSync},
-		{14 * day, StateOutOfSync},
-		{14*day + time.Second, StateStale},
-		{30 * day, StateStale},
+		{6 * duration.Day, StateCurrent},
+		{7 * duration.Day, StateCurrent},
+		{7*duration.Day + time.Second, StateOutOfSync},
+		{13 * duration.Day, StateOutOfSync},
+		{14 * duration.Day, StateOutOfSync},
+		{14*duration.Day + time.Second, StateStale},
+		{30 * duration.Day, StateStale},
 	} {
 		if got := StateAt(fetched, fetched.Add(tt.age)); got != tt.want {
 			t.Errorf("at %v after the fetch the state is %q, want %q", tt.age, got, tt.want)

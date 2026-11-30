@@ -19,6 +19,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
+	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/notices"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/tui"
@@ -235,7 +236,7 @@ func TestDataRefusesAnOpenStore(t *testing.T) {
 // first; its text is the store's own text.
 func TestDataStatusReport(t *testing.T) {
 	d, s := testData(t, false, "")
-	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "wanted"}, datasettest.Content, dataNow.Add(-8*24*time.Hour), nil)
+	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "wanted"}, datasettest.Content, dataNow.Add(-8*duration.Day), nil)
 	dir := t.TempDir()
 
 	for _, format := range []string{"json", "yaml"} {

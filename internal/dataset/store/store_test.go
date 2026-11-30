@@ -14,6 +14,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
+	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
@@ -101,8 +102,8 @@ func TestStatusRefusesADatasetWithNoVersion(t *testing.T) {
 // more than 14 after.
 func TestStatusAge(t *testing.T) {
 	for age, want := range map[time.Duration]dataset.State{
-		8 * 24 * time.Hour:  dataset.StateOutOfSync,
-		15 * 24 * time.Hour: dataset.StateStale,
+		8 * duration.Day:  dataset.StateOutOfSync,
+		15 * duration.Day: dataset.StateStale,
 	} {
 		s := Store{root: t.TempDir()}
 		d := testDataset{Name: "test-data", Applies: true}

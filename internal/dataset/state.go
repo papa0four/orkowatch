@@ -2,7 +2,11 @@
 
 package dataset
 
-import "time"
+import (
+	"time"
+
+	"github.com/papa0four/orkowatch/internal/duration"
+)
 
 // State is how current a held dataset is.
 type State string
@@ -18,11 +22,11 @@ const (
 const (
 	// OutOfSyncAfter is how long after it was fetched a dataset is out of
 	// sync: old enough that a refresh is due.
-	OutOfSyncAfter = 7 * 24 * time.Hour
+	OutOfSyncAfter = 7 * duration.Day
 
 	// StaleAfter is how long after it was fetched a dataset is stale: old
 	// enough that what it says about the host should not be relied on.
-	StaleAfter = 14 * 24 * time.Hour
+	StaleAfter = 14 * duration.Day
 )
 
 // StateAt returns the state at now of a dataset fetched at fetched. Age is
