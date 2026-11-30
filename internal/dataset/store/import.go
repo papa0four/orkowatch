@@ -58,7 +58,8 @@ const (
 	// renamed into place once it is whole, so a reader never sees it.
 	partialSuffix = ".partial"
 
-	// fileMode keeps a dataset's files to the account the store belongs to.
+	// fileMode keeps the store's files, its datasets' and its lock, to the
+	// account the store belongs to.
 	fileMode os.FileMode = 0o600
 )
 
