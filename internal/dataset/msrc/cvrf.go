@@ -297,11 +297,10 @@ func (w *windowsProducts) vulnerability(v vulnerability) error {
 		if r.Type != remedyVendorFix || kindOf(r.SubType) != "" {
 			continue
 		}
-		if _, err := pkgversion.Windows(r.FixedBuild, r.FixedBuild); err != nil {
+		base, err := pkgversion.WindowsBase(r.FixedBuild)
+		if err != nil {
 			continue
 		}
-		parts := strings.Split(r.FixedBuild, ".")
-		base := strings.Join(parts[:3], ".") + ".0"
 		for _, id := range r.ProductID {
 			if _, ok := w.names[id]; !ok {
 				continue
@@ -622,8 +621,8 @@ func (v vulnerability) fixes(picked map[string]string, base string) ([]fix, int,
 		}
 		f := fix{KB: r.Description.Value, URL: articles[r.Description.Value], Kind: kindOf(r.SubType)}
 		if r.FixedBuild != "" {
-			build, ok := onBase(r.FixedBuild, base)
-			if !ok {
+			build, err := pkgversion.WindowsOnBase(r.FixedBuild, base)
+			if err != nil {
 				left++
 			}
 			f.Build = build

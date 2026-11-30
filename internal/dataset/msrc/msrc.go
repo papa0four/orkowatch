@@ -244,7 +244,8 @@ func productOf(host *osfingerprint.OSInfo) (product, error) {
 	if host == nil || host.OS != "windows" {
 		return product{}, errors.New("msrc-windows is for Windows hosts")
 	}
-	if _, err := pkgversion.Windows(host.PlatformVersion, host.PlatformVersion); err != nil {
+	base, err := pkgversion.WindowsBase(host.PlatformVersion)
+	if err != nil {
 		return product{}, fmt.Errorf("the host's build: %w", err)
 	}
 	arch, ok := guideArchitectures[host.Architecture]
@@ -261,8 +262,7 @@ func productOf(host *osfingerprint.OSInfo) (product, error) {
 	if _, ok := installationFilters[installation]; !ok {
 		return product{}, fmt.Errorf("the guide names no product of installation type %q", dataset.Printable(installation))
 	}
-	parts := strings.Split(host.PlatformVersion, ".")
-	return product{base: strings.Join(parts[:3], ".") + ".0", arch: arch, installation: installation}, nil
+	return product{base: base, arch: arch, installation: installation}, nil
 }
 
 // filter is the guide's query of the product's rows.
@@ -440,8 +440,8 @@ func (r row) kept(base string) (kept, int, bool, error) {
 	for _, a := range r.Articles {
 		f := fix{KB: a.Name, URL: a.URL, Kind: kindOf(a.Download)}
 		if a.Build != "" {
-			build, ok := onBase(a.Build, base)
-			if !ok {
+			build, err := pkgversion.WindowsOnBase(a.Build, base)
+			if err != nil {
 				left++
 			}
 			f.Build = build
@@ -452,20 +452,6 @@ func (r row) kept(base string) (kept, int, bool, error) {
 		k.Fixes = append(k.Fixes, f)
 	}
 	return k, left, true, nil
-}
-
-// onBase is build moved onto base with its update revision, or not ok when
-// build is not four numbers.
-func onBase(build, base string) (string, bool) {
-	parts := strings.Split(build, ".")
-	if len(parts) != 4 {
-		return "", false
-	}
-	moved := strings.TrimSuffix(base, ".0") + "." + parts[3]
-	if _, err := pkgversion.Windows(moved, moved); err != nil {
-		return "", false
-	}
-	return moved, true
 }
 
 // kindOf is the kind of the update a type names when its build is not
