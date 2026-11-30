@@ -31,13 +31,52 @@ const (
 	tcpTableOwnerPIDAll = 5
 	udpTableOwnerPID    = 1
 
-	// A table is a count of rows followed by the rows. The size of a row is
-	// that of its MIB_*ROW_OWNER_PID structure.
-	tableHeader = 4
-	tcp4Row     = 24
-	tcp6Row     = 56
-	udp4Row     = 12
-	udp6Row     = 28
+	// dwordSize is the size of a DWORD, and addressV4 and addressV6 the sizes of
+	// an IPv4 address, a DWORD in the form of in_addr, and of an IPv6 address,
+	// sixteen bytes.
+	dwordSize = 4
+	addressV4 = dwordSize
+	addressV6 = 16
+
+	// A table is its dwNumEntries, a count of rows, followed by the rows.
+	tableHeader = dwordSize
+
+	// The offset of each member of MIB_TCPROW_OWNER_PID, in the order tcpmib.h
+	// declares them, and the size of the row.
+	tcp4State      = 0
+	tcp4LocalAddr  = tcp4State + dwordSize
+	tcp4LocalPort  = tcp4LocalAddr + addressV4
+	tcp4RemoteAddr = tcp4LocalPort + dwordSize
+	tcp4RemotePort = tcp4RemoteAddr + addressV4
+	tcp4OwningPID  = tcp4RemotePort + dwordSize
+	tcp4Row        = tcp4OwningPID + dwordSize
+
+	// The offset of each member of MIB_TCP6ROW_OWNER_PID, and the size of the
+	// row.
+	tcp6LocalAddr     = 0
+	tcp6LocalScopeID  = tcp6LocalAddr + addressV6
+	tcp6LocalPort     = tcp6LocalScopeID + dwordSize
+	tcp6RemoteAddr    = tcp6LocalPort + dwordSize
+	tcp6RemoteScopeID = tcp6RemoteAddr + addressV6
+	tcp6RemotePort    = tcp6RemoteScopeID + dwordSize
+	tcp6State         = tcp6RemotePort + dwordSize
+	tcp6OwningPID     = tcp6State + dwordSize
+	tcp6Row           = tcp6OwningPID + dwordSize
+
+	// The offset of each member of MIB_UDPROW_OWNER_PID, as udpmib.h declares
+	// them, and the size of the row.
+	udp4LocalAddr = 0
+	udp4LocalPort = udp4LocalAddr + addressV4
+	udp4OwningPID = udp4LocalPort + dwordSize
+	udp4Row       = udp4OwningPID + dwordSize
+
+	// The offset of each member of MIB_UDP6ROW_OWNER_PID, and the size of the
+	// row.
+	udp6LocalAddr    = 0
+	udp6LocalScopeID = udp6LocalAddr + addressV6
+	udp6LocalPort    = udp6LocalScopeID + dwordSize
+	udp6OwningPID    = udp6LocalPort + dwordSize
+	udp6Row          = udp6OwningPID + dwordSize
 
 	// fetchAttempts bounds the retries when the table grows between the
 	// call that sizes it and the call that reads it.
@@ -46,9 +85,6 @@ const (
 	// tableSlack is room beyond the size the host reports, so a row added
 	// between the two calls does not make the second one fail.
 	tableSlack = 4096
-
-	addressV4 = 4
-	addressV6 = 16
 
 	// imagePath is the room first given to an executable's path, in UTF-16
 	// units, and imagePathLimit the most a path is given: the longest path
@@ -225,6 +261,9 @@ func tableRows(data []byte, rowSize int) [][]byte {
 // bits of a DWORD.
 func port(b []byte) int { return int(b[0])<<8 | int(b[1]) }
 
+// word reads a DWORD as Windows stores it, little-endian, including the scope
+// ids the documentation calls network byte order, which the tables give as
+// netstat prints them.
 func word(b []byte) uint32 { return binary.LittleEndian.Uint32(b) }
 
 // endpoint joins an address and port, with the scope id of an IPv6 address
@@ -258,16 +297,16 @@ func remoteEnd(state uint32, ip net.IP, scope uint32, portNumber int) string {
 func parseTCP4(data []byte) []row {
 	var out []row
 	for _, b := range tableRows(data, tcp4Row) {
-		state := word(b)
-		local := net.IP(b[4 : 4+addressV4])
-		remote := net.IP(b[12 : 12+addressV4])
+		state := word(b[tcp4State:])
+		local := net.IP(b[tcp4LocalAddr : tcp4LocalAddr+addressV4])
+		remote := net.IP(b[tcp4RemoteAddr : tcp4RemoteAddr+addressV4])
 		out = append(out, row{
 			protocol: TCP,
 			state:    stateName(state),
-			local:    endpoint(local, 0, port(b[8:])),
-			remote:   remoteEnd(state, remote, 0, port(b[16:])),
+			local:    endpoint(local, 0, port(b[tcp4LocalPort:])),
+			remote:   remoteEnd(state, remote, 0, port(b[tcp4RemotePort:])),
 			scope:    scopeOf(local),
-			pid:      word(b[20:]),
+			pid:      word(b[tcp4OwningPID:]),
 		})
 	}
 	return out
@@ -278,16 +317,16 @@ func parseTCP4(data []byte) []row {
 func parseTCP6(data []byte) []row {
 	var out []row
 	for _, b := range tableRows(data, tcp6Row) {
-		state := word(b[48:])
-		local := net.IP(b[0:addressV6])
-		remote := net.IP(b[24 : 24+addressV6])
+		state := word(b[tcp6State:])
+		local := net.IP(b[tcp6LocalAddr : tcp6LocalAddr+addressV6])
+		remote := net.IP(b[tcp6RemoteAddr : tcp6RemoteAddr+addressV6])
 		out = append(out, row{
 			protocol: TCP6,
 			state:    stateName(state),
-			local:    endpoint(local, word(b[16:]), port(b[20:])),
-			remote:   remoteEnd(state, remote, word(b[40:]), port(b[44:])),
+			local:    endpoint(local, word(b[tcp6LocalScopeID:]), port(b[tcp6LocalPort:])),
+			remote:   remoteEnd(state, remote, word(b[tcp6RemoteScopeID:]), port(b[tcp6RemotePort:])),
 			scope:    scopeOf(local),
-			pid:      word(b[52:]),
+			pid:      word(b[tcp6OwningPID:]),
 		})
 	}
 	return out
@@ -299,13 +338,13 @@ func parseTCP6(data []byte) []row {
 func parseUDP4(data []byte) []row {
 	var out []row
 	for _, b := range tableRows(data, udp4Row) {
-		local := net.IP(b[0:addressV4])
+		local := net.IP(b[udp4LocalAddr : udp4LocalAddr+addressV4])
 		out = append(out, row{
 			protocol: UDP,
 			state:    StateUnconnected,
-			local:    endpoint(local, 0, port(b[4:])),
+			local:    endpoint(local, 0, port(b[udp4LocalPort:])),
 			scope:    scopeOf(local),
-			pid:      word(b[8:]),
+			pid:      word(b[udp4OwningPID:]),
 		})
 	}
 	return out
@@ -316,13 +355,13 @@ func parseUDP4(data []byte) []row {
 func parseUDP6(data []byte) []row {
 	var out []row
 	for _, b := range tableRows(data, udp6Row) {
-		local := net.IP(b[0:addressV6])
+		local := net.IP(b[udp6LocalAddr : udp6LocalAddr+addressV6])
 		out = append(out, row{
 			protocol: UDP6,
 			state:    StateUnconnected,
-			local:    endpoint(local, word(b[16:]), port(b[20:])),
+			local:    endpoint(local, word(b[udp6LocalScopeID:]), port(b[udp6LocalPort:])),
 			scope:    scopeOf(local),
-			pid:      word(b[24:]),
+			pid:      word(b[udp6OwningPID:]),
 		})
 	}
 	return out
