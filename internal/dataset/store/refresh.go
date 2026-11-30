@@ -4,6 +4,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -36,6 +37,8 @@ const (
 // Fetch writes the data of d, as its origin serves it, to w, and returns the
 // place it was fetched from, whose address and standing the manifest records:
 // an origin may name more than one place, or an index of where the data is.
+// The place's license and attribution, when it states its own, are recorded
+// in place of the origin's.
 // scratch is a directory the fetch may hold its own files in while it runs,
 // removed with them when the refresh ends, and by the next refresh when one
 // did not end. The store does not know how data is fetched, and what fetches it does not
@@ -196,8 +199,8 @@ func stage(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset.
 		Fetched:     now,
 		SHA256:      sum,
 		Size:        size,
-		License:     origin.License,
-		Attribution: origin.Attribution,
+		License:     cmp.Or(from.License, origin.License),
+		Attribution: cmp.Or(from.Attribution, origin.Attribution),
 	}
 	data := download
 	if k, ok := d.(dataset.Keeper); ok {

@@ -3,6 +3,7 @@
 package dataset
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"net/url"
@@ -102,12 +103,17 @@ type Gate struct {
 // publishes the same facts in another form lists them its own way. MaxBytes,
 // when set, is the most the data there may hold, less than the dataset's
 // origin may serve, as the same facts take less room in one form than
-// another.
+// another. License and Attribution, when set, are the terms of the data
+// there where they are not the origin's, as a second publication of the same
+// facts is attributed to itself, so no copy credits a source it did not come
+// from.
 type Place struct {
-	URL      string
-	Standing string
-	Pages    *Pages
-	MaxBytes int64
+	URL         string
+	Standing    string
+	Pages       *Pages
+	MaxBytes    int64
+	License     string
+	Attribution string
 }
 
 // Location is where an index places the data: its address, the SHA-256 the
@@ -134,6 +140,12 @@ func (o Origin) PagesAt(place Place) *Pages {
 	return o.Pages
 }
 
+// TermsAt is the license and attribution of the data at place: each the
+// place's own where it states one, and the origin's otherwise.
+func (o Origin) TermsAt(place Place) (license, attribution string) {
+	return cmp.Or(place.License, o.License), cmp.Or(place.Attribution, o.Attribution)
+}
+
 // Limit is the most the data at p may hold for d: what p states, or the most
 // d's origin may serve when it states none.
 func (p Place) Limit(d Dataset) int64 {
@@ -145,8 +157,8 @@ func (p Place) Limit(d Dataset) int64 {
 
 // Hosts returns the hosts a fetch of the data may reach: those of its places
 // and the redirect hosts, in lower case, each once. It refuses an origin with
-// a place that is not an HTTPS address of a host or whose standing a terminal
-// would act on, or that lists an empty redirect host, so a fetch never starts from an origin it could not hold to
+// a place that is not an HTTPS address of a host or whose standing or terms a
+// terminal would act on, or that lists an empty redirect host, so a fetch never starts from an origin it could not hold to
 // its list.
 func (o Origin) Hosts() ([]string, error) {
 	var hosts []string
@@ -159,8 +171,10 @@ func (o Origin) Hosts() ([]string, error) {
 		if err := validSource(place.URL); err != nil {
 			return nil, err
 		}
-		if err := validText("standing", place.Standing); err != nil {
-			return nil, err
+		for name, text := range map[string]string{"standing": place.Standing, "license": place.License, "attribution": place.Attribution} {
+			if err := validText(name, text); err != nil {
+				return nil, err
+			}
 		}
 		u, err := url.Parse(place.URL)
 		if err != nil {

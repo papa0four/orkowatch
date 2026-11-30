@@ -247,6 +247,15 @@ func TestLocateMovesOnFromMissing(t *testing.T) {
 	if src, err := o.client.Locate(context.Background(), plain, nil); err != nil || src.URL != o.URL+"/data" || src.Standing != "" {
 		t.Errorf("data at the origin's own address: %+v, %v, want no standing", src, err)
 	}
+	termed := datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + "/gone", License: "CC0 1.0", Attribution: "The source",
+		Elsewhere: []dataset.Place{{URL: o.URL + "/data", Attribution: "The other publication"}}}}
+	if src, err := o.client.Locate(context.Background(), termed, nil); err != nil || src.License != "CC0 1.0" || src.Attribution != "The other publication" {
+		t.Errorf("data at a place stating its attribution: %+v, %v", src, err)
+	}
+	termed.From.URL = o.URL + "/data"
+	if src, err := o.client.Locate(context.Background(), termed, nil); err != nil || src.License != "CC0 1.0" || src.Attribution != "The source" {
+		t.Errorf("data at the origin's own address: %+v, %v, want the origin's terms", src, err)
+	}
 	for _, first := range []string{"/down", "/forbidden"} {
 		before := len(o.received())
 		_, err := o.client.Locate(context.Background(), o.indexed(first, "/archive/idx"), nil)

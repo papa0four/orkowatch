@@ -163,21 +163,23 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 
 // Source is where the data of a dataset is fetched from for one host: the
 // origin it was located through, the data's address, the standing of the
-// place it was found at, the SHA-256 the origin's index states for it, empty
+// place it was found at and the terms of the data there, the SHA-256 the origin's index states for it, empty
 // when the origin has no index, its size when Stated, the most the place
 // may serve, which a fetch reads no more than, and the media type its pages
 // are asked for in, when they state one. For an origin with pages, URL is the
 // listing and Pages the addresses it named, fetched in order.
 type Source struct {
-	Origin   dataset.Origin
-	URL      string
-	Standing string
-	SHA256   string
-	Size     int64
-	Stated   bool
-	Limit    int64
-	Accept   string
-	Pages    []string
+	Origin      dataset.Origin
+	URL         string
+	Standing    string
+	License     string
+	Attribution string
+	SHA256      string
+	Size        int64
+	Stated      bool
+	Limit       int64
+	Accept      string
+	Pages       []string
 }
 
 // Requests is how many requests fetching the source takes.
@@ -204,6 +206,7 @@ func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerpr
 	places := origin.Places()
 	for i, place := range places {
 		src, err := c.locateAt(ctx, d, origin, place)
+		src.License, src.Attribution = origin.TermsAt(place)
 		var fe *Error
 		if err == nil || !errors.As(err, &fe) || !fe.missing || i == len(places)-1 {
 			return src, err

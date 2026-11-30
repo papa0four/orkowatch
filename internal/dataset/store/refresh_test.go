@@ -253,6 +253,34 @@ func (k keeping) Keep(fetched io.ReaderAt, size int64, _ *osfingerprint.OSInfo, 
 	return err
 }
 
+// The manifest records the terms of the place the data came from where the
+// fetch gives them, and the origin's where it gives none.
+func TestTheManifestRecordsThePlacesTerms(t *testing.T) {
+	for name, tt := range map[string]struct {
+		from        dataset.Place
+		attribution string
+	}{
+		"a place's own": {dataset.Place{URL: "https://other.example/wanted", Attribution: "The other publication"}, "The other publication"},
+		"the origin's":  {dataset.Place{URL: "https://data.example/wanted"}, served.From.Attribution},
+	} {
+		s, _ := stores(t)
+		fetch := func(_ context.Context, _ dataset.Dataset, _ string, w io.Writer) (dataset.Place, error) {
+			_, err := io.WriteString(w, content)
+			return tt.from, err
+		}
+		if got := refresh(t, s, fetch); got.Result != Installed {
+			t.Fatalf("%s: outcome %+v", name, got)
+		}
+		m, err := readManifest(filepath.Join(s.dir("wanted"), manifestName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Attribution != tt.attribution || m.License != served.From.License {
+			t.Errorf("%s: the manifest records %q, %q", name, m.License, m.Attribution)
+		}
+	}
+}
+
 // A fetch is given the dataset's own directory in the refresh's staging, in
 // the store, where it may hold its files while it runs, and the directory is
 // gone once the refresh ends.

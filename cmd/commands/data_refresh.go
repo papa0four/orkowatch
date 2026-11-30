@@ -305,7 +305,7 @@ func (p refreshPlan) fetch(ctx context.Context, dest store.Store, chosen []plann
 			}
 			c.source, c.missed = src, nil
 		}
-		return dataset.Place{URL: c.source.URL, Standing: c.source.Standing}, p.f.Fetch(ctx, d, c.source, scratch, w)
+		return dataset.Place{URL: c.source.URL, Standing: c.source.Standing, License: c.source.License, Attribution: c.source.Attribution}, p.f.Fetch(ctx, d, c.source, scratch, w)
 	}
 	return dest.Reporting(progress).Refresh(ctx, from, datasets, p.host, now)
 }

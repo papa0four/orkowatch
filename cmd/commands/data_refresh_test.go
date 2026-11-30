@@ -28,16 +28,17 @@ import (
 // locating it gives; what each sends; and a record of which were located and
 // which fetched, and from where.
 type served struct {
-	sizes      map[string]int64
-	limits     map[string]int64
-	pages      map[string]int
-	addresses  map[string]string
-	standings  map[string]string
-	locateErrs map[string]error
-	fails      map[string]error
-	located    []string
-	fetched    []string
-	from       []string
+	sizes        map[string]int64
+	limits       map[string]int64
+	attributions map[string]string
+	pages        map[string]int
+	addresses    map[string]string
+	standings    map[string]string
+	locateErrs   map[string]error
+	fails        map[string]error
+	located      []string
+	fetched      []string
+	from         []string
 }
 
 func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprint.OSInfo) (fetch.Source, error) {
@@ -55,7 +56,7 @@ func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 	if !ok {
 		limit = dataset.FetchLimit(d)
 	}
-	src := fetch.Source{Origin: origin, URL: address, Standing: s.standings[d.ID()], Size: size, Stated: stated, Limit: limit}
+	src := fetch.Source{Origin: origin, URL: address, Standing: s.standings[d.ID()], Attribution: s.attributions[d.ID()], Size: size, Stated: stated, Limit: limit}
 	for i := range s.pages[d.ID()] {
 		src.Pages = append(src.Pages, fmt.Sprintf("%s?page=%d", address, i))
 	}
@@ -456,6 +457,7 @@ func TestPlanRefreshNamesWhereItWasFound(t *testing.T) {
 	d, s, origins := refreshing(t, false, "")
 	origins.addresses = map[string]string{"wanted": "https://mirror.example/repodata/0123-wanted.zst"}
 	origins.standings = map[string]string{"wanted": "the release is archived"}
+	origins.attributions = map[string]string{"wanted": "The mirror's own publication"}
 	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
 	if err != nil || len(plan.datasets) != 1 {
 		t.Fatalf("plan %+v, %v", plan, err)
@@ -470,8 +472,9 @@ func TestPlanRefreshNamesWhereItWasFound(t *testing.T) {
 		t.Errorf("located %q and fetched from %q", origins.located, origins.from)
 	}
 	view, err := s.Status(d.known, &osfingerprint.OSInfo{}, dataNow)
-	if err != nil || len(view.Datasets) != 1 || view.Datasets[0].Source != "https://mirror.example/repodata/0123-wanted.zst" || view.Datasets[0].Standing != "the release is archived" {
-		t.Errorf("the store holds %+v, %v, want the source where it was found", view, err)
+	if err != nil || len(view.Datasets) != 1 || view.Datasets[0].Source != "https://mirror.example/repodata/0123-wanted.zst" || view.Datasets[0].Standing != "the release is archived" ||
+		view.Datasets[0].Attribution != "The mirror's own publication" {
+		t.Errorf("the store holds %+v, %v, want the source where it was found and its attribution", view, err)
 	}
 }
 

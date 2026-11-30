@@ -286,6 +286,25 @@ func TestOriginPlaces(t *testing.T) {
 	}
 }
 
+// The terms of the data at a place are the place's own where it states them,
+// each apart, and the origin's otherwise; a place's terms that a terminal
+// would act on are refused as its standing is.
+func TestTermsAtAPlace(t *testing.T) {
+	o := Origin{URL: "https://data.example/k", License: "CC0 1.0", Attribution: "The source",
+		Elsewhere: []Place{{URL: "https://other.example/k", Attribution: "The other publication"}}}
+	places := o.Places()
+	if license, attribution := o.TermsAt(places[0]); license != "CC0 1.0" || attribution != "The source" {
+		t.Errorf("the origin's own place has %q, %q", license, attribution)
+	}
+	if license, attribution := o.TermsAt(places[1]); license != "CC0 1.0" || attribution != "The other publication" {
+		t.Errorf("a place stating its attribution has %q, %q", license, attribution)
+	}
+	o.Elsewhere[0].Attribution = "The other\x1b[2J"
+	if _, err := o.Hosts(); err == nil {
+		t.Error("a place's attribution holding an escape was taken")
+	}
+}
+
 // An origin allows an HTTPS address on one of its hosts, in any case and on
 // any port, and no other.
 func TestOriginAllows(t *testing.T) {
