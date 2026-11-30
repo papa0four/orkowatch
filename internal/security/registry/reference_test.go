@@ -186,6 +186,25 @@ func TestReferenceSpecRules(t *testing.T) {
 	}
 }
 
+// A finding's citations come as the weakness, the controls, the benchmarks,
+// then the documents, whatever order the data lists them in, and two of one
+// type keep the data's order.
+func TestReferencesAreOrderedByType(t *testing.T) {
+	page := func(title string) ReferenceSpec {
+		return ReferenceSpec{Source: RefTypeURL, Title: title, URL: "https://example.com/" + title, Version: "v", Verified: "2026-11-15"}
+	}
+	cis := ReferenceSpec{Source: RefTypeCIS, Benchmark: "A benchmark", Version: "v1.0.0", ID: "1.1", Verified: "2026-11-15"}
+	d := FindingDefinition{CWE: finding.CWE("CWE-284"), References: []ReferenceSpec{page("first"), cis, page("second"), {Source: RefTypeNIST, ID: "AC-6"}}}
+	var got []string
+	for _, ref := range d.ToReferences() {
+		got = append(got, ref.Type+" "+ref.Title)
+	}
+	want := []string{"CWE CWE-284 " + weaknesses["CWE-284"].name, "NIST NIST SP 800-53 Rev 5.2.0 AC-6 (Least Privilege)", "CIS A benchmark v1.0.0 1.1", "URL first", "URL second"}
+	if !slices.Equal(got, want) {
+		t.Errorf("references\n%q\nwant\n%q", got, want)
+	}
+}
+
 // A technique attached by the NIST to ATT&CK mapping pass reaches the finding a
 // checker builds for the host it ran on.
 func TestMappedTechniquesReachFindings(t *testing.T) {
