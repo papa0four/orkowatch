@@ -330,13 +330,18 @@ func (g Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo,
 // keepPages reads the guide's pages of p and writes its vulnerabilities.
 // Every page must state the one count the rows add up to, and no row may be
 // on two pages, so pages of rows that changed while they were fetched are
-// refused. Every row must be of p. A row whose identifier is neither a CVE
-// nor an advisory, and a fixed build that is not four numbers, are left out
-// and counted, and pages that leave no vulnerability are refused, since Check
-// refuses data of none.
+// refused. A row is kept whatever base and architecture it states, since the
+// guide names some of a product's rows by no base, by 10.0.0, by a release
+// that shares its updates, or by no architecture; every product the rows name
+// must have a row of p's base and architecture, as every product p's base
+// names does, so the rows of a product it does not name are refused. A
+// vulnerability named by more than one row is kept once, with what each
+// states. A row whose identifier is neither a CVE nor an advisory, and a
+// fixed build that is not four numbers, are left out and counted, and pages
+// that leave no vulnerability are refused, since Check refuses data of none.
 func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
-	g := gathered{product: p, head: keptHeader{Release: p.release()}, count: -1, seen: map[string]bool{}, named: map[string]bool{}}
+	g := gathered{product: p, count: -1, seen: map[string]bool{}, entries: map[string]*entry{}, names: map[string]bool{}, ofBase: map[int]bool{}}
 	for {
 		var pg page
 		err := dec.Decode(&pg)
@@ -353,23 +358,38 @@ func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	if g.count <= 0 || g.rows != g.count {
 		return fmt.Errorf("the pages hold %d rows of the %d the guide counts", g.rows, g.count)
 	}
-	if len(g.records) == 0 {
+	for _, id := range slices.Sorted(maps.Keys(g.ofBase)) {
+		if !g.ofBase[id] {
+			return fmt.Errorf("the rows name product %d, none of whose rows is of %s on %s", id, p.base, p.arch)
+		}
+	}
+	records, left, err := keptRecords(g.entries)
+	if err != nil {
+		return err
+	}
+	if len(records) == 0 {
 		return errors.New("the guide gave no vulnerability named by a CVE or an advisory")
 	}
-	g.head.Records = len(g.records)
-	return writeKept(w, g.head, g.records)
+	named, err := productsNamed(maps.Keys(g.names))
+	if err != nil {
+		return err
+	}
+	return writeKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
 }
 
-// gathered is what Keep has read of the pages of product: the header and
-// records it keeps, the count the pages state, or -1 before the first, the
-// rows read, the product they name, and the rows and vulnerabilities seen.
+// gathered is what Keep has read of the pages of product: the count the
+// pages state, or -1 before the first, the rows read and seen, each
+// vulnerability's entry, the identifiers left out, the names of the
+// products the rows name, and for each of their product IDs whether a row
+// of it is of product's base and architecture.
 type gathered struct {
 	product     product
-	head        keptHeader
-	records     []kept
 	count, rows int
-	productID   int
-	seen, named map[string]bool
+	seen        map[string]bool
+	entries     map[string]*entry
+	leftIDs     int
+	names       map[string]bool
+	ofBase      map[int]bool
 }
 
 // page reads pg, which must state the count every page before it stated.
@@ -387,37 +407,25 @@ func (g *gathered) page(pg page) error {
 	return nil
 }
 
-// add reads r, which must be a row of the product on no page before it, and
-// keeps it or counts it left out.
+// add reads r, which must be on no page before it, notes its product, and
+// keeps it, merged with any row before it of the same vulnerability, or
+// counts it left out.
 func (g *gathered) add(r row) error {
-	switch {
-	case g.seen[r.ID]:
+	if g.seen[r.ID] {
 		return fmt.Errorf("row %s is on two pages; the rows changed while they were fetched", dataset.Printable(r.ID))
-	case r.Base != g.product.base || r.Arch != g.product.arch:
-		return fmt.Errorf("row %s is of %s on %s, not %s on %s", dataset.Printable(r.ID), dataset.Printable(r.Base), dataset.Printable(r.Arch), g.product.base, g.product.arch)
-	case g.productID != 0 && r.ProductID != g.productID:
-		return fmt.Errorf("the rows name two products, %d and %d", g.productID, r.ProductID)
 	}
-	g.seen[r.ID], g.productID = true, r.ProductID
-	if g.head.Product == "" {
-		if err := dataset.CheckText("the product", r.Product); err != nil {
-			return err
-		}
-		g.head.Product = r.Product
-	}
+	g.seen[r.ID], g.names[r.Product] = true, true
+	g.ofBase[r.ProductID] = g.ofBase[r.ProductID] || (r.Base == g.product.base && r.Arch == g.product.arch)
 	k, leftBuilds, ok, err := r.kept(g.product.base)
-	if err != nil {
+	switch e, held := g.entries[k.ID]; {
+	case err != nil:
 		return fmt.Errorf("%s: %w", dataset.Printable(r.CVE), err)
-	}
-	g.head.LeftBuilds += leftBuilds
-	switch {
 	case !ok:
-		g.head.LeftIDs++
-	case g.named[k.ID]:
-		return fmt.Errorf("%s is named twice", k.ID)
+		g.leftIDs++
+	case held:
+		e.merge(k, leftBuilds)
 	default:
-		g.named[k.ID] = true
-		g.records = append(g.records, k)
+		g.entries[k.ID] = &entry{k: k, left: leftBuilds, where: "in the guide's rows"}
 	}
 	return nil
 }

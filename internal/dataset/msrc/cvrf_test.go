@@ -578,3 +578,16 @@ func TestAnArticleIsReadInEitherForm(t *testing.T) {
 		t.Errorf("articles %q, want %q", got, want)
 	}
 }
+
+// What is kept names each of its products once, in order, as the documents
+// name one product by two identifiers; a name a terminal would act on is
+// refused.
+func TestProductsNamed(t *testing.T) {
+	named, err := productsNamed(slices.Values([]string{product26300, "Windows 11 Version 26H1 for x64-based Systems", product26300}))
+	if want := "Windows 11 Version 26H1 for x64-based Systems and " + product26300; err != nil || named != want {
+		t.Errorf("named %q, %v; want %q", named, err, want)
+	}
+	if _, err := productsNamed(slices.Values([]string{"Windows\x1b[2J"})); err == nil {
+		t.Error("a name holding a control character was kept")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -284,14 +285,14 @@ func TestKeepsTheProductsVulnerabilities(t *testing.T) {
 	if len(records) != 3 {
 		t.Fatalf("records %+v", records)
 	}
-	cve := records[0]
+	adv, cve := records[0], records[1]
 	below := [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "10.0.26300.10075"}}}
 	if cve.ID != "KB5070001" || !slices.Equal(cve.Vulnerabilities, []string{"CVE-2026-1001"}) || cve.Claim != vulnrecord.Affects || cve.Rating != "Important" ||
 		cve.Advisory != "https://support.microsoft.com/help/5070001" || !slices.Equal(cve.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: vector}}) ||
 		len(cve.Affected) != 1 || cve.Affected[0].Package != "Microsoft Windows 11 Pro" || !equalRanges(cve.Affected[0].Ranges, below) {
 		t.Errorf("the CVE is %+v", cve)
 	}
-	if adv := records[1]; adv.ID != "KB5070001" || !slices.Equal(adv.Vulnerabilities, []string{"ADV260001"}) || len(adv.Affected) != 1 || !equalRanges(adv.Affected[0].Ranges, below) {
+	if adv.ID != "KB5070001" || !slices.Equal(adv.Vulnerabilities, []string{"ADV260001"}) || len(adv.Affected) != 1 || !equalRanges(adv.Affected[0].Ranges, below) {
 		t.Errorf("the advisory is %+v", adv)
 	}
 	if none := records[2]; none.ID != "KB5070003" || !slices.Equal(none.Vulnerabilities, []string{"CVE-2026-1004"}) || none.Claim != vulnrecord.FixUnversioned || len(none.Affected) != 1 ||
@@ -453,19 +454,23 @@ func TestKeepMovesBuildsOntoTheBase(t *testing.T) {
 	}
 }
 
-// Pages that do not state one count, hold a row twice or of another product,
-// hold fewer rows than they count, leave no vulnerability, or hold a time
-// that is not one or text a terminal would act on, are refused whole.
+// Pages that do not state one count, hold a row twice, name a product none
+// of whose rows is of the host's base and architecture, hold fewer rows than
+// they count, name a vulnerability twice in conflict, leave no
+// vulnerability, or hold a time that is not one or text a terminal would act
+// on, are refused whole.
 func TestKeepRefuses(t *testing.T) {
 	one := func(id, cve string) row {
 		return testRow(id, cve, 11, update("5070001", "10.0.26300.10075", "Security Update"))
 	}
 	otherBase := one("c3", "CVE-2026-1203")
-	otherBase.Base = "10.0.26100.0"
+	otherBase.ProductID, otherBase.Base = 99, "10.0.26100.0"
 	otherArch := one("c4", "CVE-2026-1204")
-	otherArch.Arch = "x86"
-	otherProduct := one("c5", "CVE-2026-1205")
-	otherProduct.ProductID = 99
+	otherArch.ProductID, otherArch.Arch = 99, "x86"
+	noBase := one("c5", "CVE-2026-1205")
+	noBase.ProductID, noBase.Base, noBase.Arch = 99, "", ""
+	republished := one("c8", "CVE-2026-1201")
+	republished.Initial = "2026-10-15T07:00:00Z"
 	badTime := one("c6", "CVE-2026-1206")
 	badTime.Released = "yesterday"
 	escaped := testRow("c7", "CVE-2026-1207", 11, update("5070001\x1b[2J", "10.0.26300.10075", "Security Update"))
@@ -473,17 +478,17 @@ func TestKeepRefuses(t *testing.T) {
 		fetched []byte
 		what    string
 	}{
-		"two counts":       {append(pagesOf(t, 2, []row{one("c1", "CVE-2026-1201")}), pagesOf(t, 3, []row{one("c2", "CVE-2026-1202")})...), "do not state one count"},
-		"a row twice":      {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201")}, []row{one("c1", "CVE-2026-1201")}), "row c1 is on two pages"},
-		"a CVE twice":      {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201")}, []row{one("c2", "CVE-2026-1201")}), "CVE-2026-1201 is named twice"},
-		"another base":     {pagesOf(t, 1, []row{otherBase}), "is of 10.0.26100.0 on x64"},
-		"another arch":     {pagesOf(t, 1, []row{otherArch}), "is of 10.0.26300.0 on x86"},
-		"two products":     {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201"), otherProduct}), "the rows name two products"},
-		"rows short":       {pagesOf(t, 3, []row{one("c1", "CVE-2026-1201"), one("c2", "CVE-2026-1202")}), "hold 2 rows of the 3"},
-		"no vulnerability": {pagesOf(t, 1, []row{one("c1", "MS26-001")}), "no vulnerability named by a CVE or an advisory"},
-		"a bad time":       {pagesOf(t, 1, []row{badTime}), `"yesterday" is not a time`},
-		"an escape":        {pagesOf(t, 1, []row{escaped}), "its KB holds a control character"},
-		"not JSON":         {[]byte(`<html>`), "is not the guide's answer"},
+		"two counts":                {append(pagesOf(t, 2, []row{one("c1", "CVE-2026-1201")}), pagesOf(t, 3, []row{one("c2", "CVE-2026-1202")})...), "do not state one count"},
+		"a row twice":               {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201")}, []row{one("c1", "CVE-2026-1201")}), "row c1 is on two pages"},
+		"a CVE in conflict":         {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201")}, []row{republished}), "CVE-2026-1201 is named twice in the guide's rows with two of its publish time"},
+		"a product of another base": {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201"), otherBase}), "the rows name product 99, none of whose rows is of 10.0.26300.0 on x64"},
+		"a product of another arch": {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201"), otherArch}), "the rows name product 99, none of whose rows is of 10.0.26300.0 on x64"},
+		"a product of no base":      {pagesOf(t, 2, []row{one("c1", "CVE-2026-1201"), noBase}), "the rows name product 99, none of whose rows is of 10.0.26300.0 on x64"},
+		"rows short":                {pagesOf(t, 3, []row{one("c1", "CVE-2026-1201"), one("c2", "CVE-2026-1202")}), "hold 2 rows of the 3"},
+		"no vulnerability":          {pagesOf(t, 1, []row{one("c1", "MS26-001")}), "no vulnerability named by a CVE or an advisory"},
+		"a bad time":                {pagesOf(t, 1, []row{badTime}), `"yesterday" is not a time`},
+		"an escape":                 {pagesOf(t, 1, []row{escaped}), "its KB holds a control character"},
+		"not JSON":                  {[]byte(`<html>`), "is not the guide's answer"},
 	} {
 		if _, err := keep(tt.fetched, client); err == nil || !strings.Contains(err.Error(), tt.what) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)
@@ -492,6 +497,59 @@ func TestKeepRefuses(t *testing.T) {
 	linux := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64"}
 	if _, err := keep(pagesOf(t, 1, []row{one("c1", "CVE-2026-1201")}), linux); err == nil {
 		t.Error("pages were kept for Linux")
+	}
+}
+
+// Every row of a product the host's base names is kept, whatever base and
+// architecture it states: none, 10.0.0, a release that shares the product's
+// updates, whose build is moved onto the host's base, or the host's base on
+// no architecture. A vulnerability named by two products the base names is
+// kept once with the updates of both, each with its own severity where they
+// rate it differently, modified when the later says, and the data names both
+// products.
+func TestKeepTakesEveryRowOfTheProducts(t *testing.T) {
+	own := testRow("d1", "CVE-2026-1301", 11, update("5070301", "10.0.26300.10075", "Security Update"))
+	noBase := testRow("d2", "CVE-2026-1302", 11, update("5070302", "", "Security Update"))
+	noBase.Base, noBase.Arch = "", ""
+	generic := testRow("d3", "CVE-2026-1303", 11, update("5070303", "10.0.26300.10070", "Security Update"))
+	generic.Base = "10.0.0"
+	shared := testRow("d4", "CVE-2026-1304", 11, update("5070304", "10.0.26200.10080", "Security Update"))
+	shared.Base = "10.0.26200.0"
+	noArch := testRow("d5", "CVE-2026-1305", 11, update("5070305", "10.0.26300.10085", "Security Update"))
+	noArch.Arch = ""
+	kept, err := keep(pagesOf(t, 5, []row{own, noBase, generic}, []row{shared, noArch}), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, facts := recordsOf(t, kept, client)
+	want := map[string]string{"CVE-2026-1301": "10.0.26300.10075", "CVE-2026-1302": "", "CVE-2026-1303": "10.0.26300.10070", "CVE-2026-1304": "10.0.26300.10080", "CVE-2026-1305": "10.0.26300.10085"}
+	got := map[string]string{}
+	for _, r := range records {
+		bound := ""
+		if ranges := r.Affected[0].Ranges[0]; len(ranges) > 1 {
+			bound = ranges[1].Version
+		}
+		got[r.Vulnerabilities[0]] = bound
+	}
+	if !maps.Equal(got, want) || facts.Note != product26300 {
+		t.Errorf("kept %v noted %q, want %v", got, facts.Note, want)
+	}
+
+	const server = "Windows Server 2026 (Server Core installation)"
+	other := testRow("e2", "CVE-2026-1301", 18, update("5070311", "10.0.26300.10090", "Security Update"))
+	other.ProductID, other.Product, other.Severity = 12346, server, "Critical"
+	kept, err = keep(pagesOf(t, 2, []row{own, other}), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, facts = recordsOf(t, kept, client)
+	var kbs []string
+	for _, r := range records {
+		kbs = append(kbs, r.ID+" "+r.Rating+" "+r.Modified)
+	}
+	if want := []string{"KB5070301 Important 2026-11-18T08:00:00Z", "KB5070311 Critical 2026-11-18T08:00:00Z"}; !slices.Equal(kbs, want) ||
+		!strings.HasPrefix(facts.Note, product26300+" and "+server+";") || !strings.Contains(facts.Note, "1 rated differently for different updates") {
+		t.Errorf("a vulnerability of two products kept as %q, noted %q", kbs, facts.Note)
 	}
 }
 
