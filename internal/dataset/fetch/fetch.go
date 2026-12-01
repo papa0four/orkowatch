@@ -48,8 +48,8 @@ const (
 	// downloadTimeout is the least time one download is allowed, and
 	// floorRate the slowest a link may carry it at before a large one runs
 	// out of time: a download is allowed its size at floorRate, never less
-	// than downloadTimeout. sizeTimeout bounds the question of how large one
-	// is.
+	// than downloadTimeout. sizeTimeout bounds each answer asked for while
+	// finding where the data is and how large it is.
 	downloadTimeout = 10 * time.Minute
 	floorRate       = 256 << 10
 	sizeTimeout     = 30 * time.Second
@@ -297,7 +297,7 @@ func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerpr
 	if err := checkWays(d, origin); err != nil {
 		return Source{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, sizeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, locateTimeout(origin))
 	defer cancel()
 	places := origin.Places()
 	for i, place := range places {
@@ -315,10 +315,34 @@ func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerpr
 	return Source{}, lasting("%s names no place to fetch from", d.ID())
 }
 
+// locateTimeout is how long locating the data of origin may take:
+// sizeTimeout for every answer its places may need, in the order they are
+// tried, so a place led to its listing through several answers is not cut
+// short by a limit sized for one.
+func locateTimeout(origin dataset.Origin) time.Duration {
+	answers := 0
+	for _, place := range origin.Places() {
+		answers++
+		pages := origin.PagesAt(place)
+		if pages == nil {
+			continue
+		}
+		if pages.Gate != nil {
+			answers++
+		}
+		if pages.Lead != nil {
+			// Each answer the lead may ask, and the listing it leads to.
+			answers += pages.MaxAsks + 1
+		}
+	}
+	return sizeTimeout * time.Duration(answers)
+}
+
 // checkWays refuses an origin whose index, or whose pages at any of its
 // places, cannot be read as stated: an index with pages, and an index, pages,
-// or a gate without what reading it needs, and a place that may hold more
-// than the origin may serve.
+// or a gate without what reading it needs, answers a lead may ask stated
+// without a lead or as fewer than none, and a place that may hold more than
+// the origin may serve.
 func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 	if origin.Index != nil && (origin.Index.MaxBytes <= 0 || origin.Index.Locate == nil) {
 		return lasting("%s states an index without its limit and reader", d.ID())
@@ -335,6 +359,8 @@ func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 			return lasting("%s states pages without their limits and reader", d.ID())
 		case pages.Gate != nil && (pages.Gate.URL == "" || pages.Gate.MaxBytes <= 0 || pages.Gate.Read == nil):
 			return lasting("%s states a gate without its address, limit, and reader", d.ID())
+		case pages.MaxAsks < 0 || (pages.Lead == nil && pages.MaxAsks != 0):
+			return lasting("%s states that a lead may ask %d answers, where it may ask none or more and only with a lead", d.ID(), pages.MaxAsks)
 		}
 	}
 	return nil
@@ -367,8 +393,10 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 	switch {
 	case origin.Index != nil:
 		src, err = c.readIndex(ctx, d, origin, place, resp.Body)
+	case pages != nil && pages.Lead != nil:
+		src, err = c.readLead(ctx, d, origin, pages, place, resp.Body)
 	case pages != nil:
-		src, err = c.readListing(ctx, d, origin, pages, place, resp.Body)
+		src, err = c.readListing(ctx, d, origin, pages, place, place.URL, resp.Body)
 	default:
 		return Source{Origin: origin, URL: place.URL, Standing: place.Standing, Size: resp.ContentLength, Stated: resp.ContentLength >= 0, Limit: limit}, nil
 	}
@@ -396,12 +424,8 @@ func readLimited(ctx context.Context, body io.Reader, limit int64, place, what s
 // readGate reads gate, held to origin and its limit, and gives the standing
 // its reader gives when the listing is not to be read.
 func (c *Client) readGate(ctx context.Context, origin dataset.Origin, gate *dataset.Gate, accept string) (string, error) {
-	resp, err := c.do(ctx, http.MethodGet, origin, gate.URL, accept)
+	answer, err := c.readAnswer(ctx, origin, gate.URL, gate.MaxBytes, accept, "gate")
 	if err != nil {
-		return "", err
-	}
-	answer, _, err := readLimited(ctx, resp.Body, gate.MaxBytes, gate.URL, "gate")
-	if err = errors.Join(err, resp.Body.Close()); err != nil {
 		return "", err
 	}
 	standing, err := gate.Read(bytes.NewReader(answer))
@@ -409,6 +433,66 @@ func (c *Client) readGate(ctx context.Context, origin dataset.Origin, gate *data
 		return "", lasting("the gate at %s: %w", gate.URL, err)
 	}
 	return standing, nil
+}
+
+// readAnswer asks address, held to origin, and reads its answer, refusing
+// more than limit bytes, which what names.
+func (c *Client) readAnswer(ctx context.Context, origin dataset.Origin, address string, limit int64, accept, what string) ([]byte, error) {
+	resp, err := c.do(ctx, http.MethodGet, origin, address, accept)
+	if err != nil {
+		return nil, err
+	}
+	answer, _, err := readLimited(ctx, resp.Body, limit, address, what)
+	if err = errors.Join(err, resp.Body.Close()); err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// readLead reads the answer at place from body by how's lead for the
+// listing's address, and reads the listing there. The lead may ask no more
+// answers than how states, so its hops are bounded however the source
+// answers. A failure asking for an answer is the lead's failure whatever the
+// lead gives, so a listing is never read from what a lead gathered past one,
+// and is returned as it is, so it is tried again, or moves on from a place
+// that holds nothing, as any fetch does. A try again starts from the place's
+// own answer, so what the lead gathers is never a part of what the source
+// holds.
+func (c *Client) readLead(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, body io.Reader) (src Source, err error) {
+	first, _, err := readLimited(ctx, body, how.MaxBytes, place.URL, "answer")
+	if err != nil {
+		return Source{}, err
+	}
+	asked, failed := 0, error(nil)
+	ask := func(address string) (io.Reader, error) {
+		if failed != nil {
+			return nil, failed
+		}
+		if asked == how.MaxAsks {
+			failed = lasting("the lead at %s asks for more than the %d answers %s may", place.URL, how.MaxAsks, d.ID())
+			return nil, failed
+		}
+		asked++
+		answer, err := c.readAnswer(ctx, origin, address, how.MaxBytes, how.Accept, "answer")
+		if err != nil {
+			failed = err
+			return nil, err
+		}
+		return bytes.NewReader(answer), nil
+	}
+	address, err := how.Lead(bytes.NewReader(first), ask)
+	switch {
+	case failed != nil:
+		return Source{}, failed
+	case err != nil:
+		return Source{}, lasting("the lead at %s: %w", place.URL, err)
+	}
+	resp, err := c.do(ctx, http.MethodGet, origin, address, how.Accept)
+	if err != nil {
+		return Source{}, err
+	}
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
+	return c.readListing(ctx, d, origin, how, place, address, resp.Body)
 }
 
 // readIndex reads the index at place from body for where the data of d is.
@@ -424,29 +508,29 @@ func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin datase
 	return located(d, origin, place, loc)
 }
 
-// readListing reads the listing at place from body by how, for the pages the
-// data of d is in, each held to origin, no more than it may name. The size is
-// not stated: the most its place may serve is what the pages may hold
-// together.
-func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, body io.Reader) (Source, error) {
-	listing, at, err := readLimited(ctx, body, how.MaxBytes, place.URL, "listing")
+// readListing reads the listing of place, read from address, the place's own
+// or the one its lead named, from body by how, for the pages the data of d is
+// in, each held to origin, no more than it may name. The size is not stated:
+// the most its place may serve is what the pages may hold together.
+func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, address string, body io.Reader) (Source, error) {
+	listing, at, err := readLimited(ctx, body, how.MaxBytes, address, "listing")
 	if err != nil {
 		return Source{}, err
 	}
 	pages, err := how.List(bytes.NewReader(listing), at)
 	switch {
 	case err != nil:
-		return Source{}, lasting("the listing at %s: %w", place.URL, err)
+		return Source{}, lasting("the listing at %s: %w", address, err)
 	case len(pages) > how.MaxPages:
-		return Source{}, lasting("the listing at %s names %d pages, more than the %d %s may take", place.URL, len(pages), how.MaxPages, d.ID())
+		return Source{}, lasting("the listing at %s names %d pages, more than the %d %s may take", address, len(pages), how.MaxPages, d.ID())
 	}
 	for _, page := range pages {
 		u, err := url.Parse(page)
 		if err != nil {
-			return Source{}, lasting("the listing at %s names %q, which is not an address", place.URL, dataset.Printable(page))
+			return Source{}, lasting("the listing at %s names %q, which is not an address", address, dataset.Printable(page))
 		}
 		if err := origin.Allows(u); err != nil {
-			return Source{}, lasting("the listing at %s names a page that is refused: %w", place.URL, err)
+			return Source{}, lasting("the listing at %s names a page that is refused: %w", address, err)
 		}
 	}
 	if how.Gate != nil {
