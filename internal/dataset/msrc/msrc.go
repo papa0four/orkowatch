@@ -259,7 +259,7 @@ func (Guide) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 // or, for a host named by a target that states none, a client or a server as
 // its platform says.
 func productOf(host *osfingerprint.OSInfo) (product, error) {
-	if host == nil || host.OS != "windows" {
+	if host == nil || host.OS != osfingerprint.OSWindows {
 		return product{}, errors.New("msrc-windows is for Windows hosts")
 	}
 	base, err := pkgversion.WindowsBase(host.PlatformVersion)

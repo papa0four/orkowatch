@@ -113,7 +113,7 @@ func (Document) ID() string { return id }
 
 // AppliesTo reports whether host runs FreeBSD, whose packages VuXML covers.
 func (Document) AppliesTo(host *osfingerprint.OSInfo) bool {
-	return host != nil && host.OS == "freebsd"
+	return host != nil && host.OS == osfingerprint.OSFreeBSD
 }
 
 // Gives is what the document gives a run: the installed packages matched

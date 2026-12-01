@@ -153,7 +153,7 @@ func (Updates) ID() string { return id }
 // AppliesTo reports whether host runs a release of Fedora, whose updates the
 // dataset holds.
 func (Updates) AppliesTo(host *osfingerprint.OSInfo) bool {
-	return host != nil && host.OS == "linux" && host.Platform == "fedora" && releasePattern.MatchString(host.PlatformVersion)
+	return host != nil && host.OS == osfingerprint.OSLinux && host.Platform == "fedora" && releasePattern.MatchString(host.PlatformVersion)
 }
 
 // Gives is what the updates give a run: the installed packages matched

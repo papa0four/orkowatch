@@ -206,7 +206,7 @@ func (Dump) Combining() vulnrecord.Combining { return vulnrecord.FixClears }
 // AppliesTo reports whether host runs the distribution, as its fingerprint
 // names it.
 func (d Dump) AppliesTo(host *osfingerprint.OSInfo) bool {
-	return host != nil && host.OS == "linux" && host.Platform == d.platform
+	return host != nil && host.OS == osfingerprint.OSLinux && host.Platform == d.platform
 }
 
 // Gives is what the records give a run: the installed packages matched
