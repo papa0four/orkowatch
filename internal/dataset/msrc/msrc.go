@@ -2,8 +2,9 @@
 
 // Package msrc is Microsoft's Security Update Guide as a dataset, read from
 // its monthly CVRF documents when the guide's address is gone: the CVEs and
-// advisories of the one Windows product a host runs, each with the builds of
-// the updates that fix it, kept in a form that names no source, and given to
+// advisories of the Windows product a host runs, every product its build,
+// architecture, and installation type name, each with the builds of the
+// updates that fix it, kept in a form that names no source, and given to
 // matching as records of the host's system.
 package msrc
 
@@ -282,7 +283,8 @@ func productOf(host *osfingerprint.OSInfo) (product, error) {
 	return product{base: base, arch: arch, installation: installation}, nil
 }
 
-// filter is the guide's query of the product's rows.
+// filter is the guide's query of the rows of p's base, architecture, and
+// installation type, whose product IDs name the products p is.
 func (p product) filter() string {
 	return fmt.Sprintf("baseProductVersion eq '%s' and architecture eq '%s' and %s", p.base, p.arch, installationFilters[p.installation])
 }
