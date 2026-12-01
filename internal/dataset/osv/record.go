@@ -223,18 +223,23 @@ func binariesOf(a affected, eco string) ([]Affected, error) {
 	return kept, nil
 }
 
-// withBinaries is affected with each of binaries it does not hold, a binary
-// and a source package of one name being two. A record lists every binary
-// of its update in each of its entries, so one already held is the same, and
-// one held at another version refuses the record.
+// withBinaries is affected with each of binaries it does not hold, kept in
+// each product of the release that lists it, a binary and a source package of
+// one name being two. A record lists every binary of its update in each of
+// its entries, so one a product already holds is the same, and one a product
+// holds at another version refuses the record. Two products may list one
+// binary at versions of their own, as SUSE's Manager Client Tools 15 and
+// Package Hub 15 SP7 each ship a build of one package, so each keeps its own.
 func withBinaries(affected, binaries []Affected) ([]Affected, error) {
 	for _, b := range binaries {
-		at := slices.IndexFunc(affected, func(k Affected) bool { return k.Package == b.Package && k.Source == b.Source })
+		at := slices.IndexFunc(affected, func(k Affected) bool {
+			return k.Package == b.Package && k.Source == b.Source && k.Ecosystem == b.Ecosystem
+		})
 		switch {
 		case at < 0:
 			affected = append(affected, b)
 		case !slices.EqualFunc(affected[at].Ranges[0], b.Ranges[0], maps.Equal[Event, Event]):
-			return nil, fmt.Errorf("%s is listed at two versions", dataset.Printable(b.Package))
+			return nil, fmt.Errorf("%s is listed at two versions in %s", dataset.Printable(b.Package), dataset.Printable(b.Ecosystem))
 		}
 	}
 	return affected, nil

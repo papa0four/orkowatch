@@ -943,12 +943,49 @@ func TestBinariesRefused(t *testing.T) {
 		"no fix":             {[]map[string]any{noFix}, "not one from its introduction to its fix"},
 		"a version not text": {[]map[string]any{suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", []map[string]any{{"libfoo1": 1}})}, "not named with versions as text"},
 		"two versions": {[]map[string]any{suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", one),
-			suseEntry("bar", "openSUSE:Leap 15.6", "1.0-2", []map[string]string{{"libfoo1": "1.0-2"}})}, "libfoo1 is listed at two versions"},
+			suseEntry("bar", "openSUSE:Leap 15.6", "1.0-2", []map[string]string{{"libfoo1": "1.0-2"}})}, "libfoo1 is listed at two versions in openSUSE:Leap 15.6"},
 	} {
 		_, err := keep(t, binariesDump(), zipped(t, suseRecord(t, "SUSE-SU-2026:2-1", tt.entries...)), leap)
 		if err == nil || !strings.Contains(err.Error(), "SUSE-SU-2026:2-1") || !strings.Contains(err.Error(), tt.reason) {
 			t.Errorf("%s: gave %v, want the record refused: %s", name, err, tt.reason)
 		}
+	}
+}
+
+// Two products of a release that list one binary at versions of their own
+// each keep it at their own, and one binary both list at one version is kept
+// in each.
+func TestBinariesKeptPerProduct(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.7"}
+	d := binariesDump()
+	d.platform, d.release = "sles", suseEnterprise
+	dumped := zipped(t, suseRecord(t, "SUSE-SU-2026:3714-1",
+		suseEntry("golang-github-prometheus-prometheus", "SUSE:Manager Client Tools 15", "3.5.4-150000.3.75.1",
+			[]map[string]string{{"golang-github-prometheus-prometheus": "3.5.4-150000.3.75.1", "shared": "1-1"}}),
+		suseEntry("golang-github-prometheus-prometheus", "SUSE:Linux Enterprise Module for Package Hub 15 SP7", "3.5.4-150100.4.37.2",
+			[]map[string]string{{"golang-github-prometheus-prometheus": "3.5.4-150100.4.37.2", "shared": "1-1"}})))
+	kept, err := keep(t, d, dumped, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if _, err := d.Records(bytes.NewReader(kept), host, func(r vulnrecord.Record) error {
+		for _, a := range r.Affected {
+			got = append(got, a.Package+" "+a.Ecosystem+" "+a.Ranges[0][1].Version)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	want := []string{
+		"golang-github-prometheus-prometheus SUSE:Linux Enterprise Module for Package Hub 15 SP7 3.5.4-150100.4.37.2",
+		"golang-github-prometheus-prometheus SUSE:Manager Client Tools 15 3.5.4-150000.3.75.1",
+		"shared SUSE:Linux Enterprise Module for Package Hub 15 SP7 1-1",
+		"shared SUSE:Manager Client Tools 15 1-1",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("kept %q, want %q", got, want)
 	}
 }
 
