@@ -975,3 +975,49 @@ func TestWriteTextAlso(t *testing.T) {
 		t.Errorf("the text holds no\n%s\nin\n%s", want, b.String())
 	}
 }
+
+// marked is r with its package marked word.
+func marked(r vulnrecord.Record, word string) vulnrecord.Record {
+	r.Affected[0].Marked = word
+	return r
+}
+
+// The word a record marks its package with reaches the match's advisory, and
+// the text report names it beside the record that marks it, counts each word
+// over every match, and counts the unfixed each word marks with a package's
+// unfixed; a match with nothing marked reads as before.
+func TestMarkedWordsAreShown(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "bash", Version: "5.2-1", Manager: "dpkg", Source: "bash", SourceVersion: "5.2-1"}}
+	v := matched(t, "dpkg", entries,
+		marked(record("DEBIAN-CVE-2026-1", []string{"CVE-2026-1"}, "bash", events("introduced", "0")), "unimportant"),
+		marked(record("DEBIAN-CVE-2026-2", []string{"CVE-2026-2"}, "bash", events("introduced", "0", "fixed", "5.2-2")), "end-of-life"),
+		record("DSA-1-1", []string{"CVE-2026-2"}, "bash", events("introduced", "0", "fixed", "5.2-2")),
+		record("DEBIAN-CVE-2026-3", []string{"CVE-2026-3"}, "bash", events("introduced", "0")),
+	)
+	words := map[string][]string{}
+	for _, found := range v.Packages[0].Vulnerabilities {
+		words[found.ID] = found.Marked()
+	}
+	if !slices.Equal(words["CVE-2026-1"], []string{"unimportant"}) || !slices.Equal(words["CVE-2026-2"], []string{"end-of-life"}) || len(words["CVE-2026-3"]) != 0 {
+		t.Errorf("marked %v", words)
+	}
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Of these, the source marks 1 end-of-life, 1 unimportant; its note above says what each word means",
+		"fixed in 5.2-2; named by DEBIAN-CVE-2026-2 marked end-of-life, DSA-1-1\n",
+		"bash 5.2-1: 2 unfixed, of them 1 unimportant\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, b.String())
+		}
+	}
+
+	plain := matched(t, "dpkg", entries, record("DEBIAN-CVE-2026-3", []string{"CVE-2026-3"}, "bash", events("introduced", "0")))
+	b.Reset()
+	if err := WriteText(&b, plain); err != nil || strings.Contains(b.String(), "marks") || !strings.Contains(b.String(), "bash 5.2-1: 1 unfixed\n") {
+		t.Errorf("a match with nothing marked wrote %q, %v", b.String(), err)
+	}
+}

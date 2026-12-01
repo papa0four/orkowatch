@@ -5,6 +5,7 @@ package vulnmatch
 import (
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -139,15 +140,30 @@ type Vulnerability struct {
 
 // Advisory is one record that names a vulnerability, as its source states
 // it: its identifier, the address of its advisory, its severity from its own
-// rating or scores, the fixed versions its own ranges give, and its own
-// scores. A source that gives no address, rating, fixed version, or score
-// leaves that empty, so where sources disagree each is shown with its own.
+// rating or scores, the fixed versions its own ranges give, its own scores,
+// and the word its source marks the package with, as Debian's tracker marks
+// one unimportant. A source that gives no address, rating, fixed version,
+// score, or word leaves that empty, so where sources disagree each is shown
+// with its own.
 type Advisory struct {
 	ID       string             `json:"id" yaml:"id"`
 	Address  string             `json:"address,omitempty" yaml:"address,omitempty"`
 	Severity Severity           `json:"severity" yaml:"severity"`
 	Fixed    []string           `json:"fixed,omitempty" yaml:"fixed,omitempty"`
 	Scores   []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
+	Marked   string             `json:"marked,omitempty" yaml:"marked,omitempty"`
+}
+
+// Marked is the words found's records mark its package with, each once, in
+// the order of its records.
+func (found Vulnerability) Marked() []string {
+	var words []string
+	for _, a := range found.Advisories {
+		if a.Marked != "" && !slices.Contains(words, a.Marked) {
+			words = append(words, a.Marked)
+		}
+	}
+	return words
 }
 
 // Exploited is a catalog of vulnerabilities known to be exploited, as a
@@ -312,18 +328,12 @@ func WriteText(w io.Writer, v View) error {
 			render.Count(c.Unfixed, "unfixed", "unfixed"), render.Count(c.PackagesWithUnfixed, "package", "packages"),
 			render.Count(c.NotMatched, "pair", "pairs"), render.Count(c.NotCovered, "package", "packages"))))
 	}
+	writeMarked(ew, v)
 
 	writePredicted(ew, v)
 	writeKnownExploited(ew, v)
 	writeFixAvailable(ew, v)
-	if c.Unfixed > 0 {
-		ew.Printf("\nUnfixed, by package:\n")
-		for _, pkg := range v.Packages {
-			if unfixed := pkg.Tally().Unfixed; unfixed > 0 {
-				ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %s", pkg.Package, pkg.Installed, render.Count(unfixed, "unfixed", "unfixed"))))
-			}
-		}
-	}
+	writeUnfixed(ew, v)
 	writeListed(ew, v, StatusTracked, "Tracking bugs open", "a bug says a vulnerability is tracked against a package, not that the package is affected", c.Tracked)
 	writeListed(ew, v, StatusUnversioned, "No fixed version stated", "the source names a fix and no version that carries it, which does not say whether it is installed", c.Unversioned)
 	if len(v.NotMatched) > 0 {
@@ -477,7 +487,8 @@ func namedBy(found Vulnerability) string {
 
 // recordsOf is the records that name found, each with its rating beside it
 // where two of them rate it differently, so a report never reads sources
-// that disagree as one, and as a plain list where they agree.
+// that disagree as one, and with the word it marks the package with where it
+// marks it; as a plain list where they agree and none marks it.
 func recordsOf(found Vulnerability) string {
 	labels := map[string]bool{}
 	for _, a := range found.Advisories {
@@ -485,18 +496,82 @@ func recordsOf(found Vulnerability) string {
 			labels[a.Severity.Label] = true
 		}
 	}
-	if len(labels) < 2 {
+	rated := len(labels) >= 2
+	if !rated && len(found.Marked()) == 0 {
 		return strings.Join(found.Records, ", ")
 	}
 	parts := make([]string, 0, len(found.Advisories))
 	for _, a := range found.Advisories {
 		part := a.ID
-		if a.Severity.Label != "" {
+		if rated && a.Severity.Label != "" {
 			part += " (" + a.Severity.Label + ")"
+		}
+		if a.Marked != "" {
+			part += " marked " + a.Marked
 		}
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// writeMarked writes how many of v's vulnerabilities each word the source
+// marks a package with marks, when it marks any; what each word means is in
+// the note of the data, on the line naming it.
+func writeMarked(ew *render.ErrWriter, v View) {
+	if marked := markedParts(v.InOrder(), ""); len(marked) > 0 {
+		ew.Printf("%s\n", render.HostText("Of these, the source marks "+strings.Join(marked, ", ")+"; its note above says what each word means"))
+	}
+}
+
+// writeUnfixed writes, for each package of v with unfixed vulnerabilities,
+// how many, and how many of them each word the source marks the package
+// with marks.
+func writeUnfixed(ew *render.ErrWriter, v View) {
+	if v.Counts.Unfixed == 0 {
+		return
+	}
+	ew.Printf("\nUnfixed, by package:\n")
+	for _, pkg := range v.Packages {
+		unfixed := pkg.Tally().Unfixed
+		if unfixed == 0 {
+			continue
+		}
+		line := fmt.Sprintf("%s %s: %s", pkg.Package, pkg.Installed, render.Count(unfixed, "unfixed", "unfixed"))
+		if marked := markedParts(listedOf(pkg), StatusUnfixed); len(marked) > 0 {
+			line += ", of them " + strings.Join(marked, ", ")
+		}
+		ew.Printf("  %s\n", render.HostText(line))
+	}
+}
+
+// listedOf is each vulnerability of pkg, with pkg.
+func listedOf(pkg PackageMatches) []Listed {
+	listed := make([]Listed, 0, len(pkg.Vulnerabilities))
+	for _, found := range pkg.Vulnerabilities {
+		listed = append(listed, Listed{pkg, found})
+	}
+	return listed
+}
+
+// markedParts counts the vulnerabilities of listed with status, or of any
+// status when it is empty, that each word marks, as a line states them: "2
+// unimportant". A vulnerability is counted once under each word its records
+// mark its package with.
+func markedParts(listed []Listed, status string) []string {
+	counts := map[string]int{}
+	for _, l := range listed {
+		if status != "" && l.Vulnerability.Status != status {
+			continue
+		}
+		for _, word := range l.Vulnerability.Marked() {
+			counts[word]++
+		}
+	}
+	parts := make([]string, 0, len(counts))
+	for _, word := range slices.Sorted(maps.Keys(counts)) {
+		parts = append(parts, fmt.Sprintf("%d %s", counts[word], word))
+	}
+	return parts
 }
 
 // writeKnownExploited writes the vulnerabilities of v the catalog of
