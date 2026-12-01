@@ -42,6 +42,16 @@ var (
 // enterprise_linux:9::appstream.
 const firstOwnReleaseNamed = 10
 
+// firstSUSEMinorNamed is the first major release of SUSE Linux Enterprise
+// whose products are named by major and minor release, 16.0, where those
+// before it are named by service pack, 15 SP6.
+const firstSUSEMinorNamed = 16
+
+// suseStream is what a SUSE product's name may end with after its release:
+// the support streams it was read with on 2026-12-01, -LTSS, -ESPOS, -BCL,
+// -TERADATA, -CLIENT-TOOLS, and LTSS EXTREME CORE.
+const suseStream = `([- ][A-Z]+)*`
+
 // ubuntu is the plain release of an Ubuntu version, which OSV names
 // Ubuntu:22.04:LTS for a long-term release and Ubuntu:25.10 for another. Pro,
 // FIPS, Realtime, and BlueField streams are not this release: a host's
@@ -85,6 +95,40 @@ func tumbleweed(version string) (release, error) {
 		return release{}, notRelease("openSUSE Tumbleweed", version)
 	}
 	return exact("openSUSE:Tumbleweed"), nil
+}
+
+// suseEnterprise is the release of a SUSE Linux Enterprise version: every
+// product named for its service pack, 15.6 being 15 SP6, or from release 16
+// on for its minor release, 16.0, and every product named for its major
+// release alone, as SUSE:Manager Client Tools 15 and SUSE:Multi Linux Manager
+// Tools SLE-15, whose packages a host of any service pack installs. A
+// version with no service pack, 15 or 15.0, is the major release's products
+// alone. A host's version does not show which products it has, and a package
+// not installed matches nothing.
+func suseEnterprise(version string) (release, error) {
+	parts, err := numbers("SUSE Linux Enterprise", version)
+	if err != nil {
+		return release{}, err
+	}
+	major, minor := parts[0], 0
+	if len(parts) > 1 {
+		minor = parts[1]
+	}
+	name := fmt.Sprintf("SUSE:Linux Enterprise %d", major)
+	products := []string{fmt.Sprintf(" %d%s", major, suseStream), fmt.Sprintf(" SLE-%d", major)}
+	own := ""
+	switch {
+	case major >= firstSUSEMinorNamed:
+		own = fmt.Sprintf("%d.%d", major, minor)
+	case minor > 0:
+		own = fmt.Sprintf("%d SP%d", major, minor)
+	}
+	if own != "" {
+		name = "SUSE:Linux Enterprise " + own
+		products = append(products, " "+regexp.QuoteMeta(own)+suseStream)
+	}
+	named := regexp.MustCompile(`^SUSE:.+(` + strings.Join(products, "|") + `)$`)
+	return release{name: name, accepts: named.MatchString}, nil
 }
 
 // major returns the release of a version of the distribution OSV names

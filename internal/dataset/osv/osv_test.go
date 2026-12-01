@@ -238,6 +238,28 @@ func TestRelease(t *testing.T) {
 		{redHat, "10.3", "Red Hat:enterprise_linux:10.3",
 			[]string{"Red Hat:enterprise_linux:10.3", "Red Hat:enterprise_linux:10::fastdatapath"},
 			[]string{"Red Hat:enterprise_linux:10.2", "Red Hat:enterprise_linux_eus:10.2", "Red Hat:enterprise_linux:10.30"}},
+		{suseEnterprise, "15.6", "SUSE:Linux Enterprise 15 SP6",
+			[]string{"SUSE:Linux Enterprise Module for Basesystem 15 SP6", "SUSE:Linux Enterprise Server 15 SP6-LTSS",
+				"SUSE:Linux Enterprise Server for SAP Applications 15 SP6", "SUSE:Package Hub 15 SP6",
+				"SUSE:Linux Enterprise Module for Basesystem 15", "SUSE:Manager Client Tools 15",
+				"SUSE:Multi Linux Manager Tools SLE-15", "SUSE:Multi Linux Manager Tools Beta SLE-15"},
+			[]string{"SUSE:Linux Enterprise Server 15 SP60", "SUSE:Linux Enterprise Module for Basesystem 15 SP5",
+				"SUSE:Linux Enterprise Server 15 SP5-LTSS", "SUSE:Linux Enterprise Server 150", "SUSE:Manager Client Tools 12",
+				"SUSE:Multi Linux Manager Tools SLE-Micro-5", "SUSE:Manager Server 4.3", "openSUSE:Leap 15.6"}},
+		{suseEnterprise, "15.0", "SUSE:Linux Enterprise 15",
+			[]string{"SUSE:Linux Enterprise Module for Basesystem 15", "SUSE:Linux Enterprise Server for SAP Applications 15"},
+			[]string{"SUSE:Linux Enterprise Module for Basesystem 15 SP1"}},
+		{suseEnterprise, "15", "SUSE:Linux Enterprise 15", []string{"SUSE:Manager Client Tools 15"}, []string{"SUSE:Linux Enterprise Server 15 SP1-BCL"}},
+		{suseEnterprise, "12.5", "SUSE:Linux Enterprise 12 SP5",
+			[]string{"SUSE:Linux Enterprise Server 12 SP5", "SUSE:Linux Enterprise Server LTSS Extended Security 12 SP5",
+				"SUSE:Linux Enterprise Module for Public Cloud 12", "SUSE:Cloud Compute Node for SUSE Linux Enterprise 12"},
+			[]string{"SUSE:Linux Enterprise Server 12 SP4-ESPOS", "SUSE:Linux Enterprise Server 15 SP5"}},
+		{suseEnterprise, "11.4", "SUSE:Linux Enterprise 11 SP4",
+			[]string{"SUSE:Linux Enterprise Server 11 SP4 LTSS EXTREME CORE", "SUSE:Linux Enterprise Server 11 SP4-CLIENT-TOOLS"},
+			[]string{"SUSE:Linux Enterprise Server 11 SP3-TERADATA"}},
+		{suseEnterprise, "16.0", "SUSE:Linux Enterprise 16.0",
+			[]string{"SUSE:Linux Enterprise Server 16.0", "SUSE:Linux Enterprise Server for SAP applications 16.0"},
+			[]string{"SUSE:Linux Enterprise Server 16.00", "SUSE:Linux Enterprise Server 16.1", "SUSE:Linux Micro 6.0", "openSUSE:Leap 16.0"}},
 	} {
 		rel, err := tt.release(tt.version)
 		if err != nil || rel.name != tt.name {
@@ -267,6 +289,8 @@ func TestRelease(t *testing.T) {
 		"Leap with no minor":          func() (release, error) { return leap("15") },
 		"Tumbleweed by name":          func() (release, error) { return tumbleweed("latest") },
 		"Tumbleweed short a digit":    func() (release, error) { return tumbleweed("2026112") },
+		"SUSE by name":                func() (release, error) { return suseEnterprise("15-SP6") },
+		"SUSE empty":                  func() (release, error) { return suseEnterprise("") },
 	} {
 		if _, err := try(); err == nil || !strings.Contains(err.Error(), "names no release") {
 			t.Errorf("%s: gave %v, want it refused", name, err)
