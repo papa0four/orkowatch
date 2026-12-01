@@ -649,6 +649,23 @@ the tracker no longer covers, as Debian 11 since it left Debian LTS on
 a vulnerability no advisory fixed is not listed, and `status` and every report
 say so.
 
+Debian's security tracker marks some of a release's packages, as its
+documentation, https://security-team.debian.org/security_tracker.html, states:
+`unimportant` where "the problem does not affect the Debian binary package(s)",
+and for "packages which are not covered by security support", and `end-of-life`
+for packages "not anymore supported by the security team". owatch keeps those
+two words with the records, shows each beside the record that marks it, counts
+them over the matches and in each package's unfixed count, and the data's note
+quotes what each word the release's records carry means. In a Debian 12
+container on 2026-11-30, 36 of the 112 matches were marked unimportant, the same
+36 the tracker marks. The tracker's other urgencies are not kept: its
+documentation says Debian "doesn't use severity levels" and that they "are no
+longer applied to current data". Two things the tracker holds are not in OSV's
+records, so owatch cannot show them: an entry the tracker gives the status
+`undetermined`, which OSV writes as affected with no fix, so it reads as
+unfixed, as pam's CVE-2025-8941 did on Debian 12 and 13 on 2026-11-30; and an
+issue with no CVE yet, which the tracker lists under a `TEMP-` identifier.
+
 Fedora publishes each release's updates in the updateinfo of its updates
 repository, which the repository's index names by its checksum: `refresh` reads the
 index, fetches the file it names, the file dnf reads, 2.5 MiB for Fedora 44 on
