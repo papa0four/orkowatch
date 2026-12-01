@@ -29,7 +29,7 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 	for _, d := range osv.Datasets() {
 		of[d.ID()] = d
 	}
-	for _, id := range []string{"osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed"} {
+	for _, id := range []string{"osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-suse"} {
 		if of[id] == nil {
 			t.Fatalf("no %s dataset", id)
 		}
@@ -47,6 +47,7 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		{of["osv-debian"], &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, ""},
 		{of["osv-opensuse-leap"], &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}, ""},
 		{of["osv-opensuse-tumbleweed"], &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, ""},
+		{of["osv-suse"], &osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}, ""},
 		{msrc.Guide{}, &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"}, ""},
 	} {
 		origin := tt.d.Origin(tt.host)

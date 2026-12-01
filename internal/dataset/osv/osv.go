@@ -59,21 +59,23 @@ const (
 	// The most each distribution's dump may hold. On 2026-11-30 AlmaLinux's
 	// was 7.2 MiB, Alpine's 9.0 MiB, Debian's 83.4 MiB, Red Hat's 28.8 MiB,
 	// Rocky Linux's 6.0 MiB, and Ubuntu's 807.7 MiB; on 2026-12-01
-	// openSUSE's, which holds Leap's and Tumbleweed's, was 22.1 MiB.
+	// openSUSE's, which holds Leap's and Tumbleweed's, was 22.1 MiB, and
+	// SUSE's 48.4 MiB.
 	almaLinuxDump = 256 << 20
 	alpineDump    = 256 << 20
 	debianDump    = 512 << 20
 	openSUSEDump  = 256 << 20
 	redHatDump    = 512 << 20
 	rockyDump     = 256 << 20
+	suseDump      = 256 << 20
 	ubuntuDump    = 4 << 30
 
 	// The most one release's kept records may hold, compressed. Of every
 	// release kept on 2026-11-30 the largest were AlmaLinux 8's 0.44 MiB,
 	// Alpine 3.24's 0.30 MiB, Debian 13's 1.90 MiB, Red Hat Enterprise
 	// Linux 8's 0.64 MiB, Rocky Linux 8's 0.23 MiB, openSUSE Tumbleweed's
-	// 0.62 MiB on 2026-12-01, and Ubuntu 22.04's
-	// 2.46 MiB.
+	// 0.62 MiB and SUSE Linux Enterprise 15 SP6's 0.50 MiB on 2026-12-01, and
+	// Ubuntu 22.04's 2.46 MiB.
 	keptRelease       = 32 << 20
 	ubuntuKeptRelease = 64 << 20
 
@@ -93,16 +95,21 @@ const (
 	eventLimit        = "limit"
 )
 
-// openSUSE's records, for Leap and Tumbleweed alike, are SUSE's update
-// advisories: openSUSELicense is the license OSV states for them, none, and
-// openSUSEUntracked is the note of every release, since every one of their
+// The records of openSUSE and SUSE Linux Enterprise alike are SUSE's update
+// advisories: suseLicense is the license OSV states for them, none, and
+// suseUntracked is the note of every release, since every one of their
 // entries read on 2026-12-01 fixed its vulnerability and none stated a
-// severity.
+// severity. suseProducts is the rest of SUSE Linux Enterprise's note, whose
+// records are those of every product a host may have.
 const (
-	openSUSELicense   = "No license stated by OSV; converted from SUSE's published update advisories"
-	openSUSEUntracked = "advisories alone: OSV converts SUSE's published update advisories, " +
+	suseLicense   = "No license stated by OSV; converted from SUSE's published update advisories"
+	suseUntracked = "advisories alone: OSV converts SUSE's published update advisories, " +
 		"https://ftp.suse.com/pub/projects/security/osv/all.json, each with its fix, so a vulnerability no update " +
 		"fixed is not listed, and none states a severity"
+	suseProducts = "the records are those of every product of the service pack, its modules, extensions, and support " +
+		"streams such as LTSS, and of every product named for its major release alone, such as SUSE Manager Client Tools, " +
+		"since a host's version does not show which it has: each fix is shown with the products it is published for, " +
+		"which a host may not have, and a package built for more than one product is cleared by the lowest fix any of them gives"
 )
 
 // rangeEcosystem is the one range type kept: versions in the distribution's
@@ -168,13 +175,16 @@ func Datasets() []Dump {
 			},
 			markedBy: "marked by Debian's security tracker, https://security-team.debian.org/security_tracker.html"},
 		{id: "osv-opensuse-leap", directory: "openSUSE", platform: "opensuse-leap", manager: softwarelist.ManagerRPM,
-			license: openSUSELicense, fetchMax: openSUSEDump, keptMax: keptRelease, release: leap, binaries: true, untracked: openSUSEUntracked},
+			license: suseLicense, fetchMax: openSUSEDump, keptMax: keptRelease, release: leap, binaries: true, untracked: suseUntracked},
 		{id: "osv-opensuse-tumbleweed", directory: "openSUSE", platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
-			license: openSUSELicense, fetchMax: openSUSEDump, keptMax: keptRelease, release: tumbleweed, binaries: true, untracked: openSUSEUntracked},
+			license: suseLicense, fetchMax: openSUSEDump, keptMax: keptRelease, release: tumbleweed, binaries: true, untracked: suseUntracked},
 		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
 			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
 			fetchMax: rockyDump, keptMax: keptRelease, release: major("Rocky Linux")},
+		{id: "osv-suse", directory: "SUSE", platform: "sles", manager: softwarelist.ManagerRPM,
+			license: suseLicense, fetchMax: suseDump, keptMax: keptRelease, release: suseEnterprise, binaries: true,
+			untracked: suseUntracked + "; " + suseProducts},
 		{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
 			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu},
 	}
