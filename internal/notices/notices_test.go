@@ -11,6 +11,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
+	"github.com/papa0four/orkowatch/internal/dataset/osv"
 	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
@@ -18,12 +19,21 @@ import (
 // The notices state each place a dataset owatch reads but does not carry is
 // fetched from, and the attribution every report that reads data from that
 // place states, as the dataset itself gives them, so the two cannot drift
-// apart. A dataset
+// apart; of OSV's, the one whose data OSV states no license for. A dataset
 // fetched from an address of the host's release is stated by that address
 // with <release> in place of the release, which the address for a host of
 // that release must be; one asked by a query is stated without the query.
 func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 	fedora44 := &osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}
+	var debian dataset.Dataset
+	for _, d := range osv.Datasets() {
+		if d.ID() == "osv-debian" {
+			debian = d
+		}
+	}
+	if debian == nil {
+		t.Fatal("no osv-debian dataset")
+	}
 	for _, tt := range []struct {
 		d       dataset.Dataset
 		host    *osfingerprint.OSInfo
@@ -34,6 +44,7 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		{vuxml.Document{}, nil, ""},
 		{fedora.Updates{}, fedora44, "44"},
 		{fedora.TrackingBugs{}, fedora44, ""},
+		{debian, &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, ""},
 		{msrc.Guide{}, &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"}, ""},
 	} {
 		origin := tt.d.Origin(tt.host)

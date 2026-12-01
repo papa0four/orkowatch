@@ -29,9 +29,9 @@ and open an issue against this doc.
   and find nothing on a localized Windows; and files owned by a SID that no
   longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
   audit checks are not affected.
-- **CVE matching covers six distributions' packages, FreeBSD's, and the Windows build.**
+- **CVE matching covers seven distributions' packages, FreeBSD's, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
-  Alpine, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, and Ubuntu
+  Alpine, Debian, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, and Ubuntu
   against the dataset held for the host, OSV's for a distribution, the
   release's updateinfo on Fedora, and VuXML on FreeBSD, and on Windows the
   system's build against Microsoft's Security Update Guide, or its monthly
@@ -622,6 +622,7 @@ gives for it:
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
+| `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | None stated |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
 | `osv-rocky` | OSV's data for Rocky Linux | `storage.googleapis.com` | Rocky Linux hosts | BSD |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
@@ -629,17 +630,19 @@ gives for it:
 
 OSV publishes each distribution's data in one file holding every release, which
 OSV converts from the distribution's own security data, and the license of each
-is the one OSV states for that distribution. `refresh` reads the whole file and
-keeps the records of the host's release alone, and `status` shows that release
-as the dataset's version: `Ubuntu:22.04`, `Alpine:v3.20`, `AlmaLinux:9`, `Rocky
-Linux:9`, or for Red Hat Enterprise Linux 9 every repository's stream of the
+is the one OSV states for that distribution, and none for Debian's. `refresh`
+reads the whole file and keeps the records of the host's release alone, and
+`status` shows that release as the dataset's version: `Ubuntu:22.04`,
+`Alpine:v3.20`, `Debian:12`, `AlmaLinux:9`, `Rocky Linux:9`, or for Red Hat
+Enterprise Linux 9 every repository's stream of the
 release, and for 10 and later the minor release, `Red Hat:enterprise_linux:10.3`.
 Ubuntu Pro, FIPS, and Realtime streams, and Red Hat's extended-support streams,
 are not kept: a host's version does not show them. Ubuntu's file was 845 MB on
 2026-11-24, so its refresh asks first and is allowed the time it needs. A file
 holding a record of the release that is not in the OSV schema's form is refused
-whole, naming the record, and the copy held stays. Debian, SUSE, and openSUSE
-wait on the terms of the data OSV republishes for them.
+whole, naming the record, and the copy held stays. SUSE and openSUSE are not
+matched: their records name products and binary packages, which matching does
+not yet read.
 
 Fedora publishes each release's updates in the updateinfo of its updates
 repository, which the repository's index names by its checksum: `refresh` reads the

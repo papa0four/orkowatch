@@ -56,18 +56,20 @@ const (
 	maxKeptExpanded int64 = 2 << 30
 
 	// The most each distribution's dump may hold. On 2026-11-30 AlmaLinux's
-	// was 7.2 MiB, Alpine's 9.0 MiB, Red Hat's 28.8 MiB, Rocky Linux's
-	// 6.0 MiB, and Ubuntu's 807.7 MiB.
+	// was 7.2 MiB, Alpine's 9.0 MiB, Debian's 83.4 MiB, Red Hat's 28.8 MiB,
+	// Rocky Linux's 6.0 MiB, and Ubuntu's 807.7 MiB.
 	almaLinuxDump = 256 << 20
 	alpineDump    = 256 << 20
+	debianDump    = 512 << 20
 	redHatDump    = 512 << 20
 	rockyDump     = 256 << 20
 	ubuntuDump    = 4 << 30
 
 	// The most one release's kept records may hold, compressed. Of every
 	// release kept on 2026-11-30 the largest were AlmaLinux 8's 0.44 MiB,
-	// Alpine 3.24's 0.30 MiB, Red Hat Enterprise Linux 8's 0.64 MiB, Rocky
-	// Linux 8's 0.23 MiB, and Ubuntu 22.04's 2.46 MiB.
+	// Alpine 3.24's 0.30 MiB, Debian 13's 1.90 MiB, Red Hat Enterprise
+	// Linux 8's 0.64 MiB, Rocky Linux 8's 0.23 MiB, and Ubuntu 22.04's
+	// 2.46 MiB.
 	keptRelease       = 32 << 20
 	ubuntuKeptRelease = 64 << 20
 
@@ -115,6 +117,9 @@ func Datasets() []Dump {
 			fetchMax: almaLinuxDump, keptMax: keptRelease, release: major("AlmaLinux")},
 		{id: "osv-alpine", directory: "Alpine", platform: "alpine", manager: softwarelist.ManagerAPK, license: "CC-BY-SA 4.0",
 			fetchMax: alpineDump, keptMax: keptRelease, release: alpine},
+		{id: "osv-debian", directory: "Debian", platform: "debian", manager: softwarelist.ManagerDpkg,
+			license:  "No license stated by OSV; converted from Debian's security tracker and advisories",
+			fetchMax: debianDump, keptMax: keptRelease, release: major("Debian")},
 		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
 			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
