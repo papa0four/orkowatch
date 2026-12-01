@@ -706,7 +706,7 @@ func TestUntrackedReleaseIsNoted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if facts, err := d.Check(bytes.NewReader(kept), &host); err != nil || facts.Note != "" {
+	if facts, err := d.Check(bytes.NewReader(kept), &host); err != nil || strings.Contains(facts.Note, "advisories alone") {
 		t.Errorf("the recorded Debian 12 excerpt gave %+v, %v", facts, err)
 	}
 
@@ -715,5 +715,89 @@ func TestUntrackedReleaseIsNoted(t *testing.T) {
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
 	if facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Alpine:v3.20"}`, line, tail)), alpine); err != nil || facts.Note != "" {
 		t.Errorf("Alpine's records gave %+v, %v", facts, err)
+	}
+}
+
+// A Debian package marked unimportant or end-of-life by the tracker is kept
+// with that word and given to matching with it, and the note says what each
+// word present means, as Debian's tracker documents it; any other urgency is
+// not kept.
+func TestDebianMarkingsKept(t *testing.T) {
+	r := recording(t, "osv-debian")
+	d := dump(t, r.id)
+	host := r.host
+	kept, err := keep(t, d, recorded(t, r.file, r.sum), &host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := map[string]string{}
+	facts, err := d.Records(bytes.NewReader(kept), &host, func(rec vulnrecord.Record) error {
+		for _, a := range rec.Affected {
+			marked[rec.ID+" "+a.Package] = a.Marked
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if marked["DEBIAN-CVE-2001-1534 apache2"] != "unimportant" {
+		t.Errorf("apache2 of DEBIAN-CVE-2001-1534 is marked %q, want unimportant", marked["DEBIAN-CVE-2001-1534 apache2"])
+	}
+	if word, ok := marked["DEBIAN-CVE-2000-0992 openssh"]; !ok || word != "" {
+		t.Errorf("openssh of DEBIAN-CVE-2000-0992, urgency low, is marked %q, %v; want kept and not marked", word, ok)
+	}
+	for key, word := range marked {
+		if word != "" && word != "unimportant" {
+			t.Errorf("%s is marked %q", key, word)
+		}
+	}
+	wantNote := "marked by Debian's security tracker, https://security-team.debian.org/security_tracker.html: unimportant, " +
+		`"the problem does not affect the Debian binary package(s)"`
+	if !strings.HasPrefix(facts.Note, wantNote) || strings.Contains(facts.Note, "end-of-life") {
+		t.Errorf("the note is %q", facts.Note)
+	}
+}
+
+// Kept data of a Debian release notes it as advisories alone before what a
+// word present means, and kept data marked with a word the distribution's
+// records are not kept with is refused, Debian's or Alpine's.
+func TestKeptMarkingsChecked(t *testing.T) {
+	d := dump(t, "osv-debian")
+	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
+	head := `{"format":1,"release":"Debian:11"}`
+	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"firefox-esr","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"115.0-1"}]],"marked":"end-of-life"}]}`
+	tail := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
+	facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, tail)), debian11)
+	if err != nil || !strings.HasPrefix(facts.Note, "advisories alone: ") ||
+		!strings.HasSuffix(facts.Note, `marked by Debian's security tracker, https://security-team.debian.org/security_tracker.html: end-of-life, the package is "not anymore supported by the security team"`) {
+		t.Errorf("Debian 11's advisories, one marked end-of-life, gave %+v, %v", facts, err)
+	}
+	low := strings.Replace(dsa, `"marked":"end-of-life"`, `"marked":"low"`, 1)
+	if _, err := d.Check(bytes.NewReader(keptData(t, head, low, tail)), debian11); err == nil || !strings.Contains(err.Error(), `is marked "low"`) {
+		t.Errorf("a package kept marked low gave %v, want it refused", err)
+	}
+
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]],"marked":"unimportant"}]}`
+	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Alpine:v3.20"}`, line, `{"records":1,"modified":"2026-11-23T10:00:00Z"}`)), alpine); err == nil {
+		t.Error("an Alpine package kept marked was not refused")
+	}
+}
+
+// An ecosystem-specific part gives the urgency it states when it is a word
+// the distribution keeps, nothing otherwise, and is refused when it states no
+// urgency as text; a distribution that keeps no words has it left unread.
+func TestMarkedOf(t *testing.T) {
+	marks := dump(t, "osv-debian").marks
+	for specific, want := range map[string]string{`{"urgency":"unimportant"}`: "unimportant", `{"urgency":"low"}`: "", `null`: "", `{}`: ""} {
+		if got, err := markedOf(json.RawMessage(specific), marks); err != nil || got != want {
+			t.Errorf("%s gave %q, %v; want %q", specific, got, err, want)
+		}
+	}
+	if _, err := markedOf(json.RawMessage(`[1]`), marks); err == nil {
+		t.Error("a part that states no urgency as text was read")
+	}
+	if got, err := markedOf(json.RawMessage(`[1]`), nil); err != nil || got != "" {
+		t.Errorf("a distribution that keeps no words read its part: %q, %v", got, err)
 	}
 }

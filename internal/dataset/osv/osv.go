@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -113,6 +114,13 @@ type Dump struct {
 	// kept records hold none of them: its data is the advisories alone.
 	tracked   string
 	untracked string
+
+	// marks are the words the distribution marks a package of a release
+	// with, as its records' urgency states them, that are kept, each with
+	// what it means as the distribution documents it, which markedBy names;
+	// every other word is not kept.
+	marks    map[string]string
+	markedBy string
 }
 
 // Datasets returns the distributions whose OSV data owatch keeps, in name
@@ -130,7 +138,13 @@ func Datasets() []Dump {
 			untracked: "advisories alone: Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, " +
 				"from which OSV converts a record of each vulnerability, no longer covers this release, so only the " +
 				"vulnerabilities a Debian advisory (DSA, DLA, or DTSA) fixed are listed, and none that is unfixed; " +
-				"https://wiki.debian.org/LTS states when each release's support ended"},
+				"https://wiki.debian.org/LTS states when each release's support ended",
+			marks: map[string]string{
+				"unimportant": `"the problem does not affect the Debian binary package(s)", or it is in ` +
+					`"packages which are not covered by security support"`,
+				"end-of-life": `the package is "not anymore supported by the security team"`,
+			},
+			markedBy: "marked by Debian's security tracker, https://security-team.debian.org/security_tracker.html"},
 		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
 			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
@@ -198,7 +212,9 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 	if !d.AppliesTo(host) {
 		return release{}, fmt.Errorf("%s is for %s hosts", d.id, d.platform)
 	}
-	return d.release(host.PlatformVersion)
+	rel, err := d.release(host.PlatformVersion)
+	rel.marks = d.marks
+	return rel, err
 }
 
 // Keep reads the dump and writes the records of host's release, each held to
@@ -331,22 +347,20 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		return dataset.Facts{}, fmt.Errorf("the records are for %s, not this host's release, %s", dataset.Printable(head.Release), rel.name)
 	}
 
-	got, tracked := trailer{}, 0
+	got, read := trailer{}, reading{marked: map[string]bool{}}
 	for {
 		var line keptLine
 		if err := dec.Decode(&line); err != nil {
 			return dataset.Facts{}, stored.Err(fmt.Errorf("the records end before their trailer: %w", err))
 		}
 		if line.Records != nil {
-			return finish(dec, stored, got, line, rel, d.noteOf(tracked))
+			return finish(dec, stored, got, line, rel, d.noteOf(read))
 		}
 		if err := line.valid(rel); err != nil {
 			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
 		}
 		got.add(line.Record)
-		if strings.HasPrefix(line.ID, d.tracked) {
-			tracked++
-		}
+		read.take(line.Record, d.tracked)
 		if each != nil {
 			if err := each(line.matching()); err != nil {
 				return dataset.Facts{}, err
@@ -355,13 +369,42 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 	}
 }
 
-// noteOf is the note of a release's kept records, tracked of them its
-// tracker's: none when any is.
-func (d Dump) noteOf(tracked int) string {
-	if tracked > 0 {
-		return ""
+// reading is what Records notes of a release's kept records as it reads
+// them: how many are the distribution's tracker's, and the words their
+// packages are marked with.
+type reading struct {
+	tracked int
+	marked  map[string]bool
+}
+
+// take notes k, the tracker's when its identifier begins with tracked.
+func (r *reading) take(k Record, tracked string) {
+	if strings.HasPrefix(k.ID, tracked) {
+		r.tracked++
 	}
-	return d.untracked
+	for _, a := range k.Affected {
+		if a.Marked != "" {
+			r.marked[a.Marked] = true
+		}
+	}
+}
+
+// noteOf is the note of a release's kept records, as read: that they are
+// the advisories alone, when none is the tracker's, and what each word a
+// package is marked with means, where any is.
+func (d Dump) noteOf(read reading) string {
+	var parts []string
+	if read.tracked == 0 && d.untracked != "" {
+		parts = append(parts, d.untracked)
+	}
+	var meanings []string
+	for _, word := range slices.Sorted(maps.Keys(read.marked)) {
+		meanings = append(meanings, word+", "+d.marks[word])
+	}
+	if len(meanings) > 0 {
+		parts = append(parts, d.markedBy+": "+strings.Join(meanings, "; "))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // finish judges the trailer and what follows it, and gives the facts, with

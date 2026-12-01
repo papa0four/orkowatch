@@ -34,11 +34,14 @@ type (
 	// in any one range is affected. Source says Package names a source
 	// package, as a tracker files against, where the manager's records name
 	// binary packages: each installed package built from it is affected.
+	// Marked is the source's own word on the package in that ecosystem, as
+	// Debian's security tracker marks one unimportant or end-of-life, or none.
 	Affected struct {
 		Package   string
 		Ecosystem string
 		Ranges    [][]Bound
 		Source    bool
+		Marked    string
 	}
 
 	// Bound is one bound of a range: what it says of versions, and the
