@@ -123,6 +123,12 @@ type System struct {
 	NotJudged string `json:"not_judged,omitempty" yaml:"not_judged,omitempty"`
 }
 
+// Label is s as every view names it: its name, and the version installed
+// where one is known.
+func (s System) Label() string {
+	return strings.TrimSpace(s.Name + " " + s.Installed)
+}
+
 // Vulnerability is one vulnerability of a package: its identifier, a CVE or,
 // for a record that names none, the record's own; whether a fix is available,
 // and the version that fixes it; its severity and what that rests on, the
@@ -373,7 +379,7 @@ func WriteText(w io.Writer, v View) error {
 		}
 	}
 	for _, s := range v.Systems {
-		ew.Printf("%s\n", render.HostText("The system, "+s.Name+" "+s.Installed+": "+v.SystemFound(s)))
+		ew.Printf("%s\n", render.HostText("The system, "+s.Label()+": "+v.SystemFound(s)))
 	}
 	c := v.Counts
 	if c.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {

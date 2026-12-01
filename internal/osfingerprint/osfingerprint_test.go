@@ -90,3 +90,27 @@ func TestTargetIsRendered(t *testing.T) {
 		t.Errorf("WriteText of a host with no target wrote %q, %v", b.String(), err)
 	}
 }
+
+// A system view reads back as the identity it projects: a Linux host's kernel
+// and platform, which differ from its operating system and version; a Windows
+// host's build, which is its kernel too, and its installation type; and a
+// macOS host's platform, which is its operating system.
+func TestSystemViewReadsBack(t *testing.T) {
+	for _, host := range []OSInfo{
+		{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Hostname: "h", Architecture: "amd64", AdditionalInfo: map[string]string{"DistroFamily": "debian"}},
+		{OS: "windows", Platform: "Microsoft Windows 11 Home", PlatformVersion: "10.0.26300.10075", KernelVersion: "10.0.26300.10075", Architecture: "amd64", AdditionalInfo: map[string]string{InstallationType: "Client"}},
+		{OS: "darwin", Platform: "darwin", PlatformVersion: "15.1", KernelVersion: "24.1.0", Architecture: "arm64", AdditionalInfo: map[string]string{}},
+	} {
+		got := host.View()
+		back := got.Host()
+		if back.OS != host.OS || back.Platform != host.Platform || back.PlatformVersion != host.PlatformVersion || back.KernelVersion != host.KernelVersion ||
+			back.Hostname != host.Hostname || back.Architecture != host.Architecture || len(back.AdditionalInfo) != len(host.AdditionalInfo) {
+			t.Errorf("%+v read back as %+v", host, *back)
+		}
+		for k, v := range host.AdditionalInfo {
+			if back.AdditionalInfo[k] != v {
+				t.Errorf("%s: %q read back as %q", k, v, back.AdditionalInfo[k])
+			}
+		}
+	}
+}

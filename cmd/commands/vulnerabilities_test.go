@@ -24,6 +24,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
+	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -421,10 +422,42 @@ func TestSystemsOfTheRunningKernel(t *testing.T) {
 		{"freebsd", &osfingerprint.OSInfo{OS: "freebsd", PlatformVersion: "15.1-RELEASE", KernelVersion: "15.1-RELEASE"},
 			[]softwarelist.SoftwareEntry{{Name: "kernel", Version: "15.1", Manager: "dpkg", Kernel: "15.1-RELEASE"}}, []softwarelist.SoftwareEntry{own}, nil},
 	} {
-		systems, unjudged := systemsOf(sources, c.host, c.entries)
+		systems, unjudged := systemsOf(sources, c.host, c.host, c.entries)
 		if !slices.Equal(systems, c.wantSystems) || !slices.Equal(unjudged, c.wantUnjudged) {
 			t.Errorf("%s: systemsOf() = %+v, %+v; want %+v, %+v", c.name, systems, unjudged, c.wantSystems, c.wantUnjudged)
 		}
+	}
+
+	// A saved report's own system is judged, not the system the host
+	// matching it again runs: its kernel, though the host now runs another.
+	if systems, unjudged := systemsOf(sources, linux("6.1.0-56-amd64"), linux("6.1.0-57-amd64"), []softwarelist.SoftwareEntry{running, beside}); !slices.Equal(systems, []softwarelist.SoftwareEntry{own, running}) || unjudged != nil {
+		t.Errorf("a saved report's system gave %+v, %+v; want its own kernel", systems, unjudged)
+	}
+	// A report that names no system says its system was not judged where the
+	// host's own system has a unit, and nothing where it has none.
+	if systems, unjudged := systemsOf(sources, linux("6.1.0-57-amd64"), nil, []softwarelist.SoftwareEntry{running}); systems != nil ||
+		!slices.Equal(unjudged, []vulnmatch.System{{Name: "unknown", NotJudged: "the report holds no system section, which names the kernel and build it was taken on"}}) {
+		t.Errorf("a report naming no system gave %+v, %+v", systems, unjudged)
+	}
+	none := []held.Source{testTracking{manager: "dpkg"}}
+	freebsd := &osfingerprint.OSInfo{OS: "freebsd", PlatformVersion: "15.1-RELEASE", KernelVersion: "15.1-RELEASE"}
+	if systems, unjudged := systemsOf(none, freebsd, nil, []softwarelist.SoftwareEntry{bash}); systems != nil || unjudged != nil {
+		t.Errorf("a report naming no system, of a host whose system has no unit, gave %+v, %+v", systems, unjudged)
+	}
+}
+
+// A saved Windows report matched again judges the build it names, read back
+// from its system section, not the build the host runs now.
+func TestSavedReportJudgesItsBuild(t *testing.T) {
+	now := *windows11
+	now.PlatformVersion, now.KernelVersion = "10.0.26300.10075", "10.0.26300.10075"
+	taken := *windows11
+	taken.KernelVersion = taken.PlatformVersion
+	view := taken.View()
+	systems, unjudged := systemsOf([]held.Source{msrc.Guide{}}, &now, view.Host(), nil)
+	want := []softwarelist.SoftwareEntry{{Name: windows11.Platform, Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
+	if !slices.Equal(systems, want) || unjudged != nil {
+		t.Errorf("systemsOf() = %+v, %+v; want %+v", systems, unjudged, want)
 	}
 }
 

@@ -289,7 +289,7 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	}
 	if vulns != nil {
 		for _, s := range vulns.Systems {
-			add("vulnerabilities", s.Name+" "+s.Installed+": "+vulns.SystemFound(s))
+			add("vulnerabilities", s.Label()+": "+vulns.SystemFound(s))
 		}
 	}
 	return tui.Tab{ID: tui.TabSystem, Name: "System", Records: []tui.Record{{

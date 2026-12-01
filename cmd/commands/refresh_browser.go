@@ -218,14 +218,26 @@ func (s *savedRun) check(host *osfingerprint.OSInfo) error {
 	return nil
 }
 
+// system is the system the report names, whose units a match of it again
+// judges, so the report is judged as it was taken and not as this host runs
+// now, or nil when it holds no system section, as a report of owatch
+// software alone does not.
+func (s *savedRun) system() *osfingerprint.OSInfo {
+	if s.all.System == nil {
+		return nil
+	}
+	return s.all.System.Host()
+}
+
 // rematch is the report's saved inventory matched again against what data
-// reads, with the audit recounted from the catalog when the report holds one,
+// reads, judging the system the report names, with the audit recounted from
+// the catalog when the report holds one,
 // titled to say the screen was matched again and the file is unchanged. The
 // report as read is copied, not changed; the copy is what a later r matches
 // again.
 func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
 	all := s.all
-	all.Vulns = s.matching.run(ctx, data, host, s.all.Software.Packages)
+	all.Vulns = s.matching.match(ctx, data, host, s.system(), s.all.Software.Packages)
 	all.Modules = withSoftwareRow(slices.Clone(s.all.Modules), all.Vulns)
 	if s.all.Security != nil {
 		recounted := s.all.Security.Recounted(data.Exploited(ctx, host))

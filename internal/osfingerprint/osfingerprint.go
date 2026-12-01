@@ -7,8 +7,10 @@
 package osfingerprint
 
 import (
+	"cmp"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -270,6 +272,21 @@ func (o *OSInfo) View() SystemView {
 		Architecture:    o.Architecture,
 		Target:          o.Target(),
 		AdditionalInfo:  o.AdditionalInfo,
+	}
+}
+
+// Host is the identity v projects, read back as View collapsed it: Platform
+// is OS, and KernelVersion the platform version, where v omits them, since
+// View omits each only when it equals the field it duplicates.
+func (v SystemView) Host() *OSInfo {
+	return &OSInfo{
+		OS:              v.OS,
+		Platform:        cmp.Or(v.Platform, v.OS),
+		PlatformVersion: v.PlatformVersion,
+		KernelVersion:   cmp.Or(v.KernelVersion, v.PlatformVersion),
+		Hostname:        v.Hostname,
+		Architecture:    v.Architecture,
+		AdditionalInfo:  maps.Clone(v.AdditionalInfo),
 	}
 }
 
