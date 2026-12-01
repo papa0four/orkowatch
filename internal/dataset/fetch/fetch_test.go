@@ -299,6 +299,53 @@ func TestTheWindowsDatasetFallsBackToTheDocuments(t *testing.T) {
 	o.triedOnly(t, "/sug", before, waited)
 }
 
+// The Windows dataset's own origin is led from the guide's first row of the
+// host's key to the count of every row of the products it names, asking the
+// test server where the guide's place was moved, and the pages are those of
+// that count; the source is still the guide's place.
+func TestTheWindowsDatasetIsLedToEveryProduct(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64",
+		AdditionalInfo: map[string]string{osfingerprint.InstallationType: "Client"}}
+	var filters []string
+	o := serve(t, map[string]http.HandlerFunc{
+		"/sug": func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			filter := q.Get("$filter")
+			answer := ""
+			switch {
+			case q.Get("$skip") != "":
+				answer = `{"@odata.count":1500,"value":[]}`
+			case strings.HasPrefix(filter, "productId eq "):
+				answer = `{"@odata.count":1500,"value":[]}`
+			case strings.HasSuffix(filter, " and productId gt 21946"):
+				answer = `{"@odata.count":0,"value":[]}`
+			default:
+				answer = `{"@odata.count":1,"value":[{"id":"r1","productId":21946}]}`
+			}
+			filters = append(filters, filter)
+			send(t, answer, true)(w, r)
+		},
+	})
+	from := msrc.Guide{}.Origin(host)
+	from.URL = strings.Replace(from.URL, "https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct", o.URL+"/sug", 1)
+	src, err := o.client.Locate(context.Background(), redirectedGuide{from: from}, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.URL != from.URL || len(src.Pages) != 2 {
+		t.Fatalf("located %+v", src)
+	}
+	for i, page := range src.Pages {
+		u, err := url.Parse(page)
+		if err != nil || u.Host != strings.TrimPrefix(o.URL, "https://") || u.Query().Get("$filter") != "productId eq 21946" || u.Query().Get("$skip") != []string{"0", "1000"}[i] {
+			t.Errorf("page %d is %q, %v", i, page, err)
+		}
+	}
+	if len(filters) != 3 || !strings.HasSuffix(filters[1], " and productId gt 21946") || filters[2] != "productId eq 21946" {
+		t.Errorf("asked %q", filters)
+	}
+}
+
 // triedOnly checks the requests the origin received since its first before
 // and the waits the client made since its first waited: all were of path, and
 // each try after the first followed a wait within the bound backoff sets for
@@ -1234,6 +1281,234 @@ func TestGateRefuses(t *testing.T) {
 	d.From.Pages.Gate.Read = nil
 	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states a gate without its address, limit, and reader") {
 		t.Errorf("a gate with no reader gave %v", err)
+	}
+}
+
+// chain is a lead that reads a key from the place's answer, asks /next/<key>
+// of the place's host for each key after it until one answers nothing, and
+// names the listing /lists/<every key, joined by dashes>, as a source asked
+// by a version names every product whose rows are then asked for by its key.
+func chain() func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
+	return func(answer io.Reader, at *url.URL, ask func(string) (io.Reader, error)) (string, error) {
+		base := at.Scheme + "://" + at.Host
+		key, err := io.ReadAll(answer)
+		if err != nil {
+			return "", err
+		}
+		keys := []string{string(key)}
+		for {
+			next, err := ask(base + "/next/" + keys[len(keys)-1])
+			if err != nil {
+				return "", err
+			}
+			key, err := io.ReadAll(next)
+			if err != nil {
+				return "", err
+			}
+			if len(key) == 0 {
+				return base + "/lists/" + strings.Join(keys, "-"), nil
+			}
+			keys = append(keys, string(key))
+		}
+	}
+}
+
+// led is the test dataset whose place's answer at /first of o leads by chain
+// to its listing, the lead asking up to maxAsks answers.
+func (o *origin) led(maxAsks int) datasettest.Dataset {
+	d := o.paged("/first", 10)
+	d.From.Pages.Lead, d.From.Pages.MaxAsks = chain(), maxAsks
+	return d
+}
+
+// A lead asks the answers it names in turn and gives the listing to read:
+// the pages are those the led listing names, resolved against where it was
+// read, the source is still the place's, and nothing else is asked. Behind a
+// gate, the gate is read first and opens the pages.
+func TestALeadFindsTheListing(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/first":     send(t, "a", true),
+		"/next/a":    send(t, "b", true),
+		"/next/b":    send(t, "", true),
+		"/lists/a-b": send(t, "p/1 p/2", true),
+		"/lists/p/1": send(t, " one", true),
+		"/lists/p/2": send(t, " two", true),
+		"/active":    send(t, "active", true),
+	})
+	d := o.led(2)
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil || src.URL != o.URL+"/first" || !slices.Equal(src.Pages, []string{o.URL + "/lists/p/1", o.URL + "/lists/p/2"}) {
+		t.Fatalf("located %+v, %v", src, err)
+	}
+	var asked []string
+	for _, r := range o.received() {
+		asked = append(asked, r.URL.Path)
+	}
+	if want := []string{"/first", "/next/a", "/next/b", "/lists/a-b"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != " one two" {
+		t.Errorf("fetched %q, %v", got.String(), err)
+	}
+
+	gated := o.led(2)
+	gated.From.Pages.Gate = o.gated(o.URL + "/active").From.Pages.Gate
+	src, err = o.client.Locate(context.Background(), gated, nil)
+	if err != nil || !slices.Equal(src.Pages, []string{o.URL + "/active", o.URL + "/lists/p/1", o.URL + "/lists/p/2"}) {
+		t.Errorf("a lead behind a gate located %+v, %v", src, err)
+	}
+}
+
+// askOnce is a lead that asks address and names the listing lists/a of
+// base, failing as the ask fails.
+func askOnce(base, address string) func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
+	return func(_ io.Reader, _ *url.URL, ask func(string) (io.Reader, error)) (string, error) {
+		_, err := ask(address)
+		return base + "/lists/a", err
+	}
+}
+
+// ignoring is a lead that asks each address, logs how each ask failed and
+// sets it aside, and names the listing lists/a of base.
+func ignoring(t *testing.T, base string, addresses ...string) func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
+	return func(_ io.Reader, _ *url.URL, ask func(string) (io.Reader, error)) (string, error) {
+		for _, address := range addresses {
+			if _, err := ask(address); err != nil {
+				t.Logf("the lead sets aside %v", err)
+			}
+		}
+		return base + "/lists/a", nil
+	}
+}
+
+// A lead that asks past its limit, whose answers are past the most they may
+// hold, that asks or names an address off the origin's hosts, or that its
+// reader refuses, is refused for good, and the listing is not read. So is
+// one that gives an address after an ask it made failed, so a listing is
+// never read from what a lead gathered past a failure. Answers a lead may
+// ask stated as fewer than none, or without a lead, are refused before
+// anything is asked.
+func TestALeadRefuses(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/first":     send(t, "a", true),
+		"/big":       send(t, strings.Repeat("a", 1<<10+1), true),
+		"/next/a":    send(t, "b", true),
+		"/next/b":    send(t, "", true),
+		"/forbidden": status(http.StatusForbidden),
+		"/lists/":    send(t, "p/1", true),
+	})
+	refuse := func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
+		return "", errors.New("no key")
+	}
+	away := func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
+		return "https://elsewhere.example/lists/a", nil
+	}
+	for name, tt := range map[string]struct {
+		lead    func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error)
+		maxAsks int
+		place   string
+		what    string
+	}{
+		"past its asks":         {chain(), 1, "/first", "asks for more than the 1 answers wanted may"},
+		"a big first answer":    {chain(), 2, "/big", "the answer at " + o.URL + "/big is more than the 1024 bytes it may hold"},
+		"a big asked answer":    {askOnce(o.URL, o.URL+"/big"), 2, "/first", "the answer at " + o.URL + "/big is more than the 1024 bytes it may hold"},
+		"asked off the hosts":   {askOnce(o.URL, "https://elsewhere.example/next/a"), 2, "/first", "elsewhere.example is not a host this dataset is fetched from"},
+		"led off the hosts":     {away, 2, "/first", "elsewhere.example is not a host this dataset is fetched from"},
+		"refused by its reader": {refuse, 2, "/first", "the lead at " + o.URL + "/first: no key"},
+		"a failure set aside":   {ignoring(t, o.URL, o.URL+"/forbidden"), 2, "/first", o.URL + "/forbidden answered 403 Forbidden"},
+		"its limit set aside":   {ignoring(t, o.URL, o.URL+"/next/a", o.URL+"/next/b"), 1, "/first", "asks for more than the 1 answers wanted may"},
+	} {
+		d := o.paged(tt.place, 10)
+		d.From.Pages.Lead, d.From.Pages.MaxAsks = tt.lead, tt.maxAsks
+		before := len(o.received())
+		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, tt.what) {
+			t.Errorf("%s: gave %v, want it refused for good: %s", name, err, tt.what)
+		}
+		for _, r := range o.received()[before:] {
+			if strings.HasPrefix(r.URL.Path, "/lists/") {
+				t.Errorf("%s: the listing was read", name)
+			}
+		}
+	}
+	for name, pages := range map[string]*dataset.Pages{
+		"fewer than none": {MaxBytes: 1 << 10, MaxPages: 10, List: lineListing, Lead: chain(), MaxAsks: -1},
+		"with no lead":    {MaxBytes: 1 << 10, MaxPages: 10, List: lineListing, MaxAsks: 1},
+	} {
+		before := len(o.received())
+		d := datasettest.Dataset{Name: "wanted", From: dataset.Origin{URL: o.URL + "/first", Pages: pages}}
+		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states that a lead may ask") {
+			t.Errorf("answers %s gave %v", name, err)
+		}
+		if asked := len(o.received()) - before; asked != 0 {
+			t.Errorf("answers %s: the server was asked %d times", name, asked)
+		}
+	}
+}
+
+// An answer a lead asks for that fails for a moment is tried again from the
+// place's own answer, so the lead gathers every key again, and the listing
+// is the one a lead that never failed finds. One that answers the server
+// holds nothing there moves on to the origin's next place, as the place's
+// own answer would.
+func TestALeadIsTriedAgainWhole(t *testing.T) {
+	var asks atomic.Int64
+	o := serve(t, map[string]http.HandlerFunc{
+		"/first": send(t, "a", true),
+		"/next/a": func(w http.ResponseWriter, r *http.Request) {
+			if asks.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			send(t, "b", true)(w, r)
+		},
+		"/next/b":    send(t, "", true),
+		"/lists/a-b": send(t, "p/1", true),
+		"/gone":      send(t, "c", true),
+		"/next/c":    status(http.StatusNotFound),
+		"/docs":      send(t, "d/1", true),
+	})
+	src, err := o.client.Locate(context.Background(), o.led(2), nil)
+	if err != nil || !slices.Equal(src.Pages, []string{o.URL + "/lists/p/1"}) {
+		t.Fatalf("a lead with one answer tried again located %+v, %v", src, err)
+	}
+	count := map[string]int{}
+	for _, r := range o.received() {
+		count[r.URL.Path]++
+	}
+	if count["/first"] != 2 || count["/next/a"] != 2 || count["/next/b"] != 1 || count["/lists/a-b"] != 1 || len(o.waited()) != 1 {
+		t.Errorf("asked %v after %d waits, want the lead from its first answer twice", count, len(o.waited()))
+	}
+
+	d := o.paged("/gone", 10)
+	d.From.Pages.Lead, d.From.Pages.MaxAsks = chain(), 2
+	d.From.Elsewhere = []dataset.Place{{URL: o.URL + "/docs", Standing: "from the documents", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 1, List: commaListing}}}
+	if src, err := o.client.Locate(context.Background(), d, nil); err != nil || src.URL != o.URL+"/docs" || src.Standing != "from the documents" || !slices.Equal(src.Pages, []string{o.URL + "/d/1"}) {
+		t.Errorf("a lead that asked for an answer held nowhere located %+v, %v, want the next place", src, err)
+	}
+}
+
+// Locating is allowed sizeTimeout for every answer the origin's places may
+// need, in the order they are tried: the place's own, its gate, each answer
+// its lead may ask, and the listing the lead names.
+func TestLocateTimeout(t *testing.T) {
+	plain := dataset.Origin{URL: "https://example.com/data"}
+	paged := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing}
+	gated := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing, Gate: &dataset.Gate{}}
+	led := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing, Gate: &dataset.Gate{}, Lead: chain(), MaxAsks: 8}
+	for name, tt := range map[string]struct {
+		origin  dataset.Origin
+		answers time.Duration
+	}{
+		"one place":           {plain, 1},
+		"paged":               {dataset.Origin{URL: plain.URL, Pages: paged}, 1},
+		"gated":               {dataset.Origin{URL: plain.URL, Pages: gated}, 2},
+		"led behind a gate":   {dataset.Origin{URL: plain.URL, Pages: led}, 11},
+		"led, then elsewhere": {dataset.Origin{URL: plain.URL, Pages: led, Elsewhere: []dataset.Place{{URL: plain.URL, Pages: paged}}}, 12},
+	} {
+		if got := locateTimeout(tt.origin); got != tt.answers*sizeTimeout {
+			t.Errorf("%s: %s, want %s", name, got, tt.answers*sizeTimeout)
+		}
 	}
 }
 

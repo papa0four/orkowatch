@@ -99,7 +99,7 @@ which one asks about first; on FreeBSD the FreeBSD project's VuXML
 (vuxml), the document pkg audit reads, kept as it is fetched; and on Windows
 Microsoft's Security Update Guide (msrc-windows), or its monthly CVRF documents
 when the guide's address is gone, of which owatch keeps the vulnerabilities of
-the host's own product, by its build, architecture, and installation type, with
+each product the host's build, architecture, and installation type name, with
 the updates that fix each. OSV publishes
 every release of a distribution in one file, and owatch keeps the records of
 the host's release alone; of the updateinfo, owatch keeps the release's

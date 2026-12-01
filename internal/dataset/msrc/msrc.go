@@ -2,8 +2,9 @@
 
 // Package msrc is Microsoft's Security Update Guide as a dataset, read from
 // its monthly CVRF documents when the guide's address is gone: the CVEs and
-// advisories of the one Windows product a host runs, each with the builds of
-// the updates that fix it, kept in a form that names no source, and given to
+// advisories of the Windows product a host runs, every product its build,
+// architecture, and installation type name, each with the builds of the
+// updates that fix it, kept in a form that names no source, and given to
 // matching as records of the host's system.
 package msrc
 
@@ -40,17 +41,32 @@ const (
 	// 2026-11-28.
 	pageSize = 1000
 
-	// maxListing bounds the listing, one row and the count: about 2 KiB on
-	// 2026-11-28. maxPages bounds the pages it may call for: Windows Server
-	// 2019, the most rows of any product read, was 5,794 rows.
+	// maxListing bounds the listing and each answer read on the way to it,
+	// one row and the count: about 2 KiB on 2026-11-28.
 	maxListing = 64 << 10
-	maxPages   = 64
 
-	// maxFetched bounds the guide's pages together, the most its place may
-	// serve: Windows Server 2019's were 9.5 MB. maxKept bounds what is kept,
-	// compressed, and maxExpanded what it may expand to: under 100 KB
-	// compressed for every product read, from the guide or the documents.
-	maxFetched  = 64 << 20
+	// maxProducts bounds the products one base, architecture, and
+	// installation type may name, each of which the lead asks one answer
+	// to find: on 2026-11-30 every such key of Windows 10, Windows 11, and
+	// Windows Server named one, and the most of any key with an
+	// architecture was three, 5.0.0 on x86 naming Windows Vista and the
+	// 32-bit Malicious Software Removal Tool.
+	maxProducts = 8
+
+	// productPages and productFetched bound one product's pages and what
+	// they hold: Windows Server 2019 (Server Core installation), the most of
+	// any product read on 2026-11-30, was 7,131 rows in 8 pages of 10.4 MiB.
+	// maxPages and maxFetched, the most the guide's place may serve, are
+	// those of maxProducts products, so no product the lead may find is
+	// refused for room.
+	productPages   = 16
+	productFetched = 32 << 20
+	maxPages       = maxProducts * productPages
+	maxFetched     = maxProducts * productFetched
+
+	// maxKept bounds what is kept, compressed, and maxExpanded what it may
+	// expand to: under 100 KB compressed for every product read, from the
+	// guide or the documents.
 	maxKept     = 4 << 20
 	maxExpanded = 64 << 20
 
@@ -213,21 +229,23 @@ func (Guide) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
 	return []softwarelist.SoftwareEntry{{Name: host.Platform, Version: host.PlatformVersion, Manager: softwarelist.ManagerWindows}}
 }
 
-// Origin is the guide's count of the rows of host's product, which names
-// the pages they are fetched in, pageSize a page, and then Microsoft's
-// listing of its monthly documents, which names each document, tried when
-// the guide answers that it holds nothing there. It is no origin at all for
-// a host the dataset does not apply to, which a fetch refuses.
+// Origin is the guide's first row of host's product in the order of product
+// IDs, which leads to the count of the rows of every product of its base,
+// architecture, and installation type, which names the pages they are
+// fetched in, pageSize a page, and then Microsoft's listing of its monthly
+// documents, which names each document, tried when the guide answers that it
+// holds nothing there. It is no origin at all for a host the dataset does not
+// apply to, which a fetch refuses.
 func (Guide) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 	p, err := productOf(host)
 	if err != nil {
 		return dataset.Origin{License: license, Attribution: attribution}
 	}
-	query := url.Values{"$filter": {p.filter()}, "$top": {"1"}, "$count": {"true"}}
+	query := url.Values{"$filter": {p.filter()}, "$top": {"1"}, "$count": {"true"}, "$orderby": {"productId"}}
 	return dataset.Origin{
 		URL:      guide + "?" + query.Encode(),
 		MaxBytes: maxFetched,
-		Pages:    &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list},
+		Pages:    &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list, Lead: p.lead, MaxAsks: maxProducts},
 		Elsewhere: []dataset.Place{{URL: documentsListing, Standing: documentsStanding, MaxBytes: maxDocumentsFetched,
 			Pages:   &dataset.Pages{MaxBytes: maxDocumentsListing, MaxPages: maxDocuments, List: listDocuments, Accept: "application/json"},
 			License: license, Attribution: documentsAttribution}},
@@ -265,7 +283,8 @@ func productOf(host *osfingerprint.OSInfo) (product, error) {
 	return product{base: base, arch: arch, installation: installation}, nil
 }
 
-// filter is the guide's query of the product's rows.
+// filter is the guide's query of the rows of p's base, architecture, and
+// installation type, whose product IDs name the products p is.
 func (p product) filter() string {
 	return fmt.Sprintf("baseProductVersion eq '%s' and architecture eq '%s' and %s", p.base, p.arch, installationFilters[p.installation])
 }
@@ -275,12 +294,70 @@ func (p product) release() string {
 	return strings.TrimSuffix(p.base, ".0") + " " + p.arch + " " + strings.ToLower(p.installation)
 }
 
-// list reads the guide's count of the product's rows for the pages that
+// lead reads the guide's rows of p's base, architecture, and installation
+// type one at a time in the order of their product IDs, for every product
+// they name: the place's answer names the lowest, and each answer asked
+// after it the next above the one before, until one names none. It gives the
+// count of every row of those products, whatever base and architecture each
+// states, since the guide names some of a product's rows by no base, by
+// 10.0.0, or by a release that shares its updates. A key that names no
+// product is refused, and a lead that would ask for more products than the
+// dataset may take is refused by the fetch, so what is kept is never part
+// of what the guide holds for the host.
+func (p product) lead(answer io.Reader, at *url.URL, ask func(string) (io.Reader, error)) (string, error) {
+	var named []string
+	last := 0
+	for {
+		id, err := firstProduct(answer)
+		switch {
+		case err != nil:
+			return "", err
+		case id == 0:
+			if len(named) == 0 {
+				return "", errors.New("the Security Update Guide names no Windows product of this host's build, architecture, and installation type")
+			}
+			listing := *at
+			listing.RawQuery = url.Values{"$filter": {strings.Join(named, " or ")}, "$top": {"1"}, "$count": {"true"}}.Encode()
+			return listing.String(), nil
+		case id <= last:
+			return "", fmt.Errorf("the guide named product %d after %d, out of their order", id, last)
+		}
+		named, last = append(named, "productId eq "+strconv.Itoa(id)), id
+		next := *at
+		q := next.Query()
+		q.Set("$filter", p.filter()+" and productId gt "+strconv.Itoa(id))
+		next.RawQuery = q.Encode()
+		if answer, err = ask(next.String()); err != nil {
+			return "", err
+		}
+	}
+}
+
+// firstProduct is the product ID of the one row of answer, or 0 when the
+// answer counts none.
+func firstProduct(answer io.Reader) (int, error) {
+	var a page
+	if err := json.NewDecoder(answer).Decode(&a); err != nil {
+		return 0, fmt.Errorf("not the guide's answer: %w", err)
+	}
+	switch {
+	case a.Count == nil:
+		return 0, errors.New("the guide's answer states no count of rows")
+	case *a.Count == 0 && len(a.Value) == 0:
+		return 0, nil
+	case *a.Count <= 0 || len(a.Value) != 1:
+		return 0, fmt.Errorf("the guide's answer counts %d rows and gives %d, not the first of them", *a.Count, len(a.Value))
+	case a.Value[0].ProductID <= 0:
+		return 0, fmt.Errorf("the guide's row %s names no product", dataset.Printable(a.Value[0].ID))
+	}
+	return a.Value[0].ProductID, nil
+}
+
+// list reads the guide's count of the products' rows for the pages that
 // hold them, in the order of their identifiers, each asking for the count
-// again so the pages can be held to it. A count of none is a product the
-// guide does not name, which is refused rather than kept as one with nothing,
-// and a count more pages than the dataset may take hold is refused before any
-// page is named.
+// again so the pages can be held to it. A count of none is refused rather
+// than kept as products with nothing, and a count more pages than the
+// dataset may take hold is refused before any page is named.
 func list(r io.Reader, at *url.URL) ([]string, error) {
 	var l page
 	if err := json.NewDecoder(r).Decode(&l); err != nil {
@@ -290,7 +367,7 @@ func list(r io.Reader, at *url.URL) ([]string, error) {
 	case l.Count == nil:
 		return nil, errors.New("the guide's answer states no count of rows")
 	case *l.Count <= 0:
-		return nil, errors.New("the Security Update Guide names no Windows product of this host's build, architecture, and installation type")
+		return nil, errors.New("the guide counts no rows of the products of this host's build, architecture, and installation type")
 	case *l.Count > maxPages*pageSize:
 		return nil, fmt.Errorf("the guide counts %d rows, more than the %d pages of %d it may take hold", *l.Count, maxPages, pageSize)
 	}
@@ -330,13 +407,18 @@ func (g Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo,
 // keepPages reads the guide's pages of p and writes its vulnerabilities.
 // Every page must state the one count the rows add up to, and no row may be
 // on two pages, so pages of rows that changed while they were fetched are
-// refused. Every row must be of p. A row whose identifier is neither a CVE
-// nor an advisory, and a fixed build that is not four numbers, are left out
-// and counted, and pages that leave no vulnerability are refused, since Check
-// refuses data of none.
+// refused. A row is kept whatever base and architecture it states, since the
+// guide names some of a product's rows by no base, by 10.0.0, by a release
+// that shares its updates, or by no architecture; every product the rows name
+// must have a row of p's base and architecture, as every product p's base
+// names does, so the rows of a product it does not name are refused. A
+// vulnerability named by more than one row is kept once, with what each
+// states. A row whose identifier is neither a CVE nor an advisory, and a
+// fixed build that is not four numbers, are left out and counted, and pages
+// that leave no vulnerability are refused, since Check refuses data of none.
 func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
-	g := gathered{product: p, head: keptHeader{Release: p.release()}, count: -1, seen: map[string]bool{}, named: map[string]bool{}}
+	g := gathered{product: p, count: -1, seen: map[string]bool{}, entries: map[string]*entry{}, names: map[string]bool{}, ofBase: map[int]bool{}}
 	for {
 		var pg page
 		err := dec.Decode(&pg)
@@ -353,23 +435,38 @@ func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	if g.count <= 0 || g.rows != g.count {
 		return fmt.Errorf("the pages hold %d rows of the %d the guide counts", g.rows, g.count)
 	}
-	if len(g.records) == 0 {
+	for _, id := range slices.Sorted(maps.Keys(g.ofBase)) {
+		if !g.ofBase[id] {
+			return fmt.Errorf("the rows name product %d, none of whose rows is of %s on %s", id, p.base, p.arch)
+		}
+	}
+	records, left, err := keptRecords(g.entries)
+	if err != nil {
+		return err
+	}
+	if len(records) == 0 {
 		return errors.New("the guide gave no vulnerability named by a CVE or an advisory")
 	}
-	g.head.Records = len(g.records)
-	return writeKept(w, g.head, g.records)
+	named, err := productsNamed(maps.Keys(g.names))
+	if err != nil {
+		return err
+	}
+	return writeKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
 }
 
-// gathered is what Keep has read of the pages of product: the header and
-// records it keeps, the count the pages state, or -1 before the first, the
-// rows read, the product they name, and the rows and vulnerabilities seen.
+// gathered is what Keep has read of the pages of product: the count the
+// pages state, or -1 before the first, the rows read and seen, each
+// vulnerability's entry, the identifiers left out, the names of the
+// products the rows name, and for each of their product IDs whether a row
+// of it is of product's base and architecture.
 type gathered struct {
 	product     product
-	head        keptHeader
-	records     []kept
 	count, rows int
-	productID   int
-	seen, named map[string]bool
+	seen        map[string]bool
+	entries     map[string]*entry
+	leftIDs     int
+	names       map[string]bool
+	ofBase      map[int]bool
 }
 
 // page reads pg, which must state the count every page before it stated.
@@ -387,37 +484,25 @@ func (g *gathered) page(pg page) error {
 	return nil
 }
 
-// add reads r, which must be a row of the product on no page before it, and
-// keeps it or counts it left out.
+// add reads r, which must be on no page before it, notes its product, and
+// keeps it, merged with any row before it of the same vulnerability, or
+// counts it left out.
 func (g *gathered) add(r row) error {
-	switch {
-	case g.seen[r.ID]:
+	if g.seen[r.ID] {
 		return fmt.Errorf("row %s is on two pages; the rows changed while they were fetched", dataset.Printable(r.ID))
-	case r.Base != g.product.base || r.Arch != g.product.arch:
-		return fmt.Errorf("row %s is of %s on %s, not %s on %s", dataset.Printable(r.ID), dataset.Printable(r.Base), dataset.Printable(r.Arch), g.product.base, g.product.arch)
-	case g.productID != 0 && r.ProductID != g.productID:
-		return fmt.Errorf("the rows name two products, %d and %d", g.productID, r.ProductID)
 	}
-	g.seen[r.ID], g.productID = true, r.ProductID
-	if g.head.Product == "" {
-		if err := dataset.CheckText("the product", r.Product); err != nil {
-			return err
-		}
-		g.head.Product = r.Product
-	}
+	g.seen[r.ID], g.names[r.Product] = true, true
+	g.ofBase[r.ProductID] = g.ofBase[r.ProductID] || (r.Base == g.product.base && r.Arch == g.product.arch)
 	k, leftBuilds, ok, err := r.kept(g.product.base)
-	if err != nil {
+	switch e, held := g.entries[k.ID]; {
+	case err != nil:
 		return fmt.Errorf("%s: %w", dataset.Printable(r.CVE), err)
-	}
-	g.head.LeftBuilds += leftBuilds
-	switch {
 	case !ok:
-		g.head.LeftIDs++
-	case g.named[k.ID]:
-		return fmt.Errorf("%s is named twice", k.ID)
+		g.leftIDs++
+	case held:
+		e.merge(k, leftBuilds)
 	default:
-		g.named[k.ID] = true
-		g.records = append(g.records, k)
+		g.entries[k.ID] = &entry{k: k, left: leftBuilds, where: "in the guide's rows"}
 	}
 	return nil
 }

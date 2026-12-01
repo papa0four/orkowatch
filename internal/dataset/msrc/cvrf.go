@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"net/url"
 	"slices"
@@ -153,12 +154,11 @@ func keepDocuments(fetched io.ReaderAt, size int64, p product, w io.Writer) erro
 	if len(records) == 0 {
 		return errors.New("the monthly CVRF documents give no vulnerability of this host's product named by a CVE or an advisory")
 	}
-	names := slices.Sorted(maps.Values(picked))
-	head := keptHeader{Release: p.release(), Product: strings.Join(names, " and "), Records: len(records), LeftIDs: d.leftIDs, LeftBuilds: left}
-	if err := dataset.CheckText("the product", head.Product); err != nil {
+	named, err := productsNamed(maps.Values(picked))
+	if err != nil {
 		return err
 	}
-	return writeKept(w, head, records)
+	return writeKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: d.leftIDs, LeftBuilds: left}, records)
 }
 
 // listDocuments reads Microsoft's listing of its monthly documents for the
@@ -394,14 +394,16 @@ type documentEntries struct {
 	leftIDs  int
 }
 
-// entry is a vulnerability as kept from the newest document that names it:
-// what is kept, the fixed builds left out of it, the release of its
-// document, and why that document's entries of it cannot be kept together,
-// which counts only once no newer document names it.
+// entry is a vulnerability as kept from the entries that name it, the
+// newest document's or the guide's rows: what is kept, the fixed builds left
+// out of it, the release of its document, where its entries are, and why
+// they cannot be kept together, which for a document counts only once no
+// newer document names it.
 type entry struct {
 	k        kept
 	left     int
 	released time.Time
+	where    string
 	conflict error
 }
 
@@ -440,19 +442,20 @@ func (d *documentEntries) vulnerability(v vulnerability) error {
 	}
 	switch e, ok := d.entries[v.CVE]; {
 	case !ok || d.released.After(e.released):
-		d.entries[v.CVE] = &entry{k: k, left: left, released: d.released}
+		d.entries[v.CVE] = &entry{k: k, left: left, released: d.released, where: "in the document of " + d.released.Format(time.RFC3339)}
 	case d.released.Equal(e.released):
 		e.merge(k, left)
 	}
 	return nil
 }
 
-// merge keeps in e a second entry of its vulnerability in the same document,
-// k, so nothing either states is lost: every fix of both, each of k's stating
-// k's severity where it is not e's, and a severity only one gives as the
-// vulnerability's. Two entries that give the vulnerability two publish times,
-// impacts, or vectors are a conflict, since one is kept and nothing says
-// which; it stands only if no newer document names the vulnerability.
+// merge keeps in e another entry of its vulnerability from where e's are, k,
+// so nothing either states is lost: every fix of both, each of k's stating
+// k's severity where it is not e's, a severity only one gives as the
+// vulnerability's, and the later time either was modified. Two entries that
+// give the vulnerability two publish times, impacts, or vectors are a
+// conflict, since one is kept and nothing says which; in a document it
+// stands only if no newer document names the vulnerability.
 func (e *entry) merge(k kept, left int) {
 	for _, field := range []struct{ name, held, other string }{
 		{"publish time", e.k.Published, k.Published},
@@ -460,7 +463,7 @@ func (e *entry) merge(k kept, left int) {
 		{"vector", e.k.Vector, k.Vector},
 	} {
 		if field.held != field.other && e.conflict == nil {
-			e.conflict = fmt.Errorf("%s is named twice in the document of %s with two of its %s, %s and %s", e.k.ID, e.released.Format(time.RFC3339), field.name, dataset.Printable(field.held), dataset.Printable(field.other))
+			e.conflict = fmt.Errorf("%s is named twice %s with two of its %s, %s and %s", e.k.ID, e.where, field.name, dataset.Printable(field.held), dataset.Printable(field.other))
 		}
 	}
 	if e.conflict != nil {
@@ -468,6 +471,9 @@ func (e *entry) merge(k kept, left int) {
 	}
 	if e.k.Severity == "" {
 		e.k.Severity = k.Severity
+	}
+	if later(k.Modified, e.k.Modified) {
+		e.k.Modified = k.Modified
 	}
 	for _, f := range k.Fixes {
 		if k.Severity != "" && k.Severity != e.k.Severity {
@@ -491,13 +497,18 @@ func (e *entry) merge(k kept, left int) {
 // after August's named it against Windows. A vulnerability whose newest
 // document names it twice in conflict is refused.
 func (d *documentEntries) records() ([]kept, int, error) {
+	maps.DeleteFunc(d.entries, func(id string, e *entry) bool { return d.named[id].After(e.released) })
+	return keptRecords(d.entries)
+}
+
+// keptRecords is every vulnerability of entries, in the order of their
+// identifiers, and the fixed builds left out of them. One whose entries are
+// in conflict is refused.
+func keptRecords(entries map[string]*entry) ([]kept, int, error) {
 	var records []kept
 	left := 0
-	for _, id := range slices.Sorted(maps.Keys(d.entries)) {
-		e := d.entries[id]
-		if d.named[id].After(e.released) {
-			continue
-		}
+	for _, id := range slices.Sorted(maps.Keys(entries)) {
+		e := entries[id]
 		if e.conflict != nil {
 			return nil, 0, e.conflict
 		}
@@ -505,6 +516,21 @@ func (d *documentEntries) records() ([]kept, int, error) {
 		left += e.left
 	}
 	return records, left, nil
+}
+
+// later reports whether a is a later time than b. A time that does not parse
+// was refused when its vulnerability was kept, so it is never later.
+func later(a, b string) bool {
+	at, errA := time.Parse(time.RFC3339, a)
+	bt, errB := time.Parse(time.RFC3339, b)
+	return errA == nil && errB == nil && at.After(bt)
+}
+
+// productsNamed is the products what is kept is of, as its header names them:
+// each name once, in order, joined by "and".
+func productsNamed(names iter.Seq[string]) (string, error) {
+	product := strings.Join(slices.Compact(slices.Sorted(names)), " and ")
+	return product, dataset.CheckText("the product", product)
 }
 
 // of reports whether v names a fix or a status of any of picked.

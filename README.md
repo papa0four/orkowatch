@@ -687,21 +687,27 @@ stated for its matches. Its license, which owatch's notices reproduce, asks that
 copy keep its copyright notice and conditions.
 
 Microsoft's Security Update Guide lists, for each Windows product, the CVEs and
-advisories that affect it and the updates that fix each. `refresh` asks it for the
-rows of the host's own product alone, found by its base build, architecture, and
-installation type (client, server, or Server Core), 1,000 rows a request: 3 requests
-and 2.7 MiB for Windows 11 26H2 on 2026-11-28, kept as 15 KiB. `status` shows its
-version as the product, as `10.0.26300 x64 client`, and its note names the product
-as Microsoft does. Each update is a record named by its KB. A hotpatch's build and a
-servicing stack update's are kept and not compared, since the build Windows reports
-moves only with ordinary updates; a CVE or advisory Microsoft names no update for is
-counted in the note and not matched. An ordinary update Microsoft states no build for
-is installed on a build at or above the lowest ordinary build published after it and
-above every one published by then, since each update holds every one before it;
-below that build, its CVEs read no fixed version stated. Each update is dated by the
-day most of the CVEs it fixes were published, since Microsoft revises old CVEs to
-name newer updates and writes one day's times in zones hours apart. Microsoft states
-no license for the data; owatch keeps facts of each vulnerability alone.
+advisories that affect it and the updates that fix each. `refresh` asks it which
+products the host's base build, architecture, and installation type (client, server,
+or Server Core) name, one request for each and one more, then how many rows those
+products have, and then every row of them alone, 1,000 a request, whatever build each
+row states, since Microsoft states some of a product's rows with no build, with
+10.0.0, or with a release that shares its updates: 10 requests and 9.0 MiB for
+Windows Server 2016 on 2026-11-30, kept as 56 KiB, and 5 requests and 2.7 MiB for
+Windows 11 26H2, kept as 12 KiB. A build that names more than eight products is
+refused rather than kept in part. `status` shows its version as the build,
+architecture, and installation type, as `10.0.26300 x64 client`, and its note names
+each product as Microsoft does. Each update is a record named by its KB. A hotpatch's
+build and a servicing stack update's are kept and not compared, since the build
+Windows reports moves only with ordinary updates; a CVE or advisory Microsoft names
+no update for is counted in the note and not matched. An ordinary update Microsoft
+states no build for is installed on a build at or above the lowest ordinary build
+published after it and above every one published by then, since each update holds
+every one before it; below that build, its CVEs read no fixed version stated. Each
+update is dated by the day most of the CVEs it fixes were published, since Microsoft
+revises old CVEs to name newer updates and writes one day's times in zones hours
+apart. Microsoft states no license for the data; owatch keeps facts of each
+vulnerability alone.
 
 When the guide's address answers that it is gone, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked

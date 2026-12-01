@@ -74,6 +74,13 @@ type Index struct {
 // standing is recorded. Otherwise the gate's answer opens the data, before
 // the pages.
 //
+// A Lead, when set, is how the listing is found: it is given the answer at
+// the place's own address and that address, may ask the origin for up to
+// MaxAsks answers more, and gives the listing's address, as a source asked by a version
+// names every product whose rows are then asked for by the product's own
+// key. Every answer is held to MaxBytes and every address to the origin, and
+// the source is still recorded at the place.
+//
 // Accept, when set, is the media type asked for with the gate, the listing,
 // and every page, for a source that answers in more than one form and
 // chooses by the request's Accept header, as Microsoft's CVRF documents
@@ -83,6 +90,8 @@ type Pages struct {
 	MaxPages int
 	List     func(listing io.Reader, at *url.URL) ([]string, error)
 	Gate     *Gate
+	Lead     func(answer io.Reader, at *url.URL, ask func(address string) (io.Reader, error)) (listing string, err error)
+	MaxAsks  int
 	Accept   string
 }
 
