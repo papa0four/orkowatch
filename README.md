@@ -29,10 +29,10 @@ and open an issue against this doc.
   and find nothing on a localized Windows; and files owned by a SID that no
   longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
   audit checks are not affected.
-- **CVE matching covers eight distributions' packages, FreeBSD's, and the Windows build.**
+- **CVE matching covers nine distributions' packages, FreeBSD's, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
   Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Red Hat
-  Enterprise Linux, Rocky Linux, and Ubuntu
+  Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu
   against the dataset held for the host, OSV's for a distribution, the
   release's updateinfo on Fedora, and VuXML on FreeBSD, and on Windows the
   system's build against Microsoft's Security Update Guide, or its monthly
@@ -628,6 +628,7 @@ gives for it:
 | `osv-opensuse-tumbleweed` | OSV's data for openSUSE Tumbleweed | `storage.googleapis.com` | openSUSE Tumbleweed hosts | None stated |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
 | `osv-rocky` | OSV's data for Rocky Linux | `storage.googleapis.com` | Rocky Linux hosts | BSD |
+| `osv-suse` | OSV's data for SUSE Linux Enterprise | `storage.googleapis.com` | SUSE Linux Enterprise Server hosts | None stated |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
@@ -643,9 +644,8 @@ Ubuntu Pro, FIPS, and Realtime streams, and Red Hat's extended-support streams,
 are not kept: a host's version does not show them. Ubuntu's file was 845 MB on
 2026-11-24, so its refresh asks first and is allowed the time it needs. A file
 holding a record of the release that is not in the OSV schema's form is refused
-whole, naming the record, and the copy held stays. SUSE Linux Enterprise is not
-matched: its records name the products a host has installed, which owatch does
-not yet read; nor is openSUSE Leap Micro, whose hosts have not been read. Debian's security tracker covers its supported releases alone,
+whole, naming the record, and the copy held stays. openSUSE Leap Micro is not
+matched: its hosts have not been read. Debian's security tracker covers its supported releases alone,
 and OSV converts its record of each vulnerability from the tracker: a release
 the tracker no longer covers, as Debian 11 since it left Debian LTS on
 2026-08-31, has the advisories alone, its DSAs and DLAs, each with its fix, so
@@ -663,6 +663,24 @@ every Tumbleweed snapshot is the one release `openSUSE:Tumbleweed`. Every entry
 of the 2026-12-01 file fixed its vulnerability and none stated a severity, so
 the data is the advisories alone and its matches state no severity, and `status`
 and every report say so. OSV states no license for openSUSE's data.
+
+OSV's records for SUSE Linux Enterprise are SUSE's published update advisories in
+the same form, but each names the products its fix is published for, the
+modules, extensions, and support streams such as LTSS, not a release. A host's
+version does not show which products it has, so a SUSE Linux Enterprise Server
+15 SP6 host, `SUSE:Linux Enterprise 15 SP6`, takes the records of every product
+named for 15 SP6 and of every product named for 15 alone, such as SUSE Manager
+Client Tools; 16.0 takes those named for 16.0, and a version with no service
+pack those named for its major release alone. Since a fix published only for
+LTSS, or for SUSE Linux Enterprise Server for SAP Applications, reaches only a
+host with that subscription, each fix is shown with the products it is
+published for: in the text report beside the fixed version, in the results
+browser under the vulnerability and each record, and in JSON and YAML as each
+record's `products`, each product with its fixed versions. A package built for
+more than one product is cleared by the lowest fix any of them gives. Every
+entry of the 2026-12-01 file fixed its vulnerability and none stated a
+severity, so the data is the advisories alone, and `status` and every report
+say so. OSV states no license for SUSE's data.
 
 Debian's security tracker marks some of a release's packages, as its
 documentation, https://security-team.debian.org/security_tracker.html, states:

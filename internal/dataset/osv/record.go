@@ -27,15 +27,16 @@ var boundOf = map[string]vulnrecord.Kind{
 }
 
 // matching is r as the matcher reads it, each event of its ranges the bound
-// it names. A kept record's ranges hold those four events alone, each naming
-// one version, as validRange holds them.
-func (r Record) matching() vulnrecord.Record {
+// it names, and each package's ecosystem a product of the release where
+// byProduct says its ecosystems are. A kept record's ranges hold those four
+// events alone, each naming one version, as validRange holds them.
+func (r Record) matching(byProduct bool) vulnrecord.Record {
 	m := vulnrecord.Record{ID: r.ID, Vulnerabilities: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating}
 	for _, s := range r.Severity {
 		m.Scores = append(m.Scores, vulnrecord.Score{Type: s.Type, Score: s.Score})
 	}
 	for _, a := range r.Affected {
-		affected := vulnrecord.Affected{Package: a.Package, Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source}
+		affected := vulnrecord.Affected{Package: a.Package, Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source, ByProduct: byProduct}
 		for _, events := range a.Ranges {
 			var bounds []vulnrecord.Bound
 			for _, e := range events {
@@ -223,18 +224,23 @@ func binariesOf(a affected, eco string) ([]Affected, error) {
 	return kept, nil
 }
 
-// withBinaries is affected with each of binaries it does not hold, a binary
-// and a source package of one name being two. A record lists every binary
-// of its update in each of its entries, so one already held is the same, and
-// one held at another version refuses the record.
+// withBinaries is affected with each of binaries it does not hold, kept in
+// each product of the release that lists it, a binary and a source package of
+// one name being two. A record lists every binary of its update in each of
+// its entries, so one a product already holds is the same, and one a product
+// holds at another version refuses the record. Two products may list one
+// binary at versions of their own, as SUSE's Manager Client Tools 15 and
+// Package Hub 15 SP7 each ship a build of one package, so each keeps its own.
 func withBinaries(affected, binaries []Affected) ([]Affected, error) {
 	for _, b := range binaries {
-		at := slices.IndexFunc(affected, func(k Affected) bool { return k.Package == b.Package && k.Source == b.Source })
+		at := slices.IndexFunc(affected, func(k Affected) bool {
+			return k.Package == b.Package && k.Source == b.Source && k.Ecosystem == b.Ecosystem
+		})
 		switch {
 		case at < 0:
 			affected = append(affected, b)
 		case !slices.EqualFunc(affected[at].Ranges[0], b.Ranges[0], maps.Equal[Event, Event]):
-			return nil, fmt.Errorf("%s is listed at two versions", dataset.Printable(b.Package))
+			return nil, fmt.Errorf("%s is listed at two versions in %s", dataset.Printable(b.Package), dataset.Printable(b.Ecosystem))
 		}
 	}
 	return affected, nil

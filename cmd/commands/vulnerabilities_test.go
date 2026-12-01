@@ -327,6 +327,7 @@ func TestMatchingCoversItsSystems(t *testing.T) {
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, "osv-debian", "Debian:12", "Debian"},
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}, "osv-opensuse-leap", "openSUSE:Leap 15.6", "openSUSE Leap"},
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, "osv-opensuse-tumbleweed", "openSUSE:Tumbleweed", "openSUSE Tumbleweed"},
+		{&osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}, "osv-suse", "SUSE:Linux Enterprise 15 SP6", "SUSE Linux Enterprise Server"},
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}, "fedora-updates", "Fedora 44", "Fedora"},
 		{&osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}, "vuxml", "FreeBSD ports", "FreeBSD"},
 		{windows11, "msrc-windows", "10.0.26300 x64 client", "Windows"},

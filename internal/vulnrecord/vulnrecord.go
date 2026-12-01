@@ -36,12 +36,16 @@ type (
 	// binary packages: each installed package built from it is affected.
 	// Marked is the source's own word on the package in that ecosystem, as
 	// Debian's security tracker marks one unimportant or end-of-life, or none.
+	// ByProduct says Ecosystem is a product of the release a host may not
+	// have, as SUSE publishes each fix for a module or a support stream such
+	// as LTSS, so the fix is shown with the products it is published for.
 	Affected struct {
 		Package   string
 		Ecosystem string
 		Ranges    [][]Bound
 		Source    bool
 		Marked    string
+		ByProduct bool
 	}
 
 	// Bound is one bound of a range: what it says of versions, and the

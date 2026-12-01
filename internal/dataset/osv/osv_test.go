@@ -57,6 +57,14 @@ var recordings = []recordedDump{
 		"0d76f1edc0b276c172e40124c4383a05c53b1e264e33c5619902eff6e699f98b",
 		osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, "openSUSE:Tumbleweed", 26,
 		[]string{"openSUSE-SU-2024:10002-1"}},
+	{"osv-suse", "testdata/suse-2026-12-01-excerpt.zip",
+		"805e08b050927e64b398f1b248babfebbe55406e87fcc46601af9f75be2ce239",
+		osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}, "SUSE:Linux Enterprise 15 SP6", 29,
+		[]string{"SUSE-SU-2026:2690-1", "SUSE-SU-2021:2769-1", "SUSE-SU-2025:3695-1", "SUSE-SU-2026:3714-1"}},
+	{"osv-suse", "testdata/suse-2026-12-01-excerpt.zip",
+		"805e08b050927e64b398f1b248babfebbe55406e87fcc46601af9f75be2ce239",
+		osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.7"}, "SUSE:Linux Enterprise 15 SP7", 19,
+		[]string{"SUSE-SU-2026:3714-1"}},
 	{"osv-almalinux", "testdata/almalinux-2026-11-24-excerpt.zip",
 		"dab0def15c25aba0a4daf0ae2f71d2c6fccff877fce5518c2d416203a3376f66",
 		osfingerprint.OSInfo{OS: "linux", Platform: "almalinux", PlatformVersion: "9.9"}, "AlmaLinux:9", 25, nil},
@@ -146,7 +154,7 @@ func keptIDs(t *testing.T, kept []byte) []string {
 func TestDatasets(t *testing.T) {
 	measured := map[string]int64{
 		"osv-almalinux": 7_510_140, "osv-alpine": 9_358_767, "osv-debian": 87_473_623, "osv-redhat": 29_832_553,
-		"osv-opensuse-leap": 23_170_175, "osv-opensuse-tumbleweed": 23_170_175,
+		"osv-opensuse-leap": 23_170_175, "osv-opensuse-tumbleweed": 23_170_175, "osv-suse": 50_800_534,
 		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925,
 	}
 	var ids []string
@@ -159,14 +167,14 @@ func TestDatasets(t *testing.T) {
 			t.Errorf("%s: hosts %q, %v", d.ID(), hosts, err)
 		}
 	}
-	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-ubuntu"}; !slices.Equal(ids, want) {
+	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu"}; !slices.Equal(ids, want) {
 		t.Errorf("datasets %q, want %q", ids, want)
 	}
 	// Each names the packages of its distribution's manager, as read on a
 	// host of each.
 	for id, want := range map[string]string{
 		"osv-almalinux": "rpm", "osv-alpine": "apk", "osv-debian": "dpkg", "osv-redhat": "rpm", "osv-rocky": "rpm", "osv-ubuntu": "dpkg",
-		"osv-opensuse-leap": "rpm", "osv-opensuse-tumbleweed": "rpm",
+		"osv-opensuse-leap": "rpm", "osv-opensuse-tumbleweed": "rpm", "osv-suse": "rpm",
 	} {
 		if got := dump(t, id).Manager(); got != want {
 			t.Errorf("%s: manager %q, want %q", id, got, want)
@@ -179,6 +187,8 @@ func TestDatasets(t *testing.T) {
 		"osv-opensuse-leap": {"https://storage.googleapis.com/osv-vulnerabilities/openSUSE/all.zip",
 			"No license stated by OSV; converted from SUSE's published update advisories"},
 		"osv-opensuse-tumbleweed": {"https://storage.googleapis.com/osv-vulnerabilities/openSUSE/all.zip",
+			"No license stated by OSV; converted from SUSE's published update advisories"},
+		"osv-suse": {"https://storage.googleapis.com/osv-vulnerabilities/SUSE/all.zip",
 			"No license stated by OSV; converted from SUSE's published update advisories"},
 		"osv-redhat": {"https://storage.googleapis.com/osv-vulnerabilities/Red%20Hat/all.zip", "CC-BY 4.0"},
 		"osv-rocky":  {"https://storage.googleapis.com/osv-vulnerabilities/Rocky%20Linux/all.zip", "BSD"},
@@ -238,6 +248,28 @@ func TestRelease(t *testing.T) {
 		{redHat, "10.3", "Red Hat:enterprise_linux:10.3",
 			[]string{"Red Hat:enterprise_linux:10.3", "Red Hat:enterprise_linux:10::fastdatapath"},
 			[]string{"Red Hat:enterprise_linux:10.2", "Red Hat:enterprise_linux_eus:10.2", "Red Hat:enterprise_linux:10.30"}},
+		{suseEnterprise, "15.6", "SUSE:Linux Enterprise 15 SP6",
+			[]string{"SUSE:Linux Enterprise Module for Basesystem 15 SP6", "SUSE:Linux Enterprise Server 15 SP6-LTSS",
+				"SUSE:Linux Enterprise Server for SAP Applications 15 SP6", "SUSE:Package Hub 15 SP6",
+				"SUSE:Linux Enterprise Module for Basesystem 15", "SUSE:Manager Client Tools 15",
+				"SUSE:Multi Linux Manager Tools SLE-15", "SUSE:Multi Linux Manager Tools Beta SLE-15"},
+			[]string{"SUSE:Linux Enterprise Server 15 SP60", "SUSE:Linux Enterprise Module for Basesystem 15 SP5",
+				"SUSE:Linux Enterprise Server 15 SP5-LTSS", "SUSE:Linux Enterprise Server 150", "SUSE:Manager Client Tools 12",
+				"SUSE:Multi Linux Manager Tools SLE-Micro-5", "SUSE:Manager Server 4.3", "openSUSE:Leap 15.6"}},
+		{suseEnterprise, "15.0", "SUSE:Linux Enterprise 15",
+			[]string{"SUSE:Linux Enterprise Module for Basesystem 15", "SUSE:Linux Enterprise Server for SAP Applications 15"},
+			[]string{"SUSE:Linux Enterprise Module for Basesystem 15 SP1"}},
+		{suseEnterprise, "15", "SUSE:Linux Enterprise 15", []string{"SUSE:Manager Client Tools 15"}, []string{"SUSE:Linux Enterprise Server 15 SP1-BCL"}},
+		{suseEnterprise, "12.5", "SUSE:Linux Enterprise 12 SP5",
+			[]string{"SUSE:Linux Enterprise Server 12 SP5", "SUSE:Linux Enterprise Server LTSS Extended Security 12 SP5",
+				"SUSE:Linux Enterprise Module for Public Cloud 12", "SUSE:Cloud Compute Node for SUSE Linux Enterprise 12"},
+			[]string{"SUSE:Linux Enterprise Server 12 SP4-ESPOS", "SUSE:Linux Enterprise Server 15 SP5"}},
+		{suseEnterprise, "11.4", "SUSE:Linux Enterprise 11 SP4",
+			[]string{"SUSE:Linux Enterprise Server 11 SP4 LTSS EXTREME CORE", "SUSE:Linux Enterprise Server 11 SP4-CLIENT-TOOLS"},
+			[]string{"SUSE:Linux Enterprise Server 11 SP3-TERADATA"}},
+		{suseEnterprise, "16.0", "SUSE:Linux Enterprise 16.0",
+			[]string{"SUSE:Linux Enterprise Server 16.0", "SUSE:Linux Enterprise Server for SAP applications 16.0"},
+			[]string{"SUSE:Linux Enterprise Server 16.00", "SUSE:Linux Enterprise Server 16.1", "SUSE:Linux Micro 6.0", "openSUSE:Leap 16.0"}},
 	} {
 		rel, err := tt.release(tt.version)
 		if err != nil || rel.name != tt.name {
@@ -267,6 +299,8 @@ func TestRelease(t *testing.T) {
 		"Leap with no minor":          func() (release, error) { return leap("15") },
 		"Tumbleweed by name":          func() (release, error) { return tumbleweed("latest") },
 		"Tumbleweed short a digit":    func() (release, error) { return tumbleweed("2026112") },
+		"SUSE by name":                func() (release, error) { return suseEnterprise("15-SP6") },
+		"SUSE empty":                  func() (release, error) { return suseEnterprise("") },
 	} {
 		if _, err := try(); err == nil || !strings.Contains(err.Error(), "names no release") {
 			t.Errorf("%s: gave %v, want it refused", name, err)
@@ -694,7 +728,7 @@ func TestRecordMatching(t *testing.T) {
 			{{"introduced": "0"}, {"fixed": "3.0.2-2"}},
 			{{"introduced": "1.0"}, {"last_affected": "1.9"}, {"limit": "2.0"}},
 		}}}}
-	got := kept.matching()
+	got := kept.matching(false)
 	want := vulnrecord.Record{ID: "USN-1-1", Vulnerabilities: []string{"CVE-2026-1"}, Published: "2026-11-01T00:00:00Z", Modified: "2026-11-02T00:00:00Z",
 		Advisory: "https://ubuntu.com/security/notices/USN-1-1", Rating: "Important",
 		Scores: []vulnrecord.Score{{Type: "Ubuntu", Score: "medium"}},
@@ -704,6 +738,9 @@ func TestRecordMatching(t *testing.T) {
 		}}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("matching gave\n%+v\nwant\n%+v", got, want)
+	}
+	if got := kept.matching(true); len(got.Affected) != 1 || !got.Affected[0].ByProduct {
+		t.Errorf("a release whose ecosystems are products gave %+v", got.Affected)
 	}
 }
 
@@ -884,6 +921,9 @@ func TestBinariesKept(t *testing.T) {
 	var names []string
 	facts, err := d.Records(bytes.NewReader(kept), leap, func(r vulnrecord.Record) error {
 		for _, a := range r.Affected {
+			if a.ByProduct {
+				t.Errorf("%s of openSUSE Leap is given by its product", a.Package)
+			}
 			fixed[a.Package] = a.Ranges[0][1].Version
 			names = append(names, a.Package)
 		}
@@ -919,12 +959,52 @@ func TestBinariesRefused(t *testing.T) {
 		"no fix":             {[]map[string]any{noFix}, "not one from its introduction to its fix"},
 		"a version not text": {[]map[string]any{suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", []map[string]any{{"libfoo1": 1}})}, "not named with versions as text"},
 		"two versions": {[]map[string]any{suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", one),
-			suseEntry("bar", "openSUSE:Leap 15.6", "1.0-2", []map[string]string{{"libfoo1": "1.0-2"}})}, "libfoo1 is listed at two versions"},
+			suseEntry("bar", "openSUSE:Leap 15.6", "1.0-2", []map[string]string{{"libfoo1": "1.0-2"}})}, "libfoo1 is listed at two versions in openSUSE:Leap 15.6"},
 	} {
 		_, err := keep(t, binariesDump(), zipped(t, suseRecord(t, "SUSE-SU-2026:2-1", tt.entries...)), leap)
 		if err == nil || !strings.Contains(err.Error(), "SUSE-SU-2026:2-1") || !strings.Contains(err.Error(), tt.reason) {
 			t.Errorf("%s: gave %v, want the record refused: %s", name, err, tt.reason)
 		}
+	}
+}
+
+// Two products of a release that list one binary at versions of their own
+// each keep it at their own, and one binary both list at one version is kept
+// in each.
+func TestBinariesKeptPerProduct(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.7"}
+	d := binariesDump()
+	d.platform, d.release = "sles", suseEnterprise
+	dumped := zipped(t, suseRecord(t, "SUSE-SU-2026:3714-1",
+		suseEntry("golang-github-prometheus-prometheus", "SUSE:Manager Client Tools 15", "3.5.4-150000.3.75.1",
+			[]map[string]string{{"golang-github-prometheus-prometheus": "3.5.4-150000.3.75.1", "shared": "1-1"}}),
+		suseEntry("golang-github-prometheus-prometheus", "SUSE:Linux Enterprise Module for Package Hub 15 SP7", "3.5.4-150100.4.37.2",
+			[]map[string]string{{"golang-github-prometheus-prometheus": "3.5.4-150100.4.37.2", "shared": "1-1"}})))
+	kept, err := keep(t, d, dumped, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if _, err := d.Records(bytes.NewReader(kept), host, func(r vulnrecord.Record) error {
+		for _, a := range r.Affected {
+			if !a.ByProduct {
+				t.Errorf("%s in %s is not given by its product", a.Package, a.Ecosystem)
+			}
+			got = append(got, a.Package+" "+a.Ecosystem+" "+a.Ranges[0][1].Version)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	want := []string{
+		"golang-github-prometheus-prometheus SUSE:Linux Enterprise Module for Package Hub 15 SP7 3.5.4-150100.4.37.2",
+		"golang-github-prometheus-prometheus SUSE:Manager Client Tools 15 3.5.4-150000.3.75.1",
+		"shared SUSE:Linux Enterprise Module for Package Hub 15 SP7 1-1",
+		"shared SUSE:Manager Client Tools 15 1-1",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("kept %q, want %q", got, want)
 	}
 }
 
@@ -972,6 +1052,73 @@ func TestOpenSUSEExcerptsKeepBinaries(t *testing.T) {
 			t.Errorf("%s: the note is %q", id, facts.Note)
 		}
 	}
+}
+
+// SUSE Linux Enterprise's recorded excerpt keeps each binary in each product
+// of the host's release that lists it, by its product: 15 SP6 an LTSS fix and
+// not 15 SP5's, a product named for 15 alone, and an entry listing no binary
+// as its source package; 15 SP7 one binary at the version each of two
+// products gives. The note says the data is the advisories alone and that
+// each fix is shown with its products.
+func TestSUSEExcerptKeepsProducts(t *testing.T) {
+	for version, want := range map[string]map[string]string{
+		"15.6": {
+			"SUSE-SU-2026:2690-1 libsgutils2-1_43-2 SUSE:Linux Enterprise Server 15 SP6-LTSS":              "1.44~763+23.769c9b5b-150300.16.8.1",
+			"SUSE-SU-2021:2769-1 haproxy SUSE:Linux Enterprise High Availability Extension 15":             "2.0.14-3.27.1",
+			"SUSE-SU-2025:3695-1 python-ldap SUSE:Linux Enterprise Module for Package Hub 15 SP6 (source)": "3.1.0-150100.3.5.1",
+		},
+		"15.7": {
+			"SUSE-SU-2026:3714-1 golang-github-prometheus-prometheus SUSE:Manager Client Tools 15":                        "3.5.4-150000.3.75.1",
+			"SUSE-SU-2026:3714-1 golang-github-prometheus-prometheus SUSE:Linux Enterprise Module for Package Hub 15 SP7": "3.5.4-150100.4.37.2",
+		},
+	} {
+		got, facts := suseKept(t, version)
+		for key, fixed := range want {
+			if got[key] != fixed {
+				t.Errorf("%s: %s is kept at %q, want %q", version, key, got[key], fixed)
+			}
+		}
+		if _, ok := got["SUSE-SU-2026:2690-1 libsgutils2-1_43-2 SUSE:Linux Enterprise Server 15 SP5-LTSS"]; ok {
+			t.Errorf("%s: 15 SP5's LTSS fix is kept", version)
+		}
+		if !strings.HasPrefix(facts.Note, "advisories alone: OSV converts SUSE's published update advisories") ||
+			!strings.Contains(facts.Note, "each fix is shown with the products it is published for") {
+			t.Errorf("%s: the note is %q", version, facts.Note)
+		}
+	}
+}
+
+// suseKept keeps SUSE Linux Enterprise's recorded excerpt for a host of
+// version and gives each package kept, by record, package, product, and
+// whether it is a source package, at its fix, with the facts; a package not
+// given by its product fails the test.
+func suseKept(t *testing.T, version string) (map[string]string, dataset.Facts) {
+	t.Helper()
+	r := recording(t, "osv-suse")
+	d, host := dump(t, "osv-suse"), r.host
+	host.PlatformVersion = version
+	kept, err := keep(t, d, recorded(t, r.file, r.sum), &host)
+	if err != nil {
+		t.Fatalf("%s: %v", version, err)
+	}
+	got := map[string]string{}
+	facts, err := d.Records(bytes.NewReader(kept), &host, func(rec vulnrecord.Record) error {
+		for _, a := range rec.Affected {
+			if !a.ByProduct {
+				t.Errorf("%s: %s %s is not given by its product", version, rec.ID, a.Package)
+			}
+			key := rec.ID + " " + a.Package + " " + a.Ecosystem
+			if a.Source {
+				key += " (source)"
+			}
+			got[key] = a.Ranges[0][1].Version
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("%s: %v", version, err)
+	}
+	return got, facts
 }
 
 // An entry that lists no binary package, as SUSE-SU-2024:3911-1 lists none
