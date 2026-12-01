@@ -385,6 +385,31 @@ func TestKnownHoldsWhatIsMatched(t *testing.T) {
 	}
 }
 
+// The units of a host's system are those its sources name and the entries of
+// its inventory that install the kernel it runs, of the manager the sources
+// name: a kernel installed beside it, one another manager installed, and any
+// on a host whose kernel is not known are none.
+func TestSystemsOfTheRunningKernel(t *testing.T) {
+	own := softwarelist.SoftwareEntry{Name: "the source's own", Version: "1", Manager: "dpkg"}
+	sources := []held.Source{testTracking{manager: "dpkg", systems: []softwarelist.SoftwareEntry{own}}}
+	running := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"}
+	entries := []softwarelist.SoftwareEntry{
+		running,
+		{Name: "linux-image-6.1.0-56-amd64", Version: "6.1.190-1", Manager: "dpkg", Kernel: "6.1.0-56-amd64"},
+		{Name: "kernel-core", Version: "6.1.0-1", Manager: "rpm", Kernel: "6.1.0-57-amd64"},
+		{Name: "bash", Version: "5.2.15-2+b13", Manager: "dpkg"},
+	}
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64"}
+	if got, want := systemsOf(sources, host, entries), []softwarelist.SoftwareEntry{own, running}; !slices.Equal(got, want) {
+		t.Errorf("systemsOf() = %+v, want %+v", got, want)
+	}
+	unknown := *host
+	unknown.KernelVersion = ""
+	if got, want := systemsOf(sources, &unknown, entries), []softwarelist.SoftwareEntry{own}; !slices.Equal(got, want) {
+		t.Errorf("systemsOf() of a host whose kernel is not known = %+v, want %+v", got, want)
+	}
+}
+
 // testTracking is a second source of records for Debian hosts, which tracks
 // CVE-2026-0002 against openssl's source and, when it fails, gives that one
 // record and then stops with an error; manager is the manager it names, and

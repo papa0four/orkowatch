@@ -81,35 +81,39 @@ type pair struct {
 // and of the units of the host's system in systems, whose records of one
 // vulnerability combine as combining states. A system unit is judged as a
 // package is and kept apart from the packages, so the system is never counted
-// as one of them. A manager whose version order is not known cannot be
-// matched, and a system unit of another manager is refused, since its version
-// cannot be ordered.
+// as one of them; an installed package named as a system unit at its version,
+// as Ubuntu's kernel modules are named as the kernel built from their source,
+// is part of that unit, so the two are not judged twice. A manager whose
+// version order is not known cannot be matched, and a system unit of another
+// manager is refused, since its version cannot be ordered.
 func New(manager string, combining vulnrecord.Combining, entries, systems []softwarelist.SoftwareEntry) (*Matcher, error) {
 	compare, ok := versionOrders[manager]
 	if !ok {
 		return nil, fmt.Errorf("no version order is known for packages of %q", manager)
 	}
 	m := &Matcher{manager: manager, compare: compare, combining: combining, installed: map[string][]*unit{}, bySource: map[string][]*unit{}, pairs: map[pairKey]*pair{}}
-	for _, e := range entries {
-		if e.Manager == manager {
-			m.include(e, false)
-		}
-	}
 	for _, e := range systems {
 		if e.Manager != manager {
 			return nil, fmt.Errorf("the system unit %q is of %q, not %q", e.Name, e.Manager, manager)
 		}
 		m.include(e, true)
 	}
+	for _, e := range entries {
+		if e.Manager == manager {
+			m.include(e, false)
+		}
+	}
 	return m, nil
 }
 
 // include adds e to the unit it is named as: a unit of the host's system when
-// system is set, an installed package otherwise. A system unit names no
-// installed packages built from it.
+// system is set or a system unit of e's name and version is held, an
+// installed package otherwise. A unit names the installed packages that are
+// part of it, so a system unit that is no installed package, as Windows at
+// its build, names none.
 func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool) {
 	name, version := Named(e)
-	at := slices.IndexFunc(m.installed[name], func(u *unit) bool { return u.version == version && u.system == system })
+	at := slices.IndexFunc(m.installed[name], func(u *unit) bool { return u.version == version && (u.system || !system) })
 	if at < 0 {
 		m.installed[name] = append(m.installed[name], &unit{name: name, version: version, system: system})
 		at = len(m.installed[name]) - 1

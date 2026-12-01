@@ -45,3 +45,22 @@ func TestEntryWritesWhatItsManagerStates(t *testing.T) {
 		t.Errorf("wrote %s, want %s", written, want)
 	}
 }
+
+// The running kernel is the entries marked with the host's release; a kernel
+// installed beside it, an entry marked with none, and a release not known
+// give none.
+func TestRunning(t *testing.T) {
+	entries := []SoftwareEntry{
+		{Name: "linux-image-7.0.0-44-generic", Kernel: "7.0.0-44-generic"},
+		{Name: "linux-image-7.0.0-43-generic", Kernel: "7.0.0-43-generic"},
+		{Name: "bash"},
+	}
+	if got := Running(entries, "7.0.0-44-generic"); len(got) != 1 || got[0].Name != "linux-image-7.0.0-44-generic" {
+		t.Errorf("Running() = %+v, want the 7.0.0-44 image alone", got)
+	}
+	for _, release := range []string{"", "6.18.58.1-microsoft-standard-WSL2"} {
+		if got := Running(entries, release); got != nil {
+			t.Errorf("Running(%q) = %+v, want none", release, got)
+		}
+	}
+}

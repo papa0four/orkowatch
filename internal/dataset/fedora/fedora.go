@@ -198,9 +198,9 @@ func (Updates) Manager() string { return softwarelist.ManagerRPM }
 // earlier one named and ship a later build.
 func (Updates) Combining() vulnrecord.Combining { return vulnrecord.AnyRange }
 
-// Systems is none yet: the running kernel is a unit of the system the
-// updates name, and it is given here by the work that matches the operating
-// system release and kernel.
+// Systems is none of the updates' own: the running kernel, the unit of the
+// system the updates name, is an installed package the match takes from the
+// inventory, as for every distribution.
 func (Updates) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
 
 // Release is the release a match of host reads, the Version that match

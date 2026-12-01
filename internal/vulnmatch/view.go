@@ -13,6 +13,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
 	"github.com/papa0four/orkowatch/internal/render"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -412,6 +413,14 @@ func (v View) SystemFound(s System) string {
 		}
 	}
 	return "no vulnerability matched; this does not say it has none"
+}
+
+// UnitOf is the unit of v that e, an installed package, is part of: the name
+// and version its records name it by, and whether that is a unit of the
+// host's system, as the match holds a package named as one.
+func (v View) UnitOf(e softwarelist.SoftwareEntry) (name, version string, system bool) {
+	name, version = Named(e)
+	return name, version, slices.Contains(v.Systems, System{Name: name, Installed: version})
 }
 
 // Summary is the match on one line, as a run's account of its modules states

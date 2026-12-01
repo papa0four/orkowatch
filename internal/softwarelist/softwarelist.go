@@ -65,6 +65,20 @@ func View(entries []SoftwareEntry) SoftwareView {
 	}
 }
 
+// Running is the entries that install the kernel the host runs, release as
+// uname -r names it: one on a host whose kernel a package installs, and none
+// on one whose kernel no package installs, as a container or WSL, or when
+// release is not known.
+func Running(entries []SoftwareEntry, release string) []SoftwareEntry {
+	var running []SoftwareEntry
+	for _, e := range entries {
+		if release != "" && e.Kernel == release {
+			running = append(running, e)
+		}
+	}
+	return running
+}
+
 // GetInstalledSoftwareList returns the installed software packages as a
 // structured slice. ctx bounds the platform package-manager invocations.
 func GetInstalledSoftwareList(ctx context.Context) ([]SoftwareEntry, error) {

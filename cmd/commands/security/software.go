@@ -69,9 +69,9 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		record := tui.Record{Title: safeLines(pkg.Name), Subtitle: tui.Plain(safeLines(pkg.Version))}
 		switch {
 		case matched && pkg.Manager == vulns.Order:
-			name, version := vulnmatch.Named(pkg)
-			found, affected := matches[unitKey{name, version, false}]
-			fields = withMatch(&record, fields, pkg.Version, found, affected, *vulns, "the package")
+			name, version, system := vulns.UnitOf(pkg)
+			found, affected := matches[unitKey{name, version, system}]
+			fields = withMatch(&record, fields, pkg.Version, found, affected, *vulns, "the "+unitLabel(system))
 		case matched:
 			record.Filters = [][]string{nil}
 		case vulns != nil:
@@ -85,7 +85,8 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 
 // unitKey joins a record of the Software tab to its match: the unit's name
 // and version as the records name them, and whether it is a unit of the
-// host's system, so a package is never joined to the system's match.
+// host's system, so a package is joined to the system's match only when the
+// match holds it as part of the system.
 type unitKey struct {
 	name, version string
 	system        bool

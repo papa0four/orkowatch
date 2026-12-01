@@ -64,7 +64,7 @@ func (m inventoryMatching) run(ctx context.Context, data *held.Run, host *osfing
 		return failed
 	}
 	first := sources[0]
-	matcher, err := vulnmatch.New(first.Manager(), first.Combining(), entries, systemsOf(sources, host))
+	matcher, err := vulnmatch.New(first.Manager(), first.Combining(), entries, systemsOf(sources, host, entries))
 	if err != nil {
 		return notDone(first.ID(), err.Error())
 	}
@@ -108,12 +108,21 @@ func (m inventoryMatching) uncovered() string {
 	return "no dataset owatch knows covers this host; matching covers " + m.coverage
 }
 
-// systemsOf is the units of host's system the sources name. A unit two
-// sources name is one unit of the match, which holds each unit once.
-func systemsOf(sources []held.Source, host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+// systemsOf is the units of host's system: those the sources name, and the
+// entries of entries, its inventory, that install the kernel it runs, which
+// each distribution's records name as they name its packages. A kernel of a
+// manager other than the one the sources name cannot be ordered with their
+// records and is not a unit. A unit two sources name is one unit of the
+// match, which holds each unit once.
+func systemsOf(sources []held.Source, host *osfingerprint.OSInfo, entries []softwarelist.SoftwareEntry) []softwarelist.SoftwareEntry {
 	var systems []softwarelist.SoftwareEntry
 	for _, s := range sources {
 		systems = append(systems, s.Systems(host)...)
+	}
+	for _, e := range softwarelist.Running(entries, host.KernelVersion) {
+		if e.Manager == sources[0].Manager() {
+			systems = append(systems, e)
+		}
 	}
 	return systems
 }

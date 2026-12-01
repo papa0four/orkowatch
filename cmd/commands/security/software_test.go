@@ -80,6 +80,33 @@ func TestSoftwareTabSystem(t *testing.T) {
 	}
 }
 
+// A package the match holds as part of the system, as the modules of the
+// running kernel, is joined to the system's match and says so when nothing
+// was found; one of a kernel installed beside it is joined to its own.
+func TestSoftwareTabPackageOfTheSystem(t *testing.T) {
+	modules := softwarelist.SoftwareEntry{Name: "linux-modules-7.0.0-44-generic", Version: "7.0.0-44.44", Manager: "dpkg", Source: "linux", SourceVersion: "7.0.0-44.44"}
+	older := softwarelist.SoftwareEntry{Name: "linux-modules-7.0.0-43-generic", Version: "7.0.0-43.43", Manager: "dpkg", Source: "linux", SourceVersion: "7.0.0-43.43"}
+	inventory := softwarelist.View([]softwarelist.SoftwareEntry{modules, older})
+	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu", Version: "Ubuntu:26.04:LTS", DataDate: "2026-12-01", State: dataset.StateCurrent}},
+		Order: "dpkg", Systems: []vulnmatch.System{{Name: "linux", Installed: "7.0.0-44.44"}}, Packages: []vulnmatch.PackageMatches{
+			{Package: "linux", Installed: "7.0.0-44.44", System: true, Vulnerabilities: []vulnmatch.Vulnerability{
+				{ID: "CVE-2026-4", Status: vulnmatch.StatusFixAvailable, Fixed: "7.0.0-45.45", Severity: vulnmatch.Severity{Label: "high", Level: vulnmatch.LevelHigh}, Records: []string{"UBUNTU-CVE-2026-4"}},
+			}},
+		}}
+	tab := softwareTab(inventory, &v)
+	if got := recordOf(t, tab, modules.Name); !slices.Equal(got.Filters[0], []string{"affected", "fix available"}) || !strings.Contains(field(got, "vulnerabilities"), "1 fixable") {
+		t.Errorf("the running kernel's modules are under %q with %+v; want the system's match", got.Filters, got.Fields)
+	}
+	if got := recordOf(t, tab, older.Name); got.Filters[0] != nil || field(got, "vulnerabilities") != "none matched; this does not say the package has none" {
+		t.Errorf("an older kernel's modules are under %q with %+v; want their own match", got.Filters, got.Fields)
+	}
+
+	v.Packages = []vulnmatch.PackageMatches{}
+	if got := recordOf(t, softwareTab(inventory, &v), modules.Name); field(got, "vulnerabilities") != "none matched; this does not say the system has none" {
+		t.Errorf("the running kernel's modules with nothing found say %q", field(got, "vulnerabilities"))
+	}
+}
+
 // record returns the record titled title.
 func recordOf(t *testing.T, tab tui.Tab, title string) tui.Record {
 	t.Helper()
