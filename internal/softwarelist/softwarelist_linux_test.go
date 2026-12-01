@@ -243,6 +243,55 @@ func TestMarkKernels(t *testing.T) {
 	}
 }
 
+// The fields are what Debian 12's image and Ubuntu 22.04's gcp image state.
+func TestParseBuiltUsing(t *testing.T) {
+	for _, c := range []struct{ field, name, version string }{
+		{"linux (= 6.1.192-3)\n", "linux", "6.1.192-3"},
+		{"linux-gcp (= 5.15.0-1034.42)", "linux-gcp", "5.15.0-1034.42"},
+	} {
+		if name, version, ok := parseBuiltUsing(c.field); !ok || name != c.name || version != c.version {
+			t.Errorf("parseBuiltUsing(%q) = %q, %q, %v; want %q, %q", c.field, name, version, ok, c.name, c.version)
+		}
+	}
+	for _, field := range []string{"", "\n", "a (= 1), b (= 2)", "linux", "linux (= 6.1.192-3", " (= 1)", "linux (= )"} {
+		if name, version, ok := parseBuiltUsing(field); ok {
+			t.Errorf("parseBuiltUsing(%q) = %q, %q; want none", field, name, version)
+		}
+	}
+}
+
+// Each entry that installs a kernel image takes the source it states it was
+// built using where it states one; another keeps its own and is not asked.
+func TestKernelSources(t *testing.T) {
+	entries := []SoftwareEntry{
+		{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: ManagerDpkg, Architecture: "amd64", Source: "linux-signed-amd64", SourceVersion: "6.1.192+3", Kernel: "6.1.0-57-amd64"},
+		{Name: "linux-image-7.0.0-44-generic", Version: "7.0.0-44.44", Manager: ManagerDpkg, Architecture: "amd64", Source: "linux-signed", SourceVersion: "7.0.0-44.44", Kernel: "7.0.0-44-generic"},
+		{Name: "linux-image-amd64", Version: "6.1.192-3", Manager: ManagerDpkg, Architecture: "amd64", Source: "linux-signed-amd64", SourceVersion: "6.1.192+3"},
+	}
+	fields := map[string]string{"linux-image-6.1.0-57-amd64": "linux (= 6.1.192-3)\n", "linux-image-amd64": "linux (= 6.1.192-3)\n"}
+	var asked []string
+	builtUsing := func(_ context.Context, e SoftwareEntry) (string, error) {
+		asked = append(asked, e.Name)
+		return fields[e.Name], nil
+	}
+	if err := kernelSources(context.Background(), entries, builtUsing); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"linux-image-6.1.0-57-amd64", "linux-image-7.0.0-44-generic"}; !slices.Equal(asked, want) {
+		t.Errorf("asked of %q, want %q", asked, want)
+	}
+	for i, want := range [][2]string{{"linux", "6.1.192-3"}, {"linux-signed", "7.0.0-44.44"}, {"linux-signed-amd64", "6.1.192+3"}} {
+		if got := [2]string{entries[i].Source, entries[i].SourceVersion}; got != want {
+			t.Errorf("%s has source %q, want %q", entries[i].Name, got, want)
+		}
+	}
+
+	failed := errors.New("dpkg-query: database locked")
+	if err := kernelSources(context.Background(), entries, func(context.Context, SoftwareEntry) (string, error) { return "", failed }); !errors.Is(err, failed) {
+		t.Errorf("a query that failed gave %v, want %v", err, failed)
+	}
+}
+
 // An owner query's exit status of 1 is a file no package installs; any other
 // failure is an error.
 func TestOwned(t *testing.T) {

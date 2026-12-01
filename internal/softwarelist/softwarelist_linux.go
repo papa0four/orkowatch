@@ -75,6 +75,12 @@ const (
 	notOwned      = 1
 	dpkgDiversion = "diversion by "
 
+	// dpkgBuiltUsing asks dpkg-query for the sources a package states it was
+	// built using, each as name (= version). Debian's and Ubuntu's kernel
+	// images are built by a signing source and state the kernel's source,
+	// the one their security records name, as their only such source.
+	dpkgBuiltUsing = "-f=${Built-Using}"
+
 	fieldSeparator = "\t"
 )
 
@@ -139,7 +145,10 @@ func readDpkg(ctx context.Context) ([]SoftwareEntry, bool, error) {
 	if err != nil {
 		return nil, true, err
 	}
-	return entries, true, markKernels(ctx, entries, bootDir, dpkgOwners)
+	if err := markKernels(ctx, entries, bootDir, dpkgOwners); err != nil {
+		return nil, true, err
+	}
+	return entries, true, kernelSources(ctx, entries, dpkgBuiltUsingOf)
 }
 
 // readRPM asks rpm for every package in its database.
@@ -252,6 +261,44 @@ func parseDpkgOwners(output, path string) []SoftwareEntry {
 		}
 	}
 	return owners
+}
+
+// kernelSources sets the source of each of entries that installs a kernel
+// image to the one source builtUsing says it was built using, the kernel's,
+// which the records name in place of the source that signed the image. An
+// image that names none or several keeps the source its manager states.
+func kernelSources(ctx context.Context, entries []SoftwareEntry, builtUsing func(context.Context, SoftwareEntry) (string, error)) error {
+	for i, e := range entries {
+		if e.Kernel == "" {
+			continue
+		}
+		used, err := builtUsing(ctx, e)
+		if err != nil {
+			return err
+		}
+		if name, version, ok := parseBuiltUsing(used); ok {
+			entries[i].Source, entries[i].SourceVersion = name, version
+		}
+	}
+	return nil
+}
+
+// dpkgBuiltUsingOf asks dpkg-query for the sources e states it was built
+// using.
+func dpkgBuiltUsingOf(ctx context.Context, e SoftwareEntry) (string, error) {
+	output, _, err := ask(ctx, "dpkg-query", "-W", dpkgBuiltUsing, e.Name)
+	return string(output), err
+}
+
+// parseBuiltUsing reads a Built-Using field that names one source,
+// name (= version).
+func parseBuiltUsing(field string) (name, version string, ok bool) {
+	name, rest, found := strings.Cut(strings.TrimSpace(field), " (= ")
+	version, closed := strings.CutSuffix(rest, ")")
+	if !found || !closed || name == "" || version == "" || strings.ContainsAny(name+version, ", ") {
+		return "", "", false
+	}
+	return name, version, true
 }
 
 // readAPK reads apk's database of installed packages.

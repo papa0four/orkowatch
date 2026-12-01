@@ -36,7 +36,9 @@ const (
 // names it, of the Linux kernel whose image the package installs, as the
 // manager records the package's files; the entry whose Kernel is the host's
 // kernel version is the running kernel, and another with one is a kernel
-// installed beside it.
+// installed beside it. A dpkg kernel image's Source and SourceVersion are the
+// kernel's source as the image states it was built using, since the source
+// dpkg names for it only signs the image.
 type SoftwareEntry struct {
 	Name          string `json:"name" yaml:"name"`
 	Version       string `json:"version,omitempty" yaml:"version,omitempty"`
