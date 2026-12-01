@@ -107,6 +107,12 @@ type Dump struct {
 	fetchMax  int64
 	keptMax   int64
 	release   func(version string) (release, error)
+
+	// tracked begins the identifier of a record the distribution's tracker
+	// gives each vulnerability, and untracked is the note of a release whose
+	// kept records hold none of them: its data is the advisories alone.
+	tracked   string
+	untracked string
 }
 
 // Datasets returns the distributions whose OSV data owatch keeps, in name
@@ -119,7 +125,12 @@ func Datasets() []Dump {
 			fetchMax: alpineDump, keptMax: keptRelease, release: alpine},
 		{id: "osv-debian", directory: "Debian", platform: "debian", manager: softwarelist.ManagerDpkg,
 			license:  "No license stated by OSV; converted from Debian's security tracker and advisories",
-			fetchMax: debianDump, keptMax: keptRelease, release: major("Debian")},
+			fetchMax: debianDump, keptMax: keptRelease, release: major("Debian"),
+			tracked: "DEBIAN-CVE-",
+			untracked: "advisories alone: Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, " +
+				"from which OSV converts a record of each vulnerability, no longer covers this release, so only the " +
+				"vulnerabilities a Debian advisory (DSA, DLA, or DTSA) fixed are listed, and none that is unfixed; " +
+				"https://wiki.debian.org/LTS states when each release's support ended"},
 		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
 			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
@@ -296,7 +307,10 @@ func (d Dump) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, 
 // form matching reads, so the records are read once and never held together. The records are sound only
 // when Records returns no error: one that fails after some were given, as a
 // trailer that does not count them, means none of them may be used. An error
-// each returns ends the read.
+// each returns ends the read. Records of a release that hold none of the
+// distribution's tracker records, where it names them, are noted as its
+// advisories alone, judged from what was kept, so a release the tracker
+// stops covering is noted with no change here.
 func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	rel, err := d.releaseOf(host)
 	if err != nil {
@@ -317,19 +331,22 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		return dataset.Facts{}, fmt.Errorf("the records are for %s, not this host's release, %s", dataset.Printable(head.Release), rel.name)
 	}
 
-	got := trailer{}
+	got, tracked := trailer{}, 0
 	for {
 		var line keptLine
 		if err := dec.Decode(&line); err != nil {
 			return dataset.Facts{}, stored.Err(fmt.Errorf("the records end before their trailer: %w", err))
 		}
 		if line.Records != nil {
-			return finish(dec, stored, got, line, rel)
+			return finish(dec, stored, got, line, rel, d.noteOf(tracked))
 		}
 		if err := line.valid(rel); err != nil {
 			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
 		}
 		got.add(line.Record)
+		if strings.HasPrefix(line.ID, d.tracked) {
+			tracked++
+		}
 		if each != nil {
 			if err := each(line.matching()); err != nil {
 				return dataset.Facts{}, err
@@ -338,8 +355,18 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 	}
 }
 
-// finish judges the trailer and what follows it, and gives the facts.
-func finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLine, rel release) (dataset.Facts, error) {
+// noteOf is the note of a release's kept records, tracked of them its
+// tracker's: none when any is.
+func (d Dump) noteOf(tracked int) string {
+	if tracked > 0 {
+		return ""
+	}
+	return d.untracked
+}
+
+// finish judges the trailer and what follows it, and gives the facts, with
+// note.
+func finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLine, rel release, note string) (dataset.Facts, error) {
 	var rest onlySpace
 	if _, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), stored)); err != nil {
 		return dataset.Facts{}, fmt.Errorf("the records are damaged: %w", err)
@@ -362,7 +389,7 @@ func finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLi
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Date: date, Version: rel.name}, nil
+	return dataset.Facts{Date: date, Version: rel.name, Note: note}, nil
 }
 
 // header opens kept records: the format and the release they are for.

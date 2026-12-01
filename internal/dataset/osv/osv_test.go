@@ -678,3 +678,42 @@ func TestRecordMatching(t *testing.T) {
 		t.Errorf("matching gave\n%+v\nwant\n%+v", got, want)
 	}
 }
+
+// A Debian release whose kept records hold none of the tracker's records of
+// each vulnerability, as Debian 11's, is noted as its advisories alone; one
+// that holds any, as the recorded Debian 12 excerpt, and a distribution that
+// names no tracker records, are not.
+func TestUntrackedReleaseIsNoted(t *testing.T) {
+	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
+	head := `{"format":1,"release":"Debian:11"}`
+	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"1.1.1w-0+deb11u2"}]]}]}`
+	tracker := `{"id":"DEBIAN-CVE-2026-0002","cves":["CVE-2026-0002"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"}]]}]}`
+	one := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
+	two := `{"records":2,"modified":"2026-11-20T10:00:00Z"}`
+	d := dump(t, "osv-debian")
+
+	facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, one)), debian11)
+	if err != nil || !strings.HasPrefix(facts.Note, "advisories alone: ") || !strings.Contains(facts.Note, "https://security-tracker.debian.org/tracker/data/json") {
+		t.Errorf("advisories alone gave %+v, %v", facts, err)
+	}
+	if facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, tracker, two)), debian11); err != nil || facts.Note != "" {
+		t.Errorf("advisories with a tracker record gave %+v, %v", facts, err)
+	}
+
+	r := recording(t, "osv-debian")
+	host := r.host
+	kept, err := keep(t, d, recorded(t, r.file, r.sum), &host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts, err := d.Check(bytes.NewReader(kept), &host); err != nil || facts.Note != "" {
+		t.Errorf("the recorded Debian 12 excerpt gave %+v, %v", facts, err)
+	}
+
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
+	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
+	if facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Alpine:v3.20"}`, line, tail)), alpine); err != nil || facts.Note != "" {
+		t.Errorf("Alpine's records gave %+v, %v", facts, err)
+	}
+}

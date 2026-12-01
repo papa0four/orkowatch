@@ -642,7 +642,12 @@ are not kept: a host's version does not show them. Ubuntu's file was 845 MB on
 holding a record of the release that is not in the OSV schema's form is refused
 whole, naming the record, and the copy held stays. SUSE and openSUSE are not
 matched: their records name products and binary packages, which matching does
-not yet read.
+not yet read. Debian's security tracker covers its supported releases alone,
+and OSV converts its record of each vulnerability from the tracker: a release
+the tracker no longer covers, as Debian 11 since it left Debian LTS on
+2026-08-31, has the advisories alone, its DSAs and DLAs, each with its fix, so
+a vulnerability no advisory fixed is not listed, and `status` and every report
+say so.
 
 Fedora publishes each release's updates in the updateinfo of its updates
 repository, which the repository's index names by its checksum: `refresh` reads the
