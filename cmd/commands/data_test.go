@@ -374,6 +374,8 @@ var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "almalinux", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.3"},
 	{OS: "linux", Platform: "debian", PlatformVersion: "12.15"},
+	{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"},
+	{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"},
 	{OS: "linux", Platform: "fedora", PlatformVersion: "44"},
 	{OS: "linux", Platform: "redhat", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "rocky", PlatformVersion: "9.4"},
@@ -405,7 +407,7 @@ func fetchable(t *testing.T, k dataset.Dataset) {
 // hold that no other dataset has, a host of the systems owatch matches that it
 // applies to, an origin a fetch for that host can start from, a limit on what
 // it may hold, and a license its manifest records. They are listed in name
-// order. CISA's catalog, FIRST's scores, OSV's data for six distributions,
+// order. CISA's catalog, FIRST's scores, OSV's data for eight releases of distributions,
 // Fedora's updates and tracking bugs, Microsoft's Security Update Guide, and VuXML are among them, and a store without them lists
 // each that applies to the host as not held.
 func TestKnownDatasets(t *testing.T) {
@@ -420,7 +422,7 @@ func TestKnownDatasets(t *testing.T) {
 		ids = append(ids, id)
 		fetchable(t, k)
 	}
-	for _, id := range []string{"epss", "fedora-tracking-bugs", "fedora-updates", "kev", "msrc-windows", "osv-almalinux", "osv-alpine", "osv-debian", "osv-redhat", "osv-rocky", "osv-ubuntu", "vuxml"} {
+	for _, id := range []string{"epss", "fedora-tracking-bugs", "fedora-updates", "kev", "msrc-windows", "osv-almalinux", "osv-alpine", "osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-ubuntu", "vuxml"} {
 		if !seen[id] {
 			t.Errorf("the known datasets are %v, want %s among them", ids, id)
 		}

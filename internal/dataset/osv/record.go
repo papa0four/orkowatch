@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -34,7 +35,7 @@ func (r Record) matching() vulnrecord.Record {
 		m.Scores = append(m.Scores, vulnrecord.Score{Type: s.Type, Score: s.Score})
 	}
 	for _, a := range r.Affected {
-		affected := vulnrecord.Affected{Package: a.Package, Ecosystem: a.Ecosystem, Marked: a.Marked}
+		affected := vulnrecord.Affected{Package: a.Package, Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source}
 		for _, events := range a.Ranges {
 			var bounds []vulnrecord.Bound
 			for _, e := range events {
@@ -114,13 +115,16 @@ type Record struct {
 }
 
 // Affected is a package of the release a kept record affects, the ranges of
-// its versions that are affected, and the word its distribution marks it
-// with, where it is one kept.
+// its versions that are affected, the word its distribution marks it with,
+// where it is one kept, and whether it names a source package, each
+// installed package built from it affected, where a record that lists
+// binaries lists none.
 type Affected struct {
 	Package   string    `json:"package"`
 	Ecosystem string    `json:"ecosystem"`
 	Ranges    [][]Event `json:"ranges"`
 	Marked    string    `json:"marked,omitempty"`
+	Source    bool      `json:"source,omitempty"`
 }
 
 // keptFor returns what is kept of r for rel, and nil when r affects nothing
@@ -158,6 +162,16 @@ func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error
 		if !rel.accepts(eco) {
 			continue
 		}
+		if rel.binaries {
+			binaries, err := binariesOf(a, eco)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", dataset.Printable(a.Package.Name), err)
+			}
+			if affected, err = withBinaries(affected, binaries); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		marked, err := markedOf(a.Specific, rel.marks)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", dataset.Printable(a.Package.Name), err)
@@ -170,6 +184,58 @@ func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error
 			ka.Ranges = append(ka.Ranges, rg.Events)
 		}
 		affected = append(affected, ka)
+	}
+	return affected, nil
+}
+
+// binariesOf is each binary package a lists in its ecosystem-specific
+// part, kept in ecosystem eco at the version its fix reaches there, for a
+// distribution whose records name a source package and list the binaries
+// built from it. An entry that lists none, as 34 of openSUSE Leap 15.6's did
+// on 2026-12-01, states its source package's fix alone, so it is kept as
+// that source package at that fix, each installed package built from it
+// affected. a must hold one range, from its introduction to its fix, the one
+// form such records were read in; any other form, and a version that is not
+// text, refuse the record.
+func binariesOf(a affected, eco string) ([]Affected, error) {
+	if len(a.Ranges) != 1 || a.Ranges[0].Type != rangeEcosystem || len(a.Ranges[0].Events) != 2 ||
+		a.Ranges[0].Events[0][eventIntroduced] == "" || a.Ranges[0].Events[1][eventFixed] == "" {
+		return nil, errors.New("its binary packages are listed with a range that is not one from its introduction to its fix")
+	}
+	introduced, fixed := a.Ranges[0].Events[0][eventIntroduced], a.Ranges[0].Events[1][eventFixed]
+	var part struct {
+		Binaries []map[string]string `json:"binaries"`
+	}
+	if err := json.Unmarshal(a.Specific, &part); err != nil {
+		return nil, fmt.Errorf("its binary packages are not named with versions as text: %w", err)
+	}
+	var kept []Affected
+	for _, listed := range part.Binaries {
+		for _, name := range slices.Sorted(maps.Keys(listed)) {
+			kept = append(kept, Affected{Package: name, Ecosystem: eco,
+				Ranges: [][]Event{{{eventIntroduced: introduced}, {eventFixed: listed[name]}}}})
+		}
+	}
+	if len(kept) == 0 {
+		return []Affected{{Package: a.Package.Name, Ecosystem: eco, Source: true,
+			Ranges: [][]Event{{{eventIntroduced: introduced}, {eventFixed: fixed}}}}}, nil
+	}
+	return kept, nil
+}
+
+// withBinaries is affected with each of binaries it does not hold, a binary
+// and a source package of one name being two. A record lists every binary
+// of its update in each of its entries, so one already held is the same, and
+// one held at another version refuses the record.
+func withBinaries(affected, binaries []Affected) ([]Affected, error) {
+	for _, b := range binaries {
+		at := slices.IndexFunc(affected, func(k Affected) bool { return k.Package == b.Package && k.Source == b.Source })
+		switch {
+		case at < 0:
+			affected = append(affected, b)
+		case !slices.EqualFunc(affected[at].Ranges[0], b.Ranges[0], maps.Equal[Event, Event]):
+			return nil, fmt.Errorf("%s is listed at two versions", dataset.Printable(b.Package))
+		}
 	}
 	return affected, nil
 }
@@ -281,8 +347,9 @@ func (k Record) valid(rel release) error {
 }
 
 // valid refuses a package that is not named, is not of rel, is marked with a
-// word rel's records are not kept with, or has a range that is not in the
-// schema's form.
+// word rel's records are not kept with, is kept as a source package where
+// rel's records list no binaries, or has a range that is not in the schema's
+// form.
 func (a Affected) valid(rel release) error {
 	if err := dataset.CheckText("a package's name", a.Package); err != nil {
 		return err
@@ -292,6 +359,9 @@ func (a Affected) valid(rel release) error {
 	}
 	if _, kept := rel.marks[a.Marked]; a.Marked != "" && !kept {
 		return fmt.Errorf("%s is marked %q, which is not a word %s's records are kept with", dataset.Printable(a.Package), dataset.Printable(a.Marked), rel.name)
+	}
+	if a.Source && !rel.binaries {
+		return fmt.Errorf("%s is kept as a source package, which only a release whose records list binaries keeps", dataset.Printable(a.Package))
 	}
 	if len(a.Ranges) == 0 {
 		return fmt.Errorf("%s has no range of versions", dataset.Printable(a.Package))

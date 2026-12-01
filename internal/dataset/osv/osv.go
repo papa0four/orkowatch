@@ -46,8 +46,8 @@ const (
 
 	// maxEntries bounds the records one dump may hold, maxRecord the size
 	// of one record, and maxExpanded what one dump may expand to. Ubuntu's
-	// dump of 2026-11-24 held 75,722 records, the largest 5.9 MB, expanding
-	// to 8.86 GB, the most of the five.
+	// dump of 2026-11-24 held 75,722 records, expanding to 8.86 GB, the most
+	// of any, and openSUSE's of 2026-12-01 the largest record, 19.8 MB.
 	maxEntries        = 1_000_000
 	maxRecord         = 64 << 20
 	maxExpanded int64 = 64 << 30
@@ -58,10 +58,12 @@ const (
 
 	// The most each distribution's dump may hold. On 2026-11-30 AlmaLinux's
 	// was 7.2 MiB, Alpine's 9.0 MiB, Debian's 83.4 MiB, Red Hat's 28.8 MiB,
-	// Rocky Linux's 6.0 MiB, and Ubuntu's 807.7 MiB.
+	// Rocky Linux's 6.0 MiB, and Ubuntu's 807.7 MiB; on 2026-12-01
+	// openSUSE's, which holds Leap's and Tumbleweed's, was 22.1 MiB.
 	almaLinuxDump = 256 << 20
 	alpineDump    = 256 << 20
 	debianDump    = 512 << 20
+	openSUSEDump  = 256 << 20
 	redHatDump    = 512 << 20
 	rockyDump     = 256 << 20
 	ubuntuDump    = 4 << 30
@@ -69,7 +71,8 @@ const (
 	// The most one release's kept records may hold, compressed. Of every
 	// release kept on 2026-11-30 the largest were AlmaLinux 8's 0.44 MiB,
 	// Alpine 3.24's 0.30 MiB, Debian 13's 1.90 MiB, Red Hat Enterprise
-	// Linux 8's 0.64 MiB, Rocky Linux 8's 0.23 MiB, and Ubuntu 22.04's
+	// Linux 8's 0.64 MiB, Rocky Linux 8's 0.23 MiB, openSUSE Tumbleweed's
+	// 0.62 MiB on 2026-12-01, and Ubuntu 22.04's
 	// 2.46 MiB.
 	keptRelease       = 32 << 20
 	ubuntuKeptRelease = 64 << 20
@@ -88,6 +91,18 @@ const (
 	eventFixed        = "fixed"
 	eventLastAffected = "last_affected"
 	eventLimit        = "limit"
+)
+
+// openSUSE's records, for Leap and Tumbleweed alike, are SUSE's update
+// advisories: openSUSELicense is the license OSV states for them, none, and
+// openSUSEUntracked is the note of every release, since every one of their
+// entries read on 2026-12-01 fixed its vulnerability and none stated a
+// severity.
+const (
+	openSUSELicense   = "No license stated by OSV; converted from SUSE's published update advisories"
+	openSUSEUntracked = "advisories alone: OSV converts SUSE's published update advisories, " +
+		"https://ftp.suse.com/pub/projects/security/osv/all.json, each with its fix, so a vulnerability no update " +
+		"fixed is not listed, and none states a severity"
 )
 
 // rangeEcosystem is the one range type kept: versions in the distribution's
@@ -111,9 +126,16 @@ type Dump struct {
 
 	// tracked begins the identifier of a record the distribution's tracker
 	// gives each vulnerability, and untracked is the note of a release whose
-	// kept records hold none of them: its data is the advisories alone.
+	// kept records hold none of them, or of every release of a distribution
+	// that names no tracker: its data is the advisories alone.
 	tracked   string
 	untracked string
+
+	// binaries says the distribution's records name a source package and list
+	// the binary packages built from it, each at the version its fix reaches,
+	// as SUSE's do, so the binaries are kept in its place, as rpm names the
+	// installed packages.
+	binaries bool
 
 	// marks are the words the distribution marks a package of a release
 	// with, as its records' urgency states them, that are kept, each with
@@ -145,6 +167,10 @@ func Datasets() []Dump {
 				"end-of-life": `the package is "not anymore supported by the security team"`,
 			},
 			markedBy: "marked by Debian's security tracker, https://security-team.debian.org/security_tracker.html"},
+		{id: "osv-opensuse-leap", directory: "openSUSE", platform: "opensuse-leap", manager: softwarelist.ManagerRPM,
+			license: openSUSELicense, fetchMax: openSUSEDump, keptMax: keptRelease, release: leap, binaries: true, untracked: openSUSEUntracked},
+		{id: "osv-opensuse-tumbleweed", directory: "openSUSE", platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
+			license: openSUSELicense, fetchMax: openSUSEDump, keptMax: keptRelease, release: tumbleweed, binaries: true, untracked: openSUSEUntracked},
 		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
 			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
@@ -213,7 +239,7 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 		return release{}, fmt.Errorf("%s is for %s hosts", d.id, d.platform)
 	}
 	rel, err := d.release(host.PlatformVersion)
-	rel.marks = d.marks
+	rel.marks, rel.binaries = d.marks, d.binaries
 	return rel, err
 }
 
@@ -370,11 +396,13 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 }
 
 // reading is what Records notes of a release's kept records as it reads
-// them: how many are the distribution's tracker's, and the words their
-// packages are marked with.
+// them: how many are the distribution's tracker's, the words their packages
+// are marked with, and how many name a source package where they list no
+// binary.
 type reading struct {
-	tracked int
-	marked  map[string]bool
+	tracked  int
+	marked   map[string]bool
+	bySource int
 }
 
 // take notes k, the tracker's when its identifier begins with tracked.
@@ -382,19 +410,26 @@ func (r *reading) take(k Record, tracked string) {
 	if strings.HasPrefix(k.ID, tracked) {
 		r.tracked++
 	}
+	bySource := false
 	for _, a := range k.Affected {
 		if a.Marked != "" {
 			r.marked[a.Marked] = true
 		}
+		bySource = bySource || a.Source
+	}
+	if bySource {
+		r.bySource++
 	}
 }
 
 // noteOf is the note of a release's kept records, as read: that they are
-// the advisories alone, when none is the tracker's, and what each word a
-// package is marked with means, where any is.
+// the advisories alone, when none is the tracker's or the distribution names
+// no tracker, how many list no binary and are matched by their source
+// package, and what each word a package is marked with means, where any
+// is.
 func (d Dump) noteOf(read reading) string {
 	var parts []string
-	if read.tracked == 0 && d.untracked != "" {
+	if d.untracked != "" && (d.tracked == "" || read.tracked == 0) {
 		parts = append(parts, d.untracked)
 	}
 	var meanings []string
@@ -403,6 +438,10 @@ func (d Dump) noteOf(read reading) string {
 	}
 	if len(meanings) > 0 {
 		parts = append(parts, d.markedBy+": "+strings.Join(meanings, "; "))
+	}
+	if read.bySource > 0 {
+		parts = append(parts, fmt.Sprintf("%d of the records list no binary package and are matched by the source package they name, "+
+			"each installed package built from it at its fix", read.bySource))
 	}
 	return strings.Join(parts, "; ")
 }

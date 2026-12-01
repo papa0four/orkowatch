@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -47,6 +49,14 @@ var recordings = []recordedDump{
 		"fa74e939a3606203774e8759b7ed6447ad333ae526a3032fd2aaf5efdb994878",
 		osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, "Debian:12", 27,
 		[]string{"DSA-5724-1", "DEBIAN-CVE-2024-6387"}},
+	{"osv-opensuse-leap", "testdata/opensuse-leap-2026-12-01-excerpt.zip",
+		"3ae843326e5632a5780cfef6d6c8cb90c739496308f0d96004b379367fb0ba4e",
+		osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}, "openSUSE:Leap 15.6", 27,
+		[]string{"openSUSE-SU-2024:0122-1", "SUSE-FU-2024:2078-1"}},
+	{"osv-opensuse-tumbleweed", "testdata/opensuse-tumbleweed-2026-12-01-excerpt.zip",
+		"0d76f1edc0b276c172e40124c4383a05c53b1e264e33c5619902eff6e699f98b",
+		osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, "openSUSE:Tumbleweed", 26,
+		[]string{"openSUSE-SU-2024:10002-1"}},
 	{"osv-almalinux", "testdata/almalinux-2026-11-24-excerpt.zip",
 		"dab0def15c25aba0a4daf0ae2f71d2c6fccff877fce5518c2d416203a3376f66",
 		osfingerprint.OSInfo{OS: "linux", Platform: "almalinux", PlatformVersion: "9.9"}, "AlmaLinux:9", 25, nil},
@@ -136,6 +146,7 @@ func keptIDs(t *testing.T, kept []byte) []string {
 func TestDatasets(t *testing.T) {
 	measured := map[string]int64{
 		"osv-almalinux": 7_510_140, "osv-alpine": 9_358_767, "osv-debian": 87_473_623, "osv-redhat": 29_832_553,
+		"osv-opensuse-leap": 23_170_175, "osv-opensuse-tumbleweed": 23_170_175,
 		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925,
 	}
 	var ids []string
@@ -148,13 +159,14 @@ func TestDatasets(t *testing.T) {
 			t.Errorf("%s: hosts %q, %v", d.ID(), hosts, err)
 		}
 	}
-	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-redhat", "osv-rocky", "osv-ubuntu"}; !slices.Equal(ids, want) {
+	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-ubuntu"}; !slices.Equal(ids, want) {
 		t.Errorf("datasets %q, want %q", ids, want)
 	}
 	// Each names the packages of its distribution's manager, as read on a
 	// host of each.
 	for id, want := range map[string]string{
 		"osv-almalinux": "rpm", "osv-alpine": "apk", "osv-debian": "dpkg", "osv-redhat": "rpm", "osv-rocky": "rpm", "osv-ubuntu": "dpkg",
+		"osv-opensuse-leap": "rpm", "osv-opensuse-tumbleweed": "rpm",
 	} {
 		if got := dump(t, id).Manager(); got != want {
 			t.Errorf("%s: manager %q, want %q", id, got, want)
@@ -164,9 +176,13 @@ func TestDatasets(t *testing.T) {
 		"osv-almalinux": {"https://storage.googleapis.com/osv-vulnerabilities/AlmaLinux/all.zip", "MIT"},
 		"osv-alpine":    {"https://storage.googleapis.com/osv-vulnerabilities/Alpine/all.zip", "CC-BY-SA 4.0"},
 		"osv-debian":    {"https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip", "No license stated by OSV; converted from Debian's security tracker and advisories"},
-		"osv-redhat":    {"https://storage.googleapis.com/osv-vulnerabilities/Red%20Hat/all.zip", "CC-BY 4.0"},
-		"osv-rocky":     {"https://storage.googleapis.com/osv-vulnerabilities/Rocky%20Linux/all.zip", "BSD"},
-		"osv-ubuntu":    {"https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip", "CC-BY-SA 4.0"},
+		"osv-opensuse-leap": {"https://storage.googleapis.com/osv-vulnerabilities/openSUSE/all.zip",
+			"No license stated by OSV; converted from SUSE's published update advisories"},
+		"osv-opensuse-tumbleweed": {"https://storage.googleapis.com/osv-vulnerabilities/openSUSE/all.zip",
+			"No license stated by OSV; converted from SUSE's published update advisories"},
+		"osv-redhat": {"https://storage.googleapis.com/osv-vulnerabilities/Red%20Hat/all.zip", "CC-BY 4.0"},
+		"osv-rocky":  {"https://storage.googleapis.com/osv-vulnerabilities/Rocky%20Linux/all.zip", "BSD"},
+		"osv-ubuntu": {"https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip", "CC-BY-SA 4.0"},
 	} {
 		if o := dump(t, id).Origin(nil); o.URL != want[0] || o.License != want[1] || o.Attribution == "" {
 			t.Errorf("%s: origin %+v", id, o)
@@ -212,6 +228,10 @@ func TestRelease(t *testing.T) {
 		{major("AlmaLinux"), "9.9", "AlmaLinux:9", []string{"AlmaLinux:9"}, []string{"AlmaLinux:8", "AlmaLinux:10"}},
 		{major("Rocky Linux"), "9.9", "Rocky Linux:9", []string{"Rocky Linux:9"}, []string{"Rocky Linux:8"}},
 		{major("Debian"), "12.15", "Debian:12", []string{"Debian:12"}, []string{"Debian:13", "Debian:1", "Debian:12.0"}},
+		{leap, "15.6", "openSUSE:Leap 15.6", []string{"openSUSE:Leap 15.6", "openSUSE:Leap 15.6 NonFree"},
+			[]string{"openSUSE:Leap 15.5", "openSUSE:Leap 15.60", "openSUSE:Leap Micro 5.5", "openSUSE:Tumbleweed", "SUSE:Linux Enterprise Server 15 SP6"}},
+		{leap, "16.0", "openSUSE:Leap 16.0", []string{"openSUSE:Leap 16.0"}, []string{"openSUSE:Leap 16.1", "openSUSE:Leap 16"}},
+		{tumbleweed, "20261128", "openSUSE:Tumbleweed", []string{"openSUSE:Tumbleweed"}, []string{"openSUSE:Leap 15.6", "openSUSE:Tumbleweed:20261128"}},
 		{redHat, "9.9", "Red Hat:enterprise_linux:9",
 			[]string{"Red Hat:enterprise_linux:9::appstream", "Red Hat:enterprise_linux:9::baseos", "Red Hat:enterprise_linux:9::crb"},
 			[]string{"Red Hat:rhel_eus:9.4::appstream", "Red Hat:enterprise_linux:8::appstream", "Red Hat:enterprise_linux:90::baseos"}},
@@ -244,6 +264,9 @@ func TestRelease(t *testing.T) {
 		"an empty version":            func() (release, error) { return major("AlmaLinux")("") },
 		"a version with a slash":      func() (release, error) { return major("AlmaLinux")("9/9") },
 		"Debian by name":              func() (release, error) { return major("Debian")("trixie/sid") },
+		"Leap with no minor":          func() (release, error) { return leap("15") },
+		"Tumbleweed by name":          func() (release, error) { return tumbleweed("latest") },
+		"Tumbleweed short a digit":    func() (release, error) { return tumbleweed("2026112") },
 	} {
 		if _, err := try(); err == nil || !strings.Contains(err.Error(), "names no release") {
 			t.Errorf("%s: gave %v, want it refused", name, err)
@@ -289,12 +312,17 @@ func checkKept(t *testing.T, d Dump, kept []byte, host osfingerprint.OSInfo, rel
 	if err != nil || facts.Version != release || facts.Date.IsZero() {
 		t.Errorf("check gave %+v, %v", facts, err)
 	}
-	other := host
+	other, refusal := host, "not this host's release"
 	other.PlatformVersion = "8.1"
-	if host.Platform == "ubuntu" {
+	switch host.Platform {
+	case "ubuntu":
 		other.PlatformVersion = "24.04"
+	case "opensuse-tumbleweed":
+		// Every snapshot is the one release, so a version that is not a
+		// snapshot stands for another.
+		refusal = "names no release"
 	}
-	if _, err := d.Check(bytes.NewReader(kept), &other); err == nil || !strings.Contains(err.Error(), "not this host's release") {
+	if _, err := d.Check(bytes.NewReader(kept), &other); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Errorf("another release gave %v, want it refused", err)
 	}
 }
@@ -799,5 +827,207 @@ func TestMarkedOf(t *testing.T) {
 	}
 	if got, err := markedOf(json.RawMessage(`[1]`), nil); err != nil || got != "" {
 		t.Errorf("a distribution that keeps no words read its part: %q, %v", got, err)
+	}
+}
+
+// binariesDump is a distribution whose records name a source package and
+// list its binaries, as SUSE's do, with a release of openSUSE Leap 15.6 and
+// no tracker, so every release is noted as advisories alone.
+func binariesDump() Dump {
+	return Dump{id: "osv-binaries", directory: "openSUSE", platform: "opensuse-leap", manager: "rpm", license: "none",
+		fetchMax: 1 << 20, keptMax: 1 << 20, binaries: true, untracked: "advisories alone: the updates SUSE published",
+		release: func(string) (release, error) { return exact("openSUSE:Leap 15.6"), nil }}
+}
+
+// suseRecord is a record named id whose entries are each a source package,
+// an ecosystem, and the binaries it lists, at one range from 0 to fixed.
+func suseRecord(t *testing.T, id string, entries ...map[string]any) [2][]byte {
+	t.Helper()
+	var affected []map[string]any
+	for _, e := range entries {
+		affected = append(affected, map[string]any{
+			"package":            map[string]string{"name": e["source"].(string), "ecosystem": e["ecosystem"].(string)},
+			"ranges":             e["ranges"],
+			"ecosystem_specific": map[string]any{"binaries": e["binaries"]},
+		})
+	}
+	data, err := json.Marshal(map[string]any{"id": id, "modified": "2026-11-30T10:00:00Z", "published": "2026-11-30T10:00:00Z",
+		"upstream": []string{"CVE-2026-1234"}, "affected": affected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entry(id+".json", data)
+}
+
+// suseEntry is one entry of suseRecord.
+func suseEntry(source, ecosystem, fixed string, binaries any) map[string]any {
+	return map[string]any{"source": source, "ecosystem": ecosystem, "binaries": binaries,
+		"ranges": []map[string]any{{"type": "ECOSYSTEM", "events": []map[string]string{{"introduced": "0"}, {"fixed": fixed}}}}}
+}
+
+// A distribution whose records list binaries keeps each binary of its
+// release's entries at its own fixed version, once, in place of the source
+// package the entry names, and its data is noted as advisories alone.
+func TestBinariesKept(t *testing.T) {
+	leap := &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}
+	whole := []map[string]string{{"libopenssl3": "3.1.4-150600.5.1", "openssl-3": "3.1.4-150600.5.1", "libopenssl1_1": "1.1.1w-150600.5.1"}}
+	dumped := zipped(t, suseRecord(t, "SUSE-SU-2026:1-1",
+		suseEntry("openssl-3", "openSUSE:Leap 15.6", "3.1.4-150600.5.1", whole),
+		suseEntry("openssl-1_1", "openSUSE:Leap 15.6", "1.1.1w-150600.5.1", whole),
+		suseEntry("openssl-3", "SUSE:Linux Enterprise Server 15 SP6", "3.1.4-150600.5.1", []map[string]string{{"sles-only": "1-1"}})))
+	d := binariesDump()
+	kept, err := keep(t, d, dumped, leap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed := map[string]string{}
+	var names []string
+	facts, err := d.Records(bytes.NewReader(kept), leap, func(r vulnrecord.Record) error {
+		for _, a := range r.Affected {
+			fixed[a.Package] = a.Ranges[0][1].Version
+			names = append(names, a.Package)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"libopenssl3": "3.1.4-150600.5.1", "openssl-3": "3.1.4-150600.5.1", "libopenssl1_1": "1.1.1w-150600.5.1"}
+	if !maps.Equal(fixed, want) || len(names) != len(want) {
+		t.Errorf("kept %v as %q, want %v, each once", fixed, names, want)
+	}
+	if facts.Note != "advisories alone: the updates SUSE published" {
+		t.Errorf("the note is %q", facts.Note)
+	}
+}
+
+// A record whose entry lists its binaries with any range but one from its
+// introduction to its fix, names one with a version that is not text, or
+// lists one at two versions, refuses the dump, naming it.
+func TestBinariesRefused(t *testing.T) {
+	leap := &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}
+	one := []map[string]string{{"libfoo1": "1.0-1"}}
+	twoRanges := suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", one)
+	twoRanges["ranges"] = []map[string]any{twoRanges["ranges"].([]map[string]any)[0], twoRanges["ranges"].([]map[string]any)[0]}
+	noFix := suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", one)
+	noFix["ranges"] = []map[string]any{{"type": "ECOSYSTEM", "events": []map[string]string{{"introduced": "0"}, {"last_affected": "1.0-1"}}}}
+	for name, tt := range map[string]struct {
+		entries []map[string]any
+		reason  string
+	}{
+		"two ranges":         {[]map[string]any{twoRanges}, "not one from its introduction to its fix"},
+		"no fix":             {[]map[string]any{noFix}, "not one from its introduction to its fix"},
+		"a version not text": {[]map[string]any{suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", []map[string]any{{"libfoo1": 1}})}, "not named with versions as text"},
+		"two versions": {[]map[string]any{suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", one),
+			suseEntry("bar", "openSUSE:Leap 15.6", "1.0-2", []map[string]string{{"libfoo1": "1.0-2"}})}, "libfoo1 is listed at two versions"},
+	} {
+		_, err := keep(t, binariesDump(), zipped(t, suseRecord(t, "SUSE-SU-2026:2-1", tt.entries...)), leap)
+		if err == nil || !strings.Contains(err.Error(), "SUSE-SU-2026:2-1") || !strings.Contains(err.Error(), tt.reason) {
+			t.Errorf("%s: gave %v, want the record refused: %s", name, err, tt.reason)
+		}
+	}
+}
+
+// openSUSE's recorded excerpts keep binary packages, each at its own fixed
+// version, Leap's from its NonFree repository too, and both releases' data is
+// noted as advisories alone.
+func TestOpenSUSEExcerptsKeepBinaries(t *testing.T) {
+	for id, want := range map[string]map[string]string{
+		"osv-opensuse-leap": {
+			"opera":                     "109.0.5097.45-lp156.2.3.1",
+			"erlang26":                  "26.2.1-150300.7.5.1",
+			"erlang-rabbitmq-client313": "3.13.1-150600.13.5.3",
+			"python311-requests":        "2.31.0-150400.6.15.1",
+		},
+		"osv-opensuse-tumbleweed": {
+			"libXxf86vm1":      "1.1.4-1.7",
+			"libXxf86vm-devel": "1.1.4-1.7",
+		},
+	} {
+		r := recording(t, id)
+		d, host := dump(t, id), r.host
+		kept, err := keep(t, d, recorded(t, r.file, r.sum), &host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixed := map[string]string{}
+		facts, err := d.Records(bytes.NewReader(kept), &host, func(rec vulnrecord.Record) error {
+			for _, a := range rec.Affected {
+				fixed[a.Package] = a.Ranges[0][1].Version
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, version := range want {
+			if fixed[name] != version {
+				t.Errorf("%s: %s is kept at %q, want %q", id, name, fixed[name], version)
+			}
+		}
+		if _, ok := fixed["python-requests"]; ok {
+			t.Errorf("%s: the source package python-requests is kept in place of its binary python311-requests", id)
+		}
+		if !strings.HasPrefix(facts.Note, "advisories alone: OSV converts SUSE's published update advisories") {
+			t.Errorf("%s: the note is %q", id, facts.Note)
+		}
+	}
+}
+
+// An entry that lists no binary package, as SUSE-SU-2024:3911-1 lists none
+// for govulncheck-vulndb, is kept as its source package at its own fix, so
+// each installed package built from it is matched, and the note counts the
+// records kept so; a release whose records list no binaries keeps no source
+// package.
+func TestNoBinaryKeptBySource(t *testing.T) {
+	leap := &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}
+	for name, binaries := range map[string]any{"an empty map": []map[string]string{{}}, "no map": []map[string]string{}, "no list": nil} {
+		dumped := zipped(t, suseRecord(t, "SUSE-SU-2024:3911-1", suseEntry("govulncheck-vulndb", "openSUSE:Leap 15.6", "0.0.20241030T212825-150000.1.9.1", binaries)))
+		d := binariesDump()
+		kept, err := keep(t, d, dumped, leap)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got []vulnrecord.Affected
+		facts, err := d.Records(bytes.NewReader(kept), leap, func(r vulnrecord.Record) error {
+			got = append(got, r.Affected...)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(got) != 1 || got[0].Package != "govulncheck-vulndb" || !got[0].Source || got[0].Ranges[0][1].Version != "0.0.20241030T212825-150000.1.9.1" {
+			t.Errorf("%s: kept %+v, want govulncheck-vulndb as its source at its fix", name, got)
+		}
+		if !strings.Contains(facts.Note, "1 of the records list no binary package and are matched by the source package they name") {
+			t.Errorf("%s: the note is %q", name, facts.Note)
+		}
+	}
+
+	mixed := zipped(t, suseRecord(t, "SUSE-SU-2026:3-1",
+		suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", []map[string]string{{"foo": "1.0-1"}}),
+		suseEntry("foo", "openSUSE:Leap 15.6", "1.0-2", []map[string]string{{}})))
+	kept, err := keep(t, binariesDump(), mixed, leap)
+	if err != nil {
+		t.Fatalf("a binary and a source package of one name: %v", err)
+	}
+	if ids := keptIDs(t, kept); len(ids) != 1 {
+		t.Fatalf("kept %q", ids)
+	}
+	var both []string
+	if _, err := binariesDump().Records(bytes.NewReader(kept), leap, func(r vulnrecord.Record) error {
+		for _, a := range r.Affected {
+			both = append(both, fmt.Sprintf("%s %v %s", a.Package, a.Source, a.Ranges[0][1].Version))
+		}
+		return nil
+	}); err != nil || !slices.Equal(both, []string{"foo false 1.0-1", "foo true 1.0-2"}) {
+		t.Errorf("a binary and a source package of one name kept as %q, %v", both, err)
+	}
+
+	debian := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}
+	line := `{"id":"DSA-1-1","cves":[],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"bash","ecosystem":"Debian:12","ranges":[[{"introduced":"0"}]],"source":true}]}`
+	if _, err := dump(t, "osv-debian").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Debian:12"}`, line, `{"records":1,"modified":"2026-11-20T10:00:00Z"}`)), debian); err == nil ||
+		!strings.Contains(err.Error(), "kept as a source package") {
+		t.Errorf("a Debian package kept as a source gave %v, want it refused", err)
 	}
 }

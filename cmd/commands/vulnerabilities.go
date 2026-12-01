@@ -32,7 +32,7 @@ type inventoryMatching struct {
 // updates repository covers its packages, FreeBSD, whose packages VuXML
 // covers, and Windows, whose build Microsoft's Security Update Guide and its
 // monthly CVRF documents cover.
-const coverage = "AlmaLinux, Alpine, Debian, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, Ubuntu, and Windows"
+const coverage = "AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, Ubuntu, and Windows"
 
 // hostMatching is inventoryMatching that reads this host.
 func hostMatching() inventoryMatching {

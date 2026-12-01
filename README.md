@@ -29,9 +29,10 @@ and open an issue against this doc.
   and find nothing on a localized Windows; and files owned by a SID that no
   longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
   audit checks are not affected.
-- **CVE matching covers seven distributions' packages, FreeBSD's, and the Windows build.**
+- **CVE matching covers eight distributions' packages, FreeBSD's, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
-  Alpine, Debian, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, and Ubuntu
+  Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Red Hat
+  Enterprise Linux, Rocky Linux, and Ubuntu
   against the dataset held for the host, OSV's for a distribution, the
   release's updateinfo on Fedora, and VuXML on FreeBSD, and on Windows the
   system's build against Microsoft's Security Update Guide, or its monthly
@@ -623,6 +624,8 @@ gives for it:
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | None stated |
+| `osv-opensuse-leap` | OSV's data for openSUSE Leap | `storage.googleapis.com` | openSUSE Leap hosts | None stated |
+| `osv-opensuse-tumbleweed` | OSV's data for openSUSE Tumbleweed | `storage.googleapis.com` | openSUSE Tumbleweed hosts | None stated |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
 | `osv-rocky` | OSV's data for Rocky Linux | `storage.googleapis.com` | Rocky Linux hosts | BSD |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
@@ -633,21 +636,33 @@ OSV converts from the distribution's own security data, and the license of each
 is the one OSV states for that distribution, and none for Debian's. `refresh`
 reads the whole file and keeps the records of the host's release alone, and
 `status` shows that release as the dataset's version: `Ubuntu:22.04`,
-`Alpine:v3.20`, `Debian:12`, `AlmaLinux:9`, `Rocky Linux:9`, or for Red Hat
+`Alpine:v3.20`, `Debian:12`, `openSUSE:Leap 15.6`, `AlmaLinux:9`, `Rocky Linux:9`, or for Red Hat
 Enterprise Linux 9 every repository's stream of the
 release, and for 10 and later the minor release, `Red Hat:enterprise_linux:10.3`.
 Ubuntu Pro, FIPS, and Realtime streams, and Red Hat's extended-support streams,
 are not kept: a host's version does not show them. Ubuntu's file was 845 MB on
 2026-11-24, so its refresh asks first and is allowed the time it needs. A file
 holding a record of the release that is not in the OSV schema's form is refused
-whole, naming the record, and the copy held stays. SUSE and openSUSE are not
-matched: their records name products and binary packages, which matching does
-not yet read. Debian's security tracker covers its supported releases alone,
+whole, naming the record, and the copy held stays. SUSE Linux Enterprise is not
+matched: its records name the products a host has installed, which owatch does
+not yet read; nor is openSUSE Leap Micro, whose hosts have not been read. Debian's security tracker covers its supported releases alone,
 and OSV converts its record of each vulnerability from the tracker: a release
 the tracker no longer covers, as Debian 11 since it left Debian LTS on
 2026-08-31, has the advisories alone, its DSAs and DLAs, each with its fix, so
 a vulnerability no advisory fixed is not listed, and `status` and every report
 say so.
+
+OSV's records for openSUSE are SUSE's published update advisories, each of which
+names a source package and lists the binary packages built from it, each at its
+own fixed version: owatch keeps each binary of the host's release in the source
+package's place, as rpm names the installed packages, and refuses a record whose
+binaries are not listed so. A Leap release, `openSUSE:Leap 15.6`, takes the
+records of its NonFree repository too, since a host's version does not show
+whether that repository is enabled and a package not installed matches nothing;
+every Tumbleweed snapshot is the one release `openSUSE:Tumbleweed`. Every entry
+of the 2026-12-01 file fixed its vulnerability and none stated a severity, so
+the data is the advisories alone and its matches state no severity, and `status`
+and every report say so. OSV states no license for openSUSE's data.
 
 Debian's security tracker marks some of a release's packages, as its
 documentation, https://security-team.debian.org/security_tracker.html, states:

@@ -408,3 +408,11 @@ What owatch reads: OSV's records for Debian at https://storage.googleapis.com/os
 No license states the terms of OSV's records for Debian: OSV's list of its data sources, https://google.github.io/osv.dev/data/, names Debian's with no license.
 
 Every report that reads the records states owatch's own attribution of them: "Vulnerability data from OSV, https://osv.dev, as converted from the distribution's own security data".
+
+## OSV's data for openSUSE
+
+What owatch reads: OSV's records for openSUSE at https://storage.googleapis.com/osv-vulnerabilities/openSUSE/all.zip, which `owatch data refresh` fetches on an openSUSE Leap or Tumbleweed host, or for one named with `--for`. OSV converts them from SUSE's published update advisories, https://ftp.suse.com/pub/projects/security/osv/all.json, and owatch keeps the records of the host's release alone, each binary package with its fixed version, as facts of each vulnerability.
+
+No license states the terms of OSV's records for openSUSE: OSV's list of its data sources, https://google.github.io/osv.dev/data/, does not name SUSE's.
+
+Every report that reads the records states owatch's own attribution of them: "Vulnerability data from OSV, https://osv.dev, as converted from the distribution's own security data".
