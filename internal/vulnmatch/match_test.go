@@ -188,7 +188,7 @@ func TestMatchSystem(t *testing.T) {
 		e      softwarelist.SoftwareEntry
 		system bool
 	}{{kernel, true}, {modules, true}, {older, false}} {
-		if name, version, system := v.UnitOf(c.e); name != "linux" || version != c.e.SourceVersion || system != c.system {
+		if name, version, system := v.UnitOf(c.e); name != "linux" || version != c.e.SourceVersion || (system != nil) != c.system {
 			t.Errorf("UnitOf(%s) = %s %s %v, want the system %v", c.e.Name, name, version, system, c.system)
 		}
 	}
@@ -203,6 +203,57 @@ func TestMatchSystem(t *testing.T) {
 
 	if _, err := New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, system); err == nil {
 		t.Error("a system unit of another manager was taken")
+	}
+}
+
+// A unit of the host's system no record names is not judged, and says so in
+// every view; one a record names that nothing was found in is judged, and
+// says nothing was matched; a package part of a unit not judged is found in
+// it, with why. The count of packages is written unless a unit of the system
+// was judged and no package was matched, as for Windows' build alone, so a
+// unit not judged never hides it.
+func TestSystemNotJudged(t *testing.T) {
+	kernel := softwarelist.SoftwareEntry{Name: "linux-virt", Version: "6.18.60-r0", Manager: softwarelist.ManagerAPK, Source: "linux-lts", Kernel: "6.18.60-0-virt"}
+	other := softwarelist.SoftwareEntry{Name: "busybox", Version: "1.37.0-r30", Manager: softwarelist.ManagerAPK, Source: "busybox"}
+	v := matchedWith(t, softwarelist.ManagerAPK, []softwarelist.SoftwareEntry{kernel, other}, []softwarelist.SoftwareEntry{kernel},
+		record("CVE-2026-6", []string{"CVE-2026-6"}, "busybox", events("introduced", vulnrecord.First, "fixed", "1.37.0-r31")))
+	want := System{Name: "linux-lts", Installed: "6.18.60-r0", NotJudged: "no record names it"}
+	if !slices.Equal(v.Systems, []System{want}) || v.Counts.Packages != 1 || v.Counts.NotCovered != 0 {
+		t.Fatalf("got systems %+v, counts %+v; want linux-lts not judged and busybox the one package", v.Systems, v.Counts)
+	}
+	if got := v.SystemFound(v.Systems[0]); got != "not judged: no record names it" {
+		t.Errorf("SystemFound() = %q", got)
+	}
+	if _, _, system := v.UnitOf(kernel); system == nil || *system != want {
+		t.Errorf("UnitOf(linux-virt) = %+v, want %+v", system, want)
+	}
+	if _, _, system := v.UnitOf(other); system != nil {
+		t.Errorf("UnitOf(busybox) = %+v, want none", system)
+	}
+
+	judged := matchedWith(t, softwarelist.ManagerAPK, []softwarelist.SoftwareEntry{kernel}, []softwarelist.SoftwareEntry{kernel},
+		record("CVE-2026-7", []string{"CVE-2026-7"}, "linux-lts", events("introduced", vulnrecord.First, "fixed", "6.18.50-r0")))
+	if s := judged.Systems; len(s) != 1 || s[0].NotJudged != "" || judged.SystemFound(s[0]) != "no vulnerability matched; this does not say it has none" {
+		t.Errorf("a unit a record names and clears is %+v, %q", s, judged.SystemFound(s[0]))
+	}
+
+	var text strings.Builder
+	alone := View{Order: softwarelist.ManagerDpkg, Packages: []PackageMatches{}, Systems: []System{{Name: "Linux kernel", Installed: "6.18.58.1-microsoft-standard-WSL2", NotJudged: "no installed package the inventory lists installs it"}}}
+	if err := WriteText(&text, alone); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"The system, Linux kernel 6.18.58.1-microsoft-standard-WSL2: not judged: no installed package the inventory lists installs it", "0 packages matched"} {
+		if !strings.Contains(text.String(), line) {
+			t.Errorf("the text of a match of no package and a kernel not judged lacks %q:\n%s", line, text.String())
+		}
+	}
+	text.Reset()
+	build := View{Order: softwarelist.ManagerWindows, Packages: []PackageMatches{}, Systems: []System{{Name: "Microsoft Windows 11 Home", Installed: "10.0.26300.10075"}}}
+	if err := WriteText(&text, build); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text.String(), "packages matched") {
+		t.Errorf("the text of a match of a build judged alone counts packages:\n%s", text.String())
 	}
 }
 

@@ -107,6 +107,30 @@ func TestSoftwareTabPackageOfTheSystem(t *testing.T) {
 	}
 }
 
+// A unit of the system not judged, and a package part of it, each say why
+// and fall under no option of the filter; a package of its own is joined to
+// its own match.
+func TestSoftwareTabSystemNotJudged(t *testing.T) {
+	kernel := softwarelist.SoftwareEntry{Name: "linux-virt", Version: "6.18.60-r0", Manager: "apk", Source: "linux-lts", Kernel: "6.18.60-0-virt"}
+	busybox := softwarelist.SoftwareEntry{Name: "busybox", Version: "1.37.0-r30", Manager: "apk", Source: "busybox"}
+	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-alpine", Version: "Alpine:v3.24", DataDate: "2026-12-01", State: dataset.StateCurrent}},
+		Order: "apk", Systems: []vulnmatch.System{
+			{Name: "linux-lts", Installed: "6.18.60-r0", NotJudged: "no record names it"},
+			{Name: "Linux kernel", Installed: "6.18.60-0-virt", NotJudged: "no installed package the inventory lists installs it"},
+		}, Packages: []vulnmatch.PackageMatches{}}
+	tab := softwareTab(softwarelist.View([]softwarelist.SoftwareEntry{kernel, busybox}), &v)
+	for title, want := range map[string]string{
+		"linux-lts":    "not judged: no record names it",
+		"Linux kernel": "not judged: no installed package the inventory lists installs it",
+		"linux-virt":   "not judged: no record names it",
+		"busybox":      "none matched; this does not say the package has none",
+	} {
+		if got := recordOf(t, tab, title); got.Filters[0] != nil || field(got, "vulnerabilities") != want {
+			t.Errorf("%s is under %q and says %q, want %q", title, got.Filters, field(got, "vulnerabilities"), want)
+		}
+	}
+}
+
 // record returns the record titled title.
 func recordOf(t *testing.T, tab tui.Tab, title string) tui.Record {
 	t.Helper()

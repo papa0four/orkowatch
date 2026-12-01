@@ -385,28 +385,46 @@ func TestKnownHoldsWhatIsMatched(t *testing.T) {
 	}
 }
 
-// The units of a host's system are those its sources name and the entries of
-// its inventory that install the kernel it runs, of the manager the sources
-// name: a kernel installed beside it, one another manager installed, and any
-// on a host whose kernel is not known are none.
+// The units of a host's system are those its sources name and, on a Linux
+// host, the entries of its inventory that install the kernel it runs, of the
+// manager the sources name. A running kernel no such entry installs is a unit
+// not judged, saying whether no package installs it or one of another manager
+// does; a kernel installed beside it is none, and a host whose kernel is not
+// known, or that is not Linux, has none.
 func TestSystemsOfTheRunningKernel(t *testing.T) {
 	own := softwarelist.SoftwareEntry{Name: "the source's own", Version: "1", Manager: "dpkg"}
 	sources := []held.Source{testTracking{manager: "dpkg", systems: []softwarelist.SoftwareEntry{own}}}
 	running := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"}
-	entries := []softwarelist.SoftwareEntry{
-		running,
-		{Name: "linux-image-6.1.0-56-amd64", Version: "6.1.190-1", Manager: "dpkg", Kernel: "6.1.0-56-amd64"},
-		{Name: "kernel-core", Version: "6.1.0-1", Manager: "rpm", Kernel: "6.1.0-57-amd64"},
-		{Name: "bash", Version: "5.2.15-2+b13", Manager: "dpkg"},
+	beside := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-56-amd64", Version: "6.1.190-1", Manager: "dpkg", Kernel: "6.1.0-56-amd64"}
+	otherManager := softwarelist.SoftwareEntry{Name: "kernel-core", Version: "6.1.0-1", Manager: "rpm", Kernel: "6.1.0-57-amd64"}
+	bash := softwarelist.SoftwareEntry{Name: "bash", Version: "5.2.15-2+b13", Manager: "dpkg"}
+	linux := func(kernel string) *osfingerprint.OSInfo {
+		return &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: kernel}
 	}
-	host := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64"}
-	if got, want := systemsOf(sources, host, entries), []softwarelist.SoftwareEntry{own, running}; !slices.Equal(got, want) {
-		t.Errorf("systemsOf() = %+v, want %+v", got, want)
-	}
-	unknown := *host
-	unknown.KernelVersion = ""
-	if got, want := systemsOf(sources, &unknown, entries), []softwarelist.SoftwareEntry{own}; !slices.Equal(got, want) {
-		t.Errorf("systemsOf() of a host whose kernel is not known = %+v, want %+v", got, want)
+	wsl := "6.18.58.1-microsoft-standard-WSL2"
+	for _, c := range []struct {
+		name         string
+		host         *osfingerprint.OSInfo
+		entries      []softwarelist.SoftwareEntry
+		wantSystems  []softwarelist.SoftwareEntry
+		wantUnjudged []vulnmatch.System
+	}{
+		{"running kernel of the manager", linux("6.1.0-57-amd64"), []softwarelist.SoftwareEntry{running, beside, otherManager, bash},
+			[]softwarelist.SoftwareEntry{own, running}, nil},
+		{"kernel not known", linux(""), []softwarelist.SoftwareEntry{running, beside, bash}, []softwarelist.SoftwareEntry{own}, nil},
+		{"no package installs it", linux(wsl), []softwarelist.SoftwareEntry{beside, bash}, []softwarelist.SoftwareEntry{own},
+			[]vulnmatch.System{{Name: "Linux kernel", Installed: wsl, NotJudged: "no installed package the inventory lists installs it"}}},
+		{"another manager installs it", linux("6.1.0-57-amd64"), []softwarelist.SoftwareEntry{otherManager, bash}, []softwarelist.SoftwareEntry{own},
+			[]vulnmatch.System{{Name: "Linux kernel", Installed: "6.1.0-57-amd64", NotJudged: "it is installed by a package of rpm, whose versions this match does not order"}}},
+		{"windows", &osfingerprint.OSInfo{OS: "windows", PlatformVersion: "10.0.26300.10075", KernelVersion: "10.0.26300.10075"},
+			[]softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}, []softwarelist.SoftwareEntry{own}, nil},
+		{"freebsd", &osfingerprint.OSInfo{OS: "freebsd", PlatformVersion: "15.1-RELEASE", KernelVersion: "15.1-RELEASE"},
+			[]softwarelist.SoftwareEntry{{Name: "kernel", Version: "15.1", Manager: "dpkg", Kernel: "15.1-RELEASE"}}, []softwarelist.SoftwareEntry{own}, nil},
+	} {
+		systems, unjudged := systemsOf(sources, c.host, c.entries)
+		if !slices.Equal(systems, c.wantSystems) || !slices.Equal(unjudged, c.wantUnjudged) {
+			t.Errorf("%s: systemsOf() = %+v, %+v; want %+v, %+v", c.name, systems, unjudged, c.wantSystems, c.wantUnjudged)
+		}
 	}
 }
 
@@ -496,7 +514,7 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 }
 
 // The units of the host's system every source names reach the match, each
-// once, and the view names them.
+// once, and the view names them; one no record names is not judged.
 func TestMatchingGivesTheSystem(t *testing.T) {
 	system := []softwarelist.SoftwareEntry{{Name: "debian", Version: "12", Manager: softwarelist.ManagerDpkg}}
 	s := store.At(filepath.Join(t.TempDir(), "store"))
@@ -508,8 +526,18 @@ func TestMatchingGivesTheSystem(t *testing.T) {
 	}
 	m := inventoryMatching{matched: []held.Source{records, one, two}, coverage: "Debian"}
 	v := m.run(context.Background(), heldIn(s, records, one, two), debian, installed("3.0.11-1"))
-	if v.NotDone != "" || !slices.Equal(v.Systems, []vulnmatch.System{{Name: "debian", Installed: "12"}}) {
+	if v.NotDone != "" || !slices.Equal(v.Systems, []vulnmatch.System{{Name: "debian", Installed: "12", NotJudged: "no record names it"}}) {
 		t.Errorf("systems %+v, not done %q", v.Systems, v.NotDone)
+	}
+
+	// A Linux host whose running kernel no listed package installs, as WSL,
+	// has it stated after the units judged.
+	wsl := *debian
+	wsl.KernelVersion = "6.18.58.1-microsoft-standard-WSL2"
+	v = m.run(context.Background(), heldIn(s, records, one, two), &wsl, installed("3.0.11-1"))
+	if want := []vulnmatch.System{{Name: "debian", Installed: "12", NotJudged: "no record names it"},
+		{Name: "Linux kernel", Installed: wsl.KernelVersion, NotJudged: "no installed package the inventory lists installs it"}}; v.NotDone != "" || !slices.Equal(v.Systems, want) {
+		t.Errorf("systems %+v, not done %q; want %+v", v.Systems, v.NotDone, want)
 	}
 }
 

@@ -114,10 +114,13 @@ type PackageMatches struct {
 }
 
 // System is a unit of the host's system a match judged, such as Windows at
-// its build, named as the records name it.
+// its build, named as the records name it. NotJudged is why a unit was not
+// judged, when it was not: no record names it, or, for a Linux host's running
+// kernel, no installed package of the manager matched installs it.
 type System struct {
 	Name      string `json:"name" yaml:"name"`
 	Installed string `json:"installed" yaml:"installed"`
+	NotJudged string `json:"not_judged,omitempty" yaml:"not_judged,omitempty"`
 }
 
 // Vulnerability is one vulnerability of a package: its identifier, a CVE or,
@@ -373,7 +376,7 @@ func WriteText(w io.Writer, v View) error {
 		ew.Printf("%s\n", render.HostText("The system, "+s.Name+" "+s.Installed+": "+v.SystemFound(s)))
 	}
 	c := v.Counts
-	if c.Packages > 0 || len(v.Systems) == 0 {
+	if c.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
 		ew.Printf("%s\n", render.HostText(fmt.Sprintf("%s matched: %s with a fix available in %s, %s in %s, %s not matched, %s no record covers",
 			render.Count(c.Packages, "package", "packages"),
 			render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), render.Count(c.PackagesWithFix, "package", "packages"),
@@ -400,8 +403,11 @@ func WriteText(w io.Writer, v View) error {
 
 // SystemFound is what the match found in s, a unit of the host's system, as
 // every view states it: the count of each status found, or that nothing was,
-// which does not say it has nothing.
+// which does not say it has nothing, or, for a unit not judged, why.
 func (v View) SystemFound(s System) string {
+	if s.NotJudged != "" {
+		return "not judged: " + s.NotJudged
+	}
 	for _, pkg := range v.Packages {
 		if pkg.System && pkg.Package == s.Name && pkg.Installed == s.Installed {
 			c := pkg.Tally()
@@ -416,11 +422,14 @@ func (v View) SystemFound(s System) string {
 }
 
 // UnitOf is the unit of v that e, an installed package, is part of: the name
-// and version its records name it by, and whether that is a unit of the
-// host's system, as the match holds a package named as one.
-func (v View) UnitOf(e softwarelist.SoftwareEntry) (name, version string, system bool) {
+// and version its records name it by, and the unit of the host's system it is
+// part of, nil when the match holds it as a package of its own.
+func (v View) UnitOf(e softwarelist.SoftwareEntry) (name, version string, system *System) {
 	name, version = Named(e)
-	return name, version, slices.Contains(v.Systems, System{Name: name, Installed: version})
+	if at := slices.IndexFunc(v.Systems, func(s System) bool { return s.Name == name && s.Installed == version }); at >= 0 {
+		return name, version, &v.Systems[at]
+	}
+	return name, version, nil
 }
 
 // Summary is the match on one line, as a run's account of its modules states

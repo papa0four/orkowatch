@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -64,7 +65,8 @@ func (m inventoryMatching) run(ctx context.Context, data *held.Run, host *osfing
 		return failed
 	}
 	first := sources[0]
-	matcher, err := vulnmatch.New(first.Manager(), first.Combining(), entries, systemsOf(sources, host, entries))
+	systems, unjudged := systemsOf(sources, host, entries)
+	matcher, err := vulnmatch.New(first.Manager(), first.Combining(), entries, systems)
 	if err != nil {
 		return notDone(first.ID(), err.Error())
 	}
@@ -79,6 +81,7 @@ func (m inventoryMatching) run(ctx context.Context, data *held.Run, host *osfing
 		also = append(also, readAlso(ctx, data, source, host, matcher))
 	}
 	v := matcher.Result()
+	v.Systems = append(v.Systems, unjudged...)
 	v.Use, v.Also = use, also
 	v.MarkExploited(data.Exploited(ctx, host))
 	v.MarkPredicted(predicted(ctx, data, host, v))
@@ -110,22 +113,40 @@ func (m inventoryMatching) uncovered() string {
 
 // systemsOf is the units of host's system: those the sources name, and the
 // entries of entries, its inventory, that install the kernel it runs, which
-// each distribution's records name as they name its packages. A kernel of a
-// manager other than the one the sources name cannot be ordered with their
-// records and is not a unit. A unit two sources name is one unit of the
-// match, which holds each unit once.
-func systemsOf(sources []held.Source, host *osfingerprint.OSInfo, entries []softwarelist.SoftwareEntry) []softwarelist.SoftwareEntry {
+// each distribution's records name as they name its packages. A unit two
+// sources name is one unit of the match, which holds each unit once. On a
+// Linux host, a running kernel no entry of the sources' manager installs is
+// a unit not judged, with why: no listed package installs it, as in a
+// container or WSL, or one of another manager does, whose versions cannot
+// be ordered with the sources' records.
+func systemsOf(sources []held.Source, host *osfingerprint.OSInfo, entries []softwarelist.SoftwareEntry) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	var systems []softwarelist.SoftwareEntry
 	for _, s := range sources {
 		systems = append(systems, s.Systems(host)...)
 	}
-	for _, e := range softwarelist.Running(entries, host.KernelVersion) {
-		if e.Manager == sources[0].Manager() {
+	if host.OS != osfingerprint.OSLinux || host.KernelVersion == "" {
+		return systems, nil
+	}
+	manager := sources[0].Manager()
+	running := softwarelist.Running(entries, host.KernelVersion)
+	for _, e := range running {
+		if e.Manager == manager {
 			systems = append(systems, e)
 		}
 	}
-	return systems
+	if slices.ContainsFunc(running, func(e softwarelist.SoftwareEntry) bool { return e.Manager == manager }) {
+		return systems, nil
+	}
+	reason := "no installed package the inventory lists installs it"
+	if len(running) > 0 {
+		reason = "it is installed by a package of " + running[0].Manager + ", whose versions this match does not order"
+	}
+	return systems, []vulnmatch.System{{Name: kernelUnit, Installed: host.KernelVersion, NotJudged: reason}}
 }
+
+// kernelUnit names a Linux host's running kernel that is no unit the
+// records name, which a match states as not judged.
+const kernelUnit = "Linux kernel"
 
 // readAlso reads source, a dataset matched against beside the first, and
 // gives its records to matcher only once it was read whole, so a dataset

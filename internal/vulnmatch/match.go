@@ -46,6 +46,9 @@ type Matcher struct {
 	pairs     map[pairKey]*pair
 }
 
+// noRecord is why a unit of the host's system no record names was not judged.
+const noRecord = "no record names it"
+
 // unit is a package as the records name it, at one installed version: the
 // source package on dpkg and apk, whose records name sources, and the binary
 // package on rpm, whose records name binaries. A unit of the host's system is
@@ -56,6 +59,16 @@ type unit struct {
 	binaries []string
 	covered  bool
 	system   bool
+}
+
+// asSystem is u as a view lists a unit of the host's system: not judged when
+// no record names it.
+func (u *unit) asSystem() System {
+	s := System{Name: u.name, Installed: u.version}
+	if !u.covered {
+		s.NotJudged = noRecord
+	}
+	return s
 }
 
 // pairKey is one vulnerability and one installed unit.
@@ -249,7 +262,7 @@ func (m *Matcher) Result() View {
 	for _, units := range m.installed {
 		for _, u := range units {
 			if u.system {
-				v.Systems = append(v.Systems, System{Name: u.name, Installed: u.version})
+				v.Systems = append(v.Systems, u.asSystem())
 				continue
 			}
 			v.Installed++
