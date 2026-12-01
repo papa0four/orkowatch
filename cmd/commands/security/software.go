@@ -172,6 +172,9 @@ func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 		if len(v.Records) > 0 {
 			line += "  " + strings.Join(v.Records, ", ")
 		}
+		if marked := v.Marked(); len(marked) > 0 {
+			line += "  marked " + strings.Join(marked, ", ")
+		}
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")

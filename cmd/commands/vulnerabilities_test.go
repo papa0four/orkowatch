@@ -313,16 +313,18 @@ func TestSoftwareModuleStatesTheMatch(t *testing.T) {
 	}
 }
 
-// A Fedora host's packages are matched against its release's updates, a
-// FreeBSD host's against VuXML, and a Windows host's build against
-// Microsoft's Security Update Guide: each is a dataset owatch knows, a match
-// of it carries the release it reads, and the coverage a match not made names
-// the system among those matching covers.
-func TestMatchingCoversFedoraFreeBSDAndWindows(t *testing.T) {
+// A Debian host's packages are matched against OSV's data for its release, a
+// Fedora host's against its release's updates, a FreeBSD host's against
+// VuXML, and a Windows host's build against Microsoft's Security Update
+// Guide: each is a dataset owatch knows, a match of it carries the release it
+// reads, and the coverage a match not made names the system among those
+// matching covers.
+func TestMatchingCoversItsSystems(t *testing.T) {
 	for _, tt := range []struct {
 		host                 *osfingerprint.OSInfo
 		id, release, covered string
 	}{
+		{&osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, "osv-debian", "Debian:12", "Debian"},
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}, "fedora-updates", "Fedora 44", "Fedora"},
 		{&osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}, "vuxml", "FreeBSD ports", "FreeBSD"},
 		{windows11, "msrc-windows", "10.0.26300 x64 client", "Windows"},

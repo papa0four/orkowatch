@@ -168,18 +168,20 @@ func (m *Matcher) Add(r vulnrecord.Record) error {
 }
 
 // note records what r said of the pair through its package a: the record,
-// with what it states of it as its own, and its judgment, fixed versions,
-// and scores, or that the versions could not be compared.
+// with what it states of it as its own, the word it marks a with among them,
+// and its judgment, fixed versions, and scores, or that the versions could
+// not be compared.
 func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err error) {
 	if !slices.Contains(p.records, r.ID) {
 		p.records = append(p.records, r.ID)
 		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: severityOf(r.Scores, ratingOf(r))})
 	}
+	own := &p.advisories[slices.Index(p.records, r.ID)]
+	own.Marked = cmp.Or(own.Marked, a.Marked)
 	if err != nil {
 		p.err = cmp.Or(p.err, err.Error())
 		return
 	}
-	own := &p.advisories[slices.Index(p.records, r.ID)]
 	own.Fixed = appendNew(own.Fixed, fixedIn(a.Ranges)...)
 	for _, s := range r.Scores {
 		if !slices.Contains(own.Scores, s) {

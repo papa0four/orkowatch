@@ -29,9 +29,9 @@ and open an issue against this doc.
   and find nothing on a localized Windows; and files owned by a SID that no
   longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
   audit checks are not affected.
-- **CVE matching covers six distributions' packages, FreeBSD's, and the Windows build.**
+- **CVE matching covers seven distributions' packages, FreeBSD's, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
-  Alpine, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, and Ubuntu
+  Alpine, Debian, Fedora, FreeBSD, Red Hat Enterprise Linux, Rocky Linux, and Ubuntu
   against the dataset held for the host, OSV's for a distribution, the
   release's updateinfo on Fedora, and VuXML on FreeBSD, and on Windows the
   system's build against Microsoft's Security Update Guide, or its monthly
@@ -622,6 +622,7 @@ gives for it:
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
+| `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | None stated |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
 | `osv-rocky` | OSV's data for Rocky Linux | `storage.googleapis.com` | Rocky Linux hosts | BSD |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
@@ -629,17 +630,41 @@ gives for it:
 
 OSV publishes each distribution's data in one file holding every release, which
 OSV converts from the distribution's own security data, and the license of each
-is the one OSV states for that distribution. `refresh` reads the whole file and
-keeps the records of the host's release alone, and `status` shows that release
-as the dataset's version: `Ubuntu:22.04`, `Alpine:v3.20`, `AlmaLinux:9`, `Rocky
-Linux:9`, or for Red Hat Enterprise Linux 9 every repository's stream of the
+is the one OSV states for that distribution, and none for Debian's. `refresh`
+reads the whole file and keeps the records of the host's release alone, and
+`status` shows that release as the dataset's version: `Ubuntu:22.04`,
+`Alpine:v3.20`, `Debian:12`, `AlmaLinux:9`, `Rocky Linux:9`, or for Red Hat
+Enterprise Linux 9 every repository's stream of the
 release, and for 10 and later the minor release, `Red Hat:enterprise_linux:10.3`.
 Ubuntu Pro, FIPS, and Realtime streams, and Red Hat's extended-support streams,
 are not kept: a host's version does not show them. Ubuntu's file was 845 MB on
 2026-11-24, so its refresh asks first and is allowed the time it needs. A file
 holding a record of the release that is not in the OSV schema's form is refused
-whole, naming the record, and the copy held stays. Debian, SUSE, and openSUSE
-wait on the terms of the data OSV republishes for them.
+whole, naming the record, and the copy held stays. SUSE and openSUSE are not
+matched: their records name products and binary packages, which matching does
+not yet read. Debian's security tracker covers its supported releases alone,
+and OSV converts its record of each vulnerability from the tracker: a release
+the tracker no longer covers, as Debian 11 since it left Debian LTS on
+2026-08-31, has the advisories alone, its DSAs and DLAs, each with its fix, so
+a vulnerability no advisory fixed is not listed, and `status` and every report
+say so.
+
+Debian's security tracker marks some of a release's packages, as its
+documentation, https://security-team.debian.org/security_tracker.html, states:
+`unimportant` where "the problem does not affect the Debian binary package(s)",
+and for "packages which are not covered by security support", and `end-of-life`
+for packages "not anymore supported by the security team". owatch keeps those
+two words with the records, shows each beside the record that marks it, counts
+them over the matches and in each package's unfixed count, and the data's note
+quotes what each word the release's records carry means. In a Debian 12
+container on 2026-11-30, 36 of the 112 matches were marked unimportant, the same
+36 the tracker marks. The tracker's other urgencies are not kept: its
+documentation says Debian "doesn't use severity levels" and that they "are no
+longer applied to current data". Two things the tracker holds are not in OSV's
+records, so owatch cannot show them: an entry the tracker gives the status
+`undetermined`, which OSV writes as affected with no fix, so it reads as
+unfixed, as pam's CVE-2025-8941 did on Debian 12 and 13 on 2026-11-30; and an
+issue with no CVE yet, which the tracker lists under a `TEMP-` identifier.
 
 Fedora publishes each release's updates in the updateinfo of its updates
 repository, which the repository's index names by its checksum: `refresh` reads the

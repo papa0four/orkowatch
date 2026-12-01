@@ -21,22 +21,32 @@ import (
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
-// The recorded dumps are excerpts, not the dumps as published. Each is records
-// copied unchanged from the distribution's dump in OSV's bucket on 2026-11-24:
-// the first 25 under 16 KiB that affect the release named, the first 5 under
-// 16 KiB that affect only other releases, the first withdrawn record under 16
-// KiB, and the records named, in the dump's order, written into a new zip.
-var recordings = []struct {
+// recordedDump is a recorded excerpt of a dataset's dump: the dataset, the
+// file and its SHA-256, a host of the release it is kept for, that release,
+// how many records are kept, and records it names.
+type recordedDump struct {
 	id, file, sum string
 	host          osfingerprint.OSInfo
 	release       string
 	kept          int
 	named         []string
-}{
+}
+
+// The recorded dumps are excerpts, not the dumps as published. Each is records
+// copied unchanged from the distribution's dump in OSV's bucket on the date
+// its file names:
+// the first 25 under 16 KiB that affect the release named, the first 5 under
+// 16 KiB that affect only other releases, the first withdrawn record under 16
+// KiB, and the records named, in the dump's order, written into a new zip.
+var recordings = []recordedDump{
 	{"osv-alpine", "testdata/alpine-2026-11-24-excerpt.zip",
 		"04d845d6f9ba2419575ee867337ad90164ee70a03a5fc02dcb64cb46cd821655",
 		osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}, "Alpine:v3.20", 26,
 		[]string{"ALPINE-CVE-2018-12126"}},
+	{"osv-debian", "testdata/debian-2026-11-30-excerpt.zip",
+		"fa74e939a3606203774e8759b7ed6447ad333ae526a3032fd2aaf5efdb994878",
+		osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, "Debian:12", 27,
+		[]string{"DSA-5724-1", "DEBIAN-CVE-2024-6387"}},
 	{"osv-almalinux", "testdata/almalinux-2026-11-24-excerpt.zip",
 		"dab0def15c25aba0a4daf0ae2f71d2c6fccff877fce5518c2d416203a3376f66",
 		osfingerprint.OSInfo{OS: "linux", Platform: "almalinux", PlatformVersion: "9.9"}, "AlmaLinux:9", 25, nil},
@@ -51,6 +61,18 @@ var recordings = []struct {
 		"58cb94773832a5e0ec6ffcd00d603c58ddd69b1499b1573576881eae9de14e87",
 		osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}, "Ubuntu:22.04", 26,
 		[]string{"UBUNTU-CVE-2025-46336"}},
+}
+
+// recording returns the recorded excerpt of the dataset named id.
+func recording(t *testing.T, id string) recordedDump {
+	t.Helper()
+	for _, r := range recordings {
+		if r.id == id {
+			return r
+		}
+	}
+	t.Fatalf("no recording of %s", id)
+	return recordedDump{}
 }
 
 // dump returns the dataset named id.
@@ -108,12 +130,12 @@ func keptIDs(t *testing.T, kept []byte) []string {
 	return ids
 }
 
-// The five distributions are named in order, each fetched from its own
-// directory of OSV's bucket under the license OSV states for it, with room
-// for its dump as measured on 2026-11-24.
+// The distributions are named in order, each fetched from its own directory
+// of OSV's bucket under the license OSV states for it, or none where OSV
+// states none, with room for its dump as measured.
 func TestDatasets(t *testing.T) {
 	measured := map[string]int64{
-		"osv-almalinux": 7_510_140, "osv-alpine": 9_358_767, "osv-redhat": 29_832_553,
+		"osv-almalinux": 7_510_140, "osv-alpine": 9_358_767, "osv-debian": 87_473_623, "osv-redhat": 29_832_553,
 		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925,
 	}
 	var ids []string
@@ -126,13 +148,13 @@ func TestDatasets(t *testing.T) {
 			t.Errorf("%s: hosts %q, %v", d.ID(), hosts, err)
 		}
 	}
-	if want := []string{"osv-almalinux", "osv-alpine", "osv-redhat", "osv-rocky", "osv-ubuntu"}; !slices.Equal(ids, want) {
+	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-redhat", "osv-rocky", "osv-ubuntu"}; !slices.Equal(ids, want) {
 		t.Errorf("datasets %q, want %q", ids, want)
 	}
 	// Each names the packages of its distribution's manager, as read on a
 	// host of each.
 	for id, want := range map[string]string{
-		"osv-almalinux": "rpm", "osv-alpine": "apk", "osv-redhat": "rpm", "osv-rocky": "rpm", "osv-ubuntu": "dpkg",
+		"osv-almalinux": "rpm", "osv-alpine": "apk", "osv-debian": "dpkg", "osv-redhat": "rpm", "osv-rocky": "rpm", "osv-ubuntu": "dpkg",
 	} {
 		if got := dump(t, id).Manager(); got != want {
 			t.Errorf("%s: manager %q, want %q", id, got, want)
@@ -141,6 +163,7 @@ func TestDatasets(t *testing.T) {
 	for id, want := range map[string][2]string{
 		"osv-almalinux": {"https://storage.googleapis.com/osv-vulnerabilities/AlmaLinux/all.zip", "MIT"},
 		"osv-alpine":    {"https://storage.googleapis.com/osv-vulnerabilities/Alpine/all.zip", "CC-BY-SA 4.0"},
+		"osv-debian":    {"https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip", "No license stated by OSV; converted from Debian's security tracker and advisories"},
 		"osv-redhat":    {"https://storage.googleapis.com/osv-vulnerabilities/Red%20Hat/all.zip", "CC-BY 4.0"},
 		"osv-rocky":     {"https://storage.googleapis.com/osv-vulnerabilities/Rocky%20Linux/all.zip", "BSD"},
 		"osv-ubuntu":    {"https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip", "CC-BY-SA 4.0"},
@@ -188,6 +211,7 @@ func TestRelease(t *testing.T) {
 		{alpine, "3.20", "Alpine:v3.20", []string{"Alpine:v3.20"}, nil},
 		{major("AlmaLinux"), "9.9", "AlmaLinux:9", []string{"AlmaLinux:9"}, []string{"AlmaLinux:8", "AlmaLinux:10"}},
 		{major("Rocky Linux"), "9.9", "Rocky Linux:9", []string{"Rocky Linux:9"}, []string{"Rocky Linux:8"}},
+		{major("Debian"), "12.15", "Debian:12", []string{"Debian:12"}, []string{"Debian:13", "Debian:1", "Debian:12.0"}},
 		{redHat, "9.9", "Red Hat:enterprise_linux:9",
 			[]string{"Red Hat:enterprise_linux:9::appstream", "Red Hat:enterprise_linux:9::baseos", "Red Hat:enterprise_linux:9::crb"},
 			[]string{"Red Hat:rhel_eus:9.4::appstream", "Red Hat:enterprise_linux:8::appstream", "Red Hat:enterprise_linux:90::baseos"}},
@@ -219,6 +243,7 @@ func TestRelease(t *testing.T) {
 		"Red Hat with no minor":       func() (release, error) { return redHat("9") },
 		"an empty version":            func() (release, error) { return major("AlmaLinux")("") },
 		"a version with a slash":      func() (release, error) { return major("AlmaLinux")("9/9") },
+		"Debian by name":              func() (release, error) { return major("Debian")("trixie/sid") },
 	} {
 		if _, err := try(); err == nil || !strings.Contains(err.Error(), "names no release") {
 			t.Errorf("%s: gave %v, want it refused", name, err)
@@ -277,7 +302,7 @@ func checkKept(t *testing.T, d Dump, kept []byte, host osfingerprint.OSInfo, rel
 // Red Hat 10.3 keeps the records of its minor release from the same dump,
 // and none of 9's.
 func TestKeepRedHatByMinorRelease(t *testing.T) {
-	r := recordings[3]
+	r := recording(t, "osv-redhat")
 	host := osfingerprint.OSInfo{OS: "linux", Platform: "redhat", PlatformVersion: "10.3"}
 	kept, err := keep(t, dump(t, r.id), recorded(t, r.file, r.sum), &host)
 	if err != nil {
@@ -291,7 +316,7 @@ func TestKeepRedHatByMinorRelease(t *testing.T) {
 // A withdrawn record is left out, and a score with no type is left out of a
 // record that is kept, with the record's other scores.
 func TestKeepLeavesOut(t *testing.T) {
-	r := recordings[4]
+	r := recording(t, "osv-ubuntu")
 	host := r.host
 	kept, err := keep(t, dump(t, r.id), recorded(t, r.file, r.sum), &host)
 	if err != nil {
@@ -526,7 +551,7 @@ func TestCheckRefuses(t *testing.T) {
 // consumer returns ends the read with that error, and records given before a
 // trailer that does not count them end in an error, so none may be used.
 func TestRecords(t *testing.T) {
-	r := recordings[0]
+	r := recording(t, "osv-alpine")
 	host := r.host
 	d := dump(t, r.id)
 	kept, err := keep(t, d, recorded(t, r.file, r.sum), &host)
@@ -582,7 +607,7 @@ func TestRating(t *testing.T) {
 		}
 	}
 
-	rocky := recordings[2]
+	rocky := recording(t, "osv-rocky")
 	host := rocky.host
 	kept, err := keep(t, dump(t, rocky.id), recorded(t, rocky.file, rocky.sum), &host)
 	if err != nil {
@@ -651,5 +676,128 @@ func TestRecordMatching(t *testing.T) {
 		}}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("matching gave\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// A Debian release whose kept records hold none of the tracker's records of
+// each vulnerability, as Debian 11's, is noted as its advisories alone; one
+// that holds any, as the recorded Debian 12 excerpt, and a distribution that
+// names no tracker records, are not.
+func TestUntrackedReleaseIsNoted(t *testing.T) {
+	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
+	head := `{"format":1,"release":"Debian:11"}`
+	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"1.1.1w-0+deb11u2"}]]}]}`
+	tracker := `{"id":"DEBIAN-CVE-2026-0002","cves":["CVE-2026-0002"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"}]]}]}`
+	one := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
+	two := `{"records":2,"modified":"2026-11-20T10:00:00Z"}`
+	d := dump(t, "osv-debian")
+
+	facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, one)), debian11)
+	if err != nil || !strings.HasPrefix(facts.Note, "advisories alone: ") || !strings.Contains(facts.Note, "https://security-tracker.debian.org/tracker/data/json") {
+		t.Errorf("advisories alone gave %+v, %v", facts, err)
+	}
+	if facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, tracker, two)), debian11); err != nil || facts.Note != "" {
+		t.Errorf("advisories with a tracker record gave %+v, %v", facts, err)
+	}
+
+	r := recording(t, "osv-debian")
+	host := r.host
+	kept, err := keep(t, d, recorded(t, r.file, r.sum), &host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts, err := d.Check(bytes.NewReader(kept), &host); err != nil || strings.Contains(facts.Note, "advisories alone") {
+		t.Errorf("the recorded Debian 12 excerpt gave %+v, %v", facts, err)
+	}
+
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
+	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
+	if facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Alpine:v3.20"}`, line, tail)), alpine); err != nil || facts.Note != "" {
+		t.Errorf("Alpine's records gave %+v, %v", facts, err)
+	}
+}
+
+// A Debian package marked unimportant or end-of-life by the tracker is kept
+// with that word and given to matching with it, and the note says what each
+// word present means, as Debian's tracker documents it; any other urgency is
+// not kept.
+func TestDebianMarkingsKept(t *testing.T) {
+	r := recording(t, "osv-debian")
+	d := dump(t, r.id)
+	host := r.host
+	kept, err := keep(t, d, recorded(t, r.file, r.sum), &host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := map[string]string{}
+	facts, err := d.Records(bytes.NewReader(kept), &host, func(rec vulnrecord.Record) error {
+		for _, a := range rec.Affected {
+			marked[rec.ID+" "+a.Package] = a.Marked
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if marked["DEBIAN-CVE-2001-1534 apache2"] != "unimportant" {
+		t.Errorf("apache2 of DEBIAN-CVE-2001-1534 is marked %q, want unimportant", marked["DEBIAN-CVE-2001-1534 apache2"])
+	}
+	if word, ok := marked["DEBIAN-CVE-2000-0992 openssh"]; !ok || word != "" {
+		t.Errorf("openssh of DEBIAN-CVE-2000-0992, urgency low, is marked %q, %v; want kept and not marked", word, ok)
+	}
+	for key, word := range marked {
+		if word != "" && word != "unimportant" {
+			t.Errorf("%s is marked %q", key, word)
+		}
+	}
+	wantNote := "marked by Debian's security tracker, https://security-team.debian.org/security_tracker.html: unimportant, " +
+		`"the problem does not affect the Debian binary package(s)"`
+	if !strings.HasPrefix(facts.Note, wantNote) || strings.Contains(facts.Note, "end-of-life") {
+		t.Errorf("the note is %q", facts.Note)
+	}
+}
+
+// Kept data of a Debian release notes it as advisories alone before what a
+// word present means, and kept data marked with a word the distribution's
+// records are not kept with is refused, Debian's or Alpine's.
+func TestKeptMarkingsChecked(t *testing.T) {
+	d := dump(t, "osv-debian")
+	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
+	head := `{"format":1,"release":"Debian:11"}`
+	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"firefox-esr","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"115.0-1"}]],"marked":"end-of-life"}]}`
+	tail := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
+	facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, tail)), debian11)
+	if err != nil || !strings.HasPrefix(facts.Note, "advisories alone: ") ||
+		!strings.HasSuffix(facts.Note, `marked by Debian's security tracker, https://security-team.debian.org/security_tracker.html: end-of-life, the package is "not anymore supported by the security team"`) {
+		t.Errorf("Debian 11's advisories, one marked end-of-life, gave %+v, %v", facts, err)
+	}
+	low := strings.Replace(dsa, `"marked":"end-of-life"`, `"marked":"low"`, 1)
+	if _, err := d.Check(bytes.NewReader(keptData(t, head, low, tail)), debian11); err == nil || !strings.Contains(err.Error(), `is marked "low"`) {
+		t.Errorf("a package kept marked low gave %v, want it refused", err)
+	}
+
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]],"marked":"unimportant"}]}`
+	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Alpine:v3.20"}`, line, `{"records":1,"modified":"2026-11-23T10:00:00Z"}`)), alpine); err == nil {
+		t.Error("an Alpine package kept marked was not refused")
+	}
+}
+
+// An ecosystem-specific part gives the urgency it states when it is a word
+// the distribution keeps, nothing otherwise, and is refused when it states no
+// urgency as text; a distribution that keeps no words has it left unread.
+func TestMarkedOf(t *testing.T) {
+	marks := dump(t, "osv-debian").marks
+	for specific, want := range map[string]string{`{"urgency":"unimportant"}`: "unimportant", `{"urgency":"low"}`: "", `null`: "", `{}`: ""} {
+		if got, err := markedOf(json.RawMessage(specific), marks); err != nil || got != want {
+			t.Errorf("%s gave %q, %v; want %q", specific, got, err, want)
+		}
+	}
+	if _, err := markedOf(json.RawMessage(`[1]`), marks); err == nil {
+		t.Error("a part that states no urgency as text was read")
+	}
+	if got, err := markedOf(json.RawMessage(`[1]`), nil); err != nil || got != "" {
+		t.Errorf("a distribution that keeps no words read its part: %q, %v", got, err)
 	}
 }

@@ -28,7 +28,10 @@ package, not that the package is affected, and is shown as that. The report
 gains a
 Vulnerabilities section: each CVE that CISA's Known Exploited Vulnerabilities
 catalog lists, first and whether fixed or not, then each other CVE with a fix
-available, the unfixed counted by package, and what could not be matched. With
+available, the unfixed counted by package, and what could not be matched. On
+Debian, a package Debian's security tracker marks unimportant or end-of-life
+is shown with that word and counted, and the data's note says what each word
+means. With
 no dataset held, the section says matching was not done and what to run, and
 with no catalog held, that known exploitation was not read.
 
