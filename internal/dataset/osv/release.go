@@ -14,14 +14,16 @@ import (
 // release is a release of a distribution as OSV's records name it: the name
 // kept data is labeled with, which of a record's ecosystems are this
 // release's, the words its distribution marks a package with that are kept,
-// and whether its records list the binary packages they affect. Each
-// distribution's release is named from the platform version its hosts
-// report, as read on a host of each on 2026-11-24.
+// whether its records list the binary packages they affect, and whether its
+// ecosystems are products a host may not have, each fix published for its
+// own. Each distribution's release is named from the platform version its
+// hosts report, as read on a host of each on 2026-11-24.
 type release struct {
 	name     string
 	accepts  func(ecosystem string) bool
 	marks    map[string]string
 	binaries bool
+	products bool
 }
 
 var (
@@ -104,7 +106,8 @@ func tumbleweed(version string) (release, error) {
 // Tools SLE-15, whose packages a host of any service pack installs. A
 // version with no service pack, 15 or 15.0, is the major release's products
 // alone. A host's version does not show which products it has, and a package
-// not installed matches nothing.
+// not installed matches nothing, so each fix is shown with the products it is
+// published for.
 func suseEnterprise(version string) (release, error) {
 	parts, err := numbers("SUSE Linux Enterprise", version)
 	if err != nil {
@@ -128,7 +131,7 @@ func suseEnterprise(version string) (release, error) {
 		products = append(products, " "+regexp.QuoteMeta(own)+suseStream)
 	}
 	named := regexp.MustCompile(`^SUSE:.+(` + strings.Join(products, "|") + `)$`)
-	return release{name: name, accepts: named.MatchString}, nil
+	return release{name: name, accepts: named.MatchString, products: true}, nil
 }
 
 // major returns the release of a version of the distribution OSV names

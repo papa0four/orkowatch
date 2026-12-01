@@ -271,6 +271,59 @@ func TestMatchModuleBuild(t *testing.T) {
 	}
 }
 
+// A record whose source publishes each fix for a product of the release,
+// which a host may not have, gives each product with its fixed versions, and
+// the vulnerability's fix is shown with the products it is published for, in
+// the text and the JSON; a record whose source names no product gives none.
+func TestFixNamedByProduct(t *testing.T) {
+	byProduct := func(eco, fixed string) vulnrecord.Affected {
+		return vulnrecord.Affected{Package: "openssl", Ecosystem: eco, ByProduct: true, Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
+	}
+	ltss := record("SUSE-SU-1", []string{"CVE-2026-60"}, "openssl")
+	ltss.Affected = []vulnrecord.Affected{byProduct("SUSE:Server 15 SP6-LTSS", "1.2-1"), byProduct("SUSE:Server for SAP Applications 15 SP6", "1.2-1")}
+	later := record("SUSE-SU-2", []string{"CVE-2026-60"}, "openssl")
+	later.Affected = []vulnrecord.Affected{byProduct("SUSE:Module for Basesystem 15 SP6", "1.3-1")}
+	plain := record("OTHER-1", []string{"CVE-2026-60"}, "openssl", events("introduced", "0", "fixed", "1.3-1"))
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}, ltss, later, plain)
+	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	found := v.Packages[0].Vulnerabilities[0]
+	if found.Fixed != "1.2-1" || !slices.Equal(found.FixedFor(), []string{"SUSE:Server 15 SP6-LTSS", "SUSE:Server for SAP Applications 15 SP6"}) {
+		t.Errorf("fixed in %s for %q", found.Fixed, found.FixedFor())
+	}
+	wantProducts := [][]ProductFix{
+		{{Product: "SUSE:Server 15 SP6-LTSS", Fixed: []string{"1.2-1"}}, {Product: "SUSE:Server for SAP Applications 15 SP6", Fixed: []string{"1.2-1"}}},
+		{{Product: "SUSE:Module for Basesystem 15 SP6", Fixed: []string{"1.3-1"}}},
+		nil,
+	}
+	for i, a := range found.Advisories {
+		if !reflect.DeepEqual(a.Products, wantProducts[i]) {
+			t.Errorf("%s gives products %+v, want %+v", a.ID, a.Products, wantProducts[i])
+		}
+	}
+	for i, want := range []string{"fixed in 1.2-1 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6",
+		"fixed in 1.3-1 for SUSE:Module for Basesystem 15 SP6", "fixed in 1.3-1"} {
+		if got := found.Advisories[i].FixedText(); got != want {
+			t.Errorf("%s: %q, want %q", found.Advisories[i].ID, got, want)
+		}
+	}
+	data, err := json.Marshal(found.Advisories[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"products":[{"product":"SUSE:Server 15 SP6-LTSS","fixed":["1.2-1"]}`) {
+		t.Errorf("the JSON is %s", data)
+	}
+	var text strings.Builder
+	if err := WriteText(&text, v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "fixed in 1.2-1 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6; named by") {
+		t.Errorf("the text report is\n%s", text.String())
+	}
+}
+
 // Each record that names a vulnerability is listed with what it states of
 // it, its own address, rating, fixed versions, and scores, beside the
 // vulnerability's most severe rating and lowest fix, in the JSON as well.

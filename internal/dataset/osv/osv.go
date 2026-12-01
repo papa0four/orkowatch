@@ -388,7 +388,7 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		got.add(line.Record)
 		read.take(line.Record, d.tracked)
 		if each != nil {
-			if err := each(line.matching()); err != nil {
+			if err := each(line.matching(rel.products)); err != nil {
 				return dataset.Facts{}, err
 			}
 		}

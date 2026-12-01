@@ -141,10 +141,12 @@ type Vulnerability struct {
 // Advisory is one record that names a vulnerability, as its source states
 // it: its identifier, the address of its advisory, its severity from its own
 // rating or scores, the fixed versions its own ranges give, its own scores,
-// and the word its source marks the package with, as Debian's tracker marks
-// one unimportant. A source that gives no address, rating, fixed version,
-// score, or word leaves that empty, so where sources disagree each is shown
-// with its own.
+// the word its source marks the package with, as Debian's tracker marks one
+// unimportant, and, where its source publishes each fix for a product a host
+// may not have, as SUSE does for its modules and LTSS, each product with the
+// fixed versions it is published with. A source that gives no address,
+// rating, fixed version, score, word, or product leaves that empty, so where
+// sources disagree each is shown with its own.
 type Advisory struct {
 	ID       string             `json:"id" yaml:"id"`
 	Address  string             `json:"address,omitempty" yaml:"address,omitempty"`
@@ -152,6 +154,55 @@ type Advisory struct {
 	Fixed    []string           `json:"fixed,omitempty" yaml:"fixed,omitempty"`
 	Scores   []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
 	Marked   string             `json:"marked,omitempty" yaml:"marked,omitempty"`
+	Products []ProductFix       `json:"products,omitempty" yaml:"products,omitempty"`
+}
+
+// ProductFix is a product of the release a record publishes a fix for, and
+// the fixed versions it publishes there.
+type ProductFix struct {
+	Product string   `json:"product" yaml:"product"`
+	Fixed   []string `json:"fixed" yaml:"fixed"`
+}
+
+// FixedText is what a names as fixed, as every view states it: each fixed
+// version, with the products it is published for where a names them.
+func (a Advisory) FixedText() string {
+	parts := make([]string, 0, len(a.Fixed))
+	for _, version := range a.Fixed {
+		part := version
+		if products := productsFixedIn(a, version); len(products) > 0 {
+			part += " for " + strings.Join(products, ", ")
+		}
+		parts = append(parts, part)
+	}
+	return "fixed in " + strings.Join(parts, "; ")
+}
+
+// FixedFor is the products found's fix is published for, each once, in the
+// order of its records, or none where no record names a product, so a view
+// never states a fix as the host's to install that only a product it may not
+// have carries.
+func (found Vulnerability) FixedFor() []string {
+	var products []string
+	for _, a := range found.Advisories {
+		for _, p := range productsFixedIn(a, found.Fixed) {
+			if !slices.Contains(products, p) {
+				products = append(products, p)
+			}
+		}
+	}
+	return products
+}
+
+// productsFixedIn is the products a publishes version for, in its order.
+func productsFixedIn(a Advisory, version string) []string {
+	var products []string
+	for _, p := range a.Products {
+		if slices.Contains(p.Fixed, version) {
+			products = append(products, p.Product)
+		}
+	}
+	return products
 }
 
 // Marked is the words found's records mark its package with, each once, in
@@ -463,7 +514,7 @@ func writeFixAvailable(ew *render.ErrWriter, v View) {
 	var lines []string
 	for _, l := range v.InOrder() {
 		if found := l.Vulnerability; found.Status == StatusFixAvailable && found.KnownExploited == nil {
-			lines = append(lines, fmt.Sprintf("%-11s %s%-20s %s %s, fixed in %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.Fixed, namedBy(found)))
+			lines = append(lines, fmt.Sprintf("%-11s %s%-20s %s %s, %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, fixedPart(found), namedBy(found)))
 		}
 	}
 	if len(lines) == 0 {
@@ -473,6 +524,16 @@ func writeFixAvailable(ew *render.ErrWriter, v View) {
 	for _, line := range lines {
 		ew.Printf("  %s\n", render.HostText(line))
 	}
+}
+
+// fixedPart is the part of a line of the text report that names found's fix,
+// with the products it is published for where its records name them.
+func fixedPart(found Vulnerability) string {
+	part := "fixed in " + found.Fixed
+	if products := found.FixedFor(); len(products) > 0 {
+		part += " for " + strings.Join(products, ", ")
+	}
+	return part
 }
 
 // namedBy is the part of a line of the text report that names the records
@@ -601,7 +662,7 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 		}
 		state := found.Status
 		if found.Status == StatusFixAvailable {
-			state = "fixed in " + found.Fixed
+			state = fixedPart(found)
 		}
 		state += namedBy(found)
 		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s; added %s, ransomware use %s",

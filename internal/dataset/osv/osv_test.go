@@ -718,7 +718,7 @@ func TestRecordMatching(t *testing.T) {
 			{{"introduced": "0"}, {"fixed": "3.0.2-2"}},
 			{{"introduced": "1.0"}, {"last_affected": "1.9"}, {"limit": "2.0"}},
 		}}}}
-	got := kept.matching()
+	got := kept.matching(false)
 	want := vulnrecord.Record{ID: "USN-1-1", Vulnerabilities: []string{"CVE-2026-1"}, Published: "2026-11-01T00:00:00Z", Modified: "2026-11-02T00:00:00Z",
 		Advisory: "https://ubuntu.com/security/notices/USN-1-1", Rating: "Important",
 		Scores: []vulnrecord.Score{{Type: "Ubuntu", Score: "medium"}},
@@ -728,6 +728,9 @@ func TestRecordMatching(t *testing.T) {
 		}}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("matching gave\n%+v\nwant\n%+v", got, want)
+	}
+	if got := kept.matching(true); len(got.Affected) != 1 || !got.Affected[0].ByProduct {
+		t.Errorf("a release whose ecosystems are products gave %+v", got.Affected)
 	}
 }
 
@@ -908,6 +911,9 @@ func TestBinariesKept(t *testing.T) {
 	var names []string
 	facts, err := d.Records(bytes.NewReader(kept), leap, func(r vulnrecord.Record) error {
 		for _, a := range r.Affected {
+			if a.ByProduct {
+				t.Errorf("%s of openSUSE Leap is given by its product", a.Package)
+			}
 			fixed[a.Package] = a.Ranges[0][1].Version
 			names = append(names, a.Package)
 		}
@@ -971,6 +977,9 @@ func TestBinariesKeptPerProduct(t *testing.T) {
 	var got []string
 	if _, err := d.Records(bytes.NewReader(kept), host, func(r vulnrecord.Record) error {
 		for _, a := range r.Affected {
+			if !a.ByProduct {
+				t.Errorf("%s in %s is not given by its product", a.Package, a.Ecosystem)
+			}
 			got = append(got, a.Package+" "+a.Ecosystem+" "+a.Ranges[0][1].Version)
 		}
 		return nil

@@ -169,8 +169,8 @@ func (m *Matcher) Add(r vulnrecord.Record) error {
 
 // note records what r said of the pair through its package a: the record,
 // with what it states of it as its own, the word it marks a with among them,
-// and its judgment, fixed versions, and scores, or that the versions could
-// not be compared.
+// and the product of a fix where a's ecosystem is one, and its judgment,
+// fixed versions, and scores, or that the versions could not be compared.
 func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err error) {
 	if !slices.Contains(p.records, r.ID) {
 		p.records = append(p.records, r.ID)
@@ -182,14 +182,18 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 		p.err = cmp.Or(p.err, err.Error())
 		return
 	}
-	own.Fixed = appendNew(own.Fixed, fixedIn(a.Ranges)...)
+	fixes := fixedIn(a.Ranges)
+	own.Fixed = appendNew(own.Fixed, fixes...)
+	if a.ByProduct && len(fixes) > 0 {
+		own.addProduct(a.Ecosystem, fixes)
+	}
 	for _, s := range r.Scores {
 		if !slices.Contains(own.Scores, s) {
 			own.Scores = append(own.Scores, s)
 		}
 	}
 	p.judgments = append(p.judgments, j)
-	p.fixes = appendNew(p.fixes, fixedIn(a.Ranges)...)
+	p.fixes = appendNew(p.fixes, fixes...)
 	if r.Rating != "" {
 		p.ratings = appendNew(p.ratings, r.Rating)
 	}
@@ -198,6 +202,16 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 			p.severity = append(p.severity, s)
 		}
 	}
+}
+
+// addProduct notes fixed as published for product, each version once.
+func (a *Advisory) addProduct(product string, fixed []string) {
+	at := slices.IndexFunc(a.Products, func(p ProductFix) bool { return p.Product == product })
+	if at < 0 {
+		a.Products = append(a.Products, ProductFix{Product: product})
+		at = len(a.Products) - 1
+	}
+	a.Products[at].Fixed = appendNew(a.Products[at].Fixed, fixed...)
 }
 
 // ratingOf is r's rating as severityOf reads ratings, or none.

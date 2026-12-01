@@ -126,7 +126,8 @@ func alsoText(v vulnmatch.View) string {
 }
 
 // advisoryLines is each record that names found on a line of its own, with
-// what it states: its rating, the fixed versions it gives, and its address.
+// what it states: its rating, the fixed versions it gives with the products
+// each is published for, and its address.
 func advisoryLines(found vulnmatch.Vulnerability) string {
 	lines := make([]string, 0, len(found.Advisories))
 	for _, a := range found.Advisories {
@@ -135,7 +136,7 @@ func advisoryLines(found vulnmatch.Vulnerability) string {
 			parts = append(parts, a.Severity.Label)
 		}
 		if len(a.Fixed) > 0 {
-			parts = append(parts, "fixed in "+strings.Join(a.Fixed, ", "))
+			parts = append(parts, a.FixedText())
 		}
 		if a.Marked != "" {
 			parts = append(parts, "marked "+a.Marked)
@@ -221,6 +222,9 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		tui.SummaryLine{Label: "status", Value: found.Status})
 	if found.Fixed != "" {
 		fields = append(fields, tui.SummaryLine{Label: "fixed in", Value: safeLines(found.Fixed)})
+	}
+	if products := found.FixedFor(); len(products) > 0 {
+		fields = append(fields, tui.SummaryLine{Label: "fix published for", Value: safeLines(strings.Join(products, "\n"))})
 	}
 	fields = append(fields, tui.SummaryLine{Label: "severity", Value: safeLines(severityText(found.Severity)), Tone: tone.ForSeverity(found.Severity.Level)})
 	if len(found.Scores) > 0 {

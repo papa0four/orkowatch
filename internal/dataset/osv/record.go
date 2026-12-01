@@ -27,15 +27,16 @@ var boundOf = map[string]vulnrecord.Kind{
 }
 
 // matching is r as the matcher reads it, each event of its ranges the bound
-// it names. A kept record's ranges hold those four events alone, each naming
-// one version, as validRange holds them.
-func (r Record) matching() vulnrecord.Record {
+// it names, and each package's ecosystem a product of the release where
+// byProduct says its ecosystems are. A kept record's ranges hold those four
+// events alone, each naming one version, as validRange holds them.
+func (r Record) matching(byProduct bool) vulnrecord.Record {
 	m := vulnrecord.Record{ID: r.ID, Vulnerabilities: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating}
 	for _, s := range r.Severity {
 		m.Scores = append(m.Scores, vulnrecord.Score{Type: s.Type, Score: s.Score})
 	}
 	for _, a := range r.Affected {
-		affected := vulnrecord.Affected{Package: a.Package, Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source}
+		affected := vulnrecord.Affected{Package: a.Package, Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source, ByProduct: byProduct}
 		for _, events := range a.Ranges {
 			var bounds []vulnrecord.Bound
 			for _, e := range events {

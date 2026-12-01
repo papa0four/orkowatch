@@ -42,6 +42,34 @@ func matchedView() vulnmatch.View {
 	return v
 }
 
+// A fix its source publishes for products of the release is shown with them:
+// the vulnerability's fix with the products it is published for, and each
+// record with its own fixed versions and their products; one whose source
+// names no product shows none.
+func TestFixShownWithProducts(t *testing.T) {
+	v := matchedView()
+	openssl := &v.Packages[1].Vulnerabilities[0]
+	openssl.Advisories[1].Products = []vulnmatch.ProductFix{
+		{Product: "SUSE:Server 15 SP6-LTSS", Fixed: []string{"3.0.2-2"}},
+		{Product: "SUSE:Server for SAP Applications 15 SP6", Fixed: []string{"3.0.2-2"}},
+	}
+	tab := vulnerabilitiesTab(v)
+	r := tab.Records[0]
+	if got := field(r, "fix published for"); got != "SUSE:Server 15 SP6-LTSS\nSUSE:Server for SAP Applications 15 SP6" {
+		t.Errorf("fix published for %q", got)
+	}
+	if got := field(r, "records"); !strings.Contains(got, "USN-1-1  Important  fixed in 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6") ||
+		!strings.Contains(got, "UBUNTU-CVE-2026-1  medium  fixed in 3.0.2-2  https://") {
+		t.Errorf("records %q", got)
+	}
+	if got := field(vulnerabilitiesTab(matchedView()).Records[0], "fix published for"); got != "" {
+		t.Errorf("a fix no product is named for shows %q", got)
+	}
+	if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fix 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6  Important") {
+		t.Errorf("the software tab lists %q", got)
+	}
+}
+
 // field returns the value of the field labeled label in r.
 func field(r tui.Record, label string) string {
 	for _, f := range r.Fields {
