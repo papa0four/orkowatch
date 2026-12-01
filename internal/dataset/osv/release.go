@@ -30,6 +30,10 @@ var (
 
 	// dotted is a version of numbers parted by dots, as 3.20.10 or 9.9.
 	dotted = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,6}){0,3}$`)
+
+	// tumbleweedSnapshot is an openSUSE Tumbleweed snapshot as its hosts
+	// report it, the date it was built, 20261128.
+	tumbleweedSnapshot = regexp.MustCompile(`^[0-9]{8}$`)
 )
 
 // firstOwnReleaseNamed is the first major release of Red Hat Enterprise Linux
@@ -58,6 +62,29 @@ func alpine(version string) (release, error) {
 		return release{}, err
 	}
 	return exact(fmt.Sprintf("Alpine:v%d.%d", major, minor)), nil
+}
+
+// leap is the openSUSE Leap release of a version, its major and minor
+// numbers: 15.6 is openSUSE:Leap 15.6. It takes the records of the release's
+// NonFree repository as its own, since a host's version does not show whether
+// that repository is enabled, and a package not installed matches nothing.
+func leap(version string) (release, error) {
+	major, minor, err := majorMinorOf("openSUSE Leap", version)
+	if err != nil {
+		return release{}, err
+	}
+	name := fmt.Sprintf("openSUSE:Leap %d.%d", major, minor)
+	return release{name: name, accepts: func(eco string) bool { return eco == name || eco == name+" NonFree" }}, nil
+}
+
+// tumbleweed is the release of every openSUSE Tumbleweed snapshot, which OSV
+// names openSUSE:Tumbleweed: a rolling release has one stream of updates, so
+// the snapshot a host reports names no release of its own.
+func tumbleweed(version string) (release, error) {
+	if !tumbleweedSnapshot.MatchString(version) {
+		return release{}, notRelease("openSUSE Tumbleweed", version)
+	}
+	return exact("openSUSE:Tumbleweed"), nil
 }
 
 // major returns the release of a version of the distribution OSV names

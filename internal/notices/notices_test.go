@@ -19,20 +19,20 @@ import (
 // The notices state each place a dataset owatch reads but does not carry is
 // fetched from, and the attribution every report that reads data from that
 // place states, as the dataset itself gives them, so the two cannot drift
-// apart; of OSV's, the one whose data OSV states no license for. A dataset
+// apart; of OSV's, those whose data OSV states no license for. A dataset
 // fetched from an address of the host's release is stated by that address
 // with <release> in place of the release, which the address for a host of
 // that release must be; one asked by a query is stated without the query.
 func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 	fedora44 := &osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}
-	var debian dataset.Dataset
+	of := map[string]dataset.Dataset{}
 	for _, d := range osv.Datasets() {
-		if d.ID() == "osv-debian" {
-			debian = d
-		}
+		of[d.ID()] = d
 	}
-	if debian == nil {
-		t.Fatal("no osv-debian dataset")
+	for _, id := range []string{"osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed"} {
+		if of[id] == nil {
+			t.Fatalf("no %s dataset", id)
+		}
 	}
 	for _, tt := range []struct {
 		d       dataset.Dataset
@@ -44,7 +44,9 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		{vuxml.Document{}, nil, ""},
 		{fedora.Updates{}, fedora44, "44"},
 		{fedora.TrackingBugs{}, fedora44, ""},
-		{debian, &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, ""},
+		{of["osv-debian"], &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, ""},
+		{of["osv-opensuse-leap"], &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}, ""},
+		{of["osv-opensuse-tumbleweed"], &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, ""},
 		{msrc.Guide{}, &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"}, ""},
 	} {
 		origin := tt.d.Origin(tt.host)
