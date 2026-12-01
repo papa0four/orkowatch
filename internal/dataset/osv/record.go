@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -158,6 +159,16 @@ func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error
 		if !rel.accepts(eco) {
 			continue
 		}
+		if rel.binaries {
+			binaries, err := binariesOf(a, eco)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", dataset.Printable(a.Package.Name), err)
+			}
+			if affected, err = withBinaries(affected, binaries); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		marked, err := markedOf(a.Specific, rel.marks)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", dataset.Printable(a.Package.Name), err)
@@ -170,6 +181,53 @@ func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error
 			ka.Ranges = append(ka.Ranges, rg.Events)
 		}
 		affected = append(affected, ka)
+	}
+	return affected, nil
+}
+
+// binariesOf is each binary package a lists in its ecosystem-specific
+// part, kept in ecosystem eco at the version its fix reaches there, for a
+// distribution whose records name a source package and list the binaries
+// built from it. a must hold one range, from its introduction to its fix,
+// the one form such records were read in on 2026-12-01; any other form, a
+// list of none, and a version that is not text refuse the record.
+func binariesOf(a affected, eco string) ([]Affected, error) {
+	if len(a.Ranges) != 1 || a.Ranges[0].Type != rangeEcosystem || len(a.Ranges[0].Events) != 2 ||
+		a.Ranges[0].Events[0][eventIntroduced] == "" || a.Ranges[0].Events[1][eventFixed] == "" {
+		return nil, errors.New("its binary packages are listed with a range that is not one from its introduction to its fix")
+	}
+	introduced := a.Ranges[0].Events[0][eventIntroduced]
+	var part struct {
+		Binaries []map[string]string `json:"binaries"`
+	}
+	if err := json.Unmarshal(a.Specific, &part); err != nil {
+		return nil, fmt.Errorf("its binary packages are not named with versions as text: %w", err)
+	}
+	var kept []Affected
+	for _, listed := range part.Binaries {
+		for _, name := range slices.Sorted(maps.Keys(listed)) {
+			kept = append(kept, Affected{Package: name, Ecosystem: eco,
+				Ranges: [][]Event{{{eventIntroduced: introduced}, {eventFixed: listed[name]}}}})
+		}
+	}
+	if len(kept) == 0 {
+		return nil, errors.New("it lists no binary package")
+	}
+	return kept, nil
+}
+
+// withBinaries is affected with each of binaries it does not hold. A record
+// lists every binary of its update in each of its entries, so one already
+// held is the same, and one held at another version refuses the record.
+func withBinaries(affected, binaries []Affected) ([]Affected, error) {
+	for _, b := range binaries {
+		at := slices.IndexFunc(affected, func(k Affected) bool { return k.Package == b.Package })
+		switch {
+		case at < 0:
+			affected = append(affected, b)
+		case !slices.EqualFunc(affected[at].Ranges[0], b.Ranges[0], maps.Equal[Event, Event]):
+			return nil, fmt.Errorf("%s is listed at two versions", dataset.Printable(b.Package))
+		}
 	}
 	return affected, nil
 }

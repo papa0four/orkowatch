@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -799,5 +800,104 @@ func TestMarkedOf(t *testing.T) {
 	}
 	if got, err := markedOf(json.RawMessage(`[1]`), nil); err != nil || got != "" {
 		t.Errorf("a distribution that keeps no words read its part: %q, %v", got, err)
+	}
+}
+
+// binariesDump is a distribution whose records name a source package and
+// list its binaries, as SUSE's do, with a release of openSUSE Leap 15.6 and
+// no tracker, so every release is noted as advisories alone.
+func binariesDump() Dump {
+	return Dump{id: "osv-binaries", directory: "openSUSE", platform: "opensuse-leap", manager: "rpm", license: "none",
+		fetchMax: 1 << 20, keptMax: 1 << 20, binaries: true, untracked: "advisories alone: the updates SUSE published",
+		release: func(string) (release, error) { return exact("openSUSE:Leap 15.6"), nil }}
+}
+
+// suseRecord is a record named id whose entries are each a source package,
+// an ecosystem, and the binaries it lists, at one range from 0 to fixed.
+func suseRecord(t *testing.T, id string, entries ...map[string]any) [2][]byte {
+	t.Helper()
+	var affected []map[string]any
+	for _, e := range entries {
+		affected = append(affected, map[string]any{
+			"package":            map[string]string{"name": e["source"].(string), "ecosystem": e["ecosystem"].(string)},
+			"ranges":             e["ranges"],
+			"ecosystem_specific": map[string]any{"binaries": e["binaries"]},
+		})
+	}
+	data, err := json.Marshal(map[string]any{"id": id, "modified": "2026-11-30T10:00:00Z", "published": "2026-11-30T10:00:00Z",
+		"upstream": []string{"CVE-2026-1234"}, "affected": affected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entry(id+".json", data)
+}
+
+// suseEntry is one entry of suseRecord.
+func suseEntry(source, ecosystem, fixed string, binaries any) map[string]any {
+	return map[string]any{"source": source, "ecosystem": ecosystem, "binaries": binaries,
+		"ranges": []map[string]any{{"type": "ECOSYSTEM", "events": []map[string]string{{"introduced": "0"}, {"fixed": fixed}}}}}
+}
+
+// A distribution whose records list binaries keeps each binary of its
+// release's entries at its own fixed version, once, in place of the source
+// package the entry names, and its data is noted as advisories alone.
+func TestBinariesKept(t *testing.T) {
+	leap := &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}
+	whole := []map[string]string{{"libopenssl3": "3.1.4-150600.5.1", "openssl-3": "3.1.4-150600.5.1", "libopenssl1_1": "1.1.1w-150600.5.1"}}
+	dumped := zipped(t, suseRecord(t, "SUSE-SU-2026:1-1",
+		suseEntry("openssl-3", "openSUSE:Leap 15.6", "3.1.4-150600.5.1", whole),
+		suseEntry("openssl-1_1", "openSUSE:Leap 15.6", "1.1.1w-150600.5.1", whole),
+		suseEntry("openssl-3", "SUSE:Linux Enterprise Server 15 SP6", "3.1.4-150600.5.1", []map[string]string{{"sles-only": "1-1"}})))
+	d := binariesDump()
+	kept, err := keep(t, d, dumped, leap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed := map[string]string{}
+	var names []string
+	facts, err := d.Records(bytes.NewReader(kept), leap, func(r vulnrecord.Record) error {
+		for _, a := range r.Affected {
+			fixed[a.Package] = a.Ranges[0][1].Version
+			names = append(names, a.Package)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"libopenssl3": "3.1.4-150600.5.1", "openssl-3": "3.1.4-150600.5.1", "libopenssl1_1": "1.1.1w-150600.5.1"}
+	if !maps.Equal(fixed, want) || len(names) != len(want) {
+		t.Errorf("kept %v as %q, want %v, each once", fixed, names, want)
+	}
+	if facts.Note != "advisories alone: the updates SUSE published" {
+		t.Errorf("the note is %q", facts.Note)
+	}
+}
+
+// A record whose entry lists its binaries with any range but one from its
+// introduction to its fix, lists none, names one with a version that is not
+// text, or lists one at two versions, refuses the dump, naming it.
+func TestBinariesRefused(t *testing.T) {
+	leap := &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}
+	one := []map[string]string{{"libfoo1": "1.0-1"}}
+	twoRanges := suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", one)
+	twoRanges["ranges"] = []map[string]any{twoRanges["ranges"].([]map[string]any)[0], twoRanges["ranges"].([]map[string]any)[0]}
+	noFix := suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", one)
+	noFix["ranges"] = []map[string]any{{"type": "ECOSYSTEM", "events": []map[string]string{{"introduced": "0"}, {"last_affected": "1.0-1"}}}}
+	for name, tt := range map[string]struct {
+		entries []map[string]any
+		reason  string
+	}{
+		"two ranges":         {[]map[string]any{twoRanges}, "not one from its introduction to its fix"},
+		"no fix":             {[]map[string]any{noFix}, "not one from its introduction to its fix"},
+		"no binary":          {[]map[string]any{suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", []map[string]string{})}, "lists no binary package"},
+		"a version not text": {[]map[string]any{suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", []map[string]any{{"libfoo1": 1}})}, "not named with versions as text"},
+		"two versions": {[]map[string]any{suseEntry("foo", "openSUSE:Leap 15.6", "1.0-1", one),
+			suseEntry("bar", "openSUSE:Leap 15.6", "1.0-2", []map[string]string{{"libfoo1": "1.0-2"}})}, "libfoo1 is listed at two versions"},
+	} {
+		_, err := keep(t, binariesDump(), zipped(t, suseRecord(t, "SUSE-SU-2026:2-1", tt.entries...)), leap)
+		if err == nil || !strings.Contains(err.Error(), "SUSE-SU-2026:2-1") || !strings.Contains(err.Error(), tt.reason) {
+			t.Errorf("%s: gave %v, want the record refused: %s", name, err, tt.reason)
+		}
 	}
 }

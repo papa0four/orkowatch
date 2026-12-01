@@ -111,9 +111,16 @@ type Dump struct {
 
 	// tracked begins the identifier of a record the distribution's tracker
 	// gives each vulnerability, and untracked is the note of a release whose
-	// kept records hold none of them: its data is the advisories alone.
+	// kept records hold none of them, or of every release of a distribution
+	// that names no tracker: its data is the advisories alone.
 	tracked   string
 	untracked string
+
+	// binaries says the distribution's records name a source package and list
+	// the binary packages built from it, each at the version its fix reaches,
+	// as SUSE's do, so the binaries are kept in its place, as rpm names the
+	// installed packages.
+	binaries bool
 
 	// marks are the words the distribution marks a package of a release
 	// with, as its records' urgency states them, that are kept, each with
@@ -213,7 +220,7 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 		return release{}, fmt.Errorf("%s is for %s hosts", d.id, d.platform)
 	}
 	rel, err := d.release(host.PlatformVersion)
-	rel.marks = d.marks
+	rel.marks, rel.binaries = d.marks, d.binaries
 	return rel, err
 }
 
@@ -390,11 +397,12 @@ func (r *reading) take(k Record, tracked string) {
 }
 
 // noteOf is the note of a release's kept records, as read: that they are
-// the advisories alone, when none is the tracker's, and what each word a
-// package is marked with means, where any is.
+// the advisories alone, when none is the tracker's or the distribution names
+// no tracker, and what each word a package is marked with means, where any
+// is.
 func (d Dump) noteOf(read reading) string {
 	var parts []string
-	if read.tracked == 0 && d.untracked != "" {
+	if d.untracked != "" && (d.tracked == "" || read.tracked == 0) {
 		parts = append(parts, d.untracked)
 	}
 	var meanings []string

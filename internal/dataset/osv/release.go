@@ -13,13 +13,15 @@ import (
 
 // release is a release of a distribution as OSV's records name it: the name
 // kept data is labeled with, which of a record's ecosystems are this
-// release's, and the words its distribution marks a package with that are
-// kept. Each distribution's release is named from the platform version its
-// hosts report, as read on a host of each on 2026-11-24.
+// release's, the words its distribution marks a package with that are kept,
+// and whether its records list the binary packages they affect. Each
+// distribution's release is named from the platform version its hosts
+// report, as read on a host of each on 2026-11-24.
 type release struct {
-	name    string
-	accepts func(ecosystem string) bool
-	marks   map[string]string
+	name     string
+	accepts  func(ecosystem string) bool
+	marks    map[string]string
+	binaries bool
 }
 
 var (
