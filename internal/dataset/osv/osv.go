@@ -396,11 +396,13 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 }
 
 // reading is what Records notes of a release's kept records as it reads
-// them: how many are the distribution's tracker's, and the words their
-// packages are marked with.
+// them: how many are the distribution's tracker's, the words their packages
+// are marked with, and how many name a source package where they list no
+// binary.
 type reading struct {
-	tracked int
-	marked  map[string]bool
+	tracked  int
+	marked   map[string]bool
+	bySource int
 }
 
 // take notes k, the tracker's when its identifier begins with tracked.
@@ -408,16 +410,22 @@ func (r *reading) take(k Record, tracked string) {
 	if strings.HasPrefix(k.ID, tracked) {
 		r.tracked++
 	}
+	bySource := false
 	for _, a := range k.Affected {
 		if a.Marked != "" {
 			r.marked[a.Marked] = true
 		}
+		bySource = bySource || a.Source
+	}
+	if bySource {
+		r.bySource++
 	}
 }
 
 // noteOf is the note of a release's kept records, as read: that they are
 // the advisories alone, when none is the tracker's or the distribution names
-// no tracker, and what each word a package is marked with means, where any
+// no tracker, how many list no binary and are matched by their source
+// package, and what each word a package is marked with means, where any
 // is.
 func (d Dump) noteOf(read reading) string {
 	var parts []string
@@ -430,6 +438,10 @@ func (d Dump) noteOf(read reading) string {
 	}
 	if len(meanings) > 0 {
 		parts = append(parts, d.markedBy+": "+strings.Join(meanings, "; "))
+	}
+	if read.bySource > 0 {
+		parts = append(parts, fmt.Sprintf("%d of the records list no binary package and are matched by the source package they name, "+
+			"each installed package built from it at its fix", read.bySource))
 	}
 	return strings.Join(parts, "; ")
 }
