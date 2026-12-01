@@ -459,7 +459,7 @@ func (c *Client) readAnswer(ctx context.Context, origin dataset.Origin, address 
 // own answer, so what the lead gathers is never a part of what the source
 // holds.
 func (c *Client) readLead(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, body io.Reader) (src Source, err error) {
-	first, _, err := readLimited(ctx, body, how.MaxBytes, place.URL, "answer")
+	first, at, err := readLimited(ctx, body, how.MaxBytes, place.URL, "answer")
 	if err != nil {
 		return Source{}, err
 	}
@@ -480,7 +480,7 @@ func (c *Client) readLead(ctx context.Context, d dataset.Dataset, origin dataset
 		}
 		return bytes.NewReader(answer), nil
 	}
-	address, err := how.Lead(bytes.NewReader(first), ask)
+	address, err := how.Lead(bytes.NewReader(first), at, ask)
 	switch {
 	case failed != nil:
 		return Source{}, failed

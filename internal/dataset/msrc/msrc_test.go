@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -110,8 +112,9 @@ func gzipped(t *testing.T, lines ...string) []byte {
 }
 
 // The guide is a dataset that keeps less than it fetches, of the host's
-// Windows as one unit of its system, fetched from the guide's count of the
-// rows of the host's product, in pages.
+// Windows as one unit of its system, fetched from the guide's first row of
+// the host's product in the order of product IDs, which leads to the pages of
+// every product of its key, up to maxProducts products' pages.
 func TestGuideStatesItself(t *testing.T) {
 	g := Guide{}
 	var _ dataset.Keeper = g
@@ -128,20 +131,21 @@ func TestGuideStatesItself(t *testing.T) {
 	}
 	o := g.Origin(client)
 	u, err := url.Parse(o.URL)
-	if err != nil || u.Host != "api.msrc.microsoft.com" || u.Path != "/sug/v2.0/en-US/affectedProduct" || o.Pages == nil || o.Index != nil || o.Pages.MaxPages != 64 {
+	if err != nil || u.Host != "api.msrc.microsoft.com" || u.Path != "/sug/v2.0/en-US/affectedProduct" || o.Pages == nil || o.Index != nil || o.Pages.MaxPages != 128 ||
+		o.Pages.Lead == nil || o.Pages.MaxAsks != 8 {
 		t.Fatalf("origin %+v, %v", o, err)
 	}
 	if _, err := o.Hosts(); err != nil {
 		t.Errorf("hosts: %v", err)
 	}
 	q := u.Query()
-	if q.Get("$filter") != "baseProductVersion eq '10.0.26300.0' and architecture eq 'x64' and not contains(product,'Server')" || q.Get("$top") != "1" || q.Get("$count") != "true" {
+	if q.Get("$filter") != "baseProductVersion eq '10.0.26300.0' and architecture eq 'x64' and not contains(product,'Server')" || q.Get("$top") != "1" || q.Get("$count") != "true" || q.Get("$orderby") != "productId" {
 		t.Errorf("the listing is %s", o.URL)
 	}
 	if !strings.Contains(o.License, "No license stated") || !strings.Contains(o.Attribution, "https://msrc.microsoft.com/update-guide") {
 		t.Errorf("terms %q, %q", o.License, o.Attribution)
 	}
-	if o.MaxBytes != 64<<20 || g.FetchMaxBytes() != 1<<30 || len(o.Elsewhere) != 1 {
+	if o.MaxBytes != 256<<20 || g.FetchMaxBytes() != 1<<30 || len(o.Elsewhere) != 1 {
 		t.Fatalf("the guide's place may hold %d of the %d the dataset may serve, with %d places elsewhere", o.MaxBytes, g.FetchMaxBytes(), len(o.Elsewhere))
 	}
 	if docs := o.Elsewhere[0]; docs.URL != "https://api.msrc.microsoft.com/cvrf/v3.0/updates" || docs.MaxBytes != 1<<30 || docs.Pages == nil ||
@@ -238,18 +242,137 @@ func TestListingGivesThePages(t *testing.T) {
 			t.Errorf("page %d is %s", i, p)
 		}
 	}
-	if pages, err := list(strings.NewReader(`{"@odata.count":64000,"value":[]}`), at); err != nil || len(pages) != 64 {
+	if pages, err := list(strings.NewReader(`{"@odata.count":128000,"value":[]}`), at); err != nil || len(pages) != 128 {
 		t.Errorf("the most rows gave %d pages, %v", len(pages), err)
 	}
 	for name, listing := range map[string]string{
 		"no rows":       `{"@odata.count":0,"value":[]}`,
 		"no count":      `{"value":[]}`,
-		"too many rows": `{"@odata.count":64001,"value":[]}`,
+		"too many rows": `{"@odata.count":128001,"value":[]}`,
 		"huge":          `{"@odata.count":4611686018427387904,"value":[]}`,
 		"not JSON":      `<html>`,
 	} {
 		if _, err := list(strings.NewReader(listing), at); err == nil {
 			t.Errorf("%s was listed", name)
+		}
+	}
+}
+
+// answerOf is the guide's answer of the first row of product id among count,
+// or of none when id is 0.
+func answerOf(count, id int) string {
+	if id == 0 {
+		return `{"@odata.count":0,"value":[]}`
+	}
+	return fmt.Sprintf(`{"@odata.count":%d,"value":[{"id":"r%d","productId":%d}]}`, count, id, id)
+}
+
+// ledBy is what the lead of p asks and gives when the guide at at names the
+// products ids in their order: the query of each answer it asks, and the
+// listing it gives.
+func ledBy(t *testing.T, p product, at *url.URL, ids []int) ([]url.Values, *url.URL) {
+	t.Helper()
+	var asked []url.Values
+	ask := func(address string) (io.Reader, error) {
+		u, err := url.Parse(address)
+		if err != nil {
+			return nil, err
+		}
+		asked = append(asked, u.Query())
+		next := 0
+		if len(asked) < len(ids) {
+			next = ids[len(asked)]
+		}
+		return strings.NewReader(answerOf(len(ids)-len(asked), next)), nil
+	}
+	listing, err := p.lead(strings.NewReader(answerOf(len(ids), ids[0])), at, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(listing)
+	if err != nil || u.Host != at.Host || u.Path != at.Path {
+		t.Fatalf("the listing is %q, %v", listing, err)
+	}
+	return asked, u
+}
+
+// The lead asks for the product above each one the guide names until none is
+// left, each ask the place's own address with the host's key and the last
+// product found, and leads to the count of every row of all of them, whatever
+// base each states. A key of one product asks once.
+func TestTheLeadNamesEveryProduct(t *testing.T) {
+	p, err := productOf(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := url.Parse(Guide{}.Origin(client).URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		ids    []int
+		filter string
+	}{
+		"one product":    {[]int{21946}, "productId eq 21946"},
+		"three products": {[]int{4393, 9316, 11738}, "productId eq 4393 or productId eq 9316 or productId eq 11738"},
+	} {
+		asked, listing := ledBy(t, p, at, tt.ids)
+		if q := listing.Query(); q.Get("$filter") != tt.filter || q.Get("$top") != "1" || q.Get("$count") != "true" || q.Get("$orderby") != "" {
+			t.Errorf("%s: the listing asks %v", name, q)
+		}
+		if len(asked) != len(tt.ids) {
+			t.Fatalf("%s: asked %d answers, want %d", name, len(asked), len(tt.ids))
+		}
+		for i, q := range asked {
+			want := p.filter() + " and productId gt " + strconv.Itoa(tt.ids[i])
+			if q.Get("$filter") != want || q.Get("$orderby") != "productId" || q.Get("$top") != "1" || q.Get("$count") != "true" {
+				t.Errorf("%s: answer %d asks %v", name, i+1, q)
+			}
+		}
+	}
+}
+
+// A key the guide names no product of, an answer out of the order of product
+// IDs, each asked answer given once and none after it, one with no count, one
+// that counts rows and gives none or a row of no product, and one that is not
+// the guide's, are refused, as is a failure asking, which the lead returns as
+// it is.
+func TestTheLeadRefuses(t *testing.T) {
+	p, err := productOf(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := url.Parse(Guide{}.Origin(client).URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := errors.New("asked too often")
+	answering := func(answer string) func(string) (io.Reader, error) {
+		asked := false
+		return func(string) (io.Reader, error) {
+			if asked {
+				return strings.NewReader(answerOf(0, 0)), nil
+			}
+			asked = true
+			return strings.NewReader(answer), nil
+		}
+	}
+	for name, tt := range map[string]struct {
+		first string
+		ask   func(string) (io.Reader, error)
+		what  string
+	}{
+		"no product":      {answerOf(0, 0), answering(answerOf(0, 0)), "names no Windows product of this host's build"},
+		"out of order":    {answerOf(2, 11931), answering(answerOf(1, 11929)), "named product 11929 after 11931"},
+		"the same again":  {answerOf(2, 11931), answering(answerOf(1, 11931)), "named product 11931 after 11931"},
+		"no count":        {`{"value":[]}`, answering(answerOf(0, 0)), "states no count of rows"},
+		"no row":          {`{"@odata.count":3,"value":[]}`, answering(answerOf(0, 0)), "counts 3 rows and gives 0"},
+		"no product ID":   {`{"@odata.count":1,"value":[{"id":"r1"}]}`, answering(answerOf(0, 0)), "row r1 names no product"},
+		"not the guide's": {`<html>`, answering(answerOf(0, 0)), "not the guide's answer"},
+		"a failed ask":    {answerOf(1, 21946), func(string) (io.Reader, error) { return nil, failed }, failed.Error()},
+	} {
+		if _, err := p.lead(strings.NewReader(tt.first), at, tt.ask); err == nil || !strings.Contains(err.Error(), tt.what) {
+			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)
 		}
 	}
 }

@@ -299,6 +299,53 @@ func TestTheWindowsDatasetFallsBackToTheDocuments(t *testing.T) {
 	o.triedOnly(t, "/sug", before, waited)
 }
 
+// The Windows dataset's own origin is led from the guide's first row of the
+// host's key to the count of every row of the products it names, asking the
+// test server where the guide's place was moved, and the pages are those of
+// that count; the source is still the guide's place.
+func TestTheWindowsDatasetIsLedToEveryProduct(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64",
+		AdditionalInfo: map[string]string{osfingerprint.InstallationType: "Client"}}
+	var filters []string
+	o := serve(t, map[string]http.HandlerFunc{
+		"/sug": func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			filter := q.Get("$filter")
+			answer := ""
+			switch {
+			case q.Get("$skip") != "":
+				answer = `{"@odata.count":1500,"value":[]}`
+			case strings.HasPrefix(filter, "productId eq "):
+				answer = `{"@odata.count":1500,"value":[]}`
+			case strings.HasSuffix(filter, " and productId gt 21946"):
+				answer = `{"@odata.count":0,"value":[]}`
+			default:
+				answer = `{"@odata.count":1,"value":[{"id":"r1","productId":21946}]}`
+			}
+			filters = append(filters, filter)
+			send(t, answer, true)(w, r)
+		},
+	})
+	from := msrc.Guide{}.Origin(host)
+	from.URL = strings.Replace(from.URL, "https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct", o.URL+"/sug", 1)
+	src, err := o.client.Locate(context.Background(), redirectedGuide{from: from}, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.URL != from.URL || len(src.Pages) != 2 {
+		t.Fatalf("located %+v", src)
+	}
+	for i, page := range src.Pages {
+		u, err := url.Parse(page)
+		if err != nil || u.Host != strings.TrimPrefix(o.URL, "https://") || u.Query().Get("$filter") != "productId eq 21946" || u.Query().Get("$skip") != []string{"0", "1000"}[i] {
+			t.Errorf("page %d is %q, %v", i, page, err)
+		}
+	}
+	if len(filters) != 3 || !strings.HasSuffix(filters[1], " and productId gt 21946") || filters[2] != "productId eq 21946" {
+		t.Errorf("asked %q", filters)
+	}
+}
+
 // triedOnly checks the requests the origin received since its first before
 // and the waits the client made since its first waited: all were of path, and
 // each try after the first followed a wait within the bound backoff sets for
@@ -1237,12 +1284,13 @@ func TestGateRefuses(t *testing.T) {
 	}
 }
 
-// chain is a lead that reads a key from the place's answer, asks next/<key>
-// of base for each key after it until one answers nothing, and names the
-// listing lists/<every key, joined by dashes> of base, as a source asked by
-// a version names every product whose rows are then asked for by its key.
-func chain(base string) func(io.Reader, func(string) (io.Reader, error)) (string, error) {
-	return func(answer io.Reader, ask func(string) (io.Reader, error)) (string, error) {
+// chain is a lead that reads a key from the place's answer, asks /next/<key>
+// of the place's host for each key after it until one answers nothing, and
+// names the listing /lists/<every key, joined by dashes>, as a source asked
+// by a version names every product whose rows are then asked for by its key.
+func chain() func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
+	return func(answer io.Reader, at *url.URL, ask func(string) (io.Reader, error)) (string, error) {
+		base := at.Scheme + "://" + at.Host
 		key, err := io.ReadAll(answer)
 		if err != nil {
 			return "", err
@@ -1269,7 +1317,7 @@ func chain(base string) func(io.Reader, func(string) (io.Reader, error)) (string
 // to its listing, the lead asking up to maxAsks answers.
 func (o *origin) led(maxAsks int) datasettest.Dataset {
 	d := o.paged("/first", 10)
-	d.From.Pages.Lead, d.From.Pages.MaxAsks = chain(o.URL), maxAsks
+	d.From.Pages.Lead, d.From.Pages.MaxAsks = chain(), maxAsks
 	return d
 }
 
@@ -1314,8 +1362,8 @@ func TestALeadFindsTheListing(t *testing.T) {
 
 // askOnce is a lead that asks address and names the listing lists/a of
 // base, failing as the ask fails.
-func askOnce(base, address string) func(io.Reader, func(string) (io.Reader, error)) (string, error) {
-	return func(_ io.Reader, ask func(string) (io.Reader, error)) (string, error) {
+func askOnce(base, address string) func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
+	return func(_ io.Reader, _ *url.URL, ask func(string) (io.Reader, error)) (string, error) {
 		_, err := ask(address)
 		return base + "/lists/a", err
 	}
@@ -1323,8 +1371,8 @@ func askOnce(base, address string) func(io.Reader, func(string) (io.Reader, erro
 
 // ignoring is a lead that asks each address, logs how each ask failed and
 // sets it aside, and names the listing lists/a of base.
-func ignoring(t *testing.T, base string, addresses ...string) func(io.Reader, func(string) (io.Reader, error)) (string, error) {
-	return func(_ io.Reader, ask func(string) (io.Reader, error)) (string, error) {
+func ignoring(t *testing.T, base string, addresses ...string) func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
+	return func(_ io.Reader, _ *url.URL, ask func(string) (io.Reader, error)) (string, error) {
 		for _, address := range addresses {
 			if _, err := ask(address); err != nil {
 				t.Logf("the lead sets aside %v", err)
@@ -1350,18 +1398,20 @@ func TestALeadRefuses(t *testing.T) {
 		"/forbidden": status(http.StatusForbidden),
 		"/lists/":    send(t, "p/1", true),
 	})
-	refuse := func(io.Reader, func(string) (io.Reader, error)) (string, error) { return "", errors.New("no key") }
-	away := func(io.Reader, func(string) (io.Reader, error)) (string, error) {
+	refuse := func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
+		return "", errors.New("no key")
+	}
+	away := func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error) {
 		return "https://elsewhere.example/lists/a", nil
 	}
 	for name, tt := range map[string]struct {
-		lead    func(io.Reader, func(string) (io.Reader, error)) (string, error)
+		lead    func(io.Reader, *url.URL, func(string) (io.Reader, error)) (string, error)
 		maxAsks int
 		place   string
 		what    string
 	}{
-		"past its asks":         {chain(o.URL), 1, "/first", "asks for more than the 1 answers wanted may"},
-		"a big first answer":    {chain(o.URL), 2, "/big", "the answer at " + o.URL + "/big is more than the 1024 bytes it may hold"},
+		"past its asks":         {chain(), 1, "/first", "asks for more than the 1 answers wanted may"},
+		"a big first answer":    {chain(), 2, "/big", "the answer at " + o.URL + "/big is more than the 1024 bytes it may hold"},
 		"a big asked answer":    {askOnce(o.URL, o.URL+"/big"), 2, "/first", "the answer at " + o.URL + "/big is more than the 1024 bytes it may hold"},
 		"asked off the hosts":   {askOnce(o.URL, "https://elsewhere.example/next/a"), 2, "/first", "elsewhere.example is not a host this dataset is fetched from"},
 		"led off the hosts":     {away, 2, "/first", "elsewhere.example is not a host this dataset is fetched from"},
@@ -1382,7 +1432,7 @@ func TestALeadRefuses(t *testing.T) {
 		}
 	}
 	for name, pages := range map[string]*dataset.Pages{
-		"fewer than none": {MaxBytes: 1 << 10, MaxPages: 10, List: lineListing, Lead: chain(o.URL), MaxAsks: -1},
+		"fewer than none": {MaxBytes: 1 << 10, MaxPages: 10, List: lineListing, Lead: chain(), MaxAsks: -1},
 		"with no lead":    {MaxBytes: 1 << 10, MaxPages: 10, List: lineListing, MaxAsks: 1},
 	} {
 		before := len(o.received())
@@ -1431,7 +1481,7 @@ func TestALeadIsTriedAgainWhole(t *testing.T) {
 	}
 
 	d := o.paged("/gone", 10)
-	d.From.Pages.Lead, d.From.Pages.MaxAsks = chain(o.URL), 2
+	d.From.Pages.Lead, d.From.Pages.MaxAsks = chain(), 2
 	d.From.Elsewhere = []dataset.Place{{URL: o.URL + "/docs", Standing: "from the documents", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 1, List: commaListing}}}
 	if src, err := o.client.Locate(context.Background(), d, nil); err != nil || src.URL != o.URL+"/docs" || src.Standing != "from the documents" || !slices.Equal(src.Pages, []string{o.URL + "/d/1"}) {
 		t.Errorf("a lead that asked for an answer held nowhere located %+v, %v, want the next place", src, err)
@@ -1445,7 +1495,7 @@ func TestLocateTimeout(t *testing.T) {
 	plain := dataset.Origin{URL: "https://example.com/data"}
 	paged := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing}
 	gated := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing, Gate: &dataset.Gate{}}
-	led := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing, Gate: &dataset.Gate{}, Lead: chain(""), MaxAsks: 8}
+	led := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing, Gate: &dataset.Gate{}, Lead: chain(), MaxAsks: 8}
 	for name, tt := range map[string]struct {
 		origin  dataset.Origin
 		answers time.Duration
