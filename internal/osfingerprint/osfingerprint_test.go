@@ -3,8 +3,10 @@
 package osfingerprint
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -129,10 +131,33 @@ func kernelsHeld() *Kernels {
 	}}
 }
 
-// A system states the package that installs the kernel it runs and each one
-// that installs another, or why it names none: the packages were not read, or
-// none installs the running kernel, as in a container. One whose kernel
-// packages were not collected states nothing of them.
+// A system's view counts the packages that install a kernel it does not run,
+// and the structured reports carry the count where there is one.
+func TestSystemCountsItsKernelsNotRunning(t *testing.T) {
+	for name, c := range map[string]struct {
+		kernels *Kernels
+		want    int
+	}{
+		"not collected":                     {nil, 0},
+		"not read":                          {&Kernels{NotRead: "dpkg-query: not found"}, 0},
+		"none installs the running kernel":  {&Kernels{}, 0},
+		"the running kernel and two others": {kernelsHeld(), 2},
+	} {
+		host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Kernels: c.kernels}
+		v := host.View()
+		encoded, err := json.Marshal(v)
+		stated := bytes.Contains(encoded, []byte(`"kernels_not_running":`+strconv.Itoa(c.want)))
+		if err != nil || v.NotRunning != c.want || stated != (c.want > 0) {
+			t.Errorf("%s: the view counts %d, want %d, and its JSON is %s, %v", name, v.NotRunning, c.want, encoded, err)
+		}
+	}
+}
+
+// A system states the package that installs the kernel it runs, how many
+// install another, and each of those, or why it names none: the packages
+// were not read, or none installs the running kernel, as in a container. One
+// whose kernel packages were not collected states nothing of them. The count
+// is stated as none where the packages were read and none installs another.
 func TestSystemStatesItsKernelPackages(t *testing.T) {
 	for name, c := range map[string]struct {
 		kernels    *Kernels
@@ -158,8 +183,8 @@ func TestSystemStatesItsKernelPackages(t *testing.T) {
 		if c.pkg != "" {
 			want += "Kernel package: " + c.pkg + "\n"
 		}
-		for _, kernel := range c.notRunning {
-			want += "Kernel installed, not running: " + kernel + "\n"
+		if c.kernels != nil && c.kernels.NotRead == "" {
+			want += "Kernels installed, not running: " + strconv.Itoa(len(c.notRunning)) + "\n"
 		}
 		var b strings.Builder
 		if err := WriteText(&b, host); err != nil || !strings.Contains(b.String(), want) {

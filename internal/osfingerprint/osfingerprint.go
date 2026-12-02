@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/shirou/gopsutil/v4/host"
@@ -93,7 +94,11 @@ type (
 		Architecture    string            `json:"architecture" yaml:"architecture"`
 		Target          string            `json:"target,omitempty" yaml:"target,omitempty"`
 		AdditionalInfo  map[string]string `json:"additional_info,omitempty" yaml:"additional_info,omitempty"`
-		Kernels         *Kernels          `json:"kernels,omitempty" yaml:"kernels,omitempty"`
+
+		// NotRunning is how many of Kernels' packages install a kernel the
+		// host does not run, as View counts them.
+		NotRunning int      `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
+		Kernels    *Kernels `json:"kernels,omitempty" yaml:"kernels,omitempty"`
 	}
 
 	// Kernels is the installed packages that install a Linux kernel, the
@@ -240,6 +245,9 @@ func WriteViewText(w io.Writer, v SystemView) error {
 	lines = append(lines, line{"Version", v.PlatformVersion})
 	stated("Kernel", v.KernelVersion)
 	stated("Kernel package", v.KernelPackage())
+	if kernels, read := v.KernelsNotRunning(), v.Kernels != nil && v.Kernels.NotRead == ""; read {
+		lines = append(lines, line{"Kernels installed, not running", strconv.Itoa(len(kernels))})
+	}
 	for _, kernel := range v.KernelsNotRunning() {
 		lines = append(lines, line{"Kernel installed, not running", kernel})
 	}
@@ -270,7 +278,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 // The omitempty tags on Platform and KernelVersion turn the methods' empty
 // return into an omitted field, matching WriteText skipping those lines.
 func (o *OSInfo) View() SystemView {
-	return SystemView{
+	v := SystemView{
 		OS:              o.OS,
 		Hostname:        o.Hostname,
 		Platform:        o.DistinctPlatform(),
@@ -281,6 +289,8 @@ func (o *OSInfo) View() SystemView {
 		AdditionalInfo:  o.AdditionalInfo,
 		Kernels:         o.Kernels,
 	}
+	v.NotRunning = len(v.KernelsNotRunning())
+	return v
 }
 
 // Host is the identity v projects, read back as View collapsed it: Platform

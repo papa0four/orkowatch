@@ -276,7 +276,10 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	add("version", system.PlatformVersion)
 	add("kernel", system.KernelVersion)
 	add("kernel package", system.KernelPackage())
-	add("kernels installed, not running", strings.Join(system.KernelsNotRunning(), "\n"))
+	if system.Kernels != nil && system.Kernels.NotRead == "" {
+		kernels := system.KernelsNotRunning()
+		add("kernels installed, not running", strings.Join(append([]string{strconv.Itoa(len(kernels))}, kernels...), "\n"))
+	}
 	add("kernel awaiting a restart", system.KernelAwaitingRestart())
 	add("architecture", system.Architecture)
 	add("target", system.Target)
