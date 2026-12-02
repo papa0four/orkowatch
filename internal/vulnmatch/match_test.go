@@ -1197,3 +1197,74 @@ func TestKernelsNotRunning(t *testing.T) {
 		t.Errorf("with no running kernel known, got %+v, counts %+v; want none marked", v.Packages, v.Counts)
 	}
 }
+
+// A running kernel older than one installed beside it names the newest above
+// it under its name, with the running kernel's vulnerabilities that one does
+// not have: a fix the newer kernel has reached, and not a vulnerability both
+// are in, nor one whose pair with the newer was not matched. An older kernel
+// installed is no newer one, a running kernel that is the newest has none,
+// and one not judged says only that the newer is installed.
+func TestNewerKernel(t *testing.T) {
+	kernel := func(version string) softwarelist.SoftwareEntry {
+		return softwarelist.SoftwareEntry{Name: "kernel-core", Version: version, Manager: softwarelist.ManagerRPM, Architecture: "x86_64", Source: "kernel", Kernel: version + ".x86_64"}
+	}
+	running, newer, older := kernel("6.19.10-300.fc44"), kernel("7.3.6-200.fc44"), kernel("6.18.5-200.fc44")
+	entries := []softwarelist.SoftwareEntry{running, newer, older}
+	fixed := record("CVE-2026-10", []string{"CVE-2026-10"}, "kernel-core", events("introduced", vulnrecord.First, "fixed", "7.0.0-1.fc44"))
+	both := record("CVE-2026-11", []string{"CVE-2026-11"}, "kernel-core", events("introduced", vulnrecord.First))
+
+	v := matchedWith(t, softwarelist.ManagerRPM, entries, []softwarelist.SoftwareEntry{running}, fixed, both)
+	want := &NewerKernel{Installed: "7.3.6-200.fc44", Fixed: []string{"CVE-2026-10"}}
+	if len(v.Systems) != 1 || v.Systems[0].Newer == nil || v.Systems[0].Newer.Installed != want.Installed || !slices.Equal(v.Systems[0].Newer.Fixed, want.Fixed) {
+		t.Fatalf("systems %+v; want the newer %+v", v.Systems, want)
+	}
+	if got := NewerFound(v.Systems[0]); got != "kernel-core 7.3.6-200.fc44 is installed and not running, and fixes 1 of the running kernel's vulnerabilities: CVE-2026-10" {
+		t.Errorf("NewerFound() = %q", got)
+	}
+	system := v.Packages[slices.IndexFunc(v.Packages, func(p PackageMatches) bool { return p.System })]
+	if _, ok := v.FixedByNewer(system, "CVE-2026-10"); !ok {
+		t.Error("the fix the newer kernel has reached is not fixed by it")
+	}
+	if _, ok := v.FixedByNewer(system, "CVE-2026-11"); ok {
+		t.Error("a vulnerability both kernels are in is fixed by the newer")
+	}
+	var text strings.Builder
+	if err := WriteText(&text, v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "\n  kernel-core 7.3.6-200.fc44 is installed and not running, and fixes 1") {
+		t.Errorf("the text does not state the newer kernel under the system:\n%s", text.String())
+	}
+
+	if v := matchedWith(t, softwarelist.ManagerRPM, entries, []softwarelist.SoftwareEntry{running}, both); NewerFound(v.Systems[0]) != "kernel-core 7.3.6-200.fc44 is installed and not running, and fixes none of the running kernel's vulnerabilities" {
+		t.Errorf("a newer kernel that fixes nothing: %q", NewerFound(v.Systems[0]))
+	}
+	if v := matchedWith(t, softwarelist.ManagerRPM, entries, []softwarelist.SoftwareEntry{newer}, fixed, both); v.Systems[0].Newer != nil || NewerFound(v.Systems[0]) != "" {
+		t.Errorf("the newest kernel running has a newer: %+v", v.Systems[0].Newer)
+	}
+	if v := matchedWith(t, softwarelist.ManagerRPM, []softwarelist.SoftwareEntry{running, older}, []softwarelist.SoftwareEntry{running}, fixed); v.Systems[0].Newer != nil {
+		t.Errorf("an older kernel installed is a newer: %+v", v.Systems[0].Newer)
+	}
+	if v := matchedWith(t, softwarelist.ManagerRPM, entries, []softwarelist.SoftwareEntry{running}); NewerFound(v.Systems[0]) != "kernel-core 7.3.6-200.fc44 is installed and not running" {
+		t.Errorf("a running kernel not judged: %q", NewerFound(v.Systems[0]))
+	}
+
+	// Debian's linux-libc-dev is built from the kernel's source and installs
+	// no kernel, so at a higher version it is no newer kernel.
+	image := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"}
+	headers := softwarelist.SoftwareEntry{Name: "linux-libc-dev", Version: "6.1.200-1", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "6.1.200-1"}
+	if v := matchedWith(t, softwarelist.ManagerDpkg, []softwarelist.SoftwareEntry{image, headers}, []softwarelist.SoftwareEntry{image}); v.Systems[0].Newer != nil {
+		t.Errorf("a package of the kernel's source that installs no kernel is a newer kernel: %+v", v.Systems[0].Newer)
+	}
+
+	m, err := New(softwarelist.ManagerRPM, vulnrecord.FixClears, entries, []softwarelist.SoftwareEntry{running})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := m.unit(pairKey{name: "kernel-core", version: running.Version, system: true})
+	affected := map[unitKey]*PackageMatches{{name: "kernel-core", version: running.Version, system: true}: {Vulnerabilities: []Vulnerability{{ID: "CVE-2026-10"}}}}
+	unknown := []NotMatched{{ID: "CVE-2026-10", Package: "kernel-core", Installed: newer.Version, Reason: "the versions cannot be compared"}}
+	if got := m.newerKernel(u, affected, unknown); got == nil || len(got.Fixed) != 0 {
+		t.Errorf("a vulnerability not matched in the newer kernel is fixed by it: %+v", got)
+	}
+}

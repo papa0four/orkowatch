@@ -308,6 +308,7 @@ func (m *Matcher) Result() View {
 		slices.SortFunc(pkg.Vulnerabilities, vulnerabilityOrder)
 		v.Packages = append(v.Packages, *pkg)
 	}
+	m.markNewer(&v, affected)
 	slices.SortFunc(v.Packages, func(a, b PackageMatches) int {
 		return cmp.Or(systemFirst(a.System, b.System), strings.Compare(a.Package, b.Package), strings.Compare(a.Installed, b.Installed))
 	})
@@ -378,6 +379,72 @@ func (m *Matcher) packageOf(affected map[unitKey]*PackageMatches, key pairKey) *
 		affected[k] = pkg
 	}
 	return pkg
+}
+
+// markNewer sets on each running kernel among v's units of the system the
+// kernel installed above it, from affected, each unit's vulnerabilities.
+func (m *Matcher) markNewer(v *View, affected map[unitKey]*PackageMatches) {
+	for i, s := range v.Systems {
+		if u := m.unit(pairKey{name: s.Name, version: s.Installed, system: true}); u != nil && u.kernel != "" {
+			v.Systems[i].Newer = m.newerKernel(u, affected, v.NotMatched)
+		}
+	}
+}
+
+// newestAbove is the newest kernel package installed under u's name, u
+// itself when none is above it. A kernel whose version cannot be ordered
+// against the newest found is passed over.
+func (m *Matcher) newestAbove(u *unit) *unit {
+	newest := u
+	for _, c := range m.installed[u.name] {
+		if c.system || c.kernel == "" {
+			continue
+		}
+		if at, err := order(c.version, newest.version, m.compare); err == nil && at > 0 {
+			newest = c
+		}
+	}
+	return newest
+}
+
+// idsOf is the identifiers of pkg's vulnerabilities, none when pkg is nil.
+func idsOf(pkg *PackageMatches) map[string]bool {
+	ids := map[string]bool{}
+	if pkg != nil {
+		for _, found := range pkg.Vulnerabilities {
+			ids[found.ID] = true
+		}
+	}
+	return ids
+}
+
+// newerKernel is the newest kernel installed beside u, the running kernel,
+// under its name and above its version in the manager's order, with the
+// vulnerabilities of u that kernel does not have, in the order u lists them;
+// or nil when none is installed above it. A kernel whose version cannot be
+// ordered against u's is passed over, since it cannot be said to be newer,
+// and a vulnerability whose pair with the newer kernel was not matched is not
+// counted as fixed, since what it is there is not known.
+func (m *Matcher) newerKernel(u *unit, affected map[unitKey]*PackageMatches, notMatched []NotMatched) *NewerKernel {
+	newest := m.newestAbove(u)
+	if newest == u {
+		return nil
+	}
+	has := idsOf(affected[unitKey{name: newest.name, version: newest.version}])
+	for _, n := range notMatched {
+		if !n.System && n.Package == newest.name && n.Installed == newest.version {
+			has[n.ID] = true
+		}
+	}
+	fixed := []string{}
+	if pkg := affected[unitKey{name: u.name, version: u.version, system: true}]; pkg != nil {
+		for _, found := range pkg.Vulnerabilities {
+			if !has[found.ID] {
+				fixed = append(fixed, found.ID)
+			}
+		}
+	}
+	return &NewerKernel{Installed: newest.version, Fixed: fixed}
 }
 
 // notRunning reports whether u is a kernel installed and not running: a

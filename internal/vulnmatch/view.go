@@ -134,6 +134,18 @@ type System struct {
 	// Kernel is the release, as uname -r names it, of the running kernel
 	// the unit is, when it is one.
 	Kernel string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
+
+	// Newer is the newest kernel installed beside the running one, under
+	// the same records' name and above its version, when one is.
+	Newer *NewerKernel `json:"newer_installed,omitempty" yaml:"newer_installed,omitempty"`
+}
+
+// NewerKernel is a kernel installed above the running one and not running:
+// its version, as the records name it, and the running kernel's
+// vulnerabilities it does not have, which a restart into it clears.
+type NewerKernel struct {
+	Installed string   `json:"installed" yaml:"installed"`
+	Fixed     []string `json:"fixed" yaml:"fixed"`
 }
 
 // Label is s as every view names it: its name, and the version installed
@@ -393,6 +405,9 @@ func WriteText(w io.Writer, v View) error {
 	}
 	for _, s := range v.Systems {
 		ew.Printf("%s\n", render.HostText("The system, "+s.Label()+": "+v.SystemFound(s)))
+		if newer := NewerFound(s); newer != "" {
+			ew.Printf("  %s\n", render.HostText(newer))
+		}
 	}
 	c := v.Counts
 	if c.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
@@ -441,6 +456,35 @@ func (v View) SystemFound(s System) string {
 		}
 	}
 	return "no vulnerability matched; this does not say it has none"
+}
+
+// NewerFound is what every view states of the kernel installed above s, the
+// running kernel, or nothing when none is: that it is installed and not
+// running, and, for a running kernel that was judged, which of its
+// vulnerabilities the newer one fixes.
+func NewerFound(s System) string {
+	if s.Newer == nil {
+		return ""
+	}
+	said := s.Name + " " + s.Newer.Installed + " is installed and not running"
+	switch {
+	case s.NotJudged != "":
+		return said
+	case len(s.Newer.Fixed) == 0:
+		return said + ", and fixes none of the running kernel's vulnerabilities"
+	}
+	return fmt.Sprintf("%s, and fixes %d of the running kernel's vulnerabilities: %s", said, len(s.Newer.Fixed), strings.Join(s.Newer.Fixed, ", "))
+}
+
+// FixedByNewer is the unit of the host's system whose running kernel pkg is,
+// when a kernel installed above it fixes the vulnerability id.
+func (v View) FixedByNewer(pkg PackageMatches, id string) (System, bool) {
+	for _, s := range v.Systems {
+		if pkg.System && s.Newer != nil && s.Name == pkg.Package && s.Installed == pkg.Installed && slices.Contains(s.Newer.Fixed, id) {
+			return s, true
+		}
+	}
+	return System{}, false
 }
 
 // UnitOf is the unit of v that e, an installed package, is part of: the name

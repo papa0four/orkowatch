@@ -398,3 +398,24 @@ func TestVulnerabilitiesTabKernelNotRunning(t *testing.T) {
 		}
 	}
 }
+
+// A vulnerability of the running kernel that a kernel installed above it
+// fixes says so in its record; one the newer kernel does not fix, and one of
+// a package, do not.
+func TestVulnerabilitiesTabFixedByNewerKernel(t *testing.T) {
+	v := matchedView()
+	v.Systems = []vulnmatch.System{{Name: "kernel-core", Installed: "6.19.10-300.fc44", Newer: &vulnmatch.NewerKernel{Installed: "7.3.6-200.fc44", Fixed: []string{"CVE-2026-10"}}}}
+	v.Packages = append(v.Packages, vulnmatch.PackageMatches{Package: "kernel-core", Installed: "6.19.10-300.fc44", System: true, Vulnerabilities: []vulnmatch.Vulnerability{
+		{ID: "CVE-2026-10", Status: vulnmatch.StatusFixAvailable, Fixed: "7.0.0-1.fc44", Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"FEDORA-2026-1"}},
+		{ID: "CVE-2026-11", Status: vulnmatch.StatusUnfixed, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"FEDORA-2026-2"}},
+	}})
+	for _, r := range vulnerabilitiesTab(v).Records {
+		want := ""
+		if strings.HasPrefix(r.Title, "CVE-2026-10") {
+			want = "kernel-core 7.3.6-200.fc44, not running"
+		}
+		if got := field(r, "fixed in the kernel installed"); got != want {
+			t.Errorf("%s: %q, want %q", r.Title, got, want)
+		}
+	}
+}

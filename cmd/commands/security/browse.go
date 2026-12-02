@@ -290,6 +290,7 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	if vulns != nil {
 		for _, s := range vulns.Systems {
 			add("vulnerabilities", s.Label()+": "+vulns.SystemFound(s))
+			add("newer kernel", vulnmatch.NewerFound(s))
 		}
 	}
 	return tui.Tab{ID: tui.TabSystem, Name: "System", Records: []tui.Record{{

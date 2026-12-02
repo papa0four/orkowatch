@@ -223,12 +223,7 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 	fields = append(fields,
 		tui.SummaryLine{Label: "installed", Value: safeLines(pkg.Installed)},
 		tui.SummaryLine{Label: "status", Value: found.Status})
-	if found.Fixed != "" {
-		fields = append(fields, tui.SummaryLine{Label: "fixed in", Value: safeLines(found.Fixed)})
-	}
-	if products := found.FixedFor(); len(products) > 0 {
-		fields = append(fields, tui.SummaryLine{Label: "fix published for", Value: safeLines(strings.Join(products, "\n"))})
-	}
+	fields = append(fields, fixFields(pkg, found, data.view)...)
 	fields = append(fields, tui.SummaryLine{Label: "severity", Value: safeLines(severityText(found.Severity)), Tone: tone.ForSeverity(found.Severity.Level)})
 	if len(found.Scores) > 0 {
 		scores := make([]string, 0, len(found.Scores))
@@ -271,6 +266,23 @@ func unitLabel(system bool) string {
 		return "system"
 	}
 	return "package"
+}
+
+// fixFields are the fields that say where found, a vulnerability of pkg, is
+// fixed: the version, the products the fix is published for, and the kernel
+// installed above the running one that fixes it, each where there is one.
+func fixFields(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability, v vulnmatch.View) []tui.SummaryLine {
+	var fields []tui.SummaryLine
+	if found.Fixed != "" {
+		fields = append(fields, tui.SummaryLine{Label: "fixed in", Value: safeLines(found.Fixed)})
+	}
+	if products := found.FixedFor(); len(products) > 0 {
+		fields = append(fields, tui.SummaryLine{Label: "fix published for", Value: safeLines(strings.Join(products, "\n"))})
+	}
+	if s, ok := v.FixedByNewer(pkg, found.ID); ok {
+		fields = append(fields, tui.SummaryLine{Label: "fixed in the kernel installed", Value: safeLines(s.Name + " " + s.Newer.Installed + ", not running")})
+	}
+	return fields
 }
 
 // severityText is a severity with what it rests on: the source's label and
