@@ -87,8 +87,18 @@ func (m inventoryMatching) run(ctx context.Context, data *held.Run, what judged)
 // match is run of a host it has, whose datasets what is matched against:
 // what's own system on a live run, and this host when a saved report is
 // matched again here, on a host of its release, judging the system the
-// report names.
+// report names. A match of an inventory of applications no dataset covers
+// names the system they are of, whether or not it was made.
 func (m inventoryMatching) match(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, what judged) *vulnmatch.View {
+	v := m.judge(ctx, data, host, what)
+	if what.inventoried {
+		v.Applications = applications[host.OS]
+	}
+	return v
+}
+
+// judge is the match of what against host's datasets, or why none is made.
+func (m inventoryMatching) judge(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, what judged) *vulnmatch.View {
 	if why := m.nothingToJudge(host, what); why != "" {
 		return notDone("", why)
 	}

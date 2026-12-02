@@ -43,40 +43,42 @@ func windowsMatch(found bool) (softwarelist.SoftwareView, vulnmatch.View) {
 	return apps, v
 }
 
-// A unit of the host's system a match judged is a record of its own before
-// the packages, which falls under affected when anything was found in it, so
-// the switch between all and the affected shows it, and says so when nothing
-// was; an application no dataset covers, even one named as the system is,
-// falls under no option and is not joined to the system's match; and a match
-// that judged no system adds no record.
-func TestSoftwareTabSystem(t *testing.T) {
-	apps, v := windowsMatch(true)
-	tab := softwareTab(apps, &v)
-	if len(tab.Records) != 3 {
-		t.Fatalf("records %+v", tab.Records)
-	}
-	system := tab.Records[0]
-	if system.Title != "Microsoft Windows 11 Home" || system.Subtitle.String() != "10.0.26300.10075  1 with no fixed version stated; worst Important" ||
-		!slices.Equal(system.Filters[0], []string{"affected"}) || field(system, "system") != "Microsoft Windows 11 Home" || field(system, "installed") != "10.0.26300.10075" ||
-		field(system, "matched against msrc-windows, 10.0.26300 x64 client, data of 2026-11-10, current") != "CVE-2026-1  no fixed version stated  Important  KB5132043" {
-		t.Errorf("the system is %q under %q, %+v", system.Subtitle.String(), system.Filters, system.Fields)
-	}
-	for _, app := range tab.Records[1:] {
-		if app.Filters[0] != nil || field(app, "vulnerabilities") != "" {
-			t.Errorf("the application %s is under %q with %+v", app.Title, app.Filters, app.Fields)
+// A unit of the host's system has no record in the Software tab, whatever
+// was found in it, and a tab no package of which was matched has no filter
+// and no switch. An application of a system whose applications no dataset
+// covers says so, even one named as the system is, in a match that was made
+// of the system and in one that was not made; a tab of matched packages keeps
+// its filter and its switch.
+func TestSoftwareTabApplications(t *testing.T) {
+	const note = "not matched: no dataset covers Windows applications"
+	for _, found := range []bool{true, false} {
+		apps, v := windowsMatch(found)
+		v.Applications = "Windows"
+		tab := softwareTab(apps, &v)
+		if len(tab.Records) != len(apps.Packages) || len(tab.Filters) != 0 || tab.Switch.Key != "" {
+			t.Fatalf("found %v: records %+v, filters %+v, switch %+v", found, tab.Records, tab.Filters, tab.Switch)
+		}
+		for _, app := range tab.Records {
+			if len(app.Filters) != 0 || field(app, "vulnerabilities") != note || field(app, "system") != "" {
+				t.Errorf("found %v: the application %s is under %q with %+v", found, app.Title, app.Filters, app.Fields)
+			}
 		}
 	}
 
-	apps, v = windowsMatch(false)
-	if system := softwareTab(apps, &v).Records[0]; system.Filters[0] != nil || system.Subtitle.String() != "10.0.26300.10075" ||
-		field(system, "vulnerabilities") != "none matched; this does not say the system has none" {
-		t.Errorf("a system nothing was found in is %q under %q, %+v", system.Subtitle.String(), system.Filters, system.Fields)
+	apps, _ := windowsMatch(false)
+	notMade := vulnmatch.View{Use: dataset.Use{NotDone: "no dataset owatch knows covers the applications installed on Windows."}, Applications: "Windows"}
+	for _, app := range softwareTab(apps, &notMade).Records {
+		if got := field(app, "vulnerabilities"); got != note {
+			t.Errorf("with no match made the application %s says %q", app.Title, got)
+		}
 	}
 
 	linux := matchedView()
 	linux.Order = "dpkg"
-	if got := len(softwareTab(inventory(), &linux).Records); got != len(inventory().Packages) {
-		t.Errorf("a match of no system gives %d records for %d packages", got, len(inventory().Packages))
+	linux.Systems = []vulnmatch.System{{Name: "linux", Installed: "7.0.0-44.44", Kernel: "7.0.0-44-generic", Running: true}}
+	tab := softwareTab(inventory(), &linux)
+	if len(tab.Records) != len(inventory().Packages) || len(tab.Filters) != 1 || tab.Switch.Key != "a" {
+		t.Errorf("a match of packages and a system gives %d records for %d packages, filters %+v, switch %+v", len(tab.Records), len(inventory().Packages), tab.Filters, tab.Switch)
 	}
 }
 
@@ -88,7 +90,7 @@ func TestSoftwareTabPackageOfTheSystem(t *testing.T) {
 	older := softwarelist.SoftwareEntry{Name: "linux-modules-7.0.0-43-generic", Version: "7.0.0-43.43", Manager: "dpkg", Source: "linux", SourceVersion: "7.0.0-43.43"}
 	inventory := softwarelist.View([]softwarelist.SoftwareEntry{modules, older})
 	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu", Version: "Ubuntu:26.04:LTS", DataDate: "2026-12-01", State: dataset.StateCurrent}},
-		Order: "dpkg", Systems: []vulnmatch.System{{Name: "linux", Installed: "7.0.0-44.44"}}, Packages: []vulnmatch.PackageMatches{
+		Order: "dpkg", Counts: vulnmatch.Counts{Packages: 1}, Systems: []vulnmatch.System{{Name: "linux", Installed: "7.0.0-44.44"}}, Packages: []vulnmatch.PackageMatches{
 			{Package: "linux", Installed: "7.0.0-44.44", System: true, Vulnerabilities: []vulnmatch.Vulnerability{
 				{ID: "CVE-2026-4", Status: vulnmatch.StatusFixAvailable, Fixed: "7.0.0-45.45", Severity: vulnmatch.Severity{Label: "high", Level: vulnmatch.LevelHigh}, Records: []string{"UBUNTU-CVE-2026-4"}},
 			}},
@@ -107,9 +109,9 @@ func TestSoftwareTabPackageOfTheSystem(t *testing.T) {
 	}
 }
 
-// A unit of the system not judged, and a package part of it, each say why
-// and fall under no option of the filter; a package of its own is joined to
-// its own match.
+// A package part of a unit of the system not judged says why and falls under
+// no option of the filter, and the unit itself has no record; a package of
+// its own is joined to its own match.
 func TestSoftwareTabSystemNotJudged(t *testing.T) {
 	kernel := softwarelist.SoftwareEntry{Name: "linux-virt", Version: "6.18.60-r0", Manager: "apk", Source: "linux-lts", Kernel: "6.18.60-0-virt"}
 	busybox := softwarelist.SoftwareEntry{Name: "busybox", Version: "1.37.0-r30", Manager: "apk", Source: "busybox"}
@@ -117,13 +119,14 @@ func TestSoftwareTabSystemNotJudged(t *testing.T) {
 		Order: "apk", Systems: []vulnmatch.System{
 			{Name: "linux-lts", Installed: "6.18.60-r0", NotJudged: "no record names it"},
 			{Name: "Linux kernel", Installed: "6.18.60-0-virt", NotJudged: "no installed package the inventory lists installs it"},
-		}, Packages: []vulnmatch.PackageMatches{}}
+		}, Counts: vulnmatch.Counts{Packages: 1}, Packages: []vulnmatch.PackageMatches{}}
 	tab := softwareTab(softwarelist.View([]softwarelist.SoftwareEntry{kernel, busybox}), &v)
+	if len(tab.Records) != 2 {
+		t.Fatalf("the tab holds %+v, want the two packages alone", tab.Records)
+	}
 	for title, want := range map[string]string{
-		"linux-lts":    "not judged: no record names it",
-		"Linux kernel": "not judged: no installed package the inventory lists installs it",
-		"linux-virt":   "not judged: no record names it",
-		"busybox":      "none matched; this does not say the package has none",
+		"linux-virt": "not judged: no record names it",
+		"busybox":    "none matched; this does not say the package has none",
 	} {
 		if got := recordOf(t, tab, title); got.Filters[0] != nil || field(got, "vulnerabilities") != want {
 			t.Errorf("%s is under %q and says %q, want %q", title, got.Filters, field(got, "vulnerabilities"), want)

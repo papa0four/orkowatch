@@ -629,6 +629,9 @@ func TestMatchJudgesWhatWasCollected(t *testing.T) {
 		t.Errorf("a system alone gave %+v", alone)
 	}
 	packages := m.run(context.Background(), data, collected(nil, installed("3.0.11-1")))
+	if alone.Applications != "" || packages.Applications != "" {
+		t.Errorf("a match of packages a dataset covers names applications: %q, %q", alone.Applications, packages.Applications)
+	}
 	if packages.NotDone != "" || len(packages.Systems) != 0 || len(packages.Packages) != 1 || packages.Packages[0].System || packages.Counts.Packages != 1 || packages.SystemPointer() != "" {
 		t.Errorf("packages alone gave %+v", packages)
 	}
@@ -670,6 +673,9 @@ func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
 		v := m.run(context.Background(), data(), what)
 		if v.NotDone != c.want || v.ID != "" {
 			t.Errorf("%s: the match says %q of %q, want %q", c.name, v.NotDone, v.ID, c.want)
+		}
+		if want := map[bool]string{false: applications[c.host.OS]}[c.system]; v.Applications != want {
+			t.Errorf("%s: the match names the applications of %q, want %q", c.name, v.Applications, want)
 		}
 	}
 
@@ -879,7 +885,7 @@ func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}
 	v := m.run(context.Background(), heldIn(s, held.Known()...), collected(windows11, apps))
 	if v.NotDone != "" || v.ID != "msrc-windows" || v.Version != "10.0.26300 x64 client" ||
-		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "Microsoft Windows 11 Pro", Installed: "10.0.26300.9711"}}) || v.Counts.Packages != 0 {
+		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "Microsoft Windows 11 Pro", Installed: "10.0.26300.9711"}}) || v.Counts.Packages != 0 || v.Applications != "Windows" {
 		t.Fatalf("the match is %+v", v)
 	}
 	if len(v.Packages) != 1 || !v.Packages[0].System || len(v.Packages[0].Vulnerabilities) != 1 {

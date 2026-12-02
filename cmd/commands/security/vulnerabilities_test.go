@@ -37,7 +37,7 @@ func matchedView() vulnmatch.View {
 			}},
 		},
 		NotMatched: []vulnmatch.NotMatched{{ID: "CVE-2026-4", Package: "nodejs", Installed: "1:20.1-1.module+el9", Reason: "a module build"}},
-		Counts:     vulnmatch.Counts{FixAvailable: 1, Unfixed: 2, NotMatched: 1},
+		Counts:     vulnmatch.Counts{Packages: 3, FixAvailable: 1, Unfixed: 2, NotMatched: 1},
 	}
 	return v
 }

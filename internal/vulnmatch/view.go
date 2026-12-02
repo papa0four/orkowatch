@@ -71,6 +71,12 @@ type View struct {
 	// system was judged when nothing was found in it.
 	Systems []System `json:"systems,omitempty" yaml:"systems,omitempty"`
 
+	// Applications names the system whose installed applications the run
+	// inventoried and no dataset owatch knows covers, as Windows, so a
+	// report says they were not matched; it is empty where the packages
+	// inventoried are ones a dataset covers, or none were.
+	Applications string `json:"applications_not_matched,omitempty" yaml:"applications_not_matched,omitempty"`
+
 	Counts     Counts           `json:"counts" yaml:"counts"`
 	Packages   []PackageMatches `json:"packages" yaml:"packages"`
 	NotMatched []NotMatched     `json:"not_matched,omitempty" yaml:"not_matched,omitempty"`
@@ -386,7 +392,10 @@ func (p PackageMatches) Tally() Tally {
 
 // WriteText writes v as the vulnerabilities section of a text report: the
 // dataset, or why no match was made; each unit of the host's system on its own
-// line, and the packages' counts, left out when the match judged the system
+// line, which is all the text states of a kernel installed and not running,
+// its vulnerabilities counted there and listed nowhere beneath; that the
+// applications inventoried were not matched, where no dataset covers them;
+// the packages' counts, left out when the match judged the system
 // alone; the EPSS scores file, or why
 // it was not read; every vulnerability known to be exploited, fixed or not, or
 // why that was not read; the rest of those with a fix available, one a line
@@ -418,10 +427,13 @@ func WriteText(w io.Writer, v View) error {
 		if state := s.KernelState(); state != "" {
 			named += ", kernel " + state
 		}
-		ew.Printf("%s\n", render.HostText("The system, "+named+": "+v.SystemFound(s)))
+		ew.Printf("%s\n", render.HostText("The system, "+named+": "+v.SystemFound(s)+v.knownBeside(s)))
 		if newer := NewerFound(s); newer != "" {
 			ew.Printf("  %s\n", render.HostText(newer))
 		}
+	}
+	if v.Applications != "" {
+		ew.Printf("The applications installed were not matched: no dataset owatch knows covers them.\n")
 	}
 	c := v.Counts
 	if c.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
@@ -434,11 +446,12 @@ func WriteText(w io.Writer, v View) error {
 	writeMarked(ew, v)
 
 	writePredicted(ew, v)
-	writeKnownExploited(ew, v)
-	writeFixAvailable(ew, v)
-	writeUnfixed(ew, v)
-	writeListed(ew, v, StatusTracked, "Tracking bugs open", "a bug says a vulnerability is tracked against a package, not that the package is affected", c.Tracked)
-	writeListed(ew, v, StatusUnversioned, "No fixed version stated", "the source names a fix and no version that carries it, which does not say whether it is installed", c.Unversioned)
+	lists := v.inLists()
+	writeKnownExploited(ew, lists)
+	writeFixAvailable(ew, lists)
+	writeUnfixed(ew, lists)
+	writeListed(ew, lists, StatusTracked, "Tracking bugs open", "a bug says a vulnerability is tracked against a package, not that the package is affected", lists.Counts.Tracked)
+	writeListed(ew, lists, StatusUnversioned, "No fixed version stated", "the source names a fix and no version that carries it, which does not say whether it is installed", lists.Counts.Unversioned)
 	if len(v.NotMatched) > 0 {
 		ew.Printf("\nNot matched:\n")
 		for _, n := range v.NotMatched {
@@ -456,17 +469,70 @@ func (v View) SystemFound(s System) string {
 	if s.NotJudged != "" {
 		return "not judged: " + s.NotJudged
 	}
-	for _, pkg := range v.Packages {
-		if pkg.System && pkg.Package == s.Name && pkg.Installed == s.Installed {
-			c := pkg.Tally()
-			found := append([]string{
-				render.Count(c.Fixable, "vulnerability", "vulnerabilities") + " with a fix available",
-				render.Count(c.Unfixed, "unfixed", "unfixed"),
-			}, claimedParts(c.Tracked, c.Unversioned)...)
-			return strings.Join(found, ", ")
-		}
+	if pkg, ok := v.foundIn(s); ok {
+		c := pkg.Tally()
+		found := append([]string{
+			render.Count(c.Fixable, "vulnerability", "vulnerabilities") + " with a fix available",
+			render.Count(c.Unfixed, "unfixed", "unfixed"),
+		}, claimedParts(c.Tracked, c.Unversioned)...)
+		return strings.Join(found, ", ")
 	}
 	return "no vulnerability matched; this does not say it has none"
+}
+
+// foundIn is the vulnerabilities v holds of s, a unit of the host's system,
+// and false when it holds none.
+func (v View) foundIn(s System) (PackageMatches, bool) {
+	for _, pkg := range v.Packages {
+		if pkg.System && pkg.Package == s.Name && pkg.Installed == s.Installed {
+			return pkg, true
+		}
+	}
+	return PackageMatches{}, false
+}
+
+// knownBeside is how many vulnerabilities of s, a kernel installed and not
+// running, are known to be exploited, as its line of the text report ends
+// when there are any, since the text lists none of its vulnerabilities; it is
+// empty for any other unit, whose own are listed.
+func (v View) knownBeside(s System) string {
+	if pkg, ok := v.foundIn(s); ok && s.KernelState() == kernelNotRunning {
+		if known := pkg.Tally().Known; known > 0 {
+			return ", " + render.Count(known, "known exploited", "known exploited")
+		}
+	}
+	return ""
+}
+
+// inLists is v as the lists of the text report hold it: without the kernels
+// installed and not running, each stated on its own line above them, and with
+// the counts the lists' headings state those of what is left. Every other
+// view lists every vulnerability.
+func (v View) inLists() View {
+	lists := v
+	lists.Packages = make([]PackageMatches, 0, len(v.Packages))
+	for _, pkg := range v.Packages {
+		if s, ok := v.SystemOf(pkg); ok && s.KernelState() == kernelNotRunning {
+			c := pkg.Tally()
+			lists.Counts.Unfixed -= c.Unfixed
+			lists.Counts.Tracked -= c.Tracked
+			lists.Counts.Unversioned -= c.Unversioned
+			lists.Counts.KnownExploited -= c.Known
+			continue
+		}
+		lists.Packages = append(lists.Packages, pkg)
+	}
+	return lists
+}
+
+// ApplicationsNote is what a view of an installed application says of its
+// match where no dataset covers the applications of v's system, and empty
+// where the packages inventoried are ones a dataset covers.
+func (v View) ApplicationsNote() string {
+	if v.Applications == "" {
+		return ""
+	}
+	return "not matched: no dataset covers " + v.Applications + " applications"
 }
 
 // NewerFound is what every view states of the kernel installed above s, the
