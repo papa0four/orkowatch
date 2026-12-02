@@ -18,6 +18,8 @@ import (
 	"strings"
 
 	"github.com/shirou/gopsutil/v4/host"
+
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // The places of a target's parts, in the order Target writes them: an
@@ -66,6 +68,9 @@ type (
 		Hostname        string
 		Architecture    string
 		AdditionalInfo  map[string]string // store any additional OS-Specific details
+
+		// Kernels is nil when the kernel packages were not collected.
+		Kernels *Kernels
 	}
 
 	// SystemView is the serializable projection of an OSInfo with duplicate
@@ -87,6 +92,14 @@ type (
 		Architecture    string            `json:"architecture" yaml:"architecture"`
 		Target          string            `json:"target,omitempty" yaml:"target,omitempty"`
 		AdditionalInfo  map[string]string `json:"additional_info,omitempty" yaml:"additional_info,omitempty"`
+		Kernels         *Kernels          `json:"kernels,omitempty" yaml:"kernels,omitempty"`
+	}
+
+	// Kernels is the installed packages that install a Linux kernel, the
+	// running one among them, or why they could not be read.
+	Kernels struct {
+		Installed []softwarelist.SoftwareEntry `json:"installed,omitempty" yaml:"installed,omitempty"`
+		NotRead   string                       `json:"not_read,omitempty" yaml:"not_read,omitempty"`
 	}
 )
 
@@ -215,42 +228,34 @@ func WriteText(w io.Writer, o *OSInfo) error {
 // It renders from the projection a saved report carries, so a live run and a
 // saved report show the same text.
 func WriteViewText(w io.Writer, v SystemView) error {
-	if err := writeLine(w, "OS", v.OS); err != nil {
-		return err
-	}
-	if err := writeLine(w, "Hostname", v.Hostname); err != nil {
-		return err
-	}
-	if v.Platform != "" {
-		if err := writeLine(w, "Platform", v.Platform); err != nil {
-			return err
+	type line struct{ label, value string }
+	lines := []line{{"OS", v.OS}, {"Hostname", v.Hostname}}
+	stated := func(label, value string) {
+		if value != "" {
+			lines = append(lines, line{label, value})
 		}
 	}
-	if err := writeLine(w, "Version", v.PlatformVersion); err != nil {
-		return err
+	stated("Platform", v.Platform)
+	lines = append(lines, line{"Version", v.PlatformVersion})
+	stated("Kernel", v.KernelVersion)
+	stated("Kernel package", v.KernelPackage())
+	for _, kernel := range v.KernelsNotRunning() {
+		lines = append(lines, line{"Kernel installed, not running", kernel})
 	}
-	if v.KernelVersion != "" {
-		if err := writeLine(w, "Kernel", v.KernelVersion); err != nil {
-			return err
-		}
-	}
-	if err := writeLine(w, "Architecture", v.Architecture); err != nil {
-		return err
-	}
-	if v.Target != "" {
-		if err := writeLine(w, "Target", v.Target); err != nil {
-			return err
-		}
-	}
+	lines = append(lines, line{"Architecture", v.Architecture})
+	stated("Target", v.Target)
 
 	keys := make([]string, 0, len(v.AdditionalInfo))
 	for key := range v.AdditionalInfo {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-
 	for _, key := range keys {
-		if err := writeLine(w, key, v.AdditionalInfo[key]); err != nil {
+		lines = append(lines, line{key, v.AdditionalInfo[key]})
+	}
+
+	for _, l := range lines {
+		if err := writeLine(w, l.label, l.value); err != nil {
 			return err
 		}
 	}
@@ -272,6 +277,7 @@ func (o *OSInfo) View() SystemView {
 		Architecture:    o.Architecture,
 		Target:          o.Target(),
 		AdditionalInfo:  o.AdditionalInfo,
+		Kernels:         o.Kernels,
 	}
 }
 
@@ -287,7 +293,44 @@ func (v SystemView) Host() *OSInfo {
 		Hostname:        v.Hostname,
 		Architecture:    v.Architecture,
 		AdditionalInfo:  maps.Clone(v.AdditionalInfo),
+		Kernels:         v.Kernels,
 	}
+}
+
+// KernelPackage is the installed package that installs the kernel v runs, with
+// its version, or why none is named; it is empty when the kernel packages were
+// not collected.
+func (v SystemView) KernelPackage() string {
+	switch {
+	case v.Kernels == nil:
+		return ""
+	case v.Kernels.NotRead != "":
+		return "not read: " + v.Kernels.NotRead
+	}
+	running := softwarelist.Running(v.Kernels.Installed, v.KernelVersion)
+	if len(running) == 0 {
+		return "none: no installed package installs the running kernel"
+	}
+	named := make([]string, 0, len(running))
+	for _, e := range running {
+		named = append(named, e.Name+" "+e.Version)
+	}
+	return strings.Join(named, ", ")
+}
+
+// KernelsNotRunning is each installed package that installs a kernel v does
+// not run, with its version and the kernel's release.
+func (v SystemView) KernelsNotRunning() []string {
+	if v.Kernels == nil {
+		return nil
+	}
+	var named []string
+	for _, e := range v.Kernels.Installed {
+		if e.Kernel != v.KernelVersion {
+			named = append(named, e.Name+" "+e.Version+" ("+e.Kernel+")")
+		}
+	}
+	return named
 }
 
 // writeLine writes a single "label: value\n" line to w, wrapping any write

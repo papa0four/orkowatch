@@ -343,3 +343,26 @@ func TestDatasetsTabShowsTheData(t *testing.T) {
 		}
 	}
 }
+
+// The System tab states the package that installs the running kernel and
+// those that install another, as the system states them, and neither of a
+// system whose kernel packages were not collected.
+func TestSystemTabStatesTheKernelPackages(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64"}
+	record := systemTab(system, nil).Records[0]
+	if pkg, others := field(record, "kernel package"), field(record, "kernels installed, not running"); pkg != "" || others != "" {
+		t.Errorf("with no kernel packages collected the tab states %q and %q", pkg, others)
+	}
+	system.Kernels = &osfingerprint.Kernels{Installed: []softwarelist.SoftwareEntry{
+		{Name: "linux-image-6.1.0-56-amd64", Version: "6.1.190-1", Kernel: "6.1.0-56-amd64"},
+		{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Kernel: "6.1.0-57-amd64"},
+		{Name: "linux-image-6.1.0-58-amd64", Version: "6.1.193-1", Kernel: "6.1.0-58-amd64"},
+	}}
+	record = systemTab(system, nil).Records[0]
+	if got := field(record, "kernel package"); got != "linux-image-6.1.0-57-amd64 6.1.192-3" {
+		t.Errorf("the kernel package is %q", got)
+	}
+	if got := field(record, "kernels installed, not running"); got != "linux-image-6.1.0-56-amd64 6.1.190-1 (6.1.0-56-amd64)\nlinux-image-6.1.0-58-amd64 6.1.193-1 (6.1.0-58-amd64)" {
+		t.Errorf("the kernels not running are %q", got)
+	}
+}

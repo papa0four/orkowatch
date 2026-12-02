@@ -3,8 +3,12 @@
 package osfingerprint
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // A host's target names it so that ParseTarget on another host reads back the
@@ -112,5 +116,72 @@ func TestSystemViewReadsBack(t *testing.T) {
 				t.Errorf("%s: %q read back as %q", k, v, back.AdditionalInfo[k])
 			}
 		}
+	}
+}
+
+// kernelsHeld is a Debian host's kernel packages: the one that installs the
+// kernel it runs, and one installed below it and one above.
+func kernelsHeld() *Kernels {
+	return &Kernels{Installed: []softwarelist.SoftwareEntry{
+		{Name: "linux-image-6.1.0-56-amd64", Version: "6.1.190-1", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.190-1", Kernel: "6.1.0-56-amd64"},
+		{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"},
+		{Name: "linux-image-6.1.0-58-amd64", Version: "6.1.193-1", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.193-1", Kernel: "6.1.0-58-amd64"},
+	}}
+}
+
+// A system states the package that installs the kernel it runs and each one
+// that installs another, or why it names none: the packages were not read, or
+// none installs the running kernel, as in a container. One whose kernel
+// packages were not collected states nothing of them.
+func TestSystemStatesItsKernelPackages(t *testing.T) {
+	for name, c := range map[string]struct {
+		kernels    *Kernels
+		pkg        string
+		notRunning []string
+	}{
+		"not collected":                    {nil, "", nil},
+		"not read":                         {&Kernels{NotRead: "software enumeration failed: dpkg-query: not found"}, "not read: software enumeration failed: dpkg-query: not found", nil},
+		"none installs the running kernel": {&Kernels{}, "none: no installed package installs the running kernel", nil},
+		"the running kernel and two others": {kernelsHeld(), "linux-image-6.1.0-57-amd64 6.1.192-3",
+			[]string{"linux-image-6.1.0-56-amd64 6.1.190-1 (6.1.0-56-amd64)", "linux-image-6.1.0-58-amd64 6.1.193-1 (6.1.0-58-amd64)"}},
+	} {
+		host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Kernels: c.kernels}
+		v := host.View()
+		if got := v.KernelPackage(); got != c.pkg {
+			t.Errorf("%s: the kernel package is %q, want %q", name, got, c.pkg)
+		}
+		if got := v.KernelsNotRunning(); !slices.Equal(got, c.notRunning) {
+			t.Errorf("%s: the kernels not running are %q, want %q", name, got, c.notRunning)
+		}
+
+		want := "\nKernel: 6.1.0-57-amd64\n"
+		if c.pkg != "" {
+			want += "Kernel package: " + c.pkg + "\n"
+		}
+		for _, kernel := range c.notRunning {
+			want += "Kernel installed, not running: " + kernel + "\n"
+		}
+		var b strings.Builder
+		if err := WriteText(&b, host); err != nil || !strings.Contains(b.String(), want+"Architecture: ") {
+			t.Errorf("%s: WriteText wrote %q, %v, want it to hold %q", name, b.String(), err, want)
+		}
+		if back := v.Host(); back.Kernels != c.kernels {
+			t.Errorf("%s: the kernels read back as %+v", name, back.Kernels)
+		}
+	}
+}
+
+// The projection carries each kernel package whole, as the inventory states
+// it, so a saved report holds what a match of its system reads, and carries
+// nothing of them when they were not collected.
+func TestSystemViewCarriesItsKernelPackages(t *testing.T) {
+	host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Kernels: kernelsHeld()}
+	data, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(data), `"kernels":{"installed":[{"name":"linux-image-6.1.0-56-amd64","version":"6.1.190-1","manager":"dpkg","source":"linux","source_version":"6.1.190-1","kernel":"6.1.0-56-amd64"},`) {
+		t.Errorf("JSON %s, %v", data, err)
+	}
+	host.Kernels = nil
+	if data, err := json.Marshal(host.View()); err != nil || strings.Contains(string(data), "kernels") {
+		t.Errorf("JSON of a system whose kernel packages were not collected %s, %v", data, err)
 	}
 }

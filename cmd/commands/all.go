@@ -68,6 +68,18 @@ type (
 		Datasets      *dataset.View
 		SecurityAudit *audit.Result
 		Errors        []string
+
+		// installed is the host's inventory as the run read it, once, for
+		// every module that needs it.
+		installed inventoryRead
+	}
+
+	// inventoryRead is the host's software inventory read once: done when it
+	// was read, with what the read gave.
+	inventoryRead struct {
+		done    bool
+		entries []softwarelist.SoftwareEntry
+		err     error
 	}
 
 	// moduleRun records one module's outcome in the result vocabulary the
@@ -430,25 +442,53 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 }
 
 // collectOSInfo runs the OS fingerprint module and records how it ended in
-// result, whether the module returned or failed. The fingerprint is read
-// without a context, so the one every module is given goes unused, as does
-// the run's data.
-func collectOSInfo(_ context.Context, _ *held.Run, result *ScanResult) {
+// result, whether the module returned or failed. On Linux it also reads the
+// run's inventory for the packages that install a kernel. It reads no
+// dataset.
+func collectOSInfo(ctx context.Context, _ *held.Run, result *ScanResult) {
 	osInfo, err := osfingerprint.GetOSFingerprint()
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("OS fingerprint error: %v", err))
 		result.Modules = append(result.Modules, erroredModule(selection.NameOS, err))
 		return
 	}
+	if osInfo.OS == osfingerprint.OSLinux {
+		osInfo.Kernels = kernelsOf(ctx, &result.installed)
+	}
 	result.OSInfo = osInfo
 	result.Modules = append(result.Modules, inventoryModule(selection.NameOS))
+}
+
+// get reads the inventory the first time and gives the same result after.
+func (r *inventoryRead) get(ctx context.Context) ([]softwarelist.SoftwareEntry, error) {
+	if !r.done {
+		r.entries, r.err = softwarelist.GetInstalledSoftwareList(ctx)
+		r.done = true
+	}
+	return r.entries, r.err
+}
+
+// kernelsOf is the packages of the run's inventory that install a kernel, or
+// why the inventory could not be read, which does not fail the fingerprint.
+func kernelsOf(ctx context.Context, installed *inventoryRead) *osfingerprint.Kernels {
+	entries, err := installed.get(ctx)
+	if err != nil {
+		return &osfingerprint.Kernels{NotRead: err.Error()}
+	}
+	kernels := &osfingerprint.Kernels{}
+	for _, e := range entries {
+		if e.Kernel != "" {
+			kernels.Installed = append(kernels.Installed, e)
+		}
+	}
+	return kernels
 }
 
 // collectSoftware runs the software inventory module and records how it ended
 // in result, as collectOSInfo does. It reads no dataset: a run matches what
 // its modules collected once they have all run.
 func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
-	software, err := softwarelist.GetInstalledSoftwareList(ctx)
+	software, err := result.installed.get(ctx)
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("Software inventory error: %v", err))
 		result.Modules = append(result.Modules, erroredModule(selection.NameSoftware, err))

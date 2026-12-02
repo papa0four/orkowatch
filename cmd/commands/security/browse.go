@@ -277,6 +277,8 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	add("platform", system.Platform)
 	add("version", system.PlatformVersion)
 	add("kernel", system.KernelVersion)
+	add("kernel package", system.KernelPackage())
+	add("kernels installed, not running", strings.Join(system.KernelsNotRunning(), "\n"))
 	add("architecture", system.Architecture)
 	add("target", system.Target)
 	extra := make([]string, 0, len(system.AdditionalInfo))

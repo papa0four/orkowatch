@@ -747,3 +747,50 @@ func statusesOf(v *vulnmatch.View) []string {
 	}
 	return out
 }
+
+// A run reads the host's inventory once: a read already made is what every
+// module is given, the software module among them, and the system's kernel
+// packages are those of it that install a kernel, or why it was not read.
+func TestRunReadsItsInventoryOnce(t *testing.T) {
+	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Kernel: "6.1.0-57-amd64"}
+	entries := append(installed("3.0.11-1"), kernel)
+	result := &ScanResult{installed: inventoryRead{done: true, entries: entries}}
+	collectSoftware(context.Background(), nil, result)
+	if !slices.Equal(result.Software, entries) || result.Modules[0] != inventoryModule(selection.NameSoftware) {
+		t.Errorf("the software module collected %+v, rows %+v", result.Software, result.Modules)
+	}
+	if kernels := kernelsOf(context.Background(), &result.installed); kernels.NotRead != "" || !slices.Equal(kernels.Installed, []softwarelist.SoftwareEntry{kernel}) {
+		t.Errorf("the system's kernel packages are %+v", kernels)
+	}
+
+	failed := &ScanResult{installed: inventoryRead{done: true, err: errors.New("software enumeration failed: no package manager")}}
+	if kernels := kernelsOf(context.Background(), &failed.installed); kernels.NotRead != "software enumeration failed: no package manager" || len(kernels.Installed) != 0 {
+		t.Errorf("with the inventory not read the kernel packages are %+v", kernels)
+	}
+	collectSoftware(context.Background(), nil, failed)
+	if failed.Modules[0].Result != finding.ResultError || failed.Software != nil {
+		t.Errorf("with the inventory not read the software module recorded %+v", failed.Modules)
+	}
+}
+
+// The OS fingerprint module reads the kernel packages from the run's
+// inventory on a Linux host, and nothing of them on any other, whose kernel no
+// package of the inventory installs.
+func TestOSModuleReadsKernelPackagesOnLinux(t *testing.T) {
+	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Kernel: "6.1.0-57-amd64"}
+	result := &ScanResult{installed: inventoryRead{done: true, entries: append(installed("3.0.11-1"), kernel)}}
+	collectOSInfo(context.Background(), nil, result)
+	if result.OSInfo == nil {
+		t.Skipf("this host cannot be identified: %v", result.Errors)
+	}
+	kernels := result.OSInfo.Kernels
+	if result.OSInfo.OS != osfingerprint.OSLinux {
+		if kernels != nil {
+			t.Errorf("on %s the module read the kernel packages %+v", result.OSInfo.OS, kernels)
+		}
+		return
+	}
+	if kernels == nil || !slices.Equal(kernels.Installed, []softwarelist.SoftwareEntry{kernel}) {
+		t.Errorf("on Linux the module read the kernel packages %+v", kernels)
+	}
+}
