@@ -80,7 +80,10 @@ browser is plain text.
 On a saved report of owatch software or owatch all that was matched against this
 host's own dataset and release, r refreshes the datasets and matches the saved
 packages again, recounting the audit's counts of known-exploited
-vulnerabilities, and the banner says so; the file is never written. A report
+vulnerabilities, and the banner says so; the file is never written. The system
+judged is the one the report names, its running kernel and Windows build as
+they were when it was saved, not those this host runs now; a report with no
+system section, as one of owatch software, says its system was not judged. A report
 matched against another release can be matched again only on a host of that
 release.`, delivery.LosslessNames()),
 		Example: `  # Open the newest report in the current directory

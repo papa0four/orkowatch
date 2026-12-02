@@ -29,7 +29,7 @@ and open an issue against this doc.
   and find nothing on a localized Windows; and files owned by a SID that no
   longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
   audit checks are not affected.
-- **CVE matching covers nine distributions' packages, FreeBSD's, and the Windows build.**
+- **CVE matching covers nine distributions' packages and running kernel, FreeBSD's packages, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
   Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Red Hat
   Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu
@@ -37,9 +37,11 @@ and open an issue against this doc.
   release's updateinfo on Fedora, and VuXML on FreeBSD, and on Windows the
   system's build against Microsoft's Security Update Guide, or its monthly
   CVRF documents when the guide's address is gone,
-  shown in the results browser's Vulnerabilities tab. Applications installed
-  on Windows are not matched, and on the other systems the operating
-  system and kernel as such are not matched. Windows states no hotpatch
+  shown in the results browser's Vulnerabilities tab. On Linux the running
+  kernel is matched as the installed package that holds it; a kernel no
+  installed package holds, as WSL's (#344), is stated as not judged.
+  Applications installed on Windows, and FreeBSD's base system and kernel,
+  are not matched. Windows states no hotpatch
   enrollment a program running unelevated can read, so a hotpatched host can
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
@@ -162,7 +164,11 @@ Software or Sockets source filled and the others saying they were not collected.
 
 `owatch software` lists each installed package as its package manager states it: the
 name, the whole version with its epoch and release, the architecture, the package
-manager, and the source package it was built from. It reads dpkg, rpm, apk and pacman
+manager, the source package it was built from, and, for a package that installs a
+Linux kernel's image, the kernel's release as `uname -r` names it (`kernel` in JSON and
+YAML). On Debian and Ubuntu a kernel image's source is the kernel's source the image
+states it was built using, its `Built-Using` field, which is the name the records use,
+not the signing package dpkg names as its source. It reads dpkg, rpm, apk and pacman
 on Linux, every one the host has, and pkg on FreeBSD. A package dpkg has removed but
 still remembers, and the signing keys rpm keeps in its package database, are not
 software and are left out. On Windows and macOS an entry is an application's name and
@@ -180,8 +186,25 @@ package it ships before the build it ships, in RPM's order, as dnf judges its
 advisories; and VuXML's ranges are evaluated as `pkg audit` evaluates them, in pkg's
 version order. On Windows the unit matched is the system at its build, as
 `10.0.26100.9974`, not a package: a build at or above the build of any ordinary
-update that fixes a CVE has the fix, in the order of the build's four numbers. For
-each CVE and package:
+update that fixes a CVE has the fix, in the order of the build's four numbers.
+
+On Linux the running kernel is a unit of the system too: the installed package that
+holds the image of the kernel `uname -r` names, matched by the name and version the
+distribution's records give the kernel, as `linux` on Debian and Ubuntu and
+`kernel-core` on AlmaLinux, Rocky Linux, Red Hat, and Fedora. A package built from the
+same source at the same version, as Ubuntu's kernel modules, is part of that unit and
+is not matched again as a package. The report states the running kernel on its own
+line, as Windows' build is, with its release (`systems[].kernel`). A kernel installed
+beside it and not running stays a package, marked not running (`not_running`) and
+counted apart (`kernels_not_running`). When a kernel installed under the same name is
+newer than the running one, the report says so under the system line and lists the
+running kernel's vulnerabilities the newer one does not have, which a restart into it
+clears (`systems[].newer_installed`). A unit of the system is stated as not judged,
+with the reason (`systems[].not_judged`), when no record names it, as Alpine's
+`linux-lts`, or when no installed package of the matched manager holds the running
+kernel, as on WSL or in a container.
+
+For each CVE and package:
 
 | Result | Meaning |
 |---|---|
@@ -445,7 +468,7 @@ full report under `t` are plain text, for the tools that read them.
 | `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
 | `a` | On Findings, show every evaluated rule, not only findings and rules that could not be evaluated; on Software, switch between every package and the affected ones |
 | `x` | On Findings, load all of a finding's evidence when only the first 500 lines are shown |
-| `r` | On `owatch software` or `owatch all` whose packages were matched against a dataset, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the packages matched again, with the audit's known-exploited counts recounted. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from its saved packages, the banner says so, and the file is never written; a report of another release can be matched again only on a host of that release |
+| `r` | On `owatch software` or `owatch all` whose packages were matched against a dataset, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the packages matched again, with the audit's known-exploited counts recounted. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its running kernel and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, says its system was not judged; a report of another release can be matched again only on a host of that release |
 | `t` | Show the complete plain report; `t` or `esc` returns |
 | `esc` | Return from the detail pane to the list |
 | `q`, ctrl+c | Quit |
