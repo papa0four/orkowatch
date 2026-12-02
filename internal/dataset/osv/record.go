@@ -307,6 +307,9 @@ func (r record) advisory() string {
 	return ""
 }
 
+// errMisnamed is a record whose identifier is not one a record may have.
+var errMisnamed = errors.New("is not a record's identifier")
+
 // valid refuses k unless it is in the form the OSV schema gives a record, for
 // rel: an identifier, the times it was modified and published, CVEs written
 // as CVEs are, an HTTPS advisory, scores of text, and at least one package of
@@ -315,7 +318,7 @@ func (r record) advisory() string {
 func (k Record) valid(rel release) error {
 	switch {
 	case !identifier.MatchString(k.ID):
-		return fmt.Errorf("%q is not a record's identifier", dataset.Printable(k.ID))
+		return fmt.Errorf("%q %w", dataset.Printable(k.ID), errMisnamed)
 	case !validTime(k.Modified):
 		return fmt.Errorf("the time it was modified, %q, is not an RFC 3339 time", dataset.Printable(k.Modified))
 	case k.Published != "" && !validTime(k.Published):
