@@ -409,18 +409,18 @@ No license states the terms of OSV's records for Debian: OSV's list of its data 
 
 Every report that reads the records states owatch's own attribution of them: "Vulnerability data from OSV, https://osv.dev, as converted from the distribution's own security data".
 
-## OSV's data for openSUSE
+## SUSE's data for openSUSE
 
-What owatch reads: OSV's records for openSUSE at https://storage.googleapis.com/osv-vulnerabilities/openSUSE/all.zip, which `owatch data refresh` fetches on an openSUSE Leap or Tumbleweed host, or for one named with `--for`. OSV converts them from SUSE's published update advisories, https://ftp.suse.com/pub/projects/security/osv/all.json, and owatch keeps the records of the host's release alone, each binary package with its fixed version, as facts of each vulnerability.
+What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on an openSUSE Leap or Tumbleweed host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version, as facts of each vulnerability.
 
-No license states the terms of OSV's records for openSUSE: OSV's list of its data sources, https://google.github.io/osv.dev/data/, does not name SUSE's.
+No license states the terms of the records: none is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/, read on 2026-12-01.
 
-Every report that reads the records states owatch's own attribution of them: "Vulnerability data from OSV, https://osv.dev, as converted from the distribution's own security data".
+Every report that reads the records states owatch's own attribution of them: "Vulnerability data from SUSE, https://ftp.suse.com/pub/projects/security/osv/, its update advisories as OSV records".
 
-## OSV's data for SUSE Linux Enterprise
+## SUSE's data for SUSE Linux Enterprise
 
-What owatch reads: OSV's records for SUSE Linux Enterprise at https://storage.googleapis.com/osv-vulnerabilities/SUSE/all.zip, which `owatch data refresh` fetches on a SUSE Linux Enterprise Server host, or for one named with `--for`. OSV converts them from SUSE's published update advisories, https://ftp.suse.com/pub/projects/security/osv/all.json, and owatch keeps the records of the host's release alone, each binary package with its fixed version and the product it is published for, as facts of each vulnerability.
+What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on a SUSE Linux Enterprise Server host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version and the product it is published for, as facts of each vulnerability.
 
-No license states the terms of OSV's records for SUSE Linux Enterprise: OSV's list of its data sources, https://google.github.io/osv.dev/data/, does not name SUSE's.
+No license states the terms of the records: none is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/, read on 2026-12-01.
 
-Every report that reads the records states owatch's own attribution of them: "Vulnerability data from OSV, https://osv.dev, as converted from the distribution's own security data".
+Every report that reads the records states owatch's own attribution of them: "Vulnerability data from SUSE, https://ftp.suse.com/pub/projects/security/osv/, its update advisories as OSV records".

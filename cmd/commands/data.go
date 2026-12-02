@@ -90,9 +90,10 @@ browser of owatch software and owatch all, which refreshes through it, open a
 network connection, and neither runs elevated.
 
 The datasets are CISA's Known Exploited Vulnerabilities catalog (kev), FIRST's
-EPSS scores (epss), OSV's data for AlmaLinux, Alpine, Debian, openSUSE Leap and
-Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise
-Server, and Ubuntu (osv-almalinux and the others), of which a host holds
+EPSS scores (epss), OSV's data for AlmaLinux, Alpine, Debian, Red Hat
+Enterprise Linux, Rocky Linux, and Ubuntu, and SUSE's own for openSUSE Leap
+and Tumbleweed and SUSE Linux Enterprise Server, its update advisories as OSV
+records (osv-almalinux and the others), of which a host holds
 its own distribution's; on Fedora the updateinfo of the host's release
 (fedora-updates), the file dnf reads, and the release's open security tracking
 bugs in Red Hat Bugzilla (fedora-tracking-bugs), about 320 requests a refresh,
