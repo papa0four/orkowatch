@@ -380,3 +380,21 @@ func TestMarkedInTheBrowser(t *testing.T) {
 		t.Errorf("the Software tab lists bash's match as %q", got)
 	}
 }
+
+// A vulnerability of a kernel installed and not running says so in its
+// record; one of another package does not.
+func TestVulnerabilitiesTabKernelNotRunning(t *testing.T) {
+	v := matchedView()
+	v.Packages = append(v.Packages, vulnmatch.PackageMatches{Package: "linux", Installed: "7.0.0-43.43", NotRunning: true, Vulnerabilities: []vulnmatch.Vulnerability{
+		{ID: "CVE-2026-9", Status: vulnmatch.StatusFixAvailable, Fixed: "7.0.0-45.45", Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"UBUNTU-CVE-2026-9"}},
+	}})
+	for _, r := range vulnerabilitiesTab(v).Records {
+		want := ""
+		if strings.HasPrefix(r.Title, "CVE-2026-9") {
+			want = "installed, not running"
+		}
+		if got := field(r, "kernel"); got != want {
+			t.Errorf("%s: kernel %q, want %q", r.Title, got, want)
+		}
+	}
+}

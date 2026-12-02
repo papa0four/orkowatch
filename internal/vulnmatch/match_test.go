@@ -178,7 +178,7 @@ func TestMatchSystem(t *testing.T) {
 	v = matchedWith(t, softwarelist.ManagerDpkg, []softwarelist.SoftwareEntry{kernel, modules, older}, []softwarelist.SoftwareEntry{kernel},
 		record("CVE-2026-4", []string{"CVE-2026-4"}, "linux", events("introduced", vulnrecord.First, "fixed", "7.0.0-45.45")))
 	if len(v.Packages) != 2 || !v.Packages[0].System || v.Packages[0].Installed != "7.0.0-44.44" || v.Packages[1].System || v.Packages[1].Installed != "7.0.0-43.43" ||
-		v.Counts.Packages != 1 || v.Counts.PackagesWithFix != 1 || v.Counts.FixAvailable != 2 || !slices.Equal(v.Systems, []System{{Name: "linux", Installed: "7.0.0-44.44"}}) {
+		v.Counts.Packages != 1 || v.Counts.PackagesWithFix != 1 || v.Counts.FixAvailable != 2 || !slices.Equal(v.Systems, []System{{Name: "linux", Installed: "7.0.0-44.44", Kernel: "7.0.0-44-generic"}}) {
 		t.Fatalf("got %+v; want the running kernel the system and the older a package, the package alone counted", v)
 	}
 	if want := []string{"linux-image-7.0.0-44-generic", "linux-modules-7.0.0-44-generic"}; !slices.Equal(v.Packages[0].Binaries, want) {
@@ -217,7 +217,7 @@ func TestSystemNotJudged(t *testing.T) {
 	other := softwarelist.SoftwareEntry{Name: "busybox", Version: "1.37.0-r30", Manager: softwarelist.ManagerAPK, Source: "busybox"}
 	v := matchedWith(t, softwarelist.ManagerAPK, []softwarelist.SoftwareEntry{kernel, other}, []softwarelist.SoftwareEntry{kernel},
 		record("CVE-2026-6", []string{"CVE-2026-6"}, "busybox", events("introduced", vulnrecord.First, "fixed", "1.37.0-r31")))
-	want := System{Name: "linux-lts", Installed: "6.18.60-r0", NotJudged: "no record names it"}
+	want := System{Name: "linux-lts", Installed: "6.18.60-r0", NotJudged: "no record names it", Kernel: "6.18.60-0-virt"}
 	if !slices.Equal(v.Systems, []System{want}) || v.Counts.Packages != 1 || v.Counts.NotCovered != 0 {
 		t.Fatalf("got systems %+v, counts %+v; want linux-lts not judged and busybox the one package", v.Systems, v.Counts)
 	}
@@ -1149,5 +1149,51 @@ func TestMarkedWordsAreShown(t *testing.T) {
 	b.Reset()
 	if err := WriteText(&b, plain); err != nil || strings.Contains(b.String(), "marks") || !strings.Contains(b.String(), "bash 5.2-1: 1 unfixed\n") {
 		t.Errorf("a match with nothing marked wrote %q, %v", b.String(), err)
+	}
+}
+
+// The text counts the kernels installed and not running among the packages,
+// and says nothing of them when there are none.
+func TestKernelsNotRunningText(t *testing.T) {
+	for n, want := range map[int]string{1: "Of the packages, 1 is a kernel installed and not running.", 2: "Of the packages, 2 are kernels installed and not running.", 0: ""} {
+		var text strings.Builder
+		v := View{Order: softwarelist.ManagerDpkg, Packages: []PackageMatches{}, Counts: Counts{Packages: 3, KernelsNotRunning: n}}
+		if err := WriteText(&text, v); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(text.String(), "installed and not running"); got != (want != "") || (want != "" && !strings.Contains(text.String(), want)) {
+			t.Errorf("%d kernels not running: the text lacks %q:\n%s", n, want, text.String())
+		}
+	}
+}
+
+// A kernel installed beside the running one is a package marked not running,
+// counted among the packages and apart from the system, when its image is
+// listed; the modules of a kernel whose image is not listed are not marked,
+// and a match that does not know which kernel runs marks none.
+func TestKernelsNotRunning(t *testing.T) {
+	kernel := softwarelist.SoftwareEntry{Name: "linux-image-7.0.0-44-generic", Version: "7.0.0-44.44", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "7.0.0-44.44", Kernel: "7.0.0-44-generic"}
+	modules := softwarelist.SoftwareEntry{Name: "linux-modules-7.0.0-44-generic", Version: "7.0.0-44.44", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "7.0.0-44.44"}
+	older := softwarelist.SoftwareEntry{Name: "linux-modules-7.0.0-43-generic", Version: "7.0.0-43.43", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "7.0.0-43.43"}
+	v := matchedWith(t, softwarelist.ManagerDpkg, []softwarelist.SoftwareEntry{kernel, modules, older}, []softwarelist.SoftwareEntry{kernel},
+		record("CVE-2026-4", []string{"CVE-2026-4"}, "linux", events("introduced", vulnrecord.First, "fixed", "7.0.0-45.45")))
+	if v.Packages[len(v.Packages)-1].NotRunning || v.Counts.KernelsNotRunning != 0 {
+		t.Errorf("the modules of a kernel whose image is not listed are marked a kernel not running: %+v, %+v", v.Packages[len(v.Packages)-1], v.Counts)
+	}
+
+	// The older kernel's image marks it a kernel installed and not running: a
+	// package still, counted among the packages and apart from the system.
+	olderImage := softwarelist.SoftwareEntry{Name: "linux-image-7.0.0-43-generic", Version: "7.0.0-43.43", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "7.0.0-43.43", Kernel: "7.0.0-43-generic"}
+	entries := []softwarelist.SoftwareEntry{kernel, modules, older, olderImage}
+	v = matchedWith(t, softwarelist.ManagerDpkg, entries, []softwarelist.SoftwareEntry{kernel},
+		record("CVE-2026-4", []string{"CVE-2026-4"}, "linux", events("introduced", vulnrecord.First, "fixed", "7.0.0-45.45")))
+	if len(v.Packages) != 2 || v.Packages[0].NotRunning || !v.Packages[1].NotRunning || v.Counts.Packages != 1 || v.Counts.KernelsNotRunning != 1 {
+		t.Errorf("got %+v, counts %+v; want the older kernel a package marked not running, counted", v.Packages, v.Counts)
+	}
+	// A match that does not know which kernel runs marks none.
+	v = matchedWith(t, softwarelist.ManagerDpkg, entries, nil,
+		record("CVE-2026-4", []string{"CVE-2026-4"}, "linux", events("introduced", vulnrecord.First, "fixed", "7.0.0-45.45")))
+	if slices.ContainsFunc(v.Packages, func(p PackageMatches) bool { return p.NotRunning }) || v.Counts.KernelsNotRunning != 0 {
+		t.Errorf("with no running kernel known, got %+v, counts %+v; want none marked", v.Packages, v.Counts)
 	}
 }

@@ -44,6 +44,10 @@ type Matcher struct {
 	installed map[string][]*unit
 	bySource  map[string][]*unit
 	pairs     map[pairKey]*pair
+
+	// kernelRuns is set when the running kernel is a unit of the host's
+	// system, so the kernels installed beside it are known not to run.
+	kernelRuns bool
 }
 
 // noRecord is why a unit of the host's system no record names was not judged.
@@ -59,12 +63,16 @@ type unit struct {
 	binaries []string
 	covered  bool
 	system   bool
+
+	// kernel is the release, as uname -r names it, of the Linux kernel an
+	// entry of the unit installs.
+	kernel string
 }
 
 // asSystem is u as a view lists a unit of the host's system: not judged when
 // no record names it.
 func (u *unit) asSystem() System {
-	s := System{Name: u.name, Installed: u.version}
+	s := System{Name: u.name, Installed: u.version, Kernel: u.kernel}
 	if !u.covered {
 		s.NotJudged = noRecord
 	}
@@ -134,6 +142,10 @@ func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool) {
 	u := m.installed[name][at]
 	if !system && !slices.Contains(u.binaries, e.Name) {
 		u.binaries = append(u.binaries, e.Name)
+	}
+	if e.Kernel != "" {
+		u.kernel = e.Kernel
+		m.kernelRuns = m.kernelRuns || system
 	}
 	if e.Source != "" && !slices.Contains(m.bySource[e.Source], u) {
 		m.bySource[e.Source] = append(m.bySource[e.Source], u)
@@ -269,6 +281,9 @@ func (m *Matcher) Result() View {
 			if !u.covered {
 				v.NotCovered++
 			}
+			if m.notRunning(u) {
+				v.NotRunning++
+			}
 		}
 	}
 	affected := map[unitKey]*PackageMatches{}
@@ -358,11 +373,19 @@ func (m *Matcher) packageOf(affected map[unitKey]*PackageMatches, key pairKey) *
 	if !ok {
 		pkg = &PackageMatches{Package: key.name, Installed: key.version, System: key.system}
 		if u := m.unit(key); u != nil {
-			pkg.Binaries = u.binaries
+			pkg.Binaries, pkg.NotRunning = u.binaries, m.notRunning(u)
 		}
 		affected[k] = pkg
 	}
 	return pkg
+}
+
+// notRunning reports whether u is a kernel installed and not running: a
+// package unit that installs a kernel, when the running kernel is a unit of
+// the host's system, so a match that does not know which kernel runs marks
+// none.
+func (m *Matcher) notRunning(u *unit) bool {
+	return u.kernel != "" && !u.system && m.kernelRuns
 }
 
 // decide is the vulnerability the judgments of one pair make, if they make

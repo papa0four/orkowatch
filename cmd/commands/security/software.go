@@ -4,6 +4,7 @@ package security
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -15,9 +16,13 @@ import (
 // The Software tab's filter by what was matched to each package, its options
 // beyond all, and the key that switches between all and the affected.
 const (
-	matchedFilter     = "vulnerabilities"
-	optionAffected    = "affected"
-	optionFixable     = "fix available"
+	matchedFilter  = "vulnerabilities"
+	optionAffected = "affected"
+	optionFixable  = "fix available"
+
+	// kernelNotRunning is how every tab states a kernel installed beside
+	// the running one.
+	kernelNotRunning  = "installed, not running"
 	affectedSwitchKey = "a"
 )
 
@@ -123,11 +128,28 @@ func systemRecord(s vulnmatch.System, matches map[unitKey]vulnmatch.PackageMatch
 // when pkg is part of the system, and its own otherwise.
 func packageMatch(record *tui.Record, fields []tui.SummaryLine, pkg softwarelist.SoftwareEntry, matches map[unitKey]vulnmatch.PackageMatches, vulns vulnmatch.View) []tui.SummaryLine {
 	name, version, system := vulns.UnitOf(pkg)
+	if pkg.Kernel != "" {
+		fields = append(fields, kernelField(pkg, system, vulns))
+	}
 	if system != nil && system.NotJudged != "" {
 		return notJudged(record, fields, vulns, *system)
 	}
 	found, affected := matches[unitKey{name, version, system != nil}]
 	return withMatch(record, fields, pkg.Version, found, affected, vulns, "the "+unitLabel(system != nil))
+}
+
+// kernelField is the kernel pkg installs as the Software tab states it: its
+// release, and whether it runs, which the match knows when it holds the
+// running kernel as a unit of the system, system the unit pkg is part of.
+func kernelField(pkg softwarelist.SoftwareEntry, system *vulnmatch.System, vulns vulnmatch.View) tui.SummaryLine {
+	state := pkg.Kernel
+	switch {
+	case system != nil && system.Kernel != "":
+		state += ", running"
+	case slices.ContainsFunc(vulns.Systems, func(s vulnmatch.System) bool { return s.Kernel != "" }):
+		state += ", " + kernelNotRunning
+	}
+	return tui.SummaryLine{Label: "kernel", Value: safeLines(state)}
 }
 
 // notJudged is fields with why s, a unit of the host's system, was not

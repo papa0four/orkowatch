@@ -76,9 +76,11 @@ type View struct {
 	NotMatched []NotMatched     `json:"not_matched,omitempty" yaml:"not_matched,omitempty"`
 
 	// Installed is how many packages, as the records name them, were
-	// matched, and NotCovered how many of those no record names.
+	// matched, NotCovered how many of those no record names, and NotRunning
+	// how many are kernels installed and not running.
 	Installed  int `json:"-" yaml:"-"`
 	NotCovered int `json:"-" yaml:"-"`
+	NotRunning int `json:"-" yaml:"-"`
 }
 
 // Counts sums a match: the packages matched and those no record covers, the
@@ -98,17 +100,24 @@ type Counts struct {
 
 	Unversioned             int `json:"no_fixed_version_stated,omitempty" yaml:"no_fixed_version_stated,omitempty"`
 	PackagesWithUnversioned int `json:"packages_with_no_fixed_version_stated,omitempty" yaml:"packages_with_no_fixed_version_stated,omitempty"`
+
+	// KernelsNotRunning is how many of the packages are kernels installed
+	// beside the running one, counted among the packages and apart from
+	// the system.
+	KernelsNotRunning int `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
 }
 
 // PackageMatches is one affected package: the package as the records name it,
 // its installed version, and the installed packages built from it, given
 // once, with each of its vulnerabilities under it in the order every view
 // lists them. System is set for a unit of the host's system, such as Windows
-// at its build, which is not an installed package.
+// at its build, which is not an installed package, and NotRunning for a
+// kernel installed beside the running one, which stays a package.
 type PackageMatches struct {
 	Package         string          `json:"package" yaml:"package"`
 	Installed       string          `json:"installed" yaml:"installed"`
 	System          bool            `json:"system,omitempty" yaml:"system,omitempty"`
+	NotRunning      bool            `json:"not_running,omitempty" yaml:"not_running,omitempty"`
 	Binaries        []string        `json:"binaries,omitempty" yaml:"binaries,omitempty"`
 	Vulnerabilities []Vulnerability `json:"vulnerabilities" yaml:"vulnerabilities"`
 }
@@ -121,6 +130,10 @@ type System struct {
 	Name      string `json:"name" yaml:"name"`
 	Installed string `json:"installed" yaml:"installed"`
 	NotJudged string `json:"not_judged,omitempty" yaml:"not_judged,omitempty"`
+
+	// Kernel is the release, as uname -r names it, of the running kernel
+	// the unit is, when it is one.
+	Kernel string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
 }
 
 // Label is s as every view names it: its name, and the version installed
@@ -294,7 +307,7 @@ type NotMatched struct {
 // count fills the counts from what the view holds. The vulnerability totals
 // count the host's system's; the package counts do not.
 func (v *View) count() {
-	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched)}
+	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched), KernelsNotRunning: v.NotRunning}
 	for _, pkg := range v.Packages {
 		c := pkg.Tally()
 		v.Counts.FixAvailable += c.Fixable
@@ -388,6 +401,9 @@ func WriteText(w io.Writer, v View) error {
 			render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), render.Count(c.PackagesWithFix, "package", "packages"),
 			render.Count(c.Unfixed, "unfixed", "unfixed"), render.Count(c.PackagesWithUnfixed, "package", "packages"),
 			render.Count(c.NotMatched, "pair", "pairs"), render.Count(c.NotCovered, "package", "packages"))))
+	}
+	if c.KernelsNotRunning > 0 {
+		ew.Printf("%s\n", render.HostText("Of the packages, "+render.Count(c.KernelsNotRunning, "is a kernel", "are kernels")+" installed and not running."))
 	}
 	writeMarked(ew, v)
 

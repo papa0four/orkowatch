@@ -131,6 +131,28 @@ func TestSoftwareTabSystemNotJudged(t *testing.T) {
 	}
 }
 
+// A package that installs a kernel names its release, and says it runs when
+// it is part of the running kernel the match judges as the system, or that it
+// is installed and not running beside it; a match that does not know which
+// kernel runs says neither.
+func TestSoftwareTabKernel(t *testing.T) {
+	running := softwarelist.SoftwareEntry{Name: "linux-image-7.0.0-44-generic", Version: "7.0.0-44.44", Manager: "dpkg", Source: "linux", SourceVersion: "7.0.0-44.44", Kernel: "7.0.0-44-generic"}
+	older := softwarelist.SoftwareEntry{Name: "linux-image-7.0.0-43-generic", Version: "7.0.0-43.43", Manager: "dpkg", Source: "linux", SourceVersion: "7.0.0-43.43", Kernel: "7.0.0-43-generic"}
+	inventory := softwarelist.View([]softwarelist.SoftwareEntry{running, older})
+	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu", Version: "Ubuntu:26.04:LTS", DataDate: "2026-12-01", State: dataset.StateCurrent}},
+		Order: "dpkg", Systems: []vulnmatch.System{{Name: "linux", Installed: "7.0.0-44.44", Kernel: "7.0.0-44-generic"}}, Packages: []vulnmatch.PackageMatches{}}
+	tab := softwareTab(inventory, &v)
+	for title, want := range map[string]string{running.Name: "7.0.0-44-generic, running", older.Name: "7.0.0-43-generic, installed, not running"} {
+		if got := field(recordOf(t, tab, title), "kernel"); got != want {
+			t.Errorf("%s: kernel %q, want %q", title, got, want)
+		}
+	}
+	v.Systems = nil
+	if got := field(recordOf(t, softwareTab(inventory, &v), older.Name), "kernel"); got != "7.0.0-43-generic" {
+		t.Errorf("with no running kernel known, kernel %q", got)
+	}
+}
+
 // record returns the record titled title.
 func recordOf(t *testing.T, tab tui.Tab, title string) tui.Record {
 	t.Helper()
