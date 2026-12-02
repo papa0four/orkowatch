@@ -647,11 +647,11 @@ gives for it:
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | None stated |
-| `osv-opensuse-leap` | OSV's data for openSUSE Leap | `storage.googleapis.com` | openSUSE Leap hosts | None stated |
-| `osv-opensuse-tumbleweed` | OSV's data for openSUSE Tumbleweed | `storage.googleapis.com` | openSUSE Tumbleweed hosts | None stated |
+| `osv-opensuse-leap` | SUSE's update advisories for openSUSE Leap, as OSV records | `ftp.suse.com` | openSUSE Leap hosts | None stated |
+| `osv-opensuse-tumbleweed` | SUSE's update advisories for openSUSE Tumbleweed, as OSV records | `ftp.suse.com` | openSUSE Tumbleweed hosts | None stated |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
 | `osv-rocky` | OSV's data for Rocky Linux | `storage.googleapis.com` | Rocky Linux hosts | BSD |
-| `osv-suse` | OSV's data for SUSE Linux Enterprise | `storage.googleapis.com` | SUSE Linux Enterprise Server hosts | None stated |
+| `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | None stated |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
@@ -667,7 +667,10 @@ Ubuntu Pro, FIPS, and Realtime streams, and Red Hat's extended-support streams,
 are not kept: a host's version does not show them. Ubuntu's file was 845 MB on
 2026-11-24, so its refresh asks first and is allowed the time it needs. A file
 holding a record of the release that is not in the OSV schema's form is refused
-whole, naming the record, and the copy held stays. openSUSE Leap Micro is not
+whole, naming the record, and the copy held stays, but for a record whose
+identifier is not one, which is left out and counted, as `status` and every
+report say, so that one record its publisher misnamed does not cost a release
+every other. openSUSE Leap Micro is not
 matched: its hosts have not been read. Debian's security tracker covers its supported releases alone,
 and OSV converts its record of each vulnerability from the tracker: a release
 the tracker no longer covers, as Debian 11 since it left Debian LTS on
@@ -675,7 +678,12 @@ the tracker no longer covers, as Debian 11 since it left Debian LTS on
 a vulnerability no advisory fixed is not listed, and `status` and every report
 say so.
 
-OSV's records for openSUSE are SUSE's published update advisories, each of which
+openSUSE's and SUSE Linux Enterprise's records are SUSE's published update
+advisories, read from SUSE's own archive of them as OSV records,
+`https://ftp.suse.com/pub/projects/security/osv.tar.bz2`, 27.7 MiB on 2026-12-01,
+and not from OSV's copies, which lacked 2,327 of the 38,754 records SUSE's
+index listed that day. The archive holds files its index does not list, and
+owatch keeps the records the index lists alone. Each record
 names a source package and lists the binary packages built from it, each at its
 own fixed version: owatch keeps each binary of the host's release in the source
 package's place, as rpm names the installed packages, and refuses a record whose
@@ -685,9 +693,9 @@ whether that repository is enabled and a package not installed matches nothing;
 every Tumbleweed snapshot is the one release `openSUSE:Tumbleweed`. Every entry
 of the 2026-12-01 file fixed its vulnerability and none stated a severity, so
 the data is the advisories alone and its matches state no severity, and `status`
-and every report say so. OSV states no license for openSUSE's data.
+and every report say so. SUSE states no license with its advisories.
 
-OSV's records for SUSE Linux Enterprise are SUSE's published update advisories in
+SUSE Linux Enterprise's records are in
 the same form, but each names the products its fix is published for, the
 modules, extensions, and support streams such as LTSS, not a release. A host's
 version does not show which products it has, so a SUSE Linux Enterprise Server
@@ -703,7 +711,7 @@ record's `products`, each product with its fixed versions. A package built for
 more than one product is cleared by the lowest fix any of them gives. Every
 entry of the 2026-12-01 file fixed its vulnerability and none stated a
 severity, so the data is the advisories alone, and `status` and every report
-say so. OSV states no license for SUSE's data.
+say so.
 
 Debian's security tracker marks some of a release's packages, as its
 documentation, https://security-team.debian.org/security_tracker.html, states:

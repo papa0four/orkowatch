@@ -1,11 +1,14 @@
 // internal/dataset/osv/osv.go
 
-// Package osv states OSV's data for a Linux distribution as a dataset: where
-// each distribution's dump is published, the terms it comes under, which of
-// its releases a host is, and how a dump is read and what of it is kept.
+// Package osv states a Linux distribution's security data in the OSV schema
+// as a dataset: where each distribution's dump is published, the terms it
+// comes under, which of its releases a host is, and how a dump is read and
+// what of it is kept.
 //
 // OSV publishes one dump per distribution, a zip of JSON records holding
-// every release. A host needs its own release's records, so a refresh reads
+// every release, and SUSE publishes its own, a bzip2 tar of them, which
+// holds every advisory where OSV's dumps of SUSE's lack some. A host needs
+// its own release's records, so a refresh reads
 // the whole dump once, holds every record of the release to the OSV schema's
 // form, and keeps those records alone, in owatch's own form: gzip of JSON
 // lines, a header naming the release, one line per record, and a trailer
@@ -14,7 +17,10 @@
 package osv
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"cmp"
+	"compress/bzip2"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -22,6 +28,7 @@ import (
 	"io"
 	"maps"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -47,7 +54,8 @@ const (
 	// maxEntries bounds the records one dump may hold, maxRecord the size
 	// of one record, and maxExpanded what one dump may expand to. Ubuntu's
 	// dump of 2026-11-24 held 75,722 records, expanding to 8.86 GB, the most
-	// of any, and openSUSE's of 2026-12-01 the largest record, 19.8 MB.
+	// of any, and SUSE's own archive of 2026-12-01 the largest record,
+	// 19.7 MB, among 50,138.
 	maxEntries        = 1_000_000
 	maxRecord         = 64 << 20
 	maxExpanded int64 = 64 << 30
@@ -58,16 +66,15 @@ const (
 
 	// The most each distribution's dump may hold. On 2026-11-30 AlmaLinux's
 	// was 7.2 MiB, Alpine's 9.0 MiB, Debian's 83.4 MiB, Red Hat's 28.8 MiB,
-	// Rocky Linux's 6.0 MiB, and Ubuntu's 807.7 MiB; on 2026-12-01
-	// openSUSE's, which holds Leap's and Tumbleweed's, was 22.1 MiB, and
-	// SUSE's 48.4 MiB.
+	// Rocky Linux's 6.0 MiB, and Ubuntu's 807.7 MiB; on 2026-12-01 SUSE's
+	// own archive, which holds SUSE Linux Enterprise's, Leap's, and
+	// Tumbleweed's, was 27.7 MiB, expanding to 359 MiB.
 	almaLinuxDump = 256 << 20
 	alpineDump    = 256 << 20
 	debianDump    = 512 << 20
-	openSUSEDump  = 256 << 20
 	redHatDump    = 512 << 20
 	rockyDump     = 256 << 20
-	suseDump      = 256 << 20
+	suseArchive   = 256 << 20
 	ubuntuDump    = 4 << 30
 
 	// The most one release's kept records may hold, compressed. Of every
@@ -96,15 +103,22 @@ const (
 )
 
 // The records of openSUSE and SUSE Linux Enterprise alike are SUSE's update
-// advisories: suseLicense is the license OSV states for them, none, and
-// suseUntracked is the note of every release, since every one of their
-// entries read on 2026-12-01 fixed its vulnerability and none stated a
-// severity. suseProducts is the rest of SUSE Linux Enterprise's note, whose
-// records are those of every product a host may have.
+// advisories, read from SUSE's own archive of them as OSV records, suseFeed,
+// since OSV's dumps of them lacked 13,647 of its 50,138 on 2026-12-01.
+// suseIndex is the file of the archive that lists its records and is not
+// one. suseLicense is the license stated with them, none, in the archive,
+// its records, or the directory that serves it, and suseUntracked is the
+// note of every release, since every one of the archive's ranges read on
+// 2026-12-01 fixed its vulnerability and no record stated a severity.
+// suseProducts is the rest of SUSE Linux Enterprise's note, whose records
+// are those of every product a host may have.
 const (
-	suseLicense   = "No license stated by OSV; converted from SUSE's published update advisories"
-	suseUntracked = "advisories alone: OSV converts SUSE's published update advisories, " +
-		"https://ftp.suse.com/pub/projects/security/osv/all.json, each with its fix, so a vulnerability no update " +
+	suseFeed        = "https://ftp.suse.com/pub/projects/security/osv.tar.bz2"
+	suseIndex       = "all.json"
+	suseAttribution = "Vulnerability data from SUSE, https://ftp.suse.com/pub/projects/security/osv/, its update advisories as OSV records"
+	suseLicense     = "No license stated by SUSE with its published update advisories"
+	suseUntracked   = "advisories alone: SUSE publishes its update advisories as OSV records, " +
+		"https://ftp.suse.com/pub/projects/security/osv/, each with its fix, so a vulnerability no update " +
 		"fixed is not listed, and none states a severity"
 	suseProducts = "the records are those of every product of the service pack, its modules, extensions, and support " +
 		"streams such as LTSS, and of every product named for its major release alone, such as SUSE Manager Client Tools, " +
@@ -124,12 +138,20 @@ var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 type Dump struct {
 	id        string
 	directory string
-	platform  string
-	manager   string
-	license   string
-	fetchMax  int64
-	keptMax   int64
-	release   func(version string) (release, error)
+
+	// from is where the dump is published and credit what is stated with
+	// it, when it is not OSV's own in the directory of its bucket, and
+	// archive how it is packed, when it is not OSV's zip.
+	from    string
+	credit  string
+	archive func(fetched io.ReaderAt, size int64, each func(record) error) error
+
+	platform string
+	manager  string
+	license  string
+	fetchMax int64
+	keptMax  int64
+	release  func(version string) (release, error)
 
 	// tracked begins the identifier of a record the distribution's tracker
 	// gives each vulnerability, and untracked is the note of a release whose
@@ -174,16 +196,16 @@ func Datasets() []Dump {
 				"end-of-life": `the package is "not anymore supported by the security team"`,
 			},
 			markedBy: "marked by Debian's security tracker, https://security-team.debian.org/security_tracker.html"},
-		{id: "osv-opensuse-leap", directory: "openSUSE", platform: "opensuse-leap", manager: softwarelist.ManagerRPM,
-			license: suseLicense, fetchMax: openSUSEDump, keptMax: keptRelease, release: leap, binaries: true, untracked: suseUntracked},
-		{id: "osv-opensuse-tumbleweed", directory: "openSUSE", platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
-			license: suseLicense, fetchMax: openSUSEDump, keptMax: keptRelease, release: tumbleweed, binaries: true, untracked: suseUntracked},
+		{id: "osv-opensuse-leap", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-leap", manager: softwarelist.ManagerRPM,
+			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: leap, binaries: true, untracked: suseUntracked},
+		{id: "osv-opensuse-tumbleweed", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
+			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: tumbleweed, binaries: true, untracked: suseUntracked},
 		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
 			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
 			fetchMax: rockyDump, keptMax: keptRelease, release: major("Rocky Linux")},
-		{id: "osv-suse", directory: "SUSE", platform: "sles", manager: softwarelist.ManagerRPM,
-			license: suseLicense, fetchMax: suseDump, keptMax: keptRelease, release: suseEnterprise, binaries: true,
+		{id: "osv-suse", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "sles", manager: softwarelist.ManagerRPM,
+			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: suseEnterprise, binaries: true,
 			untracked: suseUntracked + "; " + suseProducts},
 		{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
 			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu},
@@ -219,14 +241,15 @@ func (d Dump) MaxBytes() int64 { return d.keptMax }
 // FetchMaxBytes is the most the distribution's dump may hold.
 func (d Dump) FetchMaxBytes() int64 { return d.fetchMax }
 
-// Origin is the distribution's dump in OSV's bucket, with the license OSV
-// states for that distribution's data. One dump holds every release of the
-// distribution, so it is the same for every host it applies to.
+// Origin is the distribution's dump, in OSV's bucket or where the
+// distribution publishes its own, with the license stated for that
+// distribution's data. One dump holds every release of the distribution, so
+// it is the same for every host it applies to.
 func (d Dump) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	return dataset.Origin{
-		URL:         bucket + url.PathEscape(d.directory) + "/" + dumpName,
+		URL:         cmp.Or(d.from, bucket+url.PathEscape(d.directory)+"/"+dumpName),
 		License:     d.license,
-		Attribution: attribution,
+		Attribution: cmp.Or(d.credit, attribution),
 	}
 }
 
@@ -254,21 +277,20 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 }
 
 // Keep reads the dump and writes the records of host's release, each held to
-// the OSV schema's form. A withdrawn record is left out. A record of the
-// release that is not in that form refuses the dump, naming it, so nothing
-// is kept from a dump that would not pass whole. A dump with no record of the
+// the OSV schema's form. A withdrawn record is left out, and a record of the
+// release whose identifier is not one is left out and counted, so one record
+// its publisher misnamed does not cost a release every other. A record of the
+// release that is otherwise not in that form refuses the dump, naming it, so
+// nothing is kept from a dump that would not pass whole. A dump with no record of the
 // release is refused, naming the releases it holds.
 func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
 	rel, err := d.releaseOf(host)
 	if err != nil {
 		return err
 	}
-	archive, err := zip.NewReader(fetched, size)
-	if err != nil {
-		return fmt.Errorf("not a zip of OSV records: %w", err)
-	}
-	if len(archive.File) > maxEntries {
-		return fmt.Errorf("the dump holds %d entries, more than the %d it may", len(archive.File), maxEntries)
+	read := fromZip
+	if d.archive != nil {
+		read = d.archive
 	}
 
 	gz := gzip.NewWriter(kept)
@@ -278,27 +300,28 @@ func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, 
 	}
 	tally := trailer{}
 	seen := map[string]bool{}
-	var expanded int64
-	for _, f := range archive.File {
-		rec, n, err := readEntry(f, maxExpanded-expanded)
-		expanded += n
-		if err != nil {
-			return err
-		}
+	err = read(fetched, size, func(rec record) error {
 		if rec.Withdrawn != "" {
-			continue
+			return nil
 		}
 		keep, err := rec.keptFor(rel, seen)
-		if err != nil {
+		switch {
+		case errors.Is(err, errMisnamed):
+			tally.Misnamed++
+			return nil
+		case err != nil:
 			return fmt.Errorf("record %s: %w", dataset.Printable(rec.ID), err)
-		}
-		if keep == nil {
-			continue
+		case keep == nil:
+			return nil
 		}
 		if err := enc.Encode(keep); err != nil {
 			return err
 		}
 		tally.add(*keep)
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if tally.Records == 0 {
 		return fmt.Errorf("the dump holds no record of %s; it holds %s", rel.name, named(seen))
@@ -309,7 +332,110 @@ func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, 
 	return gz.Close()
 }
 
-// readEntry reads one entry of the dump as a record, with at most room bytes
+// fromZip gives each the records of a zip of them, one an entry, as OSV
+// publishes a distribution's dump.
+func fromZip(fetched io.ReaderAt, size int64, each func(record) error) error {
+	archive, err := zip.NewReader(fetched, size)
+	if err != nil {
+		return fmt.Errorf("not a zip of OSV records: %w", err)
+	}
+	if len(archive.File) > maxEntries {
+		return fmt.Errorf("the dump holds %d entries, more than the %d it may", len(archive.File), maxEntries)
+	}
+	var expanded int64
+	for _, f := range archive.File {
+		rec, n, err := readEntry(f, maxExpanded-expanded)
+		expanded += n
+		if err != nil {
+			return err
+		}
+		if err := each(rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fromTar gives each the records of a bzip2 tar of them, one a file, that the
+// tar's own index lists, as SUSE publishes its own: the archive holds files
+// its index no longer lists, which are not its records. The index is read
+// first, wherever it lies, and the records after it, so the archive is read
+// twice. A directory is passed over, and an entry that is neither a file nor
+// a directory refuses the dump, as an archive with no index does.
+func fromTar(fetched io.ReaderAt, size int64, each func(record) error) error {
+	listed, err := tarIndex(fetched, size)
+	if err != nil {
+		return err
+	}
+	var expanded int64
+	return eachTarFile(fetched, size, func(name string, body io.Reader) error {
+		if name == suseIndex {
+			return nil
+		}
+		rec, n, err := readRecord(body, maxExpanded-expanded)
+		expanded += n
+		if err != nil || !listed[rec.ID] {
+			return err
+		}
+		return each(rec)
+	})
+}
+
+// tarIndex is the identifiers the index of a bzip2 tar of records lists.
+func tarIndex(fetched io.ReaderAt, size int64) (map[string]bool, error) {
+	var listed map[string]bool
+	err := eachTarFile(fetched, size, func(name string, body io.Reader) error {
+		if name != suseIndex || listed != nil {
+			return nil
+		}
+		counted := dataset.Limited(body, maxRecord)
+		var entries []struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(counted).Decode(&entries); err != nil || counted.Past() {
+			return fmt.Errorf("the dump's index, %s, is not a list of its records: %v", suseIndex, err)
+		}
+		listed = make(map[string]bool, len(entries))
+		for _, e := range entries {
+			listed[e.ID] = true
+		}
+		return nil
+	})
+	switch {
+	case err != nil:
+		return nil, err
+	case listed == nil:
+		return nil, fmt.Errorf("the dump holds no index of its records, %s", suseIndex)
+	}
+	return listed, nil
+}
+
+// eachTarFile gives each the base name and content of every file of a bzip2
+// tar, at most maxEntries of them.
+func eachTarFile(fetched io.ReaderAt, size int64, each func(name string, body io.Reader) error) error {
+	archive := tar.NewReader(bzip2.NewReader(io.NewSectionReader(fetched, 0, size)))
+	for entries := 0; ; {
+		entry, err := archive.Next()
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil
+		case err != nil:
+			return fmt.Errorf("not a bzip2 tar of OSV records: %w", err)
+		case entry.Typeflag == tar.TypeDir:
+			continue
+		case entry.Typeflag != tar.TypeReg:
+			return errors.New("the dump holds an entry that is not a file")
+		}
+		if entries++; entries > maxEntries {
+			return fmt.Errorf("the dump holds more than the %d entries it may", maxEntries)
+		}
+		if err := each(path.Base(entry.Name), archive); err != nil {
+			return err
+		}
+	}
+}
+
+// readEntry reads one entry of a zip as a record, with at most room bytes
 // left of what the dump may expand to. Its name is never used. It returns
 // what it read.
 func readEntry(f *zip.File, room int64) (record, int64, error) {
@@ -321,7 +447,12 @@ func readEntry(f *zip.File, room int64) (record, int64, error) {
 		return record{}, 0, fmt.Errorf("the dump is damaged: %w", err)
 	}
 	defer r.Close() //nolint:errcheck // read in full or refused; what Close adds is nothing
+	return readRecord(r, room)
+}
 
+// readRecord reads r, one entry of a dump, as a record, with at most room
+// bytes left of what the dump may expand to. It returns what it read.
+func readRecord(r io.Reader, room int64) (record, int64, error) {
 	limit := min(room, maxRecord)
 	counted := dataset.Limited(r, limit)
 	var rec record
@@ -332,8 +463,9 @@ func readEntry(f *zip.File, room int64) (record, int64, error) {
 		}
 		return record{}, counted.N(), fmt.Errorf("the dump holds an entry that is not an OSV record: %w", err)
 	}
-	// What follows the record is read to its end, so the zip's own length
-	// and checksum judge the entry, and must be nothing but white space.
+	// What follows the record is read to its end, so the archive's own
+	// length and checksum judge the entry, and must be nothing but white
+	// space.
 	var rest onlySpace
 	if _, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), counted)); err != nil {
 		return record{}, counted.N(), fmt.Errorf("the dump is damaged: %w", err)
@@ -390,6 +522,7 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 			return dataset.Facts{}, stored.Err(fmt.Errorf("the records end before their trailer: %w", err))
 		}
 		if line.Records != nil {
+			read.misnamed = line.Misnamed
 			return finish(dec, stored, got, line, rel, d.noteOf(read))
 		}
 		if err := line.valid(rel); err != nil {
@@ -413,6 +546,7 @@ type reading struct {
 	tracked  int
 	marked   map[string]bool
 	bySource int
+	misnamed int
 }
 
 // take notes k, the tracker's when its identifier begins with tracked.
@@ -453,6 +587,12 @@ func (d Dump) noteOf(read reading) string {
 		parts = append(parts, fmt.Sprintf("%d of the records list no binary package and are matched by the source package they name, "+
 			"each installed package built from it at its fix", read.bySource))
 	}
+	switch {
+	case read.misnamed == 1:
+		parts = append(parts, "1 record of the release is left out, its identifier not being a record's")
+	case read.misnamed > 1:
+		parts = append(parts, fmt.Sprintf("%d records of the release are left out, their identifiers not being a record's", read.misnamed))
+	}
 	return strings.Join(parts, "; ")
 }
 
@@ -490,11 +630,13 @@ type header struct {
 	Release string `json:"release"`
 }
 
-// trailer ends kept records: how many there are, and the newest time one was
-// modified, which no record after it can change.
+// trailer ends kept records: how many there are, the newest time one was
+// modified, which no record after it can change, and how many of the
+// release's records were left out for an identifier that is not one.
 type trailer struct {
 	Records  int    `json:"records"`
 	Modified string `json:"modified"`
+	Misnamed int    `json:"misnamed,omitempty"`
 }
 
 // add counts r.
@@ -509,7 +651,8 @@ func (t *trailer) add(r Record) {
 // alone has a count.
 type keptLine struct {
 	Record
-	Records *int `json:"records,omitempty"`
+	Records  *int `json:"records,omitempty"`
+	Misnamed int  `json:"misnamed,omitempty"`
 }
 
 // named lists up to maxEcosystemsNamed of the releases seen, in order, and

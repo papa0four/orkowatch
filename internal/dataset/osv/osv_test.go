@@ -40,6 +40,9 @@ type recordedDump struct {
 // the first 25 under 16 KiB that affect the release named, the first 5 under
 // 16 KiB that affect only other releases, the first withdrawn record under 16
 // KiB, and the records named, in the dump's order, written into a new zip.
+// SUSE's three are the same records copied unchanged from SUSE's own archive
+// of that date, in its order, with its index cut to them, as a bzip2 tar;
+// the record OSV had withdrawn is a file SUSE's index does not list.
 var recordings = []recordedDump{
 	{"osv-alpine", "testdata/alpine-2026-11-24-excerpt.zip",
 		"04d845d6f9ba2419575ee867337ad90164ee70a03a5fc02dcb64cb46cd821655",
@@ -49,20 +52,20 @@ var recordings = []recordedDump{
 		"fa74e939a3606203774e8759b7ed6447ad333ae526a3032fd2aaf5efdb994878",
 		osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, "Debian:12", 27,
 		[]string{"DSA-5724-1", "DEBIAN-CVE-2024-6387"}},
-	{"osv-opensuse-leap", "testdata/opensuse-leap-2026-12-01-excerpt.zip",
-		"3ae843326e5632a5780cfef6d6c8cb90c739496308f0d96004b379367fb0ba4e",
+	{"osv-opensuse-leap", "testdata/opensuse-leap-2026-12-01-excerpt.tar.bz2",
+		"69a7af3d02bd26ff0a7c1368bfd587683584444c3d14764ab46387331a061d88",
 		osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}, "openSUSE:Leap 15.6", 27,
 		[]string{"openSUSE-SU-2024:0122-1", "SUSE-FU-2024:2078-1"}},
-	{"osv-opensuse-tumbleweed", "testdata/opensuse-tumbleweed-2026-12-01-excerpt.zip",
-		"0d76f1edc0b276c172e40124c4383a05c53b1e264e33c5619902eff6e699f98b",
+	{"osv-opensuse-tumbleweed", "testdata/opensuse-tumbleweed-2026-12-01-excerpt.tar.bz2",
+		"85356f7431a3e64e77a7754541d33369113cc0a450eda50762638914c2c15ea9",
 		osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, "openSUSE:Tumbleweed", 26,
 		[]string{"openSUSE-SU-2024:10002-1"}},
-	{"osv-suse", "testdata/suse-2026-12-01-excerpt.zip",
-		"805e08b050927e64b398f1b248babfebbe55406e87fcc46601af9f75be2ce239",
-		osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}, "SUSE:Linux Enterprise 15 SP6", 29,
-		[]string{"SUSE-SU-2026:2690-1", "SUSE-SU-2021:2769-1", "SUSE-SU-2025:3695-1", "SUSE-SU-2026:3714-1"}},
-	{"osv-suse", "testdata/suse-2026-12-01-excerpt.zip",
-		"805e08b050927e64b398f1b248babfebbe55406e87fcc46601af9f75be2ce239",
+	{"osv-suse", "testdata/suse-2026-12-01-excerpt.tar.bz2",
+		"34ca4999a1ef22a1f2afab5468185beb90e000490c5d15a986c3fe51bfd5b478",
+		osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}, "SUSE:Linux Enterprise 15 SP6", 30,
+		[]string{"SUSE-SU-2026:2690-1", "SUSE-SU-2021:2769-1", "SUSE-SU-2025:3695-1", "SUSE-SU-2026:3714-1", "SUSE-SU-2026:1840-1"}},
+	{"osv-suse", "testdata/suse-2026-12-01-excerpt.tar.bz2",
+		"34ca4999a1ef22a1f2afab5468185beb90e000490c5d15a986c3fe51bfd5b478",
 		osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.7"}, "SUSE:Linux Enterprise 15 SP7", 19,
 		[]string{"SUSE-SU-2026:3714-1"}},
 	{"osv-almalinux", "testdata/almalinux-2026-11-24-excerpt.zip",
@@ -150,11 +153,12 @@ func keptIDs(t *testing.T, kept []byte) []string {
 
 // The distributions are named in order, each fetched from its own directory
 // of OSV's bucket under the license OSV states for it, or none where OSV
-// states none, with room for its dump as measured.
+// states none, and SUSE's three from SUSE's own archive, which states none,
+// with room for its dump as measured.
 func TestDatasets(t *testing.T) {
 	measured := map[string]int64{
 		"osv-almalinux": 7_510_140, "osv-alpine": 9_358_767, "osv-debian": 87_473_623, "osv-redhat": 29_832_553,
-		"osv-opensuse-leap": 23_170_175, "osv-opensuse-tumbleweed": 23_170_175, "osv-suse": 50_800_534,
+		"osv-opensuse-leap": 29_027_485, "osv-opensuse-tumbleweed": 29_027_485, "osv-suse": 29_027_485,
 		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925,
 	}
 	var ids []string
@@ -163,7 +167,11 @@ func TestDatasets(t *testing.T) {
 		if !dataset.ValidID(d.ID()) || d.FetchMaxBytes() < 4*measured[d.ID()] || d.MaxBytes() <= 0 {
 			t.Errorf("%s: id %q may fetch %d and keep %d bytes", d.ID(), d.ID(), d.FetchMaxBytes(), d.MaxBytes())
 		}
-		if hosts, err := d.Origin(nil).Hosts(); err != nil || len(hosts) != 1 || hosts[0] != "storage.googleapis.com" {
+		served := "storage.googleapis.com"
+		if strings.Contains(d.ID(), "suse") {
+			served = "ftp.suse.com"
+		}
+		if hosts, err := d.Origin(nil).Hosts(); err != nil || len(hosts) != 1 || hosts[0] != served {
 			t.Errorf("%s: hosts %q, %v", d.ID(), hosts, err)
 		}
 	}
@@ -184,17 +192,18 @@ func TestDatasets(t *testing.T) {
 		"osv-almalinux": {"https://storage.googleapis.com/osv-vulnerabilities/AlmaLinux/all.zip", "MIT"},
 		"osv-alpine":    {"https://storage.googleapis.com/osv-vulnerabilities/Alpine/all.zip", "CC-BY-SA 4.0"},
 		"osv-debian":    {"https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip", "No license stated by OSV; converted from Debian's security tracker and advisories"},
-		"osv-opensuse-leap": {"https://storage.googleapis.com/osv-vulnerabilities/openSUSE/all.zip",
-			"No license stated by OSV; converted from SUSE's published update advisories"},
-		"osv-opensuse-tumbleweed": {"https://storage.googleapis.com/osv-vulnerabilities/openSUSE/all.zip",
-			"No license stated by OSV; converted from SUSE's published update advisories"},
-		"osv-suse": {"https://storage.googleapis.com/osv-vulnerabilities/SUSE/all.zip",
-			"No license stated by OSV; converted from SUSE's published update advisories"},
+		"osv-opensuse-leap": {"https://ftp.suse.com/pub/projects/security/osv.tar.bz2",
+			"No license stated by SUSE with its published update advisories"},
+		"osv-opensuse-tumbleweed": {"https://ftp.suse.com/pub/projects/security/osv.tar.bz2",
+			"No license stated by SUSE with its published update advisories"},
+		"osv-suse": {"https://ftp.suse.com/pub/projects/security/osv.tar.bz2",
+			"No license stated by SUSE with its published update advisories"},
 		"osv-redhat": {"https://storage.googleapis.com/osv-vulnerabilities/Red%20Hat/all.zip", "CC-BY 4.0"},
 		"osv-rocky":  {"https://storage.googleapis.com/osv-vulnerabilities/Rocky%20Linux/all.zip", "BSD"},
 		"osv-ubuntu": {"https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip", "CC-BY-SA 4.0"},
 	} {
-		if o := dump(t, id).Origin(nil); o.URL != want[0] || o.License != want[1] || o.Attribution == "" {
+		if o := dump(t, id).Origin(nil); o.URL != want[0] || o.License != want[1] || o.Attribution == "" ||
+			strings.Contains(o.Attribution, "SUSE") != strings.Contains(id, "suse") {
 			t.Errorf("%s: origin %+v", id, o)
 		}
 	}
@@ -496,7 +505,6 @@ func TestKeepRefuses(t *testing.T) {
 		"no package name": {zipped(t, entry("x.json", rec("A-1", func(r map[string]any) {
 			r["affected"].([]map[string]any)[0]["package"] = map[string]string{"ecosystem": "Alpine:v3.20"}
 		}))), "a package's name is empty"},
-		"a bad identifier": {zipped(t, entry("x.json", rec("../A-1", nil))), "not a record's identifier"},
 		"no modified time": {zipped(t, entry("x.json", rec("A-1", func(r map[string]any) { delete(r, "modified") }))), "not an RFC 3339 time"},
 		"a plain advisory": {zipped(t, entry("x.json", rec("A-1", func(r map[string]any) {
 			r["references"] = []map[string]string{{"type": "ADVISORY", "url": "http://a.example/1"}}
@@ -1048,7 +1056,7 @@ func TestOpenSUSEExcerptsKeepBinaries(t *testing.T) {
 		if _, ok := fixed["python-requests"]; ok {
 			t.Errorf("%s: the source package python-requests is kept in place of its binary python311-requests", id)
 		}
-		if !strings.HasPrefix(facts.Note, "advisories alone: OSV converts SUSE's published update advisories") {
+		if !strings.HasPrefix(facts.Note, "advisories alone: SUSE publishes its update advisories as OSV records") {
 			t.Errorf("%s: the note is %q", id, facts.Note)
 		}
 	}
@@ -1066,6 +1074,8 @@ func TestSUSEExcerptKeepsProducts(t *testing.T) {
 			"SUSE-SU-2026:2690-1 libsgutils2-1_43-2 SUSE:Linux Enterprise Server 15 SP6-LTSS":              "1.44~763+23.769c9b5b-150300.16.8.1",
 			"SUSE-SU-2021:2769-1 haproxy SUSE:Linux Enterprise High Availability Extension 15":             "2.0.14-3.27.1",
 			"SUSE-SU-2025:3695-1 python-ldap SUSE:Linux Enterprise Module for Package Hub 15 SP6 (source)": "3.1.0-150100.3.5.1",
+			// An advisory OSV's dump lacked, and the build it gives the fix at.
+			"SUSE-SU-2026:1840-1 kernel-default SUSE:Linux Enterprise Server 15 SP6-LTSS": "6.4.0-150600.23.103.1",
 		},
 		"15.7": {
 			"SUSE-SU-2026:3714-1 golang-github-prometheus-prometheus SUSE:Manager Client Tools 15":                        "3.5.4-150000.3.75.1",
@@ -1081,7 +1091,7 @@ func TestSUSEExcerptKeepsProducts(t *testing.T) {
 		if _, ok := got["SUSE-SU-2026:2690-1 libsgutils2-1_43-2 SUSE:Linux Enterprise Server 15 SP5-LTSS"]; ok {
 			t.Errorf("%s: 15 SP5's LTSS fix is kept", version)
 		}
-		if !strings.HasPrefix(facts.Note, "advisories alone: OSV converts SUSE's published update advisories") ||
+		if !strings.HasPrefix(facts.Note, "advisories alone: SUSE publishes its update advisories as OSV records") ||
 			!strings.Contains(facts.Note, "each fix is shown with the products it is published for") {
 			t.Errorf("%s: the note is %q", version, facts.Note)
 		}
@@ -1176,5 +1186,104 @@ func TestNoBinaryKeptBySource(t *testing.T) {
 	if _, err := dump(t, "osv-debian").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Debian:12"}`, line, `{"records":1,"modified":"2026-11-20T10:00:00Z"}`)), debian); err == nil ||
 		!strings.Contains(err.Error(), "kept as a source package") {
 		t.Errorf("a Debian package kept as a source gave %v, want it refused", err)
+	}
+}
+
+// SUSE's archive gives the records its index lists and no other file: each of
+// the excerpts holds one file the index does not list, which is not given,
+// and the index itself is no record.
+func TestArchiveGivesItsIndexedRecords(t *testing.T) {
+	for id, want := range map[string]struct {
+		given    int
+		unlisted string
+	}{
+		"osv-opensuse-leap":       {32, "openSUSE-RU-2026:20010-1"},
+		"osv-opensuse-tumbleweed": {31, "openSUSE-RU-2026:20010-1"},
+		"osv-suse":                {35, "SUSE-SU-2026:20232-1"},
+	} {
+		r := recording(t, id)
+		data := recorded(t, r.file, r.sum)
+		var ids []string
+		if err := fromTar(bytes.NewReader(data), int64(len(data)), func(rec record) error {
+			ids = append(ids, rec.ID)
+			return nil
+		}); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if len(ids) != want.given || slices.Contains(ids, want.unlisted) || slices.Contains(ids, "") {
+			t.Errorf("%s: gave %d records, %q among them %v; want %d and not it", id, len(ids), want.unlisted, slices.Contains(ids, want.unlisted), want.given)
+		}
+	}
+}
+
+// An archive is refused when it has no index, its index is not a list, it
+// holds an entry that is neither a file nor a directory, a record has text
+// after it, it is cut short, or it is not a bzip2 tar; a sound one gives the
+// record its index lists, passing over its directory and a file not listed.
+func TestArchiveRefuses(t *testing.T) {
+	read := func(name string) ([]string, error) {
+		data, err := os.ReadFile("testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		return ids, fromTar(bytes.NewReader(data), int64(len(data)), func(rec record) error {
+			ids = append(ids, rec.ID)
+			return nil
+		})
+	}
+	for name, reason := range map[string]string{
+		"made-up-archive-no-index.tar.bz2":         "holds no index of its records",
+		"made-up-archive-index-not-a-list.tar.bz2": "is not a list of its records",
+		"made-up-archive-link.tar.bz2":             "an entry that is not a file",
+		"made-up-archive-text-after.tar.bz2":       "text after its record",
+		"made-up-archive-cut-short.tar.bz2":        "not a bzip2 tar",
+		"alpine-2026-11-24-excerpt.zip":            "not a bzip2 tar",
+	} {
+		if _, err := read(name); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("%s: gave %v, want it refused naming %q", name, err, reason)
+		}
+	}
+	data, err := os.ReadFile("testdata/made-up-archive.tar.bz2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	if err := fromTar(bytes.NewReader(data), int64(len(data)), func(rec record) error {
+		ids = append(ids, rec.ID)
+		return nil
+	}); err != nil || !slices.Equal(ids, []string{"A-1"}) {
+		t.Errorf("a sound archive gave %q, %v; want A-1 alone", ids, err)
+	}
+}
+
+// A record of the release whose identifier is not one is left out and
+// counted in the note, the release's other records kept; one of another
+// release is not counted; and a dump whose only record of the release is
+// misnamed holds none.
+func TestKeepLeavesOutAMisnamedRecord(t *testing.T) {
+	elsewhereMisnamed := rec("../C-3", func(r map[string]any) {
+		r["affected"].([]map[string]any)[0]["package"] = map[string]string{"name": "openssl", "ecosystem": "Alpine:v3.19"}
+	})
+	d := dump(t, "osv-alpine")
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	kept, err := keep(t, d, zipped(t, entry("a.json", rec("A-1", nil)), entry("b.json", rec("../B-2", nil)), entry("c.json", elsewhereMisnamed)), alpine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := d.Check(bytes.NewReader(kept), alpine)
+	if err != nil || !slices.Equal(keptIDs(t, kept), []string{"A-1"}) || !strings.Contains(facts.Note, "1 record of the release is left out, its identifier not being a record's") {
+		t.Errorf("kept %q, %v, note %q; want A-1 alone and one record left out", keptIDs(t, kept), err, facts.Note)
+	}
+	kept, err = keep(t, d, zipped(t, entry("a.json", rec("A-1", nil)), entry("b.json", rec("../B-2", nil)), entry("c.json", rec("../D-4", nil))), alpine)
+	if facts, cerr := d.Check(bytes.NewReader(kept), alpine); err != nil || cerr != nil || !strings.Contains(facts.Note, "2 records of the release are left out") {
+		t.Errorf("two misnamed: %v, %v, note %q", err, cerr, facts.Note)
+	}
+	if _, err := keep(t, d, zipped(t, entry("b.json", rec("../B-2", nil))), alpine); err == nil || !strings.Contains(err.Error(), "holds no record of Alpine:v3.20") {
+		t.Errorf("a dump whose one record of the release is misnamed gave %v", err)
+	}
+	kept, err = keep(t, d, zipped(t, entry("a.json", rec("A-1", nil))), alpine)
+	if facts, cerr := d.Check(bytes.NewReader(kept), alpine); err != nil || cerr != nil || strings.Contains(facts.Note, "left out") {
+		t.Errorf("no misnamed record: %v, %v, note %q", err, cerr, facts.Note)
 	}
 }
