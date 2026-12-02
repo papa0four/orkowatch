@@ -13,27 +13,43 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
-// inventoryMatching is what matching the software inventory reads from the
-// host, held apart so a test can give each its own: the host's identity when
-// the run did not read it, and the datasets the inventory is matched against,
-// with the distributions they cover.
+// inventoryMatching is what matching reads from the host, held apart so a
+// test can give each its own: the host's identity when the run did not read
+// it, and the datasets its system and inventory are matched against, with
+// what they cover.
 type inventoryMatching struct {
 	host     func() (*osfingerprint.OSInfo, error)
 	matched  []held.Source
 	coverage string
 }
 
-// coverage names the systems matching covers, as a match not made and the
-// help of owatch software name them: OSV's distributions, Fedora, whose
-// updates repository covers its packages, FreeBSD, whose packages VuXML
-// covers, and Windows, whose build Microsoft's Security Update Guide and its
-// monthly CVRF documents cover.
-const coverage = "AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, and Windows"
+// coveredSoftware, coveredKernels, and coveredBuilds name what matching
+// covers: the systems whose installed software a dataset covers, OSV's
+// distributions, Fedora, whose updates repository covers its packages, and
+// FreeBSD, whose packages VuXML covers; those whose kernels one covers, as
+// their packages; and those whose build one does, Windows, by Microsoft's
+// Security Update Guide and its monthly CVRF documents. A system is added to
+// the list of what a dataset newly covers of it, and every text that states
+// what is covered reads the lists, so none is reworded.
+var (
+	coveredSoftware = []string{"AlmaLinux", "Alpine", "Debian", "Fedora", "FreeBSD", "openSUSE Leap", "openSUSE Tumbleweed", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
+	coveredKernels  = []string{"AlmaLinux", "Alpine", "Debian", "Fedora", "openSUSE Leap", "openSUSE Tumbleweed", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
+	coveredBuilds   = []string{"Windows"}
+)
+
+// coverage is what matching covers, as a match not made of a host no dataset
+// covers states it: the systems whose installed software is matched, and
+// those whose kernel or build is.
+func coverage() string {
+	return "the installed software of " + render.List(coveredSoftware) +
+		", and the kernel or build of " + render.List(slices.Concat(coveredKernels, coveredBuilds))
+}
 
 // judged is what a match judges: the system a run fingerprinted, nil when it
 // collected none, and the packages it inventoried, with whether it did. A
@@ -60,7 +76,7 @@ func hostMatching() inventoryMatching {
 	return inventoryMatching{
 		host:     osfingerprint.GetOSFingerprint,
 		matched:  held.Matched(),
-		coverage: coverage,
+		coverage: coverage(),
 	}
 }
 

@@ -29,6 +29,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -511,23 +512,65 @@ func TestMatchingCoversItsSystems(t *testing.T) {
 }
 
 // A host no dataset covers has no release to match, for the reason a match
-// not made of it gives, which names the systems matching covers; and the help
-// of owatch software names those systems, and that on Windows it is the
-// system's build that is matched.
+// not made of it gives, which names what matching covers: the systems whose
+// installed software is matched, and those whose kernel or build is.
 func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	m := hostMatching()
 	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
-	want := "no dataset owatch knows covers this host; matching covers " + coverage
+	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
+		"and the kernel or build of AlmaLinux, Alpine, Debian, Fedora, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, and Windows"
+	if got := coverage(); got != covered {
+		t.Errorf("matching covers %q, want %q", got, covered)
+	}
+	want := "no dataset owatch knows covers this host; matching covers " + covered
 	if _, _, err := m.release(mac); err == nil || err.Error() != want {
 		t.Errorf("the release of a host not covered: %v", err)
 	}
 	if v := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), collected(mac, nil)); v.NotDone != want {
 		t.Errorf("the match of a host not covered: %q", v.NotDone)
 	}
-	help := strings.Join(strings.Fields(newSoftwareCmd().Long), " ")
-	for _, says := range []string{"On " + coverage + ", the packages are then matched", "On Windows it is the system's build that is matched, against Microsoft's Security Update Guide"} {
-		if !strings.Contains(help, says) {
-			t.Errorf("the help of owatch software does not say %q", says)
+}
+
+// The help of each command says what it judges, naming the systems from the
+// lists of what matching covers: owatch osinfo the kernels and the build,
+// owatch software the packages alone and where the system is judged, and
+// each, with owatch data and owatch browse, that r is offered on a report of
+// owatch osinfo too.
+func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
+	for name, c := range map[string]struct {
+		long    string
+		says    []string
+		saysNot string
+	}{
+		"owatch software": {newSoftwareCmd().Long, []string{
+			"On " + render.List(coveredSoftware) + ", the packages are then matched against the host's dataset",
+			"The packages alone are judged. A package that installs a kernel is the system's: owatch osinfo and owatch all list and judge it, as they do the Windows build",
+			"On Windows and macOS the entries are applications, which no dataset owatch knows covers: no dataset is read, no match is made, and the section says so.",
+			"In the results browser, r refreshes the datasets the system and the packages were matched against",
+		}, "it is the system's build that is matched"},
+		"owatch osinfo": {newOsinfoCmd().Long, []string{
+			"On " + render.List(coveredKernels) + " it is every kernel an installed package holds, the running one and those installed beside it",
+			"and on " + render.List(coveredBuilds) + " the build, against Microsoft's Security Update Guide or its monthly CVRF documents",
+			"A kernel installed and not running is counted on one line of the text",
+			"FreeBSD's base system and kernel, and macOS, are not matched, and the section says so.",
+			"Before it collects anything, the command checks the datasets it reads",
+			"In the results browser, r refreshes the datasets the system and the packages were matched against",
+		}, "On Windows and macOS the entries are applications"},
+		"owatch data": {newDataCmd().Long, []string{"r in the results browser of owatch osinfo, owatch software, and owatch all, which refreshes through it"}, "browser of owatch software and owatch all"},
+		"owatch browse": {newBrowseCmd().Long, []string{
+			"On a saved report of owatch osinfo, owatch software, or owatch all that was matched against this host's own dataset and release",
+			"matches again what it holds, the system it names and its saved packages",
+			"a report with no system section, as one of owatch software, has its packages alone matched",
+		}, "says its system was not judged"},
+	} {
+		help := strings.Join(strings.Fields(c.long), " ")
+		for _, says := range c.says {
+			if !strings.Contains(help, says) {
+				t.Errorf("the help of %s does not say %q", name, says)
+			}
+		}
+		if strings.Contains(help, c.saysNot) {
+			t.Errorf("the help of %s still says %q", name, c.saysNot)
 		}
 	}
 }

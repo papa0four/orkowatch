@@ -86,8 +86,8 @@ with no network. Each account has its own store, at a fixed place under the
 account's home. A run as root or from an elevated terminal uses another, the
 protected store in the system's data directory, which only the system and its
 administrators can change. Only owatch data refresh, and r in the results
-browser of owatch software and owatch all, which refreshes through it, open a
-network connection, and neither runs elevated.
+browser of owatch osinfo, owatch software, and owatch all, which refreshes
+through it, open a network connection, and neither runs elevated.
 
 The datasets are CISA's Known Exploited Vulnerabilities catalog (kev), FIRST's
 EPSS scores (epss), OSV's data for AlmaLinux, Alpine, Debian, Red Hat
