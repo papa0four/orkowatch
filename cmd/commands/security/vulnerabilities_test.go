@@ -410,6 +410,10 @@ func TestVulnerabilitiesTabKernelState(t *testing.T) {
 		if got := field(r, "kernel"); got != want {
 			t.Errorf("%s: kernel %q, want %q", r.Title, got, want)
 		}
+		// Only a kernel not running says so in its row of the list.
+		if got, want := strings.HasSuffix(r.Subtitle.String(), "  kernel installed, not running"), want == "installed, not running"; got != want || strings.Contains(r.Subtitle.String(), "kernel running") {
+			t.Errorf("%s: the row reads %q", r.Title, r.Subtitle.String())
+		}
 	}
 	if seen != 2 {
 		t.Errorf("the tab lists %d of the two kernels' vulnerabilities", seen)
