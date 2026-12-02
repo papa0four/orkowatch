@@ -23,6 +23,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	v4 "github.com/papa0four/orkowatch/internal/cvss/v4"
+	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 )
 
@@ -449,13 +450,13 @@ func (d FindingDefinition) validateCVSS() error {
 // for distro family resolution, never for platform identity.
 func detectPlatform() Platform {
 	switch runtime.GOOS {
-	case "linux":
+	case osfingerprint.OSLinux:
 		return PlatformLinux
-	case "darwin":
+	case osfingerprint.OSDarwin:
 		return PlatformDarwin
-	case "windows":
+	case osfingerprint.OSWindows:
 		return PlatformWindows
-	case "freebsd", "openbsd", "netbsd":
+	case osfingerprint.OSFreeBSD, osfingerprint.OSOpenBSD, osfingerprint.OSNetBSD:
 		return PlatformUnix
 	default:
 		return PlatformUnknown

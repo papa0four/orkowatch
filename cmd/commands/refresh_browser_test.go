@@ -182,6 +182,13 @@ func TestMatchSoftwareRecordsItsRow(t *testing.T) {
 // from.
 func savedFile(t *testing.T, version string) (path string, d *dataCmd, m inventoryMatching, s store.Store, origins *served) {
 	t.Helper()
+	return savedFileOf(t, version, nil, installed("3.0.11-1"))
+}
+
+// savedFileOf is savedFile of a report whose system section is system, none
+// when nil, and whose inventory is entries.
+func savedFileOf(t *testing.T, version string, system *osfingerprint.SystemView, entries []softwarelist.SoftwareEntry) (path string, d *dataCmd, m inventoryMatching, s store.Store, origins *served) {
+	t.Helper()
 	d, s, origins = refreshing(t, false, "")
 	m, _, _ = matching(t)
 	m.matched = []held.Source{testRecords{datasettest.Dataset{Name: "records", Applies: true, From: at("records")}}}
@@ -191,12 +198,13 @@ func savedFile(t *testing.T, version string) (path string, d *dataCmd, m invento
 	d.run = func() *held.Run { return heldIn(s, held.Datasets(m.matched)...) }
 
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
-	v := m.run(context.Background(), heldIn(s, held.Datasets(m.matched)...), debian, installed("3.0.11-1"))
+	v := m.run(context.Background(), heldIn(s, held.Datasets(m.matched)...), debian, entries)
 	v.Version = version
-	view := softwarelist.View(installed("3.0.11-1"))
+	view := softwarelist.View(entries)
 	all := allResult{
 		Timestamp: "2026-11-25T12:00:00Z",
 		Modules:   []moduleRun{softwareModule(v)},
+		System:    system,
 		Software:  &view,
 		Vulns:     v,
 		Security: &audit.View{Results: []audit.CheckView{{Key: "ssh", Name: "SSH", Result: finding.ResultFail, Conditions: []audit.ConditionView{{
@@ -269,6 +277,42 @@ func TestSavedRefreshMatchesAgain(t *testing.T) {
 	}
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) { // #nosec G304 -- a file the test wrote
 		t.Errorf("the file changed: %v", err)
+	}
+}
+
+// A saved report matched again judges the system it names, as it was taken,
+// not the system the host matching it runs now: its running kernel, though
+// the host now runs another, here a unit the test records do not name. One
+// that names no system says its system was not judged.
+func TestSavedRefreshJudgesItsOwnSystem(t *testing.T) {
+	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"}
+	newer := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-58-amd64", Version: "6.1.193-1", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.193-1", Kernel: "6.1.0-58-amd64"}
+	entries := append(installed("3.0.11-1"), kernel, newer)
+	now := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", KernelVersion: "6.1.0-58-amd64"}
+	taken := now.View()
+	taken.KernelVersion = "6.1.0-57-amd64"
+
+	for _, c := range []struct {
+		name   string
+		system *osfingerprint.SystemView
+		want   string
+	}{
+		{"its own kernel", &taken, "The system, linux 6.1.192-3: not judged: no record names it"},
+		{"no system section", nil, "The system, unknown: not judged: the report holds no system section, which names the kernel and build it was taken on"},
+	} {
+		path, d, m, s, _ := savedFileOf(t, "Debian:12", c.system, entries)
+		d.host = func() (*osfingerprint.OSInfo, error) { return now, nil }
+		refresh := openedRefresh(t, path, d, m, s)
+		if _, err := refresh.Plan(context.Background()); err != nil {
+			t.Fatalf("%s: plan: %v", c.name, err)
+		}
+		report, err := refresh.Fetch(context.Background(), func(string) {})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !strings.Contains(report.Text, c.want) || strings.Contains(report.Text, "6.1.193-1:") {
+			t.Errorf("%s: the text lacks %q, or judges the kernel the host runs now:\n%s", c.name, c.want, report.Text)
+		}
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
 	"github.com/papa0four/orkowatch/internal/render"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -75,9 +76,11 @@ type View struct {
 	NotMatched []NotMatched     `json:"not_matched,omitempty" yaml:"not_matched,omitempty"`
 
 	// Installed is how many packages, as the records name them, were
-	// matched, and NotCovered how many of those no record names.
+	// matched, NotCovered how many of those no record names, and NotRunning
+	// how many are kernels installed and not running.
 	Installed  int `json:"-" yaml:"-"`
 	NotCovered int `json:"-" yaml:"-"`
+	NotRunning int `json:"-" yaml:"-"`
 }
 
 // Counts sums a match: the packages matched and those no record covers, the
@@ -97,26 +100,58 @@ type Counts struct {
 
 	Unversioned             int `json:"no_fixed_version_stated,omitempty" yaml:"no_fixed_version_stated,omitempty"`
 	PackagesWithUnversioned int `json:"packages_with_no_fixed_version_stated,omitempty" yaml:"packages_with_no_fixed_version_stated,omitempty"`
+
+	// KernelsNotRunning is how many of the packages are kernels installed
+	// beside the running one, counted among the packages and apart from
+	// the system.
+	KernelsNotRunning int `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
 }
 
 // PackageMatches is one affected package: the package as the records name it,
 // its installed version, and the installed packages built from it, given
 // once, with each of its vulnerabilities under it in the order every view
 // lists them. System is set for a unit of the host's system, such as Windows
-// at its build, which is not an installed package.
+// at its build, which is not an installed package, and NotRunning for a
+// kernel installed beside the running one, which stays a package.
 type PackageMatches struct {
 	Package         string          `json:"package" yaml:"package"`
 	Installed       string          `json:"installed" yaml:"installed"`
 	System          bool            `json:"system,omitempty" yaml:"system,omitempty"`
+	NotRunning      bool            `json:"not_running,omitempty" yaml:"not_running,omitempty"`
 	Binaries        []string        `json:"binaries,omitempty" yaml:"binaries,omitempty"`
 	Vulnerabilities []Vulnerability `json:"vulnerabilities" yaml:"vulnerabilities"`
 }
 
 // System is a unit of the host's system a match judged, such as Windows at
-// its build, named as the records name it.
+// its build, named as the records name it. NotJudged is why a unit was not
+// judged, when it was not: no record names it, or, for a Linux host's running
+// kernel, no installed package of the manager matched installs it.
 type System struct {
 	Name      string `json:"name" yaml:"name"`
 	Installed string `json:"installed" yaml:"installed"`
+	NotJudged string `json:"not_judged,omitempty" yaml:"not_judged,omitempty"`
+
+	// Kernel is the release, as uname -r names it, of the running kernel
+	// the unit is, when it is one.
+	Kernel string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
+
+	// Newer is the newest kernel installed beside the running one, under
+	// the same records' name and above its version, when one is.
+	Newer *NewerKernel `json:"newer_installed,omitempty" yaml:"newer_installed,omitempty"`
+}
+
+// NewerKernel is a kernel installed above the running one and not running:
+// its version, as the records name it, and the running kernel's
+// vulnerabilities it does not have, which a restart into it clears.
+type NewerKernel struct {
+	Installed string   `json:"installed" yaml:"installed"`
+	Fixed     []string `json:"fixed" yaml:"fixed"`
+}
+
+// Label is s as every view names it: its name, and the version installed
+// where one is known.
+func (s System) Label() string {
+	return strings.TrimSpace(s.Name + " " + s.Installed)
 }
 
 // Vulnerability is one vulnerability of a package: its identifier, a CVE or,
@@ -284,7 +319,7 @@ type NotMatched struct {
 // count fills the counts from what the view holds. The vulnerability totals
 // count the host's system's; the package counts do not.
 func (v *View) count() {
-	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched)}
+	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched), KernelsNotRunning: v.NotRunning}
 	for _, pkg := range v.Packages {
 		c := pkg.Tally()
 		v.Counts.FixAvailable += c.Fixable
@@ -369,15 +404,21 @@ func WriteText(w io.Writer, v View) error {
 		}
 	}
 	for _, s := range v.Systems {
-		ew.Printf("%s\n", render.HostText("The system, "+s.Name+" "+s.Installed+": "+v.SystemFound(s)))
+		ew.Printf("%s\n", render.HostText("The system, "+s.Label()+": "+v.SystemFound(s)))
+		if newer := NewerFound(s); newer != "" {
+			ew.Printf("  %s\n", render.HostText(newer))
+		}
 	}
 	c := v.Counts
-	if c.Packages > 0 || len(v.Systems) == 0 {
+	if c.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
 		ew.Printf("%s\n", render.HostText(fmt.Sprintf("%s matched: %s with a fix available in %s, %s in %s, %s not matched, %s no record covers",
 			render.Count(c.Packages, "package", "packages"),
 			render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), render.Count(c.PackagesWithFix, "package", "packages"),
 			render.Count(c.Unfixed, "unfixed", "unfixed"), render.Count(c.PackagesWithUnfixed, "package", "packages"),
 			render.Count(c.NotMatched, "pair", "pairs"), render.Count(c.NotCovered, "package", "packages"))))
+	}
+	if c.KernelsNotRunning > 0 {
+		ew.Printf("%s\n", render.HostText("Of the packages, "+render.Count(c.KernelsNotRunning, "is a kernel", "are kernels")+" installed and not running."))
 	}
 	writeMarked(ew, v)
 
@@ -399,8 +440,11 @@ func WriteText(w io.Writer, v View) error {
 
 // SystemFound is what the match found in s, a unit of the host's system, as
 // every view states it: the count of each status found, or that nothing was,
-// which does not say it has nothing.
+// which does not say it has nothing, or, for a unit not judged, why.
 func (v View) SystemFound(s System) string {
+	if s.NotJudged != "" {
+		return "not judged: " + s.NotJudged
+	}
 	for _, pkg := range v.Packages {
 		if pkg.System && pkg.Package == s.Name && pkg.Installed == s.Installed {
 			c := pkg.Tally()
@@ -412,6 +456,46 @@ func (v View) SystemFound(s System) string {
 		}
 	}
 	return "no vulnerability matched; this does not say it has none"
+}
+
+// NewerFound is what every view states of the kernel installed above s, the
+// running kernel, or nothing when none is: that it is installed and not
+// running, and, for a running kernel that was judged, which of its
+// vulnerabilities the newer one fixes.
+func NewerFound(s System) string {
+	if s.Newer == nil {
+		return ""
+	}
+	said := s.Name + " " + s.Newer.Installed + " is installed and not running"
+	switch {
+	case s.NotJudged != "":
+		return said
+	case len(s.Newer.Fixed) == 0:
+		return said + ", and fixes none of the running kernel's vulnerabilities"
+	}
+	return fmt.Sprintf("%s, and fixes %d of the running kernel's vulnerabilities: %s", said, len(s.Newer.Fixed), strings.Join(s.Newer.Fixed, ", "))
+}
+
+// FixedByNewer is the unit of the host's system whose running kernel pkg is,
+// when a kernel installed above it fixes the vulnerability id.
+func (v View) FixedByNewer(pkg PackageMatches, id string) (System, bool) {
+	for _, s := range v.Systems {
+		if pkg.System && s.Newer != nil && s.Name == pkg.Package && s.Installed == pkg.Installed && slices.Contains(s.Newer.Fixed, id) {
+			return s, true
+		}
+	}
+	return System{}, false
+}
+
+// UnitOf is the unit of v that e, an installed package, is part of: the name
+// and version its records name it by, and the unit of the host's system it is
+// part of, nil when the match holds it as a package of its own.
+func (v View) UnitOf(e softwarelist.SoftwareEntry) (name, version string, system *System) {
+	name, version = Named(e)
+	if at := slices.IndexFunc(v.Systems, func(s System) bool { return s.Name == name && s.Installed == version }); at >= 0 {
+		return name, version, &v.Systems[at]
+	}
+	return name, version, nil
 }
 
 // Summary is the match on one line, as a run's account of its modules states

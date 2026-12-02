@@ -206,7 +206,7 @@ func (Dump) Combining() vulnrecord.Combining { return vulnrecord.FixClears }
 // AppliesTo reports whether host runs the distribution, as its fingerprint
 // names it.
 func (d Dump) AppliesTo(host *osfingerprint.OSInfo) bool {
-	return host != nil && host.OS == "linux" && host.Platform == d.platform
+	return host != nil && host.OS == osfingerprint.OSLinux && host.Platform == d.platform
 }
 
 // Gives is what the records give a run: the installed packages matched
@@ -230,9 +230,9 @@ func (d Dump) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	}
 }
 
-// Systems is none yet: the running kernel is a unit of the system the
-// distribution's records name, and it is given here by the work that matches
-// the operating system release and kernel.
+// Systems is none of the dump's own: the running kernel, the unit of the
+// system the distribution's records name, is an installed package the match
+// takes from the inventory, as for every distribution.
 func (Dump) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
 
 // Release is the name of the release whose records a match of host reads,

@@ -44,7 +44,14 @@ type Matcher struct {
 	installed map[string][]*unit
 	bySource  map[string][]*unit
 	pairs     map[pairKey]*pair
+
+	// kernelRuns is set when the running kernel is a unit of the host's
+	// system, so the kernels installed beside it are known not to run.
+	kernelRuns bool
 }
+
+// noRecord is why a unit of the host's system no record names was not judged.
+const noRecord = "no record names it"
 
 // unit is a package as the records name it, at one installed version: the
 // source package on dpkg and apk, whose records name sources, and the binary
@@ -56,6 +63,20 @@ type unit struct {
 	binaries []string
 	covered  bool
 	system   bool
+
+	// kernel is the release, as uname -r names it, of the Linux kernel an
+	// entry of the unit installs.
+	kernel string
+}
+
+// asSystem is u as a view lists a unit of the host's system: not judged when
+// no record names it.
+func (u *unit) asSystem() System {
+	s := System{Name: u.name, Installed: u.version, Kernel: u.kernel}
+	if !u.covered {
+		s.NotJudged = noRecord
+	}
+	return s
 }
 
 // pairKey is one vulnerability and one installed unit.
@@ -81,35 +102,39 @@ type pair struct {
 // and of the units of the host's system in systems, whose records of one
 // vulnerability combine as combining states. A system unit is judged as a
 // package is and kept apart from the packages, so the system is never counted
-// as one of them. A manager whose version order is not known cannot be
-// matched, and a system unit of another manager is refused, since its version
-// cannot be ordered.
+// as one of them; an installed package named as a system unit at its version,
+// as Ubuntu's kernel modules are named as the kernel built from their source,
+// is part of that unit, so the two are not judged twice. A manager whose
+// version order is not known cannot be matched, and a system unit of another
+// manager is refused, since its version cannot be ordered.
 func New(manager string, combining vulnrecord.Combining, entries, systems []softwarelist.SoftwareEntry) (*Matcher, error) {
 	compare, ok := versionOrders[manager]
 	if !ok {
 		return nil, fmt.Errorf("no version order is known for packages of %q", manager)
 	}
 	m := &Matcher{manager: manager, compare: compare, combining: combining, installed: map[string][]*unit{}, bySource: map[string][]*unit{}, pairs: map[pairKey]*pair{}}
-	for _, e := range entries {
-		if e.Manager == manager {
-			m.include(e, false)
-		}
-	}
 	for _, e := range systems {
 		if e.Manager != manager {
 			return nil, fmt.Errorf("the system unit %q is of %q, not %q", e.Name, e.Manager, manager)
 		}
 		m.include(e, true)
 	}
+	for _, e := range entries {
+		if e.Manager == manager {
+			m.include(e, false)
+		}
+	}
 	return m, nil
 }
 
 // include adds e to the unit it is named as: a unit of the host's system when
-// system is set, an installed package otherwise. A system unit names no
-// installed packages built from it.
+// system is set or a system unit of e's name and version is held, an
+// installed package otherwise. A unit names the installed packages that are
+// part of it, so a system unit that is no installed package, as Windows at
+// its build, names none.
 func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool) {
 	name, version := Named(e)
-	at := slices.IndexFunc(m.installed[name], func(u *unit) bool { return u.version == version && u.system == system })
+	at := slices.IndexFunc(m.installed[name], func(u *unit) bool { return u.version == version && (u.system || !system) })
 	if at < 0 {
 		m.installed[name] = append(m.installed[name], &unit{name: name, version: version, system: system})
 		at = len(m.installed[name]) - 1
@@ -117,6 +142,10 @@ func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool) {
 	u := m.installed[name][at]
 	if !system && !slices.Contains(u.binaries, e.Name) {
 		u.binaries = append(u.binaries, e.Name)
+	}
+	if e.Kernel != "" {
+		u.kernel = e.Kernel
+		m.kernelRuns = m.kernelRuns || system
 	}
 	if e.Source != "" && !slices.Contains(m.bySource[e.Source], u) {
 		m.bySource[e.Source] = append(m.bySource[e.Source], u)
@@ -245,12 +274,15 @@ func (m *Matcher) Result() View {
 	for _, units := range m.installed {
 		for _, u := range units {
 			if u.system {
-				v.Systems = append(v.Systems, System{Name: u.name, Installed: u.version})
+				v.Systems = append(v.Systems, u.asSystem())
 				continue
 			}
 			v.Installed++
 			if !u.covered {
 				v.NotCovered++
+			}
+			if m.notRunning(u) {
+				v.NotRunning++
 			}
 		}
 	}
@@ -276,6 +308,7 @@ func (m *Matcher) Result() View {
 		slices.SortFunc(pkg.Vulnerabilities, vulnerabilityOrder)
 		v.Packages = append(v.Packages, *pkg)
 	}
+	m.markNewer(&v, affected)
 	slices.SortFunc(v.Packages, func(a, b PackageMatches) int {
 		return cmp.Or(systemFirst(a.System, b.System), strings.Compare(a.Package, b.Package), strings.Compare(a.Installed, b.Installed))
 	})
@@ -341,11 +374,85 @@ func (m *Matcher) packageOf(affected map[unitKey]*PackageMatches, key pairKey) *
 	if !ok {
 		pkg = &PackageMatches{Package: key.name, Installed: key.version, System: key.system}
 		if u := m.unit(key); u != nil {
-			pkg.Binaries = u.binaries
+			pkg.Binaries, pkg.NotRunning = u.binaries, m.notRunning(u)
 		}
 		affected[k] = pkg
 	}
 	return pkg
+}
+
+// markNewer sets on each running kernel among v's units of the system the
+// kernel installed above it, from affected, each unit's vulnerabilities.
+func (m *Matcher) markNewer(v *View, affected map[unitKey]*PackageMatches) {
+	for i, s := range v.Systems {
+		if u := m.unit(pairKey{name: s.Name, version: s.Installed, system: true}); u != nil && u.kernel != "" {
+			v.Systems[i].Newer = m.newerKernel(u, affected, v.NotMatched)
+		}
+	}
+}
+
+// newestAbove is the newest kernel package installed under u's name, u
+// itself when none is above it. A kernel whose version cannot be ordered
+// against the newest found is passed over.
+func (m *Matcher) newestAbove(u *unit) *unit {
+	newest := u
+	for _, c := range m.installed[u.name] {
+		if c.system || c.kernel == "" {
+			continue
+		}
+		if at, err := order(c.version, newest.version, m.compare); err == nil && at > 0 {
+			newest = c
+		}
+	}
+	return newest
+}
+
+// idsOf is the identifiers of pkg's vulnerabilities, none when pkg is nil.
+func idsOf(pkg *PackageMatches) map[string]bool {
+	ids := map[string]bool{}
+	if pkg != nil {
+		for _, found := range pkg.Vulnerabilities {
+			ids[found.ID] = true
+		}
+	}
+	return ids
+}
+
+// newerKernel is the newest kernel installed beside u, the running kernel,
+// under its name and above its version in the manager's order, with the
+// vulnerabilities of u that kernel does not have, in the order u lists them;
+// or nil when none is installed above it. A kernel whose version cannot be
+// ordered against u's is passed over, since it cannot be said to be newer,
+// and a vulnerability whose pair with the newer kernel was not matched is not
+// counted as fixed, since what it is there is not known.
+func (m *Matcher) newerKernel(u *unit, affected map[unitKey]*PackageMatches, notMatched []NotMatched) *NewerKernel {
+	newest := m.newestAbove(u)
+	if newest == u {
+		return nil
+	}
+	has := idsOf(affected[unitKey{name: newest.name, version: newest.version}])
+	for _, n := range notMatched {
+		if !n.System && n.Package == newest.name && n.Installed == newest.version {
+			has[n.ID] = true
+		}
+	}
+	fixed := []string{}
+	if pkg := affected[unitKey{name: u.name, version: u.version, system: true}]; pkg != nil {
+		for _, found := range pkg.Vulnerabilities {
+			if !has[found.ID] {
+				fixed = append(fixed, found.ID)
+			}
+		}
+	}
+	return &NewerKernel{Installed: newest.version, Fixed: fixed}
+}
+
+// notRunning reports whether u is a kernel installed and not running: a
+// package unit that installs a kernel, when the running kernel is a unit of
+// the host's system, so a match that does not know which kernel runs marks
+// none.
+func (m *Matcher) notRunning(u *unit) bool {
+	return u.kernel != "" && !u.system && m.kernelRuns
 }
 
 // decide is the vulnerability the judgments of one pair make, if they make

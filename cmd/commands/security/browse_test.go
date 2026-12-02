@@ -217,6 +217,22 @@ func TestSystemTabStatesTheMatch(t *testing.T) {
 	}
 }
 
+// The System tab states a kernel installed above the running one as every
+// view does, and nothing where there is none.
+func TestSystemTabStatesTheNewerKernel(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "fedora", PlatformVersion: "44", KernelVersion: "6.19.10-300.fc44.x86_64"}
+	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "fedora-updates"}}, Packages: []vulnmatch.PackageMatches{},
+		Systems: []vulnmatch.System{{Name: "kernel-core", Installed: "6.19.10-300.fc44", Kernel: "6.19.10-300.fc44.x86_64",
+			Newer: &vulnmatch.NewerKernel{Installed: "7.3.6-200.fc44", Fixed: []string{"FEDORA-2026-1"}}}}}
+	if got := field(systemTab(system, &v).Records[0], "newer kernel"); got != "kernel-core 7.3.6-200.fc44 is installed and not running, and fixes 1 of the running kernel's vulnerabilities: FEDORA-2026-1" {
+		t.Errorf("the System tab states %q", got)
+	}
+	v.Systems[0].Newer = nil
+	if got := field(systemTab(system, &v).Records[0], "newer kernel"); got != "" {
+		t.Errorf("with no newer kernel, the System tab states %q", got)
+	}
+}
+
 func TestSoftwareTabShowsWhatTheManagerStates(t *testing.T) {
 	tab := softwareTab(softwarelist.SoftwareView{Packages: []softwarelist.SoftwareEntry{
 		{Name: "bash", Version: "5.2.15-2+b13", Manager: softwarelist.ManagerDpkg, Architecture: "amd64", Source: "bash", SourceVersion: "5.2.15-2"},

@@ -35,11 +35,11 @@ func platformDetails(o *OSInfo, family string) error {
 	o.Architecture = arch
 
 	switch runtime.GOOS {
-	case "darwin":
+	case OSDarwin:
 		o.AdditionalInfo["ProductName"] = "MacOS"
-	case "linux":
+	case OSLinux:
 		o.AdditionalInfo["DistroFamily"] = family
-	case "freebsd":
+	case OSFreeBSD:
 		o.AdditionalInfo["ProductName"] = "FreeBSD"
 	default:
 		o.AdditionalInfo["ProductName"] = "Unknown"

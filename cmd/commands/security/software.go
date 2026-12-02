@@ -4,6 +4,7 @@ package security
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -15,9 +16,13 @@ import (
 // The Software tab's filter by what was matched to each package, its options
 // beyond all, and the key that switches between all and the affected.
 const (
-	matchedFilter     = "vulnerabilities"
-	optionAffected    = "affected"
-	optionFixable     = "fix available"
+	matchedFilter  = "vulnerabilities"
+	optionAffected = "affected"
+	optionFixable  = "fix available"
+
+	// kernelNotRunning is how every tab states a kernel installed beside
+	// the running one.
+	kernelNotRunning  = "installed, not running"
 	affectedSwitchKey = "a"
 )
 
@@ -46,11 +51,7 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 	tab.Records = make([]tui.Record, 0, len(software.Packages))
 	if matched {
 		for _, s := range vulns.Systems {
-			found, affected := matches[unitKey{s.Name, s.Installed, true}]
-			record := tui.Record{Title: safeLines(s.Name), Subtitle: tui.Plain(safeLines(s.Installed))}
-			record.Fields = withMatch(&record, []tui.SummaryLine{{Label: "system", Value: safeLines(s.Name)}, {Label: "installed", Value: safeLines(s.Installed)}},
-				s.Installed, found, affected, *vulns, "the system")
-			tab.Records = append(tab.Records, record)
+			tab.Records = append(tab.Records, systemRecord(s, matches, *vulns))
 		}
 	}
 	for _, pkg := range software.Packages {
@@ -69,9 +70,7 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		record := tui.Record{Title: safeLines(pkg.Name), Subtitle: tui.Plain(safeLines(pkg.Version))}
 		switch {
 		case matched && pkg.Manager == vulns.Order:
-			name, version := vulnmatch.Named(pkg)
-			found, affected := matches[unitKey{name, version, false}]
-			fields = withMatch(&record, fields, pkg.Version, found, affected, *vulns, "the package")
+			fields = packageMatch(&record, fields, pkg, matches, *vulns)
 		case matched:
 			record.Filters = [][]string{nil}
 		case vulns != nil:
@@ -85,7 +84,8 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 
 // unitKey joins a record of the Software tab to its match: the unit's name
 // and version as the records name them, and whether it is a unit of the
-// host's system, so a package is never joined to the system's match.
+// host's system, so a package is joined to the system's match only when the
+// match holds it as part of the system.
 type unitKey struct {
 	name, version string
 	system        bool
@@ -106,6 +106,58 @@ func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, fou
 	return append(fields,
 		tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()},
 		tui.SummaryLine{Label: "matched against " + matchedAgainst(vulns), Value: safeLines(vulnerabilityLines(found))})
+}
+
+// systemRecord is the record of s, a unit of the host's system, with what
+// vulns found in it, matches holding each unit's match, or why it was not
+// judged.
+func systemRecord(s vulnmatch.System, matches map[unitKey]vulnmatch.PackageMatches, vulns vulnmatch.View) tui.Record {
+	record := tui.Record{Title: safeLines(s.Name), Subtitle: tui.Plain(safeLines(s.Installed))}
+	fields := []tui.SummaryLine{{Label: "system", Value: safeLines(s.Name)}, {Label: "installed", Value: safeLines(s.Installed)}}
+	if s.NotJudged != "" {
+		record.Fields = notJudged(&record, fields, vulns, s)
+		return record
+	}
+	found, affected := matches[unitKey{s.Name, s.Installed, true}]
+	record.Fields = withMatch(&record, fields, s.Installed, found, affected, vulns, "the system")
+	return record
+}
+
+// packageMatch is fields with what vulns found in the unit pkg is part of,
+// matches holding each unit's match: the system's, or why it was not judged,
+// when pkg is part of the system, and its own otherwise.
+func packageMatch(record *tui.Record, fields []tui.SummaryLine, pkg softwarelist.SoftwareEntry, matches map[unitKey]vulnmatch.PackageMatches, vulns vulnmatch.View) []tui.SummaryLine {
+	name, version, system := vulns.UnitOf(pkg)
+	if pkg.Kernel != "" {
+		fields = append(fields, kernelField(pkg, system, vulns))
+	}
+	if system != nil && system.NotJudged != "" {
+		return notJudged(record, fields, vulns, *system)
+	}
+	found, affected := matches[unitKey{name, version, system != nil}]
+	return withMatch(record, fields, pkg.Version, found, affected, vulns, "the "+unitLabel(system != nil))
+}
+
+// kernelField is the kernel pkg installs as the Software tab states it: its
+// release, and whether it runs, which the match knows when it holds the
+// running kernel as a unit of the system, system the unit pkg is part of.
+func kernelField(pkg softwarelist.SoftwareEntry, system *vulnmatch.System, vulns vulnmatch.View) tui.SummaryLine {
+	state := pkg.Kernel
+	switch {
+	case system != nil && system.Kernel != "":
+		state += ", running"
+	case slices.ContainsFunc(vulns.Systems, func(s vulnmatch.System) bool { return s.Kernel != "" }):
+		state += ", " + kernelNotRunning
+	}
+	return tui.SummaryLine{Label: "kernel", Value: safeLines(state)}
+}
+
+// notJudged is fields with why s, a unit of the host's system, was not
+// judged, as every view states it, and puts record under no option of the
+// filter, since nothing was found in it or cleared.
+func notJudged(record *tui.Record, fields []tui.SummaryLine, vulns vulnmatch.View, s vulnmatch.System) []tui.SummaryLine {
+	record.Filters = [][]string{nil}
+	return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.SystemFound(s))})
 }
 
 // matchedOptions are the options of the Software tab's filter a package

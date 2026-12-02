@@ -24,6 +24,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
+	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -385,6 +386,81 @@ func TestKnownHoldsWhatIsMatched(t *testing.T) {
 	}
 }
 
+// The units of a host's system are those its sources name and, on a Linux
+// host, the entries of its inventory that install the kernel it runs, of the
+// manager the sources name. A running kernel no such entry installs is a unit
+// not judged, saying whether no package installs it or one of another manager
+// does; a kernel installed beside it is none, and a host whose kernel is not
+// known, or that is not Linux, has none.
+func TestSystemsOfTheRunningKernel(t *testing.T) {
+	own := softwarelist.SoftwareEntry{Name: "the source's own", Version: "1", Manager: "dpkg"}
+	sources := []held.Source{testTracking{manager: "dpkg", systems: []softwarelist.SoftwareEntry{own}}}
+	running := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"}
+	beside := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-56-amd64", Version: "6.1.190-1", Manager: "dpkg", Kernel: "6.1.0-56-amd64"}
+	otherManager := softwarelist.SoftwareEntry{Name: "kernel-core", Version: "6.1.0-1", Manager: "rpm", Kernel: "6.1.0-57-amd64"}
+	bash := softwarelist.SoftwareEntry{Name: "bash", Version: "5.2.15-2+b13", Manager: "dpkg"}
+	linux := func(kernel string) *osfingerprint.OSInfo {
+		return &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: kernel}
+	}
+	wsl := "6.18.58.1-microsoft-standard-WSL2"
+	for _, c := range []struct {
+		name         string
+		host         *osfingerprint.OSInfo
+		entries      []softwarelist.SoftwareEntry
+		wantSystems  []softwarelist.SoftwareEntry
+		wantUnjudged []vulnmatch.System
+	}{
+		{"running kernel of the manager", linux("6.1.0-57-amd64"), []softwarelist.SoftwareEntry{running, beside, otherManager, bash},
+			[]softwarelist.SoftwareEntry{own, running}, nil},
+		{"kernel not known", linux(""), []softwarelist.SoftwareEntry{running, beside, bash}, []softwarelist.SoftwareEntry{own}, nil},
+		{"no package installs it", linux(wsl), []softwarelist.SoftwareEntry{beside, bash}, []softwarelist.SoftwareEntry{own},
+			[]vulnmatch.System{{Name: "Linux kernel", Installed: wsl, NotJudged: "no installed package the inventory lists installs it"}}},
+		{"another manager installs it", linux("6.1.0-57-amd64"), []softwarelist.SoftwareEntry{otherManager, bash}, []softwarelist.SoftwareEntry{own},
+			[]vulnmatch.System{{Name: "Linux kernel", Installed: "6.1.0-57-amd64", NotJudged: "it is installed by a package of rpm, whose versions this match does not order"}}},
+		{"windows", &osfingerprint.OSInfo{OS: "windows", PlatformVersion: "10.0.26300.10075", KernelVersion: "10.0.26300.10075"},
+			[]softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}, []softwarelist.SoftwareEntry{own}, nil},
+		{"freebsd", &osfingerprint.OSInfo{OS: "freebsd", PlatformVersion: "15.1-RELEASE", KernelVersion: "15.1-RELEASE"},
+			[]softwarelist.SoftwareEntry{{Name: "kernel", Version: "15.1", Manager: "dpkg", Kernel: "15.1-RELEASE"}}, []softwarelist.SoftwareEntry{own}, nil},
+	} {
+		systems, unjudged := systemsOf(sources, c.host, c.host, c.entries)
+		if !slices.Equal(systems, c.wantSystems) || !slices.Equal(unjudged, c.wantUnjudged) {
+			t.Errorf("%s: systemsOf() = %+v, %+v; want %+v, %+v", c.name, systems, unjudged, c.wantSystems, c.wantUnjudged)
+		}
+	}
+
+	// A saved report's own system is judged, not the system the host
+	// matching it again runs: its kernel, though the host now runs another.
+	if systems, unjudged := systemsOf(sources, linux("6.1.0-56-amd64"), linux("6.1.0-57-amd64"), []softwarelist.SoftwareEntry{running, beside}); !slices.Equal(systems, []softwarelist.SoftwareEntry{own, running}) || unjudged != nil {
+		t.Errorf("a saved report's system gave %+v, %+v; want its own kernel", systems, unjudged)
+	}
+	// A report that names no system says its system was not judged where the
+	// host's own system has a unit, and nothing where it has none.
+	if systems, unjudged := systemsOf(sources, linux("6.1.0-57-amd64"), nil, []softwarelist.SoftwareEntry{running}); systems != nil ||
+		!slices.Equal(unjudged, []vulnmatch.System{{Name: "unknown", NotJudged: "the report holds no system section, which names the kernel and build it was taken on"}}) {
+		t.Errorf("a report naming no system gave %+v, %+v", systems, unjudged)
+	}
+	none := []held.Source{testTracking{manager: "dpkg"}}
+	freebsd := &osfingerprint.OSInfo{OS: "freebsd", PlatformVersion: "15.1-RELEASE", KernelVersion: "15.1-RELEASE"}
+	if systems, unjudged := systemsOf(none, freebsd, nil, []softwarelist.SoftwareEntry{bash}); systems != nil || unjudged != nil {
+		t.Errorf("a report naming no system, of a host whose system has no unit, gave %+v, %+v", systems, unjudged)
+	}
+}
+
+// A saved Windows report matched again judges the build it names, read back
+// from its system section, not the build the host runs now.
+func TestSavedReportJudgesItsBuild(t *testing.T) {
+	now := *windows11
+	now.PlatformVersion, now.KernelVersion = "10.0.26300.10075", "10.0.26300.10075"
+	taken := *windows11
+	taken.KernelVersion = taken.PlatformVersion
+	view := taken.View()
+	systems, unjudged := systemsOf([]held.Source{msrc.Guide{}}, &now, view.Host(), nil)
+	want := []softwarelist.SoftwareEntry{{Name: windows11.Platform, Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
+	if !slices.Equal(systems, want) || unjudged != nil {
+		t.Errorf("systemsOf() = %+v, %+v; want %+v", systems, unjudged, want)
+	}
+}
+
 // testTracking is a second source of records for Debian hosts, which tracks
 // CVE-2026-0002 against openssl's source and, when it fails, gives that one
 // record and then stops with an error; manager is the manager it names, and
@@ -471,7 +547,7 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 }
 
 // The units of the host's system every source names reach the match, each
-// once, and the view names them.
+// once, and the view names them; one no record names is not judged.
 func TestMatchingGivesTheSystem(t *testing.T) {
 	system := []softwarelist.SoftwareEntry{{Name: "debian", Version: "12", Manager: softwarelist.ManagerDpkg}}
 	s := store.At(filepath.Join(t.TempDir(), "store"))
@@ -483,8 +559,18 @@ func TestMatchingGivesTheSystem(t *testing.T) {
 	}
 	m := inventoryMatching{matched: []held.Source{records, one, two}, coverage: "Debian"}
 	v := m.run(context.Background(), heldIn(s, records, one, two), debian, installed("3.0.11-1"))
-	if v.NotDone != "" || !slices.Equal(v.Systems, []vulnmatch.System{{Name: "debian", Installed: "12"}}) {
+	if v.NotDone != "" || !slices.Equal(v.Systems, []vulnmatch.System{{Name: "debian", Installed: "12", NotJudged: "no record names it"}}) {
 		t.Errorf("systems %+v, not done %q", v.Systems, v.NotDone)
+	}
+
+	// A Linux host whose running kernel no listed package installs, as WSL,
+	// has it stated after the units judged.
+	wsl := *debian
+	wsl.KernelVersion = "6.18.58.1-microsoft-standard-WSL2"
+	v = m.run(context.Background(), heldIn(s, records, one, two), &wsl, installed("3.0.11-1"))
+	if want := []vulnmatch.System{{Name: "debian", Installed: "12", NotJudged: "no record names it"},
+		{Name: "Linux kernel", Installed: wsl.KernelVersion, NotJudged: "no installed package the inventory lists installs it"}}; v.NotDone != "" || !slices.Equal(v.Systems, want) {
+		t.Errorf("systems %+v, not done %q; want %+v", v.Systems, v.NotDone, want)
 	}
 }
 

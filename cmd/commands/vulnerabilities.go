@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -51,7 +52,7 @@ func hostMatching() inventoryMatching {
 // The first dataset is the one the match is of, and with it not read no
 // match is made; another, such as a release's tracking bugs beside its
 // updates, adds its records when it is read, and the view says what it read
-// or why it read nothing.
+// or why it read nothing. The units of host's own system are judged.
 func (m inventoryMatching) run(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, entries []softwarelist.SoftwareEntry) *vulnmatch.View {
 	if host == nil {
 		var err error
@@ -59,12 +60,20 @@ func (m inventoryMatching) run(ctx context.Context, data *held.Run, host *osfing
 			return notDone("", "the host could not be identified: "+err.Error())
 		}
 	}
+	return m.match(ctx, data, host, host, entries)
+}
+
+// match is run of a host it has, judging the units of system: host's own on
+// a live run, the system a saved report names when it is matched again here,
+// on a host of its release, or none known when system is nil.
+func (m inventoryMatching) match(ctx context.Context, data *held.Run, host, system *osfingerprint.OSInfo, entries []softwarelist.SoftwareEntry) *vulnmatch.View {
 	sources, failed := m.recordSources(host)
 	if failed != nil {
 		return failed
 	}
 	first := sources[0]
-	matcher, err := vulnmatch.New(first.Manager(), first.Combining(), entries, systemsOf(sources, host))
+	systems, unjudged := systemsOf(sources, host, system, entries)
+	matcher, err := vulnmatch.New(first.Manager(), first.Combining(), entries, systems)
 	if err != nil {
 		return notDone(first.ID(), err.Error())
 	}
@@ -79,6 +88,7 @@ func (m inventoryMatching) run(ctx context.Context, data *held.Run, host *osfing
 		also = append(also, readAlso(ctx, data, source, host, matcher))
 	}
 	v := matcher.Result()
+	v.Systems = append(v.Systems, unjudged...)
 	v.Use, v.Also = use, also
 	v.MarkExploited(data.Exploited(ctx, host))
 	v.MarkPredicted(predicted(ctx, data, host, v))
@@ -108,15 +118,56 @@ func (m inventoryMatching) uncovered() string {
 	return "no dataset owatch knows covers this host; matching covers " + m.coverage
 }
 
-// systemsOf is the units of host's system the sources name. A unit two
-// sources name is one unit of the match, which holds each unit once.
-func systemsOf(sources []held.Source, host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+// systemsOf is the units of system, which a match of host's release judges:
+// those the sources name, and the entries of entries, its inventory, that
+// install the kernel it runs, which each distribution's records name as they
+// name its packages. A unit two sources name is one unit of the match, which
+// holds each unit once. On a Linux system, a running kernel no entry of the
+// sources' manager installs is a unit not judged, with why: no listed package
+// installs it, as in a container or WSL, or one of another manager does,
+// whose versions cannot be ordered with the sources' records. A system not
+// known, nil, is a unit not judged when host's own system would have any
+// unit, so a saved report that names no system says its system was not
+// judged, and one of a host whose system has none says nothing.
+func systemsOf(sources []held.Source, host, system *osfingerprint.OSInfo, entries []softwarelist.SoftwareEntry) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	if system == nil {
+		if systems, unjudged := systemsOf(sources, host, host, entries); len(systems)+len(unjudged) == 0 {
+			return nil, nil
+		}
+		return nil, []vulnmatch.System{{Name: unknownSystem, NotJudged: noSystemSection}}
+	}
 	var systems []softwarelist.SoftwareEntry
 	for _, s := range sources {
-		systems = append(systems, s.Systems(host)...)
+		systems = append(systems, s.Systems(system)...)
 	}
-	return systems
+	if system.OS != osfingerprint.OSLinux || system.KernelVersion == "" {
+		return systems, nil
+	}
+	manager := sources[0].Manager()
+	running := softwarelist.Running(entries, system.KernelVersion)
+	for _, e := range running {
+		if e.Manager == manager {
+			systems = append(systems, e)
+		}
+	}
+	if slices.ContainsFunc(running, func(e softwarelist.SoftwareEntry) bool { return e.Manager == manager }) {
+		return systems, nil
+	}
+	reason := "no installed package the inventory lists installs it"
+	if len(running) > 0 {
+		reason = "it is installed by a package of " + running[0].Manager + ", whose versions this match does not order"
+	}
+	return systems, []vulnmatch.System{{Name: kernelUnit, Installed: system.KernelVersion, NotJudged: reason}}
 }
+
+// kernelUnit names a Linux host's running kernel that is no unit the
+// records name, and unknownSystem a system a saved report does not name,
+// each of which a match states as not judged.
+const (
+	kernelUnit      = "Linux kernel"
+	unknownSystem   = "unknown"
+	noSystemSection = "the report holds no system section, which names the kernel and build it was taken on"
+)
 
 // readAlso reads source, a dataset matched against beside the first, and
 // gives its records to matcher only once it was read whole, so a dataset

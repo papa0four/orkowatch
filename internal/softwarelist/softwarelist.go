@@ -32,7 +32,13 @@ const (
 // SourceVersion is that package's version where the manager states one apart
 // from the entry's own. A field a manager does not have is empty, and an
 // entry read from no package manager, an application on Windows or macOS,
-// carries a name and a version alone.
+// carries a name and a version alone. Kernel is the release, as uname -r
+// names it, of the Linux kernel whose image the package installs, as the
+// manager records the package's files; the entry whose Kernel is the host's
+// kernel version is the running kernel, and another with one is a kernel
+// installed beside it. A dpkg kernel image's Source and SourceVersion are the
+// kernel's source as the image states it was built using, since the source
+// dpkg names for it only signs the image.
 type SoftwareEntry struct {
 	Name          string `json:"name" yaml:"name"`
 	Version       string `json:"version,omitempty" yaml:"version,omitempty"`
@@ -40,6 +46,7 @@ type SoftwareEntry struct {
 	Architecture  string `json:"architecture,omitempty" yaml:"architecture,omitempty"`
 	Source        string `json:"source,omitempty" yaml:"source,omitempty"`
 	SourceVersion string `json:"source_version,omitempty" yaml:"source_version,omitempty"`
+	Kernel        string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
 }
 
 // SoftwareView is the serializable projection of a software inventory. This
@@ -56,6 +63,20 @@ func View(entries []SoftwareEntry) SoftwareView {
 		Count:    len(entries),
 		Packages: entries,
 	}
+}
+
+// Running is the entries that install the kernel the host runs, release as
+// uname -r names it: one on a host whose kernel a package installs, and none
+// on one whose kernel no package installs, as a container or WSL, or when
+// release is not known.
+func Running(entries []SoftwareEntry, release string) []SoftwareEntry {
+	var running []SoftwareEntry
+	for _, e := range entries {
+		if release != "" && e.Kernel == release {
+			running = append(running, e)
+		}
+	}
+	return running
 }
 
 // GetInstalledSoftwareList returns the installed software packages as a

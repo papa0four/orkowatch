@@ -7,8 +7,10 @@
 package osfingerprint
 
 import (
+	"cmp"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -35,8 +37,19 @@ const (
 // installation type under: Client, Server, or Server Core.
 const InstallationType = "InstallationType"
 
+// The operating systems owatch runs on, as OS holds them: Go's names, which
+// runtime.GOOS gives.
+const (
+	OSDarwin  = "darwin"
+	OSFreeBSD = "freebsd"
+	OSLinux   = "linux"
+	OSNetBSD  = "netbsd"
+	OSOpenBSD = "openbsd"
+	OSWindows = "windows"
+)
+
 // supportedOS are the operating systems a target can name, as OS holds them.
-var supportedOS = []string{"darwin", "freebsd", "linux", "netbsd", "openbsd", "windows"}
+var supportedOS = []string{OSDarwin, OSFreeBSD, OSLinux, OSNetBSD, OSOpenBSD, OSWindows}
 
 // supportedArch are the architectures a host is named by, in Go's names. Each
 // system's reading of its machine gives one of them, so a target written on
@@ -139,7 +152,7 @@ func ParseTarget(value string) (*OSInfo, error) {
 	}
 	system, arch, installation := strings.ToLower(parts[targetOS]), strings.ToLower(parts[targetArchitecture]), parts[targetInstallation]
 	if len(parts) > targetParts || !slices.Contains(supportedOS, system) || (arch != "" && !slices.Contains(supportedArch, arch)) ||
-		(installation != "" && system != "windows") {
+		(installation != "" && system != OSWindows) {
 		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version/architecture and on Windows the installation type, where os is one of %s and architecture one of %s",
 			value, strings.Join(supportedOS, ", "), strings.Join(supportedArch, ", "))
 	}
@@ -259,6 +272,21 @@ func (o *OSInfo) View() SystemView {
 		Architecture:    o.Architecture,
 		Target:          o.Target(),
 		AdditionalInfo:  o.AdditionalInfo,
+	}
+}
+
+// Host is the identity v projects, read back as View collapsed it: Platform
+// is OS, and KernelVersion the platform version, where v omits them, since
+// View omits each only when it equals the field it duplicates.
+func (v SystemView) Host() *OSInfo {
+	return &OSInfo{
+		OS:              v.OS,
+		Platform:        cmp.Or(v.Platform, v.OS),
+		PlatformVersion: v.PlatformVersion,
+		KernelVersion:   cmp.Or(v.KernelVersion, v.PlatformVersion),
+		Hostname:        v.Hostname,
+		Architecture:    v.Architecture,
+		AdditionalInfo:  maps.Clone(v.AdditionalInfo),
 	}
 }
 

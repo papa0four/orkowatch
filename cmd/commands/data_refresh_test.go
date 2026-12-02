@@ -113,7 +113,7 @@ func TestDataRefresh(t *testing.T) {
 	d, s, origins := refreshing(t, false, "")
 	out, err := run(d, "refresh")
 	if err != nil || !matchesWhole(regexp.QuoteMeta("wanted: 39 B from https://data.example/wanted, allowed 10m0s\n")+
-		downloadedLines("wanted", "39 B", "39 B")+regexp.QuoteMeta("wanted: checking\nwanted: checked in 0s\n")+installedLines("wanted"), out) {
+		downloadedLines("wanted", "39 B", "39 B")+checkedLines("wanted")+installedLines("wanted"), out) {
 		t.Errorf("refresh printed %q, %v", out, err)
 	}
 	if !fetchedOnly(origins.fetched, "wanted") || !holds(s.Root(), "wanted") || holds(s.Root(), "debian-data") {
