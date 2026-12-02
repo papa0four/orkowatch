@@ -76,12 +76,26 @@ func run(d *dataCmd, args ...string) (string, error) {
 // another process holds a new file open for a moment, as a virus scanner on
 // Windows does, and the store tries it again by design.
 func installedLines(id string) string {
+	return triedLines(id, "installing", "installed") + regexp.QuoteMeta(id) + `: installed( after \d attempts)?\n`
+}
+
+// checkedLines is a pattern of the lines a check of id that succeeds writes:
+// each attempt as it begins, each that failed for a reason that passes, and
+// the one that checked it. The check is tried again as an install is.
+func checkedLines(id string) string {
+	return triedLines(id, "checking", "checked")
+}
+
+// triedLines is a pattern of the lines of a step of id that succeeds, doing
+// as it begins and done as it ends: each attempt that failed for a reason
+// that passes, its line quoted when its error spans lines, as one that joins
+// a failed rename and its cleanup does, then the attempt that succeeded.
+func triedLines(id, doing, done string) string {
 	id = regexp.QuoteMeta(id)
 	attempt := `( \(attempt \d\))?`
 	took := `[0-9a-z.]+`
-	return `(` + id + `: installing` + attempt + `\n` + id + `: installing` + attempt + ` failed after ` + took + `: [^\n]*\n)*` +
-		id + `: installing` + attempt + `\n` + id + `: installed` + attempt + ` in ` + took + `\n` +
-		id + `: installed( after \d attempts)?\n`
+	return `(` + id + `: ` + doing + attempt + `\n"?` + id + `: ` + doing + attempt + ` failed after ` + took + `: [^\n]*\n)*` +
+		id + `: ` + doing + attempt + `\n` + id + `: ` + done + attempt + ` in ` + took + `\n`
 }
 
 // downloadedLines is a pattern of the lines a download of id that succeeds
@@ -111,19 +125,32 @@ func matchesWhole(pattern, text string) bool {
 	return regexp.MustCompile(`^` + pattern + `$`).MatchString(text)
 }
 
-// The pattern of an install takes one that succeeded at once and one the
-// store had to try again, and not one that failed.
-func TestInstalledLines(t *testing.T) {
+// The patterns of an install and of a check take one that succeeded at once
+// and one the store tried again, its error quoted or not, and not one that
+// failed.
+func TestTriedLines(t *testing.T) {
+	install, check := installedLines("wanted"), checkedLines("wanted")
 	for name, tt := range map[string]struct {
-		out  string
-		want bool
+		pattern, out string
+		want         bool
 	}{
-		"at once": {"wanted: installing\nwanted: installed in 0s\nwanted: installed\n", true},
-		"tried again": {"wanted: installing\nwanted: installing failed after 0s: the file is in use\n" +
+		"install at once": {install, "wanted: installing\nwanted: installed in 0s\nwanted: installed\n", true},
+		"install tried again": {install, "wanted: installing\nwanted: installing failed after 0s: the file is in use\n" +
 			"wanted: installing (attempt 2)\nwanted: installed (attempt 2) in 0s\nwanted: installed after 2 attempts\n", true},
-		"failed": {"wanted: installing\nwanted: installing failed after 0s: the disk is full\nwanted: failed after 1 attempt: the disk is full\n", false},
+		// As Windows printed it: the rename's failure and its cleanup's,
+		// joined across a line, so the line is quoted.
+		"install tried again, its error quoted": {install, "wanted: installing\n" +
+			`"wanted: installing failed after 0s: rename C:\\store\\wanted\\manifest.json.partial C:\\store\\wanted\\manifest.json: The process cannot access the file because it is being used by another process.\nremove C:\\store\\wanted\\manifest.json.partial: The process cannot access the file because it is being used by another process."` + "\n" +
+			"wanted: installing (attempt 2)\nwanted: installed (attempt 2) in 0s\nwanted: installed after 2 attempts\n", true},
+		"install failed": {install, "wanted: installing\nwanted: installing failed after 0s: the disk is full\nwanted: failed after 1 attempt: the disk is full\n", false},
+		"check at once":  {check, "wanted: checking\nwanted: checked in 0s\n", true},
+		"check tried again": {check, "wanted: checking\nwanted: checking failed after 0s: dataset unusable: the file is in use\n" +
+			"wanted: checking (attempt 2)\nwanted: checked (attempt 2) in 0s\n", true},
+		"check tried again, its error quoted": {check, "wanted: checking\n" + `"wanted: checking failed after 0s: dataset unusable: one\ntwo"` + "\n" +
+			"wanted: checking (attempt 2)\nwanted: checked (attempt 2) in 0s\n", true},
+		"check failed": {check, "wanted: checking\nwanted: checking failed after 0s: dataset unusable: not the test dataset\n", false},
 	} {
-		if got := matchesWhole(installedLines("wanted"), tt.out); got != tt.want {
+		if got := matchesWhole(tt.pattern, tt.out); got != tt.want {
 			t.Errorf("%s: matched %v, want %v", name, got, tt.want)
 		}
 	}
@@ -167,7 +194,7 @@ func TestDataImport(t *testing.T) {
 	datasettest.Put(t, src, datasettest.Dataset{Name: "wanted"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
 
 	out, err := run(d, "import", src)
-	if err != nil || !matchesWhole(regexp.QuoteMeta("wanted: checking\nwanted: checked in 0s\n")+installedLines("wanted"), out) {
+	if err != nil || !matchesWhole(checkedLines("wanted")+installedLines("wanted"), out) {
 		t.Errorf("import printed %q, %v", out, err)
 	}
 

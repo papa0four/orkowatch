@@ -59,7 +59,7 @@ func TestRefreshReportsEachStep(t *testing.T) {
 		t.Fatalf("outcome %+v", o)
 	}
 	want := "wanted began download 1\nwanted ended download failed\n" + tried("download") +
-		"wanted began check 1\nwanted ended check ok\n" + tried("install")
+		tried("check") + tried("install")
 	if !eventsMatch(p.events, want) {
 		t.Errorf("events\n%s\ndo not match\n%s", strings.Join(p.events, "\n"), want)
 	}
@@ -88,7 +88,7 @@ func TestARestartedDownloadIsCountedAgain(t *testing.T) {
 		t.Fatalf("outcome %+v", o)
 	}
 	want := "wanted began download 1\nwanted began download 2\nwanted ended download ok\n" +
-		"wanted began check 1\nwanted ended check ok\n" + tried("install")
+		tried("check") + tried("install")
 	if !eventsMatch(p.events, want) {
 		t.Errorf("events\n%s\ndo not match\n%s", strings.Join(p.events, "\n"), want)
 	}
@@ -109,7 +109,7 @@ func TestImportReportsEachStep(t *testing.T) {
 	if got := importFrom(t, s.Reporting(p), src); len(got) != 1 || got[0].Result != Installed {
 		t.Fatalf("outcomes %+v", got)
 	}
-	if want := "wanted began check 1\nwanted ended check ok\n" + tried("install"); !eventsMatch(p.events, want) {
+	if want := tried("check") + tried("install"); !eventsMatch(p.events, want) {
 		t.Errorf("events %q do not match %q", p.events, want)
 	}
 

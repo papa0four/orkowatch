@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -297,6 +298,56 @@ func TestRetry(t *testing.T) {
 		attempts, err := retry(context.Background(), tt.step)
 		if attempts != tt.attempts || (err != nil) != tt.fails {
 			t.Errorf("%s: %d attempts, %v; want %d, failing %v", tt.name, attempts, err, tt.attempts, tt.fails)
+		}
+	}
+}
+
+// failingCheck is wanted whose check fails with err, as many times as fails
+// says, before it judges the data as wanted's does.
+type failingCheck struct {
+	testDataset
+	fails *int
+	err   error
+}
+
+func (d failingCheck) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
+	if *d.fails > 0 {
+		*d.fails--
+		return dataset.Facts{}, d.err
+	}
+	return d.testDataset.Check(data, host)
+}
+
+// The check before an install that fails because a file is briefly held, as
+// a virus scanner holds a file just written, is tried again, each attempt
+// told, and the dataset installed; one that fails for a lasting reason is not
+// tried again, and the dataset is refused.
+func TestImportChecksAgain(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		err    error
+		result Result
+		checks []string
+	}{
+		{"passing", errPassing, Installed, []string{"wanted began check 1", "wanted began check 2"}},
+		{"lasting", fs.ErrPermission, Refused, []string{"wanted began check 1"}},
+	} {
+		s, src := stores(t)
+		put(t, src, wanted, content, now.Add(-time.Hour), nil)
+		fails := 1
+		p := &recorded{}
+		got, err := s.Reporting(p).Import(context.Background(), src.root, []dataset.Dataset{failingCheck{wanted, &fails, tt.err}}, &osfingerprint.OSInfo{}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var checks []string
+		for _, e := range p.events {
+			if strings.Contains(e, " began check ") {
+				checks = append(checks, e)
+			}
+		}
+		if len(got) != 1 || got[0].Result != tt.result || !slices.Equal(checks, tt.checks) {
+			t.Errorf("%s: outcomes %+v, checks %q; want %s, %q", tt.name, got, checks, tt.result, tt.checks)
 		}
 	}
 }
