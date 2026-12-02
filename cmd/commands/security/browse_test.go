@@ -217,18 +217,26 @@ func TestSystemTabStatesTheMatch(t *testing.T) {
 	}
 }
 
-// The System tab states a kernel installed above the running one as every
-// view does, and nothing where there is none.
+// The System tab states the kernel installed above the running one as the
+// system states it, and nothing where there is none; what a match says of a
+// newer kernel is the Vulnerabilities tab's to show.
 func TestSystemTabStatesTheNewerKernel(t *testing.T) {
-	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "fedora", PlatformVersion: "44", KernelVersion: "6.19.10-300.fc44.x86_64"}
+	running := softwarelist.SoftwareEntry{Name: "kernel-core", Version: "6.19.10-300.fc44", Manager: softwarelist.ManagerRPM, Kernel: "6.19.10-300.fc44.x86_64"}
+	newer := softwarelist.SoftwareEntry{Name: "kernel-core", Version: "7.3.6-200.fc44", Manager: softwarelist.ManagerRPM, Kernel: "7.3.6-200.fc44.x86_64"}
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "fedora", PlatformVersion: "44", KernelVersion: "6.19.10-300.fc44.x86_64",
+		Kernels: &osfingerprint.Kernels{Installed: []softwarelist.SoftwareEntry{running, newer}}}
 	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "fedora-updates"}}, Packages: []vulnmatch.PackageMatches{},
 		Systems: []vulnmatch.System{{Name: "kernel-core", Installed: "6.19.10-300.fc44", Kernel: "6.19.10-300.fc44.x86_64",
 			Newer: &vulnmatch.NewerKernel{Installed: "7.3.6-200.fc44", Fixed: []string{"FEDORA-2026-1"}}}}}
-	if got := field(systemTab(system, &v).Records[0], "newer kernel"); got != "kernel-core 7.3.6-200.fc44 is installed and not running, and fixes 1 of the running kernel's vulnerabilities: FEDORA-2026-1" {
+	record := systemTab(system, &v).Records[0]
+	if got := field(record, "kernel awaiting a restart"); got != "kernel-core 7.3.6-200.fc44 (7.3.6-200.fc44.x86_64)" {
 		t.Errorf("the System tab states %q", got)
 	}
-	v.Systems[0].Newer = nil
-	if got := field(systemTab(system, &v).Records[0], "newer kernel"); got != "" {
+	if got := field(record, "newer kernel"); got != "" {
+		t.Errorf("the System tab states the match's newer kernel: %q", got)
+	}
+	system.Kernels.Installed = system.Kernels.Installed[:1]
+	if got := field(systemTab(system, &v).Records[0], "kernel awaiting a restart"); got != "" {
 		t.Errorf("with no newer kernel, the System tab states %q", got)
 	}
 }

@@ -24,17 +24,6 @@ import (
 // streams name one package, and do not say which stream each fix is for.
 var moduleMarks = []string{".module_el", ".module+el"}
 
-// versionOrders are the version orders of the managers whose packages the
-// records of distributions, and FreeBSD's VuXML, name, and of the Windows
-// builds Microsoft's records name.
-var versionOrders = map[string]pkgversion.Compare{
-	softwarelist.ManagerDpkg:    pkgversion.Dpkg,
-	softwarelist.ManagerRPM:     pkgversion.RPM,
-	softwarelist.ManagerAPK:     pkgversion.APK,
-	softwarelist.ManagerPkg:     pkgversion.Pkg,
-	softwarelist.ManagerWindows: pkgversion.Windows,
-}
-
 // Matcher matches one manager's installed packages against records given one
 // at a time, so the records are never held together.
 type Matcher struct {
@@ -108,7 +97,7 @@ type pair struct {
 // version order is not known cannot be matched, and a system unit of another
 // manager is refused, since its version cannot be ordered.
 func New(manager string, combining vulnrecord.Combining, entries, systems []softwarelist.SoftwareEntry) (*Matcher, error) {
-	compare, ok := versionOrders[manager]
+	compare, ok := pkgversion.For(manager)
 	if !ok {
 		return nil, fmt.Errorf("no version order is known for packages of %q", manager)
 	}
@@ -133,7 +122,7 @@ func New(manager string, combining vulnrecord.Combining, entries, systems []soft
 // part of it, so a system unit that is no installed package, as Windows at
 // its build, names none.
 func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool) {
-	name, version := Named(e)
+	name, version := e.Named()
 	at := slices.IndexFunc(m.installed[name], func(u *unit) bool { return u.version == version && (u.system || !system) })
 	if at < 0 {
 		m.installed[name] = append(m.installed[name], &unit{name: name, version: version, system: system})
@@ -150,25 +139,6 @@ func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool) {
 	if e.Source != "" && !slices.Contains(m.bySource[e.Source], u) {
 		m.bySource[e.Source] = append(m.bySource[e.Source], u)
 	}
-}
-
-// Named is the name and version of entry as its manager's records name it:
-// the source package and its version where the manager states them, the
-// entry's own otherwise. rpm's records name binary packages, and its entries
-// state no source version; VuXML names pkg's packages by their package name,
-// where pkg's entries state their port's origin as the source.
-func Named(e softwarelist.SoftwareEntry) (string, string) {
-	if e.Manager == softwarelist.ManagerRPM || e.Manager == softwarelist.ManagerPkg {
-		return e.Name, e.Version
-	}
-	name, version := e.Name, e.Version
-	if e.Source != "" {
-		name = e.Source
-	}
-	if e.SourceVersion != "" {
-		version = e.SourceVersion
-	}
-	return name, version
 }
 
 // Add judges one record against the installed packages it names: those of
@@ -395,16 +365,18 @@ func (m *Matcher) markNewer(v *View, affected map[unitKey]*PackageMatches) {
 // itself when none is above it. A kernel whose version cannot be ordered
 // against the newest found is passed over.
 func (m *Matcher) newestAbove(u *unit) *unit {
-	newest := u
+	kernels := map[string]*unit{}
+	var versions []string
 	for _, c := range m.installed[u.name] {
-		if c.system || c.kernel == "" {
-			continue
-		}
-		if at, err := order(c.version, newest.version, m.compare); err == nil && at > 0 {
-			newest = c
+		if !c.system && c.kernel != "" {
+			kernels[c.version] = c
+			versions = append(versions, c.version)
 		}
 	}
-	return newest
+	if newest, ok := kernels[pkgversion.Newest(m.compare, u.version, versions)]; ok {
+		return newest
+	}
+	return u
 }
 
 // idsOf is the identifiers of pkg's vulnerabilities, none when pkg is nil.

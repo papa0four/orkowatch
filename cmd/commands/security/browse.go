@@ -279,6 +279,7 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	add("kernel", system.KernelVersion)
 	add("kernel package", system.KernelPackage())
 	add("kernels installed, not running", strings.Join(system.KernelsNotRunning(), "\n"))
+	add("kernel awaiting a restart", system.KernelAwaitingRestart())
 	add("architecture", system.Architecture)
 	add("target", system.Target)
 	extra := make([]string, 0, len(system.AdditionalInfo))
@@ -292,7 +293,6 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	if vulns != nil {
 		for _, s := range vulns.Systems {
 			add("vulnerabilities", s.Label()+": "+vulns.SystemFound(s))
-			add("newer kernel", vulnmatch.NewerFound(s))
 		}
 	}
 	return tui.Tab{ID: tui.TabSystem, Name: "System", Records: []tui.Record{{

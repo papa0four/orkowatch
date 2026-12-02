@@ -162,7 +162,7 @@ func TestSystemStatesItsKernelPackages(t *testing.T) {
 			want += "Kernel installed, not running: " + kernel + "\n"
 		}
 		var b strings.Builder
-		if err := WriteText(&b, host); err != nil || !strings.Contains(b.String(), want+"Architecture: ") {
+		if err := WriteText(&b, host); err != nil || !strings.Contains(b.String(), want) {
 			t.Errorf("%s: WriteText wrote %q, %v, want it to hold %q", name, b.String(), err, want)
 		}
 		if back := v.Host(); back.Kernels != c.kernels {
@@ -183,5 +183,46 @@ func TestSystemViewCarriesItsKernelPackages(t *testing.T) {
 	host.Kernels = nil
 	if data, err := json.Marshal(host.View()); err != nil || strings.Contains(string(data), "kernels") {
 		t.Errorf("JSON of a system whose kernel packages were not collected %s, %v", data, err)
+	}
+}
+
+// A system states the package of the newest kernel installed above the one it
+// runs, among those the records name as the running kernel's package is
+// named, and nothing when none is above it, when the running kernel's package
+// is not known, when its manager's versions have no known order, or when the
+// kernel packages were not collected.
+func TestSystemStatesTheKernelAwaitingARestart(t *testing.T) {
+	image := func(manager, release, version, source string) softwarelist.SoftwareEntry {
+		return softwarelist.SoftwareEntry{Name: "linux-image-" + release, Version: version, Manager: manager, Source: source, SourceVersion: version, Kernel: release}
+	}
+	running := image("dpkg", "6.1.0-57-amd64", "6.1.192-3", "linux")
+	older := image("dpkg", "6.1.0-56-amd64", "6.1.190-1", "linux")
+	newer := image("dpkg", "6.1.0-58-amd64", "6.1.193-1", "linux")
+	newest := image("dpkg", "6.1.0-59-amd64", "6.1.195-1", "linux")
+	backport := image("dpkg", "6.12.0-1-amd64", "6.12.5-1", "linux-6.12")
+	for name, c := range map[string]struct {
+		kernels *Kernels
+		want    string
+	}{
+		"not collected":                 {nil, ""},
+		"not read":                      {&Kernels{NotRead: "no package manager"}, ""},
+		"the running kernel alone":      {&Kernels{Installed: []softwarelist.SoftwareEntry{running}}, ""},
+		"only an older one":             {&Kernels{Installed: []softwarelist.SoftwareEntry{older, running}}, ""},
+		"one above":                     {&Kernels{Installed: []softwarelist.SoftwareEntry{older, running, newer}}, "linux-image-6.1.0-58-amd64 6.1.193-1 (6.1.0-58-amd64)"},
+		"the newest of two above":       {&Kernels{Installed: []softwarelist.SoftwareEntry{newest, running, newer}}, "linux-image-6.1.0-59-amd64 6.1.195-1 (6.1.0-59-amd64)"},
+		"one of another source":         {&Kernels{Installed: []softwarelist.SoftwareEntry{running, backport}}, ""},
+		"the running package not known": {&Kernels{Installed: []softwarelist.SoftwareEntry{older, newer}}, ""},
+		"a manager with no known order": {&Kernels{Installed: []softwarelist.SoftwareEntry{image("pacman", "6.1.0-57-amd64", "6.1.192-3", "linux"), image("pacman", "6.1.0-58-amd64", "6.1.193-1", "linux")}}, ""},
+		"one of another manager":        {&Kernels{Installed: []softwarelist.SoftwareEntry{running, {Name: "linux", Version: "6.1.193-1", Manager: "rpm", Kernel: "6.1.0-58-amd64"}}}, ""},
+	} {
+		host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Kernels: c.kernels}
+		if got := host.View().KernelAwaitingRestart(); got != c.want {
+			t.Errorf("%s: the kernel awaiting a restart is %q, want %q", name, got, c.want)
+		}
+		var b strings.Builder
+		line := "\nKernel awaiting a restart: " + c.want + "\nArchitecture: "
+		if err := WriteText(&b, host); err != nil || strings.Contains(b.String(), line) != (c.want != "") || strings.Contains(b.String(), "awaiting") != (c.want != "") {
+			t.Errorf("%s: WriteText wrote %q, %v", name, b.String(), err)
+		}
 	}
 }

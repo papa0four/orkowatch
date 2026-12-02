@@ -19,6 +19,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/host"
 
+	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
@@ -242,6 +243,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 	for _, kernel := range v.KernelsNotRunning() {
 		lines = append(lines, line{"Kernel installed, not running", kernel})
 	}
+	stated("Kernel awaiting a restart", v.KernelAwaitingRestart())
 	lines = append(lines, line{"Architecture", v.Architecture})
 	stated("Target", v.Target)
 
@@ -331,6 +333,39 @@ func (v SystemView) KernelsNotRunning() []string {
 		}
 	}
 	return named
+}
+
+// KernelAwaitingRestart is the installed package that installs the newest
+// kernel above the one v runs, among those its manager's records name as the
+// running kernel's package is named, or empty when none is above it or the
+// order cannot be told: the running kernel's package is not known, or its
+// manager's version order is not.
+func (v SystemView) KernelAwaitingRestart() string {
+	if v.Kernels == nil {
+		return ""
+	}
+	running := softwarelist.Running(v.Kernels.Installed, v.KernelVersion)
+	if len(running) == 0 {
+		return ""
+	}
+	name, version := running[0].Named()
+	compare, ok := pkgversion.For(running[0].Manager)
+	if !ok {
+		return ""
+	}
+	held := map[string]softwarelist.SoftwareEntry{}
+	var versions []string
+	for _, e := range v.Kernels.Installed {
+		if n, ver := e.Named(); e.Manager == running[0].Manager && n == name && e.Kernel != v.KernelVersion {
+			held[ver] = e
+			versions = append(versions, ver)
+		}
+	}
+	newer, ok := held[pkgversion.Newest(compare, version, versions)]
+	if !ok {
+		return ""
+	}
+	return newer.Name + " " + newer.Version + " (" + newer.Kernel + ")"
 }
 
 // writeLine writes a single "label: value\n" line to w, wrapping any write

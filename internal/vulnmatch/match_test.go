@@ -870,7 +870,7 @@ func TestMatchPkgByName(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("matched\n%+v\nwant\n%+v", got, want)
 	}
-	if name, version := Named(entries[0]); name != "curl" || version != "8.9.1_1" {
+	if name, version := entries[0].Named(); name != "curl" || version != "8.9.1_1" {
 		t.Errorf("a pkg entry is named %q %q", name, version)
 	}
 }

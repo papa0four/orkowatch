@@ -491,7 +491,7 @@ func (v View) FixedByNewer(pkg PackageMatches, id string) (System, bool) {
 // and version its records name it by, and the unit of the host's system it is
 // part of, nil when the match holds it as a package of its own.
 func (v View) UnitOf(e softwarelist.SoftwareEntry) (name, version string, system *System) {
-	name, version = Named(e)
+	name, version = e.Named()
 	if at := slices.IndexFunc(v.Systems, func(s System) bool { return s.Name == name && s.Installed == version }); at >= 0 {
 		return name, version, &v.Systems[at]
 	}
