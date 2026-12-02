@@ -46,7 +46,7 @@ func unmatched() *ScanResult {
 		OSInfo:        debian,
 		Software:      installed("3.0.11-1"),
 		Vulns:         v,
-		Modules:       []moduleRun{softwareModule(v)},
+		Modules:       []moduleRun{inventoryModule(selection.NameSoftware), matchRow(v)},
 		SecurityAudit: &audit.Result{},
 	}
 }
@@ -108,13 +108,13 @@ func TestLiveRefreshMatchesAgain(t *testing.T) {
 	if matched.Vulns.NotDone != "" || len(matched.Vulns.Packages) != 1 || matched.Vulns.Packages[0].Vulnerabilities[0].ID != "CVE-2026-0001" {
 		t.Errorf("matched again: %+v", matched.Vulns)
 	}
-	if len(matched.Modules) != 1 || !strings.Contains(matched.Modules[0].Reason, "matched against records") {
-		t.Errorf("the software row is %+v", matched.Modules)
+	if len(matched.Modules) != 2 || matched.Modules[0] != inventoryModule(selection.NameSoftware) || !strings.HasPrefix(matched.Modules[1].Reason, "matched against records") {
+		t.Errorf("the rows are %+v", matched.Modules)
 	}
 	if matched.SecurityAudit.KnownExploited == nil || !strings.HasPrefix(matched.SecurityAudit.KnownExploited.NotDone, "kev is not held") {
 		t.Errorf("the audit was not recounted: %+v", matched.SecurityAudit.KnownExploited)
 	}
-	if result.Vulns.NotDone == "" || result.SecurityAudit.KnownExploited != nil || !strings.Contains(result.Modules[0].Reason, "not done") {
+	if result.Vulns.NotDone == "" || result.SecurityAudit.KnownExploited != nil || !strings.Contains(result.Modules[1].Reason, "not done") {
 		t.Errorf("the run's own result changed: %+v, %+v", result.Vulns, result.Modules)
 	}
 }
@@ -158,20 +158,21 @@ func TestLiveRefreshElevated(t *testing.T) {
 	}
 }
 
-// The software row a match records replaces the one an earlier match
-// recorded, and is added where there was none.
-func TestMatchSoftwareRecordsItsRow(t *testing.T) {
+// The row a match records is added after the modules' rows where there was
+// none, and replaces the one an earlier match recorded; the software module's
+// row is left as it was.
+func TestMatchRecordsItsRow(t *testing.T) {
 	m, data, _ := matching(t)
-	result := &ScanResult{OSInfo: debian, Software: installed("3.0.11-1"), Modules: []moduleRun{
-		{Name: selection.NameOS, Result: "informational"}, {Name: selection.NameSoftware, Result: "informational", Reason: "before"}}}
-	matchSoftware(context.Background(), m, data, result)
-	if len(result.Modules) != 2 || result.Modules[1].Reason == "before" || result.Vulns == nil {
-		t.Errorf("modules %+v", result.Modules)
-	}
-	result.Modules = result.Modules[:1]
-	matchSoftware(context.Background(), m, data, result)
-	if len(result.Modules) != 2 || result.Modules[1].Name != selection.NameSoftware {
+	software := moduleRun{Name: selection.NameSoftware, Result: "informational", Reason: "before"}
+	result := &ScanResult{OSInfo: debian, Software: installed("3.0.11-1"), Modules: []moduleRun{software}}
+	matchWith(context.Background(), m, data, result)
+	if len(result.Modules) != 2 || result.Modules[0] != software || result.Modules[1] != matchRow(result.Vulns) {
 		t.Errorf("with no row before: %+v", result.Modules)
+	}
+	result.Modules[1].Reason = "an earlier match"
+	matchWith(context.Background(), m, data, result)
+	if len(result.Modules) != 2 || result.Modules[0] != software || result.Modules[1] != matchRow(result.Vulns) {
+		t.Errorf("with a row before: %+v", result.Modules)
 	}
 }
 
@@ -203,7 +204,7 @@ func savedFileOf(t *testing.T, version string, system *osfingerprint.SystemView,
 	view := softwarelist.View(entries)
 	all := allResult{
 		Timestamp: "2026-11-25T12:00:00Z",
-		Modules:   []moduleRun{softwareModule(v)},
+		Modules:   []moduleRun{inventoryModule(selection.NameSoftware), matchRow(v)},
 		System:    system,
 		Software:  &view,
 		Vulns:     v,

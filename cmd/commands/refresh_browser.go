@@ -157,7 +157,7 @@ func newLiveRefresh(data *dataCmd, m inventoryMatching, run *held.Run, result *S
 func (l *liveRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
 	result := *l.result
 	result.Modules = slices.Clone(l.result.Modules)
-	matchSoftware(ctx, l.matching, data, &result)
+	matchWith(ctx, l.matching, data, &result)
 	if l.result.SecurityAudit != nil {
 		recounted := *l.result.SecurityAudit
 		recounted.MarkExploited(data.Exploited(ctx, host))
@@ -238,7 +238,7 @@ func (s *savedRun) system() *osfingerprint.OSInfo {
 func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
 	all := s.all
 	all.Vulns = s.matching.match(ctx, data, host, s.system(), s.all.Software.Packages)
-	all.Modules = withSoftwareRow(slices.Clone(s.all.Modules), all.Vulns)
+	all.Modules = withMatchRow(slices.Clone(s.all.Modules), all.Vulns)
 	if s.all.Security != nil {
 		recounted := s.all.Security.Recounted(data.Exploited(ctx, host))
 		all.Security = &recounted

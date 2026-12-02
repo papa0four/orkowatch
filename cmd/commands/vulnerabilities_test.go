@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -250,23 +251,137 @@ func TestVulnerabilitiesInTheReports(t *testing.T) {
 	}
 }
 
-// The software module matches what it lists: on any host whose inventory can
-// be read, the run carries a vulnerabilities section, a match or why none was
-// made. The run reads a store of the test's own and leaves the process's
-// store as it was: run elevated, the process's store installs what the
-// account behind it holds, which a test must not do.
+// The software module collects and matches nothing; the run matches what it
+// collected afterwards: on any host whose inventory can be read, the run then
+// carries a vulnerabilities section, a match or why none was made. The run
+// reads a store of the test's own and leaves the process's store as it was:
+// run elevated, the process's store installs what the account behind it
+// holds, which a test must not do.
 func TestSoftwareModuleMatches(t *testing.T) {
 	before := storeFiles(t)
 	result := &ScanResult{}
-	collectSoftware(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store")), held.Known()...), result)
-	if after := storeFiles(t); !maps.Equal(before, after) {
-		t.Errorf("the run changed the process's store: %v, then %v", before, after)
-	}
+	data := heldIn(store.At(filepath.Join(t.TempDir(), "store")), held.Known()...)
+	collectSoftware(context.Background(), data, result)
 	if ran := result.Modules[len(result.Modules)-1]; ran.Result == finding.ResultError {
 		t.Skipf("this host's inventory cannot be read: %s", ran.Reason)
 	}
-	if result.Vulns == nil || (result.Vulns.NotDone == "" && result.Vulns.ID == "") {
-		t.Errorf("the software module's run carries %+v", result.Vulns)
+	if result.Vulns != nil || len(result.Modules) != 1 || result.Modules[0] != inventoryModule(selection.NameSoftware) {
+		t.Fatalf("collecting the inventory left %+v and the rows %+v", result.Vulns, result.Modules)
+	}
+	if !matchCollected(context.Background(), data, result) || result.Vulns == nil || (result.Vulns.NotDone == "" && result.Vulns.ID == "") {
+		t.Errorf("the match after collection carries %+v", result.Vulns)
+	}
+	if len(result.Modules) != 2 || result.Modules[1] != matchRow(result.Vulns) {
+		t.Errorf("the rows after the match are %+v", result.Modules)
+	}
+	if after := storeFiles(t); !maps.Equal(before, after) {
+		t.Errorf("the run changed the process's store: %v, then %v", before, after)
+	}
+}
+
+// A command that runs the software module alone matches what the module
+// collected once it has: its report carries the vulnerabilities section and
+// the match's row after the module's own.
+func TestModuleCommandMatchesAfterCollecting(t *testing.T) {
+	module := inventory{
+		name: selection.NameSoftware, mask: selection.ModuleSoftware, label: "probe",
+		collect: func(_ context.Context, _ *held.Run, result *ScanResult) {
+			result.Software = installed("3.0.11-1")
+			result.Modules = append(result.Modules, inventoryModule(selection.NameSoftware))
+		},
+	}
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	cmd := newModuleCmd(standaloneModule{use: "probe"}, module, "probe", func() *held.Run { return heldIn(s, held.Known()...) }, func() bool { return false })
+	dir := t.TempDir()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"-o", "json", "--report-file", dir})
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("the report files are %q, %v", files, err)
+	}
+	data, err := os.ReadFile(files[0]) // #nosec G304 -- a file the test wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved allResult
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Vulns == nil || len(saved.Modules) != 2 || saved.Modules[0] != inventoryModule(selection.NameSoftware) || saved.Modules[1] != matchRow(saved.Vulns) {
+		t.Errorf("the report carries the match %+v and the rows %+v", saved.Vulns, saved.Modules)
+	}
+}
+
+// A run whose software module did not run to its end has nothing to match:
+// no match is made and no row recorded.
+func TestNothingCollectedIsNotMatched(t *testing.T) {
+	_, data, _ := matching(t)
+	for name, rows := range map[string][]moduleRun{
+		"osinfo alone":      {inventoryModule(selection.NameOS)},
+		"software failed":   {erroredModule(selection.NameSoftware, errors.New("no package manager"))},
+		"software excluded": {skippedModule(selection.NameSoftware)},
+	} {
+		result := &ScanResult{Modules: slices.Clone(rows)}
+		if matchCollected(context.Background(), data, result) || result.Vulns != nil || !slices.Equal(result.Modules, rows) {
+			t.Errorf("%s: matched %+v, rows %+v", name, result.Vulns, result.Modules)
+		}
+	}
+}
+
+// reported records what a run tells its display.
+type reported struct{ calls []string }
+
+func (r *reported) Start(id string)         { r.calls = append(r.calls, "start "+id) }
+func (r *reported) Progress(string, string) {}
+func (r *reported) Finish(id string, o tui.Outcome) {
+	r.calls = append(r.calls, "finish "+id+" "+string(o.Result))
+}
+
+// all shows the match as a row of its own: not at all with the software
+// module excluded, and as not applicable when the inventory was not read.
+func TestAllShowsTheMatch(t *testing.T) {
+	_, data, _ := matching(t)
+	excluded := &allCmd{skipModules: []string{selection.NameSoftware}}
+	shown := &reported{}
+	excluded.match(context.Background(), data, &ScanResult{}, shown)
+	if len(shown.calls) != 0 {
+		t.Errorf("with software excluded the display was told %q", shown.calls)
+	}
+	if tasks := excluded.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == nameVulnerabilities && task.Skipped }) {
+		t.Errorf("with software excluded the tasks are %+v", tasks)
+	}
+
+	c := &allCmd{}
+	result := &ScanResult{Modules: []moduleRun{erroredModule(selection.NameSoftware, errors.New("no package manager"))}}
+	c.match(context.Background(), data, result, shown)
+	if want := []string{"start vulnerabilities", "finish vulnerabilities " + string(finding.ResultNotApplicable)}; !slices.Equal(shown.calls, want) || result.Vulns != nil {
+		t.Errorf("with the inventory not read the display was told %q, want %q", shown.calls, want)
+	}
+	if tasks := c.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == nameVulnerabilities && !task.Skipped }) {
+		t.Errorf("the tasks are %+v", tasks)
+	}
+}
+
+// A report whose rows name one module and the match of what it collected is
+// written as that module's own text, as the command that ran it alone wrote
+// it, and one that names two modules as an all report.
+func TestOneModuleWithItsMatchIsWrittenAlone(t *testing.T) {
+	v := notDone("records", "records is not held")
+	software := softwarelist.View(installed("3.0.11-1"))
+	view := allResult{Modules: []moduleRun{inventoryModule(selection.NameSoftware), matchRow(v)}, Software: &software, Vulns: v}
+	var text bytes.Buffer
+	if err := writeAllText(&text, view); err != nil || strings.Contains(text.String(), "Modules:") || !strings.Contains(text.String(), "\nVulnerabilities\nMatching was not done: records is not held") {
+		t.Errorf("software and its match wrote %q, %v", text.String(), err)
+	}
+	view.Modules = append(view.Modules, inventoryModule(selection.NameOS))
+	text.Reset()
+	if err := writeAllText(&text, view); err != nil || !strings.Contains(text.String(), "Modules:\n  software        INFORMATIONAL\n  vulnerabilities INFORMATIONAL\n  osinfo          INFORMATIONAL\n") {
+		t.Errorf("two modules wrote %q, %v", text.String(), err)
 	}
 }
 
@@ -296,16 +411,15 @@ func storeFiles(t *testing.T) map[string]string {
 	return files
 }
 
-// The software module's row is an inventory's, neither passing nor failing,
-// and says what the match of it found, or why no match was made, as the
-// match states itself.
-func TestSoftwareModuleStatesTheMatch(t *testing.T) {
+// The match's row neither passes nor fails, and says what the match found, or
+// why no match was made, as the match states itself.
+func TestMatchRowStatesTheMatch(t *testing.T) {
 	m, reads, s := matching(t)
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
 	matched := m.run(context.Background(), reads, debian, installed("3.0.11-1"))
 	for _, v := range []*vulnmatch.View{matched, notDone("records", "records is not held")} {
-		row := softwareModule(v)
-		if row.Name != selection.NameSoftware || row.Result != finding.ResultInformational || row.Reason != "inventory, "+v.Summary() {
+		row := matchRow(v)
+		if row.Name != nameVulnerabilities || row.Result != finding.ResultInformational || row.Reason != v.Summary() {
 			t.Errorf("the row is %+v for the match %q", row, v.Summary())
 		}
 	}
