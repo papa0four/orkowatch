@@ -196,17 +196,20 @@ func TestSummaryNamesTheCatalog(t *testing.T) {
 
 // The Software tab shows what a package's manager states of it, and for an
 // entry with a name and a version alone shows only those.
-// The System tab states what a match found in each unit of the host's system
-// it judged, in the sentence every view gives it, and nothing of a match that
-// was not read, not made, or judged no system.
+// The System tab sends its reader to the Vulnerabilities tab when the match
+// found a vulnerability in the system, stating no count and no vulnerability
+// of its own, and says nothing of a match that found none there, was not
+// read, was not made, or judged no system.
 func TestSystemTabStatesTheMatch(t *testing.T) {
 	system := osfingerprint.SystemView{OS: "windows", Hostname: "host", Platform: "Microsoft Windows 11 Home", PlatformVersion: "10.0.26300.10075"}
 	_, v := windowsMatch(true)
 	tab := systemTab(system, &v)
-	if got := field(tab.Records[0], "vulnerabilities"); got != "Microsoft Windows 11 Home 10.0.26300.10075: 0 vulnerabilities with a fix available, 0 unfixed, 1 with no fixed version stated" {
+	if got := field(tab.Records[0], "vulnerabilities"); got != "found in this system; see the Vulnerabilities section" {
 		t.Errorf("the System tab states %q", got)
 	}
+	_, clear := windowsMatch(false)
 	for name, vulns := range map[string]*vulnmatch.View{
+		"nothing found": &clear,
 		"no match read": nil,
 		"no match made": {Use: dataset.Use{NotDone: "msrc-windows is not held"}},
 		"no system":     {Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu"}}},

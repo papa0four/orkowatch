@@ -76,11 +76,9 @@ type View struct {
 	NotMatched []NotMatched     `json:"not_matched,omitempty" yaml:"not_matched,omitempty"`
 
 	// Installed is how many packages, as the records name them, were
-	// matched, NotCovered how many of those no record names, and NotRunning
-	// how many are kernels installed and not running.
+	// matched, and NotCovered how many of those no record names.
 	Installed  int `json:"-" yaml:"-"`
 	NotCovered int `json:"-" yaml:"-"`
-	NotRunning int `json:"-" yaml:"-"`
 }
 
 // Counts sums a match: the packages matched and those no record covers, the
@@ -100,24 +98,17 @@ type Counts struct {
 
 	Unversioned             int `json:"no_fixed_version_stated,omitempty" yaml:"no_fixed_version_stated,omitempty"`
 	PackagesWithUnversioned int `json:"packages_with_no_fixed_version_stated,omitempty" yaml:"packages_with_no_fixed_version_stated,omitempty"`
-
-	// KernelsNotRunning is how many of the packages are kernels installed
-	// beside the running one, counted among the packages and apart from
-	// the system.
-	KernelsNotRunning int `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
 }
 
 // PackageMatches is one affected package: the package as the records name it,
 // its installed version, and the installed packages built from it, given
 // once, with each of its vulnerabilities under it in the order every view
 // lists them. System is set for a unit of the host's system, such as Windows
-// at its build, which is not an installed package, and NotRunning for a
-// kernel installed beside the running one, which stays a package.
+// at its build or a kernel, which is not counted among the installed packages.
 type PackageMatches struct {
 	Package         string          `json:"package" yaml:"package"`
 	Installed       string          `json:"installed" yaml:"installed"`
 	System          bool            `json:"system,omitempty" yaml:"system,omitempty"`
-	NotRunning      bool            `json:"not_running,omitempty" yaml:"not_running,omitempty"`
 	Binaries        []string        `json:"binaries,omitempty" yaml:"binaries,omitempty"`
 	Vulnerabilities []Vulnerability `json:"vulnerabilities" yaml:"vulnerabilities"`
 }
@@ -131,13 +122,32 @@ type System struct {
 	Installed string `json:"installed" yaml:"installed"`
 	NotJudged string `json:"not_judged,omitempty" yaml:"not_judged,omitempty"`
 
-	// Kernel is the release, as uname -r names it, of the running kernel
-	// the unit is, when it is one.
-	Kernel string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
+	// Kernel is the release, as uname -r names it, of the kernel the unit
+	// is, when it is one, and Running whether the host runs it.
+	Kernel  string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
+	Running bool   `json:"running,omitempty" yaml:"running,omitempty"`
 
 	// Newer is the newest kernel installed beside the running one, under
 	// the same records' name and above its version, when one is.
 	Newer *NewerKernel `json:"newer_installed,omitempty" yaml:"newer_installed,omitempty"`
+}
+
+// The states of a kernel that is a unit of the host's system.
+const (
+	kernelRunning    = "running"
+	kernelNotRunning = "installed, not running"
+)
+
+// KernelState is whether the kernel s is runs, as every view states it, or
+// empty when s is no kernel a package installs.
+func (s System) KernelState() string {
+	switch {
+	case s.Kernel == "":
+		return ""
+	case s.Running:
+		return kernelRunning
+	}
+	return kernelNotRunning
 }
 
 // NewerKernel is a kernel installed above the running one and not running:
@@ -319,7 +329,7 @@ type NotMatched struct {
 // count fills the counts from what the view holds. The vulnerability totals
 // count the host's system's; the package counts do not.
 func (v *View) count() {
-	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched), KernelsNotRunning: v.NotRunning}
+	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched)}
 	for _, pkg := range v.Packages {
 		c := pkg.Tally()
 		v.Counts.FixAvailable += c.Fixable
@@ -404,7 +414,11 @@ func WriteText(w io.Writer, v View) error {
 		}
 	}
 	for _, s := range v.Systems {
-		ew.Printf("%s\n", render.HostText("The system, "+s.Label()+": "+v.SystemFound(s)))
+		named := s.Label()
+		if state := s.KernelState(); state != "" {
+			named += ", kernel " + state
+		}
+		ew.Printf("%s\n", render.HostText("The system, "+named+": "+v.SystemFound(s)))
 		if newer := NewerFound(s); newer != "" {
 			ew.Printf("  %s\n", render.HostText(newer))
 		}
@@ -416,9 +430,6 @@ func WriteText(w io.Writer, v View) error {
 			render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), render.Count(c.PackagesWithFix, "package", "packages"),
 			render.Count(c.Unfixed, "unfixed", "unfixed"), render.Count(c.PackagesWithUnfixed, "package", "packages"),
 			render.Count(c.NotMatched, "pair", "pairs"), render.Count(c.NotCovered, "package", "packages"))))
-	}
-	if c.KernelsNotRunning > 0 {
-		ew.Printf("%s\n", render.HostText("Of the packages, "+render.Count(c.KernelsNotRunning, "is a kernel", "are kernels")+" installed and not running."))
 	}
 	writeMarked(ew, v)
 
@@ -476,15 +487,35 @@ func NewerFound(s System) string {
 	return fmt.Sprintf("%s, and fixes %d of the running kernel's vulnerabilities: %s", said, len(s.Newer.Fixed), strings.Join(s.Newer.Fixed, ", "))
 }
 
-// FixedByNewer is the unit of the host's system whose running kernel pkg is,
-// when a kernel installed above it fixes the vulnerability id.
-func (v View) FixedByNewer(pkg PackageMatches, id string) (System, bool) {
+// SystemOf is the unit of the host's system pkg is the match of, and false
+// when pkg is an installed package.
+func (v View) SystemOf(pkg PackageMatches) (System, bool) {
 	for _, s := range v.Systems {
-		if pkg.System && s.Newer != nil && s.Name == pkg.Package && s.Installed == pkg.Installed && slices.Contains(s.Newer.Fixed, id) {
+		if pkg.System && s.Name == pkg.Package && s.Installed == pkg.Installed {
 			return s, true
 		}
 	}
 	return System{}, false
+}
+
+// FixedByNewer is the unit of the host's system whose running kernel pkg is,
+// when a kernel installed above it fixes the vulnerability id.
+func (v View) FixedByNewer(pkg PackageMatches, id string) (System, bool) {
+	if s, ok := v.SystemOf(pkg); ok && s.Newer != nil && slices.Contains(s.Newer.Fixed, id) {
+		return s, true
+	}
+	return System{}, false
+}
+
+// SystemPointer is where a view of the host's system sends its reader for
+// what the match found in it, or empty when it found nothing there, judged
+// no system, or was not made. A view of the system states no count and no
+// vulnerability of its own.
+func (v View) SystemPointer() string {
+	if slices.ContainsFunc(v.Packages, func(p PackageMatches) bool { return p.System && len(p.Vulnerabilities) > 0 }) {
+		return "found in this system; see the Vulnerabilities section"
+	}
+	return ""
 }
 
 // UnitOf is the unit of v that e, an installed package, is part of: the name

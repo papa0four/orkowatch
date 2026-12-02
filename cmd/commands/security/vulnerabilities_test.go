@@ -381,21 +381,38 @@ func TestMarkedInTheBrowser(t *testing.T) {
 	}
 }
 
-// A vulnerability of a kernel installed and not running says so in its
-// record; one of another package does not.
-func TestVulnerabilitiesTabKernelNotRunning(t *testing.T) {
+// A vulnerability of a kernel says in its record whether the kernel runs;
+// one of a package, and one of a unit of the system that is no kernel, say
+// nothing of a kernel.
+func TestVulnerabilitiesTabKernelState(t *testing.T) {
+	found := func(id string) []vulnmatch.Vulnerability {
+		return []vulnmatch.Vulnerability{{ID: id, Status: vulnmatch.StatusFixAvailable, Fixed: "7.0.0-45.45", Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"UBUNTU-" + id}}}
+	}
 	v := matchedView()
-	v.Packages = append(v.Packages, vulnmatch.PackageMatches{Package: "linux", Installed: "7.0.0-43.43", NotRunning: true, Vulnerabilities: []vulnmatch.Vulnerability{
-		{ID: "CVE-2026-9", Status: vulnmatch.StatusFixAvailable, Fixed: "7.0.0-45.45", Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"UBUNTU-CVE-2026-9"}},
-	}})
+	v.Systems = append(v.Systems,
+		vulnmatch.System{Name: "linux", Installed: "7.0.0-43.43", Kernel: "7.0.0-43-generic"},
+		vulnmatch.System{Name: "linux", Installed: "7.0.0-44.44", Kernel: "7.0.0-44-generic", Running: true},
+		vulnmatch.System{Name: "Windows", Installed: "10.0.1"})
+	v.Packages = append(v.Packages,
+		vulnmatch.PackageMatches{Package: "linux", Installed: "7.0.0-43.43", System: true, Vulnerabilities: found("CVE-2026-9")},
+		vulnmatch.PackageMatches{Package: "linux", Installed: "7.0.0-44.44", System: true, Vulnerabilities: found("CVE-2026-8")},
+		vulnmatch.PackageMatches{Package: "Windows", Installed: "10.0.1", System: true, Vulnerabilities: found("CVE-2026-7")},
+		vulnmatch.PackageMatches{Package: "linux", Installed: "7.0.0-44.44", Vulnerabilities: found("CVE-2026-6")})
+	seen := 0
 	for _, r := range vulnerabilitiesTab(v).Records {
 		want := ""
-		if strings.HasPrefix(r.Title, "CVE-2026-9") {
-			want = "installed, not running"
+		switch {
+		case strings.HasPrefix(r.Title, "CVE-2026-9"):
+			want, seen = "installed, not running", seen+1
+		case strings.HasPrefix(r.Title, "CVE-2026-8"):
+			want, seen = "running", seen+1
 		}
 		if got := field(r, "kernel"); got != want {
 			t.Errorf("%s: kernel %q, want %q", r.Title, got, want)
 		}
+	}
+	if seen != 2 {
+		t.Errorf("the tab lists %d of the two kernels' vulnerabilities", seen)
 	}
 }
 

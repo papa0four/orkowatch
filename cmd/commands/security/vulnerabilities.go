@@ -214,8 +214,8 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		subtitle = append(subtitle, part)
 	}
 	fields := []tui.SummaryLine{{Label: unitLabel(pkg.System), Value: safeLines(pkg.Package)}}
-	if pkg.NotRunning {
-		fields = append(fields, tui.SummaryLine{Label: "kernel", Value: kernelNotRunning})
+	if s, ok := data.view.SystemOf(pkg); ok && s.KernelState() != "" {
+		fields = append(fields, tui.SummaryLine{Label: "kernel", Value: s.KernelState()})
 	}
 	if len(pkg.Binaries) > 0 {
 		fields = append(fields, tui.SummaryLine{Label: "installed packages built from it", Value: safeLines(strings.Join(pkg.Binaries, ", "))})

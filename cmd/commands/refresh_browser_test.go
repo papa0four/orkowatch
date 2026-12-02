@@ -199,7 +199,7 @@ func savedFileOf(t *testing.T, version string, system *osfingerprint.SystemView,
 	d.run = func() *held.Run { return heldIn(s, held.Datasets(m.matched)...) }
 
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
-	v := m.run(context.Background(), heldIn(s, held.Datasets(m.matched)...), debian, entries)
+	v := m.run(context.Background(), heldIn(s, held.Datasets(m.matched)...), judged{system: debian, packages: entries, inventoried: true})
 	v.Version = version
 	view := softwarelist.View(entries)
 	all := allResult{
@@ -282,26 +282,29 @@ func TestSavedRefreshMatchesAgain(t *testing.T) {
 }
 
 // A saved report matched again judges the system it names, as it was taken,
-// not the system the host matching it runs now: its running kernel, though
-// the host now runs another, here a unit the test records do not name. One
-// that names no system says its system was not judged.
+// not the system the host matching it runs now: the kernel it ran is the
+// running one, though the host now runs the other, here units the test
+// records do not name. One that names no system has its packages alone
+// matched, and says nothing of a system.
 func TestSavedRefreshJudgesItsOwnSystem(t *testing.T) {
 	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"}
 	newer := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-58-amd64", Version: "6.1.193-1", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.193-1", Kernel: "6.1.0-58-amd64"}
-	entries := append(installed("3.0.11-1"), kernel, newer)
-	now := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", KernelVersion: "6.1.0-58-amd64"}
+	now := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", KernelVersion: "6.1.0-58-amd64",
+		Kernels: &osfingerprint.Kernels{Installed: []softwarelist.SoftwareEntry{kernel, newer}}}
 	taken := now.View()
 	taken.KernelVersion = "6.1.0-57-amd64"
 
 	for _, c := range []struct {
 		name   string
 		system *osfingerprint.SystemView
-		want   string
+		want   []string
 	}{
-		{"its own kernel", &taken, "The system, linux 6.1.192-3: not judged: no record names it"},
-		{"no system section", nil, "The system, unknown: not judged: the report holds no system section, which names the kernel and build it was taken on"},
+		{"its own kernel", &taken, []string{
+			"The system, linux 6.1.192-3, kernel running: not judged: no record names it",
+			"The system, linux 6.1.193-1, kernel installed, not running: not judged: no record names it"}},
+		{"no system section", nil, nil},
 	} {
-		path, d, m, s, _ := savedFileOf(t, "Debian:12", c.system, entries)
+		path, d, m, s, _ := savedFileOf(t, "Debian:12", c.system, installed("3.0.11-1"))
 		d.host = func() (*osfingerprint.OSInfo, error) { return now, nil }
 		refresh := openedRefresh(t, path, d, m, s)
 		if _, err := refresh.Plan(context.Background()); err != nil {
@@ -311,15 +314,20 @@ func TestSavedRefreshJudgesItsOwnSystem(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if !strings.Contains(report.Text, c.want) || strings.Contains(report.Text, "6.1.193-1:") {
-			t.Errorf("%s: the text lacks %q, or judges the kernel the host runs now:\n%s", c.name, c.want, report.Text)
+		for _, want := range c.want {
+			if !strings.Contains(report.Text, want) {
+				t.Errorf("%s: the text lacks %q:\n%s", c.name, want, report.Text)
+			}
+		}
+		if got := strings.Count(report.Text, "The system, "); got != len(c.want) || !strings.Contains(report.Text, "fixed in 3.0.15-1") {
+			t.Errorf("%s: the text states %d units of the system, want %d, or lacks the packages' match:\n%s", c.name, got, len(c.want), report.Text)
 		}
 	}
 }
 
 // A saved report matched against another release fetches nothing and says
-// where it can be matched again; one never matched, and a report with no
-// inventory, offer no refresh.
+// where it can be matched again; one never matched offers no refresh, and a
+// matched report of a system alone, as owatch osinfo writes, offers one.
 func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 	path, d, m, s, origins := savedFile(t, "Debian:11")
 	built := false
@@ -337,7 +345,10 @@ func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 	if savedRefreshFor(d, m, heldIn(s), path, unmatchedAll, delivery.FormatText) != nil {
 		t.Error("a report never matched offers a refresh")
 	}
-	if savedRefreshFor(d, m, heldIn(s), path, allResult{Vulns: unmatchedAll.Vulns}, delivery.FormatText) != nil {
-		t.Error("a report with no inventory offers a refresh")
+	system := debian.View()
+	matched := notDone("records", "")
+	matched.Version = "Debian:12"
+	if savedRefreshFor(d, m, heldIn(s), path, allResult{System: &system, Vulns: matched}, delivery.FormatText) == nil {
+		t.Error("a matched report of a system alone offers no refresh")
 	}
 }

@@ -697,7 +697,7 @@ func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
 		t.Errorf("note %q", facts.Note)
 	}
 	host := testHost("10.0.26300.9711", "amd64", "Client", "Microsoft Windows 11 Pro")
-	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host))
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +807,7 @@ type found struct{ status, fixed, records string }
 func matchedAt(t *testing.T, kept []byte, build string) map[string]found {
 	t.Helper()
 	host := testHost(build, "amd64", "Client", "Microsoft Windows 11 Pro")
-	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host))
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host), "")
 	if err != nil {
 		t.Fatal(err)
 	}

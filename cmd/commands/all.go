@@ -357,8 +357,8 @@ type inventory struct {
 // alone takes it from here too, so a module is added in this one place.
 func inventoryModules() []inventory {
 	return []inventory{
-		{selection.NameOS, selection.ModuleOS, "OS fingerprint", collectOSInfo, nil},
-		{selection.NameSoftware, selection.ModuleSoftware, "software inventory", collectSoftware, hostMatching().reads},
+		{selection.NameOS, selection.ModuleOS, "OS fingerprint", collectOSInfo, hostMatching().systemReads},
+		{selection.NameSoftware, selection.ModuleSoftware, "software inventory", collectSoftware, hostMatching().packageReads},
 		{selection.NameListeners, selection.ModuleListeners, "sockets", collectListeners, nil},
 	}
 }
@@ -405,7 +405,7 @@ func (c *allCmd) tasks(mask selection.CheckMask) []tui.Task {
 	for _, module := range inventoryModules() {
 		tasks = append(tasks, tui.Task{ID: module.name, Label: module.label, Skipped: c.isModuleSkipped(module.name)})
 	}
-	tasks = append(tasks, tui.Task{ID: nameVulnerabilities, Label: "vulnerability match", Skipped: c.isModuleSkipped(selection.NameSoftware)})
+	tasks = append(tasks, tui.Task{ID: nameVulnerabilities, Label: "vulnerability match", Skipped: c.nothingToMatch()})
 	return append(tasks, security.CheckTasks(c.auditMask(mask))...)
 }
 
@@ -485,16 +485,23 @@ func kernelsOf(ctx context.Context, installed *inventoryRead) *osfingerprint.Ker
 }
 
 // collectSoftware runs the software inventory module and records how it ended
-// in result, as collectOSInfo does. It reads no dataset: a run matches what
-// its modules collected once they have all run.
+// in result, as collectOSInfo does. A package that installs a kernel is the
+// system's, which the OS fingerprint module states, and is no package of the
+// inventory. It reads no dataset: a run matches what its modules collected
+// once they have all run.
 func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
-	software, err := result.installed.get(ctx)
+	installed, err := result.installed.get(ctx)
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("Software inventory error: %v", err))
 		result.Modules = append(result.Modules, erroredModule(selection.NameSoftware, err))
 		return
 	}
-	result.Software = software
+	result.Software = make([]softwarelist.SoftwareEntry, 0, len(installed))
+	for _, e := range installed {
+		if e.Kernel == "" {
+			result.Software = append(result.Software, e)
+		}
+	}
 	result.Modules = append(result.Modules, inventoryModule(selection.NameSoftware))
 }
 
@@ -503,25 +510,37 @@ func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
 // it runs when a module collected something to match.
 const nameVulnerabilities = "vulnerabilities"
 
+// ranToEnd reports whether modules holds the row of the module name as one
+// that ran to its end.
+func ranToEnd(modules []moduleRun, name string) bool {
+	return slices.ContainsFunc(modules, func(r moduleRun) bool {
+		return r.Name == name && r.Result == finding.ResultInformational
+	})
+}
+
 // matchCollected matches what result's modules collected against what data
 // holds, once for a run and after its modules, and reports whether there was
-// anything to match: the inventory of a software module that ran to its end.
+// anything to match: the system of an OS fingerprint module, or the inventory
+// of a software module, that ran to its end.
 func matchCollected(ctx context.Context, data *held.Run, result *ScanResult) bool {
-	if !slices.ContainsFunc(result.Modules, func(r moduleRun) bool {
-		return r.Name == selection.NameSoftware && r.Result == finding.ResultInformational
-	}) {
+	if !ranToEnd(result.Modules, selection.NameOS) && !ranToEnd(result.Modules, selection.NameSoftware) {
 		return false
 	}
 	matchWith(ctx, hostMatching(), data, result)
 	return true
 }
 
-// matchWith matches what result holds with m against what data holds and
-// records the match's row, replacing the row an earlier match recorded, so a
-// run matched again after its datasets are refreshed says what the later
-// match found.
+// matchWith matches what result holds with m against what data holds, the
+// system when the run fingerprinted it and the packages when it inventoried
+// them, and records the match's row, replacing the row an earlier match
+// recorded, so a run matched again after its datasets are refreshed says what
+// the later match found.
 func matchWith(ctx context.Context, m inventoryMatching, data *held.Run, result *ScanResult) {
-	result.Vulns = m.run(ctx, data, result.OSInfo, result.Software)
+	result.Vulns = m.run(ctx, data, judged{
+		system:      result.OSInfo,
+		packages:    result.Software,
+		inventoried: ranToEnd(result.Modules, selection.NameSoftware),
+	})
 	result.Modules = withMatchRow(result.Modules, result.Vulns)
 }
 
@@ -537,14 +556,21 @@ func withMatchRow(modules []moduleRun, v *vulnmatch.View) []moduleRun {
 	return append(modules, row)
 }
 
+// nothingToMatch reports whether the run skips both modules whose collection
+// a match judges, the OS fingerprint and the software inventory.
+func (c *allCmd) nothingToMatch() bool {
+	return c.isModuleSkipped(selection.NameOS) && c.isModuleSkipped(selection.NameSoftware)
+}
+
 // match runs the match after the modules and tells the display how it ended.
-// A run with the software module skipped has nothing to match.
+// A run with the OS fingerprint and the software modules both skipped has
+// nothing to match.
 func (c *allCmd) match(ctx context.Context, data *held.Run, result *ScanResult, reporter tui.Reporter) {
-	if c.isModuleSkipped(selection.NameSoftware) {
+	if c.nothingToMatch() {
 		return
 	}
 	reporter.Start(nameVulnerabilities)
-	outcome := tui.Outcome{Result: finding.ResultNotApplicable, Reason: "the software inventory was not read"}
+	outcome := tui.Outcome{Result: finding.ResultNotApplicable, Reason: "neither the system nor the software inventory was read"}
 	if matchCollected(ctx, data, result) {
 		outcome = tui.Outcome{Result: finding.ResultInformational, Reason: result.Vulns.Summary()}
 	}
@@ -735,10 +761,10 @@ func writeAllText(w io.Writer, v allResult) error {
 	// inventory modules come first and the audit after a blank line.
 	inventory := []textSection{
 		{v.System != nil, func() string { return "System" },
-			func(w io.Writer) error { return osfingerprint.WriteViewText(w, *v.System) }},
+			func(w io.Writer) error { return writeSystem(w, v) }},
 		{v.Software != nil, func() string { return fmt.Sprintf("Software: %d packages installed", v.Software.Count) },
 			func(w io.Writer) error { return softwarelist.WriteText(w, *v.Software) }},
-		{v.Vulns != nil, func() string { return "\nVulnerabilities" },
+		{v.Vulns != nil, func() string { return "\n" + vulnerabilitiesHeading },
 			func(w io.Writer) error { return vulnmatch.WriteText(w, *v.Vulns) }},
 		{v.Sockets != nil, func() string { return "\nSockets" },
 			func(w io.Writer) error { return sockets.WriteText(w, *v.Sockets) }},
@@ -795,21 +821,22 @@ func writeSingleModuleText(w io.Writer, v allResult, name string) error {
 	}
 	switch name {
 	case selection.NameOS:
-		if v.System != nil {
-			return osfingerprint.WriteViewText(w, *v.System)
+		if v.System == nil {
+			return nil
 		}
+		if err := writeSystem(w, v); err != nil {
+			return err
+		}
+		return writeMatch(w, v.Vulns)
 	case selection.NameSoftware:
 		view := softwarelist.SoftwareView{}
 		if v.Software != nil {
 			view = *v.Software
 		}
-		if err := softwarelist.WriteText(w, view); err != nil || v.Vulns == nil {
+		if err := softwarelist.WriteText(w, view); err != nil {
 			return err
 		}
-		if _, err := io.WriteString(w, "\nVulnerabilities\n"); err != nil {
-			return err
-		}
-		return vulnmatch.WriteText(w, *v.Vulns)
+		return writeMatch(w, v.Vulns)
 	case selection.NameListeners:
 		if v.Sockets != nil {
 			return sockets.WriteText(w, *v.Sockets)
@@ -820,6 +847,36 @@ func writeSingleModuleText(w io.Writer, v allResult, name string) error {
 		}
 	}
 	return nil
+}
+
+// vulnerabilitiesHeading heads the match's section of a text report.
+const vulnerabilitiesHeading = "Vulnerabilities"
+
+// writeSystem writes v's system as its module writes it, then, where the
+// match found a vulnerability in the system, the line that sends the reader
+// to the match's section: the system's own text states no finding.
+func writeSystem(w io.Writer, v allResult) error {
+	if err := osfingerprint.WriteViewText(w, *v.System); err != nil || v.Vulns == nil {
+		return err
+	}
+	pointer := v.Vulns.SystemPointer()
+	if pointer == "" {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "%s: %s\n", vulnerabilitiesHeading, pointer)
+	return err
+}
+
+// writeMatch writes the match of what one module collected under its heading,
+// after that module's own text, or nothing for a report that holds no match.
+func writeMatch(w io.Writer, v *vulnmatch.View) error {
+	if v == nil {
+		return nil
+	}
+	if _, err := io.WriteString(w, "\n"+vulnerabilitiesHeading+"\n"); err != nil {
+		return err
+	}
+	return vulnmatch.WriteText(w, *v)
 }
 
 // ranAlone is the module of a report whose rows name one module, with or

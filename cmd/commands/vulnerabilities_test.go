@@ -91,6 +91,12 @@ func installed(version string) []softwarelist.SoftwareEntry {
 	return []softwarelist.SoftwareEntry{{Name: "libssl3", Version: version, Manager: "dpkg", Source: "openssl", SourceVersion: version}}
 }
 
+// collected is what a run that fingerprinted system, or none when nil, and
+// inventoried packages gives a match.
+func collected(system *osfingerprint.OSInfo, packages []softwarelist.SoftwareEntry) judged {
+	return judged{system: system, packages: packages, inventoried: true}
+}
+
 // With the dataset held, the inventory is matched and the view names the
 // dataset, its release, its date, and its state; read when the run did not
 // read the host.
@@ -98,14 +104,14 @@ func TestMatchingHeld(t *testing.T) {
 	m, data, s := matching(t)
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-9*duration.Day), nil)
 
-	v := m.run(context.Background(), data, nil, installed("3.0.11-1"))
+	v := m.run(context.Background(), data, collected(nil, installed("3.0.11-1")))
 	if v.NotDone != "" || v.ID != "records" || v.Version != "Debian:12" || v.DataDate != "2026-11-20" || v.State != dataset.StateOutOfSync || v.Source == "" {
 		t.Fatalf("view %+v", v)
 	}
 	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 || v.Packages[0].Vulnerabilities[0].ID != "CVE-2026-0001" || v.Packages[0].Vulnerabilities[0].Fixed != "3.0.15-1" {
 		t.Errorf("packages %+v", v.Packages)
 	}
-	if v := m.run(context.Background(), data, debian, installed("3.0.15-1")); v.NotDone != "" || len(v.Packages) != 0 {
+	if v := m.run(context.Background(), data, collected(debian, installed("3.0.15-1"))); v.NotDone != "" || len(v.Packages) != 0 {
 		t.Errorf("the fixed version gave %+v", v)
 	}
 	if v.KnownExploited == nil || !strings.HasPrefix(v.KnownExploited.NotDone, "kev is not held") || v.Packages[0].Vulnerabilities[0].KnownExploited != nil {
@@ -120,7 +126,7 @@ func TestMatchingMarksKnownExploited(t *testing.T) {
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
 	datasettest.PutCatalog(t, s.Root(), dataNow.Add(-time.Hour), `{"cveID": "CVE-2026-0001", "dateAdded": "2026-11-20", "knownRansomwareCampaignUse": "Known"}`)
 
-	v := m.run(context.Background(), data, debian, installed("3.0.11-1"))
+	v := m.run(context.Background(), data, collected(debian, installed("3.0.11-1")))
 	found := v.Packages[0].Vulnerabilities[0]
 	if found.KnownExploited == nil || found.KnownExploited.Added != "2026-11-20" || v.KnownExploited == nil || v.KnownExploited.ID != "kev" || v.Counts.KnownExploited != 1 {
 		t.Errorf("the match is marked %+v, from %+v", found.KnownExploited, v.KnownExploited)
@@ -133,13 +139,13 @@ func TestMatchingScoresFromEPSS(t *testing.T) {
 	m, data, s := matching(t)
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
 
-	v := m.run(context.Background(), data, debian, installed("3.0.11-1"))
+	v := m.run(context.Background(), data, collected(debian, installed("3.0.11-1")))
 	if v.ExploitPrediction == nil || !strings.HasPrefix(v.ExploitPrediction.NotDone, "epss is not held; fetch it with owatch data refresh") || v.Packages[0].Vulnerabilities[0].ExploitPrediction != nil {
 		t.Errorf("with no scores held the match says %+v", v.ExploitPrediction)
 	}
 
 	datasettest.PutScores(t, s.Root(), dataNow.Add(-time.Hour), "CVE-1999-0001,0.04753,0.921", "CVE-2026-0001,0.41012,0.9721")
-	v = m.run(context.Background(), data, debian, installed("3.0.11-1"))
+	v = m.run(context.Background(), data, collected(debian, installed("3.0.11-1")))
 	found := v.Packages[0].Vulnerabilities[0]
 	if found.ExploitPrediction == nil || *found.ExploitPrediction != (epss.Prediction{Score: 0.41012, Percentile: 0.9721}) {
 		t.Errorf("CVE-2026-0001 is scored %+v", found.ExploitPrediction)
@@ -185,7 +191,7 @@ func TestMatchingNotDone(t *testing.T) {
 		if tt.change != nil {
 			tt.change(&m, &data, s)
 		}
-		v := m.run(context.Background(), data, tt.host, installed("3.0.11-1"))
+		v := m.run(context.Background(), data, collected(tt.host, installed("3.0.11-1")))
 		if !strings.Contains(v.NotDone, tt.reason) || len(v.Packages) != 0 || v.Packages == nil {
 			t.Errorf("%s: %+v, want not done naming %q", name, v, tt.reason)
 		}
@@ -202,7 +208,7 @@ func TestVulnerabilitiesInTheReports(t *testing.T) {
 		Timestamp: dataNow,
 		Modules:   []moduleRun{{Name: selection.NameSoftware, Result: finding.ResultInformational}},
 		Software:  installed("3.0.11-1"),
-		Vulns:     m.run(context.Background(), reads, debian, installed("3.0.11-1")),
+		Vulns:     m.run(context.Background(), reads, collected(debian, installed("3.0.11-1"))),
 	}
 	view := toAllResult(result, "")
 	data, err := json.Marshal(view)
@@ -317,19 +323,45 @@ func TestModuleCommandMatchesAfterCollecting(t *testing.T) {
 	}
 }
 
-// A run whose software module did not run to its end has nothing to match:
-// no match is made and no row recorded.
+// A run neither of whose OS fingerprint and software modules ran to its end
+// has nothing to match: no match is made and no row recorded.
 func TestNothingCollectedIsNotMatched(t *testing.T) {
 	_, data, _ := matching(t)
 	for name, rows := range map[string][]moduleRun{
-		"osinfo alone":      {inventoryModule(selection.NameOS)},
-		"software failed":   {erroredModule(selection.NameSoftware, errors.New("no package manager"))},
-		"software excluded": {skippedModule(selection.NameSoftware)},
+		"sockets alone":   {inventoryModule(selection.NameListeners)},
+		"both failed":     {erroredModule(selection.NameOS, errors.New("no hostname")), erroredModule(selection.NameSoftware, errors.New("no package manager"))},
+		"both excluded":   {skippedModule(selection.NameOS), skippedModule(selection.NameSoftware)},
+		"software failed": {erroredModule(selection.NameSoftware, errors.New("no package manager"))},
 	} {
 		result := &ScanResult{Modules: slices.Clone(rows)}
 		if matchCollected(context.Background(), data, result) || result.Vulns != nil || !slices.Equal(result.Modules, rows) {
 			t.Errorf("%s: matched %+v, rows %+v", name, result.Vulns, result.Modules)
 		}
+	}
+}
+
+// A run whose OS fingerprint module ran to its end is matched though no
+// inventory was read, and so is one whose software module alone did: each
+// records the match's row after its own.
+func TestEitherModuleIsMatched(t *testing.T) {
+	_, data, _ := matching(t)
+	fingerprinted := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Kernels: &osfingerprint.Kernels{}}
+	for name, result := range map[string]*ScanResult{
+		"osinfo alone":            {Modules: []moduleRun{inventoryModule(selection.NameOS)}, OSInfo: fingerprinted},
+		"software alone":          {Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Software: installed("3.0.11-1")},
+		"osinfo, software failed": {Modules: []moduleRun{inventoryModule(selection.NameOS), erroredModule(selection.NameSoftware, errors.New("no package manager"))}, OSInfo: fingerprinted},
+	} {
+		rows := len(result.Modules)
+		if !matchCollected(context.Background(), data, result) || result.Vulns == nil || len(result.Modules) != rows+1 || result.Modules[rows] != matchRow(result.Vulns) {
+			t.Errorf("%s: matched %+v, rows %+v", name, result.Vulns, result.Modules)
+		}
+	}
+
+	// A run that fingerprinted a system no dataset names a unit of, and
+	// inventoried nothing, is matched as a system alone and says so.
+	freebsd := &ScanResult{Modules: []moduleRun{inventoryModule(selection.NameOS)}, OSInfo: &osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}}
+	if !matchCollected(context.Background(), data, freebsd) || freebsd.Vulns.NotDone != noSystemData {
+		t.Errorf("a FreeBSD system alone: %+v", freebsd.Vulns)
 	}
 }
 
@@ -342,28 +374,42 @@ func (r *reported) Finish(id string, o tui.Outcome) {
 	r.calls = append(r.calls, "finish "+id+" "+string(o.Result))
 }
 
-// all shows the match as a row of its own: not at all with the software
-// module excluded, and as not applicable when the inventory was not read.
+// all shows the match as a row of its own: not at all with the OS
+// fingerprint and the software modules both excluded, since either alone
+// collects something to match, and as not applicable when neither was read.
 func TestAllShowsTheMatch(t *testing.T) {
 	_, data, _ := matching(t)
-	excluded := &allCmd{skipModules: []string{selection.NameSoftware}}
+	excluded := &allCmd{skipModules: []string{selection.NameOS, selection.NameSoftware}}
 	shown := &reported{}
 	excluded.match(context.Background(), data, &ScanResult{}, shown)
 	if len(shown.calls) != 0 {
-		t.Errorf("with software excluded the display was told %q", shown.calls)
+		t.Errorf("with both excluded the display was told %q", shown.calls)
 	}
 	if tasks := excluded.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == nameVulnerabilities && task.Skipped }) {
-		t.Errorf("with software excluded the tasks are %+v", tasks)
+		t.Errorf("with both excluded the tasks are %+v", tasks)
+	}
+	for _, one := range []string{selection.NameOS, selection.NameSoftware} {
+		c := &allCmd{skipModules: []string{one}}
+		if tasks := c.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == nameVulnerabilities && !task.Skipped }) {
+			t.Errorf("with %s alone excluded the tasks are %+v", one, tasks)
+		}
 	}
 
-	c := &allCmd{}
-	result := &ScanResult{Modules: []moduleRun{erroredModule(selection.NameSoftware, errors.New("no package manager"))}}
+	c := &allCmd{skipModules: []string{selection.NameOS}}
+	result := &ScanResult{Modules: []moduleRun{skippedModule(selection.NameOS), erroredModule(selection.NameSoftware, errors.New("no package manager"))}}
 	c.match(context.Background(), data, result, shown)
 	if want := []string{"start vulnerabilities", "finish vulnerabilities " + string(finding.ResultNotApplicable)}; !slices.Equal(shown.calls, want) || result.Vulns != nil {
-		t.Errorf("with the inventory not read the display was told %q, want %q", shown.calls, want)
+		t.Errorf("with nothing read the display was told %q, want %q", shown.calls, want)
 	}
-	if tasks := c.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == nameVulnerabilities && !task.Skipped }) {
-		t.Errorf("the tasks are %+v", tasks)
+
+	// With the software module excluded, the system the run fingerprinted is
+	// still matched.
+	shown = &reported{}
+	c = &allCmd{skipModules: []string{selection.NameSoftware}}
+	result = &ScanResult{Modules: []moduleRun{inventoryModule(selection.NameOS), skippedModule(selection.NameSoftware)}, OSInfo: &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}}
+	c.match(context.Background(), data, result, shown)
+	if want := []string{"start vulnerabilities", "finish vulnerabilities " + string(finding.ResultInformational)}; !slices.Equal(shown.calls, want) || result.Vulns == nil {
+		t.Errorf("with software excluded the display was told %q, want %q", shown.calls, want)
 	}
 }
 
@@ -416,7 +462,7 @@ func storeFiles(t *testing.T) map[string]string {
 func TestMatchRowStatesTheMatch(t *testing.T) {
 	m, reads, s := matching(t)
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
-	matched := m.run(context.Background(), reads, debian, installed("3.0.11-1"))
+	matched := m.run(context.Background(), reads, collected(debian, installed("3.0.11-1")))
 	for _, v := range []*vulnmatch.View{matched, notDone("records", "records is not held")} {
 		row := matchRow(v)
 		if row.Name != nameVulnerabilities || row.Result != finding.ResultInformational || row.Reason != v.Summary() {
@@ -475,7 +521,7 @@ func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	if _, _, err := m.release(mac); err == nil || err.Error() != want {
 		t.Errorf("the release of a host not covered: %v", err)
 	}
-	if v := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), mac, nil); v.NotDone != want {
+	if v := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), collected(mac, nil)); v.NotDone != want {
 		t.Errorf("the match of a host not covered: %q", v.NotDone)
 	}
 	help := strings.Join(strings.Fields(newSoftwareCmd().Long), " ")
@@ -500,78 +546,187 @@ func TestKnownHoldsWhatIsMatched(t *testing.T) {
 	}
 }
 
-// The units of a host's system are those its sources name and, on a Linux
-// host, the entries of its inventory that install the kernel it runs, of the
-// manager the sources name. A running kernel no such entry installs is a unit
-// not judged, saying whether no package installs it or one of another manager
-// does; a kernel installed beside it is none, and a host whose kernel is not
-// known, or that is not Linux, has none.
-func TestSystemsOfTheRunningKernel(t *testing.T) {
+// The units of a system are those its sources name and, on Linux, every
+// kernel package the system holds of the manager the sources name, the
+// running one and those installed beside it. A running kernel no such package
+// installs is a unit not judged, saying why: no package installs it, one of
+// another manager does, or the system's packages were not read or not
+// collected. A system whose kernel is not known, or that is not Linux, has
+// the sources' units alone, and a system not collected has none.
+func TestSystemsOfEveryKernel(t *testing.T) {
 	own := softwarelist.SoftwareEntry{Name: "the source's own", Version: "1", Manager: "dpkg"}
 	sources := []held.Source{testTracking{manager: "dpkg", systems: []softwarelist.SoftwareEntry{own}}}
 	running := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"}
 	beside := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-56-amd64", Version: "6.1.190-1", Manager: "dpkg", Kernel: "6.1.0-56-amd64"}
 	otherManager := softwarelist.SoftwareEntry{Name: "kernel-core", Version: "6.1.0-1", Manager: "rpm", Kernel: "6.1.0-57-amd64"}
-	bash := softwarelist.SoftwareEntry{Name: "bash", Version: "5.2.15-2+b13", Manager: "dpkg"}
-	linux := func(kernel string) *osfingerprint.OSInfo {
-		return &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: kernel}
+	linux := func(kernel string, kernels *osfingerprint.Kernels) *osfingerprint.OSInfo {
+		return &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: kernel, Kernels: kernels}
+	}
+	holding := func(installed ...softwarelist.SoftwareEntry) *osfingerprint.Kernels {
+		return &osfingerprint.Kernels{Installed: installed}
+	}
+	notJudged := func(kernel, reason string) []vulnmatch.System {
+		return []vulnmatch.System{{Name: "Linux kernel", Installed: kernel, NotJudged: reason}}
 	}
 	wsl := "6.18.58.1-microsoft-standard-WSL2"
 	for _, c := range []struct {
 		name         string
-		host         *osfingerprint.OSInfo
-		entries      []softwarelist.SoftwareEntry
+		system       *osfingerprint.OSInfo
 		wantSystems  []softwarelist.SoftwareEntry
 		wantUnjudged []vulnmatch.System
 	}{
-		{"running kernel of the manager", linux("6.1.0-57-amd64"), []softwarelist.SoftwareEntry{running, beside, otherManager, bash},
-			[]softwarelist.SoftwareEntry{own, running}, nil},
-		{"kernel not known", linux(""), []softwarelist.SoftwareEntry{running, beside, bash}, []softwarelist.SoftwareEntry{own}, nil},
-		{"no package installs it", linux(wsl), []softwarelist.SoftwareEntry{beside, bash}, []softwarelist.SoftwareEntry{own},
-			[]vulnmatch.System{{Name: "Linux kernel", Installed: wsl, NotJudged: "no installed package the inventory lists installs it"}}},
-		{"another manager installs it", linux("6.1.0-57-amd64"), []softwarelist.SoftwareEntry{otherManager, bash}, []softwarelist.SoftwareEntry{own},
-			[]vulnmatch.System{{Name: "Linux kernel", Installed: "6.1.0-57-amd64", NotJudged: "it is installed by a package of rpm, whose versions this match does not order"}}},
-		{"windows", &osfingerprint.OSInfo{OS: "windows", PlatformVersion: "10.0.26300.10075", KernelVersion: "10.0.26300.10075"},
-			[]softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}, []softwarelist.SoftwareEntry{own}, nil},
-		{"freebsd", &osfingerprint.OSInfo{OS: "freebsd", PlatformVersion: "15.1-RELEASE", KernelVersion: "15.1-RELEASE"},
-			[]softwarelist.SoftwareEntry{{Name: "kernel", Version: "15.1", Manager: "dpkg", Kernel: "15.1-RELEASE"}}, []softwarelist.SoftwareEntry{own}, nil},
+		{"every kernel of the manager", linux("6.1.0-57-amd64", holding(running, beside, otherManager)), []softwarelist.SoftwareEntry{own, running, beside}, nil},
+		{"kernel not known", linux("", holding(running, beside)), []softwarelist.SoftwareEntry{own}, nil},
+		{"no package installs it", linux(wsl, holding(beside)), []softwarelist.SoftwareEntry{own, beside},
+			notJudged(wsl, "no installed package the inventory lists installs it")},
+		{"no kernel package at all", linux(wsl, holding()), []softwarelist.SoftwareEntry{own},
+			notJudged(wsl, "no installed package the inventory lists installs it")},
+		{"another manager installs it", linux("6.1.0-57-amd64", holding(otherManager)), []softwarelist.SoftwareEntry{own},
+			notJudged("6.1.0-57-amd64", "it is installed by a package of rpm, whose versions this match does not order")},
+		{"packages not read", linux("6.1.0-57-amd64", &osfingerprint.Kernels{NotRead: "dpkg-query: exit status 2"}), []softwarelist.SoftwareEntry{own},
+			notJudged("6.1.0-57-amd64", "the installed packages were not read: dpkg-query: exit status 2")},
+		{"kernel packages not collected", linux("6.1.0-57-amd64", nil), []softwarelist.SoftwareEntry{own},
+			notJudged("6.1.0-57-amd64", "its kernel packages were not collected")},
+		{"windows", &osfingerprint.OSInfo{OS: "windows", PlatformVersion: "10.0.26300.10075", KernelVersion: "10.0.26300.10075"}, []softwarelist.SoftwareEntry{own}, nil},
+		{"freebsd", &osfingerprint.OSInfo{OS: "freebsd", PlatformVersion: "15.1-RELEASE", KernelVersion: "15.1-RELEASE", Kernels: holding(running)}, []softwarelist.SoftwareEntry{own}, nil},
+		{"a system not collected", nil, nil, nil},
 	} {
-		systems, unjudged := systemsOf(sources, c.host, c.host, c.entries)
+		systems, unjudged := systemsOf(sources, c.system)
 		if !slices.Equal(systems, c.wantSystems) || !slices.Equal(unjudged, c.wantUnjudged) {
 			t.Errorf("%s: systemsOf() = %+v, %+v; want %+v, %+v", c.name, systems, unjudged, c.wantSystems, c.wantUnjudged)
 		}
 	}
-
-	// A saved report's own system is judged, not the system the host
-	// matching it again runs: its kernel, though the host now runs another.
-	if systems, unjudged := systemsOf(sources, linux("6.1.0-56-amd64"), linux("6.1.0-57-amd64"), []softwarelist.SoftwareEntry{running, beside}); !slices.Equal(systems, []softwarelist.SoftwareEntry{own, running}) || unjudged != nil {
-		t.Errorf("a saved report's system gave %+v, %+v; want its own kernel", systems, unjudged)
-	}
-	// A report that names no system says its system was not judged where the
-	// host's own system has a unit, and nothing where it has none.
-	if systems, unjudged := systemsOf(sources, linux("6.1.0-57-amd64"), nil, []softwarelist.SoftwareEntry{running}); systems != nil ||
-		!slices.Equal(unjudged, []vulnmatch.System{{Name: "unknown", NotJudged: "the report holds no system section, which names the kernel and build it was taken on"}}) {
-		t.Errorf("a report naming no system gave %+v, %+v", systems, unjudged)
-	}
-	none := []held.Source{testTracking{manager: "dpkg"}}
-	freebsd := &osfingerprint.OSInfo{OS: "freebsd", PlatformVersion: "15.1-RELEASE", KernelVersion: "15.1-RELEASE"}
-	if systems, unjudged := systemsOf(none, freebsd, nil, []softwarelist.SoftwareEntry{bash}); systems != nil || unjudged != nil {
-		t.Errorf("a report naming no system, of a host whose system has no unit, gave %+v, %+v", systems, unjudged)
-	}
 }
 
 // A saved Windows report matched again judges the build it names, read back
-// from its system section, not the build the host runs now.
+// from its system section.
 func TestSavedReportJudgesItsBuild(t *testing.T) {
-	now := *windows11
-	now.PlatformVersion, now.KernelVersion = "10.0.26300.10075", "10.0.26300.10075"
 	taken := *windows11
 	taken.KernelVersion = taken.PlatformVersion
 	view := taken.View()
-	systems, unjudged := systemsOf([]held.Source{msrc.Guide{}}, &now, view.Host(), nil)
+	systems, unjudged := systemsOf([]held.Source{msrc.Guide{}}, view.Host())
 	want := []softwarelist.SoftwareEntry{{Name: windows11.Platform, Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
 	if !slices.Equal(systems, want) || unjudged != nil {
 		t.Errorf("systemsOf() = %+v, %+v; want %+v", systems, unjudged, want)
+	}
+}
+
+// A match judges the system only where the run fingerprinted it and the
+// packages only where it inventoried them: a system alone is judged with no
+// package counted, packages alone with no unit of the system, and the two
+// together each as its own.
+func TestMatchJudgesWhatWasCollected(t *testing.T) {
+	m, data, s := matching(t)
+	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
+	// A kernel the test records name, as they name openssl.
+	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "3.0.11-1", Manager: "dpkg", Source: "openssl", SourceVersion: "3.0.11-1", Kernel: "6.1.0-57-amd64"}
+	system := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", KernelVersion: "6.1.0-57-amd64",
+		Kernels: &osfingerprint.Kernels{Installed: []softwarelist.SoftwareEntry{kernel}}}
+	unit := vulnmatch.System{Name: "openssl", Installed: "3.0.11-1", Kernel: "6.1.0-57-amd64", Running: true}
+
+	alone := m.run(context.Background(), data, judged{system: system})
+	if alone.NotDone != "" || !slices.Equal(alone.Systems, []vulnmatch.System{unit}) || len(alone.Packages) != 1 || !alone.Packages[0].System || alone.Counts.Packages != 0 || alone.SystemPointer() == "" {
+		t.Errorf("a system alone gave %+v", alone)
+	}
+	packages := m.run(context.Background(), data, collected(nil, installed("3.0.11-1")))
+	if packages.NotDone != "" || len(packages.Systems) != 0 || len(packages.Packages) != 1 || packages.Packages[0].System || packages.Counts.Packages != 1 || packages.SystemPointer() != "" {
+		t.Errorf("packages alone gave %+v", packages)
+	}
+	both := m.run(context.Background(), data, collected(system, installed("3.0.12-1")))
+	if both.NotDone != "" || !slices.Equal(both.Systems, []vulnmatch.System{unit}) || len(both.Packages) != 2 || !both.Packages[0].System || both.Packages[1].System || both.Counts.Packages != 1 {
+		t.Errorf("a system and packages gave %+v", both)
+	}
+}
+
+// A system alone that no dataset names a unit of, and packages alone that are
+// applications no dataset covers, are not matched, each saying so in its own
+// words, and where the system is judged when it is; a run of either reads no
+// dataset for it, so it is asked nothing.
+func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
+	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
+	freebsd := &osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}
+	arch := &osfingerprint.OSInfo{OS: "linux", Platform: "arch"}
+	deb := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}
+	data := func() *held.Run { return heldIn(store.At(filepath.Join(t.TempDir(), "store"))) }
+	const noSystem = "no dataset owatch knows covers this system's kernel or build"
+	for _, c := range []struct {
+		name   string
+		host   *osfingerprint.OSInfo
+		system bool
+		want   string
+	}{
+		{"FreeBSD's system", freebsd, true, noSystem},
+		{"macOS's system", mac, true, noSystem},
+		{"a Linux no dataset covers, its system", arch, true, noSystem},
+		{"Windows's applications", windows11, false, "no dataset owatch knows covers the applications installed on Windows. The Windows build is judged by owatch osinfo and owatch all."},
+		{"macOS's applications", mac, false, "no dataset owatch knows covers the applications installed on macOS."},
+	} {
+		m := hostMatching()
+		m.host = func() (*osfingerprint.OSInfo, error) { return c.host, nil }
+		what := collected(nil, []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}})
+		if c.system {
+			what = judged{system: c.host}
+		}
+		v := m.run(context.Background(), data(), what)
+		if v.NotDone != c.want || v.ID != "" {
+			t.Errorf("%s: the match says %q of %q, want %q", c.name, v.NotDone, v.ID, c.want)
+		}
+	}
+
+	m := hostMatching()
+	for _, c := range []struct {
+		name             string
+		host             *osfingerprint.OSInfo
+		system, packages bool
+	}{
+		{"Debian", deb, true, true},
+		{"Windows", windows11, true, false},
+		{"FreeBSD", freebsd, false, true},
+		{"macOS", mac, false, false},
+		{"a Linux no dataset covers", arch, false, false},
+		{"a host not identified", nil, false, false},
+	} {
+		if got := len(m.systemReads(c.host)) > 0; got != c.system {
+			t.Errorf("%s: a run that fingerprints it reads datasets: %v, want %v", c.name, got, c.system)
+		}
+		if got := len(m.packageReads(c.host)) > 0; got != c.packages {
+			t.Errorf("%s: a run that inventories it reads datasets: %v, want %v", c.name, got, c.packages)
+		}
+	}
+}
+
+// A report of the OS fingerprint module and its match is written as the
+// system's own text, then the line that sends the reader to the match when it
+// found a vulnerability in the system, then the match under its heading; with
+// nothing found in the system the line is left out, in an all report too, and
+// no structured report carries it.
+func TestSystemTextPointsToTheMatch(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", PlatformVersion: "12", Architecture: "amd64"}
+	found := &vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "records"}}, Systems: []vulnmatch.System{{Name: "linux", Installed: "6.1.192-3", Kernel: "6.1.0-57-amd64", Running: true}},
+		Packages: []vulnmatch.PackageMatches{{Package: "linux", Installed: "6.1.192-3", System: true, Vulnerabilities: []vulnmatch.Vulnerability{{ID: "CVE-2026-1", Status: vulnmatch.StatusUnfixed}}}}}
+	clear := &vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "records"}}, Systems: found.Systems, Packages: []vulnmatch.PackageMatches{}}
+	const pointer = "Vulnerabilities: found in this system; see the Vulnerabilities section\n"
+
+	view := allResult{Modules: []moduleRun{inventoryModule(selection.NameOS), matchRow(found)}, System: &system, Vulns: found}
+	var text bytes.Buffer
+	if err := writeAllText(&text, view); err != nil || strings.Contains(text.String(), "Modules:") ||
+		!strings.Contains(text.String(), "Architecture: amd64\n"+pointer+"\nVulnerabilities\nMatched against records") ||
+		!strings.Contains(text.String(), "The system, linux 6.1.192-3, kernel running: 0 vulnerabilities with a fix available, 1 unfixed") {
+		t.Errorf("osinfo and its match wrote %q, %v", text.String(), err)
+	}
+	view.Vulns = clear
+	text.Reset()
+	if err := writeAllText(&text, view); err != nil || strings.Contains(text.String(), pointer) || !strings.Contains(text.String(), "Architecture: amd64\n\nVulnerabilities\nMatched against records") {
+		t.Errorf("with nothing found in the system, osinfo wrote %q, %v", text.String(), err)
+	}
+
+	view.Modules, view.Vulns = append(view.Modules, inventoryModule(selection.NameListeners)), found
+	text.Reset()
+	if err := writeAllText(&text, view); err != nil || !strings.Contains(text.String(), "System\nOS: linux\n") || !strings.Contains(text.String(), "Architecture: amd64\n"+pointer) {
+		t.Errorf("an all report wrote %q, %v", text.String(), err)
+	}
+	if data, err := json.Marshal(view); err != nil || bytes.Contains(data, []byte("found in this system")) {
+		t.Errorf("the JSON report carries the pointer: %s, %v", data, err)
 	}
 }
 
@@ -628,7 +783,7 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 
 	m, data, s := both(testTracking{manager: softwarelist.ManagerDpkg})
 	put(s, "records", "tracking")
-	v := m.run(context.Background(), data, debian, installed("3.0.11-1"))
+	v := m.run(context.Background(), data, collected(debian, installed("3.0.11-1")))
 	if v.NotDone != "" || v.ID != "records" || len(v.Also) != 1 || v.Also[0].ID != "tracking" || v.Also[0].NotDone != "" {
 		t.Fatalf("view %+v", v)
 	}
@@ -641,21 +796,21 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 
 	m, data, s = both(testTracking{manager: softwarelist.ManagerDpkg})
 	put(s, "records")
-	v = m.run(context.Background(), data, debian, installed("3.0.11-1"))
+	v = m.run(context.Background(), data, collected(debian, installed("3.0.11-1")))
 	if len(v.Also) != 1 || !strings.HasPrefix(v.Also[0].NotDone, "tracking is not held") || !slices.Equal(statusesOf(v), []string{"CVE-2026-0001 fix available"}) {
 		t.Errorf("with the second not held: %+v, %q", v.Also, statusesOf(v))
 	}
 
 	m, data, s = both(testTracking{manager: softwarelist.ManagerDpkg, fails: true})
 	put(s, "records", "tracking")
-	v = m.run(context.Background(), data, debian, installed("3.0.11-1"))
+	v = m.run(context.Background(), data, collected(debian, installed("3.0.11-1")))
 	if len(v.Also) != 1 || !strings.Contains(v.Also[0].NotDone, "the tracking data is damaged") || !slices.Equal(statusesOf(v), []string{"CVE-2026-0001 fix available"}) {
 		t.Errorf("with the second failing partway: %+v, %q", v.Also, statusesOf(v))
 	}
 
 	m, data, s = both(testTracking{manager: softwarelist.ManagerRPM})
 	put(s, "records", "tracking")
-	if v := m.run(context.Background(), data, debian, installed("3.0.11-1")); !strings.Contains(v.NotDone, "records and tracking cannot be matched together") {
+	if v := m.run(context.Background(), data, collected(debian, installed("3.0.11-1"))); !strings.Contains(v.NotDone, "records and tracking cannot be matched together") {
 		t.Errorf("datasets of different managers gave %+v", v)
 	}
 }
@@ -672,7 +827,7 @@ func TestMatchingGivesTheSystem(t *testing.T) {
 		datasettest.Put(t, s.Root(), datasettest.Dataset{Name: name}, datasettest.Content, dataNow.Add(-time.Hour), nil)
 	}
 	m := inventoryMatching{matched: []held.Source{records, one, two}, coverage: "Debian"}
-	v := m.run(context.Background(), heldIn(s, records, one, two), debian, installed("3.0.11-1"))
+	v := m.run(context.Background(), heldIn(s, records, one, two), collected(debian, installed("3.0.11-1")))
 	if v.NotDone != "" || !slices.Equal(v.Systems, []vulnmatch.System{{Name: "debian", Installed: "12", NotJudged: "no record names it"}}) {
 		t.Errorf("systems %+v, not done %q", v.Systems, v.NotDone)
 	}
@@ -680,8 +835,8 @@ func TestMatchingGivesTheSystem(t *testing.T) {
 	// A Linux host whose running kernel no listed package installs, as WSL,
 	// has it stated after the units judged.
 	wsl := *debian
-	wsl.KernelVersion = "6.18.58.1-microsoft-standard-WSL2"
-	v = m.run(context.Background(), heldIn(s, records, one, two), &wsl, installed("3.0.11-1"))
+	wsl.KernelVersion, wsl.Kernels = "6.18.58.1-microsoft-standard-WSL2", &osfingerprint.Kernels{}
+	v = m.run(context.Background(), heldIn(s, records, one, two), collected(&wsl, installed("3.0.11-1")))
 	if want := []vulnmatch.System{{Name: "debian", Installed: "12", NotJudged: "no record names it"},
 		{Name: "Linux kernel", Installed: wsl.KernelVersion, NotJudged: "no installed package the inventory lists installs it"}}; v.NotDone != "" || !slices.Equal(v.Systems, want) {
 		t.Errorf("systems %+v, not done %q; want %+v", v.Systems, v.NotDone, want)
@@ -722,7 +877,7 @@ func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	datasettest.Put(t, s.Root(), guide, kept.String(), dataNow.Add(-time.Hour), nil)
 	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}
-	v := m.run(context.Background(), heldIn(s, held.Known()...), windows11, apps)
+	v := m.run(context.Background(), heldIn(s, held.Known()...), collected(windows11, apps))
 	if v.NotDone != "" || v.ID != "msrc-windows" || v.Version != "10.0.26300 x64 client" ||
 		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "Microsoft Windows 11 Pro", Installed: "10.0.26300.9711"}}) || v.Counts.Packages != 0 {
 		t.Fatalf("the match is %+v", v)
@@ -734,7 +889,7 @@ func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 		!slices.Equal(found.Records, []string{"KB5070001"}) {
 		t.Errorf("found %+v", found)
 	}
-	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), windows11, apps); !strings.Contains(got.NotDone, "msrc-windows is not held") {
+	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), collected(windows11, apps)); !strings.Contains(got.NotDone, "msrc-windows is not held") {
 		t.Errorf("with the guide not held: %q", got.NotDone)
 	}
 }
@@ -749,15 +904,19 @@ func statusesOf(v *vulnmatch.View) []string {
 }
 
 // A run reads the host's inventory once: a read already made is what every
-// module is given, the software module among them, and the system's kernel
-// packages are those of it that install a kernel, or why it was not read.
+// module is given, and is left as it was. A package of it that installs a
+// kernel is the system's: the system's kernel packages are those, or why the
+// inventory was not read, and the software module's inventory is the rest.
 func TestRunReadsItsInventoryOnce(t *testing.T) {
 	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Kernel: "6.1.0-57-amd64"}
 	entries := append(installed("3.0.11-1"), kernel)
-	result := &ScanResult{installed: inventoryRead{done: true, entries: entries}}
+	result := &ScanResult{installed: inventoryRead{done: true, entries: slices.Clone(entries)}}
 	collectSoftware(context.Background(), nil, result)
-	if !slices.Equal(result.Software, entries) || result.Modules[0] != inventoryModule(selection.NameSoftware) {
+	if !slices.Equal(result.Software, installed("3.0.11-1")) || result.Modules[0] != inventoryModule(selection.NameSoftware) {
 		t.Errorf("the software module collected %+v, rows %+v", result.Software, result.Modules)
+	}
+	if !slices.Equal(result.installed.entries, entries) {
+		t.Errorf("the run's read of the inventory was changed: %+v", result.installed.entries)
 	}
 	if kernels := kernelsOf(context.Background(), &result.installed); kernels.NotRead != "" || !slices.Equal(kernels.Installed, []softwarelist.SoftwareEntry{kernel}) {
 		t.Errorf("the system's kernel packages are %+v", kernels)
