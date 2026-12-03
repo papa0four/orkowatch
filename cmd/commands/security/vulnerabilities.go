@@ -90,7 +90,7 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	return tab
 }
 
-// / statusOptions are the statuses the tab filters by: those every match has,
+// statusOptions are the statuses the tab filters by: those every match has,
 // and a fix that needs a subscription, a fix whose terms are not stated, an
 // open tracking bug, or a fix with no version stated when the match holds
 // one, which only some sources give.
