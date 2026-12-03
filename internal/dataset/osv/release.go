@@ -17,9 +17,11 @@ import (
 // release's, the words its distribution marks a package with that are kept,
 // whether its records list the binary packages they affect, where any of its
 // ecosystems are products a host may not have, each fix published for its
-// own, what each is, and the identifiers that begin the records of its data
-// that are not kept. Each distribution's release is named from the platform
-// version its hosts report, as read on a host of each on 2026-11-24.
+// own, what each is, the identifiers that begin the records of its data that
+// are not kept, and the note of its kept records when they hold any of a
+// stream kept beside its own, whose fixes its repositories do not carry.
+// Each distribution's release is named from the platform version its hosts
+// report, as read on a host of each on 2026-11-24.
 type release struct {
 	name     string
 	accepts  func(ecosystem string) bool
@@ -27,6 +29,7 @@ type release struct {
 	binaries bool
 	products func(ecosystem string) (bool, vulnrecord.Terms)
 	leaves   string
+	streamed string
 }
 
 // productOf is what ecosystem is of r: whether it is a product a host may
@@ -112,6 +115,12 @@ const (
 	livepatchNotice = "LSN-"
 )
 
+// ubuntuStreamed is the note of an Ubuntu release whose Ubuntu Pro records
+// are kept.
+const ubuntuStreamed = "the release's Ubuntu Pro records are kept beside its own: a fix only Ubuntu Pro gives is counted as one " +
+	"that needs a subscription, with Canonical's statement of what it needs; its Livepatch notices are left out, since they " +
+	"fix a running kernel and not a package's version"
+
 // ubuntuTerms is what an ecosystem of an Ubuntu release is: its own, whose
 // fixes its repositories carry, or its Ubuntu Pro stream's, a product whose
 // fixes only a subscription gives, as each fixed record states.
@@ -133,7 +142,7 @@ func ubuntu(version string) (release, error) {
 		return release{}, notRelease("Ubuntu", version)
 	}
 	name, pro := "Ubuntu:"+version, ubuntuPro+version
-	return release{name: name, products: ubuntuTerms, leaves: livepatchNotice, accepts: func(eco string) bool {
+	return release{name: name, products: ubuntuTerms, leaves: livepatchNotice, streamed: ubuntuStreamed, accepts: func(eco string) bool {
 		return eco == name || eco == name+":LTS" || eco == pro || eco == pro+":LTS"
 	}}, nil
 }
@@ -148,17 +157,62 @@ func alpine(version string) (release, error) {
 	return exact(fmt.Sprintf("Alpine:v%d.%d", major, minor)), nil
 }
 
+// leapFromSLE is the major release of openSUSE Leap whose releases are built
+// from the SUSE Linux Enterprise service pack their version names: Leap
+// 15.6's product file draws updates from SUSE:SLE-15-SP6:Update, where Leap
+// 16.0's names no SUSE Linux Enterprise project.
+const leapFromSLE = 15
+
+// leapStreamed is the note of a Leap release whose SUSE Linux Enterprise
+// service pack's records are kept, with the service pack's name.
+const leapStreamed = "the records of SUSE Linux Enterprise %s, the service pack the release's version names and from whose update " +
+	"repository its product file draws, are kept beside its own: a fix published only for one of its products needs a SUSE Linux " +
+	"Enterprise subscription and is counted as one that needs a subscription, or apart where SUSE does not state the product's terms"
+
 // leap is the openSUSE Leap release of a version, its major and minor
 // numbers: 15.6 is openSUSE:Leap 15.6. It takes the records of the release's
 // NonFree repository as its own, since a host's version does not show whether
 // that repository is enabled, and a package not installed matches nothing.
+// A Leap 15 release takes beside them the products of the SUSE Linux
+// Enterprise service pack it is built from, 15 SP6 for 15.6, as
+// suseEnterprise names them, each a product whose fixes a Leap host has only
+// by a SUSE Linux Enterprise subscription; a fix Leap's repositories carry
+// is published for Leap as well, and so is its own.
 func leap(version string) (release, error) {
 	major, minor, err := majorMinorOf("openSUSE Leap", version)
 	if err != nil {
 		return release{}, err
 	}
 	name := fmt.Sprintf("openSUSE:Leap %d.%d", major, minor)
-	return release{name: name, accepts: func(eco string) bool { return eco == name || eco == name+" NonFree" }}, nil
+	own := func(eco string) bool { return eco == name || eco == name+" NonFree" }
+	if major != leapFromSLE {
+		return release{name: name, accepts: own}, nil
+	}
+	sle, err := suseEnterprise(version)
+	if err != nil {
+		return release{}, err
+	}
+	return release{name: name, products: leapTerms,
+		streamed: fmt.Sprintf(leapStreamed, strings.TrimPrefix(sle.name, "SUSE:Linux Enterprise ")),
+		accepts:  func(eco string) bool { return own(eco) || sle.accepts(eco) }}, nil
+}
+
+// leapPrefix begins every ecosystem of openSUSE Leap's own.
+const leapPrefix = "openSUSE:Leap "
+
+// leapTerms is what an ecosystem of a Leap 15 release is: its own, whose
+// fixes its repositories carry, or a product of its SUSE Linux Enterprise
+// service pack, whose fixes need a SUSE Linux Enterprise subscription, the
+// server's and its modules' alike, unless SUSE does not state the
+// product's terms.
+func leapTerms(ecosystem string) (bool, vulnrecord.Terms) {
+	if strings.HasPrefix(ecosystem, leapPrefix) {
+		return false, vulnrecord.Carried
+	}
+	if _, terms := suseTerms(ecosystem); terms == vulnrecord.Unstated {
+		return true, vulnrecord.Unstated
+	}
+	return true, vulnrecord.Subscription
 }
 
 // tumbleweed is the release of every openSUSE Tumbleweed snapshot, which OSV
@@ -245,10 +299,15 @@ func redHat(version string) (release, error) {
 		name = fmt.Sprintf("%s%d.%d", redHatOwn, major, minor)
 		own = name
 	}
-	return release{name: name, products: redHatTerms, accepts: func(eco string) bool {
+	return release{name: name, products: redHatTerms, streamed: redHatStreamed, accepts: func(eco string) bool {
 		return (own != "" && eco == own) || strings.HasPrefix(eco, streams) || extended.MatchString(eco)
 	}}, nil
 }
+
+// redHatStreamed is the note of a Red Hat Enterprise Linux release whose
+// extended support streams' records are kept.
+const redHatStreamed = "the release's extended support streams are kept beside its own: ELS by major release, and EUS, EUS Long Life, " +
+	"AUS, E4S, TUS, and Mission Critical by minor release; a fix only one of them gives is counted as one that needs a subscription"
 
 // redHatTerms is what an ecosystem of a Red Hat Enterprise Linux release is:
 // one of its own streams, whose fixes its repositories carry, or an extended

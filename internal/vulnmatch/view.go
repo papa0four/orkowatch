@@ -210,9 +210,10 @@ type Vulnerability struct {
 // the word its source marks the package with, as Debian's tracker marks one
 // unimportant, and, where its source publishes each fix for a product a host
 // may not have, as SUSE does for its modules and LTSS, each product with the
-// fixed versions it is published with. A source that gives no address,
-// rating, fixed version, score, word, or product leaves that empty, so where
-// sources disagree each is shown with its own.
+// fixed versions it is published with, and beside them the release's own
+// stream for a version a product publishes as well. A source that gives no
+// address, rating, fixed version, score, word, or product leaves that empty,
+// so where sources disagree each is shown with its own.
 type Advisory struct {
 	ID       string             `json:"id" yaml:"id"`
 	Address  string             `json:"address,omitempty" yaml:"address,omitempty"`
@@ -221,6 +222,11 @@ type Advisory struct {
 	Scores   []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
 	Marked   string             `json:"marked,omitempty" yaml:"marked,omitempty"`
 	Products []ProductFix       `json:"products,omitempty" yaml:"products,omitempty"`
+
+	// releaseOwn names the release's own streams among Products while the
+	// match is made, which shown keeps only where a product publishes the
+	// same version.
+	releaseOwn []string
 }
 
 // ProductFix is a product of the release a record publishes a fix for, the

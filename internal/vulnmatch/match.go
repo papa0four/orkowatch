@@ -186,8 +186,11 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 	}
 	fixes := fixedIn(a.Ranges)
 	own.Fixed = appendNew(own.Fixed, fixes...)
-	if a.ByProduct && len(fixes) > 0 {
+	if len(fixes) > 0 {
 		own.addProduct(a.Ecosystem, fixes, needsOf(a))
+		if !a.ByProduct {
+			own.releaseOwn = appendNew(own.releaseOwn, a.Ecosystem)
+		}
 	}
 	for _, s := range r.Scores {
 		if !slices.Contains(own.Scores, s) {
@@ -218,6 +221,38 @@ func (a *Advisory) addProduct(product string, fixed []string, needs string) {
 		at = len(a.Products) - 1
 	}
 	a.Products[at].Fixed = appendNew(a.Products[at].Fixed, fixed...)
+}
+
+// shown is advisories as every view shows them: each with the release's own
+// streams it was noted with kept only for the versions a product of the
+// release publishes as well, so a fix the release carries is named with the
+// release beside the product that also publishes it, and a fix no product
+// publishes names neither.
+func shown(advisories []Advisory) []Advisory {
+	out := make([]Advisory, len(advisories))
+	for i, a := range advisories {
+		out[i] = a
+		out[i].releaseOwn = nil
+		if len(a.releaseOwn) == 0 {
+			continue
+		}
+		var named []string
+		for _, p := range a.Products {
+			if !slices.Contains(a.releaseOwn, p.Product) {
+				named = append(named, p.Fixed...)
+			}
+		}
+		out[i].Products = nil
+		for _, p := range a.Products {
+			if slices.Contains(a.releaseOwn, p.Product) {
+				p.Fixed = slices.DeleteFunc(slices.Clone(p.Fixed), func(v string) bool { return !slices.Contains(named, v) })
+			}
+			if len(p.Fixed) > 0 {
+				out[i].Products = append(out[i].Products, p)
+			}
+		}
+	}
+	return out
 }
 
 // The needs of a fix whose source gives no words of its own on its terms.
@@ -503,9 +538,9 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 		if !ok || fixed {
 			return Vulnerability{}, false, nil
 		}
-		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: p.advisories}, true, nil
+		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: shown(p.advisories)}, true, nil
 	}
-	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: p.advisories}
+	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: shown(p.advisories)}
 	for _, f := range fixStatuses {
 		if fixes := above[f.terms]; len(fixes) > 0 {
 			lowest, err := m.lowest(fixes)

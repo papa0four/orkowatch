@@ -355,6 +355,55 @@ func TestMatchModuleBuild(t *testing.T) {
 	}
 }
 
+// A fix the release's own stream publishes is named with that stream only
+// where a product of the release publishes the same version, beside the
+// product, so a fix the release carries is never named with a subscription
+// alone; a fix no product publishes names no stream, and a version only the
+// release's stream publishes is not named for it. The JSON gives the stream
+// as a product with no needs.
+func TestFixNamedWithReleaseStream(t *testing.T) {
+	affected := func(eco, fixed string, byProduct bool, terms vulnrecord.Terms) vulnrecord.Affected {
+		return vulnrecord.Affected{Package: "kernel-default", Ecosystem: eco, ByProduct: byProduct, Terms: terms,
+			Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
+	}
+	both := record("SUSE-SU-1", []string{"CVE-2026-90"}, "kernel-default")
+	both.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-103", false, vulnrecord.Carried),
+		affected("SUSE:Server 15 SP6-LTSS", "6.4-103", true, vulnrecord.Subscription)}
+	alone := record("SUSE-SU-2", []string{"CVE-2026-91"}, "kernel-default")
+	alone.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-104", false, vulnrecord.Carried)}
+	apart := record("SUSE-SU-3", []string{"CVE-2026-92"}, "kernel-default")
+	apart.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-105", false, vulnrecord.Carried),
+		affected("SUSE:Server 15 SP6-LTSS", "6.4-106", true, vulnrecord.Subscription)}
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "kernel-default", Version: "6.4-90", Manager: "rpm"}}, both, alone, apart)
+	if len(v.Packages) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	got := map[string]string{}
+	for _, found := range v.Packages[0].Vulnerabilities {
+		got[found.ID] = found.FixText() + " | " + found.Advisories[0].FixedText()
+	}
+	want := map[string]string{
+		"CVE-2026-90": "fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription) | fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription)",
+		"CVE-2026-91": "fixed in 6.4-104 | fixed in 6.4-104",
+		"CVE-2026-92": "fixed in 6.4-105 | fixed in 6.4-105; 6.4-106 for SUSE:Server 15 SP6-LTSS (a subscription)",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("named\n%v\nwant\n%v", got, want)
+	}
+	for _, found := range v.Packages[0].Vulnerabilities {
+		if found.ID != "CVE-2026-90" {
+			continue
+		}
+		data, err := json.Marshal(found.Advisories[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"products":[{"product":"openSUSE:Leap 15.6","fixed":["6.4-103"]},{"product":"SUSE:Server 15 SP6-LTSS","fixed":["6.4-103"],"needs":"a subscription"}]`) {
+			t.Errorf("the JSON is %s", data)
+		}
+	}
+}
+
 // A module build is judged by the fixes of the terms that fix it: one fix
 // the release carries beside a support stream's is matched at the carried
 // fix, one a stream alone fixes is matched as needing a subscription, and

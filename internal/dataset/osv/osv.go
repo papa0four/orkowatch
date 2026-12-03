@@ -174,23 +174,7 @@ type Dump struct {
 	// every other word is not kept.
 	marks    map[string]string
 	markedBy string
-
-	// streamed is the note of a release whose kept records hold any of a
-	// stream kept beside its own, whose fixes its repositories do not
-	// carry.
-	streamed string
 }
-
-// redHatStreamed is the note of a Red Hat Enterprise Linux release whose
-// extended support streams' records are kept.
-const redHatStreamed = "the release's extended support streams are kept beside its own: ELS by major release, and EUS, EUS Long Life, " +
-	"AUS, E4S, TUS, and Mission Critical by minor release; a fix only one of them gives is counted as one that needs a subscription"
-
-// ubuntuStreamed is the note of an Ubuntu release whose Ubuntu Pro records
-// are kept.
-const ubuntuStreamed = "the release's Ubuntu Pro records are kept beside its own: a fix only Ubuntu Pro gives is counted as one " +
-	"that needs a subscription, with Canonical's statement of what it needs; its Livepatch notices are left out, since they " +
-	"fix a running kernel and not a package's version"
 
 // Datasets returns the distributions whose OSV data owatch keeps, in name
 // order.
@@ -218,14 +202,14 @@ func Datasets() []Dump {
 		{id: "osv-opensuse-tumbleweed", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: tumbleweed, binaries: true, untracked: suseUntracked},
 		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
-			fetchMax: redHatDump, keptMax: keptRelease, release: redHat, streamed: redHatStreamed},
+			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
 			fetchMax: rockyDump, keptMax: keptRelease, release: major("Rocky Linux")},
 		{id: "osv-suse", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "sles", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: suseEnterprise, binaries: true,
 			untracked: suseUntracked + "; " + suseProducts},
 		{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
-			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu, streamed: ubuntuStreamed},
+			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu},
 	}
 }
 
@@ -540,7 +524,7 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		}
 		if line.Records != nil {
 			read.misnamed = line.Misnamed
-			return finish(dec, stored, got, line, rel, d.noteOf(read))
+			return finish(dec, stored, got, line, rel, d.noteOf(read, rel))
 		}
 		if err := line.valid(rel); err != nil {
 			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
@@ -593,14 +577,14 @@ func (r *reading) take(k Record, tracked string, rel release) {
 // the advisories alone, when none is the tracker's or the distribution names
 // no tracker, how many list no binary and are matched by their source
 // package, what each word a package is marked with means, where any is, and
-// that a stream is kept beside the release's own, where one is.
-func (d Dump) noteOf(read reading) string {
+// that a stream is kept beside rel's own, where one is.
+func (d Dump) noteOf(read reading, rel release) string {
 	var parts []string
 	if d.untracked != "" && (d.tracked == "" || read.tracked == 0) {
 		parts = append(parts, d.untracked)
 	}
-	if d.streamed != "" && read.streamed {
-		parts = append(parts, d.streamed)
+	if rel.streamed != "" && read.streamed {
+		parts = append(parts, rel.streamed)
 	}
 	var meanings []string
 	for _, word := range slices.Sorted(maps.Keys(read.marked)) {

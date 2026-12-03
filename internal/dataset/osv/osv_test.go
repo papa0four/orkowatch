@@ -249,8 +249,15 @@ func TestRelease(t *testing.T) {
 		{major("AlmaLinux"), "9.9", "AlmaLinux:9", []string{"AlmaLinux:9"}, []string{"AlmaLinux:8", "AlmaLinux:10"}},
 		{major("Rocky Linux"), "9.9", "Rocky Linux:9", []string{"Rocky Linux:9"}, []string{"Rocky Linux:8"}},
 		{major("Debian"), "12.15", "Debian:12", []string{"Debian:12"}, []string{"Debian:13", "Debian:1", "Debian:12.0"}},
-		{leap, "15.6", "openSUSE:Leap 15.6", []string{"openSUSE:Leap 15.6", "openSUSE:Leap 15.6 NonFree"},
-			[]string{"openSUSE:Leap 15.5", "openSUSE:Leap 15.60", "openSUSE:Leap Micro 5.5", "openSUSE:Tumbleweed", "SUSE:Linux Enterprise Server 15 SP6"}},
+		{leap, "15.6", "openSUSE:Leap 15.6", []string{"openSUSE:Leap 15.6", "openSUSE:Leap 15.6 NonFree",
+			"SUSE:Linux Enterprise Server 15 SP6", "SUSE:Linux Enterprise Server 15 SP6-LTSS", "SUSE:Linux Enterprise Module for Basesystem 15 SP6",
+			"SUSE:Manager Client Tools 15", "SUSE:Multi Linux Manager Tools SLE-15"},
+			[]string{"openSUSE:Leap 15.5", "openSUSE:Leap 15.60", "openSUSE:Leap Micro 5.5", "openSUSE:Tumbleweed",
+				"SUSE:Linux Enterprise Server 15 SP5-LTSS", "SUSE:Linux Enterprise Module for Basesystem 15 SP7", "SUSE:Linux Enterprise Server 16.0"}},
+		{leap, "15.0", "openSUSE:Leap 15.0", []string{"openSUSE:Leap 15.0", "SUSE:Linux Enterprise Module for Basesystem 15", "SUSE:Linux Enterprise Server 15-LTSS"},
+			[]string{"SUSE:Linux Enterprise Module for Basesystem 15 SP1", "openSUSE:Leap 15.1"}},
+		{leap, "16.0", "openSUSE:Leap 16.0", []string{"openSUSE:Leap 16.0", "openSUSE:Leap 16.0 NonFree"},
+			[]string{"SUSE:Linux Enterprise Server 16.0", "SUSE:Linux Enterprise Module for Basesystem 15 SP6", "openSUSE:Leap 16.1"}},
 		{leap, "16.0", "openSUSE:Leap 16.0", []string{"openSUSE:Leap 16.0"}, []string{"openSUSE:Leap 16.1", "openSUSE:Leap 16"}},
 		{tumbleweed, "20261128", "openSUSE:Tumbleweed", []string{"openSUSE:Tumbleweed"}, []string{"openSUSE:Leap 15.6", "openSUSE:Tumbleweed:20261128"}},
 		{redHat, "9.9", "Red Hat:enterprise_linux:9",
@@ -988,6 +995,95 @@ func TestSUSEMatchByTerms(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("matched %v, want %v", got, want)
+	}
+}
+
+// On a Leap 15 host, Leap's own ecosystems carry their fixes, and every
+// product of its SUSE Linux Enterprise service pack, a module as much as
+// LTSS, needs a subscription, unless SUSE does not state its terms.
+func TestLeapTerms(t *testing.T) {
+	for eco, want := range map[string]struct {
+		byProduct bool
+		terms     vulnrecord.Terms
+	}{
+		"openSUSE:Leap 15.6":                                 {false, vulnrecord.Carried},
+		"openSUSE:Leap 15.6 NonFree":                         {false, vulnrecord.Carried},
+		"SUSE:Linux Enterprise Module for Basesystem 15 SP6": {true, vulnrecord.Subscription},
+		"SUSE:Linux Enterprise Server 15 SP6-LTSS":           {true, vulnrecord.Subscription},
+		"SUSE:Linux Enterprise Live Patching 15 SP6":         {true, vulnrecord.Unstated},
+		"SUSE:Manager Client Tools 15":                       {true, vulnrecord.Unstated},
+	} {
+		if byProduct, terms := leapTerms(eco); byProduct != want.byProduct || terms != want.terms {
+			t.Errorf("%s: %t, %d, want %t, %d", eco, byProduct, terms, want.byProduct, want.terms)
+		}
+	}
+}
+
+// On a Leap 15.6 host, a fix SUSE publishes for Leap as well as for LTSS is
+// one Leap's repositories carry, and one published for LTSS alone needs a
+// subscription, named with its products; the data's note names the service
+// pack the release is built from. A Leap 16.0 host takes no SUSE Linux
+// Enterprise product, and its note says nothing of one.
+func TestLeapMatchByTerms(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}
+	d := binariesDump()
+	d.release = leap
+	dumped := zipped(t,
+		suseRecord(t, "SUSE-SU-2026:1840-2",
+			suseEntry("kernel-source", "openSUSE:Leap 15.6", "6.4.0-150600.23.103.1", []map[string]string{{"kernel-default": "6.4.0-150600.23.103.1"}}),
+			suseEntry("kernel-source", "SUSE:Linux Enterprise Server 15 SP6-LTSS", "6.4.0-150600.23.103.1", []map[string]string{{"kernel-default": "6.4.0-150600.23.103.1"}})),
+		suseRecord(t, "SUSE-SU-2026:2310-1",
+			suseEntry("kernel-source-azure", "SUSE:Linux Enterprise Server 15 SP6-LTSS", "6.4.0-150600.8.50.1", []map[string]string{{"kernel-azure": "6.4.0-150600.8.50.1"}}),
+			suseEntry("kernel-source-azure", "SUSE:Linux Enterprise Server for SAP Applications 15 SP6", "6.4.0-150600.8.50.1", []map[string]string{{"kernel-azure": "6.4.0-150600.8.50.1"}})))
+	kept, err := keep(t, d, dumped, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := vulnmatch.New(softwarelist.ManagerRPM, d.Combining(), []softwarelist.SoftwareEntry{
+		{Name: "kernel-default", Version: "6.4.0-150600.23.92.1", Manager: softwarelist.ManagerRPM},
+		{Name: "kernel-azure", Version: "6.4.0-150600.8.40.1", Manager: softwarelist.ManagerRPM}}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := d.Records(bytes.NewReader(kept), host, m.Add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(facts.Note, "the records of SUSE Linux Enterprise 15 SP6, the service pack the release's version names") {
+		t.Errorf("the note is %q", facts.Note)
+	}
+	got := map[string]string{}
+	for _, pkg := range m.Result().Packages {
+		for _, found := range pkg.Vulnerabilities {
+			got[pkg.Package] = found.Status + ", " + found.FixText()
+		}
+	}
+	want := map[string]string{
+		"kernel-default": "fix available, fixed in 6.4.0-150600.23.103.1 for openSUSE:Leap 15.6, SUSE:Linux Enterprise Server 15 SP6-LTSS (a subscription)",
+		"kernel-azure": "fix needs a subscription, fixed in 6.4.0-150600.8.50.1 for SUSE:Linux Enterprise Server 15 SP6-LTSS (a subscription), " +
+			"SUSE:Linux Enterprise Server for SAP Applications 15 SP6 (a subscription)",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("matched %v, want %v", got, want)
+	}
+
+	sixteen := &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "16.0"}
+	kept, err = keep(t, d, zipped(t, suseRecord(t, "SUSE-SU-2026:3000-1",
+		suseEntry("curl", "openSUSE:Leap 16.0", "8.1-1", []map[string]string{{"curl": "8.1-1"}}),
+		suseEntry("curl", "SUSE:Linux Enterprise Server 16.0", "8.1-1", []map[string]string{{"curl": "8.1-1"}}))), sixteen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err = d.Records(bytes.NewReader(kept), sixteen, func(r vulnrecord.Record) error {
+		for _, a := range r.Affected {
+			if a.Ecosystem != "openSUSE:Leap 16.0" {
+				t.Errorf("Leap 16.0 takes %s", a.Ecosystem)
+			}
+		}
+		return nil
+	})
+	if err != nil || strings.Contains(facts.Note, "SUSE Linux Enterprise") {
+		t.Errorf("Leap 16.0's note is %q, %v", facts.Note, err)
 	}
 }
 
