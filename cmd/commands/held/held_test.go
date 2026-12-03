@@ -42,10 +42,23 @@ func check(d dataset.Dataset) func(io.Reader) (dataset.Facts, error) {
 	return func(data io.Reader) (dataset.Facts, error) { return d.Check(data, host) }
 }
 
+// owatch knows the record of the releases of a host's product, so a refresh
+// fetches it and status shows it.
+func TestKnownHoldsTheReleases(t *testing.T) {
+	named := false
+	for _, d := range Known() {
+		named = named || d.ID() == "lifecycle"
+	}
+	if !named {
+		t.Error("owatch does not know the lifecycle dataset")
+	}
+}
+
 // Every dataset owatch knows says what a run lacks without it: matching for
 // each distribution's records, matching of the Windows build for Microsoft's
-// guide, known exploitation for the catalog, and exploit prediction for the
-// scores.
+// guide, known exploitation for the catalog, exploit prediction for the
+// scores, and the support dates of the host's release for the record of its
+// product's releases.
 func TestKnownGive(t *testing.T) {
 	for _, d := range Known() {
 		want := "matching of the installed packages"
@@ -58,6 +71,8 @@ func TestKnownGive(t *testing.T) {
 			want = "the open tracking bugs of the installed packages"
 		case "msrc-windows":
 			want = "matching of the host's Windows build"
+		case "lifecycle":
+			want = "the support dates of the host's release"
 		}
 		if got := d.Gives(); got != want {
 			t.Errorf("%s gives %q, want %q", d.ID(), got, want)
