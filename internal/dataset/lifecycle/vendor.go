@@ -47,12 +47,15 @@ const (
 // the distributions that publish one.
 type Vendor struct{}
 
-// vendor is one distribution's record: the distribution's name, the address
-// of the record, which ends in the host's release where each release has its
-// own, the terms it comes under, and how its releases are read from it, with
-// the date the record gives itself where it gives one.
+// vendor is one distribution's record: the distribution's name, what a
+// report calls the record as the source of a date, whether what it says of
+// a release is the release's state there, the address of the record, which ends in the host's release where each release has its own,
+// the terms it comes under, and how its releases are read from it, with the
+// date the record gives itself where it gives one.
 type vendor struct {
 	name        string
+	source      string
+	states      bool
 	url         string
 	byRelease   bool
 	license     string
@@ -61,10 +64,20 @@ type vendor struct {
 }
 
 // stated is a release as a vendor's record states it: the name a host's
-// version names it by, the record's own writing of that name, and what the
-// record says of the release beside its dates.
+// version names it by, the record's own writing of that name, what the
+// record says of the release beside its dates, the date each phase of its
+// support ends, empty where the record gives none, and the phases it dates
+// that endoflife.date's record has no place for.
 type stated struct {
 	name, as, note string
+	ends           [phases]string
+	further        []further
+}
+
+// further is a phase a vendor's record dates beyond those endoflife.date's
+// record names, under the record's own name for it.
+type further struct {
+	name, ends string
 }
 
 // distroInfo is the attribution of distro-info-data, as its copyright file
@@ -76,24 +89,26 @@ const distroInfo = "distro-info-data, https://salsa.debian.org/debian/distro-inf
 // platform its fingerprint states. A release is named in it by the numbers
 // of the host's version that name it in endoflife.date's record.
 var vendors = map[string]vendor{
-	"alpine": {name: "Alpine", url: "https://alpinelinux.org/releases.json",
+	"alpine": {name: "Alpine", source: "Alpine's list of releases", url: "https://alpinelinux.org/releases.json",
 		license:     "No license stated by Alpine Linux with its list of releases",
 		attribution: "Alpine Linux's list of releases, https://alpinelinux.org/releases/",
 		read:        alpineBranches},
-	"debian": {name: "Debian", url: "https://salsa.debian.org/debian/distro-info-data/-/raw/main/debian.csv",
+	"debian": {name: "Debian", source: "Debian's distro-info-data", url: "https://salsa.debian.org/debian/distro-info-data/-/raw/main/debian.csv",
 		license: "ISC", attribution: distroInfo,
-		read: columns("version,codename,series,created,release,eol,eol-lts,eol-elts")},
-	"fedora": {name: "Fedora", url: "https://bodhi.fedoraproject.org/releases/F", byRelease: true,
+		read: columns("version,codename,series,created,release,eol,eol-lts,eol-elts",
+			map[string]int{"eol": active, "eol-lts": security, "eol-elts": extended})},
+	"fedora": {name: "Fedora", source: "Fedora's Bodhi", states: true, url: "https://bodhi.fedoraproject.org/releases/F", byRelease: true,
 		license:     "No license stated by Fedora with Bodhi's record of a release",
 		attribution: "Fedora's Bodhi, https://bodhi.fedoraproject.org",
 		read:        bodhiRelease},
-	"redhat": {name: redHatProduct, url: "https://access.redhat.com/product-life-cycles/api/v1/products?name=Red%20Hat%20Enterprise%20Linux",
+	"redhat": {name: redHatProduct, source: "Red Hat's product life cycle data", url: "https://access.redhat.com/product-life-cycles/api/v1/products?name=Red%20Hat%20Enterprise%20Linux",
 		license:     "No license stated by Red Hat with its product life cycle data",
 		attribution: "Red Hat's product life cycles, https://access.redhat.com/product-life-cycles",
 		read:        redHatVersions},
-	"ubuntu": {name: "Ubuntu", url: "https://salsa.debian.org/debian/distro-info-data/-/raw/main/ubuntu.csv",
+	"ubuntu": {name: "Ubuntu", source: "Ubuntu's distro-info-data", url: "https://salsa.debian.org/debian/distro-info-data/-/raw/main/ubuntu.csv",
 		license: "ISC", attribution: distroInfo,
-		read: columns("version,codename,series,created,release,eol,eol-server,eol-esm,eol-legacy")},
+		read: columns("version,codename,series,created,release,eol,eol-server,eol-esm,eol-legacy",
+			map[string]int{"eol": security, "eol-esm": extended, "eol-legacy": beyond})},
 }
 
 // ID names the dataset.
@@ -134,24 +149,33 @@ func (Vendor) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 // gives itself, where it gives one. A record that names no release of host
 // passes, and says so.
 func (Vendor) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
+	_, _, _, facts, err := vendorChecked(data, host)
+	return facts, err
+}
+
+// vendorChecked is host's release in the record data holds, as Check judges
+// it, and whether the record names it, with the record's vendor and the
+// facts Check gives.
+func vendorChecked(data io.Reader, host *osfingerprint.OSInfo) (vendor, stated, bool, dataset.Facts, error) {
 	v, release, ok := vendorOf(host)
 	if !ok {
-		return dataset.Facts{}, errors.New("no vendor's record is read for this host")
+		return v, stated{}, false, dataset.Facts{}, errors.New("no vendor's record is read for this host")
 	}
 	releases, date, err := v.read(data)
 	if err != nil {
-		return dataset.Facts{}, err
+		return v, stated{}, false, dataset.Facts{}, err
 	}
 	if at := slices.IndexFunc(releases, func(s stated) bool { return s.name == release }); at >= 0 {
-		return dataset.Facts{Date: date, Version: dataset.Printable(v.name + " " + releases[at].as), Note: dataset.Printable(releases[at].note)}, nil
+		s := releases[at]
+		return v, s, true, dataset.Facts{Date: date, Version: dataset.Printable(v.name + " " + s.as), Note: dataset.Printable(s.note)}, nil
 	}
 	switch {
 	case v.byRelease:
-		return dataset.Facts{}, fmt.Errorf("it is the record of %s %s, and this host's release is %s", v.name, dataset.Printable(releases[0].as), release)
+		return v, stated{}, false, dataset.Facts{}, fmt.Errorf("it is the record of %s %s, and this host's release is %s", v.name, dataset.Printable(releases[0].as), release)
 	case release == "":
-		return dataset.Facts{Date: date, Version: noRelease, Note: unnamed + fmt.Sprintf("its version %q does not name one", dataset.Printable(host.PlatformVersion))}, nil
+		return v, stated{}, false, dataset.Facts{Date: date, Version: noRelease, Note: unnamed + fmt.Sprintf("its version %q does not name one", dataset.Printable(host.PlatformVersion))}, nil
 	}
-	return dataset.Facts{Date: date, Version: noRelease, Note: unnamed + "the data holds no release " + release}, nil
+	return v, stated{}, false, dataset.Facts{Date: date, Version: noRelease, Note: unnamed + "the data holds no release " + release}, nil
 }
 
 // vendorOf is the record of host's distribution and the name of host's
@@ -174,7 +198,10 @@ func vendorOf(host *osfingerprint.OSInfo) (vendor, string, bool) {
 // head: a release a row, named by its version up to any word after it, as
 // Ubuntu writes 22.04 LTS, with its codename as what is said of it. A row
 // with no version, as Debian's of sid, is no release a host's version names.
-func columns(head string) func(io.Reader) ([]stated, time.Time, error) {
+// ends names the phase the date of each column ends, or beyond for one
+// endoflife.date's record has no place for, stated under the column's own
+// name.
+func columns(head string, ends map[string]int) func(io.Reader) ([]stated, time.Time, error) {
 	want := strings.Split(head, ",")
 	return func(data io.Reader) ([]stated, time.Time, error) {
 		list := csv.NewReader(data)
@@ -195,13 +222,29 @@ func columns(head string) func(io.Reader) ([]stated, time.Time, error) {
 				return nil, time.Time{}, err
 			}
 			if name, _, _ := strings.Cut(row[columnVersion], " "); name != "" {
-				releases = append(releases, stated{name: name, as: row[columnVersion], note: row[columnCodename]})
+				s := stated{name: name, as: row[columnVersion], note: row[columnCodename]}
+				s.end(want, row, ends)
+				releases = append(releases, s)
 			}
 		}
 		if len(releases) == 0 {
 			return nil, time.Time{}, errors.New("it holds no releases")
 		}
 		return releases, time.Time{}, nil
+	}
+}
+
+// end takes from row, a row of a list of the columns head, the date each
+// phase ends, as ends names the phase of each column.
+func (s *stated) end(head, row []string, ends map[string]int) {
+	for at, date := range row[:min(len(row), len(head))] {
+		switch phase, dates := ends[head[at]]; {
+		case !dates || date == "":
+		case phase == beyond:
+			s.further = append(s.further, further{name: head[at], ends: date})
+		default:
+			s.ends[phase] = date
+		}
 	}
 }
 
@@ -242,7 +285,11 @@ func alpineBranches(data io.Reader) ([]stated, time.Time, error) {
 			return nil, time.Time{}, err
 		}
 		if name, versioned := strings.CutPrefix(b.Name, "v"); versioned {
-			releases = append(releases, stated{name: name, as: b.Name})
+			s := stated{name: name, as: b.Name}
+			if b.Ends != nil {
+				s.ends[security] = *b.Ends
+			}
+			releases = append(releases, s)
 		}
 	}
 	if len(releases) == 0 {
@@ -270,16 +317,29 @@ func bodhiRelease(data io.Reader) ([]stated, time.Time, error) {
 	if err := dated(r.Version, r.Released, r.Ends); err != nil {
 		return nil, time.Time{}, err
 	}
-	return []stated{{name: r.Version, as: r.Version, note: r.State}}, time.Time{}, nil
+	s := stated{name: r.Version, as: r.Version, note: r.State}
+	if r.Ends != nil {
+		s.ends[security] = *r.Ends
+	}
+	return []stated{s}, time.Time{}, nil
 }
 
 // redHatPhase is a phase of a version in Red Hat's answer: its start and
 // its end, and of each whether it is a date or a word.
 type redHatPhase struct {
+	Name        string `json:"name"`
 	Start       string `json:"start_date"`
 	StartFormat string `json:"start_date_format"`
 	End         string `json:"end_date"`
 	EndFormat   string `json:"end_date_format"`
+}
+
+// redHatPhases is the phase of a release's support each phase of Red Hat's
+// answer is, by its name there.
+var redHatPhases = map[string]int{
+	"Full support":                             active,
+	"Maintenance support":                      security,
+	"Extended life cycle support (ELS) add-on": extended,
 }
 
 // dated refuses a phase of the release named name whose start or end is
@@ -324,12 +384,16 @@ func redHatVersions(data io.Reader) ([]stated, time.Time, error) {
 		if v.Name == "" {
 			return nil, time.Time{}, fmt.Errorf("version %d has no name", i+1)
 		}
+		s := stated{name: v.Name, as: v.Name, note: v.Type}
 		for _, p := range v.Phases {
 			if err := p.dated(v.Name); err != nil {
 				return nil, time.Time{}, err
 			}
+			if phase, named := redHatPhases[p.Name]; named && p.EndFormat == dateFormat {
+				s.ends[phase] = p.End[:len(day)]
+			}
 		}
-		releases = append(releases, stated{name: v.Name, as: v.Name, note: v.Type})
+		releases = append(releases, s)
 	}
 	if len(releases) == 0 {
 		return nil, time.Time{}, errors.New("it holds no releases")

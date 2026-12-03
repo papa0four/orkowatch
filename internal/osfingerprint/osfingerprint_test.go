@@ -251,3 +251,57 @@ func TestSystemStatesTheKernelAwaitingARestart(t *testing.T) {
 		}
 	}
 }
+
+// What is stated of the support of a release closes the system's text, a
+// line the release and a line each phase, and a report read by a program
+// carries it under support; why nothing is stated is one line; and a system
+// whose support was not asked says nothing of it.
+func TestSystemStatesTheSupportOfItsRelease(t *testing.T) {
+	host := &OSInfo{OS: OSLinux, Platform: "ubuntu", PlatformVersion: "20.04", Hostname: "h", Architecture: "amd64",
+		AdditionalInfo: map[string]string{"DistroFamily": "debian"}}
+	text := func() string {
+		var b strings.Builder
+		if err := WriteText(&b, host); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	if got := text(); strings.Contains(got, "Release") || !strings.HasSuffix(got, "DistroFamily: debian\n") {
+		t.Errorf("with its support not asked the system reads:\n%s", got)
+	}
+
+	host.Support = &Support{Release: "Fedora Linux 42 (Adams)", State: "archived in Fedora's Bodhi", VendorPage: "https://vendor.example", Datasets: []string{"lifecycle, 1.2.1"},
+		Phases: []Phase{
+			{Name: "Security Support", Ends: "2026-05-27", Ended: true, Source: "Fedora's Bodhi", EndOfLifeDate: "2026-05-28"},
+			{Name: "Later", Ends: "2030-01-01", Source: "an estimate from endoflife.date"},
+		}}
+	want := "DistroFamily: debian\n" +
+		"Release: Fedora Linux 42 (Adams), archived in Fedora's Bodhi\n" +
+		"Security Support: ended 2026-05-27 (Fedora's Bodhi; endoflife.date states 2026-05-28)\n" +
+		"Later: ends 2030-01-01 (an estimate from endoflife.date)\n"
+	if got := text(); !strings.HasSuffix(got, want) {
+		t.Errorf("the system reads:\n%s\nand should close with:\n%s", got, want)
+	}
+	encoded, err := json.Marshal(host.View())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{
+		`"support":{"release":"Fedora Linux 42 (Adams)","state":"archived in Fedora's Bodhi","vendor_page":"https://vendor.example","phases":[`,
+		`{"name":"Security Support","ends":"2026-05-27","ended":true,"source":"Fedora's Bodhi","endoflife_date":"2026-05-28"}`,
+		`{"name":"Later","ends":"2030-01-01","ended":false,"source":"an estimate from endoflife.date"}`,
+		`"datasets":["lifecycle, 1.2.1"]`,
+	} {
+		if !strings.Contains(string(encoded), part) {
+			t.Errorf("the system as JSON lacks %s:\n%s", part, encoded)
+		}
+	}
+
+	host.Support = &Support{NotStated: "lifecycle is not held"}
+	if got := text(); !strings.HasSuffix(got, "DistroFamily: debian\nRelease support: not stated: lifecycle is not held\n") {
+		t.Errorf("with nothing stated the system reads:\n%s", got)
+	}
+	if encoded, err := json.Marshal(host.View()); err != nil || !strings.Contains(string(encoded), `"support":{"not_stated":"lifecycle is not held"}`) {
+		t.Errorf("with nothing stated the system as JSON is %s, %v", encoded, err)
+	}
+}

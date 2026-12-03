@@ -73,6 +73,41 @@ type (
 
 		// Kernels is nil when the kernel packages were not collected.
 		Kernels *Kernels
+
+		// Support is nil when the support of the release was not asked of
+		// the datasets that state it.
+		Support *Support
+	}
+
+	// Support is what the datasets a run holds state of the support of the
+	// host's release: the release as endoflife.date names it, what the
+	// vendor's own record says of its state, the vendor's page of its
+	// releases, each phase of support in order, and what was read to say so,
+	// as each dataset's report lines; or why nothing is stated.
+	Support struct {
+		Release    string   `json:"release,omitempty" yaml:"release,omitempty"`
+		State      string   `json:"state,omitempty" yaml:"state,omitempty"`
+		VendorPage string   `json:"vendor_page,omitempty" yaml:"vendor_page,omitempty"`
+		Phases     []Phase  `json:"phases,omitempty" yaml:"phases,omitempty"`
+		Datasets   []string `json:"datasets,omitempty" yaml:"datasets,omitempty"`
+		NotStated  string   `json:"not_stated,omitempty" yaml:"not_stated,omitempty"`
+	}
+
+	// Phase is a phase of a release's support: its name in the product's
+	// own words, the date it ends, whether it had ended when the run read
+	// it, where the date is from, and endoflife.date's date where the
+	// vendor's own differs from it.
+	Phase struct {
+		Name          string `json:"name" yaml:"name"`
+		Ends          string `json:"ends" yaml:"ends"`
+		Ended         bool   `json:"ended" yaml:"ended"`
+		Source        string `json:"source" yaml:"source"`
+		EndOfLifeDate string `json:"endoflife_date,omitempty" yaml:"endoflife_date,omitempty"`
+	}
+
+	// Line is a labeled line of a report of the system.
+	Line struct {
+		Label, Value string
 	}
 
 	// SystemView is the serializable projection of an OSInfo with duplicate
@@ -99,6 +134,7 @@ type (
 		// host does not run, as View counts them.
 		NotRunning int      `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
 		Kernels    *Kernels `json:"kernels,omitempty" yaml:"kernels,omitempty"`
+		Support    *Support `json:"support,omitempty" yaml:"support,omitempty"`
 	}
 
 	// Kernels is the installed packages that install a Linux kernel, the
@@ -231,28 +267,28 @@ func WriteText(w io.Writer, o *OSInfo) error {
 // renderer inherits it identically. AdditionalInfo keys are sorted before
 // writing so output is deterministic -- Go map iteration order is randomized
 // and would otherwise produce nondeterministic diffs in reports and tests.
-// It renders from the projection a saved report carries, so a live run and a
-// saved report show the same text.
+// What is stated of the support of the release closes the lines. It renders
+// from the projection a saved report carries, so a live run and a saved
+// report show the same text.
 func WriteViewText(w io.Writer, v SystemView) error {
-	type line struct{ label, value string }
-	lines := []line{{"OS", v.OS}, {"Hostname", v.Hostname}}
+	lines := []Line{{"OS", v.OS}, {"Hostname", v.Hostname}}
 	stated := func(label, value string) {
 		if value != "" {
-			lines = append(lines, line{label, value})
+			lines = append(lines, Line{label, value})
 		}
 	}
 	stated("Platform", v.Platform)
-	lines = append(lines, line{"Version", v.PlatformVersion})
+	lines = append(lines, Line{"Version", v.PlatformVersion})
 	stated("Kernel", v.KernelVersion)
 	stated("Kernel package", v.KernelPackage())
 	if kernels, read := v.KernelsNotRunning(), v.Kernels != nil && v.Kernels.NotRead == ""; read {
-		lines = append(lines, line{"Kernels installed, not running", strconv.Itoa(len(kernels))})
+		lines = append(lines, Line{"Kernels installed, not running", strconv.Itoa(len(kernels))})
 	}
 	for _, kernel := range v.KernelsNotRunning() {
-		lines = append(lines, line{"Kernel installed, not running", kernel})
+		lines = append(lines, Line{"Kernel installed, not running", kernel})
 	}
 	stated("Kernel awaiting a restart", v.KernelAwaitingRestart())
-	lines = append(lines, line{"Architecture", v.Architecture})
+	lines = append(lines, Line{"Architecture", v.Architecture})
 	stated("Target", v.Target)
 
 	keys := make([]string, 0, len(v.AdditionalInfo))
@@ -261,11 +297,12 @@ func WriteViewText(w io.Writer, v SystemView) error {
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		lines = append(lines, line{key, v.AdditionalInfo[key]})
+		lines = append(lines, Line{key, v.AdditionalInfo[key]})
 	}
+	lines = append(lines, v.Support.Lines("Release", "Release support")...)
 
 	for _, l := range lines {
-		if err := writeLine(w, l.label, l.value); err != nil {
+		if err := writeLine(w, l.Label, l.Value); err != nil {
 			return err
 		}
 	}
@@ -288,6 +325,7 @@ func (o *OSInfo) View() SystemView {
 		Target:          o.Target(),
 		AdditionalInfo:  o.AdditionalInfo,
 		Kernels:         o.Kernels,
+		Support:         o.Support,
 	}
 	v.NotRunning = len(v.KernelsNotRunning())
 	return v
@@ -307,6 +345,42 @@ func (v SystemView) Host() *OSInfo {
 		AdditionalInfo:  maps.Clone(v.AdditionalInfo),
 		Kernels:         v.Kernels,
 	}
+}
+
+// Lines are what a report of the system says of the support of its release:
+// the release under the label release, with the state its vendor's record
+// gives it, then a line each phase under the phase's own name, saying when it
+// ended or ends and where the date is from; or, under the label support, why
+// nothing is stated. A system whose support was not asked has none.
+func (s *Support) Lines(release, support string) []Line {
+	switch {
+	case s == nil:
+		return nil
+	case s.NotStated != "":
+		return []Line{{support, "not stated: " + s.NotStated}}
+	}
+	named := s.Release
+	if s.State != "" {
+		named += ", " + s.State
+	}
+	lines := []Line{{release, named}}
+	for _, p := range s.Phases {
+		lines = append(lines, Line{p.Name, p.Text()})
+	}
+	return lines
+}
+
+// Text is when the phase ended or ends and where the date is from, with
+// endoflife.date's date where the vendor's own differs from it.
+func (p Phase) Text() string {
+	when, from := "ends ", p.Source
+	if p.Ended {
+		when = "ended "
+	}
+	if p.EndOfLifeDate != "" {
+		from += "; endoflife.date states " + p.EndOfLifeDate
+	}
+	return when + p.Ends + " (" + from + ")"
 }
 
 // KernelPackage is the installed package that installs the kernel v runs, with

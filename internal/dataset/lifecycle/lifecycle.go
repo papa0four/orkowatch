@@ -140,14 +140,25 @@ var editions = map[string]string{
 // release shares with a release named by its year is taken as that one's.
 var channels = []string{"-sac", "-ac"}
 
-// record is the part of a product's published record a check takes. A field
-// it does not name is passed over, since the API adds fields.
+// record is the part of a product's published record owatch takes: the
+// product, what it calls each phase of a release's support, absent where
+// its releases have no such phase, its vendor's page of its releases, and
+// the releases. A field it does not name is passed over, since the API adds
+// fields.
 type record struct {
 	SchemaVersion string `json:"schema_version"`
 	LastModified  string `json:"last_modified"`
 	Result        struct {
-		Name     string    `json:"name"`
-		Label    string    `json:"label"`
+		Name   string `json:"name"`
+		Label  string `json:"label"`
+		Labels struct {
+			Eoas *string `json:"eoas"`
+			Eol  *string `json:"eol"`
+			Eoes *string `json:"eoes"`
+		} `json:"labels"`
+		Links struct {
+			ReleasePolicy *string `json:"releasePolicy"`
+		} `json:"links"`
 		Releases []release `json:"releases"`
 	} `json:"result"`
 }
@@ -200,35 +211,42 @@ func (Releases) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 // schema as its version, and as its note host's release as the data names
 // it, or that it names none.
 func (Releases) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
+	_, _, facts, err := checked(data, host)
+	return facts, err
+}
+
+// checked is the record data holds, as Check judges it, with host's product
+// and the facts Check gives.
+func checked(data io.Reader, host *osfingerprint.OSInfo) (record, product, dataset.Facts, error) {
 	p, ok := productOf(host)
 	if !ok {
-		return dataset.Facts{}, errors.New("the data holds no product for this host")
+		return record{}, p, dataset.Facts{}, errors.New("the data holds no product for this host")
 	}
 	var r record
 	if err := whole(data, &r); err != nil {
-		return dataset.Facts{}, fmt.Errorf("not a product's JSON: %w", err)
+		return r, p, dataset.Facts{}, fmt.Errorf("not a product's JSON: %w", err)
 	}
 	switch {
 	case !strings.HasPrefix(r.SchemaVersion, schema):
-		return dataset.Facts{}, fmt.Errorf("its schema is %q, and owatch reads schema %sx", dataset.Printable(r.SchemaVersion), schema)
+		return r, p, dataset.Facts{}, fmt.Errorf("its schema is %q, and owatch reads schema %sx", dataset.Printable(r.SchemaVersion), schema)
 	case r.Result.Name != p.name:
-		return dataset.Facts{}, fmt.Errorf("it is the product %q, and this host's is %q", dataset.Printable(r.Result.Name), p.name)
+		return r, p, dataset.Facts{}, fmt.Errorf("it is the product %q, and this host's is %q", dataset.Printable(r.Result.Name), p.name)
 	case len(r.Result.Releases) == 0:
-		return dataset.Facts{}, errors.New("it holds no releases")
+		return r, p, dataset.Facts{}, errors.New("it holds no releases")
 	}
 	changed, err := time.Parse(time.RFC3339, r.LastModified)
 	if err != nil {
-		return dataset.Facts{}, fmt.Errorf("the time it was last changed, %q, is not a date and time", dataset.Printable(r.LastModified))
+		return r, p, dataset.Facts{}, fmt.Errorf("the time it was last changed, %q, is not a date and time", dataset.Printable(r.LastModified))
 	}
 	for i, rel := range r.Result.Releases {
 		if rel.Name == "" {
-			return dataset.Facts{}, fmt.Errorf("release %d has no name", i+1)
+			return r, p, dataset.Facts{}, fmt.Errorf("release %d has no name", i+1)
 		}
 		if err := dated(rel.Name, rel.ReleaseDate, rel.EoasFrom, rel.EolFrom, rel.EoesFrom); err != nil {
-			return dataset.Facts{}, err
+			return r, p, dataset.Facts{}, err
 		}
 	}
-	return dataset.Facts{Date: changed, Version: r.SchemaVersion, Note: r.named(p, host)}, nil
+	return r, p, dataset.Facts{Date: changed, Version: r.SchemaVersion, Note: r.named(p, host)}, nil
 }
 
 // whole reads data as one JSON value into v, and refuses text after it.
