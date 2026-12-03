@@ -255,7 +255,16 @@ func TestRelease(t *testing.T) {
 		{tumbleweed, "20261128", "openSUSE:Tumbleweed", []string{"openSUSE:Tumbleweed"}, []string{"openSUSE:Leap 15.6", "openSUSE:Tumbleweed:20261128"}},
 		{redHat, "9.9", "Red Hat:enterprise_linux:9",
 			[]string{"Red Hat:enterprise_linux:9::appstream", "Red Hat:enterprise_linux:9::baseos", "Red Hat:enterprise_linux:9::crb"},
-			[]string{"Red Hat:rhel_eus:9.4::appstream", "Red Hat:enterprise_linux:8::appstream", "Red Hat:enterprise_linux:90::baseos"}},
+			[]string{"Red Hat:rhel_eus:9.4::appstream", "Red Hat:enterprise_linux:8::appstream", "Red Hat:enterprise_linux:90::baseos", "Red Hat:enterprise_linux:9", ""}},
+		{redHat, "9.4", "Red Hat:enterprise_linux:9",
+			[]string{"Red Hat:enterprise_linux:9::appstream", "Red Hat:rhel_eus:9.4::appstream", "Red Hat:rhel_eus:9.4::baseos", "Red Hat:rhel_e4s:9.4::sap_hana",
+				"Red Hat:rhel_aus:9.4::baseos", "Red Hat:rhel_tus:9.4::nfv", "Red Hat:rhel_eus_long_life:9.4::baseos", "Red Hat:rhel_mission_critical:9.4",
+				"Red Hat:rhel_els:9", "Red Hat:rhel_els:9::as"},
+			[]string{"Red Hat:rhel_eus:9.6::baseos", "Red Hat:rhel_eus:9.40::baseos", "Red Hat:rhel_eus:8.4::baseos", "Red Hat:rhel_els:8",
+				"Red Hat:rhel_extras_rt_els:9", "Red Hat:rhel_extras_sap_els:9", "Red Hat:rhel_extras_eus:9.4", "Red Hat:rhel_eus:9.4::baseos::x", "Red Hat:openshift:4.14::el9"}},
+		{redHat, "7.9", "Red Hat:enterprise_linux:7",
+			[]string{"Red Hat:enterprise_linux:7::server", "Red Hat:rhel_els:7"},
+			[]string{"Red Hat:rhel_els:6", "Red Hat:rhel_eus:7.7::server", "Red Hat:rhel_extras_rt_els:7"}},
 		{redHat, "10.3", "Red Hat:enterprise_linux:10.3",
 			[]string{"Red Hat:enterprise_linux:10.3", "Red Hat:enterprise_linux:10::fastdatapath"},
 			[]string{"Red Hat:enterprise_linux:10.2", "Red Hat:enterprise_linux_eus:10.2", "Red Hat:enterprise_linux:10.30"}},
@@ -798,9 +807,9 @@ func TestSUSETerms(t *testing.T) {
 	}
 }
 
-// ubuntuRecord is a record of Ubuntu in OSV's form: id, naming pkg in eco,
+// osvRecord is a record in OSV's form: id, naming pkg in eco,
 // fixed at fixed with availability stated where it is not empty.
-func ubuntuRecord(id, cve, pkg, eco, fixed, availability string) [2][]byte {
+func osvRecord(id, cve, pkg, eco, fixed, availability string) [2][]byte {
 	affected := map[string]any{
 		"package": map[string]string{"name": pkg, "ecosystem": eco},
 		"ranges":  []map[string]any{{"type": "ECOSYSTEM", "events": []map[string]string{{"introduced": "0"}, {"fixed": fixed}}}},
@@ -826,9 +835,9 @@ func TestUbuntuProKept(t *testing.T) {
 	pro := "Available with Ubuntu Pro: https://ubuntu.com/pro"
 	d := dump(t, "osv-ubuntu")
 	kept, err := keep(t, d, zipped(t,
-		ubuntuRecord("UBUNTU-CVE-2026-1001", "CVE-2026-1001", "openssl", "Ubuntu:22.04:LTS", "3.0.2-2", "No subscription required"),
-		ubuntuRecord("UBUNTU-CVE-2026-1002", "CVE-2026-1002", "swish-e", "Ubuntu:Pro:22.04:LTS", "2.4.7-7~esm1", pro),
-		ubuntuRecord("LSN-0086-1", "CVE-2026-1003", "linux", "Ubuntu:Pro:22.04:LTS", "5.15.0-1008.12", "Livepatch subscription required")), host)
+		osvRecord("UBUNTU-CVE-2026-1001", "CVE-2026-1001", "openssl", "Ubuntu:22.04:LTS", "3.0.2-2", "No subscription required"),
+		osvRecord("UBUNTU-CVE-2026-1002", "CVE-2026-1002", "swish-e", "Ubuntu:Pro:22.04:LTS", "2.4.7-7~esm1", pro),
+		osvRecord("LSN-0086-1", "CVE-2026-1003", "linux", "Ubuntu:Pro:22.04:LTS", "5.15.0-1008.12", "Livepatch subscription required")), host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -869,12 +878,57 @@ func TestUbuntuProKept(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("matched %v, want %v", got, want)
 	}
-	own, err := keep(t, d, zipped(t, ubuntuRecord("UBUNTU-CVE-2026-1001", "CVE-2026-1001", "openssl", "Ubuntu:22.04:LTS", "3.0.2-2", "No subscription required")), host)
+	own, err := keep(t, d, zipped(t, osvRecord("UBUNTU-CVE-2026-1001", "CVE-2026-1001", "openssl", "Ubuntu:22.04:LTS", "3.0.2-2", "No subscription required")), host)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if facts, err := d.Check(bytes.NewReader(own), host); err != nil || strings.Contains(facts.Note, "Ubuntu Pro") {
 		t.Errorf("a release with no Pro record kept is noted %q, %v", facts.Note, err)
+	}
+}
+
+// A Red Hat Enterprise Linux release's extended support streams are kept
+// beside its own, and its data's note says so: on a 7.9 host, a package whose
+// only fix is ELS's is matched as one whose fix needs a subscription, named
+// with its stream, and one the release fixes as a fix available; the ELS
+// stream of an extras repository is not kept.
+func TestRedHatStreamsKept(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "redhat", PlatformVersion: "7.9"}
+	d := dump(t, "osv-redhat")
+	kept, err := keep(t, d, zipped(t,
+		osvRecord("RHSA-2024:1001", "CVE-2024-1001", "bash", "Red Hat:enterprise_linux:7::server", "0:4.2.46-35.el7_9", ""),
+		osvRecord("RHSA-2026:1002", "CVE-2026-1002", "openssl", "Red Hat:rhel_els:7", "1:1.0.2k-27.el7_9", ""),
+		osvRecord("RHSA-2026:1003", "CVE-2026-1003", "kernel-rt", "Red Hat:rhel_extras_rt_els:7", "0:3.10.0-1160.200.1.rt56.1301.el7", "")), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := keptIDs(t, kept); !slices.Equal(ids, []string{"RHSA-2024:1001", "RHSA-2026:1002"}) {
+		t.Errorf("kept %q, want the release's and its ELS stream's records alone", ids)
+	}
+	m, err := vulnmatch.New(softwarelist.ManagerRPM, d.Combining(), []softwarelist.SoftwareEntry{
+		{Name: "bash", Version: "0:4.2.46-34.el7", Manager: softwarelist.ManagerRPM}, {Name: "openssl", Version: "1:1.0.2k-26.el7_9", Manager: softwarelist.ManagerRPM}}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := d.Records(bytes.NewReader(kept), host, m.Add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(facts.Note, "the release's extended support streams are kept beside its own") {
+		t.Errorf("the note is %q", facts.Note)
+	}
+	got := map[string]string{}
+	for _, pkg := range m.Result().Packages {
+		for _, found := range pkg.Vulnerabilities {
+			got[pkg.Package] = found.Status + ", " + found.FixText()
+		}
+	}
+	want := map[string]string{
+		"bash":    "fix available, fixed in 0:4.2.46-35.el7_9",
+		"openssl": "fix needs a subscription, fixed in 1:1.0.2k-27.el7_9 for Red Hat:rhel_els:7 (a subscription)",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("matched %v, want %v", got, want)
 	}
 }
 

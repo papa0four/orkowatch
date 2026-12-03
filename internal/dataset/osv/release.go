@@ -218,24 +218,47 @@ func major(distribution string) func(string) (release, error) {
 	}
 }
 
+// redHatOwn begins every ecosystem of Red Hat Enterprise Linux's own
+// streams, enterprise_linux:9::appstream and enterprise_linux:10.3 alike.
+const redHatOwn = "Red Hat:enterprise_linux:"
+
 // redHat is the release of a version of Red Hat Enterprise Linux: every
 // repository's stream of its major release, enterprise_linux:9::appstream and
 // the others, and from release 10 on, the stream of its minor release,
-// enterprise_linux:10.3, with any repository stream of its major release.
-// Extended-support streams are not the release: a host's version does not
-// show them.
+// enterprise_linux:10.3, with any repository stream of its major release;
+// and beside them the extended support streams of the release, products
+// whose fixes only a subscription gives: ELS of its major release,
+// rhel_els:7, and EUS, EUS Long Life, AUS, E4S, TUS, and Mission Critical of
+// its minor release, rhel_eus:9.4::baseos, as Red Hat's data named them on
+// 2026-12-03. The ELS streams of the extras repositories are not the
+// release's.
 func redHat(version string) (release, error) {
 	major, minor, err := majorMinorOf("Red Hat Enterprise Linux", version)
 	if err != nil {
 		return release{}, err
 	}
-	streams := fmt.Sprintf("Red Hat:enterprise_linux:%d::", major)
-	if major < firstOwnReleaseNamed {
-		name := strings.TrimSuffix(streams, "::")
-		return release{name: name, accepts: func(eco string) bool { return strings.HasPrefix(eco, streams) }}, nil
+	streams := fmt.Sprintf("%s%d::", redHatOwn, major)
+	extended := regexp.MustCompile(fmt.Sprintf(`^Red Hat:(rhel_els:%d|rhel_(eus|eus_long_life|aus|e4s|tus|mission_critical):%d\.%d)(::[a-z0-9_]+)?$`,
+		major, major, minor))
+	name, own := strings.TrimSuffix(streams, "::"), ""
+	if major >= firstOwnReleaseNamed {
+		name = fmt.Sprintf("%s%d.%d", redHatOwn, major, minor)
+		own = name
 	}
-	name := fmt.Sprintf("Red Hat:enterprise_linux:%d.%d", major, minor)
-	return release{name: name, accepts: func(eco string) bool { return eco == name || strings.HasPrefix(eco, streams) }}, nil
+	return release{name: name, products: redHatTerms, accepts: func(eco string) bool {
+		return (own != "" && eco == own) || strings.HasPrefix(eco, streams) || extended.MatchString(eco)
+	}}, nil
+}
+
+// redHatTerms is what an ecosystem of a Red Hat Enterprise Linux release is:
+// one of its own streams, whose fixes its repositories carry, or an extended
+// support stream, a product whose fixes only a subscription gives, which
+// Red Hat's records do not state the terms of.
+func redHatTerms(ecosystem string) (bool, vulnrecord.Terms) {
+	if strings.HasPrefix(ecosystem, redHatOwn) {
+		return false, vulnrecord.Carried
+	}
+	return true, vulnrecord.Subscription
 }
 
 // exact is the release named name and no other.

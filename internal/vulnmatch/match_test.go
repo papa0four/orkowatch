@@ -355,6 +355,43 @@ func TestMatchModuleBuild(t *testing.T) {
 	}
 }
 
+// A module build is judged by the fixes of the terms that fix it: one fix
+// the release carries beside a support stream's is matched at the carried
+// fix, one a stream alone fixes is matched as needing a subscription, and
+// two fixes of the terms that fix it are not matched, as with the release's
+// own.
+func TestMatchModuleBuildByTerms(t *testing.T) {
+	mariadb := softwarelist.SoftwareEntry{Name: "mariadb-common", Version: "3:10.11.10-1.module+el9.4.0+1+aaaa", Manager: "rpm"}
+	at := func(id, eco, fixed string, terms vulnrecord.Terms) vulnrecord.Record {
+		r := record(id, []string{"CVE-2025-30693"}, "mariadb-common")
+		r.Affected = []vulnrecord.Affected{{Package: "mariadb-common", Ecosystem: eco, ByProduct: terms != vulnrecord.Carried, Terms: terms,
+			Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}}
+		return r
+	}
+	own := at("RHSA-1", "Red Hat:enterprise_linux:9::appstream", "3:10.11.15-1.module+el9.7.0+23768+0a6844e9", vulnrecord.Carried)
+	eus := at("RHSA-2", "Red Hat:rhel_eus:9.4::appstream", "3:10.11.15-1.module+el9.4.0+23801+22792e5c", vulnrecord.Subscription)
+	e4s := at("RHSA-3", "Red Hat:rhel_e4s:9.4::appstream", "3:10.11.16-1.module+el9.4.0+23900+11111111", vulnrecord.Subscription)
+	for _, tt := range []struct {
+		name    string
+		records []vulnrecord.Record
+		status  string
+		fixed   string
+	}{
+		{"carried beside a stream's", []vulnrecord.Record{own, eus}, StatusFixAvailable, "3:10.11.15-1.module+el9.7.0+23768+0a6844e9"},
+		{"a stream's alone", []vulnrecord.Record{eus}, StatusFixSubscription, "3:10.11.15-1.module+el9.4.0+23801+22792e5c"},
+		{"two streams' alone", []vulnrecord.Record{eus, e4s}, "", ""},
+	} {
+		v := matched(t, "rpm", []softwarelist.SoftwareEntry{mariadb}, tt.records...)
+		found := flatten(v)
+		switch {
+		case tt.status == "" && (len(found) != 0 || len(v.NotMatched) != 1 || !strings.Contains(v.NotMatched[0].Reason, "the records give 2 fixed versions")):
+			t.Errorf("%s: %+v, %+v, want it not matched", tt.name, found, v.NotMatched)
+		case tt.status != "" && (len(found) != 1 || found[0].Status != tt.status || found[0].Fixed != tt.fixed || len(v.NotMatched) != 0):
+			t.Errorf("%s: %+v, %+v, want %s at %s", tt.name, found, v.NotMatched, tt.status, tt.fixed)
+		}
+	}
+}
+
 // A record whose source publishes each fix for a product of the release,
 // which a host may not have, gives each product with its fixed versions, and
 // the vulnerability's fix is shown with the products it is published for, in

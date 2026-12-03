@@ -181,6 +181,11 @@ type Dump struct {
 	streamed string
 }
 
+// redHatStreamed is the note of a Red Hat Enterprise Linux release whose
+// extended support streams' records are kept.
+const redHatStreamed = "the release's extended support streams are kept beside its own: ELS by major release, and EUS, EUS Long Life, " +
+	"AUS, E4S, TUS, and Mission Critical by minor release; a fix only one of them gives is counted as one that needs a subscription"
+
 // ubuntuStreamed is the note of an Ubuntu release whose Ubuntu Pro records
 // are kept.
 const ubuntuStreamed = "the release's Ubuntu Pro records are kept beside its own: a fix only Ubuntu Pro gives is counted as one " +
@@ -213,7 +218,7 @@ func Datasets() []Dump {
 		{id: "osv-opensuse-tumbleweed", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: tumbleweed, binaries: true, untracked: suseUntracked},
 		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
-			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
+			fetchMax: redHatDump, keptMax: keptRelease, release: redHat, streamed: redHatStreamed},
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
 			fetchMax: rockyDump, keptMax: keptRelease, release: major("Rocky Linux")},
 		{id: "osv-suse", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "sles", manager: softwarelist.ManagerRPM,

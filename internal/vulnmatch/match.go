@@ -77,10 +77,11 @@ type pairKey struct {
 	system  bool
 }
 
-// pair is what every record naming one vulnerability and one unit said.
+// pair is what every record naming one vulnerability and one unit said, its
+// fixed versions held by the terms each is published under.
 type pair struct {
 	judgments  []judgment
-	fixes      []string
+	fixes      map[vulnrecord.Terms][]string
 	records    []string
 	advisories []Advisory
 	severity   []vulnrecord.Score
@@ -194,7 +195,10 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 		}
 	}
 	p.judgments = append(p.judgments, j)
-	p.fixes = appendNew(p.fixes, fixes...)
+	if p.fixes == nil {
+		p.fixes = map[vulnrecord.Terms][]string{}
+	}
+	p.fixes[a.Terms] = appendNew(p.fixes[a.Terms], fixes...)
 	if r.Rating != "" {
 		p.ratings = appendNew(p.ratings, r.Rating)
 	}
@@ -243,6 +247,20 @@ func ratingOf(r vulnrecord.Record) []string {
 	return []string{r.Rating}
 }
 
+// decidingFixes are p's fixed versions of the first terms fixStatuses names
+// that any record gives one under, those decide fixes a version at: a module
+// build is judged by them alone, since a fix published for another product,
+// as a support stream, says which product it is for, where several of one
+// terms do not say which module stream each is for.
+func (p *pair) decidingFixes() []string {
+	for _, f := range fixStatuses {
+		if fixes := p.fixes[f.terms]; len(fixes) > 0 {
+			return fixes
+		}
+	}
+	return nil
+}
+
 // pair returns the pair of key, made when it is new.
 func (m *Matcher) pair(key pairKey) *pair {
 	p, ok := m.pairs[key]
@@ -280,9 +298,9 @@ func (m *Matcher) Result() View {
 		switch {
 		case p.err != "":
 			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system, Reason: "the versions cannot be compared: " + p.err})
-		case isModuleBuild(key.version) && len(p.fixes) > 1:
+		case isModuleBuild(key.version) && len(p.decidingFixes()) > 1:
 			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system,
-				Reason: fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(p.fixes))})
+				Reason: fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(p.decidingFixes()))})
 		default:
 			found, ok, err := m.decide(key, p)
 			switch {
