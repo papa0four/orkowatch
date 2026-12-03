@@ -15,16 +15,18 @@ import (
 // release is a release of a distribution as OSV's records name it: the name
 // kept data is labeled with, which of a record's ecosystems are this
 // release's, the words its distribution marks a package with that are kept,
-// whether its records list the binary packages they affect, and, where its
+// whether its records list the binary packages they affect, where any of its
 // ecosystems are products a host may not have, each fix published for its
-// own, what each is. Each distribution's release is named from the platform
+// own, what each is, and the identifiers that begin the records of its data
+// that are not kept. Each distribution's release is named from the platform
 // version its hosts report, as read on a host of each on 2026-11-24.
 type release struct {
 	name     string
 	accepts  func(ecosystem string) bool
 	marks    map[string]string
 	binaries bool
-	products func(ecosystem string) vulnrecord.Terms
+	products func(ecosystem string) (bool, vulnrecord.Terms)
+	leaves   string
 }
 
 // productOf is what ecosystem is of r: whether it is a product a host may
@@ -35,7 +37,7 @@ func (r release) productOf(ecosystem string) (bool, vulnrecord.Terms) {
 	if r.products == nil {
 		return false, vulnrecord.Carried
 	}
-	return true, r.products(ecosystem)
+	return r.products(ecosystem)
 }
 
 var (
@@ -86,30 +88,54 @@ var (
 )
 
 // suseTerms is what a fix published for product, one of SUSE Linux
-// Enterprise's, takes on a SUSE Linux Enterprise Server host. A product SUSE
-// states neither of, as Live Patching, whose pages conflict, and Manager
-// Client Tools, of which they state nothing, is Unstated, as is any product
-// named in neither list, so none is called carried or paid unread.
-func suseTerms(product string) vulnrecord.Terms {
+// Enterprise's, takes on a SUSE Linux Enterprise Server host, every one of
+// them a product a host may not have. A product SUSE states neither of, as
+// Live Patching, whose pages conflict, and Manager Client Tools, of which
+// they state nothing, is Unstated, as is any product named in neither list,
+// so none is called carried or paid unread.
+func suseTerms(product string) (bool, vulnrecord.Terms) {
 	switch {
 	case suseSubscribed.MatchString(product):
-		return vulnrecord.Subscription
+		return true, vulnrecord.Subscription
 	case suseCarried.MatchString(product):
-		return vulnrecord.Carried
+		return true, vulnrecord.Carried
 	}
-	return vulnrecord.Unstated
+	return true, vulnrecord.Unstated
 }
 
-// ubuntu is the plain release of an Ubuntu version, which OSV names
-// Ubuntu:22.04:LTS for a long-term release and Ubuntu:25.10 for another. Pro,
-// FIPS, Realtime, and BlueField streams are not this release: a host's
-// version does not show them.
+// The ecosystems of an Ubuntu release's Ubuntu Pro stream begin ubuntuPro,
+// as Ubuntu:Pro:22.04:LTS, and the records of its Livepatch notices begin
+// livepatchNotice, as LSN-0086-1. A notice states the kernel a live patch
+// applies to, not a version a package's update reaches, so it is not kept.
+const (
+	ubuntuPro       = "Ubuntu:Pro:"
+	livepatchNotice = "LSN-"
+)
+
+// ubuntuTerms is what an ecosystem of an Ubuntu release is: its own, whose
+// fixes its repositories carry, or its Ubuntu Pro stream's, a product whose
+// fixes only a subscription gives, as each fixed record states.
+func ubuntuTerms(ecosystem string) (bool, vulnrecord.Terms) {
+	if strings.HasPrefix(ecosystem, ubuntuPro) {
+		return true, vulnrecord.Subscription
+	}
+	return false, vulnrecord.Carried
+}
+
+// ubuntu is the release of an Ubuntu version, which OSV names
+// Ubuntu:22.04:LTS for a long-term release and Ubuntu:25.10 for another, with
+// its Ubuntu Pro stream, Ubuntu:Pro:22.04:LTS, whose fixes only a
+// subscription gives, and none of its Livepatch notices. The FIPS, Realtime,
+// and BlueField streams are other products, whose packages a host has by
+// name, and are not this release.
 func ubuntu(version string) (release, error) {
 	if !ubuntuVersion.MatchString(version) {
 		return release{}, notRelease("Ubuntu", version)
 	}
-	name := "Ubuntu:" + version
-	return release{name: name, accepts: func(eco string) bool { return eco == name || eco == name+":LTS" }}, nil
+	name, pro := "Ubuntu:"+version, ubuntuPro+version
+	return release{name: name, products: ubuntuTerms, leaves: livepatchNotice, accepts: func(eco string) bool {
+		return eco == name || eco == name+":LTS" || eco == pro || eco == pro+":LTS"
+	}}, nil
 }
 
 // alpine is the Alpine release of a version, its major and minor numbers:

@@ -91,7 +91,7 @@ const (
 
 	// keptFormat is the version of the kept data this owatch writes and
 	// reads.
-	keptFormat = 1
+	keptFormat = 2
 )
 
 // The events a range may hold, as the OSV schema names them.
@@ -174,7 +174,18 @@ type Dump struct {
 	// every other word is not kept.
 	marks    map[string]string
 	markedBy string
+
+	// streamed is the note of a release whose kept records hold any of a
+	// stream kept beside its own, whose fixes its repositories do not
+	// carry.
+	streamed string
 }
+
+// ubuntuStreamed is the note of an Ubuntu release whose Ubuntu Pro records
+// are kept.
+const ubuntuStreamed = "the release's Ubuntu Pro records are kept beside its own: a fix only Ubuntu Pro gives is counted as one " +
+	"that needs a subscription, with Canonical's statement of what it needs; its Livepatch notices are left out, since they " +
+	"fix a running kernel and not a package's version"
 
 // Datasets returns the distributions whose OSV data owatch keeps, in name
 // order.
@@ -209,7 +220,7 @@ func Datasets() []Dump {
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: suseEnterprise, binaries: true,
 			untracked: suseUntracked + "; " + suseProducts},
 		{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
-			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu},
+			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu, streamed: ubuntuStreamed},
 	}
 }
 
@@ -530,7 +541,7 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
 		}
 		got.add(line.Record)
-		read.take(line.Record, d.tracked)
+		read.take(line.Record, d.tracked, rel)
 		if each != nil {
 			if err := each(line.matching(rel)); err != nil {
 				return dataset.Facts{}, err
@@ -541,17 +552,20 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 
 // reading is what Records notes of a release's kept records as it reads
 // them: how many are the distribution's tracker's, the words their packages
-// are marked with, and how many name a source package where they list no
-// binary.
+// are marked with, how many name a source package where they list no
+// binary, and whether any is of an ecosystem whose fixes the release's
+// repositories do not carry.
 type reading struct {
 	tracked  int
 	marked   map[string]bool
 	bySource int
 	misnamed int
+	streamed bool
 }
 
-// take notes k, the tracker's when its identifier begins with tracked.
-func (r *reading) take(k Record, tracked string) {
+// take notes k, of rel, the tracker's when its identifier begins with
+// tracked.
+func (r *reading) take(k Record, tracked string, rel release) {
 	if strings.HasPrefix(k.ID, tracked) {
 		r.tracked++
 	}
@@ -561,6 +575,9 @@ func (r *reading) take(k Record, tracked string) {
 			r.marked[a.Marked] = true
 		}
 		bySource = bySource || a.Source
+		if _, terms := rel.productOf(a.Ecosystem); terms != vulnrecord.Carried {
+			r.streamed = true
+		}
 	}
 	if bySource {
 		r.bySource++
@@ -570,12 +587,15 @@ func (r *reading) take(k Record, tracked string) {
 // noteOf is the note of a release's kept records, as read: that they are
 // the advisories alone, when none is the tracker's or the distribution names
 // no tracker, how many list no binary and are matched by their source
-// package, and what each word a package is marked with means, where any
-// is.
+// package, what each word a package is marked with means, where any is, and
+// that a stream is kept beside the release's own, where one is.
 func (d Dump) noteOf(read reading) string {
 	var parts []string
 	if d.untracked != "" && (d.tracked == "" || read.tracked == 0) {
 		parts = append(parts, d.untracked)
+	}
+	if d.streamed != "" && read.streamed {
+		parts = append(parts, d.streamed)
 	}
 	var meanings []string
 	for _, word := range slices.Sorted(maps.Keys(read.marked)) {
