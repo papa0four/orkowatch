@@ -600,7 +600,8 @@ func TestCheckRefuses(t *testing.T) {
 		lines  []string
 		reason string
 	}{
-		"another format":      {[]string{`{"format":1,"release":"Alpine:v3.20"}`, line, tail}, "format 2"},
+		"another format":      {[]string{`{"format":1,"release":"Alpine:v3.20"}`, line, tail}, "kept OSV records of format 1, where this version of owatch reads 2"},
+		"no header":           {[]string{`{"format":`}, "not kept OSV records: "},
 		"another release":     {[]string{`{"format":2,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
 		"no trailer":          {[]string{head, line}, "end before their trailer"},
 		"a count too high":    {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "counts 2 records where 1"},
@@ -619,7 +620,7 @@ func TestCheckRefuses(t *testing.T) {
 		if tt.lines != nil {
 			data = keptData(t, tt.lines...)
 		}
-		if _, err := d.Check(bytes.NewReader(data), alpine); err == nil || !strings.Contains(err.Error(), tt.reason) {
+		if _, err := d.Check(bytes.NewReader(data), alpine); err == nil || !strings.Contains(err.Error(), tt.reason) || strings.Contains(err.Error(), "<nil>") {
 			t.Errorf("%s: gave %v, want it refused naming %q", name, err, tt.reason)
 		}
 	}

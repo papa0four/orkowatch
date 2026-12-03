@@ -509,8 +509,11 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 	dec.DisallowUnknownFields()
 
 	var head header
-	if err := dec.Decode(&head); err != nil || head.Format != keptFormat {
-		return dataset.Facts{}, fmt.Errorf("not kept OSV records of format %d: %v", keptFormat, err)
+	if err := dec.Decode(&head); err != nil {
+		return dataset.Facts{}, fmt.Errorf("not kept OSV records: %w", err)
+	}
+	if head.Format != keptFormat {
+		return dataset.Facts{}, fmt.Errorf("kept OSV records of format %d, where this version of owatch reads %d", head.Format, keptFormat)
 	}
 	if head.Release != rel.name {
 		return dataset.Facts{}, fmt.Errorf("the records are for %s, not this host's release, %s", dataset.Printable(head.Release), rel.name)
