@@ -169,7 +169,8 @@ func (Updates) FetchMaxBytes() int64 { return maxFetched }
 // Origin is the index of host's release's updates repository, which names
 // the updateinfo by its checksum, and then the same index in Fedora's
 // archive, where a release Fedora no longer updates is moved; the archive's
-// standing says so. It is no origin at all for a host the dataset does not
+// standing says the copy came from there, and what is stated of the support
+// of the release says when its updates ended. It is no origin at all for a host the dataset does not
 // apply to, which a fetch refuses.
 func (u Updates) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 	if !u.AppliesTo(host) {
@@ -180,7 +181,7 @@ func (u Updates) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 		URL: repository + n + index,
 		Elsewhere: []dataset.Place{{
 			URL:      archive + n + index,
-			Standing: "Fedora " + n + " is archived and receives no updates",
+			Standing: "fetched from Fedora's archive",
 		}},
 		Index:       &dataset.Index{MaxBytes: maxIndex, Locate: locate},
 		License:     license,

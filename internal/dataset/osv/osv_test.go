@@ -769,6 +769,9 @@ func TestUntrackedReleaseIsNoted(t *testing.T) {
 	if err != nil || !strings.HasPrefix(facts.Note, "advisories alone: ") || !strings.Contains(facts.Note, "https://security-tracker.debian.org/tracker/data/json") {
 		t.Errorf("advisories alone gave %+v, %v", facts, err)
 	}
+	if strings.Contains(facts.Note, "support ended") || !strings.Contains(facts.Note, "and none that is unfixed") {
+		t.Errorf("the note says when the release's support ended, which the system's own lines state: %q", facts.Note)
+	}
 	if facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, tracker, two)), debian11); err != nil || facts.Note != "" {
 		t.Errorf("advisories with a tracker record gave %+v, %v", facts, err)
 	}

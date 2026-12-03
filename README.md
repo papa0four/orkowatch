@@ -776,8 +776,9 @@ the titles of its bug references name, and an update that names none, as many do
 matched by its own identifier, such as `FEDORA-2026-09e76d9a09`. An update's rating,
 Critical, Important, Moderate, or Low, is placed on the scale as Red Hat's ratings are,
 and an update rated None states no severity. A release Fedora has archived is fetched from
-Fedora's archive, and `status` and every report that reads it say the release is
-archived and receives no updates.
+Fedora's archive, and `status` and every report that reads it say it was fetched from
+there; when the release's updates ended is stated with the support of the release, in
+System.
 
 Fedora tracks a vulnerability it has not fixed as a security tracking bug in Red Hat
 Bugzilla, filed against the package's source and the release, or against rawhide for

@@ -147,7 +147,7 @@ func TestUpdatesStatesItself(t *testing.T) {
 	o := u.Origin(f42)
 	want := []dataset.Place{
 		{URL: "https://dl.fedoraproject.org/pub/fedora/linux/updates/42/Everything/x86_64/repodata/repomd.xml"},
-		{URL: "https://dl.fedoraproject.org/pub/archive/fedora/linux/updates/42/Everything/x86_64/repodata/repomd.xml", Standing: "Fedora 42 is archived and receives no updates"},
+		{URL: "https://dl.fedoraproject.org/pub/archive/fedora/linux/updates/42/Everything/x86_64/repodata/repomd.xml", Standing: "fetched from Fedora's archive"},
 	}
 	if !slices.Equal(o.Places(), want) || o.Index == nil || o.Index.MaxBytes != 64<<10 || o.Index.Locate == nil || o.License != "CC BY-SA 4.0" || !strings.Contains(o.Attribution, "Red Hat, Inc. and others") {
 		t.Errorf("origin %+v", o)

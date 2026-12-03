@@ -105,7 +105,7 @@ type Gate struct {
 }
 
 // Place is an address data may be at, and its standing: what holding the data
-// there says of it, as an archive says a release receives no updates, which
+// there says of it, as an archive says a copy was fetched from it, which
 // the manifest of a copy fetched from it records and every report shows. A
 // place with nothing to say has no standing. Pages, when set, is how the data
 // is found in pages there in place of the origin's, as a source that

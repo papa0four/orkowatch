@@ -188,8 +188,7 @@ func Datasets() []Dump {
 			tracked: "DEBIAN-CVE-",
 			untracked: "advisories alone: Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, " +
 				"from which OSV converts a record of each vulnerability, no longer covers this release, so only the " +
-				"vulnerabilities a Debian advisory (DSA, DLA, or DTSA) fixed are listed, and none that is unfixed; " +
-				"https://wiki.debian.org/LTS states when each release's support ended",
+				"vulnerabilities a Debian advisory (DSA, DLA, or DTSA) fixed are listed, and none that is unfixed",
 			marks: map[string]string{
 				"unimportant": `"the problem does not affect the Debian binary package(s)", or it is in ` +
 					`"packages which are not covered by security support"`,

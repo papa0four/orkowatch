@@ -33,12 +33,12 @@ func TestAboutStatesTheStanding(t *testing.T) {
 	if got := p.About(); got != "fedora-updates, Fedora 42, data of 2026-05-27, current" {
 		t.Errorf("with no standing: %q", got)
 	}
-	p.Standing = "Fedora 42 is archived and receives no updates"
-	if got := (Use{Provenance: p}).Lines(); len(got) != 1 || got[0] != "fedora-updates, Fedora 42, data of 2026-05-27, current; Fedora 42 is archived and receives no updates" {
+	p.Standing = "fetched from Fedora's archive"
+	if got := (Use{Provenance: p}).Lines(); len(got) != 1 || got[0] != "fedora-updates, Fedora 42, data of 2026-05-27, current; fetched from Fedora's archive" {
 		t.Errorf("with a standing: %q", got)
 	}
 	asJSON, err := json.Marshal(p)
-	if err != nil || !strings.Contains(string(asJSON), `"source":"https://archive.example/f42","standing":"Fedora 42 is archived and receives no updates"`) {
+	if err != nil || !strings.Contains(string(asJSON), `"source":"https://archive.example/f42","standing":"fetched from Fedora's archive"`) {
 		t.Errorf("JSON %s, %v", asJSON, err)
 	}
 	m := Manifest{Source: p.Source, Standing: p.Standing}
@@ -81,7 +81,7 @@ func TestWriteText(t *testing.T) {
 		{Provenance: Provenance{ID: "kev", State: StateCurrent, Source: "https://data.example/kev", DataDate: "2026-11-20", Version: "2026.11.20",
 			Fetched: "2026-11-22T11:00:00Z", License: "CC0 1.0", Attribution: "CISA"}, Size: 3 << 20},
 		{Provenance: Provenance{ID: "epss", State: StateNotHeld}},
-		{Provenance: Provenance{ID: "fedora", State: StateCurrent, Source: "https://archive.example/f42", Standing: "Fedora 42 is archived and receives no updates",
+		{Provenance: Provenance{ID: "fedora", State: StateCurrent, Source: "https://archive.example/f42", Standing: "fetched from Fedora's archive",
 			DataDate: "2026-05-27", Version: "Fedora 42", Fetched: "2026-11-22T11:00:00Z", License: "CC BY-SA 4.0", Attribution: "Fedora"}, Size: 1 << 20},
 		{Provenance: Provenance{ID: "bad", State: StateUnusable}, Reason: "checksum", Attention: "the import failed"},
 		{Provenance: Provenance{ID: "old", State: StateNotApplicable}, Size: 512},
@@ -98,7 +98,7 @@ kev         current: data of 2026-11-20, version 2026.11.20, fetched 2026-11-22T
 epss        not held
 fedora      current: data of 2026-05-27, version Fedora 42, fetched 2026-11-22T11:00:00Z, 1.0 MiB
             source https://archive.example/f42
-            standing Fedora 42 is archived and receives no updates
+            standing fetched from Fedora's archive
             license CC BY-SA 4.0; Fedora
 bad         unusable: checksum
             needs attention: the import failed

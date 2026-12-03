@@ -105,7 +105,7 @@ func TestManifestRoundTrip(t *testing.T) {
 	// A manifest of a copy fetched from a place with a standing keeps it,
 	// in the same format as one without.
 	archived := goodManifest()
-	archived.Standing = "Fedora 42 is archived and receives no updates"
+	archived.Standing = "fetched from Fedora's archive"
 	buf.Reset()
 	if err := archived.Encode(&buf); err != nil {
 		t.Fatal(err)
