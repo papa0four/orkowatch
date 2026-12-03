@@ -374,18 +374,29 @@ func TestFixNamedWithReleaseStream(t *testing.T) {
 	apart := record("SUSE-SU-3", []string{"CVE-2026-92"}, "kernel-default")
 	apart.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-105", false, vulnrecord.Carried),
 		affected("SUSE:Server 15 SP6-LTSS", "6.4-106", true, vulnrecord.Subscription)}
-	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "kernel-default", Version: "6.4-90", Manager: "rpm"}}, both, alone, apart)
+	product := record("SUSE-SU-4", []string{"CVE-2026-93"}, "kernel-default")
+	product.Affected = []vulnrecord.Affected{affected("SUSE:Live Patching 15 SP6", "6.4-107", true, vulnrecord.Unstated),
+		affected("SUSE:Server 15 SP6-LTSS", "6.4-107", true, vulnrecord.Subscription)}
+	own := record("SUSE-SU-5", []string{"CVE-2026-93"}, "kernel-default")
+	own.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-107", false, vulnrecord.Carried)}
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "kernel-default", Version: "6.4-90", Manager: "rpm"}}, both, alone, apart, product, own)
 	if len(v.Packages) != 1 {
 		t.Fatalf("matched %+v", v.Packages)
 	}
 	got := map[string]string{}
 	for _, found := range v.Packages[0].Vulnerabilities {
-		got[found.ID] = found.FixText() + " | " + found.Advisories[0].FixedText()
+		texts := []string{found.Status, found.FixText()}
+		for _, a := range found.Advisories {
+			texts = append(texts, a.FixedText())
+		}
+		got[found.ID] = strings.Join(texts, " | ")
 	}
 	want := map[string]string{
-		"CVE-2026-90": "fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription) | fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription)",
-		"CVE-2026-91": "fixed in 6.4-104 | fixed in 6.4-104",
-		"CVE-2026-92": "fixed in 6.4-105 | fixed in 6.4-105; 6.4-106 for SUSE:Server 15 SP6-LTSS (a subscription)",
+		"CVE-2026-90": "fix available | fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription) | fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription)",
+		"CVE-2026-91": "fix available | fixed in 6.4-104 | fixed in 6.4-104",
+		"CVE-2026-92": "fix available | fixed in 6.4-105 | fixed in 6.4-105; 6.4-106 for SUSE:Server 15 SP6-LTSS (a subscription)",
+		"CVE-2026-93": "fix available | fixed in 6.4-107 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription), SUSE:Live Patching 15 SP6 (terms not stated by its vendor) | " +
+			"fixed in 6.4-107 for SUSE:Server 15 SP6-LTSS (a subscription), SUSE:Live Patching 15 SP6 (terms not stated by its vendor) | fixed in 6.4-107 for openSUSE:Leap 15.6",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("named\n%v\nwant\n%v", got, want)
@@ -444,7 +455,8 @@ func TestMatchModuleBuildByTerms(t *testing.T) {
 // A record whose source publishes each fix for a product of the release,
 // which a host may not have, gives each product with its fixed versions, and
 // the vulnerability's fix is shown with the products it is published for, in
-// the text and the JSON; a record whose source names no product gives none.
+// the text and the JSON; a record whose source names no product, at a
+// version no product publishes, gives none.
 func TestFixNamedByProduct(t *testing.T) {
 	byProduct := func(eco, fixed string) vulnrecord.Affected {
 		return vulnrecord.Affected{Package: "openssl", Ecosystem: eco, ByProduct: true, Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
@@ -453,7 +465,7 @@ func TestFixNamedByProduct(t *testing.T) {
 	ltss.Affected = []vulnrecord.Affected{byProduct("SUSE:Server 15 SP6-LTSS", "1.2-1"), byProduct("SUSE:Server for SAP Applications 15 SP6", "1.2-1")}
 	later := record("SUSE-SU-2", []string{"CVE-2026-60"}, "openssl")
 	later.Affected = []vulnrecord.Affected{byProduct("SUSE:Module for Basesystem 15 SP6", "1.3-1")}
-	plain := record("OTHER-1", []string{"CVE-2026-60"}, "openssl", events("introduced", "0", "fixed", "1.3-1"))
+	plain := record("OTHER-1", []string{"CVE-2026-60"}, "openssl", events("introduced", "0", "fixed", "1.4-1"))
 	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}, ltss, later, plain)
 	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
 		t.Fatalf("matched %+v", v.Packages)
@@ -473,7 +485,7 @@ func TestFixNamedByProduct(t *testing.T) {
 		}
 	}
 	for i, want := range []string{"fixed in 1.2-1 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6",
-		"fixed in 1.3-1 for SUSE:Module for Basesystem 15 SP6", "fixed in 1.3-1"} {
+		"fixed in 1.3-1 for SUSE:Module for Basesystem 15 SP6", "fixed in 1.4-1"} {
 		if got := found.Advisories[i].FixedText(); got != want {
 			t.Errorf("%s: %q, want %q", found.Advisories[i].ID, got, want)
 		}

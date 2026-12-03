@@ -225,22 +225,25 @@ func (a *Advisory) addProduct(product string, fixed []string, needs string) {
 
 // shown is advisories as every view shows them: each with the release's own
 // streams it was noted with kept only for the versions a product of the
-// release publishes as well, so a fix the release carries is named with the
-// release beside the product that also publishes it, and a fix no product
-// publishes names neither.
+// release publishes as well, in that record or another of the same
+// vulnerability, so a fix the release carries is named with the release
+// beside the product that also publishes it, whichever record names each, and
+// a fix no product publishes names neither.
 func shown(advisories []Advisory) []Advisory {
+	var named []string
+	for _, a := range advisories {
+		for _, p := range a.Products {
+			if !slices.Contains(a.releaseOwn, p.Product) {
+				named = appendNew(named, p.Fixed...)
+			}
+		}
+	}
 	out := make([]Advisory, len(advisories))
 	for i, a := range advisories {
 		out[i] = a
 		out[i].releaseOwn = nil
 		if len(a.releaseOwn) == 0 {
 			continue
-		}
-		var named []string
-		for _, p := range a.Products {
-			if !slices.Contains(a.releaseOwn, p.Product) {
-				named = append(named, p.Fixed...)
-			}
 		}
 		out[i].Products = nil
 		for _, p := range a.Products {

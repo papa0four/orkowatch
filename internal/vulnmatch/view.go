@@ -244,7 +244,7 @@ func (a Advisory) FixedText() string {
 	parts := make([]string, 0, len(a.Fixed))
 	for _, version := range a.Fixed {
 		part := version
-		if products := productsFixedIn(a, version); len(products) > 0 {
+		if products := namesByNeed(productsFixedIn(a, version)); len(products) > 0 {
 			part += " for " + strings.Join(products, ", ")
 		}
 		parts = append(parts, part)
@@ -252,32 +252,52 @@ func (a Advisory) FixedText() string {
 	return "fixed in " + strings.Join(parts, "; ")
 }
 
-// FixedFor is the products found's fix is published for, each once, in the
-// order of its records, or none where no record names a product, so a view
-// never states a fix as the host's to install that only a product it may not
-// have carries.
+// FixedFor is the products found's fix is published for, each once, those
+// the release's repositories carry first, or none where no record names a
+// product, so a view never states a fix as the host's to install that only a
+// product it may not have carries.
 func (found Vulnerability) FixedFor() []string {
-	var products []string
+	var products []ProductFix
 	for _, a := range found.Advisories {
-		for _, p := range productsFixedIn(a, found.Fixed) {
-			if !slices.Contains(products, p) {
-				products = append(products, p)
-			}
+		products = append(products, productsFixedIn(a, found.Fixed)...)
+	}
+	return namesByNeed(products)
+}
+
+// productsFixedIn is the products a publishes version for, in its order.
+func productsFixedIn(a Advisory, version string) []ProductFix {
+	var products []ProductFix
+	for _, p := range a.Products {
+		if slices.Contains(p.Fixed, version) {
+			products = append(products, p)
 		}
 	}
 	return products
 }
 
-// productsFixedIn is the products a publishes version for, in its order, each
-// with what a fix there needs where it needs anything.
-func productsFixedIn(a Advisory, version string) []string {
-	var products []string
-	for _, p := range a.Products {
-		if slices.Contains(p.Fixed, version) {
-			products = append(products, p.named())
-		}
+// namesByNeed names products, each once, those whose fix needs nothing
+// first, then those whose fix needs a subscription, then those whose terms
+// are not stated, each group in the order given, so a fix the release
+// carries is named ahead of the products a host may not have.
+func namesByNeed(products []ProductFix) []string {
+	slices.SortStableFunc(products, func(a, b ProductFix) int { return a.needRank() - b.needRank() })
+	var names []string
+	for _, p := range products {
+		names = appendNew(names, p.named())
 	}
-	return products
+	return names
+}
+
+// needRank is where namesByNeed places p: by what a fix there needs, read
+// from Needs so a report read back is ordered as it was written.
+func (p ProductFix) needRank() int {
+	switch p.Needs {
+	case "":
+		return 0
+	case needsUnstated:
+		return 2
+	}
+	return 1
 }
 
 // named is p's product as every view names it, with what a fix there needs
