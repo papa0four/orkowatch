@@ -172,12 +172,14 @@ kernel, how many packages install another (`system.kernels_not_running`) with ea
 them, and the newest above the running one as awaiting a restart. They close System
 with the support of the host's release (`system.support`): the release, then each phase
 of its support under the product's own name for it (`phases[].name`), the date it ends
-(`ends`), whether it had ended when the run read it (`ended`), and where the date is
-from (`source`): the distribution's own record where it gives one, with endoflife.date's
-date beside it where the two differ (`endoflife_date`), on SUSE Linux Enterprise Server
-and openSUSE Leap the end of life the host's own product file states
-(`additional_info.ProductEndOfLife`, from `/etc/products.d/baseproduct`), and otherwise endoflife.date's as
-an estimate with the vendor's page (`vendor_page`). When nothing is stated, as with the
+(`ends`), whether it had ended when the run read it (`ended`), and the record the date is
+from (`source`). A date is the vendor's own where its record gives one, shown as
+`(from Ubuntu)` (`by`), with the estimate beside it where the two differ
+(`endoflife_date`); on SUSE Linux Enterprise Server and openSUSE Leap the end of life the
+host's own product file states (`additional_info.ProductEndOfLife`, from
+`/etc/products.d/baseproduct`); and otherwise an estimate (`estimate`), shown as
+`(estimate)`: endoflife.date's date, a record its community keeps, not the vendor. The
+vendor's lifecycle page (`vendor_page`) follows the phases when any date is an estimate. When nothing is stated, as with the
 `lifecycle` dataset not held or a release it does not name, `not_stated` says why.
 `owatch security audit` states the same of the host its report names
 (`system_info.support`). On Debian and Ubuntu

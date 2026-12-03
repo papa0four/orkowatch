@@ -48,13 +48,15 @@ const (
 type Vendor struct{}
 
 // vendor is one distribution's record: the distribution's name, what a
-// report calls the record as the source of a date, whether what it says of
+// report calls the record as the source of a date, and the vendor as what
+// gives it, whether what it says of
 // a release is the release's state there, the address of the record, which ends in the host's release where each release has its own,
 // the terms it comes under, and how its releases are read from it, with the
 // date the record gives itself where it gives one.
 type vendor struct {
 	name        string
 	source      string
+	by          string
 	states      bool
 	url         string
 	byRelease   bool
@@ -89,23 +91,23 @@ const distroInfo = "distro-info-data, https://salsa.debian.org/debian/distro-inf
 // platform its fingerprint states. A release is named in it by the numbers
 // of the host's version that name it in endoflife.date's record.
 var vendors = map[string]vendor{
-	"alpine": {name: "Alpine", source: "Alpine's list of releases", url: "https://alpinelinux.org/releases.json",
+	"alpine": {name: "Alpine", source: "Alpine's list of releases", by: "Alpine", url: "https://alpinelinux.org/releases.json",
 		license:     "No license stated by Alpine Linux with its list of releases",
 		attribution: "Alpine Linux's list of releases, https://alpinelinux.org/releases/",
 		read:        alpineBranches},
-	"debian": {name: "Debian", source: "Debian's distro-info-data", url: "https://salsa.debian.org/debian/distro-info-data/-/raw/main/debian.csv",
+	"debian": {name: "Debian", source: "Debian's distro-info-data", by: "Debian", url: "https://salsa.debian.org/debian/distro-info-data/-/raw/main/debian.csv",
 		license: "ISC", attribution: distroInfo,
 		read: columns("version,codename,series,created,release,eol,eol-lts,eol-elts",
 			map[string]int{"eol": active, "eol-lts": security, "eol-elts": extended})},
-	"fedora": {name: "Fedora", source: "Fedora's Bodhi", states: true, url: "https://bodhi.fedoraproject.org/releases/F", byRelease: true,
+	"fedora": {name: "Fedora", source: "Fedora's Bodhi", by: "Fedora", states: true, url: "https://bodhi.fedoraproject.org/releases/F", byRelease: true,
 		license:     "No license stated by Fedora with Bodhi's record of a release",
 		attribution: "Fedora's Bodhi, https://bodhi.fedoraproject.org",
 		read:        bodhiRelease},
-	"redhat": {name: redHatProduct, source: "Red Hat's product life cycle data", url: "https://access.redhat.com/product-life-cycles/api/v1/products?name=Red%20Hat%20Enterprise%20Linux",
+	"redhat": {name: redHatProduct, source: "Red Hat's product life cycle data", by: "Red Hat", url: "https://access.redhat.com/product-life-cycles/api/v1/products?name=Red%20Hat%20Enterprise%20Linux",
 		license:     "No license stated by Red Hat with its product life cycle data",
 		attribution: "Red Hat's product life cycles, https://access.redhat.com/product-life-cycles",
 		read:        redHatVersions},
-	"ubuntu": {name: "Ubuntu", source: "Ubuntu's distro-info-data", url: "https://salsa.debian.org/debian/distro-info-data/-/raw/main/ubuntu.csv",
+	"ubuntu": {name: "Ubuntu", source: "Ubuntu's distro-info-data", by: "Ubuntu", url: "https://salsa.debian.org/debian/distro-info-data/-/raw/main/ubuntu.csv",
 		license: "ISC", attribution: distroInfo,
 		read: columns("version,codename,series,created,release,eol,eol-server,eol-esm,eol-legacy",
 			map[string]int{"eol": security, "eol-esm": extended, "eol-legacy": beyond})},

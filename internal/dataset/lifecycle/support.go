@@ -28,8 +28,9 @@ const (
 // product gives no label.
 var fields = [phases]string{"eoasFrom", "eolFrom", "eoesFrom"}
 
-// estimate is the source of a date no vendor's own record gives.
-const estimate = "an estimate from endoflife.date"
+// estimate is the source of a date no vendor's own record gives, which a
+// statement holds as an estimate.
+const estimate = "endoflife.date"
 
 // Release is a host's release as endoflife.date's record states it: its
 // name, the vendor's page of its releases, and each phase of its support
@@ -106,7 +107,7 @@ func (Vendor) Read(data io.Reader, host *osfingerprint.OSInfo) (VendorRelease, d
 }
 
 // hostProduct is what a report calls the file of a host's installed product
-// as the source of a date.
+// as the source of a date, and as what gives it.
 const hostProduct = "this host's product file"
 
 // HostStates is host's release as the host itself states it: the end of its
@@ -121,7 +122,7 @@ func HostStates(host *osfingerprint.OSInfo) (VendorRelease, bool) {
 	if _, err := time.Parse(day, end); err != nil {
 		return VendorRelease{}, false
 	}
-	own := VendorRelease{vendor: vendor{source: hostProduct}, named: true}
+	own := VendorRelease{vendor: vendor{source: hostProduct, by: hostProduct}, named: true}
 	own.stated.ends[security] = end
 	return own, true
 }
@@ -130,7 +131,7 @@ func HostStates(host *osfingerprint.OSInfo) (VendorRelease, bool) {
 // release at now: each phase endoflife.date's record dates, under the
 // product's name for it, with the vendor's own date where its record gives
 // one, and endoflife.date's beside it where they differ, or endoflife.date's
-// as an estimate that names the vendor's page; then the phases the vendor
+// as an estimate, with the vendor's page; then the phases the vendor
 // alone dates. A release endoflife.date's record does not name has nothing
 // stated, and why.
 func Statement(rel Release, own VendorRelease, now time.Time) osfingerprint.Support {
@@ -142,17 +143,13 @@ func Statement(rel Release, own VendorRelease, now time.Time) osfingerprint.Supp
 		support.State = dataset.Printable(own.stated.note) + " in " + own.vendor.source
 	}
 	today := now.UTC().Format(day)
-	guessed := estimate
-	if rel.page != "" {
-		guessed += "; the vendor's page is " + rel.page
-	}
 	for at, of := range rel.phases {
 		if of.ends == "" {
 			continue
 		}
-		p := osfingerprint.Phase{Name: of.label, Ends: of.ends, Source: guessed}
+		p := osfingerprint.Phase{Name: of.label, Ends: of.ends, Source: estimate, Estimate: true}
 		if theirs := own.stated.ends[at]; theirs != "" {
-			p.Ends, p.Source = theirs, own.vendor.source
+			p.Ends, p.Source, p.By, p.Estimate = theirs, own.vendor.source, own.vendor.by, false
 			if theirs != of.ends {
 				p.EndOfLifeDate = of.ends
 			}
@@ -161,7 +158,7 @@ func Statement(rel Release, own VendorRelease, now time.Time) osfingerprint.Supp
 		support.Phases = append(support.Phases, p)
 	}
 	for _, f := range own.stated.further {
-		support.Phases = append(support.Phases, osfingerprint.Phase{Name: f.name, Ends: f.ends, Ended: f.ends <= today, Source: own.vendor.source})
+		support.Phases = append(support.Phases, osfingerprint.Phase{Name: f.name, Ends: f.ends, Ended: f.ends <= today, Source: own.vendor.source, By: own.vendor.by})
 	}
 	return support
 }

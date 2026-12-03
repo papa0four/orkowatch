@@ -105,13 +105,16 @@ type (
 
 	// Phase is a phase of a release's support: its name in the product's
 	// own words, the date it ends, whether it had ended when the run read
-	// it, where the date is from, and endoflife.date's date where the
+	// it, the record the date is from, whether it is an estimate, the vendor
+	// that gives it where it is not, and endoflife.date's date where the
 	// vendor's own differs from it.
 	Phase struct {
 		Name          string `json:"name" yaml:"name"`
 		Ends          string `json:"ends" yaml:"ends"`
 		Ended         bool   `json:"ended" yaml:"ended"`
 		Source        string `json:"source" yaml:"source"`
+		Estimate      bool   `json:"estimate" yaml:"estimate"`
+		By            string `json:"by,omitempty" yaml:"by,omitempty"`
 		EndOfLifeDate string `json:"endoflife_date,omitempty" yaml:"endoflife_date,omitempty"`
 	}
 
@@ -328,7 +331,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 	for _, key := range keys {
 		lines = append(lines, Line{key, v.AdditionalInfo[key]})
 	}
-	lines = append(lines, v.Support.Lines("Release", "Release support")...)
+	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
 
 	for _, l := range lines {
 		if err := writeLine(w, l.Label, l.Value); err != nil {
@@ -379,9 +382,11 @@ func (v SystemView) Host() *OSInfo {
 // Lines are what a report of the system says of the support of its release:
 // the release under the label release, with the state its vendor's record
 // gives it, then a line each phase under the phase's own name, saying when it
-// ended or ends and where the date is from; or, under the label support, why
-// nothing is stated. A system whose support was not asked has none.
-func (s *Support) Lines(release, support string) []Line {
+// ended or ends and whether the date is an estimate or whose it is, then,
+// under the label page, the vendor's page where any date is an estimate; or,
+// under the label support, why nothing is stated. A system whose support was
+// not asked has none.
+func (s *Support) Lines(release, support, page string) []Line {
 	switch {
 	case s == nil:
 		return nil
@@ -393,21 +398,30 @@ func (s *Support) Lines(release, support string) []Line {
 		named += ", " + s.State
 	}
 	lines := []Line{{release, named}}
+	estimated := false
 	for _, p := range s.Phases {
 		lines = append(lines, Line{p.Name, p.Text()})
+		estimated = estimated || p.Estimate
+	}
+	if estimated && s.VendorPage != "" {
+		lines = append(lines, Line{page, s.VendorPage})
 	}
 	return lines
 }
 
-// Text is when the phase ended or ends and where the date is from, with
-// endoflife.date's date where the vendor's own differs from it.
+// Text is when the phase ended or ends, and that the date is an estimate or
+// which vendor gives it, with the estimate where the vendor's date differs
+// from it.
 func (p Phase) Text() string {
-	when, from := "ends ", p.Source
+	when, from := "ends ", "estimate"
 	if p.Ended {
 		when = "ended "
 	}
+	if !p.Estimate {
+		from = "from " + p.By
+	}
 	if p.EndOfLifeDate != "" {
-		from += "; endoflife.date states " + p.EndOfLifeDate
+		from += "; estimate was " + p.EndOfLifeDate
 	}
 	return when + p.Ends + " (" + from + ")"
 }

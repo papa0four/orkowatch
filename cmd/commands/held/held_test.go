@@ -408,7 +408,7 @@ func TestSupportIsStatedFromWhatIsHeld(t *testing.T) {
 
 	datasettest.Put(t, s.Root(), releases, record(t, "debian.json"), now.Add(-time.Hour), nil)
 	estimated := run.Support(context.Background(), debian)
-	if estimated.Release != "Debian 12 (Bookworm)" || len(estimated.Phases) != 3 || !strings.HasPrefix(estimated.Phases[0].Source, "an estimate from endoflife.date") ||
+	if estimated.Release != "Debian 12 (Bookworm)" || len(estimated.Phases) != 3 || !estimated.Phases[0].Estimate ||
 		len(estimated.Datasets) != 3 || !strings.HasPrefix(estimated.Datasets[0], "lifecycle, 1.2.1, ") ||
 		estimated.Datasets[2] != "not read: lifecycle-vendor is not held; fetch it with owatch data refresh, or install it with owatch data import" {
 		t.Errorf("with endoflife.date's record alone: %+v", estimated)
@@ -416,13 +416,13 @@ func TestSupportIsStatedFromWhatIsHeld(t *testing.T) {
 
 	datasettest.Put(t, s.Root(), vendor, record(t, filepath.Join("vendor", "debian.csv")), now.Add(-time.Hour), nil)
 	stated := run.Support(context.Background(), debian)
-	if len(stated.Phases) != 3 || stated.Phases[0] != (osfingerprint.Phase{Name: "Debian Security Support", Ends: "2026-07-11", Ended: true, Source: "Debian's distro-info-data"}) ||
+	if len(stated.Phases) != 3 || stated.Phases[0] != (osfingerprint.Phase{Name: "Debian Security Support", Ends: "2026-07-11", Ended: true, Source: "Debian's distro-info-data", By: "Debian"}) ||
 		stated.Phases[1].Ended || len(stated.Datasets) != 4 || !strings.HasPrefix(stated.Datasets[2], "lifecycle-vendor, Debian 12, ") {
 		t.Errorf("with both records: %+v", stated)
 	}
 
 	datasettest.Put(t, s.Root(), vendor, record(t, filepath.Join("vendor", "ubuntu.csv")), now.Add(-time.Hour), nil)
-	if other := run.Support(context.Background(), debian); len(other.Phases) != 3 || !strings.HasPrefix(other.Phases[0].Source, "an estimate") ||
+	if other := run.Support(context.Background(), debian); len(other.Phases) != 3 || !other.Phases[0].Estimate ||
 		!strings.HasPrefix(other.Datasets[2], "not read: lifecycle-vendor cannot be used: ") {
 		t.Errorf("with another vendor's record held: %+v", other)
 	}
@@ -431,7 +431,7 @@ func TestSupportIsStatedFromWhatIsHeld(t *testing.T) {
 		AdditionalInfo: map[string]string{osfingerprint.ProductEndOfLife: "2027-11-30"}}
 	datasettest.Put(t, s.Root(), releases, record(t, "opensuse.json"), now.Add(-time.Hour), nil)
 	if own := run.Support(context.Background(), leap); len(own.Phases) != 1 ||
-		own.Phases[0] != (osfingerprint.Phase{Name: "End of Life", Ends: "2027-11-30", Source: "this host's product file", EndOfLifeDate: "2027-10-31"}) || len(own.Datasets) != 2 {
+		own.Phases[0] != (osfingerprint.Phase{Name: "End of Life", Ends: "2027-11-30", Source: "this host's product file", By: "this host's product file", EndOfLifeDate: "2027-10-31"}) || len(own.Datasets) != 2 {
 		t.Errorf("for a host whose product states its end: %+v", own)
 	}
 	datasettest.Put(t, s.Root(), releases, record(t, "debian.json"), now.Add(-time.Hour), nil)

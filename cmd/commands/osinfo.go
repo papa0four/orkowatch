@@ -25,13 +25,16 @@ record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,
 Red Hat Enterprise Linux, and Ubuntu, the distribution's own record
 (lifecycle-vendor), both of which owatch data refresh fetches: the release,
 then each phase of its support under the product's own name for it, with the
-date it ended or ends as of the run and where the date is from. A date is the
-distribution's own where its record gives one, with endoflife.date's beside it
-where the two differ, and otherwise endoflife.date's, stated as an estimate
-with the vendor's page. A SUSE Linux Enterprise Server or openSUSE Leap host
-states the end of its own product's life (ProductEndOfLife), read from
-/etc/products.d/baseproduct, which is stated in the same way. No line calls a release supported or not, since what
-each phase gives is the product's own. A release the record does not name, a
+date it ended or ends as of the run. A date the distribution's own record gives
+is marked with the vendor, as (from Ubuntu), with the estimate beside it where
+the two differ. Otherwise the date is marked (estimate): it is endoflife.date's,
+a record kept by its community and not by the vendor, and the vendor's
+lifecycle page follows the phases to confirm it. A SUSE Linux Enterprise
+Server or openSUSE Leap host states the end of its own product's life
+(ProductEndOfLife), read from /etc/products.d/baseproduct, which is marked
+(from this host's product file). JSON and YAML name each date's record in
+full. No line calls a release supported or not, since what each phase gives
+is the product's own. A release the record does not name, a
 record not held, and a system no record names are each said, with why.
 
 The system is then matched against the host's dataset, which owatch data

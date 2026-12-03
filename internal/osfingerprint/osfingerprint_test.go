@@ -272,13 +272,14 @@ func TestSystemStatesTheSupportOfItsRelease(t *testing.T) {
 
 	host.Support = &Support{Release: "Fedora Linux 42 (Adams)", State: "archived in Fedora's Bodhi", VendorPage: "https://vendor.example", Datasets: []string{"lifecycle, 1.2.1"},
 		Phases: []Phase{
-			{Name: "Security Support", Ends: "2026-05-27", Ended: true, Source: "Fedora's Bodhi", EndOfLifeDate: "2026-05-28"},
-			{Name: "Later", Ends: "2030-01-01", Source: "an estimate from endoflife.date"},
+			{Name: "Security Support", Ends: "2026-05-27", Ended: true, Source: "Fedora's Bodhi", By: "Fedora", EndOfLifeDate: "2026-05-28"},
+			{Name: "Later", Ends: "2030-01-01", Source: "endoflife.date", Estimate: true},
 		}}
 	want := "DistroFamily: debian\n" +
 		"Release: Fedora Linux 42 (Adams), archived in Fedora's Bodhi\n" +
-		"Security Support: ended 2026-05-27 (Fedora's Bodhi; endoflife.date states 2026-05-28)\n" +
-		"Later: ends 2030-01-01 (an estimate from endoflife.date)\n"
+		"Security Support: ended 2026-05-27 (from Fedora; estimate was 2026-05-28)\n" +
+		"Later: ends 2030-01-01 (estimate)\n" +
+		"Vendor's lifecycle page: https://vendor.example\n"
 	if got := text(); !strings.HasSuffix(got, want) {
 		t.Errorf("the system reads:\n%s\nand should close with:\n%s", got, want)
 	}
@@ -288,13 +289,18 @@ func TestSystemStatesTheSupportOfItsRelease(t *testing.T) {
 	}
 	for _, part := range []string{
 		`"support":{"release":"Fedora Linux 42 (Adams)","state":"archived in Fedora's Bodhi","vendor_page":"https://vendor.example","phases":[`,
-		`{"name":"Security Support","ends":"2026-05-27","ended":true,"source":"Fedora's Bodhi","endoflife_date":"2026-05-28"}`,
-		`{"name":"Later","ends":"2030-01-01","ended":false,"source":"an estimate from endoflife.date"}`,
+		`{"name":"Security Support","ends":"2026-05-27","ended":true,"source":"Fedora's Bodhi","estimate":false,"by":"Fedora","endoflife_date":"2026-05-28"}`,
+		`{"name":"Later","ends":"2030-01-01","ended":false,"source":"endoflife.date","estimate":true}`,
 		`"datasets":["lifecycle, 1.2.1"]`,
 	} {
 		if !strings.Contains(string(encoded), part) {
 			t.Errorf("the system as JSON lacks %s:\n%s", part, encoded)
 		}
+	}
+
+	host.Support.Phases[1].Estimate, host.Support.Phases[1].By = false, "Fedora"
+	if got := text(); strings.Contains(got, "Vendor's lifecycle page") {
+		t.Errorf("with no date an estimate the vendor's page is still stated:\n%s", got)
 	}
 
 	host.Support = &Support{NotStated: "lifecycle is not held"}

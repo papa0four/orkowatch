@@ -32,7 +32,7 @@ func stating(t *testing.T, host *osfingerprint.OSInfo, product, vendorFile, at s
 	}
 	support := Statement(rel, own, now.Add(13*time.Hour))
 	var lines []string
-	for _, l := range support.Lines("Release", "Release support") {
+	for _, l := range support.Lines("Release", "Release support", "Vendor's lifecycle page") {
 		lines = append(lines, l.Label+": "+l.Value)
 	}
 	return lines
@@ -54,61 +54,67 @@ func TestTheSupportOfAReleaseIsStatedFromBothRecords(t *testing.T) {
 	}{
 		"Debian, every date its vendor's": {linuxHost("debian", "12.15"), "debian", "debian.csv", []string{
 			"Release: Debian 12 (Bookworm)",
-			"Debian Security Support: ended 2026-07-11 (Debian's distro-info-data)",
-			"Debian LTS: ends 2028-06-30 (Debian's distro-info-data)",
-			"ELTS: ends 2033-06-30 (Debian's distro-info-data)",
+			"Debian Security Support: ended 2026-07-11 (from Debian)",
+			"Debian LTS: ends 2028-06-30 (from Debian)",
+			"ELTS: ends 2033-06-30 (from Debian)",
 		}},
 		"Debian, its vendor's record not read": {linuxHost("debian", "12.15"), "debian", "", []string{
 			"Release: Debian 12 (Bookworm)",
-			"Debian Security Support: ended 2026-07-11 (an estimate from endoflife.date; the vendor's page is https://wiki.debian.org/DebianReleases)",
-			"Debian LTS: ends 2028-06-30 (an estimate from endoflife.date; the vendor's page is https://wiki.debian.org/DebianReleases)",
-			"ELTS: ends 2033-06-30 (an estimate from endoflife.date; the vendor's page is https://wiki.debian.org/DebianReleases)",
+			"Debian Security Support: ended 2026-07-11 (estimate)",
+			"Debian LTS: ends 2028-06-30 (estimate)",
+			"ELTS: ends 2033-06-30 (estimate)",
+			"Vendor's lifecycle page: https://wiki.debian.org/DebianReleases",
 		}},
 		"Ubuntu, a date that differs, one its vendor does not give, and one more": {linuxHost("ubuntu", "20.04"), "ubuntu", "ubuntu.csv", []string{
 			"Release: Ubuntu 20.04 'Focal Fossa' (LTS)",
-			"Hardware & Maintenance: ended 2022-10-01 (an estimate from endoflife.date; the vendor's page is https://ubuntu.com/project/docs/release-team/list-of-releases/)",
-			"Maintenance & Security Support: ended 2025-05-29 (Ubuntu's distro-info-data; endoflife.date states 2025-05-31)",
-			"Expanded Security Maintenance: ends 2030-04-23 (Ubuntu's distro-info-data)",
-			"eol-legacy: ends 2035-04-26 (Ubuntu's distro-info-data)",
+			"Hardware & Maintenance: ended 2022-10-01 (estimate)",
+			"Maintenance & Security Support: ended 2025-05-29 (from Ubuntu; estimate was 2025-05-31)",
+			"Expanded Security Maintenance: ends 2030-04-23 (from Ubuntu)",
+			"eol-legacy: ends 2035-04-26 (from Ubuntu)",
+			"Vendor's lifecycle page: https://ubuntu.com/project/docs/release-team/list-of-releases/",
 		}},
 		"Ubuntu, a release with no later phases": {linuxHost("ubuntu", "25.10"), "ubuntu", "ubuntu.csv", []string{
 			"Release: Ubuntu 25.10 'Questing Quokka'",
-			"Hardware & Maintenance: ended 2026-07-01 (an estimate from endoflife.date; the vendor's page is https://ubuntu.com/project/docs/release-team/list-of-releases/)",
-			"Maintenance & Security Support: ended 2026-07-09 (Ubuntu's distro-info-data; endoflife.date states 2026-07-01)",
+			"Hardware & Maintenance: ended 2026-07-01 (estimate)",
+			"Maintenance & Security Support: ended 2026-07-09 (from Ubuntu; estimate was 2026-07-01)",
+			"Vendor's lifecycle page: https://ubuntu.com/project/docs/release-team/list-of-releases/",
 		}},
 		"AlmaLinux, whose vendor publishes no record": {linuxHost("almalinux", "9.9"), "almalinux", "", []string{
 			"Release: AlmaLinux OS 9",
-			"Active Support: ends 2027-05-31 (an estimate from endoflife.date; the vendor's page is https://wiki.almalinux.org/release-notes/)",
-			"Security Support: ends 2032-05-31 (an estimate from endoflife.date; the vendor's page is https://wiki.almalinux.org/release-notes/)",
+			"Active Support: ends 2027-05-31 (estimate)",
+			"Security Support: ends 2032-05-31 (estimate)",
+			"Vendor's lifecycle page: https://wiki.almalinux.org/release-notes/",
 		}},
 		"Alpine": {linuxHost("alpine", "3.20.10"), "alpine-linux", "alpine.json", []string{
 			"Release: Alpine Linux 3.20",
-			"Security Support: ended 2026-04-01 (Alpine's list of releases)",
+			"Security Support: ended 2026-04-01 (from Alpine)",
 		}},
 		"Fedora, archived": {linuxHost("fedora", "42"), "fedora", "fedora-42.json", []string{
 			"Release: Fedora Linux 42 (Adams), archived in Fedora's Bodhi",
-			"Security Support: ended 2026-05-27 (Fedora's Bodhi)",
+			"Security Support: ended 2026-05-27 (from Fedora)",
 		}},
 		"Fedora, current": {linuxHost("fedora", "44"), "fedora", "fedora-44.json", []string{
 			"Release: Fedora Linux 44, current in Fedora's Bodhi",
-			"Security Support: ends 2027-06-02 (Fedora's Bodhi)",
+			"Security Support: ends 2027-06-02 (from Fedora)",
 		}},
 		"Red Hat Enterprise Linux": {linuxHost("redhat", "9.7"), "rhel", "redhat.json", []string{
 			"Release: Red Hat Enterprise Linux 9 (Upcoming ELS)",
-			"Full Support: ends 2027-05-31 (Red Hat's product life cycle data)",
-			"Maintenance Support: ends 2032-05-31 (Red Hat's product life cycle data)",
-			"Extended Life Cycle Support: ends 2036-05-31 (Red Hat's product life cycle data)",
+			"Full Support: ends 2027-05-31 (from Red Hat)",
+			"Maintenance Support: ends 2032-05-31 (from Red Hat)",
+			"Extended Life Cycle Support: ends 2036-05-31 (from Red Hat)",
 		}},
 		"Red Hat Enterprise Linux its vendor's record does not name": {linuxHost("redhat", "7.9"), "rhel", "redhat.json", []string{
 			"Release: Red Hat Enterprise Linux 7 (ELS)",
-			"Full Support: ended 2019-08-06 (an estimate from endoflife.date; the vendor's page is https://access.redhat.com/support/policy/updates/errata)",
-			"Maintenance Support: ended 2024-06-30 (an estimate from endoflife.date; the vendor's page is https://access.redhat.com/support/policy/updates/errata)",
-			"Extended Life Cycle Support: ends 2029-05-31 (an estimate from endoflife.date; the vendor's page is https://access.redhat.com/support/policy/updates/errata)",
+			"Full Support: ended 2019-08-06 (estimate)",
+			"Maintenance Support: ended 2024-06-30 (estimate)",
+			"Extended Life Cycle Support: ends 2029-05-31 (estimate)",
+			"Vendor's lifecycle page: https://access.redhat.com/support/policy/updates/errata",
 		}},
 		"Windows Server, whose release names its product": {windowsHost("Microsoft Windows Server 2025 Datacenter", "10.0.26100.9974", "Server", "ServerDatacenter"), "windows-server", "", []string{
 			"Release: Windows Server 2025 (LTSC)",
-			"Active Support: ends 2029-11-13 (an estimate from endoflife.date; the vendor's page is https://learn.microsoft.com/lifecycle/products/?terms=Windows%20Server)",
-			"Security Support: ends 2034-11-14 (an estimate from endoflife.date; the vendor's page is https://learn.microsoft.com/lifecycle/products/?terms=Windows%20Server)",
+			"Active Support: ends 2029-11-13 (estimate)",
+			"Security Support: ends 2034-11-14 (estimate)",
+			"Vendor's lifecycle page: https://learn.microsoft.com/lifecycle/products/?terms=Windows%20Server",
 		}},
 		"a release the record does not name": {linuxHost("debian", "99"), "debian", "debian.csv", []string{
 			"Release support: not stated: endoflife.date's record names no release of this host: the data holds no release 99",
@@ -125,8 +131,8 @@ func TestTheSupportOfAReleaseIsStatedFromBothRecords(t *testing.T) {
 func TestAPhaseEndsOnItsDay(t *testing.T) {
 	debian := linuxHost("debian", "12.15")
 	for at, want := range map[string]string{
-		"2026-07-10": "Debian Security Support: ends 2026-07-11 (Debian's distro-info-data)",
-		"2026-07-11": "Debian Security Support: ended 2026-07-11 (Debian's distro-info-data)",
+		"2026-07-10": "Debian Security Support: ends 2026-07-11 (from Debian)",
+		"2026-07-11": "Debian Security Support: ended 2026-07-11 (from Debian)",
 	} {
 		if got := stating(t, debian, "debian", "debian.csv", at)[1]; got != want {
 			t.Errorf("on %s: %s, want %s", at, got, want)
@@ -135,8 +141,10 @@ func TestAPhaseEndsOnItsDay(t *testing.T) {
 }
 
 // The statement carries each phase apart for a report that is read by a
-// program: its date, whether it has ended, its source, and endoflife.date's
-// date only where the vendor's differs; with the vendor's page.
+// program: its date, whether it has ended, the record it is from, whether it
+// is an estimate, the vendor that gives it where it is not, and
+// endoflife.date's date only where the vendor's differs; with the vendor's
+// page.
 func TestTheStatementCarriesEachPhaseApart(t *testing.T) {
 	host := linuxHost("ubuntu", "20.04")
 	rel, _, err := Releases{}.Read(strings.NewReader(published(t, "ubuntu")), host)
@@ -149,10 +157,10 @@ func TestTheStatementCarriesEachPhaseApart(t *testing.T) {
 	}
 	got := Statement(rel, own, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
 	want := []osfingerprint.Phase{
-		{Name: "Hardware & Maintenance", Ends: "2022-10-01", Ended: true, Source: "an estimate from endoflife.date; the vendor's page is https://ubuntu.com/project/docs/release-team/list-of-releases/"},
-		{Name: "Maintenance & Security Support", Ends: "2025-05-29", Ended: true, Source: "Ubuntu's distro-info-data", EndOfLifeDate: "2025-05-31"},
-		{Name: "Expanded Security Maintenance", Ends: "2030-04-23", Source: "Ubuntu's distro-info-data"},
-		{Name: "eol-legacy", Ends: "2035-04-26", Source: "Ubuntu's distro-info-data"},
+		{Name: "Hardware & Maintenance", Ends: "2022-10-01", Ended: true, Source: "endoflife.date", Estimate: true},
+		{Name: "Maintenance & Security Support", Ends: "2025-05-29", Ended: true, Source: "Ubuntu's distro-info-data", By: "Ubuntu", EndOfLifeDate: "2025-05-31"},
+		{Name: "Expanded Security Maintenance", Ends: "2030-04-23", Source: "Ubuntu's distro-info-data", By: "Ubuntu"},
+		{Name: "eol-legacy", Ends: "2035-04-26", Source: "Ubuntu's distro-info-data", By: "Ubuntu"},
 	}
 	if !slices.Equal(got.Phases, want) || got.VendorPage != "https://ubuntu.com/project/docs/release-team/list-of-releases/" || got.State != "" || got.NotStated != "" {
 		t.Errorf("the statement is %+v", got)
@@ -213,29 +221,31 @@ func TestAHostsOwnProductDatesItsRelease(t *testing.T) {
 		own, _ := HostStates(host)
 		support := Statement(rel, own, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
 		var lines []string
-		for _, l := range support.Lines("Release", "Release support") {
+		for _, l := range support.Lines("Release", "Release support", "Vendor's lifecycle page") {
 			lines = append(lines, l.Label+": "+l.Value)
 		}
 		return lines
 	}
-	const suse, leap = "an estimate from endoflife.date; the vendor's page is https://www.suse.com/lifecycle", "an estimate from endoflife.date; the vendor's page is https://en.opensuse.org/Lifetime"
 	for name, c := range map[string]struct{ got, want []string }{
 		"SUSE Linux Enterprise Server, the dates alike": {stated("sles", "sles", "15.6", "2025-12-31"), []string{
 			"Release: SUSE Linux Enterprise Server 15.6",
-			"General Support: ended 2025-12-31 (this host's product file)",
-			"Long Term Service Pack Support: ends 2028-12-31 (" + suse + ")",
+			"General Support: ended 2025-12-31 (from this host's product file)",
+			"Long Term Service Pack Support: ends 2028-12-31 (estimate)",
+			"Vendor's lifecycle page: https://www.suse.com/lifecycle",
 		}},
 		"openSUSE Leap, the dates apart": {stated("opensuse", "opensuse-leap", "16.0", "2027-11-30"), []string{
 			"Release: openSUSE Leap 16.0",
-			"End of Life: ends 2027-11-30 (this host's product file; endoflife.date states 2027-10-31)",
+			"End of Life: ends 2027-11-30 (from this host's product file; estimate was 2027-10-31)",
 		}},
 		"a host that states none": {stated("opensuse", "opensuse-leap", "16.0", ""), []string{
 			"Release: openSUSE Leap 16.0",
-			"End of Life: ends 2027-10-31 (" + leap + ")",
+			"End of Life: ends 2027-10-31 (estimate)",
+			"Vendor's lifecycle page: https://en.opensuse.org/Lifetime",
 		}},
 		"a host that states what is no date": {stated("opensuse", "opensuse-leap", "16.0", "soon"), []string{
 			"Release: openSUSE Leap 16.0",
-			"End of Life: ends 2027-10-31 (" + leap + ")",
+			"End of Life: ends 2027-10-31 (estimate)",
+			"Vendor's lifecycle page: https://en.opensuse.org/Lifetime",
 		}},
 	} {
 		if !slices.Equal(c.got, c.want) {

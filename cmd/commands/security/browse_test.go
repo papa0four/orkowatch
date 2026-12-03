@@ -388,17 +388,27 @@ func TestSystemTabStatesTheKernelPackages(t *testing.T) {
 }
 
 // The System tab states the support of the release as the text does: the
-// release, then each phase under its own name, or why nothing is stated.
+// release, then each phase under its own name, and the vendor's page when a
+// date is an estimate, or why nothing is stated.
 func TestSystemTabStatesTheSupportOfTheRelease(t *testing.T) {
 	system := osfingerprint.SystemView{OS: "linux", Hostname: "h", PlatformVersion: "12",
 		Support: &osfingerprint.Support{Release: "Debian 12 (Bookworm)", Phases: []osfingerprint.Phase{
-			{Name: "Debian LTS", Ends: "2028-06-30", Source: "Debian's distro-info-data"}}}}
+			{Name: "Debian LTS", Ends: "2028-06-30", Source: "Debian's distro-info-data", By: "Debian"}}}}
 	record := systemTab(system, nil).Records[0]
 	if got := field(record, "release"); got != "Debian 12 (Bookworm)" {
 		t.Errorf("release: %q", got)
 	}
-	if got := field(record, "Debian LTS"); got != "ends 2028-06-30 (Debian's distro-info-data)" {
+	if got := field(record, "Debian LTS"); got != "ends 2028-06-30 (from Debian)" {
 		t.Errorf("Debian LTS: %q", got)
+	}
+	system.Support.VendorPage = "https://wiki.debian.org/DebianReleases"
+	system.Support.Phases = append(system.Support.Phases, osfingerprint.Phase{Name: "ELTS", Ends: "2033-06-30", Source: "endoflife.date", Estimate: true})
+	record = systemTab(system, nil).Records[0]
+	if got := field(record, "ELTS"); got != "ends 2033-06-30 (estimate)" {
+		t.Errorf("ELTS: %q", got)
+	}
+	if got := field(record, "vendor's lifecycle page"); got != "https://wiki.debian.org/DebianReleases" {
+		t.Errorf("vendor's lifecycle page: %q", got)
 	}
 	system.Support = &osfingerprint.Support{NotStated: "lifecycle is not held"}
 	if got := field(systemTab(system, nil).Records[0], "release support"); got != "not stated: lifecycle is not held" {

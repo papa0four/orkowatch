@@ -291,7 +291,7 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	for _, name := range extra {
 		add(name, system.AdditionalInfo[name])
 	}
-	for _, l := range system.Support.Lines("release", "release support") {
+	for _, l := range system.Support.Lines("release", "release support", "vendor's lifecycle page") {
 		add(l.Label, l.Value)
 	}
 	if vulns != nil {
