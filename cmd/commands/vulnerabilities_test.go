@@ -531,6 +531,16 @@ func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	}
 }
 
+// refreshCmdLong is the help of owatch data refresh.
+func refreshCmdLong(t *testing.T) string {
+	t.Helper()
+	refresh, _, err := newDataCmd().Find([]string{"refresh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return refresh.Long
+}
+
 // The help of each command says what it judges, naming the systems from the
 // lists of what matching covers: owatch osinfo the kernels and the build,
 // owatch software the packages alone and where the system is judged, and
@@ -556,7 +566,8 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 			"Before it collects anything, the command checks the datasets it reads",
 			"In the results browser, r refreshes the datasets the system and the packages were matched against",
 		}, "On Windows and macOS the entries are applications"},
-		"owatch data": {newDataCmd().Long, []string{"r in the results browser of owatch osinfo, owatch software, and owatch all, which refreshes through it"}, "browser of owatch software and owatch all"},
+		"owatch data":         {newDataCmd().Long, []string{"r in the results browser of owatch osinfo, owatch software, and owatch all, which refreshes through it"}, "browser of owatch software and owatch all"},
+		"owatch data refresh": {refreshCmdLong(t), []string{"r in the results browser of owatch osinfo, owatch software, and owatch all, which runs its steps"}, "browser of owatch software and owatch all"},
 		"owatch browse": {newBrowseCmd().Long, []string{
 			"On a saved report of owatch osinfo, owatch software, or owatch all that was matched against this host's own dataset and release",
 			"matches again what it holds, the system it names and its saved packages",

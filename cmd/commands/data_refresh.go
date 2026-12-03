@@ -67,8 +67,8 @@ func (d *dataCmd) refreshCmd() *cobra.Command {
 		Short: "Fetch the datasets this host needs, over HTTPS",
 		Long: `Fetch the datasets that apply to this host into the account's store, each
 from the address its source publishes it at. It, and r in the results browser
-of owatch software and owatch all, which runs its steps, are the only ways
-owatch opens a network connection. It connects over HTTPS to the hosts the
+of owatch osinfo, owatch software, and owatch all, which runs its steps, are
+the only ways owatch opens a network connection. It connects over HTTPS to the hosts the
 datasets themselves name and to no other, sends nothing about this host, reads
 no more than a dataset's origin may serve, and gives up on a download that runs
 past the time its size allows or that receives nothing for a minute. A proxy
