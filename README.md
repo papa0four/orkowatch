@@ -47,9 +47,6 @@ and open an issue against this doc.
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
   catalog are of its weakness class.
-  There is no `--enrich` flag; passing it fails as an unknown flag.
-- **There is no `--mitre` flag.** MITRE ATT&CK® mapping is registry data shown
-  by default; see MITRE ATT&CK below. Passing `--mitre` fails as an unknown flag.
 - **macOS and BSD are implemented but not yet fully verified.** The Unix
   checkers carry macOS, FreeBSD, and OpenBSD code paths, and the registry
   ships finding definitions for each, but no result has been confirmed against
