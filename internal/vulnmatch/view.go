@@ -23,6 +23,16 @@ const (
 	// vulnerability.
 	StatusFixAvailable = "fix available"
 
+	// StatusFixSubscription is a package below a version that fixes the
+	// vulnerability where only a subscription of its own gives that fix,
+	// and the release's repositories carry none.
+	StatusFixSubscription = "fix needs a subscription"
+
+	// StatusFixUnstated is a package below a version that fixes the
+	// vulnerability where that fix is published only for a product whose
+	// vendor does not state what it takes.
+	StatusFixUnstated = "fix whose terms are not stated"
+
 	// StatusUnfixed is a package in a range no record gives a fixed version
 	// for.
 	StatusUnfixed = "unfixed"
@@ -104,6 +114,11 @@ type Counts struct {
 
 	Unversioned             int `json:"no_fixed_version_stated,omitempty" yaml:"no_fixed_version_stated,omitempty"`
 	PackagesWithUnversioned int `json:"packages_with_no_fixed_version_stated,omitempty" yaml:"packages_with_no_fixed_version_stated,omitempty"`
+
+	FixSubscription             int `json:"fix_needs_subscription,omitempty" yaml:"fix_needs_subscription,omitempty"`
+	PackagesWithFixSubscription int `json:"packages_with_fix_needs_subscription,omitempty" yaml:"packages_with_fix_needs_subscription,omitempty"`
+	FixUnstated                 int `json:"fix_terms_not_stated,omitempty" yaml:"fix_terms_not_stated,omitempty"`
+	PackagesWithFixUnstated     int `json:"packages_with_fix_terms_not_stated,omitempty" yaml:"packages_with_fix_terms_not_stated,omitempty"`
 }
 
 // PackageMatches is one affected package: the package as the records name it,
@@ -208,11 +223,13 @@ type Advisory struct {
 	Products []ProductFix       `json:"products,omitempty" yaml:"products,omitempty"`
 }
 
-// ProductFix is a product of the release a record publishes a fix for, and
-// the fixed versions it publishes there.
+// ProductFix is a product of the release a record publishes a fix for, the
+// fixed versions it publishes there, and what a fix there needs beyond the
+// release's own repositories, empty where they carry it.
 type ProductFix struct {
 	Product string   `json:"product" yaml:"product"`
 	Fixed   []string `json:"fixed" yaml:"fixed"`
+	Needs   string   `json:"needs,omitempty" yaml:"needs,omitempty"`
 }
 
 // FixedText is what a names as fixed, as every view states it: each fixed
@@ -339,6 +356,8 @@ func (v *View) count() {
 	for _, pkg := range v.Packages {
 		c := pkg.Tally()
 		v.Counts.FixAvailable += c.Fixable
+		v.Counts.FixSubscription += c.Subscription
+		v.Counts.FixUnstated += c.Unstated
 		v.Counts.Unfixed += c.Unfixed
 		v.Counts.Tracked += c.Tracked
 		v.Counts.Unversioned += c.Unversioned
@@ -348,6 +367,12 @@ func (v *View) count() {
 		}
 		if c.Fixable > 0 {
 			v.Counts.PackagesWithFix++
+		}
+		if c.Subscription > 0 {
+			v.Counts.PackagesWithFixSubscription++
+		}
+		if c.Unstated > 0 {
+			v.Counts.PackagesWithFixUnstated++
 		}
 		if c.Unfixed > 0 {
 			v.Counts.PackagesWithUnfixed++
@@ -361,12 +386,13 @@ func (v *View) count() {
 	}
 }
 
-// Tally is how many of a package's vulnerabilities have a fix available, are
+// Tally is how many of a package's vulnerabilities have a fix available, a
+// fix that needs a subscription, or a fix whose terms are not stated, are
 // unfixed, have a tracking bug open, or have a fix with no version stated,
 // and how many are known to be exploited. Every view that counts a package's
 // vulnerabilities reads it, so a status is counted in one place.
 type Tally struct {
-	Fixable, Unfixed, Tracked, Unversioned, Known int
+	Fixable, Subscription, Unstated, Unfixed, Tracked, Unversioned, Known int
 }
 
 // Tally counts the package's vulnerabilities by their status.
@@ -379,6 +405,10 @@ func (p PackageMatches) Tally() Tally {
 		switch found.Status {
 		case StatusFixAvailable:
 			c.Fixable++
+		case StatusFixSubscription:
+			c.Subscription++
+		case StatusFixUnstated:
+			c.Unstated++
 		case StatusTracked:
 			c.Tracked++
 		case StatusUnversioned:

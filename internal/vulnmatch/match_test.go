@@ -408,6 +408,71 @@ func TestFixNamedByProduct(t *testing.T) {
 	}
 }
 
+// A vulnerability is fixed at the lowest fix the release's repositories
+// carry above the installed version, whatever lower fix a subscription
+// gives; with none carried, at the lowest a stated subscription gives, and
+// with neither, at the lowest whose terms are not stated, each with a status
+// of its own that the counts tell apart. Each product's fix states what it
+// needs, in the source's own words where it gives them. A fix of any terms
+// that is installed clears the vulnerability.
+func TestFixByTerms(t *testing.T) {
+	affected := func(eco, fixed string, terms vulnrecord.Terms, needs string) vulnrecord.Affected {
+		return vulnrecord.Affected{Package: "openssl", Ecosystem: eco, ByProduct: terms != vulnrecord.Carried, Terms: terms, Needs: needs,
+			Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
+	}
+	carried := affected("Own", "1.5-1", vulnrecord.Carried, "")
+	pro := affected("Pro", "1.2-1", vulnrecord.Subscription, "Available with Ubuntu Pro: https://ubuntu.com/pro")
+	eus := affected("EUS", "1.1-1", vulnrecord.Subscription, "")
+	live := affected("Live Patching", "1.0-5", vulnrecord.Unstated, "")
+	rec := func(id string, a ...vulnrecord.Affected) vulnrecord.Record {
+		r := record(id, []string{"CVE-2026-70"}, "openssl")
+		r.Affected = a
+		return r
+	}
+	installed := []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}
+	for _, tt := range []struct {
+		name     string
+		records  []vulnrecord.Record
+		status   string
+		fixed    string
+		counts   Counts
+		products []ProductFix
+	}{
+		{"carried beside lower subscription fixes", []vulnrecord.Record{rec("A", carried, pro, eus, live)}, StatusFixAvailable, "1.5-1",
+			Counts{Packages: 1, FixAvailable: 1, PackagesWithFix: 1},
+			[]ProductFix{
+				{Product: "Pro", Fixed: []string{"1.2-1"}, Needs: "Available with Ubuntu Pro: https://ubuntu.com/pro"},
+				{Product: "EUS", Fixed: []string{"1.1-1"}, Needs: "a subscription"},
+				{Product: "Live Patching", Fixed: []string{"1.0-5"}, Needs: "terms not stated by its vendor"},
+			}},
+		{"subscription alone, beside unstated", []vulnrecord.Record{rec("B", pro, live)}, StatusFixSubscription, "1.2-1",
+			Counts{Packages: 1, FixSubscription: 1, PackagesWithFixSubscription: 1}, nil},
+		{"unstated alone", []vulnrecord.Record{rec("C", live)}, StatusFixUnstated, "1.0-5",
+			Counts{Packages: 1, FixUnstated: 1, PackagesWithFixUnstated: 1}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := matched(t, "rpm", installed, tt.records...)
+			if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
+				t.Fatalf("matched %+v", v.Packages)
+			}
+			found := v.Packages[0].Vulnerabilities[0]
+			if found.Status != tt.status || found.Fixed != tt.fixed {
+				t.Errorf("%s fixed in %s, want %s fixed in %s", found.Status, found.Fixed, tt.status, tt.fixed)
+			}
+			if v.Counts != tt.counts {
+				t.Errorf("counts %+v, want %+v", v.Counts, tt.counts)
+			}
+			if tt.products != nil && !reflect.DeepEqual(found.Advisories[0].Products, tt.products) {
+				t.Errorf("products %+v, want %+v", found.Advisories[0].Products, tt.products)
+			}
+		})
+	}
+	cleared := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.1-1", Manager: "rpm"}}, rec("D", carried, eus))
+	if len(cleared.Packages) != 0 {
+		t.Errorf("a subscription's fix installed: %+v", cleared.Packages)
+	}
+}
+
 // Each record that names a vulnerability is listed with what it states of
 // it, its own address, rating, fixed versions, and scores, beside the
 // vulnerability's most severe rating and lowest fix, in the JSON as well.
