@@ -322,16 +322,21 @@ func (found Vulnerability) FixText() string {
 // needText is what found's fix needs, as a line of the text report's count of
 // such fixes states it: the source's own words where its records give them,
 // and otherwise the products the fix is published for, after "a subscription
-// to" for one a subscription gives.
+// to" for one a subscription gives, with any product publishing it whose
+// terms are not stated named apart, so it is never read as a subscription.
 func needText(found Vulnerability) string {
-	var words, products []string
+	var words, subscribed, unstated []string
 	for _, a := range found.Advisories {
 		for _, p := range a.Products {
 			if !slices.Contains(p.Fixed, found.Fixed) {
 				continue
 			}
-			products = appendNew(products, p.Product)
-			if p.Needs != needsSubscription && p.Needs != needsUnstated {
+			switch p.Needs {
+			case needsSubscription:
+				subscribed = appendNew(subscribed, p.Product)
+			case needsUnstated:
+				unstated = appendNew(unstated, p.Product)
+			default:
 				words = appendNew(words, p.Needs)
 			}
 		}
@@ -339,10 +344,14 @@ func needText(found Vulnerability) string {
 	switch {
 	case len(words) > 0:
 		return strings.Join(words, "; ")
-	case found.Status == StatusFixSubscription:
-		return needsSubscription + " to " + strings.Join(products, " or ")
+	case found.Status == StatusFixUnstated:
+		return strings.Join(unstated, ", ")
 	}
-	return strings.Join(products, ", ")
+	text := needsSubscription + " to " + strings.Join(subscribed, " or ")
+	if len(unstated) > 0 {
+		text += ", or " + strings.Join(unstated, " or ") + ", whose terms are not stated"
+	}
+	return text
 }
 
 // Marked is the words found's records mark its package with, each once, in
