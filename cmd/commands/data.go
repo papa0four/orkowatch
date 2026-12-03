@@ -112,7 +112,7 @@ the host's release alone; of the updateinfo, owatch keeps the release's
 security updates alone; and status shows which release that is. A Fedora
 release Fedora has archived is fetched from its archive, and status and every
 report that reads it say so; when its updates ended is stated with the support
-of the release, by owatch osinfo, owatch all, and owatch security audit.`,
+of the release, by owatch osinfo, owatch all, and owatch audit.`,
 		Args: cliargs.None,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := cmd.Help(); err != nil {

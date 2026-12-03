@@ -181,7 +181,7 @@ host's own product file states (`additional_info.ProductEndOfLife`, from
 `(estimate)`: endoflife.date's date, a record its community keeps, not the vendor. The
 vendor's lifecycle page (`vendor_page`) follows the phases when any date is an estimate. When nothing is stated, as with the
 `lifecycle` dataset not held or a release it does not name, `not_stated` says why.
-`owatch security audit` states the same of the host its report names
+`owatch audit` states the same of the host its report names
 (`system_info.support`). On Debian and Ubuntu
 a kernel image's source is the kernel's source the image
 states it was built using, its `Built-Using` field, which is the name the records use,
