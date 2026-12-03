@@ -8,6 +8,7 @@ package osfingerprint
 
 import (
 	"cmp"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"maps"
@@ -17,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shirou/gopsutil/v4/host"
 
@@ -40,6 +42,14 @@ const (
 // InstallationType is the key of AdditionalInfo a Windows host states its
 // installation type under: Client, Server, or Server Core.
 const InstallationType = "InstallationType"
+
+// ProductEndOfLife is the key of AdditionalInfo a SUSE host states the end of
+// its product's life under, as its installed product's own file gives it.
+const ProductEndOfLife = "ProductEndOfLife"
+
+// maxProduct bounds the file of a host's installed product. Those of SUSE
+// Linux Enterprise Server 15 and openSUSE Leap held 3 to 4 KiB.
+const maxProduct = 1 << 20
 
 // The operating systems owatch runs on, as OS holds them: Go's names, which
 // runtime.GOOS gives.
@@ -250,6 +260,25 @@ func GetOSFingerprint() (*OSInfo, error) {
 		return nil, err
 	}
 	return osInfo, nil
+}
+
+// productEnd is the end of a product's life as file, the file of a host's
+// installed product, states it for the product itself: the date in the
+// endoflife element of its root, and not one a product it is built on
+// states. It is empty when the file states none, or anything that is no
+// date.
+func productEnd(file io.Reader) string {
+	var product struct {
+		EndOfLife string `xml:"endoflife"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(file, maxProduct)).Decode(&product); err != nil {
+		return ""
+	}
+	end := strings.TrimSpace(product.EndOfLife)
+	if _, err := time.Parse(time.DateOnly, end); err != nil {
+		return ""
+	}
+	return end
 }
 
 // WriteText writes o's fields to w as WriteViewText renders its projection.

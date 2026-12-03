@@ -255,7 +255,8 @@ const noReleases = "no dataset owatch knows states the releases of this system"
 
 // Support is what the run's datasets state of the support of host's release:
 // endoflife.date's record of it, with its vendor's own record where the
-// vendor publishes one and the run holds it, and what was read of each; or
+// vendor publishes one and the run holds it, or what the host's own product
+// states where no vendor's record is read, and what was read of each; or
 // why nothing is stated, as a record not held or one that names no release
 // of host.
 func (r *Run) Support(ctx context.Context, host *osfingerprint.OSInfo) *osfingerprint.Support {
@@ -279,6 +280,8 @@ func (r *Run) Support(ctx context.Context, host *osfingerprint.OSInfo) *osfinger
 			return facts, err
 		})
 		lines = append(lines, read.Lines()...)
+	} else if stated, ok := lifecycle.HostStates(host); ok {
+		own = stated
 	}
 	support := lifecycle.Statement(release, own, r.now)
 	support.Datasets = lines

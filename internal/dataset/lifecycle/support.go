@@ -105,6 +105,27 @@ func (Vendor) Read(data io.Reader, host *osfingerprint.OSInfo) (VendorRelease, d
 	return VendorRelease{vendor: v, stated: s, named: true}, facts, nil
 }
 
+// hostProduct is what a report calls the file of a host's installed product
+// as the source of a date.
+const hostProduct = "this host's product file"
+
+// HostStates is host's release as the host itself states it: the end of its
+// product's life, where its fingerprint holds one that is a date, which ends
+// the phase whose end ends the release's updates for all. It is false for a
+// host that states none.
+func HostStates(host *osfingerprint.OSInfo) (VendorRelease, bool) {
+	if host == nil {
+		return VendorRelease{}, false
+	}
+	end := host.AdditionalInfo[osfingerprint.ProductEndOfLife]
+	if _, err := time.Parse(day, end); err != nil {
+		return VendorRelease{}, false
+	}
+	own := VendorRelease{vendor: vendor{source: hostProduct}, named: true}
+	own.stated.ends[security] = end
+	return own, true
+}
+
 // Statement is what the two records state of the support of a host's
 // release at now: each phase endoflife.date's record dates, under the
 // product's name for it, with the vendor's own date where its record gives

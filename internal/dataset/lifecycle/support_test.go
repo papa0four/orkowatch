@@ -195,3 +195,54 @@ func TestAPhaseRedHatDoesNotDateIsAnEstimate(t *testing.T) {
 		t.Errorf("the phases are %+v", phases)
 	}
 }
+
+// A host whose own product states the end of its life has that date stated
+// for the phase that ends its updates for all, from the host's product file,
+// with endoflife.date's beside it where they differ; a host that states
+// none, or what is no date, has endoflife.date's as an estimate.
+func TestAHostsOwnProductDatesItsRelease(t *testing.T) {
+	stated := func(product, platform, version, end string) []string {
+		host := linuxHost(platform, version)
+		if end != "" {
+			host.AdditionalInfo = map[string]string{osfingerprint.ProductEndOfLife: end}
+		}
+		rel, _, err := Releases{}.Read(strings.NewReader(published(t, product)), host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own, _ := HostStates(host)
+		support := Statement(rel, own, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
+		var lines []string
+		for _, l := range support.Lines("Release", "Release support") {
+			lines = append(lines, l.Label+": "+l.Value)
+		}
+		return lines
+	}
+	const suse, leap = "an estimate from endoflife.date; the vendor's page is https://www.suse.com/lifecycle", "an estimate from endoflife.date; the vendor's page is https://en.opensuse.org/Lifetime"
+	for name, c := range map[string]struct{ got, want []string }{
+		"SUSE Linux Enterprise Server, the dates alike": {stated("sles", "sles", "15.6", "2025-12-31"), []string{
+			"Release: SUSE Linux Enterprise Server 15.6",
+			"General Support: ended 2025-12-31 (this host's product file)",
+			"Long Term Service Pack Support: ends 2028-12-31 (" + suse + ")",
+		}},
+		"openSUSE Leap, the dates apart": {stated("opensuse", "opensuse-leap", "16.0", "2027-11-30"), []string{
+			"Release: openSUSE Leap 16.0",
+			"End of Life: ends 2027-11-30 (this host's product file; endoflife.date states 2027-10-31)",
+		}},
+		"a host that states none": {stated("opensuse", "opensuse-leap", "16.0", ""), []string{
+			"Release: openSUSE Leap 16.0",
+			"End of Life: ends 2027-10-31 (" + leap + ")",
+		}},
+		"a host that states what is no date": {stated("opensuse", "opensuse-leap", "16.0", "soon"), []string{
+			"Release: openSUSE Leap 16.0",
+			"End of Life: ends 2027-10-31 (" + leap + ")",
+		}},
+	} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s:\n got %s\nwant %s", name, strings.Join(c.got, "\n     "), strings.Join(c.want, "\n     "))
+		}
+	}
+	if _, ok := HostStates(nil); ok {
+		t.Error("a host not identified states a date")
+	}
+}

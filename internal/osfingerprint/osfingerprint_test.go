@@ -305,3 +305,39 @@ func TestSystemStatesTheSupportOfItsRelease(t *testing.T) {
 		t.Errorf("with nothing stated the system as JSON is %s, %v", encoded, err)
 	}
 }
+
+// The end of a product's life is the date its file states for the product
+// itself, as a SUSE host's does, and not the one its codestream states; a
+// file that states none, as openSUSE Tumbleweed's, one whose date is no
+// date, and one that is no product's file give nothing.
+func TestProductEnd(t *testing.T) {
+	const leap = `<?xml version="1.0" encoding="UTF-8"?>
+<product schemeversion="0">
+  <vendor>openSUSE</vendor>
+  <name>Leap</name>
+  <version>16.0</version>
+  <endoflife>2027-11-30</endoflife>
+  <codestream>
+    <name>Leap 16</name>
+    <endoflife>2031-11-30</endoflife>
+  </codestream>
+  <runtimeconfig/>
+</product>
+`
+	for name, c := range map[string]struct{ file, want string }{
+		"a product that states its end": {leap, "2027-11-30"},
+		"its codestream's alone":        {strings.Replace(leap, "  <endoflife>2027-11-30</endoflife>\n", "", 1), ""},
+		"an end left empty":             {strings.Replace(leap, "2027-11-30", "", 1), ""},
+		"an end that is no date":        {strings.Replace(leap, "2027-11-30", "2027-13-45", 1), ""},
+		"an end with space about it":    {strings.Replace(leap, "2027-11-30", " 2027-11-30\n  ", 1), "2027-11-30"},
+		"a file cut short":              {leap[:len(leap)/2], ""},
+		"no product's file":             {"NAME=\"openSUSE Leap\"\n", ""},
+	} {
+		if c.file == leap && name != "a product that states its end" {
+			t.Fatalf("%s: the test's change did not change the file", name)
+		}
+		if got := productEnd(strings.NewReader(c.file)); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}

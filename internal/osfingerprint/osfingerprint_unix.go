@@ -6,7 +6,9 @@ package osfingerprint
 
 import (
 	"fmt"
+	"os"
 	"runtime"
+	"slices"
 
 	"golang.org/x/sys/unix"
 )
@@ -25,8 +27,18 @@ var unameMachines = map[string]string{
 	"armv7l":  "arm",
 }
 
+// baseProduct is the file of the product a SUSE host is installed as, a
+// link to that product's file among those of its modules.
+const baseProduct = "/etc/products.d/baseproduct"
+
+// productPlatforms are the platforms whose installed product states the end
+// of its life: SUSE Linux Enterprise Server and openSUSE Leap. openSUSE
+// Tumbleweed's states none.
+var productPlatforms = []string{"sles", "opensuse-leap"}
+
 // platformDetails reads the host's machine and adds what each system's
-// identity holds beyond gopsutil's fields.
+// identity holds beyond gopsutil's fields, which on a SUSE host is the end
+// of its product's life.
 func platformDetails(o *OSInfo, family string) error {
 	arch, err := nativeArchitecture()
 	if err != nil {
@@ -39,12 +51,29 @@ func platformDetails(o *OSInfo, family string) error {
 		o.AdditionalInfo["ProductName"] = "MacOS"
 	case OSLinux:
 		o.AdditionalInfo["DistroFamily"] = family
+		if slices.Contains(productPlatforms, o.Platform) {
+			if end := productEndAt(baseProduct); end != "" {
+				o.AdditionalInfo[ProductEndOfLife] = end
+			}
+		}
 	case OSFreeBSD:
 		o.AdditionalInfo["ProductName"] = "FreeBSD"
 	default:
 		o.AdditionalInfo["ProductName"] = "Unknown"
 	}
 	return nil
+}
+
+// productEndAt is the end of the product's life the file at path states,
+// and empty when the file cannot be read or states none, which does not
+// fail the fingerprint.
+func productEndAt(path string) string {
+	file, err := os.Open(path) // #nosec G304 -- the fixed path of the host's product file, or a test's own
+	if err != nil {
+		return ""
+	}
+	defer file.Close() //nolint:errcheck // a file opened to read; its close error changes nothing the fingerprint reports
+	return productEnd(file)
 }
 
 // nativeArchitecture is the host's machine as uname reports it, which is the

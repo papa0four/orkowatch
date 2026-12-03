@@ -427,6 +427,15 @@ func TestSupportIsStatedFromWhatIsHeld(t *testing.T) {
 		t.Errorf("with another vendor's record held: %+v", other)
 	}
 
+	leap := &osfingerprint.OSInfo{OS: osfingerprint.OSLinux, Platform: "opensuse-leap", PlatformVersion: "16.0",
+		AdditionalInfo: map[string]string{osfingerprint.ProductEndOfLife: "2027-11-30"}}
+	datasettest.Put(t, s.Root(), releases, record(t, "opensuse.json"), now.Add(-time.Hour), nil)
+	if own := run.Support(context.Background(), leap); len(own.Phases) != 1 ||
+		own.Phases[0] != (osfingerprint.Phase{Name: "End of Life", Ends: "2027-11-30", Source: "this host's product file", EndOfLifeDate: "2027-10-31"}) || len(own.Datasets) != 2 {
+		t.Errorf("for a host whose product states its end: %+v", own)
+	}
+	datasettest.Put(t, s.Root(), releases, record(t, "debian.json"), now.Add(-time.Hour), nil)
+
 	unnamed := run.Support(context.Background(), &osfingerprint.OSInfo{OS: osfingerprint.OSLinux, Platform: "debian", PlatformVersion: "99"})
 	if unnamed.NotStated != "endoflife.date's record names no release of this host: the data holds no release 99" || len(unnamed.Phases) != 0 {
 		t.Errorf("for a release the record does not name: %+v", unnamed)
