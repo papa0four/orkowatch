@@ -20,6 +20,8 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -736,7 +738,7 @@ func TestRecordMatching(t *testing.T) {
 			{{"introduced": "0"}, {"fixed": "3.0.2-2"}},
 			{{"introduced": "1.0"}, {"last_affected": "1.9"}, {"limit": "2.0"}},
 		}}}}
-	got := kept.matching(false)
+	got := kept.matching(release{})
 	want := vulnrecord.Record{ID: "USN-1-1", Vulnerabilities: []string{"CVE-2026-1"}, Published: "2026-11-01T00:00:00Z", Modified: "2026-11-02T00:00:00Z",
 		Advisory: "https://ubuntu.com/security/notices/USN-1-1", Rating: "Important",
 		Scores: []vulnrecord.Score{{Type: "Ubuntu", Score: "medium"}},
@@ -747,8 +749,94 @@ func TestRecordMatching(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("matching gave\n%+v\nwant\n%+v", got, want)
 	}
-	if got := kept.matching(true); len(got.Affected) != 1 || !got.Affected[0].ByProduct {
+	kept.Affected[0].Ecosystem = "SUSE:Linux Enterprise Server 15 SP6-LTSS"
+	if got := kept.matching(release{products: suseTerms}); len(got.Affected) != 1 || !got.Affected[0].ByProduct || got.Affected[0].Terms != vulnrecord.Subscription {
 		t.Errorf("a release whose ecosystems are products gave %+v", got.Affected)
+	}
+}
+
+// Each SUSE product is held under the terms SUSE states for it on a SUSE
+// Linux Enterprise Server host: the server and its modules, Package Hub
+// among them, are carried; a support stream of any product, an extension,
+// and another product, the SAP Applications module among them, need a
+// subscription; and a product SUSE states neither of, or one named in no
+// list, has its terms unstated. The names are as SUSE's archive gave them on
+// 2026-12-03.
+func TestSUSETerms(t *testing.T) {
+	for product, want := range map[string]vulnrecord.Terms{
+		"SUSE:Linux Enterprise Server 15 SP6":                                              vulnrecord.Carried,
+		"SUSE:Linux Enterprise Server 16.0":                                                vulnrecord.Carried,
+		"SUSE:Linux Enterprise Module for Basesystem 15 SP6":                               vulnrecord.Carried,
+		"SUSE:Linux Enterprise Module for Package Hub 15 SP6":                              vulnrecord.Carried,
+		"SUSE:Package Hub 15 SP6":                                                          vulnrecord.Carried,
+		"SUSE:Linux Enterprise Server 15 SP6-LTSS":                                         vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server 15 SP1-BCL":                                          vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server 15 SP4-TERADATA":                                     vulnrecord.Subscription,
+		"SUSE:Linux Enterprise High Performance Computing 15 SP5-ESPOS":                    vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server 11 SP4 LTSS EXTREME CORE":                            vulnrecord.Subscription,
+		"SUSE:Linux Enterprise High Availability Extension 15 SP6":                         vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Workstation Extension 15 SP6":                               vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server for SAP Applications 15 SP6":                         vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server for SAP applications 16.0":                           vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Module for SAP Applications 15":                             vulnrecord.Subscription,
+		"SUSE:Linux Enterprise High Performance Computing 15 SP6":                          vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Real Time 15 SP6":                                           vulnrecord.Subscription,
+		"SUSE:Real Time Module 15 SP6":                                                     vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server for NVIDIA 15 SP6":                                   vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Live Patching 15 SP6":                                       vulnrecord.Unstated,
+		"SUSE:Manager Client Tools 15":                                                     vulnrecord.Unstated,
+		"SUSE:Manager Client Tools 15-BETA":                                                vulnrecord.Unstated,
+		"SUSE:Multi Linux Manager Tools SLE-15":                                            vulnrecord.Unstated,
+		"SUSE:Multi Linux Manager Tools Beta SLE-15":                                       vulnrecord.Unstated,
+		"SUSE:Linux Enterprise Installer Updates 15 SP6":                                   vulnrecord.Unstated,
+		"SUSE:Linux Enterprise Module for Confidential Computing Technical Preview 15 SP6": vulnrecord.Carried,
+		"SUSE:A Product Not Yet Named 15 SP6":                                              vulnrecord.Unstated,
+	} {
+		if got := suseTerms(product); got != want {
+			t.Errorf("%s: %d, want %d", product, got, want)
+		}
+	}
+}
+
+// On a SUSE Linux Enterprise Server host, a vulnerability whose only fix is
+// published for LTSS and SAP Applications is held as one whose fix needs a
+// subscription, and one fixed for a module is a fix available, each fix
+// named with its product.
+func TestSUSEMatchByTerms(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}
+	d := binariesDump()
+	d.platform, d.release = "sles", suseEnterprise
+	dumped := zipped(t,
+		suseRecord(t, "SUSE-SU-2026:1-1",
+			suseEntry("openssl-3", "SUSE:Linux Enterprise Server 15 SP6-LTSS", "1.2-1", []map[string]string{{"libopenssl3": "1.2-1"}}),
+			suseEntry("openssl-3", "SUSE:Linux Enterprise Server for SAP Applications 15 SP6", "1.2-1", []map[string]string{{"libopenssl3": "1.2-1"}})),
+		suseRecord(t, "SUSE-SU-2026:2-1",
+			suseEntry("curl", "SUSE:Linux Enterprise Module for Basesystem 15 SP6", "8.1-1", []map[string]string{{"curl": "8.1-1"}})))
+	kept, err := keep(t, d, dumped, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := vulnmatch.New(softwarelist.ManagerRPM, d.Combining(), []softwarelist.SoftwareEntry{
+		{Name: "libopenssl3", Version: "1.1-1", Manager: softwarelist.ManagerRPM}, {Name: "curl", Version: "8.0-1", Manager: softwarelist.ManagerRPM}}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Records(bytes.NewReader(kept), host, m.Add); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, pkg := range m.Result().Packages {
+		for _, found := range pkg.Vulnerabilities {
+			got[pkg.Package] = found.Status + ", " + found.FixText()
+		}
+	}
+	want := map[string]string{
+		"libopenssl3": "fix needs a subscription, fixed in 1.2-1 for SUSE:Linux Enterprise Server 15 SP6-LTSS (a subscription), " +
+			"SUSE:Linux Enterprise Server for SAP Applications 15 SP6 (a subscription)",
+		"curl": "fix available, fixed in 8.1-1 for SUSE:Linux Enterprise Module for Basesystem 15 SP6",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("matched %v, want %v", got, want)
 	}
 }
 
@@ -1095,7 +1183,8 @@ func TestSUSEExcerptKeepsProducts(t *testing.T) {
 			t.Errorf("%s: 15 SP5's LTSS fix is kept", version)
 		}
 		if !strings.HasPrefix(facts.Note, "advisories alone: SUSE publishes its update advisories as OSV records") ||
-			!strings.Contains(facts.Note, "each fix is shown with the products it is published for") {
+			!strings.Contains(facts.Note, "each fix is shown with the products it is published for") ||
+			!strings.Contains(facts.Note, "a fix published only for a support stream, an extension, or another product is counted as one that needs a subscription") {
 			t.Errorf("%s: the note is %q", version, facts.Note)
 		}
 	}

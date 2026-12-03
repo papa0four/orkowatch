@@ -123,7 +123,9 @@ const (
 	suseProducts = "the records are those of every product of the service pack, its modules, extensions, and support " +
 		"streams such as LTSS, and of every product named for its major release alone, such as SUSE Manager Client Tools, " +
 		"since a host's version does not show which it has: each fix is shown with the products it is published for, " +
-		"which a host may not have, and a package built for more than one product is cleared by the lowest fix any of them gives"
+		"which a host may not have, and a package built for more than one product is cleared by the lowest fix any of them gives; " +
+		"a fix published only for a support stream, an extension, or another product is counted as one that needs a subscription, " +
+		"and one published only for a product whose terms SUSE does not state, as Live Patching, apart from both"
 )
 
 // rangeEcosystem is the one range type kept: versions in the distribution's
@@ -530,7 +532,7 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		got.add(line.Record)
 		read.take(line.Record, d.tracked)
 		if each != nil {
-			if err := each(line.matching(rel.products)); err != nil {
+			if err := each(line.matching(rel)); err != nil {
 				return dataset.Facts{}, err
 			}
 		}

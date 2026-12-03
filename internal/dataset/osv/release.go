@@ -9,21 +9,33 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // release is a release of a distribution as OSV's records name it: the name
 // kept data is labeled with, which of a record's ecosystems are this
 // release's, the words its distribution marks a package with that are kept,
-// whether its records list the binary packages they affect, and whether its
+// whether its records list the binary packages they affect, and, where its
 // ecosystems are products a host may not have, each fix published for its
-// own. Each distribution's release is named from the platform version its
-// hosts report, as read on a host of each on 2026-11-24.
+// own, what each is. Each distribution's release is named from the platform
+// version its hosts report, as read on a host of each on 2026-11-24.
 type release struct {
 	name     string
 	accepts  func(ecosystem string) bool
 	marks    map[string]string
 	binaries bool
-	products bool
+	products func(ecosystem string) vulnrecord.Terms
+}
+
+// productOf is what ecosystem is of r: whether it is a product a host may
+// not have, whose fixes are shown with it, and the terms its fixes are
+// published under. A release whose ecosystems are not products carries
+// every fix of them.
+func (r release) productOf(ecosystem string) (bool, vulnrecord.Terms) {
+	if r.products == nil {
+		return false, vulnrecord.Carried
+	}
+	return true, r.products(ecosystem)
 }
 
 var (
@@ -53,6 +65,40 @@ const firstSUSEMinorNamed = 16
 // the support streams it was read with on 2026-12-01, -LTSS, -ESPOS, -BCL,
 // -TERADATA, -CLIENT-TOOLS, and LTSS EXTREME CORE.
 const suseStream = `([- ][A-Z]+)*`
+
+var (
+	// suseSubscribed is a SUSE product a SUSE Linux Enterprise Server host
+	// has only by a subscription of its own: a support stream, LTSS, ESPOS,
+	// BCL, TERADATA, or LTSS EXTREME CORE, whatever product it extends, as
+	// read on 2026-12-03; an extension, which SUSE states requires "a
+	// registration key that is liable for costs"; or another product, whose
+	// modules come with it alone.
+	suseSubscribed = regexp.MustCompile(`(-(LTSS|ESPOS|BCL|TERADATA)| LTSS EXTREME CORE)$|^SUSE:(` +
+		`Linux Enterprise High Availability Extension|Linux Enterprise Workstation Extension|` +
+		`Linux Enterprise Server for (SAP [Aa]pplications|NVIDIA)|Linux Enterprise Module for SAP Applications|` +
+		`Linux Enterprise High Performance Computing|Linux Enterprise Real Time|Real Time Module) `)
+
+	// suseCarried is a SUSE product a SUSE Linux Enterprise Server
+	// subscription carries: the server itself and its modules, which SUSE
+	// states "are part of your SUSE Linux Enterprise Server subscription and
+	// therefore free of charge", Package Hub among them.
+	suseCarried = regexp.MustCompile(`^SUSE:(Linux Enterprise Server [0-9]|Linux Enterprise Module for |Package Hub )`)
+)
+
+// suseTerms is what a fix published for product, one of SUSE Linux
+// Enterprise's, takes on a SUSE Linux Enterprise Server host. A product SUSE
+// states neither of, as Live Patching, whose pages conflict, and Manager
+// Client Tools, of which they state nothing, is Unstated, as is any product
+// named in neither list, so none is called carried or paid unread.
+func suseTerms(product string) vulnrecord.Terms {
+	switch {
+	case suseSubscribed.MatchString(product):
+		return vulnrecord.Subscription
+	case suseCarried.MatchString(product):
+		return vulnrecord.Carried
+	}
+	return vulnrecord.Unstated
+}
 
 // ubuntu is the plain release of an Ubuntu version, which OSV names
 // Ubuntu:22.04:LTS for a long-term release and Ubuntu:25.10 for another. Pro,
@@ -131,7 +177,7 @@ func suseEnterprise(version string) (release, error) {
 		products = append(products, " "+regexp.QuoteMeta(own)+suseStream)
 	}
 	named := regexp.MustCompile(`^SUSE:.+(` + strings.Join(products, "|") + `)$`)
-	return release{name: name, accepts: named.MatchString, products: true}, nil
+	return release{name: name, accepts: named.MatchString, products: suseTerms}, nil
 }
 
 // major returns the release of a version of the distribution OSV names
