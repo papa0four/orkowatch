@@ -249,6 +249,48 @@ func (r *Run) Exploited(ctx context.Context, host *osfingerprint.OSInfo) (kev.In
 	return r.exploited, r.exploitedUse
 }
 
+// noReleases is why nothing is stated of the support of a system no record
+// of releases owatch reads names.
+const noReleases = "no dataset owatch knows states the releases of this system"
+
+// Support is what the run's datasets state of the support of host's release:
+// endoflife.date's record of it, with its vendor's own record where the
+// vendor publishes one and the run holds it, and what was read of each; or
+// why nothing is stated, as a record not held or one that names no release
+// of host.
+func (r *Run) Support(ctx context.Context, host *osfingerprint.OSInfo) *osfingerprint.Support {
+	releases, vendor := lifecycle.Releases{}, lifecycle.Vendor{}
+	if !releases.AppliesTo(host) {
+		return &osfingerprint.Support{NotStated: noReleases}
+	}
+	var release lifecycle.Release
+	read := r.Read(ctx, releases, host, func(data io.Reader) (facts dataset.Facts, err error) {
+		release, facts, err = releases.Read(data, host)
+		return facts, err
+	})
+	if read.NotDone != "" {
+		return &osfingerprint.Support{NotStated: read.NotDone}
+	}
+	lines := read.Lines()
+	var own lifecycle.VendorRelease
+	if vendor.AppliesTo(host) {
+		read := r.Read(ctx, vendor, host, func(data io.Reader) (facts dataset.Facts, err error) {
+			own, facts, err = vendor.Read(data, host)
+			return facts, err
+		})
+		lines = append(lines, read.Lines()...)
+	}
+	support := lifecycle.Statement(release, own, r.now)
+	support.Datasets = lines
+	return &support
+}
+
+// SupportReads is what Support reads, of which a host reads those that
+// apply to it.
+func SupportReads(*osfingerprint.OSInfo) []dataset.Dataset {
+	return []dataset.Dataset{lifecycle.Releases{}, lifecycle.Vendor{}}
+}
+
 // Catalog is the catalog of known-exploited vulnerabilities, which Exploited
 // reads, as a run that consults it names it among the datasets it reads.
 func Catalog() dataset.Dataset { return kev.Catalog{} }

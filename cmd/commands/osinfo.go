@@ -20,6 +20,18 @@ func newOsinfoCmd() *cobra.Command {
 The Target line names this host as owatch data refresh --for takes it, to fetch
 on another host the datasets this one needs.
 
+The system's lines close with the support of its release, from endoflife.date's
+record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,
+Red Hat Enterprise Linux, and Ubuntu, the distribution's own record
+(lifecycle-vendor), both of which owatch data refresh fetches: the release,
+then each phase of its support under the product's own name for it, with the
+date it ended or ends as of the run and where the date is from. A date is the
+distribution's own where its record gives one, with endoflife.date's beside it
+where the two differ, and otherwise endoflife.date's, stated as an estimate
+with the vendor's page. No line calls a release supported or not, since what
+each phase gives is the product's own. A release the record does not name, a
+record not held, and a system no record names are each said, with why.
+
 The system is then matched against the host's dataset, which owatch data
 refresh fetches. On ` + render.List(coveredKernels) + `
 it is every kernel an installed package holds, the running one and those

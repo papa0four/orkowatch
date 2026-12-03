@@ -17,6 +17,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
+	"github.com/papa0four/orkowatch/internal/dataset/lifecycle"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
@@ -371,5 +372,72 @@ func TestToFetchWithNoStore(t *testing.T) {
 	run, _ := counted(store.Store{}, errors.New("locked"))
 	if got := run.ToFetch(context.Background(), host); !strings.HasPrefix(got, "The dataset store could not be read: locked. Run owatch data refresh. ") {
 		t.Errorf("with no store: %q", got)
+	}
+}
+
+// record is a published record of releases in the lifecycle dataset's test
+// data.
+func record(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "internal", "dataset", "lifecycle", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// A run states the support of a host's release from endoflife.date's record
+// and, where the vendor publishes its own and the run holds it, the vendor's:
+// with neither held, why nothing is stated and what to run; with
+// endoflife.date's alone, its dates as estimates and that the vendor's was
+// not read; with both, the vendor's dates; and for a system no record names,
+// that none does, with nothing read.
+func TestSupportIsStatedFromWhatIsHeld(t *testing.T) {
+	debian := &osfingerprint.OSInfo{OS: osfingerprint.OSLinux, Platform: "debian", PlatformVersion: "12.15"}
+	releases, vendor := lifecycle.Releases{}, lifecycle.Vendor{}
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	run, opens := counted(s, nil)
+
+	mac := run.Support(context.Background(), &osfingerprint.OSInfo{OS: osfingerprint.OSDarwin, Platform: "darwin", PlatformVersion: "26.1"})
+	if mac.NotStated != "no dataset owatch knows states the releases of this system" || *opens != 0 {
+		t.Errorf("for macOS: %+v, the store opened %d times", mac, *opens)
+	}
+	if got := run.Support(context.Background(), debian); got.NotStated != "lifecycle is not held; fetch it with owatch data refresh, or install it with owatch data import" || got.Datasets != nil {
+		t.Errorf("with nothing held: %+v", got)
+	}
+
+	datasettest.Put(t, s.Root(), releases, record(t, "debian.json"), now.Add(-time.Hour), nil)
+	estimated := run.Support(context.Background(), debian)
+	if estimated.Release != "Debian 12 (Bookworm)" || len(estimated.Phases) != 3 || !strings.HasPrefix(estimated.Phases[0].Source, "an estimate from endoflife.date") ||
+		len(estimated.Datasets) != 3 || !strings.HasPrefix(estimated.Datasets[0], "lifecycle, 1.2.1, ") ||
+		estimated.Datasets[2] != "not read: lifecycle-vendor is not held; fetch it with owatch data refresh, or install it with owatch data import" {
+		t.Errorf("with endoflife.date's record alone: %+v", estimated)
+	}
+
+	datasettest.Put(t, s.Root(), vendor, record(t, filepath.Join("vendor", "debian.csv")), now.Add(-time.Hour), nil)
+	stated := run.Support(context.Background(), debian)
+	if len(stated.Phases) != 3 || stated.Phases[0] != (osfingerprint.Phase{Name: "Debian Security Support", Ends: "2026-07-11", Ended: true, Source: "Debian's distro-info-data"}) ||
+		stated.Phases[1].Ended || len(stated.Datasets) != 4 || !strings.HasPrefix(stated.Datasets[2], "lifecycle-vendor, Debian 12, ") {
+		t.Errorf("with both records: %+v", stated)
+	}
+
+	datasettest.Put(t, s.Root(), vendor, record(t, filepath.Join("vendor", "ubuntu.csv")), now.Add(-time.Hour), nil)
+	if other := run.Support(context.Background(), debian); len(other.Phases) != 3 || !strings.HasPrefix(other.Phases[0].Source, "an estimate") ||
+		!strings.HasPrefix(other.Datasets[2], "not read: lifecycle-vendor cannot be used: ") {
+		t.Errorf("with another vendor's record held: %+v", other)
+	}
+
+	unnamed := run.Support(context.Background(), &osfingerprint.OSInfo{OS: osfingerprint.OSLinux, Platform: "debian", PlatformVersion: "99"})
+	if unnamed.NotStated != "endoflife.date's record names no release of this host: the data holds no release 99" || len(unnamed.Phases) != 0 {
+		t.Errorf("for a release the record does not name: %+v", unnamed)
+	}
+}
+
+// What states the support of a release is read by a run that fingerprints
+// the host, so the question before it names them when they are not held.
+func TestSupportReads(t *testing.T) {
+	reads := SupportReads(host)
+	if len(reads) != 2 || reads[0].ID() != "lifecycle" || reads[1].ID() != "lifecycle-vendor" {
+		t.Errorf("the support of a release reads %v", reads)
 	}
 }

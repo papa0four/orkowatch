@@ -153,11 +153,18 @@ func newLiveRefresh(data *dataCmd, m inventoryMatching, run *held.Run, result *S
 }
 
 // rematch is the report of the run matched again against what data reads,
-// with the audit recounted from the catalog when the audit ran. The run's
-// result is copied, not changed; the copy is what a later r matches again.
+// with the support of the release stated again when the run fingerprinted
+// the host, and the audit recounted from the catalog when the audit ran. The
+// run's result is copied, not changed; the copy is what a later r matches
+// again.
 func (l *liveRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
 	result := *l.result
 	result.Modules = slices.Clone(l.result.Modules)
+	if l.result.OSInfo != nil {
+		system := *l.result.OSInfo
+		system.Support = data.Support(ctx, &system)
+		result.OSInfo = &system
+	}
 	matchWith(ctx, l.matching, data, &result)
 	if l.result.SecurityAudit != nil {
 		recounted := *l.result.SecurityAudit
@@ -232,7 +239,8 @@ func (s *savedRun) system() *osfingerprint.OSInfo {
 
 // rematch is what the report holds, the system it names and its saved
 // inventory, each where it holds one, matched again against what data reads,
-// with the audit recounted from the catalog when the report holds one,
+// with the support of the system's release stated again and the audit
+// recounted from the catalog when the report holds one,
 // titled to say the screen was matched again and the file is unchanged. The
 // report as read is copied, not changed; the copy is what a later r matches
 // again.
@@ -241,6 +249,11 @@ func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerpr
 	what := judged{system: s.system()}
 	if s.all.Software != nil {
 		what.packages, what.inventoried = s.all.Software.Packages, true
+	}
+	if what.system != nil {
+		system := *s.all.System
+		system.Support = data.Support(ctx, what.system)
+		all.System = &system
 	}
 	all.Vulns = s.matching.match(ctx, data, host, what)
 	all.Modules = withMatchRow(slices.Clone(s.all.Modules), all.Vulns)

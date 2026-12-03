@@ -95,7 +95,9 @@ func TestNoModuleCommandHasYes(t *testing.T) {
 }
 
 // all reads what its modules not skipped read and the catalog the audit
-// consults: on a host a dataset of records covers, that dataset, the catalog,
+// consults: for the OS fingerprint module the records that state the support
+// of the host's release, of which a host reads those that apply to it; on a
+// host a dataset of records covers, that dataset, the catalog,
 // and the scores, for the OS fingerprint module to judge the system and for
 // the software module to judge the packages, each naming them, which the
 // question before a run names once; on Windows for the OS fingerprint module
@@ -121,14 +123,14 @@ func TestAllReads(t *testing.T) {
 		host *osfingerprint.OSInfo
 		want []string
 	}{
-		"everything on ubuntu":           {nil, ubuntu, []string{"osv-ubuntu", "kev", "epss", "osv-ubuntu", "kev", "epss", "kev"}},
-		"everything on windows":          {nil, windows11, []string{"msrc-windows", "kev", "epss", "kev"}},
+		"everything on ubuntu":           {nil, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "osv-ubuntu", "kev", "epss", "kev"}},
+		"everything on windows":          {nil, windows11, []string{"lifecycle", "lifecycle-vendor", "msrc-windows", "kev", "epss", "kev"}},
 		"windows, osinfo skipped":        {[]string{selection.NameOS}, windows11, []string{"kev"}},
-		"a host no dataset covers":       {nil, windows, []string{"kev"}},
+		"a host no dataset covers":       {nil, windows, []string{"lifecycle", "lifecycle-vendor", "kev"}},
 		"osinfo skipped":                 {[]string{selection.NameOS}, ubuntu, []string{"osv-ubuntu", "kev", "epss", "kev"}},
-		"software skipped":               {[]string{selection.NameSoftware}, ubuntu, []string{"osv-ubuntu", "kev", "epss", "kev"}},
+		"software skipped":               {[]string{selection.NameSoftware}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "kev"}},
 		"osinfo and software skipped":    {[]string{selection.NameOS, selection.NameSoftware}, ubuntu, []string{"kev"}},
-		"software and the audit skipped": {[]string{selection.NameSoftware, selection.NameAudit}, ubuntu, []string{"osv-ubuntu", "kev", "epss"}},
+		"software and the audit skipped": {[]string{selection.NameSoftware, selection.NameAudit}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss"}},
 		"all three skipped":              {[]string{selection.NameOS, selection.NameSoftware, selection.NameAudit}, ubuntu, nil},
 	} {
 		if got := ids(c.skip, c.host); !slices.Equal(got, c.want) {

@@ -386,3 +386,22 @@ func TestSystemTabStatesTheKernelPackages(t *testing.T) {
 		t.Errorf("with the packages not read the tab states %q", got)
 	}
 }
+
+// The System tab states the support of the release as the text does: the
+// release, then each phase under its own name, or why nothing is stated.
+func TestSystemTabStatesTheSupportOfTheRelease(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "h", PlatformVersion: "12",
+		Support: &osfingerprint.Support{Release: "Debian 12 (Bookworm)", Phases: []osfingerprint.Phase{
+			{Name: "Debian LTS", Ends: "2028-06-30", Source: "Debian's distro-info-data"}}}}
+	record := systemTab(system, nil).Records[0]
+	if got := field(record, "release"); got != "Debian 12 (Bookworm)" {
+		t.Errorf("release: %q", got)
+	}
+	if got := field(record, "Debian LTS"); got != "ends 2028-06-30 (Debian's distro-info-data)" {
+		t.Errorf("Debian LTS: %q", got)
+	}
+	system.Support = &osfingerprint.Support{NotStated: "lifecycle is not held"}
+	if got := field(systemTab(system, nil).Records[0], "release support"); got != "not stated: lifecycle is not held" {
+		t.Errorf("release support: %q", got)
+	}
+}

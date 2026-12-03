@@ -357,10 +357,16 @@ type inventory struct {
 // alone takes it from here too, so a module is added in this one place.
 func inventoryModules() []inventory {
 	return []inventory{
-		{selection.NameOS, selection.ModuleOS, "OS fingerprint", collectOSInfo, hostMatching().systemReads},
+		{selection.NameOS, selection.ModuleOS, "OS fingerprint", collectOSInfo, systemReads},
 		{selection.NameSoftware, selection.ModuleSoftware, "software inventory", collectSoftware, hostMatching().packageReads},
 		{selection.NameListeners, selection.ModuleListeners, "sockets", collectListeners, nil},
 	}
+}
+
+// systemReads is what the OS fingerprint module reads for host: the records
+// that state the support of its release, and what judges its system.
+func systemReads(host *osfingerprint.OSInfo) []dataset.Dataset {
+	return append(held.SupportReads(host), hostMatching().systemReads(host)...)
 }
 
 // auditMask returns the checks the audit module will run, which is none of
@@ -443,9 +449,9 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 
 // collectOSInfo runs the OS fingerprint module and records how it ended in
 // result, whether the module returned or failed. On Linux it also reads the
-// run's inventory for the packages that install a kernel. It reads no
-// dataset.
-func collectOSInfo(ctx context.Context, _ *held.Run, result *ScanResult) {
+// run's inventory for the packages that install a kernel. It reads through
+// data what the run's datasets state of the support of the release.
+func collectOSInfo(ctx context.Context, data *held.Run, result *ScanResult) {
 	osInfo, err := osfingerprint.GetOSFingerprint()
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("OS fingerprint error: %v", err))
@@ -455,6 +461,7 @@ func collectOSInfo(ctx context.Context, _ *held.Run, result *ScanResult) {
 	if osInfo.OS == osfingerprint.OSLinux {
 		osInfo.Kernels = kernelsOf(ctx, &result.installed)
 	}
+	osInfo.Support = data.Support(ctx, osInfo)
 	result.OSInfo = osInfo
 	result.Modules = append(result.Modules, inventoryModule(selection.NameOS))
 }

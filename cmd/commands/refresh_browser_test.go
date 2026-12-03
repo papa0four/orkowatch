@@ -17,6 +17,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
+	"github.com/papa0four/orkowatch/internal/dataset/lifecycle"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/audit"
@@ -350,5 +351,45 @@ func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 	matched.Version = "Debian:12"
 	if savedRefreshFor(d, m, heldIn(s), path, allResult{System: &system, Vulns: matched}, delivery.FormatText) == nil {
 		t.Error("a matched report of a system alone offers no refresh")
+	}
+}
+
+// A report matched again states the support of its system's release again
+// from what the store then holds, a live run's and a saved report's alike,
+// and leaves the report it was made from as it was.
+func TestRefreshStatesTheSupportOfTheReleaseAgain(t *testing.T) {
+	m, data, s := matching(t)
+	record, err := os.ReadFile(filepath.Join("..", "..", "internal", "dataset", "lifecycle", "testdata", "debian.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	datasettest.Put(t, s.Root(), lifecycle.Releases{}, string(record), dataNow.Add(-time.Hour), nil)
+	system := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "h", Architecture: "amd64",
+		Support: &osfingerprint.Support{NotStated: "lifecycle is not held"}}
+
+	result := &ScanResult{OSInfo: system}
+	live := &liveRun{matching: m, result: result, title: "owatch osinfo", out: textOut(t)}
+	report, err := live.rematch(context.Background(), data, system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := live.result.OSInfo.Support; got.Release != "Debian 12 (Bookworm)" || len(got.Phases) != 3 || !strings.Contains(report.Text, "Release: Debian 12 (Bookworm)") {
+		t.Errorf("a live run matched again states %+v:\n%s", got, report.Text)
+	}
+	if result.OSInfo.Support.NotStated == "" || live.result == result {
+		t.Errorf("the run's own result was changed: %+v", result.OSInfo.Support)
+	}
+
+	view := system.View()
+	saved := &savedRun{matching: m, all: allResult{System: &view}, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return dataNow }}
+	report, err = saved.rematch(context.Background(), data, system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := saved.all.System.Support; got.Release != "Debian 12 (Bookworm)" || !strings.Contains(report.Text, "Debian LTS: ends 2028-06-30") {
+		t.Errorf("a saved report matched again states %+v:\n%s", got, report.Text)
+	}
+	if view.Support.NotStated == "" {
+		t.Error("the report as read was changed")
 	}
 }

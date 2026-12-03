@@ -994,13 +994,18 @@ func TestRunReadsItsInventoryOnce(t *testing.T) {
 
 // The OS fingerprint module reads the kernel packages from the run's
 // inventory on a Linux host, and nothing of them on any other, whose kernel no
-// package of the inventory installs.
+// package of the inventory installs; and it asks the run's datasets what they
+// state of the support of the host's release, which a store that holds none
+// answers with why nothing is stated.
 func TestOSModuleReadsKernelPackagesOnLinux(t *testing.T) {
 	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Kernel: "6.1.0-57-amd64"}
 	result := &ScanResult{installed: inventoryRead{done: true, entries: append(installed("3.0.11-1"), kernel)}}
-	collectOSInfo(context.Background(), nil, result)
+	collectOSInfo(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), result)
 	if result.OSInfo == nil {
 		t.Skipf("this host cannot be identified: %v", result.Errors)
+	}
+	if support := result.OSInfo.Support; support == nil || support.NotStated == "" || len(support.Phases) != 0 {
+		t.Errorf("with no dataset held the support of the release is %+v", support)
 	}
 	kernels := result.OSInfo.Kernels
 	if result.OSInfo.OS != osfingerprint.OSLinux {
