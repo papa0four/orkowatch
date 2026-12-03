@@ -160,6 +160,8 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 		word  string
 	}{
 		{c.Fixable, "fixable"},
+		{c.Subscription, "need a subscription"},
+		{c.Unstated, "with terms not stated"},
 		{c.Unfixed, "unfixed"},
 		{c.Tracked, "with a tracking bug open"},
 		{c.Unversioned, "with no fixed version stated"},
@@ -183,10 +185,7 @@ func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 	for _, v := range found.Vulnerabilities {
 		line := v.ID + "  " + v.Status
 		if v.Fixed != "" {
-			line = v.ID + "  fix " + v.Fixed
-			if products := v.FixedFor(); len(products) > 0 {
-				line += " for " + strings.Join(products, ", ")
-			}
+			line = v.ID + "  " + v.FixText()
 		}
 		if v.Severity.Label != "" {
 			line += "  " + v.Severity.Label

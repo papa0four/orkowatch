@@ -163,7 +163,7 @@ func TestSoftwareTabCounts(t *testing.T) {
 		if r.Subtitle.String() != "3.0.2-1  1 fixable, 1 unfixed; worst Important" || !slices.Equal(r.Filters[0], []string{"affected", "fix available"}) {
 			t.Errorf("%s: %q under %q", name, r.Subtitle.String(), r.Filters)
 		}
-		if got := field(r, "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-1  fix 3.0.2-2  Important  UBUNTU-CVE-2026-1, USN-1-1\nCVE-2026-2  unfixed  low  UBUNTU-CVE-2026-2" {
+		if got := field(r, "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-1  fixed in 3.0.2-2  Important  UBUNTU-CVE-2026-1, USN-1-1\nCVE-2026-2  unfixed  low  UBUNTU-CVE-2026-2" {
 			t.Errorf("%s lists %q", name, got)
 		}
 	}

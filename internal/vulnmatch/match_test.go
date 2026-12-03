@@ -408,6 +408,73 @@ func TestFixNamedByProduct(t *testing.T) {
 	}
 }
 
+// The text report counts the vulnerabilities whose fix needs a subscription,
+// and those whose fix's terms are not stated, by package and by what the fix
+// needs, in the source's own words where it gives them and otherwise as the
+// products the fix is published for, leaving out a kernel installed and not
+// running as every list does; lists one known to be exploited with its fix
+// and what that needs; and states both counts on the counts line, in the
+// run's summary, and on the system's line.
+func TestFixNotCarriedText(t *testing.T) {
+	fix := func(id, status, fixed string, products ...ProductFix) Vulnerability {
+		return Vulnerability{ID: id, Status: status, Fixed: fixed, Records: []string{"R-" + id},
+			Advisories: []Advisory{{ID: "R-" + id, Fixed: []string{fixed}, Products: products}}}
+	}
+	pro := ProductFix{Product: "Ubuntu:Pro:22.04:LTS", Fixed: []string{"1.1+esm1"}, Needs: "Available with Ubuntu Pro: https://ubuntu.com/pro"}
+	ltss := ProductFix{Product: "SUSE:Server 15 SP6-LTSS", Fixed: []string{"6.5"}, Needs: needsSubscription}
+	sap := ProductFix{Product: "SUSE:Server for SAP Applications 15 SP6", Fixed: []string{"6.5"}, Needs: needsSubscription}
+	live := ProductFix{Product: "SUSE:Live Patching 15 SP6", Fixed: []string{"6.6"}, Needs: needsUnstated}
+	exploited := fix("CVE-2026-81", StatusFixSubscription, "1.1+esm1", pro)
+	exploited.KnownExploited = &kev.Entry{Added: "2026-01-02", Ransomware: "Unknown"}
+	catalog := dataset.Use{Provenance: dataset.Provenance{ID: "kev"}}
+	v := View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-test"}}, Installed: 1, KnownExploited: &catalog,
+		Systems: []System{{Name: "kernel-default", Installed: "6.4", Kernel: "6.4-default", Running: true}, {Name: "kernel-default", Installed: "6.3", Kernel: "6.3-default"}},
+		Packages: []PackageMatches{
+			{Package: "kernel-default", Installed: "6.3", System: true, Vulnerabilities: []Vulnerability{fix("CVE-2026-85", StatusFixSubscription, "6.5", ltss)}},
+			{Package: "kernel-default", Installed: "6.4", System: true, Vulnerabilities: []Vulnerability{
+				fix("CVE-2026-83", StatusFixSubscription, "6.5", ltss, sap), fix("CVE-2026-84", StatusFixUnstated, "6.6", live)}},
+			{Package: "python3.8", Installed: "1.0", Vulnerabilities: []Vulnerability{exploited, fix("CVE-2026-82", StatusFixSubscription, "1.1+esm1", pro)}},
+		}}
+	v.count()
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	text := b.String()
+	for _, want := range []string{
+		"1 package matched: 0 vulnerabilities with a fix available in 0 packages, 4 with a fix that needs a subscription in 1 package, " +
+			"1 with a fix whose terms are not stated in 0 packages, 0 unfixed in 0 packages, 0 pairs not matched, 0 packages no record covers\n",
+		"CVE-2026-81          python3.8 1.0, fixed in 1.1+esm1 for Ubuntu:Pro:22.04:LTS (Available with Ubuntu Pro: https://ubuntu.com/pro); named by R-CVE-2026-81; added 2026-01-02",
+		"\nFix needs a subscription, by package:\n" +
+			"  kernel-default 6.4: 1, a subscription to SUSE:Server 15 SP6-LTSS or SUSE:Server for SAP Applications 15 SP6\n" +
+			"  python3.8 1.0: 2, Available with Ubuntu Pro: https://ubuntu.com/pro\n",
+		"\nFix whose terms are not stated, by package:\n  kernel-default 6.4: 1, SUSE:Live Patching 15 SP6\n",
+		"The system, kernel-default 6.4, kernel running: 0 vulnerabilities with a fix available, 1 with a fix that needs a subscription, " +
+			"1 with a fix whose terms are not stated, 0 unfixed\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Fix available:") || strings.Contains(text, "kernel-default 6.3: 1") {
+		t.Errorf("the text lists what it should not:\n%s", text)
+	}
+	if got, want := v.Summary(), "matched against osv-test: 0 vulnerabilities with a fix available, 4 with a fix that needs a subscription, "+
+		"1 with a fix whose terms are not stated, 0 unfixed, 1 known exploited"; got != want {
+		t.Errorf("Summary() = %q, want %q", got, want)
+	}
+	v.Packages = v.Packages[:1]
+	v.Packages[0].Vulnerabilities = append(v.Packages[0].Vulnerabilities, fix("CVE-2026-86", StatusFixUnstated, "6.6", live))
+	v.count()
+	b.Reset()
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), "Fix needs a subscription") || strings.Contains(b.String(), "Fix whose terms") {
+		t.Errorf("a kernel not running alone gives a heading:\n%s", b.String())
+	}
+}
+
 // A vulnerability is fixed at the lowest fix the release's repositories
 // carry above the installed version, whatever lower fix a subscription
 // gives; with none carried, at the lowest a stated subscription gives, and

@@ -91,17 +91,34 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 }
 
 // / statusOptions are the statuses the tab filters by: those every match has,
-// and an open tracking bug or a fix with no version stated when the match
-// holds one, which only some sources give.
+// and a fix that needs a subscription, a fix whose terms are not stated, an
+// open tracking bug, or a fix with no version stated when the match holds
+// one, which only some sources give.
 func statusOptions(v vulnmatch.View) []string {
-	options := []string{tui.All, vulnmatch.StatusFixAvailable, vulnmatch.StatusUnfixed}
-	if v.Counts.Tracked > 0 {
-		options = append(options, vulnmatch.StatusTracked)
-	}
-	if v.Counts.Unversioned > 0 {
-		options = append(options, vulnmatch.StatusUnversioned)
-	}
+	options := []string{tui.All, vulnmatch.StatusFixAvailable}
+	options = withHeld(options, v.Counts.FixSubscription, vulnmatch.StatusFixSubscription)
+	options = withHeld(options, v.Counts.FixUnstated, vulnmatch.StatusFixUnstated)
+	options = append(options, vulnmatch.StatusUnfixed)
+	options = withHeld(options, v.Counts.Tracked, vulnmatch.StatusTracked)
+	options = withHeld(options, v.Counts.Unversioned, vulnmatch.StatusUnversioned)
 	return append(options, statusNotMatched)
+}
+
+// withHeld is options with status after them when the match holds count of
+// it.
+func withHeld(options []string, count int, status string) []string {
+	if count > 0 {
+		return append(options, status)
+	}
+	return options
+}
+
+// fixSpans are the words a row of the tab ends a fix with when the host's
+// repositories do not carry it, so it is never read as one the host can
+// install.
+var fixSpans = map[string]string{
+	vulnmatch.StatusFixSubscription: ", needs a subscription",
+	vulnmatch.StatusFixUnstated:     ", terms not stated",
 }
 
 // useText names the dataset a match was marked or scored from and its
@@ -204,7 +221,7 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		parts = append(parts, tui.Span{Text: word})
 	}
 	if found.Fixed != "" {
-		parts = append(parts, tui.Span{Text: safeLines("fix " + found.Fixed)})
+		parts = append(parts, tui.Span{Text: safeLines("fix " + found.Fixed + fixSpans[found.Status])})
 	} else {
 		parts = append(parts, tui.Span{Text: found.Status})
 	}
