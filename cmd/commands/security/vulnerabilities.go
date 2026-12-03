@@ -189,7 +189,9 @@ func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 // shows it, with data's description of the match, and in its band when the
 // records are banded. Its subtitle is in the order the tab lists by: known
 // exploitation, severity, the EPSS score, then the status, with the known
-// exploitation and the severity in their tones.
+// exploitation and the severity in their tones, and ends by saying so when
+// the vulnerability is of a kernel installed and not running, so the list
+// shows which of its rows are not of what the host runs.
 func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability, data matchData) tui.Record {
 	var parts []tui.Span
 	if found.KnownExploited != nil {
@@ -206,6 +208,11 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 	} else {
 		parts = append(parts, tui.Span{Text: found.Status})
 	}
+	system, _ := data.view.SystemOf(pkg)
+	state := system.KernelState()
+	if state != "" && !system.Running {
+		parts = append(parts, tui.Span{Text: "kernel " + state})
+	}
 	var subtitle tui.Line
 	for i, part := range parts {
 		if i > 0 {
@@ -214,8 +221,8 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		subtitle = append(subtitle, part)
 	}
 	fields := []tui.SummaryLine{{Label: unitLabel(pkg.System), Value: safeLines(pkg.Package)}}
-	if pkg.NotRunning {
-		fields = append(fields, tui.SummaryLine{Label: "kernel", Value: kernelNotRunning})
+	if state != "" {
+		fields = append(fields, tui.SummaryLine{Label: "kernel", Value: state})
 	}
 	if len(pkg.Binaries) > 0 {
 		fields = append(fields, tui.SummaryLine{Label: "installed packages built from it", Value: safeLines(strings.Join(pkg.Binaries, ", "))})

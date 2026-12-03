@@ -8,6 +8,7 @@ package osfingerprint
 
 import (
 	"cmp"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"maps"
@@ -15,9 +16,14 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shirou/gopsutil/v4/host"
+
+	"github.com/papa0four/orkowatch/internal/pkgversion"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // The places of a target's parts, in the order Target writes them: an
@@ -36,6 +42,14 @@ const (
 // InstallationType is the key of AdditionalInfo a Windows host states its
 // installation type under: Client, Server, or Server Core.
 const InstallationType = "InstallationType"
+
+// ProductEndOfLife is the key of AdditionalInfo a SUSE host states the end of
+// its product's life under, as its installed product's own file gives it.
+const ProductEndOfLife = "ProductEndOfLife"
+
+// maxProduct bounds the file of a host's installed product. Those of SUSE
+// Linux Enterprise Server 15 and openSUSE Leap held 3 to 4 KiB.
+const maxProduct = 1 << 20
 
 // The operating systems owatch runs on, as OS holds them: Go's names, which
 // runtime.GOOS gives.
@@ -66,6 +80,47 @@ type (
 		Hostname        string
 		Architecture    string
 		AdditionalInfo  map[string]string // store any additional OS-Specific details
+
+		// Kernels is nil when the kernel packages were not collected.
+		Kernels *Kernels
+
+		// Support is nil when the support of the release was not asked of
+		// the datasets that state it.
+		Support *Support
+	}
+
+	// Support is what the datasets a run holds state of the support of the
+	// host's release: the release as endoflife.date names it, what the
+	// vendor's own record says of its state, the vendor's page of its
+	// releases, each phase of support in order, and what was read to say so,
+	// as each dataset's report lines; or why nothing is stated.
+	Support struct {
+		Release    string   `json:"release,omitempty" yaml:"release,omitempty"`
+		State      string   `json:"state,omitempty" yaml:"state,omitempty"`
+		VendorPage string   `json:"vendor_page,omitempty" yaml:"vendor_page,omitempty"`
+		Phases     []Phase  `json:"phases,omitempty" yaml:"phases,omitempty"`
+		Datasets   []string `json:"datasets,omitempty" yaml:"datasets,omitempty"`
+		NotStated  string   `json:"not_stated,omitempty" yaml:"not_stated,omitempty"`
+	}
+
+	// Phase is a phase of a release's support: its name in the product's
+	// own words, the date it ends, whether it had ended when the run read
+	// it, the record the date is from, whether it is an estimate, the vendor
+	// that gives it where it is not, and endoflife.date's date where the
+	// vendor's own differs from it.
+	Phase struct {
+		Name          string `json:"name" yaml:"name"`
+		Ends          string `json:"ends" yaml:"ends"`
+		Ended         bool   `json:"ended" yaml:"ended"`
+		Source        string `json:"source" yaml:"source"`
+		Estimate      bool   `json:"estimate" yaml:"estimate"`
+		By            string `json:"by,omitempty" yaml:"by,omitempty"`
+		EndOfLifeDate string `json:"endoflife_date,omitempty" yaml:"endoflife_date,omitempty"`
+	}
+
+	// Line is a labeled line of a report of the system.
+	Line struct {
+		Label, Value string
 	}
 
 	// SystemView is the serializable projection of an OSInfo with duplicate
@@ -87,6 +142,19 @@ type (
 		Architecture    string            `json:"architecture" yaml:"architecture"`
 		Target          string            `json:"target,omitempty" yaml:"target,omitempty"`
 		AdditionalInfo  map[string]string `json:"additional_info,omitempty" yaml:"additional_info,omitempty"`
+
+		// NotRunning is how many of Kernels' packages install a kernel the
+		// host does not run, as View counts them.
+		NotRunning int      `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
+		Kernels    *Kernels `json:"kernels,omitempty" yaml:"kernels,omitempty"`
+		Support    *Support `json:"support,omitempty" yaml:"support,omitempty"`
+	}
+
+	// Kernels is the installed packages that install a Linux kernel, the
+	// running one among them, or why they could not be read.
+	Kernels struct {
+		Installed []softwarelist.SoftwareEntry `json:"installed,omitempty" yaml:"installed,omitempty"`
+		NotRead   string                       `json:"not_read,omitempty" yaml:"not_read,omitempty"`
 	}
 )
 
@@ -197,6 +265,25 @@ func GetOSFingerprint() (*OSInfo, error) {
 	return osInfo, nil
 }
 
+// productEnd is the end of a product's life as file, the file of a host's
+// installed product, states it for the product itself: the date in the
+// endoflife element of its root, and not one a product it is built on
+// states. It is empty when the file states none, or anything that is no
+// date.
+func productEnd(file io.Reader) string {
+	var product struct {
+		EndOfLife string `xml:"endoflife"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(file, maxProduct)).Decode(&product); err != nil {
+		return ""
+	}
+	end := strings.TrimSpace(product.EndOfLife)
+	if _, err := time.Parse(time.DateOnly, end); err != nil {
+		return ""
+	}
+	return end
+}
+
 // WriteText writes o's fields to w as WriteViewText renders its projection.
 func WriteText(w io.Writer, o *OSInfo) error {
 	if o == nil {
@@ -212,45 +299,42 @@ func WriteText(w io.Writer, o *OSInfo) error {
 // renderer inherits it identically. AdditionalInfo keys are sorted before
 // writing so output is deterministic -- Go map iteration order is randomized
 // and would otherwise produce nondeterministic diffs in reports and tests.
-// It renders from the projection a saved report carries, so a live run and a
-// saved report show the same text.
+// What is stated of the support of the release closes the lines. It renders
+// from the projection a saved report carries, so a live run and a saved
+// report show the same text.
 func WriteViewText(w io.Writer, v SystemView) error {
-	if err := writeLine(w, "OS", v.OS); err != nil {
-		return err
-	}
-	if err := writeLine(w, "Hostname", v.Hostname); err != nil {
-		return err
-	}
-	if v.Platform != "" {
-		if err := writeLine(w, "Platform", v.Platform); err != nil {
-			return err
+	lines := []Line{{"OS", v.OS}, {"Hostname", v.Hostname}}
+	stated := func(label, value string) {
+		if value != "" {
+			lines = append(lines, Line{label, value})
 		}
 	}
-	if err := writeLine(w, "Version", v.PlatformVersion); err != nil {
-		return err
+	stated("Platform", v.Platform)
+	lines = append(lines, Line{"Version", v.PlatformVersion})
+	stated("Kernel", v.KernelVersion)
+	stated("Kernel package", v.KernelPackage())
+	if kernels, read := v.KernelsNotRunning(), v.Kernels != nil && v.Kernels.NotRead == ""; read {
+		lines = append(lines, Line{"Kernels installed, not running", strconv.Itoa(len(kernels))})
 	}
-	if v.KernelVersion != "" {
-		if err := writeLine(w, "Kernel", v.KernelVersion); err != nil {
-			return err
-		}
+	for _, kernel := range v.KernelsNotRunning() {
+		lines = append(lines, Line{"Kernel installed, not running", kernel})
 	}
-	if err := writeLine(w, "Architecture", v.Architecture); err != nil {
-		return err
-	}
-	if v.Target != "" {
-		if err := writeLine(w, "Target", v.Target); err != nil {
-			return err
-		}
-	}
+	stated("Kernel awaiting a restart", v.KernelAwaitingRestart())
+	lines = append(lines, Line{"Architecture", v.Architecture})
+	stated("Target", v.Target)
 
 	keys := make([]string, 0, len(v.AdditionalInfo))
 	for key := range v.AdditionalInfo {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-
 	for _, key := range keys {
-		if err := writeLine(w, key, v.AdditionalInfo[key]); err != nil {
+		lines = append(lines, Line{key, v.AdditionalInfo[key]})
+	}
+	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
+
+	for _, l := range lines {
+		if err := writeLine(w, l.Label, l.Value); err != nil {
 			return err
 		}
 	}
@@ -263,7 +347,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 // The omitempty tags on Platform and KernelVersion turn the methods' empty
 // return into an omitted field, matching WriteText skipping those lines.
 func (o *OSInfo) View() SystemView {
-	return SystemView{
+	v := SystemView{
 		OS:              o.OS,
 		Hostname:        o.Hostname,
 		Platform:        o.DistinctPlatform(),
@@ -272,7 +356,11 @@ func (o *OSInfo) View() SystemView {
 		Architecture:    o.Architecture,
 		Target:          o.Target(),
 		AdditionalInfo:  o.AdditionalInfo,
+		Kernels:         o.Kernels,
+		Support:         o.Support,
 	}
+	v.NotRunning = len(v.KernelsNotRunning())
+	return v
 }
 
 // Host is the identity v projects, read back as View collapsed it: Platform
@@ -287,7 +375,124 @@ func (v SystemView) Host() *OSInfo {
 		Hostname:        v.Hostname,
 		Architecture:    v.Architecture,
 		AdditionalInfo:  maps.Clone(v.AdditionalInfo),
+		Kernels:         v.Kernels,
 	}
+}
+
+// Lines are what a report of the system says of the support of its release:
+// the release under the label release, with the state its vendor's record
+// gives it, then a line each phase under the phase's own name, saying when it
+// ended or ends and whether the date is an estimate or whose it is, then,
+// under the label page, the vendor's page where any date is an estimate; or,
+// under the label support, why nothing is stated. A system whose support was
+// not asked has none.
+func (s *Support) Lines(release, support, page string) []Line {
+	switch {
+	case s == nil:
+		return nil
+	case s.NotStated != "":
+		return []Line{{support, "not stated: " + s.NotStated}}
+	}
+	named := s.Release
+	if s.State != "" {
+		named += ", " + s.State
+	}
+	lines := []Line{{release, named}}
+	estimated := false
+	for _, p := range s.Phases {
+		lines = append(lines, Line{p.Name, p.Text()})
+		estimated = estimated || p.Estimate
+	}
+	if estimated && s.VendorPage != "" {
+		lines = append(lines, Line{page, s.VendorPage})
+	}
+	return lines
+}
+
+// Text is when the phase ended or ends, and that the date is an estimate or
+// which vendor gives it, with the estimate where the vendor's date differs
+// from it.
+func (p Phase) Text() string {
+	when, from := "ends ", "estimate"
+	if p.Ended {
+		when = "ended "
+	}
+	if !p.Estimate {
+		from = "from " + p.By
+	}
+	if p.EndOfLifeDate != "" {
+		from += "; estimate was " + p.EndOfLifeDate
+	}
+	return when + p.Ends + " (" + from + ")"
+}
+
+// KernelPackage is the installed package that installs the kernel v runs, with
+// its version, or why none is named; it is empty when the kernel packages were
+// not collected.
+func (v SystemView) KernelPackage() string {
+	switch {
+	case v.Kernels == nil:
+		return ""
+	case v.Kernels.NotRead != "":
+		return "not read: " + v.Kernels.NotRead
+	}
+	running := softwarelist.Running(v.Kernels.Installed, v.KernelVersion)
+	if len(running) == 0 {
+		return "none: no installed package installs the running kernel"
+	}
+	named := make([]string, 0, len(running))
+	for _, e := range running {
+		named = append(named, e.Name+" "+e.Version)
+	}
+	return strings.Join(named, ", ")
+}
+
+// KernelsNotRunning is each installed package that installs a kernel v does
+// not run, with its version and the kernel's release.
+func (v SystemView) KernelsNotRunning() []string {
+	if v.Kernels == nil {
+		return nil
+	}
+	var named []string
+	for _, e := range v.Kernels.Installed {
+		if e.Kernel != v.KernelVersion {
+			named = append(named, e.Name+" "+e.Version+" ("+e.Kernel+")")
+		}
+	}
+	return named
+}
+
+// KernelAwaitingRestart is the installed package that installs the newest
+// kernel above the one v runs, among those its manager's records name as the
+// running kernel's package is named, or empty when none is above it or the
+// order cannot be told: the running kernel's package is not known, or its
+// manager's version order is not.
+func (v SystemView) KernelAwaitingRestart() string {
+	if v.Kernels == nil {
+		return ""
+	}
+	running := softwarelist.Running(v.Kernels.Installed, v.KernelVersion)
+	if len(running) == 0 {
+		return ""
+	}
+	name, version := running[0].Named()
+	compare, ok := pkgversion.For(running[0].Manager)
+	if !ok {
+		return ""
+	}
+	held := map[string]softwarelist.SoftwareEntry{}
+	var versions []string
+	for _, e := range v.Kernels.Installed {
+		if n, ver := e.Named(); e.Manager == running[0].Manager && n == name && e.Kernel != v.KernelVersion {
+			held[ver] = e
+			versions = append(versions, ver)
+		}
+	}
+	newer, ok := held[pkgversion.Newest(compare, version, versions)]
+	if !ok {
+		return ""
+	}
+	return newer.Name + " " + newer.Version + " (" + newer.Kernel + ")"
 }
 
 // writeLine writes a single "label: value\n" line to w, wrapping any write

@@ -4,6 +4,7 @@ package softwarelist
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -61,6 +62,28 @@ func TestRunning(t *testing.T) {
 	for _, release := range []string{"", "6.18.58.1-microsoft-standard-WSL2"} {
 		if got := Running(entries, release); got != nil {
 			t.Errorf("Running(%q) = %+v, want none", release, got)
+		}
+	}
+}
+
+// An entry is named as its manager's records name it: by its source package
+// and that package's version on dpkg and apk, where the manager states them,
+// and by its own name and version on rpm and pkg, and where no source is
+// stated.
+func TestEntryIsNamedAsItsRecordsNameIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		entry SoftwareEntry
+		want  []string
+	}{
+		"dpkg with a source":       {SoftwareEntry{Name: "libssl3", Version: "3.0.11-1+b1", Manager: ManagerDpkg, Source: "openssl", SourceVersion: "3.0.11-1"}, []string{"openssl", "3.0.11-1"}},
+		"dpkg with no source":      {SoftwareEntry{Name: "bash", Version: "5.2.15-2", Manager: ManagerDpkg}, []string{"bash", "5.2.15-2"}},
+		"apk with a source":        {SoftwareEntry{Name: "libcrypto3", Version: "3.3.2-r0", Manager: ManagerAPK, Source: "openssl"}, []string{"openssl", "3.3.2-r0"}},
+		"rpm, whatever its source": {SoftwareEntry{Name: "kernel-core", Version: "6.19.10-300.fc44", Manager: ManagerRPM, Source: "kernel", SourceVersion: "1"}, []string{"kernel-core", "6.19.10-300.fc44"}},
+		"pkg, whatever its origin": {SoftwareEntry{Name: "curl", Version: "8.9.1_1", Manager: ManagerPkg, Source: "ftp/curl"}, []string{"curl", "8.9.1_1"}},
+		"an entry of no manager":   {SoftwareEntry{Name: "7-Zip", Version: "23.01"}, []string{"7-Zip", "23.01"}},
+	} {
+		if n, v := c.entry.Named(); !slices.Equal([]string{n, v}, c.want) {
+			t.Errorf("%s: named %q %q, want %q", name, n, v, c.want)
 		}
 	}
 }

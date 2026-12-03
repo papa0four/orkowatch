@@ -467,7 +467,7 @@ func TestTheDocumentsListingNamesEachDocument(t *testing.T) {
 func matchedWindows(t *testing.T, kept []byte, build string) vulnmatch.View {
 	t.Helper()
 	host := testHost(build, "amd64", "Client", "Microsoft Windows 11 Pro")
-	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host))
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host), "")
 	if err != nil {
 		t.Fatal(err)
 	}

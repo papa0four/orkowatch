@@ -5,6 +5,8 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/selection"
 )
 
@@ -18,7 +20,43 @@ func newOsinfoCmd() *cobra.Command {
 The Target line names this host as owatch data refresh --for takes it, to fetch
 on another host the datasets this one needs.
 
-The report opens in the results browser on a terminal, with the same layout as an audit.`,
+The system's lines close with the support of its release, from endoflife.date's
+record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,
+Red Hat Enterprise Linux, and Ubuntu, the distribution's own record
+(lifecycle-vendor), both of which owatch data refresh fetches: the release,
+then each phase of its support under the product's own name for it, with the
+date it ended or ends as of the run. A date the distribution's own record gives
+is marked with the vendor, as (from Ubuntu), with the estimate beside it where
+the two differ. Otherwise the date is marked (estimate): it is endoflife.date's,
+a record kept by its community and not by the vendor, and the vendor's
+lifecycle page follows the phases to confirm it. A SUSE Linux Enterprise
+Server or openSUSE Leap host states the end of its own product's life
+(ProductEndOfLife), read from /etc/products.d/baseproduct, which is marked
+(from this host's product file). JSON and YAML name each date's record in
+full. No line calls a release supported or not, since what each phase gives
+is the product's own. A release the record does not name, a
+record not held, and a system no record names are each said, with why.
+
+The system is then matched against the host's dataset, which owatch data
+refresh fetches. On ` + render.List(coveredKernels) + `
+it is every kernel an installed package holds, the running one and those
+installed beside it, named as the distribution's records name the kernel, and
+on ` + render.List(coveredBuilds) + ` the build, against Microsoft's Security Update Guide or its monthly
+CVRF documents. The report gains a Vulnerabilities section, and the system's
+own lines say only where to find it when something was found there. A kernel
+installed and not running is counted on one line of the text and listed in
+full in the results browser and the JSON and YAML reports. A running kernel no
+installed package holds, as on WSL or in a container, and one no record names,
+are stated as not judged, with why. FreeBSD's base system and kernel, and
+macOS, are not matched, and the section says so.
+
+` + held.AskHelp + `
+
+` + held.ElevatedHelp + `
+
+The report opens in the results browser on a terminal, with the same layout as an audit.
+
+` + refreshHelp,
 		example: `  # Open the OS fingerprint in the results browser
   owatch osinfo
 

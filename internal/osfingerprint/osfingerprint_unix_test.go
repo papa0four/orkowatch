@@ -5,7 +5,9 @@
 package osfingerprint
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -61,5 +63,21 @@ func TestMachineTableNamesTargets(t *testing.T) {
 		if !slices.Contains(supportedArch, arch) {
 			t.Errorf("machine %v gives %q, which no target names", machine, arch)
 		}
+	}
+}
+
+// The end of a product's life is read from the file at a path, and a path
+// that holds no file gives nothing and fails nothing.
+func TestProductEndAt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "baseproduct")
+	if err := os.WriteFile(path, []byte("<product><endoflife>2026-04-30</endoflife></product>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := productEndAt(path); got != "2026-04-30" {
+		t.Errorf("the file's end is %q", got)
+	}
+	if got := productEndAt(filepath.Join(dir, "none")); got != "" {
+		t.Errorf("a path with no file gives %q", got)
 	}
 }

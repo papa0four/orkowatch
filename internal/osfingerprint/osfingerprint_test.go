@@ -3,8 +3,14 @@
 package osfingerprint
 
 import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // A host's target names it so that ParseTarget on another host reads back the
@@ -111,6 +117,233 @@ func TestSystemViewReadsBack(t *testing.T) {
 			if back.AdditionalInfo[k] != v {
 				t.Errorf("%s: %q read back as %q", k, v, back.AdditionalInfo[k])
 			}
+		}
+	}
+}
+
+// kernelsHeld is a Debian host's kernel packages: the one that installs the
+// kernel it runs, and one installed below it and one above.
+func kernelsHeld() *Kernels {
+	return &Kernels{Installed: []softwarelist.SoftwareEntry{
+		{Name: "linux-image-6.1.0-56-amd64", Version: "6.1.190-1", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.190-1", Kernel: "6.1.0-56-amd64"},
+		{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"},
+		{Name: "linux-image-6.1.0-58-amd64", Version: "6.1.193-1", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.193-1", Kernel: "6.1.0-58-amd64"},
+	}}
+}
+
+// A system's view counts the packages that install a kernel it does not run,
+// and the structured reports carry the count where there is one.
+func TestSystemCountsItsKernelsNotRunning(t *testing.T) {
+	for name, c := range map[string]struct {
+		kernels *Kernels
+		want    int
+	}{
+		"not collected":                     {nil, 0},
+		"not read":                          {&Kernels{NotRead: "dpkg-query: not found"}, 0},
+		"none installs the running kernel":  {&Kernels{}, 0},
+		"the running kernel and two others": {kernelsHeld(), 2},
+	} {
+		host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Kernels: c.kernels}
+		v := host.View()
+		encoded, err := json.Marshal(v)
+		stated := bytes.Contains(encoded, []byte(`"kernels_not_running":`+strconv.Itoa(c.want)))
+		if err != nil || v.NotRunning != c.want || stated != (c.want > 0) {
+			t.Errorf("%s: the view counts %d, want %d, and its JSON is %s, %v", name, v.NotRunning, c.want, encoded, err)
+		}
+	}
+}
+
+// A system states the package that installs the kernel it runs, how many
+// install another, and each of those, or why it names none: the packages
+// were not read, or none installs the running kernel, as in a container. One
+// whose kernel packages were not collected states nothing of them. The count
+// is stated as none where the packages were read and none installs another.
+func TestSystemStatesItsKernelPackages(t *testing.T) {
+	for name, c := range map[string]struct {
+		kernels    *Kernels
+		pkg        string
+		notRunning []string
+	}{
+		"not collected":                    {nil, "", nil},
+		"not read":                         {&Kernels{NotRead: "software enumeration failed: dpkg-query: not found"}, "not read: software enumeration failed: dpkg-query: not found", nil},
+		"none installs the running kernel": {&Kernels{}, "none: no installed package installs the running kernel", nil},
+		"the running kernel and two others": {kernelsHeld(), "linux-image-6.1.0-57-amd64 6.1.192-3",
+			[]string{"linux-image-6.1.0-56-amd64 6.1.190-1 (6.1.0-56-amd64)", "linux-image-6.1.0-58-amd64 6.1.193-1 (6.1.0-58-amd64)"}},
+	} {
+		host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Kernels: c.kernels}
+		v := host.View()
+		if got := v.KernelPackage(); got != c.pkg {
+			t.Errorf("%s: the kernel package is %q, want %q", name, got, c.pkg)
+		}
+		if got := v.KernelsNotRunning(); !slices.Equal(got, c.notRunning) {
+			t.Errorf("%s: the kernels not running are %q, want %q", name, got, c.notRunning)
+		}
+
+		want := "\nKernel: 6.1.0-57-amd64\n"
+		if c.pkg != "" {
+			want += "Kernel package: " + c.pkg + "\n"
+		}
+		if c.kernels != nil && c.kernels.NotRead == "" {
+			want += "Kernels installed, not running: " + strconv.Itoa(len(c.notRunning)) + "\n"
+		}
+		var b strings.Builder
+		if err := WriteText(&b, host); err != nil || !strings.Contains(b.String(), want) {
+			t.Errorf("%s: WriteText wrote %q, %v, want it to hold %q", name, b.String(), err, want)
+		}
+		if back := v.Host(); back.Kernels != c.kernels {
+			t.Errorf("%s: the kernels read back as %+v", name, back.Kernels)
+		}
+	}
+}
+
+// The projection carries each kernel package whole, as the inventory states
+// it, so a saved report holds what a match of its system reads, and carries
+// nothing of them when they were not collected.
+func TestSystemViewCarriesItsKernelPackages(t *testing.T) {
+	host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Kernels: kernelsHeld()}
+	data, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(data), `"kernels":{"installed":[{"name":"linux-image-6.1.0-56-amd64","version":"6.1.190-1","manager":"dpkg","source":"linux","source_version":"6.1.190-1","kernel":"6.1.0-56-amd64"},`) {
+		t.Errorf("JSON %s, %v", data, err)
+	}
+	host.Kernels = nil
+	if data, err := json.Marshal(host.View()); err != nil || strings.Contains(string(data), "kernels") {
+		t.Errorf("JSON of a system whose kernel packages were not collected %s, %v", data, err)
+	}
+}
+
+// A system states the package of the newest kernel installed above the one it
+// runs, among those the records name as the running kernel's package is
+// named, and nothing when none is above it, when the running kernel's package
+// is not known, when its manager's versions have no known order, or when the
+// kernel packages were not collected.
+func TestSystemStatesTheKernelAwaitingARestart(t *testing.T) {
+	image := func(manager, release, version, source string) softwarelist.SoftwareEntry {
+		return softwarelist.SoftwareEntry{Name: "linux-image-" + release, Version: version, Manager: manager, Source: source, SourceVersion: version, Kernel: release}
+	}
+	running := image("dpkg", "6.1.0-57-amd64", "6.1.192-3", "linux")
+	older := image("dpkg", "6.1.0-56-amd64", "6.1.190-1", "linux")
+	newer := image("dpkg", "6.1.0-58-amd64", "6.1.193-1", "linux")
+	newest := image("dpkg", "6.1.0-59-amd64", "6.1.195-1", "linux")
+	backport := image("dpkg", "6.12.0-1-amd64", "6.12.5-1", "linux-6.12")
+	for name, c := range map[string]struct {
+		kernels *Kernels
+		want    string
+	}{
+		"not collected":                 {nil, ""},
+		"not read":                      {&Kernels{NotRead: "no package manager"}, ""},
+		"the running kernel alone":      {&Kernels{Installed: []softwarelist.SoftwareEntry{running}}, ""},
+		"only an older one":             {&Kernels{Installed: []softwarelist.SoftwareEntry{older, running}}, ""},
+		"one above":                     {&Kernels{Installed: []softwarelist.SoftwareEntry{older, running, newer}}, "linux-image-6.1.0-58-amd64 6.1.193-1 (6.1.0-58-amd64)"},
+		"the newest of two above":       {&Kernels{Installed: []softwarelist.SoftwareEntry{newest, running, newer}}, "linux-image-6.1.0-59-amd64 6.1.195-1 (6.1.0-59-amd64)"},
+		"one of another source":         {&Kernels{Installed: []softwarelist.SoftwareEntry{running, backport}}, ""},
+		"the running package not known": {&Kernels{Installed: []softwarelist.SoftwareEntry{older, newer}}, ""},
+		"a manager with no known order": {&Kernels{Installed: []softwarelist.SoftwareEntry{image("pacman", "6.1.0-57-amd64", "6.1.192-3", "linux"), image("pacman", "6.1.0-58-amd64", "6.1.193-1", "linux")}}, ""},
+		"one of another manager":        {&Kernels{Installed: []softwarelist.SoftwareEntry{running, {Name: "linux", Version: "6.1.193-1", Manager: "rpm", Kernel: "6.1.0-58-amd64"}}}, ""},
+	} {
+		host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64", Kernels: c.kernels}
+		if got := host.View().KernelAwaitingRestart(); got != c.want {
+			t.Errorf("%s: the kernel awaiting a restart is %q, want %q", name, got, c.want)
+		}
+		var b strings.Builder
+		line := "\nKernel awaiting a restart: " + c.want + "\nArchitecture: "
+		if err := WriteText(&b, host); err != nil || strings.Contains(b.String(), line) != (c.want != "") || strings.Contains(b.String(), "awaiting") != (c.want != "") {
+			t.Errorf("%s: WriteText wrote %q, %v", name, b.String(), err)
+		}
+	}
+}
+
+// What is stated of the support of a release closes the system's text, a
+// line the release and a line each phase, and a report read by a program
+// carries it under support; why nothing is stated is one line; and a system
+// whose support was not asked says nothing of it.
+func TestSystemStatesTheSupportOfItsRelease(t *testing.T) {
+	host := &OSInfo{OS: OSLinux, Platform: "ubuntu", PlatformVersion: "20.04", Hostname: "h", Architecture: "amd64",
+		AdditionalInfo: map[string]string{"DistroFamily": "debian"}}
+	text := func() string {
+		var b strings.Builder
+		if err := WriteText(&b, host); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	if got := text(); strings.Contains(got, "Release") || !strings.HasSuffix(got, "DistroFamily: debian\n") {
+		t.Errorf("with its support not asked the system reads:\n%s", got)
+	}
+
+	host.Support = &Support{Release: "Fedora Linux 42 (Adams)", State: "archived in Fedora's Bodhi", VendorPage: "https://vendor.example", Datasets: []string{"lifecycle, 1.2.1"},
+		Phases: []Phase{
+			{Name: "Security Support", Ends: "2026-05-27", Ended: true, Source: "Fedora's Bodhi", By: "Fedora", EndOfLifeDate: "2026-05-28"},
+			{Name: "Later", Ends: "2030-01-01", Source: "endoflife.date", Estimate: true},
+		}}
+	want := "DistroFamily: debian\n" +
+		"Release: Fedora Linux 42 (Adams), archived in Fedora's Bodhi\n" +
+		"Security Support: ended 2026-05-27 (from Fedora; estimate was 2026-05-28)\n" +
+		"Later: ends 2030-01-01 (estimate)\n" +
+		"Vendor's lifecycle page: https://vendor.example\n"
+	if got := text(); !strings.HasSuffix(got, want) {
+		t.Errorf("the system reads:\n%s\nand should close with:\n%s", got, want)
+	}
+	encoded, err := json.Marshal(host.View())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{
+		`"support":{"release":"Fedora Linux 42 (Adams)","state":"archived in Fedora's Bodhi","vendor_page":"https://vendor.example","phases":[`,
+		`{"name":"Security Support","ends":"2026-05-27","ended":true,"source":"Fedora's Bodhi","estimate":false,"by":"Fedora","endoflife_date":"2026-05-28"}`,
+		`{"name":"Later","ends":"2030-01-01","ended":false,"source":"endoflife.date","estimate":true}`,
+		`"datasets":["lifecycle, 1.2.1"]`,
+	} {
+		if !strings.Contains(string(encoded), part) {
+			t.Errorf("the system as JSON lacks %s:\n%s", part, encoded)
+		}
+	}
+
+	host.Support.Phases[1].Estimate, host.Support.Phases[1].By = false, "Fedora"
+	if got := text(); strings.Contains(got, "Vendor's lifecycle page") {
+		t.Errorf("with no date an estimate the vendor's page is still stated:\n%s", got)
+	}
+
+	host.Support = &Support{NotStated: "lifecycle is not held"}
+	if got := text(); !strings.HasSuffix(got, "DistroFamily: debian\nRelease support: not stated: lifecycle is not held\n") {
+		t.Errorf("with nothing stated the system reads:\n%s", got)
+	}
+	if encoded, err := json.Marshal(host.View()); err != nil || !strings.Contains(string(encoded), `"support":{"not_stated":"lifecycle is not held"}`) {
+		t.Errorf("with nothing stated the system as JSON is %s, %v", encoded, err)
+	}
+}
+
+// The end of a product's life is the date its file states for the product
+// itself, as a SUSE host's does, and not the one its codestream states; a
+// file that states none, as openSUSE Tumbleweed's, one whose date is no
+// date, and one that is no product's file give nothing.
+func TestProductEnd(t *testing.T) {
+	const leap = `<?xml version="1.0" encoding="UTF-8"?>
+<product schemeversion="0">
+  <vendor>openSUSE</vendor>
+  <name>Leap</name>
+  <version>16.0</version>
+  <endoflife>2027-11-30</endoflife>
+  <codestream>
+    <name>Leap 16</name>
+    <endoflife>2031-11-30</endoflife>
+  </codestream>
+  <runtimeconfig/>
+</product>
+`
+	for name, c := range map[string]struct{ file, want string }{
+		"a product that states its end": {leap, "2027-11-30"},
+		"its codestream's alone":        {strings.Replace(leap, "  <endoflife>2027-11-30</endoflife>\n", "", 1), ""},
+		"an end left empty":             {strings.Replace(leap, "2027-11-30", "", 1), ""},
+		"an end that is no date":        {strings.Replace(leap, "2027-11-30", "2027-13-45", 1), ""},
+		"an end with space about it":    {strings.Replace(leap, "2027-11-30", " 2027-11-30\n  ", 1), "2027-11-30"},
+		"a file cut short":              {leap[:len(leap)/2], ""},
+		"no product's file":             {"NAME=\"openSUSE Leap\"\n", ""},
+	} {
+		if c.file == leap && name != "a product that states its end" {
+			t.Fatalf("%s: the test's change did not change the file", name)
+		}
+		if got := productEnd(strings.NewReader(c.file)); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
 }

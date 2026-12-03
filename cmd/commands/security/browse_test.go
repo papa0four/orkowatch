@@ -196,17 +196,20 @@ func TestSummaryNamesTheCatalog(t *testing.T) {
 
 // The Software tab shows what a package's manager states of it, and for an
 // entry with a name and a version alone shows only those.
-// The System tab states what a match found in each unit of the host's system
-// it judged, in the sentence every view gives it, and nothing of a match that
-// was not read, not made, or judged no system.
+// The System tab sends its reader to the Vulnerabilities tab when the match
+// found a vulnerability in the system, stating no count and no vulnerability
+// of its own, and says nothing of a match that found none there, was not
+// read, was not made, or judged no system.
 func TestSystemTabStatesTheMatch(t *testing.T) {
 	system := osfingerprint.SystemView{OS: "windows", Hostname: "host", Platform: "Microsoft Windows 11 Home", PlatformVersion: "10.0.26300.10075"}
 	_, v := windowsMatch(true)
 	tab := systemTab(system, &v)
-	if got := field(tab.Records[0], "vulnerabilities"); got != "Microsoft Windows 11 Home 10.0.26300.10075: 0 vulnerabilities with a fix available, 0 unfixed, 1 with no fixed version stated" {
+	if got := field(tab.Records[0], "vulnerabilities"); got != "found in this system; see the Vulnerabilities section" {
 		t.Errorf("the System tab states %q", got)
 	}
+	_, clear := windowsMatch(false)
 	for name, vulns := range map[string]*vulnmatch.View{
+		"nothing found": &clear,
 		"no match read": nil,
 		"no match made": {Use: dataset.Use{NotDone: "msrc-windows is not held"}},
 		"no system":     {Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu"}}},
@@ -217,18 +220,26 @@ func TestSystemTabStatesTheMatch(t *testing.T) {
 	}
 }
 
-// The System tab states a kernel installed above the running one as every
-// view does, and nothing where there is none.
+// The System tab states the kernel installed above the running one as the
+// system states it, and nothing where there is none; what a match says of a
+// newer kernel is the Vulnerabilities tab's to show.
 func TestSystemTabStatesTheNewerKernel(t *testing.T) {
-	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "fedora", PlatformVersion: "44", KernelVersion: "6.19.10-300.fc44.x86_64"}
+	running := softwarelist.SoftwareEntry{Name: "kernel-core", Version: "6.19.10-300.fc44", Manager: softwarelist.ManagerRPM, Kernel: "6.19.10-300.fc44.x86_64"}
+	newer := softwarelist.SoftwareEntry{Name: "kernel-core", Version: "7.3.6-200.fc44", Manager: softwarelist.ManagerRPM, Kernel: "7.3.6-200.fc44.x86_64"}
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "fedora", PlatformVersion: "44", KernelVersion: "6.19.10-300.fc44.x86_64",
+		Kernels: &osfingerprint.Kernels{Installed: []softwarelist.SoftwareEntry{running, newer}}}
 	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "fedora-updates"}}, Packages: []vulnmatch.PackageMatches{},
 		Systems: []vulnmatch.System{{Name: "kernel-core", Installed: "6.19.10-300.fc44", Kernel: "6.19.10-300.fc44.x86_64",
 			Newer: &vulnmatch.NewerKernel{Installed: "7.3.6-200.fc44", Fixed: []string{"FEDORA-2026-1"}}}}}
-	if got := field(systemTab(system, &v).Records[0], "newer kernel"); got != "kernel-core 7.3.6-200.fc44 is installed and not running, and fixes 1 of the running kernel's vulnerabilities: FEDORA-2026-1" {
+	record := systemTab(system, &v).Records[0]
+	if got := field(record, "kernel awaiting a restart"); got != "kernel-core 7.3.6-200.fc44 (7.3.6-200.fc44.x86_64)" {
 		t.Errorf("the System tab states %q", got)
 	}
-	v.Systems[0].Newer = nil
-	if got := field(systemTab(system, &v).Records[0], "newer kernel"); got != "" {
+	if got := field(record, "newer kernel"); got != "" {
+		t.Errorf("the System tab states the match's newer kernel: %q", got)
+	}
+	system.Kernels.Installed = system.Kernels.Installed[:1]
+	if got := field(systemTab(system, &v).Records[0], "kernel awaiting a restart"); got != "" {
 		t.Errorf("with no newer kernel, the System tab states %q", got)
 	}
 }
@@ -341,5 +352,66 @@ func TestDatasetsTabShowsTheData(t *testing.T) {
 		if strings.Join(got, "; ") != tt.want {
 			t.Errorf("%s: the record's fields are %q, want %q", tt.row.ID, strings.Join(got, "; "), tt.want)
 		}
+	}
+}
+
+// The System tab states the package that installs the running kernel, and how
+// many install another with each of them, as the system states them, none
+// counted as none, and neither of a system whose kernel packages were not
+// collected or not read.
+func TestSystemTabStatesTheKernelPackages(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", PlatformVersion: "12.15", KernelVersion: "6.1.0-57-amd64"}
+	record := systemTab(system, nil).Records[0]
+	if pkg, others := field(record, "kernel package"), field(record, "kernels installed, not running"); pkg != "" || others != "" {
+		t.Errorf("with no kernel packages collected the tab states %q and %q", pkg, others)
+	}
+	system.Kernels = &osfingerprint.Kernels{Installed: []softwarelist.SoftwareEntry{
+		{Name: "linux-image-6.1.0-56-amd64", Version: "6.1.190-1", Kernel: "6.1.0-56-amd64"},
+		{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Kernel: "6.1.0-57-amd64"},
+		{Name: "linux-image-6.1.0-58-amd64", Version: "6.1.193-1", Kernel: "6.1.0-58-amd64"},
+	}}
+	record = systemTab(system, nil).Records[0]
+	if got := field(record, "kernel package"); got != "linux-image-6.1.0-57-amd64 6.1.192-3" {
+		t.Errorf("the kernel package is %q", got)
+	}
+	if got := field(record, "kernels installed, not running"); got != "2\nlinux-image-6.1.0-56-amd64 6.1.190-1 (6.1.0-56-amd64)\nlinux-image-6.1.0-58-amd64 6.1.193-1 (6.1.0-58-amd64)" {
+		t.Errorf("the kernels not running are %q", got)
+	}
+	system.Kernels = &osfingerprint.Kernels{}
+	if got := field(systemTab(system, nil).Records[0], "kernels installed, not running"); got != "0" {
+		t.Errorf("with no kernel installed beside the running one the tab states %q", got)
+	}
+	system.Kernels = &osfingerprint.Kernels{NotRead: "dpkg-query: not found"}
+	if got := field(systemTab(system, nil).Records[0], "kernels installed, not running"); got != "" {
+		t.Errorf("with the packages not read the tab states %q", got)
+	}
+}
+
+// The System tab states the support of the release as the text does: the
+// release, then each phase under its own name, and the vendor's page when a
+// date is an estimate, or why nothing is stated.
+func TestSystemTabStatesTheSupportOfTheRelease(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "h", PlatformVersion: "12",
+		Support: &osfingerprint.Support{Release: "Debian 12 (Bookworm)", Phases: []osfingerprint.Phase{
+			{Name: "Debian LTS", Ends: "2028-06-30", Source: "Debian's distro-info-data", By: "Debian"}}}}
+	record := systemTab(system, nil).Records[0]
+	if got := field(record, "release"); got != "Debian 12 (Bookworm)" {
+		t.Errorf("release: %q", got)
+	}
+	if got := field(record, "Debian LTS"); got != "ends 2028-06-30 (from Debian)" {
+		t.Errorf("Debian LTS: %q", got)
+	}
+	system.Support.VendorPage = "https://wiki.debian.org/DebianReleases"
+	system.Support.Phases = append(system.Support.Phases, osfingerprint.Phase{Name: "ELTS", Ends: "2033-06-30", Source: "endoflife.date", Estimate: true})
+	record = systemTab(system, nil).Records[0]
+	if got := field(record, "ELTS"); got != "ends 2033-06-30 (estimate)" {
+		t.Errorf("ELTS: %q", got)
+	}
+	if got := field(record, "vendor's lifecycle page"); got != "https://wiki.debian.org/DebianReleases" {
+		t.Errorf("vendor's lifecycle page: %q", got)
+	}
+	system.Support = &osfingerprint.Support{NotStated: "lifecycle is not held"}
+	if got := field(systemTab(system, nil).Records[0], "release support"); got != "not stated: lifecycle is not held" {
+		t.Errorf("release support: %q", got)
 	}
 }
