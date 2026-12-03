@@ -1,6 +1,6 @@
 # Third-party notices
 
-owatch carries content from MITRE: MITRE ATT&CK® data inside the binary, references to the Common Weakness Enumeration (CWE™), and identifiers from the Common Attack Pattern Enumeration and Classification (CAPEC™). MITRE's terms of use for each grant a royalty-free license to use it for research, development and commercial purposes, on the condition that any copy reproduces MITRE's copyright designation and the license. It also names the Center for Threat-Informed Defense's mapping of NIST controls to ATT&CK and carries NIST SP 800-53 control titles; their notices follow. It reads FIRST's EPSS scores, CISA's Known Exploited Vulnerabilities catalog, endoflife.date's records of releases, and the FreeBSD project's VuXML, which it does not carry: `owatch data refresh` fetches them into the operator's dataset store, and their terms follow too. This file is that reproduction. It is embedded in the owatch binary, so every copy carries it, and `owatch notices` prints it.
+owatch carries content from MITRE: MITRE ATT&CK® data inside the binary, references to the Common Weakness Enumeration (CWE™), and identifiers from the Common Attack Pattern Enumeration and Classification (CAPEC™). MITRE's terms of use for each grant a royalty-free license to use it for research, development and commercial purposes, on the condition that any copy reproduces MITRE's copyright designation and the license. It also names the Center for Threat-Informed Defense's mapping of NIST controls to ATT&CK and carries NIST SP 800-53 control titles; their notices follow. It reads FIRST's EPSS scores, CISA's Known Exploited Vulnerabilities catalog, endoflife.date's records of releases, the distributions' own records of their releases, and the FreeBSD project's VuXML, which it does not carry: `owatch data refresh` fetches them into the operator's dataset store, and their terms follow too. This file is that reproduction. It is embedded in the owatch binary, so every copy carries it, and `owatch notices` prints it.
 
 The text inside each fenced block below is the publisher's, reproduced as published.
 
@@ -355,6 +355,33 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ```
 
 Every listing of the dataset states owatch's own attribution of it: "endoflife.date, https://endoflife.date. Copyright 2020 endoflife.date contributors."
+
+## The distributions' own records of their releases
+
+What owatch reads: the record a distribution publishes of its own releases, which `owatch data refresh` fetches into the dataset store on a host of that distribution and keeps as it was fetched: on Debian and Ubuntu the lists of distro-info-data, https://salsa.debian.org/debian/distro-info-data/-/raw/main/debian.csv and https://salsa.debian.org/debian/distro-info-data/-/raw/main/ubuntu.csv; on Alpine its list of releases, https://alpinelinux.org/releases.json; on Fedora Bodhi's record of the host's release, as https://bodhi.fedoraproject.org/releases/F44; and on Red Hat Enterprise Linux Red Hat's product life cycle data, https://access.redhat.com/product-life-cycles/api/v1/products?name=Red%20Hat%20Enterprise%20Linux. owatch does not carry the records; its tests carry each as published on 2026-12-02.
+
+The copyright file of distro-info-data, https://salsa.debian.org/debian/distro-info-data/-/raw/main/debian/copyright, states its copyright and license for every file, reproduced here as it states them.
+
+```text
+Copyright: 2009-2024, Benjamin Drung <bdrung@debian.org>
+           2009-2021, Stefano Rivera <stefanor@debian.org>
+License: ISC
+ Permission to use, copy, modify, and/or distribute this software for any
+ purpose with or without fee is hereby granted, provided that the above
+ copyright notice and this permission notice appear in all copies.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+ REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+ AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+ INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+ LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+ PERFORMANCE OF THIS SOFTWARE.
+```
+
+Alpine Linux states no license with its list of releases, Fedora none with Bodhi's record of a release, and Red Hat none with its product life cycle data.
+
+Every listing of the dataset states owatch's own attribution of the record it holds: "distro-info-data, https://salsa.debian.org/debian/distro-info-data. Copyright 2009-2024 Benjamin Drung, 2009-2021 Stefano Rivera."; "Alpine Linux's list of releases, https://alpinelinux.org/releases/"; "Fedora's Bodhi, https://bodhi.fedoraproject.org"; or "Red Hat's product life cycles, https://access.redhat.com/product-life-cycles".
 
 ## VuXML
 

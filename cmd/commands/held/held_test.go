@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,23 +43,22 @@ func check(d dataset.Dataset) func(io.Reader) (dataset.Facts, error) {
 	return func(data io.Reader) (dataset.Facts, error) { return d.Check(data, host) }
 }
 
-// owatch knows the record of the releases of a host's product, so a refresh
-// fetches it and status shows it.
+// owatch knows the record of the releases of a host's product and its
+// vendor's own record of them, so a refresh fetches each and status shows
+// it.
 func TestKnownHoldsTheReleases(t *testing.T) {
-	named := false
-	for _, d := range Known() {
-		named = named || d.ID() == "lifecycle"
-	}
-	if !named {
-		t.Error("owatch does not know the lifecycle dataset")
+	for _, id := range []string{"lifecycle", "lifecycle-vendor"} {
+		if !slices.ContainsFunc(Known(), func(d dataset.Dataset) bool { return d.ID() == id }) {
+			t.Errorf("owatch does not know the %s dataset", id)
+		}
 	}
 }
 
 // Every dataset owatch knows says what a run lacks without it: matching for
 // each distribution's records, matching of the Windows build for Microsoft's
 // guide, known exploitation for the catalog, exploit prediction for the
-// scores, and the support dates of the host's release for the record of its
-// product's releases.
+// scores, the support dates of the host's release for the record of its
+// product's releases, and the vendor's own for the vendor's record.
 func TestKnownGive(t *testing.T) {
 	for _, d := range Known() {
 		want := "matching of the installed packages"
@@ -73,6 +73,8 @@ func TestKnownGive(t *testing.T) {
 			want = "matching of the host's Windows build"
 		case "lifecycle":
 			want = "the support dates of the host's release"
+		case "lifecycle-vendor":
+			want = "the vendor's own support dates of the host's release"
 		}
 		if got := d.Gives(); got != want {
 			t.Errorf("%s gives %q, want %q", d.ID(), got, want)

@@ -92,7 +92,9 @@ through it, open a network connection, and neither runs elevated.
 The datasets are CISA's Known Exploited Vulnerabilities catalog (kev), FIRST's
 EPSS scores (epss), endoflife.date's record of the releases of the host's
 product, with the dates each release's support ends (lifecycle), which status
-shows the host's release named in, OSV's data for AlmaLinux, Alpine, Debian, Red Hat
+shows the host's release named in, the distribution's own record of its
+releases on Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu
+(lifecycle-vendor), OSV's data for AlmaLinux, Alpine, Debian, Red Hat
 Enterprise Linux, Rocky Linux, and Ubuntu, and SUSE's own for openSUSE Leap
 and Tumbleweed and SUSE Linux Enterprise Server, its update advisories as OSV
 records (osv-almalinux and the others), of which a host holds
