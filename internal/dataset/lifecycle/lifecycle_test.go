@@ -113,7 +113,7 @@ func TestCheckRefusesWhatIsNotTheProduct(t *testing.T) {
 	for name, c := range map[string]struct{ data, why string }{
 		"another product":        {published(t, "ubuntu"), `it is the product "ubuntu", and this host's is "debian"`},
 		"not JSON":               {"<html>not found</html>", "not a product's JSON"},
-		"text after it":          {whole + "{}", "text follows the product"},
+		"text after it":          {whole + "{}", "text follows it"},
 		"another schema":         {strings.Replace(whole, `"schema_version":"1.2.1"`, `"schema_version":"2.0.0"`, 1), `its schema is "2.0.0"`},
 		"no time of change":      {strings.Replace(whole, `"last_modified":"2026-11-24T07:52:05+00:00"`, `"last_modified":"yesterday"`, 1), `"yesterday", is not a date and time`},
 		"a date that is no date": {strings.Replace(whole, `"eolFrom":"2030-06-30"`, `"eolFrom":"soon"`, 1), `release 13 gives "soon" as a date`},

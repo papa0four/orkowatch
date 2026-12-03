@@ -47,6 +47,10 @@ const (
 	// day is the form the data writes a date in.
 	day = "2006-01-02"
 
+	// unnamed opens what is said of a record that names no release of the
+	// host, before why.
+	unnamed = "names no release of this host: "
+
 	// editionID is the key of a Windows host's AdditionalInfo that holds
 	// its edition, as the registry names it.
 	editionID = "EditionID"
@@ -201,12 +205,8 @@ func (Releases) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts
 		return dataset.Facts{}, errors.New("the data holds no product for this host")
 	}
 	var r record
-	dec := json.NewDecoder(data)
-	if err := dec.Decode(&r); err != nil {
+	if err := whole(data, &r); err != nil {
 		return dataset.Facts{}, fmt.Errorf("not a product's JSON: %w", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return dataset.Facts{}, errors.New("text follows the product")
 	}
 	switch {
 	case !strings.HasPrefix(r.SchemaVersion, schema):
@@ -224,16 +224,37 @@ func (Releases) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts
 		if rel.Name == "" {
 			return dataset.Facts{}, fmt.Errorf("release %d has no name", i+1)
 		}
-		for _, date := range []*string{rel.ReleaseDate, rel.EoasFrom, rel.EolFrom, rel.EoesFrom} {
-			if date == nil {
-				continue
-			}
-			if _, err := time.Parse(day, *date); err != nil {
-				return dataset.Facts{}, fmt.Errorf("release %s gives %q as a date", dataset.Printable(rel.Name), dataset.Printable(*date))
-			}
+		if err := dated(rel.Name, rel.ReleaseDate, rel.EoasFrom, rel.EolFrom, rel.EoesFrom); err != nil {
+			return dataset.Facts{}, err
 		}
 	}
 	return dataset.Facts{Date: changed, Version: r.SchemaVersion, Note: r.named(p, host)}, nil
+}
+
+// whole reads data as one JSON value into v, and refuses text after it.
+func whole(data io.Reader, v any) error {
+	dec := json.NewDecoder(data)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("text follows it")
+	}
+	return nil
+}
+
+// dated refuses a date of the release named name that is not written as a
+// date is. A date that is nil is one the record does not give.
+func dated(name string, dates ...*string) error {
+	for _, date := range dates {
+		if date == nil {
+			continue
+		}
+		if _, err := time.Parse(day, *date); err != nil {
+			return fmt.Errorf("release %s gives %q as a date", dataset.Printable(name), dataset.Printable(*date))
+		}
+	}
+	return nil
 }
 
 // productOf is the product host's system is in the data, and false for a
@@ -266,7 +287,7 @@ func productOf(host *osfingerprint.OSInfo) (product, bool) {
 func (r record) named(p product, host *osfingerprint.OSInfo) string {
 	rel, shared, why := r.releaseOf(p, host)
 	if why != "" {
-		return "names no release of this host: " + why
+		return unnamed + why
 	}
 	note := dataset.Printable(r.Result.Label + ": " + rel.Label)
 	if len(shared) > 0 {
