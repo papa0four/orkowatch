@@ -671,7 +671,9 @@ func incompleteDetail(result *ScanResult) string {
 
 // runSecurityAuditModule runs the audit with what the modules before it read,
 // so the host is fingerprinted, its sockets read, and the dataset store opened
-// once for the whole run.
+// once for the whole run. A host the audit identified itself, the OS
+// fingerprint module skipped, has the support of its release stated as that
+// module states it.
 func (c *allCmd) runSecurityAuditModule(ctx context.Context, data *held.Run, mask selection.CheckMask, hostInfo *osfingerprint.OSInfo, hostSockets *sockets.View, reporter tui.Reporter) (*audit.Result, error) {
 	auditor := audit.NewSecurityAuditor(audit.Options{
 		Observer:       security.Observe(reporter),
@@ -682,7 +684,9 @@ func (c *allCmd) runSecurityAuditModule(ctx context.Context, data *held.Run, mas
 		Sockets:        hostSockets,
 		KnownExploited: security.ExploitedClasses(data),
 	})
-	return auditor.RunAudit(ctx)
+	result, err := auditor.RunAudit(ctx)
+	security.StateSupport(ctx, data, result)
+	return result, err
 }
 
 // View returns the typed serialization structure for the all command.

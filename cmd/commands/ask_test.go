@@ -102,7 +102,7 @@ func TestNoModuleCommandHasYes(t *testing.T) {
 // the software module to judge the packages, each naming them, which the
 // question before a run names once; on Windows for the OS fingerprint module
 // alone, whose applications no dataset covers; on a host none covers, the
-// catalog alone, for the audit; and nothing, so it asks nothing, when the OS
+// catalog and the records of the release's support, for the audit; and nothing, so it asks nothing, when the OS
 // fingerprint, software, and the audit are all skipped.
 func TestAllReads(t *testing.T) {
 	ids := func(skip []string, host *osfingerprint.OSInfo) []string {
@@ -123,13 +123,13 @@ func TestAllReads(t *testing.T) {
 		host *osfingerprint.OSInfo
 		want []string
 	}{
-		"everything on ubuntu":           {nil, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "osv-ubuntu", "kev", "epss", "kev"}},
-		"everything on windows":          {nil, windows11, []string{"lifecycle", "lifecycle-vendor", "msrc-windows", "kev", "epss", "kev"}},
-		"windows, osinfo skipped":        {[]string{selection.NameOS}, windows11, []string{"kev"}},
-		"a host no dataset covers":       {nil, windows, []string{"lifecycle", "lifecycle-vendor", "kev"}},
-		"osinfo skipped":                 {[]string{selection.NameOS}, ubuntu, []string{"osv-ubuntu", "kev", "epss", "kev"}},
-		"software skipped":               {[]string{selection.NameSoftware}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "kev"}},
-		"osinfo and software skipped":    {[]string{selection.NameOS, selection.NameSoftware}, ubuntu, []string{"kev"}},
+		"everything on ubuntu":           {nil, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"everything on windows":          {nil, windows11, []string{"lifecycle", "lifecycle-vendor", "msrc-windows", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"windows, osinfo skipped":        {[]string{selection.NameOS}, windows11, []string{"kev", "lifecycle", "lifecycle-vendor"}},
+		"a host no dataset covers":       {nil, windows, []string{"lifecycle", "lifecycle-vendor", "kev", "lifecycle", "lifecycle-vendor"}},
+		"osinfo skipped":                 {[]string{selection.NameOS}, ubuntu, []string{"osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"software skipped":               {[]string{selection.NameSoftware}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"osinfo and software skipped":    {[]string{selection.NameOS, selection.NameSoftware}, ubuntu, []string{"kev", "lifecycle", "lifecycle-vendor"}},
 		"software and the audit skipped": {[]string{selection.NameSoftware, selection.NameAudit}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss"}},
 		"all three skipped":              {[]string{selection.NameOS, selection.NameSoftware, selection.NameAudit}, ubuntu, nil},
 	} {

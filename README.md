@@ -179,7 +179,9 @@ of its support under the product's own name for it (`phases[].name`), the date i
 from (`source`): the distribution's own record where it gives one, with endoflife.date's
 date beside it where the two differ (`endoflife_date`), and otherwise endoflife.date's as
 an estimate with the vendor's page (`vendor_page`). When nothing is stated, as with the
-`lifecycle` dataset not held or a release it does not name, `not_stated` says why. On Debian and Ubuntu
+`lifecycle` dataset not held or a release it does not name, `not_stated` says why.
+`owatch security audit` states the same of the host its report names
+(`system_info.support`). On Debian and Ubuntu
 a kernel image's source is the kernel's source the image
 states it was built using, its `Built-Using` field, which is the name the records use,
 not the signing package dpkg names as its source. It reads dpkg, rpm, apk and pacman
