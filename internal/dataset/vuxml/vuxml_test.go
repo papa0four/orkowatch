@@ -423,3 +423,41 @@ func TestBaseSystemMatchesAsPkgBaseAuditDid(t *testing.T) {
 		t.Errorf("the units are %v, want %v", states, want)
 	}
 }
+
+// An entry refers to each FreeBSD security advisory it names, once, with the
+// page FreeBSD publishes it at, and to one named in an older form with no
+// page; an entry naming none refers to none; and an advisory with no name,
+// which is no text, refuses the document.
+func TestEntriesReferToTheirAdvisories(t *testing.T) {
+	entry := func(vid, refs string) string {
+		return vuln(vid, `<affects><package><name>FreeBSD-kernel</name><range><lt>15.1_1</lt></range></package></affects><references><cvename>CVE-2026-1</cvename>`+refs+`</references>`)
+	}
+	doc := document(
+		entry("a4e4a74c-0000-4000-8000-000000000001", `<freebsdsa>SA-26:77.netlink</freebsdsa>`),
+		entry("a4e4a74c-0000-4000-8000-000000000002", `<freebsdsa>SA-26:01.one</freebsdsa><freebsdsa>SA-26:02.two</freebsdsa><freebsdsa>SA-26:01.one</freebsdsa>`),
+		entry("a4e4a74c-0000-4000-8000-000000000003", `<freebsdsa>SA-16:07</freebsdsa>`),
+		entry("a4e4a74c-0000-4000-8000-000000000004", ``))
+	got := map[string][]vulnrecord.Reference{}
+	if _, err := read(strings.NewReader(doc), maxExpanded, func(r vulnrecord.Record) error {
+		got[r.ID] = r.References
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page := func(sa string) vulnrecord.Reference {
+		return vulnrecord.Reference{ID: sa, Address: "https://www.freebsd.org/security/advisories/FreeBSD-" + sa + ".asc"}
+	}
+	want := map[string][]vulnrecord.Reference{
+		"a4e4a74c-0000-4000-8000-000000000001": {page("SA-26:77.netlink")},
+		"a4e4a74c-0000-4000-8000-000000000002": {page("SA-26:01.one"), page("SA-26:02.two")},
+		"a4e4a74c-0000-4000-8000-000000000003": {{ID: "SA-16:07"}},
+		"a4e4a74c-0000-4000-8000-000000000004": nil,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("entries refer to %+v, want %+v", got, want)
+	}
+	bad := document(entry(vid, "<freebsdsa></freebsdsa>"))
+	if _, err := read(strings.NewReader(bad), maxExpanded, nil); err == nil || !strings.Contains(err.Error(), "its security advisory is empty") {
+		t.Errorf("an advisory with no name gave %v", err)
+	}
+}

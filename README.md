@@ -332,7 +332,9 @@ fixed version, `severity` (its label, level, and basis), `scores` as the records
 give them, the records that name them, `advisories` (each record's `id`,
 `address`, `severity`, `fixed`, and `scores`, as that record states them, and
 `marked` with `marked_by`, the word a source marks the package with and the
-source, where it marks it),
+source, where it marks it, and `references`, each advisory the record refers to
+beside its own with its `id` and `address`, as a VuXML entry refers to FreeBSD's
+security advisories, where it refers to any),
 `known_exploited` (`date_added`,
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes

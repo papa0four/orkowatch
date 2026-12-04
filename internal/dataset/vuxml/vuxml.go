@@ -51,6 +51,10 @@ const (
 	// prints for it.
 	entryPage = "https://vuxml.FreeBSD.org/freebsd/"
 
+	// advisoryPage is where FreeBSD publishes a security advisory an entry
+	// refers to, the advisory's name following it: FreeBSD-SA-26:77.netlink.asc.
+	advisoryPage = "https://www.freebsd.org/security/advisories/FreeBSD-"
+
 	license     = "BSD 2-clause"
 	attribution = "VuXML, the FreeBSD Ports Collection's vulnerability document, https://vuxml.freebsd.org, " +
 		"copyright Jacques Vidrine and contributors"
@@ -62,6 +66,11 @@ const (
 // vidPattern is an entry's identifier, a UUID, which the address of its page
 // is built from.
 var vidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// advisoryName is a FreeBSD security advisory's name as FreeBSD publishes
+// it, SA-26:77.netlink, whose page the name gives. VuXML holds a few older
+// names in other forms, as SA-16:07, which are kept with no page.
+var advisoryName = regexp.MustCompile(`^SA-[0-9]{2}:[0-9]{2}\.[a-z0-9_.-]+$`)
 
 // kinds are the bounds of a range each of VuXML's range elements states.
 var kinds = map[string]vulnrecord.Kind{
@@ -77,16 +86,17 @@ type (
 	Document struct{}
 
 	// entry is one vuln element: its identifier, whether it was
-	// cancelled, the packages it affects, the CVEs it names, and its
-	// dates. Its description is not kept.
+	// cancelled, the packages it affects, the CVEs and FreeBSD security
+	// advisories it names, and its dates. Its description is not kept.
 	entry struct {
-		VID       string     `xml:"vid,attr"`
-		Cancelled *struct{}  `xml:"cancelled"`
-		Packages  []packages `xml:"affects>package"`
-		CVEs      []string   `xml:"references>cvename"`
-		Discovery string     `xml:"dates>discovery"`
-		Entered   string     `xml:"dates>entry"`
-		Modified  string     `xml:"dates>modified"`
+		VID        string     `xml:"vid,attr"`
+		Cancelled  *struct{}  `xml:"cancelled"`
+		Packages   []packages `xml:"affects>package"`
+		CVEs       []string   `xml:"references>cvename"`
+		Advisories []string   `xml:"references>freebsdsa"`
+		Discovery  string     `xml:"dates>discovery"`
+		Entered    string     `xml:"dates>entry"`
+		Modified   string     `xml:"dates>modified"`
 	}
 
 	// packages is one package element: the names of the packages it
@@ -331,6 +341,18 @@ func (e entry) record() (*vulnrecord.Record, time.Time, error) {
 		return nil, time.Time{}, errors.New("it names no package")
 	}
 	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html"}
+	for _, sa := range e.Advisories {
+		if err := dataset.CheckText("its security advisory", sa); err != nil {
+			return nil, time.Time{}, err
+		}
+		ref := vulnrecord.Reference{ID: sa}
+		if advisoryName.MatchString(sa) {
+			ref.Address = advisoryPage + sa + ".asc"
+		}
+		if !slices.Contains(r.References, ref) {
+			r.References = append(r.References, ref)
+		}
+	}
 	for _, cve := range e.CVEs {
 		if dataset.ValidCVE(cve) && !slices.Contains(r.Vulnerabilities, cve) {
 			r.Vulnerabilities = append(r.Vulnerabilities, cve)

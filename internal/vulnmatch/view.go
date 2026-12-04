@@ -232,6 +232,10 @@ type Advisory struct {
 	MarkedBy string             `json:"marked_by,omitempty" yaml:"marked_by,omitempty"`
 	Products []ProductFix       `json:"products,omitempty" yaml:"products,omitempty"`
 
+	// References are the advisories the record refers to beside its own,
+	// none for a source that states none.
+	References []vulnrecord.Reference `json:"references,omitempty" yaml:"references,omitempty"`
+
 	// releaseOwn names the release's own streams among Products while the
 	// match is made, which shown keeps only where a product publishes the
 	// same version.
@@ -934,8 +938,9 @@ func namedBy(found Vulnerability) string {
 
 // recordsOf is the records that name found, each with its rating beside it
 // where two of them rate it differently, so a report never reads sources
-// that disagree as one, and with the word it marks the package with where it
-// marks it; as a plain list where they agree and none marks it.
+// that disagree as one, with the word it marks the package with where it
+// marks it, and with the advisories it refers to where it refers to any; as
+// a plain list where they agree and none marks it or refers to one.
 func recordsOf(found Vulnerability) string {
 	labels := map[string]bool{}
 	for _, a := range found.Advisories {
@@ -944,7 +949,8 @@ func recordsOf(found Vulnerability) string {
 		}
 	}
 	rated := len(labels) >= 2
-	if !rated && len(found.Marks()) == 0 {
+	refers := slices.ContainsFunc(found.Advisories, func(a Advisory) bool { return len(a.References) > 0 })
+	if !rated && len(found.Marks()) == 0 && !refers {
 		return strings.Join(found.Records, ", ")
 	}
 	parts := make([]string, 0, len(found.Advisories))
@@ -956,9 +962,22 @@ func recordsOf(found Vulnerability) string {
 		if mark, ok := a.Mark(); ok {
 			part += " marked " + mark.String()
 		}
+		if names := a.ReferenceNames(); len(names) > 0 {
+			part += " refers to " + strings.Join(names, ", ")
+		}
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// ReferenceNames are the names of the advisories a refers to, in the order
+// its source gives them.
+func (a Advisory) ReferenceNames() []string {
+	names := make([]string, len(a.References))
+	for i, r := range a.References {
+		names[i] = r.ID
+	}
+	return names
 }
 
 // writeMarked writes how many of v's vulnerabilities each source marks with
