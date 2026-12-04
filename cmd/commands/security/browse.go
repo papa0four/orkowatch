@@ -332,7 +332,8 @@ func datasetsTab(v *dataset.View, operator *dataset.Operator) tui.Tab {
 		add("state", string(r.State))
 		add("needs attention", r.Attention)
 		add("reason", r.Reason)
-		add("date of the data", r.DataDate)
+		add("date of the data", r.DataDated())
+		add("newest record published", r.NewestPublished)
 		add("version", r.Version)
 		add("fetched", r.Fetched)
 		if r.Size > 0 {

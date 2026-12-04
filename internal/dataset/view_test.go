@@ -173,3 +173,38 @@ func TestProvenanceOfUndatedData(t *testing.T) {
 		t.Errorf("dated data is dated %q", got.DataDate)
 	}
 }
+
+// Data that states when its newest record was first published carries that
+// date beside its own, which a report's line, status, and the JSON and YAML
+// name as the newest change; data that states none reads as it did.
+func TestNewestPublished(t *testing.T) {
+	facts := Facts{Date: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC), Version: "Debian:11",
+		NewestPublished: time.Date(2026, 8, 31, 22, 0, 0, 0, time.UTC)}
+	p := ProvenanceOf("osv-debian", Manifest{Fetched: now}, facts, now)
+	if p.NewestPublished != "2026-08-31" || p.DataDate != "2026-11-20" {
+		t.Fatalf("the provenance dates its data %q and its newest record %q", p.DataDate, p.NewestPublished)
+	}
+	dated := "data of 2026-11-20 (newest change), newest record published 2026-08-31"
+	if got := p.About(); got != "osv-debian, Debian:11, "+dated+", current" {
+		t.Errorf("about %q", got)
+	}
+	var b strings.Builder
+	if err := WriteText(&b, View{Store: "/store", Datasets: []Row{{Provenance: p}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "osv-debian  current: "+dated+", version Debian:11, ") {
+		t.Errorf("status wrote\n%s", b.String())
+	}
+	if asJSON, err := json.Marshal(p); err != nil || !strings.Contains(string(asJSON), `"data_date":"2026-11-20","newest_published":"2026-08-31"`) {
+		t.Errorf("JSON %s, %v", asJSON, err)
+	}
+	if asYAML, err := yaml.Marshal(p); err != nil || !strings.Contains(string(asYAML), "data_date: \"2026-11-20\"\nnewest_published: \"2026-08-31\"\n") {
+		t.Errorf("YAML %q, %v", asYAML, err)
+	}
+
+	facts.NewestPublished = time.Time{}
+	p = ProvenanceOf("osv-debian", Manifest{Fetched: now}, facts, now)
+	if got := p.About(); p.NewestPublished != "" || p.DataDated() != "2026-11-20" || got != "osv-debian, Debian:11, data of 2026-11-20, current" {
+		t.Errorf("data stating no publication: %q, %q, %q", p.NewestPublished, p.DataDated(), got)
+	}
+}

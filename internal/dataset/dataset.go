@@ -49,6 +49,13 @@ type (
 		// Date is the date the source gave its data.
 		Date time.Time
 
+		// NewestPublished is when the newest record of the data was first
+		// published, for data that is one release's records: Date is then
+		// its newest change, which a source's bulk regeneration moves, and
+		// only this shows where a release's data ends. It is zero for data
+		// of any other kind.
+		NewestPublished time.Time
+
 		// Version is what the source calls this issue of its data, such as
 		// a catalog's version or the model its scores came from. Every
 		// dataset states one; a held dataset whose check gives none is

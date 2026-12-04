@@ -97,31 +97,51 @@ func WriteOperatorText(w io.Writer, o *Operator) error {
 
 // Provenance is what a dataset read was: the dataset and its state then and,
 // for one that was held, what its manifest and its data say, the date of its
-// data as time.DateOnly writes it, the version its source gives the data,
+// data and, for one release's records, when the newest was first published,
+// each as time.DateOnly writes it, the version its source gives the data,
 // what its check notes of the data, its fetch time as time.RFC3339 writes it,
 // and the terms its data comes under.
 // The store's status and every result read from a dataset state it in this
 // one form, so a report names its data as status does.
 type Provenance struct {
-	ID          string `json:"id,omitempty" yaml:"id,omitempty"`
-	State       State  `json:"state,omitempty" yaml:"state,omitempty"`
-	Source      string `json:"source,omitempty" yaml:"source,omitempty"`
-	Standing    string `json:"standing,omitempty" yaml:"standing,omitempty"`
-	DataDate    string `json:"data_date,omitempty" yaml:"data_date,omitempty"`
-	Version     string `json:"version,omitempty" yaml:"version,omitempty"`
-	Note        string `json:"note,omitempty" yaml:"note,omitempty"`
-	Fetched     string `json:"fetched,omitempty" yaml:"fetched,omitempty"`
-	License     string `json:"license,omitempty" yaml:"license,omitempty"`
-	Attribution string `json:"attribution,omitempty" yaml:"attribution,omitempty"`
+	ID              string `json:"id,omitempty" yaml:"id,omitempty"`
+	State           State  `json:"state,omitempty" yaml:"state,omitempty"`
+	Source          string `json:"source,omitempty" yaml:"source,omitempty"`
+	Standing        string `json:"standing,omitempty" yaml:"standing,omitempty"`
+	DataDate        string `json:"data_date,omitempty" yaml:"data_date,omitempty"`
+	NewestPublished string `json:"newest_published,omitempty" yaml:"newest_published,omitempty"`
+	Version         string `json:"version,omitempty" yaml:"version,omitempty"`
+	Note            string `json:"note,omitempty" yaml:"note,omitempty"`
+	Fetched         string `json:"fetched,omitempty" yaml:"fetched,omitempty"`
+	License         string `json:"license,omitempty" yaml:"license,omitempty"`
+	Attribution     string `json:"attribution,omitempty" yaml:"attribution,omitempty"`
+}
+
+// DataDated is the date of the data, named as its newest change where the
+// newest record's publication is stated beside it, since the two differ once
+// a source regenerates records it no longer adds to.
+func (p Provenance) DataDated() string {
+	if p.NewestPublished == "" {
+		return p.DataDate
+	}
+	return p.DataDate + " (newest change)"
+}
+
+// dated is the dates of the data as a report's line and status's state them.
+func (p Provenance) dated() string {
+	if p.NewestPublished == "" {
+		return "data of " + p.DataDated()
+	}
+	return "data of " + p.DataDated() + ", newest record published " + p.NewestPublished
 }
 
 // About names the data on one line as every report names the data a result
-// was read from: the dataset, the version of its data, the date of its data,
+// was read from: the dataset, the version of its data, the dates of its data,
 // its state, and the standing of the place it was fetched from, when that
 // place has one, and what its check notes of the data, when it notes
 // anything.
 func (p Provenance) About() string {
-	about := fmt.Sprintf("%s, %s, data of %s, %s", p.ID, p.Version, p.DataDate, p.State)
+	about := fmt.Sprintf("%s, %s, %s, %s", p.ID, p.Version, p.dated(), p.State)
 	if p.Standing != "" {
 		about += "; " + p.Standing
 	}
@@ -133,22 +153,28 @@ func (p Provenance) About() string {
 
 // ProvenanceOf is the provenance of the dataset id held under m, whose data
 // its check gave facts of, read at now. Data that states no date of its own,
-// as a tracker's empty set does, is dated by when it was fetched.
+// as a tracker's empty set does, is dated by when it was fetched; data that
+// states no publication states none.
 func ProvenanceOf(id string, m Manifest, facts Facts, now time.Time) Provenance {
 	if facts.Date.IsZero() {
 		facts.Date = m.Fetched
 	}
+	var published string
+	if !facts.NewestPublished.IsZero() {
+		published = facts.NewestPublished.UTC().Format(time.DateOnly)
+	}
 	return Provenance{
-		ID:          id,
-		State:       StateAt(m.Fetched, now),
-		Source:      m.Source,
-		Standing:    m.Standing,
-		DataDate:    facts.Date.UTC().Format(time.DateOnly),
-		Version:     facts.Version,
-		Note:        facts.Note,
-		Fetched:     m.Fetched.UTC().Format(time.RFC3339),
-		License:     m.License,
-		Attribution: m.Attribution,
+		ID:              id,
+		State:           StateAt(m.Fetched, now),
+		Source:          m.Source,
+		Standing:        m.Standing,
+		DataDate:        facts.Date.UTC().Format(time.DateOnly),
+		NewestPublished: published,
+		Version:         facts.Version,
+		Note:            facts.Note,
+		Fetched:         m.Fetched.UTC().Format(time.RFC3339),
+		License:         m.License,
+		Attribution:     m.Attribution,
 	}
 }
 
@@ -243,7 +269,7 @@ func rowDetail(r Row) string {
 	var detail string
 	switch r.State {
 	case StateCurrent, StateOutOfSync, StateStale:
-		detail = fmt.Sprintf("%s: data of %s, version %s, fetched %s, %s", r.State, r.DataDate, r.Version, r.Fetched, Size(r.Size))
+		detail = fmt.Sprintf("%s: %s, version %s, fetched %s, %s", r.State, r.dated(), r.Version, r.Fetched, Size(r.Size))
 	case StateUnusable:
 		detail = fmt.Sprintf("%s: %s", r.State, r.Reason)
 	case StateNotApplicable, StateUnknown:
