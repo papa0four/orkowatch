@@ -851,7 +851,8 @@ func TestNewestPublished(t *testing.T) {
 // otherwise; and after both, or after a security support no extended phase
 // follows, by a fix not released for the host's edition, published for the
 // guide's product. Each kind of fix, held back or not, is judged alike, and a
-// host whose support is not stated is not judged and is noted so.
+// host whose support is not stated is not judged and is noted so. A check of
+// the data gives no records, so its note says nothing of fixes.
 
 // judgedAs is what judging a fix sets of the package it affects.
 type judgedAs struct {
@@ -938,6 +939,9 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 		}
 		if facts.Note != tt.note {
 			t.Errorf("%s: noted %q, want %q", name, facts.Note, tt.note)
+		}
+		if checked, err := (Guide{}).Check(asRead(tt.data), tt.host); err != nil || strings.Contains(checked.Note, "fixes") {
+			t.Errorf("%s: a check, which gives no records, noted %q, %v", name, checked.Note, err)
 		}
 	}
 }

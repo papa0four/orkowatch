@@ -641,7 +641,10 @@ func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts,
 // last, once every update is dated, bounded as cumulative's bar settles. The
 // data's date is the newest change, its newest publication the latest time a
 // vulnerability was first released, its version the release, and its note
-// the product the guide named and what was left out of it.
+// the product the guide named and what was left out of it, and, when records
+// are given, how they were judged against the end of the host's servicing:
+// Check gives none and judges nothing, so the data's own note says nothing
+// of a host whose support it never read.
 func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	p, err := productOf(host)
 	if err != nil {
@@ -655,7 +658,10 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	var newest, newestPublished time.Time
 	named, unnamed, ratedApart := map[string]bool{}, 0, 0
 	later := cumulative{days: map[string]map[string]int{}, builds: map[string]string{}}
-	serviced := servicingOf(host, head.Product)
+	var serviced servicing
+	if each != nil {
+		serviced = servicingOf(host, head.Product)
+	}
 	for i := range head.Records {
 		var k kept
 		if err := dec.Decode(&k); err != nil {
