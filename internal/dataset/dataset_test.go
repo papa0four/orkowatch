@@ -339,3 +339,14 @@ func TestOriginAllows(t *testing.T) {
 		t.Error("an origin with no address allowed an address")
 	}
 }
+
+// Later gives the later of two times in either order, and the other where one
+// is zero.
+func TestLater(t *testing.T) {
+	early, late := time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	for _, tt := range [][2]time.Time{{early, late}, {late, early}, {time.Time{}, late}, {late, time.Time{}}} {
+		if got := Later(tt[0], tt[1]); !got.Equal(late) {
+			t.Errorf("Later(%v, %v) = %v", tt[0], tt[1], got)
+		}
+	}
+}

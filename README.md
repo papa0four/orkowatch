@@ -318,8 +318,9 @@ them) where the scores file scores them, beside `not_matched`, `counts` (with
 beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not, and
 `exploit_prediction_data`, the scores file read or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
-records are of), `source`, `data_date`, `fetched`, `state`, `license`, and
-`attribution`. With no dataset held, or one that cannot be used, the section says matching was not done,
+records are of), `source`, `data_date`, `newest_published` (when the newest of
+the release's records was first published, where its data states it), `fetched`,
+`state`, `license`, and `attribution`. With no dataset held, or one that cannot be used, the section says matching was not done,
 why, and what to run. Each product a fix is published for is given in each record's `products` with
 `needs`, what a fix there needs, where it needs anything. `owatch audit` does not match.
 

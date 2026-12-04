@@ -483,7 +483,8 @@ func readRecord(r io.Reader, room int64) (record, int64, error) {
 // Check reads kept records whole and refuses them unless every line is in
 // the form Keep writes, the header names host's release, and the trailer
 // counts what came before it. It gives the newest time a record was modified
-// as the data's date, and the release as its version.
+// as the data's date, the newest time one was first published as when its
+// newest record was, and the release as its version.
 func (d Dump) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
 	return d.Records(data, host, nil)
 }
@@ -527,13 +528,15 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		}
 		if line.Records != nil {
 			read.misnamed = line.Misnamed
-			return finish(dec, stored, got, line, rel, d.noteOf(read, rel))
+			return finish(dec, stored, got, line, rel, d.noteOf(read, rel), read.published)
 		}
 		if err := line.valid(rel); err != nil {
 			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
 		}
 		got.add(line.Record)
-		read.take(line.Record, d.tracked, rel)
+		if err := read.take(line.Record, d.tracked, rel); err != nil {
+			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
+		}
 		if each != nil {
 			if err := each(line.matching(rel)); err != nil {
 				return dataset.Facts{}, err
@@ -545,19 +548,28 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 // reading is what Records notes of a release's kept records as it reads
 // them: how many are the distribution's tracker's, the words their packages
 // are marked with, how many name a source package where they list no
-// binary, and whether any is of an ecosystem whose fixes the release's
-// repositories do not carry.
+// binary, whether any is of an ecosystem whose fixes the release's
+// repositories do not carry, and the latest time one was first published.
 type reading struct {
-	tracked  int
-	marked   map[string]bool
-	bySource int
-	misnamed int
-	streamed bool
+	tracked   int
+	marked    map[string]bool
+	bySource  int
+	misnamed  int
+	streamed  bool
+	published time.Time
 }
 
 // take notes k, of rel, the tracker's when its identifier begins with
-// tracked.
-func (r *reading) take(k Record, tracked string, rel release) {
+// tracked. A record that states no time it was published is passed over in
+// dating the newest.
+func (r *reading) take(k Record, tracked string, rel release) error {
+	if k.Published != "" {
+		published, err := time.Parse(time.RFC3339Nano, k.Published)
+		if err != nil {
+			return fmt.Errorf("the time it was published, %q, is not an RFC 3339 time", dataset.Printable(k.Published))
+		}
+		r.published = dataset.Later(r.published, published)
+	}
 	if strings.HasPrefix(k.ID, tracked) {
 		r.tracked++
 	}
@@ -574,6 +586,7 @@ func (r *reading) take(k Record, tracked string, rel release) {
 	if bySource {
 		r.bySource++
 	}
+	return nil
 }
 
 // noteOf is the note of a release's kept records, as read: that they are
@@ -610,8 +623,8 @@ func (d Dump) noteOf(read reading, rel release) string {
 }
 
 // finish judges the trailer and what follows it, and gives the facts, with
-// note.
-func finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLine, rel release, note string) (dataset.Facts, error) {
+// note and the latest time a record was first published.
+func finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLine, rel release, note string, published time.Time) (dataset.Facts, error) {
 	var rest onlySpace
 	if _, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), stored)); err != nil {
 		return dataset.Facts{}, fmt.Errorf("the records are damaged: %w", err)
@@ -634,7 +647,7 @@ func finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLi
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Date: date, Version: rel.name, Note: note}, nil
+	return dataset.Facts{Date: date, NewestPublished: published, Version: rel.name, Note: note}, nil
 }
 
 // header opens kept records: the format and the release they are for.

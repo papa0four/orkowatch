@@ -332,8 +332,10 @@ func TestDatasetsTabSaysWhatWasInstalled(t *testing.T) {
 }
 
 // A held dataset's record gives the date of its data and, after it, the
-// version its source gives the data; and a record whose check notes something
-// of its data gives the note after the standing.
+// version its source gives the data; a record whose check notes something of
+// its data gives the note after the standing; and one whose data states when
+// its newest record was published names its date as the newest change and
+// gives the publication after it.
 func TestDatasetsTabShowsTheData(t *testing.T) {
 	for _, tt := range []struct {
 		row  dataset.Provenance
@@ -343,6 +345,8 @@ func TestDatasetsTabShowsTheData(t *testing.T) {
 			"state=current; date of the data=2026-11-23; version=2026.11.23; store=/store"},
 		{dataset.Provenance{ID: "msrc-windows", State: dataset.StateCurrent, Standing: "a standing", Note: "Windows 11 Version 26H2 for x64-based Systems"},
 			"state=current; standing=a standing; note=Windows 11 Version 26H2 for x64-based Systems; store=/store"},
+		{dataset.Provenance{ID: "osv-debian", State: dataset.StateCurrent, DataDate: "2026-11-20", NewestPublished: "2026-08-31", Version: "Debian:11"},
+			"state=current; date of the data=2026-11-20 (newest change); newest record published=2026-08-31; version=Debian:11; store=/store"},
 	} {
 		tab := datasetsTab(&dataset.View{Store: "/store", Datasets: []dataset.Row{{Provenance: tt.row}}}, nil)
 		var got []string

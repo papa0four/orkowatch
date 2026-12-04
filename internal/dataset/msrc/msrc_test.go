@@ -825,3 +825,20 @@ func matchedAt(t *testing.T, kept []byte, build string) map[string]found {
 	}
 	return got
 }
+
+// The data's newest publication is the latest time a vulnerability was first
+// released, whichever was changed last, apart from the data's date, its
+// newest change.
+func TestNewestPublished(t *testing.T) {
+	first := testRow("a1", "CVE-2026-1001", 20, update("5070001", "10.0.26300.10075", "Security Update"))
+	first.Initial = "2026-09-01T07:00:00Z"
+	second := testRow("a2", "CVE-2026-1002", 12, update("5070001", "10.0.26300.10075", "Security Update"))
+	kept, err := keep(pagesOf(t, 2, []row{first, second}), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, facts := recordsOf(t, kept, client)
+	if !facts.Date.Equal(time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)) || !facts.NewestPublished.Equal(time.Date(2026, 10, 14, 7, 0, 0, 0, time.UTC)) {
+		t.Errorf("dated %v, newest published %v", facts.Date, facts.NewestPublished)
+	}
+}

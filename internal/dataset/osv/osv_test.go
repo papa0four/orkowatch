@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -580,6 +581,29 @@ func keptData(t *testing.T, lines ...string) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// Kept data's newest publication is the latest time a record was first
+// published, whichever was modified last, apart from the data's date, its
+// newest change; a record that states none is passed over.
+func TestNewestPublished(t *testing.T) {
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	record := func(id, published, modified string) string {
+		if published != "" {
+			published = `"published":"` + published + `",`
+		}
+		return `{"id":"` + id + `","cves":["CVE-2026-1234"],` + published + `"modified":"` + modified +
+			`","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`
+	}
+	data := keptData(t, `{"format":2,"release":"Alpine:v3.20"}`,
+		record("A-1", "2026-08-31T22:00:00Z", "2026-11-20T10:00:00Z"),
+		record("A-2", "2026-03-01T00:00:00Z", "2026-11-23T10:00:00Z"),
+		record("A-3", "", "2026-11-01T10:00:00Z"),
+		`{"records":3,"modified":"2026-11-23T10:00:00Z"}`)
+	facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(data), alpine)
+	if err != nil || facts.Date.Format(time.DateOnly) != "2026-11-23" || !facts.NewestPublished.Equal(time.Date(2026, 8, 31, 22, 0, 0, 0, time.UTC)) {
+		t.Errorf("dated %v, newest published %v, %v", facts.Date, facts.NewestPublished, err)
+	}
 }
 
 // Kept data is refused unless every line is in the form Keep writes: a
