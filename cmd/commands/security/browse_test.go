@@ -419,3 +419,26 @@ func TestSystemTabStatesTheSupportOfTheRelease(t *testing.T) {
 		t.Errorf("release support: %q", got)
 	}
 }
+
+// The System tab states the repositories APT installs from in one field, one
+// a line, or why APT could not be asked, and nothing on a host APT does not
+// manage.
+func TestSystemTabStatesThePackageRepositories(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "debian", PlatformVersion: "11.11",
+		Repositories: &osfingerprint.Repositories{Listed: []softwarelist.Repository{
+			{URI: "http://deb.debian.org/debian", Suite: "bullseye", Components: []string{"main"}},
+			{URI: "https://deb.freexian.com/extended-lts", Suite: "bullseye", Components: []string{"contrib", "main", "non-free"}},
+		}}}
+	want := "http://deb.debian.org/debian bullseye main\nhttps://deb.freexian.com/extended-lts bullseye contrib main non-free"
+	if got := field(systemTab(system, nil).Records[0], "package repositories"); got != want {
+		t.Errorf("the System tab states %q", got)
+	}
+	system.Repositories = &osfingerprint.Repositories{NotRead: "apt-get: exit status 100"}
+	if got := field(systemTab(system, nil).Records[0], "package repositories"); got != "not read: apt-get: exit status 100" {
+		t.Errorf("with APT not asked, the System tab states %q", got)
+	}
+	system.Repositories = nil
+	if got := field(systemTab(system, nil).Records[0], "package repositories"); got != "" {
+		t.Errorf("with no APT, the System tab states %q", got)
+	}
+}

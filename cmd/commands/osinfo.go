@@ -20,6 +20,10 @@ func newOsinfoCmd() *cobra.Command {
 The Target line names this host as owatch data refresh --for takes it, to fetch
 on another host the datasets this one needs.
 
+On a host APT manages, a Package repository line names each repository APT
+installs binary packages from, as apt-get indextargets states it: its address,
+its suite, and its components. Where APT could not be asked, one line says why.
+
 The system's lines close with the support of its release, from endoflife.date's
 record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,
 Red Hat Enterprise Linux, and Ubuntu, the distribution's own record

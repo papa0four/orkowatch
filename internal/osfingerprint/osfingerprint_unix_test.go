@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -79,5 +80,22 @@ func TestProductEndAt(t *testing.T) {
 	}
 	if got := productEndAt(filepath.Join(dir, "none")); got != "" {
 		t.Errorf("a path with no file gives %q", got)
+	}
+}
+
+// A Linux host APT manages is fingerprinted with the repositories APT installs
+// from, and every other host with none: the fingerprint asks APT itself.
+func TestFingerprintAsksAPT(t *testing.T) {
+	host, err := GetOSFingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, missing := exec.LookPath("apt-get")
+	managed := runtime.GOOS == OSLinux && missing == nil
+	if (host.Repositories != nil) != managed {
+		t.Fatalf("APT on the host %v, repositories %+v", managed, host.Repositories)
+	}
+	if managed && host.Repositories.NotRead == "" && len(host.Repositories.Listed) == 0 {
+		t.Log("APT states no repository on this host")
 	}
 }

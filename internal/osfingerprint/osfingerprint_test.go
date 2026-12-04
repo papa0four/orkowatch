@@ -4,7 +4,10 @@ package osfingerprint
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -345,5 +348,66 @@ func TestProductEnd(t *testing.T) {
 		if got := productEnd(strings.NewReader(c.file)); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// The repositories APT installs from close the system's own lines before its
+// release, one a line, and are carried as package_repositories and read back
+// from a saved report; a host whose APT could not be asked says why, one
+// with none says so, and a host APT does not manage states nothing.
+func TestSystemStatesItsPackageRepositories(t *testing.T) {
+	listed := []softwarelist.Repository{
+		{URI: "http://deb.debian.org/debian", Suite: "bullseye", Components: []string{"main"}},
+		{URI: "https://deb.freexian.com/extended-lts", Suite: "bullseye", Components: []string{"contrib", "main", "non-free"}},
+	}
+	host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11", KernelVersion: "5.10.0-35-amd64", Hostname: "host", Architecture: "amd64",
+		Repositories: &Repositories{Listed: listed}}
+	var b strings.Builder
+	if err := WriteText(&b, host); err != nil {
+		t.Fatal(err)
+	}
+	want := "Package repository: http://deb.debian.org/debian bullseye main\n" +
+		"Package repository: https://deb.freexian.com/extended-lts bullseye contrib main non-free\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("the text holds no\n%s\nin\n%s", want, b.String())
+	}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(encoded), `"package_repositories":{"listed":[{"uri":"http://deb.debian.org/debian","suite":"bullseye","components":["main"]}`) {
+		t.Errorf("JSON %s, %v", encoded, err)
+	}
+	var saved SystemView
+	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().Repositories, host.Repositories) {
+		t.Errorf("read back %+v, %v", saved.Host().Repositories, err)
+	}
+
+	for name, tt := range map[string]struct {
+		repos *Repositories
+		want  []Line
+	}{
+		"not read": {&Repositories{NotRead: "apt-get: exit status 100"}, []Line{{"Package repositories", "not read: apt-get: exit status 100"}}},
+		"none":     {&Repositories{}, []Line{{"Package repositories", "none"}}},
+		"no APT":   {nil, nil},
+	} {
+		if got := tt.repos.Lines("Package repository", "Package repositories"); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: lines %+v, want %+v", name, got, tt.want)
+		}
+	}
+}
+
+// What APT's answer gives is held as the host's repositories: why where it
+// could not be asked, without failing, and none where APT is absent.
+func TestRepositoriesOf(t *testing.T) {
+	listed := []softwarelist.Repository{{URI: "http://deb.debian.org/debian", Suite: "bullseye", Components: []string{"main"}}}
+	answer := func(repos []softwarelist.Repository, present bool, err error) func(context.Context) ([]softwarelist.Repository, bool, error) {
+		return func(context.Context) ([]softwarelist.Repository, bool, error) { return repos, present, err }
+	}
+	if got := RepositoriesOf(context.Background(), answer(listed, true, nil)); got == nil || !reflect.DeepEqual(got.Listed, listed) || got.NotRead != "" {
+		t.Errorf("listed gave %+v", got)
+	}
+	if got := RepositoriesOf(context.Background(), answer(nil, true, errors.New("apt-get: exit status 100"))); got == nil || got.NotRead != "apt-get: exit status 100" {
+		t.Errorf("a failed answer gave %+v", got)
+	}
+	if got := RepositoriesOf(context.Background(), answer(nil, false, nil)); got != nil {
+		t.Errorf("no APT gave %+v", got)
 	}
 }

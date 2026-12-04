@@ -8,6 +8,7 @@ package osfingerprint
 
 import (
 	"cmp"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -84,6 +85,9 @@ type (
 		// Kernels is nil when the kernel packages were not collected.
 		Kernels *Kernels
 
+		// Repositories is nil on a host APT does not manage.
+		Repositories *Repositories
+
 		// Support is nil when the support of the release was not asked of
 		// the datasets that state it.
 		Support *Support
@@ -145,9 +149,10 @@ type (
 
 		// NotRunning is how many of Kernels' packages install a kernel the
 		// host does not run, as View counts them.
-		NotRunning int      `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
-		Kernels    *Kernels `json:"kernels,omitempty" yaml:"kernels,omitempty"`
-		Support    *Support `json:"support,omitempty" yaml:"support,omitempty"`
+		NotRunning   int           `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
+		Kernels      *Kernels      `json:"kernels,omitempty" yaml:"kernels,omitempty"`
+		Repositories *Repositories `json:"package_repositories,omitempty" yaml:"package_repositories,omitempty"`
+		Support      *Support      `json:"support,omitempty" yaml:"support,omitempty"`
 	}
 
 	// Kernels is the installed packages that install a Linux kernel, the
@@ -155,6 +160,15 @@ type (
 	Kernels struct {
 		Installed []softwarelist.SoftwareEntry `json:"installed,omitempty" yaml:"installed,omitempty"`
 		NotRead   string                       `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+	}
+
+	// Repositories is the repositories APT installs binary packages from,
+	// as it states them, or why it could not be asked. A dataset whose
+	// fixes only some archives give reads whether the host's repositories
+	// carry them from here.
+	Repositories struct {
+		Listed  []softwarelist.Repository `json:"listed,omitempty" yaml:"listed,omitempty"`
+		NotRead string                    `json:"not_read,omitempty" yaml:"not_read,omitempty"`
 	}
 )
 
@@ -331,6 +345,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 	for _, key := range keys {
 		lines = append(lines, Line{key, v.AdditionalInfo[key]})
 	}
+	lines = append(lines, v.Repositories.Lines("Package repository", "Package repositories")...)
 	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
 
 	for _, l := range lines {
@@ -357,6 +372,7 @@ func (o *OSInfo) View() SystemView {
 		Target:          o.Target(),
 		AdditionalInfo:  o.AdditionalInfo,
 		Kernels:         o.Kernels,
+		Repositories:    o.Repositories,
 		Support:         o.Support,
 	}
 	v.NotRunning = len(v.KernelsNotRunning())
@@ -376,7 +392,41 @@ func (v SystemView) Host() *OSInfo {
 		Architecture:    v.Architecture,
 		AdditionalInfo:  maps.Clone(v.AdditionalInfo),
 		Kernels:         v.Kernels,
+		Repositories:    v.Repositories,
 	}
+}
+
+// Lines are r as a report of the system states it: each repository on a
+// line labeled one, or one line labeled all that says none is listed or why
+// APT could not be asked; none on a host APT does not manage.
+func (r *Repositories) Lines(one, all string) []Line {
+	switch {
+	case r == nil:
+		return nil
+	case r.NotRead != "":
+		return []Line{{all, "not read: " + r.NotRead}}
+	case len(r.Listed) == 0:
+		return []Line{{all, "none"}}
+	}
+	lines := make([]Line, 0, len(r.Listed))
+	for _, repo := range r.Listed {
+		lines = append(lines, Line{one, repo.String()})
+	}
+	return lines
+}
+
+// RepositoriesOf is what ask gives of the host's repositories as a
+// fingerprint holds them: none where APT is absent, and why where it could
+// not be asked, which does not fail the fingerprint.
+func RepositoriesOf(ctx context.Context, ask func(context.Context) ([]softwarelist.Repository, bool, error)) *Repositories {
+	listed, present, err := ask(ctx)
+	switch {
+	case err != nil:
+		return &Repositories{NotRead: err.Error()}
+	case !present:
+		return nil
+	}
+	return &Repositories{Listed: listed}
 }
 
 // Lines are what a report of the system says of the support of its release:

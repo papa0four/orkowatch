@@ -164,19 +164,6 @@ func readRPM(ctx context.Context) ([]SoftwareEntry, bool, error) {
 	return entries, true, markKernels(ctx, entries, bootDir, rpmOwners)
 }
 
-// ask runs a package manager's query. It reports the manager absent when its
-// program is not on the host.
-func ask(ctx context.Context, program string, args ...string) (output []byte, present bool, err error) {
-	output, err = exec.CommandContext(ctx, program, args...).Output() // #nosec G204 -- fixed program and arguments
-	switch {
-	case errors.Is(err, exec.ErrNotFound):
-		return nil, false, nil
-	case err != nil:
-		return nil, true, fmt.Errorf("%s: %w", program, err)
-	}
-	return output, true, nil
-}
-
 // markKernels sets Kernel on each of entries whose package installs a kernel
 // image in dir, as owners names the packages that install a file. An image
 // no package installs, as a kernel built by hand, marks nothing, and a host
