@@ -44,6 +44,16 @@ const (
 // installation type under: Client, Server, or Server Core.
 const InstallationType = "InstallationType"
 
+// The ends a phase of a release's support can be, as endoflife.date's record
+// dates every release's: the end of its first phase, the end of the updates
+// it gives every host, and the end of the phase that follows for those who
+// take it, as an extended or paid support.
+const (
+	PhaseActive   = "active"
+	PhaseSecurity = "security"
+	PhaseExtended = "extended"
+)
+
 // ProductEndOfLife is the key of AdditionalInfo a SUSE host states the end of
 // its product's life under, as its installed product's own file gives it.
 const ProductEndOfLife = "ProductEndOfLife"
@@ -108,12 +118,15 @@ type (
 	}
 
 	// Phase is a phase of a release's support: its name in the product's
-	// own words, the date it ends, whether it had ended when the run read
-	// it, the record the date is from, whether it is an estimate, the vendor
-	// that gives it where it is not, and endoflife.date's date where the
-	// vendor's own differs from it.
+	// own words, which of the ends every release's support is read by it is,
+	// where it is one, the date it ends, whether it had ended when the run
+	// read it, the record the date is from, whether it is an estimate, the
+	// vendor that gives it where it is not, and endoflife.date's date where
+	// the vendor's own differs from it. Of lets what reads the support find
+	// an end by what it is, whatever the product calls it.
 	Phase struct {
 		Name          string `json:"name" yaml:"name"`
+		Of            string `json:"of,omitempty" yaml:"of,omitempty"`
 		Ends          string `json:"ends" yaml:"ends"`
 		Ended         bool   `json:"ended" yaml:"ended"`
 		Source        string `json:"source" yaml:"source"`

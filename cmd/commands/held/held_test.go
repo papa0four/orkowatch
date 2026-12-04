@@ -418,7 +418,7 @@ func TestSupportIsStatedFromWhatIsHeld(t *testing.T) {
 
 	datasettest.Put(t, s.Root(), vendor, record(t, filepath.Join("vendor", "debian.csv")), now.Add(-time.Hour), nil)
 	stated := run.Support(context.Background(), debian)
-	if len(stated.Phases) != 3 || stated.Phases[0] != (osfingerprint.Phase{Name: "Debian Security Support", Ends: "2026-07-11", Ended: true, Source: "Debian's distro-info-data", By: "Debian"}) ||
+	if len(stated.Phases) != 3 || stated.Phases[0] != (osfingerprint.Phase{Name: "Debian Security Support", Of: osfingerprint.PhaseActive, Ends: "2026-07-11", Ended: true, Source: "Debian's distro-info-data", By: "Debian"}) ||
 		stated.Phases[1].Ended || len(stated.Datasets) != 4 || !strings.HasPrefix(stated.Datasets[2], "lifecycle-vendor, Debian 12, ") {
 		t.Errorf("with both records: %+v", stated)
 	}
@@ -433,7 +433,7 @@ func TestSupportIsStatedFromWhatIsHeld(t *testing.T) {
 		AdditionalInfo: map[string]string{osfingerprint.ProductEndOfLife: "2027-11-30"}}
 	datasettest.Put(t, s.Root(), releases, record(t, "opensuse.json"), now.Add(-time.Hour), nil)
 	if own := run.Support(context.Background(), leap); len(own.Phases) != 1 ||
-		own.Phases[0] != (osfingerprint.Phase{Name: "End of Life", Ends: "2027-11-30", Source: "this host's product file", By: "this host's product file", EndOfLifeDate: "2027-10-31"}) || len(own.Datasets) != 2 {
+		own.Phases[0] != (osfingerprint.Phase{Name: "End of Life", Of: osfingerprint.PhaseSecurity, Ends: "2027-11-30", Source: "this host's product file", By: "this host's product file", EndOfLifeDate: "2027-10-31"}) || len(own.Datasets) != 2 {
 		t.Errorf("for a host whose product states its end: %+v", own)
 	}
 	datasettest.Put(t, s.Root(), releases, record(t, "debian.json"), now.Add(-time.Hour), nil)

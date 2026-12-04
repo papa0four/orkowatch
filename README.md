@@ -175,7 +175,9 @@ whose data `apt-get update` has fetched, as `apt-get indextargets` states it
 (`system.package_repositories.listed[]`: `uri`, `suite`, `components`), that APT
 holds the data of none, or why APT could not be asked (`not_read`). They close System
 with the support of the host's release (`system.support`): the release, then each phase
-of its support under the product's own name for it (`phases[].name`), the date it ends
+of its support under the product's own name for it (`phases[].name`), which end it is
+where it is one of the three every release is dated by (`of`: `active`, `security`, the end
+of the updates every host gets, or `extended`), the date it ends
 (`ends`), whether it had ended when the run read it (`ended`), and the record the date is
 from (`source`). A date is the vendor's own where its record gives one, shown as
 `(from Ubuntu)` (`by`), with the estimate beside it where the two differ

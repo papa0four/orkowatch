@@ -275,7 +275,7 @@ func TestSystemStatesTheSupportOfItsRelease(t *testing.T) {
 
 	host.Support = &Support{Release: "Fedora Linux 42 (Adams)", State: "archived in Fedora's Bodhi", VendorPage: "https://vendor.example", Datasets: []string{"lifecycle, 1.2.1"},
 		Phases: []Phase{
-			{Name: "Security Support", Ends: "2026-05-27", Ended: true, Source: "Fedora's Bodhi", By: "Fedora", EndOfLifeDate: "2026-05-28"},
+			{Name: "Security Support", Of: PhaseSecurity, Ends: "2026-05-27", Ended: true, Source: "Fedora's Bodhi", By: "Fedora", EndOfLifeDate: "2026-05-28"},
 			{Name: "Later", Ends: "2030-01-01", Source: "endoflife.date", Estimate: true},
 		}}
 	want := "DistroFamily: debian\n" +
@@ -292,7 +292,7 @@ func TestSystemStatesTheSupportOfItsRelease(t *testing.T) {
 	}
 	for _, part := range []string{
 		`"support":{"release":"Fedora Linux 42 (Adams)","state":"archived in Fedora's Bodhi","vendor_page":"https://vendor.example","phases":[`,
-		`{"name":"Security Support","ends":"2026-05-27","ended":true,"source":"Fedora's Bodhi","estimate":false,"by":"Fedora","endoflife_date":"2026-05-28"}`,
+		`{"name":"Security Support","of":"security","ends":"2026-05-27","ended":true,"source":"Fedora's Bodhi","estimate":false,"by":"Fedora","endoflife_date":"2026-05-28"}`,
 		`{"name":"Later","ends":"2030-01-01","ended":false,"source":"endoflife.date","estimate":true}`,
 		`"datasets":["lifecycle, 1.2.1"]`,
 	} {

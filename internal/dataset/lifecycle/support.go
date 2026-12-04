@@ -25,8 +25,12 @@ const (
 )
 
 // fields names each phase's date as the record does, which names a phase the
-// product gives no label.
-var fields = [phases]string{"eoasFrom", "eolFrom", "eoesFrom"}
+// product gives no label, and ends is what each phase's end is, as a
+// statement's phases say it.
+var (
+	fields = [phases]string{"eoasFrom", "eolFrom", "eoesFrom"}
+	ends   = [phases]string{osfingerprint.PhaseActive, osfingerprint.PhaseSecurity, osfingerprint.PhaseExtended}
+)
 
 // estimate is the source of a date no vendor's own record gives, which a
 // statement holds as an estimate.
@@ -131,8 +135,8 @@ func HostStates(host *osfingerprint.OSInfo) (VendorRelease, bool) {
 // release at now: each phase endoflife.date's record dates, under the
 // product's name for it, with the vendor's own date where its record gives
 // one, and endoflife.date's beside it where they differ, or endoflife.date's
-// as an estimate, with the vendor's page; then the phases the vendor
-// alone dates. A release endoflife.date's record does not name has nothing
+// as an estimate, with the vendor's page, each saying which end it is; then
+// the phases the vendor alone dates, which are none of them. A release endoflife.date's record does not name has nothing
 // stated, and why.
 func Statement(rel Release, own VendorRelease, now time.Time) osfingerprint.Support {
 	if rel.unnamed != "" {
@@ -147,7 +151,7 @@ func Statement(rel Release, own VendorRelease, now time.Time) osfingerprint.Supp
 		if of.ends == "" {
 			continue
 		}
-		p := osfingerprint.Phase{Name: of.label, Ends: of.ends, Source: estimate, Estimate: true}
+		p := osfingerprint.Phase{Name: of.label, Of: ends[at], Ends: of.ends, Source: estimate, Estimate: true}
 		if theirs := own.stated.ends[at]; theirs != "" {
 			p.Ends, p.Source, p.By, p.Estimate = theirs, own.vendor.source, own.vendor.by, false
 			if theirs != of.ends {
