@@ -397,8 +397,9 @@ func (v SystemView) Host() *OSInfo {
 }
 
 // Lines are r as a report of the system states it: each repository on a
-// line labeled one, or one line labeled all that says none is listed or why
-// APT could not be asked; none on a host APT does not manage.
+// line labeled one, or one line labeled all that says APT holds the data of
+// none, until apt-get update fetches it, or why APT could not be asked; none
+// on a host APT does not manage.
 func (r *Repositories) Lines(one, all string) []Line {
 	switch {
 	case r == nil:
@@ -406,7 +407,7 @@ func (r *Repositories) Lines(one, all string) []Line {
 	case r.NotRead != "":
 		return []Line{{all, "not read: " + r.NotRead}}
 	case len(r.Listed) == 0:
-		return []Line{{all, "none"}}
+		return []Line{{all, "none whose data APT holds; apt-get update fetches it"}}
 	}
 	lines := make([]Line, 0, len(r.Listed))
 	for _, repo := range r.Listed {

@@ -385,7 +385,7 @@ func TestSystemStatesItsPackageRepositories(t *testing.T) {
 		want  []Line
 	}{
 		"not read": {&Repositories{NotRead: "apt-get: exit status 100"}, []Line{{"Package repositories", "not read: apt-get: exit status 100"}}},
-		"none":     {&Repositories{}, []Line{{"Package repositories", "none"}}},
+		"none":     {&Repositories{}, []Line{{"Package repositories", "none whose data APT holds; apt-get update fetches it"}}},
 		"no APT":   {nil, nil},
 	} {
 		if got := tt.repos.Lines("Package repository", "Package repositories"); !reflect.DeepEqual(got, tt.want) {

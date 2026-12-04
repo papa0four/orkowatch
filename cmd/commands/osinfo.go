@@ -21,8 +21,11 @@ The Target line names this host as owatch data refresh --for takes it, to fetch
 on another host the datasets this one needs.
 
 On a host APT manages, a Package repository line names each repository APT
-installs binary packages from, as apt-get indextargets states it: its address,
-its suite, and its components. Where APT could not be asked, one line says why.
+can install binary packages from, as apt-get indextargets states it: its
+address, its suite, and its components. A repository is listed once apt-get
+update has fetched its data; one configured that APT holds no data of, as one
+a lapsed subscription gives, is not. Where APT holds the data of none, or
+could not be asked, one line says so.
 
 The system's lines close with the support of its release, from endoflife.date's
 record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,

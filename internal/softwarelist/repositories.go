@@ -10,12 +10,14 @@ import (
 	"strings"
 )
 
-// aptTargets asks apt-get for the index targets of the sources APT uses, one
-// a line: whether a target is of binary (deb) or source (deb-src) packages,
-// the repository's address, its suite, and the component, as
-// apt-get(8)'s indextargets names them. APT resolves its own configuration,
-// both its one-line and its deb822 files, which entries are enabled, and
-// which files it reads, so what is stated is what APT installs from.
+// aptTargets asks apt-get for the index targets of the sources APT holds the
+// release data of, one a line: whether a target is of binary (deb) or source
+// (deb-src) packages, the repository's address, its suite, and the
+// component, as apt-get(8)'s indextargets names them. APT resolves its own
+// configuration, both its one-line and its deb822 files, which entries are
+// enabled, and which files it reads. A source configured whose data APT does
+// not hold, never fetched or no longer fetched, as one a lapsed subscription
+// gives, is not listed, so what is stated is what APT can install from.
 var aptTargets = []string{"indextargets", "--format", "$(TARGET_OF)\t$(REPO_URI)\t$(RELEASE)\t$(COMPONENT)"}
 
 // targetFields is how many fields aptTargets asks for a line, and
@@ -46,9 +48,10 @@ func (r Repository) String() string {
 	return strings.Join(append(parts, r.Components...), " ")
 }
 
-// Repositories asks APT which repositories it installs binary packages from.
-// It reports APT absent when apt-get is not on the host, as a host of
-// another package manager.
+// Repositories asks APT which repositories it can install binary packages
+// from: those whose data it holds, as apt-get update fetched it. It reports
+// APT absent when apt-get is not on the host, as a host of another package
+// manager.
 func Repositories(ctx context.Context) ([]Repository, bool, error) {
 	output, present, err := ask(ctx, "apt-get", aptTargets...)
 	if err != nil || !present {

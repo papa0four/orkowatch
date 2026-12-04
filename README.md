@@ -170,9 +170,10 @@ state it in System, with the kernel's release as `uname -r` names it
 (`system.kernels.installed[].kernel` in JSON and YAML), the package of the running
 kernel, how many packages install another (`system.kernels_not_running`) with each of
 them, and the newest above the running one as awaiting a restart. On a host APT
-manages they state each repository APT installs binary packages from, as
-`apt-get indextargets` states it (`system.package_repositories.listed[]`: `uri`,
-`suite`, `components`), or why APT could not be asked (`not_read`). They close System
+manages they state each repository APT can install binary packages from, those
+whose data `apt-get update` has fetched, as `apt-get indextargets` states it
+(`system.package_repositories.listed[]`: `uri`, `suite`, `components`), that APT
+holds the data of none, or why APT could not be asked (`not_read`). They close System
 with the support of the host's release (`system.support`): the release, then each phase
 of its support under the product's own name for it (`phases[].name`), the date it ends
 (`ends`), whether it had ended when the run read it (`ended`), and the record the date is
