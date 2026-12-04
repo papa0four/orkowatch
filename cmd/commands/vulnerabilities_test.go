@@ -27,6 +27,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
+	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
 	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
@@ -530,7 +531,7 @@ func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	m := hostMatching()
 	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
 	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
-		"and the kernel or build of AlmaLinux, Alpine, Debian, Fedora, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, and Windows"
+		"and the kernel or build of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, and Windows"
 	if got := coverage(); got != covered {
 		t.Errorf("matching covers %q, want %q", got, covered)
 	}
@@ -574,7 +575,8 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 			"On " + render.List(coveredKernels) + " it is every kernel an installed package holds, the running one and those installed beside it",
 			"and on " + render.List(coveredBuilds) + " the build, against Microsoft's Security Update Guide or its monthly CVRF documents",
 			"A kernel installed and not running is counted on one line of the text",
-			"FreeBSD's base system and kernel, and macOS, are not matched, and the section says so.",
+			"On " + render.List(coveredBases) + " it is the base system, against VuXML's FreeBSD and FreeBSD-kernel entries as pkg's base audit reads them",
+			"macOS is not matched, and the section says so.",
 			"Before it collects anything, the command checks the datasets it reads",
 			"In the results browser, r refreshes the datasets the system and the packages were matched against",
 		}, "On Windows and macOS the entries are applications"},
@@ -1065,5 +1067,70 @@ func TestOSModuleReadsKernelPackagesOnLinux(t *testing.T) {
 	}
 	if kernels == nil || !slices.Equal(kernels.Installed, []softwarelist.SoftwareEntry{kernel}) {
 		t.Errorf("on Linux the module read the kernel packages %+v", kernels)
+	}
+}
+
+// baseRecords is the test dataset as a source of records for FreeBSD hosts,
+// naming the units of the base system as VuXML does, and one record of the
+// kernel given, fixed at the first patch of 15.1.
+type baseRecords struct{ datasettest.Dataset }
+
+func (baseRecords) AppliesTo(host *osfingerprint.OSInfo) bool {
+	return host.OS == osfingerprint.OSFreeBSD
+}
+func (baseRecords) Manager() string                               { return softwarelist.ManagerPkg }
+func (baseRecords) Combining() vulnrecord.Combining               { return vulnrecord.AnyRange }
+func (baseRecords) Release(*osfingerprint.OSInfo) (string, error) { return "FreeBSD", nil }
+func (baseRecords) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+	return vuxml.Document{}.Systems(host)
+}
+
+func (r baseRecords) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
+	facts, err := r.Check(data, host)
+	if err != nil {
+		return facts, err
+	}
+	facts.Version = "FreeBSD"
+	return facts, each(vulnrecord.Record{ID: "a4e4a74c", Vulnerabilities: []string{"CVE-2026-0001"}, Modified: "2026-11-20T00:00:00Z",
+		Affected: []vulnrecord.Affected{{Package: "FreeBSD-kernel", Ecosystem: "FreeBSD", Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: "15.1"}, {Kind: vulnrecord.Before, Version: "15.1_1"}}}}}})
+}
+
+// A FreeBSD system is matched as its base system states it: the kernel it
+// runs, by the release freebsd-version gives and not the one gopsutil
+// lowercases, judged and marked running beside the installed kernel a reboot
+// would run, and the userland, which these records do not name, not judged;
+// a jail's kernel stated as not judged, with why; and a stable branch's
+// system alone stated unit by unit as not judged, not as no system covered.
+func TestFreeBSDBaseSystemIsMatched(t *testing.T) {
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	source := baseRecords{datasettest.Dataset{Name: "base", Applies: true}}
+	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "base"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
+	m := inventoryMatching{host: func() (*osfingerprint.OSInfo, error) { return nil, errors.New("not asked") }, matched: []held.Source{source}, coverage: "FreeBSD"}
+	host := func(b osfingerprint.FreeBSDBase) *osfingerprint.OSInfo {
+		return &osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", KernelVersion: "15.1-release", FreeBSD: &b}
+	}
+
+	v := m.run(context.Background(), heldIn(s, source), judged{system: host(osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE-p8", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE-p8"})})
+	states := map[string]string{}
+	for _, unit := range v.Systems {
+		states[unit.Label()] = unit.KernelState() + "|" + v.SystemFound(unit)
+	}
+	want := map[string]string{
+		"FreeBSD 15.1_8":        "|not judged: no record names it",
+		"FreeBSD-kernel 15.1":   "running|1 vulnerability with a fix available, 0 unfixed",
+		"FreeBSD-kernel 15.1_8": "installed, not running|no vulnerability matched; this does not say it has none",
+	}
+	if v.NotDone != "" || !reflect.DeepEqual(states, want) {
+		t.Errorf("patched and not rebooted: %q, units %v", v.NotDone, states)
+	}
+
+	v = m.run(context.Background(), heldIn(s, source), judged{system: host(osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE", KernelRunning: "15.1-RELEASE", Jailed: true})})
+	if at := slices.IndexFunc(v.Systems, func(unit vulnmatch.System) bool { return unit.Name == "FreeBSD-kernel" }); at < 0 || v.Systems[at].NotJudged != "a jail does not see the host's kernel" {
+		t.Errorf("a jail's units are %+v", v.Systems)
+	}
+
+	v = m.run(context.Background(), heldIn(s, source), judged{system: host(osfingerprint.FreeBSDBase{Userland: "15.1-STABLE", KernelRunning: "15.1-STABLE", KernelInstalled: "15.1-STABLE"})})
+	if v.NotDone != "" || len(v.Systems) != 2 || v.Systems[0].NotJudged == "" || v.Systems[1].NotJudged == "" {
+		t.Errorf("a stable branch alone: %q, units %+v", v.NotDone, v.Systems)
 	}
 }

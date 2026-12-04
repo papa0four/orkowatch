@@ -643,3 +643,20 @@ func TestSystemStatesItsBasePackages(t *testing.T) {
 		t.Errorf("the packages are listed as %q", got)
 	}
 }
+
+// The running kernel is the base system's on FreeBSD, where it was read, and
+// the kernel version the fingerprint holds otherwise.
+func TestRunningKernel(t *testing.T) {
+	for _, tt := range []struct {
+		host *OSInfo
+		want string
+	}{
+		{&OSInfo{OS: "freebsd", KernelVersion: "15.1-release", FreeBSD: &FreeBSDBase{KernelRunning: "15.1-RELEASE"}}, "15.1-RELEASE"},
+		{&OSInfo{OS: "freebsd", KernelVersion: "15.1-release", FreeBSD: &FreeBSDBase{NotRead: "sysctl: exit status 1"}}, "15.1-release"},
+		{&OSInfo{OS: "linux", KernelVersion: "6.1.0-57-amd64"}, "6.1.0-57-amd64"},
+	} {
+		if got := tt.host.RunningKernel(); got != tt.want {
+			t.Errorf("%+v runs %q, want %q", tt.host, got, tt.want)
+		}
+	}
+}

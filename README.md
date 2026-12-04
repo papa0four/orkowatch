@@ -29,20 +29,23 @@ and open an issue against this doc.
   and find nothing on a localized Windows; and files owned by a SID that no
   longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
   audit checks are not affected.
-- **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, and the Windows build.**
+- **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, FreeBSD's base system and kernel, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
   Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Red Hat
   Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu
   against the dataset held for the host, OSV's for a distribution, the
   release's updateinfo on Fedora, and VuXML on FreeBSD. `owatch osinfo` and
   `owatch all` match the system: on those Linux distributions every kernel an
-  installed package holds, the running one and those installed beside it, and
-  on Windows the build against Microsoft's Security Update Guide, or its
+  installed package holds, the running one and those installed beside it, on
+  FreeBSD the userland, the running kernel, and the installed kernel where it
+  differs, at the release and patch level `freebsd-version` gives each, against
+  VuXML's `FreeBSD` and `FreeBSD-kernel` entries as pkg's base audit reads them,
+  and on Windows the build against Microsoft's Security Update Guide, or its
   monthly CVRF documents when the guide's address is gone. Both are
   shown in the results browser's Vulnerabilities tab. A running kernel no
-  installed package holds, as WSL's (#344), is stated as not judged.
-  Applications installed on Windows and macOS, and FreeBSD's base system and
-  kernel, are not matched. Windows states no hotpatch
+  installed package holds, as WSL's (#344), a FreeBSD version that names no
+  release and patch level, as `-STABLE`, and a jail's kernel are stated as not
+  judged. Applications installed on Windows and macOS are not matched. Windows states no hotpatch
   enrollment a program running unelevated can read, so a hotpatched host can
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities

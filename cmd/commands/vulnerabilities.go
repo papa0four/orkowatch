@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
+	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -30,26 +32,30 @@ type inventoryMatching struct {
 	coverage string
 }
 
-// coveredSoftware, coveredKernels, and coveredBuilds name what matching
-// covers: the systems whose installed software a dataset covers, OSV's
-// distributions, Fedora, whose updates repository covers its packages, and
-// FreeBSD, whose packages VuXML covers; those whose kernels one covers, as
-// their packages; and those whose build one does, Windows, by Microsoft's
-// Security Update Guide and its monthly CVRF documents. A system is added to
+// coveredSoftware, coveredKernels, coveredBases, and coveredBuilds name what
+// matching covers: the systems whose installed software a dataset covers,
+// OSV's distributions, Fedora, whose updates repository covers its packages,
+// and FreeBSD, whose packages VuXML covers; those whose kernels one covers, as
+// their packages; those whose base system and kernel one covers by release
+// and patch level, FreeBSD, by VuXML; and those whose build one does,
+// Windows, by Microsoft's Security Update Guide and its monthly CVRF
+// documents. A system is added to
 // the list of what a dataset newly covers of it, and every text that states
 // what is covered reads the lists, so none is reworded.
 var (
 	coveredSoftware = []string{"AlmaLinux", "Alpine", "Debian", "Fedora", "FreeBSD", "openSUSE Leap", "openSUSE Tumbleweed", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
 	coveredKernels  = []string{"AlmaLinux", "Alpine", "Debian", "Fedora", "openSUSE Leap", "openSUSE Tumbleweed", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
+	coveredBases    = []string{"FreeBSD"}
 	coveredBuilds   = []string{"Windows"}
 )
 
 // coverage is what matching covers, as a match not made of a host no dataset
 // covers states it: the systems whose installed software is matched, and
-// those whose kernel or build is.
+// those whose kernel or build is, in the order of their names.
 func coverage() string {
-	return "the installed software of " + render.List(coveredSoftware) +
-		", and the kernel or build of " + render.List(slices.Concat(coveredKernels, coveredBuilds))
+	systems := slices.Concat(coveredKernels, coveredBases, coveredBuilds)
+	slices.SortFunc(systems, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	return "the installed software of " + render.List(coveredSoftware) + ", and the kernel or build of " + render.List(systems)
 }
 
 // judged is what a match judges: the system a run fingerprinted, nil when it
@@ -131,7 +137,7 @@ func (m inventoryMatching) judge(ctx context.Context, data *held.Run, host *osfi
 	systems, unjudged := systemsOf(sources, what.system)
 	running := ""
 	if what.system != nil {
-		running = what.system.KernelVersion
+		running = what.system.RunningKernel()
 	}
 	matcher, err := vulnmatch.New(first.Manager(), first.Combining(), what.packages, systems, running)
 	if err != nil {
@@ -173,14 +179,15 @@ func (m inventoryMatching) nothingToJudge(host *osfingerprint.OSInfo, what judge
 }
 
 // judgesSystem reports whether a match judges a unit of system: a Linux
-// system a dataset applies to, whose kernel is one, and a system a dataset
-// that applies to it names a unit of, as Windows at its build.
+// system a dataset applies to, whose kernel is one, a FreeBSD system whose
+// base system was read, whose userland and kernel are, and a system a
+// dataset that applies to it names a unit of, as Windows at its build.
 func (m inventoryMatching) judgesSystem(system *osfingerprint.OSInfo) bool {
 	if system == nil {
 		return false
 	}
 	sources := m.sources(system)
-	return len(sources) > 0 && (system.OS == osfingerprint.OSLinux ||
+	return len(sources) > 0 && (system.OS == osfingerprint.OSLinux || system.FreeBSD != nil ||
 		slices.ContainsFunc(sources, func(s held.Source) bool { return len(s.Systems(system)) > 0 }))
 }
 
@@ -216,7 +223,8 @@ func (m inventoryMatching) uncovered() string {
 // manager installs is a unit not judged, with why: system's packages were not
 // read, no listed package installs it, as in a container or WSL, or one of
 // another manager does, whose versions cannot be ordered with the sources'
-// records.
+// records. On FreeBSD the units of the base system VuXML cannot judge are
+// those not judged, as vuxml.BaseUnits gives them.
 func systemsOf(sources []held.Source, system *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	if system == nil {
 		return nil, nil
@@ -224,6 +232,10 @@ func systemsOf(sources []held.Source, system *osfingerprint.OSInfo) ([]softwarel
 	var systems []softwarelist.SoftwareEntry
 	for _, s := range sources {
 		systems = append(systems, s.Systems(system)...)
+	}
+	if system.FreeBSD != nil {
+		_, unjudged := vuxml.BaseUnits(system)
+		return systems, unjudged
 	}
 	if system.OS != osfingerprint.OSLinux || system.KernelVersion == "" {
 		return systems, nil

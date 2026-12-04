@@ -23,6 +23,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -139,9 +140,55 @@ func (Document) Manager() string { return softwarelist.ManagerPkg }
 // package in two places.
 func (Document) Combining() vulnrecord.Combining { return vulnrecord.AnyRange }
 
-// Systems is none: the document names ports, not the base system, and no
-// machine-readable source of the base system's vulnerabilities is chosen.
-func (Document) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
+// The packages the document names FreeBSD's base system by: its userland,
+// and its kernel.
+const (
+	baseUserland = "FreeBSD"
+	baseKernel   = "FreeBSD-kernel"
+)
+
+// Systems is the units of host's base system the document judges, as
+// BaseUnits gives them.
+func (Document) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+	units, _ := BaseUnits(host)
+	return units
+}
+
+// BaseUnits is the units of host's base system, as the document names them
+// and pkg's base audit reads them, and those it cannot judge, with why: the
+// userland at its release and patch level, the running kernel, and the
+// installed kernel where it differs, each kernel named by its release; a
+// version that names no release and patch level is not judged, nor is the
+// kernel of a jail, which sees none of its own, nor anything of a base
+// system whose versions were not read. A host that is not FreeBSD has none.
+func BaseUnits(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	if host == nil || host.FreeBSD == nil {
+		return nil, nil
+	}
+	b := host.FreeBSD
+	if b.NotRead != "" {
+		return nil, []vulnmatch.System{{Name: baseUserland, NotJudged: "its versions were not read: " + b.NotRead}}
+	}
+	var units []softwarelist.SoftwareEntry
+	var unjudged []vulnmatch.System
+	unit := func(name, version, kernel string, running bool) {
+		if v, ok := pkgversion.FreeBSDRelease(version); ok {
+			units = append(units, softwarelist.SoftwareEntry{Name: name, Version: v, Manager: softwarelist.ManagerPkg, Kernel: kernel})
+			return
+		}
+		unjudged = append(unjudged, vulnmatch.System{Name: name, Installed: version, Kernel: kernel, Running: running,
+			NotJudged: "VuXML names the base system by release and patch level, which " + version + " does not state"})
+	}
+	unit(baseUserland, b.Userland, "", false)
+	if b.Jailed {
+		return units, append(unjudged, vulnmatch.System{Name: baseKernel, Installed: b.KernelRunning, NotJudged: "a jail does not see the host's kernel"})
+	}
+	unit(baseKernel, b.KernelRunning, b.KernelRunning, true)
+	if b.KernelInstalled != b.KernelRunning {
+		unit(baseKernel, b.KernelInstalled, b.KernelInstalled, false)
+	}
+	return units, unjudged
+}
 
 // Release is the name of what a match of host reads, the Version that match
 // carries: the one document of every FreeBSD release.

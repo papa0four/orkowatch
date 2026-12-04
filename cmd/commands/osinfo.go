@@ -72,13 +72,20 @@ host's own updates carry when its license is for the year the CVE was
 released in and which need a license otherwise; after that phase, or where
 none follows, as on Windows 11 Home and Pro, its fix is not released for this
 edition. Where the support is not stated, fixes are not judged so, and the
-dataset's note says why. The report gains a Vulnerabilities section, and the system's
+dataset's note says why. On ` + render.List(coveredBases) + ` it is the base system, against
+VuXML's FreeBSD and FreeBSD-kernel entries as pkg's base audit reads them: the
+userland, the running kernel, and the installed kernel where it differs, each
+at the release and patch level freebsd-version gives it, so a kernel updated
+and still running unpatched until a reboot is judged as it runs. A version
+that names no release and patch level, as -STABLE or -CURRENT, and the kernel
+of a jail, which sees none of its own, are stated as not judged, with why.
+The report gains a Vulnerabilities section, and the system's
 own lines say only where to find it when something was found there. A kernel
 installed and not running is counted on one line of the text and listed in
 full in the results browser and the JSON and YAML reports. A running kernel no
 installed package holds, as on WSL or in a container, and one no record names,
-are stated as not judged, with why. FreeBSD's base system and kernel, and
-macOS, are not matched, and the section says so.
+are stated as not judged, with why. macOS is not matched, and the section
+says so.
 
 ` + held.AskHelp + `
 

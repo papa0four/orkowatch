@@ -281,6 +281,16 @@ func (o *OSInfo) DistinctKernelVersion() string {
 	return o.KernelVersion
 }
 
+// RunningKernel is the release of the kernel the host runs, as the units of
+// its system name a kernel: on FreeBSD as freebsd-version -r gives it, where
+// its base system was read, and as KernelVersion holds it otherwise.
+func (o *OSInfo) RunningKernel() string {
+	if o.FreeBSD != nil && o.FreeBSD.NotRead == "" {
+		return o.FreeBSD.KernelRunning
+	}
+	return o.KernelVersion
+}
+
 // Target returns o named as os/platform/version/architecture, and on Windows
 // the installation type the host states after them, with trailing empty parts
 // dropped, so that ParseTarget on another host reads back the
