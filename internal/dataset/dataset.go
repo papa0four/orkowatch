@@ -69,6 +69,15 @@ type (
 	}
 )
 
+// Later is the later of two times. Every check that dates its data by the
+// newest of its records' times takes each by Later.
+func Later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
 // maxIDLen bounds a dataset's name, which is also a directory's.
 const maxIDLen = 64
 

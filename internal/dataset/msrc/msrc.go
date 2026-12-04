@@ -518,7 +518,7 @@ func (r row) kept(base string) (kept, int, bool, error) {
 		return kept{}, 0, false, nil
 	}
 	k := kept{ID: r.CVE, Published: r.Initial, Modified: r.Released, Severity: r.Severity, Impact: r.Impact, Vector: r.Vector}
-	if _, err := k.valid(); err != nil {
+	if _, _, err := k.valid(); err != nil {
 		return kept{}, 0, false, err
 	}
 	left := 0
@@ -555,27 +555,26 @@ func kindOf(download string) string {
 }
 
 // valid refuses a kept vulnerability whose identifier, dates, or text are
-// not as Keep keeps them, and gives when it was last modified.
-func (k kept) valid() (time.Time, error) {
+// not as Keep keeps them, and gives when it was published and last modified.
+func (k kept) valid() (published, modified time.Time, err error) {
 	if !dataset.ValidCVE(k.ID) && !advisoryPattern.MatchString(k.ID) {
-		return time.Time{}, fmt.Errorf("%s is neither a CVE nor an advisory", dataset.Printable(k.ID))
+		return time.Time{}, time.Time{}, fmt.Errorf("%s is neither a CVE nor an advisory", dataset.Printable(k.ID))
 	}
-	if _, err := time.Parse(time.RFC3339, k.Published); err != nil {
-		return time.Time{}, fmt.Errorf("its published time %q is not a time", dataset.Printable(k.Published))
+	if published, err = time.Parse(time.RFC3339, k.Published); err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("its published time %q is not a time", dataset.Printable(k.Published))
 	}
-	modified, err := time.Parse(time.RFC3339, k.Modified)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("its modified time %q is not a time", dataset.Printable(k.Modified))
+	if modified, err = time.Parse(time.RFC3339, k.Modified); err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("its modified time %q is not a time", dataset.Printable(k.Modified))
 	}
 	for what, text := range map[string]string{"severity": k.Severity, "impact": k.Impact, "vector": k.Vector} {
 		if text == "" {
 			continue
 		}
 		if err := dataset.CheckText("its "+what, text); err != nil {
-			return time.Time{}, err
+			return time.Time{}, time.Time{}, err
 		}
 	}
-	return modified, nil
+	return published, modified, nil
 }
 
 // valid refuses a fix whose KB or article is not text, whose kind is not one
@@ -640,7 +639,8 @@ func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts,
 // checked, counted in the note, and not given, since no build has or lacks
 // it. One whose ordinary updates the guide states no build for is given
 // last, once every update is dated, bounded as cumulative's bar settles. The
-// data's date is the newest change, its version the release, and its note
+// data's date is the newest change, its newest publication the latest time a
+// vulnerability was first released, its version the release, and its note
 // the product the guide named and what was left out of it.
 func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	p, err := productOf(host)
@@ -652,7 +652,7 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	var newest time.Time
+	var newest, newestPublished time.Time
 	named, unnamed, ratedApart := map[string]bool{}, 0, 0
 	later := cumulative{days: map[string]map[string]int{}, builds: map[string]string{}}
 	for i := range head.Records {
@@ -660,7 +660,7 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 		if err := dec.Decode(&k); err != nil {
 			return dataset.Facts{}, stored.Err(fmt.Errorf("vulnerability %d of %d cannot be read: %w", i+1, head.Records, err))
 		}
-		recs, modified, err := k.records(host.Platform, release, p.base, nil)
+		recs, published, modified, err := k.records(host.Platform, release, p.base, nil)
 		if err != nil {
 			return dataset.Facts{}, fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
 		}
@@ -668,14 +668,13 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 			return dataset.Facts{}, fmt.Errorf("%s is named twice", k.ID)
 		}
 		named[k.ID] = true
-		if modified.After(newest) {
-			newest = modified
-		}
+		newest = dataset.Later(newest, modified)
+		newestPublished = dataset.Later(newestPublished, published)
 		if len(recs) == 0 {
 			unnamed++
 		}
 		ratedApart += k.ratedApart()
-		if err := later.take(each, k, recs); err != nil {
+		if err := later.take(each, k, published, recs); err != nil {
 			return dataset.Facts{}, err
 		}
 	}
@@ -689,7 +688,7 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	if err := later.give(each, host.Platform, release, p.base); err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Date: newest, Version: release, Note: head.note(unnamed, ratedApart)}, nil
+	return dataset.Facts{Date: newest, NewestPublished: newestPublished, Version: release, Note: head.note(unnamed, ratedApart)}, nil
 }
 
 // give gives each of records to each, when there is one to give them to.
@@ -719,13 +718,10 @@ type cumulative struct {
 	held   []kept
 }
 
-// take dates k's updates and gives each its records, or holds k back for give
-// when every ordinary update it names has no build.
-func (c *cumulative) take(each func(vulnrecord.Record) error, k kept, recs []vulnrecord.Record) error {
-	published, err := time.Parse(time.RFC3339, k.Published)
-	if err != nil {
-		return fmt.Errorf("%s: its published time %q is not a time", dataset.Printable(k.ID), dataset.Printable(k.Published))
-	}
+// take dates k's updates by the day it was published and gives each its
+// records, or holds k back for give when every ordinary update it names has
+// no build.
+func (c *cumulative) take(each func(vulnrecord.Record) error, k kept, published time.Time, recs []vulnrecord.Record) error {
 	day := published.Format(time.DateOnly)
 	for _, f := range k.Fixes {
 		c.date(f, day)
@@ -849,7 +845,7 @@ func (c *cumulative) give(each func(vulnrecord.Record) error, system, release, b
 			}
 			bars[f.KB] = bar
 		}
-		recs, _, err := k.records(system, release, base, bars)
+		recs, _, _, err := k.records(system, release, base, bars)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
 		}
@@ -905,15 +901,15 @@ func openKept(data io.Reader, release string) (*dataset.Gzipped, *json.Decoder, 
 
 // records are the kept vulnerability as records of system, one for each
 // update that fixes it, named by its KB as the guide names the update, after
-// judging it as Keep would have kept it, and when it last changed. Each
-// ordinary fix is a record of its own, so the build that reaches any one of
-// them is cleared by it, as FixClears settles; with none, each update is a
-// fix named with no version, below the build bars names for its KB when
-// there is one. A vulnerability the guide names no update for gives none.
-func (k kept) records(system, release, base string, bars map[string]string) ([]vulnrecord.Record, time.Time, error) {
-	modified, err := k.valid()
+// judging it as Keep would have kept it, when it was published, and when it
+// last changed. Each ordinary fix is a record of its own, so the build that
+// reaches any one of them is cleared by it, as FixClears settles; with none,
+// each update is a fix named with no version, below the build bars names for
+// its KB when there is one. A vulnerability the guide names no update for gives none.
+func (k kept) records(system, release, base string, bars map[string]string) ([]vulnrecord.Record, time.Time, time.Time, error) {
+	published, modified, err := k.valid()
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, time.Time{}, err
 	}
 	var scores []vulnrecord.Score
 	if strings.HasPrefix(k.Vector, "CVSS:3") {
@@ -922,10 +918,10 @@ func (k kept) records(system, release, base string, bars map[string]string) ([]v
 	var ordinary, unversioned []vulnrecord.Record
 	for _, f := range k.Fixes {
 		if err := f.valid(base); err != nil {
-			return nil, time.Time{}, err
+			return nil, time.Time{}, time.Time{}, err
 		}
 		if f.Severity != "" && f.Severity == k.Severity {
-			return nil, time.Time{}, fmt.Errorf("its update %s states the vulnerability's own severity as its own", dataset.Printable(f.KB))
+			return nil, time.Time{}, time.Time{}, fmt.Errorf("its update %s states the vulnerability's own severity as its own", dataset.Printable(f.KB))
 		}
 		rec := vulnrecord.Record{ID: "KB" + f.KB, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified,
 			Advisory: f.URL, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores}
@@ -944,9 +940,9 @@ func (k kept) records(system, release, base string, bars map[string]string) ([]v
 		ordinary = append(ordinary, rec)
 	}
 	if len(ordinary) > 0 {
-		return ordinary, modified, nil
+		return ordinary, published, modified, nil
 	}
-	return unversioned, modified, nil
+	return unversioned, published, modified, nil
 }
 
 // ratedApart is 1 when an update of k states a severity of its own, and 0

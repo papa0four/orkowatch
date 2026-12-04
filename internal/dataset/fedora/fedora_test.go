@@ -554,3 +554,16 @@ func TestRecordsEndAtAnError(t *testing.T) {
 		t.Errorf("gave %v after %d records", err, given)
 	}
 }
+
+// The data's newest publication is the latest time a security update of the
+// release was issued, apart from the data's date, the latest time any gives.
+func TestNewestPublished(t *testing.T) {
+	document := `<updates>` +
+		securityUpdate("FEDORA-2026-000000000a", "2026-01-02 03:04:05", "2026-11-20 00:00:00", "CVE-2026-1001", "1.0") +
+		securityUpdate("FEDORA-2026-000000000b", "2026-06-01 00:00:00", "2026-06-01 00:00:00", "CVE-2026-1002", "1.1") +
+		`</updates>`
+	_, facts, err := records(t, compressed(t, document), f44)
+	if err != nil || !facts.Date.Equal(time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)) || !facts.NewestPublished.Equal(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("dated %v, newest published %v, %v", facts.Date, facts.NewestPublished, err)
+	}
+}

@@ -584,7 +584,7 @@ func (v vulnerability) kept(picked map[string]string, base string) (kept, int, e
 		return kept{}, 0, err
 	}
 	k.Fixes = fixes
-	if _, err := k.valid(); err != nil {
+	if _, _, err := k.valid(); err != nil {
 		return kept{}, 0, err
 	}
 	return k, left, nil

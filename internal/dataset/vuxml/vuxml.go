@@ -243,7 +243,7 @@ func (r *reader) entry(start xml.StartElement) error {
 		return nil
 	}
 	r.given++
-	r.newest = later(r.newest, dated)
+	r.newest = dataset.Later(r.newest, dated)
 	if r.each != nil {
 		if err := r.each(*rec); err != nil {
 			r.stopped = err
@@ -314,7 +314,7 @@ func (e entry) newest() (time.Time, error) {
 		if err != nil {
 			return time.Time{}, fmt.Errorf("%q is not a date", dataset.Printable(value))
 		}
-		newest = later(newest, t)
+		newest = dataset.Later(newest, t)
 	}
 	return newest, nil
 }
@@ -413,12 +413,4 @@ func holdsNone(bounds []vulnrecord.Bound) bool {
 		return false
 	}
 	return at > 0 || at == 0 && (lower.Kind == vulnrecord.After || upper.Kind == vulnrecord.Before)
-}
-
-// later is the later of two times.
-func later(a, b time.Time) time.Time {
-	if b.After(a) {
-		return b
-	}
-	return a
 }

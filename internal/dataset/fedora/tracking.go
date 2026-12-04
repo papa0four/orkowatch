@@ -438,9 +438,7 @@ func (t TrackingBugs) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 		if err != nil {
 			return dataset.Facts{}, err
 		}
-		if changed.After(newest) {
-			newest = changed
-		}
+		newest = dataset.Later(newest, changed)
 	}
 	var extra json.RawMessage
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
