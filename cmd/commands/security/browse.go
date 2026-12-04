@@ -298,6 +298,9 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 		}
 		add("package repositories", strings.Join(values, "\n"))
 	}
+	for _, l := range system.ESU.Lines("extended security updates") {
+		add(l.Label, l.Value)
+	}
 	for _, l := range system.Support.Lines("release", "release support", "vendor's lifecycle page") {
 		add(l.Label, l.Value)
 	}

@@ -54,6 +54,23 @@ const (
 	PhaseExtended = "extended"
 )
 
+// ESUYears are the years of the Windows 10 ESU program, each with the
+// activation ID Microsoft publishes for its license, as its page on enabling
+// ESU states them, https://learn.microsoft.com/en-us/windows/whats-new/enable-extended-security-updates,
+// and the day the year ends, as its lifecycle FAQ's table states it,
+// https://learn.microsoft.com/en-us/lifecycle/faq/extended-security-updates.
+// A license licenses one year, so whether a fix is one a host's ESU gives
+// it is read from the year the fix was released in.
+var ESUYears = []ESUYear{
+	{Year: 1, ActivationID: "f520e45e-7413-4a34-a497-d2765967d094", Ends: "2026-10-13"},
+	{Year: 2, ActivationID: "1043add5-23b1-4afb-9a0f-64343c8f3f8d", Ends: "2027-10-12"},
+	{Year: 3, ActivationID: "83d49986-add3-41d7-ba33-87c7bfb5c0fb", Ends: "2028-10-10"},
+}
+
+// licensedStatus is the LicenseStatus Windows' licensing gives a product
+// that is licensed, which slmgr.vbs /dlv shows as Licensed.
+const licensedStatus = 1
+
 // ProductEndOfLife is the key of AdditionalInfo a SUSE host states the end of
 // its product's life under, as its installed product's own file gives it.
 const ProductEndOfLife = "ProductEndOfLife"
@@ -97,6 +114,10 @@ type (
 
 		// Repositories is nil on a host APT does not manage.
 		Repositories *Repositories
+
+		// ESU is nil on a host that is not Windows 10 version 22H2, the
+		// version the Windows 10 ESU program covers.
+		ESU *ESULicense
 
 		// Support is nil when the support of the release was not asked of
 		// the datasets that state it.
@@ -165,6 +186,7 @@ type (
 		NotRunning   int           `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
 		Kernels      *Kernels      `json:"kernels,omitempty" yaml:"kernels,omitempty"`
 		Repositories *Repositories `json:"package_repositories,omitempty" yaml:"package_repositories,omitempty"`
+		ESU          *ESULicense   `json:"esu_license,omitempty" yaml:"esu_license,omitempty"`
 		Support      *Support      `json:"support,omitempty" yaml:"support,omitempty"`
 	}
 
@@ -173,6 +195,23 @@ type (
 	Kernels struct {
 		Installed []softwarelist.SoftwareEntry `json:"installed,omitempty" yaml:"installed,omitempty"`
 		NotRead   string                       `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+	}
+
+	// ESULicense is the years of the Windows 10 ESU program whose license
+	// Windows' licensing states is licensed on the host, or why it could not
+	// be read. A fix released in a year the host holds the license of is one
+	// its updates give it.
+	ESULicense struct {
+		Licensed []int  `json:"licensed,omitempty" yaml:"licensed,omitempty"`
+		NotRead  string `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+	}
+
+	// ESUYear is a year of the Windows 10 ESU program: its number, the
+	// activation ID of its license, and the last day it gives updates.
+	ESUYear struct {
+		Year         int
+		ActivationID string
+		Ends         string
 	}
 
 	// Repositories is the repositories APT installs binary packages from,
@@ -359,6 +398,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 		lines = append(lines, Line{key, v.AdditionalInfo[key]})
 	}
 	lines = append(lines, v.Repositories.Lines("Package repository", "Package repositories")...)
+	lines = append(lines, v.ESU.Lines("Extended Security Updates")...)
 	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
 
 	for _, l := range lines {
@@ -386,6 +426,7 @@ func (o *OSInfo) View() SystemView {
 		AdditionalInfo:  o.AdditionalInfo,
 		Kernels:         o.Kernels,
 		Repositories:    o.Repositories,
+		ESU:             o.ESU,
 		Support:         o.Support,
 	}
 	v.NotRunning = len(v.KernelsNotRunning())
@@ -406,6 +447,7 @@ func (v SystemView) Host() *OSInfo {
 		AdditionalInfo:  maps.Clone(v.AdditionalInfo),
 		Kernels:         v.Kernels,
 		Repositories:    v.Repositories,
+		ESU:             v.ESU,
 	}
 }
 
@@ -427,6 +469,51 @@ func (r *Repositories) Lines(one, all string) []Line {
 		lines = append(lines, Line{one, repo.String()})
 	}
 	return lines
+}
+
+// Lines are e as a report of the system states it, on one line labeled
+// label: the years licensed, that none is, or why the license could not be
+// read; none on a host the program does not cover.
+func (e *ESULicense) Lines(label string) []Line {
+	switch {
+	case e == nil:
+		return nil
+	case e.NotRead != "":
+		return []Line{{label, "not read: " + e.NotRead}}
+	case len(e.Licensed) == 0:
+		return []Line{{label, "none licensed"}}
+	case len(e.Licensed) == 1:
+		return []Line{{label, "licensed for year " + strconv.Itoa(e.Licensed[0])}}
+	}
+	years := make([]string, len(e.Licensed))
+	for i, y := range e.Licensed {
+		years[i] = strconv.Itoa(y)
+	}
+	last := len(years) - 1
+	joined := strings.Join(years[:last], ", ") + " and " + years[last]
+	if last > 1 {
+		joined = strings.Join(years[:last], ", ") + ", and " + years[last]
+	}
+	return []Line{{label, "licensed for years " + joined}}
+}
+
+// ESULicenseOf is the host's license of each year of ESUYears as status
+// gives it, the licensing status of the product of an activation ID and
+// whether the host holds that product: the years whose product is
+// licensed, or why one could not be read, which does not fail the
+// fingerprint.
+func ESULicenseOf(status func(activationID string) (uint32, bool, error)) *ESULicense {
+	license := &ESULicense{}
+	for _, y := range ESUYears {
+		got, held, err := status(y.ActivationID)
+		if err != nil {
+			return &ESULicense{NotRead: err.Error()}
+		}
+		if held && got == licensedStatus {
+			license.Licensed = append(license.Licensed, y.Year)
+		}
+	}
+	return license
 }
 
 // RepositoriesOf is what ask gives of the host's repositories as a

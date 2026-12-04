@@ -173,7 +173,10 @@ them, and the newest above the running one as awaiting a restart. On a host APT
 manages they state each repository APT can install binary packages from, those
 whose data `apt-get update` has fetched, as `apt-get indextargets` states it
 (`system.package_repositories.listed[]`: `uri`, `suite`, `components`), that APT
-holds the data of none, or why APT could not be asked (`not_read`). They close System
+holds the data of none, or why APT could not be asked (`not_read`). On Windows 10
+version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
+licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
+is, or why it could not be read (`not_read`). They close System
 with the support of the host's release (`system.support`): the release, then each phase
 of its support under the product's own name for it (`phases[].name`), which end it is
 where it is one of the three every release is dated by (`of`: `active`, `security`, the end

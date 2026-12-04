@@ -411,3 +411,80 @@ func TestRepositoriesOf(t *testing.T) {
 		t.Errorf("no APT gave %+v", got)
 	}
 }
+
+// The years of the Windows 10 ESU program are those Microsoft states: each
+// year's activation ID, as its page on enabling ESU gives them, and the day
+// each ends, as its lifecycle FAQ's table does.
+func TestESUYearsAreMicrosofts(t *testing.T) {
+	want := []ESUYear{
+		{Year: 1, ActivationID: "f520e45e-7413-4a34-a497-d2765967d094", Ends: "2026-10-13"},
+		{Year: 2, ActivationID: "1043add5-23b1-4afb-9a0f-64343c8f3f8d", Ends: "2027-10-12"},
+		{Year: 3, ActivationID: "83d49986-add3-41d7-ba33-87c7bfb5c0fb", Ends: "2028-10-10"},
+	}
+	if !slices.Equal(ESUYears, want) {
+		t.Errorf("the program's years are %+v", ESUYears)
+	}
+}
+
+// A year is licensed where the host holds its license's product and Windows
+// states it licensed, and not where it holds none or another status; a
+// failed read is held as why, without failing the fingerprint.
+func TestESULicenseOf(t *testing.T) {
+	status := map[string]struct {
+		status uint32
+		held   bool
+	}{
+		ESUYears[0].ActivationID: {licensedStatus, true},
+		ESUYears[1].ActivationID: {0, true},
+	}
+	got := ESULicenseOf(func(id string) (uint32, bool, error) {
+		s := status[id]
+		return s.status, s.held, nil
+	})
+	if got == nil || !slices.Equal(got.Licensed, []int{1}) || got.NotRead != "" {
+		t.Errorf("one year licensed, one held unlicensed, one absent gave %+v", got)
+	}
+	failed := ESULicenseOf(func(string) (uint32, bool, error) { return 0, false, errors.New("WMI refused") })
+	if failed == nil || failed.NotRead != "WMI refused" || failed.Licensed != nil {
+		t.Errorf("a failed read gave %+v", failed)
+	}
+}
+
+// The ESU license is stated on one line before the release, as the years
+// licensed, that none is, or why it could not be read, carried as
+// esu_license and read back from a saved report; a host the program does
+// not cover states nothing.
+func TestSystemStatesItsESULicense(t *testing.T) {
+	for _, tt := range []struct {
+		license *ESULicense
+		want    string
+	}{
+		{&ESULicense{Licensed: []int{2}}, "Extended Security Updates: licensed for year 2\n"},
+		{&ESULicense{Licensed: []int{1, 2}}, "Extended Security Updates: licensed for years 1 and 2\n"},
+		{&ESULicense{Licensed: []int{1, 2, 3}}, "Extended Security Updates: licensed for years 1, 2, and 3\n"},
+		{&ESULicense{}, "Extended Security Updates: none licensed\n"},
+		{&ESULicense{NotRead: "WMI refused"}, "Extended Security Updates: not read: WMI refused\n"},
+		{nil, ""},
+	} {
+		host := &OSInfo{OS: "windows", Platform: "Microsoft Windows 10 Pro", PlatformVersion: "10.0.19045.6456", Hostname: "h", Architecture: "amd64",
+			AdditionalInfo: map[string]string{"DisplayVersion": "22H2"}, ESU: tt.license,
+			Support: &Support{Release: "Windows 10 22H2"}}
+		var b strings.Builder
+		if err := WriteText(&b, host); err != nil {
+			t.Fatal(err)
+		}
+		got := b.String()
+		if tt.want == "" && strings.Contains(got, "Extended Security Updates") || tt.want != "" && !strings.Contains(got, tt.want+"Release: ") {
+			t.Errorf("%+v: the system reads\n%s", tt.license, got)
+		}
+	}
+	host := &OSInfo{OS: "windows", PlatformVersion: "10.0.19045.6456", ESU: &ESULicense{Licensed: []int{2}}}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(encoded), `"esu_license":{"licensed":[2]}`) {
+		t.Errorf("JSON %s, %v", encoded, err)
+	}
+	var saved SystemView
+	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().ESU, host.ESU) {
+		t.Errorf("read back %+v, %v", saved.Host().ESU, err)
+	}
+}

@@ -27,6 +27,13 @@ update has fetched its data; one configured that APT holds no data of, as one
 a lapsed subscription gives, is not. Where APT holds the data of none, or
 could not be asked, one line says so.
 
+On Windows 10 version 22H2, an Extended Security Updates line states which
+years of the Windows 10 ESU program the host's licenses are licensed for, as
+Windows' licensing states them, the same slmgr.vbs /dlv shows, read without
+elevation; or that none is, or why it could not be read. Microsoft gives no
+way to read a consumer's enrollment but the Settings page, so one may not show
+here.
+
 The system's lines close with the support of its release, from endoflife.date's
 record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,
 Red Hat Enterprise Linux, and Ubuntu, the distribution's own record
