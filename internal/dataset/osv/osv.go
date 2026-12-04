@@ -91,7 +91,7 @@ const (
 
 	// keptFormat is the version of the kept data this owatch writes and
 	// reads.
-	keptFormat = 1
+	keptFormat = 2
 )
 
 // The events a range may hold, as the OSV schema names them.
@@ -123,7 +123,9 @@ const (
 	suseProducts = "the records are those of every product of the service pack, its modules, extensions, and support " +
 		"streams such as LTSS, and of every product named for its major release alone, such as SUSE Manager Client Tools, " +
 		"since a host's version does not show which it has: each fix is shown with the products it is published for, " +
-		"which a host may not have, and a package built for more than one product is cleared by the lowest fix any of them gives"
+		"which a host may not have, and a package built for more than one product is cleared by the lowest fix any of them gives; " +
+		"a fix published only for a support stream, an extension, or another product is counted as one that needs a subscription, " +
+		"and one published only for a product whose terms SUSE does not state, as Live Patching, apart from both"
 )
 
 // rangeEcosystem is the one range type kept: versions in the distribution's
@@ -507,8 +509,11 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 	dec.DisallowUnknownFields()
 
 	var head header
-	if err := dec.Decode(&head); err != nil || head.Format != keptFormat {
-		return dataset.Facts{}, fmt.Errorf("not kept OSV records of format %d: %v", keptFormat, err)
+	if err := dec.Decode(&head); err != nil {
+		return dataset.Facts{}, fmt.Errorf("not kept OSV records: %w", err)
+	}
+	if head.Format != keptFormat {
+		return dataset.Facts{}, fmt.Errorf("kept OSV records of format %d, where this version of owatch reads %d", head.Format, keptFormat)
 	}
 	if head.Release != rel.name {
 		return dataset.Facts{}, fmt.Errorf("the records are for %s, not this host's release, %s", dataset.Printable(head.Release), rel.name)
@@ -522,15 +527,15 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		}
 		if line.Records != nil {
 			read.misnamed = line.Misnamed
-			return finish(dec, stored, got, line, rel, d.noteOf(read))
+			return finish(dec, stored, got, line, rel, d.noteOf(read, rel))
 		}
 		if err := line.valid(rel); err != nil {
 			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
 		}
 		got.add(line.Record)
-		read.take(line.Record, d.tracked)
+		read.take(line.Record, d.tracked, rel)
 		if each != nil {
-			if err := each(line.matching(rel.products)); err != nil {
+			if err := each(line.matching(rel)); err != nil {
 				return dataset.Facts{}, err
 			}
 		}
@@ -539,17 +544,20 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 
 // reading is what Records notes of a release's kept records as it reads
 // them: how many are the distribution's tracker's, the words their packages
-// are marked with, and how many name a source package where they list no
-// binary.
+// are marked with, how many name a source package where they list no
+// binary, and whether any is of an ecosystem whose fixes the release's
+// repositories do not carry.
 type reading struct {
 	tracked  int
 	marked   map[string]bool
 	bySource int
 	misnamed int
+	streamed bool
 }
 
-// take notes k, the tracker's when its identifier begins with tracked.
-func (r *reading) take(k Record, tracked string) {
+// take notes k, of rel, the tracker's when its identifier begins with
+// tracked.
+func (r *reading) take(k Record, tracked string, rel release) {
 	if strings.HasPrefix(k.ID, tracked) {
 		r.tracked++
 	}
@@ -559,6 +567,9 @@ func (r *reading) take(k Record, tracked string) {
 			r.marked[a.Marked] = true
 		}
 		bySource = bySource || a.Source
+		if _, terms := rel.productOf(a.Ecosystem); terms != vulnrecord.Carried {
+			r.streamed = true
+		}
 	}
 	if bySource {
 		r.bySource++
@@ -568,12 +579,15 @@ func (r *reading) take(k Record, tracked string) {
 // noteOf is the note of a release's kept records, as read: that they are
 // the advisories alone, when none is the tracker's or the distribution names
 // no tracker, how many list no binary and are matched by their source
-// package, and what each word a package is marked with means, where any
-// is.
-func (d Dump) noteOf(read reading) string {
+// package, what each word a package is marked with means, where any is, and
+// that a stream is kept beside rel's own, where one is.
+func (d Dump) noteOf(read reading, rel release) string {
 	var parts []string
 	if d.untracked != "" && (d.tracked == "" || read.tracked == 0) {
 		parts = append(parts, d.untracked)
+	}
+	if rel.streamed != "" && read.streamed {
+		parts = append(parts, rel.streamed)
 	}
 	var meanings []string
 	for _, word := range slices.Sorted(maps.Keys(read.marked)) {

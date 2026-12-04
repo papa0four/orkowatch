@@ -65,9 +65,62 @@ func TestFixShownWithProducts(t *testing.T) {
 	if got := field(vulnerabilitiesTab(matchedView()).Records[0], "fix published for"); got != "" {
 		t.Errorf("a fix no product is named for shows %q", got)
 	}
-	if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fix 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6  Important") {
+	if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6  Important") {
 		t.Errorf("the software tab lists %q", got)
 	}
+}
+
+// A fix only a subscription gives, or whose terms its vendor does not state,
+// is never shown as one the host can install: the row says so after the fix,
+// the status filter offers each status the match holds, each product the fix
+// is published for is named with what it needs, and the Software tab counts
+// and lists it so.
+func TestFixNotCarriedShown(t *testing.T) {
+	for _, tt := range []struct {
+		status, needs, span, summary string
+		counts                       vulnmatch.Counts
+	}{
+		{vulnmatch.StatusFixSubscription, "Available with Ubuntu Pro: https://ubuntu.com/pro", "fix 3.0.2-2, needs a subscription", "1 need a subscription",
+			vulnmatch.Counts{FixSubscription: 1}},
+		{vulnmatch.StatusFixUnstated, "terms not stated by its vendor", "fix 3.0.2-2, terms not stated", "1 with terms not stated",
+			vulnmatch.Counts{FixUnstated: 1}},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			v := notCarriedView(tt.status, tt.needs, tt.counts)
+			tab := vulnerabilitiesTab(v)
+			r := tab.Records[0]
+			if got := r.Subtitle.String(); got != "Important  "+tt.span {
+				t.Errorf("row %q", got)
+			}
+			if !slices.Equal(tab.Filters[0].Options, []string{tui.All, "fix available", tt.status, "unfixed", "not matched"}) || tab.Filters[0].Start != tui.All {
+				t.Errorf("status filter %+v", tab.Filters[0])
+			}
+			named := "Ubuntu:Pro:22.04:LTS (" + tt.needs + ")"
+			if got := field(r, "fix published for"); got != named {
+				t.Errorf("fix published for %q", got)
+			}
+			if got := field(r, "records"); !strings.Contains(got, "fixed in 3.0.2-2 for "+named) {
+				t.Errorf("records %q", got)
+			}
+			if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for "+named) {
+				t.Errorf("the software tab lists %q", got)
+			}
+			if got := packageSummary(v.Packages[1]).String(); !strings.HasPrefix(got, tt.summary+", 1 unfixed") {
+				t.Errorf("the software tab sums %q", got)
+			}
+		})
+	}
+}
+
+// notCarriedView is matchedView with its fixable vulnerability of openssl
+// given status, its fix published for Ubuntu Pro needing needs, and counts.
+func notCarriedView(status, needs string, counts vulnmatch.Counts) vulnmatch.View {
+	v := matchedView()
+	openssl := &v.Packages[1].Vulnerabilities[0]
+	openssl.Status = status
+	openssl.Advisories[0].Products = []vulnmatch.ProductFix{{Product: "Ubuntu:Pro:22.04:LTS", Fixed: []string{"3.0.2-2"}, Needs: needs}}
+	v.Counts = counts
+	return v
 }
 
 // field returns the value of the field labeled label in r.

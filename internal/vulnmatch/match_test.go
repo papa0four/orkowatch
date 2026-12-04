@@ -355,10 +355,108 @@ func TestMatchModuleBuild(t *testing.T) {
 	}
 }
 
+// A fix the release's own stream publishes is named with that stream only
+// where a product of the release publishes the same version, beside the
+// product, so a fix the release carries is never named with a subscription
+// alone; a fix no product publishes names no stream, and a version only the
+// release's stream publishes is not named for it. The JSON gives the stream
+// as a product with no needs.
+func TestFixNamedWithReleaseStream(t *testing.T) {
+	affected := func(eco, fixed string, byProduct bool, terms vulnrecord.Terms) vulnrecord.Affected {
+		return vulnrecord.Affected{Package: "kernel-default", Ecosystem: eco, ByProduct: byProduct, Terms: terms,
+			Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
+	}
+	both := record("SUSE-SU-1", []string{"CVE-2026-90"}, "kernel-default")
+	both.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-103", false, vulnrecord.Carried),
+		affected("SUSE:Server 15 SP6-LTSS", "6.4-103", true, vulnrecord.Subscription)}
+	alone := record("SUSE-SU-2", []string{"CVE-2026-91"}, "kernel-default")
+	alone.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-104", false, vulnrecord.Carried)}
+	apart := record("SUSE-SU-3", []string{"CVE-2026-92"}, "kernel-default")
+	apart.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-105", false, vulnrecord.Carried),
+		affected("SUSE:Server 15 SP6-LTSS", "6.4-106", true, vulnrecord.Subscription)}
+	product := record("SUSE-SU-4", []string{"CVE-2026-93"}, "kernel-default")
+	product.Affected = []vulnrecord.Affected{affected("SUSE:Live Patching 15 SP6", "6.4-107", true, vulnrecord.Unstated),
+		affected("SUSE:Server 15 SP6-LTSS", "6.4-107", true, vulnrecord.Subscription)}
+	own := record("SUSE-SU-5", []string{"CVE-2026-93"}, "kernel-default")
+	own.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-107", false, vulnrecord.Carried)}
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "kernel-default", Version: "6.4-90", Manager: "rpm"}}, both, alone, apart, product, own)
+	if len(v.Packages) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	got := map[string]string{}
+	for _, found := range v.Packages[0].Vulnerabilities {
+		texts := []string{found.Status, found.FixText()}
+		for _, a := range found.Advisories {
+			texts = append(texts, a.FixedText())
+		}
+		got[found.ID] = strings.Join(texts, " | ")
+	}
+	want := map[string]string{
+		"CVE-2026-90": "fix available | fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription) | fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription)",
+		"CVE-2026-91": "fix available | fixed in 6.4-104 | fixed in 6.4-104",
+		"CVE-2026-92": "fix available | fixed in 6.4-105 | fixed in 6.4-105; 6.4-106 for SUSE:Server 15 SP6-LTSS (a subscription)",
+		"CVE-2026-93": "fix available | fixed in 6.4-107 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription), SUSE:Live Patching 15 SP6 (terms not stated by its vendor) | " +
+			"fixed in 6.4-107 for SUSE:Server 15 SP6-LTSS (a subscription), SUSE:Live Patching 15 SP6 (terms not stated by its vendor) | fixed in 6.4-107 for openSUSE:Leap 15.6",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("named\n%v\nwant\n%v", got, want)
+	}
+	for _, found := range v.Packages[0].Vulnerabilities {
+		if found.ID != "CVE-2026-90" {
+			continue
+		}
+		data, err := json.Marshal(found.Advisories[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"products":[{"product":"openSUSE:Leap 15.6","fixed":["6.4-103"]},{"product":"SUSE:Server 15 SP6-LTSS","fixed":["6.4-103"],"needs":"a subscription"}]`) {
+			t.Errorf("the JSON is %s", data)
+		}
+	}
+}
+
+// A module build is judged by the fixes of the terms that fix it: one fix
+// the release carries beside a support stream's is matched at the carried
+// fix, one a stream alone fixes is matched as needing a subscription, and
+// two fixes of the terms that fix it are not matched, as with the release's
+// own.
+func TestMatchModuleBuildByTerms(t *testing.T) {
+	mariadb := softwarelist.SoftwareEntry{Name: "mariadb-common", Version: "3:10.11.10-1.module+el9.4.0+1+aaaa", Manager: "rpm"}
+	at := func(id, eco, fixed string, terms vulnrecord.Terms) vulnrecord.Record {
+		r := record(id, []string{"CVE-2025-30693"}, "mariadb-common")
+		r.Affected = []vulnrecord.Affected{{Package: "mariadb-common", Ecosystem: eco, ByProduct: terms != vulnrecord.Carried, Terms: terms,
+			Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}}
+		return r
+	}
+	own := at("RHSA-1", "Red Hat:enterprise_linux:9::appstream", "3:10.11.15-1.module+el9.7.0+23768+0a6844e9", vulnrecord.Carried)
+	eus := at("RHSA-2", "Red Hat:rhel_eus:9.4::appstream", "3:10.11.15-1.module+el9.4.0+23801+22792e5c", vulnrecord.Subscription)
+	e4s := at("RHSA-3", "Red Hat:rhel_e4s:9.4::appstream", "3:10.11.16-1.module+el9.4.0+23900+11111111", vulnrecord.Subscription)
+	for _, tt := range []struct {
+		name    string
+		records []vulnrecord.Record
+		status  string
+		fixed   string
+	}{
+		{"carried beside a stream's", []vulnrecord.Record{own, eus}, StatusFixAvailable, "3:10.11.15-1.module+el9.7.0+23768+0a6844e9"},
+		{"a stream's alone", []vulnrecord.Record{eus}, StatusFixSubscription, "3:10.11.15-1.module+el9.4.0+23801+22792e5c"},
+		{"two streams' alone", []vulnrecord.Record{eus, e4s}, "", ""},
+	} {
+		v := matched(t, "rpm", []softwarelist.SoftwareEntry{mariadb}, tt.records...)
+		found := flatten(v)
+		switch {
+		case tt.status == "" && (len(found) != 0 || len(v.NotMatched) != 1 || !strings.Contains(v.NotMatched[0].Reason, "the records give 2 fixed versions")):
+			t.Errorf("%s: %+v, %+v, want it not matched", tt.name, found, v.NotMatched)
+		case tt.status != "" && (len(found) != 1 || found[0].Status != tt.status || found[0].Fixed != tt.fixed || len(v.NotMatched) != 0):
+			t.Errorf("%s: %+v, %+v, want %s at %s", tt.name, found, v.NotMatched, tt.status, tt.fixed)
+		}
+	}
+}
+
 // A record whose source publishes each fix for a product of the release,
 // which a host may not have, gives each product with its fixed versions, and
 // the vulnerability's fix is shown with the products it is published for, in
-// the text and the JSON; a record whose source names no product gives none.
+// the text and the JSON; a record whose source names no product, at a
+// version no product publishes, gives none.
 func TestFixNamedByProduct(t *testing.T) {
 	byProduct := func(eco, fixed string) vulnrecord.Affected {
 		return vulnrecord.Affected{Package: "openssl", Ecosystem: eco, ByProduct: true, Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
@@ -367,7 +465,7 @@ func TestFixNamedByProduct(t *testing.T) {
 	ltss.Affected = []vulnrecord.Affected{byProduct("SUSE:Server 15 SP6-LTSS", "1.2-1"), byProduct("SUSE:Server for SAP Applications 15 SP6", "1.2-1")}
 	later := record("SUSE-SU-2", []string{"CVE-2026-60"}, "openssl")
 	later.Affected = []vulnrecord.Affected{byProduct("SUSE:Module for Basesystem 15 SP6", "1.3-1")}
-	plain := record("OTHER-1", []string{"CVE-2026-60"}, "openssl", events("introduced", "0", "fixed", "1.3-1"))
+	plain := record("OTHER-1", []string{"CVE-2026-60"}, "openssl", events("introduced", "0", "fixed", "1.4-1"))
 	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}, ltss, later, plain)
 	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
 		t.Fatalf("matched %+v", v.Packages)
@@ -387,7 +485,7 @@ func TestFixNamedByProduct(t *testing.T) {
 		}
 	}
 	for i, want := range []string{"fixed in 1.2-1 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6",
-		"fixed in 1.3-1 for SUSE:Module for Basesystem 15 SP6", "fixed in 1.3-1"} {
+		"fixed in 1.3-1 for SUSE:Module for Basesystem 15 SP6", "fixed in 1.4-1"} {
 		if got := found.Advisories[i].FixedText(); got != want {
 			t.Errorf("%s: %q, want %q", found.Advisories[i].ID, got, want)
 		}
@@ -405,6 +503,143 @@ func TestFixNamedByProduct(t *testing.T) {
 	}
 	if !strings.Contains(text.String(), "fixed in 1.2-1 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6; named by") {
 		t.Errorf("the text report is\n%s", text.String())
+	}
+}
+
+// The text report counts the vulnerabilities whose fix needs a subscription,
+// and those whose fix's terms are not stated, by package and by what the fix
+// needs, in the source's own words where it gives them and otherwise as the
+// products the fix is published for, a product whose terms are not stated
+// beside a subscription's named apart from it, leaving out a kernel installed and not
+// running as every list does; lists one known to be exploited with its fix
+// and what that needs; and states both counts on the counts line, in the
+// run's summary, and on the system's line.
+func TestFixNotCarriedText(t *testing.T) {
+	fix := func(id, status, fixed string, products ...ProductFix) Vulnerability {
+		return Vulnerability{ID: id, Status: status, Fixed: fixed, Records: []string{"R-" + id},
+			Advisories: []Advisory{{ID: "R-" + id, Fixed: []string{fixed}, Products: products}}}
+	}
+	pro := ProductFix{Product: "Ubuntu:Pro:22.04:LTS", Fixed: []string{"1.1+esm1"}, Needs: "Available with Ubuntu Pro: https://ubuntu.com/pro"}
+	ltss := ProductFix{Product: "SUSE:Server 15 SP6-LTSS", Fixed: []string{"6.5"}, Needs: needsSubscription}
+	sap := ProductFix{Product: "SUSE:Server for SAP Applications 15 SP6", Fixed: []string{"6.5"}, Needs: needsSubscription}
+	live := ProductFix{Product: "SUSE:Live Patching 15 SP6", Fixed: []string{"6.6"}, Needs: needsUnstated}
+	installer := ProductFix{Product: "SUSE:Installer Updates 15 SP6", Fixed: []string{"17.1"}, Needs: needsUnstated}
+	ltssZypp := ProductFix{Product: "SUSE:Server 15 SP6-LTSS", Fixed: []string{"17.1"}, Needs: needsSubscription}
+	exploited := fix("CVE-2026-81", StatusFixSubscription, "1.1+esm1", pro)
+	exploited.KnownExploited = &kev.Entry{Added: "2026-01-02", Ransomware: "Unknown"}
+	catalog := dataset.Use{Provenance: dataset.Provenance{ID: "kev"}}
+	v := View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-test"}}, Installed: 1, KnownExploited: &catalog,
+		Systems: []System{{Name: "kernel-default", Installed: "6.4", Kernel: "6.4-default", Running: true}, {Name: "kernel-default", Installed: "6.3", Kernel: "6.3-default"}},
+		Packages: []PackageMatches{
+			{Package: "kernel-default", Installed: "6.3", System: true, Vulnerabilities: []Vulnerability{fix("CVE-2026-85", StatusFixSubscription, "6.5", ltss)}},
+			{Package: "kernel-default", Installed: "6.4", System: true, Vulnerabilities: []Vulnerability{
+				fix("CVE-2026-83", StatusFixSubscription, "6.5", ltss, sap), fix("CVE-2026-84", StatusFixUnstated, "6.6", live)}},
+			{Package: "libzypp", Installed: "17.0", Vulnerabilities: []Vulnerability{fix("CVE-2026-87", StatusFixSubscription, "17.1", installer, ltssZypp)}},
+			{Package: "python3.8", Installed: "1.0", Vulnerabilities: []Vulnerability{exploited, fix("CVE-2026-82", StatusFixSubscription, "1.1+esm1", pro)}},
+		}}
+	v.count()
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	text := b.String()
+	for _, want := range []string{
+		"1 package matched: 0 vulnerabilities with a fix available in 0 packages, 5 with a fix that needs a subscription in 2 packages, " +
+			"1 with a fix whose terms are not stated in 0 packages, 0 unfixed in 0 packages, 0 pairs not matched, 0 packages no record covers\n",
+		"CVE-2026-81          python3.8 1.0, fixed in 1.1+esm1 for Ubuntu:Pro:22.04:LTS (Available with Ubuntu Pro: https://ubuntu.com/pro); named by R-CVE-2026-81; added 2026-01-02",
+		"\nFix needs a subscription, by package:\n" +
+			"  kernel-default 6.4: 1, a subscription to SUSE:Server 15 SP6-LTSS or SUSE:Server for SAP Applications 15 SP6\n" +
+			"  libzypp 17.0: 1, a subscription to SUSE:Server 15 SP6-LTSS, or SUSE:Installer Updates 15 SP6, whose terms are not stated\n" +
+			"  python3.8 1.0: 2, Available with Ubuntu Pro: https://ubuntu.com/pro\n",
+		"\nFix whose terms are not stated, by package:\n  kernel-default 6.4: 1, SUSE:Live Patching 15 SP6\n",
+		"The system, kernel-default 6.4, kernel running: 0 vulnerabilities with a fix available, 1 with a fix that needs a subscription, " +
+			"1 with a fix whose terms are not stated, 0 unfixed\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Fix available:") || strings.Contains(text, "kernel-default 6.3: 1") {
+		t.Errorf("the text lists what it should not:\n%s", text)
+	}
+	if got, want := v.Summary(), "matched against osv-test: 0 vulnerabilities with a fix available, 5 with a fix that needs a subscription, "+
+		"1 with a fix whose terms are not stated, 0 unfixed, 1 known exploited"; got != want {
+		t.Errorf("Summary() = %q, want %q", got, want)
+	}
+	v.Packages = v.Packages[:1]
+	v.Packages[0].Vulnerabilities = append(v.Packages[0].Vulnerabilities, fix("CVE-2026-86", StatusFixUnstated, "6.6", live))
+	v.count()
+	b.Reset()
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), "Fix needs a subscription") || strings.Contains(b.String(), "Fix whose terms") {
+		t.Errorf("a kernel not running alone gives a heading:\n%s", b.String())
+	}
+}
+
+// A vulnerability is fixed at the lowest fix the release's repositories
+// carry above the installed version, whatever lower fix a subscription
+// gives; with none carried, at the lowest a stated subscription gives, and
+// with neither, at the lowest whose terms are not stated, each with a status
+// of its own that the counts tell apart. Each product's fix states what it
+// needs, in the source's own words where it gives them. A fix of any terms
+// that is installed clears the vulnerability.
+func TestFixByTerms(t *testing.T) {
+	affected := func(eco, fixed string, terms vulnrecord.Terms, needs string) vulnrecord.Affected {
+		return vulnrecord.Affected{Package: "openssl", Ecosystem: eco, ByProduct: terms != vulnrecord.Carried, Terms: terms, Needs: needs,
+			Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
+	}
+	carried := affected("Own", "1.5-1", vulnrecord.Carried, "")
+	pro := affected("Pro", "1.2-1", vulnrecord.Subscription, "Available with Ubuntu Pro: https://ubuntu.com/pro")
+	eus := affected("EUS", "1.1-1", vulnrecord.Subscription, "")
+	live := affected("Live Patching", "1.0-5", vulnrecord.Unstated, "")
+	rec := func(id string, a ...vulnrecord.Affected) vulnrecord.Record {
+		r := record(id, []string{"CVE-2026-70"}, "openssl")
+		r.Affected = a
+		return r
+	}
+	installed := []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}
+	for _, tt := range []struct {
+		name     string
+		records  []vulnrecord.Record
+		status   string
+		fixed    string
+		counts   Counts
+		products []ProductFix
+	}{
+		{"carried beside lower subscription fixes", []vulnrecord.Record{rec("A", carried, pro, eus, live)}, StatusFixAvailable, "1.5-1",
+			Counts{Packages: 1, FixAvailable: 1, PackagesWithFix: 1},
+			[]ProductFix{
+				{Product: "Pro", Fixed: []string{"1.2-1"}, Needs: "Available with Ubuntu Pro: https://ubuntu.com/pro"},
+				{Product: "EUS", Fixed: []string{"1.1-1"}, Needs: "a subscription"},
+				{Product: "Live Patching", Fixed: []string{"1.0-5"}, Needs: "terms not stated by its vendor"},
+			}},
+		{"subscription alone, beside unstated", []vulnrecord.Record{rec("B", pro, live)}, StatusFixSubscription, "1.2-1",
+			Counts{Packages: 1, FixSubscription: 1, PackagesWithFixSubscription: 1}, nil},
+		{"unstated alone", []vulnrecord.Record{rec("C", live)}, StatusFixUnstated, "1.0-5",
+			Counts{Packages: 1, FixUnstated: 1, PackagesWithFixUnstated: 1}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := matched(t, "rpm", installed, tt.records...)
+			if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
+				t.Fatalf("matched %+v", v.Packages)
+			}
+			found := v.Packages[0].Vulnerabilities[0]
+			if found.Status != tt.status || found.Fixed != tt.fixed {
+				t.Errorf("%s fixed in %s, want %s fixed in %s", found.Status, found.Fixed, tt.status, tt.fixed)
+			}
+			if v.Counts != tt.counts {
+				t.Errorf("counts %+v, want %+v", v.Counts, tt.counts)
+			}
+			if tt.products != nil && !reflect.DeepEqual(found.Advisories[0].Products, tt.products) {
+				t.Errorf("products %+v, want %+v", found.Advisories[0].Products, tt.products)
+			}
+		})
+	}
+	cleared := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.1-1", Manager: "rpm"}}, rec("D", carried, eus))
+	if len(cleared.Packages) != 0 {
+		t.Errorf("a subscription's fix installed: %+v", cleared.Packages)
 	}
 }
 

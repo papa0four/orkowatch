@@ -23,6 +23,16 @@ const (
 	// vulnerability.
 	StatusFixAvailable = "fix available"
 
+	// StatusFixSubscription is a package below a version that fixes the
+	// vulnerability where only a subscription of its own gives that fix,
+	// and the release's repositories carry none.
+	StatusFixSubscription = "fix needs a subscription"
+
+	// StatusFixUnstated is a package below a version that fixes the
+	// vulnerability where that fix is published only for a product whose
+	// vendor does not state what it takes.
+	StatusFixUnstated = "fix whose terms are not stated"
+
 	// StatusUnfixed is a package in a range no record gives a fixed version
 	// for.
 	StatusUnfixed = "unfixed"
@@ -104,6 +114,11 @@ type Counts struct {
 
 	Unversioned             int `json:"no_fixed_version_stated,omitempty" yaml:"no_fixed_version_stated,omitempty"`
 	PackagesWithUnversioned int `json:"packages_with_no_fixed_version_stated,omitempty" yaml:"packages_with_no_fixed_version_stated,omitempty"`
+
+	FixSubscription             int `json:"fix_needs_subscription,omitempty" yaml:"fix_needs_subscription,omitempty"`
+	PackagesWithFixSubscription int `json:"packages_with_fix_needs_subscription,omitempty" yaml:"packages_with_fix_needs_subscription,omitempty"`
+	FixUnstated                 int `json:"fix_terms_not_stated,omitempty" yaml:"fix_terms_not_stated,omitempty"`
+	PackagesWithFixUnstated     int `json:"packages_with_fix_terms_not_stated,omitempty" yaml:"packages_with_fix_terms_not_stated,omitempty"`
 }
 
 // PackageMatches is one affected package: the package as the records name it,
@@ -195,9 +210,10 @@ type Vulnerability struct {
 // the word its source marks the package with, as Debian's tracker marks one
 // unimportant, and, where its source publishes each fix for a product a host
 // may not have, as SUSE does for its modules and LTSS, each product with the
-// fixed versions it is published with. A source that gives no address,
-// rating, fixed version, score, word, or product leaves that empty, so where
-// sources disagree each is shown with its own.
+// fixed versions it is published with, and beside them the release's own
+// stream for a version a product publishes as well. A source that gives no
+// address, rating, fixed version, score, word, or product leaves that empty,
+// so where sources disagree each is shown with its own.
 type Advisory struct {
 	ID       string             `json:"id" yaml:"id"`
 	Address  string             `json:"address,omitempty" yaml:"address,omitempty"`
@@ -206,13 +222,20 @@ type Advisory struct {
 	Scores   []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
 	Marked   string             `json:"marked,omitempty" yaml:"marked,omitempty"`
 	Products []ProductFix       `json:"products,omitempty" yaml:"products,omitempty"`
+
+	// releaseOwn names the release's own streams among Products while the
+	// match is made, which shown keeps only where a product publishes the
+	// same version.
+	releaseOwn []string
 }
 
-// ProductFix is a product of the release a record publishes a fix for, and
-// the fixed versions it publishes there.
+// ProductFix is a product of the release a record publishes a fix for, the
+// fixed versions it publishes there, and what a fix there needs beyond the
+// release's own repositories, empty where they carry it.
 type ProductFix struct {
 	Product string   `json:"product" yaml:"product"`
 	Fixed   []string `json:"fixed" yaml:"fixed"`
+	Needs   string   `json:"needs,omitempty" yaml:"needs,omitempty"`
 }
 
 // FixedText is what a names as fixed, as every view states it: each fixed
@@ -221,7 +244,7 @@ func (a Advisory) FixedText() string {
 	parts := make([]string, 0, len(a.Fixed))
 	for _, version := range a.Fixed {
 		part := version
-		if products := productsFixedIn(a, version); len(products) > 0 {
+		if products := namesByNeed(productsFixedIn(a, version)); len(products) > 0 {
 			part += " for " + strings.Join(products, ", ")
 		}
 		parts = append(parts, part)
@@ -229,31 +252,106 @@ func (a Advisory) FixedText() string {
 	return "fixed in " + strings.Join(parts, "; ")
 }
 
-// FixedFor is the products found's fix is published for, each once, in the
-// order of its records, or none where no record names a product, so a view
-// never states a fix as the host's to install that only a product it may not
-// have carries.
+// FixedFor is the products found's fix is published for, each once, those
+// the release's repositories carry first, or none where no record names a
+// product, so a view never states a fix as the host's to install that only a
+// product it may not have carries.
 func (found Vulnerability) FixedFor() []string {
-	var products []string
+	var products []ProductFix
 	for _, a := range found.Advisories {
-		for _, p := range productsFixedIn(a, found.Fixed) {
-			if !slices.Contains(products, p) {
-				products = append(products, p)
-			}
+		products = append(products, productsFixedIn(a, found.Fixed)...)
+	}
+	return namesByNeed(products)
+}
+
+// productsFixedIn is the products a publishes version for, in its order.
+func productsFixedIn(a Advisory, version string) []ProductFix {
+	var products []ProductFix
+	for _, p := range a.Products {
+		if slices.Contains(p.Fixed, version) {
+			products = append(products, p)
 		}
 	}
 	return products
 }
 
-// productsFixedIn is the products a publishes version for, in its order.
-func productsFixedIn(a Advisory, version string) []string {
-	var products []string
-	for _, p := range a.Products {
-		if slices.Contains(p.Fixed, version) {
-			products = append(products, p.Product)
+// namesByNeed names products, each once, those whose fix needs nothing
+// first, then those whose fix needs a subscription, then those whose terms
+// are not stated, each group in the order given, so a fix the release
+// carries is named ahead of the products a host may not have.
+func namesByNeed(products []ProductFix) []string {
+	slices.SortStableFunc(products, func(a, b ProductFix) int { return a.needRank() - b.needRank() })
+	var names []string
+	for _, p := range products {
+		names = appendNew(names, p.named())
+	}
+	return names
+}
+
+// needRank is where namesByNeed places p: by what a fix there needs, read
+// from Needs so a report read back is ordered as it was written.
+func (p ProductFix) needRank() int {
+	switch p.Needs {
+	case "":
+		return 0
+	case needsUnstated:
+		return 2
+	}
+	return 1
+}
+
+// named is p's product as every view names it, with what a fix there needs
+// after it where it needs anything.
+func (p ProductFix) named() string {
+	if p.Needs == "" {
+		return p.Product
+	}
+	return p.Product + " (" + p.Needs + ")"
+}
+
+// FixText is what every view states of found's fix: the version, with the
+// products it is published for where its records name them.
+func (found Vulnerability) FixText() string {
+	part := "fixed in " + found.Fixed
+	if products := found.FixedFor(); len(products) > 0 {
+		part += " for " + strings.Join(products, ", ")
+	}
+	return part
+}
+
+// needText is what found's fix needs, as a line of the text report's count of
+// such fixes states it: the source's own words where its records give them,
+// and otherwise the products the fix is published for, after "a subscription
+// to" for one a subscription gives, with any product publishing it whose
+// terms are not stated named apart, so it is never read as a subscription.
+func needText(found Vulnerability) string {
+	var words, subscribed, unstated []string
+	for _, a := range found.Advisories {
+		for _, p := range a.Products {
+			if !slices.Contains(p.Fixed, found.Fixed) {
+				continue
+			}
+			switch p.Needs {
+			case needsSubscription:
+				subscribed = appendNew(subscribed, p.Product)
+			case needsUnstated:
+				unstated = appendNew(unstated, p.Product)
+			default:
+				words = appendNew(words, p.Needs)
+			}
 		}
 	}
-	return products
+	switch {
+	case len(words) > 0:
+		return strings.Join(words, "; ")
+	case found.Status == StatusFixUnstated:
+		return strings.Join(unstated, ", ")
+	}
+	text := needsSubscription + " to " + strings.Join(subscribed, " or ")
+	if len(unstated) > 0 {
+		text += ", or " + strings.Join(unstated, " or ") + ", whose terms are not stated"
+	}
+	return text
 }
 
 // Marked is the words found's records mark its package with, each once, in
@@ -339,6 +437,8 @@ func (v *View) count() {
 	for _, pkg := range v.Packages {
 		c := pkg.Tally()
 		v.Counts.FixAvailable += c.Fixable
+		v.Counts.FixSubscription += c.Subscription
+		v.Counts.FixUnstated += c.Unstated
 		v.Counts.Unfixed += c.Unfixed
 		v.Counts.Tracked += c.Tracked
 		v.Counts.Unversioned += c.Unversioned
@@ -348,6 +448,12 @@ func (v *View) count() {
 		}
 		if c.Fixable > 0 {
 			v.Counts.PackagesWithFix++
+		}
+		if c.Subscription > 0 {
+			v.Counts.PackagesWithFixSubscription++
+		}
+		if c.Unstated > 0 {
+			v.Counts.PackagesWithFixUnstated++
 		}
 		if c.Unfixed > 0 {
 			v.Counts.PackagesWithUnfixed++
@@ -361,12 +467,13 @@ func (v *View) count() {
 	}
 }
 
-// Tally is how many of a package's vulnerabilities have a fix available, are
+// Tally is how many of a package's vulnerabilities have a fix available, a
+// fix that needs a subscription, or a fix whose terms are not stated, are
 // unfixed, have a tracking bug open, or have a fix with no version stated,
 // and how many are known to be exploited. Every view that counts a package's
 // vulnerabilities reads it, so a status is counted in one place.
 type Tally struct {
-	Fixable, Unfixed, Tracked, Unversioned, Known int
+	Fixable, Subscription, Unstated, Unfixed, Tracked, Unversioned, Known int
 }
 
 // Tally counts the package's vulnerabilities by their status.
@@ -379,6 +486,10 @@ func (p PackageMatches) Tally() Tally {
 		switch found.Status {
 		case StatusFixAvailable:
 			c.Fixable++
+		case StatusFixSubscription:
+			c.Subscription++
+		case StatusFixUnstated:
+			c.Unstated++
 		case StatusTracked:
 			c.Tracked++
 		case StatusUnversioned:
@@ -399,11 +510,13 @@ func (p PackageMatches) Tally() Tally {
 // alone; the EPSS scores file, or why
 // it was not read; every vulnerability known to be exploited, fixed or not, or
 // why that was not read; the rest of those with a fix available, one a line
-// led by its severity and, when the scores were read, its EPSS score; and for
-// the unfixed, a count for each package. Both lists are in the order every
-// view lists vulnerabilities.
+// led by its severity and, when the scores were read, its EPSS score; for
+// those whose fix needs a subscription, and those whose fix's terms are not
+// stated, a count for each package and what the fix needs; and for the
+// unfixed, a count for each package. Both lists are in the order every view
+// lists vulnerabilities.
 // Every match is in the JSON and YAML reports and the results browser; the
-// unfixed are counted here, since a release can carry thousands. This is the
+// counted are counted here, since a release can carry thousands. This is the
 // one text renderer of a match.
 func WriteText(w io.Writer, v View) error {
 	ew := render.NewErrWriter(w)
@@ -435,13 +548,8 @@ func WriteText(w io.Writer, v View) error {
 	if v.Applications != "" {
 		ew.Printf("The applications installed were not matched: no dataset owatch knows covers them.\n")
 	}
-	c := v.Counts
-	if c.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
-		ew.Printf("%s\n", render.HostText(fmt.Sprintf("%s matched: %s with a fix available in %s, %s in %s, %s not matched, %s no record covers",
-			render.Count(c.Packages, "package", "packages"),
-			render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), render.Count(c.PackagesWithFix, "package", "packages"),
-			render.Count(c.Unfixed, "unfixed", "unfixed"), render.Count(c.PackagesWithUnfixed, "package", "packages"),
-			render.Count(c.NotMatched, "pair", "pairs"), render.Count(c.NotCovered, "package", "packages"))))
+	if v.Counts.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
+		ew.Printf("%s\n", render.HostText(countsLine(v.Counts)))
 	}
 	writeMarked(ew, v)
 
@@ -449,6 +557,8 @@ func WriteText(w io.Writer, v View) error {
 	lists := v.inLists()
 	writeKnownExploited(ew, lists)
 	writeFixAvailable(ew, lists)
+	writeByNeed(ew, lists, StatusFixSubscription, "Fix needs a subscription", lists.Counts.FixSubscription)
+	writeByNeed(ew, lists, StatusFixUnstated, "Fix whose terms are not stated", lists.Counts.FixUnstated)
 	writeUnfixed(ew, lists)
 	writeListed(ew, lists, StatusTracked, "Tracking bugs open", "a bug says a vulnerability is tracked against a package, not that the package is affected", lists.Counts.Tracked)
 	writeListed(ew, lists, StatusUnversioned, "No fixed version stated", "the source names a fix and no version that carries it, which does not say whether it is installed", lists.Counts.Unversioned)
@@ -462,6 +572,72 @@ func WriteText(w io.Writer, v View) error {
 	return ew.Err()
 }
 
+// countsLine is the text report's line of the packages' counts: those
+// matched, the vulnerabilities with a fix available, with a fix that needs a
+// subscription or whose terms are not stated where there are any, and
+// unfixed, each with the packages it is in, the pairs not matched, and the
+// packages no record covers.
+func countsLine(c Counts) string {
+	parts := []string{fmt.Sprintf("%s with a fix available in %s",
+		render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), render.Count(c.PackagesWithFix, "package", "packages"))}
+	for _, f := range []struct {
+		count, packages int
+		says            string
+	}{
+		{c.FixSubscription, c.PackagesWithFixSubscription, "with a fix that needs a subscription"},
+		{c.FixUnstated, c.PackagesWithFixUnstated, "with a fix whose terms are not stated"},
+	} {
+		if f.count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s in %s", f.count, f.says, render.Count(f.packages, "package", "packages")))
+		}
+	}
+	parts = append(parts,
+		fmt.Sprintf("%s in %s", render.Count(c.Unfixed, "unfixed", "unfixed"), render.Count(c.PackagesWithUnfixed, "package", "packages")),
+		render.Count(c.NotMatched, "pair", "pairs")+" not matched",
+		render.Count(c.NotCovered, "package", "packages")+" no record covers")
+	return render.Count(c.Packages, "package", "packages") + " matched: " + strings.Join(parts, ", ")
+}
+
+// writeByNeed writes, under title, for each package of v with count
+// vulnerabilities of status between them, how many of its vulnerabilities
+// have that status for each thing their fix needs, as the text report counts
+// them rather than listing them, since a release past its standard support
+// can carry thousands.
+func writeByNeed(ew *render.ErrWriter, v View, status, title string, count int) {
+	if count == 0 {
+		return
+	}
+	ew.Printf("\n%s, by package:\n", title)
+	for _, pkg := range v.Packages {
+		var needs []string
+		counts := map[string]int{}
+		for _, found := range pkg.Vulnerabilities {
+			if found.Status == status {
+				need := needText(found)
+				needs = appendNew(needs, need)
+				counts[need]++
+			}
+		}
+		for _, need := range needs {
+			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %d, %s", pkg.Package, pkg.Installed, counts[need], need)))
+		}
+	}
+}
+
+// fixParts are the counts of vulnerabilities whose fix needs a subscription
+// or states no terms, as a line of what was found states them, each where
+// there are any.
+func fixParts(subscription, unstated int) []string {
+	var parts []string
+	if subscription > 0 {
+		parts = append(parts, fmt.Sprintf("%d with a fix that needs a subscription", subscription))
+	}
+	if unstated > 0 {
+		parts = append(parts, fmt.Sprintf("%d with a fix whose terms are not stated", unstated))
+	}
+	return parts
+}
+
 // SystemFound is what the match found in s, a unit of the host's system, as
 // every view states it: the count of each status found, or that nothing was,
 // which does not say it has nothing, or, for a unit not judged, why.
@@ -471,10 +647,8 @@ func (v View) SystemFound(s System) string {
 	}
 	if pkg, ok := v.foundIn(s); ok {
 		c := pkg.Tally()
-		found := append([]string{
-			render.Count(c.Fixable, "vulnerability", "vulnerabilities") + " with a fix available",
-			render.Count(c.Unfixed, "unfixed", "unfixed"),
-		}, claimedParts(c.Tracked, c.Unversioned)...)
+		found := append([]string{render.Count(c.Fixable, "vulnerability", "vulnerabilities") + " with a fix available"}, fixParts(c.Subscription, c.Unstated)...)
+		found = append(append(found, render.Count(c.Unfixed, "unfixed", "unfixed")), claimedParts(c.Tracked, c.Unversioned)...)
 		return strings.Join(found, ", ")
 	}
 	return "no vulnerability matched; this does not say it has none"
@@ -515,6 +689,8 @@ func (v View) inLists() View {
 		if s, ok := v.SystemOf(pkg); ok && s.KernelState() == kernelNotRunning {
 			c := pkg.Tally()
 			lists.Counts.Unfixed -= c.Unfixed
+			lists.Counts.FixSubscription -= c.Subscription
+			lists.Counts.FixUnstated -= c.Unstated
 			lists.Counts.Tracked -= c.Tracked
 			lists.Counts.Unversioned -= c.Unversioned
 			lists.Counts.KnownExploited -= c.Known
@@ -603,11 +779,8 @@ func (v View) Summary() string {
 		return "matching was not done: " + v.NotDone
 	}
 	c := v.Counts
-	found := []string{
-		render.Count(c.FixAvailable, "vulnerability", "vulnerabilities") + " with a fix available",
-		render.Count(c.Unfixed, "unfixed", "unfixed"),
-	}
-	found = append(found, claimedParts(c.Tracked, c.Unversioned)...)
+	found := append([]string{render.Count(c.FixAvailable, "vulnerability", "vulnerabilities") + " with a fix available"}, fixParts(c.FixSubscription, c.FixUnstated)...)
+	found = append(append(found, render.Count(c.Unfixed, "unfixed", "unfixed")), claimedParts(c.Tracked, c.Unversioned)...)
 	if v.KnownExploited != nil && v.KnownExploited.NotDone == "" {
 		found = append(found, render.Count(c.KnownExploited, "known exploited", "known exploited"))
 	}
@@ -695,7 +868,7 @@ func writeFixAvailable(ew *render.ErrWriter, v View) {
 	var lines []string
 	for _, l := range v.InOrder() {
 		if found := l.Vulnerability; found.Status == StatusFixAvailable && found.KnownExploited == nil {
-			lines = append(lines, fmt.Sprintf("%-11s %s%-20s %s %s, %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, fixedPart(found), namedBy(found)))
+			lines = append(lines, fmt.Sprintf("%-11s %s%-20s %s %s, %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.FixText(), namedBy(found)))
 		}
 	}
 	if len(lines) == 0 {
@@ -705,16 +878,6 @@ func writeFixAvailable(ew *render.ErrWriter, v View) {
 	for _, line := range lines {
 		ew.Printf("  %s\n", render.HostText(line))
 	}
-}
-
-// fixedPart is the part of a line of the text report that names found's fix,
-// with the products it is published for where its records name them.
-func fixedPart(found Vulnerability) string {
-	part := "fixed in " + found.Fixed
-	if products := found.FixedFor(); len(products) > 0 {
-		part += " for " + strings.Join(products, ", ")
-	}
-	return part
 }
 
 // namedBy is the part of a line of the text report that names the records
@@ -842,8 +1005,8 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 			break
 		}
 		state := found.Status
-		if found.Status == StatusFixAvailable {
-			state = fixedPart(found)
+		if found.Fixed != "" {
+			state = found.FixText()
 		}
 		state += namedBy(found)
 		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s; added %s, ransomware use %s",

@@ -20,6 +20,8 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -239,21 +241,37 @@ func TestRelease(t *testing.T) {
 		name         string
 		accepts, not []string
 	}{
-		{ubuntu, "22.04", "Ubuntu:22.04", []string{"Ubuntu:22.04:LTS", "Ubuntu:22.04"},
-			[]string{"Ubuntu:Pro:22.04:LTS", "Ubuntu:Pro:FIPS:22.04:LTS", "Ubuntu:22.04:LTS:for:NVIDIA:BlueField", "Ubuntu:24.04:LTS"}},
-		{ubuntu, "25.10", "Ubuntu:25.10", []string{"Ubuntu:25.10"}, []string{"Ubuntu:Pro:25.10"}},
+		{ubuntu, "22.04", "Ubuntu:22.04", []string{"Ubuntu:22.04:LTS", "Ubuntu:22.04", "Ubuntu:Pro:22.04:LTS", "Ubuntu:Pro:22.04"},
+			[]string{"Ubuntu:Pro:FIPS:22.04:LTS", "Ubuntu:Pro:Realtime:22.04:LTS", "Ubuntu:Pro:24.04:LTS", "Ubuntu:22.04:LTS:for:NVIDIA:BlueField", "Ubuntu:24.04:LTS"}},
+		{ubuntu, "25.10", "Ubuntu:25.10", []string{"Ubuntu:25.10", "Ubuntu:Pro:25.10"}, []string{"Ubuntu:Pro:25.04"}},
 		{alpine, "3.20.10", "Alpine:v3.20", []string{"Alpine:v3.20"}, []string{"Alpine:v3.2", "Alpine:v3.21"}},
 		{alpine, "3.20", "Alpine:v3.20", []string{"Alpine:v3.20"}, nil},
 		{major("AlmaLinux"), "9.9", "AlmaLinux:9", []string{"AlmaLinux:9"}, []string{"AlmaLinux:8", "AlmaLinux:10"}},
 		{major("Rocky Linux"), "9.9", "Rocky Linux:9", []string{"Rocky Linux:9"}, []string{"Rocky Linux:8"}},
 		{major("Debian"), "12.15", "Debian:12", []string{"Debian:12"}, []string{"Debian:13", "Debian:1", "Debian:12.0"}},
-		{leap, "15.6", "openSUSE:Leap 15.6", []string{"openSUSE:Leap 15.6", "openSUSE:Leap 15.6 NonFree"},
-			[]string{"openSUSE:Leap 15.5", "openSUSE:Leap 15.60", "openSUSE:Leap Micro 5.5", "openSUSE:Tumbleweed", "SUSE:Linux Enterprise Server 15 SP6"}},
+		{leap, "15.6", "openSUSE:Leap 15.6", []string{"openSUSE:Leap 15.6", "openSUSE:Leap 15.6 NonFree",
+			"SUSE:Linux Enterprise Server 15 SP6", "SUSE:Linux Enterprise Server 15 SP6-LTSS", "SUSE:Linux Enterprise Module for Basesystem 15 SP6",
+			"SUSE:Manager Client Tools 15", "SUSE:Multi Linux Manager Tools SLE-15"},
+			[]string{"openSUSE:Leap 15.5", "openSUSE:Leap 15.60", "openSUSE:Leap Micro 5.5", "openSUSE:Tumbleweed",
+				"SUSE:Linux Enterprise Server 15 SP5-LTSS", "SUSE:Linux Enterprise Module for Basesystem 15 SP7", "SUSE:Linux Enterprise Server 16.0"}},
+		{leap, "15.0", "openSUSE:Leap 15.0", []string{"openSUSE:Leap 15.0", "SUSE:Linux Enterprise Module for Basesystem 15", "SUSE:Linux Enterprise Server 15-LTSS"},
+			[]string{"SUSE:Linux Enterprise Module for Basesystem 15 SP1", "openSUSE:Leap 15.1"}},
+		{leap, "16.0", "openSUSE:Leap 16.0", []string{"openSUSE:Leap 16.0", "openSUSE:Leap 16.0 NonFree"},
+			[]string{"SUSE:Linux Enterprise Server 16.0", "SUSE:Linux Enterprise Module for Basesystem 15 SP6", "openSUSE:Leap 16.1"}},
 		{leap, "16.0", "openSUSE:Leap 16.0", []string{"openSUSE:Leap 16.0"}, []string{"openSUSE:Leap 16.1", "openSUSE:Leap 16"}},
 		{tumbleweed, "20261128", "openSUSE:Tumbleweed", []string{"openSUSE:Tumbleweed"}, []string{"openSUSE:Leap 15.6", "openSUSE:Tumbleweed:20261128"}},
 		{redHat, "9.9", "Red Hat:enterprise_linux:9",
 			[]string{"Red Hat:enterprise_linux:9::appstream", "Red Hat:enterprise_linux:9::baseos", "Red Hat:enterprise_linux:9::crb"},
-			[]string{"Red Hat:rhel_eus:9.4::appstream", "Red Hat:enterprise_linux:8::appstream", "Red Hat:enterprise_linux:90::baseos"}},
+			[]string{"Red Hat:rhel_eus:9.4::appstream", "Red Hat:enterprise_linux:8::appstream", "Red Hat:enterprise_linux:90::baseos", "Red Hat:enterprise_linux:9", ""}},
+		{redHat, "9.4", "Red Hat:enterprise_linux:9",
+			[]string{"Red Hat:enterprise_linux:9::appstream", "Red Hat:rhel_eus:9.4::appstream", "Red Hat:rhel_eus:9.4::baseos", "Red Hat:rhel_e4s:9.4::sap_hana",
+				"Red Hat:rhel_aus:9.4::baseos", "Red Hat:rhel_tus:9.4::nfv", "Red Hat:rhel_eus_long_life:9.4::baseos", "Red Hat:rhel_mission_critical:9.4",
+				"Red Hat:rhel_els:9", "Red Hat:rhel_els:9::as"},
+			[]string{"Red Hat:rhel_eus:9.6::baseos", "Red Hat:rhel_eus:9.40::baseos", "Red Hat:rhel_eus:8.4::baseos", "Red Hat:rhel_els:8",
+				"Red Hat:rhel_extras_rt_els:9", "Red Hat:rhel_extras_sap_els:9", "Red Hat:rhel_extras_eus:9.4", "Red Hat:rhel_eus:9.4::baseos::x", "Red Hat:openshift:4.14::el9"}},
+		{redHat, "7.9", "Red Hat:enterprise_linux:7",
+			[]string{"Red Hat:enterprise_linux:7::server", "Red Hat:rhel_els:7"},
+			[]string{"Red Hat:rhel_els:6", "Red Hat:rhel_eus:7.7::server", "Red Hat:rhel_extras_rt_els:7"}},
 		{redHat, "10.3", "Red Hat:enterprise_linux:10.3",
 			[]string{"Red Hat:enterprise_linux:10.3", "Red Hat:enterprise_linux:10::fastdatapath"},
 			[]string{"Red Hat:enterprise_linux:10.2", "Red Hat:enterprise_linux_eus:10.2", "Red Hat:enterprise_linux:10.30"}},
@@ -569,7 +587,7 @@ func keptData(t *testing.T, lines ...string) []byte {
 // a trailer that counts them, with nothing after it.
 func TestCheckRefuses(t *testing.T) {
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	head := `{"format":1,"release":"Alpine:v3.20"}`
+	head := `{"format":2,"release":"Alpine:v3.20"}`
 	line := `{"id":"A-1","cves":["CVE-2026-1234"],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
 	d := dump(t, "osv-alpine")
@@ -582,8 +600,9 @@ func TestCheckRefuses(t *testing.T) {
 		lines  []string
 		reason string
 	}{
-		"another format":      {[]string{`{"format":2,"release":"Alpine:v3.20"}`, line, tail}, "format 1"},
-		"another release":     {[]string{`{"format":1,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
+		"another format":      {[]string{`{"format":1,"release":"Alpine:v3.20"}`, line, tail}, "kept OSV records of format 1, where this version of owatch reads 2"},
+		"no header":           {[]string{`{"format":`}, "not kept OSV records: "},
+		"another release":     {[]string{`{"format":2,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
 		"no trailer":          {[]string{head, line}, "end before their trailer"},
 		"a count too high":    {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "counts 2 records where 1"},
 		"a newer change":      {[]string{head, line, `{"records":1,"modified":"2026-11-24T10:00:00Z"}`}, "newest change"},
@@ -601,7 +620,7 @@ func TestCheckRefuses(t *testing.T) {
 		if tt.lines != nil {
 			data = keptData(t, tt.lines...)
 		}
-		if _, err := d.Check(bytes.NewReader(data), alpine); err == nil || !strings.Contains(err.Error(), tt.reason) {
+		if _, err := d.Check(bytes.NewReader(data), alpine); err == nil || !strings.Contains(err.Error(), tt.reason) || strings.Contains(err.Error(), "<nil>") {
 			t.Errorf("%s: gave %v, want it refused naming %q", name, err, tt.reason)
 		}
 	}
@@ -643,7 +662,7 @@ func TestRecords(t *testing.T) {
 	}
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	head := `{"format":1,"release":"Alpine:v3.20"}`
+	head := `{"format":2,"release":"Alpine:v3.20"}`
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
 	given := 0
 	if _, err := d.Records(bytes.NewReader(keptData(t, head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`)), alpine, func(vulnrecord.Record) error {
@@ -695,7 +714,7 @@ func TestRating(t *testing.T) {
 	}
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	head := `{"format":1,"release":"Alpine:v3.20"}`
+	head := `{"format":2,"release":"Alpine:v3.20"}`
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","rating":"Severe","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
 	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, head, line, tail)), alpine); err == nil || !strings.Contains(err.Error(), "not an advisory's rating") {
@@ -736,7 +755,7 @@ func TestRecordMatching(t *testing.T) {
 			{{"introduced": "0"}, {"fixed": "3.0.2-2"}},
 			{{"introduced": "1.0"}, {"last_affected": "1.9"}, {"limit": "2.0"}},
 		}}}}
-	got := kept.matching(false)
+	got := kept.matching(release{})
 	want := vulnrecord.Record{ID: "USN-1-1", Vulnerabilities: []string{"CVE-2026-1"}, Published: "2026-11-01T00:00:00Z", Modified: "2026-11-02T00:00:00Z",
 		Advisory: "https://ubuntu.com/security/notices/USN-1-1", Rating: "Important",
 		Scores: []vulnrecord.Score{{Type: "Ubuntu", Score: "medium"}},
@@ -747,8 +766,325 @@ func TestRecordMatching(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("matching gave\n%+v\nwant\n%+v", got, want)
 	}
-	if got := kept.matching(true); len(got.Affected) != 1 || !got.Affected[0].ByProduct {
+	kept.Affected[0].Ecosystem = "SUSE:Linux Enterprise Server 15 SP6-LTSS"
+	if got := kept.matching(release{products: suseTerms}); len(got.Affected) != 1 || !got.Affected[0].ByProduct || got.Affected[0].Terms != vulnrecord.Subscription {
 		t.Errorf("a release whose ecosystems are products gave %+v", got.Affected)
+	}
+}
+
+// Each SUSE product is held under the terms SUSE states for it on a SUSE
+// Linux Enterprise Server host: the server and its modules, Package Hub
+// among them, are carried; a support stream of any product, an extension,
+// and another product, the SAP Applications module among them, need a
+// subscription; and a product SUSE states neither of, or one named in no
+// list, has its terms unstated. The names are as SUSE's archive gave them on
+// 2026-12-03.
+func TestSUSETerms(t *testing.T) {
+	for product, want := range map[string]vulnrecord.Terms{
+		"SUSE:Linux Enterprise Server 15 SP6":                                              vulnrecord.Carried,
+		"SUSE:Linux Enterprise Server 16.0":                                                vulnrecord.Carried,
+		"SUSE:Linux Enterprise Module for Basesystem 15 SP6":                               vulnrecord.Carried,
+		"SUSE:Linux Enterprise Module for Package Hub 15 SP6":                              vulnrecord.Carried,
+		"SUSE:Package Hub 15 SP6":                                                          vulnrecord.Carried,
+		"SUSE:Linux Enterprise Server 15 SP6-LTSS":                                         vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server 15 SP1-BCL":                                          vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server 15 SP4-TERADATA":                                     vulnrecord.Subscription,
+		"SUSE:Linux Enterprise High Performance Computing 15 SP5-ESPOS":                    vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server 11 SP4 LTSS EXTREME CORE":                            vulnrecord.Subscription,
+		"SUSE:Linux Enterprise High Availability Extension 15 SP6":                         vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Workstation Extension 15 SP6":                               vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server for SAP Applications 15 SP6":                         vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server for SAP applications 16.0":                           vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Module for SAP Applications 15":                             vulnrecord.Subscription,
+		"SUSE:Linux Enterprise High Performance Computing 15 SP6":                          vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Real Time 15 SP6":                                           vulnrecord.Subscription,
+		"SUSE:Real Time Module 15 SP6":                                                     vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Server for NVIDIA 15 SP6":                                   vulnrecord.Subscription,
+		"SUSE:Linux Enterprise Live Patching 15 SP6":                                       vulnrecord.Unstated,
+		"SUSE:Manager Client Tools 15":                                                     vulnrecord.Unstated,
+		"SUSE:Manager Client Tools 15-BETA":                                                vulnrecord.Unstated,
+		"SUSE:Multi Linux Manager Tools SLE-15":                                            vulnrecord.Unstated,
+		"SUSE:Multi Linux Manager Tools Beta SLE-15":                                       vulnrecord.Unstated,
+		"SUSE:Linux Enterprise Installer Updates 15 SP6":                                   vulnrecord.Unstated,
+		"SUSE:Linux Enterprise Module for Confidential Computing Technical Preview 15 SP6": vulnrecord.Carried,
+		"SUSE:A Product Not Yet Named 15 SP6":                                              vulnrecord.Unstated,
+	} {
+		if byProduct, got := suseTerms(product); !byProduct || got != want {
+			t.Errorf("%s: %t, %d, want true, %d", product, byProduct, got, want)
+		}
+	}
+}
+
+// osvRecord is a record in OSV's form: id, naming pkg in eco,
+// fixed at fixed with availability stated where it is not empty.
+func osvRecord(id, cve, pkg, eco, fixed, availability string) [2][]byte {
+	affected := map[string]any{
+		"package": map[string]string{"name": pkg, "ecosystem": eco},
+		"ranges":  []map[string]any{{"type": "ECOSYSTEM", "events": []map[string]string{{"introduced": "0"}, {"fixed": fixed}}}},
+	}
+	if availability != "" {
+		affected["ecosystem_specific"] = map[string]any{"availability": availability, "binaries": []map[string]string{{"binary_name": pkg, "binary_version": fixed}}}
+	}
+	data, err := json.Marshal(map[string]any{"id": id, "modified": "2026-12-01T10:00:00Z", "published": "2026-11-01T10:00:00Z",
+		"upstream": []string{cve}, "affected": []map[string]any{affected}})
+	if err != nil {
+		panic(err)
+	}
+	return entry(id+".json", data)
+}
+
+// An Ubuntu release's Ubuntu Pro records are kept beside its own, each Pro
+// package with what Canonical states its fix needs and its own with none, and
+// its Livepatch notices are left out; its data's note says so. A package whose
+// only fix is Pro's is matched as one whose fix needs a subscription, with
+// Canonical's words, and one the release fixes as a fix available.
+func TestUbuntuProKept(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
+	pro := "Available with Ubuntu Pro: https://ubuntu.com/pro"
+	d := dump(t, "osv-ubuntu")
+	kept, err := keep(t, d, zipped(t,
+		osvRecord("UBUNTU-CVE-2026-1001", "CVE-2026-1001", "openssl", "Ubuntu:22.04:LTS", "3.0.2-2", "No subscription required"),
+		osvRecord("UBUNTU-CVE-2026-1002", "CVE-2026-1002", "swish-e", "Ubuntu:Pro:22.04:LTS", "2.4.7-7~esm1", pro),
+		osvRecord("LSN-0086-1", "CVE-2026-1003", "linux", "Ubuntu:Pro:22.04:LTS", "5.15.0-1008.12", "Livepatch subscription required")), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := keptIDs(t, kept); !slices.Equal(ids, []string{"UBUNTU-CVE-2026-1001", "UBUNTU-CVE-2026-1002"}) {
+		t.Errorf("kept %q, want the release's and Pro's records and no Livepatch notice", ids)
+	}
+	m, err := vulnmatch.New(softwarelist.ManagerDpkg, d.Combining(), []softwarelist.SoftwareEntry{
+		{Name: "openssl", Version: "3.0.2-1", Manager: softwarelist.ManagerDpkg}, {Name: "swish-e", Version: "2.4.7-6", Manager: softwarelist.ManagerDpkg}}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var given []string
+	facts, err := d.Records(bytes.NewReader(kept), host, func(r vulnrecord.Record) error {
+		for _, a := range r.Affected {
+			given = append(given, fmt.Sprintf("%s %t %d %q", a.Ecosystem, a.ByProduct, a.Terms, a.Needs))
+		}
+		return m.Add(r)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`Ubuntu:22.04:LTS false 0 ""`, `Ubuntu:Pro:22.04:LTS true 1 "` + pro + `"`}; !slices.Equal(given, want) {
+		t.Errorf("given %q, want %q", given, want)
+	}
+	if !strings.Contains(facts.Note, "the release's Ubuntu Pro records are kept beside its own") {
+		t.Errorf("the note is %q", facts.Note)
+	}
+	got := map[string]string{}
+	for _, pkg := range m.Result().Packages {
+		for _, found := range pkg.Vulnerabilities {
+			got[pkg.Package] = found.Status + ", " + found.FixText()
+		}
+	}
+	want := map[string]string{
+		"openssl": "fix available, fixed in 3.0.2-2",
+		"swish-e": "fix needs a subscription, fixed in 2.4.7-7~esm1 for Ubuntu:Pro:22.04:LTS (" + pro + ")",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("matched %v, want %v", got, want)
+	}
+	own, err := keep(t, d, zipped(t, osvRecord("UBUNTU-CVE-2026-1001", "CVE-2026-1001", "openssl", "Ubuntu:22.04:LTS", "3.0.2-2", "No subscription required")), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts, err := d.Check(bytes.NewReader(own), host); err != nil || strings.Contains(facts.Note, "Ubuntu Pro") {
+		t.Errorf("a release with no Pro record kept is noted %q, %v", facts.Note, err)
+	}
+}
+
+// A Red Hat Enterprise Linux release's extended support streams are kept
+// beside its own, and its data's note says so: on a 7.9 host, a package whose
+// only fix is ELS's is matched as one whose fix needs a subscription, named
+// with its stream, and one the release fixes as a fix available; the ELS
+// stream of an extras repository is not kept.
+func TestRedHatStreamsKept(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "redhat", PlatformVersion: "7.9"}
+	d := dump(t, "osv-redhat")
+	kept, err := keep(t, d, zipped(t,
+		osvRecord("RHSA-2024:1001", "CVE-2024-1001", "bash", "Red Hat:enterprise_linux:7::server", "0:4.2.46-35.el7_9", ""),
+		osvRecord("RHSA-2026:1002", "CVE-2026-1002", "openssl", "Red Hat:rhel_els:7", "1:1.0.2k-27.el7_9", ""),
+		osvRecord("RHSA-2026:1003", "CVE-2026-1003", "kernel-rt", "Red Hat:rhel_extras_rt_els:7", "0:3.10.0-1160.200.1.rt56.1301.el7", "")), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := keptIDs(t, kept); !slices.Equal(ids, []string{"RHSA-2024:1001", "RHSA-2026:1002"}) {
+		t.Errorf("kept %q, want the release's and its ELS stream's records alone", ids)
+	}
+	m, err := vulnmatch.New(softwarelist.ManagerRPM, d.Combining(), []softwarelist.SoftwareEntry{
+		{Name: "bash", Version: "0:4.2.46-34.el7", Manager: softwarelist.ManagerRPM}, {Name: "openssl", Version: "1:1.0.2k-26.el7_9", Manager: softwarelist.ManagerRPM}}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := d.Records(bytes.NewReader(kept), host, m.Add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(facts.Note, "the release's extended support streams are kept beside its own") {
+		t.Errorf("the note is %q", facts.Note)
+	}
+	got := map[string]string{}
+	for _, pkg := range m.Result().Packages {
+		for _, found := range pkg.Vulnerabilities {
+			got[pkg.Package] = found.Status + ", " + found.FixText()
+		}
+	}
+	want := map[string]string{
+		"bash":    "fix available, fixed in 0:4.2.46-35.el7_9",
+		"openssl": "fix needs a subscription, fixed in 1:1.0.2k-27.el7_9 for Red Hat:rhel_els:7 (a subscription)",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("matched %v, want %v", got, want)
+	}
+}
+
+// Kept Ubuntu data that holds a Livepatch notice, or states what a fix needs
+// in the release's own stream, is refused.
+func TestUbuntuKeptRefuses(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
+	head, tail := `{"format":2,"release":"Ubuntu:22.04"}`, `{"records":1,"modified":"2026-12-01T10:00:00Z"}`
+	for name, tt := range map[string]struct{ line, reason string }{
+		"a Livepatch notice": {`{"id":"LSN-0086-1","cves":["CVE-2026-1003"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"linux","ecosystem":"Ubuntu:Pro:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"5.15.0-1008.12"}]]}]}`,
+			"not kept"},
+		"availability of its own": {`{"id":"UBUNTU-CVE-2026-1001","cves":["CVE-2026-1001"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"3.0.2-2"}]],"availability":"No subscription required"}]}`,
+			"whose fixes the release carries"},
+	} {
+		if _, err := dump(t, "osv-ubuntu").Check(bytes.NewReader(keptData(t, head, tt.line, tail)), host); err == nil || !strings.Contains(err.Error(), tt.reason) {
+			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.reason)
+		}
+	}
+}
+
+// On a SUSE Linux Enterprise Server host, a vulnerability whose only fix is
+// published for LTSS and SAP Applications is held as one whose fix needs a
+// subscription, and one fixed for a module is a fix available, each fix
+// named with its product.
+func TestSUSEMatchByTerms(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}
+	d := binariesDump()
+	d.platform, d.release = "sles", suseEnterprise
+	dumped := zipped(t,
+		suseRecord(t, "SUSE-SU-2026:1-1",
+			suseEntry("openssl-3", "SUSE:Linux Enterprise Server 15 SP6-LTSS", "1.2-1", []map[string]string{{"libopenssl3": "1.2-1"}}),
+			suseEntry("openssl-3", "SUSE:Linux Enterprise Server for SAP Applications 15 SP6", "1.2-1", []map[string]string{{"libopenssl3": "1.2-1"}})),
+		suseRecord(t, "SUSE-SU-2026:2-1",
+			suseEntry("curl", "SUSE:Linux Enterprise Module for Basesystem 15 SP6", "8.1-1", []map[string]string{{"curl": "8.1-1"}})))
+	kept, err := keep(t, d, dumped, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := vulnmatch.New(softwarelist.ManagerRPM, d.Combining(), []softwarelist.SoftwareEntry{
+		{Name: "libopenssl3", Version: "1.1-1", Manager: softwarelist.ManagerRPM}, {Name: "curl", Version: "8.0-1", Manager: softwarelist.ManagerRPM}}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Records(bytes.NewReader(kept), host, m.Add); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, pkg := range m.Result().Packages {
+		for _, found := range pkg.Vulnerabilities {
+			got[pkg.Package] = found.Status + ", " + found.FixText()
+		}
+	}
+	want := map[string]string{
+		"libopenssl3": "fix needs a subscription, fixed in 1.2-1 for SUSE:Linux Enterprise Server 15 SP6-LTSS (a subscription), " +
+			"SUSE:Linux Enterprise Server for SAP Applications 15 SP6 (a subscription)",
+		"curl": "fix available, fixed in 8.1-1 for SUSE:Linux Enterprise Module for Basesystem 15 SP6",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("matched %v, want %v", got, want)
+	}
+}
+
+// On a Leap 15 host, Leap's own ecosystems carry their fixes, and every
+// product of its SUSE Linux Enterprise service pack, a module as much as
+// LTSS, needs a subscription, unless SUSE does not state its terms.
+func TestLeapTerms(t *testing.T) {
+	for eco, want := range map[string]struct {
+		byProduct bool
+		terms     vulnrecord.Terms
+	}{
+		"openSUSE:Leap 15.6":                                 {false, vulnrecord.Carried},
+		"openSUSE:Leap 15.6 NonFree":                         {false, vulnrecord.Carried},
+		"SUSE:Linux Enterprise Module for Basesystem 15 SP6": {true, vulnrecord.Subscription},
+		"SUSE:Linux Enterprise Server 15 SP6-LTSS":           {true, vulnrecord.Subscription},
+		"SUSE:Linux Enterprise Live Patching 15 SP6":         {true, vulnrecord.Unstated},
+		"SUSE:Manager Client Tools 15":                       {true, vulnrecord.Unstated},
+	} {
+		if byProduct, terms := leapTerms(eco); byProduct != want.byProduct || terms != want.terms {
+			t.Errorf("%s: %t, %d, want %t, %d", eco, byProduct, terms, want.byProduct, want.terms)
+		}
+	}
+}
+
+// On a Leap 15.6 host, a fix SUSE publishes for Leap as well as for LTSS is
+// one Leap's repositories carry, and one published for LTSS alone needs a
+// subscription, named with its products; the data's note names the service
+// pack the release is built from. A Leap 16.0 host takes no SUSE Linux
+// Enterprise product, and its note says nothing of one.
+func TestLeapMatchByTerms(t *testing.T) {
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}
+	d := binariesDump()
+	d.release = leap
+	dumped := zipped(t,
+		suseRecord(t, "SUSE-SU-2026:1840-2",
+			suseEntry("kernel-source", "openSUSE:Leap 15.6", "6.4.0-150600.23.103.1", []map[string]string{{"kernel-default": "6.4.0-150600.23.103.1"}}),
+			suseEntry("kernel-source", "SUSE:Linux Enterprise Server 15 SP6-LTSS", "6.4.0-150600.23.103.1", []map[string]string{{"kernel-default": "6.4.0-150600.23.103.1"}})),
+		suseRecord(t, "SUSE-SU-2026:2310-1",
+			suseEntry("kernel-source-azure", "SUSE:Linux Enterprise Server 15 SP6-LTSS", "6.4.0-150600.8.50.1", []map[string]string{{"kernel-azure": "6.4.0-150600.8.50.1"}}),
+			suseEntry("kernel-source-azure", "SUSE:Linux Enterprise Server for SAP Applications 15 SP6", "6.4.0-150600.8.50.1", []map[string]string{{"kernel-azure": "6.4.0-150600.8.50.1"}})))
+	kept, err := keep(t, d, dumped, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := vulnmatch.New(softwarelist.ManagerRPM, d.Combining(), []softwarelist.SoftwareEntry{
+		{Name: "kernel-default", Version: "6.4.0-150600.23.92.1", Manager: softwarelist.ManagerRPM},
+		{Name: "kernel-azure", Version: "6.4.0-150600.8.40.1", Manager: softwarelist.ManagerRPM}}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := d.Records(bytes.NewReader(kept), host, m.Add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(facts.Note, "the records of SUSE Linux Enterprise 15 SP6, the service pack the release's version names") {
+		t.Errorf("the note is %q", facts.Note)
+	}
+	got := map[string]string{}
+	for _, pkg := range m.Result().Packages {
+		for _, found := range pkg.Vulnerabilities {
+			got[pkg.Package] = found.Status + ", " + found.FixText()
+		}
+	}
+	want := map[string]string{
+		"kernel-default": "fix available, fixed in 6.4.0-150600.23.103.1 for openSUSE:Leap 15.6, SUSE:Linux Enterprise Server 15 SP6-LTSS (a subscription)",
+		"kernel-azure": "fix needs a subscription, fixed in 6.4.0-150600.8.50.1 for SUSE:Linux Enterprise Server 15 SP6-LTSS (a subscription), " +
+			"SUSE:Linux Enterprise Server for SAP Applications 15 SP6 (a subscription)",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("matched %v, want %v", got, want)
+	}
+
+	sixteen := &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "16.0"}
+	kept, err = keep(t, d, zipped(t, suseRecord(t, "SUSE-SU-2026:3000-1",
+		suseEntry("curl", "openSUSE:Leap 16.0", "8.1-1", []map[string]string{{"curl": "8.1-1"}}),
+		suseEntry("curl", "SUSE:Linux Enterprise Server 16.0", "8.1-1", []map[string]string{{"curl": "8.1-1"}}))), sixteen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err = d.Records(bytes.NewReader(kept), sixteen, func(r vulnrecord.Record) error {
+		for _, a := range r.Affected {
+			if a.Ecosystem != "openSUSE:Leap 16.0" {
+				t.Errorf("Leap 16.0 takes %s", a.Ecosystem)
+			}
+		}
+		return nil
+	})
+	if err != nil || strings.Contains(facts.Note, "SUSE Linux Enterprise") {
+		t.Errorf("Leap 16.0's note is %q, %v", facts.Note, err)
 	}
 }
 
@@ -758,7 +1094,7 @@ func TestRecordMatching(t *testing.T) {
 // names no tracker records, are not.
 func TestUntrackedReleaseIsNoted(t *testing.T) {
 	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
-	head := `{"format":1,"release":"Debian:11"}`
+	head := `{"format":2,"release":"Debian:11"}`
 	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"1.1.1w-0+deb11u2"}]]}]}`
 	tracker := `{"id":"DEBIAN-CVE-2026-0002","cves":["CVE-2026-0002"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"}]]}]}`
 	one := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
@@ -789,7 +1125,7 @@ func TestUntrackedReleaseIsNoted(t *testing.T) {
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
-	if facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Alpine:v3.20"}`, line, tail)), alpine); err != nil || facts.Note != "" {
+	if facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":2,"release":"Alpine:v3.20"}`, line, tail)), alpine); err != nil || facts.Note != "" {
 		t.Errorf("Alpine's records gave %+v, %v", facts, err)
 	}
 }
@@ -840,7 +1176,7 @@ func TestDebianMarkingsKept(t *testing.T) {
 func TestKeptMarkingsChecked(t *testing.T) {
 	d := dump(t, "osv-debian")
 	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
-	head := `{"format":1,"release":"Debian:11"}`
+	head := `{"format":2,"release":"Debian:11"}`
 	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"firefox-esr","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"115.0-1"}]],"marked":"end-of-life"}]}`
 	tail := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
 	facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, tail)), debian11)
@@ -855,7 +1191,7 @@ func TestKeptMarkingsChecked(t *testing.T) {
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]],"marked":"unimportant"}]}`
-	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Alpine:v3.20"}`, line, `{"records":1,"modified":"2026-11-23T10:00:00Z"}`)), alpine); err == nil {
+	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":2,"release":"Alpine:v3.20"}`, line, `{"records":1,"modified":"2026-11-23T10:00:00Z"}`)), alpine); err == nil {
 		t.Error("an Alpine package kept marked was not refused")
 	}
 }
@@ -1095,7 +1431,8 @@ func TestSUSEExcerptKeepsProducts(t *testing.T) {
 			t.Errorf("%s: 15 SP5's LTSS fix is kept", version)
 		}
 		if !strings.HasPrefix(facts.Note, "advisories alone: SUSE publishes its update advisories as OSV records") ||
-			!strings.Contains(facts.Note, "each fix is shown with the products it is published for") {
+			!strings.Contains(facts.Note, "each fix is shown with the products it is published for") ||
+			!strings.Contains(facts.Note, "a fix published only for a support stream, an extension, or another product is counted as one that needs a subscription") {
 			t.Errorf("%s: the note is %q", version, facts.Note)
 		}
 	}
@@ -1186,7 +1523,7 @@ func TestNoBinaryKeptBySource(t *testing.T) {
 
 	debian := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}
 	line := `{"id":"DSA-1-1","cves":[],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"bash","ecosystem":"Debian:12","ranges":[[{"introduced":"0"}]],"source":true}]}`
-	if _, err := dump(t, "osv-debian").Check(bytes.NewReader(keptData(t, `{"format":1,"release":"Debian:12"}`, line, `{"records":1,"modified":"2026-11-20T10:00:00Z"}`)), debian); err == nil ||
+	if _, err := dump(t, "osv-debian").Check(bytes.NewReader(keptData(t, `{"format":2,"release":"Debian:12"}`, line, `{"records":1,"modified":"2026-11-20T10:00:00Z"}`)), debian); err == nil ||
 		!strings.Contains(err.Error(), "kept as a source package") {
 		t.Errorf("a Debian package kept as a source gave %v, want it refused", err)
 	}

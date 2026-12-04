@@ -39,6 +39,9 @@ type (
 	// ByProduct says Ecosystem is a product of the release a host may not
 	// have, as SUSE publishes each fix for a module or a support stream such
 	// as LTSS, so the fix is shown with the products it is published for.
+	// Terms is what a fix published in Ecosystem takes beyond the release's
+	// own repositories, and Needs the source's own words on it, where its
+	// records give them.
 	Affected struct {
 		Package   string
 		Ecosystem string
@@ -46,7 +49,14 @@ type (
 		Source    bool
 		Marked    string
 		ByProduct bool
+		Terms     Terms
+		Needs     string
 	}
+
+	// Terms is what a fix published in an ecosystem takes, as its vendor
+	// states it, so a fix only a subscription gives is never shown as one
+	// the host's repositories carry.
+	Terms int
 
 	// Bound is one bound of a range: what it says of versions, and the
 	// version it says it of.
@@ -112,6 +122,21 @@ const (
 	// FixUnversioned says the source names a fix for the packages and no
 	// version that carries it, as Microsoft names an update with no build.
 	FixUnversioned
+)
+
+// The terms a fix is published under. Carried is the zero value, so a source
+// that states no terms states the release's own fix.
+const (
+	// Carried is a fix the release's own repositories carry.
+	Carried Terms = iota
+
+	// Subscription is a fix only a subscription of its own gives, as
+	// Ubuntu Pro or Red Hat's Extended Update Support does.
+	Subscription
+
+	// Unstated is a fix published for a product whose vendor does not
+	// state what it takes.
+	Unstated
 )
 
 // Combining is how the records of one source that name one vulnerability

@@ -77,10 +77,11 @@ type pairKey struct {
 	system  bool
 }
 
-// pair is what every record naming one vulnerability and one unit said.
+// pair is what every record naming one vulnerability and one unit said, its
+// fixed versions held by the terms each is published under.
 type pair struct {
 	judgments  []judgment
-	fixes      []string
+	fixes      map[vulnrecord.Terms][]string
 	records    []string
 	advisories []Advisory
 	severity   []vulnrecord.Score
@@ -159,7 +160,7 @@ func (m *Matcher) Add(r vulnrecord.Record) error {
 		for _, u := range units {
 			u.covered = true
 			j, err := judge(u.version, a.Ranges, m.compare)
-			j.claim = r.Claim
+			j.claim, j.terms = r.Claim, a.Terms
 			for _, id := range ids {
 				m.pair(pairKey{id: id, name: u.name, version: u.version, system: u.system}).note(r, a, j, err)
 			}
@@ -185,8 +186,11 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 	}
 	fixes := fixedIn(a.Ranges)
 	own.Fixed = appendNew(own.Fixed, fixes...)
-	if a.ByProduct && len(fixes) > 0 {
-		own.addProduct(a.Ecosystem, fixes)
+	if len(fixes) > 0 {
+		own.addProduct(a.Ecosystem, fixes, needsOf(a))
+		if !a.ByProduct {
+			own.releaseOwn = appendNew(own.releaseOwn, a.Ecosystem)
+		}
 	}
 	for _, s := range r.Scores {
 		if !slices.Contains(own.Scores, s) {
@@ -194,7 +198,10 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 		}
 	}
 	p.judgments = append(p.judgments, j)
-	p.fixes = appendNew(p.fixes, fixes...)
+	if p.fixes == nil {
+		p.fixes = map[vulnrecord.Terms][]string{}
+	}
+	p.fixes[a.Terms] = appendNew(p.fixes[a.Terms], fixes...)
 	if r.Rating != "" {
 		p.ratings = appendNew(p.ratings, r.Rating)
 	}
@@ -205,14 +212,69 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 	}
 }
 
-// addProduct notes fixed as published for product, each version once.
-func (a *Advisory) addProduct(product string, fixed []string) {
+// addProduct notes fixed as published for product, each version once, with
+// what a fix there needs.
+func (a *Advisory) addProduct(product string, fixed []string, needs string) {
 	at := slices.IndexFunc(a.Products, func(p ProductFix) bool { return p.Product == product })
 	if at < 0 {
-		a.Products = append(a.Products, ProductFix{Product: product})
+		a.Products = append(a.Products, ProductFix{Product: product, Needs: needs})
 		at = len(a.Products) - 1
 	}
 	a.Products[at].Fixed = appendNew(a.Products[at].Fixed, fixed...)
+}
+
+// shown is advisories as every view shows them: each with the release's own
+// streams it was noted with kept only for the versions a product of the
+// release publishes as well, in that record or another of the same
+// vulnerability, so a fix the release carries is named with the release
+// beside the product that also publishes it, whichever record names each, and
+// a fix no product publishes names neither.
+func shown(advisories []Advisory) []Advisory {
+	var named []string
+	for _, a := range advisories {
+		for _, p := range a.Products {
+			if !slices.Contains(a.releaseOwn, p.Product) {
+				named = appendNew(named, p.Fixed...)
+			}
+		}
+	}
+	out := make([]Advisory, len(advisories))
+	for i, a := range advisories {
+		out[i] = a
+		out[i].releaseOwn = nil
+		if len(a.releaseOwn) == 0 {
+			continue
+		}
+		out[i].Products = nil
+		for _, p := range a.Products {
+			if slices.Contains(a.releaseOwn, p.Product) {
+				p.Fixed = slices.DeleteFunc(slices.Clone(p.Fixed), func(v string) bool { return !slices.Contains(named, v) })
+			}
+			if len(p.Fixed) > 0 {
+				out[i].Products = append(out[i].Products, p)
+			}
+		}
+	}
+	return out
+}
+
+// The needs of a fix whose source gives no words of its own on its terms.
+const (
+	needsSubscription = "a subscription"
+	needsUnstated     = "terms not stated by its vendor"
+)
+
+// needsOf is what a fix published for a's product needs, as a view states
+// it: nothing where the release's repositories carry it, and otherwise the
+// source's own words where it gives them.
+func needsOf(a vulnrecord.Affected) string {
+	switch a.Terms {
+	case vulnrecord.Carried:
+		return ""
+	case vulnrecord.Unstated:
+		return needsUnstated
+	}
+	return cmp.Or(a.Needs, needsSubscription)
 }
 
 // ratingOf is r's rating as severityOf reads ratings, or none.
@@ -221,6 +283,20 @@ func ratingOf(r vulnrecord.Record) []string {
 		return nil
 	}
 	return []string{r.Rating}
+}
+
+// decidingFixes are p's fixed versions of the first terms fixStatuses names
+// that any record gives one under, those decide fixes a version at: a module
+// build is judged by them alone, since a fix published for another product,
+// as a support stream, says which product it is for, where several of one
+// terms do not say which module stream each is for.
+func (p *pair) decidingFixes() []string {
+	for _, f := range fixStatuses {
+		if fixes := p.fixes[f.terms]; len(fixes) > 0 {
+			return fixes
+		}
+	}
+	return nil
 }
 
 // pair returns the pair of key, made when it is new.
@@ -260,9 +336,9 @@ func (m *Matcher) Result() View {
 		switch {
 		case p.err != "":
 			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system, Reason: "the versions cannot be compared: " + p.err})
-		case isModuleBuild(key.version) && len(p.fixes) > 1:
+		case isModuleBuild(key.version) && len(p.decidingFixes()) > 1:
 			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system,
-				Reason: fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(p.fixes))})
+				Reason: fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(p.decidingFixes()))})
 		default:
 			found, ok, err := m.decide(key, p)
 			switch {
@@ -291,9 +367,26 @@ func (m *Matcher) Result() View {
 	return v
 }
 
-// statusOrder puts the vulnerabilities with a fix available ahead of the
-// unfixed.
-var statusOrder = map[string]string{StatusFixAvailable: "0", StatusUnfixed: "1", StatusTracked: "2", StatusUnversioned: "3"}
+// statusOrder puts the vulnerabilities with a fix ahead of the unfixed, a fix
+// the release carries first.
+var statusOrder = map[string]string{
+	StatusFixAvailable: "0", StatusFixSubscription: "1", StatusFixUnstated: "2",
+	StatusUnfixed: "3", StatusTracked: "4", StatusUnversioned: "5",
+}
+
+// fixStatuses are the statuses of a vulnerability with a fix above its
+// installed version, by the terms of that fix, in the order decide prefers
+// them: one the release's repositories carry, then one a stated
+// subscription gives, which says how to get it, then one whose terms are not
+// stated.
+var fixStatuses = []struct {
+	terms  vulnrecord.Terms
+	status string
+}{
+	{vulnrecord.Carried, StatusFixAvailable},
+	{vulnrecord.Subscription, StatusFixSubscription},
+	{vulnrecord.Unstated, StatusFixUnstated},
+}
 
 // claimStatus is the status of a vulnerability that only records making
 // each claim name: a fix named without a version outranks a tracking bug,
@@ -421,9 +514,11 @@ func (m *Matcher) newerKernel(u *unit, affected map[unitKey]*PackageMatches, not
 // decide is the vulnerability the judgments of one pair make, if they make
 // one, combined as the matcher's source states: under FixClears a record that
 // cleared the version settles it, and under AnyRange a record that holds it
-// does. Fixed versions that cannot be ordered among themselves are an error.
+// does. A version in a range is fixed at the lowest fix above it of the first
+// terms fixStatuses names that any record gives one under. Fixed versions of
+// those terms that cannot be ordered among themselves are an error.
 func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
-	var above []string
+	above := map[vulnrecord.Terms][]string{}
 	in, fixed := false, false
 	var claimed vulnrecord.Claim
 	for _, j := range p.judgments {
@@ -436,7 +531,7 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 			claimed = max(claimed, j.claim)
 		case j.verdict == inside:
 			in = true
-			above = append(above, j.above...)
+			above[j.terms] = append(above[j.terms], j.above...)
 		}
 	}
 	if !in {
@@ -446,15 +541,18 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 		if !ok || fixed {
 			return Vulnerability{}, false, nil
 		}
-		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: p.advisories}, true, nil
+		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: shown(p.advisories)}, true, nil
 	}
-	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: p.advisories}
-	if len(above) > 0 {
-		lowest, err := m.lowest(above)
-		if err != nil {
-			return Vulnerability{}, false, err
+	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: shown(p.advisories)}
+	for _, f := range fixStatuses {
+		if fixes := above[f.terms]; len(fixes) > 0 {
+			lowest, err := m.lowest(fixes)
+			if err != nil {
+				return Vulnerability{}, false, err
+			}
+			found.Fixed, found.Status = lowest, f.status
+			break
 		}
-		found.Fixed, found.Status = lowest, StatusFixAvailable
 	}
 	return found, true, nil
 }

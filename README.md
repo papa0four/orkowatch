@@ -237,7 +237,9 @@ For each CVE and package:
 
 | Result | Meaning |
 |---|---|
-| Fix available | The installed version is below the lowest version any record gives as fixing it |
+| Fix available | The installed version is below the lowest version a record gives as fixing it in the release's own repositories or a product they carry |
+| Fix needs a subscription | The installed version is below a version that fixes it only in a product or support stream that needs a subscription, as Ubuntu Pro, a Red Hat Enterprise Linux extended support stream, or SUSE Linux Enterprise's LTSS |
+| Fix whose terms are not stated | The installed version is below a version that fixes it only in a product whose vendor does not state its terms, as SUSE Linux Enterprise Live Patching |
 | Unfixed | The installed version is in an affected range and no record gives a fixed version |
 | Tracking bug open | A tracking bug tracks the vulnerability against the package's source, and no record gives a fix the installed version is below or has reached; the bug does not say the package is affected |
 | No fixed version stated | The source names an update that fixes the vulnerability and no build the host's can be compared with, as a hotpatch or a servicing stack update; this does not say whether it is installed |
@@ -246,7 +248,10 @@ For each CVE and package:
 
 A package at or above any record's fixed version is not affected: a host on an
 earlier minor release's update is not told it lacks a later release's build of the
-same fix.
+same fix. A vulnerability with fixes under more than one of the first three results
+is given the first: a fix the host's repositories carry, then one that needs a
+subscription, then one whose terms are not stated. Neither of the latter two is
+stated as a fix the host can install.
 
 Each vulnerability has a severity, and says what it rests on:
 
@@ -292,7 +297,12 @@ The text report gives the counts, the EPSS scores file read and its attribution 
 why it was not read, every vulnerability known to be exploited in a block of its own
 under the catalog's data and attribution, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
-score or a dash where the file gives none, and the unfixed counted by package,
+score or a dash where the file gives none, those whose fix needs a subscription and
+those whose fix's terms are not stated counted by package under `Fix needs a
+subscription, by package:` and `Fix whose terms are not stated, by package:`, each
+line giving the package, its installed version, the count, and what the fix needs,
+in the source's own words where its records give them, as Ubuntu's do, and
+otherwise the products it is published for, and the unfixed counted by package,
 since a release can carry thousands; the
 JSON and YAML reports hold every match under `vulnerabilities.packages`, each affected
 package once with its installed version and the binaries built from it, and its
@@ -304,14 +314,14 @@ give them, the records that name them, `advisories` (each record's `id`,
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, beside `not_matched`, `counts` (with
-`known_exploited`), `known_exploited_data`, the catalog read or why it was not, and
+`known_exploited`, and `fix_needs_subscription` and `fix_terms_not_stated`, each
+beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not, and
 `exploit_prediction_data`, the scores file read or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
 records are of), `source`, `data_date`, `fetched`, `state`, `license`, and
 `attribution`. With no dataset held, or one that cannot be used, the section says matching was not done,
-why, and what to run. Fixes published only in Ubuntu Pro or Red Hat's
-extended-support streams are not read, so a host on those streams can be shown a fix
-it already has. `owatch audit` does not match.
+why, and what to run. Each product a fix is published for is given in each record's `products` with
+`needs`, what a fix there needs, where it needs anything. `owatch audit` does not match.
 
 `owatch listeners` reads every socket the host reports, in every state, from the
 host's own tables, and connects to nothing. On Linux it lists TCP, UDP, raw,
@@ -431,16 +441,18 @@ part of the run: Findings lists each finding with its severity and shows the sel
 full with what triggered it (the rule that failed, what it found, the severity the registry
 gives it, the techniques it is mapped to) and its evidence; System shows the host's fingerprint; Software lists the
 installed packages and can be searched, and when the software was matched each
-package's row gives how many of its CVEs have a fix available and how many are
-unfixed, with the worst severity among them, its detail lists them, and its
+package's row gives how many of its CVEs have a fix available, a fix that needs
+a subscription, or a fix whose terms are not stated, and how many are unfixed, with the worst severity among them, its detail lists them, and its
 filter chooses all, the affected packages, or those with a fix available;
 Vulnerabilities, when the software was
 matched, lists each CVE of each affected package in that order, those known to be
 exploited first, in crimson with each severity in its own color, under a crimson rule that counts them and marked on their rows,
 then the rest under a rule of their own, each row giving, in that order, the
-severity, the EPSS score when the scores were read, and the fixed version or
-that none is available, and opens filtered to those with a fix available: its filters choose fix
-available, unfixed, not matched, or all, a severity, and known exploited, not in
+severity, the EPSS score when the scores were read, and the fixed version, with
+`needs a subscription` or `terms not stated` after a fix the host's repositories do
+not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
+available, fix needs a subscription and fix whose terms are not stated where the
+match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
 the catalog, or all, each option with how many fall under it, and the known
 exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
@@ -696,8 +708,19 @@ reads the whole file and keeps the records of the host's release alone, and
 `Alpine:v3.20`, `Debian:12`, `openSUSE:Leap 15.6`, `AlmaLinux:9`, `Rocky Linux:9`, or for Red Hat
 Enterprise Linux 9 every repository's stream of the
 release, and for 10 and later the minor release, `Red Hat:enterprise_linux:10.3`.
-Ubuntu Pro, FIPS, and Realtime streams, and Red Hat's extended-support streams,
-are not kept: a host's version does not show them. Ubuntu's file was 845 MB on
+An Ubuntu release's Ubuntu Pro records, as `Ubuntu:Pro:22.04:LTS`, are kept
+beside its own, each fix Ubuntu Pro alone gives needing a subscription, with
+Canonical's statement of what it needs; its Livepatch notices are left out,
+since they fix a running kernel and not a package's version, and its FIPS,
+Realtime, and BlueField streams are not kept. A Red Hat Enterprise Linux
+release's extended support streams are kept beside its own: ELS by major
+release, as `Red Hat:rhel_els:7`, and EUS, EUS Long Life, AUS, E4S, TUS, and
+Mission Critical by minor release, as `Red Hat:rhel_eus:9.4`, each fix only one
+of them gives needing a subscription; the extras streams are not kept.
+AlmaLinux and Rocky Linux are matched against their own records alone. A host's
+version does not show whether it has a subscription, so a fix that needs one is
+counted apart from those its repositories carry, and `status` and every report
+say which streams are kept. Ubuntu's file was 845 MB on
 2026-11-24, so its refresh asks first and is allowed the time it needs. A file
 holding a record of the release that is not in the OSV schema's form is refused
 whole, naming the record, and the copy held stays, but for a record whose
@@ -723,7 +746,13 @@ package's place, as rpm names the installed packages, and refuses a record whose
 binaries are not listed so. A Leap release, `openSUSE:Leap 15.6`, takes the
 records of its NonFree repository too, since a host's version does not show
 whether that repository is enabled and a package not installed matches nothing;
-every Tumbleweed snapshot is the one release `openSUSE:Tumbleweed`. Every entry
+a Leap 15 release takes the records of the SUSE Linux Enterprise service pack
+its version names too, as 15 SP6 for 15.6, since its packages are drawn from
+that service pack's update repository, and each fix published only for one of
+the service pack's products needs a SUSE Linux Enterprise subscription, or has
+its terms unstated where SUSE states none for that product; a fix Leap's own
+records give is named with Leap beside a product that publishes the same
+version. Every Tumbleweed snapshot is the one release `openSUSE:Tumbleweed`. Every entry
 of the 2026-12-01 file fixed its vulnerability and none stated a severity, so
 the data is the advisories alone and its matches state no severity, and `status`
 and every report say so. SUSE states no license with its advisories.
@@ -735,12 +764,16 @@ version does not show which products it has, so a SUSE Linux Enterprise Server
 15 SP6 host, `SUSE:Linux Enterprise 15 SP6`, takes the records of every product
 named for 15 SP6 and of every product named for 15 alone, such as SUSE Manager
 Client Tools; 16.0 takes those named for 16.0, and a version with no service
-pack those named for its major release alone. Since a fix published only for
-LTSS, or for SUSE Linux Enterprise Server for SAP Applications, reaches only a
-host with that subscription, each fix is shown with the products it is
-published for: in the text report beside the fixed version, in the results
-browser under the vulnerability and each record, and in JSON and YAML as each
-record's `products`, each product with its fixed versions. A package built for
+pack those named for its major release alone. The server and its modules
+carry their fixes; a fix published only for a support stream such as LTSS, an
+extension, or another product, as SUSE Linux Enterprise Server for SAP
+Applications, needs a subscription; and one published only for Live Patching,
+the Manager Client Tools, the Multi Linux Manager Tools, Installer Updates, or a
+product named in neither list has terms SUSE does not state. Each fix is shown
+with the products it is published for: in the text report beside the fixed
+version, in the results browser under the vulnerability and each record, and in
+JSON and YAML as each record's `products`, each product with its fixed versions
+and what a fix there needs. A package built for
 more than one product is cleared by the lowest fix any of them gives. Every
 entry of the 2026-12-01 file fixed its vulnerability and none stated a
 severity, so the data is the advisories alone, and `status` and every report
