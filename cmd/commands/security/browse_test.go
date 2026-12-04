@@ -455,3 +455,35 @@ func TestSystemTabStatesTheESULicense(t *testing.T) {
 		t.Errorf("a host the program does not cover states %q", got)
 	}
 }
+
+// The System tab states the FreeBSD base system as the text does, and
+// nothing on another host.
+func TestSystemTabStatesTheFreeBSDBase(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "freebsd", Hostname: "host", PlatformVersion: "15.1-release",
+		FreeBSD: &osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE-p8", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE-p8"}}
+	record := systemTab(system, nil).Records[0]
+	for label, want := range map[string]string{"userland": "15.1-RELEASE-p8", "kernel running": "15.1-RELEASE", "kernel installed": "15.1-RELEASE-p8"} {
+		if got := field(record, label); got != want {
+			t.Errorf("the System tab states %s %q, want %q", label, got, want)
+		}
+	}
+	system.FreeBSD = nil
+	if got := field(systemTab(system, nil).Records[0], "userland"); got != "" {
+		t.Errorf("a host that is not FreeBSD states %q", got)
+	}
+}
+
+// The System tab counts the packages a FreeBSD base system is installed as and
+// lists each, or says why they were not read.
+func TestSystemTabListsTheBasePackages(t *testing.T) {
+	base := &osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE",
+		Packages: []softwarelist.SoftwareEntry{{Name: "FreeBSD-kernel-generic", Version: "15.1", Manager: softwarelist.ManagerPkg, Source: "base/FreeBSD-kernel-generic"}}}
+	system := osfingerprint.SystemView{OS: "freebsd", Hostname: "host", PlatformVersion: "15.1-release", FreeBSD: base}
+	if got := field(systemTab(system, nil).Records[0], basePackagesField); got != "1\nFreeBSD-kernel-generic 15.1" {
+		t.Errorf("the System tab lists %q", got)
+	}
+	base.Packages, base.PackagesNotRead = nil, "pkg query: exit status 1"
+	if got := field(systemTab(system, nil).Records[0], basePackagesField); got != "not read: pkg query: exit status 1" {
+		t.Errorf("with the packages not read the System tab states %q", got)
+	}
+}

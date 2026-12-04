@@ -67,6 +67,13 @@ var ESUYears = []ESUYear{
 	{Year: 3, ActivationID: "83d49986-add3-41d7-ba33-87c7bfb5c0fb", Ends: "2028-10-10"},
 }
 
+// The commands a FreeBSD host's base system is read with, by the paths the
+// base system installs them at, so no other program of the same name runs.
+const (
+	freebsdVersionPath = "/bin/freebsd-version"
+	sysctlPath         = "/sbin/sysctl"
+)
+
 // licensedStatus is the LicenseStatus Windows' licensing gives a product
 // that is licensed, which slmgr.vbs /dlv shows as Licensed.
 const licensedStatus = 1
@@ -118,6 +125,9 @@ type (
 		// ESU is nil on a host that is not Windows 10 version 22H2, the
 		// version the Windows 10 ESU program covers.
 		ESU *ESULicense
+
+		// FreeBSD is nil on a host that is not FreeBSD.
+		FreeBSD *FreeBSDBase
 
 		// Support is nil when the support of the release was not asked of
 		// the datasets that state it.
@@ -187,6 +197,7 @@ type (
 		Kernels      *Kernels      `json:"kernels,omitempty" yaml:"kernels,omitempty"`
 		Repositories *Repositories `json:"package_repositories,omitempty" yaml:"package_repositories,omitempty"`
 		ESU          *ESULicense   `json:"esu_license,omitempty" yaml:"esu_license,omitempty"`
+		FreeBSD      *FreeBSDBase  `json:"freebsd_base,omitempty" yaml:"freebsd_base,omitempty"`
 		Support      *Support      `json:"support,omitempty" yaml:"support,omitempty"`
 	}
 
@@ -212,6 +223,24 @@ type (
 		Year         int
 		ActivationID string
 		Ends         string
+	}
+
+	// FreeBSDBase is what a FreeBSD host's base system states of its release
+	// and patch level, as freebsd-version gives them: of the installed
+	// userland, of the kernel it runs, and of the kernel installed for its
+	// next boot, which differ until a host whose kernel was updated reboots;
+	// whether the host is a jail, which sees no kernel of its own; or why
+	// they could not be read. Packages are the packages it is installed as
+	// on a host whose base system is installed as packages, read from the
+	// run's inventory, or why the inventory could not be read.
+	FreeBSDBase struct {
+		Userland        string                       `json:"userland,omitempty" yaml:"userland,omitempty"`
+		KernelRunning   string                       `json:"kernel_running,omitempty" yaml:"kernel_running,omitempty"`
+		KernelInstalled string                       `json:"kernel_installed,omitempty" yaml:"kernel_installed,omitempty"`
+		Jailed          bool                         `json:"jailed,omitempty" yaml:"jailed,omitempty"`
+		NotRead         string                       `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+		Packages        []softwarelist.SoftwareEntry `json:"packages,omitempty" yaml:"packages,omitempty"`
+		PackagesNotRead string                       `json:"packages_not_read,omitempty" yaml:"packages_not_read,omitempty"`
 	}
 
 	// Repositories is the repositories APT installs binary packages from,
@@ -248,6 +277,16 @@ func (o *OSInfo) DistinctPlatform() string {
 func (o *OSInfo) DistinctKernelVersion() string {
 	if o.KernelVersion == o.PlatformVersion {
 		return ""
+	}
+	return o.KernelVersion
+}
+
+// RunningKernel is the release of the kernel the host runs, as the units of
+// its system name a kernel: on FreeBSD as freebsd-version -r gives it, where
+// its base system was read, and as KernelVersion holds it otherwise.
+func (o *OSInfo) RunningKernel() string {
+	if o.FreeBSD != nil && o.FreeBSD.NotRead == "" {
+		return o.FreeBSD.KernelRunning
 	}
 	return o.KernelVersion
 }
@@ -397,6 +436,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 	for _, key := range keys {
 		lines = append(lines, Line{key, v.AdditionalInfo[key]})
 	}
+	lines = append(lines, v.FreeBSD.Lines("Userland", "Kernel running", "Kernel installed", "Base system packages", "FreeBSD base system")...)
 	lines = append(lines, v.Repositories.Lines("Package repository", "Package repositories")...)
 	lines = append(lines, v.ESU.Lines("Extended Security Updates")...)
 	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
@@ -427,6 +467,7 @@ func (o *OSInfo) View() SystemView {
 		Kernels:         o.Kernels,
 		Repositories:    o.Repositories,
 		ESU:             o.ESU,
+		FreeBSD:         o.FreeBSD,
 		Support:         o.Support,
 	}
 	v.NotRunning = len(v.KernelsNotRunning())
@@ -450,6 +491,7 @@ func (v SystemView) Host() *OSInfo {
 		Kernels:         v.Kernels,
 		Repositories:    v.Repositories,
 		ESU:             v.ESU,
+		FreeBSD:         v.FreeBSD,
 		Support:         v.Support,
 	}
 }
@@ -517,6 +559,73 @@ func ESULicenseOf(status func(activationID string) (uint32, bool, error)) *ESULi
 		}
 	}
 	return license
+}
+
+// FreeBSDBaseOf is the host's base system as run states it, run giving
+// what a fixed command printed: whether the host is a jail, and the
+// versions freebsd-version gives of the userland, the running kernel, and,
+// outside a jail, the installed kernel, as pkg's base audit reads them. A
+// read that fails is why none was read, which does not fail the fingerprint.
+func FreeBSDBaseOf(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error)) *FreeBSDBase {
+	jailed, err := run(ctx, sysctlPath, "-n", "security.jail.jailed")
+	if err != nil {
+		return &FreeBSDBase{NotRead: "sysctl security.jail.jailed: " + err.Error()}
+	}
+	base := &FreeBSDBase{Jailed: strings.TrimSpace(jailed) == "1"}
+	reads := []struct {
+		flag string
+		into *string
+	}{{"-u", &base.Userland}, {"-r", &base.KernelRunning}, {"-k", &base.KernelInstalled}}
+	for _, r := range reads {
+		if r.flag == "-k" && base.Jailed {
+			continue
+		}
+		version, err := run(ctx, freebsdVersionPath, r.flag)
+		if err != nil {
+			return &FreeBSDBase{NotRead: "freebsd-version " + r.flag + ": " + err.Error()}
+		}
+		*r.into = strings.TrimSpace(version)
+	}
+	return base
+}
+
+// Lines are b as a report of the system states it: the userland, the
+// running kernel, and the installed kernel, each on a line under its label,
+// the installed kernel as not seen in a jail, or one line under all saying
+// why they could not be read; then, under packages, how many packages the
+// base system is installed as, where it is installed as any, or why the
+// inventory could not be read; none on a host that is not FreeBSD.
+func (b *FreeBSDBase) Lines(userland, running, installed, packages, all string) []Line {
+	if b == nil {
+		return nil
+	}
+	lines := []Line{{userland, b.Userland}, {running, b.KernelRunning}, {installed, b.KernelInstalled}}
+	switch {
+	case b.NotRead != "":
+		lines = []Line{{all, "not read: " + b.NotRead}}
+	case b.Jailed:
+		lines[2].Value = "not seen in a jail"
+	}
+	switch {
+	case b.PackagesNotRead != "":
+		lines = append(lines, Line{packages, "not read: " + b.PackagesNotRead})
+	case len(b.Packages) > 0:
+		lines = append(lines, Line{packages, strconv.Itoa(len(b.Packages))})
+	}
+	return lines
+}
+
+// PackageLines are b's packages, each as its name and version, as the
+// results browser lists them.
+func (b *FreeBSDBase) PackageLines() []string {
+	if b == nil {
+		return nil
+	}
+	lines := make([]string, len(b.Packages))
+	for i, p := range b.Packages {
+		lines[i] = p.Name + " " + p.Version
+	}
+	return lines
 }
 
 // RepositoriesOf is what ask gives of the host's repositories as a

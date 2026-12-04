@@ -176,7 +176,7 @@ func (m *Matcher) Add(r vulnrecord.Record) error {
 func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err error) {
 	if !slices.Contains(p.records, r.ID) {
 		p.records = append(p.records, r.ID)
-		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: severityOf(r.Scores, ratingOf(r))})
+		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: severityOf(r.Scores, ratingOf(r)), References: r.References})
 	}
 	own := &p.advisories[slices.Index(p.records, r.ID)]
 	if own.Marked == "" {

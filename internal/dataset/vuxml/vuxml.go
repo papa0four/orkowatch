@@ -23,6 +23,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -50,6 +51,10 @@ const (
 	// prints for it.
 	entryPage = "https://vuxml.FreeBSD.org/freebsd/"
 
+	// advisoryPage is where FreeBSD publishes a security advisory an entry
+	// refers to, the advisory's name following it: FreeBSD-SA-26:77.netlink.asc.
+	advisoryPage = "https://www.freebsd.org/security/advisories/FreeBSD-"
+
 	license     = "BSD 2-clause"
 	attribution = "VuXML, the FreeBSD Ports Collection's vulnerability document, https://vuxml.freebsd.org, " +
 		"copyright Jacques Vidrine and contributors"
@@ -61,6 +66,11 @@ const (
 // vidPattern is an entry's identifier, a UUID, which the address of its page
 // is built from.
 var vidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// advisoryName is a FreeBSD security advisory's name as FreeBSD publishes
+// it, SA-26:77.netlink, whose page the name gives. VuXML holds a few older
+// names in other forms, as SA-16:07, which are kept with no page.
+var advisoryName = regexp.MustCompile(`^SA-[0-9]{2}:[0-9]{2}\.[a-z0-9_.-]+$`)
 
 // kinds are the bounds of a range each of VuXML's range elements states.
 var kinds = map[string]vulnrecord.Kind{
@@ -76,16 +86,17 @@ type (
 	Document struct{}
 
 	// entry is one vuln element: its identifier, whether it was
-	// cancelled, the packages it affects, the CVEs it names, and its
-	// dates. Its description is not kept.
+	// cancelled, the packages it affects, the CVEs and FreeBSD security
+	// advisories it names, and its dates. Its description is not kept.
 	entry struct {
-		VID       string     `xml:"vid,attr"`
-		Cancelled *struct{}  `xml:"cancelled"`
-		Packages  []packages `xml:"affects>package"`
-		CVEs      []string   `xml:"references>cvename"`
-		Discovery string     `xml:"dates>discovery"`
-		Entered   string     `xml:"dates>entry"`
-		Modified  string     `xml:"dates>modified"`
+		VID        string     `xml:"vid,attr"`
+		Cancelled  *struct{}  `xml:"cancelled"`
+		Packages   []packages `xml:"affects>package"`
+		CVEs       []string   `xml:"references>cvename"`
+		Advisories []string   `xml:"references>freebsdsa"`
+		Discovery  string     `xml:"dates>discovery"`
+		Entered    string     `xml:"dates>entry"`
+		Modified   string     `xml:"dates>modified"`
 	}
 
 	// packages is one package element: the names of the packages it
@@ -139,9 +150,55 @@ func (Document) Manager() string { return softwarelist.ManagerPkg }
 // package in two places.
 func (Document) Combining() vulnrecord.Combining { return vulnrecord.AnyRange }
 
-// Systems is none: the document names ports, not the base system, and no
-// machine-readable source of the base system's vulnerabilities is chosen.
-func (Document) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
+// The packages the document names FreeBSD's base system by: its userland,
+// and its kernel.
+const (
+	baseUserland = "FreeBSD"
+	baseKernel   = "FreeBSD-kernel"
+)
+
+// Systems is the units of host's base system the document judges, as
+// BaseUnits gives them.
+func (Document) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+	units, _ := BaseUnits(host)
+	return units
+}
+
+// BaseUnits is the units of host's base system, as the document names them
+// and pkg's base audit reads them, and those it cannot judge, with why: the
+// userland at its release and patch level, the running kernel, and the
+// installed kernel where it differs, each kernel named by its release; a
+// version that names no release and patch level is not judged, nor is the
+// kernel of a jail, which sees none of its own, nor anything of a base
+// system whose versions were not read. A host that is not FreeBSD has none.
+func BaseUnits(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	if host == nil || host.FreeBSD == nil {
+		return nil, nil
+	}
+	b := host.FreeBSD
+	if b.NotRead != "" {
+		return nil, []vulnmatch.System{{Name: baseUserland, NotJudged: "its versions were not read: " + b.NotRead}}
+	}
+	var units []softwarelist.SoftwareEntry
+	var unjudged []vulnmatch.System
+	unit := func(name, version, kernel string, running bool) {
+		if v, ok := pkgversion.FreeBSDRelease(version); ok {
+			units = append(units, softwarelist.SoftwareEntry{Name: name, Version: v, Manager: softwarelist.ManagerPkg, Kernel: kernel})
+			return
+		}
+		unjudged = append(unjudged, vulnmatch.System{Name: name, Installed: version, Kernel: kernel, Running: running,
+			NotJudged: "VuXML names the base system by release and patch level, which " + version + " does not state"})
+	}
+	unit(baseUserland, b.Userland, "", false)
+	if b.Jailed {
+		return units, append(unjudged, vulnmatch.System{Name: baseKernel, Installed: b.KernelRunning, NotJudged: "a jail does not see the host's kernel"})
+	}
+	unit(baseKernel, b.KernelRunning, b.KernelRunning, true)
+	if b.KernelInstalled != b.KernelRunning {
+		unit(baseKernel, b.KernelInstalled, b.KernelInstalled, false)
+	}
+	return units, unjudged
+}
 
 // Release is the name of what a match of host reads, the Version that match
 // carries: the one document of every FreeBSD release.
@@ -284,6 +341,18 @@ func (e entry) record() (*vulnrecord.Record, time.Time, error) {
 		return nil, time.Time{}, errors.New("it names no package")
 	}
 	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html"}
+	for _, sa := range e.Advisories {
+		if err := dataset.CheckText("its security advisory", sa); err != nil {
+			return nil, time.Time{}, err
+		}
+		ref := vulnrecord.Reference{ID: sa}
+		if advisoryName.MatchString(sa) {
+			ref.Address = advisoryPage + sa + ".asc"
+		}
+		if !slices.Contains(r.References, ref) {
+			r.References = append(r.References, ref)
+		}
+	}
 	for _, cve := range e.CVEs {
 		if dataset.ValidCVE(cve) && !slices.Contains(r.Vulnerabilities, cve) {
 			r.Vulnerabilities = append(r.Vulnerabilities, cve)

@@ -147,7 +147,8 @@ func alsoText(v vulnmatch.View) string {
 
 // advisoryLines is each record that names found on a line of its own, with
 // what it states: its rating, the fixed versions it gives with the products
-// each is published for, and its address.
+// each is published for, its address, and each advisory it refers to with
+// that advisory's address.
 func advisoryLines(found vulnmatch.Vulnerability) string {
 	lines := make([]string, 0, len(found.Advisories))
 	for _, a := range found.Advisories {
@@ -163,6 +164,9 @@ func advisoryLines(found vulnmatch.Vulnerability) string {
 		}
 		if a.Address != "" {
 			parts = append(parts, a.Address)
+		}
+		for _, r := range a.References {
+			parts = append(parts, strings.TrimSpace("refers to "+r.ID+" "+r.Address))
 		}
 		lines = append(lines, strings.Join(parts, "  "))
 	}

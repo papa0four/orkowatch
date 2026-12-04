@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 
@@ -42,7 +43,8 @@ var productPlatforms = []string{"sles", "opensuse-leap"}
 // platformDetails reads the host's machine and adds what each system's
 // identity holds beyond gopsutil's fields, which on Linux is the repositories
 // APT installs from, where APT manages the host, and on a SUSE host the end
-// of its product's life.
+// of its product's life, and on FreeBSD what its base system states of its
+// release and patch level.
 func platformDetails(o *OSInfo, family string) error {
 	arch, err := nativeArchitecture()
 	if err != nil {
@@ -63,10 +65,18 @@ func platformDetails(o *OSInfo, family string) error {
 		}
 	case OSFreeBSD:
 		o.AdditionalInfo["ProductName"] = "FreeBSD"
+		o.FreeBSD = FreeBSDBaseOf(context.Background(), runFixed)
 	default:
 		o.AdditionalInfo["ProductName"] = "Unknown"
 	}
 	return nil
+}
+
+// runFixed runs name, one of the fixed paths of the base system's commands
+// FreeBSDBaseOf reads, with args, and gives what it printed.
+func runFixed(ctx context.Context, name string, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, name, args...).Output() // #nosec G204 -- name is a fixed path FreeBSDBaseOf names and args its fixed flags
+	return string(out), err
 }
 
 // productEndAt is the end of the product's life the file at path states,

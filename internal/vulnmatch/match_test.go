@@ -1714,3 +1714,33 @@ func TestNewerKernel(t *testing.T) {
 		t.Errorf("a vulnerability not matched in the newer kernel is fixed by it: %+v", got)
 	}
 }
+
+// A record that refers to advisories beside its own is named in the text
+// with them and carries them in JSON; a record that refers to none is named,
+// and encoded, as before.
+func TestRecordsNameTheAdvisoriesTheyReferTo(t *testing.T) {
+	referring := record("a4e4a74c-0000-4000-8000-000000000001", []string{"CVE-2026-61"}, "openssl", events("introduced", "0", "fixed", "1.2-1"))
+	referring.References = []vulnrecord.Reference{{ID: "SA-26:77.netlink", Address: "https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc"}, {ID: "SA-26:78.ktls"}}
+	plain := record("ALSA-5", []string{"CVE-2026-62"}, "openssl", events("introduced", "0", "fixed", "1.2-1"))
+	v := matched(t, "dpkg", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "dpkg"}}, referring, plain)
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"CVE-2026-61          openssl 1.0-1, fixed in 1.2-1; named by a4e4a74c-0000-4000-8000-000000000001 refers to SA-26:77.netlink, SA-26:78.ktls\n",
+		"CVE-2026-62          openssl 1.0-1, fixed in 1.2-1; named by ALSA-5\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, b.String())
+		}
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"references":[{"id":"SA-26:77.netlink","address":"https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc"},{"id":"SA-26:78.ktls"}]`) ||
+		strings.Count(string(data), `"references"`) != 1 {
+		t.Errorf("the JSON is %s", data)
+	}
+}

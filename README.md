@@ -29,20 +29,23 @@ and open an issue against this doc.
   and find nothing on a localized Windows; and files owned by a SID that no
   longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
   audit checks are not affected.
-- **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, and the Windows build.**
+- **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, FreeBSD's base system and kernel, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
   Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Red Hat
   Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu
   against the dataset held for the host, OSV's for a distribution, the
   release's updateinfo on Fedora, and VuXML on FreeBSD. `owatch osinfo` and
   `owatch all` match the system: on those Linux distributions every kernel an
-  installed package holds, the running one and those installed beside it, and
-  on Windows the build against Microsoft's Security Update Guide, or its
+  installed package holds, the running one and those installed beside it, on
+  FreeBSD the userland, the running kernel, and the installed kernel where it
+  differs, at the release and patch level `freebsd-version` gives each, against
+  VuXML's `FreeBSD` and `FreeBSD-kernel` entries as pkg's base audit reads them,
+  and on Windows the build against Microsoft's Security Update Guide, or its
   monthly CVRF documents when the guide's address is gone. Both are
   shown in the results browser's Vulnerabilities tab. A running kernel no
-  installed package holds, as WSL's (#344), is stated as not judged.
-  Applications installed on Windows and macOS, and FreeBSD's base system and
-  kernel, are not matched. Windows states no hotpatch
+  installed package holds, as WSL's (#344), a FreeBSD version that names no
+  release and patch level, as `-STABLE`, and a jail's kernel are stated as not
+  judged. Applications installed on Windows and macOS are not matched. Windows states no hotpatch
   enrollment a program running unelevated can read, so a hotpatched host can
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
@@ -176,7 +179,14 @@ whose data `apt-get update` has fetched, as `apt-get indextargets` states it
 holds the data of none, or why APT could not be asked (`not_read`). On Windows 10
 version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
-is, or why it could not be read (`not_read`). They close System
+is, or why it could not be read (`not_read`). On FreeBSD they state the release and
+patch level of the installed userland, the running kernel, and the installed kernel, as
+`freebsd-version` gives them (`system.freebsd_base`: `userland`, `kernel_running`,
+`kernel_installed`, and `jailed` in a jail, where the installed kernel is not seen), or
+why they could not be read (`not_read`); on a host whose base system is installed as
+packages, how many (`packages`, each listed in the browser and in JSON and YAML), or
+why the inventory could not be read (`packages_not_read`). `owatch software` does not
+list those packages. They close System
 with the support of the host's release (`system.support`): the release, then each phase
 of its support under the product's own name for it (`phases[].name`), which end it is
 where it is one of the three every release is dated by (`of`: `active`, `security`, the end
@@ -322,7 +332,9 @@ fixed version, `severity` (its label, level, and basis), `scores` as the records
 give them, the records that name them, `advisories` (each record's `id`,
 `address`, `severity`, `fixed`, and `scores`, as that record states them, and
 `marked` with `marked_by`, the word a source marks the package with and the
-source, where it marks it),
+source, where it marks it, and `references`, each advisory the record refers to
+beside its own with its `id` and `address`, as a VuXML entry refers to FreeBSD's
+security advisories, where it refers to any),
 `known_exploited` (`date_added`,
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes

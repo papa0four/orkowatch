@@ -27,6 +27,22 @@ type (
 		Scores          []Score
 		Affected        []Affected
 		Claim           Claim
+
+		// References are the advisories the record refers to beside its
+		// own, each by its publisher's name, as a VuXML entry names the
+		// FreeBSD security advisories it records. A source that states none
+		// leaves it empty, and a view of the match then writes nothing of
+		// them; an OSV record's references beyond its first advisory are
+		// such advisories, which OSV's reading does not keep today.
+		References []Reference
+	}
+
+	// Reference is an advisory a record refers to: the name its publisher
+	// gives it, and where it publishes it, where that is known. Its keys are
+	// those a view of a match serializes it with.
+	Reference struct {
+		ID      string `json:"id"`
+		Address string `json:"address,omitempty"`
 	}
 
 	// Affected is a package a record affects, the ecosystem it names the

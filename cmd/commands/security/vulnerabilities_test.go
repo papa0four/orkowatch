@@ -497,3 +497,22 @@ func TestVulnerabilitiesTabFixedByNewerKernel(t *testing.T) {
 		}
 	}
 }
+
+// A record that refers to advisories beside its own names each on its line
+// in the records field, with the advisory's address where there is one; one
+// that refers to none reads as before.
+func TestRecordsNameTheAdvisoriesTheyReferTo(t *testing.T) {
+	v := matchedView()
+	before := field(vulnerabilitiesTab(v).Records[0], "records")
+	openssl := &v.Packages[1].Vulnerabilities[0]
+	openssl.Advisories[1].References = []vulnrecord.Reference{
+		{ID: "SA-26:77.netlink", Address: "https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc"}, {ID: "SA-16:07"}}
+	got := field(vulnerabilitiesTab(v).Records[0], "records")
+	if !strings.Contains(got, "  refers to SA-26:77.netlink https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc  refers to SA-16:07") ||
+		strings.Count(got, "refers to") != 2 {
+		t.Errorf("records %q", got)
+	}
+	if after := field(vulnerabilitiesTab(matchedView()).Records[0], "records"); after != before || strings.Contains(after, "refers to") {
+		t.Errorf("records that refer to none read %q, before %q", after, before)
+	}
+}

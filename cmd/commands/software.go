@@ -27,7 +27,9 @@ updateinfo of the host's release, the file dnf reads, with the release's open
 security tracking bugs, or on FreeBSD the FreeBSD project's VuXML, the document
 pkg audit reads. The packages alone are judged. A package that installs a
 kernel is the system's: owatch osinfo and owatch all list and judge it, as they
-do the Windows build, and it is no package of this list. On Windows and macOS
+do the Windows build, and it is no package of this list. On FreeBSD, a package
+of the base system, installed as packages, is the system's as well, which owatch
+osinfo and owatch all list, and is no package of this list. On Windows and macOS
 the entries are applications, which no dataset owatch knows covers: no dataset
 is read, no match is made, and the section says so. A tracking bug says a vulnerability is tracked against a
 package, not that the package is affected, and is shown as that. The report

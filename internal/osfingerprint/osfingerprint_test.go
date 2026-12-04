@@ -488,3 +488,175 @@ func TestSystemStatesItsESULicense(t *testing.T) {
 		t.Errorf("read back %+v, %v", saved.Host().ESU, err)
 	}
 }
+
+// fixedRun is a run of FreeBSDBaseOf's commands that prints, for each command
+// line, what printed holds, and fails one that failed names; it notes each
+// command line it was asked to run.
+func fixedRun(printed map[string]string, failed string, asked *[]string) func(context.Context, string, ...string) (string, error) {
+	return func(_ context.Context, name string, args ...string) (string, error) {
+		line := strings.Join(append([]string{name}, args...), " ")
+		*asked = append(*asked, line)
+		if line == failed {
+			return "", errors.New("exit status 1")
+		}
+		return printed[line], nil
+	}
+}
+
+// The base system is read as freebsd-version states it, as the host gave it
+// on FreeBSD 15.1 unpatched and patched before a reboot; a jail's installed
+// kernel is not asked, since a jail sees none; and a command that fails is
+// why nothing was read.
+func TestFreeBSDBaseOf(t *testing.T) {
+	const (
+		jailed    = "/sbin/sysctl -n security.jail.jailed"
+		userland  = "/bin/freebsd-version -u"
+		running   = "/bin/freebsd-version -r"
+		installed = "/bin/freebsd-version -k"
+	)
+	versions := func(jail, u, r, k string) map[string]string {
+		return map[string]string{jailed: jail + "\n", userland: u + "\n", running: r + "\n", installed: k + "\n"}
+	}
+	for name, tt := range map[string]struct {
+		printed map[string]string
+		failed  string
+		want    FreeBSDBase
+		asked   int
+	}{
+		"unpatched": {versions("0", "15.1-RELEASE", "15.1-RELEASE", "15.1-RELEASE"), "",
+			FreeBSDBase{Userland: "15.1-RELEASE", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE"}, 4},
+		"patched, not rebooted": {versions("0", "15.1-RELEASE-p8", "15.1-RELEASE", "15.1-RELEASE-p8"), "",
+			FreeBSDBase{Userland: "15.1-RELEASE-p8", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE-p8"}, 4},
+		"a jail": {versions("1", "14.5-RELEASE-p5", "15.1-RELEASE-p8", ""), "",
+			FreeBSDBase{Userland: "14.5-RELEASE-p5", KernelRunning: "15.1-RELEASE-p8", Jailed: true}, 3},
+		"sysctl failing": {versions("0", "15.1-RELEASE", "15.1-RELEASE", "15.1-RELEASE"), jailed,
+			FreeBSDBase{NotRead: "sysctl security.jail.jailed: exit status 1"}, 1},
+		"the installed kernel failing": {versions("0", "15.1-RELEASE", "15.1-RELEASE", "15.1-RELEASE"), installed,
+			FreeBSDBase{NotRead: "freebsd-version -k: exit status 1"}, 4},
+	} {
+		var asked []string
+		got := FreeBSDBaseOf(context.Background(), fixedRun(tt.printed, tt.failed, &asked))
+		if got == nil || !reflect.DeepEqual(*got, tt.want) || len(asked) != tt.asked {
+			t.Errorf("%s: read %+v asking %q, want %+v", name, got, asked, tt.want)
+		}
+	}
+}
+
+// The base system is stated on three lines after the host's other facts, the
+// installed kernel as not seen in a jail, or one line saying why it was not
+// read, carried as freebsd_base and read back from a saved report; a host
+// with none states, encodes, and reads back what it did before.
+func TestSystemStatesItsFreeBSDBase(t *testing.T) {
+	patched := &FreeBSDBase{Userland: "15.1-RELEASE-p8", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE-p8"}
+	for _, tt := range []struct {
+		base *FreeBSDBase
+		want string
+	}{
+		{patched, "Userland: 15.1-RELEASE-p8\nKernel running: 15.1-RELEASE\nKernel installed: 15.1-RELEASE-p8\nRelease: "},
+		{&FreeBSDBase{Userland: "14.5-RELEASE-p5", KernelRunning: "15.1-RELEASE-p8", Jailed: true},
+			"Userland: 14.5-RELEASE-p5\nKernel running: 15.1-RELEASE-p8\nKernel installed: not seen in a jail\nRelease: "},
+		{&FreeBSDBase{NotRead: "freebsd-version -k: exit status 1"}, "FreeBSD base system: not read: freebsd-version -k: exit status 1\nRelease: "},
+	} {
+		host := &OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", Hostname: "h", Architecture: "amd64",
+			FreeBSD: tt.base, Support: &Support{Release: "FreeBSD 15.1"}}
+		var b strings.Builder
+		if err := WriteText(&b, host); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), tt.want) {
+			t.Errorf("%+v: the system reads\n%s", tt.base, b.String())
+		}
+	}
+	host := &OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", FreeBSD: patched}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(encoded), `"freebsd_base":{"userland":"15.1-RELEASE-p8","kernel_running":"15.1-RELEASE","kernel_installed":"15.1-RELEASE-p8"}`) {
+		t.Errorf("JSON %s, %v", encoded, err)
+	}
+	var saved SystemView
+	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().FreeBSD, host.FreeBSD) {
+		t.Errorf("read back %+v, %v", saved.Host().FreeBSD, err)
+	}
+
+	without := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", KernelVersion: "6.1.0-57-amd64", Hostname: "h", Architecture: "amd64",
+		Support: &Support{Release: "Debian 12 (Bookworm)"}}
+	var text strings.Builder
+	if err := WriteText(&text, without); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err = json.Marshal(without.View())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const before = "OS: linux\nHostname: h\nPlatform: debian\nVersion: 12\nKernel: 6.1.0-57-amd64\nArchitecture: amd64\nTarget: linux/debian/12/amd64\nRelease: Debian 12 (Bookworm)\n"
+	if text.String() != before || strings.Contains(string(encoded), "freebsd") {
+		t.Errorf("a host with no base system reads\n%s\nand encodes %s", text.String(), encoded)
+	}
+	var savedWithout SystemView
+	if err := json.Unmarshal(encoded, &savedWithout); err != nil || savedWithout.Host().FreeBSD != nil {
+		t.Errorf("a host with no base system reads back %+v, %v", savedWithout.Host().FreeBSD, err)
+	}
+}
+
+// The packages a base system is installed as are counted on a line after its
+// versions, or said not read, also where the versions were not read, carried
+// as freebsd_base's packages and read back; a base system installed as none,
+// as from distribution sets, states no such line.
+func TestSystemStatesItsBasePackages(t *testing.T) {
+	kernel := softwarelist.SoftwareEntry{Name: "FreeBSD-kernel-generic", Version: "15.1p8", Manager: softwarelist.ManagerPkg, Source: "base/FreeBSD-kernel-generic"}
+	runtimePkg := softwarelist.SoftwareEntry{Name: "FreeBSD-runtime", Version: "15.1p8", Manager: softwarelist.ManagerPkg, Source: "base/FreeBSD-runtime"}
+	versions := FreeBSDBase{Userland: "15.1-RELEASE-p8", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE-p8"}
+	withPackages := versions
+	withPackages.Packages = []softwarelist.SoftwareEntry{kernel, runtimePkg}
+	unread := versions
+	unread.PackagesNotRead = "pkg query: exit status 1"
+	neither := FreeBSDBase{NotRead: "freebsd-version -k: exit status 1", Packages: []softwarelist.SoftwareEntry{kernel}}
+	for _, tt := range []struct {
+		base     FreeBSDBase
+		want     string
+		withLine bool
+	}{
+		{withPackages, "Kernel installed: 15.1-RELEASE-p8\nBase system packages: 2\nRelease: ", true},
+		{unread, "Kernel installed: 15.1-RELEASE-p8\nBase system packages: not read: pkg query: exit status 1\nRelease: ", true},
+		{neither, "FreeBSD base system: not read: freebsd-version -k: exit status 1\nBase system packages: 1\nRelease: ", true},
+		{versions, "Kernel installed: 15.1-RELEASE-p8\nRelease: ", false},
+	} {
+		host := &OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", Hostname: "h", Architecture: "amd64",
+			FreeBSD: &tt.base, Support: &Support{Release: "FreeBSD 15.1"}}
+		var b strings.Builder
+		if err := WriteText(&b, host); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), tt.want) || strings.Contains(b.String(), "Base system packages") != tt.withLine {
+			t.Errorf("%+v: the system reads\n%s", tt.base, b.String())
+		}
+	}
+	host := &OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", FreeBSD: &withPackages}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(encoded), `"packages":[{"name":"FreeBSD-kernel-generic","version":"15.1p8","manager":"pkg","source":"base/FreeBSD-kernel-generic"}`) {
+		t.Errorf("JSON %s, %v", encoded, err)
+	}
+	var saved SystemView
+	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().FreeBSD, host.FreeBSD) {
+		t.Errorf("read back %+v, %v", saved.Host().FreeBSD, err)
+	}
+	if got := withPackages.PackageLines(); !slices.Equal(got, []string{"FreeBSD-kernel-generic 15.1p8", "FreeBSD-runtime 15.1p8"}) {
+		t.Errorf("the packages are listed as %q", got)
+	}
+}
+
+// The running kernel is the base system's on FreeBSD, where it was read, and
+// the kernel version the fingerprint holds otherwise.
+func TestRunningKernel(t *testing.T) {
+	for _, tt := range []struct {
+		host *OSInfo
+		want string
+	}{
+		{&OSInfo{OS: "freebsd", KernelVersion: "15.1-release", FreeBSD: &FreeBSDBase{KernelRunning: "15.1-RELEASE"}}, "15.1-RELEASE"},
+		{&OSInfo{OS: "freebsd", KernelVersion: "15.1-release", FreeBSD: &FreeBSDBase{NotRead: "sysctl: exit status 1"}}, "15.1-release"},
+		{&OSInfo{OS: "linux", KernelVersion: "6.1.0-57-amd64"}, "6.1.0-57-amd64"},
+	} {
+		if got := tt.host.RunningKernel(); got != tt.want {
+			t.Errorf("%+v runs %q, want %q", tt.host, got, tt.want)
+		}
+	}
+}
