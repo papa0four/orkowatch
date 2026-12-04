@@ -536,7 +536,7 @@ func TestFreeBSDBaseOf(t *testing.T) {
 	} {
 		var asked []string
 		got := FreeBSDBaseOf(context.Background(), fixedRun(tt.printed, tt.failed, &asked))
-		if got == nil || *got != tt.want || len(asked) != tt.asked {
+		if got == nil || !reflect.DeepEqual(*got, tt.want) || len(asked) != tt.asked {
 			t.Errorf("%s: read %+v asking %q, want %+v", name, got, asked, tt.want)
 		}
 	}
@@ -594,5 +594,52 @@ func TestSystemStatesItsFreeBSDBase(t *testing.T) {
 	var savedWithout SystemView
 	if err := json.Unmarshal(encoded, &savedWithout); err != nil || savedWithout.Host().FreeBSD != nil {
 		t.Errorf("a host with no base system reads back %+v, %v", savedWithout.Host().FreeBSD, err)
+	}
+}
+
+// The packages a base system is installed as are counted on a line after its
+// versions, or said not read, also where the versions were not read, carried
+// as freebsd_base's packages and read back; a base system installed as none,
+// as from distribution sets, states no such line.
+func TestSystemStatesItsBasePackages(t *testing.T) {
+	kernel := softwarelist.SoftwareEntry{Name: "FreeBSD-kernel-generic", Version: "15.1p8", Manager: softwarelist.ManagerPkg, Source: "base/FreeBSD-kernel-generic"}
+	runtimePkg := softwarelist.SoftwareEntry{Name: "FreeBSD-runtime", Version: "15.1p8", Manager: softwarelist.ManagerPkg, Source: "base/FreeBSD-runtime"}
+	versions := FreeBSDBase{Userland: "15.1-RELEASE-p8", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE-p8"}
+	withPackages := versions
+	withPackages.Packages = []softwarelist.SoftwareEntry{kernel, runtimePkg}
+	unread := versions
+	unread.PackagesNotRead = "pkg query: exit status 1"
+	neither := FreeBSDBase{NotRead: "freebsd-version -k: exit status 1", Packages: []softwarelist.SoftwareEntry{kernel}}
+	for _, tt := range []struct {
+		base     FreeBSDBase
+		want     string
+		withLine bool
+	}{
+		{withPackages, "Kernel installed: 15.1-RELEASE-p8\nBase system packages: 2\nRelease: ", true},
+		{unread, "Kernel installed: 15.1-RELEASE-p8\nBase system packages: not read: pkg query: exit status 1\nRelease: ", true},
+		{neither, "FreeBSD base system: not read: freebsd-version -k: exit status 1\nBase system packages: 1\nRelease: ", true},
+		{versions, "Kernel installed: 15.1-RELEASE-p8\nRelease: ", false},
+	} {
+		host := &OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", Hostname: "h", Architecture: "amd64",
+			FreeBSD: &tt.base, Support: &Support{Release: "FreeBSD 15.1"}}
+		var b strings.Builder
+		if err := WriteText(&b, host); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), tt.want) || strings.Contains(b.String(), "Base system packages") != tt.withLine {
+			t.Errorf("%+v: the system reads\n%s", tt.base, b.String())
+		}
+	}
+	host := &OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", FreeBSD: &withPackages}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(encoded), `"packages":[{"name":"FreeBSD-kernel-generic","version":"15.1p8","manager":"pkg","source":"base/FreeBSD-kernel-generic"}`) {
+		t.Errorf("JSON %s, %v", encoded, err)
+	}
+	var saved SystemView
+	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().FreeBSD, host.FreeBSD) {
+		t.Errorf("read back %+v, %v", saved.Host().FreeBSD, err)
+	}
+	if got := withPackages.PackageLines(); !slices.Equal(got, []string{"FreeBSD-kernel-generic 15.1p8", "FreeBSD-runtime 15.1p8"}) {
+		t.Errorf("the packages are listed as %q", got)
 	}
 }

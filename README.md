@@ -180,7 +180,10 @@ is, or why it could not be read (`not_read`). On FreeBSD they state the release 
 patch level of the installed userland, the running kernel, and the installed kernel, as
 `freebsd-version` gives them (`system.freebsd_base`: `userland`, `kernel_running`,
 `kernel_installed`, and `jailed` in a jail, where the installed kernel is not seen), or
-why they could not be read (`not_read`). They close System
+why they could not be read (`not_read`); on a host whose base system is installed as
+packages, how many (`packages`, each listed in the browser and in JSON and YAML), or
+why the inventory could not be read (`packages_not_read`). `owatch software` does not
+list those packages. They close System
 with the support of the host's release (`system.support`): the release, then each phase
 of its support under the product's own name for it (`phases[].name`), which end it is
 where it is one of the three every release is dated by (`of`: `active`, `security`, the end

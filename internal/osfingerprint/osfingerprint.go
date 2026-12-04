@@ -230,13 +230,17 @@ type (
 	// userland, of the kernel it runs, and of the kernel installed for its
 	// next boot, which differ until a host whose kernel was updated reboots;
 	// whether the host is a jail, which sees no kernel of its own; or why
-	// they could not be read.
+	// they could not be read. Packages are the packages it is installed as
+	// on a host whose base system is installed as packages, read from the
+	// run's inventory, or why the inventory could not be read.
 	FreeBSDBase struct {
-		Userland        string `json:"userland,omitempty" yaml:"userland,omitempty"`
-		KernelRunning   string `json:"kernel_running,omitempty" yaml:"kernel_running,omitempty"`
-		KernelInstalled string `json:"kernel_installed,omitempty" yaml:"kernel_installed,omitempty"`
-		Jailed          bool   `json:"jailed,omitempty" yaml:"jailed,omitempty"`
-		NotRead         string `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+		Userland        string                       `json:"userland,omitempty" yaml:"userland,omitempty"`
+		KernelRunning   string                       `json:"kernel_running,omitempty" yaml:"kernel_running,omitempty"`
+		KernelInstalled string                       `json:"kernel_installed,omitempty" yaml:"kernel_installed,omitempty"`
+		Jailed          bool                         `json:"jailed,omitempty" yaml:"jailed,omitempty"`
+		NotRead         string                       `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+		Packages        []softwarelist.SoftwareEntry `json:"packages,omitempty" yaml:"packages,omitempty"`
+		PackagesNotRead string                       `json:"packages_not_read,omitempty" yaml:"packages_not_read,omitempty"`
 	}
 
 	// Repositories is the repositories APT installs binary packages from,
@@ -422,7 +426,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 	for _, key := range keys {
 		lines = append(lines, Line{key, v.AdditionalInfo[key]})
 	}
-	lines = append(lines, v.FreeBSD.Lines("Userland", "Kernel running", "Kernel installed", "FreeBSD base system")...)
+	lines = append(lines, v.FreeBSD.Lines("Userland", "Kernel running", "Kernel installed", "Base system packages", "FreeBSD base system")...)
 	lines = append(lines, v.Repositories.Lines("Package repository", "Package repositories")...)
 	lines = append(lines, v.ESU.Lines("Extended Security Updates")...)
 	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
@@ -577,18 +581,39 @@ func FreeBSDBaseOf(ctx context.Context, run func(ctx context.Context, name strin
 
 // Lines are b as a report of the system states it: the userland, the
 // running kernel, and the installed kernel, each on a line under its label,
-// the installed kernel as not seen in a jail; or one line under all saying
-// why they could not be read; none on a host that is not FreeBSD.
-func (b *FreeBSDBase) Lines(userland, running, installed, all string) []Line {
-	switch {
-	case b == nil:
+// the installed kernel as not seen in a jail, or one line under all saying
+// why they could not be read; then, under packages, how many packages the
+// base system is installed as, where it is installed as any, or why the
+// inventory could not be read; none on a host that is not FreeBSD.
+func (b *FreeBSDBase) Lines(userland, running, installed, packages, all string) []Line {
+	if b == nil {
 		return nil
-	case b.NotRead != "":
-		return []Line{{all, "not read: " + b.NotRead}}
 	}
 	lines := []Line{{userland, b.Userland}, {running, b.KernelRunning}, {installed, b.KernelInstalled}}
-	if b.Jailed {
+	switch {
+	case b.NotRead != "":
+		lines = []Line{{all, "not read: " + b.NotRead}}
+	case b.Jailed:
 		lines[2].Value = "not seen in a jail"
+	}
+	switch {
+	case b.PackagesNotRead != "":
+		lines = append(lines, Line{packages, "not read: " + b.PackagesNotRead})
+	case len(b.Packages) > 0:
+		lines = append(lines, Line{packages, strconv.Itoa(len(b.Packages))})
+	}
+	return lines
+}
+
+// PackageLines are b's packages, each as its name and version, as the
+// results browser lists them.
+func (b *FreeBSDBase) PackageLines() []string {
+	if b == nil {
+		return nil
+	}
+	lines := make([]string, len(b.Packages))
+	for i, p := range b.Packages {
+		lines[i] = p.Name + " " + p.Version
 	}
 	return lines
 }

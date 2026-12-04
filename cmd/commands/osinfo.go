@@ -38,7 +38,10 @@ On FreeBSD, the Userland, Kernel running, and Kernel installed lines state the
 release and patch level of each, as freebsd-version gives them. The installed
 kernel differs from the running one until a host whose kernel was updated
 reboots. A jail sees no kernel of its own, so there the installed kernel is
-stated as not seen. Where they cannot be read, one line says why.
+stated as not seen. Where they cannot be read, one line says why. On a host
+whose base system is installed as packages, a Base system packages line counts
+them, and the results browser and the JSON and YAML reports list each; owatch
+software does not list them.
 
 The system's lines close with the support of its release, from endoflife.date's
 record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,

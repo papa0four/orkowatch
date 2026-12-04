@@ -261,6 +261,10 @@ func moduleNote(modules []ModuleNote, name string) (string, bool) {
 	return "", false
 }
 
+// basePackagesField is the System tab's field of the packages FreeBSD's base
+// system is installed as, which lists each after their count.
+const basePackagesField = "base system packages"
+
 // systemTab is the host's fingerprint as one record, shown whole, with where
 // to find what the match vulns found in the system when it found anything
 // there. The tab states no finding of its own.
@@ -291,7 +295,10 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	for _, name := range extra {
 		add(name, system.AdditionalInfo[name])
 	}
-	for _, l := range system.FreeBSD.Lines("userland", "kernel running", "kernel installed", "freebsd base system") {
+	for _, l := range system.FreeBSD.Lines("userland", "kernel running", "kernel installed", basePackagesField, "freebsd base system") {
+		if l.Label == basePackagesField && system.FreeBSD.PackagesNotRead == "" {
+			l.Value = strings.Join(append([]string{l.Value}, system.FreeBSD.PackageLines()...), "\n")
+		}
 		add(l.Label, l.Value)
 	}
 	if lines := system.Repositories.Lines("package repository", "package repositories"); len(lines) > 0 {

@@ -87,3 +87,23 @@ func TestEntryIsNamedAsItsRecordsNameIt(t *testing.T) {
 		}
 	}
 }
+
+// A package pkg states was built from an origin under base/ is FreeBSD's
+// base system's, as each of FreeBSD 15.1's pkgbase packages was; a port, and
+// another manager's package, are not.
+func TestOfFreeBSDBase(t *testing.T) {
+	for _, tt := range []struct {
+		entry SoftwareEntry
+		base  bool
+	}{
+		{SoftwareEntry{Name: "FreeBSD-kernel-generic", Version: "15.1p8", Manager: ManagerPkg, Source: "base/FreeBSD-kernel-generic"}, true},
+		{SoftwareEntry{Name: "FreeBSD-runtime", Version: "15.1", Manager: ManagerPkg, Source: "base/FreeBSD-runtime"}, true},
+		{SoftwareEntry{Name: "pkg", Version: "2.4.2", Manager: ManagerPkg, Source: "ports-mgmt/pkg"}, false},
+		{SoftwareEntry{Name: "openssl", Version: "3.0.17", Manager: ManagerPkg, Source: "security/openssl"}, false},
+		{SoftwareEntry{Name: "base-files", Version: "12.4", Manager: ManagerDpkg, Source: "base/base-files"}, false},
+	} {
+		if got := tt.entry.OfFreeBSDBase(); got != tt.base {
+			t.Errorf("%s from %s of %s: base %v", tt.entry.Name, tt.entry.Source, tt.entry.Manager, got)
+		}
+	}
+}

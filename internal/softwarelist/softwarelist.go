@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 )
 
 // The package managers an entry can come from, as an entry names its own, and
@@ -65,6 +66,18 @@ func View(entries []SoftwareEntry) SoftwareView {
 		Count:    len(entries),
 		Packages: entries,
 	}
+}
+
+// freebsdBaseOrigin begins the origin pkg states for each package of
+// FreeBSD's base system, as base/FreeBSD-runtime, on a host whose base system
+// is installed as packages.
+const freebsdBaseOrigin = "base/"
+
+// OfFreeBSDBase reports whether e is a package of FreeBSD's base system: the
+// system's, which the OS fingerprint states, and no package of the
+// inventory.
+func (e SoftwareEntry) OfFreeBSDBase() bool {
+	return e.Manager == ManagerPkg && strings.HasPrefix(e.Source, freebsdBaseOrigin)
 }
 
 // Named is the name and version of e as its manager's records name it:

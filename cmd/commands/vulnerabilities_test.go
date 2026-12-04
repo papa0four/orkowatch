@@ -1000,11 +1000,13 @@ func statusesOf(v *vulnmatch.View) []string {
 
 // A run reads the host's inventory once: a read already made is what every
 // module is given, and is left as it was. A package of it that installs a
-// kernel is the system's: the system's kernel packages are those, or why the
-// inventory was not read, and the software module's inventory is the rest.
+// kernel, and one of FreeBSD's base system, is the system's: the system's
+// kernel packages and base packages are those, or why the inventory was not
+// read, and the software module's inventory is the rest.
 func TestRunReadsItsInventoryOnce(t *testing.T) {
 	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Kernel: "6.1.0-57-amd64"}
-	entries := append(installed("3.0.11-1"), kernel)
+	base := softwarelist.SoftwareEntry{Name: "FreeBSD-runtime", Version: "15.1p8", Manager: softwarelist.ManagerPkg, Source: "base/FreeBSD-runtime"}
+	entries := append(installed("3.0.11-1"), kernel, base)
 	result := &ScanResult{installed: inventoryRead{done: true, entries: slices.Clone(entries)}}
 	collectSoftware(context.Background(), nil, result)
 	if !slices.Equal(result.Software, installed("3.0.11-1")) || result.Modules[0] != inventoryModule(selection.NameSoftware) {
@@ -1016,10 +1018,16 @@ func TestRunReadsItsInventoryOnce(t *testing.T) {
 	if kernels := kernelsOf(context.Background(), &result.installed); kernels.NotRead != "" || !slices.Equal(kernels.Installed, []softwarelist.SoftwareEntry{kernel}) {
 		t.Errorf("the system's kernel packages are %+v", kernels)
 	}
+	if packages, notRead := basePackagesOf(context.Background(), &result.installed); notRead != "" || !slices.Equal(packages, []softwarelist.SoftwareEntry{base}) {
+		t.Errorf("the base system's packages are %+v, %q", packages, notRead)
+	}
 
 	failed := &ScanResult{installed: inventoryRead{done: true, err: errors.New("software enumeration failed: no package manager")}}
 	if kernels := kernelsOf(context.Background(), &failed.installed); kernels.NotRead != "software enumeration failed: no package manager" || len(kernels.Installed) != 0 {
 		t.Errorf("with the inventory not read the kernel packages are %+v", kernels)
+	}
+	if packages, notRead := basePackagesOf(context.Background(), &failed.installed); notRead != "software enumeration failed: no package manager" || packages != nil {
+		t.Errorf("with the inventory not read the base packages are %+v, %q", packages, notRead)
 	}
 	collectSoftware(context.Background(), nil, failed)
 	if failed.Modules[0].Result != finding.ResultError || failed.Software != nil {
@@ -1029,18 +1037,24 @@ func TestRunReadsItsInventoryOnce(t *testing.T) {
 
 // The OS fingerprint module reads the kernel packages from the run's
 // inventory on a Linux host, and nothing of them on any other, whose kernel no
-// package of the inventory installs; and it asks the run's datasets what they
+// package of the inventory installs; on FreeBSD it reads the packages the
+// base system is installed as, and on no other host; and it asks the run's datasets what they
 // state of the support of the host's release, which a store that holds none
 // answers with why nothing is stated.
 func TestOSModuleReadsKernelPackagesOnLinux(t *testing.T) {
 	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Kernel: "6.1.0-57-amd64"}
-	result := &ScanResult{installed: inventoryRead{done: true, entries: append(installed("3.0.11-1"), kernel)}}
+	base := softwarelist.SoftwareEntry{Name: "FreeBSD-runtime", Version: "15.1p8", Manager: softwarelist.ManagerPkg, Source: "base/FreeBSD-runtime"}
+	result := &ScanResult{installed: inventoryRead{done: true, entries: append(installed("3.0.11-1"), kernel, base)}}
 	collectOSInfo(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), result)
 	if result.OSInfo == nil {
 		t.Skipf("this host cannot be identified: %v", result.Errors)
 	}
 	if support := result.OSInfo.Support; support == nil || support.NotStated == "" || len(support.Phases) != 0 {
 		t.Errorf("with no dataset held the support of the release is %+v", support)
+	}
+	if freebsd := result.OSInfo.FreeBSD; (freebsd != nil) != (result.OSInfo.OS == osfingerprint.OSFreeBSD) ||
+		freebsd != nil && !slices.Equal(freebsd.Packages, []softwarelist.SoftwareEntry{base}) {
+		t.Errorf("on %s the module read the base system %+v", result.OSInfo.OS, freebsd)
 	}
 	kernels := result.OSInfo.Kernels
 	if result.OSInfo.OS != osfingerprint.OSLinux {

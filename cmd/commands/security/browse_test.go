@@ -472,3 +472,18 @@ func TestSystemTabStatesTheFreeBSDBase(t *testing.T) {
 		t.Errorf("a host that is not FreeBSD states %q", got)
 	}
 }
+
+// The System tab counts the packages a FreeBSD base system is installed as and
+// lists each, or says why they were not read.
+func TestSystemTabListsTheBasePackages(t *testing.T) {
+	base := &osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE",
+		Packages: []softwarelist.SoftwareEntry{{Name: "FreeBSD-kernel-generic", Version: "15.1", Manager: softwarelist.ManagerPkg, Source: "base/FreeBSD-kernel-generic"}}}
+	system := osfingerprint.SystemView{OS: "freebsd", Hostname: "host", PlatformVersion: "15.1-release", FreeBSD: base}
+	if got := field(systemTab(system, nil).Records[0], basePackagesField); got != "1\nFreeBSD-kernel-generic 15.1" {
+		t.Errorf("the System tab lists %q", got)
+	}
+	base.Packages, base.PackagesNotRead = nil, "pkg query: exit status 1"
+	if got := field(systemTab(system, nil).Records[0], basePackagesField); got != "not read: pkg query: exit status 1" {
+		t.Errorf("with the packages not read the System tab states %q", got)
+	}
+}

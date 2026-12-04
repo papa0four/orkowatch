@@ -449,7 +449,8 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 
 // collectOSInfo runs the OS fingerprint module and records how it ended in
 // result, whether the module returned or failed. On Linux it also reads the
-// run's inventory for the packages that install a kernel. It reads through
+// run's inventory for the packages that install a kernel, and on FreeBSD for
+// the packages its base system is installed as. It reads through
 // data what the run's datasets state of the support of the release.
 func collectOSInfo(ctx context.Context, data *held.Run, result *ScanResult) {
 	osInfo, err := osfingerprint.GetOSFingerprint()
@@ -460,6 +461,9 @@ func collectOSInfo(ctx context.Context, data *held.Run, result *ScanResult) {
 	}
 	if osInfo.OS == osfingerprint.OSLinux {
 		osInfo.Kernels = kernelsOf(ctx, &result.installed)
+	}
+	if osInfo.FreeBSD != nil {
+		osInfo.FreeBSD.Packages, osInfo.FreeBSD.PackagesNotRead = basePackagesOf(ctx, &result.installed)
 	}
 	osInfo.Support = data.Support(ctx, osInfo)
 	result.OSInfo = osInfo
@@ -491,10 +495,27 @@ func kernelsOf(ctx context.Context, installed *inventoryRead) *osfingerprint.Ker
 	return kernels
 }
 
+// basePackagesOf is the packages of the run's inventory that FreeBSD's base
+// system is installed as, or why the inventory could not be read, which does
+// not fail the fingerprint.
+func basePackagesOf(ctx context.Context, installed *inventoryRead) ([]softwarelist.SoftwareEntry, string) {
+	entries, err := installed.get(ctx)
+	if err != nil {
+		return nil, err.Error()
+	}
+	var base []softwarelist.SoftwareEntry
+	for _, e := range entries {
+		if e.OfFreeBSDBase() {
+			base = append(base, e)
+		}
+	}
+	return base, ""
+}
+
 // collectSoftware runs the software inventory module and records how it ended
-// in result, as collectOSInfo does. A package that installs a kernel is the
-// system's, which the OS fingerprint module states, and is no package of the
-// inventory. It reads no dataset: a run matches what its modules collected
+// in result, as collectOSInfo does. A package that installs a kernel, and one
+// of FreeBSD's base system, is the system's, which the OS fingerprint module
+// states, and is no package of the inventory. It reads no dataset: a run matches what its modules collected
 // once they have all run.
 func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
 	installed, err := result.installed.get(ctx)
@@ -505,7 +526,7 @@ func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
 	}
 	result.Software = make([]softwarelist.SoftwareEntry, 0, len(installed))
 	for _, e := range installed {
-		if e.Kernel == "" {
+		if e.Kernel == "" && !e.OfFreeBSDBase() {
 			result.Software = append(result.Software, e)
 		}
 	}
