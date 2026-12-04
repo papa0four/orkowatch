@@ -289,8 +289,8 @@ func TestMatched(t *testing.T) {
 
 // The dataset applies to Debian 9, 10, and 11 alone, naming each release by
 // its version and codename, and fetches the tracker and then Debian's last
-// source indexes of the release and its security suite, where Debian keeps
-// them; a host it does not apply to has no origin.
+// source indexes of the release and its security suite from Debian's archive
+// of releases past their support; a host it does not apply to has no origin.
 func TestApplies(t *testing.T) {
 	for version, want := range map[string]string{"9.13": "Debian 9 (stretch)", "10.13": "Debian 10 (buster)", "11.11": "Debian 11 (bullseye)", "12.13": "", "13.2": ""} {
 		host := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: version}
@@ -306,12 +306,12 @@ func TestApplies(t *testing.T) {
 	}
 	o := Tracker{}.Origin(bullseye)
 	wantFiles := []string{
-		"https://deb.debian.org/debian/dists/bullseye/main/source/Sources.gz",
-		"https://deb.debian.org/debian/dists/bullseye/contrib/source/Sources.gz",
-		"https://deb.debian.org/debian/dists/bullseye/non-free/source/Sources.gz",
-		"https://security.debian.org/debian-security/dists/bullseye-security/main/source/Sources.gz",
-		"https://security.debian.org/debian-security/dists/bullseye-security/contrib/source/Sources.gz",
-		"https://security.debian.org/debian-security/dists/bullseye-security/non-free/source/Sources.gz",
+		"https://archive.debian.org/debian/dists/bullseye/main/source/Sources.gz",
+		"https://archive.debian.org/debian/dists/bullseye/contrib/source/Sources.gz",
+		"https://archive.debian.org/debian/dists/bullseye/non-free/source/Sources.gz",
+		"https://archive.debian.org/debian-security/dists/bullseye-security/main/source/Sources.gz",
+		"https://archive.debian.org/debian-security/dists/bullseye-security/contrib/source/Sources.gz",
+		"https://archive.debian.org/debian-security/dists/bullseye-security/non-free/source/Sources.gz",
 	}
 	if o.URL != "https://deb.freexian.com/extended-lts/tracker/data/json" || !slices.Equal(o.Files, wantFiles) || o.License == "" || o.Attribution == "" {
 		t.Errorf("bullseye's origin %+v", o)

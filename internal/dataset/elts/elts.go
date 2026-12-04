@@ -38,12 +38,11 @@ const (
 	archive = "deb.freexian.com/extended-lts"
 	product = "Debian Extended LTS by Freexian"
 
-	// debianArchive and debianSecurity are where Debian keeps the last source
-	// indexes of a release it still serves and of its security suite, and
-	// archivedArchive and archivedSecurity those of a release it has moved
-	// to its archive.
-	debianArchive    = "https://deb.debian.org/debian/dists/"
-	debianSecurity   = "https://security.debian.org/debian-security/dists/"
+	// archivedArchive and archivedSecurity are where Debian's archive of
+	// releases past their support keeps a release's last source indexes and
+	// its security suite's, with the packages they name: bullseye-security's
+	// packages were there alone on 2026-12-04, and the indexes there the same
+	// as those Debian's other hosts still served.
 	archivedArchive  = "https://archive.debian.org/debian/dists/"
 	archivedSecurity = "https://archive.debian.org/debian-security/dists/"
 
@@ -104,7 +103,7 @@ type release struct{ version, codename, archive, security string }
 var releases = []release{
 	{"9", "stretch", archivedArchive + "stretch/", archivedSecurity + "stretch/updates/"},
 	{"10", "buster", archivedArchive + "buster/", archivedSecurity + "buster/updates/"},
-	{"11", "bullseye", debianArchive + "bullseye/", debianSecurity + "bullseye-security/"},
+	{"11", "bullseye", archivedArchive + "bullseye/", archivedSecurity + "bullseye-security/"},
 }
 
 // name is the release as what is kept and every report names it.
