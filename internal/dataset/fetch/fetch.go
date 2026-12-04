@@ -316,11 +316,11 @@ func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerpr
 }
 
 // locateTimeout is how long locating the data of origin may take:
-// sizeTimeout for every answer its places may need, in the order they are
-// tried, so a place led to its listing through several answers is not cut
-// short by a limit sized for one.
+// sizeTimeout for every answer its places and files may need, in the order
+// they are tried, so a place led to its listing through several answers is
+// not cut short by a limit sized for one.
 func locateTimeout(origin dataset.Origin) time.Duration {
-	answers := 0
+	answers := len(origin.Files)
 	for _, place := range origin.Places() {
 		answers++
 		pages := origin.PagesAt(place)
@@ -339,11 +339,15 @@ func locateTimeout(origin dataset.Origin) time.Duration {
 }
 
 // checkWays refuses an origin whose index, or whose pages at any of its
-// places, cannot be read as stated: an index with pages, and an index, pages,
+// places, cannot be read as stated: files beside any other way, an index
+// with pages, and an index, pages,
 // or a gate without what reading it needs, answers a lead may ask stated
 // without a lead or as fewer than none, and a place that may hold more than
 // the origin may serve.
 func checkWays(d dataset.Dataset, origin dataset.Origin) error {
+	if len(origin.Files) > 0 && (origin.Index != nil || origin.Pages != nil || len(origin.Elsewhere) > 0) {
+		return lasting("%s states files beside an index, pages, or a place elsewhere", d.ID())
+	}
 	if origin.Index != nil && (origin.Index.MaxBytes <= 0 || origin.Index.Locate == nil) {
 		return lasting("%s states an index without its limit and reader", d.ID())
 	}
@@ -371,6 +375,9 @@ func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 // standing.
 func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset.Origin, place dataset.Place) (src Source, err error) {
 	pages, limit := origin.PagesAt(place), place.Limit(d)
+	if len(origin.Files) > 0 {
+		return c.locateFiles(ctx, origin, place, limit)
+	}
 	method := http.MethodHead
 	if origin.Index != nil || pages != nil {
 		method = http.MethodGet
@@ -402,6 +409,31 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 	}
 	src.Standing = place.Standing
 	return src, err
+}
+
+// locateFiles locates the data of an origin with files at place, its own:
+// place's address and then each file, fetched in that order as pages are,
+// each asked its size first. The size is stated only when every answer
+// states its own, and is otherwise the most place may serve.
+func (c *Client) locateFiles(ctx context.Context, origin dataset.Origin, place dataset.Place, limit int64) (Source, error) {
+	addresses := append([]string{place.URL}, origin.Files...)
+	var size int64
+	stated := true
+	for _, address := range addresses {
+		resp, err := c.do(ctx, http.MethodHead, origin, address, "")
+		if err != nil {
+			return Source{}, err
+		}
+		if err := resp.Body.Close(); err != nil {
+			return Source{}, err
+		}
+		size += resp.ContentLength
+		stated = stated && resp.ContentLength >= 0
+	}
+	if !stated {
+		size = limit
+	}
+	return Source{Origin: origin, URL: place.URL, Standing: place.Standing, Size: size, Stated: stated, Limit: limit, Pages: addresses}, nil
 }
 
 // readLimited reads body, what place answered, refusing more than limit

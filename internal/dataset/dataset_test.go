@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -257,12 +258,18 @@ func TestOriginHosts(t *testing.T) {
 	if err != nil || len(hosts) != 2 || hosts[0] != "data.example" || hosts[1] != "cdn.example" {
 		t.Errorf("hosts %q, %v", hosts, err)
 	}
+	hosts, err = Origin{URL: "https://data.example/k", Files: []string{"https://Files.example/a", "https://data.example/b"}}.Hosts()
+	if err != nil || !slices.Equal(hosts, []string{"data.example", "files.example"}) {
+		t.Errorf("with files, hosts %q, %v", hosts, err)
+	}
 	for name, o := range map[string]Origin{
 		"plain HTTP":                {URL: "http://data.example/kev.json"},
 		"no address":                {},
 		"a redirect with path":      {URL: "https://data.example/k", RedirectHosts: []string{"cdn.example/x"}},
 		"a redirect with port":      {URL: "https://data.example/k", RedirectHosts: []string{"cdn.example:8443"}},
 		"an empty redirect":         {URL: "https://data.example/k", RedirectHosts: []string{""}},
+		"a file over HTTP":          {URL: "https://data.example/k", Files: []string{"http://files.example/f"}},
+		"an empty file":             {URL: "https://data.example/k", Files: []string{""}},
 		"elsewhere over HTTP":       {URL: "https://data.example/k", Elsewhere: []Place{{URL: "http://archive.example/k"}}},
 		"elsewhere empty":           {URL: "https://data.example/k", Elsewhere: []Place{{}}},
 		"a standing with an escape": {URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://archive.example/k", Standing: "archived\x1b[2J"}}},
@@ -309,11 +316,13 @@ func TestTermsAtAPlace(t *testing.T) {
 	}
 }
 
-// An origin allows an HTTPS address on one of its hosts, in any case and on
-// any port, and no other.
+// An origin allows an HTTPS address on one of its hosts, its files' among
+// them, in any case and on any port, and no other.
 func TestOriginAllows(t *testing.T) {
-	o := Origin{URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://archive.example/k"}}, RedirectHosts: []string{"cdn.example"}}
+	o := Origin{URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://archive.example/k"}}, Files: []string{"https://Files.example/f"},
+		RedirectHosts: []string{"cdn.example"}}
 	for address, allowed := range map[string]bool{
+		"https://files.example/other":  true,
 		"https://cdn.example/x":        true,
 		"https://CDN.Example/x":        true,
 		"https://cdn.example:8443/x":   true,
