@@ -586,6 +586,29 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 	}
 }
 
+// A Debian release past Debian's LTS is matched against Debian's own data
+// and Freexian's Extended LTS tracker beside it, which one matcher judges
+// together; a release Debian still covers is matched against Debian's alone.
+func TestFreexianBesideDebian(t *testing.T) {
+	m := hostMatching()
+	for version, want := range map[string][]string{
+		"9.13":  {"osv-debian", "freexian-elts"},
+		"10.13": {"osv-debian", "freexian-elts"},
+		"11.11": {"osv-debian", "freexian-elts"},
+		"12.15": {"osv-debian"},
+	} {
+		host := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: version}
+		sources, notDone := m.recordSources(host)
+		var ids []string
+		for _, s := range sources {
+			ids = append(ids, s.ID())
+		}
+		if notDone != nil || !slices.Equal(ids, want) {
+			t.Errorf("Debian %s is matched against %v, %+v; want %v", version, ids, notDone, want)
+		}
+	}
+}
+
 // Every dataset matching reads is one owatch knows, and owatch lists what it
 // knows in name order, the order status shows them in.
 func TestKnownHoldsWhatIsMatched(t *testing.T) {

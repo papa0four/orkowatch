@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/elts"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
@@ -89,16 +90,17 @@ func Known() []dataset.Dataset {
 
 // Matched lists the datasets installed packages are matched against, of
 // which a host reads those that apply to it, the first the one its match is
-// of: OSV's for each distribution it covers, Fedora's updates and then its
-// tracking bugs, Microsoft's Security Update Guide on Windows, and VuXML on
-// FreeBSD. Each is a Source, so a dataset that
+// of: OSV's for each distribution it covers, then Freexian's Extended LTS
+// tracker beside Debian's for a release past Debian's LTS, Fedora's updates
+// and then its tracking bugs, Microsoft's Security Update Guide on Windows,
+// and VuXML on FreeBSD. Each is a Source, so a dataset that
 // does not give all of what matching reads does not build.
 func Matched() []Source {
 	var sources []Source
 	for _, d := range osv.Datasets() {
 		sources = append(sources, d)
 	}
-	return append(sources, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, vuxml.Document{})
+	return append(sources, elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, vuxml.Document{})
 }
 
 // Datasets is sources as the datasets they are, for what reads or installs

@@ -70,6 +70,8 @@ func TestKnownGive(t *testing.T) {
 			want = "exploit prediction"
 		case "fedora-tracking-bugs":
 			want = "the open tracking bugs of the installed packages"
+		case "freexian-elts":
+			want = "the vulnerabilities Freexian's Extended LTS tracker records of the installed packages"
 		case "msrc-windows":
 			want = "matching of the host's Windows build"
 		case "lifecycle":

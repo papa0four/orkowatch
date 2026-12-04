@@ -691,6 +691,7 @@ gives for it:
 | `epss` | FIRST's daily Exploit Prediction Scoring System scores | `epss.empiricalsecurity.com` | Every host | None stated |
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
+| `freexian-elts` | Freexian's Extended LTS security tracker, read with Debian's last source indexes of the host's release and its security suite | `deb.freexian.com`, `deb.debian.org`, `security.debian.org`, `archive.debian.org` | Debian 9, 10, and 11 hosts | None stated |
 | `kev` | CISA's Known Exploited Vulnerabilities catalog | `www.cisa.gov` | Every host | CC0 1.0 |
 | `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
 | `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
@@ -739,6 +740,24 @@ the tracker no longer covers, as Debian 11 since it left Debian LTS on
 2026-08-31, has the advisories alone, its DSAs and DLAs, each with its fix, so
 a vulnerability no advisory fixed is not listed, and `status` and every report
 say so.
+
+Debian 9, 10, and 11, past Debian LTS, are also matched against Freexian's
+Extended LTS security tracker (`freexian-elts`), which covers them "albeit only
+on the subset of packages used by the customers of this service", in
+Freexian's words. Its data, 147 MB on 2026-12-04 and in the form of Debian's
+own tracker's, is fetched with Debian's last source indexes of the release and
+its security suite, and the issues of the host's release alone are kept. A fix
+above every version Debian's archive holds of its package is one only
+Freexian's archive gives: it is published for Debian Extended LTS by Freexian
+and needs a subscription, unless the host's package repositories name
+`deb.freexian.com/extended-lts` for its release, where they carry it. Each
+issue is named as the tracker names it, a CVE or a `TEMP-` name for an issue
+with no CVE, with the tracker's page of it, so it can be confirmed there. An
+issue the tracker has not decided is unfixed and marked `undetermined`, and its
+`end-of-life` and `unimportant` marks are kept, each named as the tracker's;
+Freexian states no meaning for them. The tracker's data states no date, so it
+is dated by when it was fetched, and the support of the release states where
+its Extended LTS ends.
 
 openSUSE's and SUSE Linux Enterprise's records are SUSE's published update
 advisories, read from SUSE's own archive of them as OSV records,
