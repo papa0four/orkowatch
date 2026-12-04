@@ -91,13 +91,15 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 }
 
 // statusOptions are the statuses the tab filters by: those every match has,
-// and a fix that needs a subscription, a fix whose terms are not stated, an
-// open tracking bug, or a fix with no version stated when the match holds
-// one, which only some sources give.
+// and a fix that needs a subscription, a fix whose terms are not stated, a
+// fix not released for the host's edition, an open tracking bug, or a fix
+// with no version stated when the match holds one, which only some sources
+// give.
 func statusOptions(v vulnmatch.View) []string {
 	options := []string{tui.All, vulnmatch.StatusFixAvailable}
 	options = withHeld(options, v.Counts.FixSubscription, vulnmatch.StatusFixSubscription)
 	options = withHeld(options, v.Counts.FixUnstated, vulnmatch.StatusFixUnstated)
+	options = withHeld(options, v.Counts.FixNotReleased, vulnmatch.StatusFixNotReleased)
 	options = append(options, vulnmatch.StatusUnfixed)
 	options = withHeld(options, v.Counts.Tracked, vulnmatch.StatusTracked)
 	options = withHeld(options, v.Counts.Unversioned, vulnmatch.StatusUnversioned)
@@ -119,6 +121,7 @@ func withHeld(options []string, count int, status string) []string {
 var fixSpans = map[string]string{
 	vulnmatch.StatusFixSubscription: ", needs a subscription",
 	vulnmatch.StatusFixUnstated:     ", terms not stated",
+	vulnmatch.StatusFixNotReleased:  ", not released for this edition",
 }
 
 // useText names the dataset a match was marked or scored from and its

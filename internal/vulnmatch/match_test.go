@@ -567,13 +567,14 @@ func TestFixNotCarriedText(t *testing.T) {
 		t.Errorf("Summary() = %q, want %q", got, want)
 	}
 	v.Packages = v.Packages[:1]
-	v.Packages[0].Vulnerabilities = append(v.Packages[0].Vulnerabilities, fix("CVE-2026-86", StatusFixUnstated, "6.6", live))
+	v.Packages[0].Vulnerabilities = append(v.Packages[0].Vulnerabilities, fix("CVE-2026-86", StatusFixUnstated, "6.6", live),
+		fix("CVE-2026-88", StatusFixNotReleased, "6.7", ProductFix{Product: "Another edition", Fixed: []string{"6.7"}, Needs: needsNotReleased}))
 	v.count()
 	b.Reset()
 	if err := WriteText(&b, v); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(b.String(), "Fix needs a subscription") || strings.Contains(b.String(), "Fix whose terms") {
+	if strings.Contains(b.String(), "Fix needs a subscription") || strings.Contains(b.String(), "Fix whose terms") || strings.Contains(b.String(), "Fix not released") {
 		t.Errorf("a kernel not running alone gives a heading:\n%s", b.String())
 	}
 }
@@ -594,6 +595,7 @@ func TestFixByTerms(t *testing.T) {
 	pro := affected("Pro", "1.2-1", vulnrecord.Subscription, "Available with Ubuntu Pro: https://ubuntu.com/pro")
 	eus := affected("EUS", "1.1-1", vulnrecord.Subscription, "")
 	live := affected("Live Patching", "1.0-5", vulnrecord.Unstated, "")
+	edition := affected("Another edition", "1.3-1", vulnrecord.NotReleased, "")
 	rec := func(id string, a ...vulnrecord.Affected) vulnrecord.Record {
 		r := record(id, []string{"CVE-2026-70"}, "openssl")
 		r.Affected = a
@@ -619,6 +621,11 @@ func TestFixByTerms(t *testing.T) {
 			Counts{Packages: 1, FixSubscription: 1, PackagesWithFixSubscription: 1}, nil},
 		{"unstated alone", []vulnrecord.Record{rec("C", live)}, StatusFixUnstated, "1.0-5",
 			Counts{Packages: 1, FixUnstated: 1, PackagesWithFixUnstated: 1}, nil},
+		{"unstated beside not released", []vulnrecord.Record{rec("E", edition, live)}, StatusFixUnstated, "1.0-5",
+			Counts{Packages: 1, FixUnstated: 1, PackagesWithFixUnstated: 1}, nil},
+		{"not released alone", []vulnrecord.Record{rec("F", edition)}, StatusFixNotReleased, "1.3-1",
+			Counts{Packages: 1, FixNotReleased: 1, PackagesWithFixNotReleased: 1},
+			[]ProductFix{{Product: "Another edition", Fixed: []string{"1.3-1"}, Needs: "not released for this edition"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			v := matched(t, "rpm", installed, tt.records...)
@@ -640,6 +647,55 @@ func TestFixByTerms(t *testing.T) {
 	cleared := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.1-1", Manager: "rpm"}}, rec("D", carried, eus))
 	if len(cleared.Packages) != 0 {
 		t.Errorf("a subscription's fix installed: %+v", cleared.Packages)
+	}
+	if past := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.3-1", Manager: "rpm"}}, rec("G", edition)); len(past.Packages) != 0 {
+		t.Errorf("a fix not released for this edition, installed: %+v", past.Packages)
+	}
+}
+
+// A product whose fix is not released for the host's edition is named after
+// those whose fix the host can get, the release's own, then a subscription's,
+// whatever order the records give them in.
+func TestNotReleasedNamedLast(t *testing.T) {
+	found := Vulnerability{Status: StatusFixAvailable, Fixed: "1.3-1", Advisories: []Advisory{{ID: "R", Fixed: []string{"1.3-1"}, Products: []ProductFix{
+		{Product: "Another edition", Fixed: []string{"1.3-1"}, Needs: needsNotReleased},
+		{Product: "EUS", Fixed: []string{"1.3-1"}, Needs: needsSubscription},
+		{Product: "Own", Fixed: []string{"1.3-1"}},
+	}}}}
+	want := []string{"Own", "EUS (a subscription)", "Another edition (not released for this edition)"}
+	if got := found.FixedFor(); !slices.Equal(got, want) {
+		t.Errorf("the fix is published for %q, want %q", got, want)
+	}
+}
+
+// A fix not released for the host's edition is counted by package under its
+// own heading, with nothing after the count since nothing gives it to the
+// host, and in the counts line, the summary, and the JSON.
+func TestFixNotReleasedText(t *testing.T) {
+	r := record("KB1", []string{"CVE-2026-71"}, "openssl")
+	r.Affected = []vulnrecord.Affected{{Package: "openssl", Ecosystem: "Another edition", ByProduct: true, Terms: vulnrecord.NotReleased,
+		Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", "1.3-1")}}}
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}, r)
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"1 with a fix not released for this edition in 1 package",
+		"\nFix not released for this edition, by package:\n  openssl 1.0-1: 1\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, b.String())
+		}
+	}
+	if got := v.Summary(); !strings.Contains(got, "1 with a fix not released for this edition") {
+		t.Errorf("the summary is %q", got)
+	}
+	if got := v.Packages[0].Vulnerabilities[0].FixText(); got != "fixed in 1.3-1 for Another edition (not released for this edition)" {
+		t.Errorf("the fix reads %q", got)
+	}
+	if asJSON, err := json.Marshal(v); err != nil || !strings.Contains(string(asJSON), `"fix_not_released":1,"packages_with_fix_not_released":1`) {
+		t.Errorf("JSON %s, %v", asJSON, err)
 	}
 }
 

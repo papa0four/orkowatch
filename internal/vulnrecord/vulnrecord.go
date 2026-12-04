@@ -140,6 +140,12 @@ const (
 	// Unstated is a fix published for a product whose vendor does not
 	// state what it takes.
 	Unstated
+
+	// NotReleased is a fix published only for editions or products the
+	// host is not, which its own updates never give it, as Microsoft goes on
+	// publishing fixes of a Windows 11 version for Enterprise and Education
+	// after Home and Pro's servicing of it ends.
+	NotReleased
 )
 
 // Combining is how the records of one source that name one vulnerability
