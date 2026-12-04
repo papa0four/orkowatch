@@ -34,6 +34,12 @@ elevation; or that none is, or why it could not be read. Microsoft gives no
 way to read a consumer's enrollment but the Settings page, so one may not show
 here.
 
+On FreeBSD, the Userland, Kernel running, and Kernel installed lines state the
+release and patch level of each, as freebsd-version gives them. The installed
+kernel differs from the running one until a host whose kernel was updated
+reboots. A jail sees no kernel of its own, so there the installed kernel is
+stated as not seen. Where they cannot be read, one line says why.
+
 The system's lines close with the support of its release, from endoflife.date's
 record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,
 Red Hat Enterprise Linux, and Ubuntu, the distribution's own record

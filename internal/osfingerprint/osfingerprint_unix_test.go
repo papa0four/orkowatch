@@ -99,3 +99,24 @@ func TestFingerprintAsksAPT(t *testing.T) {
 		t.Log("APT states no repository on this host")
 	}
 }
+
+// The fingerprint reads the base system on FreeBSD alone, where it is read
+// whole and the running kernel is the release uname -r gives, which
+// gopsutil lowercases.
+func TestFingerprintReadsFreeBSDBase(t *testing.T) {
+	host, err := GetOSFingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (host.FreeBSD != nil) != (runtime.GOOS == OSFreeBSD) {
+		t.Fatalf("on %s the base system is %+v", runtime.GOOS, host.FreeBSD)
+	}
+	if host.FreeBSD == nil {
+		return
+	}
+	b := host.FreeBSD
+	if b.NotRead != "" || b.Userland == "" || !strings.EqualFold(b.KernelRunning, host.PlatformVersion) || b.KernelInstalled == "" && !b.Jailed {
+		t.Errorf("the base system reads %+v beside the platform version %q", b, host.PlatformVersion)
+	}
+	t.Logf("base system %+v", b)
+}

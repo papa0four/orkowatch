@@ -176,7 +176,11 @@ whose data `apt-get update` has fetched, as `apt-get indextargets` states it
 holds the data of none, or why APT could not be asked (`not_read`). On Windows 10
 version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
-is, or why it could not be read (`not_read`). They close System
+is, or why it could not be read (`not_read`). On FreeBSD they state the release and
+patch level of the installed userland, the running kernel, and the installed kernel, as
+`freebsd-version` gives them (`system.freebsd_base`: `userland`, `kernel_running`,
+`kernel_installed`, and `jailed` in a jail, where the installed kernel is not seen), or
+why they could not be read (`not_read`). They close System
 with the support of the host's release (`system.support`): the release, then each phase
 of its support under the product's own name for it (`phases[].name`), which end it is
 where it is one of the three every release is dated by (`of`: `active`, `security`, the end

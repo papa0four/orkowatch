@@ -291,6 +291,9 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	for _, name := range extra {
 		add(name, system.AdditionalInfo[name])
 	}
+	for _, l := range system.FreeBSD.Lines("userland", "kernel running", "kernel installed", "freebsd base system") {
+		add(l.Label, l.Value)
+	}
 	if lines := system.Repositories.Lines("package repository", "package repositories"); len(lines) > 0 {
 		values := make([]string, len(lines))
 		for i, l := range lines {

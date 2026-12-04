@@ -455,3 +455,20 @@ func TestSystemTabStatesTheESULicense(t *testing.T) {
 		t.Errorf("a host the program does not cover states %q", got)
 	}
 }
+
+// The System tab states the FreeBSD base system as the text does, and
+// nothing on another host.
+func TestSystemTabStatesTheFreeBSDBase(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "freebsd", Hostname: "host", PlatformVersion: "15.1-release",
+		FreeBSD: &osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE-p8", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE-p8"}}
+	record := systemTab(system, nil).Records[0]
+	for label, want := range map[string]string{"userland": "15.1-RELEASE-p8", "kernel running": "15.1-RELEASE", "kernel installed": "15.1-RELEASE-p8"} {
+		if got := field(record, label); got != want {
+			t.Errorf("the System tab states %s %q, want %q", label, got, want)
+		}
+	}
+	system.FreeBSD = nil
+	if got := field(systemTab(system, nil).Records[0], "userland"); got != "" {
+		t.Errorf("a host that is not FreeBSD states %q", got)
+	}
+}
