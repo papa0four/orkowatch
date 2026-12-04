@@ -898,8 +898,15 @@ published after it and above every one published by then, since each update hold
 every one before it; below that build, its CVEs read no fixed version stated. Each
 update is dated by the day most of the CVEs it fixes were published, since Microsoft
 revises old CVEs to name newer updates and writes one day's times in zones hours
-apart. Microsoft states no license for the data; owatch keeps facts of each
-vulnerability alone.
+apart. Each fix is judged by the end of the release's security support, as the
+support of the release states it (`phases[].of` `security`): a CVE first released
+after that end is fixed by Extended Security Updates where an `extended` phase
+follows, which the host's own updates carry when its license is for the year the
+CVE was released in (`system.esu_license.licensed`) and which need a license
+otherwise; after that phase, or where none follows, as on Windows 11 Home and Pro,
+its fix is not released for this edition. Where the support is not stated, fixes
+are not judged so, and the note says why. Microsoft states no license for the data;
+owatch keeps facts of each vulnerability alone.
 
 When the guide's address answers that it is gone, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked

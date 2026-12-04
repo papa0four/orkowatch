@@ -56,7 +56,14 @@ refresh fetches. On ` + render.List(coveredKernels) + `
 it is every kernel an installed package holds, the running one and those
 installed beside it, named as the distribution's records name the kernel, and
 on ` + render.List(coveredBuilds) + ` the build, against Microsoft's Security Update Guide or its monthly
-CVRF documents. The report gains a Vulnerabilities section, and the system's
+CVRF documents. A Windows fix is judged by the end of the release's security
+support, as its support states it: a CVE first released after that end is
+fixed by Extended Security Updates where an extended phase follows, which the
+host's own updates carry when its license is for the year the CVE was
+released in and which need a license otherwise; after that phase, or where
+none follows, as on Windows 11 Home and Pro, its fix is not released for this
+edition. Where the support is not stated, fixes are not judged so, and the
+dataset's note says why. The report gains a Vulnerabilities section, and the system's
 own lines say only where to find it when something was found there. A kernel
 installed and not running is counted on one line of the text and listed in
 full in the results browser and the JSON and YAML reports. A running kernel no

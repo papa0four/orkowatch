@@ -655,12 +655,13 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	var newest, newestPublished time.Time
 	named, unnamed, ratedApart := map[string]bool{}, 0, 0
 	later := cumulative{days: map[string]map[string]int{}, builds: map[string]string{}}
+	serviced := servicingOf(host, head.Product)
 	for i := range head.Records {
 		var k kept
 		if err := dec.Decode(&k); err != nil {
 			return dataset.Facts{}, stored.Err(fmt.Errorf("vulnerability %d of %d cannot be read: %w", i+1, head.Records, err))
 		}
-		recs, published, modified, err := k.records(host.Platform, release, p.base, nil)
+		recs, published, modified, err := k.records(host.Platform, release, p.base, nil, serviced)
 		if err != nil {
 			return dataset.Facts{}, fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
 		}
@@ -685,10 +686,102 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
-	if err := later.give(each, host.Platform, release, p.base); err != nil {
+	if err := later.give(each, host.Platform, release, p.base, serviced); err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Date: newest, NewestPublished: newestPublished, Version: release, Note: head.note(unnamed, ratedApart)}, nil
+	return dataset.Facts{Date: newest, NewestPublished: newestPublished, Version: release, Note: head.note(unnamed, ratedApart) + serviced.note()}, nil
+}
+
+// The product and the needs of a fix Microsoft releases to the Extended
+// Security Updates program alone.
+const (
+	extendedProduct = "Extended Security Updates"
+	extendedNeeds   = "valid license for the Extended Security Updates is required"
+)
+
+// servicing is when the host's release stops getting the fixes Microsoft
+// releases, as the support of the release states its phases: the name and
+// the last day of the phase whose end ends its updates for every host, and
+// whether that day has passed; the last day of the extended phase after it,
+// where there is one; the years of Extended Security Updates the host's
+// license is read for; and the product the guide names, which goes on
+// getting fixes the release no longer does. A host whose support states no
+// such day is not judged, and unjudged says why.
+type servicing struct {
+	name, security, extended string
+	ended                    bool
+	license                  *osfingerprint.ESULicense
+	product, unjudged        string
+}
+
+// servicingOf is the servicing of host's release, the guide naming it product.
+func servicingOf(host *osfingerprint.OSInfo, product string) servicing {
+	s := servicing{license: host.ESU, product: product}
+	switch {
+	case host.Support == nil:
+		s.unjudged = "the support of its release was not read"
+		return s
+	case host.Support.NotStated != "":
+		s.unjudged = "the support of its release is not stated: " + host.Support.NotStated
+		return s
+	}
+	for _, p := range host.Support.Phases {
+		switch p.Of {
+		case osfingerprint.PhaseSecurity:
+			s.name, s.security, s.ended = p.Name, p.Ends, p.Ended
+		case osfingerprint.PhaseExtended:
+			s.extended = p.Ends
+		}
+	}
+	if _, err := time.Parse(time.DateOnly, s.security); err != nil {
+		return servicing{unjudged: "the support of its release states no day its security support ends"}
+	}
+	if _, err := time.Parse(time.DateOnly, s.extended); s.extended != "" && err != nil {
+		return servicing{unjudged: "the support of its release states no day its extended support ends"}
+	}
+	return s
+}
+
+// judge sets what a's fix of a vulnerability first released at published
+// takes: the release's own fix to the end of its security support; after
+// it, Extended Security Updates', which the host's own updates carry when
+// its license is for the year the fix was released in, to that phase's end;
+// and a fix not released for the host's edition, published for the product
+// the guide names, after both.
+func (s servicing) judge(a *vulnrecord.Affected, published time.Time) {
+	day := published.Format(time.DateOnly)
+	switch {
+	case s.security == "" || day <= s.security:
+	case day <= s.extended:
+		a.Ecosystem, a.ByProduct, a.Needs = extendedProduct, true, extendedNeeds
+		if !s.licensed(day) {
+			a.Terms = vulnrecord.Subscription
+		}
+	default:
+		a.Ecosystem, a.ByProduct, a.Terms = s.product, true, vulnrecord.NotReleased
+	}
+}
+
+// licensed reports whether the host's license is for the year of Extended
+// Security Updates day falls in.
+func (s servicing) licensed(day string) bool {
+	at := slices.IndexFunc(osfingerprint.ESUYears, func(y osfingerprint.ESUYear) bool { return day <= y.Ends })
+	return at >= 0 && s.license != nil && slices.Contains(s.license.Licensed, osfingerprint.ESUYears[at].Year)
+}
+
+// note is what of the fixes s judged a note states: those released after the
+// security support ended and what they take, or why they were not judged.
+func (s servicing) note() string {
+	switch {
+	case s.unjudged != "":
+		return "; fixes not judged against the end of its servicing, " + s.unjudged
+	case !s.ended:
+		return ""
+	case s.extended != "":
+		return fmt.Sprintf("; fixes released after its %s ended on %s need Extended Security Updates, to %s; those after are not released for this edition",
+			s.name, s.security, s.extended)
+	}
+	return fmt.Sprintf("; fixes released after its %s ended on %s are not released for this edition, which has no Extended Security Updates", s.name, s.security)
 }
 
 // give gives each of records to each, when there is one to give them to.
@@ -830,8 +923,8 @@ func (c *cumulative) bar(kb string, dated map[string]string) (string, error) {
 }
 
 // give gives each the records of every vulnerability held back, each update
-// with no build bounded by its bar.
-func (c *cumulative) give(each func(vulnrecord.Record) error, system, release, base string) error {
+// with no build bounded by its bar, judged by serviced.
+func (c *cumulative) give(each func(vulnrecord.Record) error, system, release, base string, serviced servicing) error {
 	dated := c.dated()
 	for _, k := range c.held {
 		bars := map[string]string{}
@@ -845,7 +938,7 @@ func (c *cumulative) give(each func(vulnrecord.Record) error, system, release, b
 			}
 			bars[f.KB] = bar
 		}
-		recs, _, _, err := k.records(system, release, base, bars)
+		recs, _, _, err := k.records(system, release, base, bars, serviced)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
 		}
@@ -906,7 +999,8 @@ func openKept(data io.Reader, release string) (*dataset.Gzipped, *json.Decoder, 
 // reaches any one of them is cleared by it, as FixClears settles; with none,
 // each update is a fix named with no version, below the build bars names for
 // its KB when there is one. A vulnerability the guide names no update for gives none.
-func (k kept) records(system, release, base string, bars map[string]string) ([]vulnrecord.Record, time.Time, time.Time, error) {
+// Each fix is judged by serviced by when the vulnerability was first released.
+func (k kept) records(system, release, base string, bars map[string]string, serviced servicing) ([]vulnrecord.Record, time.Time, time.Time, error) {
 	published, modified, err := k.valid()
 	if err != nil {
 		return nil, time.Time{}, time.Time{}, err
@@ -932,11 +1026,13 @@ func (k kept) records(system, release, base string, bars map[string]string) ([]v
 				bounds = append(bounds, vulnrecord.Bound{Kind: vulnrecord.Before, Version: bar})
 			}
 			rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release, Ranges: [][]vulnrecord.Bound{bounds}}}
+			serviced.judge(&rec.Affected[0], published)
 			unversioned = append(unversioned, rec)
 			continue
 		}
 		rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release,
 			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: f.Build}}}}}
+		serviced.judge(&rec.Affected[0], published)
 		ordinary = append(ordinary, rec)
 	}
 	if len(ordinary) > 0 {
