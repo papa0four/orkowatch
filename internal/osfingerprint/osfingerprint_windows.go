@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"runtime"
 	"strconv"
+	"strings"
 
+	"github.com/yusufpapurcu/wmi"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
@@ -47,7 +49,8 @@ type values interface {
 
 // platformDetails reads the host's machine, the Windows version to its update
 // revision, which Microsoft's fixed builds are ordered by, and the release,
-// edition, and installation type, which gopsutil does not read.
+// edition, and installation type, which gopsutil does not read, and on
+// Windows 10 version 22H2 the license of each year of its ESU program.
 func platformDetails(o *OSInfo, _ string) error {
 	arch, err := nativeArchitecture()
 	if err != nil {
@@ -60,7 +63,50 @@ func platformDetails(o *OSInfo, _ string) error {
 		return fmt.Errorf("osfingerprint: open %s: %w", currentVersionKey, err)
 	}
 	defer key.Close() //nolint:errcheck // read-only registry handle; close error does not affect the fingerprint
-	return readWindows(key, windows.RtlGetVersion(), o)
+	if err := readWindows(key, windows.RtlGetVersion(), o); err != nil {
+		return err
+	}
+	if esuCovered(o) {
+		o.ESU = ESULicenseOf(licenseStatus)
+	}
+	return nil
+}
+
+// firstWindows11Build is the first build of Windows 11, whose versions have no ESU.
+const firstWindows11Build = 22000
+
+// esuCovered reports whether o is Windows 10 version 22H2, as its version and
+// its own DisplayVersion state, the version Microsoft states the Windows 10
+// ESU program covers.
+func esuCovered(o *OSInfo) bool {
+	parts := strings.Split(o.PlatformVersion, ".")
+	if len(parts) < 3 || parts[0] != "10" || parts[1] != "0" {
+		return false
+	}
+	build, err := strconv.Atoi(parts[2])
+	return err == nil && build < firstWindows11Build && o.AdditionalInfo["DisplayVersion"] == "22H2"
+}
+
+// softwareLicensingProduct is a product of Windows' licensing as WMI gives
+// it, the class slmgr.vbs reads.
+type softwareLicensingProduct struct {
+	ID            string
+	LicenseStatus uint32
+}
+
+// licenseStatus is the licensing status of the product of activationID, one
+// of ESUYears' fixed identifiers, and whether the host holds it, read from
+// WMI without elevation and without changing anything.
+func licenseStatus(activationID string) (uint32, bool, error) {
+	var got []softwareLicensingProduct
+	query := "SELECT ID, LicenseStatus FROM SoftwareLicensingProduct WHERE ID='" + activationID + "'"
+	if err := wmi.Query(query, &got); err != nil {
+		return 0, false, fmt.Errorf("osfingerprint: the license of %s: %w", activationID, err)
+	}
+	if len(got) == 0 {
+		return 0, false, nil
+	}
+	return got[0].LicenseStatus, true, nil
 }
 
 // readWindows sets o's version from version and the update revision key

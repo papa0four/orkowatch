@@ -84,6 +84,8 @@ func TestFixNotCarriedShown(t *testing.T) {
 			vulnmatch.Counts{FixSubscription: 1}},
 		{vulnmatch.StatusFixUnstated, "terms not stated by its vendor", "fix 3.0.2-2, terms not stated", "1 with terms not stated",
 			vulnmatch.Counts{FixUnstated: 1}},
+		{vulnmatch.StatusFixNotReleased, "not released for this edition", "fix 3.0.2-2, not released for this edition", "1 not released for this edition",
+			vulnmatch.Counts{FixNotReleased: 1}},
 	} {
 		t.Run(tt.status, func(t *testing.T) {
 			v := notCarriedView(tt.status, tt.needs, tt.counts)

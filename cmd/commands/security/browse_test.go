@@ -442,3 +442,16 @@ func TestSystemTabStatesThePackageRepositories(t *testing.T) {
 		t.Errorf("with no APT, the System tab states %q", got)
 	}
 }
+
+// The System tab states the host's ESU license as the text does, and nothing
+// on a host the program does not cover.
+func TestSystemTabStatesTheESULicense(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "windows", Hostname: "host", PlatformVersion: "10.0.19045.6456", ESU: &osfingerprint.ESULicense{Licensed: []int{2}}}
+	if got := field(systemTab(system, nil).Records[0], "extended security updates"); got != "licensed for year 2" {
+		t.Errorf("the System tab states %q", got)
+	}
+	system.ESU = nil
+	if got := field(systemTab(system, nil).Records[0], "extended security updates"); got != "" {
+		t.Errorf("a host the program does not cover states %q", got)
+	}
+}

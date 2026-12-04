@@ -393,3 +393,37 @@ func TestRefreshStatesTheSupportOfTheReleaseAgain(t *testing.T) {
 		t.Error("the report as read was changed")
 	}
 }
+
+// A saved report matched again gives every dataset it reads the system the
+// report names, with the support of its release stated again, and not the
+// host matching it: what a dataset reads of the system, as its repositories
+// or its license, is the report's.
+func TestSavedRefreshGivesTheDatasetsTheReportsSystem(t *testing.T) {
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	var judged []*osfingerprint.OSInfo
+	sources := []held.Source{
+		noting{testRecords{datasettest.Dataset{Name: "records", Applies: true}}, &judged},
+		noting{testRecords{datasettest.Dataset{Name: "records-also", Applies: true}}, &judged},
+	}
+	for _, name := range []string{"records", "records-also"} {
+		datasettest.Put(t, s.Root(), datasettest.Dataset{Name: name}, datasettest.Content, dataNow.Add(-time.Hour), nil)
+	}
+	this := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "this",
+		Repositories: &osfingerprint.Repositories{NotRead: "this host's"}}
+	m := inventoryMatching{host: func() (*osfingerprint.OSInfo, error) { return this, nil }, matched: sources, coverage: "Debian"}
+	taken := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "taken",
+		Repositories: &osfingerprint.Repositories{NotRead: "the report's"}, Support: &osfingerprint.Support{NotStated: "as saved"}}
+	view := taken.View()
+	saved := &savedRun{matching: m, all: allResult{System: &view}, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return dataNow }}
+	if _, err := saved.rematch(context.Background(), heldIn(s, held.Datasets(sources)...), this); err != nil {
+		t.Fatal(err)
+	}
+	if len(judged) != len(sources) {
+		t.Fatalf("%d reads judged a system, want %d", len(judged), len(sources))
+	}
+	for i, j := range judged {
+		if j.Hostname != "taken" || j.Repositories == nil || j.Repositories.NotRead != "the report's" || j.Support == nil || j.Support.NotStated == "as saved" {
+			t.Errorf("read %d judged %s with repositories %+v and support %+v", i+1, j.Hostname, j.Repositories, j.Support)
+		}
+	}
+}

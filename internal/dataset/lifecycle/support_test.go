@@ -157,9 +157,9 @@ func TestTheStatementCarriesEachPhaseApart(t *testing.T) {
 	}
 	got := Statement(rel, own, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
 	want := []osfingerprint.Phase{
-		{Name: "Hardware & Maintenance", Ends: "2022-10-01", Ended: true, Source: "endoflife.date", Estimate: true},
-		{Name: "Maintenance & Security Support", Ends: "2025-05-29", Ended: true, Source: "Ubuntu's distro-info-data", By: "Ubuntu", EndOfLifeDate: "2025-05-31"},
-		{Name: "Expanded Security Maintenance", Ends: "2030-04-23", Source: "Ubuntu's distro-info-data", By: "Ubuntu"},
+		{Name: "Hardware & Maintenance", Of: osfingerprint.PhaseActive, Ends: "2022-10-01", Ended: true, Source: "endoflife.date", Estimate: true},
+		{Name: "Maintenance & Security Support", Of: osfingerprint.PhaseSecurity, Ends: "2025-05-29", Ended: true, Source: "Ubuntu's distro-info-data", By: "Ubuntu", EndOfLifeDate: "2025-05-31"},
+		{Name: "Expanded Security Maintenance", Of: osfingerprint.PhaseExtended, Ends: "2030-04-23", Source: "Ubuntu's distro-info-data", By: "Ubuntu"},
 		{Name: "eol-legacy", Ends: "2035-04-26", Source: "Ubuntu's distro-info-data", By: "Ubuntu"},
 	}
 	if !slices.Equal(got.Phases, want) || got.VendorPage != "https://ubuntu.com/project/docs/release-team/list-of-releases/" || got.State != "" || got.NotStated != "" {

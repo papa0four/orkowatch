@@ -213,3 +213,49 @@ func TestMachineTableNamesTargets(t *testing.T) {
 		}
 	}
 }
+
+// The ESU license is read on Windows 10 version 22H2 alone, as its version and
+// its own DisplayVersion state: not on another Windows 10 version, Windows 11,
+// or Windows 10 22H2's build with another DisplayVersion.
+func TestESUCovered(t *testing.T) {
+	for _, tt := range []struct {
+		version, display string
+		want             bool
+	}{
+		{"10.0.19045.6456", "22H2", true},
+		{"10.0.19044.6456", "21H2", false},
+		{"10.0.19045.6456", "", false},
+		{"10.0.26100.4652", "24H2", false},
+		{"10.0.22631.4890", "22H2", false},
+		{"6.3.9600", "22H2", false},
+	} {
+		o := &OSInfo{PlatformVersion: tt.version, AdditionalInfo: map[string]string{}}
+		if tt.display != "" {
+			o.AdditionalInfo["DisplayVersion"] = tt.display
+		}
+		if got := esuCovered(o); got != tt.want {
+			t.Errorf("%s %q: covered %v, want %v", tt.version, tt.display, got, tt.want)
+		}
+	}
+}
+
+// Windows' licensing is read through WMI without elevation: on a host that
+// holds no ESU license product, as one not running Windows 10 22H2, each
+// year's product is read as not held, with no error.
+func TestLicenseStatusReadsWMI(t *testing.T) {
+	host, err := GetOSFingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if esuCovered(host) {
+		t.Skip("this host is Windows 10 version 22H2, whose ESU products may be held")
+	}
+	for _, y := range ESUYears {
+		if _, held, err := licenseStatus(y.ActivationID); err != nil || held {
+			t.Errorf("year %d: held %v, %v", y.Year, held, err)
+		}
+	}
+	if host.ESU != nil {
+		t.Errorf("a host the program does not cover holds %+v", host.ESU)
+	}
+}

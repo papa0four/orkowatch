@@ -143,7 +143,8 @@ func matchedOptions(found vulnmatch.PackageMatches, affected bool) []string {
 	return options
 }
 
-// packageSummary states a package's tally, those with a fix, those unfixed,
+// packageSummary states a package's tally, those with a fix, by what it
+// needs or that it is not released for the host's edition, those unfixed,
 // those with a tracking bug open, and those with a fix and no version stated,
 // and names the worst severity among them, in its tone.
 func packageSummary(found vulnmatch.PackageMatches) tui.Line {
@@ -162,6 +163,7 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 		{c.Fixable, "fixable"},
 		{c.Subscription, "need a subscription"},
 		{c.Unstated, "with terms not stated"},
+		{c.NotReleased, "not released for this edition"},
 		{c.Unfixed, "unfixed"},
 		{c.Tracked, "with a tracking bug open"},
 		{c.Unversioned, "with no fixed version stated"},

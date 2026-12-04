@@ -27,6 +27,13 @@ update has fetched its data; one configured that APT holds no data of, as one
 a lapsed subscription gives, is not. Where APT holds the data of none, or
 could not be asked, one line says so.
 
+On Windows 10 version 22H2, an Extended Security Updates line states which
+years of the Windows 10 ESU program the host's licenses are licensed for, as
+Windows' licensing states them, the same slmgr.vbs /dlv shows, read without
+elevation; or that none is, or why it could not be read. Microsoft gives no
+way to read a consumer's enrollment but the Settings page, so one may not show
+here.
+
 The system's lines close with the support of its release, from endoflife.date's
 record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,
 Red Hat Enterprise Linux, and Ubuntu, the distribution's own record
@@ -49,7 +56,14 @@ refresh fetches. On ` + render.List(coveredKernels) + `
 it is every kernel an installed package holds, the running one and those
 installed beside it, named as the distribution's records name the kernel, and
 on ` + render.List(coveredBuilds) + ` the build, against Microsoft's Security Update Guide or its monthly
-CVRF documents. The report gains a Vulnerabilities section, and the system's
+CVRF documents. A Windows fix is judged by the end of the release's security
+support, as its support states it: a CVE first released after that end is
+fixed by Extended Security Updates where an extended phase follows, which the
+host's own updates carry when its license is for the year the CVE was
+released in and which need a license otherwise; after that phase, or where
+none follows, as on Windows 11 Home and Pro, its fix is not released for this
+edition. Where the support is not stated, fixes are not judged so, and the
+dataset's note says why. The report gains a Vulnerabilities section, and the system's
 own lines say only where to find it when something was found there. A kernel
 installed and not running is counted on one line of the text and listed in
 full in the results browser and the JSON and YAML reports. A running kernel no

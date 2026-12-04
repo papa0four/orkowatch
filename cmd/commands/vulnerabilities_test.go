@@ -67,6 +67,18 @@ func (r testRecords) Records(data io.Reader, host *osfingerprint.OSInfo, each fu
 
 var debian = &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12"}
 
+// noting is the test records, noting in judged the system each read of them
+// judges.
+type noting struct {
+	testRecords
+	judged *[]*osfingerprint.OSInfo
+}
+
+func (n noting) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
+	*n.judged = append(*n.judged, host)
+	return n.testRecords.Records(data, host, each)
+}
+
 // matching is inventoryMatching that knows the test records, with a run's
 // data over a store in a temporary directory, read at dataNow.
 func matching(t *testing.T) (inventoryMatching, *held.Run, store.Store) {

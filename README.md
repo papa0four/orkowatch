@@ -173,9 +173,14 @@ them, and the newest above the running one as awaiting a restart. On a host APT
 manages they state each repository APT can install binary packages from, those
 whose data `apt-get update` has fetched, as `apt-get indextargets` states it
 (`system.package_repositories.listed[]`: `uri`, `suite`, `components`), that APT
-holds the data of none, or why APT could not be asked (`not_read`). They close System
+holds the data of none, or why APT could not be asked (`not_read`). On Windows 10
+version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
+licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
+is, or why it could not be read (`not_read`). They close System
 with the support of the host's release (`system.support`): the release, then each phase
-of its support under the product's own name for it (`phases[].name`), the date it ends
+of its support under the product's own name for it (`phases[].name`), which end it is
+where it is one of the three every release is dated by (`of`: `active`, `security`, the end
+of the updates every host gets, or `extended`), the date it ends
 (`ends`), whether it had ended when the run read it (`ended`), and the record the date is
 from (`source`). A date is the vendor's own where its record gives one, shown as
 `(from Ubuntu)` (`by`), with the estimate beside it where the two differ
@@ -301,10 +306,12 @@ The text report gives the counts, the EPSS scores file read and its attribution 
 why it was not read, every vulnerability known to be exploited in a block of its own
 under the catalog's data and attribution, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
-score or a dash where the file gives none, those whose fix needs a subscription and
-those whose fix's terms are not stated counted by package under `Fix needs a
-subscription, by package:` and `Fix whose terms are not stated, by package:`, each
-line giving the package, its installed version, the count, and what the fix needs,
+score or a dash where the file gives none, those whose fix needs a subscription,
+those whose fix's terms are not stated, and those whose fix is not released for the
+host's edition counted by package under `Fix needs a subscription, by package:`,
+`Fix whose terms are not stated, by package:`, and `Fix not released for this
+edition, by package:`, each line giving the package, its installed version, the
+count, and what the fix needs where it needs anything,
 in the source's own words where its records give them, as Ubuntu's do, and
 otherwise the products it is published for, and the unfixed counted by package,
 since a release can carry thousands; the
@@ -320,7 +327,8 @@ source, where it marks it),
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, beside `not_matched`, `counts` (with
-`known_exploited`, and `fix_needs_subscription` and `fix_terms_not_stated`, each
+`known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, and
+`fix_not_released`, each
 beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not, and
 `exploit_prediction_data`, the scores file read or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
@@ -449,17 +457,18 @@ full with what triggered it (the rule that failed, what it found, the severity t
 gives it, the techniques it is mapped to) and its evidence; System shows the host's fingerprint; Software lists the
 installed packages and can be searched, and when the software was matched each
 package's row gives how many of its CVEs have a fix available, a fix that needs
-a subscription, or a fix whose terms are not stated, and how many are unfixed, with the worst severity among them, its detail lists them, and its
+a subscription, a fix whose terms are not stated, or a fix not released for this
+edition, and how many are unfixed, with the worst severity among them, its detail lists them, and its
 filter chooses all, the affected packages, or those with a fix available;
 Vulnerabilities, when the software was
 matched, lists each CVE of each affected package in that order, those known to be
 exploited first, in crimson with each severity in its own color, under a crimson rule that counts them and marked on their rows,
 then the rest under a rule of their own, each row giving, in that order, the
 severity, the EPSS score when the scores were read, and the fixed version, with
-`needs a subscription` or `terms not stated` after a fix the host's repositories do
-not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
-available, fix needs a subscription and fix whose terms are not stated where the
-match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
+`needs a subscription`, `terms not stated`, or `not released for this edition` after a
+fix the host's repositories do not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
+available, fix needs a subscription, fix whose terms are not stated, and fix not
+released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
 the catalog, or all, each option with how many fall under it, and the known
 exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
@@ -889,8 +898,15 @@ published after it and above every one published by then, since each update hold
 every one before it; below that build, its CVEs read no fixed version stated. Each
 update is dated by the day most of the CVEs it fixes were published, since Microsoft
 revises old CVEs to name newer updates and writes one day's times in zones hours
-apart. Microsoft states no license for the data; owatch keeps facts of each
-vulnerability alone.
+apart. Each fix is judged by the end of the release's security support, as the
+support of the release states it (`phases[].of` `security`): a CVE first released
+after that end is fixed by Extended Security Updates where an `extended` phase
+follows, which the host's own updates carry when its license is for the year the
+CVE was released in (`system.esu_license.licensed`) and which need a license
+otherwise; after that phase, or where none follows, as on Windows 11 Home and Pro,
+its fix is not released for this edition. Where the support is not stated, fixes
+are not judged so, and the note says why. Microsoft states no license for the data;
+owatch keeps facts of each vulnerability alone.
 
 When the guide's address answers that it is gone, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked
