@@ -179,7 +179,9 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: severityOf(r.Scores, ratingOf(r))})
 	}
 	own := &p.advisories[slices.Index(p.records, r.ID)]
-	own.Marked = cmp.Or(own.Marked, a.Marked)
+	if own.Marked == "" {
+		own.Marked, own.MarkedBy = a.Marked, a.MarkedBy
+	}
 	if err != nil {
 		p.err = cmp.Or(p.err, err.Error())
 		return

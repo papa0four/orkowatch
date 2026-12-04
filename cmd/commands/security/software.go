@@ -193,8 +193,12 @@ func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 		if len(v.Records) > 0 {
 			line += "  " + strings.Join(v.Records, ", ")
 		}
-		if marked := v.Marked(); len(marked) > 0 {
-			line += "  marked " + strings.Join(marked, ", ")
+		if marks := v.Marks(); len(marks) > 0 {
+			named := make([]string, len(marks))
+			for i, mark := range marks {
+				named[i] = mark.String()
+			}
+			line += "  marked " + strings.Join(named, ", ")
 		}
 		lines = append(lines, line)
 	}

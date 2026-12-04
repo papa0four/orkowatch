@@ -3,6 +3,7 @@
 package vulnmatch
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"maps"
@@ -208,7 +209,7 @@ type Vulnerability struct {
 // it: its identifier, the address of its advisory, its severity from its own
 // rating or scores, the fixed versions its own ranges give, its own scores,
 // the word its source marks the package with, as Debian's tracker marks one
-// unimportant, and, where its source publishes each fix for a product a host
+// unimportant, and who marked it, and, where its source publishes each fix for a product a host
 // may not have, as SUSE does for its modules and LTSS, each product with the
 // fixed versions it is published with, and beside them the release's own
 // stream for a version a product publishes as well. A source that gives no
@@ -221,6 +222,7 @@ type Advisory struct {
 	Fixed    []string           `json:"fixed,omitempty" yaml:"fixed,omitempty"`
 	Scores   []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
 	Marked   string             `json:"marked,omitempty" yaml:"marked,omitempty"`
+	MarkedBy string             `json:"marked_by,omitempty" yaml:"marked_by,omitempty"`
 	Products []ProductFix       `json:"products,omitempty" yaml:"products,omitempty"`
 
 	// releaseOwn names the release's own streams among Products while the
@@ -354,16 +356,28 @@ func needText(found Vulnerability) string {
 	return text
 }
 
-// Marked is the words found's records mark its package with, each once, in
-// the order of its records.
-func (found Vulnerability) Marked() []string {
-	var words []string
+// Mark is a word a source marks a package with, and the source that marked
+// it, so the same word from two sources is never read as one's.
+type Mark struct{ Word, By string }
+
+// String is the mark as every view writes it: the word, then who marked it.
+func (m Mark) String() string { return m.Word + " by " + m.By }
+
+// Mark is the mark a's source gives the package, and whether it gives one.
+func (a Advisory) Mark() (Mark, bool) {
+	return Mark{Word: a.Marked, By: a.MarkedBy}, a.Marked != ""
+}
+
+// Marks is the marks found's records give its package, each once, in the
+// order of its records.
+func (found Vulnerability) Marks() []Mark {
+	var marks []Mark
 	for _, a := range found.Advisories {
-		if a.Marked != "" && !slices.Contains(words, a.Marked) {
-			words = append(words, a.Marked)
+		if mark, ok := a.Mark(); ok && !slices.Contains(marks, mark) {
+			marks = append(marks, mark)
 		}
 	}
-	return words
+	return marks
 }
 
 // Exploited is a catalog of vulnerabilities known to be exploited, as a
@@ -902,7 +916,7 @@ func recordsOf(found Vulnerability) string {
 		}
 	}
 	rated := len(labels) >= 2
-	if !rated && len(found.Marked()) == 0 {
+	if !rated && len(found.Marks()) == 0 {
 		return strings.Join(found.Records, ", ")
 	}
 	parts := make([]string, 0, len(found.Advisories))
@@ -911,21 +925,34 @@ func recordsOf(found Vulnerability) string {
 		if rated && a.Severity.Label != "" {
 			part += " (" + a.Severity.Label + ")"
 		}
-		if a.Marked != "" {
-			part += " marked " + a.Marked
+		if mark, ok := a.Mark(); ok {
+			part += " marked " + mark.String()
 		}
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, ", ")
 }
 
-// writeMarked writes how many of v's vulnerabilities each word the source
-// marks a package with marks, when it marks any; what each word means is in
-// the note of the data, on the line naming it.
+// writeMarked writes how many of v's vulnerabilities each source marks with
+// each of its words, source by source, when any marks one; what a source
+// states each word means is in the note of its data, on the line naming it.
 func writeMarked(ew *render.ErrWriter, v View) {
-	if marked := markedParts(v.InOrder(), ""); len(marked) > 0 {
-		ew.Printf("%s\n", render.HostText("Of these, the source marks "+strings.Join(marked, ", ")+"; its note above says what each word means"))
+	counts := markCounts(v.InOrder(), "")
+	if len(counts) == 0 {
+		return
 	}
+	var bySource []string
+	var by string
+	for _, mark := range sortedMarks(counts) {
+		part := fmt.Sprintf("%d %s", counts[mark], mark.Word)
+		if len(bySource) > 0 && mark.By == by {
+			bySource[len(bySource)-1] += ", " + part
+			continue
+		}
+		by = mark.By
+		bySource = append(bySource, by+" marks "+part)
+	}
+	ew.Printf("%s\n", render.HostText("Of these, "+strings.Join(bySource, "; ")))
 }
 
 // writeUnfixed writes, for each package of v with unfixed vulnerabilities,
@@ -942,7 +969,12 @@ func writeUnfixed(ew *render.ErrWriter, v View) {
 			continue
 		}
 		line := fmt.Sprintf("%s %s: %s", pkg.Package, pkg.Installed, render.Count(unfixed, "unfixed", "unfixed"))
-		if marked := markedParts(listedOf(pkg), StatusUnfixed); len(marked) > 0 {
+		counts := markCounts(listedOf(pkg), StatusUnfixed)
+		var marked []string
+		for _, mark := range sortedMarks(counts) {
+			marked = append(marked, fmt.Sprintf("%d marked %s", counts[mark], mark))
+		}
+		if len(marked) > 0 {
 			line += ", of them " + strings.Join(marked, ", ")
 		}
 		ew.Printf("  %s\n", render.HostText(line))
@@ -958,25 +990,28 @@ func listedOf(pkg PackageMatches) []Listed {
 	return listed
 }
 
-// markedParts counts the vulnerabilities of listed with status, or of any
-// status when it is empty, that each word marks, as a line states them: "2
-// unimportant". A vulnerability is counted once under each word its records
-// mark its package with.
-func markedParts(listed []Listed, status string) []string {
-	counts := map[string]int{}
+// markCounts counts the vulnerabilities of listed with status, or of any
+// status when it is empty, that each mark marks. A vulnerability is counted
+// once under each mark its records give its package.
+func markCounts(listed []Listed, status string) map[Mark]int {
+	counts := map[Mark]int{}
 	for _, l := range listed {
 		if status != "" && l.Vulnerability.Status != status {
 			continue
 		}
-		for _, word := range l.Vulnerability.Marked() {
-			counts[word]++
+		for _, mark := range l.Vulnerability.Marks() {
+			counts[mark]++
 		}
 	}
-	parts := make([]string, 0, len(counts))
-	for _, word := range slices.Sorted(maps.Keys(counts)) {
-		parts = append(parts, fmt.Sprintf("%d %s", counts[word], word))
-	}
-	return parts
+	return counts
+}
+
+// sortedMarks is the marks counted, by who marked and then by word, as every
+// line that counts them states them.
+func sortedMarks(counts map[Mark]int) []Mark {
+	return slices.SortedFunc(maps.Keys(counts), func(a, b Mark) int {
+		return cmp.Or(strings.Compare(a.By, b.By), strings.Compare(a.Word, b.Word))
+	})
 }
 
 // writeKnownExploited writes the vulnerabilities of v the catalog of

@@ -309,7 +309,9 @@ package once with its installed version and the binaries built from it, and its
 vulnerabilities under it, those known to be exploited first, with their status,
 fixed version, `severity` (its label, level, and basis), `scores` as the records
 give them, the records that name them, `advisories` (each record's `id`,
-`address`, `severity`, `fixed`, and `scores`, as that record states them),
+`address`, `severity`, `fixed`, and `scores`, as that record states them, and
+`marked` with `marked_by`, the word a source marks the package with and the
+source, where it marks it),
 `known_exploited` (`date_added`,
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
@@ -785,9 +787,10 @@ documentation, https://security-team.debian.org/security_tracker.html, states:
 `unimportant` where "the problem does not affect the Debian binary package(s)",
 and for "packages which are not covered by security support", and `end-of-life`
 for packages "not anymore supported by the security team". owatch keeps those
-two words with the records, shows each beside the record that marks it, counts
-them over the matches and in each package's unfixed count, and the data's note
-quotes what each word the release's records carry means. In a Debian 12
+two words with the records, shows each with the tracker's name beside the record
+that marks it, counts them, tracker by tracker, over the matches and in each
+package's unfixed count, and the data's note quotes what each word the
+release's records carry means. In a Debian 12
 container on 2026-11-30, 36 of the 112 matches were marked unimportant, the same
 36 the tracker marks. The tracker's other urgencies are not kept: its
 documentation says Debian "doesn't use severity levels" and that they "are no

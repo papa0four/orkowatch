@@ -35,7 +35,9 @@ type (
 	// package, as a tracker files against, where the manager's records name
 	// binary packages: each installed package built from it is affected.
 	// Marked is the source's own word on the package in that ecosystem, as
-	// Debian's security tracker marks one unimportant or end-of-life, or none.
+	// Debian's security tracker marks one unimportant or end-of-life, or none,
+	// and MarkedBy who marked it, so the words of two sources that use the
+	// same words are never read as one's.
 	// ByProduct says Ecosystem is a product of the release a host may not
 	// have, as SUSE publishes each fix for a module or a support stream such
 	// as LTSS, so the fix is shown with the products it is published for.
@@ -48,6 +50,7 @@ type (
 		Ranges    [][]Bound
 		Source    bool
 		Marked    string
+		MarkedBy  string
 		ByProduct bool
 		Terms     Terms
 		Needs     string

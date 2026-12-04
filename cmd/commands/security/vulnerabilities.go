@@ -155,8 +155,8 @@ func advisoryLines(found vulnmatch.Vulnerability) string {
 		if len(a.Fixed) > 0 {
 			parts = append(parts, a.FixedText())
 		}
-		if a.Marked != "" {
-			parts = append(parts, "marked "+a.Marked)
+		if mark, ok := a.Mark(); ok {
+			parts = append(parts, "marked "+mark.String())
 		}
 		if a.Address != "" {
 			parts = append(parts, a.Address)

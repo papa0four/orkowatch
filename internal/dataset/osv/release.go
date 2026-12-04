@@ -25,7 +25,7 @@ import (
 type release struct {
 	name     string
 	accepts  func(ecosystem string) bool
-	marks    map[string]string
+	marking  *dataset.Marking
 	binaries bool
 	products func(ecosystem string) (bool, vulnrecord.Terms)
 	leaves   string

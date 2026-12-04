@@ -28,9 +28,10 @@ var boundOf = map[string]vulnrecord.Kind{
 
 // matching is r as the matcher reads it, each event of its ranges the bound
 // it names, and each package's ecosystem what rel says it is: a product of
-// the release or not, and the terms its fixes are published under. A kept
-// record's ranges hold those four events alone, each naming one version, as
-// validRange holds them.
+// the release or not, and the terms its fixes are published under, with the
+// word it is marked with named with who marked it. A kept record's ranges
+// hold those four events alone, each naming one version, as validRange holds
+// them.
 func (r Record) matching(rel release) vulnrecord.Record {
 	m := vulnrecord.Record{ID: r.ID, Vulnerabilities: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating}
 	for _, s := range r.Severity {
@@ -40,6 +41,9 @@ func (r Record) matching(rel release) vulnrecord.Record {
 		byProduct, terms := rel.productOf(a.Ecosystem)
 		affected := vulnrecord.Affected{Package: a.Package, Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source,
 			ByProduct: byProduct, Terms: terms, Needs: a.Availability}
+		if a.Marked != "" {
+			affected.MarkedBy = rel.marking.By
+		}
 		for _, events := range a.Ranges {
 			var bounds []vulnrecord.Bound
 			for _, e := range events {
@@ -195,7 +199,7 @@ func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error
 // its record states a fix there needs, and its ranges, each of which must be
 // in the distribution's own order.
 func keptAs(a affected, rel release, eco string) (Affected, error) {
-	marked, err := markedOf(a.Specific, rel.marks)
+	marked, err := markedOf(a.Specific, rel.marking)
 	if err != nil {
 		return Affected{}, fmt.Errorf("%s: %w", dataset.Printable(a.Package.Name), err)
 	}
@@ -270,11 +274,12 @@ func withBinaries(affected, binaries []Affected) ([]Affected, error) {
 	return affected, nil
 }
 
-// markedOf is the word of marks an affected package's ecosystem-specific
-// part states as its urgency, or none. A distribution that keeps no marks
-// has the part left unread, so its form refuses nothing of theirs.
-func markedOf(specific json.RawMessage, marks map[string]string) (string, error) {
-	if len(marks) == 0 || len(specific) == 0 {
+// markedOf is the word marking keeps that an affected package's
+// ecosystem-specific part states as its urgency, or none. A distribution
+// that keeps no words has the part left unread, so its form refuses nothing
+// of theirs.
+func markedOf(specific json.RawMessage, marking *dataset.Marking) (string, error) {
+	if marking == nil || len(specific) == 0 {
 		return "", nil
 	}
 	var part struct {
@@ -283,7 +288,7 @@ func markedOf(specific json.RawMessage, marks map[string]string) (string, error)
 	if err := json.Unmarshal(specific, &part); err != nil {
 		return "", fmt.Errorf("its ecosystem_specific part does not state an urgency as text: %w", err)
 	}
-	if _, kept := marks[part.Urgency]; kept {
+	if marking.Kept(part.Urgency) {
 		return part.Urgency, nil
 	}
 	return "", nil
@@ -411,7 +416,7 @@ func (a Affected) valid(rel release) error {
 	if !rel.accepts(a.Ecosystem) {
 		return fmt.Errorf("%s is in %s, not %s", dataset.Printable(a.Package), dataset.Printable(a.Ecosystem), rel.name)
 	}
-	if _, kept := rel.marks[a.Marked]; a.Marked != "" && !kept {
+	if a.Marked != "" && !rel.marking.Kept(a.Marked) {
 		return fmt.Errorf("%s is marked %q, which is not a word %s's records are kept with", dataset.Printable(a.Package), dataset.Printable(a.Marked), rel.name)
 	}
 	if a.Source && !rel.binaries {
