@@ -19,7 +19,10 @@ func newSoftwareCmd() *cobra.Command {
 
 On ` + render.List(coveredSoftware) + `,
 the packages are then matched against the host's dataset, which owatch data
-refresh fetches: OSV's data of the host's distribution, on Fedora the
+refresh fetches: OSV's data of the host's distribution, with Freexian's
+Extended LTS security tracker beside it on Debian 9, 10, and 11, past Debian's
+LTS, a fix only Freexian's archive gives needing a subscription unless the
+host's package repositories name that archive, on Fedora the
 updateinfo of the host's release, the file dnf reads, with the release's open
 security tracking bugs, or on FreeBSD the FreeBSD project's VuXML, the document
 pkg audit reads. The packages alone are judged. A package that installs a
@@ -34,7 +37,9 @@ catalog lists, first and whether fixed or not, then each other CVE with a fix
 available, the unfixed counted by package, and what could not be matched. On
 Debian, a package Debian's security tracker marks unimportant or end-of-life
 is shown with that word and counted, and the data's note says what each word
-means. With
+means; each word is named with the tracker that marked it, and Freexian's
+states no meaning for its words, of which undetermined marks an issue it has
+not decided. With
 no dataset held, the section says matching was not done and what to run, and
 with no catalog held, that known exploitation was not read.
 

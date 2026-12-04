@@ -418,18 +418,20 @@ func TestVulnerabilitiesTabUnversioned(t *testing.T) {
 	}
 }
 
-// The word a record marks a package with is shown with that record in the
-// Vulnerabilities tab and with the vulnerability in the Software tab.
+// The word a record marks a package with is shown with who marked it, with
+// that record in the Vulnerabilities tab and with the vulnerability in the
+// Software tab.
 func TestMarkedInTheBrowser(t *testing.T) {
 	v := matchedView()
 	v.Order = "dpkg"
 	v.Packages[0].Vulnerabilities[0].Advisories[0].Marked = "unimportant"
+	v.Packages[0].Vulnerabilities[0].Advisories[0].MarkedBy = "Debian's security tracker"
 	tab := vulnerabilitiesTab(v)
-	if got := field(tab.Records[2], "records"); got != "UBUNTU-CVE-2026-3  marked unimportant" {
+	if got := field(tab.Records[2], "records"); got != "UBUNTU-CVE-2026-3  marked unimportant by Debian's security tracker" {
 		t.Errorf("the Vulnerabilities tab lists the record as %q", got)
 	}
 	software := softwareTab(inventory(), &v)
-	if got := field(recordOf(t, software, "bash"), "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-3  unfixed  UBUNTU-CVE-2026-3  marked unimportant" {
+	if got := field(recordOf(t, software, "bash"), "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-3  unfixed  UBUNTU-CVE-2026-3  marked unimportant by Debian's security tracker" {
 		t.Errorf("the Software tab lists bash's match as %q", got)
 	}
 }

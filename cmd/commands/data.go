@@ -98,7 +98,10 @@ releases on Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu
 Enterprise Linux, Rocky Linux, and Ubuntu, and SUSE's own for openSUSE Leap
 and Tumbleweed and SUSE Linux Enterprise Server, its update advisories as OSV
 records (osv-almalinux and the others), of which a host holds
-its own distribution's; on Fedora the updateinfo of the host's release
+its own distribution's; on Debian 9, 10, and 11, past Debian's LTS,
+Freexian's Extended LTS security tracker (freexian-elts), 147 MB, which one
+asks about first, read with Debian's last source indexes of the release and
+its security suite, of which owatch keeps the release's issues alone; on Fedora the updateinfo of the host's release
 (fedora-updates), the file dnf reads, and the release's open security tracking
 bugs in Red Hat Bugzilla (fedora-tracking-bugs), about 320 requests a refresh,
 which one asks about first; on FreeBSD the FreeBSD project's VuXML

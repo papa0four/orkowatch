@@ -1155,9 +1155,9 @@ func TestUntrackedReleaseIsNoted(t *testing.T) {
 }
 
 // A Debian package marked unimportant or end-of-life by the tracker is kept
-// with that word and given to matching with it, and the note says what each
-// word present means, as Debian's tracker documents it; any other urgency is
-// not kept.
+// with that word and given to matching with it, named as Debian's tracker's,
+// and the note says what each word present means, as Debian's tracker
+// documents it; any other urgency is not kept.
 func TestDebianMarkingsKept(t *testing.T) {
 	r := recording(t, "osv-debian")
 	d := dump(t, r.id)
@@ -1170,6 +1170,9 @@ func TestDebianMarkingsKept(t *testing.T) {
 	facts, err := d.Records(bytes.NewReader(kept), &host, func(rec vulnrecord.Record) error {
 		for _, a := range rec.Affected {
 			marked[rec.ID+" "+a.Package] = a.Marked
+			if (a.Marked == "") != (a.MarkedBy == "") || (a.Marked != "" && a.MarkedBy != "Debian's security tracker") {
+				t.Errorf("%s of %s is marked %q by %q", a.Package, rec.ID, a.Marked, a.MarkedBy)
+			}
 		}
 		return nil
 	})
@@ -1224,7 +1227,7 @@ func TestKeptMarkingsChecked(t *testing.T) {
 // the distribution keeps, nothing otherwise, and is refused when it states no
 // urgency as text; a distribution that keeps no words has it left unread.
 func TestMarkedOf(t *testing.T) {
-	marks := dump(t, "osv-debian").marks
+	marks := dump(t, "osv-debian").marking
 	for specific, want := range map[string]string{`{"urgency":"unimportant"}`: "unimportant", `{"urgency":"low"}`: "", `null`: "", `{}`: ""} {
 		if got, err := markedOf(json.RawMessage(specific), marks); err != nil || got != want {
 			t.Errorf("%s gave %q, %v; want %q", specific, got, err, want)

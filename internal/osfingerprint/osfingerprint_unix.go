@@ -5,12 +5,15 @@
 package osfingerprint
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"runtime"
 	"slices"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // unameMachines names the machines uname reports as Go names their
@@ -37,7 +40,8 @@ const baseProduct = "/etc/products.d/baseproduct"
 var productPlatforms = []string{"sles", "opensuse-leap"}
 
 // platformDetails reads the host's machine and adds what each system's
-// identity holds beyond gopsutil's fields, which on a SUSE host is the end
+// identity holds beyond gopsutil's fields, which on Linux is the repositories
+// APT installs from, where APT manages the host, and on a SUSE host the end
 // of its product's life.
 func platformDetails(o *OSInfo, family string) error {
 	arch, err := nativeArchitecture()
@@ -51,6 +55,7 @@ func platformDetails(o *OSInfo, family string) error {
 		o.AdditionalInfo["ProductName"] = "MacOS"
 	case OSLinux:
 		o.AdditionalInfo["DistroFamily"] = family
+		o.Repositories = RepositoriesOf(context.Background(), softwarelist.Repositories)
 		if slices.Contains(productPlatforms, o.Platform) {
 			if end := productEndAt(baseProduct); end != "" {
 				o.AdditionalInfo[ProductEndOfLife] = end

@@ -168,12 +168,11 @@ type Dump struct {
 	// installed packages.
 	binaries bool
 
-	// marks are the words the distribution marks a package of a release
+	// marking is the words the distribution marks a package of a release
 	// with, as its records' urgency states them, that are kept, each with
-	// what it means as the distribution documents it, which markedBy names;
-	// every other word is not kept.
-	marks    map[string]string
-	markedBy string
+	// what it means as the distribution documents it; every other word is
+	// not kept. A distribution that marks nothing has none.
+	marking *dataset.Marking
 }
 
 // Datasets returns the distributions whose OSV data owatch keeps, in name
@@ -191,12 +190,12 @@ func Datasets() []Dump {
 			untracked: "advisories alone: Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, " +
 				"from which OSV converts a record of each vulnerability, no longer covers this release, so only the " +
 				"vulnerabilities a Debian advisory (DSA, DLA, or DTSA) fixed are listed, and none that is unfixed",
-			marks: map[string]string{
-				"unimportant": `"the problem does not affect the Debian binary package(s)", or it is in ` +
-					`"packages which are not covered by security support"`,
-				"end-of-life": `the package is "not anymore supported by the security team"`,
-			},
-			markedBy: "marked by Debian's security tracker, https://security-team.debian.org/security_tracker.html"},
+			marking: &dataset.Marking{By: "Debian's security tracker", Page: "https://security-team.debian.org/security_tracker.html",
+				Meanings: map[string]string{
+					"unimportant": `"the problem does not affect the Debian binary package(s)", or it is in ` +
+						`"packages which are not covered by security support"`,
+					"end-of-life": `the package is "not anymore supported by the security team"`,
+				}}},
 		{id: "osv-opensuse-leap", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-leap", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: leap, binaries: true, untracked: suseUntracked},
 		{id: "osv-opensuse-tumbleweed", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
@@ -273,7 +272,7 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 		return release{}, fmt.Errorf("%s is for %s hosts", d.id, d.platform)
 	}
 	rel, err := d.release(host.PlatformVersion)
-	rel.marks, rel.binaries = d.marks, d.binaries
+	rel.marking, rel.binaries = d.marking, d.binaries
 	return rel, err
 }
 
@@ -602,12 +601,8 @@ func (d Dump) noteOf(read reading, rel release) string {
 	if rel.streamed != "" && read.streamed {
 		parts = append(parts, rel.streamed)
 	}
-	var meanings []string
-	for _, word := range slices.Sorted(maps.Keys(read.marked)) {
-		meanings = append(meanings, word+", "+d.marks[word])
-	}
-	if len(meanings) > 0 {
-		parts = append(parts, d.markedBy+": "+strings.Join(meanings, "; "))
+	if marked := d.marking.Note(slices.Collect(maps.Keys(read.marked))); marked != "" {
+		parts = append(parts, marked)
 	}
 	if read.bySource > 0 {
 		parts = append(parts, fmt.Sprintf("%d of the records list no binary package and are matched by the source package they name, "+

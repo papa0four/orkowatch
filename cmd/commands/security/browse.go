@@ -291,6 +291,13 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	for _, name := range extra {
 		add(name, system.AdditionalInfo[name])
 	}
+	if lines := system.Repositories.Lines("package repository", "package repositories"); len(lines) > 0 {
+		values := make([]string, len(lines))
+		for i, l := range lines {
+			values[i] = l.Value
+		}
+		add("package repositories", strings.Join(values, "\n"))
+	}
 	for _, l := range system.Support.Lines("release", "release support", "vendor's lifecycle page") {
 		add(l.Label, l.Value)
 	}
