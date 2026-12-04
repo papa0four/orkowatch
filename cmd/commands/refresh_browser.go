@@ -254,6 +254,7 @@ func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerpr
 		system := *s.all.System
 		system.Support = data.Support(ctx, what.system)
 		all.System = &system
+		what.system = system.Host()
 	}
 	all.Vulns = s.matching.match(ctx, data, host, what)
 	all.Modules = withMatchRow(slices.Clone(s.all.Modules), all.Vulns)

@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -114,6 +115,10 @@ func (m inventoryMatching) match(ctx context.Context, data *held.Run, host *osfi
 }
 
 // judge is the match of what against host's datasets, or why none is made.
+// The records are of the system what names where it names one, as a saved
+// report names the system it was taken of, and of host otherwise: what a
+// dataset reads of the system, as its license or its repositories, is the
+// judged system's, while host picks the datasets, which are of its release.
 func (m inventoryMatching) judge(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, what judged) *vulnmatch.View {
 	if why := m.nothingToJudge(host, what); why != "" {
 		return notDone("", why)
@@ -132,15 +137,16 @@ func (m inventoryMatching) judge(ctx context.Context, data *held.Run, host *osfi
 	if err != nil {
 		return notDone(first.ID(), err.Error())
 	}
+	system := cmp.Or(what.system, host)
 	use := data.Read(ctx, first, host, func(r io.Reader) (dataset.Facts, error) {
-		return first.Records(r, host, matcher.Add)
+		return first.Records(r, system, matcher.Add)
 	})
 	if use.NotDone != "" {
 		return notDone(first.ID(), use.NotDone)
 	}
 	var also []dataset.Use
 	for _, source := range sources[1:] {
-		also = append(also, readAlso(ctx, data, source, host, matcher))
+		also = append(also, readAlso(ctx, data, source, host, system, matcher))
 	}
 	v := matcher.Result()
 	v.Systems = append(v.Systems, unjudged...)
@@ -254,12 +260,12 @@ const kernelUnit = "Linux kernel"
 // readAlso reads source, a dataset matched against beside the first, and
 // gives its records to matcher only once it was read whole, so a dataset
 // that fails partway adds nothing; it returns what was read or why nothing
-// was.
-func readAlso(ctx context.Context, data *held.Run, source held.Source, host *osfingerprint.OSInfo, matcher *vulnmatch.Matcher) dataset.Use {
+// was. host picks the dataset, and its records are of system.
+func readAlso(ctx context.Context, data *held.Run, source held.Source, host, system *osfingerprint.OSInfo, matcher *vulnmatch.Matcher) dataset.Use {
 	var records []vulnrecord.Record
 	use := data.Read(ctx, source, host, func(r io.Reader) (dataset.Facts, error) {
 		records = records[:0]
-		return source.Records(r, host, func(rec vulnrecord.Record) error {
+		return source.Records(r, system, func(rec vulnrecord.Record) error {
 			records = append(records, rec)
 			return nil
 		})

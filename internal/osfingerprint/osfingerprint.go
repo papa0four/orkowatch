@@ -433,9 +433,11 @@ func (o *OSInfo) View() SystemView {
 	return v
 }
 
-// Host is the identity v projects, read back as View collapsed it: Platform
+// Host is the system v projects, read back as View collapsed it: Platform
 // is OS, and KernelVersion the platform version, where v omits them, since
-// View omits each only when it equals the field it duplicates.
+// View omits each only when it equals the field it duplicates. It carries
+// every fact of the system v holds, so a dataset that reads one judges the
+// system v names.
 func (v SystemView) Host() *OSInfo {
 	return &OSInfo{
 		OS:              v.OS,
@@ -448,6 +450,7 @@ func (v SystemView) Host() *OSInfo {
 		Kernels:         v.Kernels,
 		Repositories:    v.Repositories,
 		ESU:             v.ESU,
+		Support:         v.Support,
 	}
 }
 
