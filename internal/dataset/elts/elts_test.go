@@ -386,3 +386,21 @@ func TestCheckRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A stanza of a source index ends at its blank line: one that states a
+// version and names no package gives the package before it nothing.
+func TestAStanzaWithNoPackageGivesItsVersionToNone(t *testing.T) {
+	var index bytes.Buffer
+	gz := gzip.NewWriter(&index)
+	if _, err := gz.Write([]byte("Package: dbus\nVersion: 1.12.24-0+deb11u1\n\nVersion: 9.9-9\n\nPackage: apache2\nVersion: 2.4.62-1~deb11u1\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	newest, err := readIndexes(&index)
+	want := map[string]string{"dbus": "1.12.24-0+deb11u1", "apache2": "2.4.62-1~deb11u1"}
+	if err != nil || !maps.Equal(newest, want) {
+		t.Errorf("the index gave %v, %v; want %v", newest, err, want)
+	}
+}

@@ -396,9 +396,12 @@ func readIndexes(r io.Reader) (map[string]string, error) {
 
 // take reads one line of a source index into newest: a stanza's package,
 // which the line naming its version follows, and that version where it is
-// newer than any other of the package.
+// newer than any other of the package. A stanza ends at its blank line, so
+// one that names no package gives its version to none.
 func take(newest map[string]string, pkg *string, line string) error {
 	switch {
+	case line == "":
+		*pkg = ""
 	case strings.HasPrefix(line, packageField):
 		*pkg = strings.TrimPrefix(line, packageField)
 	case strings.HasPrefix(line, versionField) && *pkg != "":

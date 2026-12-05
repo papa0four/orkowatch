@@ -1654,3 +1654,38 @@ func TestKeepLeavesOutAMisnamedRecord(t *testing.T) {
 		t.Errorf("no misnamed record: %v, %v, note %q", err, cerr, facts.Note)
 	}
 }
+
+// An archive is unpacked within its limit, the entries passed over with
+// those read: one whose unlisted file expands past the limit is refused
+// naming it, as a sound one held to less than it expands to is, and a sound
+// one within its limit gives its record. An index of more than a record may
+// hold is refused by its size, in words of it alone.
+func TestArchiveIsUnpackedWithinItsLimit(t *testing.T) {
+	read := func(name string, limit int64) ([]string, error) {
+		data, err := os.ReadFile("testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		err = tarRecords(bytes.NewReader(data), int64(len(data)), limit, func(rec record) error {
+			ids = append(ids, rec.ID)
+			return nil
+		})
+		return ids, err
+	}
+	for name, limit := range map[string]int64{
+		"made-up-archive-expands.tar.bz2": 256 << 10,
+		"made-up-archive.tar.bz2":         512,
+	} {
+		if _, err := read(name, limit); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("expands past the %d bytes it may", limit)) {
+			t.Errorf("%s within %d bytes gave %v, want it refused naming the limit", name, limit, err)
+		}
+	}
+	if ids, err := read("made-up-archive.tar.bz2", 1<<20); err != nil || !slices.Equal(ids, []string{"A-1"}) {
+		t.Errorf("a sound archive within its limit gave %q, %v; want A-1 alone", ids, err)
+	}
+	_, err := read("made-up-archive-index-too-large.tar.bz2", suseExpanded)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("holds more than the %d bytes it may", maxRecord)) || strings.Contains(err.Error(), "nil") {
+		t.Errorf("an index past a record's size gave %v, want it refused by its size", err)
+	}
+}
