@@ -96,8 +96,9 @@ func keepFromNVD(fetched []byte) ([]byte, error) {
 }
 
 // NVD is the rows' second place, with a standing that says the data is
-// NVD's and what it lacks, its own terms, and pages its count names from
-// its own listing.
+// NVD's and what it lacks, the notice NVD's terms ask for as its
+// attribution, no license stated as for the guide's, and pages its count
+// names from its own listing.
 func TestNVDIsTheSecondPlace(t *testing.T) {
 	origin := WSL{}.Origin(wslHostAt("3.0.5.0", ""))
 	places := origin.Places()
@@ -112,8 +113,8 @@ func TestNVDIsTheSecondPlace(t *testing.T) {
 	}
 	license, attribution := origin.TermsAt(nvd)
 	if !strings.Contains(nvd.Standing, "fetched from the National Vulnerability Database, as the Security Update Guide's address answers that it is gone") ||
-		!strings.Contains(nvd.Standing, "NVD names no fix of Microsoft's WSL 2 kernel") || attribution != "National Vulnerability Database, https://nvd.nist.gov" ||
-		license == (Guide{}).Origin(client).License || nvd.MaxBytes <= 0 || nvd.MaxBytes > (WSL{}).FetchMaxBytes() {
+		!strings.Contains(nvd.Standing, "NVD names no fix of Microsoft's WSL 2 kernel") || attribution != "This product uses the NVD API but is not endorsed or certified by the NVD." ||
+		license != "No license stated for the data; owatch keeps facts of each vulnerability alone" || nvd.MaxBytes <= 0 || nvd.MaxBytes > (WSL{}).FetchMaxBytes() {
 		t.Errorf("NVD's place states %q, %q, %q, %d", nvd.Standing, license, attribution, nvd.MaxBytes)
 	}
 	pages := origin.PagesAt(nvd)

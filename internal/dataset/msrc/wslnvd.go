@@ -29,8 +29,10 @@ const (
 	nvdStanding = "fetched from the National Vulnerability Database, as the Security Update Guide's address answers that it is gone; " +
 		"NVD names no fix of Microsoft's WSL 2 kernel, and states no fixed version for some vulnerabilities the guide does"
 
-	nvdLicense     = "No license read for the data; owatch keeps facts of each vulnerability alone"
-	nvdAttribution = "National Vulnerability Database, https://nvd.nist.gov"
+	// nvdAttribution is the notice NVD's terms of use ask a service that
+	// uses its API to display, in their words. The terms state no license of
+	// the data, as the guide's state none, so the place states the origin's.
+	nvdAttribution = "This product uses the NVD API but is not endorsed or certified by the NVD."
 
 	// nvdPageSize is how many CVEs each page asks for, the most NVD gives in
 	// one, and maxNVDPages, maxNVDListing, and maxNVDFetched bound the
@@ -97,8 +99,8 @@ type (
 // nvdPlace is NVD as a second place of the rows.
 func nvdPlace() dataset.Place {
 	return dataset.Place{URL: nvdListing, Standing: nvdStanding, MaxBytes: maxNVDFetched,
-		Pages:   &dataset.Pages{MaxBytes: maxNVDListing, MaxPages: maxNVDPages, List: listNVD},
-		License: nvdLicense, Attribution: nvdAttribution}
+		Pages:       &dataset.Pages{MaxBytes: maxNVDListing, MaxPages: maxNVDPages, List: listNVD},
+		Attribution: nvdAttribution}
 }
 
 // listNVD reads NVD's count of the product's CVEs for the pages that hold
