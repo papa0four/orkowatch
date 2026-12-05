@@ -127,8 +127,8 @@ func TestGuideStatesItself(t *testing.T) {
 		t.Errorf("release %q, %v", rel, err)
 	}
 	want := []softwarelist.SoftwareEntry{{Name: "Microsoft Windows 11 Pro", Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
-	if got := g.Systems(client); !slices.Equal(got, want) {
-		t.Errorf("systems %+v", got)
+	if got, unjudged := g.Systems(client); !slices.Equal(got, want) || unjudged != nil {
+		t.Errorf("systems %+v, not judged %+v", got, unjudged)
 	}
 	o := g.Origin(client)
 	u, err := url.Parse(o.URL)
@@ -156,7 +156,7 @@ func TestGuideStatesItself(t *testing.T) {
 		t.Errorf("the documents' place is %+v", docs)
 	}
 	linux := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64"}
-	if g.AppliesTo(linux) || g.Systems(linux) != nil || g.Origin(linux).URL != "" {
+	if units, unjudged := g.Systems(linux); g.AppliesTo(linux) || units != nil || unjudged != nil || g.Origin(linux).URL != "" {
 		t.Error("the guide applies to Linux")
 	}
 }
@@ -698,7 +698,8 @@ func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
 		t.Errorf("note %q", facts.Note)
 	}
 	host := testHost("10.0.26300.9711", "amd64", "Client", "Microsoft Windows 11 Pro")
-	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host), "")
+	judged, _ := Guide{}.Systems(host)
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, judged, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -808,7 +809,8 @@ type found struct{ status, fixed, records string }
 func matchedAt(t *testing.T, kept []byte, build string) map[string]found {
 	t.Helper()
 	host := testHost(build, "amd64", "Client", "Microsoft Windows 11 Pro")
-	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host), "")
+	judged, _ := Guide{}.Systems(host)
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, judged, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -962,7 +964,8 @@ func TestJudgedFixesAreMatchedByTheirStatus(t *testing.T) {
 		{Name: "Security Support", Of: osfingerprint.PhaseSecurity, Ends: "2025-10-14", Ended: true},
 		{Name: "Extended Security Updates", Of: osfingerprint.PhaseExtended, Ends: "2028-10-10"}}}
 	host.ESU = &osfingerprint.ESULicense{Licensed: []int{1}}
-	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host), "")
+	judged, _ := Guide{}.Systems(host)
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, judged, "")
 	if err != nil {
 		t.Fatal(err)
 	}

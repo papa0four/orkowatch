@@ -27,6 +27,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -221,12 +222,12 @@ func (Guide) Release(host *osfingerprint.OSInfo) (string, error) {
 }
 
 // Systems is the host's Windows at its full build, the one unit the guide's
-// records name.
-func (Guide) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+// records name, and none it cannot judge.
+func (Guide) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	if _, err := productOf(host); err != nil {
-		return nil
+		return nil, nil
 	}
-	return []softwarelist.SoftwareEntry{{Name: host.Platform, Version: host.PlatformVersion, Manager: softwarelist.ManagerWindows}}
+	return []softwarelist.SoftwareEntry{{Name: host.Platform, Version: host.PlatformVersion, Manager: softwarelist.ManagerWindows}}, nil
 }
 
 // Origin is the guide's first row of host's product in the order of product

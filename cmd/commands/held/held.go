@@ -30,6 +30,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -38,14 +39,15 @@ import (
 // packages it names, how its records of one vulnerability combine, its
 // records given one at a time as they are checked, the release whose records
 // a match of a host reads, which a match carries as its Version, and the
-// units of host's system its records name.
+// units of host's system its records name, with those of them it cannot
+// judge, each saying why.
 type Source interface {
 	dataset.Dataset
 	Manager() string
 	Combining() vulnrecord.Combining
 	Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error)
 	Release(host *osfingerprint.OSInfo) (string, error)
-	Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry
+	Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System)
 }
 
 // Opener opens the store a process reads, made ready to read for host at now,

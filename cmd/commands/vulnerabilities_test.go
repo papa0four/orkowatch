@@ -54,7 +54,9 @@ func (testRecords) Combining() vulnrecord.Combining { return vulnrecord.FixClear
 func (testRecords) Release(*osfingerprint.OSInfo) (string, error) { return "Debian:12", nil }
 
 // Systems is none: the test records name packages alone.
-func (testRecords) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
+func (testRecords) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	return nil, nil
+}
 
 func (r testRecords) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	facts, err := r.Check(data, host)
@@ -689,6 +691,26 @@ func TestSystemsOfEveryKernel(t *testing.T) {
 	}
 }
 
+// A unit a source cannot judge is stated with the source's why, on every
+// system: alone where the system is not Linux, and ahead of a Linux system's
+// running kernel that is not judged.
+func TestSystemsOfAUnitASourceCannotJudge(t *testing.T) {
+	stated := vulnmatch.System{Name: "the source's own", NotJudged: "its version was not read"}
+	sources := []held.Source{testTracking{manager: "dpkg"}, testTracking{manager: "dpkg", unjudged: []vulnmatch.System{stated}}}
+	kernel := vulnmatch.System{Name: "Linux kernel", Installed: "6.1.0-57-amd64", NotJudged: "its kernel packages were not collected"}
+	for name, tt := range map[string]struct {
+		system *osfingerprint.OSInfo
+		want   []vulnmatch.System
+	}{
+		"linux":   {&osfingerprint.OSInfo{OS: "linux", Platform: "debian", KernelVersion: "6.1.0-57-amd64"}, []vulnmatch.System{stated, kernel}},
+		"windows": {&osfingerprint.OSInfo{OS: "windows", PlatformVersion: "10.0.26300.10075"}, []vulnmatch.System{stated}},
+	} {
+		if systems, unjudged := systemsOf(sources, tt.system); systems != nil || !slices.Equal(unjudged, tt.want) {
+			t.Errorf("%s: systemsOf() = %+v, %+v; want none, %+v", name, systems, unjudged, tt.want)
+		}
+	}
+}
+
 // A saved Windows report matched again judges the build it names, read back
 // from its system section.
 func TestSavedReportJudgesItsBuild(t *testing.T) {
@@ -830,17 +852,20 @@ func TestSystemTextPointsToTheMatch(t *testing.T) {
 // testTracking is a second source of records for Debian hosts, which tracks
 // CVE-2026-0002 against openssl's source and, when it fails, gives that one
 // record and then stops with an error; manager is the manager it names,
-// combining how its records combine, and systems the units of the host's
-// system it names.
+// combining how its records combine, systems the units of the host's
+// system it names, and unjudged those of them it cannot judge.
 type testTracking struct {
 	datasettest.Dataset
 	manager   string
 	combining vulnrecord.Combining
 	fails     bool
 	systems   []softwarelist.SoftwareEntry
+	unjudged  []vulnmatch.System
 }
 
-func (t testTracking) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return t.systems }
+func (t testTracking) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	return t.systems, t.unjudged
+}
 
 func (testTracking) AppliesTo(host *osfingerprint.OSInfo) bool { return host.Platform == "debian" }
 func (t testTracking) Manager() string                         { return t.manager }
@@ -1092,7 +1117,7 @@ func (baseRecords) AppliesTo(host *osfingerprint.OSInfo) bool {
 func (baseRecords) Manager() string                               { return softwarelist.ManagerPkg }
 func (baseRecords) Combining() vulnrecord.Combining               { return vulnrecord.AnyRange }
 func (baseRecords) Release(*osfingerprint.OSInfo) (string, error) { return "FreeBSD", nil }
-func (baseRecords) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+func (baseRecords) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	return vuxml.Document{}.Systems(host)
 }
 

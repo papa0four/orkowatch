@@ -1736,19 +1736,19 @@ func TestKernelDumpAppliesToAKernelOfAStatedUpstreamVersion(t *testing.T) {
 		if got := d.AppliesTo(tt.host); got != tt.want {
 			t.Errorf("%s: applies %v, want %v", name, got, tt.want)
 		}
-		if units := d.Systems(tt.host); (len(units) == 1) != tt.want {
-			t.Errorf("%s: names the units %+v", name, units)
+		if units, unjudged := d.Systems(tt.host); (len(units) == 1) != tt.want || unjudged != nil {
+			t.Errorf("%s: names the units %+v, not judged %+v", name, units, unjudged)
 		}
 	}
 	want := []softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerLinuxKernel, Kernel: "6.18.58.1-microsoft-standard-WSL2"}}
-	if got := d.Systems(&wslHost); !slices.Equal(got, want) {
+	if got, _ := d.Systems(&wslHost); !slices.Equal(got, want) {
 		t.Errorf("the kernel's dump names %+v, want %+v", got, want)
 	}
 	if got := d.Gives(); got != "matching of the running kernel" {
 		t.Errorf("the kernel's dump gives %q", got)
 	}
-	if units := dump(t, "osv-ubuntu").Systems(&wslHost); units != nil {
-		t.Errorf("a distribution's dump names the units %+v", units)
+	if units, unjudged := dump(t, "osv-ubuntu").Systems(&wslHost); units != nil || unjudged != nil {
+		t.Errorf("a distribution's dump names the units %+v, not judged %+v", units, unjudged)
 	}
 	if _, err := d.Release(&osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}); err == nil || !strings.Contains(err.Error(), "osv-linux is for Microsoft's WSL 2 kernel's hosts") {
 		t.Errorf("the release of a host not under WSL gave %v", err)
@@ -1778,8 +1778,10 @@ func TestKernelDumpAppliesToAWSLHostsTarget(t *testing.T) {
 		if got := d.AppliesTo(host); got != want {
 			t.Errorf("%s: applies %v, want %v", value, got, want)
 		}
-		if want && !slices.Equal(d.Systems(host), d.Systems(&named)) {
-			t.Errorf("%s: names the units %+v, want %+v", value, d.Systems(host), d.Systems(&named))
+		got, _ := d.Systems(host)
+		units, _ := d.Systems(&named)
+		if want && !slices.Equal(got, units) {
+			t.Errorf("%s: names the units %+v, want %+v", value, got, units)
 		}
 	}
 	if !strings.HasSuffix(target, "/"+wslHost.KernelVersion) {
@@ -1803,7 +1805,8 @@ func TestKernelRecordsMatchByUpstreamVersion(t *testing.T) {
 	if ids := keptIDs(t, kept); slices.ContainsFunc(ids, func(id string) bool { return strings.HasPrefix(id, "GSD-") }) || slices.Contains(ids, "CVE-2022-48843") {
 		t.Errorf("kept a record with no version, or a withdrawn one: %q", ids)
 	}
-	m, err := vulnmatch.New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, d.Systems(&wslHost), wslHost.KernelVersion)
+	judged, _ := d.Systems(&wslHost)
+	m, err := vulnmatch.New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, judged, wslHost.KernelVersion)
 	if err != nil {
 		t.Fatal(err)
 	}

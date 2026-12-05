@@ -322,13 +322,13 @@ func baseHost(b osfingerprint.FreeBSDBase) *osfingerprint.OSInfo {
 	return &osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", KernelVersion: "15.1-release", FreeBSD: &b}
 }
 
-// The base system's units are those pkg's base audit reads: the userland and
+// The document's units of the base system are those pkg's base audit reads: the userland and
 // the kernel at their release and patch level, the running kernel and,
 // where it differs, the installed one, each kernel named by its release. A
 // version naming no release and patch level, a jail's kernel, and a base
 // system not read are not judged, with why; a host that is not FreeBSD has
 // no unit.
-func TestBaseUnits(t *testing.T) {
+func TestSystems(t *testing.T) {
 	unit := func(name, version, kernel string) softwarelist.SoftwareEntry {
 		return softwarelist.SoftwareEntry{Name: name, Version: version, Manager: softwarelist.ManagerPkg, Kernel: kernel}
 	}
@@ -352,15 +352,12 @@ func TestBaseUnits(t *testing.T) {
 			nil, []vulnmatch.System{{Name: "FreeBSD", NotJudged: "its versions were not read: freebsd-version -k: exit status 1"}}},
 	} {
 		host := baseHost(tt.base)
-		units, unjudged := BaseUnits(host)
+		units, unjudged := Document{}.Systems(host)
 		if !reflect.DeepEqual(units, tt.units) || !reflect.DeepEqual(unjudged, tt.unjudged) {
 			t.Errorf("%s: units %+v, not judged %+v", name, units, unjudged)
 		}
-		if got := (Document{}).Systems(host); !reflect.DeepEqual(got, tt.units) {
-			t.Errorf("%s: the document's systems are %+v", name, got)
-		}
 	}
-	if units, unjudged := BaseUnits(freebsd); units != nil || unjudged != nil {
+	if units, unjudged := (Document{}).Systems(freebsd); units != nil || unjudged != nil {
 		t.Errorf("a host whose base system was not read is %+v, %+v", units, unjudged)
 	}
 }
@@ -383,7 +380,8 @@ func TestBaseSystemMatchesAsPkgBaseAuditDid(t *testing.T) {
 		entry("a4e4a74c-0000-4000-8000-000000000004", "FreeBSD-kernel", "14.5", "14.5_4", "CVE-2026-0004"))
 	matched := func(b osfingerprint.FreeBSDBase) vulnmatch.View {
 		host := baseHost(b)
-		m, err := vulnmatch.New(softwarelist.ManagerPkg, Document{}.Combining(), nil, Document{}.Systems(host), host.RunningKernel())
+		judged, _ := Document{}.Systems(host)
+		m, err := vulnmatch.New(softwarelist.ManagerPkg, Document{}.Combining(), nil, judged, host.RunningKernel())
 		if err != nil {
 			t.Fatal(err)
 		}
