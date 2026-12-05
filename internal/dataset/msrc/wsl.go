@@ -105,13 +105,12 @@ type (
 	}
 
 	// wslFix is a version that fixes a kept vulnerability: the unit it is a
-	// version of, the first version affected, where the source states one,
-	// the version, its article, where the source gives one at an address,
+	// version of, the version, its article, where the source gives one at
+	// an address,
 	// and its own severity when a row of another product rates the
 	// vulnerability differently.
 	wslFix struct {
 		Unit     string `json:"unit"`
-		From     string `json:"from,omitempty"`
 		Version  string `json:"version"`
 		URL      string `json:"url,omitempty"`
 		Severity string `json:"severity,omitempty"`
@@ -354,9 +353,6 @@ func (k wslKept) valid() (published, modified time.Time, err error) {
 		if _, err := pkgversion.WSL(f.Version, f.Version); err != nil {
 			return time.Time{}, time.Time{}, fmt.Errorf("its fixed version: %w", err)
 		}
-		if at, err := pkgversion.WSL(cmp.Or(f.From, vulnrecord.First), f.Version); err != nil || at >= 0 {
-			return time.Time{}, time.Time{}, fmt.Errorf("its first version affected %q is not a version below its fix", dataset.Printable(f.From))
-		}
 		if f.URL != "" && address(f.URL) == "" {
 			return time.Time{}, time.Time{}, fmt.Errorf("its article %q is no address", dataset.Printable(f.URL))
 		}
@@ -444,7 +440,7 @@ func (k wslKept) records() []vulnrecord.Record {
 		records = append(records, vulnrecord.Record{ID: k.ID, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified,
 			Advisory: f.URL, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores,
 			Affected: []vulnrecord.Affected{{Package: unitNames[f.Unit], Ecosystem: wslRelease,
-				Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: cmp.Or(f.From, vulnrecord.First)}, {Kind: vulnrecord.Before, Version: f.Version}}}}}})
+				Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: f.Version}}}}}})
 	}
 	return records
 }

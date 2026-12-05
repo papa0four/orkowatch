@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,17 +18,22 @@ import (
 
 const (
 	// nvdCPE is the product NVD names the Windows Subsystem for Linux by,
-	// and nvdProduct what the criteria of a match of it begins with.
-	nvdCPE     = "cpe:2.3:a:microsoft:windows_subsystem_for_linux"
-	nvdProduct = nvdCPE + ":"
+	// which it also names the Visual Studio Code WSL extension by, and
+	// nvdProductName what the name of a product of WSL holds as the CVE's
+	// own source states it, the words the guide's products are picked by.
+	// nvdAffected is the status of a version a source states is affected.
+	nvdCPE         = "cpe:2.3:a:microsoft:windows_subsystem_for_linux"
+	nvdProductName = "Subsystem for Linux"
+	nvdAffected    = "affected"
 
-	// nvdListing is NVD's first CVE of the product, whose answer states how
-	// many there are: nine on 2026-12-05, 24 KB in one page.
-	nvdListing = "https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1&virtualMatchString=" + nvdCPE
+	// nvdListing is NVD's first CVE of the product that is not rejected,
+	// whose answer states how many there are: nine on 2026-12-05, 24 KB in
+	// one page.
+	nvdListing = "https://services.nvd.nist.gov/rest/json/cves/2.0?noRejected&resultsPerPage=1&virtualMatchString=" + nvdCPE
 
 	// nvdStanding is what holding data fetched from NVD says of it.
 	nvdStanding = "fetched from the National Vulnerability Database, as the Security Update Guide's address answers that it is gone; " +
-		"NVD names no fix of Microsoft's WSL 2 kernel, and states no fixed version for some vulnerabilities the guide does"
+		"a fix of Microsoft's WSL 2 kernel is not told from the package's there, and is left out"
 
 	// nvdAttribution is the notice NVD's terms of use ask a service that
 	// uses its API to display, in their words. The terms state no license of
@@ -42,8 +48,8 @@ const (
 	maxNVDListing = 256 << 10
 	maxNVDFetched = 8 << 20
 
-	// nvdTime is how NVD writes a time, in UTC with no zone, as the time its
-	// answer states of itself agrees with the Date its response is sent at.
+	// nvdTime is how NVD writes a time, with no zone: its documentation
+	// states that every time is at zero offset from UTC.
 	nvdTime = "2006-01-02T15:04:05.999999999"
 )
 
@@ -69,11 +75,9 @@ type (
 			V31 []nvdMetric `json:"cvssMetricV31"`
 			V30 []nvdMetric `json:"cvssMetricV30"`
 		} `json:"metrics"`
-		Configurations []struct {
-			Nodes []struct {
-				Matches []nvdMatch `json:"cpeMatch"`
-			} `json:"nodes"`
-		} `json:"configurations"`
+		Affected []struct {
+			Data []nvdProduct `json:"affectedData"`
+		} `json:"affected"`
 		References []struct {
 			URL string `json:"url"`
 		} `json:"references"`
@@ -86,13 +90,18 @@ type (
 		} `json:"cvssData"`
 	}
 
-	// nvdMatch is the versions of a product a CVE affects.
-	nvdMatch struct {
-		Vulnerable bool   `json:"vulnerable"`
-		Criteria   string `json:"criteria"`
-		From       string `json:"versionStartIncluding"`
-		After      string `json:"versionStartExcluding"`
-		Before     string `json:"versionEndExcluding"`
+	// nvdProduct is a product a CVE's source states it affects, by the name
+	// the source gives it, with the versions it states.
+	nvdProduct struct {
+		Product  string       `json:"product"`
+		Versions []nvdVersion `json:"versions"`
+	}
+
+	// nvdVersion is versions of a product a source states: their status,
+	// and the version they end before, where it states one.
+	nvdVersion struct {
+		Status string `json:"status"`
+		Before string `json:"lessThan"`
 	}
 )
 
@@ -148,7 +157,7 @@ func keepNVD(fetched io.ReaderAt, size int64, w io.Writer) error {
 		case err != nil:
 			return fmt.Errorf("%s: %w", dataset.Printable(c.ID), err)
 		case !ok:
-			head.LeftIDs++
+			head.LeftIDs += invalidID(c.ID)
 			return nil
 		}
 		head.LeftFixes += left
@@ -166,11 +175,11 @@ func keepNVD(fetched io.ReaderAt, size int64, w io.Writer) error {
 }
 
 // wslKept is the CVE as owatch keeps it, with how many of its fixed versions
-// were left out, or not ok when its identifier is no CVE. Each range of the
-// product that ends before a version is a fix of the package at that
-// version, from the first version the range states where it states one. A
-// range that states no such end, or that starts after a version, names no
-// fix owatch can state, and a CVE with no other is kept with none. NVD writes its times in UTC with no zone, which are kept with it.
+// were left out, or not ok when its identifier is no CVE or the products its
+// source states name none of WSL, as NVD names the Visual Studio Code WSL
+// extension by WSL's own product. A CVE whose source states no product at
+// all is kept with no fix. NVD writes its times in UTC with no zone, which
+// are kept with it.
 func (c nvdCVE) wslKept() (wslKept, int, bool, error) {
 	if !dataset.ValidCVE(c.ID) {
 		return wslKept{}, 0, false, nil
@@ -184,10 +193,22 @@ func (c nvdCVE) wslKept() (wslKept, int, bool, error) {
 		return wslKept{}, 0, false, fmt.Errorf("its modified time %q is not a time", dataset.Printable(c.Modified))
 	}
 	k := wslKept{ID: c.ID, Published: published.Format(time.RFC3339), Modified: modified.Format(time.RFC3339), Vector: c.vector()}
-	var left int
-	k.Fixes, left = c.fixes()
+	fixes, left, named := c.fixes()
+	if !named && len(c.Affected) > 0 {
+		return wslKept{}, 0, false, nil
+	}
+	k.Fixes = fixes
 	_, _, err = k.valid()
 	return k, left, true, err
+}
+
+// invalidID is 1 when id is no CVE, and 0 otherwise, so a CVE left out as
+// another product's is not counted as an identifier left out.
+func invalidID(id string) int {
+	if dataset.ValidCVE(id) {
+		return 0
+	}
+	return 1
 }
 
 // vector is the first CVSS version 3 vector the CVE states, or none.
@@ -200,31 +221,40 @@ func (c nvdCVE) vector() string {
 	return ""
 }
 
-// fixes are the fixes of the package the CVE's ranges of the product state,
-// each with the first reference that is an address, and how many ends were
-// left out, not three numbers.
-func (c nvdCVE) fixes() ([]wslFix, int) {
+// fixes are the fixes of the package that the CVE's own source states, in
+// the affected object NVD carries from it, each once, and how many were
+// left out, not three numbers; named is whether any product it states is one of WSL, as
+// the guide names them. Each version of such a product the source marks
+// affected below a version is a fix at that version, with the first
+// reference that is an address. The version it states the range from is the
+// product's base, as the guide's rows state one, and no first version
+// affected, so it is not kept.
+func (c nvdCVE) fixes() (fixes []wslFix, left int, named bool) {
 	advisory := ""
 	for _, r := range c.References {
 		if advisory = address(r.URL); advisory != "" {
 			break
 		}
 	}
-	var fixes []wslFix
-	left := 0
-	for _, conf := range c.Configurations {
-		for _, node := range conf.Nodes {
-			for _, m := range node.Matches {
-				_, ok := unitOf(article{Build: m.Before})
+	var out []string
+	for _, stated := range c.Affected {
+		for _, product := range stated.Data {
+			if !strings.Contains(product.Product, nvdProductName) {
+				continue
+			}
+			named = true
+			for _, v := range product.Versions {
+				fix := wslFix{Unit: unitPackage, Version: v.Before, URL: advisory}
+				_, ok := unitOf(article{Build: v.Before})
 				switch {
-				case !m.Vulnerable || !strings.HasPrefix(m.Criteria, nvdProduct) || m.Before == "" || m.After != "":
+				case v.Status != nvdAffected || v.Before == "" || slices.Contains(fixes, fix) || slices.Contains(out, v.Before):
 				case !ok:
-					left++
+					out = append(out, v.Before)
 				default:
-					fixes = append(fixes, wslFix{Unit: unitPackage, From: m.From, Version: m.Before, URL: advisory})
+					fixes = append(fixes, fix)
 				}
 			}
 		}
 	}
-	return fixes, left
+	return fixes, len(out), named
 }
