@@ -163,7 +163,7 @@ func TestWSLOrigin(t *testing.T) {
 	if q := at.Query(); q.Get("$filter") != "contains(product,'Subsystem for Linux')" || q.Get("$top") != "1" || q.Get("$count") != "true" {
 		t.Errorf("the origin asks %s", at.RawQuery)
 	}
-	if origin.Pages == nil || origin.Pages.List == nil || origin.Pages.Lead != nil || len(origin.Elsewhere) != 0 || origin.MaxBytes != d.FetchMaxBytes() ||
+	if origin.Pages == nil || origin.Pages.List == nil || origin.Pages.Lead != nil || len(origin.Elsewhere) != 1 || origin.MaxBytes != d.FetchMaxBytes() ||
 		origin.License != (Guide{}).Origin(client).License || origin.Attribution != "Microsoft Security Update Guide, https://msrc.microsoft.com/update-guide" {
 		t.Errorf("the origin is %+v", origin)
 	}
@@ -302,7 +302,7 @@ func TestWSLKeepsTheRows(t *testing.T) {
 		t.Errorf("the facts are %+v", facts)
 	}
 	for _, part := range []string{"each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, which wsl --update installs",
-		"the guide states one fixed version for each, so a pre-release of a later series published before the fix may read as fixed and not hold it",
+		"one fixed version is stated for each, so a pre-release of a later series published before the fix may read as fixed and not hold it",
 		"; 1 left out, their identifiers neither a CVE nor an advisory", "; 1 fixed versions left out, naming neither the package nor the kernel",
 		"; 1 not matched, no fixed version kept for them"} {
 		if !strings.Contains(facts.Note, part) {
@@ -380,7 +380,7 @@ func TestWSLKeepRefuses(t *testing.T) {
 		t.Errorf("a host not under WSL kept: %v", err)
 	}
 	var kept bytes.Buffer
-	if err := (WSL{}).Keep(bytes.NewReader(fetched), int64(len(fetched)), host, dataset.Place{URL: documentsListing}, &kept); err == nil || !strings.Contains(err.Error(), "which is not the guide") {
+	if err := (WSL{}).Keep(bytes.NewReader(fetched), int64(len(fetched)), host, dataset.Place{URL: documentsListing}, &kept); err == nil || !strings.Contains(err.Error(), "which is neither the guide nor NVD") {
 		t.Errorf("data from the monthly documents kept: %v", err)
 	}
 	twice := wslRow("00000000-0000-0000-0000-000000000009", "CVE-2026-0001", fixedAt("2.7.10"))

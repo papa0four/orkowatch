@@ -447,39 +447,62 @@ func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	return writeKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
 }
 
-// readPages reads the guide's pages as they were fetched, one after another,
-// and gives each row to add. Every page must state the one count the rows
-// add up to, and no row may be on two pages, so pages of rows that changed
-// while they were fetched are refused.
+// paged is a source whose pages, each a P, state on every page the count of
+// all the entries, each an E, its pages hold: the source, whose an answer
+// is, and what an entry of it is called, as a refusal names them, and how
+// to read a page's count, its entries, and the identifier the source knows
+// an entry by.
+type paged[P, E any] struct {
+	source, whose, entry string
+	total                func(P) *int
+	entries              func(P) []E
+	id                   func(E) string
+}
+
+// guidePages is the guide's pages of rows.
+var guidePages = paged[page, row]{source: "the guide", whose: "the guide's", entry: "row",
+	total: func(pg page) *int { return pg.Count }, entries: func(pg page) []row { return pg.Value }, id: func(r row) string { return r.ID }}
+
+// readPages reads the guide's pages as they were fetched and gives each row
+// to add, as readCounted reads them.
 func readPages(fetched io.ReaderAt, size int64, add func(row) error) error {
+	return readCounted(fetched, size, guidePages, add)
+}
+
+// readCounted reads of's pages as they were fetched, one after another, and
+// gives each entry to add. Every page must state the one count the entries
+// add up to, and no entry may be on two pages, so pages of entries that
+// changed while they were fetched are refused.
+func readCounted[P, E any](fetched io.ReaderAt, size int64, of paged[P, E], add func(E) error) error {
 	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
-	count, rows, seen := -1, 0, map[string]bool{}
+	count, read, seen := -1, 0, map[string]bool{}
 	for {
-		var pg page
+		var pg P
 		err := dec.Decode(&pg)
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("a page is not the guide's answer: %w", err)
+			return fmt.Errorf("a page is not %s answer: %w", of.whose, err)
 		}
-		if pg.Count == nil || (count >= 0 && *pg.Count != count) {
-			return errors.New("the pages do not state one count of rows; the rows changed while they were fetched")
+		total := of.total(pg)
+		if total == nil || (count >= 0 && *total != count) {
+			return fmt.Errorf("the pages do not state one count of %ss; the %ss changed while they were fetched", of.entry, of.entry)
 		}
-		count = *pg.Count
-		for _, r := range pg.Value {
-			if seen[r.ID] {
-				return fmt.Errorf("row %s is on two pages; the rows changed while they were fetched", dataset.Printable(r.ID))
+		count = *total
+		for _, e := range of.entries(pg) {
+			if seen[of.id(e)] {
+				return fmt.Errorf("%s %s is on two pages; the %ss changed while they were fetched", of.entry, dataset.Printable(of.id(e)), of.entry)
 			}
-			seen[r.ID] = true
-			if err := add(r); err != nil {
+			seen[of.id(e)] = true
+			if err := add(e); err != nil {
 				return err
 			}
 		}
-		rows += len(pg.Value)
+		read += len(of.entries(pg))
 	}
-	if count <= 0 || rows != count {
-		return fmt.Errorf("the pages hold %d rows of the %d the guide counts", rows, count)
+	if count <= 0 || read != count {
+		return fmt.Errorf("the pages hold %d %ss of the %d %s counts", read, of.entry, count, of.source)
 	}
 	return nil
 }

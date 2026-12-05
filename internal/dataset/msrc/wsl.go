@@ -48,7 +48,7 @@ const (
 
 	// wslNote is what the data's note says of how its fixes are read.
 	wslNote = "Microsoft's own CVEs of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of " +
-		"Microsoft's WSL 2 kernel, which wsl --update installs; the guide states one fixed version for each, so a pre-release of a " +
+		"Microsoft's WSL 2 kernel, which wsl --update installs; one fixed version is stated for each, so a pre-release of a " +
 		"later series published before the fix may read as fixed and not hold it"
 )
 
@@ -105,11 +105,13 @@ type (
 	}
 
 	// wslFix is a version that fixes a kept vulnerability: the unit it is a
-	// version of, the version, its article, where the guide gives one at an
-	// address, and its own severity when a row of another product rates the
+	// version of, the first version affected, where the source states one,
+	// the version, its article, where the source gives one at an address,
+	// and its own severity when a row of another product rates the
 	// vulnerability differently.
 	wslFix struct {
 		Unit     string `json:"unit"`
+		From     string `json:"from,omitempty"`
 		Version  string `json:"version"`
 		URL      string `json:"url,omitempty"`
 		Severity string `json:"severity,omitempty"`
@@ -175,14 +177,16 @@ func (d WSL) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, 
 }
 
 // Origin is the guide's first row of the products, which leads to the count
-// of their rows, which names the pages they are fetched in. It is the same
-// for every host the dataset applies to.
+// of their rows, which names the pages they are fetched in, and then NVD's
+// CVEs of the product it names WSL by, tried when the guide answers that it
+// holds nothing there. It is the same for every host the dataset applies to.
 func (WSL) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	query := url.Values{"$filter": {wslProducts}, "$top": {"1"}, "$count": {"true"}}
 	return dataset.Origin{
 		URL:         guide + "?" + query.Encode(),
 		MaxBytes:    maxWSLFetched,
 		Pages:       &dataset.Pages{MaxBytes: maxListing, MaxPages: maxWSLPages, List: listWSL},
+		Elsewhere:   []dataset.Place{nvdPlace()},
 		License:     license,
 		Attribution: attribution,
 	}
@@ -193,19 +197,24 @@ func listWSL(r io.Reader, at *url.URL) ([]string, error) {
 	return listPages(r, at, maxWSLPages, "the guide counts no rows of the Windows Subsystem for Linux")
 }
 
-// Keep reads the guide's pages of the products' rows and writes their
-// vulnerabilities as owatch keeps them, compressed with gzip. A row whose
+// Keep reads what was fetched in the form of the place it came from, the
+// guide's pages of the products' rows or NVD's of the product's CVEs, and
+// writes their vulnerabilities as owatch keeps them, compressed with gzip,
+// in the one form either is kept in. Of the guide's rows: A row whose
 // identifier is neither a CVE nor an advisory, and a fixed version that
 // names neither unit, are left out and counted. A vulnerability named by
 // more than one row is kept once, with the fixes of each. Pages that leave
-// no vulnerability, and a download from anywhere but the guide, are
-// refused.
+// no vulnerability, and a download from anywhere else, are refused.
 func (d WSL) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, from dataset.Place, w io.Writer) error {
 	if !d.AppliesTo(host) {
 		return errors.New(wslHosts)
 	}
-	if from.URL != d.Origin(host).URL {
-		return fmt.Errorf("the data came from %s, which is not the guide", dataset.Printable(from.URL))
+	switch from.URL {
+	case d.Origin(host).URL:
+	case nvdListing:
+		return keepNVD(fetched, size, w)
+	default:
+		return fmt.Errorf("the data came from %s, which is neither the guide nor NVD", dataset.Printable(from.URL))
 	}
 	head := wslHeader{Release: wslRelease}
 	held := map[string]*wslKept{}
@@ -345,6 +354,9 @@ func (k wslKept) valid() (published, modified time.Time, err error) {
 		if _, err := pkgversion.WSL(f.Version, f.Version); err != nil {
 			return time.Time{}, time.Time{}, fmt.Errorf("its fixed version: %w", err)
 		}
+		if at, err := pkgversion.WSL(cmp.Or(f.From, vulnrecord.First), f.Version); err != nil || at >= 0 {
+			return time.Time{}, time.Time{}, fmt.Errorf("its first version affected %q is not a version below its fix", dataset.Printable(f.From))
+		}
 		if f.URL != "" && address(f.URL) == "" {
 			return time.Time{}, time.Time{}, fmt.Errorf("its article %q is no address", dataset.Printable(f.URL))
 		}
@@ -432,7 +444,7 @@ func (k wslKept) records() []vulnrecord.Record {
 		records = append(records, vulnrecord.Record{ID: k.ID, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified,
 			Advisory: f.URL, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores,
 			Affected: []vulnrecord.Affected{{Package: unitNames[f.Unit], Ecosystem: wslRelease,
-				Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: f.Version}}}}}})
+				Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: cmp.Or(f.From, vulnrecord.First)}, {Kind: vulnrecord.Before, Version: f.Version}}}}}})
 	}
 	return records
 }

@@ -440,6 +440,10 @@ What owatch reads: the rows of Microsoft's Security Update Guide for each Window
 
 On a Linux host under the Windows Subsystem for Linux, or for one named with `--for`, `owatch data refresh` asks the same address for the rows of the products Microsoft names the Windows Subsystem for Linux by, after one request for their count, at most four requests at a time. owatch keeps facts of each vulnerability alone: its CVE or advisory identifier, its dates, severity, impact, and CVSS vector, and each version of the WSL package or of Microsoft's WSL 2 kernel that fixes it, with its article's address.
 
+When the guide's address answers that it is gone, `owatch data refresh` reads in its place the CVEs the National Vulnerability Database lists of the Windows Subsystem for Linux, at https://services.nvd.nist.gov/rest/json/cves/2.0, after one request for their count, at most four requests at a time, and keeps the same facts of each: its CVE identifier, its dates, its CVSS vector, and each version of the WSL package its ranges end before, with the first version they state and the address of its first reference. owatch does not carry NVD's data; its tests carry answers written for them in NVD's form. NVD's terms of use could not be read when this was written, so no license of its data is stated here.
+
+Every report that reads data fetched from NVD states owatch's own attribution of it: "National Vulnerability Database, https://nvd.nist.gov".
+
 No license states the terms of the guide's data or the documents'.
 
 Every report that reads the data states owatch's own attribution of it: "Microsoft Security Update Guide, https://msrc.microsoft.com/update-guide".
