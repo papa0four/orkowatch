@@ -324,10 +324,12 @@ why it was not read, every vulnerability known to be exploited in a block of its
 under the catalog's data and attribution, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
 score or a dash where the file gives none, those whose fix needs a subscription,
-those whose fix's terms are not stated, and those whose fix is not released for the
+those whose fix's terms are not stated, those fixed upstream, in a version of the
+software's own project that the host has once whoever builds its copy ships one built
+on it, and those whose fix is not released for the
 host's edition counted by package under `Fix needs a subscription, by package:`,
-`Fix whose terms are not stated, by package:`, and `Fix not released for this
-edition, by package:`, each line giving the package, its installed version, the
+`Fix whose terms are not stated, by package:`, `Fixed upstream, by package:`, and
+`Fix not released for this edition, by package:`, each line giving the package, its installed version, the
 count, and what the fix needs where it needs anything,
 in the source's own words where its records give them, as Ubuntu's do, and
 otherwise the products it is published for, and the unfixed counted by package,
@@ -346,8 +348,8 @@ security advisories, where it refers to any),
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, beside `not_matched`, `counts` (with
-`known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, and
-`fix_not_released`, each
+`known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
+and `fix_not_released`, each
 beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not, and
 `exploit_prediction_data`, the scores file read or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
@@ -476,18 +478,18 @@ full with what triggered it (the rule that failed, what it found, the severity t
 gives it, the techniques it is mapped to) and its evidence; System shows the host's fingerprint; Software lists the
 installed packages and can be searched, and when the software was matched each
 package's row gives how many of its CVEs have a fix available, a fix that needs
-a subscription, a fix whose terms are not stated, or a fix not released for this
-edition, and how many are unfixed, with the worst severity among them, its detail lists them, and its
+a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
+not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them, and its
 filter chooses all, the affected packages, or those with a fix available;
 Vulnerabilities, when the software was
 matched, lists each CVE of each affected package in that order, those known to be
 exploited first, in crimson with each severity in its own color, under a crimson rule that counts them and marked on their rows,
 then the rest under a rule of their own, each row giving, in that order, the
 severity, the EPSS score when the scores were read, and the fixed version, with
-`needs a subscription`, `terms not stated`, or `not released for this edition` after a
+`needs a subscription`, `terms not stated`, `upstream`, or `not released for this edition` after a
 fix the host's repositories do not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
-available, fix needs a subscription, fix whose terms are not stated, and fix not
-released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
+available, fix needs a subscription, fix whose terms are not stated, fixed upstream, and
+fix not released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
 the catalog, or all, each option with how many fall under it, and the known
 exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built

@@ -157,6 +157,12 @@ const (
 	// state what it takes.
 	Unstated
 
+	// Upstream is a fix the software's own project has published in a
+	// version of its own, which reaches the host once whoever builds the
+	// host's copy ships one built on that version, as a fix of the Linux
+	// kernel reaches a WSL host in a kernel Microsoft builds.
+	Upstream
+
 	// NotReleased is a fix published only for editions or products the
 	// host is not, which its own updates never give it, as Microsoft goes on
 	// publishing fixes of a Windows 11 version for Enterprise and Education

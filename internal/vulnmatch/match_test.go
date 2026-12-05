@@ -597,6 +597,7 @@ func TestFixByTerms(t *testing.T) {
 	eus := affected("EUS", "1.1-1", vulnrecord.Subscription, "")
 	live := affected("Live Patching", "1.0-5", vulnrecord.Unstated, "")
 	edition := affected("Another edition", "1.3-1", vulnrecord.NotReleased, "")
+	upstream := affected("Project", "1.4-1", vulnrecord.Upstream, "")
 	rec := func(id string, a ...vulnrecord.Affected) vulnrecord.Record {
 		r := record(id, []string{"CVE-2026-70"}, "openssl")
 		r.Affected = a
@@ -624,6 +625,13 @@ func TestFixByTerms(t *testing.T) {
 			Counts{Packages: 1, FixUnstated: 1, PackagesWithFixUnstated: 1}, nil},
 		{"unstated beside not released", []vulnrecord.Record{rec("E", edition, live)}, StatusFixUnstated, "1.0-5",
 			Counts{Packages: 1, FixUnstated: 1, PackagesWithFixUnstated: 1}, nil},
+		{"unstated beside upstream", []vulnrecord.Record{rec("H", upstream, live)}, StatusFixUnstated, "1.0-5",
+			Counts{Packages: 1, FixUnstated: 1, PackagesWithFixUnstated: 1}, nil},
+		{"upstream beside a lower fix not released", []vulnrecord.Record{rec("I", edition, upstream)}, StatusFixUpstream, "1.4-1",
+			Counts{Packages: 1, FixUpstream: 1, PackagesWithFixUpstream: 1}, nil},
+		{"upstream alone", []vulnrecord.Record{rec("J", upstream)}, StatusFixUpstream, "1.4-1",
+			Counts{Packages: 1, FixUpstream: 1, PackagesWithFixUpstream: 1},
+			[]ProductFix{{Product: "Project", Fixed: []string{"1.4-1"}, Needs: "upstream"}}},
 		{"not released alone", []vulnrecord.Record{rec("F", edition)}, StatusFixNotReleased, "1.3-1",
 			Counts{Packages: 1, FixNotReleased: 1, PackagesWithFixNotReleased: 1},
 			[]ProductFix{{Product: "Another edition", Fixed: []string{"1.3-1"}, Needs: "not released for this edition"}}},
@@ -656,14 +664,15 @@ func TestFixByTerms(t *testing.T) {
 
 // A product whose fix is not released for the host's edition is named after
 // those whose fix the host can get, the release's own, then a subscription's,
-// whatever order the records give them in.
+// then one published upstream, whatever order the records give them in.
 func TestNotReleasedNamedLast(t *testing.T) {
 	found := Vulnerability{Status: StatusFixAvailable, Fixed: "1.3-1", Advisories: []Advisory{{ID: "R", Fixed: []string{"1.3-1"}, Products: []ProductFix{
 		{Product: "Another edition", Fixed: []string{"1.3-1"}, Needs: needsNotReleased},
+		{Product: "Project", Fixed: []string{"1.3-1"}, Needs: needsUpstream},
 		{Product: "EUS", Fixed: []string{"1.3-1"}, Needs: needsSubscription},
 		{Product: "Own", Fixed: []string{"1.3-1"}},
 	}}}}
-	want := []string{"Own", "EUS (a subscription)", "Another edition (not released for this edition)"}
+	want := []string{"Own", "EUS (a subscription)", "Project (upstream)", "Another edition (not released for this edition)"}
 	if got := found.FixedFor(); !slices.Equal(got, want) {
 		t.Errorf("the fix is published for %q, want %q", got, want)
 	}
@@ -1807,5 +1816,42 @@ func TestMatchSystemOfAnotherOrder(t *testing.T) {
 	}
 	if v := m.Result(); len(v.Packages) != 0 || v.Systems[0].NotJudged == "" {
 		t.Errorf("a dpkg record judged a unit of another manager: %+v, %+v", v.Packages, v.Systems)
+	}
+}
+
+// A fix published upstream is counted by unit under its own heading, with
+// nothing after the count, and in the counts line, the summary, and the
+// JSON; a source that names no product for it, as one whose records are the
+// project's own, has its fix read as the version alone.
+func TestFixUpstreamText(t *testing.T) {
+	r := record("CVE-2026-72", []string{"CVE-2026-72"}, "openssl")
+	r.Affected = []vulnrecord.Affected{{Package: "openssl", Ecosystem: "Project", Terms: vulnrecord.Upstream,
+		Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", "1.3-1")}}}
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}, r)
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"1 fixed upstream in 1 package",
+		"\nFixed upstream, by package:\n  openssl 1.0-1: 1\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, b.String())
+		}
+	}
+	if got := v.Summary(); !strings.Contains(got, "1 fixed upstream") {
+		t.Errorf("the summary is %q", got)
+	}
+	found := v.Packages[0].Vulnerabilities[0]
+	if got := found.FixText(); found.Status != StatusFixUpstream || got != "fixed in 1.3-1" {
+		t.Errorf("the fix reads %q, %s", got, found.Status)
+	}
+	if asJSON, err := json.Marshal(v); err != nil || !strings.Contains(string(asJSON), `"fix_upstream":1,"packages_with_fix_upstream":1`) {
+		t.Errorf("JSON %s, %v", asJSON, err)
+	}
+	carried := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}, record("CVE-2026-73", []string{"CVE-2026-73"}, "openssl", events("introduced", "0", "fixed", "1.3-1")))
+	if asJSON, err := json.Marshal(carried); err != nil || strings.Contains(string(asJSON), "upstream") {
+		t.Errorf("a match with no fix upstream encodes one: %s, %v", asJSON, err)
 	}
 }

@@ -298,6 +298,7 @@ func shown(advisories []Advisory) []Advisory {
 const (
 	needsSubscription = "a subscription"
 	needsUnstated     = "terms not stated by its vendor"
+	needsUpstream     = "upstream"
 	needsNotReleased  = "not released for this edition"
 )
 
@@ -310,6 +311,8 @@ func needsOf(a vulnrecord.Affected) string {
 		return ""
 	case vulnrecord.Unstated:
 		return needsUnstated
+	case vulnrecord.Upstream:
+		return needsUpstream
 	case vulnrecord.NotReleased:
 		return needsNotReleased
 	}
@@ -410,16 +413,17 @@ func (m *Matcher) Result() View {
 // statusOrder puts the vulnerabilities with a fix ahead of the unfixed, a fix
 // the release carries first.
 var statusOrder = map[string]string{
-	StatusFixAvailable: "0", StatusFixSubscription: "1", StatusFixUnstated: "2", StatusFixNotReleased: "3",
-	StatusUnfixed: "4", StatusTracked: "5", StatusUnversioned: "6",
+	StatusFixAvailable: "0", StatusFixSubscription: "1", StatusFixUnstated: "2", StatusFixUpstream: "3", StatusFixNotReleased: "4",
+	StatusUnfixed: "5", StatusTracked: "6", StatusUnversioned: "7",
 }
 
 // fixStatuses are the statuses of a vulnerability with a fix above its
 // installed version, by the terms of that fix, in the order decide prefers
 // them: one the release's repositories carry, then one a stated
 // subscription gives, which says how to get it, then one whose terms are not
-// stated, then one not released for the host's edition, which it cannot get
-// at all.
+// stated, then one published upstream, which reaches the host with no more
+// than an update once its builder ships it, then one not released for the
+// host's edition, which it cannot get at all.
 var fixStatuses = []struct {
 	terms  vulnrecord.Terms
 	status string
@@ -427,6 +431,7 @@ var fixStatuses = []struct {
 	{vulnrecord.Carried, StatusFixAvailable},
 	{vulnrecord.Subscription, StatusFixSubscription},
 	{vulnrecord.Unstated, StatusFixUnstated},
+	{vulnrecord.Upstream, StatusFixUpstream},
 	{vulnrecord.NotReleased, StatusFixNotReleased},
 }
 
