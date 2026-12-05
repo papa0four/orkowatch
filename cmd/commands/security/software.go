@@ -4,7 +4,6 @@ package security
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -20,22 +19,21 @@ const (
 	optionAffected = "affected"
 	optionFixable  = "fix available"
 
-	// kernelNotRunning is how every tab states a kernel installed beside
-	// the running one.
-	kernelNotRunning  = "installed, not running"
 	affectedSwitchKey = "a"
 )
 
-// softwareTab is the installed packages, one record each, after a record for
-// each unit of the host's system a match judged, such as Windows at its
-// build, which is shown as a package is. When the software
-// was matched, each package of the manager matched shows how many
+// softwareTab is the installed packages, one record each. When packages
+// were matched, each package of the manager matched shows how many
 // vulnerabilities it has with a fix available and unfixed and the worst
 // severity among them, lists them in its detail, and the tab filters to the
 // affected packages or those with a fix available; a switches between all
 // and the affected. A package is joined to its match by the name and version
-// the records use, so the binaries of one source share its vulnerabilities.
-// With no match made, the tab is the inventory, and each package says why.
+// the records use, so the binaries of one source share its vulnerabilities,
+// and a package that is part of a unit of the host's system shows that
+// unit's. A unit of the system has no record here: the System tab states it
+// and the Vulnerabilities tab what was found in it. An application of a
+// system whose applications no dataset covers says so. With no match made,
+// the tab is the inventory, and each package says why.
 func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabSoftware, Name: "Software"}
 	matches := map[unitKey]vulnmatch.PackageMatches{}
@@ -44,16 +42,14 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		for _, pkg := range vulns.Packages {
 			matches[unitKey{pkg.Package, pkg.Installed, pkg.System}] = pkg
 		}
+	}
+	filtered := matched && vulns.Counts.Packages > 0
+	if filtered {
 		tab.Filters = []tui.Filter{{Name: matchedFilter, Options: []string{tui.All, optionAffected, optionFixable}, Start: tui.All}}
 		tab.Switch = tui.Switch{Key: affectedSwitchKey, Filter: matchedFilter, A: tui.All, B: optionAffected, Hint: "affected or all"}
 	}
 
 	tab.Records = make([]tui.Record, 0, len(software.Packages))
-	if matched {
-		for _, s := range vulns.Systems {
-			tab.Records = append(tab.Records, systemRecord(s, matches, *vulns))
-		}
-	}
 	for _, pkg := range software.Packages {
 		fields := []tui.SummaryLine{{Label: "name", Value: safeLines(pkg.Name)}}
 		for _, field := range []tui.SummaryLine{
@@ -68,12 +64,15 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 			}
 		}
 		record := tui.Record{Title: safeLines(pkg.Name), Subtitle: tui.Plain(safeLines(pkg.Version))}
-		switch {
-		case matched && pkg.Manager == vulns.Order:
-			fields = packageMatch(&record, fields, pkg, matches, *vulns)
-		case matched:
+		if filtered {
 			record.Filters = [][]string{nil}
-		case vulns != nil:
+		}
+		switch {
+		case filtered && pkg.Manager == vulns.Order:
+			fields = packageMatch(&record, fields, pkg, matches, *vulns)
+		case vulns != nil && vulns.ApplicationsNote() != "":
+			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.ApplicationsNote())})
+		case vulns != nil && !matched:
 			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines("Matching was not done: " + vulns.NotDone)})
 		}
 		record.Fields = fields
@@ -108,48 +107,16 @@ func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, fou
 		tui.SummaryLine{Label: "matched against " + matchedAgainst(vulns), Value: safeLines(vulnerabilityLines(found))})
 }
 
-// systemRecord is the record of s, a unit of the host's system, with what
-// vulns found in it, matches holding each unit's match, or why it was not
-// judged.
-func systemRecord(s vulnmatch.System, matches map[unitKey]vulnmatch.PackageMatches, vulns vulnmatch.View) tui.Record {
-	record := tui.Record{Title: safeLines(s.Name), Subtitle: tui.Plain(safeLines(s.Installed))}
-	fields := []tui.SummaryLine{{Label: "system", Value: safeLines(s.Name)}, {Label: "installed", Value: safeLines(s.Installed)}}
-	if s.NotJudged != "" {
-		record.Fields = notJudged(&record, fields, vulns, s)
-		return record
-	}
-	found, affected := matches[unitKey{s.Name, s.Installed, true}]
-	record.Fields = withMatch(&record, fields, s.Installed, found, affected, vulns, "the system")
-	return record
-}
-
 // packageMatch is fields with what vulns found in the unit pkg is part of,
 // matches holding each unit's match: the system's, or why it was not judged,
 // when pkg is part of the system, and its own otherwise.
 func packageMatch(record *tui.Record, fields []tui.SummaryLine, pkg softwarelist.SoftwareEntry, matches map[unitKey]vulnmatch.PackageMatches, vulns vulnmatch.View) []tui.SummaryLine {
 	name, version, system := vulns.UnitOf(pkg)
-	if pkg.Kernel != "" {
-		fields = append(fields, kernelField(pkg, system, vulns))
-	}
 	if system != nil && system.NotJudged != "" {
 		return notJudged(record, fields, vulns, *system)
 	}
 	found, affected := matches[unitKey{name, version, system != nil}]
 	return withMatch(record, fields, pkg.Version, found, affected, vulns, "the "+unitLabel(system != nil))
-}
-
-// kernelField is the kernel pkg installs as the Software tab states it: its
-// release, and whether it runs, which the match knows when it holds the
-// running kernel as a unit of the system, system the unit pkg is part of.
-func kernelField(pkg softwarelist.SoftwareEntry, system *vulnmatch.System, vulns vulnmatch.View) tui.SummaryLine {
-	state := pkg.Kernel
-	switch {
-	case system != nil && system.Kernel != "":
-		state += ", running"
-	case slices.ContainsFunc(vulns.Systems, func(s vulnmatch.System) bool { return s.Kernel != "" }):
-		state += ", " + kernelNotRunning
-	}
-	return tui.SummaryLine{Label: "kernel", Value: safeLines(state)}
 }
 
 // notJudged is fields with why s, a unit of the host's system, was not
@@ -176,7 +143,8 @@ func matchedOptions(found vulnmatch.PackageMatches, affected bool) []string {
 	return options
 }
 
-// packageSummary states a package's tally, those with a fix, those unfixed,
+// packageSummary states a package's tally, those with a fix, by what it
+// needs or that it is not released for the host's edition, those unfixed,
 // those with a tracking bug open, and those with a fix and no version stated,
 // and names the worst severity among them, in its tone.
 func packageSummary(found vulnmatch.PackageMatches) tui.Line {
@@ -193,6 +161,9 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 		word  string
 	}{
 		{c.Fixable, "fixable"},
+		{c.Subscription, "need a subscription"},
+		{c.Unstated, "with terms not stated"},
+		{c.NotReleased, "not released for this edition"},
 		{c.Unfixed, "unfixed"},
 		{c.Tracked, "with a tracking bug open"},
 		{c.Unversioned, "with no fixed version stated"},
@@ -216,10 +187,7 @@ func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 	for _, v := range found.Vulnerabilities {
 		line := v.ID + "  " + v.Status
 		if v.Fixed != "" {
-			line = v.ID + "  fix " + v.Fixed
-			if products := v.FixedFor(); len(products) > 0 {
-				line += " for " + strings.Join(products, ", ")
-			}
+			line = v.ID + "  " + v.FixText()
 		}
 		if v.Severity.Label != "" {
 			line += "  " + v.Severity.Label
@@ -227,8 +195,12 @@ func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 		if len(v.Records) > 0 {
 			line += "  " + strings.Join(v.Records, ", ")
 		}
-		if marked := v.Marked(); len(marked) > 0 {
-			line += "  marked " + strings.Join(marked, ", ")
+		if marks := v.Marks(); len(marks) > 0 {
+			named := make([]string, len(marks))
+			for i, mark := range marks {
+				named[i] = mark.String()
+			}
+			line += "  marked " + strings.Join(named, ", ")
 		}
 		lines = append(lines, line)
 	}

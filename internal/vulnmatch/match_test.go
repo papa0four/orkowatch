@@ -134,7 +134,14 @@ func matched(t *testing.T, manager string, entries []softwarelist.SoftwareEntry,
 // in systems over records.
 func matchedWith(t *testing.T, manager string, entries, systems []softwarelist.SoftwareEntry, records ...vulnrecord.Record) View {
 	t.Helper()
-	m, err := New(manager, vulnrecord.FixClears, entries, systems)
+	return matchedRunning(t, manager, entries, systems, "", records...)
+}
+
+// matchedRunning is matchedWith on a host that runs the kernel of release
+// running.
+func matchedRunning(t *testing.T, manager string, entries, systems []softwarelist.SoftwareEntry, running string, records ...vulnrecord.Record) View {
+	t.Helper()
+	m, err := New(manager, vulnrecord.FixClears, entries, systems, running)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +208,7 @@ func TestMatchSystem(t *testing.T) {
 		t.Errorf("got %+v; want kernel-core the system alone, no package counted", v)
 	}
 
-	if _, err := New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, system); err == nil {
+	if _, err := New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, system, ""); err == nil {
 		t.Error("a system unit of another manager was taken")
 	}
 }
@@ -348,10 +355,108 @@ func TestMatchModuleBuild(t *testing.T) {
 	}
 }
 
+// A fix the release's own stream publishes is named with that stream only
+// where a product of the release publishes the same version, beside the
+// product, so a fix the release carries is never named with a subscription
+// alone; a fix no product publishes names no stream, and a version only the
+// release's stream publishes is not named for it. The JSON gives the stream
+// as a product with no needs.
+func TestFixNamedWithReleaseStream(t *testing.T) {
+	affected := func(eco, fixed string, byProduct bool, terms vulnrecord.Terms) vulnrecord.Affected {
+		return vulnrecord.Affected{Package: "kernel-default", Ecosystem: eco, ByProduct: byProduct, Terms: terms,
+			Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
+	}
+	both := record("SUSE-SU-1", []string{"CVE-2026-90"}, "kernel-default")
+	both.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-103", false, vulnrecord.Carried),
+		affected("SUSE:Server 15 SP6-LTSS", "6.4-103", true, vulnrecord.Subscription)}
+	alone := record("SUSE-SU-2", []string{"CVE-2026-91"}, "kernel-default")
+	alone.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-104", false, vulnrecord.Carried)}
+	apart := record("SUSE-SU-3", []string{"CVE-2026-92"}, "kernel-default")
+	apart.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-105", false, vulnrecord.Carried),
+		affected("SUSE:Server 15 SP6-LTSS", "6.4-106", true, vulnrecord.Subscription)}
+	product := record("SUSE-SU-4", []string{"CVE-2026-93"}, "kernel-default")
+	product.Affected = []vulnrecord.Affected{affected("SUSE:Live Patching 15 SP6", "6.4-107", true, vulnrecord.Unstated),
+		affected("SUSE:Server 15 SP6-LTSS", "6.4-107", true, vulnrecord.Subscription)}
+	own := record("SUSE-SU-5", []string{"CVE-2026-93"}, "kernel-default")
+	own.Affected = []vulnrecord.Affected{affected("openSUSE:Leap 15.6", "6.4-107", false, vulnrecord.Carried)}
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "kernel-default", Version: "6.4-90", Manager: "rpm"}}, both, alone, apart, product, own)
+	if len(v.Packages) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	got := map[string]string{}
+	for _, found := range v.Packages[0].Vulnerabilities {
+		texts := []string{found.Status, found.FixText()}
+		for _, a := range found.Advisories {
+			texts = append(texts, a.FixedText())
+		}
+		got[found.ID] = strings.Join(texts, " | ")
+	}
+	want := map[string]string{
+		"CVE-2026-90": "fix available | fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription) | fixed in 6.4-103 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription)",
+		"CVE-2026-91": "fix available | fixed in 6.4-104 | fixed in 6.4-104",
+		"CVE-2026-92": "fix available | fixed in 6.4-105 | fixed in 6.4-105; 6.4-106 for SUSE:Server 15 SP6-LTSS (a subscription)",
+		"CVE-2026-93": "fix available | fixed in 6.4-107 for openSUSE:Leap 15.6, SUSE:Server 15 SP6-LTSS (a subscription), SUSE:Live Patching 15 SP6 (terms not stated by its vendor) | " +
+			"fixed in 6.4-107 for SUSE:Server 15 SP6-LTSS (a subscription), SUSE:Live Patching 15 SP6 (terms not stated by its vendor) | fixed in 6.4-107 for openSUSE:Leap 15.6",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("named\n%v\nwant\n%v", got, want)
+	}
+	for _, found := range v.Packages[0].Vulnerabilities {
+		if found.ID != "CVE-2026-90" {
+			continue
+		}
+		data, err := json.Marshal(found.Advisories[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"products":[{"product":"openSUSE:Leap 15.6","fixed":["6.4-103"]},{"product":"SUSE:Server 15 SP6-LTSS","fixed":["6.4-103"],"needs":"a subscription"}]`) {
+			t.Errorf("the JSON is %s", data)
+		}
+	}
+}
+
+// A module build is judged by the fixes of the terms that fix it: one fix
+// the release carries beside a support stream's is matched at the carried
+// fix, one a stream alone fixes is matched as needing a subscription, and
+// two fixes of the terms that fix it are not matched, as with the release's
+// own.
+func TestMatchModuleBuildByTerms(t *testing.T) {
+	mariadb := softwarelist.SoftwareEntry{Name: "mariadb-common", Version: "3:10.11.10-1.module+el9.4.0+1+aaaa", Manager: "rpm"}
+	at := func(id, eco, fixed string, terms vulnrecord.Terms) vulnrecord.Record {
+		r := record(id, []string{"CVE-2025-30693"}, "mariadb-common")
+		r.Affected = []vulnrecord.Affected{{Package: "mariadb-common", Ecosystem: eco, ByProduct: terms != vulnrecord.Carried, Terms: terms,
+			Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}}
+		return r
+	}
+	own := at("RHSA-1", "Red Hat:enterprise_linux:9::appstream", "3:10.11.15-1.module+el9.7.0+23768+0a6844e9", vulnrecord.Carried)
+	eus := at("RHSA-2", "Red Hat:rhel_eus:9.4::appstream", "3:10.11.15-1.module+el9.4.0+23801+22792e5c", vulnrecord.Subscription)
+	e4s := at("RHSA-3", "Red Hat:rhel_e4s:9.4::appstream", "3:10.11.16-1.module+el9.4.0+23900+11111111", vulnrecord.Subscription)
+	for _, tt := range []struct {
+		name    string
+		records []vulnrecord.Record
+		status  string
+		fixed   string
+	}{
+		{"carried beside a stream's", []vulnrecord.Record{own, eus}, StatusFixAvailable, "3:10.11.15-1.module+el9.7.0+23768+0a6844e9"},
+		{"a stream's alone", []vulnrecord.Record{eus}, StatusFixSubscription, "3:10.11.15-1.module+el9.4.0+23801+22792e5c"},
+		{"two streams' alone", []vulnrecord.Record{eus, e4s}, "", ""},
+	} {
+		v := matched(t, "rpm", []softwarelist.SoftwareEntry{mariadb}, tt.records...)
+		found := flatten(v)
+		switch {
+		case tt.status == "" && (len(found) != 0 || len(v.NotMatched) != 1 || !strings.Contains(v.NotMatched[0].Reason, "the records give 2 fixed versions")):
+			t.Errorf("%s: %+v, %+v, want it not matched", tt.name, found, v.NotMatched)
+		case tt.status != "" && (len(found) != 1 || found[0].Status != tt.status || found[0].Fixed != tt.fixed || len(v.NotMatched) != 0):
+			t.Errorf("%s: %+v, %+v, want %s at %s", tt.name, found, v.NotMatched, tt.status, tt.fixed)
+		}
+	}
+}
+
 // A record whose source publishes each fix for a product of the release,
 // which a host may not have, gives each product with its fixed versions, and
 // the vulnerability's fix is shown with the products it is published for, in
-// the text and the JSON; a record whose source names no product gives none.
+// the text and the JSON; a record whose source names no product, at a
+// version no product publishes, gives none.
 func TestFixNamedByProduct(t *testing.T) {
 	byProduct := func(eco, fixed string) vulnrecord.Affected {
 		return vulnrecord.Affected{Package: "openssl", Ecosystem: eco, ByProduct: true, Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
@@ -360,7 +465,7 @@ func TestFixNamedByProduct(t *testing.T) {
 	ltss.Affected = []vulnrecord.Affected{byProduct("SUSE:Server 15 SP6-LTSS", "1.2-1"), byProduct("SUSE:Server for SAP Applications 15 SP6", "1.2-1")}
 	later := record("SUSE-SU-2", []string{"CVE-2026-60"}, "openssl")
 	later.Affected = []vulnrecord.Affected{byProduct("SUSE:Module for Basesystem 15 SP6", "1.3-1")}
-	plain := record("OTHER-1", []string{"CVE-2026-60"}, "openssl", events("introduced", "0", "fixed", "1.3-1"))
+	plain := record("OTHER-1", []string{"CVE-2026-60"}, "openssl", events("introduced", "0", "fixed", "1.4-1"))
 	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}, ltss, later, plain)
 	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
 		t.Fatalf("matched %+v", v.Packages)
@@ -380,7 +485,7 @@ func TestFixNamedByProduct(t *testing.T) {
 		}
 	}
 	for i, want := range []string{"fixed in 1.2-1 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6",
-		"fixed in 1.3-1 for SUSE:Module for Basesystem 15 SP6", "fixed in 1.3-1"} {
+		"fixed in 1.3-1 for SUSE:Module for Basesystem 15 SP6", "fixed in 1.4-1"} {
 		if got := found.Advisories[i].FixedText(); got != want {
 			t.Errorf("%s: %q, want %q", found.Advisories[i].ID, got, want)
 		}
@@ -398,6 +503,199 @@ func TestFixNamedByProduct(t *testing.T) {
 	}
 	if !strings.Contains(text.String(), "fixed in 1.2-1 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6; named by") {
 		t.Errorf("the text report is\n%s", text.String())
+	}
+}
+
+// The text report counts the vulnerabilities whose fix needs a subscription,
+// and those whose fix's terms are not stated, by package and by what the fix
+// needs, in the source's own words where it gives them and otherwise as the
+// products the fix is published for, a product whose terms are not stated
+// beside a subscription's named apart from it, leaving out a kernel installed and not
+// running as every list does; lists one known to be exploited with its fix
+// and what that needs; and states both counts on the counts line, in the
+// run's summary, and on the system's line.
+func TestFixNotCarriedText(t *testing.T) {
+	fix := func(id, status, fixed string, products ...ProductFix) Vulnerability {
+		return Vulnerability{ID: id, Status: status, Fixed: fixed, Records: []string{"R-" + id},
+			Advisories: []Advisory{{ID: "R-" + id, Fixed: []string{fixed}, Products: products}}}
+	}
+	pro := ProductFix{Product: "Ubuntu:Pro:22.04:LTS", Fixed: []string{"1.1+esm1"}, Needs: "Available with Ubuntu Pro: https://ubuntu.com/pro"}
+	ltss := ProductFix{Product: "SUSE:Server 15 SP6-LTSS", Fixed: []string{"6.5"}, Needs: needsSubscription}
+	sap := ProductFix{Product: "SUSE:Server for SAP Applications 15 SP6", Fixed: []string{"6.5"}, Needs: needsSubscription}
+	live := ProductFix{Product: "SUSE:Live Patching 15 SP6", Fixed: []string{"6.6"}, Needs: needsUnstated}
+	installer := ProductFix{Product: "SUSE:Installer Updates 15 SP6", Fixed: []string{"17.1"}, Needs: needsUnstated}
+	ltssZypp := ProductFix{Product: "SUSE:Server 15 SP6-LTSS", Fixed: []string{"17.1"}, Needs: needsSubscription}
+	exploited := fix("CVE-2026-81", StatusFixSubscription, "1.1+esm1", pro)
+	exploited.KnownExploited = &kev.Entry{Added: "2026-01-02", Ransomware: "Unknown"}
+	catalog := dataset.Use{Provenance: dataset.Provenance{ID: "kev"}}
+	v := View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-test"}}, Installed: 1, KnownExploited: &catalog,
+		Systems: []System{{Name: "kernel-default", Installed: "6.4", Kernel: "6.4-default", Running: true}, {Name: "kernel-default", Installed: "6.3", Kernel: "6.3-default"}},
+		Packages: []PackageMatches{
+			{Package: "kernel-default", Installed: "6.3", System: true, Vulnerabilities: []Vulnerability{fix("CVE-2026-85", StatusFixSubscription, "6.5", ltss)}},
+			{Package: "kernel-default", Installed: "6.4", System: true, Vulnerabilities: []Vulnerability{
+				fix("CVE-2026-83", StatusFixSubscription, "6.5", ltss, sap), fix("CVE-2026-84", StatusFixUnstated, "6.6", live)}},
+			{Package: "libzypp", Installed: "17.0", Vulnerabilities: []Vulnerability{fix("CVE-2026-87", StatusFixSubscription, "17.1", installer, ltssZypp)}},
+			{Package: "python3.8", Installed: "1.0", Vulnerabilities: []Vulnerability{exploited, fix("CVE-2026-82", StatusFixSubscription, "1.1+esm1", pro)}},
+		}}
+	v.count()
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	text := b.String()
+	for _, want := range []string{
+		"1 package matched: 0 vulnerabilities with a fix available in 0 packages, 5 with a fix that needs a subscription in 2 packages, " +
+			"1 with a fix whose terms are not stated in 0 packages, 0 unfixed in 0 packages, 0 pairs not matched, 0 packages no record covers\n",
+		"CVE-2026-81          python3.8 1.0, fixed in 1.1+esm1 for Ubuntu:Pro:22.04:LTS (Available with Ubuntu Pro: https://ubuntu.com/pro); named by R-CVE-2026-81; added 2026-01-02",
+		"\nFix needs a subscription, by package:\n" +
+			"  kernel-default 6.4: 1, a subscription to SUSE:Server 15 SP6-LTSS or SUSE:Server for SAP Applications 15 SP6\n" +
+			"  libzypp 17.0: 1, a subscription to SUSE:Server 15 SP6-LTSS, or SUSE:Installer Updates 15 SP6, whose terms are not stated\n" +
+			"  python3.8 1.0: 2, Available with Ubuntu Pro: https://ubuntu.com/pro\n",
+		"\nFix whose terms are not stated, by package:\n  kernel-default 6.4: 1, SUSE:Live Patching 15 SP6\n",
+		"The system, kernel-default 6.4, kernel running: 0 vulnerabilities with a fix available, 1 with a fix that needs a subscription, " +
+			"1 with a fix whose terms are not stated, 0 unfixed\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Fix available:") || strings.Contains(text, "kernel-default 6.3: 1") {
+		t.Errorf("the text lists what it should not:\n%s", text)
+	}
+	if got, want := v.Summary(), "matched against osv-test: 0 vulnerabilities with a fix available, 5 with a fix that needs a subscription, "+
+		"1 with a fix whose terms are not stated, 0 unfixed, 1 known exploited"; got != want {
+		t.Errorf("Summary() = %q, want %q", got, want)
+	}
+	v.Packages = v.Packages[:1]
+	v.Packages[0].Vulnerabilities = append(v.Packages[0].Vulnerabilities, fix("CVE-2026-86", StatusFixUnstated, "6.6", live),
+		fix("CVE-2026-88", StatusFixNotReleased, "6.7", ProductFix{Product: "Another edition", Fixed: []string{"6.7"}, Needs: needsNotReleased}))
+	v.count()
+	b.Reset()
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), "Fix needs a subscription") || strings.Contains(b.String(), "Fix whose terms") || strings.Contains(b.String(), "Fix not released") {
+		t.Errorf("a kernel not running alone gives a heading:\n%s", b.String())
+	}
+}
+
+// A vulnerability is fixed at the lowest fix the release's repositories
+// carry above the installed version, whatever lower fix a subscription
+// gives; with none carried, at the lowest a stated subscription gives, and
+// with neither, at the lowest whose terms are not stated, each with a status
+// of its own that the counts tell apart. Each product's fix states what it
+// needs, in the source's own words where it gives them. A fix of any terms
+// that is installed clears the vulnerability.
+func TestFixByTerms(t *testing.T) {
+	affected := func(eco, fixed string, terms vulnrecord.Terms, needs string) vulnrecord.Affected {
+		return vulnrecord.Affected{Package: "openssl", Ecosystem: eco, ByProduct: terms != vulnrecord.Carried, Terms: terms, Needs: needs,
+			Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", fixed)}}
+	}
+	carried := affected("Own", "1.5-1", vulnrecord.Carried, "")
+	pro := affected("Pro", "1.2-1", vulnrecord.Subscription, "Available with Ubuntu Pro: https://ubuntu.com/pro")
+	eus := affected("EUS", "1.1-1", vulnrecord.Subscription, "")
+	live := affected("Live Patching", "1.0-5", vulnrecord.Unstated, "")
+	edition := affected("Another edition", "1.3-1", vulnrecord.NotReleased, "")
+	rec := func(id string, a ...vulnrecord.Affected) vulnrecord.Record {
+		r := record(id, []string{"CVE-2026-70"}, "openssl")
+		r.Affected = a
+		return r
+	}
+	installed := []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}
+	for _, tt := range []struct {
+		name     string
+		records  []vulnrecord.Record
+		status   string
+		fixed    string
+		counts   Counts
+		products []ProductFix
+	}{
+		{"carried beside lower subscription fixes", []vulnrecord.Record{rec("A", carried, pro, eus, live)}, StatusFixAvailable, "1.5-1",
+			Counts{Packages: 1, FixAvailable: 1, PackagesWithFix: 1},
+			[]ProductFix{
+				{Product: "Pro", Fixed: []string{"1.2-1"}, Needs: "Available with Ubuntu Pro: https://ubuntu.com/pro"},
+				{Product: "EUS", Fixed: []string{"1.1-1"}, Needs: "a subscription"},
+				{Product: "Live Patching", Fixed: []string{"1.0-5"}, Needs: "terms not stated by its vendor"},
+			}},
+		{"subscription alone, beside unstated", []vulnrecord.Record{rec("B", pro, live)}, StatusFixSubscription, "1.2-1",
+			Counts{Packages: 1, FixSubscription: 1, PackagesWithFixSubscription: 1}, nil},
+		{"unstated alone", []vulnrecord.Record{rec("C", live)}, StatusFixUnstated, "1.0-5",
+			Counts{Packages: 1, FixUnstated: 1, PackagesWithFixUnstated: 1}, nil},
+		{"unstated beside not released", []vulnrecord.Record{rec("E", edition, live)}, StatusFixUnstated, "1.0-5",
+			Counts{Packages: 1, FixUnstated: 1, PackagesWithFixUnstated: 1}, nil},
+		{"not released alone", []vulnrecord.Record{rec("F", edition)}, StatusFixNotReleased, "1.3-1",
+			Counts{Packages: 1, FixNotReleased: 1, PackagesWithFixNotReleased: 1},
+			[]ProductFix{{Product: "Another edition", Fixed: []string{"1.3-1"}, Needs: "not released for this edition"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := matched(t, "rpm", installed, tt.records...)
+			if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
+				t.Fatalf("matched %+v", v.Packages)
+			}
+			found := v.Packages[0].Vulnerabilities[0]
+			if found.Status != tt.status || found.Fixed != tt.fixed {
+				t.Errorf("%s fixed in %s, want %s fixed in %s", found.Status, found.Fixed, tt.status, tt.fixed)
+			}
+			if v.Counts != tt.counts {
+				t.Errorf("counts %+v, want %+v", v.Counts, tt.counts)
+			}
+			if tt.products != nil && !reflect.DeepEqual(found.Advisories[0].Products, tt.products) {
+				t.Errorf("products %+v, want %+v", found.Advisories[0].Products, tt.products)
+			}
+		})
+	}
+	cleared := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.1-1", Manager: "rpm"}}, rec("D", carried, eus))
+	if len(cleared.Packages) != 0 {
+		t.Errorf("a subscription's fix installed: %+v", cleared.Packages)
+	}
+	if past := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.3-1", Manager: "rpm"}}, rec("G", edition)); len(past.Packages) != 0 {
+		t.Errorf("a fix not released for this edition, installed: %+v", past.Packages)
+	}
+}
+
+// A product whose fix is not released for the host's edition is named after
+// those whose fix the host can get, the release's own, then a subscription's,
+// whatever order the records give them in.
+func TestNotReleasedNamedLast(t *testing.T) {
+	found := Vulnerability{Status: StatusFixAvailable, Fixed: "1.3-1", Advisories: []Advisory{{ID: "R", Fixed: []string{"1.3-1"}, Products: []ProductFix{
+		{Product: "Another edition", Fixed: []string{"1.3-1"}, Needs: needsNotReleased},
+		{Product: "EUS", Fixed: []string{"1.3-1"}, Needs: needsSubscription},
+		{Product: "Own", Fixed: []string{"1.3-1"}},
+	}}}}
+	want := []string{"Own", "EUS (a subscription)", "Another edition (not released for this edition)"}
+	if got := found.FixedFor(); !slices.Equal(got, want) {
+		t.Errorf("the fix is published for %q, want %q", got, want)
+	}
+}
+
+// A fix not released for the host's edition is counted by package under its
+// own heading, with nothing after the count since nothing gives it to the
+// host, and in the counts line, the summary, and the JSON.
+func TestFixNotReleasedText(t *testing.T) {
+	r := record("KB1", []string{"CVE-2026-71"}, "openssl")
+	r.Affected = []vulnrecord.Affected{{Package: "openssl", Ecosystem: "Another edition", ByProduct: true, Terms: vulnrecord.NotReleased,
+		Ranges: [][]vulnrecord.Bound{events("introduced", "0", "fixed", "1.3-1")}}}
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}, r)
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"1 with a fix not released for this edition in 1 package",
+		"\nFix not released for this edition, by package:\n  openssl 1.0-1: 1\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, b.String())
+		}
+	}
+	if got := v.Summary(); !strings.Contains(got, "1 with a fix not released for this edition") {
+		t.Errorf("the summary is %q", got)
+	}
+	if got := v.Packages[0].Vulnerabilities[0].FixText(); got != "fixed in 1.3-1 for Another edition (not released for this edition)" {
+		t.Errorf("the fix reads %q", got)
+	}
+	if asJSON, err := json.Marshal(v); err != nil || !strings.Contains(string(asJSON), `"fix_not_released":1,"packages_with_fix_not_released":1`) {
+		t.Errorf("JSON %s, %v", asJSON, err)
 	}
 }
 
@@ -476,7 +774,7 @@ func TestMatchCannotCompare(t *testing.T) {
 	if len(flatten(v)) != 0 || len(v.NotMatched) != 1 || !strings.Contains(v.NotMatched[0].Reason, "cannot be compared") {
 		t.Errorf("an empty version: %+v, %+v", flatten(v), v.NotMatched)
 	}
-	if _, err := New("pacman", vulnrecord.FixClears, nil, nil); err == nil {
+	if _, err := New("pacman", vulnrecord.FixClears, nil, nil, ""); err == nil {
 		t.Error("a manager with no known order was matched")
 	}
 }
@@ -870,7 +1168,7 @@ func TestMatchPkgByName(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("matched\n%+v\nwant\n%+v", got, want)
 	}
-	if name, version := Named(entries[0]); name != "curl" || version != "8.9.1_1" {
+	if name, version := entries[0].Named(); name != "curl" || version != "8.9.1_1" {
 		t.Errorf("a pkg entry is named %q %q", name, version)
 	}
 }
@@ -898,7 +1196,7 @@ func TestCombining(t *testing.T) {
 		{"5.0.9", vulnrecord.FixClears, false},
 		{"5.0.9", vulnrecord.AnyRange, false},
 	} {
-		m, err := New("pkg", c.combining, []softwarelist.SoftwareEntry{{Name: "py39-configobj", Version: c.version, Manager: "pkg"}}, nil)
+		m, err := New("pkg", c.combining, []softwarelist.SoftwareEntry{{Name: "py39-configobj", Version: c.version, Manager: "pkg"}}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -925,7 +1223,7 @@ func trackingBug(id, cve, source string) vulnrecord.Record {
 // combining states.
 func combined(t *testing.T, combining vulnrecord.Combining, entries []softwarelist.SoftwareEntry, records ...vulnrecord.Record) View {
 	t.Helper()
-	m, err := New("rpm", combining, entries, nil)
+	m, err := New("rpm", combining, entries, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1106,39 +1404,53 @@ func TestWriteTextAlso(t *testing.T) {
 	}
 }
 
-// marked is r with its package marked word.
-func marked(r vulnrecord.Record, word string) vulnrecord.Record {
-	r.Affected[0].Marked = word
+// marked is r with its package marked word by by.
+func marked(r vulnrecord.Record, word, by string) vulnrecord.Record {
+	r.Affected[0].Marked, r.Affected[0].MarkedBy = word, by
 	return r
 }
 
-// The word a record marks its package with reaches the match's advisory, and
-// the text report names it beside the record that marks it, counts each word
-// over every match, and counts the unfixed each word marks with a package's
-// unfixed; a match with nothing marked reads as before.
+// debianTracker and otherTracker are two sources that mark packages with the
+// same words.
+const (
+	debianTracker = "Debian's security tracker"
+	otherTracker  = "another tracker"
+)
+
+// The word a record marks its package with reaches the match's advisory with
+// who marked it, and the text report names both beside the record that marks
+// it, counts each source's words over every match, source by source, and
+// counts the unfixed each marks with a package's unfixed; the same word from
+// two sources is counted for each; a match with nothing marked reads as
+// before.
 func TestMarkedWordsAreShown(t *testing.T) {
 	entries := []softwarelist.SoftwareEntry{{Name: "bash", Version: "5.2-1", Manager: "dpkg", Source: "bash", SourceVersion: "5.2-1"}}
 	v := matched(t, "dpkg", entries,
-		marked(record("DEBIAN-CVE-2026-1", []string{"CVE-2026-1"}, "bash", events("introduced", "0")), "unimportant"),
-		marked(record("DEBIAN-CVE-2026-2", []string{"CVE-2026-2"}, "bash", events("introduced", "0", "fixed", "5.2-2")), "end-of-life"),
+		marked(record("DEBIAN-CVE-2026-1", []string{"CVE-2026-1"}, "bash", events("introduced", "0")), "unimportant", debianTracker),
+		marked(record("OTHER-CVE-2026-1", []string{"CVE-2026-1"}, "bash", events("introduced", "0")), "unimportant", otherTracker),
+		marked(record("DEBIAN-CVE-2026-2", []string{"CVE-2026-2"}, "bash", events("introduced", "0", "fixed", "5.2-2")), "end-of-life", debianTracker),
 		record("DSA-1-1", []string{"CVE-2026-2"}, "bash", events("introduced", "0", "fixed", "5.2-2")),
 		record("DEBIAN-CVE-2026-3", []string{"CVE-2026-3"}, "bash", events("introduced", "0")),
 	)
-	words := map[string][]string{}
+	marks := map[string][]Mark{}
 	for _, found := range v.Packages[0].Vulnerabilities {
-		words[found.ID] = found.Marked()
+		marks[found.ID] = found.Marks()
 	}
-	if !slices.Equal(words["CVE-2026-1"], []string{"unimportant"}) || !slices.Equal(words["CVE-2026-2"], []string{"end-of-life"}) || len(words["CVE-2026-3"]) != 0 {
-		t.Errorf("marked %v", words)
+	if !slices.Equal(marks["CVE-2026-1"], []Mark{{"unimportant", debianTracker}, {"unimportant", otherTracker}}) ||
+		!slices.Equal(marks["CVE-2026-2"], []Mark{{"end-of-life", debianTracker}}) || len(marks["CVE-2026-3"]) != 0 {
+		t.Errorf("marked %v", marks)
+	}
+	if asJSON, err := json.Marshal(v); err != nil || !strings.Contains(string(asJSON), `"marked":"unimportant","marked_by":"another tracker"`) {
+		t.Errorf("JSON %s, %v", asJSON, err)
 	}
 	var b strings.Builder
 	if err := WriteText(&b, v); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"Of these, the source marks 1 end-of-life, 1 unimportant; its note above says what each word means",
-		"fixed in 5.2-2; named by DEBIAN-CVE-2026-2 marked end-of-life, DSA-1-1\n",
-		"bash 5.2-1: 2 unfixed, of them 1 unimportant\n",
+		"Of these, Debian's security tracker marks 1 end-of-life, 1 unimportant; another tracker marks 1 unimportant\n",
+		"fixed in 5.2-2; named by DEBIAN-CVE-2026-2 marked end-of-life by Debian's security tracker, DSA-1-1\n",
+		"bash 5.2-1: 2 unfixed, of them 1 marked unimportant by Debian's security tracker, 1 marked unimportant by another tracker\n",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the text lacks %q:\n%s", want, b.String())
@@ -1152,50 +1464,183 @@ func TestMarkedWordsAreShown(t *testing.T) {
 	}
 }
 
-// The text counts the kernels installed and not running among the packages,
-// and says nothing of them when there are none.
-func TestKernelsNotRunningText(t *testing.T) {
-	for n, want := range map[int]string{1: "Of the packages, 1 is a kernel installed and not running.", 2: "Of the packages, 2 are kernels installed and not running.", 0: ""} {
-		var text strings.Builder
-		v := View{Order: softwarelist.ManagerDpkg, Packages: []PackageMatches{}, Counts: Counts{Packages: 3, KernelsNotRunning: n}}
-		if err := WriteText(&text, v); err != nil {
-			t.Fatal(err)
-		}
-		if got := strings.Contains(text.String(), "installed and not running"); got != (want != "") || (want != "" && !strings.Contains(text.String(), want)) {
-			t.Errorf("%d kernels not running: the text lacks %q:\n%s", n, want, text.String())
+// A mark that names no source, as a report saved from other data may hold,
+// is still counted when it sorts first, not lost or failed on.
+func TestUnnamedMarkCounted(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "bash", Version: "5.2-1", Manager: "dpkg", Source: "bash", SourceVersion: "5.2-1"}}
+	v := matched(t, "dpkg", entries, marked(record("DEBIAN-CVE-2026-1", []string{"CVE-2026-1"}, "bash", events("introduced", "0")), "unimportant", ""))
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil || !strings.Contains(b.String(), "marks 1 unimportant\n") {
+		t.Errorf("an unnamed mark wrote %q, %v", b.String(), err)
+	}
+}
+
+// The text states of each kernel that is a unit of the system whether it
+// runs, and nothing of the kind of a unit that is no kernel.
+func TestKernelStateText(t *testing.T) {
+	v := View{Order: softwarelist.ManagerDpkg, Packages: []PackageMatches{}, Systems: []System{
+		{Name: "linux", Installed: "7.0.0-43.43", Kernel: "7.0.0-43-generic"},
+		{Name: "linux", Installed: "7.0.0-44.44", Kernel: "7.0.0-44-generic", Running: true},
+		{Name: "Linux kernel", Installed: "6.6.87.2-microsoft-standard-WSL2", NotJudged: "no installed package the inventory lists installs it"},
+	}}
+	var text strings.Builder
+	if err := WriteText(&text, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"The system, linux 7.0.0-43.43, kernel installed, not running: no vulnerability matched",
+		"The system, linux 7.0.0-44.44, kernel running: no vulnerability matched",
+		"The system, Linux kernel 6.6.87.2-microsoft-standard-WSL2: not judged: no installed package the inventory lists installs it",
+	} {
+		if !strings.Contains(text.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, text.String())
 		}
 	}
 }
 
-// A kernel installed beside the running one is a package marked not running,
-// counted among the packages and apart from the system, when its image is
-// listed; the modules of a kernel whose image is not listed are not marked,
-// and a match that does not know which kernel runs marks none.
-func TestKernelsNotRunning(t *testing.T) {
+// The text states a kernel installed and not running on one line, its
+// vulnerabilities counted there, those known to be exploited among them, and
+// listed nowhere beneath; the running kernel's and the packages' are listed,
+// under headings that count what they list. Every other view holds them all.
+func TestTextCountsAKernelNotRunning(t *testing.T) {
+	exploited := &kev.Entry{Added: "2026-11-20", Ransomware: "Unknown"}
+	fix := func(id string, known *kev.Entry) Vulnerability {
+		return Vulnerability{ID: id, Status: StatusFixAvailable, Fixed: "9", Severity: Severity{Level: LevelNone}, Records: []string{"R-" + id}, KnownExploited: known}
+	}
+	v := View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu"}}, Order: softwarelist.ManagerDpkg, Installed: 1,
+		KnownExploited: &dataset.Use{Provenance: dataset.Provenance{ID: "kev"}},
+		Systems: []System{
+			{Name: "linux", Installed: "7.0.0-43.43", Kernel: "7.0.0-43-generic"},
+			{Name: "linux", Installed: "7.0.0-44.44", Kernel: "7.0.0-44-generic", Running: true},
+		},
+		Packages: []PackageMatches{
+			{Package: "linux", Installed: "7.0.0-43.43", System: true, Vulnerabilities: []Vulnerability{
+				fix("CVE-2026-21", exploited), fix("CVE-2026-27", nil), {ID: "CVE-2026-22", Status: StatusUnfixed, Severity: Severity{Level: LevelNone}},
+				{ID: "CVE-2026-23", Status: StatusTracked, Severity: Severity{Level: LevelNone}},
+				{ID: "CVE-2026-26", Status: StatusUnversioned, Severity: Severity{Level: LevelNone}}}},
+			{Package: "linux", Installed: "7.0.0-44.44", System: true, Vulnerabilities: []Vulnerability{fix("CVE-2026-24", exploited)}},
+			{Package: "bash", Installed: "5.2-1", Vulnerabilities: []Vulnerability{fix("CVE-2026-25", nil)}},
+		}}
+	v.count()
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	text := b.String()
+	for _, want := range []string{
+		"The system, linux 7.0.0-43.43, kernel installed, not running: 2 vulnerabilities with a fix available, 1 unfixed, 1 tracking bug open, 1 with no fixed version stated, 1 known exploited\n",
+		"The system, linux 7.0.0-44.44, kernel running: 1 vulnerability with a fix available, 0 unfixed\n",
+		"\n1 vulnerability known to be exploited, by kev",
+		"CVE-2026-24          linux 7.0.0-44.44, fixed in 9",
+		"CVE-2026-25          bash 5.2-1, fixed in 9",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
+	}
+	for _, not := range []string{"CVE-2026-21", "CVE-2026-22", "CVE-2026-23", "CVE-2026-26", "CVE-2026-27", "Unfixed, by package", "Tracking bugs open", "No fixed version stated"} {
+		if strings.Contains(text, not) {
+			t.Errorf("the text lists %q of the kernel not running:\n%s", not, text)
+		}
+	}
+	if got := len(v.InOrder()); got != 7 || v.Counts.KnownExploited != 2 {
+		t.Errorf("the view holds %d vulnerabilities and counts %d known exploited, want all 7 and 2", got, v.Counts.KnownExploited)
+	}
+}
+
+// A match of an inventory of applications no dataset covers says in its text
+// that they were not matched, and gives every view the words an application
+// states it in; a match of packages a dataset covers says neither.
+func TestApplicationsNotMatched(t *testing.T) {
+	for system, note := range map[string]string{"Windows": "not matched: no dataset covers Windows applications", "": ""} {
+		v := View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows"}}, Applications: system, Packages: []PackageMatches{},
+			Systems: []System{{Name: "Windows", Installed: "10.0.1"}}}
+		var b strings.Builder
+		if err := WriteText(&b, v); err != nil {
+			t.Fatal(err)
+		}
+		const line = "does not say it has none\nThe applications installed were not matched: no dataset owatch knows covers them.\n"
+		if got := strings.Contains(b.String(), line); got != (system != "") || v.ApplicationsNote() != note {
+			t.Errorf("%q: the text states the line: %v, the note is %q:\n%s", system, got, v.ApplicationsNote(), b.String())
+		}
+	}
+}
+
+// Every kernel a package installs is a unit of the system, the running one
+// marked as running and one installed beside it not, which names no newer
+// kernel though one is above it, and neither is counted among the packages; the packages built from a kernel's source at its
+// version are part of its unit. A match of no system holds such packages as
+// a package of their own.
+func TestEveryKernelIsASystemUnit(t *testing.T) {
 	kernel := softwarelist.SoftwareEntry{Name: "linux-image-7.0.0-44-generic", Version: "7.0.0-44.44", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "7.0.0-44.44", Kernel: "7.0.0-44-generic"}
+	olderImage := softwarelist.SoftwareEntry{Name: "linux-image-7.0.0-43-generic", Version: "7.0.0-43.43", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "7.0.0-43.43", Kernel: "7.0.0-43-generic"}
 	modules := softwarelist.SoftwareEntry{Name: "linux-modules-7.0.0-44-generic", Version: "7.0.0-44.44", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "7.0.0-44.44"}
 	older := softwarelist.SoftwareEntry{Name: "linux-modules-7.0.0-43-generic", Version: "7.0.0-43.43", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "7.0.0-43.43"}
-	v := matchedWith(t, softwarelist.ManagerDpkg, []softwarelist.SoftwareEntry{kernel, modules, older}, []softwarelist.SoftwareEntry{kernel},
-		record("CVE-2026-4", []string{"CVE-2026-4"}, "linux", events("introduced", vulnrecord.First, "fixed", "7.0.0-45.45")))
-	if v.Packages[len(v.Packages)-1].NotRunning || v.Counts.KernelsNotRunning != 0 {
-		t.Errorf("the modules of a kernel whose image is not listed are marked a kernel not running: %+v, %+v", v.Packages[len(v.Packages)-1], v.Counts)
+	rec := record("CVE-2026-4", []string{"CVE-2026-4"}, "linux", events("introduced", vulnrecord.First, "fixed", "7.0.0-45.45"))
+
+	v := matchedRunning(t, softwarelist.ManagerDpkg, []softwarelist.SoftwareEntry{modules, older}, []softwarelist.SoftwareEntry{kernel, olderImage}, kernel.Kernel, rec)
+	want := []System{
+		{Name: "linux", Installed: "7.0.0-43.43", Kernel: "7.0.0-43-generic"},
+		{Name: "linux", Installed: "7.0.0-44.44", Kernel: "7.0.0-44-generic", Running: true},
+	}
+	if !slices.Equal(v.Systems, want) {
+		t.Errorf("systems %+v, want %+v", v.Systems, want)
+	}
+	if len(v.Packages) != 2 || !v.Packages[0].System || !v.Packages[1].System || v.Counts.Packages != 0 {
+		t.Errorf("got %+v, counts %+v; want both kernels units of the system and no package counted", v.Packages, v.Counts)
+	}
+	if got, want := v.Systems[0].KernelState(), "installed, not running"; got != want {
+		t.Errorf("KernelState() of the kernel not running = %q, want %q", got, want)
+	}
+	if got, want := v.Systems[1].KernelState(), "running"; got != want {
+		t.Errorf("KernelState() of the running kernel = %q, want %q", got, want)
+	}
+	if got := (System{Name: "Windows", Installed: "10.0.1"}).KernelState(); got != "" {
+		t.Errorf("KernelState() of a unit that is no kernel = %q", got)
+	}
+	if s, ok := v.SystemOf(v.Packages[1]); !ok || s != want[1] {
+		t.Errorf("SystemOf() = %+v, %v; want %+v", s, ok, want[1])
+	}
+	if _, ok := v.SystemOf(PackageMatches{Package: "linux", Installed: "7.0.0-44.44"}); ok {
+		t.Error("SystemOf() names a unit of the system for an installed package")
 	}
 
-	// The older kernel's image marks it a kernel installed and not running: a
-	// package still, counted among the packages and apart from the system.
-	olderImage := softwarelist.SoftwareEntry{Name: "linux-image-7.0.0-43-generic", Version: "7.0.0-43.43", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "7.0.0-43.43", Kernel: "7.0.0-43-generic"}
-	entries := []softwarelist.SoftwareEntry{kernel, modules, older, olderImage}
-	v = matchedWith(t, softwarelist.ManagerDpkg, entries, []softwarelist.SoftwareEntry{kernel},
-		record("CVE-2026-4", []string{"CVE-2026-4"}, "linux", events("introduced", vulnrecord.First, "fixed", "7.0.0-45.45")))
-	if len(v.Packages) != 2 || v.Packages[0].NotRunning || !v.Packages[1].NotRunning || v.Counts.Packages != 1 || v.Counts.KernelsNotRunning != 1 {
-		t.Errorf("got %+v, counts %+v; want the older kernel a package marked not running, counted", v.Packages, v.Counts)
+	// With no system judged, the packages built from the kernel's source are
+	// packages of their own.
+	v = matchedWith(t, softwarelist.ManagerDpkg, []softwarelist.SoftwareEntry{modules, older}, nil, rec)
+	if len(v.Systems) != 0 || len(v.Packages) != 2 || v.Packages[0].System || v.Counts.Packages != 2 {
+		t.Errorf("with no system judged, got systems %+v, packages %+v, counts %+v", v.Systems, v.Packages, v.Counts)
 	}
-	// A match that does not know which kernel runs marks none.
-	v = matchedWith(t, softwarelist.ManagerDpkg, entries, nil,
-		record("CVE-2026-4", []string{"CVE-2026-4"}, "linux", events("introduced", vulnrecord.First, "fixed", "7.0.0-45.45")))
-	if slices.ContainsFunc(v.Packages, func(p PackageMatches) bool { return p.NotRunning }) || v.Counts.KernelsNotRunning != 0 {
-		t.Errorf("with no running kernel known, got %+v, counts %+v; want none marked", v.Packages, v.Counts)
+}
+
+// A view of the system is sent to the match's section only when the match
+// found a vulnerability in a unit of the system.
+func TestSystemPointer(t *testing.T) {
+	found := []Vulnerability{{ID: "CVE-2026-4", Status: StatusUnfixed}}
+	for name, c := range map[string]struct {
+		v    View
+		want string
+	}{
+		"a finding in the system":      {View{Packages: []PackageMatches{{Package: "linux", System: true, Vulnerabilities: found}}}, "found in this system; see the Vulnerabilities section"},
+		"a finding in a package alone": {View{Packages: []PackageMatches{{Package: "bash", Vulnerabilities: found}}}, ""},
+		"a system judged and clear":    {View{Systems: []System{{Name: "linux", Installed: "1"}}, Packages: []PackageMatches{}}, ""},
+		"a system not judged":          {View{Systems: []System{{Name: "Linux kernel", NotJudged: "no record names it"}}}, ""},
+		"a match not made":             {View{Use: dataset.Use{NotDone: "osv-ubuntu is not held"}}, ""},
+	} {
+		if got := c.v.SystemPointer(); got != c.want {
+			t.Errorf("%s: SystemPointer() = %q, want %q", name, got, c.want)
+		}
 	}
+}
+
+// runningOf is the unit of v's system that is the running kernel.
+func runningOf(t *testing.T, v View) System {
+	t.Helper()
+	at := slices.IndexFunc(v.Systems, func(s System) bool { return s.Running })
+	if at < 0 {
+		t.Fatalf("no unit of %+v is the running kernel", v.Systems)
+	}
+	return v.Systems[at]
 }
 
 // A running kernel older than one installed beside it names the newest above
@@ -1209,19 +1654,20 @@ func TestNewerKernel(t *testing.T) {
 		return softwarelist.SoftwareEntry{Name: "kernel-core", Version: version, Manager: softwarelist.ManagerRPM, Architecture: "x86_64", Source: "kernel", Kernel: version + ".x86_64"}
 	}
 	running, newer, older := kernel("6.19.10-300.fc44"), kernel("7.3.6-200.fc44"), kernel("6.18.5-200.fc44")
-	entries := []softwarelist.SoftwareEntry{running, newer, older}
+	kernels := []softwarelist.SoftwareEntry{running, newer, older}
 	fixed := record("CVE-2026-10", []string{"CVE-2026-10"}, "kernel-core", events("introduced", vulnrecord.First, "fixed", "7.0.0-1.fc44"))
 	both := record("CVE-2026-11", []string{"CVE-2026-11"}, "kernel-core", events("introduced", vulnrecord.First))
+	runs := func(v View) System { return runningOf(t, v) }
 
-	v := matchedWith(t, softwarelist.ManagerRPM, entries, []softwarelist.SoftwareEntry{running}, fixed, both)
+	v := matchedRunning(t, softwarelist.ManagerRPM, nil, kernels, running.Kernel, fixed, both)
 	want := &NewerKernel{Installed: "7.3.6-200.fc44", Fixed: []string{"CVE-2026-10"}}
-	if len(v.Systems) != 1 || v.Systems[0].Newer == nil || v.Systems[0].Newer.Installed != want.Installed || !slices.Equal(v.Systems[0].Newer.Fixed, want.Fixed) {
+	if got := runs(v).Newer; len(v.Systems) != 3 || got == nil || got.Installed != want.Installed || !slices.Equal(got.Fixed, want.Fixed) {
 		t.Fatalf("systems %+v; want the newer %+v", v.Systems, want)
 	}
-	if got := NewerFound(v.Systems[0]); got != "kernel-core 7.3.6-200.fc44 is installed and not running, and fixes 1 of the running kernel's vulnerabilities: CVE-2026-10" {
+	if got := NewerFound(runs(v)); got != "kernel-core 7.3.6-200.fc44 is installed and not running, and fixes 1 of the running kernel's vulnerabilities: CVE-2026-10" {
 		t.Errorf("NewerFound() = %q", got)
 	}
-	system := v.Packages[slices.IndexFunc(v.Packages, func(p PackageMatches) bool { return p.System })]
+	system := v.Packages[slices.IndexFunc(v.Packages, func(p PackageMatches) bool { return p.System && p.Installed == running.Version })]
 	if _, ok := v.FixedByNewer(system, "CVE-2026-10"); !ok {
 		t.Error("the fix the newer kernel has reached is not fixed by it")
 	}
@@ -1236,35 +1682,65 @@ func TestNewerKernel(t *testing.T) {
 		t.Errorf("the text does not state the newer kernel under the system:\n%s", text.String())
 	}
 
-	if v := matchedWith(t, softwarelist.ManagerRPM, entries, []softwarelist.SoftwareEntry{running}, both); NewerFound(v.Systems[0]) != "kernel-core 7.3.6-200.fc44 is installed and not running, and fixes none of the running kernel's vulnerabilities" {
-		t.Errorf("a newer kernel that fixes nothing: %q", NewerFound(v.Systems[0]))
+	if v := matchedRunning(t, softwarelist.ManagerRPM, nil, kernels, running.Kernel, both); NewerFound(runs(v)) != "kernel-core 7.3.6-200.fc44 is installed and not running, and fixes none of the running kernel's vulnerabilities" {
+		t.Errorf("a newer kernel that fixes nothing: %q", NewerFound(runs(v)))
 	}
-	if v := matchedWith(t, softwarelist.ManagerRPM, entries, []softwarelist.SoftwareEntry{newer}, fixed, both); v.Systems[0].Newer != nil || NewerFound(v.Systems[0]) != "" {
-		t.Errorf("the newest kernel running has a newer: %+v", v.Systems[0].Newer)
+	if v := matchedRunning(t, softwarelist.ManagerRPM, nil, kernels, newer.Kernel, fixed, both); runs(v).Newer != nil || NewerFound(runs(v)) != "" {
+		t.Errorf("the newest kernel running has a newer: %+v", runs(v).Newer)
 	}
-	if v := matchedWith(t, softwarelist.ManagerRPM, []softwarelist.SoftwareEntry{running, older}, []softwarelist.SoftwareEntry{running}, fixed); v.Systems[0].Newer != nil {
-		t.Errorf("an older kernel installed is a newer: %+v", v.Systems[0].Newer)
+	if v := matchedRunning(t, softwarelist.ManagerRPM, nil, []softwarelist.SoftwareEntry{running, older}, running.Kernel, fixed); runs(v).Newer != nil {
+		t.Errorf("an older kernel installed is a newer: %+v", runs(v).Newer)
 	}
-	if v := matchedWith(t, softwarelist.ManagerRPM, entries, []softwarelist.SoftwareEntry{running}); NewerFound(v.Systems[0]) != "kernel-core 7.3.6-200.fc44 is installed and not running" {
-		t.Errorf("a running kernel not judged: %q", NewerFound(v.Systems[0]))
+	if v := matchedRunning(t, softwarelist.ManagerRPM, nil, kernels, running.Kernel); NewerFound(runs(v)) != "kernel-core 7.3.6-200.fc44 is installed and not running" {
+		t.Errorf("a running kernel not judged: %q", NewerFound(runs(v)))
 	}
 
 	// Debian's linux-libc-dev is built from the kernel's source and installs
 	// no kernel, so at a higher version it is no newer kernel.
 	image := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"}
 	headers := softwarelist.SoftwareEntry{Name: "linux-libc-dev", Version: "6.1.200-1", Manager: softwarelist.ManagerDpkg, Source: "linux", SourceVersion: "6.1.200-1"}
-	if v := matchedWith(t, softwarelist.ManagerDpkg, []softwarelist.SoftwareEntry{image, headers}, []softwarelist.SoftwareEntry{image}); v.Systems[0].Newer != nil {
-		t.Errorf("a package of the kernel's source that installs no kernel is a newer kernel: %+v", v.Systems[0].Newer)
+	if v := matchedRunning(t, softwarelist.ManagerDpkg, []softwarelist.SoftwareEntry{headers}, []softwarelist.SoftwareEntry{image}, image.Kernel); runs(v).Newer != nil {
+		t.Errorf("a package of the kernel's source that installs no kernel is a newer kernel: %+v", runs(v).Newer)
 	}
 
-	m, err := New(softwarelist.ManagerRPM, vulnrecord.FixClears, entries, []softwarelist.SoftwareEntry{running})
+	m, err := New(softwarelist.ManagerRPM, vulnrecord.FixClears, nil, kernels, running.Kernel)
 	if err != nil {
 		t.Fatal(err)
 	}
 	u := m.unit(pairKey{name: "kernel-core", version: running.Version, system: true})
 	affected := map[unitKey]*PackageMatches{{name: "kernel-core", version: running.Version, system: true}: {Vulnerabilities: []Vulnerability{{ID: "CVE-2026-10"}}}}
-	unknown := []NotMatched{{ID: "CVE-2026-10", Package: "kernel-core", Installed: newer.Version, Reason: "the versions cannot be compared"}}
+	unknown := []NotMatched{{ID: "CVE-2026-10", Package: "kernel-core", Installed: newer.Version, System: true, Reason: "the versions cannot be compared"}}
 	if got := m.newerKernel(u, affected, unknown); got == nil || len(got.Fixed) != 0 {
 		t.Errorf("a vulnerability not matched in the newer kernel is fixed by it: %+v", got)
+	}
+}
+
+// A record that refers to advisories beside its own is named in the text
+// with them and carries them in JSON; a record that refers to none is named,
+// and encoded, as before.
+func TestRecordsNameTheAdvisoriesTheyReferTo(t *testing.T) {
+	referring := record("a4e4a74c-0000-4000-8000-000000000001", []string{"CVE-2026-61"}, "openssl", events("introduced", "0", "fixed", "1.2-1"))
+	referring.References = []vulnrecord.Reference{{ID: "SA-26:77.netlink", Address: "https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc"}, {ID: "SA-26:78.ktls"}}
+	plain := record("ALSA-5", []string{"CVE-2026-62"}, "openssl", events("introduced", "0", "fixed", "1.2-1"))
+	v := matched(t, "dpkg", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "dpkg"}}, referring, plain)
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"CVE-2026-61          openssl 1.0-1, fixed in 1.2-1; named by a4e4a74c-0000-4000-8000-000000000001 refers to SA-26:77.netlink, SA-26:78.ktls\n",
+		"CVE-2026-62          openssl 1.0-1, fixed in 1.2-1; named by ALSA-5\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, b.String())
+		}
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"references":[{"id":"SA-26:77.netlink","address":"https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc"},{"id":"SA-26:78.ktls"}]`) ||
+		strings.Count(string(data), `"references"`) != 1 {
+		t.Errorf("the JSON is %s", data)
 	}
 }

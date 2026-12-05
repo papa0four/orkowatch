@@ -33,12 +33,12 @@ func TestAboutStatesTheStanding(t *testing.T) {
 	if got := p.About(); got != "fedora-updates, Fedora 42, data of 2026-05-27, current" {
 		t.Errorf("with no standing: %q", got)
 	}
-	p.Standing = "Fedora 42 is archived and receives no updates"
-	if got := (Use{Provenance: p}).Lines(); len(got) != 1 || got[0] != "fedora-updates, Fedora 42, data of 2026-05-27, current; Fedora 42 is archived and receives no updates" {
+	p.Standing = "fetched from Fedora's archive"
+	if got := (Use{Provenance: p}).Lines(); len(got) != 1 || got[0] != "fedora-updates, Fedora 42, data of 2026-05-27, current; fetched from Fedora's archive" {
 		t.Errorf("with a standing: %q", got)
 	}
 	asJSON, err := json.Marshal(p)
-	if err != nil || !strings.Contains(string(asJSON), `"source":"https://archive.example/f42","standing":"Fedora 42 is archived and receives no updates"`) {
+	if err != nil || !strings.Contains(string(asJSON), `"source":"https://archive.example/f42","standing":"fetched from Fedora's archive"`) {
 		t.Errorf("JSON %s, %v", asJSON, err)
 	}
 	m := Manifest{Source: p.Source, Standing: p.Standing}
@@ -81,7 +81,7 @@ func TestWriteText(t *testing.T) {
 		{Provenance: Provenance{ID: "kev", State: StateCurrent, Source: "https://data.example/kev", DataDate: "2026-11-20", Version: "2026.11.20",
 			Fetched: "2026-11-22T11:00:00Z", License: "CC0 1.0", Attribution: "CISA"}, Size: 3 << 20},
 		{Provenance: Provenance{ID: "epss", State: StateNotHeld}},
-		{Provenance: Provenance{ID: "fedora", State: StateCurrent, Source: "https://archive.example/f42", Standing: "Fedora 42 is archived and receives no updates",
+		{Provenance: Provenance{ID: "fedora", State: StateCurrent, Source: "https://archive.example/f42", Standing: "fetched from Fedora's archive",
 			DataDate: "2026-05-27", Version: "Fedora 42", Fetched: "2026-11-22T11:00:00Z", License: "CC BY-SA 4.0", Attribution: "Fedora"}, Size: 1 << 20},
 		{Provenance: Provenance{ID: "bad", State: StateUnusable}, Reason: "checksum", Attention: "the import failed"},
 		{Provenance: Provenance{ID: "old", State: StateNotApplicable}, Size: 512},
@@ -98,7 +98,7 @@ kev         current: data of 2026-11-20, version 2026.11.20, fetched 2026-11-22T
 epss        not held
 fedora      current: data of 2026-05-27, version Fedora 42, fetched 2026-11-22T11:00:00Z, 1.0 MiB
             source https://archive.example/f42
-            standing Fedora 42 is archived and receives no updates
+            standing fetched from Fedora's archive
             license CC BY-SA 4.0; Fedora
 bad         unusable: checksum
             needs attention: the import failed
@@ -171,5 +171,40 @@ func TestProvenanceOfUndatedData(t *testing.T) {
 	dated := Facts{Date: time.Date(2026, 5, 27, 0, 0, 0, 0, time.UTC)}
 	if got := ProvenanceOf("fedora-updates", m, dated, m.Fetched); got.DataDate != "2026-05-27" {
 		t.Errorf("dated data is dated %q", got.DataDate)
+	}
+}
+
+// Data that states when its newest record was first published carries that
+// date beside its own, which a report's line, status, and the JSON and YAML
+// name as the newest change; data that states none reads as it did.
+func TestNewestPublished(t *testing.T) {
+	facts := Facts{Date: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC), Version: "Debian:11",
+		NewestPublished: time.Date(2026, 8, 31, 22, 0, 0, 0, time.UTC)}
+	p := ProvenanceOf("osv-debian", Manifest{Fetched: now}, facts, now)
+	if p.NewestPublished != "2026-08-31" || p.DataDate != "2026-11-20" {
+		t.Fatalf("the provenance dates its data %q and its newest record %q", p.DataDate, p.NewestPublished)
+	}
+	dated := "data of 2026-11-20 (newest change), newest record published 2026-08-31"
+	if got := p.About(); got != "osv-debian, Debian:11, "+dated+", current" {
+		t.Errorf("about %q", got)
+	}
+	var b strings.Builder
+	if err := WriteText(&b, View{Store: "/store", Datasets: []Row{{Provenance: p}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "osv-debian  current: "+dated+", version Debian:11, ") {
+		t.Errorf("status wrote\n%s", b.String())
+	}
+	if asJSON, err := json.Marshal(p); err != nil || !strings.Contains(string(asJSON), `"data_date":"2026-11-20","newest_published":"2026-08-31"`) {
+		t.Errorf("JSON %s, %v", asJSON, err)
+	}
+	if asYAML, err := yaml.Marshal(p); err != nil || !strings.Contains(string(asYAML), "data_date: \"2026-11-20\"\nnewest_published: \"2026-08-31\"\n") {
+		t.Errorf("YAML %q, %v", asYAML, err)
+	}
+
+	facts.NewestPublished = time.Time{}
+	p = ProvenanceOf("osv-debian", Manifest{Fetched: now}, facts, now)
+	if got := p.About(); p.NewestPublished != "" || p.DataDated() != "2026-11-20" || got != "osv-debian, Debian:11, data of 2026-11-20, current" {
+		t.Errorf("data stating no publication: %q, %q, %q", p.NewestPublished, p.DataDated(), got)
 	}
 }

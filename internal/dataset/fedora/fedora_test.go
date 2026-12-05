@@ -147,7 +147,7 @@ func TestUpdatesStatesItself(t *testing.T) {
 	o := u.Origin(f42)
 	want := []dataset.Place{
 		{URL: "https://dl.fedoraproject.org/pub/fedora/linux/updates/42/Everything/x86_64/repodata/repomd.xml"},
-		{URL: "https://dl.fedoraproject.org/pub/archive/fedora/linux/updates/42/Everything/x86_64/repodata/repomd.xml", Standing: "Fedora 42 is archived and receives no updates"},
+		{URL: "https://dl.fedoraproject.org/pub/archive/fedora/linux/updates/42/Everything/x86_64/repodata/repomd.xml", Standing: "fetched from Fedora's archive"},
 	}
 	if !slices.Equal(o.Places(), want) || o.Index == nil || o.Index.MaxBytes != 64<<10 || o.Index.Locate == nil || o.License != "CC BY-SA 4.0" || !strings.Contains(o.Attribution, "Red Hat, Inc. and others") {
 		t.Errorf("origin %+v", o)
@@ -300,7 +300,7 @@ func TestMatchesAsDnfDoes(t *testing.T) {
 	data := mustKeep(t, testdata(t, excerpt, excerptSum), f44)
 	match := func(name, version string) []string {
 		t.Helper()
-		m, err := vulnmatch.New(softwarelist.ManagerRPM, Updates{}.Combining(), []softwarelist.SoftwareEntry{{Name: name, Version: version, Manager: softwarelist.ManagerRPM, Architecture: "x86_64"}}, nil)
+		m, err := vulnmatch.New(softwarelist.ManagerRPM, Updates{}.Combining(), []softwarelist.SoftwareEntry{{Name: name, Version: version, Manager: softwarelist.ManagerRPM, Architecture: "x86_64"}}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -528,7 +528,7 @@ func TestALaterUpdateOfTheSameCVE(t *testing.T) {
 		securityUpdate("FEDORA-2026-000000000a", "2026-01-02 03:04:05", "2026-01-03 03:04:05", "CVE-2026-1001", "1.0") +
 		securityUpdate("FEDORA-2026-000000000b", "2026-06-01 00:00:00", "2026-06-02 00:00:00", "CVE-2026-1001", "2.0") +
 		`</updates>`
-	m, err := vulnmatch.New(softwarelist.ManagerRPM, Updates{}.Combining(), []softwarelist.SoftwareEntry{{Name: "speex", Version: "1.5-4.fc44", Manager: softwarelist.ManagerRPM}}, nil)
+	m, err := vulnmatch.New(softwarelist.ManagerRPM, Updates{}.Combining(), []softwarelist.SoftwareEntry{{Name: "speex", Version: "1.5-4.fc44", Manager: softwarelist.ManagerRPM}}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,5 +552,18 @@ func TestRecordsEndAtAnError(t *testing.T) {
 	})
 	if !errors.Is(err, stop) || given != 1 {
 		t.Errorf("gave %v after %d records", err, given)
+	}
+}
+
+// The data's newest publication is the latest time a security update of the
+// release was issued, apart from the data's date, the latest time any gives.
+func TestNewestPublished(t *testing.T) {
+	document := `<updates>` +
+		securityUpdate("FEDORA-2026-000000000a", "2026-01-02 03:04:05", "2026-11-20 00:00:00", "CVE-2026-1001", "1.0") +
+		securityUpdate("FEDORA-2026-000000000b", "2026-06-01 00:00:00", "2026-06-01 00:00:00", "CVE-2026-1002", "1.1") +
+		`</updates>`
+	_, facts, err := records(t, compressed(t, document), f44)
+	if err != nil || !facts.Date.Equal(time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)) || !facts.NewestPublished.Equal(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("dated %v, newest published %v, %v", facts.Date, facts.NewestPublished, err)
 	}
 }

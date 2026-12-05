@@ -181,7 +181,7 @@ func TestMatchesAsPkgAuditDid(t *testing.T) {
 		{"ja-openoffice", "6.0.a638", true},
 		{"ja-openoffice", "2.0.20050406", true},
 	} {
-		m, err := vulnmatch.New(softwarelist.ManagerPkg, Document{}.Combining(), []softwarelist.SoftwareEntry{{Name: c.name, Version: c.version, Manager: softwarelist.ManagerPkg, Source: "x/" + c.name}}, nil)
+		m, err := vulnmatch.New(softwarelist.ManagerPkg, Document{}.Combining(), []softwarelist.SoftwareEntry{{Name: c.name, Version: c.version, Manager: softwarelist.ManagerPkg, Source: "x/" + c.name}}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,7 +296,7 @@ func TestContradictoryRangesHoldNothing(t *testing.T) {
 		{"firefox", "3.6,1", "CVE-2012-0442", false},
 		{"firefox", "5.0,1", "CVE-2012-0442", true},
 	} {
-		m, err := vulnmatch.New(softwarelist.ManagerPkg, Document{}.Combining(), []softwarelist.SoftwareEntry{{Name: c.name, Version: c.version, Manager: softwarelist.ManagerPkg}}, nil)
+		m, err := vulnmatch.New(softwarelist.ManagerPkg, Document{}.Combining(), []softwarelist.SoftwareEntry{{Name: c.name, Version: c.version, Manager: softwarelist.ManagerPkg}}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -314,5 +314,150 @@ func TestContradictoryRangesHoldNothing(t *testing.T) {
 		if affected != c.affected {
 			t.Errorf("%s %s has %s: %v, pkg audit said %v", c.name, c.version, c.cve, affected, c.affected)
 		}
+	}
+}
+
+// baseHost is a FreeBSD host whose base system states b.
+func baseHost(b osfingerprint.FreeBSDBase) *osfingerprint.OSInfo {
+	return &osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", KernelVersion: "15.1-release", FreeBSD: &b}
+}
+
+// The base system's units are those pkg's base audit reads: the userland and
+// the kernel at their release and patch level, the running kernel and,
+// where it differs, the installed one, each kernel named by its release. A
+// version naming no release and patch level, a jail's kernel, and a base
+// system not read are not judged, with why; a host that is not FreeBSD has
+// no unit.
+func TestBaseUnits(t *testing.T) {
+	unit := func(name, version, kernel string) softwarelist.SoftwareEntry {
+		return softwarelist.SoftwareEntry{Name: name, Version: version, Manager: softwarelist.ManagerPkg, Kernel: kernel}
+	}
+	for name, tt := range map[string]struct {
+		base     osfingerprint.FreeBSDBase
+		units    []softwarelist.SoftwareEntry
+		unjudged []vulnmatch.System
+	}{
+		"unpatched": {osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE"},
+			[]softwarelist.SoftwareEntry{unit("FreeBSD", "15.1", ""), unit("FreeBSD-kernel", "15.1", "15.1-RELEASE")}, nil},
+		"patched, not rebooted": {osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE-p8", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE-p8"},
+			[]softwarelist.SoftwareEntry{unit("FreeBSD", "15.1_8", ""), unit("FreeBSD-kernel", "15.1", "15.1-RELEASE"), unit("FreeBSD-kernel", "15.1_8", "15.1-RELEASE-p8")}, nil},
+		"a jail": {osfingerprint.FreeBSDBase{Userland: "14.5-RELEASE-p5", KernelRunning: "15.1-RELEASE-p8", Jailed: true},
+			[]softwarelist.SoftwareEntry{unit("FreeBSD", "14.5_5", "")},
+			[]vulnmatch.System{{Name: "FreeBSD-kernel", Installed: "15.1-RELEASE-p8", NotJudged: "a jail does not see the host's kernel"}}},
+		"a stable branch": {osfingerprint.FreeBSDBase{Userland: "15.1-STABLE", KernelRunning: "15.1-STABLE", KernelInstalled: "15.1-STABLE"},
+			nil, []vulnmatch.System{
+				{Name: "FreeBSD", Installed: "15.1-STABLE", NotJudged: "VuXML names the base system by release and patch level, which 15.1-STABLE does not state"},
+				{Name: "FreeBSD-kernel", Installed: "15.1-STABLE", Kernel: "15.1-STABLE", Running: true, NotJudged: "VuXML names the base system by release and patch level, which 15.1-STABLE does not state"}}},
+		"not read": {osfingerprint.FreeBSDBase{NotRead: "freebsd-version -k: exit status 1"},
+			nil, []vulnmatch.System{{Name: "FreeBSD", NotJudged: "its versions were not read: freebsd-version -k: exit status 1"}}},
+	} {
+		host := baseHost(tt.base)
+		units, unjudged := BaseUnits(host)
+		if !reflect.DeepEqual(units, tt.units) || !reflect.DeepEqual(unjudged, tt.unjudged) {
+			t.Errorf("%s: units %+v, not judged %+v", name, units, unjudged)
+		}
+		if got := (Document{}).Systems(host); !reflect.DeepEqual(got, tt.units) {
+			t.Errorf("%s: the document's systems are %+v", name, got)
+		}
+	}
+	if units, unjudged := BaseUnits(freebsd); units != nil || unjudged != nil {
+		t.Errorf("a host whose base system was not read is %+v, %+v", units, unjudged)
+	}
+}
+
+// The base system is matched as pkg's base audit read it on FreeBSD 15.1: by
+// release and patch level, an entry of another release reaching none, so the
+// unpatched host has the userland's entry and the kernel's two; and patched
+// to p8 without a reboot, the userland and the installed kernel none, while
+// the kernel still running has both of its own, which a restart into the
+// installed one clears.
+func TestBaseSystemMatchesAsPkgBaseAuditDid(t *testing.T) {
+	entry := func(vid, name, ge, lt, cve string) string {
+		return vuln(vid, `<affects><package><name>`+name+`</name><range><ge>`+ge+`</ge><lt>`+lt+`</lt></range></package></affects>`+
+			`<references><cvename>`+cve+`</cvename><freebsdsa>SA-26:01.test</freebsdsa></references>`)
+	}
+	doc := document(
+		entry("a4e4a74c-0000-4000-8000-000000000001", "FreeBSD-kernel", "15.1", "15.1_1", "CVE-2026-0001"),
+		entry("a4e4a74c-0000-4000-8000-000000000002", "FreeBSD-kernel", "15.1", "15.1_7", "CVE-2026-0002"),
+		entry("a4e4a74c-0000-4000-8000-000000000003", "FreeBSD", "15.1", "15.1_3", "CVE-2026-0003"),
+		entry("a4e4a74c-0000-4000-8000-000000000004", "FreeBSD-kernel", "14.5", "14.5_4", "CVE-2026-0004"))
+	matched := func(b osfingerprint.FreeBSDBase) vulnmatch.View {
+		host := baseHost(b)
+		m, err := vulnmatch.New(softwarelist.ManagerPkg, Document{}.Combining(), nil, Document{}.Systems(host), host.RunningKernel())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := read(strings.NewReader(doc), maxExpanded, m.Add); err != nil {
+			t.Fatal(err)
+		}
+		return m.Result()
+	}
+	found := func(v vulnmatch.View) map[string][]string {
+		got := map[string][]string{}
+		for _, p := range v.Packages {
+			for _, vu := range p.Vulnerabilities {
+				got[p.Package+" "+p.Installed] = append(got[p.Package+" "+p.Installed], vu.ID)
+			}
+		}
+		for k := range got {
+			slices.Sort(got[k])
+		}
+		return got
+	}
+	unpatched := matched(osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE"})
+	if got, want := found(unpatched), map[string][]string{"FreeBSD 15.1": {"CVE-2026-0003"}, "FreeBSD-kernel 15.1": {"CVE-2026-0001", "CVE-2026-0002"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("unpatched found %v, want %v", got, want)
+	}
+	patched := matched(osfingerprint.FreeBSDBase{Userland: "15.1-RELEASE-p8", KernelRunning: "15.1-RELEASE", KernelInstalled: "15.1-RELEASE-p8"})
+	if got, want := found(patched), map[string][]string{"FreeBSD-kernel 15.1": {"CVE-2026-0001", "CVE-2026-0002"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("patched and not rebooted found %v, want %v", got, want)
+	}
+	states := map[string]string{}
+	for _, s := range patched.Systems {
+		states[s.Label()] = s.KernelState()
+		if s.Running && (s.Newer == nil || s.Newer.Installed != "15.1_8" || len(s.Newer.Fixed) != 2) {
+			t.Errorf("the running kernel's newer kernel is %+v", s.Newer)
+		}
+	}
+	if want := map[string]string{"FreeBSD 15.1_8": "", "FreeBSD-kernel 15.1": "running", "FreeBSD-kernel 15.1_8": "installed, not running"}; !reflect.DeepEqual(states, want) {
+		t.Errorf("the units are %v, want %v", states, want)
+	}
+}
+
+// An entry refers to each FreeBSD security advisory it names, once, with the
+// page FreeBSD publishes it at, and to one named in an older form with no
+// page; an entry naming none refers to none; and an advisory with no name,
+// which is no text, refuses the document.
+func TestEntriesReferToTheirAdvisories(t *testing.T) {
+	entry := func(vid, refs string) string {
+		return vuln(vid, `<affects><package><name>FreeBSD-kernel</name><range><lt>15.1_1</lt></range></package></affects><references><cvename>CVE-2026-1</cvename>`+refs+`</references>`)
+	}
+	doc := document(
+		entry("a4e4a74c-0000-4000-8000-000000000001", `<freebsdsa>SA-26:77.netlink</freebsdsa>`),
+		entry("a4e4a74c-0000-4000-8000-000000000002", `<freebsdsa>SA-26:01.one</freebsdsa><freebsdsa>SA-26:02.two</freebsdsa><freebsdsa>SA-26:01.one</freebsdsa>`),
+		entry("a4e4a74c-0000-4000-8000-000000000003", `<freebsdsa>SA-16:07</freebsdsa>`),
+		entry("a4e4a74c-0000-4000-8000-000000000004", ``))
+	got := map[string][]vulnrecord.Reference{}
+	if _, err := read(strings.NewReader(doc), maxExpanded, func(r vulnrecord.Record) error {
+		got[r.ID] = r.References
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page := func(sa string) vulnrecord.Reference {
+		return vulnrecord.Reference{ID: sa, Address: "https://www.freebsd.org/security/advisories/FreeBSD-" + sa + ".asc"}
+	}
+	want := map[string][]vulnrecord.Reference{
+		"a4e4a74c-0000-4000-8000-000000000001": {page("SA-26:77.netlink")},
+		"a4e4a74c-0000-4000-8000-000000000002": {page("SA-26:01.one"), page("SA-26:02.two")},
+		"a4e4a74c-0000-4000-8000-000000000003": {{ID: "SA-16:07"}},
+		"a4e4a74c-0000-4000-8000-000000000004": nil,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("entries refer to %+v, want %+v", got, want)
+	}
+	bad := document(entry(vid, "<freebsdsa></freebsdsa>"))
+	if _, err := read(strings.NewReader(bad), maxExpanded, nil); err == nil || !strings.Contains(err.Error(), "its security advisory is empty") {
+		t.Errorf("an advisory with no name gave %v", err)
 	}
 }

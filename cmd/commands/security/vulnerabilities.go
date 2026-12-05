@@ -90,18 +90,38 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	return tab
 }
 
-// / statusOptions are the statuses the tab filters by: those every match has,
-// and an open tracking bug or a fix with no version stated when the match
-// holds one, which only some sources give.
+// statusOptions are the statuses the tab filters by: those every match has,
+// and a fix that needs a subscription, a fix whose terms are not stated, a
+// fix not released for the host's edition, an open tracking bug, or a fix
+// with no version stated when the match holds one, which only some sources
+// give.
 func statusOptions(v vulnmatch.View) []string {
-	options := []string{tui.All, vulnmatch.StatusFixAvailable, vulnmatch.StatusUnfixed}
-	if v.Counts.Tracked > 0 {
-		options = append(options, vulnmatch.StatusTracked)
-	}
-	if v.Counts.Unversioned > 0 {
-		options = append(options, vulnmatch.StatusUnversioned)
-	}
+	options := []string{tui.All, vulnmatch.StatusFixAvailable}
+	options = withHeld(options, v.Counts.FixSubscription, vulnmatch.StatusFixSubscription)
+	options = withHeld(options, v.Counts.FixUnstated, vulnmatch.StatusFixUnstated)
+	options = withHeld(options, v.Counts.FixNotReleased, vulnmatch.StatusFixNotReleased)
+	options = append(options, vulnmatch.StatusUnfixed)
+	options = withHeld(options, v.Counts.Tracked, vulnmatch.StatusTracked)
+	options = withHeld(options, v.Counts.Unversioned, vulnmatch.StatusUnversioned)
 	return append(options, statusNotMatched)
+}
+
+// withHeld is options with status after them when the match holds count of
+// it.
+func withHeld(options []string, count int, status string) []string {
+	if count > 0 {
+		return append(options, status)
+	}
+	return options
+}
+
+// fixSpans are the words a row of the tab ends a fix with when the host's
+// repositories do not carry it, so it is never read as one the host can
+// install.
+var fixSpans = map[string]string{
+	vulnmatch.StatusFixSubscription: ", needs a subscription",
+	vulnmatch.StatusFixUnstated:     ", terms not stated",
+	vulnmatch.StatusFixNotReleased:  ", not released for this edition",
 }
 
 // useText names the dataset a match was marked or scored from and its
@@ -127,7 +147,8 @@ func alsoText(v vulnmatch.View) string {
 
 // advisoryLines is each record that names found on a line of its own, with
 // what it states: its rating, the fixed versions it gives with the products
-// each is published for, and its address.
+// each is published for, its address, and each advisory it refers to with
+// that advisory's address.
 func advisoryLines(found vulnmatch.Vulnerability) string {
 	lines := make([]string, 0, len(found.Advisories))
 	for _, a := range found.Advisories {
@@ -138,11 +159,14 @@ func advisoryLines(found vulnmatch.Vulnerability) string {
 		if len(a.Fixed) > 0 {
 			parts = append(parts, a.FixedText())
 		}
-		if a.Marked != "" {
-			parts = append(parts, "marked "+a.Marked)
+		if mark, ok := a.Mark(); ok {
+			parts = append(parts, "marked "+mark.String())
 		}
 		if a.Address != "" {
 			parts = append(parts, a.Address)
+		}
+		for _, r := range a.References {
+			parts = append(parts, strings.TrimSpace("refers to "+r.ID+" "+r.Address))
 		}
 		lines = append(lines, strings.Join(parts, "  "))
 	}
@@ -189,7 +213,9 @@ func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 // shows it, with data's description of the match, and in its band when the
 // records are banded. Its subtitle is in the order the tab lists by: known
 // exploitation, severity, the EPSS score, then the status, with the known
-// exploitation and the severity in their tones.
+// exploitation and the severity in their tones, and ends by saying so when
+// the vulnerability is of a kernel installed and not running, so the list
+// shows which of its rows are not of what the host runs.
 func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability, data matchData) tui.Record {
 	var parts []tui.Span
 	if found.KnownExploited != nil {
@@ -202,9 +228,14 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		parts = append(parts, tui.Span{Text: word})
 	}
 	if found.Fixed != "" {
-		parts = append(parts, tui.Span{Text: safeLines("fix " + found.Fixed)})
+		parts = append(parts, tui.Span{Text: safeLines("fix " + found.Fixed + fixSpans[found.Status])})
 	} else {
 		parts = append(parts, tui.Span{Text: found.Status})
+	}
+	system, _ := data.view.SystemOf(pkg)
+	state := system.KernelState()
+	if state != "" && !system.Running {
+		parts = append(parts, tui.Span{Text: "kernel " + state})
 	}
 	var subtitle tui.Line
 	for i, part := range parts {
@@ -214,8 +245,8 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		subtitle = append(subtitle, part)
 	}
 	fields := []tui.SummaryLine{{Label: unitLabel(pkg.System), Value: safeLines(pkg.Package)}}
-	if pkg.NotRunning {
-		fields = append(fields, tui.SummaryLine{Label: "kernel", Value: kernelNotRunning})
+	if state != "" {
+		fields = append(fields, tui.SummaryLine{Label: "kernel", Value: state})
 	}
 	if len(pkg.Binaries) > 0 {
 		fields = append(fields, tui.SummaryLine{Label: "installed packages built from it", Value: safeLines(strings.Join(pkg.Binaries, ", "))})

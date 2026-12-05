@@ -7,8 +7,11 @@ package softwarelist
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os/exec"
+	"strings"
 )
 
 // The package managers an entry can come from, as an entry names its own, and
@@ -65,6 +68,37 @@ func View(entries []SoftwareEntry) SoftwareView {
 	}
 }
 
+// freebsdBaseOrigin begins the origin pkg states for each package of
+// FreeBSD's base system, as base/FreeBSD-runtime, on a host whose base system
+// is installed as packages.
+const freebsdBaseOrigin = "base/"
+
+// OfFreeBSDBase reports whether e is a package of FreeBSD's base system: the
+// system's, which the OS fingerprint states, and no package of the
+// inventory.
+func (e SoftwareEntry) OfFreeBSDBase() bool {
+	return e.Manager == ManagerPkg && strings.HasPrefix(e.Source, freebsdBaseOrigin)
+}
+
+// Named is the name and version of e as its manager's records name it:
+// the source package and its version where the manager states them, the
+// entry's own otherwise. rpm's records name binary packages, and its entries
+// state no source version; VuXML names pkg's packages by their package name,
+// where pkg's entries state their port's origin as the source.
+func (e SoftwareEntry) Named() (name, version string) {
+	if e.Manager == ManagerRPM || e.Manager == ManagerPkg {
+		return e.Name, e.Version
+	}
+	name, version = e.Name, e.Version
+	if e.Source != "" {
+		name = e.Source
+	}
+	if e.SourceVersion != "" {
+		version = e.SourceVersion
+	}
+	return name, version
+}
+
 // Running is the entries that install the kernel the host runs, release as
 // uname -r names it: one on a host whose kernel a package installs, and none
 // on one whose kernel no package installs, as a container or WSL, or when
@@ -103,4 +137,17 @@ func WriteText(w io.Writer, v SoftwareView) error {
 		}
 	}
 	return nil
+}
+
+// ask runs a package manager's query. It reports the manager absent when its
+// program is not on the host.
+func ask(ctx context.Context, program string, args ...string) (output []byte, present bool, err error) {
+	output, err = exec.CommandContext(ctx, program, args...).Output() // #nosec G204 -- fixed program and arguments
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
+		return nil, false, nil
+	case err != nil:
+		return nil, true, fmt.Errorf("%s: %w", program, err)
+	}
+	return output, true, nil
 }

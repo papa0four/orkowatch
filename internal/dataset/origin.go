@@ -41,6 +41,13 @@ type Origin struct {
 	// no pages at any place.
 	Pages *Pages
 
+	// Files are further addresses fetched after URL, in order, for data a
+	// source publishes in parts no listing names, as a tracker beside the
+	// archive indexes its fixes are judged by; Keep is given them with URL's
+	// as one file. An origin with files has no index, no pages, and no place
+	// elsewhere.
+	Files []string
+
 	// RedirectHosts are the hosts, other than those of URL and Elsewhere,
 	// that a redirect may lead to. A redirect anywhere else is refused, so
 	// a source lists here only hosts it is known to use.
@@ -105,7 +112,7 @@ type Gate struct {
 }
 
 // Place is an address data may be at, and its standing: what holding the data
-// there says of it, as an archive says a release receives no updates, which
+// there says of it, as an archive says a copy was fetched from it, which
 // the manifest of a copy fetched from it records and every report shows. A
 // place with nothing to say has no standing. Pages, when set, is how the data
 // is found in pages there in place of the origin's, as a source that
@@ -164,11 +171,11 @@ func (p Place) Limit(d Dataset) int64 {
 	return FetchLimit(d)
 }
 
-// Hosts returns the hosts a fetch of the data may reach: those of its places
-// and the redirect hosts, in lower case, each once. It refuses an origin with
-// a place that is not an HTTPS address of a host or whose standing or terms a
-// terminal would act on, or that lists an empty redirect host, so a fetch never starts from an origin it could not hold to
-// its list.
+// Hosts returns the hosts a fetch of the data may reach: those of its places,
+// its files, and the redirect hosts, in lower case, each once. It refuses an
+// origin with a place or file that is not an HTTPS address of a host, a place
+// whose standing or terms a terminal would act on, or an empty redirect host,
+// so a fetch never starts from an origin it could not hold to its list.
 func (o Origin) Hosts() ([]string, error) {
 	var hosts []string
 	add := func(h string) {
@@ -176,18 +183,20 @@ func (o Origin) Hosts() ([]string, error) {
 			hosts = append(hosts, h)
 		}
 	}
+	var sources []string
 	for _, place := range o.Places() {
-		if err := validSource(place.URL); err != nil {
+		if err := place.validTexts(); err != nil {
 			return nil, err
 		}
-		for name, text := range map[string]string{"standing": place.Standing, "license": place.License, "attribution": place.Attribution} {
-			if err := validText(name, text); err != nil {
-				return nil, err
-			}
+		sources = append(sources, place.URL)
+	}
+	for _, source := range append(sources, o.Files...) {
+		if err := validSource(source); err != nil {
+			return nil, err
 		}
-		u, err := url.Parse(place.URL)
+		u, err := url.Parse(source)
 		if err != nil {
-			return nil, refuse("the source %q is not an address", place.URL)
+			return nil, refuse("the source %q is not an address", source)
 		}
 		add(u.Hostname())
 	}
@@ -198,6 +207,17 @@ func (o Origin) Hosts() ([]string, error) {
 		add(h)
 	}
 	return hosts, nil
+}
+
+// validTexts refuses a place whose standing or terms a terminal would act
+// on.
+func (p Place) validTexts() error {
+	for name, text := range map[string]string{"standing": p.Standing, "license": p.License, "attribution": p.Attribution} {
+		if err := validText(name, text); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Allows refuses an address a fetch of the data may not reach: one that is

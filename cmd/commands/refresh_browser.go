@@ -22,11 +22,11 @@ import (
 	"github.com/papa0four/orkowatch/internal/tui"
 )
 
-// refreshHelp is what the help of owatch software and owatch all says of r in
-// the results browser, so the two say it alike.
-const refreshHelp = `In the results browser, r refreshes the datasets the packages were matched
-against and matches them again, after naming each dataset with its size and
-asking; under owatch all it also recounts the audit's counts of known-exploited
+// refreshHelp is what the help of owatch osinfo, owatch software, and owatch
+// all says of r in the results browser, so the three say it alike.
+const refreshHelp = `In the results browser, r refreshes the datasets the system and the packages
+were matched against and matches them again, after naming each dataset with its
+size and asking; under owatch all it also recounts the audit's counts of known-exploited
 vulnerabilities. Elevated, it fetches nothing and prints what to run instead.`
 
 // browserRefresh is the r of the results browser of a report whose inventory
@@ -126,9 +126,10 @@ type liveRun struct {
 }
 
 // liveRefreshFor is the refresh the browser of result offers, or nil when
-// result's inventory was matched against no dataset, as on a host no dataset
-// covers or a run with no software module. run is the run's own data, which
-// says what an elevated run is to do instead.
+// what result's modules collected was matched against no dataset, as on a
+// host no dataset covers or a run that collected neither a system nor an
+// inventory. run is the run's own data, which says what an elevated run is to
+// do instead.
 func liveRefreshFor(data *dataCmd, m inventoryMatching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
 	if refresh, _ := newLiveRefresh(data, m, run, result, title, minSeverity, out); refresh != nil {
 		return refresh
@@ -152,12 +153,19 @@ func newLiveRefresh(data *dataCmd, m inventoryMatching, run *held.Run, result *S
 }
 
 // rematch is the report of the run matched again against what data reads,
-// with the audit recounted from the catalog when the audit ran. The run's
-// result is copied, not changed; the copy is what a later r matches again.
+// with the support of the release stated again when the run fingerprinted
+// the host, and the audit recounted from the catalog when the audit ran. The
+// run's result is copied, not changed; the copy is what a later r matches
+// again.
 func (l *liveRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
 	result := *l.result
 	result.Modules = slices.Clone(l.result.Modules)
-	matchSoftware(ctx, l.matching, data, &result)
+	if l.result.OSInfo != nil {
+		system := *l.result.OSInfo
+		system.Support = data.Support(ctx, &system)
+		result.OSInfo = &system
+	}
+	matchWith(ctx, l.matching, data, &result)
 	if l.result.SecurityAudit != nil {
 		recounted := *l.result.SecurityAudit
 		recounted.MarkExploited(data.Exploited(ctx, host))
@@ -188,12 +196,12 @@ type savedRun struct {
 const savedMatchedTime = "2006-01-02 15:04 UTC"
 
 // savedRefreshFor is the refresh the browser of the saved report all offers,
-// or nil when the report holds no inventory, or was never matched and so
-// names no release to judge it by. Which host the report came from is judged
-// by the dataset and release it was matched against, which a report of
-// owatch software alone, with no system section, names too.
+// or nil when the report was never matched and so names no release to judge
+// it by. Which host the report came from is judged by the dataset and release
+// it was matched against, which a report of owatch software alone, with no
+// system section, names too.
 func savedRefreshFor(data *dataCmd, m inventoryMatching, run *held.Run, path string, all allResult, view delivery.Format) tui.Refresher {
-	if all.Software == nil || all.Vulns == nil || all.Vulns.ID == "" || all.Vulns.Version == "" {
+	if all.Vulns == nil || all.Vulns.ID == "" || all.Vulns.Version == "" {
 		return nil
 	}
 	saved := &savedRun{matching: m, all: all, path: path, view: view, now: data.now}
@@ -221,7 +229,7 @@ func (s *savedRun) check(host *osfingerprint.OSInfo) error {
 // system is the system the report names, whose units a match of it again
 // judges, so the report is judged as it was taken and not as this host runs
 // now, or nil when it holds no system section, as a report of owatch
-// software alone does not.
+// software alone does not, whose packages alone are then matched.
 func (s *savedRun) system() *osfingerprint.OSInfo {
 	if s.all.System == nil {
 		return nil
@@ -229,16 +237,27 @@ func (s *savedRun) system() *osfingerprint.OSInfo {
 	return s.all.System.Host()
 }
 
-// rematch is the report's saved inventory matched again against what data
-// reads, judging the system the report names, with the audit recounted from
-// the catalog when the report holds one,
+// rematch is what the report holds, the system it names and its saved
+// inventory, each where it holds one, matched again against what data reads,
+// with the support of the system's release stated again and the audit
+// recounted from the catalog when the report holds one,
 // titled to say the screen was matched again and the file is unchanged. The
 // report as read is copied, not changed; the copy is what a later r matches
 // again.
 func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
 	all := s.all
-	all.Vulns = s.matching.match(ctx, data, host, s.system(), s.all.Software.Packages)
-	all.Modules = withSoftwareRow(slices.Clone(s.all.Modules), all.Vulns)
+	what := judged{system: s.system()}
+	if s.all.Software != nil {
+		what.packages, what.inventoried = s.all.Software.Packages, true
+	}
+	if what.system != nil {
+		system := *s.all.System
+		system.Support = data.Support(ctx, what.system)
+		all.System = &system
+		what.system = system.Host()
+	}
+	all.Vulns = s.matching.match(ctx, data, host, what)
+	all.Modules = withMatchRow(slices.Clone(s.all.Modules), all.Vulns)
 	if s.all.Security != nil {
 		recounted := s.all.Security.Recounted(data.Exploited(ctx, host))
 		all.Security = &recounted

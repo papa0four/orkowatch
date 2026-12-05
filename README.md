@@ -29,26 +29,27 @@ and open an issue against this doc.
   and find nothing on a localized Windows; and files owned by a SID that no
   longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
   audit checks are not affected.
-- **CVE matching covers nine distributions' packages and running kernel, FreeBSD's packages, and the Windows build.**
+- **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, FreeBSD's base system and kernel, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
   Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Red Hat
   Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu
   against the dataset held for the host, OSV's for a distribution, the
-  release's updateinfo on Fedora, and VuXML on FreeBSD, and on Windows the
-  system's build against Microsoft's Security Update Guide, or its monthly
-  CVRF documents when the guide's address is gone,
-  shown in the results browser's Vulnerabilities tab. On Linux the running
-  kernel is matched as the installed package that holds it; a kernel no
-  installed package holds, as WSL's (#344), is stated as not judged.
-  Applications installed on Windows, and FreeBSD's base system and kernel,
-  are not matched. Windows states no hotpatch
+  release's updateinfo on Fedora, and VuXML on FreeBSD. `owatch osinfo` and
+  `owatch all` match the system: on those Linux distributions every kernel an
+  installed package holds, the running one and those installed beside it, on
+  FreeBSD the userland, the running kernel, and the installed kernel where it
+  differs, at the release and patch level `freebsd-version` gives each, against
+  VuXML's `FreeBSD` and `FreeBSD-kernel` entries as pkg's base audit reads them,
+  and on Windows the build against Microsoft's Security Update Guide, or its
+  monthly CVRF documents when the guide's address is gone. Both are
+  shown in the results browser's Vulnerabilities tab. A running kernel no
+  installed package holds, as WSL's (#344), a FreeBSD version that names no
+  release and patch level, as `-STABLE`, and a jail's kernel are stated as not
+  judged. Applications installed on Windows and macOS are not matched. Windows states no hotpatch
   enrollment a program running unelevated can read, so a hotpatched host can
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
   catalog are of its weakness class.
-  There is no `--enrich` flag; passing it fails as an unknown flag.
-- **There is no `--mitre` flag.** MITRE ATT&CK® mapping is registry data shown
-  by default; see MITRE ATT&CK below. Passing `--mitre` fails as an unknown flag.
 - **macOS and BSD are implemented but not yet fully verified.** The Unix
   checkers carry macOS, FreeBSD, and OpenBSD code paths, and the registry
   ships finding definitions for each, but no result has been confirmed against
@@ -161,12 +162,47 @@ With no check flags given, all checks run by default.
 `owatch osinfo`, `owatch software` and `owatch listeners` each run one module and
 deliver it as `all` does: the results browser on a terminal, with the System,
 Software or Sockets source filled and the others saying they were not collected.
+`owatch osinfo` and `owatch software` each add the match of what they collected, in
+the Vulnerabilities tab and a Vulnerabilities section of the text.
 
 `owatch software` lists each installed package as its package manager states it: the
 name, the whole version with its epoch and release, the architecture, the package
-manager, the source package it was built from, and, for a package that installs a
-Linux kernel's image, the kernel's release as `uname -r` names it (`kernel` in JSON and
-YAML). On Debian and Ubuntu a kernel image's source is the kernel's source the image
+manager, and the source package it was built from. A package that installs a Linux
+kernel's image is the system's and is not listed here: `owatch osinfo` and `owatch all`
+state it in System, with the kernel's release as `uname -r` names it
+(`system.kernels.installed[].kernel` in JSON and YAML), the package of the running
+kernel, how many packages install another (`system.kernels_not_running`) with each of
+them, and the newest above the running one as awaiting a restart. On a host APT
+manages they state each repository APT can install binary packages from, those
+whose data `apt-get update` has fetched, as `apt-get indextargets` states it
+(`system.package_repositories.listed[]`: `uri`, `suite`, `components`), that APT
+holds the data of none, or why APT could not be asked (`not_read`). On Windows 10
+version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
+licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
+is, or why it could not be read (`not_read`). On FreeBSD they state the release and
+patch level of the installed userland, the running kernel, and the installed kernel, as
+`freebsd-version` gives them (`system.freebsd_base`: `userland`, `kernel_running`,
+`kernel_installed`, and `jailed` in a jail, where the installed kernel is not seen), or
+why they could not be read (`not_read`); on a host whose base system is installed as
+packages, how many (`packages`, each listed in the browser and in JSON and YAML), or
+why the inventory could not be read (`packages_not_read`). `owatch software` does not
+list those packages. They close System
+with the support of the host's release (`system.support`): the release, then each phase
+of its support under the product's own name for it (`phases[].name`), which end it is
+where it is one of the three every release is dated by (`of`: `active`, `security`, the end
+of the updates every host gets, or `extended`), the date it ends
+(`ends`), whether it had ended when the run read it (`ended`), and the record the date is
+from (`source`). A date is the vendor's own where its record gives one, shown as
+`(from Ubuntu)` (`by`), with the estimate beside it where the two differ
+(`endoflife_date`); on SUSE Linux Enterprise Server and openSUSE Leap the end of life the
+host's own product file states (`additional_info.ProductEndOfLife`, from
+`/etc/products.d/baseproduct`); and otherwise an estimate (`estimate`), shown as
+`(estimate)`: endoflife.date's date, a record its community keeps, not the vendor. The
+vendor's lifecycle page (`vendor_page`) follows the phases when any date is an estimate. When nothing is stated, as with the
+`lifecycle` dataset not held or a release it does not name, `not_stated` says why.
+`owatch audit` states the same of the host its report names
+(`system_info.support`). On Debian and Ubuntu
+a kernel image's source is the kernel's source the image
 states it was built using, its `Built-Using` field, which is the name the records use,
 not the signing package dpkg names as its source. It reads dpkg, rpm, apk and pacman
 on Linux, every one the host has, and pkg on FreeBSD. A package dpkg has removed but
@@ -184,31 +220,45 @@ version, not its port's origin. Each record's ranges are evaluated as the OSV sc
 states, in the distribution's own version order; a Fedora update affects each binary
 package it ships before the build it ships, in RPM's order, as dnf judges its
 advisories; and VuXML's ranges are evaluated as `pkg audit` evaluates them, in pkg's
-version order. On Windows the unit matched is the system at its build, as
-`10.0.26100.9974`, not a package: a build at or above the build of any ordinary
-update that fixes a CVE has the fix, in the order of the build's four numbers.
+version order. `owatch software` judges the packages alone, not the kernel or the
+build.
 
-On Linux the running kernel is a unit of the system too: the installed package that
-holds the image of the kernel `uname -r` names, matched by the name and version the
+`owatch osinfo`, and `owatch all` when its osinfo module runs, match the system. On
+Windows the unit matched is the system at its build, as
+`10.0.26100.9974`, not a package: a build at or above the build of any ordinary
+update that fixes a CVE has the fix, in the order of the build's four numbers. The
+applications installed on Windows and macOS are not matched: `owatch all` says so
+beside the build's match (`applications_not_matched`), and `owatch software` alone
+reads no dataset there and says no match was made.
+
+On Linux every kernel an installed package holds is a unit of the system: the package
+that holds the kernel's image, matched by the name and version the
 distribution's records give the kernel, as `linux` on Debian and Ubuntu and
 `kernel-core` on AlmaLinux, Rocky Linux, Red Hat, and Fedora. A package built from the
-same source at the same version, as Ubuntu's kernel modules, is part of that unit and
-is not matched again as a package. The report states the running kernel on its own
-line, as Windows' build is, with its release (`systems[].kernel`). A kernel installed
-beside it and not running stays a package, marked not running (`not_running`) and
-counted apart (`kernels_not_running`). When a kernel installed under the same name is
+same source at the same version, as Ubuntu's kernel modules, is part of that unit under
+`owatch all` and is not matched again as a package; under `owatch software` alone,
+which judges no system, it is matched as a package. The report states each kernel on
+its own line, as Windows' build is, with its release (`systems[].kernel`) and whether
+it runs (`systems[].running`). The text report lists the running kernel's
+vulnerabilities, and counts those of a kernel installed and not running on its one
+line, with those known to be exploited among them; the results browser and the JSON and
+YAML reports hold every one, and a row of the Vulnerabilities tab says when it is of a
+kernel not running. When a kernel installed under the same name is
 newer than the running one, the report says so under the system line and lists the
 running kernel's vulnerabilities the newer one does not have, which a restart into it
 clears (`systems[].newer_installed`). A unit of the system is stated as not judged,
 with the reason (`systems[].not_judged`), when no record names it, as Alpine's
 `linux-lts`, or when no installed package of the matched manager holds the running
-kernel, as on WSL or in a container.
+kernel, as on WSL or in a container. The System section and tab state no finding: when
+the match found one in the system, they say where to find it.
 
 For each CVE and package:
 
 | Result | Meaning |
 |---|---|
-| Fix available | The installed version is below the lowest version any record gives as fixing it |
+| Fix available | The installed version is below the lowest version a record gives as fixing it in the release's own repositories or a product they carry |
+| Fix needs a subscription | The installed version is below a version that fixes it only in a product or support stream that needs a subscription, as Ubuntu Pro, a Red Hat Enterprise Linux extended support stream, or SUSE Linux Enterprise's LTSS |
+| Fix whose terms are not stated | The installed version is below a version that fixes it only in a product whose vendor does not state its terms, as SUSE Linux Enterprise Live Patching |
 | Unfixed | The installed version is in an affected range and no record gives a fixed version |
 | Tracking bug open | A tracking bug tracks the vulnerability against the package's source, and no record gives a fix the installed version is below or has reached; the bug does not say the package is affected |
 | No fixed version stated | The source names an update that fixes the vulnerability and no build the host's can be compared with, as a hotpatch or a servicing stack update; this does not say whether it is installed |
@@ -217,7 +267,10 @@ For each CVE and package:
 
 A package at or above any record's fixed version is not affected: a host on an
 earlier minor release's update is not told it lacks a later release's build of the
-same fix.
+same fix. A vulnerability with fixes under more than one of the first three results
+is given the first: a fix the host's repositories carry, then one that needs a
+subscription, then one whose terms are not stated. Neither of the latter two is
+stated as a fix the host can install.
 
 Each vulnerability has a severity, and says what it rests on:
 
@@ -263,26 +316,39 @@ The text report gives the counts, the EPSS scores file read and its attribution 
 why it was not read, every vulnerability known to be exploited in a block of its own
 under the catalog's data and attribution, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
-score or a dash where the file gives none, and the unfixed counted by package,
+score or a dash where the file gives none, those whose fix needs a subscription,
+those whose fix's terms are not stated, and those whose fix is not released for the
+host's edition counted by package under `Fix needs a subscription, by package:`,
+`Fix whose terms are not stated, by package:`, and `Fix not released for this
+edition, by package:`, each line giving the package, its installed version, the
+count, and what the fix needs where it needs anything,
+in the source's own words where its records give them, as Ubuntu's do, and
+otherwise the products it is published for, and the unfixed counted by package,
 since a release can carry thousands; the
 JSON and YAML reports hold every match under `vulnerabilities.packages`, each affected
 package once with its installed version and the binaries built from it, and its
 vulnerabilities under it, those known to be exploited first, with their status,
 fixed version, `severity` (its label, level, and basis), `scores` as the records
 give them, the records that name them, `advisories` (each record's `id`,
-`address`, `severity`, `fixed`, and `scores`, as that record states them),
+`address`, `severity`, `fixed`, and `scores`, as that record states them, and
+`marked` with `marked_by`, the word a source marks the package with and the
+source, where it marks it, and `references`, each advisory the record refers to
+beside its own with its `id` and `address`, as a VuXML entry refers to FreeBSD's
+security advisories, where it refers to any),
 `known_exploited` (`date_added`,
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, beside `not_matched`, `counts` (with
-`known_exploited`), `known_exploited_data`, the catalog read or why it was not, and
+`known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, and
+`fix_not_released`, each
+beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not, and
 `exploit_prediction_data`, the scores file read or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
-records are of), `source`, `data_date`, `fetched`, `state`, `license`, and
-`attribution`. With no dataset held, or one that cannot be used, the section says matching was not done,
-why, and what to run. Fixes published only in Ubuntu Pro or Red Hat's
-extended-support streams are not read, so a host on those streams can be shown a fix
-it already has. `owatch audit` does not match.
+records are of), `source`, `data_date`, `newest_published` (when the newest of
+the release's records was first published, where its data states it), `fetched`,
+`state`, `license`, and `attribution`. With no dataset held, or one that cannot be used, the section says matching was not done,
+why, and what to run. Each product a fix is published for is given in each record's `products` with
+`needs`, what a fix there needs, where it needs anything. `owatch audit` does not match.
 
 `owatch listeners` reads every socket the host reports, in every state, from the
 host's own tables, and connects to nothing. On Linux it lists TCP, UDP, raw,
@@ -334,10 +400,12 @@ owatch all --skip-checks firewall,users,permissions
 
 ## Datasets Not Held
 
-Before `owatch software`, `owatch audit`, and `owatch all` collect anything, they
-check the datasets they would read: the OSV dataset of the host's distribution,
-and then the KEV catalog and the EPSS scores, for the software module on a
-distribution it matches, and the KEV catalog for the audit. Each is judged from
+Before `owatch osinfo`, `owatch software`, `owatch audit`, and `owatch all` collect
+anything, they check the datasets they would read: the dataset of the host's system,
+and then the KEV catalog and the EPSS scores, for the osinfo module on a system whose
+kernel or build is matched and for the software module on a
+distribution it matches, and the KEV catalog for the audit. `owatch software` on
+Windows and macOS reads none and asks nothing. Each is judged from
 its manifest and the size of its data, without reading the data, so no dataset
 is read twice. On a terminal, a run names each dataset that applies to the host
 and is not held, or is held and cannot be used, with what the run would lack
@@ -400,16 +468,19 @@ part of the run: Findings lists each finding with its severity and shows the sel
 full with what triggered it (the rule that failed, what it found, the severity the registry
 gives it, the techniques it is mapped to) and its evidence; System shows the host's fingerprint; Software lists the
 installed packages and can be searched, and when the software was matched each
-package's row gives how many of its CVEs have a fix available and how many are
-unfixed, with the worst severity among them, its detail lists them, and its
+package's row gives how many of its CVEs have a fix available, a fix that needs
+a subscription, a fix whose terms are not stated, or a fix not released for this
+edition, and how many are unfixed, with the worst severity among them, its detail lists them, and its
 filter chooses all, the affected packages, or those with a fix available;
 Vulnerabilities, when the software was
 matched, lists each CVE of each affected package in that order, those known to be
 exploited first, in crimson with each severity in its own color, under a crimson rule that counts them and marked on their rows,
 then the rest under a rule of their own, each row giving, in that order, the
-severity, the EPSS score when the scores were read, and the fixed version or
-that none is available, and opens filtered to those with a fix available: its filters choose fix
-available, unfixed, not matched, or all, a severity, and known exploited, not in
+severity, the EPSS score when the scores were read, and the fixed version, with
+`needs a subscription`, `terms not stated`, or `not released for this edition` after a
+fix the host's repositories do not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
+available, fix needs a subscription, fix whose terms are not stated, and fix not
+released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
 the catalog, or all, each option with how many fall under it, and the known
 exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
@@ -468,7 +539,7 @@ full report under `t` are plain text, for the tools that read them.
 | `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
 | `a` | On Findings, show every evaluated rule, not only findings and rules that could not be evaluated; on Software, switch between every package and the affected ones |
 | `x` | On Findings, load all of a finding's evidence when only the first 500 lines are shown |
-| `r` | On `owatch software` or `owatch all` whose packages were matched against a dataset, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the packages matched again, with the audit's known-exploited counts recounted. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its running kernel and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, says its system was not judged; a report of another release can be matched again only on a host of that release |
+| `r` | On `owatch osinfo`, `owatch software`, or `owatch all` whose system or packages were matched against a dataset, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release |
 | `t` | Show the complete plain report; `t` or `esc` returns |
 | `esc` | Return from the detail pane to the list |
 | `q`, ctrl+c | Quit |
@@ -615,10 +686,10 @@ system and its administrators can change:
 | macOS | `/Library/Application Support/owatch/datasets` |
 | Windows | `owatch\datasets` in the ProgramData folder |
 
-`owatch data refresh`, and `r` in the results browser of `owatch software` and
-`owatch all`, which refreshes through it, are the only ways owatch opens a
+`owatch data refresh`, and `r` in the results browser of `owatch osinfo`,
+`owatch software`, and `owatch all`, which refreshes through it, are the only ways owatch opens a
 network connection, and neither runs elevated. An elevated run of a command that reads
-datasets (`owatch software`, `owatch audit`, `owatch all`, and
+datasets (`owatch osinfo`, `owatch software`, `owatch audit`, `owatch all`, and
 `owatch data status`) first installs into the protected store what the account
 behind the run holds newer: the user who ran `sudo` or `doas`, or on Windows
 the account the terminal is elevated for. Each file is read as untrusted and
@@ -642,16 +713,19 @@ gives for it:
 | `epss` | FIRST's daily Exploit Prediction Scoring System scores | `epss.empiricalsecurity.com` | Every host | None stated |
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
+| `freexian-elts` | Freexian's Extended LTS security tracker, read with Debian's last source indexes of the host's release and its security suite | `deb.freexian.com`, `archive.debian.org` | Debian 9, 10, and 11 hosts | None stated |
 | `kev` | CISA's Known Exploited Vulnerabilities catalog | `www.cisa.gov` | Every host | CC0 1.0 |
+| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
+| `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | None stated |
-| `osv-opensuse-leap` | OSV's data for openSUSE Leap | `storage.googleapis.com` | openSUSE Leap hosts | None stated |
-| `osv-opensuse-tumbleweed` | OSV's data for openSUSE Tumbleweed | `storage.googleapis.com` | openSUSE Tumbleweed hosts | None stated |
+| `osv-opensuse-leap` | SUSE's update advisories for openSUSE Leap, as OSV records | `ftp.suse.com` | openSUSE Leap hosts | None stated |
+| `osv-opensuse-tumbleweed` | SUSE's update advisories for openSUSE Tumbleweed, as OSV records | `ftp.suse.com` | openSUSE Tumbleweed hosts | None stated |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
 | `osv-rocky` | OSV's data for Rocky Linux | `storage.googleapis.com` | Rocky Linux hosts | BSD |
-| `osv-suse` | OSV's data for SUSE Linux Enterprise | `storage.googleapis.com` | SUSE Linux Enterprise Server hosts | None stated |
+| `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | None stated |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
@@ -663,11 +737,25 @@ reads the whole file and keeps the records of the host's release alone, and
 `Alpine:v3.20`, `Debian:12`, `openSUSE:Leap 15.6`, `AlmaLinux:9`, `Rocky Linux:9`, or for Red Hat
 Enterprise Linux 9 every repository's stream of the
 release, and for 10 and later the minor release, `Red Hat:enterprise_linux:10.3`.
-Ubuntu Pro, FIPS, and Realtime streams, and Red Hat's extended-support streams,
-are not kept: a host's version does not show them. Ubuntu's file was 845 MB on
+An Ubuntu release's Ubuntu Pro records, as `Ubuntu:Pro:22.04:LTS`, are kept
+beside its own, each fix Ubuntu Pro alone gives needing a subscription, with
+Canonical's statement of what it needs; its Livepatch notices are left out,
+since they fix a running kernel and not a package's version, and its FIPS,
+Realtime, and BlueField streams are not kept. A Red Hat Enterprise Linux
+release's extended support streams are kept beside its own: ELS by major
+release, as `Red Hat:rhel_els:7`, and EUS, EUS Long Life, AUS, E4S, TUS, and
+Mission Critical by minor release, as `Red Hat:rhel_eus:9.4`, each fix only one
+of them gives needing a subscription; the extras streams are not kept.
+AlmaLinux and Rocky Linux are matched against their own records alone. A host's
+version does not show whether it has a subscription, so a fix that needs one is
+counted apart from those its repositories carry, and `status` and every report
+say which streams are kept. Ubuntu's file was 845 MB on
 2026-11-24, so its refresh asks first and is allowed the time it needs. A file
 holding a record of the release that is not in the OSV schema's form is refused
-whole, naming the record, and the copy held stays. openSUSE Leap Micro is not
+whole, naming the record, and the copy held stays, but for a record whose
+identifier is not one, which is left out and counted, as `status` and every
+report say, so that one record its publisher misnamed does not cost a release
+every other. openSUSE Leap Micro is not
 matched: its hosts have not been read. Debian's security tracker covers its supported releases alone,
 and OSV converts its record of each vulnerability from the tracker: a release
 the tracker no longer covers, as Debian 11 since it left Debian LTS on
@@ -675,44 +763,78 @@ the tracker no longer covers, as Debian 11 since it left Debian LTS on
 a vulnerability no advisory fixed is not listed, and `status` and every report
 say so.
 
-OSV's records for openSUSE are SUSE's published update advisories, each of which
+Debian 9, 10, and 11, past Debian LTS, are also matched against Freexian's
+Extended LTS security tracker (`freexian-elts`), which covers them "albeit only
+on the subset of packages used by the customers of this service", in
+Freexian's words. Its data, 147 MB on 2026-12-04 and in the form of Debian's
+own tracker's, is fetched with Debian's last source indexes of the release and
+its security suite, and the issues of the host's release alone are kept. A fix
+above every version Debian's archive holds of its package is one only
+Freexian's archive gives: it is published for Debian Extended LTS by Freexian
+and needs a subscription, unless the host's package repositories name
+`deb.freexian.com/extended-lts` for its release, where they carry it. Each
+issue is named as the tracker names it, a CVE or a `TEMP-` name for an issue
+with no CVE, with the tracker's page of it, so it can be confirmed there. An
+issue the tracker has not decided is unfixed and marked `undetermined`, and its
+`end-of-life` and `unimportant` marks are kept, each named as the tracker's;
+Freexian states no meaning for them. The tracker's data states no date, so it
+is dated by when it was fetched, and the support of the release states where
+its Extended LTS ends.
+
+openSUSE's and SUSE Linux Enterprise's records are SUSE's published update
+advisories, read from SUSE's own archive of them as OSV records,
+`https://ftp.suse.com/pub/projects/security/osv.tar.bz2`, 27.7 MiB on 2026-12-01,
+and not from OSV's copies, which lacked 2,327 of the 38,754 records SUSE's
+index listed that day. The archive holds files its index does not list, and
+owatch keeps the records the index lists alone. Each record
 names a source package and lists the binary packages built from it, each at its
 own fixed version: owatch keeps each binary of the host's release in the source
 package's place, as rpm names the installed packages, and refuses a record whose
 binaries are not listed so. A Leap release, `openSUSE:Leap 15.6`, takes the
 records of its NonFree repository too, since a host's version does not show
 whether that repository is enabled and a package not installed matches nothing;
-every Tumbleweed snapshot is the one release `openSUSE:Tumbleweed`. Every entry
+a Leap 15 release takes the records of the SUSE Linux Enterprise service pack
+its version names too, as 15 SP6 for 15.6, since its packages are drawn from
+that service pack's update repository, and each fix published only for one of
+the service pack's products needs a SUSE Linux Enterprise subscription, or has
+its terms unstated where SUSE states none for that product; a fix Leap's own
+records give is named with Leap beside a product that publishes the same
+version. Every Tumbleweed snapshot is the one release `openSUSE:Tumbleweed`. Every entry
 of the 2026-12-01 file fixed its vulnerability and none stated a severity, so
 the data is the advisories alone and its matches state no severity, and `status`
-and every report say so. OSV states no license for openSUSE's data.
+and every report say so. SUSE states no license with its advisories.
 
-OSV's records for SUSE Linux Enterprise are SUSE's published update advisories in
+SUSE Linux Enterprise's records are in
 the same form, but each names the products its fix is published for, the
 modules, extensions, and support streams such as LTSS, not a release. A host's
 version does not show which products it has, so a SUSE Linux Enterprise Server
 15 SP6 host, `SUSE:Linux Enterprise 15 SP6`, takes the records of every product
 named for 15 SP6 and of every product named for 15 alone, such as SUSE Manager
 Client Tools; 16.0 takes those named for 16.0, and a version with no service
-pack those named for its major release alone. Since a fix published only for
-LTSS, or for SUSE Linux Enterprise Server for SAP Applications, reaches only a
-host with that subscription, each fix is shown with the products it is
-published for: in the text report beside the fixed version, in the results
-browser under the vulnerability and each record, and in JSON and YAML as each
-record's `products`, each product with its fixed versions. A package built for
+pack those named for its major release alone. The server and its modules
+carry their fixes; a fix published only for a support stream such as LTSS, an
+extension, or another product, as SUSE Linux Enterprise Server for SAP
+Applications, needs a subscription; and one published only for Live Patching,
+the Manager Client Tools, the Multi Linux Manager Tools, Installer Updates, or a
+product named in neither list has terms SUSE does not state. Each fix is shown
+with the products it is published for: in the text report beside the fixed
+version, in the results browser under the vulnerability and each record, and in
+JSON and YAML as each record's `products`, each product with its fixed versions
+and what a fix there needs. A package built for
 more than one product is cleared by the lowest fix any of them gives. Every
 entry of the 2026-12-01 file fixed its vulnerability and none stated a
 severity, so the data is the advisories alone, and `status` and every report
-say so. OSV states no license for SUSE's data.
+say so.
 
 Debian's security tracker marks some of a release's packages, as its
 documentation, https://security-team.debian.org/security_tracker.html, states:
 `unimportant` where "the problem does not affect the Debian binary package(s)",
 and for "packages which are not covered by security support", and `end-of-life`
 for packages "not anymore supported by the security team". owatch keeps those
-two words with the records, shows each beside the record that marks it, counts
-them over the matches and in each package's unfixed count, and the data's note
-quotes what each word the release's records carry means. In a Debian 12
+two words with the records, shows each with the tracker's name beside the record
+that marks it, counts them, tracker by tracker, over the matches and in each
+package's unfixed count, and the data's note quotes what each word the
+release's records carry means. In a Debian 12
 container on 2026-11-30, 36 of the 112 matches were marked unimportant, the same
 36 the tracker marks. The tracker's other urgencies are not kept: its
 documentation says Debian "doesn't use severity levels" and that they "are no
@@ -734,8 +856,9 @@ the titles of its bug references name, and an update that names none, as many do
 matched by its own identifier, such as `FEDORA-2026-09e76d9a09`. An update's rating,
 Critical, Important, Moderate, or Low, is placed on the scale as Red Hat's ratings are,
 and an update rated None states no severity. A release Fedora has archived is fetched from
-Fedora's archive, and `status` and every report that reads it say the release is
-archived and receives no updates.
+Fedora's archive, and `status` and every report that reads it say it was fetched from
+there; when the release's updates ended is stated with the support of the release, in
+System.
 
 Fedora tracks a vulnerability it has not fixed as a security tracking bug in Red Hat
 Bugzilla, filed against the package's source and the release, or against rawhide for
@@ -787,8 +910,15 @@ published after it and above every one published by then, since each update hold
 every one before it; below that build, its CVEs read no fixed version stated. Each
 update is dated by the day most of the CVEs it fixes were published, since Microsoft
 revises old CVEs to name newer updates and writes one day's times in zones hours
-apart. Microsoft states no license for the data; owatch keeps facts of each
-vulnerability alone.
+apart. Each fix is judged by the end of the release's security support, as the
+support of the release states it (`phases[].of` `security`): a CVE first released
+after that end is fixed by Extended Security Updates where an `extended` phase
+follows, which the host's own updates carry when its license is for the year the
+CVE was released in (`system.esu_license.licensed`) and which need a license
+otherwise; after that phase, or where none follows, as on Windows 11 Home and Pro,
+its fix is not released for this edition. Where the support is not stated, fixes
+are not judged so, and the note says why. Microsoft states no license for the data;
+owatch keeps facts of each vulnerability alone.
 
 When the guide's address answers that it is gone, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked
@@ -810,8 +940,9 @@ does not authorize use of the CISA Logo or DHS Seal and is not an endorsement by
 CISA or DHS.
 
 owatch holds those that apply to the host and reports their state, with the date
-and version of each. `owatch software` and `owatch all` match installed packages
-against the OSV dataset, mark the matches the KEV catalog lists, and score them
+and version of each. `owatch osinfo` and `owatch all` match the system, and
+`owatch software` and `owatch all` the installed packages,
+against the host's dataset, mark the matches the KEV catalog lists, and score them
 from the EPSS file, and the audit counts the catalog's entries by weakness class.
 
 ```bash

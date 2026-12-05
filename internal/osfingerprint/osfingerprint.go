@@ -8,6 +8,8 @@ package osfingerprint
 
 import (
 	"cmp"
+	"context"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"maps"
@@ -15,9 +17,14 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shirou/gopsutil/v4/host"
+
+	"github.com/papa0four/orkowatch/internal/pkgversion"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // The places of a target's parts, in the order Target writes them: an
@@ -36,6 +43,48 @@ const (
 // InstallationType is the key of AdditionalInfo a Windows host states its
 // installation type under: Client, Server, or Server Core.
 const InstallationType = "InstallationType"
+
+// The ends a phase of a release's support can be, as endoflife.date's record
+// dates every release's: the end of its first phase, the end of the updates
+// it gives every host, and the end of the phase that follows for those who
+// take it, as an extended or paid support.
+const (
+	PhaseActive   = "active"
+	PhaseSecurity = "security"
+	PhaseExtended = "extended"
+)
+
+// ESUYears are the years of the Windows 10 ESU program, each with the
+// activation ID Microsoft publishes for its license, as its page on enabling
+// ESU states them, https://learn.microsoft.com/en-us/windows/whats-new/enable-extended-security-updates,
+// and the day the year ends, as its lifecycle FAQ's table states it,
+// https://learn.microsoft.com/en-us/lifecycle/faq/extended-security-updates.
+// A license licenses one year, so whether a fix is one a host's ESU gives
+// it is read from the year the fix was released in.
+var ESUYears = []ESUYear{
+	{Year: 1, ActivationID: "f520e45e-7413-4a34-a497-d2765967d094", Ends: "2026-10-13"},
+	{Year: 2, ActivationID: "1043add5-23b1-4afb-9a0f-64343c8f3f8d", Ends: "2027-10-12"},
+	{Year: 3, ActivationID: "83d49986-add3-41d7-ba33-87c7bfb5c0fb", Ends: "2028-10-10"},
+}
+
+// The commands a FreeBSD host's base system is read with, by the paths the
+// base system installs them at, so no other program of the same name runs.
+const (
+	freebsdVersionPath = "/bin/freebsd-version"
+	sysctlPath         = "/sbin/sysctl"
+)
+
+// licensedStatus is the LicenseStatus Windows' licensing gives a product
+// that is licensed, which slmgr.vbs /dlv shows as Licensed.
+const licensedStatus = 1
+
+// ProductEndOfLife is the key of AdditionalInfo a SUSE host states the end of
+// its product's life under, as its installed product's own file gives it.
+const ProductEndOfLife = "ProductEndOfLife"
+
+// maxProduct bounds the file of a host's installed product. Those of SUSE
+// Linux Enterprise Server 15 and openSUSE Leap held 3 to 4 KiB.
+const maxProduct = 1 << 20
 
 // The operating systems owatch runs on, as OS holds them: Go's names, which
 // runtime.GOOS gives.
@@ -66,6 +115,60 @@ type (
 		Hostname        string
 		Architecture    string
 		AdditionalInfo  map[string]string // store any additional OS-Specific details
+
+		// Kernels is nil when the kernel packages were not collected.
+		Kernels *Kernels
+
+		// Repositories is nil on a host APT does not manage.
+		Repositories *Repositories
+
+		// ESU is nil on a host that is not Windows 10 version 22H2, the
+		// version the Windows 10 ESU program covers.
+		ESU *ESULicense
+
+		// FreeBSD is nil on a host that is not FreeBSD.
+		FreeBSD *FreeBSDBase
+
+		// Support is nil when the support of the release was not asked of
+		// the datasets that state it.
+		Support *Support
+	}
+
+	// Support is what the datasets a run holds state of the support of the
+	// host's release: the release as endoflife.date names it, what the
+	// vendor's own record says of its state, the vendor's page of its
+	// releases, each phase of support in order, and what was read to say so,
+	// as each dataset's report lines; or why nothing is stated.
+	Support struct {
+		Release    string   `json:"release,omitempty" yaml:"release,omitempty"`
+		State      string   `json:"state,omitempty" yaml:"state,omitempty"`
+		VendorPage string   `json:"vendor_page,omitempty" yaml:"vendor_page,omitempty"`
+		Phases     []Phase  `json:"phases,omitempty" yaml:"phases,omitempty"`
+		Datasets   []string `json:"datasets,omitempty" yaml:"datasets,omitempty"`
+		NotStated  string   `json:"not_stated,omitempty" yaml:"not_stated,omitempty"`
+	}
+
+	// Phase is a phase of a release's support: its name in the product's
+	// own words, which of the ends every release's support is read by it is,
+	// where it is one, the date it ends, whether it had ended when the run
+	// read it, the record the date is from, whether it is an estimate, the
+	// vendor that gives it where it is not, and endoflife.date's date where
+	// the vendor's own differs from it. Of lets what reads the support find
+	// an end by what it is, whatever the product calls it.
+	Phase struct {
+		Name          string `json:"name" yaml:"name"`
+		Of            string `json:"of,omitempty" yaml:"of,omitempty"`
+		Ends          string `json:"ends" yaml:"ends"`
+		Ended         bool   `json:"ended" yaml:"ended"`
+		Source        string `json:"source" yaml:"source"`
+		Estimate      bool   `json:"estimate" yaml:"estimate"`
+		By            string `json:"by,omitempty" yaml:"by,omitempty"`
+		EndOfLifeDate string `json:"endoflife_date,omitempty" yaml:"endoflife_date,omitempty"`
+	}
+
+	// Line is a labeled line of a report of the system.
+	Line struct {
+		Label, Value string
 	}
 
 	// SystemView is the serializable projection of an OSInfo with duplicate
@@ -87,6 +190,66 @@ type (
 		Architecture    string            `json:"architecture" yaml:"architecture"`
 		Target          string            `json:"target,omitempty" yaml:"target,omitempty"`
 		AdditionalInfo  map[string]string `json:"additional_info,omitempty" yaml:"additional_info,omitempty"`
+
+		// NotRunning is how many of Kernels' packages install a kernel the
+		// host does not run, as View counts them.
+		NotRunning   int           `json:"kernels_not_running,omitempty" yaml:"kernels_not_running,omitempty"`
+		Kernels      *Kernels      `json:"kernels,omitempty" yaml:"kernels,omitempty"`
+		Repositories *Repositories `json:"package_repositories,omitempty" yaml:"package_repositories,omitempty"`
+		ESU          *ESULicense   `json:"esu_license,omitempty" yaml:"esu_license,omitempty"`
+		FreeBSD      *FreeBSDBase  `json:"freebsd_base,omitempty" yaml:"freebsd_base,omitempty"`
+		Support      *Support      `json:"support,omitempty" yaml:"support,omitempty"`
+	}
+
+	// Kernels is the installed packages that install a Linux kernel, the
+	// running one among them, or why they could not be read.
+	Kernels struct {
+		Installed []softwarelist.SoftwareEntry `json:"installed,omitempty" yaml:"installed,omitempty"`
+		NotRead   string                       `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+	}
+
+	// ESULicense is the years of the Windows 10 ESU program whose license
+	// Windows' licensing states is licensed on the host, or why it could not
+	// be read. A fix released in a year the host holds the license of is one
+	// its updates give it.
+	ESULicense struct {
+		Licensed []int  `json:"licensed,omitempty" yaml:"licensed,omitempty"`
+		NotRead  string `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+	}
+
+	// ESUYear is a year of the Windows 10 ESU program: its number, the
+	// activation ID of its license, and the last day it gives updates.
+	ESUYear struct {
+		Year         int
+		ActivationID string
+		Ends         string
+	}
+
+	// FreeBSDBase is what a FreeBSD host's base system states of its release
+	// and patch level, as freebsd-version gives them: of the installed
+	// userland, of the kernel it runs, and of the kernel installed for its
+	// next boot, which differ until a host whose kernel was updated reboots;
+	// whether the host is a jail, which sees no kernel of its own; or why
+	// they could not be read. Packages are the packages it is installed as
+	// on a host whose base system is installed as packages, read from the
+	// run's inventory, or why the inventory could not be read.
+	FreeBSDBase struct {
+		Userland        string                       `json:"userland,omitempty" yaml:"userland,omitempty"`
+		KernelRunning   string                       `json:"kernel_running,omitempty" yaml:"kernel_running,omitempty"`
+		KernelInstalled string                       `json:"kernel_installed,omitempty" yaml:"kernel_installed,omitempty"`
+		Jailed          bool                         `json:"jailed,omitempty" yaml:"jailed,omitempty"`
+		NotRead         string                       `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+		Packages        []softwarelist.SoftwareEntry `json:"packages,omitempty" yaml:"packages,omitempty"`
+		PackagesNotRead string                       `json:"packages_not_read,omitempty" yaml:"packages_not_read,omitempty"`
+	}
+
+	// Repositories is the repositories APT installs binary packages from,
+	// as it states them, or why it could not be asked. A dataset whose
+	// fixes only some archives give reads whether the host's repositories
+	// carry them from here.
+	Repositories struct {
+		Listed  []softwarelist.Repository `json:"listed,omitempty" yaml:"listed,omitempty"`
+		NotRead string                    `json:"not_read,omitempty" yaml:"not_read,omitempty"`
 	}
 )
 
@@ -114,6 +277,16 @@ func (o *OSInfo) DistinctPlatform() string {
 func (o *OSInfo) DistinctKernelVersion() string {
 	if o.KernelVersion == o.PlatformVersion {
 		return ""
+	}
+	return o.KernelVersion
+}
+
+// RunningKernel is the release of the kernel the host runs, as the units of
+// its system name a kernel: on FreeBSD as freebsd-version -r gives it, where
+// its base system was read, and as KernelVersion holds it otherwise.
+func (o *OSInfo) RunningKernel() string {
+	if o.FreeBSD != nil && o.FreeBSD.NotRead == "" {
+		return o.FreeBSD.KernelRunning
 	}
 	return o.KernelVersion
 }
@@ -197,6 +370,25 @@ func GetOSFingerprint() (*OSInfo, error) {
 	return osInfo, nil
 }
 
+// productEnd is the end of a product's life as file, the file of a host's
+// installed product, states it for the product itself: the date in the
+// endoflife element of its root, and not one a product it is built on
+// states. It is empty when the file states none, or anything that is no
+// date.
+func productEnd(file io.Reader) string {
+	var product struct {
+		EndOfLife string `xml:"endoflife"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(file, maxProduct)).Decode(&product); err != nil {
+		return ""
+	}
+	end := strings.TrimSpace(product.EndOfLife)
+	if _, err := time.Parse(time.DateOnly, end); err != nil {
+		return ""
+	}
+	return end
+}
+
 // WriteText writes o's fields to w as WriteViewText renders its projection.
 func WriteText(w io.Writer, o *OSInfo) error {
 	if o == nil {
@@ -212,45 +404,45 @@ func WriteText(w io.Writer, o *OSInfo) error {
 // renderer inherits it identically. AdditionalInfo keys are sorted before
 // writing so output is deterministic -- Go map iteration order is randomized
 // and would otherwise produce nondeterministic diffs in reports and tests.
-// It renders from the projection a saved report carries, so a live run and a
-// saved report show the same text.
+// What is stated of the support of the release closes the lines. It renders
+// from the projection a saved report carries, so a live run and a saved
+// report show the same text.
 func WriteViewText(w io.Writer, v SystemView) error {
-	if err := writeLine(w, "OS", v.OS); err != nil {
-		return err
-	}
-	if err := writeLine(w, "Hostname", v.Hostname); err != nil {
-		return err
-	}
-	if v.Platform != "" {
-		if err := writeLine(w, "Platform", v.Platform); err != nil {
-			return err
+	lines := []Line{{"OS", v.OS}, {"Hostname", v.Hostname}}
+	stated := func(label, value string) {
+		if value != "" {
+			lines = append(lines, Line{label, value})
 		}
 	}
-	if err := writeLine(w, "Version", v.PlatformVersion); err != nil {
-		return err
+	stated("Platform", v.Platform)
+	lines = append(lines, Line{"Version", v.PlatformVersion})
+	stated("Kernel", v.KernelVersion)
+	stated("Kernel package", v.KernelPackage())
+	if kernels, read := v.KernelsNotRunning(), v.Kernels != nil && v.Kernels.NotRead == ""; read {
+		lines = append(lines, Line{"Kernels installed, not running", strconv.Itoa(len(kernels))})
 	}
-	if v.KernelVersion != "" {
-		if err := writeLine(w, "Kernel", v.KernelVersion); err != nil {
-			return err
-		}
+	for _, kernel := range v.KernelsNotRunning() {
+		lines = append(lines, Line{"Kernel installed, not running", kernel})
 	}
-	if err := writeLine(w, "Architecture", v.Architecture); err != nil {
-		return err
-	}
-	if v.Target != "" {
-		if err := writeLine(w, "Target", v.Target); err != nil {
-			return err
-		}
-	}
+	stated("Kernel awaiting a restart", v.KernelAwaitingRestart())
+	lines = append(lines, Line{"Architecture", v.Architecture})
+	stated("Target", v.Target)
 
 	keys := make([]string, 0, len(v.AdditionalInfo))
 	for key := range v.AdditionalInfo {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-
 	for _, key := range keys {
-		if err := writeLine(w, key, v.AdditionalInfo[key]); err != nil {
+		lines = append(lines, Line{key, v.AdditionalInfo[key]})
+	}
+	lines = append(lines, v.FreeBSD.Lines("Userland", "Kernel running", "Kernel installed", "Base system packages", "FreeBSD base system")...)
+	lines = append(lines, v.Repositories.Lines("Package repository", "Package repositories")...)
+	lines = append(lines, v.ESU.Lines("Extended Security Updates")...)
+	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
+
+	for _, l := range lines {
+		if err := writeLine(w, l.Label, l.Value); err != nil {
 			return err
 		}
 	}
@@ -263,7 +455,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 // The omitempty tags on Platform and KernelVersion turn the methods' empty
 // return into an omitted field, matching WriteText skipping those lines.
 func (o *OSInfo) View() SystemView {
-	return SystemView{
+	v := SystemView{
 		OS:              o.OS,
 		Hostname:        o.Hostname,
 		Platform:        o.DistinctPlatform(),
@@ -272,12 +464,21 @@ func (o *OSInfo) View() SystemView {
 		Architecture:    o.Architecture,
 		Target:          o.Target(),
 		AdditionalInfo:  o.AdditionalInfo,
+		Kernels:         o.Kernels,
+		Repositories:    o.Repositories,
+		ESU:             o.ESU,
+		FreeBSD:         o.FreeBSD,
+		Support:         o.Support,
 	}
+	v.NotRunning = len(v.KernelsNotRunning())
+	return v
 }
 
-// Host is the identity v projects, read back as View collapsed it: Platform
+// Host is the system v projects, read back as View collapsed it: Platform
 // is OS, and KernelVersion the platform version, where v omits them, since
-// View omits each only when it equals the field it duplicates.
+// View omits each only when it equals the field it duplicates. It carries
+// every fact of the system v holds, so a dataset that reads one judges the
+// system v names.
 func (v SystemView) Host() *OSInfo {
 	return &OSInfo{
 		OS:              v.OS,
@@ -287,7 +488,274 @@ func (v SystemView) Host() *OSInfo {
 		Hostname:        v.Hostname,
 		Architecture:    v.Architecture,
 		AdditionalInfo:  maps.Clone(v.AdditionalInfo),
+		Kernels:         v.Kernels,
+		Repositories:    v.Repositories,
+		ESU:             v.ESU,
+		FreeBSD:         v.FreeBSD,
+		Support:         v.Support,
 	}
+}
+
+// Lines are r as a report of the system states it: each repository on a
+// line labeled one, or one line labeled all that says APT holds the data of
+// none, until apt-get update fetches it, or why APT could not be asked; none
+// on a host APT does not manage.
+func (r *Repositories) Lines(one, all string) []Line {
+	switch {
+	case r == nil:
+		return nil
+	case r.NotRead != "":
+		return []Line{{all, "not read: " + r.NotRead}}
+	case len(r.Listed) == 0:
+		return []Line{{all, "none whose data APT holds; apt-get update fetches it"}}
+	}
+	lines := make([]Line, 0, len(r.Listed))
+	for _, repo := range r.Listed {
+		lines = append(lines, Line{one, repo.String()})
+	}
+	return lines
+}
+
+// Lines are e as a report of the system states it, on one line labeled
+// label: the years licensed, that none is, or why the license could not be
+// read; none on a host the program does not cover.
+func (e *ESULicense) Lines(label string) []Line {
+	switch {
+	case e == nil:
+		return nil
+	case e.NotRead != "":
+		return []Line{{label, "not read: " + e.NotRead}}
+	case len(e.Licensed) == 0:
+		return []Line{{label, "none licensed"}}
+	case len(e.Licensed) == 1:
+		return []Line{{label, "licensed for year " + strconv.Itoa(e.Licensed[0])}}
+	}
+	years := make([]string, len(e.Licensed))
+	for i, y := range e.Licensed {
+		years[i] = strconv.Itoa(y)
+	}
+	last := len(years) - 1
+	joined := strings.Join(years[:last], ", ") + " and " + years[last]
+	if last > 1 {
+		joined = strings.Join(years[:last], ", ") + ", and " + years[last]
+	}
+	return []Line{{label, "licensed for years " + joined}}
+}
+
+// ESULicenseOf is the host's license of each year of ESUYears as status
+// gives it, the licensing status of the product of an activation ID and
+// whether the host holds that product: the years whose product is
+// licensed, or why one could not be read, which does not fail the
+// fingerprint.
+func ESULicenseOf(status func(activationID string) (uint32, bool, error)) *ESULicense {
+	license := &ESULicense{}
+	for _, y := range ESUYears {
+		got, held, err := status(y.ActivationID)
+		if err != nil {
+			return &ESULicense{NotRead: err.Error()}
+		}
+		if held && got == licensedStatus {
+			license.Licensed = append(license.Licensed, y.Year)
+		}
+	}
+	return license
+}
+
+// FreeBSDBaseOf is the host's base system as run states it, run giving
+// what a fixed command printed: whether the host is a jail, and the
+// versions freebsd-version gives of the userland, the running kernel, and,
+// outside a jail, the installed kernel, as pkg's base audit reads them. A
+// read that fails is why none was read, which does not fail the fingerprint.
+func FreeBSDBaseOf(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error)) *FreeBSDBase {
+	jailed, err := run(ctx, sysctlPath, "-n", "security.jail.jailed")
+	if err != nil {
+		return &FreeBSDBase{NotRead: "sysctl security.jail.jailed: " + err.Error()}
+	}
+	base := &FreeBSDBase{Jailed: strings.TrimSpace(jailed) == "1"}
+	reads := []struct {
+		flag string
+		into *string
+	}{{"-u", &base.Userland}, {"-r", &base.KernelRunning}, {"-k", &base.KernelInstalled}}
+	for _, r := range reads {
+		if r.flag == "-k" && base.Jailed {
+			continue
+		}
+		version, err := run(ctx, freebsdVersionPath, r.flag)
+		if err != nil {
+			return &FreeBSDBase{NotRead: "freebsd-version " + r.flag + ": " + err.Error()}
+		}
+		*r.into = strings.TrimSpace(version)
+	}
+	return base
+}
+
+// Lines are b as a report of the system states it: the userland, the
+// running kernel, and the installed kernel, each on a line under its label,
+// the installed kernel as not seen in a jail, or one line under all saying
+// why they could not be read; then, under packages, how many packages the
+// base system is installed as, where it is installed as any, or why the
+// inventory could not be read; none on a host that is not FreeBSD.
+func (b *FreeBSDBase) Lines(userland, running, installed, packages, all string) []Line {
+	if b == nil {
+		return nil
+	}
+	lines := []Line{{userland, b.Userland}, {running, b.KernelRunning}, {installed, b.KernelInstalled}}
+	switch {
+	case b.NotRead != "":
+		lines = []Line{{all, "not read: " + b.NotRead}}
+	case b.Jailed:
+		lines[2].Value = "not seen in a jail"
+	}
+	switch {
+	case b.PackagesNotRead != "":
+		lines = append(lines, Line{packages, "not read: " + b.PackagesNotRead})
+	case len(b.Packages) > 0:
+		lines = append(lines, Line{packages, strconv.Itoa(len(b.Packages))})
+	}
+	return lines
+}
+
+// PackageLines are b's packages, each as its name and version, as the
+// results browser lists them.
+func (b *FreeBSDBase) PackageLines() []string {
+	if b == nil {
+		return nil
+	}
+	lines := make([]string, len(b.Packages))
+	for i, p := range b.Packages {
+		lines[i] = p.Name + " " + p.Version
+	}
+	return lines
+}
+
+// RepositoriesOf is what ask gives of the host's repositories as a
+// fingerprint holds them: none where APT is absent, and why where it could
+// not be asked, which does not fail the fingerprint.
+func RepositoriesOf(ctx context.Context, ask func(context.Context) ([]softwarelist.Repository, bool, error)) *Repositories {
+	listed, present, err := ask(ctx)
+	switch {
+	case err != nil:
+		return &Repositories{NotRead: err.Error()}
+	case !present:
+		return nil
+	}
+	return &Repositories{Listed: listed}
+}
+
+// Lines are what a report of the system says of the support of its release:
+// the release under the label release, with the state its vendor's record
+// gives it, then a line each phase under the phase's own name, saying when it
+// ended or ends and whether the date is an estimate or whose it is, then,
+// under the label page, the vendor's page where any date is an estimate; or,
+// under the label support, why nothing is stated. A system whose support was
+// not asked has none.
+func (s *Support) Lines(release, support, page string) []Line {
+	switch {
+	case s == nil:
+		return nil
+	case s.NotStated != "":
+		return []Line{{support, "not stated: " + s.NotStated}}
+	}
+	named := s.Release
+	if s.State != "" {
+		named += ", " + s.State
+	}
+	lines := []Line{{release, named}}
+	estimated := false
+	for _, p := range s.Phases {
+		lines = append(lines, Line{p.Name, p.Text()})
+		estimated = estimated || p.Estimate
+	}
+	if estimated && s.VendorPage != "" {
+		lines = append(lines, Line{page, s.VendorPage})
+	}
+	return lines
+}
+
+// Text is when the phase ended or ends, and that the date is an estimate or
+// which vendor gives it, with the estimate where the vendor's date differs
+// from it.
+func (p Phase) Text() string {
+	when, from := "ends ", "estimate"
+	if p.Ended {
+		when = "ended "
+	}
+	if !p.Estimate {
+		from = "from " + p.By
+	}
+	if p.EndOfLifeDate != "" {
+		from += "; estimate was " + p.EndOfLifeDate
+	}
+	return when + p.Ends + " (" + from + ")"
+}
+
+// KernelPackage is the installed package that installs the kernel v runs, with
+// its version, or why none is named; it is empty when the kernel packages were
+// not collected.
+func (v SystemView) KernelPackage() string {
+	switch {
+	case v.Kernels == nil:
+		return ""
+	case v.Kernels.NotRead != "":
+		return "not read: " + v.Kernels.NotRead
+	}
+	running := softwarelist.Running(v.Kernels.Installed, v.KernelVersion)
+	if len(running) == 0 {
+		return "none: no installed package installs the running kernel"
+	}
+	named := make([]string, 0, len(running))
+	for _, e := range running {
+		named = append(named, e.Name+" "+e.Version)
+	}
+	return strings.Join(named, ", ")
+}
+
+// KernelsNotRunning is each installed package that installs a kernel v does
+// not run, with its version and the kernel's release.
+func (v SystemView) KernelsNotRunning() []string {
+	if v.Kernels == nil {
+		return nil
+	}
+	var named []string
+	for _, e := range v.Kernels.Installed {
+		if e.Kernel != v.KernelVersion {
+			named = append(named, e.Name+" "+e.Version+" ("+e.Kernel+")")
+		}
+	}
+	return named
+}
+
+// KernelAwaitingRestart is the installed package that installs the newest
+// kernel above the one v runs, among those its manager's records name as the
+// running kernel's package is named, or empty when none is above it or the
+// order cannot be told: the running kernel's package is not known, or its
+// manager's version order is not.
+func (v SystemView) KernelAwaitingRestart() string {
+	if v.Kernels == nil {
+		return ""
+	}
+	running := softwarelist.Running(v.Kernels.Installed, v.KernelVersion)
+	if len(running) == 0 {
+		return ""
+	}
+	name, version := running[0].Named()
+	compare, ok := pkgversion.For(running[0].Manager)
+	if !ok {
+		return ""
+	}
+	held := map[string]softwarelist.SoftwareEntry{}
+	var versions []string
+	for _, e := range v.Kernels.Installed {
+		if n, ver := e.Named(); e.Manager == running[0].Manager && n == name && e.Kernel != v.KernelVersion {
+			held[ver] = e
+			versions = append(versions, ver)
+		}
+	}
+	newer, ok := held[pkgversion.Newest(compare, version, versions)]
+	if !ok {
+		return ""
+	}
+	return newer.Name + " " + newer.Version + " (" + newer.Kernel + ")"
 }
 
 // writeLine writes a single "label: value\n" line to w, wrapping any write

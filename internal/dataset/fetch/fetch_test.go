@@ -1950,3 +1950,57 @@ func TestNewRefusesElevated(t *testing.T) {
 		t.Errorf("elevated %v: %v, %v", elevation.Elevated(), client, err)
 	}
 }
+
+// An origin with files is located by asking each its size, the origin's own
+// address first and then each file, and its data is fetched in that order as
+// pages are; the size is stated only when every answer states its own.
+func TestFilesAreFetchedInOrder(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/data":     send(t, "one ", true),
+		"/f/1":      send(t, "two ", true),
+		"/f/2":      send(t, "three", true),
+		"/unstated": send(t, "four", false),
+	})
+	d := datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + "/data", Files: []string{o.URL + "/f/1", o.URL + "/f/2"}}}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	want := []string{o.URL + "/data", o.URL + "/f/1", o.URL + "/f/2"}
+	if err != nil || !slices.Equal(src.Pages, want) || src.Requests() != 3 || !src.Stated || src.Size != 13 || src.URL != o.URL+"/data" {
+		t.Fatalf("located %+v, %v", src, err)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one two three" {
+		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	var asked []string
+	for _, r := range o.received() {
+		asked = append(asked, r.Method+" "+r.URL.Path)
+	}
+	if !slices.Equal(asked[:3], []string{"HEAD /data", "HEAD /f/1", "HEAD /f/2"}) {
+		t.Errorf("the server was asked %q, want each size in order first", asked)
+	}
+
+	d.From.Files = append(d.From.Files, o.URL+"/unstated")
+	if src, err := o.client.Locate(context.Background(), d, nil); err != nil || src.Stated || src.Size != dataset.FetchLimit(d) || len(src.Pages) != 4 {
+		t.Errorf("with a file whose size is not stated, located %+v, %v", src, err)
+	}
+}
+
+// Files beside an index, pages, or a place elsewhere are refused for good,
+// before the origin is asked anything.
+func TestFilesBesideAnotherWayAreRefused(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{"/data": send(t, "one", true)})
+	files := []string{o.URL + "/data"}
+	for name, from := range map[string]dataset.Origin{
+		"an index":  {URL: o.URL + "/data", Files: files, Index: &dataset.Index{MaxBytes: 1 << 10, Locate: lineIndex}},
+		"pages":     {URL: o.URL + "/data", Files: files, Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: lineListing}},
+		"elsewhere": {URL: o.URL + "/data", Files: files, Elsewhere: []dataset.Place{{URL: o.URL + "/data"}}},
+	} {
+		d := datasettest.Dataset{Name: "wanted", Applies: true, From: from}
+		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states files beside an index, pages, or a place elsewhere") {
+			t.Errorf("files beside %s gave %v", name, err)
+		}
+	}
+	if n := len(o.received()); n != 0 {
+		t.Errorf("the origin was asked %d times", n)
+	}
+}

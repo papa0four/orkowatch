@@ -86,14 +86,22 @@ with no network. Each account has its own store, at a fixed place under the
 account's home. A run as root or from an elevated terminal uses another, the
 protected store in the system's data directory, which only the system and its
 administrators can change. Only owatch data refresh, and r in the results
-browser of owatch software and owatch all, which refreshes through it, open a
-network connection, and neither runs elevated.
+browser of owatch osinfo, owatch software, and owatch all, which refreshes
+through it, open a network connection, and neither runs elevated.
 
 The datasets are CISA's Known Exploited Vulnerabilities catalog (kev), FIRST's
-EPSS scores (epss), OSV's data for AlmaLinux, Alpine, Debian, openSUSE Leap and
-Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise
-Server, and Ubuntu (osv-almalinux and the others), of which a host holds
-its own distribution's; on Fedora the updateinfo of the host's release
+EPSS scores (epss), endoflife.date's record of the releases of the host's
+product, with the dates each release's support ends (lifecycle), which status
+shows the host's release named in, the distribution's own record of its
+releases on Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu
+(lifecycle-vendor), OSV's data for AlmaLinux, Alpine, Debian, Red Hat
+Enterprise Linux, Rocky Linux, and Ubuntu, and SUSE's own for openSUSE Leap
+and Tumbleweed and SUSE Linux Enterprise Server, its update advisories as OSV
+records (osv-almalinux and the others), of which a host holds
+its own distribution's; on Debian 9, 10, and 11, past Debian's LTS,
+Freexian's Extended LTS security tracker (freexian-elts), 147 MB, which one
+asks about first, read with Debian's last source indexes of the release and
+its security suite, of which owatch keeps the release's issues alone; on Fedora the updateinfo of the host's release
 (fedora-updates), the file dnf reads, and the release's open security tracking
 bugs in Red Hat Bugzilla (fedora-tracking-bugs), about 320 requests a refresh,
 which one asks about first; on FreeBSD the FreeBSD project's VuXML
@@ -106,7 +114,8 @@ every release of a distribution in one file, and owatch keeps the records of
 the host's release alone; of the updateinfo, owatch keeps the release's
 security updates alone; and status shows which release that is. A Fedora
 release Fedora has archived is fetched from its archive, and status and every
-report say it receives no updates.`,
+report that reads it say so; when its updates ended is stated with the support
+of the release, by owatch osinfo, owatch all, and owatch audit.`,
 		Args: cliargs.None,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := cmd.Help(); err != nil {

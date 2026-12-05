@@ -14,6 +14,8 @@ package pkgversion
 import (
 	"fmt"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // Compare orders two versions of one scheme: negative when a is older than
@@ -21,6 +23,36 @@ import (
 // returns an error when either is not a version of the scheme, and a caller
 // then has no order to act on: the package is neither affected nor clear.
 type Compare func(a, b string) (int, error)
+
+// orders are the version orders of the package managers whose versions owatch
+// compares, and of Windows builds.
+var orders = map[string]Compare{
+	softwarelist.ManagerDpkg:    Dpkg,
+	softwarelist.ManagerRPM:     RPM,
+	softwarelist.ManagerAPK:     APK,
+	softwarelist.ManagerPkg:     Pkg,
+	softwarelist.ManagerWindows: Windows,
+}
+
+// For is the version order of manager's packages, and false for a manager
+// whose order is not known.
+func For(manager string) (Compare, bool) {
+	compare, ok := orders[manager]
+	return compare, ok
+}
+
+// Newest is the newest of candidates above version in compare's order, and
+// version itself when none is above it. A candidate that cannot be ordered
+// against the newest found is passed over, since it cannot be said to be newer.
+func Newest(compare Compare, version string, candidates []string) string {
+	newest := version
+	for _, c := range candidates {
+		if at, err := compare(c, newest); err == nil && at > 0 {
+			newest = c
+		}
+	}
+	return newest
+}
 
 // unusable reports the first of two strings no scheme can order: an empty
 // one, since a package with no version has no order to act on whatever its
