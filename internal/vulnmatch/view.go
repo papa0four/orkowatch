@@ -607,7 +607,7 @@ func WriteText(w io.Writer, v View) error {
 		ew.Printf("The applications installed were not matched: no dataset owatch knows covers them.\n")
 	}
 	if v.Counts.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
-		ew.Printf("%s\n", render.HostText(countsLine(v.Counts)))
+		ew.Printf("%s\n", render.HostText(countsLine(v)))
 	}
 	writeMarked(ew, v)
 
@@ -632,29 +632,32 @@ func WriteText(w io.Writer, v View) error {
 	return ew.Err()
 }
 
-// countsLine is the text report's line of the packages' counts: those
-// matched, the vulnerabilities with a fix available, with a fix that needs a
+// countsLine is the text report's line of v's counts: the packages matched,
+// the vulnerabilities with a fix available, with a fix that needs a
 // subscription, whose terms are not stated, published upstream, or not
-// released for the host's edition where there are any, and unfixed, each with the packages it is in, the pairs not matched, and the
-// packages no record covers.
-func countsLine(c Counts) string {
+// released for the host's edition where there are any, and unfixed, each with
+// the units it is in, the pairs not matched, and the packages no record
+// covers. The totals count the system's vulnerabilities with the packages',
+// so each names the units as unitsOf does: the packages, the system, or both.
+func countsLine(v View) string {
+	c := v.Counts
 	parts := []string{fmt.Sprintf("%s with a fix available in %s",
-		render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), render.Count(c.PackagesWithFix, "package", "packages"))}
+		render.Count(c.FixAvailable, "vulnerability", "vulnerabilities"), unitsOf(v, StatusFixAvailable))}
 	for _, f := range []struct {
-		count, packages int
-		says            string
+		count        int
+		status, says string
 	}{
-		{c.FixSubscription, c.PackagesWithFixSubscription, "with a fix that needs a subscription"},
-		{c.FixUnstated, c.PackagesWithFixUnstated, "with a fix whose terms are not stated"},
-		{c.FixUpstream, c.PackagesWithFixUpstream, "fixed upstream"},
-		{c.FixNotReleased, c.PackagesWithFixNotReleased, "with a fix not released for this edition"},
+		{c.FixSubscription, StatusFixSubscription, "with a fix that needs a subscription"},
+		{c.FixUnstated, StatusFixUnstated, "with a fix whose terms are not stated"},
+		{c.FixUpstream, StatusFixUpstream, "fixed upstream"},
+		{c.FixNotReleased, StatusFixNotReleased, "with a fix not released for this edition"},
 	} {
 		if f.count > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s in %s", f.count, f.says, render.Count(f.packages, "package", "packages")))
+			parts = append(parts, fmt.Sprintf("%d %s in %s", f.count, f.says, unitsOf(v, f.status)))
 		}
 	}
 	parts = append(parts,
-		fmt.Sprintf("%s in %s", render.Count(c.Unfixed, "unfixed", "unfixed"), render.Count(c.PackagesWithUnfixed, "package", "packages")),
+		fmt.Sprintf("%s in %s", render.Count(c.Unfixed, "unfixed", "unfixed"), unitsOf(v, StatusUnfixed)),
 		render.Count(c.NotMatched, "pair", "pairs")+" not matched",
 		render.Count(c.NotCovered, "package", "packages")+" no record covers")
 	return render.Count(c.Packages, "package", "packages") + " matched: " + strings.Join(parts, ", ")

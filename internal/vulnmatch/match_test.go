@@ -545,8 +545,8 @@ func TestFixNotCarriedText(t *testing.T) {
 	}
 	text := b.String()
 	for _, want := range []string{
-		"1 package matched: 0 vulnerabilities with a fix available in 0 packages, 5 with a fix that needs a subscription in 2 packages, " +
-			"1 with a fix whose terms are not stated in 0 packages, 0 unfixed in 0 packages, 0 pairs not matched, 0 packages no record covers\n",
+		"1 package matched: 0 vulnerabilities with a fix available in 0 packages, 5 with a fix that needs a subscription in 2 packages and the system, " +
+			"1 with a fix whose terms are not stated in the system, 0 unfixed in 0 packages, 0 pairs not matched, 0 packages no record covers\n",
 		"CVE-2026-81          python3.8 1.0, fixed in 1.1+esm1 for Ubuntu:Pro:22.04:LTS (Available with Ubuntu Pro: https://ubuntu.com/pro); named by R-CVE-2026-81; added 2026-01-02",
 		"\nFix needs a subscription, by package:\n" +
 			"  kernel-default 6.4: 1, a subscription to SUSE:Server 15 SP6-LTSS or SUSE:Server for SAP Applications 15 SP6\n" +
@@ -1816,6 +1816,24 @@ func TestMatchSystemOfAnotherOrder(t *testing.T) {
 	}
 	if v := m.Result(); len(v.Packages) != 0 || v.Systems[0].NotJudged == "" {
 		t.Errorf("a dpkg record judged a unit of another manager: %+v, %+v", v.Packages, v.Systems)
+	}
+}
+
+// The counts line's totals count the system's vulnerabilities with the
+// packages', so each names the units it is in: the packages, the system, or
+// both, and never a count of packages for vulnerabilities that are in none.
+func TestCountsLineNamesTheUnits(t *testing.T) {
+	v := View{Order: softwarelist.ManagerDpkg, Installed: 2, Packages: []PackageMatches{
+		{Package: "Kernel", Installed: "6.18.58", System: true, Vulnerabilities: []Vulnerability{
+			{ID: "CVE-2026-1", Status: StatusFixAvailable}, {ID: "CVE-2026-2", Status: StatusFixUpstream}, {ID: "CVE-2026-3", Status: StatusUnfixed}}},
+		{Package: "openssl", Installed: "3.0.2-1", Vulnerabilities: []Vulnerability{
+			{ID: "CVE-2026-4", Status: StatusFixAvailable}, {ID: "CVE-2026-5", Status: StatusFixNotReleased}}},
+	}}
+	v.count()
+	const want = "2 packages matched: 2 vulnerabilities with a fix available in 1 package and the system, 1 fixed upstream in the system, " +
+		"1 with a fix not released for this edition in 1 package, 1 unfixed in the system, 0 pairs not matched, 0 packages no record covers"
+	if got := countsLine(v); got != want {
+		t.Errorf("the counts line is %q, want %q", got, want)
 	}
 }
 
