@@ -527,8 +527,14 @@ func TestSystemTabStatesTheContainer(t *testing.T) {
 	if got := field(systemTab(system, nil).Records[0], "container"); got != "Docker, which runs its host's kernel" {
 		t.Errorf("the System tab states %q", got)
 	}
-	system.Container = nil
-	if got := field(systemTab(system, nil).Records[0], "container"); got != "" {
-		t.Errorf("with no container, the System tab states %q", got)
+	system.KernelBuild = &osfingerprint.KernelBuild{Distribution: osfingerprint.KernelUbuntu, Version: "7.0.0-44.44", Flavour: "generic", Upstream: "7.0.14"}
+	if got := field(systemTab(system, nil).Records[0], "kernel build"); got != "Ubuntu 7.0.0-44.44, flavour generic, built on Linux 7.0.14" {
+		t.Errorf("the System tab states the kernel's build as %q", got)
+	}
+	system.Container, system.KernelBuild = nil, nil
+	for _, name := range []string{"container", "kernel build"} {
+		if got := field(systemTab(system, nil).Records[0], name); got != "" {
+			t.Errorf("with no container, the System tab states %q as %q", name, got)
+		}
 	}
 }

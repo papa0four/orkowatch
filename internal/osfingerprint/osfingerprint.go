@@ -105,6 +105,10 @@ const (
 	dockerEnv       = "/.dockerenv"
 )
 
+// KernelUbuntu is the distribution of a kernel Ubuntu builds, as
+// KernelBuild.Distribution holds it and Ubuntu's kernel states it.
+const KernelUbuntu = "Ubuntu"
+
 // containerNames name each runtime as a report of the system names it.
 var containerNames = map[string]string{ContainerDocker: "Docker"}
 
@@ -127,6 +131,12 @@ var (
 	// wslTranslated is the release WSL 1 states, 4.4.0-19041-Microsoft: a
 	// fixed version and the build of Windows, and no kernel's.
 	wslTranslated = regexp.MustCompile(`^4\.4\.0-[0-9]+-Microsoft$`)
+
+	// ubuntuSignature is what an Ubuntu kernel states of itself: Ubuntu, the
+	// version of its package, as 7.0.0-44.44 or 6.8.0-45.45~22.04.1, a
+	// hyphen and its flavour, as generic or azure-fde, and the upstream
+	// version it is built on.
+	ubuntuSignature = regexp.MustCompile(`^Ubuntu ([0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+[0-9A-Za-z.~+]*)-([a-z][a-z0-9-]*) ([0-9]+\.[0-9]+(?:\.[0-9]+)?)$`)
 
 	// wslPackage is a version of the WSL package: three numbers as its
 	// releases name it, 2.7.10, and four as wslinfo prints it, 3.0.5.0.
@@ -193,6 +203,10 @@ type (
 
 		// Container is nil on a host that is not told as a container.
 		Container *Container
+
+		// KernelBuild is nil on a host that is no container, and in a
+		// container whose kernel does not state the package it is built as.
+		KernelBuild *KernelBuild
 
 		// Support is nil when the support of the release was not asked of
 		// the datasets that state it.
@@ -265,6 +279,7 @@ type (
 		FreeBSD      *FreeBSDBase  `json:"freebsd_base,omitempty" yaml:"freebsd_base,omitempty"`
 		WSL          *WSL          `json:"wsl,omitempty" yaml:"wsl,omitempty"`
 		Container    *Container    `json:"container,omitempty" yaml:"container,omitempty"`
+		KernelBuild  *KernelBuild  `json:"kernel_build,omitempty" yaml:"kernel_build,omitempty"`
 		Support      *Support      `json:"support,omitempty" yaml:"support,omitempty"`
 	}
 
@@ -273,6 +288,19 @@ type (
 	// its own installs.
 	Container struct {
 		Runtime string `json:"runtime" yaml:"runtime"`
+	}
+
+	// KernelBuild is what a Linux kernel states of the package it is built
+	// as, which a container reads of its host's kernel where no package of
+	// its own installs it: the distribution that built it, the version of
+	// its package there, its flavour, which names the package among those
+	// the distribution builds of one version, and the upstream version it
+	// is built on.
+	KernelBuild struct {
+		Distribution string `json:"distribution" yaml:"distribution"`
+		Version      string `json:"version" yaml:"version"`
+		Flavour      string `json:"flavour" yaml:"flavour"`
+		Upstream     string `json:"upstream" yaml:"upstream"`
 	}
 
 	// WSL is the Windows Subsystem for Linux a Linux host runs under, by the
@@ -382,8 +410,9 @@ func (o *OSInfo) RunningKernel() string {
 }
 
 // Target returns o named as os/platform/version/architecture, and after them
-// on Windows the installation type the host states and on Linux under WSL
-// the release of its kernel, with trailing empty parts dropped, so that
+// on Windows the installation type the host states, on Linux under WSL the
+// release of its kernel, and in a container the build its kernel states,
+// with trailing empty parts dropped, so that
 // ParseTarget on another host reads back the
 // fields a dataset decides by as this host reports them. It returns the empty
 // string when o cannot be named that way: an operating system or architecture
@@ -392,8 +421,11 @@ func (o *OSInfo) Target() string {
 	var named [targetParts]string
 	named[targetOS], named[targetPlatform], named[targetVersion] = o.OS, o.Platform, o.PlatformVersion
 	named[targetArchitecture], named[targetKind] = o.Architecture, o.AdditionalInfo[InstallationType]
-	if o.OS == OSLinux && o.WSL != nil {
+	switch {
+	case o.OS == OSLinux && o.WSL != nil:
 		named[targetKind] = o.KernelVersion
+	case o.OS == OSLinux && o.KernelBuild != nil:
+		named[targetKind] = o.KernelBuild.Signature()
 	}
 	parts := named[:]
 	if !slices.Contains(supportedOS, o.OS) || (o.Architecture != "" && !slices.Contains(supportedArch, o.Architecture)) ||
@@ -407,12 +439,14 @@ func (o *OSInfo) Target() string {
 }
 
 // ParseTarget reads a target as Target writes it, os/platform/version/architecture
-// and on Windows the installation type or on Linux under WSL the kernel's
-// release, or the shorter forms that leave the later parts out. The operating
+// and on Windows the installation type, on Linux under WSL the kernel's
+// release, or in a container the build its kernel states, or the shorter
+// forms that leave the later parts out. The operating
 // system and architecture are read in any case. The platform, version, and
 // installation type are kept as given, since a dataset compares them with
-// what the named host reports. A Linux host named with a kernel's release is
-// one under WSL, read as WSLOf tells that release. A host of any other system
+// what the named host reports. A Linux host named with the build a kernel
+// states is one whose kernel states it, as a container's; one named with a
+// kernel's release is one under WSL, read as WSLOf tells that release. A host of any other system
 // states neither, so a fifth part there is refused.
 func ParseTarget(value string) (*OSInfo, error) {
 	parts := strings.Split(value, "/")
@@ -422,7 +456,7 @@ func ParseTarget(value string) (*OSInfo, error) {
 	system, arch, kind := strings.ToLower(parts[targetOS]), strings.ToLower(parts[targetArchitecture]), parts[targetKind]
 	if len(parts) > targetParts || !slices.Contains(supportedOS, system) || (arch != "" && !slices.Contains(supportedArch, arch)) ||
 		(kind != "" && system != OSWindows && system != OSLinux) {
-		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version/architecture and on Windows the installation type or on Linux under WSL the kernel's release, where os is one of %s and architecture one of %s",
+		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version/architecture and on Windows the installation type, on Linux under WSL the kernel's release, or in a container the build its kernel states, where os is one of %s and architecture one of %s",
 			value, strings.Join(supportedOS, ", "), strings.Join(supportedArch, ", "))
 	}
 	host := &OSInfo{OS: system, Platform: parts[targetPlatform], PlatformVersion: parts[targetVersion], Architecture: arch}
@@ -430,6 +464,8 @@ func ParseTarget(value string) (*OSInfo, error) {
 	case kind == "":
 	case system == OSWindows:
 		host.AdditionalInfo = map[string]string{InstallationType: kind}
+	case KernelBuildOf(kind) != nil:
+		host.KernelBuild = KernelBuildOf(kind)
 	default:
 		host.KernelVersion = kind
 		host.WSL = WSLOf(kind, func(string) bool { return true })
@@ -539,6 +575,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 	}
 	lines = append(lines, v.FreeBSD.Lines("Userland", "Kernel running", "Kernel installed", "Base system packages", "FreeBSD base system")...)
 	lines = append(lines, v.Container.Lines("Container")...)
+	lines = append(lines, v.KernelBuild.Lines("Kernel build")...)
 	lines = append(lines, v.WSL.Lines("WSL", "WSL package")...)
 	lines = append(lines, v.Repositories.Lines("Package repository", "Package repositories")...)
 	lines = append(lines, v.ESU.Lines("Extended Security Updates")...)
@@ -573,6 +610,7 @@ func (o *OSInfo) View() SystemView {
 		FreeBSD:         o.FreeBSD,
 		WSL:             o.WSL,
 		Container:       o.Container,
+		KernelBuild:     o.KernelBuild,
 		Support:         o.Support,
 	}
 	v.NotRunning = len(v.KernelsNotRunning())
@@ -599,6 +637,7 @@ func (v SystemView) Host() *OSInfo {
 		FreeBSD:         v.FreeBSD,
 		WSL:             v.WSL,
 		Container:       v.Container,
+		KernelBuild:     v.KernelBuild,
 		Support:         v.Support,
 	}
 }
@@ -641,6 +680,35 @@ func (c *Container) Lines(label string) []Line {
 		return nil
 	}
 	return []Line{{label, cmp.Or(containerNames[c.Runtime], c.Runtime) + ", which runs its host's kernel"}}
+}
+
+// KernelBuildOf is what signature, the text an Ubuntu kernel states of
+// itself in /proc/version_signature, says of its build, as Ubuntu
+// 7.0.0-44.44-generic 7.0.14: the distribution, its package's version, which
+// holds one hyphen, before its ABI number, its flavour, and the upstream
+// version it is built on. It is nil for any other text, as that of a kernel
+// no such file is read of.
+func KernelBuildOf(signature string) *KernelBuild {
+	m := ubuntuSignature.FindStringSubmatch(strings.TrimSpace(signature))
+	if m == nil {
+		return nil
+	}
+	return &KernelBuild{Distribution: KernelUbuntu, Version: m[1], Flavour: m[2], Upstream: m[3]}
+}
+
+// Signature is b as the kernel states it, which KernelBuildOf reads back.
+func (b *KernelBuild) Signature() string {
+	return b.Distribution + " " + b.Version + "-" + b.Flavour + " " + b.Upstream
+}
+
+// Lines are b as a report of the system states it, on one line labeled
+// label: the distribution, its package's version, its flavour, and the
+// upstream version; none on a host whose kernel states no build.
+func (b *KernelBuild) Lines(label string) []Line {
+	if b == nil {
+		return nil
+	}
+	return []Line{{label, b.Distribution + " " + b.Version + ", flavour " + b.Flavour + ", built on Linux " + b.Upstream}}
 }
 
 // ReadPackage reads the version of the WSL package w's host runs under, run

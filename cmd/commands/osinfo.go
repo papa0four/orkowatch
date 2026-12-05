@@ -40,8 +40,11 @@ here.
 On a Linux host that is a container Docker started, told by the /.dockerenv
 file Docker puts at its root, a Container line says so. A container runs its
 host's kernel, which no package of its own installs, so its running kernel is
-stated as not judged, as the kernel of the container's host. A container of
-another runtime is not told from a host that is none.
+stated as not judged, as the kernel of the container's host. Where that kernel
+is Ubuntu's, a Kernel build line states what it says of itself in
+/proc/version_signature: the version of its package, its flavour, and the
+upstream version it is built on. A container of another runtime is not told
+from a host that is none.
 
 On a Linux host that runs under the Windows Subsystem for Linux, a WSL line
 states its version and the kernel the host runs there: under version 2,

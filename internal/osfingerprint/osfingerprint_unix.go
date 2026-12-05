@@ -61,6 +61,9 @@ func platformDetails(o *OSInfo, family string) error {
 	case OSLinux:
 		o.AdditionalInfo["DistroFamily"] = family
 		o.Container = ContainerOf(exists)
+		if o.Container != nil {
+			o.KernelBuild = KernelBuildOf(signatureAt(versionSignature))
+		}
 		o.WSL = WSLOf(o.KernelVersion, exists)
 		o.WSL.ReadPackage(context.Background(), runFixed, o.Container)
 		o.Repositories = RepositoriesOf(context.Background(), softwarelist.Repositories)
@@ -76,6 +79,19 @@ func platformDetails(o *OSInfo, family string) error {
 		o.AdditionalInfo["ProductName"] = "Unknown"
 	}
 	return nil
+}
+
+// versionSignature is the file an Ubuntu kernel states its build in.
+const versionSignature = "/proc/version_signature"
+
+// signatureAt is what the file at path holds, and nothing when it cannot be
+// read, as on a kernel that states no signature.
+func signatureAt(path string) string {
+	text, err := os.ReadFile(path) // #nosec G304 -- the fixed path of the kernel's own signature, or a test's own
+	if err != nil {
+		return ""
+	}
+	return string(text)
 }
 
 // exists reports whether path does, one of the fixed paths WSLOf and

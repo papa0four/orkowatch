@@ -811,6 +811,91 @@ func TestWSLReadPackageInAContainer(t *testing.T) {
 	}
 }
 
+// What an Ubuntu kernel states of itself is read as its package's version,
+// its flavour, and the upstream version it is built on, whatever follows the
+// version's upload number and however many words the flavour is, and is
+// written back as the kernel states it; any other text states no build.
+func TestKernelBuildOf(t *testing.T) {
+	for signature, want := range map[string]KernelBuild{
+		"Ubuntu 7.0.0-44.44-generic 7.0.14":            {Distribution: "Ubuntu", Version: "7.0.0-44.44", Flavour: "generic", Upstream: "7.0.14"},
+		"Ubuntu 6.8.0-45.45~22.04.1-generic 6.8.12\n":  {Distribution: "Ubuntu", Version: "6.8.0-45.45~22.04.1", Flavour: "generic", Upstream: "6.8.12"},
+		"Ubuntu 6.8.0-1016.17-azure-fde 6.8.12":        {Distribution: "Ubuntu", Version: "6.8.0-1016.17", Flavour: "azure-fde", Upstream: "6.8.12"},
+		"Ubuntu 6.8.0-45.45.1-generic-64k 6.8.12":      {Distribution: "Ubuntu", Version: "6.8.0-45.45.1", Flavour: "generic-64k", Upstream: "6.8.12"},
+		"Ubuntu 5.15.0-1040.45+fips1-aws-fips 5.15.99": {Distribution: "Ubuntu", Version: "5.15.0-1040.45+fips1", Flavour: "aws-fips", Upstream: "5.15.99"},
+		"Ubuntu 7.0.0-1.1-generic 7.0":                 {Distribution: "Ubuntu", Version: "7.0.0-1.1", Flavour: "generic", Upstream: "7.0"},
+	} {
+		got := KernelBuildOf(signature)
+		if got == nil || *got != want {
+			t.Errorf("%q gave %+v, want %+v", signature, got, want)
+			continue
+		}
+		if back := got.Signature(); back != strings.TrimSpace(signature) || *KernelBuildOf(back) != want {
+			t.Errorf("%q is written back as %q", signature, back)
+		}
+	}
+	for _, signature := range []string{"", "Ubuntu", "Debian 6.1.76-1-amd64 6.1.76", "ubuntu 7.0.0-44.44-generic 7.0.14", "Ubuntu 7.0.0-44-generic 7.0.14",
+		"Ubuntu 7.0.0-44.44 7.0.14", "Ubuntu 7.0.0-44.44-generic", "Ubuntu 7.0.0-44.44-generic 7", "Ubuntu 7.0.0-44.44-Generic 7.0.14",
+		"Ubuntu 7.0.0-44.44-generic 7.0.14 extra", "Ubuntu 7.0.0-44.44/x-generic 7.0.14", "6.18.58.1-microsoft-standard-WSL2", "7.0.0-44-generic"} {
+		if got := KernelBuildOf(signature); got != nil {
+			t.Errorf("%q gave the build %+v", signature, got)
+		}
+	}
+}
+
+// A host whose kernel states its build states it on one line after its
+// container, carries it as kernel_build, reads it back from a saved report,
+// and is named to another host by a target whose fifth part is what the
+// kernel states, which ParseTarget reads back as that build and no WSL; a
+// host whose kernel states none states and carries nothing of it.
+func TestSystemStatesItsKernelsBuild(t *testing.T) {
+	build := &KernelBuild{Distribution: KernelUbuntu, Version: "7.0.0-44.44", Flavour: "generic", Upstream: "7.0.14"}
+	host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "7.0.0-44-generic", Hostname: "host", Architecture: "amd64",
+		Container: &Container{Runtime: ContainerDocker}, KernelBuild: build}
+	var b strings.Builder
+	if err := WriteText(&b, host); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Container: Docker, which runs its host's kernel\nKernel build: Ubuntu 7.0.0-44.44, flavour generic, built on Linux 7.0.14\n") {
+		t.Errorf("the text states\n%s", b.String())
+	}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(encoded), `"kernel_build":{"distribution":"Ubuntu","version":"7.0.0-44.44","flavour":"generic","upstream":"7.0.14"}`) {
+		t.Errorf("JSON %s, %v", encoded, err)
+	}
+	var saved SystemView
+	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().KernelBuild, build) {
+		t.Errorf("read back %+v, %v", saved.Host().KernelBuild, err)
+	}
+	const target = "linux/debian/12.15/amd64/Ubuntu 7.0.0-44.44-generic 7.0.14"
+	if got := host.Target(); got != target || saved.Target != target {
+		t.Errorf("the target is %q, and %q in the view, want %q", got, saved.Target, target)
+	}
+	named, err := ParseTarget(target)
+	if err != nil || !reflect.DeepEqual(named.KernelBuild, build) || named.WSL != nil || named.KernelVersion != "" || named.Platform != "debian" || named.Architecture != "amd64" {
+		t.Errorf("ParseTarget(%q) = %+v, %v", target, named, err)
+	}
+	if named, err := ParseTarget("linux/debian/12.15//Ubuntu 7.0.0-44-generic 7.0.14"); err != nil || named.KernelBuild != nil || named.WSL == nil {
+		t.Errorf("a fifth part that is no build reads as %+v, %v, want a kernel's release", named, err)
+	}
+	if _, err := ParseTarget("freebsd/freebsd/15.1/amd64/Ubuntu 7.0.0-44.44-generic 7.0.14"); err == nil || !strings.Contains(err.Error(), "or in a container the build its kernel states") {
+		t.Errorf("a build on FreeBSD gave %v", err)
+	}
+	under := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.18.58.1-microsoft-standard-WSL2",
+		WSL: &WSL{Kernel: WSLKernelMicrosoft}, KernelBuild: build}
+	if got := under.Target(); got != "linux/debian/12.15//6.18.58.1-microsoft-standard-WSL2" {
+		t.Errorf("under WSL the target is %q", got)
+	}
+	host.KernelBuild = nil
+	b.Reset()
+	if err := WriteText(&b, host); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err = json.Marshal(host.View())
+	if err != nil || strings.Contains(b.String(), "Kernel build") || strings.Contains(string(encoded), "kernel_build") || host.Target() != "linux/debian/12.15/amd64" {
+		t.Errorf("a host whose kernel states no build states %q, %s, %q, %v", b.String(), encoded, host.Target(), err)
+	}
+}
+
 // A host is told as a container by Docker's file at its root, and by no
 // other path. It states the container on one line before its WSL, carries
 // it as container, and reads it back from a saved report; a host that is
