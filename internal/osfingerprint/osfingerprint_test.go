@@ -660,3 +660,28 @@ func TestRunningKernel(t *testing.T) {
 		}
 	}
 }
+
+// A repository whose address held a login is stated without it, with that it
+// held one and where it is configured, in the text and as login and
+// configured_at in a saved report, which reads it back.
+func TestSystemStatesARepositorysLoginWithoutShowingIt(t *testing.T) {
+	host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11", KernelVersion: "5.10.0-35-amd64", Hostname: "host", Architecture: "amd64",
+		Repositories: &Repositories{Listed: []softwarelist.Repository{{URI: "https://repo.example/debian/", Suite: "stable", Components: []string{"main"},
+			Login: softwarelist.LoginPassword, ConfiguredAt: []string{"/etc/apt/sources.list.d/private.list:1"}}}}}
+	var b strings.Builder
+	if err := WriteText(&b, host); err != nil {
+		t.Fatal(err)
+	}
+	want := "Package repository: https://repo.example/debian/ stable main; its address holds a password, not shown, configured at /etc/apt/sources.list.d/private.list:1\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("the text holds no\n%s\nin\n%s", want, b.String())
+	}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(encoded), `{"uri":"https://repo.example/debian/","suite":"stable","components":["main"],"login":"a password","configured_at":["/etc/apt/sources.list.d/private.list:1"]}`) {
+		t.Errorf("JSON %s, %v", encoded, err)
+	}
+	var saved SystemView
+	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().Repositories, host.Repositories) {
+		t.Errorf("read back %+v, %v", saved.Host().Repositories, err)
+	}
+}

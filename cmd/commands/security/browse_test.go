@@ -487,3 +487,15 @@ func TestSystemTabListsTheBasePackages(t *testing.T) {
 		t.Errorf("with the packages not read the System tab states %q", got)
 	}
 }
+
+// The System tab states a repository whose address held a login as the text
+// does: without it, with that it held one and where it is configured.
+func TestSystemTabStatesARepositorysLoginWithoutShowingIt(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "debian", PlatformVersion: "11.11",
+		Repositories: &osfingerprint.Repositories{Listed: []softwarelist.Repository{{URI: "https://repo.example/debian/", Suite: "stable", Components: []string{"main"},
+			Login: softwarelist.LoginUser, ConfiguredAt: []string{"/etc/apt/sources.list:9"}}}}}
+	want := "https://repo.example/debian/ stable main; its address holds a user name, not shown, configured at /etc/apt/sources.list:9"
+	if got := field(systemTab(system, nil).Records[0], "package repositories"); got != want {
+		t.Errorf("the System tab states %q", got)
+	}
+}

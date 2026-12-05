@@ -25,7 +25,10 @@ can install binary packages from, as apt-get indextargets states it: its
 address, its suite, and its components. A repository is listed once apt-get
 update has fetched its data; one configured that APT holds no data of, as one
 a lapsed subscription gives, is not. Where APT holds the data of none, or
-could not be asked, one line says so.
+could not be asked, one line says so. An address whose configuration writes a
+login in it is stated without the login: its line says the address holds a
+password, or a user name alone, which is not shown, and names the file and
+line that configure it, as apt-get gives them.
 
 On Windows 10 version 22H2, an Extended Security Updates line states which
 years of the Windows 10 ESU program the host's licenses are licensed for, as
