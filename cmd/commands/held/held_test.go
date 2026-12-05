@@ -74,6 +74,8 @@ func TestKnownGive(t *testing.T) {
 			want = "the vulnerabilities Freexian's Extended LTS tracker records of the installed packages"
 		case "msrc-windows":
 			want = "matching of the host's Windows build"
+		case "msrc-wsl":
+			want = "matching of the WSL package and Microsoft's WSL 2 kernel"
 		case "osv-linux":
 			want = "matching of the running kernel"
 		case "lifecycle":

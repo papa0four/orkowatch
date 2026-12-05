@@ -141,10 +141,11 @@ type (
 
 	// article is an update that fixes a row's vulnerability.
 	article struct {
-		Name     string `json:"articleName"`
-		URL      string `json:"articleUrl"`
-		Download string `json:"downloadName"`
-		Build    string `json:"fixedBuildNumber"`
+		Name        string `json:"articleName"`
+		URL         string `json:"articleUrl"`
+		Download    string `json:"downloadName"`
+		DownloadURL string `json:"downloadUrl"`
+		Build       string `json:"fixedBuildNumber"`
 	}
 
 	// keptHeader opens what is kept: the release it was kept for, the
@@ -354,12 +355,17 @@ func firstProduct(answer io.Reader) (int, error) {
 	return a.Value[0].ProductID, nil
 }
 
-// list reads the guide's count of the products' rows for the pages that
-// hold them, in the order of their identifiers, each asking for the count
-// again so the pages can be held to it. A count of none is refused rather
-// than kept as products with nothing, and a count more pages than the
-// dataset may take hold is refused before any page is named.
+// list is listPages for the rows of a host's Windows products.
 func list(r io.Reader, at *url.URL) ([]string, error) {
+	return listPages(r, at, maxPages, "the guide counts no rows of the products of this host's build, architecture, and installation type")
+}
+
+// listPages reads the guide's count of the rows a query at at matches for the
+// pages that hold them, in the order of their identifiers, each asking for
+// the count again so the pages can be held to it. A count of none is refused
+// with none rather than kept as nothing, and a count more than most pages
+// hold is refused before any page is named.
+func listPages(r io.Reader, at *url.URL, most int, none string) ([]string, error) {
 	var l page
 	if err := json.NewDecoder(r).Decode(&l); err != nil {
 		return nil, fmt.Errorf("not the guide's answer: %w", err)
@@ -368,9 +374,9 @@ func list(r io.Reader, at *url.URL) ([]string, error) {
 	case l.Count == nil:
 		return nil, errors.New("the guide's answer states no count of rows")
 	case *l.Count <= 0:
-		return nil, errors.New("the guide counts no rows of the products of this host's build, architecture, and installation type")
-	case *l.Count > maxPages*pageSize:
-		return nil, fmt.Errorf("the guide counts %d rows, more than the %d pages of %d it may take hold", *l.Count, maxPages, pageSize)
+		return nil, errors.New(none)
+	case *l.Count > most*pageSize:
+		return nil, fmt.Errorf("the guide counts %d rows, more than the %d pages of %d it may take hold", *l.Count, most, pageSize)
 	}
 	var pages []string
 	for skip := 0; skip < *l.Count; skip += pageSize {
@@ -418,23 +424,9 @@ func (g Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo,
 // fixed build that is not four numbers, are left out and counted, and pages
 // that leave no vulnerability are refused, since Check refuses data of none.
 func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
-	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
-	g := gathered{product: p, count: -1, seen: map[string]bool{}, entries: map[string]*entry{}, names: map[string]bool{}, ofBase: map[int]bool{}}
-	for {
-		var pg page
-		err := dec.Decode(&pg)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("a page is not the guide's answer: %w", err)
-		}
-		if err := g.page(pg); err != nil {
-			return err
-		}
-	}
-	if g.count <= 0 || g.rows != g.count {
-		return fmt.Errorf("the pages hold %d rows of the %d the guide counts", g.rows, g.count)
+	g := gathered{product: p, entries: map[string]*entry{}, names: map[string]bool{}, ofBase: map[int]bool{}}
+	if err := readPages(fetched, size, g.add); err != nil {
+		return err
 	}
 	for _, id := range slices.Sorted(maps.Keys(g.ofBase)) {
 		if !g.ofBase[id] {
@@ -455,44 +447,59 @@ func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	return writeKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
 }
 
-// gathered is what Keep has read of the pages of product: the count the
-// pages state, or -1 before the first, the rows read and seen, each
+// readPages reads the guide's pages as they were fetched, one after another,
+// and gives each row to add. Every page must state the one count the rows
+// add up to, and no row may be on two pages, so pages of rows that changed
+// while they were fetched are refused.
+func readPages(fetched io.ReaderAt, size int64, add func(row) error) error {
+	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
+	count, rows, seen := -1, 0, map[string]bool{}
+	for {
+		var pg page
+		err := dec.Decode(&pg)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("a page is not the guide's answer: %w", err)
+		}
+		if pg.Count == nil || (count >= 0 && *pg.Count != count) {
+			return errors.New("the pages do not state one count of rows; the rows changed while they were fetched")
+		}
+		count = *pg.Count
+		for _, r := range pg.Value {
+			if seen[r.ID] {
+				return fmt.Errorf("row %s is on two pages; the rows changed while they were fetched", dataset.Printable(r.ID))
+			}
+			seen[r.ID] = true
+			if err := add(r); err != nil {
+				return err
+			}
+		}
+		rows += len(pg.Value)
+	}
+	if count <= 0 || rows != count {
+		return fmt.Errorf("the pages hold %d rows of the %d the guide counts", rows, count)
+	}
+	return nil
+}
+
+// gathered is what Keep has read of the pages of product: each
 // vulnerability's entry, the identifiers left out, the names of the
 // products the rows name, and for each of their product IDs whether a row
 // of it is of product's base and architecture.
 type gathered struct {
-	product     product
-	count, rows int
-	seen        map[string]bool
-	entries     map[string]*entry
-	leftIDs     int
-	names       map[string]bool
-	ofBase      map[int]bool
+	product product
+	entries map[string]*entry
+	leftIDs int
+	names   map[string]bool
+	ofBase  map[int]bool
 }
 
-// page reads pg, which must state the count every page before it stated.
-func (g *gathered) page(pg page) error {
-	if pg.Count == nil || (g.count >= 0 && *pg.Count != g.count) {
-		return errors.New("the pages do not state one count of rows; the rows changed while they were fetched")
-	}
-	g.count = *pg.Count
-	for _, r := range pg.Value {
-		if err := g.add(r); err != nil {
-			return err
-		}
-	}
-	g.rows += len(pg.Value)
-	return nil
-}
-
-// add reads r, which must be on no page before it, notes its product, and
-// keeps it, merged with any row before it of the same vulnerability, or
-// counts it left out.
+// add reads r, notes its product, and keeps it, merged with any row before
+// it of the same vulnerability, or counts it left out.
 func (g *gathered) add(r row) error {
-	if g.seen[r.ID] {
-		return fmt.Errorf("row %s is on two pages; the rows changed while they were fetched", dataset.Printable(r.ID))
-	}
-	g.seen[r.ID], g.names[r.Product] = true, true
+	g.names[r.Product] = true
 	g.ofBase[r.ProductID] = g.ofBase[r.ProductID] || (r.Base == g.product.base && r.Arch == g.product.arch)
 	k, leftBuilds, ok, err := r.kept(g.product.base)
 	switch e, held := g.entries[k.ID]; {
@@ -608,8 +615,8 @@ func (f fix) valid(base string) error {
 }
 
 // writeKept writes the header and the records, one JSON object a line,
-// compressed with gzip.
-func writeKept(w io.Writer, head keptHeader, records []kept) error {
+// compressed with gzip, as each dataset of the guide keeps its own.
+func writeKept[H, R any](w io.Writer, head H, records []R) error {
 	gz := gzip.NewWriter(w)
 	enc := json.NewEncoder(gz)
 	if err := enc.Encode(head); err != nil {

@@ -453,7 +453,7 @@ func TestKnownDatasets(t *testing.T) {
 		ids = append(ids, id)
 		fetchable(t, k)
 	}
-	for _, id := range []string{"epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "vuxml"} {
+	for _, id := range []string{"epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "msrc-wsl", "osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "vuxml"} {
 		if !seen[id] {
 			t.Errorf("the known datasets are %v, want %s among them", ids, id)
 		}

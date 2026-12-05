@@ -2,7 +2,10 @@
 
 package pkgversion
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // schemes are the comparisons with the name each one's recorded pairs are
 // kept under. total says whether a scheme's order is total.
@@ -228,5 +231,37 @@ func TestLinuxKernelReadsOnlyKernelVersions(t *testing.T) {
 		if order, err := LinuxKernel(version, "6.18.58"); err == nil {
 			t.Errorf("%q was ordered %d", version, order)
 		}
+	}
+}
+
+// A version of the Windows Subsystem for Linux is ordered as Microsoft
+// numbers its releases, whether the WSL package's, in the three numbers its
+// releases state or the four wslinfo prints, or its kernel's, in four; a
+// number left out is zero, and anything else is refused, as a pre-release's
+// version and a kernel's whole release.
+func TestWSLOrdersMicrosoftsReleases(t *testing.T) {
+	for _, same := range [][2]string{{"3.0.5", "3.0.5.0"}, {"2.7.10", "2.7.10.0"}, {"6.18.58.1", "6.18.58.1"}} {
+		if order, err := WSL(same[0], same[1]); err != nil || order != 0 {
+			t.Errorf("%q and %q are ordered %d, %v; want the same", same[0], same[1], order, err)
+		}
+	}
+	for _, rising := range [][2]string{{"2.7.8", "2.7.10"}, {"2.7.10", "3.0.5.0"}, {"2.5.10.0", "2.6.2"}, {"5.15.57.1", "5.15.62.1"}, {"5.15.62.1", "6.18.58.1"}, {"3.0.5.0", "3.0.5.1"}} {
+		if order, err := WSL(rising[0], rising[1]); err != nil || order >= 0 {
+			t.Errorf("%q against %q is ordered %d, %v; want below", rising[0], rising[1], order, err)
+		}
+		if order, err := WSL(rising[1], rising[0]); err != nil || order <= 0 {
+			t.Errorf("%q against %q is ordered %d, %v; want above", rising[1], rising[0], order, err)
+		}
+	}
+	for _, version := range []string{"", "2.7.10-rc1", "6.18.58.1-microsoft-standard-WSL2", "3.0.5.0.1", "3..5", "3.0.", "v3.0.5"} {
+		if order, err := WSL(version, "3.0.5"); err == nil || !strings.Contains(err.Error(), "wsl: ") {
+			t.Errorf("%q was ordered %d, %v", version, order, err)
+		}
+	}
+	if compare, ok := For("wsl"); !ok || compare == nil {
+		t.Error("no order is known for wsl")
+	}
+	if order, err := LinuxKernel("6.18-rc1", "6.18"); err == nil || !strings.Contains(err.Error(), "linux-kernel: ") {
+		t.Errorf("the kernel's order names its refusal %d, %v", order, err)
 	}
 }

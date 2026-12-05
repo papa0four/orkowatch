@@ -45,7 +45,9 @@ and open an issue against this doc.
   shown in the results browser's Vulnerabilities tab. Under WSL 2, Microsoft's
   kernel, which no package installs, is matched by the upstream version it is
   built on against the Linux kernel's own CVE records, each fix stated as fixed
-  upstream. A running kernel no installed package holds, as a container's, a
+  upstream, and the WSL package and Microsoft's own release of that kernel are
+  matched against the rows of Microsoft's Security Update Guide that name the
+  Windows Subsystem for Linux. A running kernel no installed package holds, as a container's, a
   custom kernel under WSL, WSL 1, which runs no Linux kernel, a FreeBSD version
   that names no release and patch level, as `-STABLE`, and a jail's kernel are
   stated as not judged. Applications installed on Windows and macOS are not matched. Windows states no hotpatch
@@ -263,8 +265,9 @@ clears (`systems[].newer_installed`). A unit of the system is stated as not judg
 with the reason (`systems[].not_judged`), when no record names it, as Alpine's
 `linux-lts`, when no installed package of the matched manager holds the running
 kernel, as in a container, or, under WSL, when the kernel is a custom one, whose release
-does not state the source it was built from, when WSL 1 runs none, or when the dataset
-that names Microsoft's kernel was not read. A unit compared in another order than the
+does not state the source it was built from, when WSL 1 runs none, when the dataset
+that names Microsoft's kernel was not read, or when the version of the WSL package was
+not read. A unit compared in another order than the
 packages states it (`systems[].version_order`), as Microsoft's WSL 2 kernel is ordered as
 kernel.org numbers its releases. The System section and tab state no finding: when
 the match found one in the system, they say where to find it.
@@ -737,6 +740,7 @@ gives for it:
 | `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
 | `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
+| `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel | `api.msrc.microsoft.com` | Linux hosts under WSL | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | None stated |

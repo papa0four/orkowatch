@@ -96,8 +96,9 @@ func Known() []dataset.Dataset {
 // tracker beside Debian's for a release past Debian's LTS, Fedora's updates
 // and then its tracking bugs, Microsoft's Security Update Guide on Windows,
 // and VuXML on FreeBSD, and last the Linux kernel's own, which names a
-// kernel no package installs: a host's packages are what its match is of,
-// where a dataset covers them. Each is a Source, so a dataset that
+// kernel no package installs, and the guide's rows of the Windows Subsystem
+// for Linux, which name the WSL package and Microsoft's kernel: a host's
+// packages are what its match is of, where a dataset covers them. Each is a Source, so a dataset that
 // does not give all of what matching reads does not build.
 func Matched() []Source {
 	var sources, kernels []Source
@@ -109,7 +110,7 @@ func Matched() []Source {
 		sources = append(sources, d)
 	}
 	sources = append(sources, elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, vuxml.Document{})
-	return append(sources, kernels...)
+	return append(append(sources, kernels...), msrc.WSL{})
 }
 
 // Datasets is sources as the datasets they are, for what reads or installs

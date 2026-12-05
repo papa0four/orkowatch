@@ -49,6 +49,7 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		{of["osv-opensuse-tumbleweed"], &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, ""},
 		{of["osv-suse"], &osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}, ""},
 		{msrc.Guide{}, &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"}, ""},
+		{msrc.WSL{}, &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelCustom}}, ""},
 	} {
 		origin := tt.d.Origin(tt.host)
 		for _, place := range origin.Places() {

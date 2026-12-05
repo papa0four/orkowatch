@@ -100,7 +100,9 @@ and Tumbleweed and SUSE Linux Enterprise Server, its update advisories as OSV
 records (osv-almalinux and the others), of which a host holds
 its own distribution's, and, where it runs Microsoft's WSL 2 kernel, the Linux
 kernel's own CVE records (osv-linux), 61 MiB, of which owatch keeps those that
-state versions; on Debian 9, 10, and 11, past Debian's LTS,
+state versions, and, under the Windows Subsystem for Linux, the rows of
+Microsoft's Security Update Guide that name it (msrc-wsl), with the version of
+the WSL package or of Microsoft's WSL 2 kernel that fixes each; on Debian 9, 10, and 11, past Debian's LTS,
 Freexian's Extended LTS security tracker (freexian-elts), 147 MB, which one
 asks about first, read with Debian's last source indexes of the release and
 its security suite, of which owatch keeps the release's issues alone; on Fedora the updateinfo of the host's release

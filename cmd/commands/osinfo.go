@@ -99,7 +99,14 @@ version it is built on against the Linux kernel's own CVE records (osv-linux):
 the records state versions and not build options, so a CVE in a driver that
 kernel does not build is listed with the rest, and each fix is stated as fixed
 upstream, at the kernel version that holds it, which wsl --update installs
-once Microsoft ships a WSL kernel built on that version or later. A running
+once Microsoft ships a WSL kernel built on that version or later. Under WSL,
+the WSL package, at the version the WSL package line states, and Microsoft's
+WSL 2 kernel, at Microsoft's own release of it, are matched against the rows
+of Microsoft's Security Update Guide that name the Windows Subsystem for Linux
+(msrc-wsl), each fix a version wsl --update installs. The guide states one
+fixed version for each, so a pre-release of a later series published before
+the fix may read as fixed and not hold it. A WSL package whose version was
+not read is stated as not judged, with why. A running
 kernel no installed package holds, as in a container, a custom kernel under
 WSL, WSL 1, which runs no Linux kernel, and one no record names, are stated as
 not judged, with why. macOS is not matched, and the section

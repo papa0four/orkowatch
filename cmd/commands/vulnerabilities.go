@@ -38,8 +38,10 @@ type inventoryMatching struct {
 // their packages; those whose base system and kernel one covers by release
 // and patch level, FreeBSD, by VuXML; and those whose build one does,
 // Windows, by Microsoft's Security Update Guide and its monthly CVRF
-// documents; and those whose kernel one covers by the upstream version it is
-// built on, WSL 2 with Microsoft's kernel, by the Linux kernel's own records.
+// documents; those whose kernel one covers by the upstream version it is
+// built on, WSL 2 with Microsoft's kernel, by the Linux kernel's own records;
+// and those whose own package one covers by its version, the Windows
+// Subsystem for Linux, by the guide's rows of it.
 // A system is added to
 // the list of what a dataset newly covers of it, and every text that states
 // what is covered reads the lists, so none is reworded.
@@ -49,13 +51,14 @@ var (
 	coveredBases    = []string{"FreeBSD"}
 	coveredBuilds   = []string{"Windows"}
 	coveredUpstream = []string{"WSL 2 with Microsoft's kernel"}
+	coveredOwn      = []string{"Windows Subsystem for Linux"}
 )
 
 // coverage is what matching covers, as a match not made of a host no dataset
 // covers states it: the systems whose installed software is matched, and
 // those whose kernel or build is, in the order of their names.
 func coverage() string {
-	systems := slices.Concat(coveredKernels, coveredBases, coveredBuilds, coveredUpstream)
+	systems := slices.Concat(coveredKernels, coveredBases, coveredBuilds, coveredUpstream, coveredOwn)
 	slices.SortFunc(systems, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return "the installed software of " + render.List(coveredSoftware) + ", and the kernel or build of " + render.List(systems)
 }
