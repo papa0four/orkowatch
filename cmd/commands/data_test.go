@@ -409,6 +409,8 @@ var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "rocky", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "sles", PlatformVersion: "15.6"},
 	{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"},
+	{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2",
+		WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58"}},
 	{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"},
 	{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"},
 }
@@ -436,7 +438,7 @@ func fetchable(t *testing.T, k dataset.Dataset) {
 // hold that no other dataset has, a host of the systems owatch matches that it
 // applies to, an origin a fetch for that host can start from, a limit on what
 // it may hold, and a license its manifest records. They are listed in name
-// order. CISA's catalog, FIRST's scores, OSV's data for nine releases of distributions,
+// order. CISA's catalog, FIRST's scores, OSV's data for nine releases of distributions and for the Linux kernel,
 // Freexian's Extended LTS tracker, Fedora's updates and tracking bugs, Microsoft's Security Update Guide, and VuXML are among them, and a store without them lists
 // each that applies to the host as not held.
 func TestKnownDatasets(t *testing.T) {
@@ -451,7 +453,7 @@ func TestKnownDatasets(t *testing.T) {
 		ids = append(ids, id)
 		fetchable(t, k)
 	}
-	for _, id := range []string{"epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "osv-almalinux", "osv-alpine", "osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "vuxml"} {
+	for _, id := range []string{"epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "vuxml"} {
 		if !seen[id] {
 			t.Errorf("the known datasets are %v, want %s among them", ids, id)
 		}

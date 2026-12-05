@@ -163,6 +163,7 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 		{c.Fixable, "fixable"},
 		{c.Subscription, "need a subscription"},
 		{c.Unstated, "with terms not stated"},
+		{c.Upstream, "fixed upstream"},
 		{c.NotReleased, "not released for this edition"},
 		{c.Unfixed, "unfixed"},
 		{c.Tracked, "with a tracking bug open"},

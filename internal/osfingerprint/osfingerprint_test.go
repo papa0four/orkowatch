@@ -17,9 +17,10 @@ import (
 )
 
 // A host's target names it so that ParseTarget on another host reads back the
-// operating system, platform, version, architecture, and on Windows the
-// installation type exactly as the host reports them, in the shapes each
-// system reports them in.
+// operating system, platform, version, architecture, on Windows the
+// installation type, and on Linux under WSL the kernel and the WSL it tells,
+// exactly as the host reports them, in the shapes each system reports them
+// in. A Linux host that is not under WSL names no kernel.
 func TestTargetReadsBack(t *testing.T) {
 	for want, host := range map[string]OSInfo{
 		"linux/ubuntu/22.04":       {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"},
@@ -36,6 +37,13 @@ func TestTargetReadsBack(t *testing.T) {
 		"linux":                            {OS: "linux"},
 		"linux//6.1":                       {OS: "linux", PlatformVersion: "6.1"},
 		"linux/ubuntu//amd64":              {OS: "linux", Platform: "ubuntu", Architecture: "amd64"},
+		"linux/debian/12.15/amd64":         {OS: "linux", Platform: "debian", PlatformVersion: "12.15", Architecture: "amd64", KernelVersion: "6.1.0-57-amd64"},
+		"linux/ubuntu/22.04/amd64/6.18.58.1-microsoft-standard-WSL2": {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "amd64",
+			KernelVersion: "6.18.58.1-microsoft-standard-WSL2", WSL: &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58"}},
+		"linux/alpine/3.25.0//4.4.0-19041-Microsoft": {OS: "linux", Platform: "alpine", PlatformVersion: "3.25.0",
+			KernelVersion: "4.4.0-19041-Microsoft", WSL: &WSL{Kernel: WSLKernelNone}},
+		"linux/ubuntu/22.04/amd64/6.12.9-mykernel": {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "amd64",
+			KernelVersion: "6.12.9-mykernel", WSL: &WSL{Kernel: WSLKernelCustom}},
 	} {
 		got := host.Target()
 		if got != want {
@@ -47,6 +55,14 @@ func TestTargetReadsBack(t *testing.T) {
 			back.Architecture != host.Architecture || back.AdditionalInfo[InstallationType] != host.AdditionalInfo[InstallationType] ||
 			len(back.AdditionalInfo) > 1 {
 			t.Errorf("ParseTarget(%q) = %+v, %v, want %+v", got, back, err, host)
+			continue
+		}
+		kernel := ""
+		if host.WSL != nil {
+			kernel = host.KernelVersion
+		}
+		if back.KernelVersion != kernel || !reflect.DeepEqual(back.WSL, host.WSL) {
+			t.Errorf("ParseTarget(%q) reads the kernel %q under the WSL %+v, want %q under %+v", got, back.KernelVersion, back.WSL, kernel, host.WSL)
 		}
 	}
 }
@@ -69,7 +85,8 @@ func TestTargetRefusesWhatCannotReadBack(t *testing.T) {
 }
 
 // The operating system and architecture are read in any case; the platform
-// and version are kept as given; what names no host is refused.
+// and version are kept as given; what names no host is refused, as a fifth
+// part is on a system whose hosts state none.
 func TestParseTarget(t *testing.T) {
 	got, err := ParseTarget("Windows/Microsoft Windows 11 Home")
 	if err != nil || got.OS != "windows" || got.Platform != "Microsoft Windows 11 Home" || got.PlatformVersion != "" || got.Architecture != "" {
@@ -79,7 +96,7 @@ func TestParseTarget(t *testing.T) {
 	if err != nil || got.PlatformVersion != "10.0.26300.10075" || got.Architecture != "amd64" {
 		t.Errorf("ParseTarget gave %+v, %v", got, err)
 	}
-	for _, value := range []string{"", "plan9", "/ubuntu", "linux/ubuntu/22.04/1", "linux/ubuntu/22.04/sparc", "linux/ubuntu/22.04/amd64/1", "linux/ubuntu/22.04/amd64/Client", "windows/Microsoft Windows 11 Home/10.0.26300.10075/amd64/Client/1"} {
+	for _, value := range []string{"", "plan9", "/ubuntu", "linux/ubuntu/22.04/1", "linux/ubuntu/22.04/sparc", "linux/ubuntu/22.04/amd64/1/2", "freebsd/freebsd/14.1-release/amd64/Client", "darwin/darwin/14.5/arm64/24.1.0", "windows/Microsoft Windows 11 Home/10.0.26300.10075/amd64/Client/1"} {
 		if got, err := ParseTarget(value); err == nil {
 			t.Errorf("ParseTarget(%q) = %+v, want a refusal", value, got)
 		}
@@ -683,5 +700,78 @@ func TestSystemStatesARepositorysLoginWithoutShowingIt(t *testing.T) {
 	var saved SystemView
 	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().Repositories, host.Repositories) {
 		t.Errorf("read back %+v, %v", saved.Host().Repositories, err)
+	}
+}
+
+// A Linux host is told as under WSL by its kernel's release or by the signs
+// WSL shows: Microsoft's own WSL 2 kernel with the upstream version its
+// release names, WSL 1 by the release it states, which is no kernel's, and
+// any other kernel on a host that shows a sign as a custom one, a build of
+// Microsoft's source that marks its tree changed among them; a host that
+// shows none is not under WSL.
+func TestWSLOf(t *testing.T) {
+	signs := func(paths ...string) func(string) bool {
+		return func(path string) bool { return slices.Contains(paths, path) }
+	}
+	for name, tt := range map[string]struct {
+		release string
+		exists  func(string) bool
+		want    *WSL
+	}{
+		"Microsoft's kernel":                {"6.18.58.1-microsoft-standard-WSL2", signs(wslInterop, wslRun), &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58"}},
+		"Microsoft's kernel, no sign":       {"5.15.57.1-microsoft-standard-WSL2", signs(), &WSL{Kernel: WSLKernelMicrosoft, Upstream: "5.15.57"}},
+		"WSL 1":                             {"4.4.0-19041-Microsoft", signs(wslInterop), &WSL{Kernel: WSLKernelNone}},
+		"WSL 1, no sign":                    {"4.4.0-19045-Microsoft", signs(), &WSL{Kernel: WSLKernelNone}},
+		"a custom kernel, the handler":      {"6.12.9-mykernel", signs(wslInterop), &WSL{Kernel: WSLKernelCustom}},
+		"a custom kernel, the directory":    {"6.12.9-mykernel", signs(wslRun), &WSL{Kernel: WSLKernelCustom}},
+		"Microsoft's source, tree changed":  {"6.18.58.1-microsoft-standard-WSL2+", signs(wslInterop, wslRun), &WSL{Kernel: WSLKernelCustom}},
+		"three numbers under its name":      {"6.18.58-microsoft-standard-WSL2", signs(wslRun), &WSL{Kernel: WSLKernelCustom}},
+		"a distribution's kernel":           {"6.8.0-45-generic", signs(), nil},
+		"a kernel that only names the word": {"6.8.0-microsoft", signs(), nil},
+		"another sign's path":               {"6.8.0-45-generic", signs("/run"), nil},
+	} {
+		if got := WSLOf(tt.release, tt.exists); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: %q gave %+v, want %+v", name, tt.release, got, tt.want)
+		}
+	}
+}
+
+// A host under WSL states it on one line before its repositories, carries it
+// as wsl, and reads it back from a saved report; a host that is not under WSL
+// states and carries nothing of it.
+func TestSystemStatesItsWSL(t *testing.T) {
+	for name, tt := range map[string]struct {
+		wsl        *WSL
+		line, json string
+	}{
+		"Microsoft's": {&WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58"}, "WSL: version 2, Microsoft's kernel, built on Linux 6.18.58\n", `"wsl":{"kernel":"microsoft","upstream":"6.18.58"}`},
+		"custom":      {&WSL{Kernel: WSLKernelCustom}, "WSL: version 2, a custom kernel\n", `"wsl":{"kernel":"custom"}`},
+		"WSL 1":       {&WSL{Kernel: WSLKernelNone}, "WSL: version 1, which runs no Linux kernel\n", `"wsl":{"kernel":"none"}`},
+	} {
+		host := &OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2", Hostname: "host", Architecture: "amd64", WSL: tt.wsl}
+		var b strings.Builder
+		if err := WriteText(&b, host); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), tt.line) {
+			t.Errorf("%s: the text holds no %q in\n%s", name, tt.line, b.String())
+		}
+		encoded, err := json.Marshal(host.View())
+		if err != nil || !strings.Contains(string(encoded), tt.json) {
+			t.Errorf("%s: JSON %s, %v", name, encoded, err)
+		}
+		var saved SystemView
+		if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().WSL, tt.wsl) {
+			t.Errorf("%s: read back %+v, %v", name, saved.Host().WSL, err)
+		}
+	}
+	host := &OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.8.0-45-generic", Hostname: "host", Architecture: "amd64"}
+	var b strings.Builder
+	if err := WriteText(&b, host); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || strings.Contains(b.String(), "WSL") || strings.Contains(string(encoded), "wsl") {
+		t.Errorf("a host not under WSL states %q, %s, %v", b.String(), encoded, err)
 	}
 }

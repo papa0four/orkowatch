@@ -37,6 +37,12 @@ elevation; or that none is, or why it could not be read. Microsoft gives no
 way to read a consumer's enrollment but the Settings page, so one may not show
 here.
 
+On a Linux host that runs under the Windows Subsystem for Linux, a WSL line
+states its version and the kernel the host runs there: under version 2,
+Microsoft's own kernel, with the upstream Linux version its name says it is
+built on, or a custom kernel, one of any other name; under version 1, none,
+since WSL 1 runs no Linux kernel.
+
 On FreeBSD, the Userland, Kernel running, and Kernel installed lines state the
 release and patch level of each, as freebsd-version gives them. The installed
 kernel differs from the running one until a host whose kernel was updated
@@ -85,9 +91,16 @@ of a jail, which sees none of its own, are stated as not judged, with why.
 The report gains a Vulnerabilities section, and the system's
 own lines say only where to find it when something was found there. A kernel
 installed and not running is counted on one line of the text and listed in
-full in the results browser and the JSON and YAML reports. A running kernel no
-installed package holds, as on WSL or in a container, and one no record names,
-are stated as not judged, with why. macOS is not matched, and the section
+full in the results browser and the JSON and YAML reports. Under WSL 2,
+Microsoft's kernel, which no package installs, is matched by the upstream
+version it is built on against the Linux kernel's own CVE records (osv-linux):
+the records state versions and not build options, so a CVE in a driver that
+kernel does not build is listed with the rest, and each fix is stated as fixed
+upstream, at the kernel version that holds it, which wsl --update installs
+once Microsoft ships a WSL kernel built on that version or later. A running
+kernel no installed package holds, as in a container, a custom kernel under
+WSL, WSL 1, which runs no Linux kernel, and one no record names, are stated as
+not judged, with why. macOS is not matched, and the section
 says so.
 
 ` + held.AskHelp + `

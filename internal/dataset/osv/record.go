@@ -3,6 +3,7 @@
 package osv
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -343,14 +344,23 @@ func (r record) rating() string {
 	return ""
 }
 
-// advisory is the address of r's first advisory, or none.
+// advisory is the address of the first advisory r lists at an HTTPS address
+// of a host, which a report may state: a record may list one at another
+// address before it, as the Linux kernel's records list Xen's. A record that
+// lists advisories and none at such an address gives its first, which valid
+// refuses, and one that lists none gives none.
 func (r record) advisory() string {
+	first := ""
 	for _, ref := range r.References {
-		if ref.Type == "ADVISORY" {
+		if ref.Type != "ADVISORY" {
+			continue
+		}
+		if validAdvisory(ref.URL) == nil {
 			return ref.URL
 		}
+		first = cmp.Or(first, ref.URL)
 	}
-	return ""
+	return first
 }
 
 // errMisnamed is a record whose identifier is not one a record may have.

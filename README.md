@@ -42,10 +42,13 @@ and open an issue against this doc.
   VuXML's `FreeBSD` and `FreeBSD-kernel` entries as pkg's base audit reads them,
   and on Windows the build against Microsoft's Security Update Guide, or its
   monthly CVRF documents when the guide's address is gone. Both are
-  shown in the results browser's Vulnerabilities tab. A running kernel no
-  installed package holds, as WSL's (#344), a FreeBSD version that names no
-  release and patch level, as `-STABLE`, and a jail's kernel are stated as not
-  judged. Applications installed on Windows and macOS are not matched. Windows states no hotpatch
+  shown in the results browser's Vulnerabilities tab. Under WSL 2, Microsoft's
+  kernel, which no package installs, is matched by the upstream version it is
+  built on against the Linux kernel's own CVE records, each fix stated as fixed
+  upstream. A running kernel no installed package holds, as a container's, a
+  custom kernel under WSL, WSL 1, which runs no Linux kernel, a FreeBSD version
+  that names no release and patch level, as `-STABLE`, and a jail's kernel are
+  stated as not judged. Applications installed on Windows and macOS are not matched. Windows states no hotpatch
   enrollment a program running unelevated can read, so a hotpatched host can
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
@@ -182,7 +185,11 @@ password or a user name alone (`login`) and the file and line that configure it
 (`configured_at`). On Windows 10
 version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
-is, or why it could not be read (`not_read`). On FreeBSD they state the release and
+is, or why it could not be read (`not_read`). On a Linux host that runs under the
+Windows Subsystem for Linux they state its version and the kernel the host runs there
+(`system.wsl.kernel`: `microsoft`, Microsoft's own WSL 2 kernel, with the upstream Linux
+version it is built on as `upstream`; `custom`, any other kernel under WSL 2; or `none`,
+under WSL 1, which runs no Linux kernel). On FreeBSD they state the release and
 patch level of the installed userland, the running kernel, and the installed kernel, as
 `freebsd-version` gives them (`system.freebsd_base`: `userland`, `kernel_running`,
 `kernel_installed`, and `jailed` in a jail, where the installed kernel is not seen), or
@@ -251,8 +258,12 @@ newer than the running one, the report says so under the system line and lists t
 running kernel's vulnerabilities the newer one does not have, which a restart into it
 clears (`systems[].newer_installed`). A unit of the system is stated as not judged,
 with the reason (`systems[].not_judged`), when no record names it, as Alpine's
-`linux-lts`, or when no installed package of the matched manager holds the running
-kernel, as on WSL or in a container. The System section and tab state no finding: when
+`linux-lts`, when no installed package of the matched manager holds the running
+kernel, as in a container, or, under WSL, when the kernel is a custom one, whose release
+does not state the source it was built from, when WSL 1 runs none, or when the dataset
+that names Microsoft's kernel was not read. A unit compared in another order than the
+packages states it (`systems[].version_order`), as Microsoft's WSL 2 kernel is ordered as
+kernel.org numbers its releases. The System section and tab state no finding: when
 the match found one in the system, they say where to find it.
 
 For each CVE and package:
@@ -320,10 +331,12 @@ why it was not read, every vulnerability known to be exploited in a block of its
 under the catalog's data and attribution, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
 score or a dash where the file gives none, those whose fix needs a subscription,
-those whose fix's terms are not stated, and those whose fix is not released for the
+those whose fix's terms are not stated, those fixed upstream, in a version of the
+software's own project that the host has once whoever builds its copy ships one built
+on it, and those whose fix is not released for the
 host's edition counted by package under `Fix needs a subscription, by package:`,
-`Fix whose terms are not stated, by package:`, and `Fix not released for this
-edition, by package:`, each line giving the package, its installed version, the
+`Fix whose terms are not stated, by package:`, `Fixed upstream, by package:`, and
+`Fix not released for this edition, by package:`, each line giving the package, its installed version, the
 count, and what the fix needs where it needs anything,
 in the source's own words where its records give them, as Ubuntu's do, and
 otherwise the products it is published for, and the unfixed counted by package,
@@ -342,8 +355,8 @@ security advisories, where it refers to any),
 `due_date`, `known_ransomware_use`) where the catalog lists them, and
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, beside `not_matched`, `counts` (with
-`known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, and
-`fix_not_released`, each
+`known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
+and `fix_not_released`, each
 beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not, and
 `exploit_prediction_data`, the scores file read or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
@@ -472,18 +485,18 @@ full with what triggered it (the rule that failed, what it found, the severity t
 gives it, the techniques it is mapped to) and its evidence; System shows the host's fingerprint; Software lists the
 installed packages and can be searched, and when the software was matched each
 package's row gives how many of its CVEs have a fix available, a fix that needs
-a subscription, a fix whose terms are not stated, or a fix not released for this
-edition, and how many are unfixed, with the worst severity among them, its detail lists them, and its
+a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
+not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them, and its
 filter chooses all, the affected packages, or those with a fix available;
 Vulnerabilities, when the software was
 matched, lists each CVE of each affected package in that order, those known to be
 exploited first, in crimson with each severity in its own color, under a crimson rule that counts them and marked on their rows,
 then the rest under a rule of their own, each row giving, in that order, the
 severity, the EPSS score when the scores were read, and the fixed version, with
-`needs a subscription`, `terms not stated`, or `not released for this edition` after a
+`needs a subscription`, `terms not stated`, `upstream`, or `not released for this edition` after a
 fix the host's repositories do not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
-available, fix needs a subscription, fix whose terms are not stated, and fix not
-released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
+available, fix needs a subscription, fix whose terms are not stated, fixed upstream, and
+fix not released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
 the catalog, or all, each option with how many fall under it, and the known
 exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
@@ -724,6 +737,7 @@ gives for it:
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | None stated |
+| `osv-linux` | OSV's data for the Linux kernel, its own CVE records | `storage.googleapis.com` | Linux hosts that run Microsoft's WSL 2 kernel | CC-BY 4.0 |
 | `osv-opensuse-leap` | SUSE's update advisories for openSUSE Leap, as OSV records | `ftp.suse.com` | openSUSE Leap hosts | None stated |
 | `osv-opensuse-tumbleweed` | SUSE's update advisories for openSUSE Tumbleweed, as OSV records | `ftp.suse.com` | openSUSE Tumbleweed hosts | None stated |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
@@ -996,9 +1010,9 @@ terminal the line is rewritten in place, and anywhere else each step gets a line
 as it begins and as it ends. `import` names its check and install the same way.
 `--for` names another
 host by the `Target` line `owatch osinfo` prints there, `os/platform/version/architecture`
-and on Windows the installation type,
+and on Windows the installation type or on Linux under WSL the kernel's release,
 copied as printed and quoted when it holds a space, as on Windows. A target an
-earlier owatch printed, without the architecture or the installation type, still reads. It needs
+earlier owatch printed, without the architecture, the installation type, or the kernel's release, still reads. It needs
 `--to`. `refresh` never runs as root or from an elevated terminal, and no flag
 changes that: a host whose only account is root imports datasets fetched
 elsewhere.

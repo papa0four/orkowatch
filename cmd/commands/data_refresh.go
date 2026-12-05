@@ -100,7 +100,8 @@ step gets a line as it begins and as it ends.
 --to writes the datasets to a directory to carry to another host, where owatch
 data import installs them. --for names that host by the Target line owatch
 osinfo prints there, os/platform/version/architecture and on Windows the
-installation type, copied as it is printed. Quote it when it holds a space, as Windows does.
+installation type or on Linux under WSL the kernel's release, copied as it is
+printed. Quote it when it holds a space, as Windows does.
 
 refresh never runs as root or from an elevated terminal, and no flag changes
 that. An elevated owatch data status installs what an ordinary account

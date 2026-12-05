@@ -41,10 +41,11 @@ const baseProduct = "/etc/products.d/baseproduct"
 var productPlatforms = []string{"sles", "opensuse-leap"}
 
 // platformDetails reads the host's machine and adds what each system's
-// identity holds beyond gopsutil's fields, which on Linux is the repositories
-// APT installs from, where APT manages the host, and on a SUSE host the end
-// of its product's life, and on FreeBSD what its base system states of its
-// release and patch level.
+// identity holds beyond gopsutil's fields, which on Linux is the WSL the host
+// runs under, where it runs under one, the repositories APT installs from,
+// where APT manages the host, and on a SUSE host the end of its product's
+// life, and on FreeBSD what its base system states of its release and patch
+// level.
 func platformDetails(o *OSInfo, family string) error {
 	arch, err := nativeArchitecture()
 	if err != nil {
@@ -57,6 +58,7 @@ func platformDetails(o *OSInfo, family string) error {
 		o.AdditionalInfo["ProductName"] = "MacOS"
 	case OSLinux:
 		o.AdditionalInfo["DistroFamily"] = family
+		o.WSL = WSLOf(o.KernelVersion, exists)
 		o.Repositories = RepositoriesOf(context.Background(), softwarelist.Repositories)
 		if slices.Contains(productPlatforms, o.Platform) {
 			if end := productEndAt(baseProduct); end != "" {
@@ -70,6 +72,12 @@ func platformDetails(o *OSInfo, family string) error {
 		o.AdditionalInfo["ProductName"] = "Unknown"
 	}
 	return nil
+}
+
+// exists reports whether path does, one of the fixed paths WSLOf asks of.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // runFixed runs name, one of the fixed paths of the base system's commands

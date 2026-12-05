@@ -13,8 +13,10 @@ package pkgversion
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/radix"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
@@ -25,13 +27,15 @@ import (
 type Compare func(a, b string) (int, error)
 
 // orders are the version orders of the package managers whose versions owatch
-// compares, and of Windows builds.
+// compares, of Windows builds, and of the Linux kernel's own releases.
 var orders = map[string]Compare{
 	softwarelist.ManagerDpkg:    Dpkg,
 	softwarelist.ManagerRPM:     RPM,
 	softwarelist.ManagerAPK:     APK,
 	softwarelist.ManagerPkg:     Pkg,
 	softwarelist.ManagerWindows: Windows,
+
+	softwarelist.ManagerLinuxKernel: LinuxKernel,
 }
 
 // For is the version order of manager's packages, and false for a manager
@@ -73,6 +77,25 @@ func unusable(scheme, a, b string) error {
 // notVersion is the error for a string a scheme does not accept.
 func notVersion(scheme, version, why string) error {
 	return fmt.Errorf("%s: %q is not a version: %s", scheme, version, why)
+}
+
+// dotted reads version, numbers joined by dots, into numbers, for scheme:
+// as many as numbers holds when every is set, and no more than it holds
+// otherwise, one left out staying zero. Each is a 32-bit number written in
+// digits alone. count is why a version of another count is refused.
+func dotted(scheme, version string, numbers []uint64, every bool, count string) error {
+	parts := strings.Split(version, ".")
+	if len(parts) > len(numbers) || (every && len(parts) != len(numbers)) {
+		return notVersion(scheme, version, count)
+	}
+	for i, part := range parts {
+		n, err := strconv.ParseUint(part, radix.Decimal, 32)
+		if err != nil {
+			return notVersion(scheme, version, "a part is not a 32-bit number in digits")
+		}
+		numbers[i] = n
+	}
+	return nil
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }

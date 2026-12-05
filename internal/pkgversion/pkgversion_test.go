@@ -17,6 +17,7 @@ var schemes = []struct {
 	{"pacman", Pacman, false},
 	{"pkg", Pkg, true},
 	{"windows", Windows, true},
+	{"linux-kernel", LinuxKernel, true},
 }
 
 // Every recorded pair orders as the package manager's own tool ordered it,
@@ -186,7 +187,7 @@ func TestWindowsBase(t *testing.T) {
 func FuzzCompare(f *testing.F) {
 	for i, scheme := range schemes {
 		for _, pair := range corpus(f, scheme.name)[:fuzzSeeds] {
-			f.Add(uint8(i), pair.a, pair.b) // #nosec G115 -- six schemes
+			f.Add(uint8(i), pair.a, pair.b) // #nosec G115 -- seven schemes
 		}
 	}
 	f.Fuzz(func(t *testing.T, which uint8, a, b string) {
@@ -207,3 +208,25 @@ func FuzzCompare(f *testing.F) {
 
 // fuzzSeeds is how many recorded pairs of each scheme seed the fuzzing.
 const fuzzSeeds = 40
+
+// A version of the Linux kernel is one to four numbers, a number it leaves
+// out being zero, so the first release of a series is the same written with
+// two numbers or three; anything else is refused, as a release candidate's
+// version, a distribution's own, Microsoft's WSL release, and five numbers.
+func TestLinuxKernelReadsOnlyKernelVersions(t *testing.T) {
+	for _, same := range [][2]string{{"6.13", "6.13.0"}, {"6.13.0", "6.13.0.0"}, {"6", "6.0.0"}} {
+		if order, err := LinuxKernel(same[0], same[1]); err != nil || order != 0 {
+			t.Errorf("%q and %q are ordered %d, %v; want the same", same[0], same[1], order, err)
+		}
+	}
+	for _, rising := range [][2]string{{"6.18.9", "6.18.58"}, {"6.18", "6.18.1"}, {"2.6.32.70", "2.6.33"}, {"6.18.58", "7.0"}} {
+		if order, err := LinuxKernel(rising[0], rising[1]); err != nil || order >= 0 {
+			t.Errorf("%q against %q is ordered %d, %v; want below", rising[0], rising[1], order, err)
+		}
+	}
+	for _, version := range []string{"6.18-rc1", "6.8.0-45-generic", "6.18.58.1-microsoft-standard-WSL2", "6.18.58.1.2", "6..1", "6.18.", " 6.18", "+6.18", "v6.18", "6.18.4294967296"} {
+		if order, err := LinuxKernel(version, "6.18.58"); err == nil {
+			t.Errorf("%q was ordered %d", version, order)
+		}
+	}
+}
