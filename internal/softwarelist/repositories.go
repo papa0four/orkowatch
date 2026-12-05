@@ -104,44 +104,19 @@ func parseTargets(output string) ([]Repository, error) {
 		if line == "" {
 			continue
 		}
-		fields := strings.SplitN(line, "\t", targetFields)
-		if len(fields) != targetFields {
-			return nil, fmt.Errorf("apt-get indextargets gave a line of %d fields, where a target's kind, address, suite, component, and entry are %d", len(fields), targetFields)
-		}
-		kind, suite, component, entry := fields[0], fields[2], fields[3], fields[4]
-		if component == noComponent {
-			component = ""
-		}
-		if entry == noEntry {
-			entry = ""
-		}
-		if suite == "" && component != "" {
-			return nil, errors.New("apt-get indextargets gave a target with a component and no suite")
-		}
-		address, login, err := withoutLogin(fields[1])
+		t, err := targetOf(line)
 		if err != nil {
 			return nil, err
 		}
-		if kind != "deb" {
+		if t.kind != "deb" {
 			continue
 		}
-		at := slices.IndexFunc(repos, func(r Repository) bool { return r.URI == address && r.Suite == suite })
+		at := slices.IndexFunc(repos, func(r Repository) bool { return r.URI == t.address && r.Suite == t.suite })
 		if at < 0 {
-			repos = append(repos, Repository{URI: address, Suite: suite})
+			repos = append(repos, Repository{URI: t.address, Suite: t.suite})
 			at = len(repos) - 1
 		}
-		if component != "" && !slices.Contains(repos[at].Components, component) {
-			repos[at].Components = append(repos[at].Components, component)
-		}
-		if login == "" {
-			continue
-		}
-		if repos[at].Login != LoginPassword {
-			repos[at].Login = login
-		}
-		if entry != "" && !slices.Contains(repos[at].ConfiguredAt, entry) {
-			repos[at].ConfiguredAt = append(repos[at].ConfiguredAt, entry)
-		}
+		repos[at].take(t)
 	}
 	for i := range repos {
 		slices.Sort(repos[i].Components)
@@ -151,6 +126,53 @@ func parseTargets(output string) ([]Repository, error) {
 		return cmp.Or(strings.Compare(a.URI, b.URI), strings.Compare(a.Suite, b.Suite))
 	})
 	return repos, nil
+}
+
+// target is one line of apt-get's index targets: the kind of packages it is
+// of, the repository's address without the login it held, its suite and
+// component, empty where it has none, which login the address held, and the
+// entry that configures it, empty where apt-get names none.
+type target struct {
+	kind, address, suite, component, login, entry string
+}
+
+// targetOf reads line as aptTargets asks for a target.
+func targetOf(line string) (target, error) {
+	fields := strings.SplitN(line, "\t", targetFields)
+	if len(fields) != targetFields {
+		return target{}, fmt.Errorf("apt-get indextargets gave a line of %d fields, where a target's kind, address, suite, component, and entry are %d", len(fields), targetFields)
+	}
+	t := target{kind: fields[0], suite: fields[2], component: fields[3], entry: fields[4]}
+	if t.component == noComponent {
+		t.component = ""
+	}
+	if t.entry == noEntry {
+		t.entry = ""
+	}
+	if t.suite == "" && t.component != "" {
+		return target{}, errors.New("apt-get indextargets gave a target with a component and no suite")
+	}
+	var err error
+	t.address, t.login, err = withoutLogin(fields[1])
+	return t, err
+}
+
+// take adds to r what t, a target of it, states: its component, and, where
+// its address held a login, which, a password before a user name alone, and
+// the entry that configures it.
+func (r *Repository) take(t target) {
+	if t.component != "" && !slices.Contains(r.Components, t.component) {
+		r.Components = append(r.Components, t.component)
+	}
+	if t.login == "" {
+		return
+	}
+	if r.Login != LoginPassword {
+		r.Login = t.login
+	}
+	if t.entry != "" && !slices.Contains(r.ConfiguredAt, t.entry) {
+		r.ConfiguredAt = append(r.ConfiguredAt, t.entry)
+	}
 }
 
 // withoutLogin is address, a repository's as apt-get gives it, without the
