@@ -182,7 +182,11 @@ password or a user name alone (`login`) and the file and line that configure it
 (`configured_at`). On Windows 10
 version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
-is, or why it could not be read (`not_read`). On FreeBSD they state the release and
+is, or why it could not be read (`not_read`). On a Linux host that runs under the
+Windows Subsystem for Linux they state its version and the kernel the host runs there
+(`system.wsl.kernel`: `microsoft`, Microsoft's own WSL 2 kernel, with the upstream Linux
+version it is built on as `upstream`; `custom`, any other kernel under WSL 2; or `none`,
+under WSL 1, which runs no Linux kernel). On FreeBSD they state the release and
 patch level of the installed userland, the running kernel, and the installed kernel, as
 `freebsd-version` gives them (`system.freebsd_base`: `userland`, `kernel_running`,
 `kernel_installed`, and `jailed` in a jail, where the installed kernel is not seen), or

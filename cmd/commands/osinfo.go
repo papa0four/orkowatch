@@ -37,6 +37,12 @@ elevation; or that none is, or why it could not be read. Microsoft gives no
 way to read a consumer's enrollment but the Settings page, so one may not show
 here.
 
+On a Linux host that runs under the Windows Subsystem for Linux, a WSL line
+states its version and the kernel the host runs there: under version 2,
+Microsoft's own kernel, with the upstream Linux version its name says it is
+built on, or a custom kernel, one of any other name; under version 1, none,
+since WSL 1 runs no Linux kernel.
+
 On FreeBSD, the Userland, Kernel running, and Kernel installed lines state the
 release and patch level of each, as freebsd-version gives them. The installed
 kernel differs from the running one until a host whose kernel was updated

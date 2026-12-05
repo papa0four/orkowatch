@@ -14,6 +14,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -74,6 +75,36 @@ const (
 	sysctlPath         = "/sbin/sysctl"
 )
 
+// The kernels a host under WSL runs, as WSL.Kernel holds them: Microsoft's
+// own WSL 2 kernel, another a user set WSL 2 to run, and none, on WSL 1,
+// which translates a kernel's calls and runs no Linux kernel.
+const (
+	WSLKernelMicrosoft = "microsoft"
+	WSLKernelCustom    = "custom"
+	WSLKernelNone      = "none"
+)
+
+// The signs a host under WSL shows whatever kernel it runs: the handler WSL
+// registers to run Windows programs, on WSL 1 and WSL 2 alike unless a
+// distribution's settings turn it off, and the directory WSL 2 keeps its
+// sockets in.
+const (
+	wslInterop = "/proc/sys/fs/binfmt_misc/WSLInterop"
+	wslRun     = "/run/WSL"
+)
+
+var (
+	// wslMicrosoft is the release of a kernel Microsoft builds for WSL 2,
+	// as every release of its WSL2-Linux-Kernel names one:
+	// 6.18.58.1-microsoft-standard-WSL2, the upstream stable version it is
+	// built on and Microsoft's revision of it.
+	wslMicrosoft = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+-microsoft-standard-WSL2$`)
+
+	// wslTranslated is the release WSL 1 states, 4.4.0-19041-Microsoft: a
+	// fixed version and the build of Windows, and no kernel's.
+	wslTranslated = regexp.MustCompile(`^4\.4\.0-[0-9]+-Microsoft$`)
+)
+
 // licensedStatus is the LicenseStatus Windows' licensing gives a product
 // that is licensed, which slmgr.vbs /dlv shows as Licensed.
 const licensedStatus = 1
@@ -128,6 +159,9 @@ type (
 
 		// FreeBSD is nil on a host that is not FreeBSD.
 		FreeBSD *FreeBSDBase
+
+		// WSL is nil on a host that does not run under WSL.
+		WSL *WSL
 
 		// Support is nil when the support of the release was not asked of
 		// the datasets that state it.
@@ -198,7 +232,17 @@ type (
 		Repositories *Repositories `json:"package_repositories,omitempty" yaml:"package_repositories,omitempty"`
 		ESU          *ESULicense   `json:"esu_license,omitempty" yaml:"esu_license,omitempty"`
 		FreeBSD      *FreeBSDBase  `json:"freebsd_base,omitempty" yaml:"freebsd_base,omitempty"`
+		WSL          *WSL          `json:"wsl,omitempty" yaml:"wsl,omitempty"`
 		Support      *Support      `json:"support,omitempty" yaml:"support,omitempty"`
+	}
+
+	// WSL is the Windows Subsystem for Linux a Linux host runs under, by the
+	// kernel it runs there, one of the WSLKernel names, and, for Microsoft's
+	// own, the upstream version it is built on, which the kernel's CVEs are
+	// published by.
+	WSL struct {
+		Kernel   string `json:"kernel" yaml:"kernel"`
+		Upstream string `json:"upstream,omitempty" yaml:"upstream,omitempty"`
 	}
 
 	// Kernels is the installed packages that install a Linux kernel, the
@@ -437,6 +481,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 		lines = append(lines, Line{key, v.AdditionalInfo[key]})
 	}
 	lines = append(lines, v.FreeBSD.Lines("Userland", "Kernel running", "Kernel installed", "Base system packages", "FreeBSD base system")...)
+	lines = append(lines, v.WSL.Lines("WSL")...)
 	lines = append(lines, v.Repositories.Lines("Package repository", "Package repositories")...)
 	lines = append(lines, v.ESU.Lines("Extended Security Updates")...)
 	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
@@ -468,6 +513,7 @@ func (o *OSInfo) View() SystemView {
 		Repositories:    o.Repositories,
 		ESU:             o.ESU,
 		FreeBSD:         o.FreeBSD,
+		WSL:             o.WSL,
 		Support:         o.Support,
 	}
 	v.NotRunning = len(v.KernelsNotRunning())
@@ -492,8 +538,44 @@ func (v SystemView) Host() *OSInfo {
 		Repositories:    v.Repositories,
 		ESU:             v.ESU,
 		FreeBSD:         v.FreeBSD,
+		WSL:             v.WSL,
 		Support:         v.Support,
 	}
+}
+
+// WSLOf is the WSL a Linux host whose kernel states release runs under, and
+// nil for a host that shows no sign of it, exists reporting whether a path
+// does: Microsoft's own WSL 2 kernel and WSL 1 are told by the release, and
+// any other kernel on a host that shows WSL's signs is a custom one. A
+// custom kernel of another name on a distribution whose settings turn the
+// handler off shows no sign, and is not told from a host that is not WSL's.
+func WSLOf(release string, exists func(path string) bool) *WSL {
+	if m := wslMicrosoft.FindStringSubmatch(release); m != nil {
+		return &WSL{Kernel: WSLKernelMicrosoft, Upstream: m[1]}
+	}
+	if wslTranslated.MatchString(release) {
+		return &WSL{Kernel: WSLKernelNone}
+	}
+	if exists(wslInterop) || exists(wslRun) {
+		return &WSL{Kernel: WSLKernelCustom}
+	}
+	return nil
+}
+
+// Lines are w as a report of the system states it, on one line labeled
+// label: the version of WSL and the kernel the host runs under it; none on a
+// host that does not run under WSL.
+func (w *WSL) Lines(label string) []Line {
+	if w == nil {
+		return nil
+	}
+	switch w.Kernel {
+	case WSLKernelMicrosoft:
+		return []Line{{label, "version 2, Microsoft's kernel, built on Linux " + w.Upstream}}
+	case WSLKernelNone:
+		return []Line{{label, "version 1, which runs no Linux kernel"}}
+	}
+	return []Line{{label, "version 2, a custom kernel"}}
 }
 
 // Lines are r as a report of the system states it: each repository on a
