@@ -77,6 +77,11 @@ const (
 	suseArchive   = 256 << 20
 	ubuntuDump    = 4 << 30
 
+	// suseExpanded bounds what SUSE's own archive may expand to, each time
+	// it is read: it is unpacked as one stream, skipped entries with it, so
+	// its bound is its own and not that of the largest dump.
+	suseExpanded int64 = 4 << 30
+
 	// The most one release's kept records may hold, compressed. Of every
 	// release kept on 2026-11-30 the largest were AlmaLinux 8's 0.44 MiB,
 	// Alpine 3.24's 0.30 MiB, Debian 13's 1.90 MiB, Red Hat Enterprise
@@ -361,19 +366,24 @@ func fromZip(fetched io.ReaderAt, size int64, each func(record) error) error {
 // its index no longer lists, which are not its records. The index is read
 // first, wherever it lies, and the records after it, so the archive is read
 // twice. A directory is passed over, and an entry that is neither a file nor
-// a directory refuses the dump, as an archive with no index does.
+// a directory refuses the dump, as an archive with no index does, and one
+// that expands past suseExpanded.
 func fromTar(fetched io.ReaderAt, size int64, each func(record) error) error {
-	listed, err := tarIndex(fetched, size)
+	return tarRecords(fetched, size, suseExpanded, each)
+}
+
+// tarRecords is fromTar of an archive that may expand to limit bytes each
+// time it is read.
+func tarRecords(fetched io.ReaderAt, size, limit int64, each func(record) error) error {
+	listed, err := tarIndex(fetched, size, limit)
 	if err != nil {
 		return err
 	}
-	var expanded int64
-	return eachTarFile(fetched, size, func(name string, body io.Reader) error {
+	return eachTarFile(fetched, size, limit, func(name string, body io.Reader) error {
 		if name == suseIndex {
 			return nil
 		}
-		rec, n, err := readRecord(body, maxExpanded-expanded)
-		expanded += n
+		rec, _, err := readRecord(body, maxRecord)
 		if err != nil || !listed[rec.ID] {
 			return err
 		}
@@ -381,10 +391,11 @@ func fromTar(fetched io.ReaderAt, size int64, each func(record) error) error {
 	})
 }
 
-// tarIndex is the identifiers the index of a bzip2 tar of records lists.
-func tarIndex(fetched io.ReaderAt, size int64) (map[string]bool, error) {
+// tarIndex is the identifiers the index of a bzip2 tar of records lists, the
+// tar expanding to at most limit bytes.
+func tarIndex(fetched io.ReaderAt, size, limit int64) (map[string]bool, error) {
 	var listed map[string]bool
-	err := eachTarFile(fetched, size, func(name string, body io.Reader) error {
+	err := eachTarFile(fetched, size, limit, func(name string, body io.Reader) error {
 		if name != suseIndex || listed != nil {
 			return nil
 		}
@@ -392,8 +403,12 @@ func tarIndex(fetched io.ReaderAt, size int64) (map[string]bool, error) {
 		var entries []struct {
 			ID string `json:"id"`
 		}
-		if err := json.NewDecoder(counted).Decode(&entries); err != nil || counted.Past() {
-			return fmt.Errorf("the dump's index, %s, is not a list of its records: %v", suseIndex, err)
+		err := json.NewDecoder(counted).Decode(&entries)
+		switch {
+		case counted.Past():
+			return fmt.Errorf("the dump's index, %s, holds more than the %d bytes it may", suseIndex, maxRecord)
+		case err != nil:
+			return fmt.Errorf("the dump's index, %s, is not a list of its records: %w", suseIndex, err)
 		}
 		listed = make(map[string]bool, len(entries))
 		for _, e := range entries {
@@ -411,9 +426,22 @@ func tarIndex(fetched io.ReaderAt, size int64) (map[string]bool, error) {
 }
 
 // eachTarFile gives each the base name and content of every file of a bzip2
-// tar, at most maxEntries of them.
-func eachTarFile(fetched io.ReaderAt, size int64, each func(name string, body io.Reader) error) error {
-	archive := tar.NewReader(bzip2.NewReader(io.NewSectionReader(fetched, 0, size)))
+// tar, at most maxEntries of them. The tar is unpacked within limit bytes,
+// the entries each passes over with those it reads, and one that expands
+// past it is refused whatever else reading it gave, since a stream cut at
+// its limit reads as a damaged or a shorter tar.
+func eachTarFile(fetched io.ReaderAt, size, limit int64, each func(name string, body io.Reader) error) error {
+	unpacked := dataset.Limited(bzip2.NewReader(io.NewSectionReader(fetched, 0, size)), limit)
+	err := eachTarEntry(tar.NewReader(unpacked), each)
+	if unpacked.Past() {
+		return fmt.Errorf("the dump expands past the %d bytes it may", limit)
+	}
+	return err
+}
+
+// eachTarEntry gives each the base name and content of every file of
+// archive, at most maxEntries of them.
+func eachTarEntry(archive *tar.Reader, each func(name string, body io.Reader) error) error {
 	for entries := 0; ; {
 		entry, err := archive.Next()
 		switch {
