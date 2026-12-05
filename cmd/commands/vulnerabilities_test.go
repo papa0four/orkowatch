@@ -54,7 +54,9 @@ func (testRecords) Combining() vulnrecord.Combining { return vulnrecord.FixClear
 func (testRecords) Release(*osfingerprint.OSInfo) (string, error) { return "Debian:12", nil }
 
 // Systems is none: the test records name packages alone.
-func (testRecords) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
+func (testRecords) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	return nil, nil
+}
 
 func (r testRecords) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	facts, err := r.Check(data, host)
@@ -531,7 +533,7 @@ func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	m := hostMatching()
 	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
 	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
-		"and the kernel or build of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and WSL 2 with Microsoft's kernel"
+		"and the kernel or build of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
 	if got := coverage(); got != covered {
 		t.Errorf("matching covers %q, want %q", got, covered)
 	}
@@ -689,6 +691,26 @@ func TestSystemsOfEveryKernel(t *testing.T) {
 	}
 }
 
+// A unit a source cannot judge is stated with the source's why, on every
+// system: alone where the system is not Linux, and ahead of a Linux system's
+// running kernel that is not judged.
+func TestSystemsOfAUnitASourceCannotJudge(t *testing.T) {
+	stated := vulnmatch.System{Name: "the source's own", NotJudged: "its version was not read"}
+	sources := []held.Source{testTracking{manager: "dpkg"}, testTracking{manager: "dpkg", unjudged: []vulnmatch.System{stated}}}
+	kernel := vulnmatch.System{Name: "Linux kernel", Installed: "6.1.0-57-amd64", NotJudged: "its kernel packages were not collected"}
+	for name, tt := range map[string]struct {
+		system *osfingerprint.OSInfo
+		want   []vulnmatch.System
+	}{
+		"linux":   {&osfingerprint.OSInfo{OS: "linux", Platform: "debian", KernelVersion: "6.1.0-57-amd64"}, []vulnmatch.System{stated, kernel}},
+		"windows": {&osfingerprint.OSInfo{OS: "windows", PlatformVersion: "10.0.26300.10075"}, []vulnmatch.System{stated}},
+	} {
+		if systems, unjudged := systemsOf(sources, tt.system); systems != nil || !slices.Equal(unjudged, tt.want) {
+			t.Errorf("%s: systemsOf() = %+v, %+v; want none, %+v", name, systems, unjudged, tt.want)
+		}
+	}
+}
+
 // A saved Windows report matched again judges the build it names, read back
 // from its system section.
 func TestSavedReportJudgesItsBuild(t *testing.T) {
@@ -830,17 +852,20 @@ func TestSystemTextPointsToTheMatch(t *testing.T) {
 // testTracking is a second source of records for Debian hosts, which tracks
 // CVE-2026-0002 against openssl's source and, when it fails, gives that one
 // record and then stops with an error; manager is the manager it names,
-// combining how its records combine, and systems the units of the host's
-// system it names.
+// combining how its records combine, systems the units of the host's
+// system it names, and unjudged those of them it cannot judge.
 type testTracking struct {
 	datasettest.Dataset
 	manager   string
 	combining vulnrecord.Combining
 	fails     bool
 	systems   []softwarelist.SoftwareEntry
+	unjudged  []vulnmatch.System
 }
 
-func (t testTracking) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return t.systems }
+func (t testTracking) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	return t.systems, t.unjudged
+}
 
 func (testTracking) AppliesTo(host *osfingerprint.OSInfo) bool { return host.Platform == "debian" }
 func (t testTracking) Manager() string                         { return t.manager }
@@ -1092,7 +1117,7 @@ func (baseRecords) AppliesTo(host *osfingerprint.OSInfo) bool {
 func (baseRecords) Manager() string                               { return softwarelist.ManagerPkg }
 func (baseRecords) Combining() vulnrecord.Combining               { return vulnrecord.AnyRange }
 func (baseRecords) Release(*osfingerprint.OSInfo) (string, error) { return "FreeBSD", nil }
-func (baseRecords) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+func (baseRecords) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	return vuxml.Document{}.Systems(host)
 }
 
@@ -1146,17 +1171,23 @@ func TestFreeBSDBaseSystemIsMatched(t *testing.T) {
 	}
 }
 
-// wslSystem is a system under WSL whose kernel is of kind, with the upstream
-// version a kernel of Microsoft's states.
+// wslSystem is a system under WSL 3.0.5.0 whose kernel is of kind, with the
+// upstream version a kernel of Microsoft's states and Microsoft's release of
+// it.
 func wslSystem(platform, release, kind, upstream string) *osfingerprint.OSInfo {
+	w := &osfingerprint.WSL{Kernel: kind, Upstream: upstream, Package: "3.0.5.0"}
+	if kind == osfingerprint.WSLKernelMicrosoft {
+		w.Release = strings.TrimSuffix(release, "-microsoft-standard-WSL2")
+	}
 	return &osfingerprint.OSInfo{OS: "linux", Platform: platform, PlatformVersion: "22.04", KernelVersion: release,
-		Kernels: &osfingerprint.Kernels{}, WSL: &osfingerprint.WSL{Kernel: kind, Upstream: upstream}}
+		Kernels: &osfingerprint.Kernels{}, WSL: w}
 }
 
 // A host's packages are what its match is of: under WSL the distribution's
-// dataset comes before the kernel's own, which is the only one of a
-// distribution no dataset covers, and applies to no host whose kernel is not
-// Microsoft's.
+// dataset comes before the kernel's own, which applies to no host whose
+// kernel is not Microsoft's, and the guide's rows of WSL come last, on every
+// host under WSL, so they are what a match is of only where nothing else
+// applies.
 func TestTheKernelsDatasetFollowsTheDistributions(t *testing.T) {
 	m := hostMatching()
 	ids := func(host *osfingerprint.OSInfo) []string {
@@ -1171,11 +1202,13 @@ func TestTheKernelsDatasetFollowsTheDistributions(t *testing.T) {
 		host *osfingerprint.OSInfo
 		want []string
 	}{
-		"Ubuntu, Microsoft's kernel": {wslSystem("ubuntu", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"), []string{"osv-ubuntu", "osv-linux"}},
-		"Alpine, Microsoft's kernel": {wslSystem("alpine", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"), []string{"osv-alpine", "osv-linux"}},
-		"Arch, Microsoft's kernel":   {wslSystem("arch", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"), []string{"osv-linux"}},
-		"Ubuntu, a custom kernel":    {wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""), []string{"osv-ubuntu"}},
-		"Ubuntu, WSL 1":              {wslSystem("ubuntu", "4.4.0-19041-Microsoft", osfingerprint.WSLKernelNone, ""), []string{"osv-ubuntu"}},
+		"Ubuntu, Microsoft's kernel": {wslSystem("ubuntu", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"), []string{"osv-ubuntu", "osv-linux", "msrc-wsl"}},
+		"Alpine, Microsoft's kernel": {wslSystem("alpine", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"), []string{"osv-alpine", "osv-linux", "msrc-wsl"}},
+		"Arch, Microsoft's kernel":   {wslSystem("arch", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"), []string{"osv-linux", "msrc-wsl"}},
+		"Ubuntu, a custom kernel":    {wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""), []string{"osv-ubuntu", "msrc-wsl"}},
+		"Ubuntu, WSL 1":              {wslSystem("ubuntu", "4.4.0-19041-Microsoft", osfingerprint.WSLKernelNone, ""), []string{"osv-ubuntu", "msrc-wsl"}},
+		"Arch, a custom kernel":      {wslSystem("arch", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""), []string{"msrc-wsl"}},
+		"Ubuntu, not under WSL":      {&osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.8.0-45-generic"}, []string{"osv-ubuntu"}},
 	} {
 		if got := ids(tt.host); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: matched against %q, want %q", name, got, tt.want)
@@ -1185,8 +1218,10 @@ func TestTheKernelsDatasetFollowsTheDistributions(t *testing.T) {
 
 // Under WSL the running kernel is the unit the kernel's own records name
 // where it is Microsoft's, at the upstream version it is built on, and is
-// judged; a custom kernel and WSL 1 are units not judged, each saying why,
-// as Microsoft's is in a match that reads no dataset naming it.
+// judged, beside the WSL package and Microsoft's own release of the kernel,
+// which the guide's rows name; a custom kernel and WSL 1 are units not
+// judged, each saying why, as Microsoft's is in a match that reads no dataset
+// naming it.
 func TestSystemsOfAKernelUnderWSL(t *testing.T) {
 	m := hostMatching()
 	const microsoft = "6.18.58.1-microsoft-standard-WSL2"
@@ -1195,7 +1230,9 @@ func TestSystemsOfAKernelUnderWSL(t *testing.T) {
 	}
 	own := wslSystem("ubuntu", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58")
 	systems, unjudged := systemsOf(m.sources(own), own)
-	want := []softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerLinuxKernel, Kernel: microsoft}}
+	want := []softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerLinuxKernel, Kernel: microsoft},
+		{Name: "Windows Subsystem for Linux", Version: "3.0.5.0", Manager: softwarelist.ManagerWSL},
+		{Name: "WSL 2 kernel", Version: "6.18.58.1", Manager: softwarelist.ManagerWSL, Kernel: microsoft}}
 	if !slices.Equal(systems, want) || unjudged != nil {
 		t.Errorf("Microsoft's kernel: %+v, %+v; want %+v judged", systems, unjudged, want)
 	}
@@ -1203,7 +1240,7 @@ func TestSystemsOfAKernelUnderWSL(t *testing.T) {
 	if systems, unjudged := systemsOf(m.sources(own), own); !slices.Equal(systems, want) || unjudged != nil {
 		t.Errorf("Microsoft's kernel, no kernel packages collected: %+v, %+v; want %+v judged", systems, unjudged, want)
 	}
-	distribution := m.sources(wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""))
+	distribution := m.sources(wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""))[:1]
 	for name, tt := range map[string]struct {
 		system *osfingerprint.OSInfo
 		want   []vulnmatch.System

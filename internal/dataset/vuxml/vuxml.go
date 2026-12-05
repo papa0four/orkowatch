@@ -157,21 +157,14 @@ const (
 	baseKernel   = "FreeBSD-kernel"
 )
 
-// Systems is the units of host's base system the document judges, as
-// BaseUnits gives them.
-func (Document) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
-	units, _ := BaseUnits(host)
-	return units
-}
-
-// BaseUnits is the units of host's base system, as the document names them
+// Systems is the units of host's base system, as the document names them
 // and pkg's base audit reads them, and those it cannot judge, with why: the
 // userland at its release and patch level, the running kernel, and the
 // installed kernel where it differs, each kernel named by its release; a
 // version that names no release and patch level is not judged, nor is the
 // kernel of a jail, which sees none of its own, nor anything of a base
 // system whose versions were not read. A host that is not FreeBSD has none.
-func BaseUnits(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+func (Document) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	if host == nil || host.FreeBSD == nil {
 		return nil, nil
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -157,7 +158,7 @@ func (TrackingBugs) Combining() vulnrecord.Combining { return Updates{}.Combinin
 
 // Systems is the units of host's system the updates name, which the bugs are
 // filed against alike.
-func (TrackingBugs) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+func (TrackingBugs) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	return Updates{}.Systems(host)
 }
 

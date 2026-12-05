@@ -37,6 +37,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -288,12 +289,13 @@ func (d Dump) Origin(*osfingerprint.OSInfo) dataset.Origin {
 // unit of the system the distribution's records name, is an installed
 // package the match takes from the inventory, as for every distribution. The
 // kernel's own dump names the kernel host runs, at the upstream version its
-// fingerprint states, which no package installs.
-func (d Dump) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+// fingerprint states, which no package installs. Neither has a unit it
+// cannot judge.
+func (d Dump) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	if !d.kernel || !d.AppliesTo(host) {
-		return nil
+		return nil, nil
 	}
-	return []softwarelist.SoftwareEntry{{Name: kernelPackage, Version: host.WSL.Upstream, Manager: d.manager, Kernel: host.KernelVersion}}
+	return []softwarelist.SoftwareEntry{{Name: kernelPackage, Version: host.WSL.Upstream, Manager: d.manager, Kernel: host.KernelVersion}}, nil
 }
 
 // Release is the name of the release whose records a match of host reads,

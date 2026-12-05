@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"reflect"
 	"slices"
 	"strconv"
@@ -39,7 +40,7 @@ func TestTargetReadsBack(t *testing.T) {
 		"linux/ubuntu//amd64":              {OS: "linux", Platform: "ubuntu", Architecture: "amd64"},
 		"linux/debian/12.15/amd64":         {OS: "linux", Platform: "debian", PlatformVersion: "12.15", Architecture: "amd64", KernelVersion: "6.1.0-57-amd64"},
 		"linux/ubuntu/22.04/amd64/6.18.58.1-microsoft-standard-WSL2": {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "amd64",
-			KernelVersion: "6.18.58.1-microsoft-standard-WSL2", WSL: &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58"}},
+			KernelVersion: "6.18.58.1-microsoft-standard-WSL2", WSL: &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58", Release: "6.18.58.1"}},
 		"linux/alpine/3.25.0//4.4.0-19041-Microsoft": {OS: "linux", Platform: "alpine", PlatformVersion: "3.25.0",
 			KernelVersion: "4.4.0-19041-Microsoft", WSL: &WSL{Kernel: WSLKernelNone}},
 		"linux/ubuntu/22.04/amd64/6.12.9-mykernel": {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "amd64",
@@ -705,7 +706,8 @@ func TestSystemStatesARepositorysLoginWithoutShowingIt(t *testing.T) {
 
 // A Linux host is told as under WSL by its kernel's release or by the signs
 // WSL shows: Microsoft's own WSL 2 kernel with the upstream version its
-// release names, WSL 1 by the release it states, which is no kernel's, and
+// release names and the release Microsoft numbers it by, WSL 1 by the
+// release it states, which is no kernel's, and
 // any other kernel on a host that shows a sign as a custom one, a build of
 // Microsoft's source that marks its tree changed among them; a host that
 // shows none is not under WSL.
@@ -718,8 +720,8 @@ func TestWSLOf(t *testing.T) {
 		exists  func(string) bool
 		want    *WSL
 	}{
-		"Microsoft's kernel":                {"6.18.58.1-microsoft-standard-WSL2", signs(wslInterop, wslRun), &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58"}},
-		"Microsoft's kernel, no sign":       {"5.15.57.1-microsoft-standard-WSL2", signs(), &WSL{Kernel: WSLKernelMicrosoft, Upstream: "5.15.57"}},
+		"Microsoft's kernel":                {"6.18.58.1-microsoft-standard-WSL2", signs(wslInterop, wslRun), &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58", Release: "6.18.58.1"}},
+		"Microsoft's kernel, no sign":       {"5.15.57.1-microsoft-standard-WSL2", signs(), &WSL{Kernel: WSLKernelMicrosoft, Upstream: "5.15.57", Release: "5.15.57.1"}},
 		"WSL 1":                             {"4.4.0-19041-Microsoft", signs(wslInterop), &WSL{Kernel: WSLKernelNone}},
 		"WSL 1, no sign":                    {"4.4.0-19045-Microsoft", signs(), &WSL{Kernel: WSLKernelNone}},
 		"a custom kernel, the handler":      {"6.12.9-mykernel", signs(wslInterop), &WSL{Kernel: WSLKernelCustom}},
@@ -736,19 +738,71 @@ func TestWSLOf(t *testing.T) {
 	}
 }
 
-// A host under WSL states it on one line before its repositories, carries it
-// as wsl, and reads it back from a saved report; a host that is not under WSL
-// states and carries nothing of it.
+// The WSL package's version is read as wslinfo states it, by its fixed path
+// and flag, in three numbers or four; a WSL with no wslinfo, one whose
+// wslinfo fails, and one that prints no version each say why it was not
+// read; and a host that is not under WSL is asked nothing.
+func TestWSLReadPackage(t *testing.T) {
+	const line = "/usr/bin/wslinfo --wsl-version"
+	absent := func(context.Context, string, ...string) (string, error) {
+		return "", &fs.PathError{Op: "fork/exec", Path: wslinfoPath, Err: fs.ErrNotExist}
+	}
+	var asked []string
+	prints := func(printed string) func(context.Context, string, ...string) (string, error) {
+		return fixedRun(map[string]string{line: printed}, "", &asked)
+	}
+	const noFlag = "its wslinfo does not state the package's version, which WSL 2.2.3 added"
+	for name, tt := range map[string]struct {
+		run  func(context.Context, string, ...string) (string, error)
+		want WSL
+	}{
+		"four numbers":      {prints("3.0.5.0\n"), WSL{Package: "3.0.5.0"}},
+		"three numbers":     {prints("2.7.10"), WSL{Package: "2.7.10"}},
+		"no wslinfo":        {absent, WSL{PackageNotRead: "this WSL has no wslinfo, which WSL 2.0.4 added"}},
+		"wslinfo fails":     {fixedRun(nil, line, &asked), WSL{PackageNotRead: noFlag}},
+		"its usage":         {prints("Usage: wslinfo --networking-mode\n"), WSL{PackageNotRead: noFlag}},
+		"nothing":           {prints(""), WSL{PackageNotRead: noFlag}},
+		"two numbers":       {prints("3.0\n"), WSL{PackageNotRead: noFlag}},
+		"five numbers":      {prints("3.0.5.0.1\n"), WSL{PackageNotRead: noFlag}},
+		"a version, a word": {prints("3.0.5.0 preview\n"), WSL{PackageNotRead: noFlag}},
+	} {
+		asked = nil
+		got := WSL{}
+		got.ReadPackage(context.Background(), tt.run)
+		if got != tt.want {
+			t.Errorf("%s: read %+v, want %+v", name, got, tt.want)
+		}
+		if name != "no wslinfo" && !slices.Equal(asked, []string{line}) {
+			t.Errorf("%s: ran %q, want %q alone", name, asked, line)
+		}
+	}
+	asked = nil
+	var none *WSL
+	none.ReadPackage(context.Background(), prints("3.0.5.0\n"))
+	if len(asked) != 0 {
+		t.Errorf("a host not under WSL ran %q", asked)
+	}
+}
+
+// A host under WSL states it on one line before its repositories, and on the
+// next its package's version or why it was not read, where it states either,
+// carries them as wsl, and reads them back from a saved report; a host that
+// is not under WSL states and carries nothing of it.
 func TestSystemStatesItsWSL(t *testing.T) {
 	for name, tt := range map[string]struct {
 		wsl        *WSL
 		line, json string
 	}{
-		"Microsoft's": {&WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58"}, "WSL: version 2, Microsoft's kernel, built on Linux 6.18.58\n", `"wsl":{"kernel":"microsoft","upstream":"6.18.58"}`},
-		"custom":      {&WSL{Kernel: WSLKernelCustom}, "WSL: version 2, a custom kernel\n", `"wsl":{"kernel":"custom"}`},
-		"WSL 1":       {&WSL{Kernel: WSLKernelNone}, "WSL: version 1, which runs no Linux kernel\n", `"wsl":{"kernel":"none"}`},
+		"Microsoft's": {&WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58", Release: "6.18.58.1", Package: "3.0.5.0"},
+			"WSL: version 2, Microsoft's kernel, built on Linux 6.18.58\nWSL package: 3.0.5.0\nPackage repositor",
+			`"wsl":{"kernel":"microsoft","upstream":"6.18.58","release":"6.18.58.1","package":"3.0.5.0"}`},
+		"custom": {&WSL{Kernel: WSLKernelCustom, PackageNotRead: "this WSL has no wslinfo, which WSL 2.0.4 added"},
+			"WSL: version 2, a custom kernel\nWSL package: not read: this WSL has no wslinfo, which WSL 2.0.4 added\nPackage repositor",
+			`"wsl":{"kernel":"custom","package_not_read":"this WSL has no wslinfo, which WSL 2.0.4 added"}`},
+		"WSL 1, named by a target": {&WSL{Kernel: WSLKernelNone}, "WSL: version 1, which runs no Linux kernel\nPackage repositor", `"wsl":{"kernel":"none"}`},
 	} {
-		host := &OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2", Hostname: "host", Architecture: "amd64", WSL: tt.wsl}
+		host := &OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2", Hostname: "host", Architecture: "amd64", WSL: tt.wsl,
+			Repositories: &Repositories{}}
 		var b strings.Builder
 		if err := WriteText(&b, host); err != nil {
 			t.Fatal(err)

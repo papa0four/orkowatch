@@ -21,6 +21,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -187,7 +188,9 @@ func (Tracker) Combining() vulnrecord.Combining { return vulnrecord.FixClears }
 
 // Systems is none of the tracker's own: the running kernel is an installed
 // package the match takes from the inventory, as for Debian's records.
-func (Tracker) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
+func (Tracker) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	return nil, nil
+}
 
 // Release is the release a match of host reads.
 func (Tracker) Release(host *osfingerprint.OSInfo) (string, error) {

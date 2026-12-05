@@ -42,7 +42,8 @@ var productPlatforms = []string{"sles", "opensuse-leap"}
 
 // platformDetails reads the host's machine and adds what each system's
 // identity holds beyond gopsutil's fields, which on Linux is the WSL the host
-// runs under, where it runs under one, the repositories APT installs from,
+// runs under and its package's version, where it runs under one, the
+// repositories APT installs from,
 // where APT manages the host, and on a SUSE host the end of its product's
 // life, and on FreeBSD what its base system states of its release and patch
 // level.
@@ -59,6 +60,7 @@ func platformDetails(o *OSInfo, family string) error {
 	case OSLinux:
 		o.AdditionalInfo["DistroFamily"] = family
 		o.WSL = WSLOf(o.KernelVersion, exists)
+		o.WSL.ReadPackage(context.Background(), runFixed)
 		o.Repositories = RepositoriesOf(context.Background(), softwarelist.Repositories)
 		if slices.Contains(productPlatforms, o.Platform) {
 			if end := productEndAt(baseProduct); end != "" {
@@ -80,10 +82,10 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// runFixed runs name, one of the fixed paths of the base system's commands
-// FreeBSDBaseOf reads, with args, and gives what it printed.
+// runFixed runs name, one of the fixed paths FreeBSDBaseOf and ReadPackage
+// read a host's own commands by, with args, and gives what it printed.
 func runFixed(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output() // #nosec G204 -- name is a fixed path FreeBSDBaseOf names and args its fixed flags
+	out, err := exec.CommandContext(ctx, name, args...).Output() // #nosec G204 -- name is a fixed path FreeBSDBaseOf or ReadPackage names and args its fixed flags
 	return string(out), err
 }
 

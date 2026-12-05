@@ -13,6 +13,7 @@ package pkgversion
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,7 +28,8 @@ import (
 type Compare func(a, b string) (int, error)
 
 // orders are the version orders of the package managers whose versions owatch
-// compares, of Windows builds, and of the Linux kernel's own releases.
+// compares, of Windows builds, of the Linux kernel's own releases, and of
+// Microsoft's releases of the Windows Subsystem for Linux.
 var orders = map[string]Compare{
 	softwarelist.ManagerDpkg:    Dpkg,
 	softwarelist.ManagerRPM:     RPM,
@@ -36,6 +38,7 @@ var orders = map[string]Compare{
 	softwarelist.ManagerWindows: Windows,
 
 	softwarelist.ManagerLinuxKernel: LinuxKernel,
+	softwarelist.ManagerWSL:         WSL,
 }
 
 // For is the version order of manager's packages, and false for a manager
@@ -96,6 +99,27 @@ func dotted(scheme, version string, numbers []uint64, every bool, count string) 
 		numbers[i] = n
 	}
 	return nil
+}
+
+// releaseParts is the most numbers a release ordered by releases is written
+// with.
+const releaseParts = 4
+
+// releases orders two versions of scheme written as one to four numbers
+// joined by dots, the first that differs deciding. A number a version leaves
+// out is zero, so 6.13 and 6.13.0 are one version. It refuses anything else.
+func releases(scheme, a, b string) (int, error) {
+	if err := unusable(scheme, a, b); err != nil {
+		return 0, err
+	}
+	var na, nb [releaseParts]uint64
+	if err := dotted(scheme, a, na[:], false, "it is more than four numbers"); err != nil {
+		return 0, err
+	}
+	if err := dotted(scheme, b, nb[:], false, "it is more than four numbers"); err != nil {
+		return 0, err
+	}
+	return slices.Compare(na[:], nb[:]), nil
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }

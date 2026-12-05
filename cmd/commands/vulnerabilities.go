@@ -14,7 +14,6 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
-	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -39,8 +38,10 @@ type inventoryMatching struct {
 // their packages; those whose base system and kernel one covers by release
 // and patch level, FreeBSD, by VuXML; and those whose build one does,
 // Windows, by Microsoft's Security Update Guide and its monthly CVRF
-// documents; and those whose kernel one covers by the upstream version it is
-// built on, WSL 2 with Microsoft's kernel, by the Linux kernel's own records.
+// documents; those whose kernel one covers by the upstream version it is
+// built on, WSL 2 with Microsoft's kernel, by the Linux kernel's own records;
+// and those whose own package one covers by its version, the Windows
+// Subsystem for Linux, by the guide's rows of it.
 // A system is added to
 // the list of what a dataset newly covers of it, and every text that states
 // what is covered reads the lists, so none is reworded.
@@ -50,13 +51,14 @@ var (
 	coveredBases    = []string{"FreeBSD"}
 	coveredBuilds   = []string{"Windows"}
 	coveredUpstream = []string{"WSL 2 with Microsoft's kernel"}
+	coveredOwn      = []string{"Windows Subsystem for Linux"}
 )
 
 // coverage is what matching covers, as a match not made of a host no dataset
 // covers states it: the systems whose installed software is matched, and
 // those whose kernel or build is, in the order of their names.
 func coverage() string {
-	systems := slices.Concat(coveredKernels, coveredBases, coveredBuilds, coveredUpstream)
+	systems := slices.Concat(coveredKernels, coveredBases, coveredBuilds, coveredUpstream, coveredOwn)
 	slices.SortFunc(systems, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return "the installed software of " + render.List(coveredSoftware) + ", and the kernel or build of " + render.List(systems)
 }
@@ -200,17 +202,20 @@ func (m inventoryMatching) nothingToJudge(host *osfingerprint.OSInfo, what judge
 	return ""
 }
 
-// judgesSystem reports whether a match judges a unit of system: a Linux
-// system a dataset applies to, whose kernel is one, a FreeBSD system whose
-// base system was read, whose userland and kernel are, and a system a
-// dataset that applies to it names a unit of, as Windows at its build.
+// judgesSystem reports whether a match states a unit of system: a Linux
+// system a dataset applies to, whose kernel is one, and a system a dataset
+// that applies to it names a unit of, judged, as Windows at its build, or
+// not, as a FreeBSD base system whose versions were not read.
 func (m inventoryMatching) judgesSystem(system *osfingerprint.OSInfo) bool {
 	if system == nil {
 		return false
 	}
 	sources := m.sources(system)
-	return len(sources) > 0 && (system.OS == osfingerprint.OSLinux || system.FreeBSD != nil ||
-		slices.ContainsFunc(sources, func(s held.Source) bool { return len(s.Systems(system)) > 0 }))
+	return len(sources) > 0 && (system.OS == osfingerprint.OSLinux ||
+		slices.ContainsFunc(sources, func(s held.Source) bool {
+			units, unjudged := s.Systems(system)
+			return len(units)+len(unjudged) > 0
+		}))
 }
 
 // recordSources are the datasets host's inventory is matched against, or the
@@ -240,7 +245,8 @@ func (m inventoryMatching) uncovered() string {
 }
 
 // systemsOf is the units of system a match judges, none when system is nil,
-// a system the run did not collect: those the sources name, and on Linux
+// a system the run did not collect: those the sources name, with those each
+// source cannot judge, as VuXML cannot a FreeBSD jail's kernel, and on Linux
 // every kernel package system holds of the sources' manager, the running one
 // and those installed beside it, which each distribution's records name as
 // they name its packages. A unit two sources name is one unit of the match,
@@ -250,24 +256,22 @@ func (m inventoryMatching) uncovered() string {
 // another manager does, whose versions cannot be ordered with the sources'
 // records; under WSL, that its kernel is a custom one or that WSL 1 runs
 // none. A running kernel a source names, as the kernel's own records name
-// Microsoft's WSL 2 kernel, is that source's unit and is judged. On FreeBSD the units of the base system VuXML cannot judge are
-// those not judged, as vuxml.BaseUnits gives them.
+// Microsoft's WSL 2 kernel, is that source's unit and is judged.
 func systemsOf(sources []held.Source, system *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	if system == nil {
 		return nil, nil
 	}
 	var systems []softwarelist.SoftwareEntry
+	var unjudged []vulnmatch.System
 	for _, s := range sources {
-		systems = append(systems, s.Systems(system)...)
-	}
-	if system.FreeBSD != nil {
-		_, unjudged := vuxml.BaseUnits(system)
-		return systems, unjudged
+		units, not := s.Systems(system)
+		systems, unjudged = append(systems, units...), append(unjudged, not...)
 	}
 	if system.OS != osfingerprint.OSLinux || system.KernelVersion == "" {
-		return systems, nil
+		return systems, unjudged
 	}
-	return linuxKernels(sources[0].Manager(), system, systems)
+	systems, kernel := linuxKernels(sources[0].Manager(), system, systems)
+	return systems, append(unjudged, kernel...)
 }
 
 // linuxKernels is systemsOf for the kernels of system, a Linux system whose

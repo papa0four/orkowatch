@@ -30,6 +30,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -38,14 +39,15 @@ import (
 // packages it names, how its records of one vulnerability combine, its
 // records given one at a time as they are checked, the release whose records
 // a match of a host reads, which a match carries as its Version, and the
-// units of host's system its records name.
+// units of host's system its records name, with those of them it cannot
+// judge, each saying why.
 type Source interface {
 	dataset.Dataset
 	Manager() string
 	Combining() vulnrecord.Combining
 	Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error)
 	Release(host *osfingerprint.OSInfo) (string, error)
-	Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry
+	Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System)
 }
 
 // Opener opens the store a process reads, made ready to read for host at now,
@@ -94,8 +96,9 @@ func Known() []dataset.Dataset {
 // tracker beside Debian's for a release past Debian's LTS, Fedora's updates
 // and then its tracking bugs, Microsoft's Security Update Guide on Windows,
 // and VuXML on FreeBSD, and last the Linux kernel's own, which names a
-// kernel no package installs: a host's packages are what its match is of,
-// where a dataset covers them. Each is a Source, so a dataset that
+// kernel no package installs, and the guide's rows of the Windows Subsystem
+// for Linux, which name the WSL package and Microsoft's kernel: a host's
+// packages are what its match is of, where a dataset covers them. Each is a Source, so a dataset that
 // does not give all of what matching reads does not build.
 func Matched() []Source {
 	var sources, kernels []Source
@@ -107,7 +110,7 @@ func Matched() []Source {
 		sources = append(sources, d)
 	}
 	sources = append(sources, elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, vuxml.Document{})
-	return append(sources, kernels...)
+	return append(append(sources, kernels...), msrc.WSL{})
 }
 
 // Datasets is sources as the datasets they are, for what reads or installs
