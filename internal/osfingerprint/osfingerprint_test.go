@@ -768,7 +768,7 @@ func TestWSLReadPackage(t *testing.T) {
 	} {
 		asked = nil
 		got := WSL{}
-		got.ReadPackage(context.Background(), tt.run)
+		got.ReadPackage(context.Background(), tt.run, nil)
 		if got != tt.want {
 			t.Errorf("%s: read %+v, want %+v", name, got, tt.want)
 		}
@@ -778,9 +778,84 @@ func TestWSLReadPackage(t *testing.T) {
 	}
 	asked = nil
 	var none *WSL
-	none.ReadPackage(context.Background(), prints("3.0.5.0\n"))
+	none.ReadPackage(context.Background(), prints("3.0.5.0\n"), nil)
 	if len(asked) != 0 {
 		t.Errorf("a host not under WSL ran %q", asked)
+	}
+}
+
+// In a container, a wslinfo that is not there is the host's, which the
+// container does not see, and not one the WSL lacks; one that is there is
+// read, and one that states no version says so, as on any host.
+func TestWSLReadPackageInAContainer(t *testing.T) {
+	const line = "/usr/bin/wslinfo --wsl-version"
+	absent := func(context.Context, string, ...string) (string, error) {
+		return "", &fs.PathError{Op: "fork/exec", Path: wslinfoPath, Err: fs.ErrNotExist}
+	}
+	var asked []string
+	docker := &Container{Runtime: ContainerDocker}
+	for name, tt := range map[string]struct {
+		run  func(context.Context, string, ...string) (string, error)
+		want WSL
+	}{
+		"no wslinfo": {absent, WSL{PackageNotRead: "a container does not see its host's wslinfo"}},
+		"a wslinfo":  {fixedRun(map[string]string{line: "3.0.5.0"}, "", &asked), WSL{Package: "3.0.5.0"}},
+		"its usage":  {fixedRun(map[string]string{line: "Usage"}, "", &asked), WSL{PackageNotRead: "its wslinfo does not state the package's version, which WSL 2.2.3 added"}},
+		"it fails":   {fixedRun(nil, line, &asked), WSL{PackageNotRead: "its wslinfo does not state the package's version, which WSL 2.2.3 added"}},
+	} {
+		got := WSL{}
+		got.ReadPackage(context.Background(), tt.run, docker)
+		if got != tt.want {
+			t.Errorf("%s: read %+v, want %+v", name, got, tt.want)
+		}
+	}
+}
+
+// A host is told as a container by Docker's file at its root, and by no
+// other path. It states the container on one line before its WSL, carries
+// it as container, and reads it back from a saved report; a host that is
+// not told as one states and carries nothing of it, and a runtime this
+// version does not name is stated as the report names it.
+func TestSystemStatesItsContainer(t *testing.T) {
+	signs := func(paths ...string) func(string) bool {
+		return func(path string) bool { return slices.Contains(paths, path) }
+	}
+	if got := ContainerOf(signs("/.dockerenv")); got == nil || *got != (Container{Runtime: "docker"}) {
+		t.Errorf("Docker's file gave %+v", got)
+	}
+	for _, paths := range [][]string{nil, {"/run/.containerenv"}, {"/.dockerinit", wslRun, wslInterop}} {
+		if got := ContainerOf(signs(paths...)); got != nil {
+			t.Errorf("%q gave the container %+v", paths, got)
+		}
+	}
+	host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.18.58.1-microsoft-standard-WSL2", Hostname: "host", Architecture: "amd64",
+		Container: &Container{Runtime: ContainerDocker}, WSL: &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58", Release: "6.18.58.1"}}
+	var b strings.Builder
+	if err := WriteText(&b, host); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Container: Docker, which runs its host's kernel\nWSL: version 2") {
+		t.Errorf("the text states\n%s", b.String())
+	}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(encoded), `"container":{"runtime":"docker"}`) {
+		t.Errorf("JSON %s, %v", encoded, err)
+	}
+	var saved SystemView
+	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().Container, host.Container) {
+		t.Errorf("read back %+v, %v", saved.Host().Container, err)
+	}
+	if lines := (&Container{Runtime: "another"}).Lines("Container"); len(lines) != 1 || lines[0] != (Line{"Container", "another, which runs its host's kernel"}) {
+		t.Errorf("a runtime not named is stated %+v", lines)
+	}
+	host.Container = nil
+	b.Reset()
+	if err := WriteText(&b, host); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err = json.Marshal(host.View())
+	if err != nil || strings.Contains(b.String(), "Container") || strings.Contains(string(encoded), "container") {
+		t.Errorf("a host that is no container states %q, %s, %v", b.String(), encoded, err)
 	}
 }
 

@@ -97,6 +97,17 @@ const (
 	wslRun     = "/run/WSL"
 )
 
+// ContainerDocker is the runtime of a container Docker started, as
+// Container.Runtime holds it, and dockerEnv the file Docker puts at the root
+// of every container it starts and no host has.
+const (
+	ContainerDocker = "docker"
+	dockerEnv       = "/.dockerenv"
+)
+
+// containerNames name each runtime as a report of the system names it.
+var containerNames = map[string]string{ContainerDocker: "Docker"}
+
 // wslinfoPath is the command a host under WSL states the WSL package's
 // version with, by the path WSL installs it at, so no other program of the
 // same name runs. WSL 2.0.4 added the command and 2.2.3 the flag.
@@ -180,6 +191,9 @@ type (
 		// WSL is nil on a host that does not run under WSL.
 		WSL *WSL
 
+		// Container is nil on a host that is not told as a container.
+		Container *Container
+
 		// Support is nil when the support of the release was not asked of
 		// the datasets that state it.
 		Support *Support
@@ -250,7 +264,15 @@ type (
 		ESU          *ESULicense   `json:"esu_license,omitempty" yaml:"esu_license,omitempty"`
 		FreeBSD      *FreeBSDBase  `json:"freebsd_base,omitempty" yaml:"freebsd_base,omitempty"`
 		WSL          *WSL          `json:"wsl,omitempty" yaml:"wsl,omitempty"`
+		Container    *Container    `json:"container,omitempty" yaml:"container,omitempty"`
 		Support      *Support      `json:"support,omitempty" yaml:"support,omitempty"`
+	}
+
+	// Container is the container a Linux host is, by the runtime that
+	// started it. A container runs its host's kernel, which no package of
+	// its own installs.
+	Container struct {
+		Runtime string `json:"runtime" yaml:"runtime"`
 	}
 
 	// WSL is the Windows Subsystem for Linux a Linux host runs under, by the
@@ -516,6 +538,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 		lines = append(lines, Line{key, v.AdditionalInfo[key]})
 	}
 	lines = append(lines, v.FreeBSD.Lines("Userland", "Kernel running", "Kernel installed", "Base system packages", "FreeBSD base system")...)
+	lines = append(lines, v.Container.Lines("Container")...)
 	lines = append(lines, v.WSL.Lines("WSL", "WSL package")...)
 	lines = append(lines, v.Repositories.Lines("Package repository", "Package repositories")...)
 	lines = append(lines, v.ESU.Lines("Extended Security Updates")...)
@@ -549,6 +572,7 @@ func (o *OSInfo) View() SystemView {
 		ESU:             o.ESU,
 		FreeBSD:         o.FreeBSD,
 		WSL:             o.WSL,
+		Container:       o.Container,
 		Support:         o.Support,
 	}
 	v.NotRunning = len(v.KernelsNotRunning())
@@ -574,6 +598,7 @@ func (v SystemView) Host() *OSInfo {
 		ESU:             v.ESU,
 		FreeBSD:         v.FreeBSD,
 		WSL:             v.WSL,
+		Container:       v.Container,
 		Support:         v.Support,
 	}
 }
@@ -597,17 +622,42 @@ func WSLOf(release string, exists func(path string) bool) *WSL {
 	return nil
 }
 
+// ContainerOf is the container a Linux host is, and nil for a host that
+// shows no sign of one, exists reporting whether a path does: a container
+// Docker started holds Docker's file at its root. A container of a runtime
+// that leaves no such file is not told from a host that is none.
+func ContainerOf(exists func(path string) bool) *Container {
+	if exists(dockerEnv) {
+		return &Container{Runtime: ContainerDocker}
+	}
+	return nil
+}
+
+// Lines are c as a report of the system states it, on one line labeled
+// label: the runtime, and that a container runs its host's kernel; none on a
+// host that is not told as a container.
+func (c *Container) Lines(label string) []Line {
+	if c == nil {
+		return nil
+	}
+	return []Line{{label, cmp.Or(containerNames[c.Runtime], c.Runtime) + ", which runs its host's kernel"}}
+}
+
 // ReadPackage reads the version of the WSL package w's host runs under, run
 // giving what a fixed command printed: what wslinfo states, or why it was
-// not read, which does not fail the fingerprint. It reads nothing of a host
-// that does not run under WSL.
-func (w *WSL) ReadPackage(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error)) {
+// not read, which does not fail the fingerprint. A wslinfo that is not
+// there is one container does not see, where the host is a container, and
+// one the WSL does not have otherwise. It reads nothing of a host that does
+// not run under WSL.
+func (w *WSL) ReadPackage(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error), container *Container) {
 	if w == nil {
 		return
 	}
 	printed, err := run(ctx, wslinfoPath, wslinfoVersion)
 	version := strings.TrimSpace(printed)
 	switch {
+	case errors.Is(err, fs.ErrNotExist) && container != nil:
+		w.PackageNotRead = "a container does not see its host's wslinfo"
 	case errors.Is(err, fs.ErrNotExist):
 		w.PackageNotRead = "this WSL has no wslinfo, which WSL 2.0.4 added"
 	case err != nil || !wslPackage.MatchString(version):

@@ -658,6 +658,10 @@ func TestSystemsOfEveryKernel(t *testing.T) {
 	holding := func(installed ...softwarelist.SoftwareEntry) *osfingerprint.Kernels {
 		return &osfingerprint.Kernels{Installed: installed}
 	}
+	contained := func(system *osfingerprint.OSInfo) *osfingerprint.OSInfo {
+		system.Container = &osfingerprint.Container{Runtime: osfingerprint.ContainerDocker}
+		return system
+	}
 	notJudged := func(kernel, reason string) []vulnmatch.System {
 		return []vulnmatch.System{{Name: "Linux kernel", Installed: kernel, NotJudged: reason}}
 	}
@@ -674,6 +678,13 @@ func TestSystemsOfEveryKernel(t *testing.T) {
 			notJudged(wsl, "no installed package the inventory lists installs it")},
 		{"no kernel package at all", linux(wsl, holding()), []softwarelist.SoftwareEntry{own},
 			notJudged(wsl, "no installed package the inventory lists installs it")},
+		{"a container", contained(linux("7.0.0-44-generic", holding())), []softwarelist.SoftwareEntry{own},
+			notJudged("7.0.0-44-generic", "it is the kernel of the container's host, which no package of the container installs")},
+		{"a container, kernels beside it", contained(linux("7.0.0-44-generic", holding(beside))), []softwarelist.SoftwareEntry{own, beside},
+			notJudged("7.0.0-44-generic", "it is the kernel of the container's host, which no package of the container installs")},
+		{"a container, packages not read", contained(linux("7.0.0-44-generic", &osfingerprint.Kernels{NotRead: "dpkg-query: exit status 2"})), []softwarelist.SoftwareEntry{own},
+			notJudged("7.0.0-44-generic", "the installed packages were not read: dpkg-query: exit status 2")},
+		{"a container that installs its kernel", contained(linux("6.1.0-57-amd64", holding(running))), []softwarelist.SoftwareEntry{own, running}, nil},
 		{"another manager installs it", linux("6.1.0-57-amd64", holding(otherManager)), []softwarelist.SoftwareEntry{own},
 			notJudged("6.1.0-57-amd64", "it is installed by a package of rpm, whose versions this match does not order")},
 		{"packages not read", linux("6.1.0-57-amd64", &osfingerprint.Kernels{NotRead: "dpkg-query: exit status 2"}), []softwarelist.SoftwareEntry{own},

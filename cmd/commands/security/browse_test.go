@@ -518,3 +518,17 @@ func TestSystemTabStatesTheWSL(t *testing.T) {
 		}
 	}
 }
+
+// The System tab states the container a host is as the text does, and
+// nothing on a host that is not told as one.
+func TestSystemTabStatesTheContainer(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "debian", PlatformVersion: "12.15",
+		Container: &osfingerprint.Container{Runtime: osfingerprint.ContainerDocker}}
+	if got := field(systemTab(system, nil).Records[0], "container"); got != "Docker, which runs its host's kernel" {
+		t.Errorf("the System tab states %q", got)
+	}
+	system.Container = nil
+	if got := field(systemTab(system, nil).Records[0], "container"); got != "" {
+		t.Errorf("with no container, the System tab states %q", got)
+	}
+}

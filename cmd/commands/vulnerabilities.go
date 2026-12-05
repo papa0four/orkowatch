@@ -308,6 +308,9 @@ func linuxKernels(manager string, system *osfingerprint.OSInfo, systems []softwa
 	case len(running) > 0:
 		return systems, notJudged("it is installed by a package of " + running[0].Manager + ", whose versions this match does not order")
 	}
+	if system.Container != nil {
+		return systems, notJudged("it is the kernel of the container's host, which no package of the container installs")
+	}
 	return systems, notJudged("no installed package the inventory lists installs it")
 }
 

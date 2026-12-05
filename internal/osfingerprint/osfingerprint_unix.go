@@ -41,7 +41,8 @@ const baseProduct = "/etc/products.d/baseproduct"
 var productPlatforms = []string{"sles", "opensuse-leap"}
 
 // platformDetails reads the host's machine and adds what each system's
-// identity holds beyond gopsutil's fields, which on Linux is the WSL the host
+// identity holds beyond gopsutil's fields, which on Linux is the container
+// the host is, where it is told as one, the WSL the host
 // runs under and its package's version, where it runs under one, the
 // repositories APT installs from,
 // where APT manages the host, and on a SUSE host the end of its product's
@@ -59,8 +60,9 @@ func platformDetails(o *OSInfo, family string) error {
 		o.AdditionalInfo["ProductName"] = "MacOS"
 	case OSLinux:
 		o.AdditionalInfo["DistroFamily"] = family
+		o.Container = ContainerOf(exists)
 		o.WSL = WSLOf(o.KernelVersion, exists)
-		o.WSL.ReadPackage(context.Background(), runFixed)
+		o.WSL.ReadPackage(context.Background(), runFixed, o.Container)
 		o.Repositories = RepositoriesOf(context.Background(), softwarelist.Repositories)
 		if slices.Contains(productPlatforms, o.Platform) {
 			if end := productEndAt(baseProduct); end != "" {
@@ -76,7 +78,8 @@ func platformDetails(o *OSInfo, family string) error {
 	return nil
 }
 
-// exists reports whether path does, one of the fixed paths WSLOf asks of.
+// exists reports whether path does, one of the fixed paths WSLOf and
+// ContainerOf ask of.
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

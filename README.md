@@ -187,7 +187,10 @@ password or a user name alone (`login`) and the file and line that configure it
 (`configured_at`). On Windows 10
 version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
-is, or why it could not be read (`not_read`). On a Linux host that runs under the
+is, or why it could not be read (`not_read`). On a Linux host that is a container Docker
+started, told by the `/.dockerenv` file at its root, they state the container
+(`system.container.runtime`: `docker`), whose running kernel is its host's and is stated
+as not judged. On a Linux host that runs under the
 Windows Subsystem for Linux they state its version and the kernel the host runs there
 (`system.wsl.kernel`: `microsoft`, Microsoft's own WSL 2 kernel, with the upstream Linux
 version it is built on as `upstream` and Microsoft's own release of it as `release`;
