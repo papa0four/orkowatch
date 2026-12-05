@@ -14,8 +14,10 @@ import (
 	"strings"
 )
 
-// The package managers an entry can come from, as an entry names its own, and
-// Windows, whose own servicing updates the system its builds name.
+// The package managers an entry can come from, as an entry names its own,
+// Windows, whose own servicing updates the system its builds name, and the
+// Linux kernel as kernel.org releases it, which names a kernel no package
+// installs by the upstream version it is built on.
 // Vulnerability data is published per manager and compared by each manager's
 // own version order, so the matching of installed software to CVEs selects
 // the data and the comparison by this value.
@@ -26,6 +28,8 @@ const (
 	ManagerPacman  = "pacman"
 	ManagerPkg     = "pkg"
 	ManagerWindows = "windows"
+
+	ManagerLinuxKernel = "linux-kernel"
 )
 
 // SoftwareEntry is one installed package as its package manager states it.

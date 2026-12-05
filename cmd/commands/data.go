@@ -98,7 +98,9 @@ releases on Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu
 Enterprise Linux, Rocky Linux, and Ubuntu, and SUSE's own for openSUSE Leap
 and Tumbleweed and SUSE Linux Enterprise Server, its update advisories as OSV
 records (osv-almalinux and the others), of which a host holds
-its own distribution's; on Debian 9, 10, and 11, past Debian's LTS,
+its own distribution's, and, where it runs Microsoft's WSL 2 kernel, the Linux
+kernel's own CVE records (osv-linux), 61 MiB, of which owatch keeps those that
+state versions; on Debian 9, 10, and 11, past Debian's LTS,
 Freexian's Extended LTS security tracker (freexian-elts), 147 MB, which one
 asks about first, read with Debian's last source indexes of the release and
 its security suite, of which owatch keeps the release's issues alone; on Fedora the updateinfo of the host's release

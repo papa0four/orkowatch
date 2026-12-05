@@ -68,10 +68,12 @@ const (
 	// was 7.2 MiB, Alpine's 9.0 MiB, Debian's 83.4 MiB, Red Hat's 28.8 MiB,
 	// Rocky Linux's 6.0 MiB, and Ubuntu's 807.7 MiB; on 2026-12-01 SUSE's
 	// own archive, which holds SUSE Linux Enterprise's, Leap's, and
-	// Tumbleweed's, was 27.7 MiB, expanding to 359 MiB.
+	// Tumbleweed's, was 27.7 MiB, expanding to 359 MiB; on 2026-12-05 the
+	// Linux kernel's was 60.6 MiB.
 	almaLinuxDump = 256 << 20
 	alpineDump    = 256 << 20
 	debianDump    = 512 << 20
+	linuxDump     = 256 << 20
 	redHatDump    = 512 << 20
 	rockyDump     = 256 << 20
 	suseArchive   = 256 << 20
@@ -154,6 +156,14 @@ type Dump struct {
 	archive func(fetched io.ReaderAt, size int64, each func(record) error) error
 
 	platform string
+
+	// kernel says the dump is the Linux kernel's own, whose records name the
+	// kernel by the version kernel.org releases it as. It applies, whatever
+	// the distribution, to a host whose fingerprint states the upstream
+	// version its kernel is built on, as Microsoft's WSL 2 kernel's does,
+	// and that kernel is the unit of the system it judges.
+	kernel bool
+
 	manager  string
 	license  string
 	fetchMax int64
@@ -180,8 +190,8 @@ type Dump struct {
 	marking *dataset.Marking
 }
 
-// Datasets returns the distributions whose OSV data owatch keeps, in name
-// order.
+// Datasets returns the distributions whose OSV data owatch keeps, and the
+// Linux kernel's, in name order.
 func Datasets() []Dump {
 	return []Dump{
 		{id: "osv-almalinux", directory: "AlmaLinux", platform: "almalinux", manager: softwarelist.ManagerRPM, license: "MIT",
@@ -201,6 +211,9 @@ func Datasets() []Dump {
 						`"packages which are not covered by security support"`,
 					"end-of-life": `the package is "not anymore supported by the security team"`,
 				}}},
+		{id: "osv-linux", directory: "Linux", kernel: true, manager: softwarelist.ManagerLinuxKernel, license: "CC-BY 4.0",
+			credit:   "Vulnerability data from OSV, https://osv.dev, as converted from the Linux kernel's own records in the CVE List",
+			fetchMax: linuxDump, keptMax: keptRelease, release: linuxKernel},
 		{id: "osv-opensuse-leap", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-leap", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: leap, binaries: true, untracked: suseUntracked},
 		{id: "osv-opensuse-tumbleweed", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
@@ -231,14 +244,27 @@ func (d Dump) Manager() string { return d.manager }
 func (Dump) Combining() vulnrecord.Combining { return vulnrecord.FixClears }
 
 // AppliesTo reports whether host runs the distribution, as its fingerprint
-// names it.
+// names it, or, for the kernel's own dump, a kernel whose upstream version
+// its fingerprint states.
 func (d Dump) AppliesTo(host *osfingerprint.OSInfo) bool {
-	return host != nil && host.OS == osfingerprint.OSLinux && host.Platform == d.platform
+	if host == nil || host.OS != osfingerprint.OSLinux {
+		return false
+	}
+	if d.kernel {
+		return host.WSL != nil && host.WSL.Kernel == osfingerprint.WSLKernelMicrosoft
+	}
+	return host.Platform == d.platform
 }
 
 // Gives is what the records give a run: the installed packages matched
-// against the distribution's vulnerabilities.
-func (Dump) Gives() string { return "matching of the installed packages" }
+// against the distribution's vulnerabilities, or the running kernel against
+// the kernel's own.
+func (d Dump) Gives() string {
+	if d.kernel {
+		return "matching of the running kernel"
+	}
+	return "matching of the installed packages"
+}
 
 // MaxBytes is the most the kept records may hold, compressed.
 func (d Dump) MaxBytes() int64 { return d.keptMax }
@@ -258,10 +284,17 @@ func (d Dump) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	}
 }
 
-// Systems is none of the dump's own: the running kernel, the unit of the
-// system the distribution's records name, is an installed package the match
-// takes from the inventory, as for every distribution.
-func (Dump) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
+// Systems is none of a distribution's dump's own: the running kernel, the
+// unit of the system the distribution's records name, is an installed
+// package the match takes from the inventory, as for every distribution. The
+// kernel's own dump names the kernel host runs, at the upstream version its
+// fingerprint states, which no package installs.
+func (d Dump) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+	if !d.kernel || !d.AppliesTo(host) {
+		return nil
+	}
+	return []softwarelist.SoftwareEntry{{Name: kernelPackage, Version: host.WSL.Upstream, Manager: d.manager, Kernel: host.KernelVersion}}
+}
 
 // Release is the name of the release whose records a match of host reads,
 // the Version that match carries, so a saved match can be judged against the
@@ -274,7 +307,7 @@ func (d Dump) Release(host *osfingerprint.OSInfo) (string, error) {
 // releaseOf is the release host runs.
 func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 	if !d.AppliesTo(host) {
-		return release{}, fmt.Errorf("%s is for %s hosts", d.id, d.platform)
+		return release{}, fmt.Errorf("%s is for %s hosts", d.id, cmp.Or(d.platform, kernelHosts))
 	}
 	rel, err := d.release(host.PlatformVersion)
 	rel.marking, rel.binaries = d.marking, d.binaries

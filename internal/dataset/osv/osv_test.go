@@ -46,6 +46,9 @@ type recordedDump struct {
 // SUSE's three are the same records copied unchanged from SUSE's own archive
 // of that date, in its order, with its index cut to them, as a bzip2 tar;
 // the record OSV had withdrawn is a file SUSE's index does not list.
+// The Linux kernel's is the first 25 of its CVE records under 16 KiB, the
+// first 5 of the Global Security Database's, which state no version, the
+// first withdrawn record, and the records named.
 var recordings = []recordedDump{
 	{"osv-alpine", "testdata/alpine-2026-11-24-excerpt.zip",
 		"04d845d6f9ba2419575ee867337ad90164ee70a03a5fc02dcb64cb46cd821655",
@@ -81,6 +84,11 @@ var recordings = []recordedDump{
 		"dd5b6e6ba3af9996ebaaf73529db3a77fad18bc40f8f7403274b9622bcf2d3e6",
 		osfingerprint.OSInfo{OS: "linux", Platform: "redhat", PlatformVersion: "9.9"}, "Red Hat:enterprise_linux:9", 25,
 		[]string{"RHSA-2026:100482", "RHSA-2026:100486", "RHSA-2026:100547"}},
+	{"osv-linux", "testdata/linux-2026-12-05-excerpt.zip",
+		"185ffc1650ff68eff415d6e0c7e5a1ef082df53be21a03714d5133516b43ca12",
+		osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2",
+			WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58"}}, "Linux", 29,
+		[]string{"CVE-2026-31775", "CVE-2026-100007", "CVE-2025-40219", "CVE-2024-27393"}},
 	{"osv-ubuntu", "testdata/ubuntu-2026-11-24-excerpt.zip",
 		"58cb94773832a5e0ec6ffcd00d603c58ddd69b1499b1573576881eae9de14e87",
 		osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}, "Ubuntu:22.04", 26,
@@ -162,7 +170,7 @@ func TestDatasets(t *testing.T) {
 	measured := map[string]int64{
 		"osv-almalinux": 7_510_140, "osv-alpine": 9_358_767, "osv-debian": 87_473_623, "osv-redhat": 29_832_553,
 		"osv-opensuse-leap": 29_027_485, "osv-opensuse-tumbleweed": 29_027_485, "osv-suse": 29_027_485,
-		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925,
+		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925, "osv-linux": 63_573_834,
 	}
 	var ids []string
 	for _, d := range Datasets() {
@@ -178,14 +186,14 @@ func TestDatasets(t *testing.T) {
 			t.Errorf("%s: hosts %q, %v", d.ID(), hosts, err)
 		}
 	}
-	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu"}; !slices.Equal(ids, want) {
+	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu"}; !slices.Equal(ids, want) {
 		t.Errorf("datasets %q, want %q", ids, want)
 	}
 	// Each names the packages of its distribution's manager, as read on a
 	// host of each.
 	for id, want := range map[string]string{
 		"osv-almalinux": "rpm", "osv-alpine": "apk", "osv-debian": "dpkg", "osv-redhat": "rpm", "osv-rocky": "rpm", "osv-ubuntu": "dpkg",
-		"osv-opensuse-leap": "rpm", "osv-opensuse-tumbleweed": "rpm", "osv-suse": "rpm",
+		"osv-opensuse-leap": "rpm", "osv-opensuse-tumbleweed": "rpm", "osv-suse": "rpm", "osv-linux": "linux-kernel",
 	} {
 		if got := dump(t, id).Manager(); got != want {
 			t.Errorf("%s: manager %q, want %q", id, got, want)
@@ -195,6 +203,7 @@ func TestDatasets(t *testing.T) {
 		"osv-almalinux": {"https://storage.googleapis.com/osv-vulnerabilities/AlmaLinux/all.zip", "MIT"},
 		"osv-alpine":    {"https://storage.googleapis.com/osv-vulnerabilities/Alpine/all.zip", "CC-BY-SA 4.0"},
 		"osv-debian":    {"https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip", "No license stated by OSV; converted from Debian's security tracker and advisories"},
+		"osv-linux":     {"https://storage.googleapis.com/osv-vulnerabilities/Linux/all.zip", "CC-BY 4.0"},
 		"osv-opensuse-leap": {"https://ftp.suse.com/pub/projects/security/osv.tar.bz2",
 			"No license stated by SUSE with its published update advisories"},
 		"osv-opensuse-tumbleweed": {"https://ftp.suse.com/pub/projects/security/osv.tar.bz2",
@@ -367,7 +376,8 @@ func TestKeepRecordedExcerpts(t *testing.T) {
 }
 
 // checkKept judges kept data for host, which it must pass naming release, and
-// for another release of the same distribution, which it must not.
+// for another release of the same distribution, or a host the kernel's dump is
+// not for, which it must not.
 func checkKept(t *testing.T, d Dump, kept []byte, host osfingerprint.OSInfo, release string) {
 	t.Helper()
 	facts, err := d.Check(bytes.NewReader(kept), &host)
@@ -383,6 +393,12 @@ func checkKept(t *testing.T, d Dump, kept []byte, host osfingerprint.OSInfo, rel
 		// Every snapshot is the one release, so a version that is not a
 		// snapshot stands for another.
 		refusal = "names no release"
+	}
+	if d.kernel {
+		// The kernel's records are of every version of it, whatever the
+		// distribution, so a host they are refused for is one the dump is
+		// not for.
+		other.WSL, refusal = nil, "osv-linux is for"
 	}
 	if _, err := d.Check(bytes.NewReader(kept), &other); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Errorf("another release gave %v, want it refused", err)
@@ -1687,5 +1703,128 @@ func TestArchiveIsUnpackedWithinItsLimit(t *testing.T) {
 	_, err := read("made-up-archive-index-too-large.tar.bz2", suseExpanded)
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("holds more than the %d bytes it may", maxRecord)) || strings.Contains(err.Error(), "nil") {
 		t.Errorf("an index past a record's size gave %v, want it refused by its size", err)
+	}
+}
+
+// wslHost is a host of any distribution that runs Microsoft's WSL 2 kernel,
+// as its fingerprint states it.
+var wslHost = osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2",
+	WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58"}}
+
+// The kernel's own dump applies to a Linux host whose fingerprint states the
+// upstream version of its kernel, Microsoft's WSL 2 kernel, whatever its
+// distribution, and to no other: not a custom kernel, WSL 1, a host that is
+// not under WSL, or one that is not Linux. It names that kernel as the unit
+// of the system it judges, at its upstream version, and gives the match of
+// the running kernel; a distribution's dump names no unit of its own.
+func TestKernelDumpAppliesToAKernelOfAStatedUpstreamVersion(t *testing.T) {
+	d := dump(t, "osv-linux")
+	arch := wslHost
+	arch.Platform, arch.PlatformVersion = "arch", ""
+	for name, tt := range map[string]struct {
+		host *osfingerprint.OSInfo
+		want bool
+	}{
+		"Microsoft's kernel on Ubuntu":      {&wslHost, true},
+		"Microsoft's kernel, no dataset of": {&arch, true},
+		"a custom kernel":                   {&osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelCustom}}, false},
+		"WSL 1":                             {&osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelNone}}, false},
+		"not under WSL":                     {&osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}, false},
+		"not Linux":                         {&osfingerprint.OSInfo{OS: "windows", WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58"}}, false},
+		"no host":                           {nil, false},
+	} {
+		if got := d.AppliesTo(tt.host); got != tt.want {
+			t.Errorf("%s: applies %v, want %v", name, got, tt.want)
+		}
+		if units := d.Systems(tt.host); (len(units) == 1) != tt.want {
+			t.Errorf("%s: names the units %+v", name, units)
+		}
+	}
+	want := []softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerLinuxKernel, Kernel: "6.18.58.1-microsoft-standard-WSL2"}}
+	if got := d.Systems(&wslHost); !slices.Equal(got, want) {
+		t.Errorf("the kernel's dump names %+v, want %+v", got, want)
+	}
+	if got := d.Gives(); got != "matching of the running kernel" {
+		t.Errorf("the kernel's dump gives %q", got)
+	}
+	if units := dump(t, "osv-ubuntu").Systems(&wslHost); units != nil {
+		t.Errorf("a distribution's dump names the units %+v", units)
+	}
+	if _, err := d.Release(&osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}); err == nil || !strings.Contains(err.Error(), "osv-linux is for Microsoft's WSL 2 kernel's hosts") {
+		t.Errorf("the release of a host not under WSL gave %v", err)
+	}
+}
+
+// The kernel's records are kept from its dump without those that state git
+// commits and no version, and matched by the kernel's upstream version in
+// kernel.org's order: one fixed in the next release of its series and one
+// fixed in a later series alone are fixed upstream at the version that holds
+// the fix, with no product named, one fixed in a release the kernel is past
+// is not found, and the data's note says how they are matched and how a fix
+// reaches the host.
+func TestKernelRecordsMatchByUpstreamVersion(t *testing.T) {
+	d, r := dump(t, "osv-linux"), recording(t, "osv-linux")
+	kept, err := keep(t, d, recorded(t, r.file, r.sum), &wslHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := keptIDs(t, kept); slices.ContainsFunc(ids, func(id string) bool { return strings.HasPrefix(id, "GSD-") }) || slices.Contains(ids, "CVE-2022-48843") {
+		t.Errorf("kept a record with no version, or a withdrawn one: %q", ids)
+	}
+	m, err := vulnmatch.New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, d.Systems(&wslHost), wslHost.KernelVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := d.Records(bytes.NewReader(kept), &wslHost, m.From(d.Manager(), d.Combining()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"matched by the upstream version", "not build options", "wsl --update installs once Microsoft ships"} {
+		if !strings.Contains(facts.Note, want) {
+			t.Errorf("the note lacks %q: %s", want, facts.Note)
+		}
+	}
+	v := m.Result()
+	if len(v.Systems) != 1 || v.Systems[0].Name != "Kernel" || v.Systems[0].Installed != "6.18.58" || !v.Systems[0].Running || v.Systems[0].Order != softwarelist.ManagerLinuxKernel || v.Systems[0].NotJudged != "" {
+		t.Fatalf("the kernel is the unit %+v", v.Systems)
+	}
+	if len(v.Packages) != 1 || !v.Packages[0].System {
+		t.Fatalf("matched %+v, not matched %+v", v.Packages, v.NotMatched)
+	}
+	found := map[string]vulnmatch.Vulnerability{}
+	for _, f := range v.Packages[0].Vulnerabilities {
+		found[f.ID] = f
+	}
+	for id, fixed := range map[string]string{"CVE-2026-31775": "6.18.59", "CVE-2026-100007": "7.3.4"} {
+		if f, ok := found[id]; !ok || f.Status != vulnmatch.StatusFixUpstream || f.Fixed != fixed || f.FixText() != "fixed in "+fixed {
+			t.Errorf("%s: %+v, want it fixed upstream in %s with no product named", id, f, fixed)
+		}
+	}
+	if f, ok := found["CVE-2025-40219"]; ok {
+		t.Errorf("a vulnerability fixed in 6.18.16 is found in 6.18.58: %+v", f)
+	}
+	if v.Counts.FixUpstream != len(found) || v.Counts.FixAvailable != 0 || len(v.NotMatched) != 0 {
+		t.Errorf("counts %+v for %d found, not matched %+v", v.Counts, len(found), v.NotMatched)
+	}
+}
+
+// A record's advisory is the first it lists at an HTTPS address: the
+// kernel's record of CVE-2024-27393 lists Xen's, at an http address, before
+// the CVE List's, and is kept with the CVE List's.
+func TestAdvisoryIsTheFirstAtAnHTTPSAddress(t *testing.T) {
+	d, r := dump(t, "osv-linux"), recording(t, "osv-linux")
+	kept, err := keep(t, d, recorded(t, r.file, r.sum), &wslHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advisories := map[string]string{}
+	if _, err := d.Records(bytes.NewReader(kept), &wslHost, func(rec vulnrecord.Record) error {
+		advisories[rec.ID] = rec.Advisory
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := advisories["CVE-2024-27393"]; got != "https://github.com/CVEProject/cvelistV5/tree/main/cves/2024/27xxx/CVE-2024-27393.json" {
+		t.Errorf("the advisory of a record that lists one at an http address first is %q", got)
 	}
 }

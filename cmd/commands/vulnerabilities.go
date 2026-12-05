@@ -39,7 +39,9 @@ type inventoryMatching struct {
 // their packages; those whose base system and kernel one covers by release
 // and patch level, FreeBSD, by VuXML; and those whose build one does,
 // Windows, by Microsoft's Security Update Guide and its monthly CVRF
-// documents. A system is added to
+// documents; and those whose kernel one covers by the upstream version it is
+// built on, WSL 2 with Microsoft's kernel, by the Linux kernel's own records.
+// A system is added to
 // the list of what a dataset newly covers of it, and every text that states
 // what is covered reads the lists, so none is reworded.
 var (
@@ -47,13 +49,14 @@ var (
 	coveredKernels  = []string{"AlmaLinux", "Alpine", "Debian", "Fedora", "openSUSE Leap", "openSUSE Tumbleweed", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
 	coveredBases    = []string{"FreeBSD"}
 	coveredBuilds   = []string{"Windows"}
+	coveredUpstream = []string{"WSL 2 with Microsoft's kernel"}
 )
 
 // coverage is what matching covers, as a match not made of a host no dataset
 // covers states it: the systems whose installed software is matched, and
 // those whose kernel or build is, in the order of their names.
 func coverage() string {
-	systems := slices.Concat(coveredKernels, coveredBases, coveredBuilds)
+	systems := slices.Concat(coveredKernels, coveredBases, coveredBuilds, coveredUpstream)
 	slices.SortFunc(systems, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return "the installed software of " + render.List(coveredSoftware) + ", and the kernel or build of " + render.List(systems)
 }
@@ -155,11 +158,30 @@ func (m inventoryMatching) judge(ctx context.Context, data *held.Run, host *osfi
 		also = append(also, readAlso(ctx, data, source, host, system, matcher))
 	}
 	v := matcher.Result()
+	for at, read := range also {
+		notRead(v.Systems, sources[at+1], read)
+	}
 	v.Systems = append(v.Systems, unjudged...)
 	v.Use, v.Also = use, also
 	v.MarkExploited(data.Exploited(ctx, host))
 	v.MarkPredicted(predicted(ctx, data, host, v))
 	return &v
+}
+
+// notRead states, of each of systems that only source's records judge, a
+// unit that states source's manager as the order it is compared in, which
+// one of the packages' own manager does not, that it was not judged because
+// source was not read, with what read says of why, in place of that no
+// record names it: none was read to name it.
+func notRead(systems []vulnmatch.System, source held.Source, read dataset.Use) {
+	if read.NotDone == "" {
+		return
+	}
+	for i := range systems {
+		if systems[i].Order == source.Manager() && systems[i].NotJudged != "" {
+			systems[i].NotJudged = read.NotDone
+		}
+	}
 }
 
 // nothingToJudge is why no match of what is made on host though a dataset may
@@ -224,9 +246,11 @@ func (m inventoryMatching) uncovered() string {
 // they name its packages. A unit two sources name is one unit of the match,
 // which holds each unit once. A running kernel no package of the sources'
 // manager installs is a unit not judged, with why: system's packages were not
-// read, no listed package installs it, as in a container or WSL, or one of
+// read, no listed package installs it, as in a container, or one of
 // another manager does, whose versions cannot be ordered with the sources'
-// records. On FreeBSD the units of the base system VuXML cannot judge are
+// records; under WSL, that its kernel is a custom one or that WSL 1 runs
+// none. A running kernel a source names, as the kernel's own records name
+// Microsoft's WSL 2 kernel, is that source's unit and is judged. On FreeBSD the units of the base system VuXML cannot judge are
 // those not judged, as vuxml.BaseUnits gives them.
 func systemsOf(sources []held.Source, system *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	if system == nil {
@@ -243,7 +267,23 @@ func systemsOf(sources []held.Source, system *osfingerprint.OSInfo) ([]softwarel
 	if system.OS != osfingerprint.OSLinux || system.KernelVersion == "" {
 		return systems, nil
 	}
+	return linuxKernels(sources[0].Manager(), system, systems)
+}
+
+// linuxKernels is systemsOf for the kernels of system, a Linux system whose
+// running kernel is known: systems, the units the sources name, with every
+// kernel package system holds of manager, and the running kernel as a unit
+// not judged where neither a source names it nor a package of manager
+// installs it.
+func linuxKernels(manager string, system *osfingerprint.OSInfo, systems []softwarelist.SoftwareEntry) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	named := slices.ContainsFunc(systems, func(e softwarelist.SoftwareEntry) bool { return e.Kernel == system.KernelVersion })
 	notJudged := func(reason string) []vulnmatch.System {
+		switch {
+		case named:
+			return nil
+		case system.WSL != nil:
+			reason = wslNotJudged[system.WSL.Kernel]
+		}
 		return []vulnmatch.System{{Name: kernelUnit, Installed: system.KernelVersion, NotJudged: reason}}
 	}
 	switch {
@@ -252,7 +292,6 @@ func systemsOf(sources []held.Source, system *osfingerprint.OSInfo) ([]softwarel
 	case system.Kernels.NotRead != "":
 		return systems, notJudged("the installed packages were not read: " + system.Kernels.NotRead)
 	}
-	manager := sources[0].Manager()
 	for _, e := range system.Kernels.Installed {
 		if e.Manager == manager {
 			systems = append(systems, e)
@@ -271,6 +310,16 @@ func systemsOf(sources []held.Source, system *osfingerprint.OSInfo) ([]softwarel
 // kernelUnit names a Linux host's running kernel that is no unit the records
 // name, which a match states as not judged.
 const kernelUnit = "Linux kernel"
+
+// wslNotJudged is why the kernel of a host under WSL is not judged, by the
+// kernel its fingerprint states: a custom kernel's release does not say what
+// it was built from, WSL 1 runs none, and Microsoft's own is judged by the
+// kernel's own records, where a match reads them.
+var wslNotJudged = map[string]string{
+	osfingerprint.WSLKernelCustom:    "it is a custom kernel, whose release does not state the kernel source it was built from",
+	osfingerprint.WSLKernelNone:      "WSL 1 runs no Linux kernel",
+	osfingerprint.WSLKernelMicrosoft: "no dataset of this match names Microsoft's WSL 2 kernel",
+}
 
 // readAlso reads source, a dataset matched against beside the first, and
 // gives its records to matcher only once it was read whole, so a dataset

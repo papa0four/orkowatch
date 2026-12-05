@@ -93,14 +93,21 @@ func Known() []dataset.Dataset {
 // of: OSV's for each distribution it covers, then Freexian's Extended LTS
 // tracker beside Debian's for a release past Debian's LTS, Fedora's updates
 // and then its tracking bugs, Microsoft's Security Update Guide on Windows,
-// and VuXML on FreeBSD. Each is a Source, so a dataset that
+// and VuXML on FreeBSD, and last the Linux kernel's own, which names a
+// kernel no package installs: a host's packages are what its match is of,
+// where a dataset covers them. Each is a Source, so a dataset that
 // does not give all of what matching reads does not build.
 func Matched() []Source {
-	var sources []Source
+	var sources, kernels []Source
 	for _, d := range osv.Datasets() {
+		if d.Manager() == softwarelist.ManagerLinuxKernel {
+			kernels = append(kernels, d)
+			continue
+		}
 		sources = append(sources, d)
 	}
-	return append(sources, elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, vuxml.Document{})
+	sources = append(sources, elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, vuxml.Document{})
+	return append(sources, kernels...)
 }
 
 // Datasets is sources as the datasets they are, for what reads or installs

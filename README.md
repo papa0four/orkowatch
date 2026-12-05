@@ -42,10 +42,13 @@ and open an issue against this doc.
   VuXML's `FreeBSD` and `FreeBSD-kernel` entries as pkg's base audit reads them,
   and on Windows the build against Microsoft's Security Update Guide, or its
   monthly CVRF documents when the guide's address is gone. Both are
-  shown in the results browser's Vulnerabilities tab. A running kernel no
-  installed package holds, as WSL's (#344), a FreeBSD version that names no
-  release and patch level, as `-STABLE`, and a jail's kernel are stated as not
-  judged. Applications installed on Windows and macOS are not matched. Windows states no hotpatch
+  shown in the results browser's Vulnerabilities tab. Under WSL 2, Microsoft's
+  kernel, which no package installs, is matched by the upstream version it is
+  built on against the Linux kernel's own CVE records, each fix stated as fixed
+  upstream. A running kernel no installed package holds, as a container's, a
+  custom kernel under WSL, WSL 1, which runs no Linux kernel, a FreeBSD version
+  that names no release and patch level, as `-STABLE`, and a jail's kernel are
+  stated as not judged. Applications installed on Windows and macOS are not matched. Windows states no hotpatch
   enrollment a program running unelevated can read, so a hotpatched host can
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
@@ -255,8 +258,12 @@ newer than the running one, the report says so under the system line and lists t
 running kernel's vulnerabilities the newer one does not have, which a restart into it
 clears (`systems[].newer_installed`). A unit of the system is stated as not judged,
 with the reason (`systems[].not_judged`), when no record names it, as Alpine's
-`linux-lts`, or when no installed package of the matched manager holds the running
-kernel, as on WSL or in a container. The System section and tab state no finding: when
+`linux-lts`, when no installed package of the matched manager holds the running
+kernel, as in a container, or, under WSL, when the kernel is a custom one, whose release
+does not state the source it was built from, when WSL 1 runs none, or when the dataset
+that names Microsoft's kernel was not read. A unit compared in another order than the
+packages states it (`systems[].version_order`), as Microsoft's WSL 2 kernel is ordered as
+kernel.org numbers its releases. The System section and tab state no finding: when
 the match found one in the system, they say where to find it.
 
 For each CVE and package:
@@ -730,6 +737,7 @@ gives for it:
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | None stated |
+| `osv-linux` | OSV's data for the Linux kernel, its own CVE records | `storage.googleapis.com` | Linux hosts that run Microsoft's WSL 2 kernel | CC-BY 4.0 |
 | `osv-opensuse-leap` | SUSE's update advisories for openSUSE Leap, as OSV records | `ftp.suse.com` | openSUSE Leap hosts | None stated |
 | `osv-opensuse-tumbleweed` | SUSE's update advisories for openSUSE Tumbleweed, as OSV records | `ftp.suse.com` | openSUSE Tumbleweed hosts | None stated |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |

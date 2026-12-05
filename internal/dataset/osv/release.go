@@ -320,6 +320,33 @@ func redHatTerms(ecosystem string) (bool, vulnrecord.Terms) {
 	return true, vulnrecord.Subscription
 }
 
+// The Linux kernel's own records, as OSV converts them from the CVE List:
+// linuxEcosystem is their ecosystem and kernelPackage the one package they
+// name. unversioned begins the records of the dump that state git commits
+// and no version, the Global Security Database's of 2021 to 2023, which no
+// version is matched against, so they are not kept. kernelHosts is the hosts
+// the dump is for, as a refusal names them.
+const (
+	linuxEcosystem = "Linux"
+	kernelPackage  = "Kernel"
+	unversioned    = "GSD-"
+	kernelHosts    = "Microsoft's WSL 2 kernel's"
+)
+
+// linuxStreamed is the note of the kernel's kept records.
+const linuxStreamed = "the Linux kernel's own CVE records, matched by the upstream version the kernel is built on: " +
+	"they state versions and not build options, so a CVE in a driver this kernel does not build is listed with the rest; " +
+	"a fix is the kernel version that holds it, which wsl --update installs once Microsoft ships a WSL kernel built on that version or later"
+
+// linuxKernel is the one release of the kernel's dump, every version of the
+// kernel, whatever the host's distribution: its fixes are kernel.org's, which
+// a host has once the builder of its kernel ships one built on them.
+func linuxKernel(string) (release, error) {
+	return release{name: linuxEcosystem, leaves: unversioned, streamed: linuxStreamed,
+		accepts:  func(eco string) bool { return eco == linuxEcosystem },
+		products: func(string) (bool, vulnrecord.Terms) { return false, vulnrecord.Upstream }}, nil
+}
+
 // exact is the release named name and no other.
 func exact(name string) release {
 	return release{name: name, accepts: func(eco string) bool { return eco == name }}

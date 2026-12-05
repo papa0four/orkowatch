@@ -531,7 +531,7 @@ func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	m := hostMatching()
 	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
 	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
-		"and the kernel or build of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, and Windows"
+		"and the kernel or build of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and WSL 2 with Microsoft's kernel"
 	if got := coverage(); got != covered {
 		t.Errorf("matching covers %q, want %q", got, covered)
 	}
@@ -1143,5 +1143,112 @@ func TestFreeBSDBaseSystemIsMatched(t *testing.T) {
 	v = m.run(context.Background(), heldIn(s, source), judged{system: host(osfingerprint.FreeBSDBase{Userland: "15.1-STABLE", KernelRunning: "15.1-STABLE", KernelInstalled: "15.1-STABLE"})})
 	if v.NotDone != "" || len(v.Systems) != 2 || v.Systems[0].NotJudged == "" || v.Systems[1].NotJudged == "" {
 		t.Errorf("a stable branch alone: %q, units %+v", v.NotDone, v.Systems)
+	}
+}
+
+// wslSystem is a system under WSL whose kernel is of kind, with the upstream
+// version a kernel of Microsoft's states.
+func wslSystem(platform, release, kind, upstream string) *osfingerprint.OSInfo {
+	return &osfingerprint.OSInfo{OS: "linux", Platform: platform, PlatformVersion: "22.04", KernelVersion: release,
+		Kernels: &osfingerprint.Kernels{}, WSL: &osfingerprint.WSL{Kernel: kind, Upstream: upstream}}
+}
+
+// A host's packages are what its match is of: under WSL the distribution's
+// dataset comes before the kernel's own, which is the only one of a
+// distribution no dataset covers, and applies to no host whose kernel is not
+// Microsoft's.
+func TestTheKernelsDatasetFollowsTheDistributions(t *testing.T) {
+	m := hostMatching()
+	ids := func(host *osfingerprint.OSInfo) []string {
+		var out []string
+		for _, s := range m.sources(host) {
+			out = append(out, s.ID())
+		}
+		return out
+	}
+	const microsoft = "6.18.58.1-microsoft-standard-WSL2"
+	for name, tt := range map[string]struct {
+		host *osfingerprint.OSInfo
+		want []string
+	}{
+		"Ubuntu, Microsoft's kernel": {wslSystem("ubuntu", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"), []string{"osv-ubuntu", "osv-linux"}},
+		"Alpine, Microsoft's kernel": {wslSystem("alpine", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"), []string{"osv-alpine", "osv-linux"}},
+		"Arch, Microsoft's kernel":   {wslSystem("arch", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"), []string{"osv-linux"}},
+		"Ubuntu, a custom kernel":    {wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""), []string{"osv-ubuntu"}},
+		"Ubuntu, WSL 1":              {wslSystem("ubuntu", "4.4.0-19041-Microsoft", osfingerprint.WSLKernelNone, ""), []string{"osv-ubuntu"}},
+	} {
+		if got := ids(tt.host); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: matched against %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
+// Under WSL the running kernel is the unit the kernel's own records name
+// where it is Microsoft's, at the upstream version it is built on, and is
+// judged; a custom kernel and WSL 1 are units not judged, each saying why,
+// as Microsoft's is in a match that reads no dataset naming it.
+func TestSystemsOfAKernelUnderWSL(t *testing.T) {
+	m := hostMatching()
+	const microsoft = "6.18.58.1-microsoft-standard-WSL2"
+	notJudged := func(kernel, reason string) []vulnmatch.System {
+		return []vulnmatch.System{{Name: "Linux kernel", Installed: kernel, NotJudged: reason}}
+	}
+	own := wslSystem("ubuntu", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58")
+	systems, unjudged := systemsOf(m.sources(own), own)
+	want := []softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerLinuxKernel, Kernel: microsoft}}
+	if !slices.Equal(systems, want) || unjudged != nil {
+		t.Errorf("Microsoft's kernel: %+v, %+v; want %+v judged", systems, unjudged, want)
+	}
+	own.Kernels = nil
+	if systems, unjudged := systemsOf(m.sources(own), own); !slices.Equal(systems, want) || unjudged != nil {
+		t.Errorf("Microsoft's kernel, no kernel packages collected: %+v, %+v; want %+v judged", systems, unjudged, want)
+	}
+	distribution := m.sources(wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""))
+	for name, tt := range map[string]struct {
+		system *osfingerprint.OSInfo
+		want   []vulnmatch.System
+	}{
+		"a custom kernel": {wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""),
+			notJudged("6.12.9-mykernel", "it is a custom kernel, whose release does not state the kernel source it was built from")},
+		"WSL 1": {wslSystem("ubuntu", "4.4.0-19041-Microsoft", osfingerprint.WSLKernelNone, ""),
+			notJudged("4.4.0-19041-Microsoft", "WSL 1 runs no Linux kernel")},
+		"Microsoft's, no dataset naming it": {wslSystem("ubuntu", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58"),
+			notJudged(microsoft, "no dataset of this match names Microsoft's WSL 2 kernel")},
+	} {
+		if systems, unjudged := systemsOf(distribution, tt.system); len(systems) != 0 || !slices.Equal(unjudged, tt.want) {
+			t.Errorf("%s: %+v, %+v; want %+v not judged", name, systems, unjudged, tt.want)
+		}
+	}
+}
+
+// A unit only a dataset that was not read judges says that dataset was not
+// read, and how to get it, where it would say no record names it; a unit of
+// the first dataset's manager, and one judged, are left as they are.
+func TestAUnitWhoseDatasetWasNotReadSaysSo(t *testing.T) {
+	kernel := testTracking{manager: softwarelist.ManagerLinuxKernel}
+	const why = "osv-linux is not held; fetch it with owatch data refresh, or install it with owatch data import"
+	units := func() []vulnmatch.System {
+		return []vulnmatch.System{
+			{Name: "Kernel", Installed: "6.18.58", Order: softwarelist.ManagerLinuxKernel, NotJudged: "no record names it"},
+			{Name: "linux", Installed: "6.1.0-1", NotJudged: "no record names it"},
+			{Name: "Kernel", Installed: "6.18.59", Order: softwarelist.ManagerLinuxKernel},
+		}
+	}
+	got := units()
+	notRead(got, kernel, dataset.Use{NotDone: why})
+	want := units()
+	want[0].NotJudged = why
+	if !slices.Equal(got, want) {
+		t.Errorf("with the kernel's dataset not read: %+v, want %+v", got, want)
+	}
+	got = units()
+	notRead(got, kernel, dataset.Use{})
+	if !slices.Equal(got, units()) {
+		t.Errorf("with the kernel's dataset read: %+v", got)
+	}
+	got = units()
+	notRead(got, testTracking{manager: softwarelist.ManagerDpkg}, dataset.Use{NotDone: why})
+	if !slices.Equal(got, units()) {
+		t.Errorf("with another dataset of the first's manager not read: %+v", got)
 	}
 }
