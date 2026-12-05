@@ -156,6 +156,11 @@ type System struct {
 	Kernel  string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
 	Running bool   `json:"running,omitempty" yaml:"running,omitempty"`
 
+	// Order is the version order the unit was compared in, when it is not
+	// the packages', as a kernel no package installs is ordered as its own
+	// versions are.
+	Order string `json:"version_order,omitempty" yaml:"version_order,omitempty"`
+
 	// Newer is the newest kernel installed beside the running one, under
 	// the same records' name and above its version, when one is.
 	Newer *NewerKernel `json:"newer_installed,omitempty" yaml:"newer_installed,omitempty"`

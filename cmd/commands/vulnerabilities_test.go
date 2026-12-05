@@ -829,20 +829,22 @@ func TestSystemTextPointsToTheMatch(t *testing.T) {
 
 // testTracking is a second source of records for Debian hosts, which tracks
 // CVE-2026-0002 against openssl's source and, when it fails, gives that one
-// record and then stops with an error; manager is the manager it names, and
-// systems the units of the host's system it names.
+// record and then stops with an error; manager is the manager it names,
+// combining how its records combine, and systems the units of the host's
+// system it names.
 type testTracking struct {
 	datasettest.Dataset
-	manager string
-	fails   bool
-	systems []softwarelist.SoftwareEntry
+	manager   string
+	combining vulnrecord.Combining
+	fails     bool
+	systems   []softwarelist.SoftwareEntry
 }
 
 func (t testTracking) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return t.systems }
 
 func (testTracking) AppliesTo(host *osfingerprint.OSInfo) bool { return host.Platform == "debian" }
 func (t testTracking) Manager() string                         { return t.manager }
-func (testTracking) Combining() vulnrecord.Combining           { return vulnrecord.FixClears }
+func (t testTracking) Combining() vulnrecord.Combining         { return t.combining }
 func (testTracking) Release(*osfingerprint.OSInfo) (string, error) {
 	return "Debian:12", nil
 }
@@ -863,8 +865,10 @@ func (t testTracking) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 // A host with more than one dataset matched against reads each into one
 // match: the first is the one the match is of, and another adds its records
 // and is named beside it, or says why it read nothing, adding none of a read
-// that failed partway; datasets of different managers are not matched
-// together; and matching reads every one of them.
+// that failed partway; a dataset of another manager is read into the match
+// and judges no unit of the first's; two of one manager that combine their
+// records differently are not matched together; and matching reads every one
+// of them.
 func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 	put := func(s store.Store, names ...string) {
 		for _, name := range names {
@@ -907,8 +911,15 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 
 	m, data, s = both(testTracking{manager: softwarelist.ManagerRPM})
 	put(s, "records", "tracking")
+	v = m.run(context.Background(), data, collected(debian, installed("3.0.11-1")))
+	if v.NotDone != "" || len(v.Also) != 1 || v.Also[0].NotDone != "" || !slices.Equal(statusesOf(v), []string{"CVE-2026-0001 fix available"}) {
+		t.Errorf("with the second of another manager: %+v, %q", v, statusesOf(v))
+	}
+
+	m, data, s = both(testTracking{manager: softwarelist.ManagerDpkg, combining: vulnrecord.AnyRange})
+	put(s, "records", "tracking")
 	if v := m.run(context.Background(), data, collected(debian, installed("3.0.11-1"))); !strings.Contains(v.NotDone, "records and tracking cannot be matched together") {
-		t.Errorf("datasets of different managers gave %+v", v)
+		t.Errorf("datasets of one manager that combine differently gave %+v", v)
 	}
 }
 

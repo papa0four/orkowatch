@@ -208,8 +208,9 @@ func TestMatchSystem(t *testing.T) {
 		t.Errorf("got %+v; want kernel-core the system alone, no package counted", v)
 	}
 
-	if _, err := New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, system, ""); err == nil {
-		t.Error("a system unit of another manager was taken")
+	unordered := []softwarelist.SoftwareEntry{{Name: "unit", Version: "1", Manager: "no manager"}}
+	if _, err := New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, unordered, ""); err == nil || !strings.Contains(err.Error(), "no version order is known for the system unit") {
+		t.Errorf("a system unit of a manager with no version order gave %v, want it refused", err)
 	}
 }
 
@@ -1707,8 +1708,8 @@ func TestNewerKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := m.unit(pairKey{name: "kernel-core", version: running.Version, system: true})
-	affected := map[unitKey]*PackageMatches{{name: "kernel-core", version: running.Version, system: true}: {Vulnerabilities: []Vulnerability{{ID: "CVE-2026-10"}}}}
+	u := m.unit(pairKey{manager: softwarelist.ManagerRPM, name: "kernel-core", version: running.Version, system: true})
+	affected := map[unitKey]*PackageMatches{{manager: softwarelist.ManagerRPM, name: "kernel-core", version: running.Version, system: true}: {Vulnerabilities: []Vulnerability{{ID: "CVE-2026-10"}}}}
 	unknown := []NotMatched{{ID: "CVE-2026-10", Package: "kernel-core", Installed: newer.Version, System: true, Reason: "the versions cannot be compared"}}
 	if got := m.newerKernel(u, affected, unknown); got == nil || len(got.Fixed) != 0 {
 		t.Errorf("a vulnerability not matched in the newer kernel is fixed by it: %+v", got)
@@ -1742,5 +1743,69 @@ func TestRecordsNameTheAdvisoriesTheyReferTo(t *testing.T) {
 	if !strings.Contains(string(data), `"references":[{"id":"SA-26:77.netlink","address":"https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc"},{"id":"SA-26:78.ktls"}]`) ||
 		strings.Count(string(data), `"references"`) != 1 {
 		t.Errorf("the JSON is %s", data)
+	}
+}
+
+// A unit of the host's system of another manager than the packages is held
+// in its own order and judged by its own manager's records alone, combined
+// as their source states: on a dpkg host, a unit ordered as apk orders
+// versions is in a range dpkg's order would put it past, a dpkg record
+// naming it judges nothing, its own records do not judge a package of its
+// name, and the view states the order it was compared in, where a unit of the
+// packages' own order states none.
+func TestMatchSystemOfAnotherOrder(t *testing.T) {
+	pkg := softwarelist.SoftwareEntry{Name: "unit", Version: "1.2_rc1", Manager: softwarelist.ManagerDpkg}
+	own := softwarelist.SoftwareEntry{Name: "linux", Version: "6.1.0-1", Manager: softwarelist.ManagerDpkg, Kernel: "6.1.0-1-amd64"}
+	other := softwarelist.SoftwareEntry{Name: "unit", Version: "1.2_rc1", Manager: softwarelist.ManagerAPK}
+	m, err := New(softwarelist.ManagerDpkg, vulnrecord.FixClears, []softwarelist.SoftwareEntry{pkg}, []softwarelist.SoftwareEntry{own, other}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1.2_rc1 is below 1.2 as apk orders versions, and above it as dpkg
+	// does; a record whose fix it has passed clears it under FixClears, the
+	// packages' way, and not under AnyRange, its own source's; and of two
+	// fixes above it, 1.2_rc2 is the lower as apk orders them, and 1.2 as
+	// dpkg does.
+	held := record("CVE-2026-1", []string{"CVE-2026-1"}, "unit", events("introduced", vulnrecord.First, "fixed", "1.2"))
+	passed := record("PASSED-1", []string{"CVE-2026-1"}, "unit", events("introduced", vulnrecord.First, "fixed", "1.2_alpha1"))
+	sooner := record("SOONER-1", []string{"CVE-2026-1"}, "unit", events("introduced", vulnrecord.First, "fixed", "1.2_rc2"))
+	from := m.From(softwarelist.ManagerAPK, vulnrecord.AnyRange)
+	alone := record("CVE-2026-2", []string{"CVE-2026-2"}, "unit", events("introduced", vulnrecord.First, "fixed", "1.2"))
+	for _, r := range []vulnrecord.Record{held, passed, sooner, alone} {
+		if err := from(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := m.Result()
+	if len(v.Packages) != 1 || !v.Packages[0].System || v.Counts.PackagesWithFix != 0 {
+		t.Fatalf("got %+v, not matched %+v, counts %+v; want the system unit alone affected", v.Packages, v.NotMatched, v.Counts)
+	}
+	fixed := map[string]string{}
+	for _, found := range v.Packages[0].Vulnerabilities {
+		fixed[found.ID] = found.Fixed
+	}
+	if fixed["CVE-2026-1"] != "1.2_rc2" || fixed["CVE-2026-2"] != "1.2" || len(fixed) != 2 {
+		t.Errorf("the unit's vulnerabilities are fixed at %v; want CVE-2026-1 at 1.2_rc2 and CVE-2026-2, which only apk's order holds it in, at 1.2", fixed)
+	}
+	if v.NotCovered != 1 {
+		t.Errorf("the package of the unit's name is covered by another manager's records: %d not covered", v.NotCovered)
+	}
+	orders := map[string]string{}
+	for _, s := range v.Systems {
+		orders[s.Name] = s.Order
+	}
+	if orders["unit"] != softwarelist.ManagerAPK || orders["linux"] != "" || len(orders) != 2 {
+		t.Errorf("the units state the orders %v, want apk for unit and none for linux", orders)
+	}
+
+	m, err = New(softwarelist.ManagerDpkg, vulnrecord.FixClears, nil, []softwarelist.SoftwareEntry{other}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Add(held); err != nil {
+		t.Fatal(err)
+	}
+	if v := m.Result(); len(v.Packages) != 0 || v.Systems[0].NotJudged == "" {
+		t.Errorf("a dpkg record judged a unit of another manager: %+v, %+v", v.Packages, v.Systems)
 	}
 }

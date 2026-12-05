@@ -192,17 +192,20 @@ func (m inventoryMatching) judgesSystem(system *osfingerprint.OSInfo) bool {
 }
 
 // recordSources are the datasets host's inventory is matched against, or the
-// view of a match that cannot be made and why: none applies to host, or they
-// name packages of different managers or combine their records differently,
-// which one matcher cannot judge together.
+// view of a match that cannot be made and why: none applies to host, or two
+// of one manager combine their records differently, which one unit cannot be
+// judged by both ways. A dataset of another manager than the first judges the
+// units of its own manager alone, as a kernel no package installs.
 func (m inventoryMatching) recordSources(host *osfingerprint.OSInfo) ([]held.Source, *vulnmatch.View) {
 	sources := m.sources(host)
 	if len(sources) == 0 {
 		return nil, notDone("", m.uncovered())
 	}
-	for _, source := range sources[1:] {
-		if source.Manager() != sources[0].Manager() || source.Combining() != sources[0].Combining() {
-			return nil, notDone(sources[0].ID(), fmt.Sprintf("%s and %s cannot be matched together: they name packages of different managers or combine their records differently", sources[0].ID(), source.ID()))
+	for at, source := range sources {
+		for _, other := range sources[:at] {
+			if source.Manager() == other.Manager() && source.Combining() != other.Combining() {
+				return nil, notDone(sources[0].ID(), fmt.Sprintf("%s and %s cannot be matched together: they name packages of one manager and combine their records differently", other.ID(), source.ID()))
+			}
 		}
 	}
 	return sources, nil
@@ -272,7 +275,8 @@ const kernelUnit = "Linux kernel"
 // readAlso reads source, a dataset matched against beside the first, and
 // gives its records to matcher only once it was read whole, so a dataset
 // that fails partway adds nothing; it returns what was read or why nothing
-// was. host picks the dataset, and its records are of system.
+// was. host picks the dataset, and its records are of system, judged against
+// the units of source's manager and combined as source states.
 func readAlso(ctx context.Context, data *held.Run, source held.Source, host, system *osfingerprint.OSInfo, matcher *vulnmatch.Matcher) dataset.Use {
 	var records []vulnrecord.Record
 	use := data.Read(ctx, source, host, func(r io.Reader) (dataset.Facts, error) {
@@ -285,8 +289,9 @@ func readAlso(ctx context.Context, data *held.Run, source held.Source, host, sys
 	if use.NotDone != "" {
 		return use
 	}
+	add := matcher.From(source.Manager(), source.Combining())
 	for _, rec := range records {
-		if err := matcher.Add(rec); err != nil {
+		if err := add(rec); err != nil {
 			return dataset.Use{Provenance: dataset.Provenance{ID: source.ID()}, NotDone: err.Error()}
 		}
 	}
