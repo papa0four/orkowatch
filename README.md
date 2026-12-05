@@ -176,7 +176,10 @@ them, and the newest above the running one as awaiting a restart. On a host APT
 manages they state each repository APT can install binary packages from, those
 whose data `apt-get update` has fetched, as `apt-get indextargets` states it
 (`system.package_repositories.listed[]`: `uri`, `suite`, `components`), that APT
-holds the data of none, or why APT could not be asked (`not_read`). On Windows 10
+holds the data of none, or why APT could not be asked (`not_read`). An address whose
+configuration writes a login in it is stated without the login, with that it holds a
+password or a user name alone (`login`) and the file and line that configure it
+(`configured_at`). On Windows 10
 version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
 is, or why it could not be read (`not_read`). On FreeBSD they state the release and
