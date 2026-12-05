@@ -10,8 +10,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"regexp"
@@ -95,16 +97,29 @@ const (
 	wslRun     = "/run/WSL"
 )
 
+// wslinfoPath is the command a host under WSL states the WSL package's
+// version with, by the path WSL installs it at, so no other program of the
+// same name runs. WSL 2.0.4 added the command and 2.2.3 the flag.
+const (
+	wslinfoPath    = "/usr/bin/wslinfo"
+	wslinfoVersion = "--wsl-version"
+)
+
 var (
 	// wslMicrosoft is the release of a kernel Microsoft builds for WSL 2,
 	// as every release of its WSL2-Linux-Kernel names one:
 	// 6.18.58.1-microsoft-standard-WSL2, the upstream stable version it is
-	// built on and Microsoft's revision of it.
-	wslMicrosoft = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+-microsoft-standard-WSL2$`)
+	// built on and Microsoft's revision of it, the four together being the
+	// release Microsoft numbers its kernel by.
+	wslMicrosoft = regexp.MustCompile(`^(([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+)-microsoft-standard-WSL2$`)
 
 	// wslTranslated is the release WSL 1 states, 4.4.0-19041-Microsoft: a
 	// fixed version and the build of Windows, and no kernel's.
 	wslTranslated = regexp.MustCompile(`^4\.4\.0-[0-9]+-Microsoft$`)
+
+	// wslPackage is a version of the WSL package: three numbers as its
+	// releases name it, 2.7.10, and four as wslinfo prints it, 3.0.5.0.
+	wslPackage = regexp.MustCompile(`^[0-9]+(\.[0-9]+){2,3}$`)
 )
 
 // licensedStatus is the LicenseStatus Windows' licensing gives a product
@@ -241,10 +256,17 @@ type (
 	// WSL is the Windows Subsystem for Linux a Linux host runs under, by the
 	// kernel it runs there, one of the WSLKernel names, and, for Microsoft's
 	// own, the upstream version it is built on, which the kernel's CVEs are
-	// published by.
+	// published by, and the release Microsoft numbers it by, which
+	// Microsoft's own CVEs of it are fixed by. Package is the version of the
+	// WSL package the host runs under, as wslinfo states it, or
+	// PackageNotRead why it was not read; a host named by a target states
+	// neither.
 	WSL struct {
-		Kernel   string `json:"kernel" yaml:"kernel"`
-		Upstream string `json:"upstream,omitempty" yaml:"upstream,omitempty"`
+		Kernel         string `json:"kernel" yaml:"kernel"`
+		Upstream       string `json:"upstream,omitempty" yaml:"upstream,omitempty"`
+		Release        string `json:"release,omitempty" yaml:"release,omitempty"`
+		Package        string `json:"package,omitempty" yaml:"package,omitempty"`
+		PackageNotRead string `json:"package_not_read,omitempty" yaml:"package_not_read,omitempty"`
 	}
 
 	// Kernels is the installed packages that install a Linux kernel, the
@@ -494,7 +516,7 @@ func WriteViewText(w io.Writer, v SystemView) error {
 		lines = append(lines, Line{key, v.AdditionalInfo[key]})
 	}
 	lines = append(lines, v.FreeBSD.Lines("Userland", "Kernel running", "Kernel installed", "Base system packages", "FreeBSD base system")...)
-	lines = append(lines, v.WSL.Lines("WSL")...)
+	lines = append(lines, v.WSL.Lines("WSL", "WSL package")...)
 	lines = append(lines, v.Repositories.Lines("Package repository", "Package repositories")...)
 	lines = append(lines, v.ESU.Lines("Extended Security Updates")...)
 	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
@@ -564,7 +586,7 @@ func (v SystemView) Host() *OSInfo {
 // handler off shows no sign, and is not told from a host that is not WSL's.
 func WSLOf(release string, exists func(path string) bool) *WSL {
 	if m := wslMicrosoft.FindStringSubmatch(release); m != nil {
-		return &WSL{Kernel: WSLKernelMicrosoft, Upstream: m[1]}
+		return &WSL{Kernel: WSLKernelMicrosoft, Upstream: m[2], Release: m[1]}
 	}
 	if wslTranslated.MatchString(release) {
 		return &WSL{Kernel: WSLKernelNone}
@@ -575,20 +597,48 @@ func WSLOf(release string, exists func(path string) bool) *WSL {
 	return nil
 }
 
-// Lines are w as a report of the system states it, on one line labeled
-// label: the version of WSL and the kernel the host runs under it; none on a
-// host that does not run under WSL.
-func (w *WSL) Lines(label string) []Line {
+// ReadPackage reads the version of the WSL package w's host runs under, run
+// giving what a fixed command printed: what wslinfo states, or why it was
+// not read, which does not fail the fingerprint. It reads nothing of a host
+// that does not run under WSL.
+func (w *WSL) ReadPackage(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error)) {
+	if w == nil {
+		return
+	}
+	printed, err := run(ctx, wslinfoPath, wslinfoVersion)
+	version := strings.TrimSpace(printed)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		w.PackageNotRead = "this WSL has no wslinfo, which WSL 2.0.4 added"
+	case err != nil || !wslPackage.MatchString(version):
+		w.PackageNotRead = "its wslinfo does not state the package's version, which WSL 2.2.3 added"
+	default:
+		w.Package = version
+	}
+}
+
+// Lines are w as a report of the system states it: on one line labeled
+// label, the version of WSL and the kernel the host runs under it, then, on
+// one labeled pkg, the version of the WSL package or why it was not read,
+// where the host states either; none on a host that does not run under WSL.
+func (w *WSL) Lines(label, pkg string) []Line {
 	if w == nil {
 		return nil
 	}
+	lines := []Line{{label, "version 2, a custom kernel"}}
 	switch w.Kernel {
 	case WSLKernelMicrosoft:
-		return []Line{{label, "version 2, Microsoft's kernel, built on Linux " + w.Upstream}}
+		lines[0].Value = "version 2, Microsoft's kernel, built on Linux " + w.Upstream
 	case WSLKernelNone:
-		return []Line{{label, "version 1, which runs no Linux kernel"}}
+		lines[0].Value = "version 1, which runs no Linux kernel"
 	}
-	return []Line{{label, "version 2, a custom kernel"}}
+	switch {
+	case w.PackageNotRead != "":
+		lines = append(lines, Line{pkg, "not read: " + w.PackageNotRead})
+	case w.Package != "":
+		lines = append(lines, Line{pkg, w.Package})
+	}
+	return lines
 }
 
 // Lines are r as a report of the system states it: each repository on a

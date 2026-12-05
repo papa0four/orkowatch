@@ -301,7 +301,7 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 		}
 		add(l.Label, l.Value)
 	}
-	for _, l := range system.WSL.Lines("wsl") {
+	for _, l := range system.WSL.Lines("wsl", "wsl package") {
 		add(l.Label, l.Value)
 	}
 	if lines := system.Repositories.Lines("package repository", "package repositories"); len(lines) > 0 {

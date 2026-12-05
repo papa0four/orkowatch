@@ -500,16 +500,21 @@ func TestSystemTabStatesARepositorysLoginWithoutShowingIt(t *testing.T) {
 	}
 }
 
-// The System tab states the WSL a host runs under as the text does, and
-// nothing on a host that is not under WSL.
+// The System tab states the WSL a host runs under and its package's version
+// as the text does, and nothing on a host that is not under WSL.
 func TestSystemTabStatesTheWSL(t *testing.T) {
 	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "ubuntu", PlatformVersion: "22.04",
-		WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58"}}
+		WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58", Release: "6.18.58.1", Package: "3.0.5.0"}}
 	if got := field(systemTab(system, nil).Records[0], "wsl"); got != "version 2, Microsoft's kernel, built on Linux 6.18.58" {
 		t.Errorf("the System tab states %q", got)
 	}
+	if got := field(systemTab(system, nil).Records[0], "wsl package"); got != "3.0.5.0" {
+		t.Errorf("the System tab states the package as %q", got)
+	}
 	system.WSL = nil
-	if got := field(systemTab(system, nil).Records[0], "wsl"); got != "" {
-		t.Errorf("with no WSL, the System tab states %q", got)
+	for _, name := range []string{"wsl", "wsl package"} {
+		if got := field(systemTab(system, nil).Records[0], name); got != "" {
+			t.Errorf("with no WSL, the System tab states %q as %q", name, got)
+		}
 	}
 }

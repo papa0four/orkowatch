@@ -188,8 +188,11 @@ licensed for, as Windows' licensing states them (`system.esu_license.licensed`),
 is, or why it could not be read (`not_read`). On a Linux host that runs under the
 Windows Subsystem for Linux they state its version and the kernel the host runs there
 (`system.wsl.kernel`: `microsoft`, Microsoft's own WSL 2 kernel, with the upstream Linux
-version it is built on as `upstream`; `custom`, any other kernel under WSL 2; or `none`,
-under WSL 1, which runs no Linux kernel). On FreeBSD they state the release and
+version it is built on as `upstream` and Microsoft's own release of it as `release`;
+`custom`, any other kernel under WSL 2; or `none`, under WSL 1, which runs no Linux
+kernel), and the version of the WSL package, as `/usr/bin/wslinfo --wsl-version` states
+it (`system.wsl.package`), or why it was not read (`package_not_read`), as on a WSL
+older than 2.2.3, which states none. On FreeBSD they state the release and
 patch level of the installed userland, the running kernel, and the installed kernel, as
 `freebsd-version` gives them (`system.freebsd_base`: `userland`, `kernel_running`,
 `kernel_installed`, and `jailed` in a jail, where the installed kernel is not seen), or

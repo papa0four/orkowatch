@@ -41,7 +41,9 @@ On a Linux host that runs under the Windows Subsystem for Linux, a WSL line
 states its version and the kernel the host runs there: under version 2,
 Microsoft's own kernel, with the upstream Linux version its name says it is
 built on, or a custom kernel, one of any other name; under version 1, none,
-since WSL 1 runs no Linux kernel.
+since WSL 1 runs no Linux kernel. A WSL package line states the version of the
+WSL package, as /usr/bin/wslinfo --wsl-version gives it, or why it was not
+read, as on a WSL older than 2.2.3, which states none.
 
 On FreeBSD, the Userland, Kernel running, and Kernel installed lines state the
 release and patch level of each, as freebsd-version gives them. The installed
