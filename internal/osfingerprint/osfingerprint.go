@@ -30,14 +30,16 @@ import (
 
 // The places of a target's parts, in the order Target writes them: an
 // operating system, a platform, a platform version, an architecture, and the
-// installation type of a Windows host, which names the product its updates
-// are published for. targetParts is the most parts a target holds.
+// kind of host it is among those of its system: the installation type of a
+// Windows host, which names the product its updates are published for, and
+// the kernel's release of a Linux host under WSL, which WSL is told by.
+// targetParts is the most parts a target holds.
 const (
 	targetOS = iota
 	targetPlatform
 	targetVersion
 	targetArchitecture
-	targetInstallation
+	targetKind
 	targetParts
 )
 
@@ -335,16 +337,20 @@ func (o *OSInfo) RunningKernel() string {
 	return o.KernelVersion
 }
 
-// Target returns o named as os/platform/version/architecture, and on Windows
-// the installation type the host states after them, with trailing empty parts
-// dropped, so that ParseTarget on another host reads back the
+// Target returns o named as os/platform/version/architecture, and after them
+// on Windows the installation type the host states and on Linux under WSL
+// the release of its kernel, with trailing empty parts dropped, so that
+// ParseTarget on another host reads back the
 // fields a dataset decides by as this host reports them. It returns the empty
 // string when o cannot be named that way: an operating system or architecture
 // a target cannot name, or a part that holds a slash.
 func (o *OSInfo) Target() string {
 	var named [targetParts]string
 	named[targetOS], named[targetPlatform], named[targetVersion] = o.OS, o.Platform, o.PlatformVersion
-	named[targetArchitecture], named[targetInstallation] = o.Architecture, o.AdditionalInfo[InstallationType]
+	named[targetArchitecture], named[targetKind] = o.Architecture, o.AdditionalInfo[InstallationType]
+	if o.OS == OSLinux && o.WSL != nil {
+		named[targetKind] = o.KernelVersion
+	}
 	parts := named[:]
 	if !slices.Contains(supportedOS, o.OS) || (o.Architecture != "" && !slices.Contains(supportedArch, o.Architecture)) ||
 		slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "/") }) {
@@ -357,25 +363,32 @@ func (o *OSInfo) Target() string {
 }
 
 // ParseTarget reads a target as Target writes it, os/platform/version/architecture
-// and on Windows the installation type, or the shorter forms that leave the
-// later parts out. The operating system and architecture are read in any
-// case. The platform, version, and installation type are kept as given, since
-// a dataset compares them with what the named host reports. Only a Windows
-// host states an installation type, so one on another system is refused.
+// and on Windows the installation type or on Linux under WSL the kernel's
+// release, or the shorter forms that leave the later parts out. The operating
+// system and architecture are read in any case. The platform, version, and
+// installation type are kept as given, since a dataset compares them with
+// what the named host reports. A Linux host named with a kernel's release is
+// one under WSL, read as WSLOf tells that release. A host of any other system
+// states neither, so a fifth part there is refused.
 func ParseTarget(value string) (*OSInfo, error) {
 	parts := strings.Split(value, "/")
 	if len(parts) < targetParts {
 		parts = append(parts, make([]string, targetParts-len(parts))...)
 	}
-	system, arch, installation := strings.ToLower(parts[targetOS]), strings.ToLower(parts[targetArchitecture]), parts[targetInstallation]
+	system, arch, kind := strings.ToLower(parts[targetOS]), strings.ToLower(parts[targetArchitecture]), parts[targetKind]
 	if len(parts) > targetParts || !slices.Contains(supportedOS, system) || (arch != "" && !slices.Contains(supportedArch, arch)) ||
-		(installation != "" && system != OSWindows) {
-		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version/architecture and on Windows the installation type, where os is one of %s and architecture one of %s",
+		(kind != "" && system != OSWindows && system != OSLinux) {
+		return nil, fmt.Errorf("%q does not name a host: give it as owatch osinfo prints Target there, os/platform/version/architecture and on Windows the installation type or on Linux under WSL the kernel's release, where os is one of %s and architecture one of %s",
 			value, strings.Join(supportedOS, ", "), strings.Join(supportedArch, ", "))
 	}
 	host := &OSInfo{OS: system, Platform: parts[targetPlatform], PlatformVersion: parts[targetVersion], Architecture: arch}
-	if installation != "" {
-		host.AdditionalInfo = map[string]string{InstallationType: installation}
+	switch {
+	case kind == "":
+	case system == OSWindows:
+		host.AdditionalInfo = map[string]string{InstallationType: kind}
+	default:
+		host.KernelVersion = kind
+		host.WSL = WSLOf(kind, func(string) bool { return true })
 	}
 	return host, nil
 }

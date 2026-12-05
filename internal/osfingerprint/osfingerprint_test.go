@@ -17,9 +17,10 @@ import (
 )
 
 // A host's target names it so that ParseTarget on another host reads back the
-// operating system, platform, version, architecture, and on Windows the
-// installation type exactly as the host reports them, in the shapes each
-// system reports them in.
+// operating system, platform, version, architecture, on Windows the
+// installation type, and on Linux under WSL the kernel and the WSL it tells,
+// exactly as the host reports them, in the shapes each system reports them
+// in. A Linux host that is not under WSL names no kernel.
 func TestTargetReadsBack(t *testing.T) {
 	for want, host := range map[string]OSInfo{
 		"linux/ubuntu/22.04":       {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"},
@@ -36,6 +37,13 @@ func TestTargetReadsBack(t *testing.T) {
 		"linux":                            {OS: "linux"},
 		"linux//6.1":                       {OS: "linux", PlatformVersion: "6.1"},
 		"linux/ubuntu//amd64":              {OS: "linux", Platform: "ubuntu", Architecture: "amd64"},
+		"linux/debian/12.15/amd64":         {OS: "linux", Platform: "debian", PlatformVersion: "12.15", Architecture: "amd64", KernelVersion: "6.1.0-57-amd64"},
+		"linux/ubuntu/22.04/amd64/6.18.58.1-microsoft-standard-WSL2": {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "amd64",
+			KernelVersion: "6.18.58.1-microsoft-standard-WSL2", WSL: &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58"}},
+		"linux/alpine/3.25.0//4.4.0-19041-Microsoft": {OS: "linux", Platform: "alpine", PlatformVersion: "3.25.0",
+			KernelVersion: "4.4.0-19041-Microsoft", WSL: &WSL{Kernel: WSLKernelNone}},
+		"linux/ubuntu/22.04/amd64/6.12.9-mykernel": {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "amd64",
+			KernelVersion: "6.12.9-mykernel", WSL: &WSL{Kernel: WSLKernelCustom}},
 	} {
 		got := host.Target()
 		if got != want {
@@ -47,6 +55,14 @@ func TestTargetReadsBack(t *testing.T) {
 			back.Architecture != host.Architecture || back.AdditionalInfo[InstallationType] != host.AdditionalInfo[InstallationType] ||
 			len(back.AdditionalInfo) > 1 {
 			t.Errorf("ParseTarget(%q) = %+v, %v, want %+v", got, back, err, host)
+			continue
+		}
+		kernel := ""
+		if host.WSL != nil {
+			kernel = host.KernelVersion
+		}
+		if back.KernelVersion != kernel || !reflect.DeepEqual(back.WSL, host.WSL) {
+			t.Errorf("ParseTarget(%q) reads the kernel %q under the WSL %+v, want %q under %+v", got, back.KernelVersion, back.WSL, kernel, host.WSL)
 		}
 	}
 }
@@ -69,7 +85,8 @@ func TestTargetRefusesWhatCannotReadBack(t *testing.T) {
 }
 
 // The operating system and architecture are read in any case; the platform
-// and version are kept as given; what names no host is refused.
+// and version are kept as given; what names no host is refused, as a fifth
+// part is on a system whose hosts state none.
 func TestParseTarget(t *testing.T) {
 	got, err := ParseTarget("Windows/Microsoft Windows 11 Home")
 	if err != nil || got.OS != "windows" || got.Platform != "Microsoft Windows 11 Home" || got.PlatformVersion != "" || got.Architecture != "" {
@@ -79,7 +96,7 @@ func TestParseTarget(t *testing.T) {
 	if err != nil || got.PlatformVersion != "10.0.26300.10075" || got.Architecture != "amd64" {
 		t.Errorf("ParseTarget gave %+v, %v", got, err)
 	}
-	for _, value := range []string{"", "plan9", "/ubuntu", "linux/ubuntu/22.04/1", "linux/ubuntu/22.04/sparc", "linux/ubuntu/22.04/amd64/1", "linux/ubuntu/22.04/amd64/Client", "windows/Microsoft Windows 11 Home/10.0.26300.10075/amd64/Client/1"} {
+	for _, value := range []string{"", "plan9", "/ubuntu", "linux/ubuntu/22.04/1", "linux/ubuntu/22.04/sparc", "linux/ubuntu/22.04/amd64/1/2", "freebsd/freebsd/14.1-release/amd64/Client", "darwin/darwin/14.5/arm64/24.1.0", "windows/Microsoft Windows 11 Home/10.0.26300.10075/amd64/Client/1"} {
 		if got, err := ParseTarget(value); err == nil {
 			t.Errorf("ParseTarget(%q) = %+v, want a refusal", value, got)
 		}

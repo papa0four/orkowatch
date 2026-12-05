@@ -1010,9 +1010,9 @@ terminal the line is rewritten in place, and anywhere else each step gets a line
 as it begins and as it ends. `import` names its check and install the same way.
 `--for` names another
 host by the `Target` line `owatch osinfo` prints there, `os/platform/version/architecture`
-and on Windows the installation type,
+and on Windows the installation type or on Linux under WSL the kernel's release,
 copied as printed and quoted when it holds a space, as on Windows. A target an
-earlier owatch printed, without the architecture or the installation type, still reads. It needs
+earlier owatch printed, without the architecture, the installation type, or the kernel's release, still reads. It needs
 `--to`. `refresh` never runs as root or from an elevated terminal, and no flag
 changes that: a host whose only account is root imports datasets fetched
 elsewhere.

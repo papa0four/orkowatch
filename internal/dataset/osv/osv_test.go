@@ -1755,6 +1755,38 @@ func TestKernelDumpAppliesToAKernelOfAStatedUpstreamVersion(t *testing.T) {
 	}
 }
 
+// A host under WSL is named to another host by a target that states its
+// kernel, so the kernel's dump applies to the host that target names, and
+// names its kernel as the host itself does, where the host's kernel is
+// Microsoft's; the same host named without its kernel, and one named with a
+// custom kernel or WSL 1's, are hosts it does not apply to.
+func TestKernelDumpAppliesToAWSLHostsTarget(t *testing.T) {
+	d := dump(t, "osv-linux")
+	named := wslHost
+	named.Architecture = "amd64"
+	target := named.Target()
+	for value, want := range map[string]bool{
+		target:                     true,
+		"linux/ubuntu/22.04/amd64": false,
+		"linux/ubuntu/22.04/amd64/6.12.9-mykernel":       false,
+		"linux/ubuntu/22.04/amd64/4.4.0-19041-Microsoft": false,
+	} {
+		host, err := osfingerprint.ParseTarget(value)
+		if err != nil {
+			t.Fatalf("%s: %v", value, err)
+		}
+		if got := d.AppliesTo(host); got != want {
+			t.Errorf("%s: applies %v, want %v", value, got, want)
+		}
+		if want && !slices.Equal(d.Systems(host), d.Systems(&named)) {
+			t.Errorf("%s: names the units %+v, want %+v", value, d.Systems(host), d.Systems(&named))
+		}
+	}
+	if !strings.HasSuffix(target, "/"+wslHost.KernelVersion) {
+		t.Errorf("the target %q does not state the kernel", target)
+	}
+}
+
 // The kernel's records are kept from its dump without those that state git
 // commits and no version, and matched by the kernel's upstream version in
 // kernel.org's order: one fixed in the next release of its series and one
