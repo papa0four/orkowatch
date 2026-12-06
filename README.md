@@ -187,7 +187,14 @@ password or a user name alone (`login`) and the file and line that configure it
 (`configured_at`). On Windows 10
 version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
-is, or why it could not be read (`not_read`). On a Linux host that runs under the
+is, or why it could not be read (`not_read`). On a Linux host that is a container Docker
+started, told by the `/.dockerenv` file at its root, they state the container
+(`system.container.runtime`: `docker`), whose running kernel is its host's and is stated
+as not judged, and, where that kernel is Ubuntu's, the build it states of itself in
+`/proc/version_signature` (`system.kernel_build`: `distribution`, the package's
+`version`, its `flavour`, and the `upstream` version it is built on), by which it is
+matched, as the unit `Ubuntu kernel`, against Ubuntu's own records of that kernel
+(`osv-ubuntu-kernel`). On a Linux host that runs under the
 Windows Subsystem for Linux they state its version and the kernel the host runs there
 (`system.wsl.kernel`: `microsoft`, Microsoft's own WSL 2 kernel, with the upstream Linux
 version it is built on as `upstream` and Microsoft's own release of it as `release`;
@@ -751,6 +758,7 @@ gives for it:
 | `osv-rocky` | OSV's data for Rocky Linux | `storage.googleapis.com` | Rocky Linux hosts | BSD |
 | `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | None stated |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
+| `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
 OSV publishes each distribution's data in one file holding every release, which
@@ -1017,8 +1025,9 @@ terminal the line is rewritten in place, and anywhere else each step gets a line
 as it begins and as it ends. `import` names its check and install the same way.
 `--for` names another
 host by the `Target` line `owatch osinfo` prints there, `os/platform/version/architecture`
-and on Windows the installation type or on Linux under WSL the kernel's release,
-copied as printed and quoted when it holds a space, as on Windows. A target an
+and on Windows the installation type, on Linux under WSL the kernel's release, or in a
+container the build its kernel states, copied as printed and quoted when it holds a
+space, as on Windows and in a container. A target an
 earlier owatch printed, without the architecture, the installation type, or the kernel's release, still reads. It needs
 `--to`. `refresh` never runs as root or from an elevated terminal, and no flag
 changes that: a host whose only account is root imports datasets fetched

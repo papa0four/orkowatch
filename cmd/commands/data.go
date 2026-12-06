@@ -104,7 +104,9 @@ state versions, and, under the Windows Subsystem for Linux, the rows of
 Microsoft's Security Update Guide that name it (msrc-wsl), with the version of
 the WSL package or of Microsoft's WSL 2 kernel that fixes each, or, when the
 guide's address is gone, the CVEs the National Vulnerability Database lists
-of it, which name no fix of the kernel; on Debian 9, 10, and 11, past Debian's LTS,
+of it, which name no fix of the kernel, and, in a container whose host's
+kernel Ubuntu built, Ubuntu's records of that kernel's one source package
+(osv-ubuntu-kernel), kept from the file Ubuntu's own are; on Debian 9, 10, and 11, past Debian's LTS,
 Freexian's Extended LTS security tracker (freexian-elts), 147 MB, which one
 asks about first, read with Debian's last source indexes of the release and
 its security suite, of which owatch keeps the release's issues alone; on Fedora the updateinfo of the host's release

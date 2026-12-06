@@ -170,7 +170,7 @@ func TestDatasets(t *testing.T) {
 	measured := map[string]int64{
 		"osv-almalinux": 7_510_140, "osv-alpine": 9_358_767, "osv-debian": 87_473_623, "osv-redhat": 29_832_553,
 		"osv-opensuse-leap": 29_027_485, "osv-opensuse-tumbleweed": 29_027_485, "osv-suse": 29_027_485,
-		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925, "osv-linux": 63_573_834,
+		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925, "osv-ubuntu-kernel": 845_016_925, "osv-linux": 63_573_834,
 	}
 	var ids []string
 	for _, d := range Datasets() {
@@ -186,7 +186,7 @@ func TestDatasets(t *testing.T) {
 			t.Errorf("%s: hosts %q, %v", d.ID(), hosts, err)
 		}
 	}
-	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu"}; !slices.Equal(ids, want) {
+	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel"}; !slices.Equal(ids, want) {
 		t.Errorf("datasets %q, want %q", ids, want)
 	}
 	// Each names the packages of its distribution's manager, as read on a

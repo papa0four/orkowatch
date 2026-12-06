@@ -301,6 +301,12 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 		}
 		add(l.Label, l.Value)
 	}
+	for _, l := range system.Container.Lines("container") {
+		add(l.Label, l.Value)
+	}
+	for _, l := range system.KernelBuild.Lines("kernel build") {
+		add(l.Label, l.Value)
+	}
 	for _, l := range system.WSL.Lines("wsl", "wsl package") {
 		add(l.Label, l.Value)
 	}

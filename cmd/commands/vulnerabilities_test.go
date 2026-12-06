@@ -658,6 +658,10 @@ func TestSystemsOfEveryKernel(t *testing.T) {
 	holding := func(installed ...softwarelist.SoftwareEntry) *osfingerprint.Kernels {
 		return &osfingerprint.Kernels{Installed: installed}
 	}
+	contained := func(system *osfingerprint.OSInfo) *osfingerprint.OSInfo {
+		system.Container = &osfingerprint.Container{Runtime: osfingerprint.ContainerDocker}
+		return system
+	}
 	notJudged := func(kernel, reason string) []vulnmatch.System {
 		return []vulnmatch.System{{Name: "Linux kernel", Installed: kernel, NotJudged: reason}}
 	}
@@ -674,6 +678,13 @@ func TestSystemsOfEveryKernel(t *testing.T) {
 			notJudged(wsl, "no installed package the inventory lists installs it")},
 		{"no kernel package at all", linux(wsl, holding()), []softwarelist.SoftwareEntry{own},
 			notJudged(wsl, "no installed package the inventory lists installs it")},
+		{"a container", contained(linux("7.0.0-44-generic", holding())), []softwarelist.SoftwareEntry{own},
+			notJudged("7.0.0-44-generic", "it is the kernel of the container's host, which no package of the container installs")},
+		{"a container, kernels beside it", contained(linux("7.0.0-44-generic", holding(beside))), []softwarelist.SoftwareEntry{own, beside},
+			notJudged("7.0.0-44-generic", "it is the kernel of the container's host, which no package of the container installs")},
+		{"a container, packages not read", contained(linux("7.0.0-44-generic", &osfingerprint.Kernels{NotRead: "dpkg-query: exit status 2"})), []softwarelist.SoftwareEntry{own},
+			notJudged("7.0.0-44-generic", "the installed packages were not read: dpkg-query: exit status 2")},
+		{"a container that installs its kernel", contained(linux("6.1.0-57-amd64", holding(running))), []softwarelist.SoftwareEntry{own, running}, nil},
 		{"another manager installs it", linux("6.1.0-57-amd64", holding(otherManager)), []softwarelist.SoftwareEntry{own},
 			notJudged("6.1.0-57-amd64", "it is installed by a package of rpm, whose versions this match does not order")},
 		{"packages not read", linux("6.1.0-57-amd64", &osfingerprint.Kernels{NotRead: "dpkg-query: exit status 2"}), []softwarelist.SoftwareEntry{own},
@@ -1262,30 +1273,85 @@ func TestSystemsOfAKernelUnderWSL(t *testing.T) {
 // read, and how to get it, where it would say no record names it; a unit of
 // the first dataset's manager, and one judged, are left as they are.
 func TestAUnitWhoseDatasetWasNotReadSaysSo(t *testing.T) {
-	kernel := testTracking{manager: softwarelist.ManagerLinuxKernel}
+	kernel := []softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerLinuxKernel}}
+	built := []softwarelist.SoftwareEntry{{Name: "Ubuntu kernel", Version: "7.0.0-44.44", Manager: softwarelist.ManagerDpkg}}
 	const why = "osv-linux is not held; fetch it with owatch data refresh, or install it with owatch data import"
 	units := func() []vulnmatch.System {
 		return []vulnmatch.System{
 			{Name: "Kernel", Installed: "6.18.58", Order: softwarelist.ManagerLinuxKernel, NotJudged: "no record names it"},
 			{Name: "linux", Installed: "6.1.0-1", NotJudged: "no record names it"},
 			{Name: "Kernel", Installed: "6.18.59", Order: softwarelist.ManagerLinuxKernel},
+			{Name: "Ubuntu kernel", Installed: "7.0.0-44.44", NotJudged: "no record names it"},
+			{Name: "Kernel", Installed: "6.18.58", NotJudged: "no record names it"},
+			{Name: "Kernel", Installed: "6.18.57", Order: softwarelist.ManagerLinuxKernel, NotJudged: "no record names it"},
 		}
 	}
-	got := units()
-	notRead(got, kernel, dataset.Use{NotDone: why})
-	want := units()
-	want[0].NotJudged = why
-	if !slices.Equal(got, want) {
-		t.Errorf("with the kernel's dataset not read: %+v, want %+v", got, want)
+	for name, tt := range map[string]struct {
+		named   []softwarelist.SoftwareEntry
+		read    dataset.Use
+		changed []int
+	}{
+		"the kernel's dataset not read":                 {kernel, dataset.Use{NotDone: why}, []int{0}},
+		"the kernel's dataset read":                     {kernel, dataset.Use{}, nil},
+		"a dataset of the packages' manager not read":   {built, dataset.Use{NotDone: why}, []int{3}},
+		"a dataset that names no unit not read":         {nil, dataset.Use{NotDone: why}, nil},
+		"a unit judged is left as it is":                {[]softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.59", Manager: softwarelist.ManagerLinuxKernel}}, dataset.Use{NotDone: why}, nil},
+		"a unit of the name at another manager's order": {[]softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerRPM}}, dataset.Use{NotDone: why}, nil},
+	} {
+		got, want := units(), units()
+		notRead(got, tt.named, softwarelist.ManagerDpkg, tt.read)
+		for _, at := range tt.changed {
+			want[at].NotJudged = why
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %+v, want %+v", name, got, want)
+		}
 	}
-	got = units()
-	notRead(got, kernel, dataset.Use{})
-	if !slices.Equal(got, units()) {
-		t.Errorf("with the kernel's dataset read: %+v", got)
+}
+
+// builtSystem is a container of platform whose host's kernel Ubuntu built.
+func builtSystem(platform, version string) *osfingerprint.OSInfo {
+	return &osfingerprint.OSInfo{OS: "linux", Platform: platform, PlatformVersion: version, KernelVersion: "7.0.0-44-generic", Kernels: &osfingerprint.Kernels{},
+		Container:   &osfingerprint.Container{Runtime: osfingerprint.ContainerDocker},
+		KernelBuild: &osfingerprint.KernelBuild{Distribution: osfingerprint.KernelUbuntu, Version: "7.0.0-44.44", Flavour: "generic", Upstream: "7.0.14"}}
+}
+
+// In a container whose host's kernel Ubuntu built, Ubuntu's records of that
+// kernel are read after the datasets of the container's own packages, of
+// whatever manager, which stay what the match is of, and alone where none
+// covers them; the kernel is their unit, judged, and no unit not judged. A
+// container whose kernel states no build has no such dataset, and its kernel
+// is stated as its host's.
+func TestTheBuiltKernelsDatasetFollowsTheContainersOwn(t *testing.T) {
+	m := hostMatching()
+	for name, tt := range map[string]struct {
+		host *osfingerprint.OSInfo
+		want []string
+	}{
+		"Debian": {builtSystem("debian", "12.15"), []string{"osv-debian", "osv-ubuntu-kernel"}},
+		"Alpine": {builtSystem("alpine", "3.20.10"), []string{"osv-alpine", "osv-ubuntu-kernel"}},
+		"Ubuntu": {builtSystem("ubuntu", "22.04"), []string{"osv-ubuntu", "osv-ubuntu-kernel"}},
+		"Fedora": {builtSystem("fedora", "44"), []string{"fedora-updates", "fedora-tracking-bugs", "osv-ubuntu-kernel"}},
+		"Arch":   {builtSystem("arch", "rolling"), []string{"osv-ubuntu-kernel"}},
+	} {
+		var got []string
+		for _, s := range m.sources(tt.host) {
+			got = append(got, s.ID())
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: matched against %q, want %q", name, got, tt.want)
+		}
+		systems, unjudged := systemsOf(m.sources(tt.host), tt.host)
+		want := []softwarelist.SoftwareEntry{{Name: "Ubuntu kernel", Version: "7.0.0-44.44", Manager: softwarelist.ManagerDpkg, Kernel: "7.0.0-44-generic"}}
+		if !slices.Equal(systems, want) || unjudged != nil {
+			t.Errorf("%s: units %+v, not judged %+v; want %+v judged", name, systems, unjudged, want)
+		}
 	}
-	got = units()
-	notRead(got, testTracking{manager: softwarelist.ManagerDpkg}, dataset.Use{NotDone: why})
-	if !slices.Equal(got, units()) {
-		t.Errorf("with another dataset of the first's manager not read: %+v", got)
+	plain := builtSystem("debian", "12.15")
+	plain.KernelBuild = nil
+	systems, unjudged := systemsOf(m.sources(plain), plain)
+	if len(m.sources(plain)) != 1 || len(systems) != 0 || len(unjudged) != 1 ||
+		unjudged[0].NotJudged != "it is the kernel of the container's host, which no package of the container installs" {
+		t.Errorf("a kernel that states no build: %+v, %+v", systems, unjudged)
 	}
 }

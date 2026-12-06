@@ -76,7 +76,7 @@ func TestKnownGive(t *testing.T) {
 			want = "matching of the host's Windows build"
 		case "msrc-wsl":
 			want = "matching of the WSL package and Microsoft's WSL 2 kernel"
-		case "osv-linux":
+		case "osv-linux", "osv-ubuntu-kernel":
 			want = "matching of the running kernel"
 		case "lifecycle":
 			want = "the support dates of the host's release"
