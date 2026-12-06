@@ -30,6 +30,13 @@ type release struct {
 	products func(ecosystem string) (bool, vulnrecord.Terms)
 	leaves   string
 	streamed string
+
+	// only, when set, is the one package of the release's records that is
+	// kept, and unit the unit of a host's system its records are given to
+	// matching as, as the records of a kernel a container's host built
+	// are those of its one source package, judged as the kernel's unit.
+	only string
+	unit string
 }
 
 // productOf is what ecosystem is of r: whether it is a product a host may

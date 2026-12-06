@@ -161,7 +161,8 @@ func (m inventoryMatching) judge(ctx context.Context, data *held.Run, host *osfi
 	}
 	v := matcher.Result()
 	for at, read := range also {
-		notRead(v.Systems, sources[at+1], read)
+		named, _ := sources[at+1].Systems(what.system)
+		notRead(v.Systems, named, first.Manager(), read)
 	}
 	v.Systems = append(v.Systems, unjudged...)
 	v.Use, v.Also = use, also
@@ -170,17 +171,21 @@ func (m inventoryMatching) judge(ctx context.Context, data *held.Run, host *osfi
 	return &v
 }
 
-// notRead states, of each of systems that only source's records judge, a
-// unit that states source's manager as the order it is compared in, which
-// one of the packages' own manager does not, that it was not judged because
-// source was not read, with what read says of why, in place of that no
-// record names it: none was read to name it.
-func notRead(systems []vulnmatch.System, source held.Source, read dataset.Use) {
+// notRead states, of each of systems a dataset that was not read names as a
+// unit of its own, one of named at its version and in its manager's order,
+// that it was not judged because that dataset was not read, with what read
+// says of why, in place of that no record names it: none was read to name
+// it. first is the manager the packages are ordered by, which a unit of that
+// manager does not state as its order.
+func notRead(systems []vulnmatch.System, named []softwarelist.SoftwareEntry, first string, read dataset.Use) {
 	if read.NotDone == "" {
 		return
 	}
 	for i := range systems {
-		if systems[i].Order == source.Manager() && systems[i].NotJudged != "" {
+		s := systems[i]
+		if s.NotJudged != "" && slices.ContainsFunc(named, func(e softwarelist.SoftwareEntry) bool {
+			return e.Name == s.Name && e.Version == s.Installed && e.Manager == cmp.Or(s.Order, first)
+		}) {
 			systems[i].NotJudged = read.NotDone
 		}
 	}

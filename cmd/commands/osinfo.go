@@ -43,8 +43,15 @@ host's kernel, which no package of its own installs, so its running kernel is
 stated as not judged, as the kernel of the container's host. Where that kernel
 is Ubuntu's, a Kernel build line states what it says of itself in
 /proc/version_signature: the version of its package, its flavour, and the
-upstream version it is built on. A container of another runtime is not told
-from a host that is none.
+upstream version it is built on. That kernel is then matched, as the unit
+Ubuntu kernel, against Ubuntu's own records of the one source package, in the
+one Ubuntu release, that its version and flavour name (osv-ubuntu-kernel),
+whatever the container's own distribution; the data's note names the release
+and the source package. A version and flavour Ubuntu's records name in no
+release, or as more than one source package, and a kernel newer than the data
+held, are stated as not judged, with why. A container whose host's kernel
+another distribution built is stated as not judged. A container of another
+runtime is not told from a host that is none.
 
 On a Linux host that runs under the Windows Subsystem for Linux, a WSL line
 states its version and the kernel the host runs there: under version 2,

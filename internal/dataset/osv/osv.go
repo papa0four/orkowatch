@@ -165,6 +165,13 @@ type Dump struct {
 	// and that kernel is the unit of the system it judges.
 	kernel bool
 
+	// built says the dump is read for the kernel a container's host runs,
+	// which the distribution it names built: the kernel states the version
+	// of its package and its flavour, and the dump's own records tell which
+	// release and source package those are of. It applies to a container of
+	// any distribution whose kernel states that it is the distribution's.
+	built string
+
 	manager  string
 	license  string
 	fetchMax int64
@@ -191,8 +198,9 @@ type Dump struct {
 	marking *dataset.Marking
 }
 
-// Datasets returns the distributions whose OSV data owatch keeps, and the
-// Linux kernel's, in name order.
+// Datasets returns the distributions whose OSV data owatch keeps, the Linux
+// kernel's, and Ubuntu's as read for the kernel of a container's host, in
+// name order.
 func Datasets() []Dump {
 	return []Dump{
 		{id: "osv-almalinux", directory: "AlmaLinux", platform: "almalinux", manager: softwarelist.ManagerRPM, license: "MIT",
@@ -228,8 +236,16 @@ func Datasets() []Dump {
 			untracked: suseUntracked + "; " + suseProducts},
 		{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
 			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu},
+		{id: "osv-ubuntu-kernel", directory: "Ubuntu", built: osfingerprint.KernelUbuntu, manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
+			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu},
 	}
 }
+
+// KernelAlone reports whether the dataset judges a kernel and none of a
+// host's packages: the kernel's own dump, and a distribution's dump read for
+// the kernel a container's host runs. A match reads such a dataset after
+// those of the host's packages, which are what the match is of.
+func (d Dump) KernelAlone() bool { return d.kernel || d.built != "" }
 
 // ID names the dataset.
 func (d Dump) ID() string { return d.id }
@@ -246,22 +262,26 @@ func (Dump) Combining() vulnrecord.Combining { return vulnrecord.FixClears }
 
 // AppliesTo reports whether host runs the distribution, as its fingerprint
 // names it, or, for the kernel's own dump, a kernel whose upstream version
-// its fingerprint states.
+// its fingerprint states, or, for a dump read for a container's host's
+// kernel, a kernel that states the distribution built it.
 func (d Dump) AppliesTo(host *osfingerprint.OSInfo) bool {
 	if host == nil || host.OS != osfingerprint.OSLinux {
 		return false
 	}
-	if d.kernel {
+	switch {
+	case d.kernel:
 		return host.WSL != nil && host.WSL.Kernel == osfingerprint.WSLKernelMicrosoft
+	case d.built != "":
+		return host.KernelBuild != nil && host.KernelBuild.Distribution == d.built
 	}
 	return host.Platform == d.platform
 }
 
 // Gives is what the records give a run: the installed packages matched
 // against the distribution's vulnerabilities, or the running kernel against
-// the kernel's own.
+// the kernel's own or its builder's.
 func (d Dump) Gives() string {
-	if d.kernel {
+	if d.KernelAlone() {
 		return "matching of the running kernel"
 	}
 	return "matching of the installed packages"
@@ -289,13 +309,18 @@ func (d Dump) Origin(*osfingerprint.OSInfo) dataset.Origin {
 // unit of the system the distribution's records name, is an installed
 // package the match takes from the inventory, as for every distribution. The
 // kernel's own dump names the kernel host runs, at the upstream version its
-// fingerprint states, which no package installs. Neither has a unit it
-// cannot judge.
+// fingerprint states, which no package installs, and a dump read for a
+// container's host's kernel names that kernel, at the version of its package
+// the kernel states. None has a unit it cannot judge.
 func (d Dump) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
-	if !d.kernel || !d.AppliesTo(host) {
-		return nil, nil
+	switch {
+	case !d.AppliesTo(host):
+	case d.kernel:
+		return []softwarelist.SoftwareEntry{{Name: kernelPackage, Version: host.WSL.Upstream, Manager: d.manager, Kernel: host.KernelVersion}}, nil
+	case d.built != "":
+		return []softwarelist.SoftwareEntry{{Name: builtUnit(d.built), Version: host.KernelBuild.Version, Manager: d.manager, Kernel: host.KernelVersion}}, nil
 	}
-	return []softwarelist.SoftwareEntry{{Name: kernelPackage, Version: host.WSL.Upstream, Manager: d.manager, Kernel: host.KernelVersion}}, nil
+	return nil, nil
 }
 
 // Release is the name of the release whose records a match of host reads,
@@ -306,10 +331,18 @@ func (d Dump) Release(host *osfingerprint.OSInfo) (string, error) {
 	return rel.name, err
 }
 
-// releaseOf is the release host runs.
+// releaseOf is the release host runs. For a dump read for a container's
+// host's kernel it is that release's name alone, which the host states: the
+// release and source package its records are of are told by the dump, as
+// builtRelease reads it, and by what was kept, as builtOf reads it.
 func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
-	if !d.AppliesTo(host) {
+	switch {
+	case !d.AppliesTo(host) && d.built != "":
+		return release{}, fmt.Errorf("%s is for containers whose host's kernel %s built", d.id, d.built)
+	case !d.AppliesTo(host):
 		return release{}, fmt.Errorf("%s is for %s hosts", d.id, cmp.Or(d.platform, kernelHosts))
+	case d.built != "":
+		return release{name: builtName(host.KernelBuild)}, nil
 	}
 	rel, err := d.release(host.PlatformVersion)
 	rel.marking, rel.binaries = d.marking, d.binaries
@@ -322,7 +355,9 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 // its publisher misnamed does not cost a release every other. A record of the
 // release that is otherwise not in that form refuses the dump, naming it, so
 // nothing is kept from a dump that would not pass whole. A dump with no record of the
-// release is refused, naming the releases it holds.
+// release is refused, naming the releases it holds. A dump read for a
+// container's host's kernel is read once before, for the release and source
+// package the kernel is of, whose records alone are then kept.
 func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
 	rel, err := d.releaseOf(host)
 	if err != nil {
@@ -332,10 +367,16 @@ func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, 
 	if d.archive != nil {
 		read = d.archive
 	}
+	var of *keptOf
+	if d.built != "" {
+		if rel, of, err = d.builtRelease(read, fetched, size, host.KernelBuild); err != nil {
+			return err
+		}
+	}
 
 	gz := gzip.NewWriter(kept)
 	enc := json.NewEncoder(gz)
-	if err := enc.Encode(header{Format: keptFormat, Release: rel.name}); err != nil {
+	if err := enc.Encode(header{Format: keptFormat, Release: rel.name, Of: of}); err != nil {
 		return err
 	}
 	tally := trailer{}
@@ -581,6 +622,9 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 	if head.Release != rel.name {
 		return dataset.Facts{}, fmt.Errorf("the records are for %s, not this host's release, %s", dataset.Printable(head.Release), rel.name)
 	}
+	if rel, err = d.keptRelease(head, rel, host); err != nil {
+		return dataset.Facts{}, err
+	}
 
 	got, read := trailer{}, reading{marked: map[string]bool{}}
 	for {
@@ -590,7 +634,7 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		}
 		if line.Records != nil {
 			read.misnamed = line.Misnamed
-			return finish(dec, stored, got, line, rel, d.noteOf(read, rel), read.published)
+			return finish(dec, stored, got, line, rel, d.noteOf(read, rel, head.Of), read.published)
 		}
 		if err := line.valid(rel); err != nil {
 			return dataset.Facts{}, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
@@ -605,6 +649,21 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 			}
 		}
 	}
+}
+
+// keptRelease is the release kept records opened by head are read as, for
+// host: rel, the release host runs, or, for the records of a kernel a
+// container's host built, the release and source package head says they are
+// of. Records of any other dataset that say they are of one source package
+// are refused.
+func (d Dump) keptRelease(head header, rel release, host *osfingerprint.OSInfo) (release, error) {
+	switch {
+	case d.built != "":
+		return d.builtOf(head.Of, host.KernelBuild)
+	case head.Of != nil:
+		return release{}, fmt.Errorf("the records say they are of one source package, which %s's are not", d.id)
+	}
+	return rel, nil
 }
 
 // reading is what Records notes of a release's kept records as it reads
@@ -655,9 +714,14 @@ func (r *reading) take(k Record, tracked string, rel release) error {
 // the advisories alone, when none is the tracker's or the distribution names
 // no tracker, how many list no binary and are matched by their source
 // package, what each word a package is marked with means, where any is, and
-// that a stream is kept beside rel's own, where one is.
-func (d Dump) noteOf(read reading, rel release) string {
+// that a stream is kept beside rel's own, where one is, after the release and
+// source package the records are of, where they are those of a kernel a
+// container's host built.
+func (d Dump) noteOf(read reading, rel release, of *keptOf) string {
 	var parts []string
+	if of != nil {
+		parts = append(parts, of.named(d.built))
+	}
 	if d.untracked != "" && (d.tracked == "" || read.tracked == 0) {
 		parts = append(parts, d.untracked)
 	}
@@ -708,10 +772,12 @@ func finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLi
 	return dataset.Facts{Date: date, NewestPublished: published, Version: rel.name, Note: note}, nil
 }
 
-// header opens kept records: the format and the release they are for.
+// header opens kept records: the format and the release they are for, and,
+// for the records of a kernel a container's host built, what they are of.
 type header struct {
-	Format  int    `json:"format"`
-	Release string `json:"release"`
+	Format  int     `json:"format"`
+	Release string  `json:"release"`
+	Of      *keptOf `json:"of,omitempty"`
 }
 
 // trailer ends kept records: how many there are, the newest time one was
