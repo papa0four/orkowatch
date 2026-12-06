@@ -263,7 +263,8 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 // when the origin has no index, its size when Stated, the most the place
 // may serve, which a fetch reads no more than, and the media type its pages
 // are asked for in, when they state one. For an origin with pages, URL is the
-// listing and Pages the addresses it named, fetched in order.
+// listing, Pages the addresses it named, fetched in order, and Otherwise the
+// second address of each page its pages state one for.
 type Source struct {
 	Origin      dataset.Origin
 	URL         string
@@ -276,10 +277,15 @@ type Source struct {
 	Limit       int64
 	Accept      string
 	Pages       []string
+	Otherwise   map[string]string
 }
 
 // Requests is how many requests fetching the source takes.
 func (s Source) Requests() int { return max(1, len(s.Pages)) }
+
+// Further is how many more requests fetching the source may take: one for
+// each page with a second address, asked when its own holds nothing.
+func (s Source) Further() int { return len(s.Otherwise) }
 
 // sumPattern is a SHA-256 written as an index must state one.
 var sumPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -542,8 +548,9 @@ func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin datase
 
 // readListing reads the listing of place, read from address, the place's own
 // or the one its lead named, from body by how, for the pages the data of d is
-// in, each held to origin, no more than it may name. The size is not stated:
-// the most its place may serve is what the pages may hold together.
+// in, no more than it may name, and the second address how states for each,
+// every address held to origin. The size is not stated: the most its place
+// may serve is what the pages may hold together.
 func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, address string, body io.Reader) (Source, error) {
 	listing, at, err := readLimited(ctx, body, how.MaxBytes, address, "listing")
 	if err != nil {
@@ -556,20 +563,41 @@ func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin data
 	case len(pages) > how.MaxPages:
 		return Source{}, lasting("the listing at %s names %d pages, more than the %d %s may take", address, len(pages), how.MaxPages, d.ID())
 	}
+	var otherwise map[string]string
 	for _, page := range pages {
-		u, err := url.Parse(page)
-		if err != nil {
-			return Source{}, lasting("the listing at %s names %q, which is not an address", address, dataset.Printable(page))
-		}
-		if err := origin.Allows(u); err != nil {
+		if err := allowed(origin, page); err != nil {
 			return Source{}, lasting("the listing at %s names a page that is refused: %w", address, err)
 		}
+		if how.Otherwise == nil {
+			continue
+		}
+		second := how.Otherwise(page)
+		if second == "" {
+			continue
+		}
+		if err := allowed(origin, second); err != nil {
+			return Source{}, lasting("the listing at %s names a page whose second address is refused: %w", address, err)
+		}
+		if otherwise == nil {
+			otherwise = make(map[string]string)
+		}
+		otherwise[page] = second
 	}
 	if how.Gate != nil {
 		pages = append([]string{how.Gate.URL}, pages...)
 	}
 	limit := place.Limit(d)
-	return Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Accept: how.Accept, Pages: pages}, nil
+	return Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Accept: how.Accept, Pages: pages, Otherwise: otherwise}, nil
+}
+
+// allowed refuses address when it is not an address or origin does not allow
+// it.
+func allowed(origin dataset.Origin, address string) error {
+	u, err := url.Parse(address)
+	if err != nil {
+		return fmt.Errorf("%q is not an address", dataset.Printable(address))
+	}
+	return origin.Allows(u)
 }
 
 // located is the source an index at place gives, held to origin: an address
@@ -775,10 +803,28 @@ func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scrat
 }
 
 // fetchPage fetches address, one of src's pages, into a page held in scratch,
-// drawing on left. A try that fails for a reason that may clear is followed
-// by one from an empty page, so a page is fetched again by itself. A page
-// that cannot be fetched has its file removed.
+// drawing on left, or from its second address when address answers that it
+// holds nothing there. A page that is at neither fails as the second does,
+// naming both.
 func (c *Client) fetchPage(ctx context.Context, src Source, address string, left *budget, scratch string) (*heldPage, error) {
+	page, err := c.fetchHeld(ctx, src, address, left, scratch)
+	second, ok := src.Otherwise[address]
+	var first *Error
+	if err == nil || !ok || !errors.As(err, &first) || !first.missing {
+		return page, err
+	}
+	page, err = c.fetchHeld(ctx, src, second, left, scratch)
+	if fe := (*Error)(nil); errors.As(err, &fe) {
+		fe.err = fmt.Errorf("%w, and %w", first.err, fe.err)
+	}
+	return page, err
+}
+
+// fetchHeld fetches address into a page held in scratch, drawing on left. A
+// try that fails for a reason that may clear is followed by one from an empty
+// page, so a page is fetched again by itself. A page that cannot be fetched
+// has its file removed.
+func (c *Client) fetchHeld(ctx context.Context, src Source, address string, left *budget, scratch string) (*heldPage, error) {
 	page := &heldPage{dir: scratch}
 	err := c.again(ctx, func() error {
 		if err := page.discard(); err != nil {

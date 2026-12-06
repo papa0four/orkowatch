@@ -901,6 +901,86 @@ func TestPagesAreKeptInTheListingsOrder(t *testing.T) {
 	}
 }
 
+// A page whose own address answers that it holds nothing is fetched from the
+// second address its pages state, kept in its place, and one at neither fails
+// as missing, naming both; a page that fails otherwise, and one with no second
+// address, fails as it does at its own. The source counts one further request
+// for each page with a second address.
+func TestAPageNotAtItsAddressIsAskedAtItsSecond(t *testing.T) {
+	second := func(page string) string { return strings.Replace(page, "/p/", "/d/", 1) }
+	for name, tt := range map[string]struct {
+		first     http.HandlerFunc
+		otherwise func(string) string
+		want      string
+		fails     []string
+		asked     bool
+	}{
+		"not found":         {first: status(http.StatusNotFound), otherwise: second, want: "one two", asked: true},
+		"gone":              {first: status(http.StatusGone), otherwise: second, want: "one two", asked: true},
+		"at neither":        {first: status(http.StatusNotFound), otherwise: func(page string) string { return strings.Replace(page, "/p/", "/none/", 1) }, fails: []string{"/p/1 answered 404", "/none/1 answered 404"}},
+		"forbidden":         {first: status(http.StatusForbidden), otherwise: second, fails: []string{"/p/1 answered 403"}},
+		"no second address": {first: status(http.StatusNotFound), fails: []string{"/p/1 answered 404"}},
+	} {
+		o := serve(t, map[string]http.HandlerFunc{
+			"/list":   send(t, "p/1 p/2", true),
+			"/p/1":    tt.first,
+			"/p/2":    send(t, "two", true),
+			"/d/1":    send(t, "one ", true),
+			"/d/2":    send(t, "never", true),
+			"/none/1": status(http.StatusNotFound),
+		})
+		d := o.paged("/list", 2)
+		d.From.Pages.Otherwise = tt.otherwise
+		src, err := o.client.Locate(context.Background(), d, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if further := map[bool]int{true: 2, false: 0}[tt.otherwise != nil]; src.Requests() != 2 || src.Further() != further {
+			t.Errorf("%s: %d requests and %d further, want 2 and %d", name, src.Requests(), src.Further(), further)
+		}
+		var got datasettest.Buffer
+		err = o.client.Fetch(context.Background(), d, src, t.TempDir(), &got)
+		switch {
+		case tt.fails == nil && (err != nil || got.String() != tt.want):
+			t.Errorf("%s: fetched %q, %v, want %q", name, got.String(), err, tt.want)
+		case tt.fails != nil && !failsNaming(err, tt.fails):
+			t.Errorf("%s: gave %v, want a failure that will not clear naming %q", name, err, tt.fails)
+		}
+		if o.asked("/d/1") != tt.asked || o.asked("/d/2") {
+			t.Errorf("%s: second addresses asked: /d/1 %v, /d/2 %v; want /d/1 %v and /d/2 never", name, o.asked("/d/1"), o.asked("/d/2"), tt.asked)
+		}
+	}
+}
+
+// failsNaming reports whether err is a fetch failure that will not clear and
+// names each of parts.
+func failsNaming(err error, parts []string) bool {
+	var fe *Error
+	if !errors.As(err, &fe) || fe.passing {
+		return false
+	}
+	for _, part := range parts {
+		if !strings.Contains(err.Error(), part) {
+			return false
+		}
+	}
+	return true
+}
+
+// A second address the origin does not allow refuses the listing before any
+// page is asked for.
+func TestASecondAddressIsHeldToTheOrigin(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{"/list": send(t, "p/1", true), "/p/1": send(t, "one", true)})
+	d := o.paged("/list", 1)
+	d.From.Pages.Otherwise = func(string) string { return "https://elsewhere.example/d/1" }
+	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "whose second address is refused: elsewhere.example is not a host") {
+		t.Errorf("a second address on another host gave %v", err)
+	}
+	if o.asked("/p/1") {
+		t.Error("a listing with a refused second address had its page asked for")
+	}
+}
+
 // Pages are asked for up to four at a time and no more: with every page held
 // until four have been asked for, four are in flight at the most. The client
 // keeps a connection for each of them.

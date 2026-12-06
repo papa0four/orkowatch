@@ -1009,8 +1009,9 @@ size at 256 KiB a second and never less than 10 minutes, and gives up on one tha
 receives nothing for a minute. A proxy named by `HTTPS_PROXY` is used, and no
 other environment variable changes where it connects. It prints each dataset's
 size and the time its download is allowed before fetching it, and the number of
-requests for a source that answers in pages, fetched up to four pages at a time, and asks
-before one larger than 100 MiB or of more than 100 requests; `--yes` skips the
+requests for a source that answers in pages, fetched up to four pages at a time, with how
+many more it may take for pages asked for at a second address when their first holds
+nothing, and asks before one larger than 100 MiB or that may take more than 100 requests; `--yes` skips the
 question. What is fetched is checked as any
 dataset is before it replaces the copy held, a download that fails because a
 server is briefly unable to answer, or that stalls, is tried three times, and a
