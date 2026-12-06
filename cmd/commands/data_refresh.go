@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -81,7 +82,8 @@ dataset whose source answers in pages, a set number of entries a request, is
 fetched up to four pages at a time and states how many requests it takes. One larger
 than 100 MiB, or that takes more than 100 requests, is asked about first;
 --yes skips the question, and is needed for such a dataset when no one is at
-the terminal. What is fetched is
+the terminal. Two datasets kept from the same file fetch it once, and the
+second is not asked about again. What is fetched is
 checked as any dataset is before it replaces the copy held. A download that
 fails because a server is briefly unable to answer, or that stalls, is tried
 three times; one that fails for another reason once. A dataset that could not
@@ -184,6 +186,8 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 // where its data was found, or why it was not; the address the download is
 // named by; its size, as its origin states it or, when the origin states
 // none, the most a fetch may read; and the time the download is allowed.
+// shares names the dataset planned before it whose download it reads, when
+// the two are fetched as one file, which the store then fetches once.
 type planned struct {
 	dataset dataset.Dataset
 	source  fetch.Source
@@ -192,6 +196,7 @@ type planned struct {
 	size    int64
 	stated  bool
 	allowed time.Duration
+	shares  string
 }
 
 // large reports whether the download is asked about before it is fetched:
@@ -222,14 +227,23 @@ func (p planned) described() string {
 
 // String is the line a refresh states the download in before it begins.
 func (p planned) String() string {
-	return fmt.Sprintf("%s: %s from %s, allowed %s", p.dataset.ID(), p.described(), p.address, p.allowed)
+	return fmt.Sprintf("%s: %s from %s, allowed %s%s", p.dataset.ID(), p.described(), p.address, p.allowed, p.shared())
 }
 
 // brief is the line without the address the data is fetched from, for the
 // results browser, where a long address would not fit beside the size. The
 // address is in owatch data refresh and owatch data status.
 func (p planned) brief() string {
-	return fmt.Sprintf("%s: %s, allowed %s", p.dataset.ID(), p.described(), p.allowed)
+	return fmt.Sprintf("%s: %s, allowed %s%s", p.dataset.ID(), p.described(), p.allowed, p.shared())
+}
+
+// shared is what a download's line says of the dataset whose download it
+// reads, and nothing for a download of its own.
+func (p planned) shared() string {
+	if p.shares == "" {
+		return ""
+	}
+	return "; the same file as " + p.shares + ", fetched once for both"
 }
 
 // refreshPlan is what a refresh for host would fetch: each dataset that
@@ -281,6 +295,9 @@ func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo) (
 			p.address, p.size = own.URL, own.Limit(w)
 		}
 		p.allowed = f.TimeLimit(p.size)
+		if at := slices.IndexFunc(plan.datasets, func(earlier planned) bool { return store.SharesDownload(earlier.dataset, w, host) }); at >= 0 {
+			p.shares = plan.datasets[at].dataset.ID()
+		}
 		plan.datasets = append(plan.datasets, p)
 	}
 	return plan, nil
@@ -346,16 +363,23 @@ func (d *dataCmd) refreshDest(ctx context.Context, to string) (store.Store, erro
 
 // choose prints the download of each of wanted, tells report how large each
 // is to be, and returns those to fetch: every one that is not large, and each
-// large one the operator agrees to, or all with yes. It returns how many large
-// ones were declined, or could not be asked about.
+// large one the operator agrees to, or all with yes. One that reads the
+// download of a dataset already chosen downloads nothing more, so it is
+// chosen with it and not asked about. It returns how many large ones were
+// declined, or could not be asked about.
 func (d *dataCmd) choose(out, prompt io.Writer, wanted []planned, yes bool, report *progress.Report) (chosen []planned, declined int, err error) {
 	ew := render.NewErrWriter(out)
 	for _, w := range wanted {
+		if !slices.ContainsFunc(chosen, func(c planned) bool { return c.dataset.ID() == w.shares }) {
+			// The dataset whose download it would read is not fetched, so
+			// it is fetched, and asked about, as its own.
+			w.shares = ""
+		}
 		report.Expect(w.dataset.ID(), w.size, w.stated)
 		ew.Printf("%s\n", render.HostText(w.String()))
 
 		switch {
-		case !w.large() || yes:
+		case !w.large() || yes || w.shares != "":
 			chosen = append(chosen, w)
 		case !d.interactive():
 			ew.Printf("%s\n", render.HostText(fmt.Sprintf("%s: not fetched: it is %s; pass --yes to fetch it", w.dataset.ID(), w.why())))

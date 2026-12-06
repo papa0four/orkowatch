@@ -538,3 +538,62 @@ func TestDataRefreshElevatedWithAMalformedFor(t *testing.T) {
 		}
 	}
 }
+
+// keptWhole is a test dataset that keeps what it fetches, so it holds what
+// it keeps and not the file.
+type keptWhole struct{ datasettest.Dataset }
+
+func (keptWhole) FetchMaxBytes() int64 { return datasettest.MaxBytes }
+
+func (keptWhole) Keep(fetched io.ReaderAt, size int64, _ *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
+	_, err := io.Copy(kept, io.NewSectionReader(fetched, 0, size))
+	return err
+}
+
+// Two datasets fetched as one file are fetched once: the second's line says
+// it is the same file as the first, and a large file agreed to for the first
+// is not asked about again. Declined for the first, the second is asked
+// about on its own, as a download of its own.
+func TestDataRefreshFetchesASharedFileOnce(t *testing.T) {
+	sharing := func(t *testing.T, interactive bool, answer string) (*dataCmd, store.Store, *served) {
+		d, s, origins := refreshing(t, interactive, answer)
+		d.known = []dataset.Dataset{
+			keptWhole{datasettest.Dataset{Name: "first", Applies: true, From: at("shared")}},
+			keptWhole{datasettest.Dataset{Name: "second", Applies: true, From: at("shared")}},
+			datasettest.Dataset{Name: "wanted", Applies: true, From: at("wanted")},
+		}
+		return d, s, origins
+	}
+	const same = "; the same file as first, fetched once for both"
+	d, s, origins := sharing(t, false, "")
+	out, err := run(d, "refresh")
+	if err != nil || !slices.Equal(origins.fetched, []string{"first", "wanted"}) || !holds(s.Root(), "first") || !holds(s.Root(), "second") || !holds(s.Root(), "wanted") {
+		t.Fatalf("printed %q, error %v, fetched %q", out, err, origins.fetched)
+	}
+	if !strings.Contains(out, "second: up to 1.0 KiB from https://data.example/shared, allowed 10m0s"+same+"\n") || strings.Count(out, "the same file as") != 1 ||
+		strings.Contains(out, "second: downloading") || !strings.Contains(out, "second: kept the records this host needs") {
+		t.Errorf("printed %q", out)
+	}
+
+	for name, tt := range map[string]struct {
+		answer  string
+		asked   int
+		fetched []string
+		held    []string
+	}{
+		"agreed to once": {"y\n", 1, []string{"first", "wanted"}, []string{"first", "second", "wanted"}},
+		"declined":       {"n\n", 2, []string{"wanted"}, []string{"wanted"}},
+	} {
+		d, s, origins := sharing(t, true, tt.answer)
+		origins.sizes["first"], origins.sizes["second"] = largeDownload+1, largeDownload+1
+		out, err := run(d, "refresh")
+		if n := strings.Count(out, "? [y/N]"); (err == nil) != (tt.asked == 1) || n != tt.asked || !slices.Equal(origins.fetched, tt.fetched) || (tt.asked == 2) == strings.Contains(out, "the same file as") {
+			t.Errorf("%s: asked %d times and fetched %q, want %d and %q; printed %q", name, n, origins.fetched, tt.asked, tt.fetched, out)
+		}
+		for _, id := range []string{"first", "second", "wanted"} {
+			if holds(s.Root(), id) != slices.Contains(tt.held, id) {
+				t.Errorf("%s: the store holds %s: %v", name, id, holds(s.Root(), id))
+			}
+		}
+	}
+}
