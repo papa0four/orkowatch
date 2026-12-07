@@ -106,7 +106,7 @@ func anyInRootGroup(ctx context.Context, names []string) (bool, error) {
 		args := append([]string{"initgroups", "--"}, batch...)
 		output, err := hostcmd.Run(ctx, account.GetentProgram, args...)
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("getent initgroups: %w", err)
 		}
 		if listsRootGroup([]byte(output)) {
 			return true, nil

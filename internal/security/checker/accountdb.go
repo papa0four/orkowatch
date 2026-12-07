@@ -10,6 +10,7 @@ package checker
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
@@ -37,16 +38,20 @@ func localAccounts() ([]userAccount, error) {
 }
 
 // nameServiceKnows asks the name service switch about a single identifier.
-// getent reports absence through its exit status, and an empty result is
-// treated the same way.
-func nameServiceKnows(ctx context.Context, kind identityKind, id uint32) bool {
+// getent reports absence through its not-found status, and an empty result
+// is treated the same way. Any other failure says nothing of the identifier,
+// so it is an error and not an absence.
+func nameServiceKnows(ctx context.Context, kind identityKind, id uint32) (bool, error) {
 	database := "passwd"
 	if kind == identityKindGroup {
 		database = "group"
 	}
 	out, err := hostcmd.Run(ctx, account.GetentProgram, database, account.FormatID(id))
-	if err != nil {
-		return false
+	if code, exited := hostcmd.ExitCode(err); exited && code == account.GetentNotFound {
+		return false, nil
 	}
-	return strings.TrimSpace(out) != ""
+	if err != nil {
+		return false, fmt.Errorf("getent %s %s: %w", database, account.FormatID(id), err)
+	}
+	return strings.TrimSpace(out) != "", nil
 }

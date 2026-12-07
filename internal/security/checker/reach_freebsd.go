@@ -227,7 +227,7 @@ func decodeACL(list []byte) ([]kernelACLEntry, error) {
 func anyInRootGroup(ctx context.Context, names []string) (bool, error) {
 	output, err := hostcmd.Run(ctx, account.GetentProgram, "group")
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("getent group: %w", err)
 	}
 	return listsRootGroupMember([]byte(output), names), nil
 }

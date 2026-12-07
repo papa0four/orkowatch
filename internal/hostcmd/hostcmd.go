@@ -39,7 +39,7 @@ func Run(ctx context.Context, path string, args ...string) (string, error) {
 		return "", err
 	}
 	out, err := cmd.Output()
-	return string(out), failure(err)
+	return string(out), failure(err, len(cmd.Env) == 0)
 }
 
 // RunProgram runs the program name, at the path Find gives it, as Run does.
@@ -71,24 +71,30 @@ func Find(name string) (string, error) {
 	return "", fmt.Errorf("hostcmd: %s is in none of %s: %w", name, strings.Join(dirs, ", "), fs.ErrNotExist)
 }
 
-// ExitCode is the status a program exited with, when err is a program's
-// exit, as some programs answer by their status.
+// ExitCode is the status a program exited with, when err is a program that
+// exited, as some programs answer by their status. A program a signal killed
+// gave no status, so its end is no answer and the caller is left its error.
 func ExitCode(err error) (int, bool) {
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if errors.As(err, &exit) && exit.Exited() {
 		return exit.ExitCode(), true
 	}
 	return 0, false
 }
 
 // failure is err with what the program printed to stderr, which exec.Cmd's
-// Output keeps.
-func failure(err error) error {
+// Output keeps. A program a signal killed that was run with no environment
+// says so, since a program that cannot run without one dies that way.
+func failure(err error, noEnvironment bool) error {
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		if why := bytes.TrimSpace(exit.Stderr); len(why) > 0 {
-			return fmt.Errorf("%w: %s", err, why)
-		}
+	if !errors.As(err, &exit) {
+		return err
+	}
+	if !exit.Exited() && noEnvironment {
+		err = fmt.Errorf("%w, run with no environment", err)
+	}
+	if why := bytes.TrimSpace(exit.Stderr); len(why) > 0 {
+		return fmt.Errorf("%w: %s", err, why)
 	}
 	return err
 }

@@ -6,6 +6,7 @@ package checker
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
@@ -28,11 +29,12 @@ func criticalPaths() []criticalPath {
 
 // nameServiceKnows asks Directory Services about a single identifier.
 // dscacheutil reports absence through empty output rather than its exit
-// status, so both conditions are treated as unresolved.
-func nameServiceKnows(ctx context.Context, kind identityKind, id uint32) bool {
+// status, so a failure says nothing of the identifier: it is an error and
+// not an absence.
+func nameServiceKnows(ctx context.Context, kind identityKind, id uint32) (bool, error) {
 	out, err := hostcmd.RunProgram(ctx, "dscacheutil", "-q", string(kind), "-a", string(kind)+"id", account.FormatID(id))
 	if err != nil {
-		return false
+		return false, fmt.Errorf("dscacheutil %s %s: %w", kind, account.FormatID(id), err)
 	}
-	return strings.TrimSpace(out) != ""
+	return strings.TrimSpace(out) != "", nil
 }

@@ -5,6 +5,7 @@
 package checker
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -42,7 +43,8 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 	}
 
 	var unread, stateUnread int
-	for _, username := range strings.Split(string(output), "\n") {
+	var unreadErr, stateErr error
+	for _, username := range strings.Split(output, "\n") {
 		username = strings.TrimSpace(username)
 		if username == "" || username[0] == '_' {
 			continue
@@ -51,6 +53,7 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 		account, err := readAccount(ctx, username)
 		if err != nil {
 			unread++
+			unreadErr = cmp.Or(unreadErr, err)
 			continue
 		}
 		account.isSystem = account.uid < minRegularUID
@@ -58,6 +61,7 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 
 		if state, err := readAccountState(ctx, username); err != nil {
 			stateUnread++
+			stateErr = cmp.Or(stateErr, err)
 		} else {
 			account.state = state
 		}
@@ -67,11 +71,11 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 
 	if unread > 0 {
 		host.warnings = append(host.warnings,
-			fmt.Sprintf("%d account records could not be read and are missing from this report", unread))
+			fmt.Sprintf("%d account records could not be read and are missing from this report: %v", unread, unreadErr))
 	}
 	if stateUnread > 0 {
 		host.warnings = append(host.warnings,
-			fmt.Sprintf("%d accounts have an unreadable authentication state; a disabled account among them is not marked", stateUnread))
+			fmt.Sprintf("%d accounts have an unreadable authentication state; a disabled account among them is not marked: %v", stateUnread, stateErr))
 	}
 
 	return host, nil
@@ -86,7 +90,7 @@ func adminMembers(ctx context.Context) (map[string]bool, error) {
 		return members, err
 	}
 
-	for _, line := range strings.Split(string(output), "\n") {
+	for _, line := range strings.Split(output, "\n") {
 		if list, ok := strings.CutPrefix(line, "users:"); ok {
 			for _, member := range strings.Fields(list) {
 				members[member] = true
@@ -105,11 +109,11 @@ func readAccount(ctx context.Context, username string) (userAccount, error) {
 	output, err := hostcmd.RunProgram(ctx, "dscl", ".", "read", "/Users/"+username,
 		"UniqueID", "PrimaryGroupID", "NFSHomeDirectory", "UserShell")
 	if err != nil {
-		return userAccount{}, err
+		return userAccount{}, fmt.Errorf("dscl . read /Users/%s: %w", username, err)
 	}
 
 	entry := userAccount{username: username}
-	for _, line := range strings.Split(string(output), "\n") {
+	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < dsclFields {
 			continue
@@ -139,9 +143,9 @@ func readAccount(ctx context.Context, username string) (userAccount, error) {
 func readAccountState(ctx context.Context, username string) (accountState, error) {
 	output, err := hostcmd.RunProgram(ctx, "dscl", ".", "read", "/Users/"+username, "AuthenticationAuthority")
 	if err != nil {
-		return accountUnknown, err
+		return accountUnknown, fmt.Errorf("dscl . read /Users/%s AuthenticationAuthority: %w", username, err)
 	}
-	if strings.Contains(string(output), "DisabledUser") {
+	if strings.Contains(output, "DisabledUser") {
 		return accountDisabled, nil
 	}
 	return accountEnabled, nil

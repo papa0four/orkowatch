@@ -24,8 +24,9 @@ const helperArg = "hostcmd-helper"
 const failedStatus = 3
 
 // TestMain runs the helper when the binary is run with helperArg: "env"
-// prints its environment, one variable to a line, and "fail" prints why on
-// stderr and exits with failedStatus.
+// prints its environment, one variable to a line, "fail" prints why on
+// stderr and exits with failedStatus, "silent" exits with it saying
+// nothing, and "kill" has the system kill it, as a signal does on Unix.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == helperArg {
 		switch os.Args[2] {
@@ -33,6 +34,15 @@ func TestMain(m *testing.M) {
 			fmt.Println(strings.Join(os.Environ(), "\n"))
 		case "fail":
 			fmt.Fprintln(os.Stderr, "  the reason it failed  ")
+			os.Exit(failedStatus)
+		case "silent":
+			os.Exit(failedStatus)
+		case "kill":
+			self, err := os.FindProcess(os.Getpid())
+			if err == nil {
+				err = self.Kill()
+			}
+			fmt.Fprintln(os.Stderr, "not killed:", err)
 			os.Exit(failedStatus)
 		}
 		return
@@ -96,12 +106,26 @@ func TestRunRefusesARelativePath(t *testing.T) {
 // returned as it is, and no error is none.
 func TestFailureKeepsWhatHasNoReason(t *testing.T) {
 	plain := errors.New("not started")
-	silent := &exec.ExitError{}
+	_, silent := helperCommand(t, "silent").Output()
+	var exit *exec.ExitError
+	if !errors.As(silent, &exit) {
+		t.Fatalf("the silent helper ended with %v", silent)
+	}
 	for _, err := range []error{nil, plain, silent} {
-		if got := failure(err); got != err {
+		if got := failure(err, true); got != err {
 			t.Errorf("failure(%v) is %v", err, got)
 		}
 	}
+}
+
+// helperCommand is the helper, run with mode as Command gives it.
+func helperCommand(t *testing.T, mode string) *exec.Cmd {
+	t.Helper()
+	cmd, err := Command(context.Background(), helper(t), helperArg, mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cmd
 }
 
 // A program named alone runs from the system's directories, as Find finds
