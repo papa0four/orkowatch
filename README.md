@@ -209,7 +209,10 @@ patch level of the installed userland, the running kernel, and the installed ker
 why they could not be read (`not_read`); on a host whose base system is installed as
 packages, how many (`packages`, each listed in the browser and in JSON and YAML), or
 why the inventory could not be read (`packages_not_read`). `owatch software` does not
-list those packages. They close System
+list those packages. On macOS they state the release and its build as `/usr/bin/sw_vers`
+gives them (`system.platform_version` and `additional_info.BuildVersion`), run by that
+path with no environment, so neither `PATH` nor a variable set where owatch runs changes
+what is read; where either cannot be read, the fingerprint fails and says why. They close System
 with the support of the host's release (`system.support`): the release, then each phase
 of its support under the product's own name for it (`phases[].name`), which end it is
 where it is one of the three every release is dated by (`of`: `active`, `security`, the end

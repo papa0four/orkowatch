@@ -71,6 +71,11 @@ whose base system is installed as packages, a Base system packages line counts
 them, and the results browser and the JSON and YAML reports list each; owatch
 software does not list them.
 
+On macOS, the Version and BuildVersion lines state the release and its build
+as /usr/bin/sw_vers gives them, run by that path with no environment, so
+neither PATH nor a variable set where owatch runs changes what is read. Where
+either cannot be read, the fingerprint fails and says why.
+
 The system's lines close with the support of its release, from endoflife.date's
 record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,
 Red Hat Enterprise Linux, and Ubuntu, the distribution's own record

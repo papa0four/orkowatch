@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -149,7 +150,7 @@ func (f *UnixFirewallChecker) reportTool(ctx context.Context, tool firewallTool,
 	output, err := exec.CommandContext(ctx, tool.stateArgs[0], tool.stateArgs[1:]...).Output() // #nosec G204 -- command and arguments are hardcoded literals in each platform's firewallTools
 	if err != nil {
 		return inconclusiveTool(r, tool, finding.ResultError,
-			fmt.Sprintf("%s is installed but its state could not be determined: %v", tool.name, execError(err)))
+			fmt.Sprintf("%s is installed but its state could not be determined: %v", tool.name, hostcmd.Failure(err)))
 	}
 
 	switch state := tool.parseState(output); state {
@@ -162,7 +163,7 @@ func (f *UnixFirewallChecker) reportTool(ctx context.Context, tool firewallTool,
 		switch {
 		case err != nil:
 			return inconclusiveTool(r, tool, finding.ResultError,
-				fmt.Sprintf("%s is enabled but its rules could not be listed: %v", tool.name, execError(err)))
+				fmt.Sprintf("%s is enabled but its rules could not be listed: %v", tool.name, hostcmd.Failure(err)))
 		case len(rules) == 0:
 			return notEnforcing(r, tool, "enabled, no rules", reach)
 		}
@@ -196,7 +197,7 @@ func reportEnforcing(r *report, tool firewallTool, rules []string, err error) {
 	r.note(finding.SymbolOK, "%s is enforcing", tool.name)
 	switch {
 	case err != nil:
-		r.note(finding.SymbolInfo, "%s rules could not be listed: %v", tool.name, execError(err))
+		r.note(finding.SymbolInfo, "%s rules could not be listed: %v", tool.name, hostcmd.Failure(err))
 	case len(rules) == 0:
 		r.note(finding.SymbolInfo, "%s reported no rules", tool.name)
 	default:

@@ -18,6 +18,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/elevation"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -128,7 +129,7 @@ func lookupGroup(ctx context.Context, getent, group string) ([]byte, error) {
 	case errors.As(err, &exit) && exit.ExitCode() == account.GetentNotFound:
 		return nil, nil
 	case err != nil:
-		return nil, fmt.Errorf("%s group %s: %w", getent, group, execError(err))
+		return nil, fmt.Errorf("%s group %s: %w", getent, group, hostcmd.Failure(err))
 	}
 	return entry, nil
 }

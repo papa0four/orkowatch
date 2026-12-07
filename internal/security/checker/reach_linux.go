@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // The access ACL extended attribute as the kernel stores it, from
@@ -106,7 +107,7 @@ func anyInRootGroup(ctx context.Context, names []string) (bool, error) {
 		args := append([]string{"initgroups", "--"}, batch...)
 		output, err := exec.CommandContext(ctx, account.GetentProgram, args...).Output() // #nosec G204 -- fixed command; account names follow "--" and reach no shell
 		if err != nil {
-			return false, execError(err)
+			return false, hostcmd.Failure(err)
 		}
 		if listsRootGroup(output) {
 			return true, nil

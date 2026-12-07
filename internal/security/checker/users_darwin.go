@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 const (
@@ -32,7 +33,7 @@ const (
 func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 	output, err := exec.CommandContext(ctx, "dscl", ".", "list", "/Users").Output()
 	if err != nil {
-		return hostAccounts{}, fmt.Errorf("failed to get macOS users: %w", execError(err))
+		return hostAccounts{}, fmt.Errorf("failed to get macOS users: %w", hostcmd.Failure(err))
 	}
 
 	host := hostAccounts{credentialsUnread: "password state is not read from Directory Services"}
@@ -83,7 +84,7 @@ func adminMembers(ctx context.Context) (map[string]bool, error) {
 
 	output, err := exec.CommandContext(ctx, "dscacheutil", "-q", "group", "-a", "name", "admin").Output()
 	if err != nil {
-		return members, execError(err)
+		return members, hostcmd.Failure(err)
 	}
 
 	for _, line := range strings.Split(string(output), "\n") {
@@ -105,7 +106,7 @@ func readAccount(ctx context.Context, username string) (userAccount, error) {
 	output, err := exec.CommandContext(ctx, "dscl", ".", "read", "/Users/"+username, // #nosec G204 -- username validated by isSafeUsername above
 		"UniqueID", "PrimaryGroupID", "NFSHomeDirectory", "UserShell").Output()
 	if err != nil {
-		return userAccount{}, execError(err)
+		return userAccount{}, hostcmd.Failure(err)
 	}
 
 	entry := userAccount{username: username}
@@ -139,7 +140,7 @@ func readAccount(ctx context.Context, username string) (userAccount, error) {
 func readAccountState(ctx context.Context, username string) (accountState, error) {
 	output, err := exec.CommandContext(ctx, "dscl", ".", "read", "/Users/"+username, "AuthenticationAuthority").Output() // #nosec G204 -- username validated by isSafeUsername in readAccount
 	if err != nil {
-		return accountUnknown, execError(err)
+		return accountUnknown, hostcmd.Failure(err)
 	}
 	if strings.Contains(string(output), "DisabledUser") {
 		return accountDisabled, nil

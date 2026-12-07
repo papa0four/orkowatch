@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/treewalk"
@@ -339,7 +340,7 @@ func (p *WindowsPermissionChecker) checkNetworkShares(ctx context.Context, r *re
 	output, err := exec.CommandContext(ctx, "net", "share").Output()
 	if err != nil {
 		r.inconclusive(finding.ResultError,
-			fmt.Sprintf("network shares could not be listed: %v", execError(err)), ruleAdminShare)
+			fmt.Sprintf("network shares could not be listed: %v", hostcmd.Failure(err)), ruleAdminShare)
 		return
 	}
 

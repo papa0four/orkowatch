@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -61,7 +62,7 @@ func (f *WindowsFirewallChecker) Check(ctx context.Context) finding.AuditResult 
 	output, err := exec.CommandContext(ctx, "netsh", "advfirewall", "show", "allprofiles", "state").Output()
 	if err != nil {
 		r.inconclusive(finding.ResultError,
-			fmt.Sprintf("Windows Firewall status could not be read: %v", execError(err)), partialRule, totalRule)
+			fmt.Sprintf("Windows Firewall status could not be read: %v", hostcmd.Failure(err)), partialRule, totalRule)
 		return r.finish()
 	}
 
@@ -102,7 +103,7 @@ func (f *WindowsFirewallChecker) Check(ctx context.Context) finding.AuditResult 
 func (f *WindowsFirewallChecker) reportRules(ctx context.Context, r *report) {
 	output, err := exec.CommandContext(ctx, "netsh", "advfirewall", "firewall", "show", "rule", "name=all", "verbose").Output()
 	if err != nil {
-		r.note(finding.SymbolError, "Error enumerating firewall rules: %v", execError(err))
+		r.note(finding.SymbolError, "Error enumerating firewall rules: %v", hostcmd.Failure(err))
 		return
 	}
 

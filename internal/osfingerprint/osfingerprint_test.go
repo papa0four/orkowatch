@@ -523,8 +523,9 @@ func fixedRun(printed map[string]string, failed string, asked *[]string) func(co
 
 // The base system is read as freebsd-version states it, as the host gave it
 // on FreeBSD 15.1 unpatched and patched before a reboot; a jail's installed
-// kernel is not asked, since a jail sees none; and a command that fails is
-// why nothing was read.
+// kernel is not asked, since a jail sees none; and a command that fails, a
+// jail state that is neither 0 nor 1, and a version printed as nothing are
+// each why nothing was read.
 func TestFreeBSDBaseOf(t *testing.T) {
 	const (
 		jailed    = "/sbin/sysctl -n security.jail.jailed"
@@ -551,11 +552,71 @@ func TestFreeBSDBaseOf(t *testing.T) {
 			FreeBSDBase{NotRead: "sysctl security.jail.jailed: exit status 1"}, 1},
 		"the installed kernel failing": {versions("0", "15.1-RELEASE", "15.1-RELEASE", "15.1-RELEASE"), installed,
 			FreeBSDBase{NotRead: "freebsd-version -k: exit status 1"}, 4},
+		"sysctl printing nothing": {versions("", "15.1-RELEASE", "15.1-RELEASE", "15.1-RELEASE"), "",
+			FreeBSDBase{NotRead: `sysctl security.jail.jailed printed "", which is neither 0 nor 1`}, 1},
+		"sysctl printing another state": {versions("2", "15.1-RELEASE", "15.1-RELEASE", "15.1-RELEASE"), "",
+			FreeBSDBase{NotRead: `sysctl security.jail.jailed printed "2", which is neither 0 nor 1`}, 1},
+		"the installed kernel printing nothing": {versions("0", "15.1-RELEASE", "15.1-RELEASE", ""), "",
+			FreeBSDBase{NotRead: "freebsd-version -k printed nothing"}, 4},
+		"the userland printing nothing": {versions("0", " ", "15.1-RELEASE", "15.1-RELEASE"), "",
+			FreeBSDBase{NotRead: "freebsd-version -u printed nothing"}, 2},
 	} {
 		var asked []string
 		got := FreeBSDBaseOf(context.Background(), fixedRun(tt.printed, tt.failed, &asked))
 		if got == nil || !reflect.DeepEqual(*got, tt.want) || len(asked) != tt.asked {
 			t.Errorf("%s: read %+v asking %q, want %+v", name, got, asked, tt.want)
+		}
+	}
+}
+
+// The release and build of macOS are read as sw_vers states each, by its
+// fixed path and flag, each one value on a line; a run that
+// fails, and one that prints nothing or more than one value, is an error
+// naming the command and why, and asks nothing after it.
+func TestMacOSRelease(t *testing.T) {
+	const (
+		release = "/usr/bin/sw_vers -productVersion"
+		build   = "/usr/bin/sw_vers -buildVersion"
+	)
+	for name, tt := range map[string]struct {
+		printed map[string]string
+		failed  string
+		want    string
+		asked   []string
+	}{
+		"a release":            {map[string]string{release: "26.1\n", build: "25B78\n"}, "", "", []string{release, build}},
+		"the release failing":  {map[string]string{build: "25B78\n"}, release, "osfingerprint: /usr/bin/sw_vers -productVersion: exit status 1", []string{release}},
+		"the build failing":    {map[string]string{release: "26.1\n"}, build, "osfingerprint: /usr/bin/sw_vers -buildVersion: exit status 1", []string{release, build}},
+		"no release":           {map[string]string{release: "\n", build: "25B78\n"}, "", "osfingerprint: /usr/bin/sw_vers -productVersion printed nothing", []string{release}},
+		"no build":             {map[string]string{release: "26.1\n"}, "", "osfingerprint: /usr/bin/sw_vers -buildVersion printed nothing", []string{release, build}},
+		"more than a release":  {map[string]string{release: "26.1\n26.2\n", build: "25B78\n"}, "", `osfingerprint: /usr/bin/sw_vers -productVersion printed "26.1\n26.2", which is not one value`, []string{release}},
+		"a build and a remark": {map[string]string{release: "26.1\n", build: "25B78 beta\n"}, "", `osfingerprint: /usr/bin/sw_vers -buildVersion printed "25B78 beta", which is not one value`, []string{release, build}},
+	} {
+		var asked []string
+		gotRelease, gotBuild, err := macOSRelease(context.Background(), fixedRun(tt.printed, tt.failed, &asked))
+		switch {
+		case tt.want == "" && (err != nil || gotRelease != "26.1" || gotBuild != "25B78"):
+			t.Errorf("%s: read %q and %q, %v", name, gotRelease, gotBuild, err)
+		case tt.want != "" && (err == nil || err.Error() != tt.want || gotRelease != "" || gotBuild != ""):
+			t.Errorf("%s: read %q and %q, %v, want %q", name, gotRelease, gotBuild, err, tt.want)
+		}
+		if !slices.Equal(asked, tt.asked) {
+			t.Errorf("%s: asked %q, want %q", name, asked, tt.asked)
+		}
+	}
+}
+
+// A value read from the host is written so it cannot act on the terminal: a
+// reason a command gave holding an escape is written quoted, and a plain one
+// as it is.
+func TestTextLinesCannotActOnTheTerminal(t *testing.T) {
+	for _, tt := range []struct{ value, want string }{
+		{"15.1-RELEASE", "Userland: 15.1-RELEASE\n"},
+		{"exit status 1: \x1b[2Jcleared", "Userland: \"exit status 1: \\x1b[2Jcleared\"\n"},
+	} {
+		var got strings.Builder
+		if err := writeLine(&got, "Userland", tt.value); err != nil || got.String() != tt.want {
+			t.Errorf("wrote %q, %v, want %q", got.String(), err, tt.want)
 		}
 	}
 }

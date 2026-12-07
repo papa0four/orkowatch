@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shirou/gopsutil/v4/host"
 	"github.com/yusufpapurcu/wmi"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -45,6 +46,12 @@ var isWow64Process2 = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsWow64P
 type values interface {
 	GetStringValue(name string) (string, uint32, error)
 	GetIntegerValue(name string) (uint64, uint32, error)
+}
+
+// platformInformation is the host's platform, family, and version as
+// gopsutil reads them from the system's own calls and registry.
+func platformInformation() (platform, family, version string, err error) {
+	return host.PlatformInformation()
 }
 
 // platformDetails reads the host's machine, the Windows version to its update

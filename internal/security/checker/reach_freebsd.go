@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // What pathconf(2) is asked and what __acl_get_file returns, from
@@ -227,7 +228,7 @@ func decodeACL(list []byte) ([]kernelACLEntry, error) {
 func anyInRootGroup(ctx context.Context, names []string) (bool, error) {
 	output, err := exec.CommandContext(ctx, account.GetentProgram, "group").Output() // #nosec G204 -- the program is the fixed path account.GetentProgram and the argument a literal
 	if err != nil {
-		return false, execError(err)
+		return false, hostcmd.Failure(err)
 	}
 	return listsRootGroupMember(output, names), nil
 }
