@@ -265,3 +265,38 @@ func TestWSLOrdersMicrosoftsReleases(t *testing.T) {
 		t.Errorf("the kernel's order names its refusal %d, %v", order, err)
 	}
 }
+
+// A version of macOS is ordered as Apple numbers its releases, in one to
+// three numbers, as its releases page writes 27, 15.8, and 15.8.3; a number
+// left out is zero, and anything else is refused, as a fourth number, a
+// build, and the letter of a Background Security Improvement. A kernel's
+// four numbers are still ordered by its own order.
+func TestMacOSOrdersApplesReleases(t *testing.T) {
+	for _, same := range [][2]string{{"26", "26.0"}, {"26", "26.0.0"}, {"15.8", "15.8.0"}, {"15.8.3", "15.8.3"}} {
+		if order, err := MacOS(same[0], same[1]); err != nil || order != 0 {
+			t.Errorf("%q and %q are ordered %d, %v; want the same", same[0], same[1], order, err)
+		}
+	}
+	for _, rising := range [][2]string{{"15.8.1", "15.8.3"}, {"15.8.3", "15.9"}, {"15.8.3", "26"}, {"26.7.3", "27.2.1"}, {"12.7.3", "12.7.10"}, {"15.8", "15.8.1"}} {
+		if order, err := MacOS(rising[0], rising[1]); err != nil || order >= 0 {
+			t.Errorf("%q against %q is ordered %d, %v; want below", rising[0], rising[1], order, err)
+		}
+		if order, err := MacOS(rising[1], rising[0]); err != nil || order <= 0 {
+			t.Errorf("%q against %q is ordered %d, %v; want above", rising[1], rising[0], order, err)
+		}
+	}
+	for _, version := range []string{"", "15.8.3.1", "24H241", "26.3.1 (a)", "26.3.1a", "10.16-compat", "15..3", "15.8.", "v15.8.3"} {
+		if order, err := MacOS(version, "15.8.3"); err == nil || !strings.Contains(err.Error(), "macos: ") {
+			t.Errorf("%q was ordered %d, %v", version, order, err)
+		}
+	}
+	if order, err := MacOS("15.8.3.1", "15.8.3"); err == nil || !strings.Contains(err.Error(), "it is more than 3 numbers") {
+		t.Errorf("a fourth number gave %d, %v", order, err)
+	}
+	if order, err := LinuxKernel("6.18.58.1", "6.18.58"); err != nil || order <= 0 {
+		t.Errorf("a kernel's four numbers are ordered %d, %v", order, err)
+	}
+	if compare, ok := For("macos"); !ok || compare == nil {
+		t.Error("no order is known for macos")
+	}
+}

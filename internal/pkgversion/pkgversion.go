@@ -28,8 +28,9 @@ import (
 type Compare func(a, b string) (int, error)
 
 // orders are the version orders of the package managers whose versions owatch
-// compares, of Windows builds, of the Linux kernel's own releases, and of
-// Microsoft's releases of the Windows Subsystem for Linux.
+// compares, of Windows builds, of the Linux kernel's own releases, of
+// Microsoft's releases of the Windows Subsystem for Linux, and of Apple's
+// releases of macOS.
 var orders = map[string]Compare{
 	softwarelist.ManagerDpkg:    Dpkg,
 	softwarelist.ManagerRPM:     RPM,
@@ -39,6 +40,7 @@ var orders = map[string]Compare{
 
 	softwarelist.ManagerLinuxKernel: LinuxKernel,
 	softwarelist.ManagerWSL:         WSL,
+	softwarelist.ManagerMacOS:       MacOS,
 }
 
 // For is the version order of manager's packages, and false for a manager
@@ -101,25 +103,22 @@ func dotted(scheme, version string, numbers []uint64, every bool, count string) 
 	return nil
 }
 
-// releaseParts is the most numbers a release ordered by releases is written
-// with.
-const releaseParts = 4
-
-// releases orders two versions of scheme written as one to four numbers
+// releases orders two versions of scheme written as one to most numbers
 // joined by dots, the first that differs deciding. A number a version leaves
 // out is zero, so 6.13 and 6.13.0 are one version. It refuses anything else.
-func releases(scheme, a, b string) (int, error) {
+func releases(scheme string, most int, a, b string) (int, error) {
 	if err := unusable(scheme, a, b); err != nil {
 		return 0, err
 	}
-	var na, nb [releaseParts]uint64
-	if err := dotted(scheme, a, na[:], false, "it is more than four numbers"); err != nil {
+	na, nb := make([]uint64, most), make([]uint64, most)
+	count := fmt.Sprintf("it is more than %d numbers", most)
+	if err := dotted(scheme, a, na, false, count); err != nil {
 		return 0, err
 	}
-	if err := dotted(scheme, b, nb[:], false, "it is more than four numbers"); err != nil {
+	if err := dotted(scheme, b, nb, false, count); err != nil {
 		return 0, err
 	}
-	return slices.Compare(na[:], nb[:]), nil
+	return slices.Compare(na, nb), nil
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
