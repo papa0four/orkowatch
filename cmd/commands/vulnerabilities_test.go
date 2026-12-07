@@ -508,6 +508,7 @@ func TestMatchingCoversItsSystems(t *testing.T) {
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}, "fedora-updates", "Fedora 44", "Fedora"},
 		{&osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}, "vuxml", "FreeBSD ports", "FreeBSD"},
 		{windows11, "msrc-windows", "10.0.26300 x64 client", "Windows"},
+		{&osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}, "apple-macos", "macOS 26", "macOS"},
 	} {
 		m := hostMatching()
 		if source := m.source(tt.host); source == nil || source.ID() != tt.id {
@@ -528,20 +529,21 @@ func TestMatchingCoversItsSystems(t *testing.T) {
 
 // A host no dataset covers has no release to match, for the reason a match
 // not made of it gives, which names what matching covers: the systems whose
-// installed software is matched, and those whose kernel or build is.
+// installed software is matched, and those whose kernel, build, or release
+// is.
 func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	m := hostMatching()
-	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
+	openbsd := &osfingerprint.OSInfo{OS: "openbsd", Platform: "openbsd", PlatformVersion: "7.8"}
 	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
-		"and the kernel or build of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
+		"and the kernel, build, or release of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, macOS, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
 	if got := coverage(); got != covered {
 		t.Errorf("matching covers %q, want %q", got, covered)
 	}
 	want := "no dataset owatch knows covers this host; matching covers " + covered
-	if _, _, err := m.release(mac); err == nil || err.Error() != want {
+	if _, _, err := m.release(openbsd); err == nil || err.Error() != want {
 		t.Errorf("the release of a host not covered: %v", err)
 	}
-	if v := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), collected(mac, nil)); v.NotDone != want {
+	if v := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), collected(openbsd, nil)); v.NotDone != want {
 		t.Errorf("the match of a host not covered: %q", v.NotDone)
 	}
 }
@@ -578,7 +580,8 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 			"and on " + render.List(coveredBuilds) + " the build, against Microsoft's Security Update Guide or its monthly CVRF documents",
 			"A kernel installed and not running is counted on one line of the text",
 			"On " + render.List(coveredBases) + " it is the base system, against VuXML's FreeBSD and FreeBSD-kernel entries as pkg's base audit reads them",
-			"macOS is not matched, and the section says so.",
+			"On " + render.List(coveredReleases) + " it is the release, at its version, as 26.1, against Apple's security releases of macOS (apple-macos)",
+			"A CVE Apple fixed only in a later major release is counted in the dataset's note and not listed",
 			"Before it collects anything, the command checks the datasets it reads",
 			"In the results browser, r refreshes the datasets the system and the packages were matched against",
 		}, "On Windows and macOS the entries are applications"},
@@ -775,7 +778,7 @@ func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
 	arch := &osfingerprint.OSInfo{OS: "linux", Platform: "arch"}
 	deb := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}
 	data := func() *held.Run { return heldIn(store.At(filepath.Join(t.TempDir(), "store"))) }
-	const noSystem = "no dataset owatch knows covers this system's kernel or build"
+	const noSystem = "no dataset owatch knows covers this system's kernel, build, or release"
 	for _, c := range []struct {
 		name   string
 		host   *osfingerprint.OSInfo
@@ -783,10 +786,9 @@ func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
 		want   string
 	}{
 		{"FreeBSD's system", freebsd, true, noSystem},
-		{"macOS's system", mac, true, noSystem},
 		{"a Linux no dataset covers, its system", arch, true, noSystem},
-		{"Windows's applications", windows11, false, "no dataset owatch knows covers the applications installed on Windows. The Windows build is judged by owatch osinfo and owatch all."},
-		{"macOS's applications", mac, false, "no dataset owatch knows covers the applications installed on macOS."},
+		{"Windows's applications", windows11, false, "no dataset owatch knows covers the applications installed on Windows. The system itself is judged by owatch osinfo and owatch all."},
+		{"macOS's applications", mac, false, "no dataset owatch knows covers the applications installed on macOS. The system itself is judged by owatch osinfo and owatch all."},
 	} {
 		m := hostMatching()
 		m.host = func() (*osfingerprint.OSInfo, error) { return c.host, nil }
@@ -812,7 +814,7 @@ func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
 		{"Debian", deb, true, true},
 		{"Windows", windows11, true, false},
 		{"FreeBSD", freebsd, false, true},
-		{"macOS", mac, false, false},
+		{"macOS", mac, true, false},
 		{"a Linux no dataset covers", arch, false, false},
 		{"a host not identified", nil, false, false},
 	} {
@@ -1035,6 +1037,57 @@ func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 	}
 	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), collected(windows11, apps)); !strings.Contains(got.NotDone, "msrc-windows is not held") {
 		t.Errorf("with the guide not held: %q", got.NotDone)
+	}
+}
+
+// macOSAdvisory is Apple's advisory of macOS Tahoe 26.2 as CSAF, fixing
+// CVE-2026-0006.
+const macOSAdvisory = `{"document":{"category":"csaf_security_advisory","title":"About the security content of macOS Tahoe 26.2",` +
+	`"tracking":{"initial_release_date":"2026-11-09T00:00:00Z","current_release_date":"2026-11-20T18:11:32Z"}},` +
+	`"product_tree":{"branches":[{"category":"vendor","name":"Apple","branches":[{"category":"product_name","name":"macOS Tahoe",` +
+	`"branches":[{"category":"product_version","name":"26.2","product":{"name":"macOS Tahoe 26.2","product_id":"APPLE-macos-26_2"}}]}]}]},` +
+	`"vulnerabilities":[{"cve":"CVE-2026-0006","product_status":{"fixed":["APPLE-macos-26_2"]}}]}`
+
+// A Mac is matched against Apple's security releases among the datasets
+// owatch knows: the match is of the host's major release, names the system at
+// its release, and finds what the release is missing under it, with none of
+// the installed applications, which no dataset covers, counted as a package;
+// the match carries the newest release the data names, and each
+// vulnerability the address of the advisory that fixes it.
+func TestMatchingJudgesTheMacOSRelease(t *testing.T) {
+	m := hostMatching()
+	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
+	releases := m.source(mac)
+	if releases == nil {
+		t.Fatal("no dataset owatch knows covers a Mac")
+	}
+	keeper, ok := releases.(dataset.Keeper)
+	if !ok {
+		t.Fatalf("%s keeps what it fetches whole", releases.ID())
+	}
+	fetched := dataset.Fetched{Data: strings.NewReader(macOSAdvisory), Size: int64(len(macOSAdvisory)), From: dataset.Place{URL: releases.Origin(mac).URL},
+		Parts: []dataset.Part{{URL: "https://support.apple.com/content/dam/edam/applecare/images/en_US/otherassets/security/149721.json", Size: int64(len(macOSAdvisory))}}}
+	var kept bytes.Buffer
+	if err := keeper.Keep(fetched, mac, &kept); err != nil {
+		t.Fatal(err)
+	}
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	datasettest.Put(t, s.Root(), releases, kept.String(), dataNow.Add(-time.Hour), nil)
+	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}
+	v := m.run(context.Background(), heldIn(s, held.Known()...), collected(mac, apps))
+	if v.NotDone != "" || v.ID != "apple-macos" || v.Version != "macOS 26.2" ||
+		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "macOS", Installed: "26.1"}}) || v.Counts.Packages != 0 || v.Applications != "macOS" {
+		t.Fatalf("the match is %+v", v)
+	}
+	if len(v.Packages) != 1 || !v.Packages[0].System || len(v.Packages[0].Vulnerabilities) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	if found := v.Packages[0].Vulnerabilities[0]; found.ID != "CVE-2026-0006" || found.Status != vulnmatch.StatusFixAvailable || found.Fixed != "26.2" ||
+		len(found.Advisories) != 1 || found.Advisories[0].Address != "https://support.apple.com/en-us/149721" {
+		t.Errorf("found %+v", found)
+	}
+	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), collected(mac, apps)); !strings.Contains(got.NotDone, "apple-macos is not held") {
+		t.Errorf("with Apple's releases not held: %q", got.NotDone)
 	}
 }
 

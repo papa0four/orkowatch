@@ -118,6 +118,7 @@ func TestAllReads(t *testing.T) {
 	}
 	ubuntu := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
 	windows := &osfingerprint.OSInfo{OS: "windows"}
+	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
 	for name, c := range map[string]struct {
 		skip []string
 		host *osfingerprint.OSInfo
@@ -125,6 +126,7 @@ func TestAllReads(t *testing.T) {
 	}{
 		"everything on ubuntu":           {nil, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
 		"everything on windows":          {nil, windows11, []string{"lifecycle", "lifecycle-vendor", "msrc-windows", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"everything on macOS":            {nil, mac, []string{"lifecycle", "lifecycle-vendor", "apple-macos", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
 		"windows, osinfo skipped":        {[]string{selection.NameOS}, windows11, []string{"kev", "lifecycle", "lifecycle-vendor"}},
 		"a host no dataset covers":       {nil, windows, []string{"lifecycle", "lifecycle-vendor", "kev", "lifecycle", "lifecycle-vendor"}},
 		"osinfo skipped":                 {[]string{selection.NameOS}, ubuntu, []string{"osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},

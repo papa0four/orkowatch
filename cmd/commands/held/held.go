@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/apple"
 	"github.com/papa0four/orkowatch/internal/dataset/elts"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
@@ -95,7 +96,7 @@ func Known() []dataset.Dataset {
 // of: OSV's for each distribution it covers, then Freexian's Extended LTS
 // tracker beside Debian's for a release past Debian's LTS, Fedora's updates
 // and then its tracking bugs, Microsoft's Security Update Guide on Windows,
-// and VuXML on FreeBSD, and last those that judge a kernel alone, the Linux
+// Apple's security releases on macOS, and VuXML on FreeBSD, and last those that judge a kernel alone, the Linux
 // kernel's own and Ubuntu's as read for the kernel of a container's host,
 // each of which names a kernel no package installs, and the guide's rows of the Windows Subsystem
 // for Linux, which name the WSL package and Microsoft's kernel: a host's
@@ -112,7 +113,7 @@ func Matched() []Source {
 		}
 		sources = append(sources, kept(d)...)
 	}
-	sources = append(append(sources, kept(elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{})...), vuxml.Document{})
+	sources = append(append(sources, kept(elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, apple.MacOS{})...), vuxml.Document{})
 	return append(append(sources, kernels...), kept(msrc.WSL{})...)
 }
 

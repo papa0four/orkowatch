@@ -450,6 +450,16 @@ Every report that reads the data states owatch's own attribution of it: "Microso
 
 Every report that reads data fetched from the documents states instead: "Microsoft Security Response Center, monthly CVRF documents, https://api.msrc.microsoft.com/cvrf/v3.0/updates".
 
+## Apple security releases
+
+What owatch reads: Apple's security releases page, https://support.apple.com/en-us/100100, which `owatch data refresh` asks for on a macOS host, or for one named with `--for`, and the advisory of each release of macOS it links to, as CSAF at https://support.apple.com/content/dam/edam/applecare/images/en_US/otherassets/security/, or as its page at https://support.apple.com/en-us/ where Apple publishes no CSAF of it, at most four requests at a time. When the releases page answers that it is gone, `owatch data refresh` reads in its place the CVEs Apple assigned as the National Vulnerability Database lists them, at https://services.nvd.nist.gov/rest/json/cves/2.0, after one request for their count, at most four requests at a time. owatch keeps facts of each vulnerability alone: its CVE identifier, its dates, its CVSS vector where NVD gives one, and each release of macOS that fixes it, with its advisory's number. owatch does not carry Apple's data; its tests carry advisories and pages written for them in Apple's forms, and no copy of Apple's.
+
+No license states the terms of Apple's data.
+
+Every report that reads the data states owatch's own attribution of it: "Apple security releases, https://support.apple.com/en-us/100100".
+
+Every report that reads data fetched from NVD states NVD's notice: "This product uses the NVD API but is not endorsed or certified by the NVD."
+
 ## OSV's data for Debian
 
 What owatch reads: OSV's records for Debian at https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip, which `owatch data refresh` fetches on a Debian host, or for one named with `--for`. OSV converts them from Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, and Debian's advisories, and owatch keeps the records of the host's release alone, as facts of each vulnerability.

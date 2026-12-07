@@ -41,7 +41,8 @@ and open an issue against this doc.
   differs, at the release and patch level `freebsd-version` gives each, against
   VuXML's `FreeBSD` and `FreeBSD-kernel` entries as pkg's base audit reads them,
   and on Windows the build against Microsoft's Security Update Guide, or its
-  monthly CVRF documents when the guide's address is gone. Both are
+  monthly CVRF documents when the guide's address is gone, and on macOS the
+  release against Apple's security releases of it. Both are
   shown in the results browser's Vulnerabilities tab. Under WSL 2, Microsoft's
   kernel, which no package installs, is matched by the upstream version it is
   built on against the Linux kernel's own CVE records, each fix stated as fixed
@@ -248,7 +249,9 @@ build.
 `owatch osinfo`, and `owatch all` when its osinfo module runs, match the system. On
 Windows the unit matched is the system at its build, as
 `10.0.26100.9974`, not a package: a build at or above the build of any ordinary
-update that fixes a CVE has the fix, in the order of the build's four numbers. The
+update that fixes a CVE has the fix, in the order of the build's four numbers. On
+macOS the unit is the system at its release, as `26.1`, judged by the first release
+of its major release that fixes each CVE. The
 applications installed on Windows and macOS are not matched: `owatch all` says so
 beside the build's match (`applications_not_matched`), and `owatch software` alone
 reads no dataset there and says no match was made.
@@ -432,7 +435,7 @@ owatch all --skip-checks firewall,users,permissions
 Before `owatch osinfo`, `owatch software`, `owatch audit`, and `owatch all` collect
 anything, they check the datasets they would read: the dataset of the host's system,
 and then the KEV catalog and the EPSS scores, for the osinfo module on a system whose
-kernel or build is matched and for the software module on a
+kernel, build, or release is matched and for the software module on a
 distribution it matches, and the KEV catalog for the audit. `owatch software` on
 Windows and macOS reads none and asks nothing. Each is judged from
 its manifest and the size of its data, without reading the data, so no dataset
@@ -739,6 +742,7 @@ gives for it:
 
 | Dataset | What it is | Fetched from | Applies to | License |
 |---|---|---|---|---|
+| `apple-macos` | Apple's security releases of macOS, each advisory read as CSAF or as its page, or, when Apple's releases page is gone, the CVEs Apple assigned as the National Vulnerability Database lists them | `support.apple.com`, `services.nvd.nist.gov` | macOS hosts | None stated |
 | `epss` | FIRST's daily Exploit Prediction Scoring System scores | `epss.empiricalsecurity.com` | Every host | None stated |
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
