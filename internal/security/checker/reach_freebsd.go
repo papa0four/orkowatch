@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"strings"
 	"unsafe"
 
@@ -226,11 +225,11 @@ func decodeACL(list []byte) ([]kernelACLEntry, error) {
 // answers with the first such group and no other, and FreeBSD's getent has
 // no initgroups database.
 func anyInRootGroup(ctx context.Context, names []string) (bool, error) {
-	output, err := exec.CommandContext(ctx, account.GetentProgram, "group").Output() // #nosec G204 -- the program is the fixed path account.GetentProgram and the argument a literal
+	output, err := hostcmd.Run(ctx, account.GetentProgram, "group")
 	if err != nil {
-		return false, hostcmd.Failure(err)
+		return false, fmt.Errorf("getent group: %w", err)
 	}
-	return listsRootGroupMember(output, names), nil
+	return listsRootGroupMember([]byte(output), names), nil
 }
 
 // listsRootGroupMember reports whether any entry of a group listing with

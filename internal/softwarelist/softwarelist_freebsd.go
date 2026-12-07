@@ -7,8 +7,9 @@ package softwarelist
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 const (
@@ -32,11 +33,11 @@ const (
 // getPlatformSoftwareList asks pkg for every installed package. On a host
 // whose base system is installed as packages, those are among them.
 func getPlatformSoftwareList(ctx context.Context) ([]SoftwareEntry, error) {
-	output, err := exec.CommandContext(ctx, "pkg", "query", "-a", pkgFormat).Output()
+	output, err := hostcmd.RunProgram(ctx, "pkg", "query", "-a", pkgFormat)
 	if err != nil {
 		return nil, fmt.Errorf("pkg query: %w", err)
 	}
-	return parsePkgQuery(string(output))
+	return parsePkgQuery(output)
 }
 
 // parsePkgQuery reads the answer. The origin is where the package was built

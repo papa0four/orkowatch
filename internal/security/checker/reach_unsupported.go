@@ -18,3 +18,8 @@ type deniedJudge struct{}
 func (deniedJudge) reach(context.Context, string, fs.FileMode, uint32, uint32) reachability {
 	return reachUnsupported
 }
+
+// failure is none, since nothing is asked.
+func (deniedJudge) failure() error {
+	return nil
+}

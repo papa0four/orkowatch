@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
+	"io/fs"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // The package managers an entry can come from, as an entry names its own,
@@ -149,14 +151,18 @@ func WriteText(w io.Writer, v SoftwareView) error {
 }
 
 // ask runs a package manager's query. It reports the manager absent when its
-// program is not on the host.
+// program is in none of the system's directories.
 func ask(ctx context.Context, program string, args ...string) (output []byte, present bool, err error) {
-	output, err = exec.CommandContext(ctx, program, args...).Output() // #nosec G204 -- fixed program and arguments
+	path, err := hostcmd.Find(program)
 	switch {
-	case errors.Is(err, exec.ErrNotFound):
+	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil
 	case err != nil:
+		return nil, false, err
+	}
+	printed, err := hostcmd.Run(ctx, path, args...)
+	if err != nil {
 		return nil, true, fmt.Errorf("%s: %w", program, err)
 	}
-	return output, true, nil
+	return []byte(printed), true, nil
 }

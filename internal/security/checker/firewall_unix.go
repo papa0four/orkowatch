@@ -6,8 +6,9 @@ package checker
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os/exec"
+	"io/fs"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -138,21 +139,26 @@ func (f *UnixFirewallChecker) Check(ctx context.Context) finding.AuditResult {
 // reach, where the host listens. An enabled filter is enforcing only when it
 // holds rules, and one whose rules cannot be listed is an error.
 func (f *UnixFirewallChecker) reportTool(ctx context.Context, tool firewallTool, reach finding.Evidence, r *report) toolOutcome {
-	if _, err := exec.LookPath(tool.stateArgs[0]); err != nil {
+	path, err := hostcmd.Find(tool.stateArgs[0])
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		concludeTool(r, tool, finding.ResultNotApplicable, tool.name+" is not installed")
 		return toolOutcome{state: firewallAbsent}
+	case err != nil:
+		return inconclusiveTool(r, tool, finding.ResultError, fmt.Sprintf("%s could not be looked for: %v", tool.name, err))
 	}
 	if tool.loaded != nil && !tool.loaded() {
 		concludeTool(r, tool, finding.ResultNotApplicable, tool.name+" is not loaded")
 		return toolOutcome{state: firewallAbsent}
 	}
 
-	output, err := exec.CommandContext(ctx, tool.stateArgs[0], tool.stateArgs[1:]...).Output() // #nosec G204 -- command and arguments are hardcoded literals in each platform's firewallTools
+	printed, err := hostcmd.Run(ctx, path, tool.stateArgs[1:]...)
 	if err != nil {
 		return inconclusiveTool(r, tool, finding.ResultError,
-			fmt.Sprintf("%s is installed but its state could not be determined: %v", tool.name, hostcmd.Failure(err)))
+			fmt.Sprintf("%s is installed but its state could not be determined: %v", tool.name, err))
 	}
 
+	output := []byte(printed)
 	switch state := tool.parseState(output); state {
 	case firewallEnforcing:
 		rules, err := f.listRules(ctx, tool, output)
@@ -163,7 +169,7 @@ func (f *UnixFirewallChecker) reportTool(ctx context.Context, tool firewallTool,
 		switch {
 		case err != nil:
 			return inconclusiveTool(r, tool, finding.ResultError,
-				fmt.Sprintf("%s is enabled but its rules could not be listed: %v", tool.name, hostcmd.Failure(err)))
+				fmt.Sprintf("%s is enabled but its rules could not be listed: %v", tool.name, err))
 		case len(rules) == 0:
 			return notEnforcing(r, tool, "enabled, no rules", reach)
 		}
@@ -181,11 +187,11 @@ func (f *UnixFirewallChecker) reportTool(ctx context.Context, tool firewallTool,
 func (f *UnixFirewallChecker) listRules(ctx context.Context, tool firewallTool, stateOutput []byte) ([]string, error) {
 	output := stateOutput
 	if len(tool.rulesArgs) > 0 {
-		listed, err := exec.CommandContext(ctx, tool.rulesArgs[0], tool.rulesArgs[1:]...).Output() // #nosec G204 -- command and arguments are hardcoded literals in each platform's firewallTools
+		listed, err := hostcmd.RunProgram(ctx, tool.rulesArgs[0], tool.rulesArgs[1:]...)
 		if err != nil {
 			return nil, err
 		}
-		output = listed
+		output = []byte(listed)
 	}
 	return tool.parseRules(output), nil
 }
@@ -197,7 +203,7 @@ func reportEnforcing(r *report, tool firewallTool, rules []string, err error) {
 	r.note(finding.SymbolOK, "%s is enforcing", tool.name)
 	switch {
 	case err != nil:
-		r.note(finding.SymbolInfo, "%s rules could not be listed: %v", tool.name, hostcmd.Failure(err))
+		r.note(finding.SymbolInfo, "%s rules could not be listed: %v", tool.name, err)
 	case len(rules) == 0:
 		r.note(finding.SymbolInfo, "%s reported no rules", tool.name)
 	default:

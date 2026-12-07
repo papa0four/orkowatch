@@ -471,6 +471,15 @@ Press ctrl+c to stop a run. Checks still running are asked to stop, whatever
 finished is reported, and the command exits with an error naming what did not
 complete.
 
+Each program a check or the inventory runs, as a firewall's own tool, `getent`,
+`sudo`, or a package manager, is run from the system's own directories, by its path
+there, with no environment, so neither `PATH` nor a variable set where owatch runs
+chooses the program or steers what it reports: on Linux `/usr/sbin`, `/usr/bin`,
+`/sbin`, and `/bin`; on FreeBSD the base system's directories and then `/usr/local`'s,
+where packages install; on macOS, OpenBSD, and NetBSD the base system's alone; on
+Windows the system folder. A program found only elsewhere, as one built by hand into
+`/usr/local` on Linux, is stated as not installed.
+
 A permissions check with no `--fperms` path reads the entire filesystem, whether
 it runs with the other checks or alone through a bare `--fperms`, so on a
 terminal `owatch` asks before starting one. Answer `y` to proceed, pass `--yes`
