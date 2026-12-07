@@ -244,7 +244,7 @@ func (d WSL) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writ
 	for _, id := range slices.Sorted(maps.Keys(held)) {
 		records = append(records, held[id])
 	}
-	return writeKept(w, head, records)
+	return dataset.WriteKept(w, head, records)
 }
 
 // wslKept is the row as owatch keeps it, with how many of its fixed

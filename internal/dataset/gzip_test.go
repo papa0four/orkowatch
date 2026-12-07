@@ -91,3 +91,34 @@ func TestGzippedErr(t *testing.T) {
 		t.Errorf("past the limit: %v", got)
 	}
 }
+
+// What WriteKept writes is one gzip member that OpenGzipped reads back whole:
+// the header, then each record, one JSON object a line, and nothing after.
+func TestWriteKeptIsReadBack(t *testing.T) {
+	type head struct {
+		Release string `json:"release"`
+		Records int    `json:"records"`
+	}
+	type record struct {
+		ID string `json:"id"`
+	}
+	var b bytes.Buffer
+	if err := WriteKept(&b, head{Release: "macOS", Records: 2}, []record{{ID: "CVE-2026-0001"}, {ID: "CVE-2026-0002"}}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := OpenGzipped(&b, 1<<10, "the kept data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expanded, err := io.ReadAll(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"release":"macOS","records":2}` + "\n" + `{"id":"CVE-2026-0001"}` + "\n" + `{"id":"CVE-2026-0002"}` + "\n"
+	if string(expanded) != want {
+		t.Errorf("expanded %q, want %q", expanded, want)
+	}
+	if err := stored.End(); err != nil {
+		t.Errorf("the member was not whole: %v", err)
+	}
+}

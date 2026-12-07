@@ -158,7 +158,7 @@ func keepDocuments(fetched io.ReaderAt, size int64, p product, w io.Writer) erro
 	if err != nil {
 		return err
 	}
-	return writeKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: d.leftIDs, LeftBuilds: left}, records)
+	return dataset.WriteKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: d.leftIDs, LeftBuilds: left}, records)
 }
 
 // listDocuments reads Microsoft's listing of its monthly documents for the

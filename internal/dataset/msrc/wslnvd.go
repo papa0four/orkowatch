@@ -69,7 +69,7 @@ func keepNVD(fetched io.ReaderAt, size int64, w io.Writer) error {
 		return errors.New("NVD gave no vulnerability named by a CVE")
 	}
 	head.Records = len(records)
-	return writeKept(w, head, records)
+	return dataset.WriteKept(w, head, records)
 }
 
 // wslKeptOf is c as owatch keeps it, with how many of its fixed versions

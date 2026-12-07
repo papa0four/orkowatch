@@ -264,7 +264,7 @@ func (Tracker) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io
 			return err
 		}
 	}
-	return write(kept, rel.name(), entries)
+	return dataset.WriteKept(kept, header{Format: keptFormat, Release: rel.name(), Issues: len(entries)}, entries)
 }
 
 // readTracker reads the tracker's data from dec, a package at a time, and
@@ -442,22 +442,6 @@ func (e *entry) judge(newest map[string]string) error {
 	}
 	e.Freexian = order > 0
 	return nil
-}
-
-// write writes the issues kept for release, compressed with gzip: the
-// header, then each issue, one JSON object a line.
-func write(w io.Writer, release string, entries []entry) error {
-	gz := gzip.NewWriter(w)
-	enc := json.NewEncoder(gz)
-	if err := enc.Encode(header{Format: keptFormat, Release: release, Issues: len(entries)}); err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if err := enc.Encode(e); err != nil {
-			return err
-		}
-	}
-	return gz.Close()
 }
 
 // Check reads what was kept whole and refuses it unless it is the issues

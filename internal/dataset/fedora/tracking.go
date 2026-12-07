@@ -3,7 +3,6 @@
 package fedora
 
 import (
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -286,7 +285,7 @@ func (t TrackingBugs) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, 
 		if dec.More() {
 			return fmt.Errorf("pages follow the answer that %s is not an active version", release)
 		}
-		return writeTracked(kept, release, false, nil)
+		return dataset.WriteKept(kept, trackedHeader{Release: release, Active: &active}, []tracked(nil))
 	}
 	keep, err := keptPages(dec, host.PlatformVersion)
 	if err != nil {
@@ -295,7 +294,7 @@ func (t TrackingBugs) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, 
 	if len(keep) == 0 {
 		return fmt.Errorf("the pages hold no open tracking bug of %s", release)
 	}
-	return writeTracked(kept, release, true, keep)
+	return dataset.WriteKept(kept, trackedHeader{Release: release, Active: &active, Bugs: len(keep)}, keep)
 }
 
 // keptPages reads the pages from dec to their end and gives each bug of
@@ -376,23 +375,6 @@ func summaryCVEs(summary string) []string {
 		}
 	}
 	return out
-}
-
-// writeTracked writes the bugs kept for release, compressed with gzip: the
-// release, whether it is an active version, and how many follow, then each
-// bug, one JSON object a line.
-func writeTracked(w io.Writer, release string, active bool, bugs []tracked) error {
-	gz := gzip.NewWriter(w)
-	enc := json.NewEncoder(gz)
-	if err := enc.Encode(trackedHeader{Release: release, Active: &active, Bugs: len(bugs)}); err != nil {
-		return err
-	}
-	for _, b := range bugs {
-		if err := enc.Encode(b); err != nil {
-			return err
-		}
-	}
-	return gz.Close()
 }
 
 // Check reads what was kept whole and refuses it unless it is the bugs

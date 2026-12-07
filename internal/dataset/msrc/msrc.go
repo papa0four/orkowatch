@@ -10,7 +10,6 @@ package msrc
 
 import (
 	"cmp"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -444,7 +443,7 @@ func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return writeKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
+	return dataset.WriteKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
 }
 
 // guidePages is the guide's pages of rows.
@@ -585,22 +584,6 @@ func (f fix) valid(base string) error {
 	}
 	_, err := pkgversion.Windows(f.Build, f.Build)
 	return err
-}
-
-// writeKept writes the header and the records, one JSON object a line,
-// compressed with gzip, as each dataset of the guide keeps its own.
-func writeKept[H, R any](w io.Writer, head H, records []R) error {
-	gz := gzip.NewWriter(w)
-	enc := json.NewEncoder(gz)
-	if err := enc.Encode(head); err != nil {
-		return err
-	}
-	for _, k := range records {
-		if err := enc.Encode(k); err != nil {
-			return err
-		}
-	}
-	return gz.Close()
 }
 
 // Check reads what was kept whole and refuses it unless it is host's
