@@ -18,14 +18,15 @@ import (
 const apple = "sourceIdentifier=product-security@apple.com"
 
 // A place is NVD's listing of the query's CVEs that are not rejected, one at
-// a time, with the standing, limit, and attribution given; its listing names
+// a time, with the standing, limit, and attribution given, held to the 5
+// requests in 30 seconds NVD takes without an API key; its listing names
 // a page of PageSize for every PageSize the count holds, each the query from
 // where the one before ended.
 func TestPlace(t *testing.T) {
 	p := Place(apple, "from NVD", 4, 64<<20, "that Apple assigned")
 	if p.URL != "https://services.nvd.nist.gov/rest/json/cves/2.0?noRejected&resultsPerPage=1&"+apple ||
 		p.Standing != "from NVD" || p.MaxBytes != 64<<20 || p.Attribution != Attribution || p.License != "" ||
-		p.Pages == nil || p.Pages.MaxPages != 4 || p.Pages.MaxBytes != maxListing {
+		p.Pages == nil || p.Pages.MaxPages != 4 || p.Pages.MaxBytes != maxListing || p.Rate.Requests != 5 || p.Rate.Per != 30*time.Second {
 		t.Fatalf("the place is %+v", p)
 	}
 	at, err := url.Parse(p.URL)

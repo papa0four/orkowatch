@@ -81,8 +81,11 @@ is fetched: its size at 256 KiB a second, and never less than ten minutes. A
 dataset whose source answers in pages, a set number of entries a request, is
 fetched up to four pages at a time and states how many requests it takes, and
 how many more it may take for pages asked for at a second address when their
-first holds nothing. One larger than 100 MiB, or that may take more than 100
-requests, is asked about first;
+first holds nothing. A server that states the most requests it takes in a
+window, as the National Vulnerability Database does, is asked no faster: its
+requests start evenly spaced across the window, six seconds apart for NVD.
+One larger than 100 MiB, or that may take more than 100 requests, is asked
+about first;
 --yes skips the question, and is needed for such a dataset when no one is at
 the terminal. Two datasets kept from the same file fetch it once, and the
 second is not asked about again. What is fetched is

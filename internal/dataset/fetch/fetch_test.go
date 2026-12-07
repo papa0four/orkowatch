@@ -908,6 +908,38 @@ func TestPagesAreKeptInTheListingsOrder(t *testing.T) {
 	if (Source{}).Requests() != 1 {
 		t.Error("a source with no pages is not one request")
 	}
+	if waits := o.waited(); len(waits) != 0 {
+		t.Errorf("a server that states no rate was waited for %v", waits)
+	}
+}
+
+// Every request to the host of a place that states a rate starts the rate's
+// gap after the one before, its listing and its pages alike, though the pages
+// are asked for at once: one place's rate holds the host's requests to it.
+func TestRequestsAreHeldToTheRateTheirServerStates(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{"/list": send(t, "p/1\np/2\np/3\n", true),
+		"/p/1": send(t, "one ", true), "/p/2": send(t, "two ", true), "/p/3": send(t, "three", true)})
+	d := o.paged("/list", 3)
+	const gap = 5 * time.Second
+	d.From.Elsewhere = []dataset.Place{{URL: o.URL + "/elsewhere", Rate: dataset.Rate{Requests: 2, Per: 2 * gap}}}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one two three" {
+		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	waits := o.waited()
+	slices.Sort(waits)
+	if len(waits) != 3 {
+		t.Fatalf("the four requests waited %v, want three waits", waits)
+	}
+	for i, w := range waits {
+		if want := time.Duration(i+1) * gap; w > want || w < want-time.Second {
+			t.Errorf("wait %d was %s, want %s", i+1, w, want)
+		}
+	}
 }
 
 // A page whose own address answers that it holds nothing is fetched from the

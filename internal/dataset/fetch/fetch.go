@@ -30,6 +30,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -191,12 +192,18 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 	return 0
 }
 
-// Client fetches datasets. pause waits between the tries of a request.
+// Client fetches datasets. pause waits between the tries of a request, and
+// before a request to a host whose server states a rate. next is when the
+// next request to each such host may start, so the requests of every fetch
+// the client makes, and every try of one, are held to the rate together.
 type Client struct {
 	transport http.RoundTripper
 	timeout   time.Duration
 	stall     time.Duration
 	pause     func(context.Context, time.Duration) error
+
+	pacing sync.Mutex
+	next   map[string]time.Time
 }
 
 // errTimeLimit and errStalled are why a download was ended before it
@@ -952,6 +959,11 @@ func (c *Client) do(ctx context.Context, method string, origin dataset.Origin, a
 	if err := origin.Allows(u); err != nil {
 		return nil, &Error{err: err}
 	}
+	if rate, ok := origin.RateAt(u.Hostname()); ok {
+		if err := c.paced(ctx, strings.ToLower(u.Hostname()), rate); err != nil {
+			return nil, failure(ctx, err)
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, method, address, nil)
 	if err != nil {
 		return nil, &Error{err: err}
@@ -980,6 +992,28 @@ func (c *Client) do(ctx context.Context, method string, origin dataset.Origin, a
 		return nil, errors.Join(status, resp.Body.Close())
 	}
 	return resp, nil
+}
+
+// paced waits until a request to host may start under rate: one every
+// rate.Per/rate.Requests after the one before. Each request takes the next
+// start before it waits, so requests made at once start that gap apart.
+func (c *Client) paced(ctx context.Context, host string, rate dataset.Rate) error {
+	gap := rate.Per / time.Duration(rate.Requests)
+	c.pacing.Lock()
+	now := time.Now()
+	start := now
+	if next := c.next[host]; next.After(now) {
+		start = next
+	}
+	if c.next == nil {
+		c.next = map[string]time.Time{}
+	}
+	c.next[host] = start.Add(gap)
+	c.pacing.Unlock()
+	if wait := start.Sub(now); wait > 0 {
+		return c.pause(ctx, wait)
+	}
+	return nil
 }
 
 // errRedirect marks a redirect that was refused, and errProxy a proxy that

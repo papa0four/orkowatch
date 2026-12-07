@@ -273,9 +273,27 @@ func TestOriginHosts(t *testing.T) {
 		"elsewhere over HTTP":       {URL: "https://data.example/k", Elsewhere: []Place{{URL: "http://archive.example/k"}}},
 		"elsewhere empty":           {URL: "https://data.example/k", Elsewhere: []Place{{}}},
 		"a standing with an escape": {URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://archive.example/k", Standing: "archived\x1b[2J"}}},
+		"a rate of no requests":     {URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://api.example/k", Rate: Rate{Per: time.Second}}}},
+		"a rate in no time":         {URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://api.example/k", Rate: Rate{Requests: 5}}}},
+		"a rate below none":         {URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://api.example/k", Rate: Rate{Requests: -1, Per: time.Second}}}},
 	} {
 		if _, err := o.Hosts(); !errors.Is(err, ErrManifest) {
 			t.Errorf("%s: gave %v, want it refused", name, err)
+		}
+	}
+}
+
+// The rate of a host is that of the origin's place on it, whatever the case
+// of its name, and a host whose place states none, or no place's, has none.
+func TestOriginRateAt(t *testing.T) {
+	rate := Rate{Requests: 5, Per: 30 * time.Second}
+	o := Origin{URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://API.example/cves?q=1", Rate: rate}}}
+	if got, ok := o.RateAt("api.EXAMPLE"); !ok || got != rate {
+		t.Errorf("the rate of the place's host is %+v, %v", got, ok)
+	}
+	for _, host := range []string{"data.example", "elsewhere.example"} {
+		if got, ok := o.RateAt(host); ok {
+			t.Errorf("%s has the rate %+v", host, got)
 		}
 	}
 }

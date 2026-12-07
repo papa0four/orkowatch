@@ -1015,7 +1015,9 @@ other environment variable changes where it connects. It prints each dataset's
 size and the time its download is allowed before fetching it, and the number of
 requests for a source that answers in pages, fetched up to four pages at a time, with how
 many more it may take for pages asked for at a second address when their first holds
-nothing, and asks before one larger than 100 MiB or that may take more than 100 requests; `--yes` skips the
+nothing; a server that states the most requests it takes in a window, as the National
+Vulnerability Database does, is asked no faster, its requests starting evenly spaced
+across the window, six seconds apart for NVD; and it asks before one larger than 100 MiB or that may take more than 100 requests; `--yes` skips the
 question. What is fetched is checked as any
 dataset is before it replaces the copy held, a download that fails because a
 server is briefly unable to answer, or that stalls, is tried three times, and a

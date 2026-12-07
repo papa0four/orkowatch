@@ -33,6 +33,13 @@ const (
 	// one.
 	PageSize = 2000
 
+	// publicRequests in publicWindow is the most NVD takes from a client
+	// with no API key: "The public rate limit (without an API key) is 5
+	// requests in a rolling 30 second window", as
+	// https://nvd.nist.gov/developers/start-here states.
+	publicRequests = 5
+	publicWindow   = 30 * time.Second
+
 	// maxListing bounds the listing, an answer of one CVE: 24 KB for the
 	// Windows Subsystem for Linux on 2026-12-05.
 	maxListing = 256 << 10
@@ -107,12 +114,13 @@ type (
 // with standing, what holding them says of the data, held to maxBytes in no
 // more than maxPages pages. The listing asks for one CVE, whose answer states
 // how many there are; a count of none refuses the listing, saying none, what
-// it was asked for.
+// it was asked for. Every request is held to the rate NVD takes without an
+// API key.
 func Place(query, standing string, maxPages int, maxBytes int64, none string) dataset.Place {
 	list := func(r io.Reader, at *url.URL) ([]string, error) { return listPages(r, at, maxPages, none) }
 	return dataset.Place{URL: api + "?noRejected&resultsPerPage=1&" + query, Standing: standing, MaxBytes: maxBytes,
 		Pages:       &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list},
-		Attribution: Attribution}
+		Attribution: Attribution, Rate: dataset.Rate{Requests: publicRequests, Per: publicWindow}}
 }
 
 // listPages reads NVD's count of the query's CVEs for the pages that hold
