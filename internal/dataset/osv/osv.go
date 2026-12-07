@@ -358,7 +358,7 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 // release is refused, naming the releases it holds. A dump read for a
 // container's host's kernel is read once before, for the release and source
 // package the kernel is of, whose records alone are then kept.
-func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
+func (d Dump) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
 	rel, err := d.releaseOf(host)
 	if err != nil {
 		return err
@@ -369,7 +369,7 @@ func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, 
 	}
 	var of *keptOf
 	if d.built != "" {
-		if rel, of, err = d.builtRelease(read, fetched, size, host.KernelBuild); err != nil {
+		if rel, of, err = d.builtRelease(read, fetched.Data, fetched.Size, host.KernelBuild); err != nil {
 			return err
 		}
 	}
@@ -381,7 +381,7 @@ func (d Dump) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, 
 	}
 	tally := trailer{}
 	seen := map[string]bool{}
-	err = read(fetched, size, func(rec record) error {
+	err = read(fetched.Data, fetched.Size, func(rec record) error {
 		if rec.Withdrawn != "" {
 			return nil
 		}

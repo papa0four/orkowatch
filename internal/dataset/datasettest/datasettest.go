@@ -171,10 +171,40 @@ func Put(t *testing.T, root string, d dataset.Dataset, data string, fetched time
 }
 
 // Buffer is a dataset.Sink held in memory, which Restart empties.
-type Buffer struct{ bytes.Buffer }
+type Buffer struct {
+	bytes.Buffer
+	parts dataset.Partition
+}
 
-// Restart empties the buffer.
+// Part starts a part fetched from address at what the buffer holds.
+func (b *Buffer) Part(address string) (io.Writer, error) {
+	return b.parts.Start(address, int64(b.Len()), &b.Buffer), nil
+}
+
+// Parts are the parts the buffer was written in.
+func (b *Buffer) Parts() []dataset.Part { return b.parts.Parts(int64(b.Len())) }
+
+// Restart empties the buffer and forgets its parts.
 func (b *Buffer) Restart() error {
 	b.Reset()
+	b.parts.Reset()
 	return nil
+}
+
+// Write writes data to w as one part fetched from address, as a fetch of one
+// file does.
+func Write(w dataset.Sink, address, data string) error {
+	part, err := w.Part(address)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(part, data)
+	return err
+}
+
+// Fetched is data fetched from from in one part, as Keep is given a file
+// fetched whole.
+func Fetched(data []byte, from dataset.Place) dataset.Fetched {
+	size := int64(len(data))
+	return dataset.Fetched{Data: bytes.NewReader(data), Size: size, From: from, Parts: []dataset.Part{{URL: from.URL, Size: size}}}
 }

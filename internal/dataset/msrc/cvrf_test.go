@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -90,7 +91,7 @@ func documentsOf(t *testing.T, docs ...testDoc) []byte {
 // listing.
 func keepDocs(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	var kept bytes.Buffer
-	err := Guide{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, dataset.Place{URL: documentsListing}, &kept)
+	err := Guide{}.Keep(datasettest.Fetched(fetched, dataset.Place{URL: documentsListing}), host, &kept)
 	return kept.Bytes(), err
 }
 
@@ -423,7 +424,7 @@ func TestDocumentsKeepRefuses(t *testing.T) {
 	}
 	var kept bytes.Buffer
 	fetched := doc(good)
-	if err := (Guide{}).Keep(bytes.NewReader(fetched), int64(len(fetched)), client, dataset.Place{URL: "https://elsewhere.example/data"}, &kept); err == nil ||
+	if err := (Guide{}).Keep(datasettest.Fetched(fetched, dataset.Place{URL: "https://elsewhere.example/data"}), client, &kept); err == nil ||
 		!strings.Contains(err.Error(), "neither the guide nor Microsoft's monthly documents") {
 		t.Errorf("a download from a third place gave %v", err)
 	}

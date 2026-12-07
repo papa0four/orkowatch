@@ -5,13 +5,13 @@ package store
 import (
 	"context"
 	"fmt"
-	"io"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 )
 
 // recorded is a Progress that writes down what it is told, one line an event,
@@ -75,13 +75,13 @@ func TestARestartedDownloadIsCountedAgain(t *testing.T) {
 	s, _ := stores(t)
 	p := &recorded{}
 	fetch := func(_ context.Context, d dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
-		if _, err := io.WriteString(w, content[:len(content)/2]); err != nil {
+		if err := datasettest.Write(w, testAddress, content[:len(content)/2]); err != nil {
 			return dataset.Place{}, err
 		}
 		if err := w.Restart(); err != nil {
 			return dataset.Place{}, err
 		}
-		_, err := io.WriteString(w, content)
+		err := datasettest.Write(w, testAddress, content)
 		return dataset.Place{URL: d.Origin(nil).URL}, err
 	}
 	if o := refresh(t, s.Reporting(p), fetch); o.Result != Installed {

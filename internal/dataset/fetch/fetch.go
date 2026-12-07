@@ -635,12 +635,13 @@ const pagesInFlight = 4
 // a source serves.
 const spillAt = 4 << 20
 
-// heldPage is a page fetched ahead of its turn: in memory until it passes
-// spillAt, then in a file of dir.
+// heldPage is a page fetched ahead of its turn, from address: in memory
+// until it passes spillAt, then in a file of dir.
 type heldPage struct {
-	dir  string
-	mem  bytes.Buffer
-	file *os.File
+	address string
+	dir     string
+	mem     bytes.Buffer
+	file    *os.File
 }
 
 // Write holds p, moving what is held to a file once it would pass spillAt.
@@ -661,16 +662,20 @@ func (h *heldPage) Write(p []byte) (int, error) {
 	return h.mem.Write(p)
 }
 
-// writeTo writes the page to w.
-func (h *heldPage) writeTo(w io.Writer) error {
+// writeTo writes the page to sink as a part fetched from its address.
+func (h *heldPage) writeTo(sink dataset.Sink) error {
+	w, err := sink.Part(h.address)
+	if err != nil {
+		return err
+	}
 	if h.file == nil {
-		_, err := h.mem.WriteTo(w)
+		_, err = h.mem.WriteTo(w)
 		return err
 	}
 	if _, err := h.file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	_, err := io.Copy(w, h.file)
+	_, err = io.Copy(w, h.file)
 	return err
 }
 
@@ -726,9 +731,10 @@ func (d *drawing) Read(p []byte) (int, error) {
 // them fetched up to pagesInFlight at a time and written one after another
 // in the order its listing gave them; a page that cannot be fetched ends the
 // fetch. A page past spillAt is held in a file in scratch while it waits its
-// turn, and every such file is removed before Fetch returns. A download that
-// fails for a reason that may clear is tried again: a page by itself, and
-// data in one file from its start, w restarted first.
+// turn, and every such file is removed before Fetch returns. Each page, and
+// data in one file, is written to w as a part fetched from the address that
+// answered. A download that fails for a reason that may clear is tried again:
+// a page by itself, and data in one file from its start, w restarted first.
 func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scratch string, w dataset.Sink) error {
 	if scratch == "" {
 		return lasting("%s: no directory to hold its pages in was given", d.ID())
@@ -743,7 +749,11 @@ func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scrat
 				}
 			}
 			tried = true
-			return c.fetchOne(ctx, src, src.URL, left, w)
+			part, err := w.Part(src.URL)
+			if err != nil {
+				return err
+			}
+			return c.fetchOne(ctx, src, src.URL, left, part)
 		})
 	}
 	return c.fetchPages(ctx, src, left, scratch, w)
@@ -758,7 +768,7 @@ func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scrat
 // failure and no page it ended is taken for it. No page's download outlives
 // the call. A page that cannot be fetched, and one that arrived after the
 // fetch ended, has its file removed.
-func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scratch string, w io.Writer) (err error) {
+func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scratch string, w dataset.Sink) (err error) {
 	arrived := make([]chan *heldPage, len(src.Pages))
 	for i := range arrived {
 		arrived[i] = make(chan *heldPage, 1)
@@ -825,12 +835,12 @@ func (c *Client) fetchPage(ctx context.Context, src Source, address string, left
 // page, so a page is fetched again by itself. A page that cannot be fetched
 // has its file removed.
 func (c *Client) fetchHeld(ctx context.Context, src Source, address string, left *budget, scratch string) (*heldPage, error) {
-	page := &heldPage{dir: scratch}
+	page := &heldPage{address: address, dir: scratch}
 	err := c.again(ctx, func() error {
 		if err := page.discard(); err != nil {
 			return err
 		}
-		*page = heldPage{dir: scratch}
+		*page = heldPage{address: address, dir: scratch}
 		return c.fetchOne(ctx, Source{Origin: src.Origin, Accept: src.Accept}, address, left, page)
 	})
 	if err != nil {

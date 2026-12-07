@@ -29,6 +29,10 @@ type errBrief struct{}
 
 func (errBrief) Error() string { return "the server is briefly unable to answer" }
 
+// testAddress is the address the test fetches write their data as fetched
+// from.
+const testAddress = "https://data.example/wanted"
+
 // serving returns a fetch that fails with each of fails in turn and then
 // writes data, and a count of how many times it ran.
 func serving(data string, fails ...error) (Fetch, *int) {
@@ -38,12 +42,12 @@ func serving(data string, fails ...error) (Fetch, *int) {
 		source := dataset.Place{URL: d.Origin(nil).URL}
 		if *calls <= len(fails) {
 			// A failed fetch may have written part of the data first.
-			if _, err := io.WriteString(w, data[:len(data)/2]); err != nil {
+			if err := datasettest.Write(w, testAddress, data[:len(data)/2]); err != nil {
 				return source, err
 			}
 			return source, fails[*calls-1]
 		}
-		_, err := io.WriteString(w, data)
+		err := datasettest.Write(w, testAddress, data)
 		return source, err
 	}, calls
 }
@@ -101,7 +105,7 @@ func TestRefreshRecordsWhereItFetched(t *testing.T) {
 	s, _ := stores(t)
 	from := func(address, standing string) Fetch {
 		return func(_ context.Context, _ dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
-			_, err := io.WriteString(w, content)
+			err := datasettest.Write(w, testAddress, content)
 			return dataset.Place{URL: address, Standing: standing}, err
 		}
 	}
@@ -235,23 +239,23 @@ func TestRefreshToADirectoryThenImport(t *testing.T) {
 // keeping is the served test dataset keeping less than its origin serves:
 // the origin may serve 4 KiB, and what is kept is the fetched file's first
 // keep bytes, or an error when keep is negative. When gave is set, Keep
-// records there where the file came from.
+// records there where the file came from and the parts it was fetched in.
 type keeping struct {
 	testDataset
 	keep int
-	gave *dataset.Place
+	gave *dataset.Fetched
 }
 
 func (keeping) FetchMaxBytes() int64 { return 4 << 10 }
 
-func (k keeping) Keep(fetched io.ReaderAt, size int64, _ *osfingerprint.OSInfo, from dataset.Place, kept io.Writer) error {
+func (k keeping) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, kept io.Writer) error {
 	if k.gave != nil {
-		*k.gave = from
+		k.gave.From, k.gave.Size, k.gave.Parts = fetched.From, fetched.Size, fetched.Parts
 	}
 	if k.keep < 0 {
 		return errors.New("not what the source publishes")
 	}
-	_, err := io.Copy(kept, io.NewSectionReader(fetched, 0, min(size, int64(k.keep))))
+	_, err := io.Copy(kept, io.NewSectionReader(fetched.Data, 0, min(fetched.Size, int64(k.keep))))
 	return err
 }
 
@@ -267,7 +271,7 @@ func TestTheManifestRecordsThePlacesTerms(t *testing.T) {
 	} {
 		s, _ := stores(t)
 		fetch := func(_ context.Context, _ dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
-			_, err := io.WriteString(w, content)
+			err := datasettest.Write(w, testAddress, content)
 			return tt.from, err
 		}
 		if got := refresh(t, s, fetch); got.Result != Installed {
@@ -298,7 +302,7 @@ func TestAFetchIsGivenTheDatasetsStagingDirectory(t *testing.T) {
 		if err := os.Remove(held); err != nil {
 			return dataset.Place{}, err
 		}
-		_, err := io.WriteString(w, content)
+		err := datasettest.Write(w, testAddress, content)
 		return dataset.Place{URL: d.Origin(nil).URL}, err
 	}
 	if got := refresh(t, s, fetch); got.Result != Installed {
@@ -316,20 +320,31 @@ func TestAFetchIsGivenTheDatasetsStagingDirectory(t *testing.T) {
 // What a dataset keeps from is given the place its download came from, as
 // the fetch found it, which is also the place the manifest records.
 func TestKeepIsGivenWhereTheDownloadCameFrom(t *testing.T) {
-	var gave dataset.Place
+	var gave dataset.Fetched
 	d := keeping{testDataset: served, keep: len(content), gave: &gave}
 	s, _ := stores(t)
 	from := dataset.Place{URL: "https://archive.example/wanted", Standing: "from the archive"}
 	fetch := func(_ context.Context, _ dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
-		_, err := io.WriteString(w, content+"more")
+		if err := datasettest.Write(w, "https://archive.example/broken", "lost"); err != nil {
+			return from, err
+		}
+		if err := w.Restart(); err != nil {
+			return from, err
+		}
+		if err := datasettest.Write(w, "https://archive.example/1", content); err != nil {
+			return from, err
+		}
+		err := datasettest.Write(w, "https://archive.example/2", "more")
 		return from, err
 	}
 	outcomes, err := s.Refresh(context.Background(), fetch, []dataset.Dataset{d}, &osfingerprint.OSInfo{}, now)
 	if err != nil || len(outcomes) != 1 || outcomes[0].Result != Installed {
 		t.Fatalf("outcomes %+v, %v", outcomes, err)
 	}
-	if gave != from {
-		t.Errorf("Keep was given %+v, want %+v", gave, from)
+	size := int64(len(content))
+	want := []dataset.Part{{URL: "https://archive.example/1", Size: size}, {URL: "https://archive.example/2", Offset: size, Size: 4}}
+	if gave.From != from || gave.Size != size+4 || !slices.Equal(gave.Parts, want) {
+		t.Errorf("Keep was given %+v from %+v, want %d bytes in %+v from %+v", gave.Parts, gave.From, size+4, want, from)
 	}
 }
 
@@ -462,7 +477,7 @@ func counting(data string, from func(dataset.Dataset) dataset.Place) (Fetch, *[]
 	var asked []string
 	return func(_ context.Context, d dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
 		asked = append(asked, d.ID())
-		_, err := io.WriteString(w, data)
+		err := datasettest.Write(w, testAddress, data)
 		return from(d), err
 	}, &asked
 }
@@ -473,7 +488,19 @@ func counting(data string, from func(dataset.Dataset) dataset.Place) (Fetch, *[]
 func TestRefreshFetchesASharedFileOnce(t *testing.T) {
 	fetch, asked := counting(fetchedFile, ownPlace)
 	address := served.From.URL
-	s, got := refreshAll(t, fetch, keepingFrom("wanted", address), keepingFrom("second", address), keepingFrom("third", address))
+	var gave [3]dataset.Fetched
+	keepers := []dataset.Dataset{keepingFrom("wanted", address), keepingFrom("second", address), keepingFrom("third", address)}
+	for i := range keepers {
+		k := keepers[i].(keeping)
+		k.gave = &gave[i]
+		keepers[i] = k
+	}
+	s, got := refreshAll(t, fetch, keepers...)
+	for i, g := range gave {
+		if want := []dataset.Part{{URL: testAddress, Size: int64(len(fetchedFile))}}; !slices.Equal(g.Parts, want) {
+			t.Errorf("%s was given the parts %+v, want %+v", keepers[i].ID(), g.Parts, want)
+		}
+	}
 	if !slices.Equal(*asked, []string{"wanted"}) {
 		t.Errorf("fetched for %q, want the first alone", *asked)
 	}
@@ -505,7 +532,7 @@ func TestASharedDownloadIsHeldOnlyWhileRead(t *testing.T) {
 			_, err := os.Stat(filepath.Join(filepath.Dir(scratch), "wanted", downloadName))
 			held = append(held, err == nil)
 		}
-		_, err := io.WriteString(w, fetchedFile)
+		err := datasettest.Write(w, testAddress, fetchedFile)
 		return ownPlace(d), err
 	}
 	address := served.From.URL

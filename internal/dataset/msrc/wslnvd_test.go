@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
@@ -90,7 +91,7 @@ func nvdAnswers(t *testing.T, total int, pages ...[]nvdEntry) []byte {
 func keepFromNVD(fetched []byte) ([]byte, error) {
 	host := wslHostAt("3.0.5.0", "")
 	var kept bytes.Buffer
-	err := WSL{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, WSL{}.Origin(host).Places()[1], &kept)
+	err := WSL{}.Keep(datasettest.Fetched(fetched, WSL{}.Origin(host).Places()[1]), host, &kept)
 	return kept.Bytes(), err
 }
 

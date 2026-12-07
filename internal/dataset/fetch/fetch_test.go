@@ -133,6 +133,9 @@ func TestFetchAndWhatItSends(t *testing.T) {
 	if err := fetchDirect(o.client, d, &got); err != nil || got.String() != datasettest.Content {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
+	if want := []dataset.Part{{URL: o.URL + "/data", Size: int64(len(datasettest.Content))}}; !slices.Equal(got.Parts(), want) {
+		t.Errorf("fetched in the parts %+v, want %+v", got.Parts(), want)
+	}
 
 	requests := o.received()
 	if len(requests) != 2 || requests[0].Method != http.MethodHead || requests[1].Method != http.MethodGet {
@@ -208,6 +211,9 @@ func TestLocateThroughAnIndex(t *testing.T) {
 	var got datasettest.Buffer
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != datasettest.Content {
 		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	if parts := []dataset.Part{{URL: want.URL, Size: want.Size}}; !slices.Equal(got.Parts(), parts) {
+		t.Errorf("fetched in the parts %+v, want the one the index named, %+v", got.Parts(), parts)
 	}
 	var asked []string
 	for _, r := range o.received() {
@@ -754,7 +760,7 @@ type roomy struct{ datasettest.Dataset }
 
 func (roomy) FetchMaxBytes() int64 { return 4 * spillAt }
 
-func (roomy) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+func (roomy) Keep(dataset.Fetched, *osfingerprint.OSInfo, io.Writer) error {
 	return nil
 }
 
@@ -888,6 +894,9 @@ func TestPagesAreKeptInTheListingsOrder(t *testing.T) {
 	if err := o.client.Fetch(ctx, d, src, t.TempDir(), &got); err != nil || got.String() != "one two three" {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
+	if parts := []dataset.Part{{URL: want[0], Size: 4}, {URL: want[1], Offset: 4, Size: 4}, {URL: want[2], Offset: 8, Size: 5}}; !slices.Equal(got.Parts(), parts) {
+		t.Errorf("fetched in the parts %+v, want %+v", got.Parts(), parts)
+	}
 	var asked []string
 	for _, r := range o.received() {
 		asked = append(asked, r.Method+" "+r.URL.Path)
@@ -943,6 +952,8 @@ func TestAPageNotAtItsAddressIsAskedAtItsSecond(t *testing.T) {
 		switch {
 		case tt.fails == nil && (err != nil || got.String() != tt.want):
 			t.Errorf("%s: fetched %q, %v, want %q", name, got.String(), err, tt.want)
+		case tt.fails == nil && !slices.Equal(got.Parts(), []dataset.Part{{URL: o.URL + "/d/1", Size: 4}, {URL: o.URL + "/p/2", Offset: 4, Size: 3}}):
+			t.Errorf("%s: fetched in the parts %+v, want the first from its second address", name, got.Parts())
 		case tt.fails != nil && !failsNaming(err, tt.fails):
 			t.Errorf("%s: gave %v, want a failure that will not clear naming %q", name, err, tt.fails)
 		}
@@ -1664,7 +1675,7 @@ type keeping struct{ datasettest.Dataset }
 
 func (keeping) FetchMaxBytes() int64 { return 2 * datasettest.MaxBytes }
 
-func (keeping) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+func (keeping) Keep(dataset.Fetched, *osfingerprint.OSInfo, io.Writer) error {
 	return nil
 }
 
@@ -1779,7 +1790,7 @@ type wide struct{ datasettest.Dataset }
 
 func (wide) FetchMaxBytes() int64 { return 2 * floorRate }
 
-func (wide) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+func (wide) Keep(dataset.Fetched, *osfingerprint.OSInfo, io.Writer) error {
 	return nil
 }
 
@@ -2050,6 +2061,9 @@ func TestFilesAreFetchedInOrder(t *testing.T) {
 	var got datasettest.Buffer
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one two three" {
 		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	if parts := []dataset.Part{{URL: want[0], Size: 4}, {URL: want[1], Offset: 4, Size: 4}, {URL: want[2], Offset: 8, Size: 5}}; !slices.Equal(got.Parts(), parts) {
+		t.Errorf("fetched in the parts %+v, want one for each file, %+v", got.Parts(), parts)
 	}
 	var asked []string
 	for _, r := range o.received() {

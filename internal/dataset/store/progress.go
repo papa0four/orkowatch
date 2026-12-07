@@ -2,7 +2,11 @@
 
 package store
 
-import "github.com/papa0four/orkowatch/internal/dataset"
+import (
+	"io"
+
+	"github.com/papa0four/orkowatch/internal/dataset"
+)
 
 // Step is a stage of bringing one dataset into the store.
 type Step string
@@ -58,8 +62,8 @@ func step(p Progress, id string, s Step, attempt int, do func() error) error {
 }
 
 // receiving writes to w and tells its Progress how much of the dataset id has
-// been received in the download's attempt under way. Restart begins the next
-// attempt, which its Progress is told of.
+// been received in the download's attempt under way, over all its parts.
+// Restart begins the next attempt, which its Progress is told of.
 type receiving struct {
 	w       dataset.Sink
 	p       Progress
@@ -68,10 +72,26 @@ type receiving struct {
 	seen    int64
 }
 
-func (r *receiving) Write(b []byte) (int, error) {
-	n, err := r.w.Write(b)
-	r.seen += int64(n)
-	r.p.Received(r.id, r.seen)
+// Part starts a part of w, whose writes are counted as received.
+func (r *receiving) Part(address string) (io.Writer, error) {
+	part, err := r.w.Part(address)
+	if err != nil {
+		return nil, err
+	}
+	return &receivedPart{of: r, w: part}, nil
+}
+
+// receivedPart writes a part to w and counts what it writes as received by
+// of.
+type receivedPart struct {
+	of *receiving
+	w  io.Writer
+}
+
+func (rp *receivedPart) Write(b []byte) (int, error) {
+	n, err := rp.w.Write(b)
+	rp.of.seen += int64(n)
+	rp.of.p.Received(rp.of.id, rp.of.seen)
 	return n, err
 }
 

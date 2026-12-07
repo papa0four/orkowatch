@@ -79,8 +79,7 @@ func (s *served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, _
 	if err := s.fails[d.ID()]; err != nil {
 		return err
 	}
-	_, err := io.WriteString(w, datasettest.Content)
-	return err
+	return datasettest.Write(w, src.URL, datasettest.Content)
 }
 
 // forDebian is a test dataset that applies to Debian hosts alone.
@@ -570,8 +569,8 @@ type keptWhole struct{ datasettest.Dataset }
 
 func (keptWhole) FetchMaxBytes() int64 { return datasettest.MaxBytes }
 
-func (keptWhole) Keep(fetched io.ReaderAt, size int64, _ *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
-	_, err := io.Copy(kept, io.NewSectionReader(fetched, 0, size))
+func (keptWhole) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, kept io.Writer) error {
+	_, err := io.Copy(kept, io.NewSectionReader(fetched.Data, 0, fetched.Size))
 	return err
 }
 

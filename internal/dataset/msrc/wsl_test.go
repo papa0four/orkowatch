@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -77,7 +78,7 @@ func wslRows() []row {
 // keepWSL is what Keep keeps of fetched for host.
 func keepWSL(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	var kept bytes.Buffer
-	err := WSL{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, WSL{}.Origin(host).Places()[0], &kept)
+	err := WSL{}.Keep(datasettest.Fetched(fetched, WSL{}.Origin(host).Places()[0]), host, &kept)
 	return kept.Bytes(), err
 }
 
@@ -380,7 +381,7 @@ func TestWSLKeepRefuses(t *testing.T) {
 		t.Errorf("a host not under WSL kept: %v", err)
 	}
 	var kept bytes.Buffer
-	if err := (WSL{}).Keep(bytes.NewReader(fetched), int64(len(fetched)), host, dataset.Place{URL: documentsListing}, &kept); err == nil || !strings.Contains(err.Error(), "which is neither the guide nor NVD") {
+	if err := (WSL{}).Keep(datasettest.Fetched(fetched, dataset.Place{URL: documentsListing}), host, &kept); err == nil || !strings.Contains(err.Error(), "which is neither the guide nor NVD") {
 		t.Errorf("data from the monthly documents kept: %v", err)
 	}
 	twice := wslRow("00000000-0000-0000-0000-000000000009", "CVE-2026-0001", fixedAt("2.7.10"))

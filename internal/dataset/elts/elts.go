@@ -241,12 +241,12 @@ func versions() string {
 // out. The tracker is read a package at a time, so its whole is never held.
 // A tracker or an index in any other form refuses what was fetched, so
 // nothing is kept from it.
-func (Tracker) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
+func (Tracker) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
 	rel, err := releaseFor(host)
 	if err != nil {
 		return err
 	}
-	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
+	dec := json.NewDecoder(io.NewSectionReader(fetched.Data, 0, fetched.Size))
 	entries, err := readTracker(dec, rel.codename)
 	if err != nil {
 		return fmt.Errorf("not the tracker's data: %w", err)
@@ -255,7 +255,7 @@ func (Tracker) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo,
 		return fmt.Errorf("the tracker holds no issue of %s", rel.name())
 	}
 	after := dec.InputOffset()
-	newest, err := readIndexes(io.NewSectionReader(fetched, after, size-after))
+	newest, err := readIndexes(io.NewSectionReader(fetched.Data, after, fetched.Size-after))
 	if err != nil {
 		return fmt.Errorf("the indexes of Debian's archive of %s: %w", rel.name(), err)
 	}

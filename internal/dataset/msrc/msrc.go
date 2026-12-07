@@ -397,18 +397,18 @@ func listPages(r io.Reader, at *url.URL, most int, none string) ([]string, error
 // documents from their listing, and writes the product's vulnerabilities as
 // owatch keeps them, compressed with gzip, in the one form either is kept
 // in. A download from anywhere else is refused.
-func (g Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, from dataset.Place, w io.Writer) error {
+func (g Guide) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writer) error {
 	p, err := productOf(host)
 	if err != nil {
 		return err
 	}
-	switch from.URL {
+	switch fetched.From.URL {
 	case g.Origin(host).URL:
-		return keepPages(fetched, size, p, w)
+		return keepPages(fetched.Data, fetched.Size, p, w)
 	case documentsListing:
-		return keepDocuments(fetched, size, p, w)
+		return keepDocuments(fetched.Data, fetched.Size, p, w)
 	}
-	return fmt.Errorf("the data came from %s, which is neither the guide nor Microsoft's monthly documents", dataset.Printable(from.URL))
+	return fmt.Errorf("the data came from %s, which is neither the guide nor Microsoft's monthly documents", dataset.Printable(fetched.From.URL))
 }
 
 // keepPages reads the guide's pages of p and writes its vulnerabilities.
