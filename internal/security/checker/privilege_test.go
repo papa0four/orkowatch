@@ -7,11 +7,13 @@ package checker
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -28,10 +30,14 @@ func TestLookupGroup(t *testing.T) {
 		t.Errorf("a group that does not exist: entry %q, err %v; want neither", entry, err)
 	}
 	// false exits 1, which is not the status for a key that is not found.
-	if _, err := lookupGroup(ctx, "false", "root"); err == nil {
+	exitsOne, err := hostcmd.Find("false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lookupGroup(ctx, exitsOne, "root"); err == nil {
 		t.Error("a lookup that exits 1 is taken for a group that does not exist")
 	}
-	if _, err := lookupGroup(ctx, "owatch-no-such-program", "root"); err == nil {
+	if _, err := lookupGroup(ctx, filepath.Join(filepath.Dir(exitsOne), "owatch-no-such-program"), "root"); err == nil {
 		t.Error("a missing getent is taken for a group that does not exist")
 	}
 }

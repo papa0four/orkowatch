@@ -11,10 +11,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // Where the package managers that are read from their own files keep what is
@@ -206,7 +207,7 @@ func isOwner(owner, e SoftwareEntry) bool {
 // file, giving no answer for a file no package installs.
 func owned(ctx context.Context, program string, args ...string) ([]byte, error) {
 	output, _, err := ask(ctx, program, args...)
-	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == notOwned {
+	if code, exited := hostcmd.ExitCode(err); exited && code == notOwned {
 		return nil, nil
 	}
 	return output, err

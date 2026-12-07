@@ -6,9 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -95,8 +98,80 @@ func TestFailureKeepsWhatHasNoReason(t *testing.T) {
 	plain := errors.New("not started")
 	silent := &exec.ExitError{}
 	for _, err := range []error{nil, plain, silent} {
-		if got := Failure(err); got != err {
-			t.Errorf("Failure(%v) is %v", err, got)
+		if got := failure(err); got != err {
+			t.Errorf("failure(%v) is %v", err, got)
+		}
+	}
+}
+
+// A program named alone runs from the system's directories, as Find finds
+// it, and one in none of them is not installed.
+func TestRunProgram(t *testing.T) {
+	name, args := "sh", []string{"-c", "echo found"}
+	if runtime.GOOS == "windows" {
+		name, args = "cmd.exe", []string{"/c", "echo found"}
+	}
+	if printed, err := RunProgram(context.Background(), name, args...); err != nil || strings.TrimSpace(printed) != "found" {
+		t.Errorf("%s printed %q, %v", name, printed, err)
+	}
+	if printed, err := RunProgram(context.Background(), "owatch-no-such-program"); !errors.Is(err, fs.ErrNotExist) || printed != "" {
+		t.Errorf("a program in no system directory printed %q, %v", printed, err)
+	}
+}
+
+// A program's exit is its status; any other error, and none, is no exit.
+func TestExitCode(t *testing.T) {
+	_, err := Run(context.Background(), helper(t), helperArg, "fail")
+	if code, exited := ExitCode(err); !exited || code != failedStatus {
+		t.Errorf("the failed program exited %d, %v", code, exited)
+	}
+	for _, err := range []error{nil, errors.New("not started")} {
+		if code, exited := ExitCode(err); exited || code != 0 {
+			t.Errorf("%v exited %d", err, code)
+		}
+	}
+}
+
+// A program is found in the system's own directories, by its absolute path
+// there; one in none of them is not installed, though PATH holds it; and
+// what is not a name alone is refused as no program's name.
+func TestFind(t *testing.T) {
+	dirs, err := systemDirectories()
+	if err != nil {
+		t.Fatal(err)
+	}
+	present := "sh"
+	if runtime.GOOS == "windows" {
+		present = "cmd.exe"
+	}
+	path, err := Find(present)
+	if err != nil || !filepath.IsAbs(path) || !slices.Contains(dirs, filepath.Dir(path)) {
+		t.Errorf("%s found at %q, %v, want one of %q", present, path, err, dirs)
+	}
+
+	onPath := t.TempDir()
+	name := "owatch-path-only"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary, err := os.ReadFile(helper(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(onPath, name), binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", onPath)
+	if _, err := exec.LookPath(name); err != nil {
+		t.Fatalf("PATH does not hold %s: %v", name, err)
+	}
+	if path, err := Find(name); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a program PATH alone holds was found at %q, %v", path, err)
+	}
+
+	for _, refused := range []string{"", ".", "..", filepath.Join("bin", "sh"), filepath.Join(string(filepath.Separator), "bin", "sh")} {
+		if path, err := Find(refused); err == nil || errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%q found at %q, %v, want it refused", refused, path, err)
 		}
 	}
 }

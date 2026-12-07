@@ -13,11 +13,11 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"os/exec"
 	"strings"
 	"sync"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // POSIX.1e entry tags and the execute permission. linux/posix_acl.h and
@@ -135,13 +135,13 @@ func (j *deniedJudge) rootGroupReach(ctx context.Context) reachability {
 // enumerated; otherwise an account this host cannot list might hold the
 // group, and the answer is undetermined.
 func rootGroupReach(ctx context.Context) reachability {
-	output, err := exec.CommandContext(ctx, account.GetentProgram, "passwd").Output() // #nosec G204 -- the program is the fixed path account.GetentProgram and the argument a literal
+	output, err := hostcmd.Run(ctx, account.GetentProgram, "passwd")
 	if err != nil {
 		return reachUndetermined
 	}
 
 	var names []string
-	for _, a := range account.ParseAll(output) {
+	for _, a := range account.ParseAll([]byte(output)) {
 		switch {
 		case a.UID == rootUID:
 		case a.GID == rootGID:

@@ -9,9 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/winfolder"
@@ -75,9 +75,13 @@ func (s *WindowsSSHChecker) Check(ctx context.Context) finding.AuditResult {
 // for hosts where the server is installed but the service is not registered.
 // An error means neither could be looked for.
 func (s *WindowsSSHChecker) reportSSHDPresence(ctx context.Context, r *report) (bool, error) {
-	output, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-		"(Get-Service -Name sshd -ErrorAction SilentlyContinue).Status").Output()
-	if serviceStatus := strings.TrimSpace(string(output)); err == nil && serviceStatus != "" {
+	var output string
+	shell, err := winfolder.System.Path("WindowsPowerShell", "v1.0", "powershell.exe")
+	if err == nil {
+		output, err = hostcmd.Run(ctx, shell, "-NoProfile", "-NonInteractive", "-Command",
+			"(Get-Service -Name sshd -ErrorAction SilentlyContinue).Status")
+	}
+	if serviceStatus := strings.TrimSpace(output); err == nil && serviceStatus != "" {
 		switch serviceStatus {
 		case "Running":
 			r.pass(ruleSSHDNotRunning)
@@ -128,13 +132,13 @@ func (s *WindowsSSHChecker) checkPuTTY(ctx context.Context, r *report) {
 
 	r.note(finding.SymbolInfo, "PuTTY is installed")
 
-	output, err := exec.CommandContext(ctx, "reg", "query", puttySessionsKey).Output()
+	output, err := hostcmd.RunProgram(ctx, "reg.exe", "query", puttySessionsKey)
 	if err != nil || len(output) == 0 {
 		return
 	}
 
 	r.note(finding.SymbolInfo, "PuTTY configured sessions:")
-	for _, session := range strings.Split(string(output), "\n") {
+	for _, session := range strings.Split(output, "\n") {
 		if name := strings.TrimSpace(session); name != "" {
 			r.lines(" - " + name)
 		}

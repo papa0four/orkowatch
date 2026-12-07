@@ -383,3 +383,20 @@ func TestInventoryOfThisHost(t *testing.T) {
 		t.Error("the inventory is not in order of package manager and name")
 	}
 }
+
+// A package manager in none of the system's directories is absent, not
+// failed; one there is run and what it printed is its answer; and one that
+// fails says why, as it printed it to stderr, once.
+func TestAsk(t *testing.T) {
+	ctx := context.Background()
+	if output, present, err := ask(ctx, "owatch-no-such-program"); present || err != nil || output != nil {
+		t.Errorf("a manager not installed: %q, present %v, %v", output, present, err)
+	}
+	if output, present, err := ask(ctx, "sh", "-c", "printf answered"); !present || err != nil || string(output) != "answered" {
+		t.Errorf("a manager that answers: %q, present %v, %v", output, present, err)
+	}
+	_, present, err := ask(ctx, "sh", "-c", "echo the reason >&2; exit 3")
+	if !present || err == nil || err.Error() != "sh: exit status 3: the reason" {
+		t.Errorf("a manager that fails: present %v, %v", present, err)
+	}
+}

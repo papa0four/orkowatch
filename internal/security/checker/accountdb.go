@@ -9,11 +9,11 @@
 package checker
 
 import (
-	"bytes"
 	"context"
-	"os/exec"
+	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // fromAccount holds the identity every POSIX platform records for an account
@@ -44,10 +44,9 @@ func nameServiceKnows(ctx context.Context, kind identityKind, id uint32) bool {
 	if kind == identityKindGroup {
 		database = "group"
 	}
-	cmd := exec.CommandContext(ctx, account.GetentProgram, database, account.FormatID(id)) // #nosec G204 -- command is fixed and the sole variable argument is a numeric identifier read from the filesystem
-	out, err := cmd.Output()
+	out, err := hostcmd.Run(ctx, account.GetentProgram, database, account.FormatID(id))
 	if err != nil {
 		return false
 	}
-	return len(bytes.TrimSpace(out)) > 0
+	return strings.TrimSpace(out) != ""
 }
