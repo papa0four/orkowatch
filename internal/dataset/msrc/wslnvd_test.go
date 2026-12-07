@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
+	"github.com/papa0four/orkowatch/internal/dataset/nvd"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
@@ -26,8 +27,8 @@ const (
 
 // nvdOf is a CVE as NVD gives it, whose source states products, whose first
 // reference is no address and whose second is the guide's page of it.
-func nvdOf(id string, products ...nvdProduct) nvdEntry {
-	var e nvdEntry
+func nvdOf(id string, products ...nvd.Product) nvd.Entry {
+	var e nvd.Entry
 	text := `{"cve":{"id":"` + id + `","published":"2026-10-13T19:21:15.073","lastModified":"2026-10-29T15:03:57.737",
 		"metrics":{"cvssMetricV31":[{"cvssData":{"vectorString":"` + vector + `"}}],"ssvcV203":[{"source":"x"}]},
 		"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:microsoft:windows_subsystem_for_linux:*:*:*:*:*:*:*:*","versionEndExcluding":"9.9.9"}]}]}],
@@ -36,19 +37,17 @@ func nvdOf(id string, products ...nvdProduct) nvdEntry {
 		panic(err)
 	}
 	if len(products) > 0 {
-		e.CVE.Affected = []struct {
-			Data []nvdProduct `json:"affectedData"`
-		}{{Data: products}}
+		e.CVE.Affected = []nvd.Stated{{Data: products}}
 	}
 	return e
 }
 
 // below is a product named name whose source states it affected below
 // each of versions, from the product's base.
-func below(name string, versions ...string) nvdProduct {
-	p := nvdProduct{Product: name}
+func below(name string, versions ...string) nvd.Product {
+	p := nvd.Product{Product: name}
 	for _, v := range versions {
-		p.Versions = append(p.Versions, nvdVersion{Status: "affected", Before: v})
+		p.Versions = append(p.Versions, nvd.Version{Status: "affected", Before: v})
 	}
 	return p
 }
@@ -59,11 +58,11 @@ func below(name string, versions ...string) nvdProduct {
 // an end of four numbers beside one of three, stated twice; another product
 // NVD names by WSL's own, as the Visual Studio Code WSL extension; and an
 // identifier that is no CVE.
-func nvdEntries() []nvdEntry {
-	unaffected := nvdProduct{Product: wslProduct, Versions: []nvdVersion{{Status: "unaffected", Before: "9.9.9"}, {Status: "affected"}}}
+func nvdEntries() []nvd.Entry {
+	unaffected := nvd.Product{Product: wslProduct, Versions: []nvd.Version{{Status: "unaffected", Before: "9.9.9"}, {Status: "affected"}}}
 	twice := nvdOf("CVE-2026-0005", below(wslProduct, "5.15.62.1", "3.0.1"))
 	twice.CVE.Affected = append(twice.CVE.Affected, twice.CVE.Affected[0])
-	return []nvdEntry{
+	return []nvd.Entry{
 		nvdOf("CVE-2026-0001", below("Azure EFLOW", "1.4.2"), below(wslProduct, "2.5.10")),
 		nvdOf("CVE-2026-0002", below("Windows Subsystem for Linux GUI", "2.7.10")),
 		nvdOf("CVE-2026-0003", unaffected),
@@ -76,7 +75,7 @@ func nvdEntries() []nvdEntry {
 
 // nvdAnswers is the pages as a fetch writes them, one answer after another,
 // each stating total.
-func nvdAnswers(t *testing.T, total int, pages ...[]nvdEntry) []byte {
+func nvdAnswers(t *testing.T, total int, pages ...[]nvd.Entry) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	for _, p := range pages {
@@ -105,20 +104,20 @@ func TestNVDIsTheSecondPlace(t *testing.T) {
 	if len(places) != 2 {
 		t.Fatalf("the places are %+v", places)
 	}
-	nvd := places[1]
-	at, err := url.Parse(nvd.URL)
+	second := places[1]
+	at, err := url.Parse(second.URL)
 	if err != nil || at.Host != "services.nvd.nist.gov" || at.Path != "/rest/json/cves/2.0" || !at.Query().Has("noRejected") ||
 		at.Query().Get("virtualMatchString") != "cpe:2.3:a:microsoft:windows_subsystem_for_linux" || at.Query().Get("resultsPerPage") != "1" {
-		t.Fatalf("NVD's place is %q, %v", nvd.URL, err)
+		t.Fatalf("NVD's place is %q, %v", second.URL, err)
 	}
-	license, attribution := origin.TermsAt(nvd)
-	if !strings.Contains(nvd.Standing, "fetched from the National Vulnerability Database, as the Security Update Guide's address answers that it is gone") ||
-		!strings.Contains(nvd.Standing, "a fix of Microsoft's WSL 2 kernel is not told from the package's there, and is left out") ||
+	license, attribution := origin.TermsAt(second)
+	if !strings.Contains(second.Standing, "fetched from the National Vulnerability Database, as the Security Update Guide's address answers that it is gone") ||
+		!strings.Contains(second.Standing, "a fix of Microsoft's WSL 2 kernel is not told from the package's there, and is left out") ||
 		attribution != "This product uses the NVD API but is not endorsed or certified by the NVD." ||
-		license != "No license stated for the data; owatch keeps facts of each vulnerability alone" || nvd.MaxBytes <= 0 || nvd.MaxBytes > (WSL{}).FetchMaxBytes() {
-		t.Errorf("NVD's place states %q, %q, %q, %d", nvd.Standing, license, attribution, nvd.MaxBytes)
+		license != "No license stated for the data; owatch keeps facts of each vulnerability alone" || second.MaxBytes <= 0 || second.MaxBytes > (WSL{}).FetchMaxBytes() {
+		t.Errorf("NVD's place states %q, %q, %q, %d", second.Standing, license, attribution, second.MaxBytes)
 	}
-	pages := origin.PagesAt(nvd)
+	pages := origin.PagesAt(second)
 	if pages == origin.Pages || pages.List == nil {
 		t.Fatalf("NVD's pages are the guide's: %+v", pages)
 	}
@@ -136,15 +135,11 @@ func TestNVDIsTheSecondPlace(t *testing.T) {
 			t.Errorf("page %d is %s", i, p)
 		}
 	}
-	for name, listing := range map[string]string{
-		"no CVE":        `{"totalResults":0,"vulnerabilities":[]}`,
-		"no count":      `{"vulnerabilities":[]}`,
-		"too many CVEs": `{"totalResults":4001,"vulnerabilities":[]}`,
-		"not JSON":      `<html>`,
-	} {
-		if _, err := pages.List(strings.NewReader(listing), at); err == nil {
-			t.Errorf("%s was listed", name)
-		}
+	if _, err := pages.List(strings.NewReader(`{"totalResults":4001,"vulnerabilities":[]}`), at); err == nil {
+		t.Error("more CVEs than two pages hold were listed")
+	}
+	if _, err := pages.List(strings.NewReader(`{"totalResults":0,"vulnerabilities":[]}`), at); err == nil || !strings.Contains(err.Error(), "NVD counts no CVE of the Windows Subsystem for Linux") {
+		t.Errorf("no CVE gave %v", err)
 	}
 }
 
@@ -233,9 +228,9 @@ func TestKeepRefusesNVDsPages(t *testing.T) {
 		"two counts":               {append(nvdAnswers(t, 2, entries[:1]), nvdAnswers(t, 3, entries[1:2])...), "do not state one count of CVEs"},
 		"no count":                 {[]byte(`{"vulnerabilities":[]}`), "do not state one count of CVEs"},
 		"no CVE of WSL":            {nvdAnswers(t, 2, entries[5:]), "NVD gave no vulnerability named by a CVE"},
-		"a zoned publish time":     {nvdAnswers(t, 1, []nvdEntry{undated}), "CVE-2026-0009: its published time"},
-		"a modified time of none":  {nvdAnswers(t, 1, []nvdEntry{unmodified}), "CVE-2026-0009: its modified time"},
-		"a control character":      {nvdAnswers(t, 1, []nvdEntry{control}), "control character"},
+		"a zoned publish time":     {nvdAnswers(t, 1, []nvd.Entry{undated}), "CVE-2026-0009: its published time"},
+		"a modified time of none":  {nvdAnswers(t, 1, []nvd.Entry{unmodified}), "CVE-2026-0009: its modified time"},
+		"a control character":      {nvdAnswers(t, 1, []nvd.Entry{control}), "control character"},
 		"not NVD's answer":         {[]byte("<html>"), "a page is not NVD's answer"},
 		"the guide's pages":        {pagesOf(t, 1, wslRows()[:1]), "do not state one count of CVEs"},
 	} {
