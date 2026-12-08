@@ -43,10 +43,13 @@ type (
 	// FindingKey formatted <checker>.<finding_id> to join checker detection logic and registry data
 	FindingKey string
 
-	// OSContext obtains full platform and distro info to pass to auditor before registry lookups
+	// OSContext is the host's platform and the families its rules are chosen
+	// by. Fallback is why a Linux host is audited by the generic rules alone,
+	// and is empty where its os-release names a family with rules.
 	OSContext struct {
 		Platform Platform
 		Families []Distro
+		Fallback string
 	}
 
 	// FindingDefinition is the authored form of a finding: everything the
@@ -195,41 +198,66 @@ func Defines(ctx OSContext, check string) bool {
 // definitionsFor returns the definition sets that apply to ctx, most specific
 // first. Linux ends with the common set; other platforms have no fallback.
 func definitionsFor(ctx OSContext) []map[FindingKey]FindingDefinition {
-	var sets []map[FindingKey]FindingDefinition
-	switch ctx.Platform {
-	case PlatformLinux:
-		for _, family := range ctx.Families {
-			if fm, ok := linuxRegistry[family]; ok {
-				sets = append(sets, fm)
-			}
-		}
-		if fm, ok := linuxRegistry[DistroGeneric]; ok {
-			sets = append(sets, fm)
-		}
-	case PlatformUnix:
-		for _, family := range ctx.Families {
-			if fm, ok := unixRegistry[family]; ok {
-				sets = append(sets, fm)
-			}
-		}
-	default:
+	index, ok := familyIndex(ctx.Platform)
+	if !ok {
 		if pm, ok := registry[ctx.Platform]; ok {
-			sets = append(sets, pm)
+			return []map[FindingKey]FindingDefinition{pm}
 		}
+		return nil
+	}
+	var sets []map[FindingKey]FindingDefinition
+	for _, family := range ctx.Rules() {
+		sets = append(sets, index[family])
 	}
 	return sets
+}
+
+// Rules are the families whose rules apply to c, most specific first: those
+// of its families the registry holds rules for and, on Linux, the generic
+// rules last. A platform whose rules are not chosen by family has none.
+func (c OSContext) Rules() []Distro {
+	index, ok := familyIndex(c.Platform)
+	if !ok {
+		return nil
+	}
+	var rules []Distro
+	for _, family := range c.Families {
+		if _, held := index[family]; held && !slices.Contains(rules, family) {
+			rules = append(rules, family)
+		}
+	}
+	if c.Platform == PlatformLinux && !slices.Contains(rules, DistroGeneric) {
+		rules = append(rules, DistroGeneric)
+	}
+	return rules
+}
+
+// familyIndex is the index of the rules of platform's families, where its
+// rules are chosen by family.
+func familyIndex(platform Platform) (familyRegistry, bool) {
+	switch platform {
+	case PlatformLinux:
+		return linuxRegistry, true
+	case PlatformUnix:
+		return unixRegistry, true
+	}
+	return nil, false
 }
 
 // DetectOS identifies the current platform and, for Linux, resolves the
 // full distribution family chain from the host's os-release. The chain,
 // from ID and ID_LIKE, chooses which registry files apply to the host,
-// which the fingerprint's single family does not say.
+// which the fingerprint's single family does not say, and where none but
+// the generic rules apply the context says why.
 func DetectOS() OSContext {
 	switch platform := detectPlatform(); platform {
 	case PlatformLinux:
+		release, err := osfingerprint.OSRelease()
+		families, fallback := linuxFamilies(release, err)
 		return OSContext{
 			Platform: PlatformLinux,
-			Families: detectLinuxFamilies(),
+			Families: families,
+			Fallback: fallback,
 		}
 	case PlatformUnix:
 		return OSContext{
@@ -453,15 +481,23 @@ func detectPlatform() Platform {
 	}
 }
 
-// detectLinuxFamilies returns the distro family chain the host's os-release
-// states, its ID's family and then each ID_LIKE name's in the order declared,
-// ending with the generic rules.
-func detectLinuxFamilies() []Distro {
-	release, err := osfingerprint.OSRelease()
+// linuxFamilies is the family chain of a host whose os-release assigns
+// release, or could not be read for err, and why the host is audited by the
+// generic rules alone where it is: its os-release states nothing, or names
+// no distribution of a family with rules.
+func linuxFamilies(release map[string]string, err error) ([]Distro, string) {
 	if err != nil {
-		return []Distro{DistroGeneric}
+		return []Distro{DistroGeneric}, err.Error()
 	}
-	return familiesOf(release)
+	families := familiesOf(release)
+	if slices.ContainsFunc(families, func(f Distro) bool { return f != DistroGeneric && linuxRegistry[f] != nil }) {
+		return families, ""
+	}
+	names := strings.Fields(release["ID"] + " " + release["ID_LIKE"])
+	if len(names) == 0 {
+		return families, "os-release names no distribution"
+	}
+	return families, "os-release names " + strings.Join(names, ", ") + ", which no rule family covers"
 }
 
 // familiesOf is the family chain of a host whose os-release assigns release.

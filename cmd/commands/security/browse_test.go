@@ -11,6 +11,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/audit"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/tui"
@@ -166,6 +167,32 @@ func TestBrowserItemCarriesWeaknessAndCVSS(t *testing.T) {
 	item = browserItem(cond)
 	if item.Weakness != "none" || item.WeaknessAbout != "No entry describes this." {
 		t.Errorf("a finding with no weakness shows %q / %q", item.Weakness, item.WeaknessAbout)
+	}
+}
+
+// The summary says why the host was not identified and which rules the audit
+// applied, and nothing of either where the view states neither.
+func TestSummaryStatesTheRulesAndTheHost(t *testing.T) {
+	values := func(view audit.View) map[string]string {
+		got := make(map[string]string)
+		for _, line := range summaryLines(&view) {
+			got[line.Label] = line.Value
+		}
+		return got
+	}
+	fallback := audit.View{
+		SystemInfoError: "osfingerprint: hostname: refused",
+		Rules:           &audit.Rules{Families: []registry.Distro{registry.DistroGeneric}, Fallback: "no os-release at /etc/os-release or /usr/lib/os-release"},
+	}
+	got := values(fallback)
+	if want := "not identified: osfingerprint: hostname: refused"; got["system"] != want {
+		t.Errorf("system: %q, want %q", got["system"], want)
+	}
+	if want := "generic Linux rules alone: no os-release at /etc/os-release or /usr/lib/os-release"; got["rules"] != want {
+		t.Errorf("rules: %q, want %q", got["rules"], want)
+	}
+	if got := values(audit.View{}); got["system"] != "" || got["rules"] != "" {
+		t.Errorf("an empty view states %q and %q", got["system"], got["rules"])
 	}
 }
 

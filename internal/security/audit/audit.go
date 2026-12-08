@@ -91,8 +91,10 @@ type (
 	//
 	// FingerprintError is set when no host identity was supplied and reading
 	// one failed. The audit does not depend on it and runs regardless; the
-	// report then carries no system block, and the caller decides whether to
-	// say why.
+	// report then carries no system block and says why in its place.
+	//
+	// Rules are the families whose rules the audit applied, and why only the
+	// generic Linux rules were, where that is so.
 	//
 	// KnownExploited is the data the counts of known-exploited
 	// vulnerabilities by weakness class were read from, or why they were
@@ -106,6 +108,7 @@ type (
 		Results          []finding.AuditResult
 		IncompleteChecks []string
 		HostInfo         *osfingerprint.OSInfo
+		Rules            *Rules
 		Summary          Summary
 		CWEs             []string
 		KnownExploited   *dataset.Use
@@ -252,6 +255,7 @@ func (sa *SecurityAuditor) RunAudit(ctx context.Context) (*Result, error) {
 		FingerprintError: fingerprintErr,
 		StartTime:        time.Now(),
 		HostInfo:         fingerprint,
+		Rules:            rulesOf(sa.osContext),
 		Results:          make([]finding.AuditResult, len(runners)),
 	}
 

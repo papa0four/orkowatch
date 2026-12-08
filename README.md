@@ -688,6 +688,17 @@ the catalog it counted from once, in a line ahead of its checks in the text repo
 in the browser's summary, and as `known_exploited_data` in JSON and YAML (under
 `security` in a report of `owatch all`), or says it was not read and why.
 
+On Linux and the BSDs the audit names the rules it applied, most specific first, in
+a line ahead of its checks in the text report (`Rules: debian, generic`), in the
+browser's summary, and as `rules` in JSON and YAML, with the families under
+`families`. A Linux host's families are those its os-release names in `ID` and
+`ID_LIKE`. Where none of them has rules, the host is audited by the generic Linux
+rules alone, and the audit says why under `fallback`: os-release is at neither
+`/etc/os-release` nor `/usr/lib/os-release`, could not be read, or names no
+distribution of a family with rules. Where the audit identified the host itself and
+could not, it says why in place of the system block (`System: not identified`, and
+`system_info_error` in JSON and YAML).
+
 Every finding shows two CVSS v4.0 scores, each labeled with FIRST's nomenclature.
 The baseline (`cvss`) is CVSS-B, a base score for the condition in general, and its
 label says it is not measured on the host. The score on this host (`host_score`) is

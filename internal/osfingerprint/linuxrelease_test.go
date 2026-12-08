@@ -3,7 +3,6 @@
 package osfingerprint
 
 import (
-	"errors"
 	"io/fs"
 	"maps"
 	"strings"
@@ -134,8 +133,12 @@ func TestOSRelease(t *testing.T) {
 	if got, err := osRelease(releaseFS("usr/lib/os-release", "ID=lib\n")); err != nil || got["ID"] != "lib" {
 		t.Errorf("/usr/lib alone: %v, %v", got, err)
 	}
-	if got, err := osRelease(fstest.MapFS{}); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("neither: %v, %v, want fs.ErrNotExist", got, err)
+	if got, err := osRelease(fstest.MapFS{}); got != nil || err != nil {
+		t.Errorf("neither: %v, %v, want nothing", got, err)
+	}
+	unreadable := fstest.MapFS{"etc/os-release": {Mode: fs.ModeDir}, "usr/lib/os-release": {Data: []byte("ID=lib\n")}}
+	if got, err := osRelease(unreadable); err == nil || !strings.HasPrefix(err.Error(), "/etc/os-release could not be read: ") {
+		t.Errorf("/etc's unreadable: %v, %v, want why /etc/os-release could not be read", got, err)
 	}
 }
 

@@ -122,13 +122,22 @@ type (
 	}
 )
 
-// OSRelease is what the host's os-release file assigns. It is fs.ErrNotExist
-// when the host has none.
+// errNoOSRelease is why a host with no os-release states nothing of itself
+// in one.
+var errNoOSRelease = fmt.Errorf("no os-release at /%s or /%s", osReleasePaths[0], osReleasePaths[1])
+
+// OSRelease is what the host's os-release file assigns, or why it states
+// nothing: the file is at neither of its paths, or could not be read.
 func OSRelease() (map[string]string, error) {
-	return osRelease(os.DirFS("/"))
+	release, err := osRelease(os.DirFS("/"))
+	if err == nil && release == nil {
+		return nil, errNoOSRelease
+	}
+	return release, err
 }
 
-// osRelease is what the os-release file fsys holds assigns.
+// osRelease is what the os-release file fsys holds assigns, and nil where
+// fsys holds none.
 func osRelease(fsys fs.FS) (map[string]string, error) {
 	for _, path := range osReleasePaths {
 		text, err := fs.ReadFile(fsys, path)
@@ -136,12 +145,21 @@ func osRelease(fsys fs.FS) (map[string]string, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			return nil, fmt.Errorf("osfingerprint: %w", err)
+			return nil, unreadable(path, err)
 		}
 		return assignments(string(text)), nil
 	}
-	return nil, fmt.Errorf("osfingerprint: no os-release file at /%s or /%s: %w",
-		osReleasePaths[0], osReleasePaths[1], fs.ErrNotExist)
+	return nil, nil
+}
+
+// unreadable is why the file at path, relative to the root, could not be
+// read, named by its absolute path.
+func unreadable(path string, err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	return fmt.Errorf("/%s could not be read: %w", path, err)
 }
 
 // linuxPlatform is the distribution of the Linux host whose files fsys holds,
@@ -156,7 +174,7 @@ func linuxPlatform(fsys fs.FS) (platform, family, version string, err error) {
 	}
 	platform = strings.Trim(platform, `"`)
 	if platform == "" {
-		return "", "", "", errors.New("osfingerprint: no release file names the distribution, os-release and /etc/lsb-release among them")
+		return "", "", "", errors.New("no release file names the distribution, os-release and /etc/lsb-release among them")
 	}
 	return platform, LinuxFamily(platform), version, nil
 }
@@ -248,9 +266,7 @@ func (r *releaseFiles) osRelease() map[string]string {
 		return nil
 	}
 	release, err := osRelease(r.fsys)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		r.err = err
-	}
+	r.err = err
 	return release
 }
 
@@ -264,7 +280,7 @@ func (r *releaseFiles) read(path string) (string, bool) {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", false
 	case err != nil:
-		r.err = fmt.Errorf("osfingerprint: %w", err)
+		r.err = unreadable(path, err)
 		return "", false
 	}
 	return string(text), true
@@ -290,7 +306,7 @@ func (r *releaseFiles) present(path string) bool {
 	case errors.Is(err, fs.ErrNotExist):
 		return false
 	case err != nil:
-		r.err = fmt.Errorf("osfingerprint: %w", err)
+		r.err = unreadable(path, err)
 		return false
 	}
 	return info.Mode().IsRegular() && info.Size() > 0
