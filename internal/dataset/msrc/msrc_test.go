@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -76,7 +77,7 @@ func pagesOf(t *testing.T, count int, pages ...[]row) []byte {
 // keep is what Keep keeps of fetched for host.
 func keep(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	var kept bytes.Buffer
-	err := Guide{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, Guide{}.Origin(host).Places()[0], &kept)
+	err := Guide{}.Keep(datasettest.Fetched(fetched, Guide{}.Origin(host).Places()[0]), host, &kept)
 	return kept.Bytes(), err
 }
 

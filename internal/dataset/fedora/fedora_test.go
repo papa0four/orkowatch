@@ -20,6 +20,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -80,7 +81,7 @@ func compressed(t *testing.T, document string) []byte {
 // keptOf is what Keep keeps for host of fetched, a file as Fedora serves it.
 func keptOf(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	var kept bytes.Buffer
-	err := Updates{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, Updates{}.Origin(host).Places()[0], &kept)
+	err := Updates{}.Keep(datasettest.Fetched(fetched, Updates{}.Origin(host).Places()[0]), host, &kept)
 	return kept.Bytes(), err
 }
 

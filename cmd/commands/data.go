@@ -113,11 +113,16 @@ its security suite, of which owatch keeps the release's issues alone; on Fedora 
 (fedora-updates), the file dnf reads, and the release's open security tracking
 bugs in Red Hat Bugzilla (fedora-tracking-bugs), about 320 requests a refresh,
 which one asks about first; on FreeBSD the FreeBSD project's VuXML
-(vuxml), the document pkg audit reads, kept as it is fetched; and on Windows
+(vuxml), the document pkg audit reads, kept as it is fetched; on Windows
 Microsoft's Security Update Guide (msrc-windows), or its monthly CVRF documents
 when the guide's address is gone, of which owatch keeps the vulnerabilities of
 each product the host's build, architecture, and installation type name, with
-the updates that fix each. OSV publishes
+the updates that fix each; and on macOS Apple's security releases of it
+(apple-macos), each advisory Apple's security releases page links to read as
+CSAF, or as its page where Apple publishes no CSAF of it, or, when that page
+answers that it is gone, the CVEs Apple assigned as the National
+Vulnerability Database lists them, of which owatch keeps each CVE with the
+releases of macOS that fix it. OSV publishes
 every release of a distribution in one file, and owatch keeps the records of
 the host's release alone; of the updateinfo, owatch keeps the release's
 security updates alone; and status shows which release that is. A Fedora

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Origin is where a dataset's data is fetched from and the terms it comes
@@ -92,14 +93,21 @@ type Index struct {
 // and every page, for a source that answers in more than one form and
 // chooses by the request's Accept header, as Microsoft's CVRF documents
 // answer XML unless asked for JSON.
+//
+// Otherwise, when set, gives for a page the address asked when the page's own
+// answers that it holds nothing there, or none, as a source that publishes
+// its documents in a second form from a date it does not state is asked for
+// that form first and for the first where it has none. The address is held
+// to the origin as a page is.
 type Pages struct {
-	MaxBytes int64
-	MaxPages int
-	List     func(listing io.Reader, at *url.URL) ([]string, error)
-	Gate     *Gate
-	Lead     func(answer io.Reader, at *url.URL, ask func(address string) (io.Reader, error)) (listing string, err error)
-	MaxAsks  int
-	Accept   string
+	MaxBytes  int64
+	MaxPages  int
+	List      func(listing io.Reader, at *url.URL) ([]string, error)
+	Gate      *Gate
+	Lead      func(answer io.Reader, at *url.URL, ask func(address string) (io.Reader, error)) (listing string, err error)
+	MaxAsks   int
+	Accept    string
+	Otherwise func(page string) string
 }
 
 // Gate is an address read before a listing: the most its answer may hold,
@@ -122,7 +130,8 @@ type Gate struct {
 // another. License and Attribution, when set, are the terms of the data
 // there where they are not the origin's, as a second publication of the same
 // facts is attributed to itself, so no copy credits a source it did not come
-// from.
+// from. Rate, when set, is the most requests the place's server takes, which
+// every request a fetch makes to its host is held to.
 type Place struct {
 	URL         string
 	Standing    string
@@ -130,6 +139,26 @@ type Place struct {
 	MaxBytes    int64
 	License     string
 	Attribution string
+	Rate        Rate
+}
+
+// Rate is the most requests a server takes in a window, as the server states
+// it. A fetch starts its requests to the host one every Per/Requests, so no
+// window holds more than Requests and each request is that gap apart.
+type Rate struct {
+	Requests int
+	Per      time.Duration
+}
+
+// RateAt is the rate of the origin's place on host, and whether one states
+// it.
+func (o Origin) RateAt(host string) (Rate, bool) {
+	for _, place := range o.Places() {
+		if u, err := url.Parse(place.URL); err == nil && place.Rate != (Rate{}) && strings.EqualFold(u.Hostname(), host) {
+			return place.Rate, true
+		}
+	}
+	return Rate{}, false
 }
 
 // Location is where an index places the data: its address, the SHA-256 the
@@ -187,6 +216,9 @@ func (o Origin) Hosts() ([]string, error) {
 	for _, place := range o.Places() {
 		if err := place.validTexts(); err != nil {
 			return nil, err
+		}
+		if r := place.Rate; r != (Rate{}) && (r.Requests <= 0 || r.Per <= 0) {
+			return nil, refuse("the rate of %s is %d requests in %s, which is no rate", place.URL, r.Requests, r.Per)
 		}
 		sources = append(sources, place.URL)
 	}

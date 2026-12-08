@@ -71,6 +71,11 @@ whose base system is installed as packages, a Base system packages line counts
 them, and the results browser and the JSON and YAML reports list each; owatch
 software does not list them.
 
+On macOS, the Version and BuildVersion lines state the release and its build
+as /usr/bin/sw_vers gives them, run by that path with no environment, so
+neither PATH nor a variable set where owatch runs changes what is read. Where
+either cannot be read, the fingerprint fails and says why.
+
 The system's lines close with the support of its release, from endoflife.date's
 record of the product's releases (lifecycle) and, on Alpine, Debian, Fedora,
 Red Hat Enterprise Linux, and Ubuntu, the distribution's own record
@@ -126,8 +131,14 @@ the fix may read as fixed and not hold it. A WSL package whose version was
 not read is stated as not judged, with why. A running
 kernel no installed package holds, as in a container, a custom kernel under
 WSL, WSL 1, which runs no Linux kernel, and one no record names, are stated as
-not judged, with why. macOS is not matched, and the section
-says so.
+not judged, with why. On ` + render.List(coveredReleases) + ` it is the release, at its
+version, as 26.1, against Apple's security releases of macOS (apple-macos),
+each CVE fixed at the first release of the host's major release that fixes
+it. A CVE Apple fixed only in a later major release is counted in the
+dataset's note and not listed, since Apple does not say whether an earlier
+major release is affected. The note also states a release older than the
+oldest of its major the data names, a major release the data names none of,
+and that a Background Security Improvement installed on the host is not read.
 
 ` + held.AskHelp + `
 

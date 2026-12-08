@@ -9,10 +9,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
+
+// systemProfilerPath is the command that lists a Mac's applications, by the
+// path macOS installs it at, so no other program of the same name runs.
+const systemProfilerPath = "/usr/sbin/system_profiler"
 
 // applicationsDataType is the data type system_profiler lists installed
 // applications under, and the key its JSON report holds them by.
@@ -32,11 +37,11 @@ type applicationsReport struct {
 // getPlatformSoftwareList asks system_profiler for the installed
 // applications.
 func getPlatformSoftwareList(ctx context.Context) ([]SoftwareEntry, error) {
-	output, err := exec.CommandContext(ctx, "system_profiler", applicationsDataType, "-json").Output()
+	output, err := hostcmd.Run(ctx, systemProfilerPath, applicationsDataType, "-json")
 	if err != nil {
 		return nil, fmt.Errorf("system_profiler: %w", err)
 	}
-	return parseApplications(output)
+	return parseApplications([]byte(output))
 }
 
 // parseApplications reads the report. Bundles of one name and one version

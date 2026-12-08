@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -137,7 +138,7 @@ func recorded(t *testing.T, file, sum string) []byte {
 func keep(t *testing.T, d Dump, dumped []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := d.Keep(bytes.NewReader(dumped), int64(len(dumped)), host, d.Origin(host).Places()[0], &out)
+	err := d.Keep(datasettest.Fetched(dumped, d.Origin(host).Places()[0]), host, &out)
 	return out.Bytes(), err
 }
 

@@ -41,7 +41,8 @@ and open an issue against this doc.
   differs, at the release and patch level `freebsd-version` gives each, against
   VuXML's `FreeBSD` and `FreeBSD-kernel` entries as pkg's base audit reads them,
   and on Windows the build against Microsoft's Security Update Guide, or its
-  monthly CVRF documents when the guide's address is gone. Both are
+  monthly CVRF documents when the guide's address is gone, and on macOS the
+  release against Apple's security releases of it. Both are
   shown in the results browser's Vulnerabilities tab. Under WSL 2, Microsoft's
   kernel, which no package installs, is matched by the upstream version it is
   built on against the Linux kernel's own CVE records, each fix stated as fixed
@@ -208,7 +209,10 @@ patch level of the installed userland, the running kernel, and the installed ker
 why they could not be read (`not_read`); on a host whose base system is installed as
 packages, how many (`packages`, each listed in the browser and in JSON and YAML), or
 why the inventory could not be read (`packages_not_read`). `owatch software` does not
-list those packages. They close System
+list those packages. On macOS they state the release and its build as `/usr/bin/sw_vers`
+gives them (`system.platform_version` and `additional_info.BuildVersion`), run by that
+path with no environment, so neither `PATH` nor a variable set where owatch runs changes
+what is read; where either cannot be read, the fingerprint fails and says why. They close System
 with the support of the host's release (`system.support`): the release, then each phase
 of its support under the product's own name for it (`phases[].name`), which end it is
 where it is one of the three every release is dated by (`of`: `active`, `security`, the end
@@ -248,7 +252,9 @@ build.
 `owatch osinfo`, and `owatch all` when its osinfo module runs, match the system. On
 Windows the unit matched is the system at its build, as
 `10.0.26100.9974`, not a package: a build at or above the build of any ordinary
-update that fixes a CVE has the fix, in the order of the build's four numbers. The
+update that fixes a CVE has the fix, in the order of the build's four numbers. On
+macOS the unit is the system at its release, as `26.1`, judged by the first release
+of its major release that fixes each CVE. The
 applications installed on Windows and macOS are not matched: `owatch all` says so
 beside the build's match (`applications_not_matched`), and `owatch software` alone
 reads no dataset there and says no match was made.
@@ -432,7 +438,7 @@ owatch all --skip-checks firewall,users,permissions
 Before `owatch osinfo`, `owatch software`, `owatch audit`, and `owatch all` collect
 anything, they check the datasets they would read: the dataset of the host's system,
 and then the KEV catalog and the EPSS scores, for the osinfo module on a system whose
-kernel or build is matched and for the software module on a
+kernel, build, or release is matched and for the software module on a
 distribution it matches, and the KEV catalog for the audit. `owatch software` on
 Windows and macOS reads none and asks nothing. Each is judged from
 its manifest and the size of its data, without reading the data, so no dataset
@@ -464,6 +470,15 @@ the results open in the results browser (see below).
 Press ctrl+c to stop a run. Checks still running are asked to stop, whatever
 finished is reported, and the command exits with an error naming what did not
 complete.
+
+Each program a check or the inventory runs, as a firewall's own tool, `getent`,
+`sudo`, or a package manager, is run from the system's own directories, by its path
+there, with no environment, so neither `PATH` nor a variable set where owatch runs
+chooses the program or steers what it reports: on Linux `/usr/sbin`, `/usr/bin`,
+`/sbin`, and `/bin`; on FreeBSD the base system's directories and then `/usr/local`'s,
+where packages install; on macOS, OpenBSD, and NetBSD the base system's alone; on
+Windows the system folder. A program found only elsewhere, as one built by hand into
+`/usr/local` on Linux, is stated as not installed.
 
 A permissions check with no `--fperms` path reads the entire filesystem, whether
 it runs with the other checks or alone through a bare `--fperms`, so on a
@@ -673,6 +688,17 @@ the catalog it counted from once, in a line ahead of its checks in the text repo
 in the browser's summary, and as `known_exploited_data` in JSON and YAML (under
 `security` in a report of `owatch all`), or says it was not read and why.
 
+On Linux and the BSDs the audit names the rules it applied, most specific first, in
+a line ahead of its checks in the text report (`Rules: debian, generic`), in the
+browser's summary, and as `rules` in JSON and YAML, with the families under
+`families`. A Linux host's families are those its os-release names in `ID` and
+`ID_LIKE`. Where none of them has rules, the host is audited by the generic Linux
+rules alone, and the audit says why under `fallback`: os-release is at neither
+`/etc/os-release` nor `/usr/lib/os-release`, could not be read, or names no
+distribution of a family with rules. Where the audit identified the host itself and
+could not, it says why in place of the system block (`System: not identified`, and
+`system_info_error` in JSON and YAML).
+
 Every finding shows two CVSS v4.0 scores, each labeled with FIRST's nomenclature.
 The baseline (`cvss`) is CVSS-B, a base score for the condition in general, and its
 label says it is not measured on the host. The score on this host (`host_score`) is
@@ -739,6 +765,7 @@ gives for it:
 
 | Dataset | What it is | Fetched from | Applies to | License |
 |---|---|---|---|---|
+| `apple-macos` | Apple's security releases of macOS, each advisory read as CSAF or as its page, or, when Apple's releases page is gone, the CVEs Apple assigned as the National Vulnerability Database lists them | `support.apple.com`, `services.nvd.nist.gov` | macOS hosts | None stated |
 | `epss` | FIRST's daily Exploit Prediction Scoring System scores | `epss.empiricalsecurity.com` | Every host | None stated |
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
@@ -1009,8 +1036,11 @@ size at 256 KiB a second and never less than 10 minutes, and gives up on one tha
 receives nothing for a minute. A proxy named by `HTTPS_PROXY` is used, and no
 other environment variable changes where it connects. It prints each dataset's
 size and the time its download is allowed before fetching it, and the number of
-requests for a source that answers in pages, fetched up to four pages at a time, and asks
-before one larger than 100 MiB or of more than 100 requests; `--yes` skips the
+requests for a source that answers in pages, fetched up to four pages at a time, with how
+many more it may take for pages asked for at a second address when their first holds
+nothing; a server that states the most requests it takes in a window, as the National
+Vulnerability Database does, is asked no faster, its requests starting evenly spaced
+across the window, six seconds apart for NVD; and it asks before one larger than 100 MiB or that may take more than 100 requests; `--yes` skips the
 question. What is fetched is checked as any
 dataset is before it replaces the copy held, a download that fails because a
 server is briefly unable to answer, or that stalls, is tried three times, and a

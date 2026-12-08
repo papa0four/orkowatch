@@ -5,12 +5,13 @@
 package checker
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 const (
@@ -30,9 +31,9 @@ const (
 // leaves the rule on administrative access without a judgment rather than
 // presenting every account as unprivileged.
 func readHostAccounts(ctx context.Context) (hostAccounts, error) {
-	output, err := exec.CommandContext(ctx, "dscl", ".", "list", "/Users").Output()
+	output, err := hostcmd.RunProgram(ctx, "dscl", ".", "list", "/Users")
 	if err != nil {
-		return hostAccounts{}, fmt.Errorf("failed to get macOS users: %w", execError(err))
+		return hostAccounts{}, fmt.Errorf("failed to get macOS users: %w", err)
 	}
 
 	host := hostAccounts{credentialsUnread: "password state is not read from Directory Services"}
@@ -42,7 +43,8 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 	}
 
 	var unread, stateUnread int
-	for _, username := range strings.Split(string(output), "\n") {
+	var unreadErr, stateErr error
+	for _, username := range strings.Split(output, "\n") {
 		username = strings.TrimSpace(username)
 		if username == "" || username[0] == '_' {
 			continue
@@ -51,6 +53,7 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 		account, err := readAccount(ctx, username)
 		if err != nil {
 			unread++
+			unreadErr = cmp.Or(unreadErr, err)
 			continue
 		}
 		account.isSystem = account.uid < minRegularUID
@@ -58,6 +61,7 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 
 		if state, err := readAccountState(ctx, username); err != nil {
 			stateUnread++
+			stateErr = cmp.Or(stateErr, err)
 		} else {
 			account.state = state
 		}
@@ -67,11 +71,11 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 
 	if unread > 0 {
 		host.warnings = append(host.warnings,
-			fmt.Sprintf("%d account records could not be read and are missing from this report", unread))
+			fmt.Sprintf("%d account records could not be read and are missing from this report: %v", unread, unreadErr))
 	}
 	if stateUnread > 0 {
 		host.warnings = append(host.warnings,
-			fmt.Sprintf("%d accounts have an unreadable authentication state; a disabled account among them is not marked", stateUnread))
+			fmt.Sprintf("%d accounts have an unreadable authentication state; a disabled account among them is not marked: %v", stateUnread, stateErr))
 	}
 
 	return host, nil
@@ -81,12 +85,12 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 func adminMembers(ctx context.Context) (map[string]bool, error) {
 	members := make(map[string]bool)
 
-	output, err := exec.CommandContext(ctx, "dscacheutil", "-q", "group", "-a", "name", "admin").Output()
+	output, err := hostcmd.RunProgram(ctx, "dscacheutil", "-q", "group", "-a", "name", "admin")
 	if err != nil {
-		return members, execError(err)
+		return members, err
 	}
 
-	for _, line := range strings.Split(string(output), "\n") {
+	for _, line := range strings.Split(output, "\n") {
 		if list, ok := strings.CutPrefix(line, "users:"); ok {
 			for _, member := range strings.Fields(list) {
 				members[member] = true
@@ -102,14 +106,14 @@ func readAccount(ctx context.Context, username string) (userAccount, error) {
 		return userAccount{}, fmt.Errorf("account %q: name is not safe to pass to dscl", username)
 	}
 
-	output, err := exec.CommandContext(ctx, "dscl", ".", "read", "/Users/"+username, // #nosec G204 -- username validated by isSafeUsername above
-		"UniqueID", "PrimaryGroupID", "NFSHomeDirectory", "UserShell").Output()
+	output, err := hostcmd.RunProgram(ctx, "dscl", ".", "read", "/Users/"+username,
+		"UniqueID", "PrimaryGroupID", "NFSHomeDirectory", "UserShell")
 	if err != nil {
-		return userAccount{}, execError(err)
+		return userAccount{}, fmt.Errorf("dscl . read /Users/%s: %w", username, err)
 	}
 
 	entry := userAccount{username: username}
-	for _, line := range strings.Split(string(output), "\n") {
+	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < dsclFields {
 			continue
@@ -137,11 +141,11 @@ func readAccount(ctx context.Context, username string) (userAccount, error) {
 // to authenticate. The caller has already validated username through
 // readAccount.
 func readAccountState(ctx context.Context, username string) (accountState, error) {
-	output, err := exec.CommandContext(ctx, "dscl", ".", "read", "/Users/"+username, "AuthenticationAuthority").Output() // #nosec G204 -- username validated by isSafeUsername in readAccount
+	output, err := hostcmd.RunProgram(ctx, "dscl", ".", "read", "/Users/"+username, "AuthenticationAuthority")
 	if err != nil {
-		return accountUnknown, execError(err)
+		return accountUnknown, fmt.Errorf("dscl . read /Users/%s AuthenticationAuthority: %w", username, err)
 	}
-	if strings.Contains(string(output), "DisabledUser") {
+	if strings.Contains(output, "DisabledUser") {
 		return accountDisabled, nil
 	}
 	return accountEnabled, nil

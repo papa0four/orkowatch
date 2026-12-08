@@ -10,16 +10,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
+	"io/fs"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // The package managers an entry can come from, as an entry names its own,
 // Windows, whose own servicing updates the system its builds name, the
 // Linux kernel as kernel.org releases it, which names a kernel no package
-// installs by the upstream version it is built on, and the Windows Subsystem
-// for Linux as Microsoft releases it, which names the WSL package a host
-// runs under and Microsoft's WSL 2 kernel by Microsoft's own versions.
+// installs by the upstream version it is built on, the Windows Subsystem for
+// Linux as Microsoft releases it, which names the WSL package a host runs
+// under and Microsoft's WSL 2 kernel by Microsoft's own versions, and macOS
+// as Apple releases it, which names the system by Apple's own versions.
 // Vulnerability data is published per manager and compared by each manager's
 // own version order, so the matching of installed software to CVEs selects
 // the data and the comparison by this value.
@@ -33,6 +36,7 @@ const (
 
 	ManagerLinuxKernel = "linux-kernel"
 	ManagerWSL         = "wsl"
+	ManagerMacOS       = "macos"
 )
 
 // SoftwareEntry is one installed package as its package manager states it.
@@ -147,14 +151,18 @@ func WriteText(w io.Writer, v SoftwareView) error {
 }
 
 // ask runs a package manager's query. It reports the manager absent when its
-// program is not on the host.
+// program is in none of the system's directories.
 func ask(ctx context.Context, program string, args ...string) (output []byte, present bool, err error) {
-	output, err = exec.CommandContext(ctx, program, args...).Output() // #nosec G204 -- fixed program and arguments
+	path, err := hostcmd.Find(program)
 	switch {
-	case errors.Is(err, exec.ErrNotFound):
+	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil
 	case err != nil:
+		return nil, false, err
+	}
+	printed, err := hostcmd.Run(ctx, path, args...)
+	if err != nil {
 		return nil, true, fmt.Errorf("%s: %w", program, err)
 	}
-	return output, true, nil
+	return []byte(printed), true, nil
 }

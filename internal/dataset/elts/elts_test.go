@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -90,7 +91,7 @@ func fetchedOf(t *testing.T, tracker string, indexes ...string) []byte {
 func kept(t *testing.T, fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := Tracker{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, Tracker{}.Origin(host).Places()[0], &out)
+	err := Tracker{}.Keep(datasettest.Fetched(fetched, Tracker{}.Origin(host).Places()[0]), host, &out)
 	return out.Bytes(), err
 }
 

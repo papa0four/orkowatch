@@ -5,11 +5,12 @@
 package checker
 
 import (
-	"bytes"
 	"context"
-	"os/exec"
+	"fmt"
+	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // platformLocations adds none: macOS keeps home directories under /Users and
@@ -28,12 +29,12 @@ func criticalPaths() []criticalPath {
 
 // nameServiceKnows asks Directory Services about a single identifier.
 // dscacheutil reports absence through empty output rather than its exit
-// status, so both conditions are treated as unresolved.
-func nameServiceKnows(ctx context.Context, kind identityKind, id uint32) bool {
-	cmd := exec.CommandContext(ctx, "dscacheutil", "-q", string(kind), "-a", string(kind)+"id", account.FormatID(id)) // #nosec G204 -- command is fixed and the sole variable argument is a numeric identifier read from the filesystem
-	out, err := cmd.Output()
+// status, so a failure says nothing of the identifier: it is an error and
+// not an absence.
+func nameServiceKnows(ctx context.Context, kind identityKind, id uint32) (bool, error) {
+	out, err := hostcmd.RunProgram(ctx, "dscacheutil", "-q", string(kind), "-a", string(kind)+"id", account.FormatID(id))
 	if err != nil {
-		return false
+		return false, fmt.Errorf("dscacheutil %s %s: %w", kind, account.FormatID(id), err)
 	}
-	return len(bytes.TrimSpace(out)) > 0
+	return strings.TrimSpace(out) != "", nil
 }

@@ -534,12 +534,20 @@ func setWeaknessAndCVSS(item *tui.Item, def *audit.FindingView) {
 }
 
 // summaryLines lists the run's figures as the audit already counted them:
+// why the host was not identified, where it was not, the rules applied,
 // checks by result, conditions, findings by severity, the data the counts of
 // known-exploited vulnerabilities by weakness class were read from, and
 // duration.
 func summaryLines(view *audit.View) []tui.SummaryLine {
 	summary := view.Summary
-	lines := []tui.SummaryLine{{Label: "checks", Value: strconv.Itoa(summary.TotalChecks)}}
+	var lines []tui.SummaryLine
+	if view.SystemInfoError != "" {
+		lines = append(lines, tui.SummaryLine{Label: "system", Value: safeLines("not identified: " + view.SystemInfoError)})
+	}
+	if view.Rules != nil {
+		lines = append(lines, tui.SummaryLine{Label: "rules", Value: safeLines(view.Rules.Text())})
+	}
+	lines = append(lines, tui.SummaryLine{Label: "checks", Value: strconv.Itoa(summary.TotalChecks)})
 	for _, result := range finding.Results() {
 		if count := summary.Checks[result]; count > 0 {
 			lines = append(lines, tui.SummaryLine{Label: "  " + string(result), Value: strconv.Itoa(count)})

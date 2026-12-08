@@ -8,14 +8,12 @@
 package registry
 
 import (
-	"bufio"
 	"bytes"
 	_ "embed"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -45,10 +43,13 @@ type (
 	// FindingKey formatted <checker>.<finding_id> to join checker detection logic and registry data
 	FindingKey string
 
-	// OSContext obtains full platform and distro info to pass to auditor before registry lookups
+	// OSContext is the host's platform and the families its rules are chosen
+	// by. Fallback is why a Linux host is audited by the generic rules alone,
+	// and is empty where its os-release names a family with rules.
 	OSContext struct {
 		Platform Platform
 		Families []Distro
+		Fallback string
 	}
 
 	// FindingDefinition is the authored form of a finding: everything the
@@ -99,24 +100,20 @@ const (
 	PlatformUnix    Platform = "unix"
 	PlatformUnknown Platform = "unknown"
 
-	// Distro family constants where derivatives resolve to parent family
-	// Linux Families
-	DistroDebian  Distro = "debian"
-	DistroRHEL    Distro = "rhel"
-	DistroFedora  Distro = "fedora"
-	DistroArch    Distro = "arch"
-	DistroSUSE    Distro = "suse"
-	DistroAlpine  Distro = "alpine"
+	// Linux families, as osfingerprint.LinuxFamily resolves a distribution
+	// to them, and the rules every Linux host is audited by.
+	DistroDebian  Distro = osfingerprint.FamilyDebian
+	DistroRHEL    Distro = osfingerprint.FamilyRHEL
+	DistroFedora  Distro = osfingerprint.FamilyFedora
+	DistroArch    Distro = osfingerprint.FamilyArch
+	DistroSUSE    Distro = osfingerprint.FamilySUSE
+	DistroAlpine  Distro = osfingerprint.FamilyAlpine
 	DistroGeneric Distro = "generic"
 
-	// Unix Families
-	DistroFreeBSD Distro = "freebsd"
-	DistroOpenBSD Distro = "openbsd"
-	DistroNetBSD  Distro = "netbsd"
-
-	// DistroUnknown is the resolution of an os-release identifier no family
-	// claims.
-	DistroUnknown Distro = "unknown"
+	// Unix families, each the system Go builds for.
+	DistroFreeBSD Distro = osfingerprint.OSFreeBSD
+	DistroOpenBSD Distro = osfingerprint.OSOpenBSD
+	DistroNetBSD  Distro = osfingerprint.OSNetBSD
 )
 
 var (
@@ -201,50 +198,71 @@ func Defines(ctx OSContext, check string) bool {
 // definitionsFor returns the definition sets that apply to ctx, most specific
 // first. Linux ends with the common set; other platforms have no fallback.
 func definitionsFor(ctx OSContext) []map[FindingKey]FindingDefinition {
-	var sets []map[FindingKey]FindingDefinition
-	switch ctx.Platform {
-	case PlatformLinux:
-		for _, family := range ctx.Families {
-			if fm, ok := linuxRegistry[family]; ok {
-				sets = append(sets, fm)
-			}
-		}
-		if fm, ok := linuxRegistry[DistroGeneric]; ok {
-			sets = append(sets, fm)
-		}
-	case PlatformUnix:
-		for _, family := range ctx.Families {
-			if fm, ok := unixRegistry[family]; ok {
-				sets = append(sets, fm)
-			}
-		}
-	default:
+	index, ok := familyIndex(ctx.Platform)
+	if !ok {
 		if pm, ok := registry[ctx.Platform]; ok {
-			sets = append(sets, pm)
+			return []map[FindingKey]FindingDefinition{pm}
 		}
+		return nil
+	}
+	var sets []map[FindingKey]FindingDefinition
+	for _, family := range ctx.Rules() {
+		sets = append(sets, index[family])
 	}
 	return sets
 }
 
-// DetectOS identifies the current platform and, for Linux, resolves
-// the full distribution family chain from /etc/os-release.
-//
-// Deliberately independent of internal/osfingerprint: this resolves which
-// registry YAML files apply to the host (family-chain precision from
-// ID/ID_LIKE), not host identity for reporting, and wiring it to
-// osfingerprint would violate the pinned import direction (registry
-// imports finding only).
+// Rules are the families whose rules apply to c, most specific first: those
+// of its families the registry holds rules for and, on Linux, the generic
+// rules last. A platform whose rules are not chosen by family has none.
+func (c OSContext) Rules() []Distro {
+	index, ok := familyIndex(c.Platform)
+	if !ok {
+		return nil
+	}
+	var rules []Distro
+	for _, family := range c.Families {
+		if _, held := index[family]; held && !slices.Contains(rules, family) {
+			rules = append(rules, family)
+		}
+	}
+	if c.Platform == PlatformLinux && !slices.Contains(rules, DistroGeneric) {
+		rules = append(rules, DistroGeneric)
+	}
+	return rules
+}
+
+// familyIndex is the index of the rules of platform's families, where its
+// rules are chosen by family.
+func familyIndex(platform Platform) (familyRegistry, bool) {
+	switch platform {
+	case PlatformLinux:
+		return linuxRegistry, true
+	case PlatformUnix:
+		return unixRegistry, true
+	}
+	return nil, false
+}
+
+// DetectOS identifies the current platform and, for Linux, resolves the
+// full distribution family chain from the host's os-release. The chain,
+// from ID and ID_LIKE, chooses which registry files apply to the host,
+// which the fingerprint's single family does not say, and where none but
+// the generic rules apply the context says why.
 func DetectOS() OSContext {
 	switch platform := detectPlatform(); platform {
 	case PlatformLinux:
+		release, err := osfingerprint.OSRelease()
+		families, fallback := linuxFamilies(release, err)
 		return OSContext{
 			Platform: PlatformLinux,
-			Families: detectLinuxFamilies(),
+			Families: families,
+			Fallback: fallback,
 		}
 	case PlatformUnix:
 		return OSContext{
 			Platform: PlatformUnix,
-			Families: []Distro{resolveDistro(runtime.GOOS)},
+			Families: []Distro{Distro(runtime.GOOS)},
 		}
 	default:
 		return OSContext{Platform: platform}
@@ -463,88 +481,32 @@ func detectPlatform() Platform {
 	}
 }
 
-// detectLinuxFamilies parses /etc/os-release and returns the
-// distro family chain ordered from most specific to least specific.
-func detectLinuxFamilies() []Distro {
-	file, err := os.Open("/etc/os-release")
+// linuxFamilies is the family chain of a host whose os-release assigns
+// release, or could not be read for err, and why the host is audited by the
+// generic rules alone where it is: its os-release states nothing, or names
+// no distribution of a family with rules.
+func linuxFamilies(release map[string]string, err error) ([]Distro, string) {
 	if err != nil {
-		return []Distro{DistroGeneric}
+		return []Distro{DistroGeneric}, err.Error()
 	}
-	defer file.Close() //nolint:errcheck // read-only file; no data at risk
+	families := familiesOf(release)
+	if slices.ContainsFunc(families, func(f Distro) bool { return f != DistroGeneric && linuxRegistry[f] != nil }) {
+		return families, ""
+	}
+	names := strings.Fields(release["ID"] + " " + release["ID_LIKE"])
+	if len(names) == 0 {
+		return families, "os-release names no distribution"
+	}
+	return families, "os-release names " + strings.Join(names, ", ") + ", which no rule family covers"
+}
 
-	var id, idLike string
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case strings.HasPrefix(line, "ID="):
-			id = strings.Trim(strings.TrimPrefix(line, "ID="), `"`)
-		case strings.HasPrefix(line, "ID_LIKE="):
-			idLike = strings.Trim(strings.TrimPrefix(line, "ID_LIKE="), `"`)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return []Distro{DistroGeneric}
-	}
-
+// familiesOf is the family chain of a host whose os-release assigns release.
+func familiesOf(release map[string]string) []Distro {
 	var families []Distro
-
-	// Resolve the specific ID to a known family
-	if f := resolveDistro(id); f != DistroUnknown {
-		families = append(families, f)
-	}
-
-	// Walk ID_LIKE parent families in declared order
-	for _, parent := range strings.Fields(idLike) {
-		if f := resolveDistro(parent); f != DistroUnknown {
-			// avoid duplicates
-			if !containsDistro(families, f) {
-				families = append(families, f)
-			}
+	for _, id := range append([]string{release["ID"]}, strings.Fields(release["ID_LIKE"])...) {
+		if family := Distro(osfingerprint.LinuxFamily(id)); family != "" && !slices.Contains(families, family) {
+			families = append(families, family)
 		}
 	}
-
-	// Always terminate with generic as the final fallback
-	if !containsDistro(families, DistroGeneric) {
-		families = append(families, DistroGeneric)
-	}
-
-	return families
-}
-
-// resolveDistro maps a raw os-release ID or ID_LIKE token to a known Distro family constant.
-func resolveDistro(id string) Distro {
-	switch strings.ToLower(id) {
-	case "debian", "ubuntu", "linuxmint", "pop", "kali", "parrot",
-		"elementary", "raspbian", "zorin":
-		return DistroDebian
-	case "rhel", "centos", "rocky", "almalinux", "ol", "amzn":
-		return DistroRHEL
-	case "fedora":
-		return DistroFedora
-	case "arch", "manjaro", "endeavouros", "garuda", "artix":
-		return DistroArch
-	case "opensuse", "opensuse-leap", "opensuse-tumbleweed", "sles":
-		return DistroSUSE
-	case "alpine":
-		return DistroAlpine
-	case "freebsd":
-		return DistroFreeBSD
-	case "openbsd":
-		return DistroOpenBSD
-	case "netbsd":
-		return DistroNetBSD
-	default:
-		return DistroUnknown
-	}
-}
-
-// containsDistro reports whether d is present in families.
-func containsDistro(families []Distro, d Distro) bool {
-	for _, f := range families {
-		if f == d {
-			return true
-		}
-	}
-	return false
+	return append(families, DistroGeneric)
 }

@@ -252,12 +252,12 @@ func locate(r io.Reader, at *url.URL) (dataset.Location, error) {
 // can hold, and updates that are not security updates are left out. A file
 // that is not a Fedora updateinfo, or holds no security update of the
 // release, is refused, so nothing is kept from it.
-func (u Updates) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
+func (u Updates) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
 	release, err := u.Release(host)
 	if err != nil {
 		return err
 	}
-	z, err := zstd.NewReader(io.NewSectionReader(fetched, 0, size), zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxMemory(maxExpanded))
+	z, err := zstd.NewReader(io.NewSectionReader(fetched.Data, 0, fetched.Size), zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxMemory(maxExpanded))
 	if err != nil {
 		return err
 	}

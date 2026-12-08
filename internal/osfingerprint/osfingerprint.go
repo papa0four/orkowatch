@@ -27,6 +27,7 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 
 	"github.com/papa0four/orkowatch/internal/pkgversion"
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
@@ -48,6 +49,10 @@ const (
 // InstallationType is the key of AdditionalInfo a Windows host states its
 // installation type under: Client, Server, or Server Core.
 const InstallationType = "InstallationType"
+
+// BuildVersion is the key of AdditionalInfo a macOS host states its build
+// under, as sw_vers names and gives it.
+const BuildVersion = "BuildVersion"
 
 // The ends a phase of a release's support can be, as endoflife.date's record
 // dates every release's: the end of its first phase, the end of the updates
@@ -78,6 +83,10 @@ const (
 	freebsdVersionPath = "/bin/freebsd-version"
 	sysctlPath         = "/sbin/sysctl"
 )
+
+// swVersPath is the command a macOS host states its release and build with,
+// by the path macOS installs it at, so no other program of the same name runs.
+const swVersPath = "/usr/bin/sw_vers"
 
 // The kernels a host under WSL runs, as WSL.Kernel holds them: Microsoft's
 // own WSL 2 kernel, another a user set WSL 2 to run, and none, on WSL 1,
@@ -477,14 +486,14 @@ func ParseTarget(value string) (*OSInfo, error) {
 // fields owatch reports, rather than gopsutil's whole host record, whose boot
 // time, process count, and other reads would each fail the fingerprint on a
 // host where they cannot be read. What gopsutil cannot read exactly is read by
-// platformDetails, which each build of owatch defines for the systems it runs
-// on.
+// platformInformation and platformDetails, which each build of owatch defines
+// for the systems it runs on.
 func GetOSFingerprint() (*OSInfo, error) {
 	hostname, err := os.Hostname()
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: hostname: %w", err)
 	}
-	platform, family, version, err := host.PlatformInformation()
+	platform, family, version, err := platformInformation()
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: platform: %w", err)
 	}
@@ -834,7 +843,11 @@ func FreeBSDBaseOf(ctx context.Context, run func(ctx context.Context, name strin
 	if err != nil {
 		return &FreeBSDBase{NotRead: "sysctl security.jail.jailed: " + err.Error()}
 	}
-	base := &FreeBSDBase{Jailed: strings.TrimSpace(jailed) == "1"}
+	jailed = strings.TrimSpace(jailed)
+	if jailed != "0" && jailed != "1" {
+		return &FreeBSDBase{NotRead: fmt.Sprintf("sysctl security.jail.jailed printed %q, which is neither 0 nor 1", jailed)}
+	}
+	base := &FreeBSDBase{Jailed: jailed == "1"}
 	reads := []struct {
 		flag string
 		into *string
@@ -848,8 +861,37 @@ func FreeBSDBaseOf(ctx context.Context, run func(ctx context.Context, name strin
 			return &FreeBSDBase{NotRead: "freebsd-version " + r.flag + ": " + err.Error()}
 		}
 		*r.into = strings.TrimSpace(version)
+		if *r.into == "" {
+			return &FreeBSDBase{NotRead: "freebsd-version " + r.flag + " printed nothing"}
+		}
 	}
 	return base
+}
+
+// macOSRelease is the release and build of macOS that sw_vers states, run
+// giving what a fixed command printed. A run that fails, or prints other than
+// one value, is an error that says so, since the release decides what the
+// host is matched as.
+func macOSRelease(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error)) (release, build string, err error) {
+	reads := []struct {
+		flag string
+		into *string
+	}{{"-productVersion", &release}, {"-buildVersion", &build}}
+	for _, r := range reads {
+		printed, err := run(ctx, swVersPath, r.flag)
+		if err != nil {
+			return "", "", fmt.Errorf("osfingerprint: %s %s: %w", swVersPath, r.flag, err)
+		}
+		switch values := strings.Fields(printed); len(values) {
+		case 0:
+			return "", "", fmt.Errorf("osfingerprint: %s %s printed nothing", swVersPath, r.flag)
+		case 1:
+			*r.into = values[0]
+		default:
+			return "", "", fmt.Errorf("osfingerprint: %s %s printed %q, which is not one value", swVersPath, r.flag, strings.TrimSpace(printed))
+		}
+	}
+	return release, build, nil
 }
 
 // Lines are b as a report of the system states it: the userland, the
@@ -1024,9 +1066,11 @@ func (v SystemView) KernelAwaitingRestart() string {
 // writeLine writes a single "label: value\n" line to w, wrapping any write
 // error with package context. It is the one path through which WriteText emits
 // labeled lines, so field omission is expressed by the caller skipping the
-// call rather than by branching inside a format string.
+// call rather than by branching inside a format string. The value is read
+// from the host, a command's complaint among them, so it is written as
+// render.HostText gives it and cannot act on the terminal.
 func writeLine(w io.Writer, label, value string) error {
-	if _, err := fmt.Fprintf(w, "%s: %s\n", label, value); err != nil {
+	if _, err := fmt.Fprintf(w, "%s: %s\n", label, render.HostText(value)); err != nil {
 		return fmt.Errorf("osfingerprint: write failed: %w", err)
 	}
 	return nil

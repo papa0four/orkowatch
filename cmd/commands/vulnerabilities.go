@@ -31,14 +31,15 @@ type inventoryMatching struct {
 	coverage string
 }
 
-// coveredSoftware, coveredKernels, coveredBases, and coveredBuilds name what
-// matching covers: the systems whose installed software a dataset covers,
-// OSV's distributions, Fedora, whose updates repository covers its packages,
+// coveredSoftware, coveredKernels, coveredBases, coveredBuilds, and
+// coveredReleases name what matching covers: the systems whose installed
+// software a dataset covers, OSV's distributions, Fedora, whose updates repository covers its packages,
 // and FreeBSD, whose packages VuXML covers; those whose kernels one covers, as
 // their packages; those whose base system and kernel one covers by release
 // and patch level, FreeBSD, by VuXML; and those whose build one does,
 // Windows, by Microsoft's Security Update Guide and its monthly CVRF
-// documents; those whose kernel one covers by the upstream version it is
+// documents; those whose release one does, macOS, by Apple's security
+// releases; those whose kernel one covers by the upstream version it is
 // built on, WSL 2 with Microsoft's kernel, by the Linux kernel's own records;
 // and those whose own package one covers by its version, the Windows
 // Subsystem for Linux, by the guide's rows of it.
@@ -50,17 +51,18 @@ var (
 	coveredKernels  = []string{"AlmaLinux", "Alpine", "Debian", "Fedora", "openSUSE Leap", "openSUSE Tumbleweed", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
 	coveredBases    = []string{"FreeBSD"}
 	coveredBuilds   = []string{"Windows"}
+	coveredReleases = []string{"macOS"}
 	coveredUpstream = []string{"WSL 2 with Microsoft's kernel"}
 	coveredOwn      = []string{"Windows Subsystem for Linux"}
 )
 
 // coverage is what matching covers, as a match not made of a host no dataset
 // covers states it: the systems whose installed software is matched, and
-// those whose kernel or build is, in the order of their names.
+// those whose kernel, build, or release is, in the order of their names.
 func coverage() string {
-	systems := slices.Concat(coveredKernels, coveredBases, coveredBuilds, coveredUpstream, coveredOwn)
+	systems := slices.Concat(coveredKernels, coveredBases, coveredBuilds, coveredReleases, coveredUpstream, coveredOwn)
 	slices.SortFunc(systems, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	return "the installed software of " + render.List(coveredSoftware) + ", and the kernel or build of " + render.List(systems)
+	return "the installed software of " + render.List(coveredSoftware) + ", and the kernel, build, or release of " + render.List(systems)
 }
 
 // judged is what a match judges: the system a run fingerprinted, nil when it
@@ -81,7 +83,7 @@ var applications = map[string]string{osfingerprint.OSWindows: "Windows", osfinge
 
 // noSystemData is why no match is made of a system alone that no dataset
 // names a unit of.
-const noSystemData = "no dataset owatch knows covers this system's kernel or build"
+const noSystemData = "no dataset owatch knows covers this system's kernel, build, or release"
 
 // hostMatching is inventoryMatching that reads this host.
 func hostMatching() inventoryMatching {
@@ -200,7 +202,7 @@ func (m inventoryMatching) nothingToJudge(host *osfingerprint.OSInfo, what judge
 	case !what.inventoried && !m.judgesSystem(what.system):
 		return noSystemData
 	case what.system == nil && name != "" && m.judgesSystem(host):
-		return "no dataset owatch knows covers the applications installed on " + name + ". The " + name + " build is judged by owatch osinfo and owatch all."
+		return "no dataset owatch knows covers the applications installed on " + name + ". The system itself is judged by owatch osinfo and owatch all."
 	case what.system == nil && name != "":
 		return "no dataset owatch knows covers the applications installed on " + name + "."
 	}
@@ -209,8 +211,9 @@ func (m inventoryMatching) nothingToJudge(host *osfingerprint.OSInfo, what judge
 
 // judgesSystem reports whether a match states a unit of system: a Linux
 // system a dataset applies to, whose kernel is one, and a system a dataset
-// that applies to it names a unit of, judged, as Windows at its build, or
-// not, as a FreeBSD base system whose versions were not read.
+// that applies to it names a unit of, judged, as Windows at its build or
+// macOS at its release, or not, as a FreeBSD base system whose versions were
+// not read.
 func (m inventoryMatching) judgesSystem(system *osfingerprint.OSInfo) bool {
 	if system == nil {
 		return false

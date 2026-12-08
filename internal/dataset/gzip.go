@@ -5,6 +5,7 @@ package dataset
 import (
 	"bufio"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,24 @@ func OpenGzipped(data io.Reader, limit int64, what string) (*Gzipped, error) {
 	}
 	gz.Multistream(false)
 	return &Gzipped{what: what, limit: limit, compressed: compressed, expanded: Limited(gz, limit)}, nil
+}
+
+// WriteKept writes what a dataset keeps, compressed as one gzip member: head,
+// then each of records, one JSON object a line, as OpenGzipped and a JSON
+// decoder read them back. Every dataset that keeps a header and its records
+// writes them here, so each is written alike.
+func WriteKept[H, R any](w io.Writer, head H, records []R) error {
+	gz := gzip.NewWriter(w)
+	enc := json.NewEncoder(gz)
+	if err := enc.Encode(head); err != nil {
+		return err
+	}
+	for _, r := range records {
+		if err := enc.Encode(r); err != nil {
+			return err
+		}
+	}
+	return gz.Close()
 }
 
 // Read reads the member, expanded, within the limit.

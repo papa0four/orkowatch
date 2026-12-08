@@ -133,6 +133,9 @@ func TestFetchAndWhatItSends(t *testing.T) {
 	if err := fetchDirect(o.client, d, &got); err != nil || got.String() != datasettest.Content {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
+	if want := []dataset.Part{{URL: o.URL + "/data", Size: int64(len(datasettest.Content))}}; !slices.Equal(got.Parts(), want) {
+		t.Errorf("fetched in the parts %+v, want %+v", got.Parts(), want)
+	}
 
 	requests := o.received()
 	if len(requests) != 2 || requests[0].Method != http.MethodHead || requests[1].Method != http.MethodGet {
@@ -208,6 +211,9 @@ func TestLocateThroughAnIndex(t *testing.T) {
 	var got datasettest.Buffer
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != datasettest.Content {
 		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	if parts := []dataset.Part{{URL: want.URL, Size: want.Size}}; !slices.Equal(got.Parts(), parts) {
+		t.Errorf("fetched in the parts %+v, want the one the index named, %+v", got.Parts(), parts)
 	}
 	var asked []string
 	for _, r := range o.received() {
@@ -754,7 +760,7 @@ type roomy struct{ datasettest.Dataset }
 
 func (roomy) FetchMaxBytes() int64 { return 4 * spillAt }
 
-func (roomy) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+func (roomy) Keep(dataset.Fetched, *osfingerprint.OSInfo, io.Writer) error {
 	return nil
 }
 
@@ -888,6 +894,9 @@ func TestPagesAreKeptInTheListingsOrder(t *testing.T) {
 	if err := o.client.Fetch(ctx, d, src, t.TempDir(), &got); err != nil || got.String() != "one two three" {
 		t.Fatalf("fetched %q, %v", got.String(), err)
 	}
+	if parts := []dataset.Part{{URL: want[0], Size: 4}, {URL: want[1], Offset: 4, Size: 4}, {URL: want[2], Offset: 8, Size: 5}}; !slices.Equal(got.Parts(), parts) {
+		t.Errorf("fetched in the parts %+v, want %+v", got.Parts(), parts)
+	}
 	var asked []string
 	for _, r := range o.received() {
 		asked = append(asked, r.Method+" "+r.URL.Path)
@@ -898,6 +907,120 @@ func TestPagesAreKeptInTheListingsOrder(t *testing.T) {
 	}
 	if (Source{}).Requests() != 1 {
 		t.Error("a source with no pages is not one request")
+	}
+	if waits := o.waited(); len(waits) != 0 {
+		t.Errorf("a server that states no rate was waited for %v", waits)
+	}
+}
+
+// Every request to the host of a place that states a rate starts the rate's
+// gap after the one before, its listing and its pages alike, though the pages
+// are asked for at once: one place's rate holds the host's requests to it.
+func TestRequestsAreHeldToTheRateTheirServerStates(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{"/list": send(t, "p/1\np/2\np/3\n", true),
+		"/p/1": send(t, "one ", true), "/p/2": send(t, "two ", true), "/p/3": send(t, "three", true)})
+	d := o.paged("/list", 3)
+	const gap = 5 * time.Second
+	d.From.Elsewhere = []dataset.Place{{URL: o.URL + "/elsewhere", Rate: dataset.Rate{Requests: 2, Per: 2 * gap}}}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one two three" {
+		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	waits := o.waited()
+	slices.Sort(waits)
+	if len(waits) != 3 {
+		t.Fatalf("the four requests waited %v, want three waits", waits)
+	}
+	for i, w := range waits {
+		if want := time.Duration(i+1) * gap; w > want || w < want-time.Second {
+			t.Errorf("wait %d was %s, want %s", i+1, w, want)
+		}
+	}
+}
+
+// A page whose own address answers that it holds nothing is fetched from the
+// second address its pages state, kept in its place, and one at neither fails
+// as missing, naming both; a page that fails otherwise, and one with no second
+// address, fails as it does at its own. The source counts one further request
+// for each page with a second address.
+func TestAPageNotAtItsAddressIsAskedAtItsSecond(t *testing.T) {
+	second := func(page string) string { return strings.Replace(page, "/p/", "/d/", 1) }
+	for name, tt := range map[string]struct {
+		first     http.HandlerFunc
+		otherwise func(string) string
+		want      string
+		fails     []string
+		asked     bool
+	}{
+		"not found":         {first: status(http.StatusNotFound), otherwise: second, want: "one two", asked: true},
+		"gone":              {first: status(http.StatusGone), otherwise: second, want: "one two", asked: true},
+		"at neither":        {first: status(http.StatusNotFound), otherwise: func(page string) string { return strings.Replace(page, "/p/", "/none/", 1) }, fails: []string{"/p/1 answered 404", "/none/1 answered 404"}},
+		"forbidden":         {first: status(http.StatusForbidden), otherwise: second, fails: []string{"/p/1 answered 403"}},
+		"no second address": {first: status(http.StatusNotFound), fails: []string{"/p/1 answered 404"}},
+	} {
+		o := serve(t, map[string]http.HandlerFunc{
+			"/list":   send(t, "p/1 p/2", true),
+			"/p/1":    tt.first,
+			"/p/2":    send(t, "two", true),
+			"/d/1":    send(t, "one ", true),
+			"/d/2":    send(t, "never", true),
+			"/none/1": status(http.StatusNotFound),
+		})
+		d := o.paged("/list", 2)
+		d.From.Pages.Otherwise = tt.otherwise
+		src, err := o.client.Locate(context.Background(), d, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if further := map[bool]int{true: 2, false: 0}[tt.otherwise != nil]; src.Requests() != 2 || src.Further() != further {
+			t.Errorf("%s: %d requests and %d further, want 2 and %d", name, src.Requests(), src.Further(), further)
+		}
+		var got datasettest.Buffer
+		err = o.client.Fetch(context.Background(), d, src, t.TempDir(), &got)
+		switch {
+		case tt.fails == nil && (err != nil || got.String() != tt.want):
+			t.Errorf("%s: fetched %q, %v, want %q", name, got.String(), err, tt.want)
+		case tt.fails == nil && !slices.Equal(got.Parts(), []dataset.Part{{URL: o.URL + "/d/1", Size: 4}, {URL: o.URL + "/p/2", Offset: 4, Size: 3}}):
+			t.Errorf("%s: fetched in the parts %+v, want the first from its second address", name, got.Parts())
+		case tt.fails != nil && !failsNaming(err, tt.fails):
+			t.Errorf("%s: gave %v, want a failure that will not clear naming %q", name, err, tt.fails)
+		}
+		if o.asked("/d/1") != tt.asked || o.asked("/d/2") {
+			t.Errorf("%s: second addresses asked: /d/1 %v, /d/2 %v; want /d/1 %v and /d/2 never", name, o.asked("/d/1"), o.asked("/d/2"), tt.asked)
+		}
+	}
+}
+
+// failsNaming reports whether err is a fetch failure that will not clear and
+// names each of parts.
+func failsNaming(err error, parts []string) bool {
+	var fe *Error
+	if !errors.As(err, &fe) || fe.passing {
+		return false
+	}
+	for _, part := range parts {
+		if !strings.Contains(err.Error(), part) {
+			return false
+		}
+	}
+	return true
+}
+
+// A second address the origin does not allow refuses the listing before any
+// page is asked for.
+func TestASecondAddressIsHeldToTheOrigin(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{"/list": send(t, "p/1", true), "/p/1": send(t, "one", true)})
+	d := o.paged("/list", 1)
+	d.From.Pages.Otherwise = func(string) string { return "https://elsewhere.example/d/1" }
+	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "whose second address is refused: elsewhere.example is not a host") {
+		t.Errorf("a second address on another host gave %v", err)
+	}
+	if o.asked("/p/1") {
+		t.Error("a listing with a refused second address had its page asked for")
 	}
 }
 
@@ -1584,7 +1707,7 @@ type keeping struct{ datasettest.Dataset }
 
 func (keeping) FetchMaxBytes() int64 { return 2 * datasettest.MaxBytes }
 
-func (keeping) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+func (keeping) Keep(dataset.Fetched, *osfingerprint.OSInfo, io.Writer) error {
 	return nil
 }
 
@@ -1699,7 +1822,7 @@ type wide struct{ datasettest.Dataset }
 
 func (wide) FetchMaxBytes() int64 { return 2 * floorRate }
 
-func (wide) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, dataset.Place, io.Writer) error {
+func (wide) Keep(dataset.Fetched, *osfingerprint.OSInfo, io.Writer) error {
 	return nil
 }
 
@@ -1970,6 +2093,9 @@ func TestFilesAreFetchedInOrder(t *testing.T) {
 	var got datasettest.Buffer
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one two three" {
 		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	if parts := []dataset.Part{{URL: want[0], Size: 4}, {URL: want[1], Offset: 4, Size: 4}, {URL: want[2], Offset: 8, Size: 5}}; !slices.Equal(got.Parts(), parts) {
+		t.Errorf("fetched in the parts %+v, want one for each file, %+v", got.Parts(), parts)
 	}
 	var asked []string
 	for _, r := range o.received() {

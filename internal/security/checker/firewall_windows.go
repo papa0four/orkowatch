@@ -7,9 +7,9 @@ package checker
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -58,14 +58,14 @@ func (f *WindowsFirewallChecker) Check(ctx context.Context) finding.AuditResult 
 
 	r := newReport(f.checkIdentity)
 
-	output, err := exec.CommandContext(ctx, "netsh", "advfirewall", "show", "allprofiles", "state").Output()
+	output, err := hostcmd.RunProgram(ctx, "netsh.exe", "advfirewall", "show", "allprofiles", "state")
 	if err != nil {
 		r.inconclusive(finding.ResultError,
-			fmt.Sprintf("Windows Firewall status could not be read: %v", execError(err)), partialRule, totalRule)
+			fmt.Sprintf("Windows Firewall status could not be read: %v", err), partialRule, totalRule)
 		return r.finish()
 	}
 
-	profiles := parseWindowsFirewallStatus(string(output))
+	profiles := parseWindowsFirewallStatus(output)
 	if len(profiles) == 0 {
 		r.inconclusive(finding.ResultUnknown,
 			"no profile state was recognized in the netsh output", partialRule, totalRule)
@@ -100,14 +100,14 @@ func (f *WindowsFirewallChecker) Check(ctx context.Context) finding.AuditResult 
 // reportRules lists the rules the firewall holds, which is worth doing only
 // when at least one profile is enforcing them.
 func (f *WindowsFirewallChecker) reportRules(ctx context.Context, r *report) {
-	output, err := exec.CommandContext(ctx, "netsh", "advfirewall", "firewall", "show", "rule", "name=all", "verbose").Output()
+	output, err := hostcmd.RunProgram(ctx, "netsh.exe", "advfirewall", "firewall", "show", "rule", "name=all", "verbose")
 	if err != nil {
-		r.note(finding.SymbolError, "Error enumerating firewall rules: %v", execError(err))
+		r.note(finding.SymbolError, "Error enumerating firewall rules: %v", err)
 		return
 	}
 
 	r.section("Active Firewall Rules:")
-	for _, rule := range parseWindowsFirewallRules(output) {
+	for _, rule := range parseWindowsFirewallRules([]byte(output)) {
 		r.lines(" " + rule)
 	}
 }

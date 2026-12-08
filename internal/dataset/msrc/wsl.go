@@ -204,20 +204,20 @@ func listWSL(r io.Reader, at *url.URL) ([]string, error) {
 // names neither unit, are left out and counted. A vulnerability named by
 // more than one row is kept once, with the fixes of each. Pages that leave
 // no vulnerability, and a download from anywhere else, are refused.
-func (d WSL) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, from dataset.Place, w io.Writer) error {
+func (d WSL) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writer) error {
 	if !d.AppliesTo(host) {
 		return errors.New(wslHosts)
 	}
-	switch from.URL {
+	switch fetched.From.URL {
 	case d.Origin(host).URL:
 	case nvdListing:
-		return keepNVD(fetched, size, w)
+		return keepNVD(fetched.Data, fetched.Size, w)
 	default:
-		return fmt.Errorf("the data came from %s, which is neither the guide nor NVD", dataset.Printable(from.URL))
+		return fmt.Errorf("the data came from %s, which is neither the guide nor NVD", dataset.Printable(fetched.From.URL))
 	}
 	head := wslHeader{Release: wslRelease}
 	held := map[string]*wslKept{}
-	err := readPages(fetched, size, func(r row) error {
+	err := readPages(fetched.Data, fetched.Size, func(r row) error {
 		k, left, ok, err := r.wslKept()
 		switch {
 		case err != nil:
@@ -244,7 +244,7 @@ func (d WSL) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, f
 	for _, id := range slices.Sorted(maps.Keys(held)) {
 		records = append(records, held[id])
 	}
-	return writeKept(w, head, records)
+	return dataset.WriteKept(w, head, records)
 }
 
 // wslKept is the row as owatch keeps it, with how many of its fixed

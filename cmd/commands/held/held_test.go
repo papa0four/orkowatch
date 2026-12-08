@@ -57,7 +57,7 @@ func TestKnownHoldsTheReleases(t *testing.T) {
 
 // Every dataset owatch knows says what a run lacks without it: matching for
 // each distribution's records, matching of the Windows build for Microsoft's
-// guide, known exploitation for the catalog, exploit prediction for the
+// guide and of the macOS release for Apple's security releases, known exploitation for the catalog, exploit prediction for the
 // scores, the support dates of the host's release for the record of its
 // product's releases, and the vendor's own for the vendor's record.
 func TestKnownGive(t *testing.T) {
@@ -74,6 +74,8 @@ func TestKnownGive(t *testing.T) {
 			want = "the vulnerabilities Freexian's Extended LTS tracker records of the installed packages"
 		case "msrc-windows":
 			want = "matching of the host's Windows build"
+		case "apple-macos":
+			want = "matching of the macOS release"
 		case "msrc-wsl":
 			want = "matching of the WSL package and Microsoft's WSL 2 kernel"
 		case "osv-linux", "osv-ubuntu-kernel":

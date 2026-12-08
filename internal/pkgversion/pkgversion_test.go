@@ -240,28 +240,61 @@ func TestLinuxKernelReadsOnlyKernelVersions(t *testing.T) {
 // number left out is zero, and anything else is refused, as a pre-release's
 // version and a kernel's whole release.
 func TestWSLOrdersMicrosoftsReleases(t *testing.T) {
-	for _, same := range [][2]string{{"3.0.5", "3.0.5.0"}, {"2.7.10", "2.7.10.0"}, {"6.18.58.1", "6.18.58.1"}} {
-		if order, err := WSL(same[0], same[1]); err != nil || order != 0 {
-			t.Errorf("%q and %q are ordered %d, %v; want the same", same[0], same[1], order, err)
-		}
-	}
-	for _, rising := range [][2]string{{"2.7.8", "2.7.10"}, {"2.7.10", "3.0.5.0"}, {"2.5.10.0", "2.6.2"}, {"5.15.57.1", "5.15.62.1"}, {"5.15.62.1", "6.18.58.1"}, {"3.0.5.0", "3.0.5.1"}} {
-		if order, err := WSL(rising[0], rising[1]); err != nil || order >= 0 {
-			t.Errorf("%q against %q is ordered %d, %v; want below", rising[0], rising[1], order, err)
-		}
-		if order, err := WSL(rising[1], rising[0]); err != nil || order <= 0 {
-			t.Errorf("%q against %q is ordered %d, %v; want above", rising[1], rising[0], order, err)
-		}
-	}
-	for _, version := range []string{"", "2.7.10-rc1", "6.18.58.1-microsoft-standard-WSL2", "3.0.5.0.1", "3..5", "3.0.", "v3.0.5"} {
-		if order, err := WSL(version, "3.0.5"); err == nil || !strings.Contains(err.Error(), "wsl: ") {
-			t.Errorf("%q was ordered %d, %v", version, order, err)
-		}
-	}
+	ordersReleases(t, WSL, "wsl",
+		[][2]string{{"3.0.5", "3.0.5.0"}, {"2.7.10", "2.7.10.0"}, {"6.18.58.1", "6.18.58.1"}},
+		[][2]string{{"2.7.8", "2.7.10"}, {"2.7.10", "3.0.5.0"}, {"2.5.10.0", "2.6.2"}, {"5.15.57.1", "5.15.62.1"}, {"5.15.62.1", "6.18.58.1"}, {"3.0.5.0", "3.0.5.1"}},
+		[]string{"", "2.7.10-rc1", "6.18.58.1-microsoft-standard-WSL2", "3.0.5.0.1", "3..5", "3.0.", "v3.0.5"})
 	if compare, ok := For("wsl"); !ok || compare == nil {
 		t.Error("no order is known for wsl")
 	}
 	if order, err := LinuxKernel("6.18-rc1", "6.18"); err == nil || !strings.Contains(err.Error(), "linux-kernel: ") {
 		t.Errorf("the kernel's order names its refusal %d, %v", order, err)
+	}
+}
+
+// A version of macOS is ordered as Apple numbers its releases, in one to
+// three numbers, as its releases page writes 27, 15.8, and 15.8.3; a number
+// left out is zero, and anything else is refused, as a fourth number, a
+// build, and the letter of a Background Security Improvement. A kernel's
+// four numbers are still ordered by its own order.
+func TestMacOSOrdersApplesReleases(t *testing.T) {
+	ordersReleases(t, MacOS, "macos",
+		[][2]string{{"26", "26.0"}, {"26", "26.0.0"}, {"15.8", "15.8.0"}, {"15.8.3", "15.8.3"}},
+		[][2]string{{"15.8.1", "15.8.3"}, {"15.8.3", "15.9"}, {"15.8.3", "26"}, {"26.7.3", "27.2.1"}, {"12.7.3", "12.7.10"}, {"15.8", "15.8.1"}},
+		[]string{"", "15.8.3.1", "24H241", "26.3.1 (a)", "26.3.1a", "10.16-compat", "15..3", "15.8.", "v15.8.3"})
+	if order, err := MacOS("15.8.3.1", "15.8.3"); err == nil || !strings.Contains(err.Error(), "it is more than 3 numbers") {
+		t.Errorf("a fourth number gave %d, %v", order, err)
+	}
+	if order, err := LinuxKernel("6.18.58.1", "6.18.58"); err != nil || order <= 0 {
+		t.Errorf("a kernel's four numbers are ordered %d, %v", order, err)
+	}
+	if compare, ok := For("macos"); !ok || compare == nil {
+		t.Error("no order is known for macos")
+	}
+}
+
+// ordersReleases checks compare, the order of scheme's dotted releases: each
+// pair of same is one version, each pair of rising is ordered below and then
+// above the other, and each of refused is refused against the first version
+// of same, naming scheme.
+func ordersReleases(t *testing.T, compare Compare, scheme string, same, rising [][2]string, refused []string) {
+	t.Helper()
+	for _, pair := range same {
+		if order, err := compare(pair[0], pair[1]); err != nil || order != 0 {
+			t.Errorf("%q and %q are ordered %d, %v; want the same", pair[0], pair[1], order, err)
+		}
+	}
+	for _, pair := range rising {
+		if order, err := compare(pair[0], pair[1]); err != nil || order >= 0 {
+			t.Errorf("%q against %q is ordered %d, %v; want below", pair[0], pair[1], order, err)
+		}
+		if order, err := compare(pair[1], pair[0]); err != nil || order <= 0 {
+			t.Errorf("%q against %q is ordered %d, %v; want above", pair[1], pair[0], order, err)
+		}
+	}
+	for _, version := range refused {
+		if order, err := compare(version, same[0][0]); err == nil || !strings.Contains(err.Error(), scheme+": ") {
+			t.Errorf("%q was ordered %d, %v", version, order, err)
+		}
 	}
 }

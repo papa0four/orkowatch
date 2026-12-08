@@ -2,7 +2,12 @@
 
 package pkgversion
 
-const kernelScheme = "linux-kernel"
+const (
+	kernelScheme = "linux-kernel"
+
+	// kernelParts is the most numbers kernel.org writes a release with.
+	kernelParts = 4
+)
 
 // LinuxKernel orders two versions of the Linux kernel as kernel.org numbers
 // its releases and the kernel's CVE records write them: one to four numbers
@@ -11,4 +16,4 @@ const kernelScheme = "linux-kernel"
 // write alike, are one version. It refuses anything else, as a release
 // candidate's version or a distribution's own, whose order is not
 // kernel.org's.
-func LinuxKernel(a, b string) (int, error) { return releases(kernelScheme, a, b) }
+func LinuxKernel(a, b string) (int, error) { return releases(kernelScheme, kernelParts, a, b) }

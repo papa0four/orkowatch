@@ -79,8 +79,13 @@ connects.
 Each dataset's size, and the time its download is allowed, is printed before it
 is fetched: its size at 256 KiB a second, and never less than ten minutes. A
 dataset whose source answers in pages, a set number of entries a request, is
-fetched up to four pages at a time and states how many requests it takes. One larger
-than 100 MiB, or that takes more than 100 requests, is asked about first;
+fetched up to four pages at a time and states how many requests it takes, and
+how many more it may take for pages asked for at a second address when their
+first holds nothing. A server that states the most requests it takes in a
+window, as the National Vulnerability Database does, is asked no faster: its
+requests start evenly spaced across the window, six seconds apart for NVD.
+One larger than 100 MiB, or that may take more than 100 requests, is asked
+about first;
 --yes skips the question, and is needed for such a dataset when no one is at
 the terminal. Two datasets kept from the same file fetch it once, and the
 second is not asked about again. What is fetched is
@@ -200,12 +205,18 @@ type planned struct {
 }
 
 // large reports whether the download is asked about before it is fetched:
-// it is larger than largeDownload, or takes more than manyRequests.
-func (p planned) large() bool { return p.size > largeDownload || p.source.Requests() > manyRequests }
+// it is larger than largeDownload, or may take more than manyRequests.
+func (p planned) large() bool { return p.size > largeDownload || p.manyRequests() }
+
+// manyRequests reports whether the download may take more than manyRequests,
+// counting the further requests it may take.
+func (p planned) manyRequests() bool {
+	return p.source.Requests()+p.source.Further() > manyRequests
+}
 
 // why is what makes the download one asked about, as a refresh names it.
 func (p planned) why() string {
-	if p.source.Requests() > manyRequests {
+	if p.manyRequests() {
 		return fmt.Sprintf("more than %d requests", manyRequests)
 	}
 	return "larger than " + dataset.Size(largeDownload)
@@ -213,13 +224,17 @@ func (p planned) why() string {
 
 // described is the download's size as a refresh names it: as stated, or as
 // what it may be at most, after the number of requests it takes when it
-// takes more than one.
+// takes more than one, and the further requests it may take.
 func (p planned) described() string {
 	size := dataset.Size(p.size)
 	if !p.stated {
 		size = "up to " + size
 	}
-	if n := p.source.Requests(); n > 1 {
+	n, further := p.source.Requests(), p.source.Further()
+	switch {
+	case further > 0:
+		return fmt.Sprintf("%d requests and up to %d more for pages not at their first address, %s", n, further, size)
+	case n > 1:
 		return fmt.Sprintf("%d requests, %s", n, size)
 	}
 	return size

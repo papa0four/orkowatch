@@ -435,10 +435,6 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 		return fmt.Errorf("audit failed: %w", runErr)
 	}
 
-	if c.verbose && result != nil && result.FingerprintError != nil {
-		fmt.Fprintf(os.Stderr, "[!] OS fingerprint unavailable: %v\n", result.FingerprintError)
-	}
-
 	if err := c.outputResults(result, data.Operator(), mask); err != nil {
 		return err
 	}

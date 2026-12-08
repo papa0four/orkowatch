@@ -10,14 +10,12 @@ package checker
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/elevation"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -122,46 +120,53 @@ func readAdminGroups(ctx context.Context) (privilegedGroups, error) {
 // lookupGroup asks getent for one group's entry. A group the database does
 // not hold is no entry and no error.
 func lookupGroup(ctx context.Context, getent, group string) ([]byte, error) {
-	entry, err := exec.CommandContext(ctx, getent, "group", group).Output() // #nosec G204 -- the program is account.GetentProgram outside tests, and a group name is a literal or one the caller has checked
-	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit) && exit.ExitCode() == account.GetentNotFound:
+	entry, err := hostcmd.Run(ctx, getent, "group", group)
+	switch code, exited := hostcmd.ExitCode(err); {
+	case exited && code == account.GetentNotFound:
 		return nil, nil
 	case err != nil:
-		return nil, fmt.Errorf("%s group %s: %w", getent, group, execError(err))
+		return nil, fmt.Errorf("%s group %s: %w", getent, group, err)
 	}
-	return entry, nil
+	return []byte(entry), nil
 }
 
 // hostPrivilegeSources are the sources of the host the audit runs on.
 func hostPrivilegeSources() privilegeSources {
 	return privilegeSources{
 		elevated:  elevation.Elevated(),
-		installed: onPath,
+		installed: installed,
 		sudo:      runSudo,
 		groups:    readAdminGroups,
 	}
 }
 
-// onPath reports whether program can be run by name.
-func onPath(program string) bool {
-	_, err := exec.LookPath(program)
+// installed reports whether program is in the system's directories.
+func installed(program string) bool {
+	_, err := hostcmd.Find(program)
 	return err == nil
 }
 
 // runSudo runs sudo in the C locale, where its messages are the ones the
-// reader knows, with no terminal to prompt on.
+// reader knows, with no other variable and no terminal to prompt on. The
+// variable is also what keeps sudo running: Debian 13's sudo 1.9.16p2 dies
+// of a segmentation fault given no environment at all.
 func runSudo(ctx context.Context, args ...string) (stdout, stderr []byte, status int, err error) {
-	cmd := exec.CommandContext(ctx, "sudo", args...) // #nosec G204 -- the arguments are fixed options, a fixed command and an account name checked by isSafeUsername
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	path, err := hostcmd.Find("sudo")
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	cmd, err := hostcmd.Command(ctx, path, args...)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 
 	var out, complaint bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &complaint
 
 	err = cmd.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return out.Bytes(), complaint.Bytes(), exit.ExitCode(), nil
+	if code, exited := hostcmd.ExitCode(err); exited {
+		return out.Bytes(), complaint.Bytes(), code, nil
 	}
 	return out.Bytes(), complaint.Bytes(), 0, err
 }

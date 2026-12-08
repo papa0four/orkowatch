@@ -141,13 +141,14 @@ func (s Store) stageAll(ctx context.Context, fetch Fetch, datasets []dataset.Dat
 
 // download is a file one dataset of a refresh downloaded that a later one
 // reads too: the dataset that downloaded it, where the file is, its checksum
-// and size, and the place it came from.
+// and size, the place it came from, and the parts it was fetched in.
 type download struct {
-	of   dataset.Dataset
-	path string
-	sum  string
-	size int64
-	from dataset.Place
+	of    dataset.Dataset
+	path  string
+	sum   string
+	size  int64
+	from  dataset.Place
+	parts []dataset.Part
 }
 
 // downloads are the downloads a refresh holds for the datasets after.
@@ -285,7 +286,7 @@ func stage(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset.
 		m.OriginSHA256, m.OriginSize = sum, size
 		data = filepath.Join(dir, keptName)
 		if err := step(p, d.ID(), StepKeep, 1, func() (err error) {
-			m.SHA256, m.Size, err = keep(k, fetched.path, data, host, from)
+			m.SHA256, m.Size, err = keep(k, fetched, data, host)
 			return err
 		}); err != nil {
 			return nil, err
@@ -325,7 +326,7 @@ func obtain(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset
 	}
 	fetched := download{of: d, path: filepath.Join(dir, downloadName)}
 	err := step(p, d.ID(), StepDownload, attempt, func() (err error) {
-		fetched.sum, fetched.size, err = writeCounted(fetched.path, dataset.FetchLimit(d), func(out dataset.Sink) (err error) {
+		fetched.sum, fetched.size, fetched.parts, err = writeCounted(fetched.path, dataset.FetchLimit(d), func(out *counted) (err error) {
 			fetched.from, err = fetch(ctx, d, dir, &receiving{w: out, p: p, id: d.ID(), attempt: attempt})
 			return err
 		})
@@ -336,34 +337,31 @@ func obtain(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset
 
 // writeCounted creates the file at path, which must not exist, and writes it
 // with write, refusing the write that would pass limit. It returns the
-// checksum of what was written, in lower-case hexadecimal, and its size.
-func writeCounted(path string, limit int64, write func(dataset.Sink) error) (string, int64, error) {
+// checksum of what was written, in lower-case hexadecimal, its size, and the
+// parts it was written in.
+func writeCounted(path string, limit int64, write func(*counted) error) (string, int64, []dataset.Part, error) {
 	c := &counted{hash: sha256.New(), limit: limit}
 	if err := writeNew(path, func(f *os.File) error {
 		c.f = f
 		return write(c)
 	}); err != nil {
-		return "", 0, err
+		return "", 0, nil, err
 	}
-	return hex.EncodeToString(c.hash.Sum(nil)), c.n, nil
+	return hex.EncodeToString(c.hash.Sum(nil)), c.n, c.parts.Parts(c.n), nil
 }
 
-// keep writes to the file at to what k keeps for host from the fetched file
-// at download, which came from source, held to what k may keep. It returns
-// the checksum and size of what was kept.
-func keep(k dataset.Keeper, download, to string, host *osfingerprint.OSInfo, source dataset.Place) (sum string, size int64, err error) {
-	fetched, err := fspath.OpenRegular(download)
+// keep writes to the file at to what k keeps for host from download, held to
+// what k may keep. It returns the checksum and size of what was kept.
+func keep(k dataset.Keeper, download download, to string, host *osfingerprint.OSInfo) (sum string, size int64, err error) {
+	fetched, err := fspath.OpenRegular(download.path)
 	if err != nil {
 		return "", 0, err
 	}
 	defer func() { err = errors.Join(err, fetched.Close()) }()
-	info, err := fetched.Stat()
-	if err != nil {
-		return "", 0, err
-	}
-	return writeCounted(to, k.MaxBytes(), func(out dataset.Sink) error {
-		return k.Keep(fetched, info.Size(), host, source, out)
+	sum, size, _, err = writeCounted(to, k.MaxBytes(), func(out *counted) error {
+		return k.Keep(dataset.Fetched{Data: fetched, Size: download.size, From: download.from, Parts: download.parts}, host, out)
 	})
+	return sum, size, err
 }
 
 // writeNew creates the file at path, which must not exist, and writes it
@@ -386,13 +384,20 @@ func writeNew(path string, write func(*os.File) error) error {
 var errOverLimit = errors.New("the data is larger than the dataset may hold")
 
 // counted writes to f, hashing and counting what it writes, and refuses the
-// write that would pass limit. Restart empties f and starts the hash and the
-// count again.
+// write that would pass limit. As a dataset.Sink it records the parts it is
+// written in. Restart empties f, forgets the parts, and starts the hash and
+// the count again.
 type counted struct {
 	f     *os.File
 	hash  hash.Hash
 	limit int64
 	n     int64
+	parts dataset.Partition
+}
+
+// Part starts a part fetched from address at what has been written so far.
+func (c *counted) Part(address string) (io.Writer, error) {
+	return c.parts.Start(address, c.n, c), nil
 }
 
 func (c *counted) Write(p []byte) (int, error) {
@@ -414,5 +419,6 @@ func (c *counted) Restart() error {
 	}
 	c.hash.Reset()
 	c.n = 0
+	c.parts.Reset()
 	return nil
 }

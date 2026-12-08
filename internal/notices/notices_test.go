@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/apple"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
@@ -49,6 +50,7 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		{of["osv-opensuse-tumbleweed"], &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, ""},
 		{of["osv-suse"], &osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}, ""},
 		{msrc.Guide{}, &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"}, ""},
+		{apple.MacOS{}, &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}, ""},
 		{msrc.WSL{}, &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelCustom}}, ""},
 	} {
 		origin := tt.d.Origin(tt.host)

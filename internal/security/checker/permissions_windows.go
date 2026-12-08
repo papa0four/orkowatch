@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/treewalk"
@@ -336,15 +336,15 @@ func isReparsePoint(d fs.DirEntry) bool {
 // checkNetworkShares concludes the administrative share rule and narrates
 // the other shares the host exports.
 func (p *WindowsPermissionChecker) checkNetworkShares(ctx context.Context, r *report) {
-	output, err := exec.CommandContext(ctx, "net", "share").Output()
+	output, err := hostcmd.RunProgram(ctx, "net.exe", "share")
 	if err != nil {
 		r.inconclusive(finding.ResultError,
-			fmt.Sprintf("network shares could not be listed: %v", execError(err)), ruleAdminShare)
+			fmt.Sprintf("network shares could not be listed: %v", err), ruleAdminShare)
 		return
 	}
 
 	r.section("Network Shares:")
-	for _, share := range strings.Split(string(output), "\n") {
+	for _, share := range strings.Split(output, "\n") {
 		share = strings.TrimSpace(share)
 		if share == "" || strings.HasPrefix(share, "Share name") ||
 			strings.HasPrefix(share, "---") {

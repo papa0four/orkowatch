@@ -241,12 +241,12 @@ func versions() string {
 // out. The tracker is read a package at a time, so its whole is never held.
 // A tracker or an index in any other form refuses what was fetched, so
 // nothing is kept from it.
-func (Tracker) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
+func (Tracker) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
 	rel, err := releaseFor(host)
 	if err != nil {
 		return err
 	}
-	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
+	dec := json.NewDecoder(io.NewSectionReader(fetched.Data, 0, fetched.Size))
 	entries, err := readTracker(dec, rel.codename)
 	if err != nil {
 		return fmt.Errorf("not the tracker's data: %w", err)
@@ -255,7 +255,7 @@ func (Tracker) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo,
 		return fmt.Errorf("the tracker holds no issue of %s", rel.name())
 	}
 	after := dec.InputOffset()
-	newest, err := readIndexes(io.NewSectionReader(fetched, after, size-after))
+	newest, err := readIndexes(io.NewSectionReader(fetched.Data, after, fetched.Size-after))
 	if err != nil {
 		return fmt.Errorf("the indexes of Debian's archive of %s: %w", rel.name(), err)
 	}
@@ -264,7 +264,7 @@ func (Tracker) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo,
 			return err
 		}
 	}
-	return write(kept, rel.name(), entries)
+	return dataset.WriteKept(kept, header{Format: keptFormat, Release: rel.name(), Issues: len(entries)}, entries)
 }
 
 // readTracker reads the tracker's data from dec, a package at a time, and
@@ -442,22 +442,6 @@ func (e *entry) judge(newest map[string]string) error {
 	}
 	e.Freexian = order > 0
 	return nil
-}
-
-// write writes the issues kept for release, compressed with gzip: the
-// header, then each issue, one JSON object a line.
-func write(w io.Writer, release string, entries []entry) error {
-	gz := gzip.NewWriter(w)
-	enc := json.NewEncoder(gz)
-	if err := enc.Encode(header{Format: keptFormat, Release: release, Issues: len(entries)}); err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if err := enc.Encode(e); err != nil {
-			return err
-		}
-	}
-	return gz.Close()
 }
 
 // Check reads what was kept whole and refuses it unless it is the issues

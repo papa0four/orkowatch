@@ -6,10 +6,10 @@ package account
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 const (
@@ -47,15 +47,14 @@ func lookup(ctx context.Context, key string, match func(Account) bool) (Account,
 		}
 	}
 
-	out, err := exec.CommandContext(ctx, GetentProgram, "passwd", key).Output() // #nosec G204 -- the program is fixed and the key is an identifier or a name holding no separator
-	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit) && exit.ExitCode() == GetentNotFound:
+	out, err := hostcmd.Run(ctx, GetentProgram, "passwd", key)
+	switch code, exited := hostcmd.ExitCode(err); {
+	case exited && code == GetentNotFound:
 		return Account{}, ErrNotFound
 	case err != nil:
 		return Account{}, fmt.Errorf("%s passwd %s: %w", GetentProgram, key, err)
 	}
-	for _, a := range ParseAll(out) {
+	for _, a := range ParseAll([]byte(out)) {
 		if match(a) {
 			return a, nil
 		}

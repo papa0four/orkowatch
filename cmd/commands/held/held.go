@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/apple"
 	"github.com/papa0four/orkowatch/internal/dataset/elts"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
@@ -95,23 +96,42 @@ func Known() []dataset.Dataset {
 // of: OSV's for each distribution it covers, then Freexian's Extended LTS
 // tracker beside Debian's for a release past Debian's LTS, Fedora's updates
 // and then its tracking bugs, Microsoft's Security Update Guide on Windows,
-// and VuXML on FreeBSD, and last those that judge a kernel alone, the Linux
+// Apple's security releases on macOS, and VuXML on FreeBSD, and last those that judge a kernel alone, the Linux
 // kernel's own and Ubuntu's as read for the kernel of a container's host,
 // each of which names a kernel no package installs, and the guide's rows of the Windows Subsystem
 // for Linux, which name the WSL package and Microsoft's kernel: a host's
 // packages are what its match is of, where a dataset covers them. Each is a Source, so a dataset that
-// does not give all of what matching reads does not build.
+// does not give all of what matching reads does not build, and each that
+// keeps less than it fetches is listed as keeping, so one whose Keep is not
+// what dataset.Keeper states does not build either.
 func Matched() []Source {
 	var sources, kernels []Source
 	for _, d := range osv.Datasets() {
 		if d.KernelAlone() {
-			kernels = append(kernels, d)
+			kernels = append(kernels, kept(d)...)
 			continue
 		}
-		sources = append(sources, d)
+		sources = append(sources, kept(d)...)
 	}
-	sources = append(sources, elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, vuxml.Document{})
-	return append(append(sources, kernels...), msrc.WSL{})
+	sources = append(append(sources, kept(elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, apple.MacOS{})...), vuxml.Document{})
+	return append(append(sources, kernels...), kept(msrc.WSL{})...)
+}
+
+// keeping is a Source that keeps less than its origin serves. The store tells
+// one by asserting dataset.Keeper, and would hold the whole download of a
+// source whose Keep had drifted from it, so Matched lists each through this.
+type keeping interface {
+	Source
+	dataset.Keeper
+}
+
+// kept is keepers as the sources they are.
+func kept(keepers ...keeping) []Source {
+	out := make([]Source, 0, len(keepers))
+	for _, k := range keepers {
+		out = append(out, k)
+	}
+	return out
 }
 
 // Datasets is sources as the datasets they are, for what reads or installs

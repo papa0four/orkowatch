@@ -8,12 +8,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"slices"
 
+	"github.com/shirou/gopsutil/v4/host"
 	"golang.org/x/sys/unix"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
@@ -40,8 +41,25 @@ const baseProduct = "/etc/products.d/baseproduct"
 // Tumbleweed's states none.
 var productPlatforms = []string{"sles", "opensuse-leap"}
 
+// platformInformation is the host's platform, family, and version as
+// gopsutil reads them, except on macOS and Linux. On macOS gopsutil runs
+// sw_vers found through PATH, with the caller's environment, and gives no
+// error when it fails, so the platform is Darwin and platformDetails reads
+// the release. On Linux linuxPlatform reads the release files at their
+// fixed paths.
+func platformInformation() (platform, family, version string, err error) {
+	switch runtime.GOOS {
+	case OSDarwin:
+		return OSDarwin, "", "", nil
+	case OSLinux:
+		return linuxPlatform(os.DirFS("/"))
+	}
+	return host.PlatformInformation()
+}
+
 // platformDetails reads the host's machine and adds what each system's
-// identity holds beyond gopsutil's fields, which on Linux is the container
+// identity holds beyond gopsutil's fields, which on macOS is the release and
+// its build, whose read failing fails the fingerprint, on Linux the container
 // the host is, where it is told as one, the WSL the host
 // runs under and its package's version, where it runs under one, the
 // repositories APT installs from,
@@ -58,6 +76,11 @@ func platformDetails(o *OSInfo, family string) error {
 	switch runtime.GOOS {
 	case OSDarwin:
 		o.AdditionalInfo["ProductName"] = "MacOS"
+		release, build, err := macOSRelease(context.Background(), hostcmd.Run)
+		if err != nil {
+			return err
+		}
+		o.PlatformVersion, o.AdditionalInfo[BuildVersion] = release, build
 	case OSLinux:
 		o.AdditionalInfo["DistroFamily"] = family
 		o.Container = ContainerOf(exists)
@@ -65,7 +88,7 @@ func platformDetails(o *OSInfo, family string) error {
 			o.KernelBuild = KernelBuildOf(signatureAt(versionSignature))
 		}
 		o.WSL = WSLOf(o.KernelVersion, exists)
-		o.WSL.ReadPackage(context.Background(), runFixed, o.Container)
+		o.WSL.ReadPackage(context.Background(), hostcmd.Run, o.Container)
 		o.Repositories = RepositoriesOf(context.Background(), softwarelist.Repositories)
 		if slices.Contains(productPlatforms, o.Platform) {
 			if end := productEndAt(baseProduct); end != "" {
@@ -74,7 +97,7 @@ func platformDetails(o *OSInfo, family string) error {
 		}
 	case OSFreeBSD:
 		o.AdditionalInfo["ProductName"] = "FreeBSD"
-		o.FreeBSD = FreeBSDBaseOf(context.Background(), runFixed)
+		o.FreeBSD = FreeBSDBaseOf(context.Background(), hostcmd.Run)
 	default:
 		o.AdditionalInfo["ProductName"] = "Unknown"
 	}
@@ -99,13 +122,6 @@ func signatureAt(path string) string {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// runFixed runs name, one of the fixed paths FreeBSDBaseOf and ReadPackage
-// read a host's own commands by, with args, and gives what it printed.
-func runFixed(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output() // #nosec G204 -- name is a fixed path FreeBSDBaseOf or ReadPackage names and args its fixed flags
-	return string(out), err
 }
 
 // productEndAt is the end of the product's life the file at path states,

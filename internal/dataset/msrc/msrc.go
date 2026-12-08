@@ -10,7 +10,6 @@ package msrc
 
 import (
 	"cmp"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -397,18 +396,18 @@ func listPages(r io.Reader, at *url.URL, most int, none string) ([]string, error
 // documents from their listing, and writes the product's vulnerabilities as
 // owatch keeps them, compressed with gzip, in the one form either is kept
 // in. A download from anywhere else is refused.
-func (g Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, from dataset.Place, w io.Writer) error {
+func (g Guide) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writer) error {
 	p, err := productOf(host)
 	if err != nil {
 		return err
 	}
-	switch from.URL {
+	switch fetched.From.URL {
 	case g.Origin(host).URL:
-		return keepPages(fetched, size, p, w)
+		return keepPages(fetched.Data, fetched.Size, p, w)
 	case documentsListing:
-		return keepDocuments(fetched, size, p, w)
+		return keepDocuments(fetched.Data, fetched.Size, p, w)
 	}
-	return fmt.Errorf("the data came from %s, which is neither the guide nor Microsoft's monthly documents", dataset.Printable(from.URL))
+	return fmt.Errorf("the data came from %s, which is neither the guide nor Microsoft's monthly documents", dataset.Printable(fetched.From.URL))
 }
 
 // keepPages reads the guide's pages of p and writes its vulnerabilities.
@@ -444,67 +443,17 @@ func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return writeKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
-}
-
-// paged is a source whose pages, each a P, state on every page the count of
-// all the entries, each an E, its pages hold: the source, whose an answer
-// is, and what an entry of it is called, as a refusal names them, and how
-// to read a page's count, its entries, and the identifier the source knows
-// an entry by.
-type paged[P, E any] struct {
-	source, whose, entry string
-	total                func(P) *int
-	entries              func(P) []E
-	id                   func(E) string
+	return dataset.WriteKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
 }
 
 // guidePages is the guide's pages of rows.
-var guidePages = paged[page, row]{source: "the guide", whose: "the guide's", entry: "row",
-	total: func(pg page) *int { return pg.Count }, entries: func(pg page) []row { return pg.Value }, id: func(r row) string { return r.ID }}
+var guidePages = dataset.CountedPages[page, row]{Source: "the guide", Whose: "the guide's", Entry: "row",
+	Total: func(pg page) *int { return pg.Count }, Entries: func(pg page) []row { return pg.Value }, ID: func(r row) string { return r.ID }}
 
 // readPages reads the guide's pages as they were fetched and gives each row
-// to add, as readCounted reads them.
+// to add, as dataset.CountedPages reads them.
 func readPages(fetched io.ReaderAt, size int64, add func(row) error) error {
-	return readCounted(fetched, size, guidePages, add)
-}
-
-// readCounted reads of's pages as they were fetched, one after another, and
-// gives each entry to add. Every page must state the one count the entries
-// add up to, and no entry may be on two pages, so pages of entries that
-// changed while they were fetched are refused.
-func readCounted[P, E any](fetched io.ReaderAt, size int64, of paged[P, E], add func(E) error) error {
-	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
-	count, read, seen := -1, 0, map[string]bool{}
-	for {
-		var pg P
-		err := dec.Decode(&pg)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("a page is not %s answer: %w", of.whose, err)
-		}
-		total := of.total(pg)
-		if total == nil || (count >= 0 && *total != count) {
-			return fmt.Errorf("the pages do not state one count of %ss; the %ss changed while they were fetched", of.entry, of.entry)
-		}
-		count = *total
-		for _, e := range of.entries(pg) {
-			if seen[of.id(e)] {
-				return fmt.Errorf("%s %s is on two pages; the %ss changed while they were fetched", of.entry, dataset.Printable(of.id(e)), of.entry)
-			}
-			seen[of.id(e)] = true
-			if err := add(e); err != nil {
-				return err
-			}
-		}
-		read += len(of.entries(pg))
-	}
-	if count <= 0 || read != count {
-		return fmt.Errorf("the pages hold %d %ss of the %d %s counts", read, of.entry, count, of.source)
-	}
-	return nil
+	return guidePages.Read(fetched, size, add)
 }
 
 // gathered is what Keep has read of the pages of product: each
@@ -635,22 +584,6 @@ func (f fix) valid(base string) error {
 	}
 	_, err := pkgversion.Windows(f.Build, f.Build)
 	return err
-}
-
-// writeKept writes the header and the records, one JSON object a line,
-// compressed with gzip, as each dataset of the guide keeps its own.
-func writeKept[H, R any](w io.Writer, head H, records []R) error {
-	gz := gzip.NewWriter(w)
-	enc := json.NewEncoder(gz)
-	if err := enc.Encode(head); err != nil {
-		return err
-	}
-	for _, k := range records {
-		if err := enc.Encode(k); err != nil {
-			return err
-		}
-	}
-	return gz.Close()
 }
 
 // Check reads what was kept whole and refuses it unless it is host's

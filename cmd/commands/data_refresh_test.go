@@ -32,6 +32,7 @@ type served struct {
 	limits       map[string]int64
 	attributions map[string]string
 	pages        map[string]int
+	further      map[string]int
 	addresses    map[string]string
 	standings    map[string]string
 	locateErrs   map[string]error
@@ -60,6 +61,12 @@ func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 	for i := range s.pages[d.ID()] {
 		src.Pages = append(src.Pages, fmt.Sprintf("%s?page=%d", address, i))
 	}
+	for i := range s.further[d.ID()] {
+		if src.Otherwise == nil {
+			src.Otherwise = make(map[string]string)
+		}
+		src.Otherwise[src.Pages[i]] = fmt.Sprintf("%s?second=%d", address, i)
+	}
 	return src, nil
 }
 
@@ -72,8 +79,7 @@ func (s *served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, _
 	if err := s.fails[d.ID()]; err != nil {
 		return err
 	}
-	_, err := io.WriteString(w, datasettest.Content)
-	return err
+	return datasettest.Write(w, src.URL, datasettest.Content)
 }
 
 // forDebian is a test dataset that applies to Debian hosts alone.
@@ -393,6 +399,24 @@ func TestDataRefreshAtTheRequestLimit(t *testing.T) {
 	}
 }
 
+// The further requests a download may take for pages at a second address are
+// stated after the requests it takes, and counted with them toward the limit:
+// 90 and 10 more are not asked about, where 90 and 11 more are.
+func TestDataRefreshStatesFurtherRequests(t *testing.T) {
+	d, _, origins := refreshing(t, false, "")
+	origins.pages = map[string]int{"wanted": 90}
+	origins.further = map[string]int{"wanted": 10}
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].large() || plan.datasets[0].described() != "90 requests and up to 10 more for pages not at their first address, 39 B" {
+		t.Fatalf("at the limit planned %+v as %q, %v", plan, plan.datasets[0].described(), err)
+	}
+	origins.further["wanted"] = 11
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	if err != nil || !plan.datasets[0].large() || plan.datasets[0].why() != "more than 100 requests" {
+		t.Fatalf("past the limit planned %+v, %v", plan, err)
+	}
+}
+
 // A download of exactly 100 MiB is not large: it is planned as not large and
 // fetched without a question, where one byte more is asked about.
 func TestDataRefreshAtTheLargeLimit(t *testing.T) {
@@ -545,8 +569,8 @@ type keptWhole struct{ datasettest.Dataset }
 
 func (keptWhole) FetchMaxBytes() int64 { return datasettest.MaxBytes }
 
-func (keptWhole) Keep(fetched io.ReaderAt, size int64, _ *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
-	_, err := io.Copy(kept, io.NewSectionReader(fetched, 0, size))
+func (keptWhole) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, kept io.Writer) error {
+	_, err := io.Copy(kept, io.NewSectionReader(fetched.Data, 0, fetched.Size))
 	return err
 }
 
