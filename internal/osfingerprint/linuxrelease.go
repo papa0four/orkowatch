@@ -54,20 +54,46 @@ var lsbOnlyPlatforms = map[string]string{
 	"XenServer":    "xenserver",
 }
 
-// linuxFamilies are the families of the platforms owatch names, as gopsutil
-// names them. A platform not listed has no family.
+// The families the audit chooses its rules, PAM layout, and directory
+// client files by.
+const (
+	FamilyDebian = "debian"
+	FamilyRHEL   = "rhel"
+	FamilyFedora = "fedora"
+	FamilyArch   = "arch"
+	FamilySUSE   = "suse"
+	FamilyAlpine = "alpine"
+)
+
+// linuxFamilies are the families of the distributions owatch knows, by
+// identifier in lower case: the platforms the fingerprint names, the
+// os-release identifiers and ID_LIKE names of the distributions built on
+// them, and the families themselves. Deepin and openKylin state no ID_LIKE,
+// and install and authenticate as Debian does, with dpkg, apt, and PAM's
+// common files.
 var linuxFamilies = map[string]string{
-	"debian": "debian", "ubuntu": "debian", "linuxmint": "debian", "raspbian": "debian",
-	"Kylin": "debian", "cumuluslinux": "debian", "uos": "debian", "Deepin": "debian",
-	"fedora": "fedora",
-	"oracle": "rhel", "centos": "rhel", "redhat": "rhel", "scientific": "rhel",
-	"enterpriseenterprise": "rhel", "amazon": "rhel", "xenserver": "rhel",
-	"cloudlinux": "rhel", "ibm_powerkvm": "rhel", "rocky": "rhel", "almalinux": "rhel",
-	"suse": "suse", "opensuse": "suse", "opensuse-leap": "suse", "opensuse-tumbleweed": "suse",
-	"opensuse-tumbleweed-kubic": "suse", "sles": "suse", "sled": "suse", "caasp": "suse",
-	"gentoo": "gentoo", "slackware": "slackware", "arch": "arch", "exherbo": "exherbo",
-	"alpine": "alpine", "coreos": "coreos", "solus": "solus", "neokylin": "neokylin",
-	"anolis": "anolis", "nixos": "nixos",
+	"debian": FamilyDebian, "ubuntu": FamilyDebian, "linuxmint": FamilyDebian, "raspbian": FamilyDebian,
+	"kylin": FamilyDebian, "cumuluslinux": FamilyDebian, "uos": FamilyDebian, "deepin": FamilyDebian,
+	"openkylin": FamilyDebian, "pop": FamilyDebian, "kali": FamilyDebian, "parrot": FamilyDebian,
+	"elementary": FamilyDebian, "zorin": FamilyDebian,
+	"fedora": FamilyFedora,
+	"rhel":   FamilyRHEL, "oracle": FamilyRHEL, "ol": FamilyRHEL, "centos": FamilyRHEL, "redhat": FamilyRHEL,
+	"scientific": FamilyRHEL, "enterpriseenterprise": FamilyRHEL, "amazon": FamilyRHEL, "amzn": FamilyRHEL,
+	"xenserver": FamilyRHEL, "cloudlinux": FamilyRHEL, "ibm_powerkvm": FamilyRHEL, "rocky": FamilyRHEL,
+	"almalinux": FamilyRHEL,
+	"suse":      FamilySUSE, "opensuse": FamilySUSE, "opensuse-leap": FamilySUSE, "opensuse-tumbleweed": FamilySUSE,
+	"opensuse-tumbleweed-kubic": FamilySUSE, "sles": FamilySUSE, "sled": FamilySUSE, "caasp": FamilySUSE,
+	"arch": FamilyArch, "manjaro": FamilyArch, "endeavouros": FamilyArch, "garuda": FamilyArch, "artix": FamilyArch,
+	"alpine": FamilyAlpine,
+	"gentoo": "gentoo", "slackware": "slackware", "exherbo": "exherbo", "coreos": "coreos",
+	"solus": "solus", "neokylin": "neokylin", "anolis": "anolis", "nixos": "nixos",
+}
+
+// LinuxFamily is the family of the distribution id names, in any case: a
+// platform the fingerprint names, or an os-release ID or ID_LIKE name. It is
+// empty where owatch knows of none.
+func LinuxFamily(id string) string {
+	return linuxFamilies[strings.ToLower(id)]
 }
 
 var (
@@ -132,7 +158,7 @@ func linuxPlatform(fsys fs.FS) (platform, family, version string, err error) {
 	if platform == "" {
 		return "", "", "", errors.New("osfingerprint: no release file names the distribution, os-release and /etc/lsb-release among them")
 	}
-	return platform, linuxFamilies[platform], version, nil
+	return platform, LinuxFamily(platform), version, nil
 }
 
 // distribution is the host's platform and version as the first file that

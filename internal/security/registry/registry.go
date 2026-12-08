@@ -97,24 +97,20 @@ const (
 	PlatformUnix    Platform = "unix"
 	PlatformUnknown Platform = "unknown"
 
-	// Distro family constants where derivatives resolve to parent family
-	// Linux Families
-	DistroDebian  Distro = "debian"
-	DistroRHEL    Distro = "rhel"
-	DistroFedora  Distro = "fedora"
-	DistroArch    Distro = "arch"
-	DistroSUSE    Distro = "suse"
-	DistroAlpine  Distro = "alpine"
+	// Linux families, as osfingerprint.LinuxFamily resolves a distribution
+	// to them, and the rules every Linux host is audited by.
+	DistroDebian  Distro = osfingerprint.FamilyDebian
+	DistroRHEL    Distro = osfingerprint.FamilyRHEL
+	DistroFedora  Distro = osfingerprint.FamilyFedora
+	DistroArch    Distro = osfingerprint.FamilyArch
+	DistroSUSE    Distro = osfingerprint.FamilySUSE
+	DistroAlpine  Distro = osfingerprint.FamilyAlpine
 	DistroGeneric Distro = "generic"
 
-	// Unix Families
-	DistroFreeBSD Distro = "freebsd"
-	DistroOpenBSD Distro = "openbsd"
-	DistroNetBSD  Distro = "netbsd"
-
-	// DistroUnknown is the resolution of an os-release identifier no family
-	// claims.
-	DistroUnknown Distro = "unknown"
+	// Unix families, each the system Go builds for.
+	DistroFreeBSD Distro = osfingerprint.OSFreeBSD
+	DistroOpenBSD Distro = osfingerprint.OSOpenBSD
+	DistroNetBSD  Distro = osfingerprint.OSNetBSD
 )
 
 var (
@@ -238,7 +234,7 @@ func DetectOS() OSContext {
 	case PlatformUnix:
 		return OSContext{
 			Platform: PlatformUnix,
-			Families: []Distro{resolveDistro(runtime.GOOS)},
+			Families: []Distro{Distro(runtime.GOOS)},
 		}
 	default:
 		return OSContext{Platform: platform}
@@ -458,72 +454,23 @@ func detectPlatform() Platform {
 }
 
 // detectLinuxFamilies returns the distro family chain the host's os-release
-// states, ordered from most specific to least specific.
+// states, its ID's family and then each ID_LIKE name's in the order declared,
+// ending with the generic rules.
 func detectLinuxFamilies() []Distro {
 	release, err := osfingerprint.OSRelease()
 	if err != nil {
 		return []Distro{DistroGeneric}
 	}
-	id, idLike := release["ID"], release["ID_LIKE"]
+	return familiesOf(release)
+}
 
+// familiesOf is the family chain of a host whose os-release assigns release.
+func familiesOf(release map[string]string) []Distro {
 	var families []Distro
-
-	// Resolve the specific ID to a known family
-	if f := resolveDistro(id); f != DistroUnknown {
-		families = append(families, f)
-	}
-
-	// Walk ID_LIKE parent families in declared order
-	for _, parent := range strings.Fields(idLike) {
-		if f := resolveDistro(parent); f != DistroUnknown {
-			// avoid duplicates
-			if !containsDistro(families, f) {
-				families = append(families, f)
-			}
+	for _, id := range append([]string{release["ID"]}, strings.Fields(release["ID_LIKE"])...) {
+		if family := Distro(osfingerprint.LinuxFamily(id)); family != "" && !slices.Contains(families, family) {
+			families = append(families, family)
 		}
 	}
-
-	// Always terminate with generic as the final fallback
-	if !containsDistro(families, DistroGeneric) {
-		families = append(families, DistroGeneric)
-	}
-
-	return families
-}
-
-// resolveDistro maps a raw os-release ID or ID_LIKE token to a known Distro family constant.
-func resolveDistro(id string) Distro {
-	switch strings.ToLower(id) {
-	case "debian", "ubuntu", "linuxmint", "pop", "kali", "parrot",
-		"elementary", "raspbian", "zorin":
-		return DistroDebian
-	case "rhel", "centos", "rocky", "almalinux", "ol", "amzn":
-		return DistroRHEL
-	case "fedora":
-		return DistroFedora
-	case "arch", "manjaro", "endeavouros", "garuda", "artix":
-		return DistroArch
-	case "opensuse", "opensuse-leap", "opensuse-tumbleweed", "sles":
-		return DistroSUSE
-	case "alpine":
-		return DistroAlpine
-	case "freebsd":
-		return DistroFreeBSD
-	case "openbsd":
-		return DistroOpenBSD
-	case "netbsd":
-		return DistroNetBSD
-	default:
-		return DistroUnknown
-	}
-}
-
-// containsDistro reports whether d is present in families.
-func containsDistro(families []Distro, d Distro) bool {
-	for _, f := range families {
-		if f == d {
-			return true
-		}
-	}
-	return false
+	return append(families, DistroGeneric)
 }

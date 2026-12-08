@@ -54,7 +54,7 @@ func TestLinuxPlatform(t *testing.T) {
 			"etc/debian_version", "10.0\n"), "cumuluslinux", "debian", "4.3.1"},
 		{"openKylin 3.0", releaseFS(
 			"etc/os-release", "NAME=\"openKylin\"\nID=openkylin\nVERSION_ID=\"3.0\"\n",
-			"etc/lsb-release", "DISTRIB_ID=openKylin\nDISTRIB_RELEASE=3.0\n"), "openkylin", "", "3.0"},
+			"etc/lsb-release", "DISTRIB_ID=openKylin\nDISTRIB_RELEASE=3.0\n"), "openkylin", "debian", "3.0"},
 		{"Raspbian", releaseFS("etc/os-release", "ID=raspbian\n", "etc/debian_version", "12.5\n", "usr/bin/raspi-config", "#!/bin/sh\n"), "raspbian", "debian", "12.5"},
 		{"Fedora 44", releaseFS(
 			"etc/os-release", "ID=fedora\nVERSION_ID=44\n",
