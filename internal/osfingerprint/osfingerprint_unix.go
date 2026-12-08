@@ -42,12 +42,17 @@ const baseProduct = "/etc/products.d/baseproduct"
 var productPlatforms = []string{"sles", "opensuse-leap"}
 
 // platformInformation is the host's platform, family, and version as
-// gopsutil reads them, except on macOS. There gopsutil runs sw_vers found
-// through PATH, with the caller's environment, and gives no error when it
-// fails, so the platform is Darwin and platformDetails reads the release.
+// gopsutil reads them, except on macOS and Linux. On macOS gopsutil runs
+// sw_vers found through PATH, with the caller's environment, and gives no
+// error when it fails, so the platform is Darwin and platformDetails reads
+// the release. On Linux linuxPlatform reads the release files at their
+// fixed paths.
 func platformInformation() (platform, family, version string, err error) {
-	if runtime.GOOS == OSDarwin {
+	switch runtime.GOOS {
+	case OSDarwin:
 		return OSDarwin, "", "", nil
+	case OSLinux:
+		return linuxPlatform(os.DirFS("/"))
 	}
 	return host.PlatformInformation()
 }

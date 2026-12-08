@@ -8,14 +8,12 @@
 package registry
 
 import (
-	"bufio"
 	"bytes"
 	_ "embed"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -226,14 +224,10 @@ func definitionsFor(ctx OSContext) []map[FindingKey]FindingDefinition {
 	return sets
 }
 
-// DetectOS identifies the current platform and, for Linux, resolves
-// the full distribution family chain from /etc/os-release.
-//
-// Deliberately independent of internal/osfingerprint: this resolves which
-// registry YAML files apply to the host (family-chain precision from
-// ID/ID_LIKE), not host identity for reporting, and wiring it to
-// osfingerprint would violate the pinned import direction (registry
-// imports finding only).
+// DetectOS identifies the current platform and, for Linux, resolves the
+// full distribution family chain from the host's os-release. The chain,
+// from ID and ID_LIKE, chooses which registry files apply to the host,
+// which the fingerprint's single family does not say.
 func DetectOS() OSContext {
 	switch platform := detectPlatform(); platform {
 	case PlatformLinux:
@@ -463,29 +457,14 @@ func detectPlatform() Platform {
 	}
 }
 
-// detectLinuxFamilies parses /etc/os-release and returns the
-// distro family chain ordered from most specific to least specific.
+// detectLinuxFamilies returns the distro family chain the host's os-release
+// states, ordered from most specific to least specific.
 func detectLinuxFamilies() []Distro {
-	file, err := os.Open("/etc/os-release")
+	release, err := osfingerprint.OSRelease()
 	if err != nil {
 		return []Distro{DistroGeneric}
 	}
-	defer file.Close() //nolint:errcheck // read-only file; no data at risk
-
-	var id, idLike string
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case strings.HasPrefix(line, "ID="):
-			id = strings.Trim(strings.TrimPrefix(line, "ID="), `"`)
-		case strings.HasPrefix(line, "ID_LIKE="):
-			idLike = strings.Trim(strings.TrimPrefix(line, "ID_LIKE="), `"`)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return []Distro{DistroGeneric}
-	}
+	id, idLike := release["ID"], release["ID_LIKE"]
 
 	var families []Distro
 
