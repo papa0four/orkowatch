@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -257,6 +258,67 @@ func (k keeping) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, kept io.
 	}
 	_, err := io.Copy(kept, io.NewSectionReader(fetched.Data, 0, min(fetched.Size, int64(k.keep))))
 	return err
+}
+
+// heldKeep is keeping whose Keep fails with err, as many times as fails says,
+// before it keeps as keeping does.
+type heldKeep struct {
+	keeping
+	fails *int
+	err   error
+}
+
+func (k heldKeep) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
+	if *k.fails > 0 {
+		*k.fails--
+		return k.err
+	}
+	return k.keeping.Keep(fetched, host, kept)
+}
+
+// Keeping from a file that fails because a file is briefly held, as a virus
+// scanner holds one just downloaded, is tried again from the file fetched,
+// each attempt told, and the file is not fetched again; one whose file stays
+// held fails after the attempts, and one that fails for a lasting reason
+// after one, each with the one fetch and the copy held left as it was.
+func TestRefreshKeepsAgainWithoutFetchingAgain(t *testing.T) {
+	const downloaded = "wanted began download 1\nwanted ended download ok\n"
+	const refused = "wanted began keep 1\nwanted ended keep failed\n"
+	for name, tt := range map[string]struct {
+		fails    int
+		err      error
+		attempts int
+		events   string
+	}{
+		"clears":       {1, errPassing, 0, downloaded + refused + "wanted began keep 2\nwanted ended keep ok\n" + tried("check") + tried("install")},
+		"never clears": {maxAttempts, errPassing, maxAttempts, downloaded + refused + "wanted began keep 2\nwanted ended keep failed\nwanted began keep 3\nwanted ended keep failed\n"},
+		"lasting":      {1, fs.ErrPermission, 1, downloaded + refused},
+	} {
+		s, _ := stores(t)
+		fails := tt.fails
+		d := heldKeep{keeping{testDataset: served, keep: len(content)}, &fails, tt.err}
+		put(t, s, d, content, now.Add(-48*time.Hour), nil)
+		newer := strings.Replace(content, "2026-11-20", "2026-11-21", 1)
+		fetch, calls := serving(newer + strings.Repeat("x", 2<<10))
+		p := &recorded{}
+		outcomes, err := s.Reporting(p).Refresh(context.Background(), fetch, []dataset.Dataset{d}, &osfingerprint.OSInfo{}, now)
+		if err != nil || len(outcomes) != 1 || *calls != 1 {
+			t.Fatalf("%s: outcomes %+v, %v, after %d fetches, want one fetch", name, outcomes, err, *calls)
+		}
+		if !eventsMatch(p.events, tt.events) {
+			t.Errorf("%s: events\n%s\ndo not match\n%s", name, strings.Join(p.events, "\n"), tt.events)
+		}
+		row := rowOf(t, s, []dataset.Dataset{d}, "wanted")
+		if tt.attempts == 0 {
+			if outcomes[0].Result != Installed || row.DataDate != "2026-11-21" || row.Attention != "" {
+				t.Errorf("%s: outcome %+v and row %+v, want the newer data installed", name, outcomes[0], row)
+			}
+			continue
+		}
+		if outcomes[0].Result != Failed || outcomes[0].Attempts != tt.attempts || row.DataDate != "2026-11-20" || !strings.Contains(row.Attention, "failed after") {
+			t.Errorf("%s: outcome %+v and row %+v, want it failed after %d attempts and the held copy left", name, outcomes[0], row, tt.attempts)
+		}
+	}
 }
 
 // The manifest records the terms of the place the data came from where the
@@ -524,13 +586,19 @@ func TestRefreshFetchesASharedFileOnce(t *testing.T) {
 
 // The download is held while a later dataset reads it, and no longer: it is
 // there while a dataset of another address is fetched before the one that
-// reads it, and gone when one is fetched after.
+// reads it, and gone when one is fetched after. A download no later dataset
+// reads is gone once its own dataset has kept from it.
 func TestASharedDownloadIsHeldOnlyWhileRead(t *testing.T) {
 	var held []bool
+	unshared, watched := false, false
 	watching := func(_ context.Context, d dataset.Dataset, scratch string, w dataset.Sink) (dataset.Place, error) {
 		if d.ID() != "wanted" {
 			_, err := os.Stat(filepath.Join(filepath.Dir(scratch), "wanted", downloadName))
 			held = append(held, err == nil)
+		}
+		if d.ID() == "zlast" {
+			_, err := os.Stat(filepath.Join(filepath.Dir(scratch), "between", downloadName))
+			unshared, watched = err == nil, true
 		}
 		err := datasettest.Write(w, testAddress, fetchedFile)
 		return ownPlace(d), err
@@ -540,6 +608,9 @@ func TestASharedDownloadIsHeldOnlyWhileRead(t *testing.T) {
 		keepingFrom("second", address), keepingFrom("zlast", "https://data.example/last"))
 	if !slices.Equal(held, []bool{true, false}) || got["second"].Result != Installed || got["zlast"].Result != Installed {
 		t.Errorf("while datasets of another address were fetched, the first's download was held %v: %+v", held, got)
+	}
+	if unshared || !watched {
+		t.Error("a download no later dataset reads was still there after its dataset kept from it")
 	}
 }
 
