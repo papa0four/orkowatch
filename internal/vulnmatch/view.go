@@ -258,16 +258,25 @@ func (d Description) CutNote() string {
 	return "cut; full text at " + d.Address
 }
 
+// StatedBy names the records that state d of found, as every view leads a
+// description with them where found has several, so no text is taken for
+// another record's. It is empty where d is all found's records state of it.
+func (found Vulnerability) StatedBy(d Description) string {
+	if len(found.Descriptions) < 2 {
+		return ""
+	}
+	return strings.Join(d.Records, ", ")
+}
+
 // descriptionLines is what found's records state of it, a line each, as the
 // text report writes them under it: one description alone, and several each
-// led by the records that state it, so no text is taken for another
-// record's; a text that was cut ends by saying so.
+// led by the records that state it; a text that was cut ends by saying so.
 func descriptionLines(found Vulnerability) []string {
 	lines := make([]string, 0, len(found.Descriptions))
 	for _, d := range found.Descriptions {
 		line := d.Text
-		if len(found.Descriptions) > 1 {
-			line = strings.Join(d.Records, ", ") + ": " + line
+		if by := found.StatedBy(d); by != "" {
+			line = by + ": " + line
 		}
 		if note := d.CutNote(); note != "" {
 			line += " ... (" + note + ")"

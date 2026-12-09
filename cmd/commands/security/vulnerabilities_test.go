@@ -518,3 +518,56 @@ func TestRecordsNameTheAdvisoriesTheyReferTo(t *testing.T) {
 		t.Errorf("records that refer to none read %q, before %q", after, before)
 	}
 }
+
+// A record of the tab shows what the vulnerability's records state of it
+// above the records that name it: one description as its text alone, with
+// that it was cut and where the whole text is read under it when it was, and
+// several set apart, each under the records that state it. A text that holds
+// a character a terminal would act on is shown quoted, and a vulnerability
+// no record describes has no such field.
+func TestDescriptionField(t *testing.T) {
+	v := matchedView()
+	openssl := v.Packages[1].Vulnerabilities
+	openssl[0].Descriptions = []vulnmatch.Description{
+		{Text: "A heap overflow in the handshake parser", Cut: true, Records: []string{"UBUNTU-CVE-2026-1"}, Address: "https://ubuntu.com/security/CVE-2026-1"},
+		{Text: "openssl vulnerability", Records: []string{"USN-1-1", "USN-1-2"}, Address: "https://ubuntu.com/security/notices/USN-1-1"},
+	}
+	openssl[1].Descriptions = []vulnmatch.Description{{Text: "A stack overflow\x1b[2J", Cut: true, Records: []string{"UBUNTU-CVE-2026-2"}}}
+	want := map[string]string{
+		"CVE-2026-1  openssl": "UBUNTU-CVE-2026-1:\nA heap overflow in the handshake parser\ncut; full text at https://ubuntu.com/security/CVE-2026-1\n\n" +
+			"USN-1-1, USN-1-2:\nopenssl vulnerability",
+		"CVE-2026-2  openssl": `"A stack overflow\x1b[2J"` + "\ncut",
+		"CVE-2026-3  bash":    "",
+	}
+	seen := 0
+	for _, r := range vulnerabilitiesTab(v).Records {
+		text, ok := want[r.Title]
+		if !ok {
+			continue
+		}
+		seen++
+		if got := field(r, "description"); got != text {
+			t.Errorf("%s is described %q, want %q", r.Title, got, text)
+		}
+		at := slices.IndexFunc(r.Fields, func(f tui.SummaryLine) bool { return f.Label == "description" })
+		switch {
+		case text == "" && at >= 0:
+			t.Errorf("%s has a description field with nothing stated of it", r.Title)
+		case text != "" && (at < 0 || at+1 >= len(r.Fields) || r.Fields[at+1].Label != "records"):
+			t.Errorf("%s does not show its description above its records: %+v", r.Title, r.Fields)
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("the tab holds %d of the %d records looked for", seen, len(want))
+	}
+	single := v
+	single.Packages = slices.Clone(v.Packages)
+	one := openssl[0]
+	one.Descriptions = one.Descriptions[1:]
+	single.Packages[1].Vulnerabilities = []vulnmatch.Vulnerability{one}
+	for _, r := range vulnerabilitiesTab(single).Records {
+		if r.Title == "CVE-2026-1  openssl" && field(r, "description") != "openssl vulnerability" {
+			t.Errorf("one description is shown %q, want its text alone", field(r, "description"))
+		}
+	}
+}

@@ -1995,7 +1995,8 @@ func TestReadFrom(t *testing.T) {
 // state of it: one description alone, several each led by the records that
 // state it, and a cut one saying that it was cut and where the whole text is,
 // in the lists of the known exploited, of those with a fix available, and of
-// those a status lists. A vulnerability no record describes has no such
+// those a status lists. A text that holds a character a terminal would act
+// on is written quoted, a vulnerability no record describes has no such
 // line, and one the report counts and does not list has its description in
 // no line.
 func TestWriteTextDescribes(t *testing.T) {
@@ -2013,7 +2014,7 @@ func TestWriteTextDescribes(t *testing.T) {
 		fixable("CVE-2026-3", []string{"E-1"}),
 		exploited,
 		{ID: "CVE-2026-5", Status: StatusTracked, Records: []string{"bug-1"}, Descriptions: []Description{{Text: "curl: tracked", Records: []string{"bug-1"}}}},
-		{ID: "CVE-2026-6", Status: StatusUnversioned, Records: []string{"KB1"}, Descriptions: []Description{{Text: "curl: no build", Records: []string{"KB1"}}}},
+		{ID: "CVE-2026-6", Status: StatusUnversioned, Records: []string{"KB1"}, Descriptions: []Description{{Text: "curl: no build\x1b[2J", Records: []string{"KB1"}}}},
 		{ID: "CVE-2026-7", Status: StatusUnfixed, Records: []string{"G-1"}, Descriptions: []Description{{Text: "never listed", Records: []string{"G-1"}}}},
 	}}}}
 	v.count()
@@ -2033,7 +2034,7 @@ func TestWriteTextDescribes(t *testing.T) {
 			"  -           CVE-2026-3           curl 1.0-1, fixed in 2.0-1; named by E-1\n" +
 			"\n",
 		"  CVE-2026-5           curl 1.0-1, bug-1\n      curl: tracked\n",
-		"  CVE-2026-6           curl 1.0-1, KB1\n      curl: no build\n",
+		"  CVE-2026-6           curl 1.0-1, KB1\n      \"curl: no build\\x1b[2J\"\n",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the report lacks\n%s\nin\n%s", want, b.String())

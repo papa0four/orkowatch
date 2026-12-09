@@ -175,6 +175,27 @@ func advisoryLines(found vulnmatch.Vulnerability) string {
 	return safeLines(strings.Join(lines, "\n"))
 }
 
+// descriptionText is what found's records state of it, as its record shows
+// it: the text, and under it that it was cut and where the whole text is
+// read, when it was. Several are set apart by an empty line, each under the
+// records that state it. It is empty for a vulnerability no record
+// describes.
+func descriptionText(found vulnmatch.Vulnerability) string {
+	stated := make([]string, 0, len(found.Descriptions))
+	for _, d := range found.Descriptions {
+		var lines []string
+		if by := found.StatedBy(d); by != "" {
+			lines = append(lines, by+":")
+		}
+		lines = append(lines, d.Text)
+		if note := d.CutNote(); note != "" {
+			lines = append(lines, note)
+		}
+		stated = append(stated, strings.Join(lines, "\n"))
+	}
+	return safeLines(strings.Join(stated, "\n\n"))
+}
+
 // matchedAgainst names the dataset a match was made against, its release, its
 // date, and its state, on one line.
 func matchedAgainst(v vulnmatch.View) string {
@@ -191,14 +212,18 @@ type matchData struct {
 	banded                                  bool
 }
 
-// fields are what a record of found shows of the match as a whole: the
-// records that name found, each with what it states, the datasets it was
-// matched against, and the catalog and scores it was marked and scored from.
+// fields are what a record of found shows of the match as a whole: what
+// found's records state of it, where they state anything, the records that
+// name found, each with what it states, the datasets it was matched against,
+// and the catalog and scores it was marked and scored from.
 func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
-	fields := []tui.SummaryLine{
-		{Label: "records", Value: advisoryLines(found)},
-		{Label: "matched against", Value: data.against},
+	var fields []tui.SummaryLine
+	if text := descriptionText(found); text != "" {
+		fields = append(fields, tui.SummaryLine{Label: "description", Value: text})
 	}
+	fields = append(fields,
+		tui.SummaryLine{Label: "records", Value: advisoryLines(found)},
+		tui.SummaryLine{Label: "matched against", Value: data.against})
 	for _, f := range []tui.SummaryLine{
 		{Label: "also matched against", Value: data.also},
 		{Label: "known exploitation", Value: data.exploitation},
