@@ -14,6 +14,7 @@ package fetch
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -271,7 +272,9 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 // may serve, which a fetch reads no more than, and the media type its pages
 // are asked for in, when they state one. For an origin with pages, URL is the
 // listing, Pages the addresses it named, fetched in order, and Otherwise the
-// second address of each page its pages state one for.
+// second address of each page its pages state one for. Then, when the
+// origin's pages state one, names further pages from those fetched, no more
+// than ThenMost.
 type Source struct {
 	Origin      dataset.Origin
 	URL         string
@@ -285,6 +288,8 @@ type Source struct {
 	Accept      string
 	Pages       []string
 	Otherwise   map[string]string
+	Then        func(fetched io.Reader) ([]string, error)
+	ThenMost    int
 }
 
 // Requests is how many requests fetching the source takes.
@@ -378,6 +383,8 @@ func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 			return lasting("%s states a gate without its address, limit, and reader", d.ID())
 		case pages.MaxAsks < 0 || (pages.Lead == nil && pages.MaxAsks != 0):
 			return lasting("%s states that a lead may ask %d answers, where it may ask none or more and only with a lead", d.ID(), pages.MaxAsks)
+		case pages.Then != nil && (pages.Then.PerPage <= 0 || pages.Then.List == nil):
+			return lasting("%s states further pages without their number and reader", d.ID())
 		}
 	}
 	return nil
@@ -556,8 +563,9 @@ func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin datase
 // readListing reads the listing of place, read from address, the place's own
 // or the one its lead named, from body by how, for the pages the data of d is
 // in, no more than it may name, and the second address how states for each,
-// every address held to origin. The size is not stated: the most its place
-// may serve is what the pages may hold together.
+// every address held to origin, and how the further pages are named, when
+// how states it. The size is not stated: the most its place may serve is
+// what the pages may hold together.
 func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, address string, body io.Reader) (Source, error) {
 	listing, at, err := readLimited(ctx, body, how.MaxBytes, address, "listing")
 	if err != nil {
@@ -590,11 +598,16 @@ func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin data
 		}
 		otherwise[page] = second
 	}
-	if how.Gate != nil {
-		pages = append([]string{how.Gate.URL}, pages...)
-	}
 	limit := place.Limit(d)
-	return Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Accept: how.Accept, Pages: pages, Otherwise: otherwise}, nil
+	src := Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Accept: how.Accept, Pages: pages, Otherwise: otherwise}
+	if then := how.Then; then != nil {
+		src.Then = func(fetched io.Reader) ([]string, error) { return then.List(fetched, at) }
+		src.ThenMost = then.PerPage * len(pages)
+	}
+	if how.Gate != nil {
+		src.Pages = append([]string{how.Gate.URL}, pages...)
+	}
+	return src, nil
 }
 
 // allowed refuses address when it is not an address or origin does not allow
@@ -737,7 +750,8 @@ func (d *drawing) Read(p []byte) (int, error) {
 // ended when it receives nothing for the stall time. A source in pages has
 // them fetched up to pagesInFlight at a time and written one after another
 // in the order its listing gave them; a page that cannot be fetched ends the
-// fetch. A page past spillAt is held in a file in scratch while it waits its
+// fetch. The further pages a source names from those are fetched after them,
+// alike. A page past spillAt is held in a file in scratch while it waits its
 // turn, and every such file is removed before Fetch returns. Each page, and
 // data in one file, is written to w as a part fetched from the address that
 // answered. A download that fails for a reason that may clear is tried again:
@@ -763,6 +777,60 @@ func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scrat
 			return c.fetchOne(ctx, src, src.URL, left, part)
 		})
 	}
+	if src.Then == nil {
+		return c.fetchPages(ctx, src, left, scratch, w)
+	}
+	return c.fetchThen(ctx, src, left, scratch, w)
+}
+
+// feeding is a sink whose parts are also written to to.
+type feeding struct {
+	dataset.Sink
+	to io.Writer
+}
+
+// Part starts a part of the sink that is written to both.
+func (f feeding) Part(address string) (io.Writer, error) {
+	part, err := f.Sink.Part(address)
+	if err != nil {
+		return nil, err
+	}
+	return io.MultiWriter(part, f.to), nil
+}
+
+// fetchThen writes src's pages to w, giving each to src.Then as it is
+// written, and then the pages it names, drawing on left as the first did.
+// Then reads the pages as they arrive, so none is held for it, and what it
+// leaves unread is read past, so a reader that stops early does not hold the
+// fetch. More pages than src may name, a page its origin does not allow, and
+// a failure naming them end the fetch.
+func (c *Client) fetchThen(ctx context.Context, src Source, left *budget, scratch string, w dataset.Sink) error {
+	fetched, feed := io.Pipe()
+	var pages []string
+	var named error
+	var naming sync.WaitGroup
+	naming.Go(func() {
+		pages, named = src.Then(fetched)
+		_, err := io.Copy(io.Discard, fetched)
+		named = cmp.Or(named, err)
+	})
+	err := c.fetchPages(ctx, src, left, scratch, feeding{Sink: w, to: feed})
+	feed.CloseWithError(err)
+	naming.Wait()
+	switch {
+	case err != nil:
+		return err
+	case named != nil:
+		return lasting("the further pages of %s: %w", src.URL, named)
+	case len(pages) > src.ThenMost:
+		return lasting("the pages of %s name %d further pages, more than the %d they may", src.URL, len(pages), src.ThenMost)
+	}
+	for _, page := range pages {
+		if err := allowed(src.Origin, page); err != nil {
+			return lasting("the pages of %s name a further page that is refused: %w", src.URL, err)
+		}
+	}
+	src.Pages = pages
 	return c.fetchPages(ctx, src, left, scratch, w)
 }
 

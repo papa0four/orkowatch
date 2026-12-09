@@ -211,7 +211,7 @@ func (p planned) large() bool { return p.size > largeDownload || p.manyRequests(
 // manyRequests reports whether the download may take more than manyRequests,
 // counting the further requests it may take.
 func (p planned) manyRequests() bool {
-	return p.source.Requests()+p.source.Further() > manyRequests
+	return p.source.Requests()+p.source.Further()+p.source.ThenMost > manyRequests
 }
 
 // why is what makes the download one asked about, as a refresh names it.
@@ -230,14 +230,18 @@ func (p planned) described() string {
 	if !p.stated {
 		size = "up to " + size
 	}
-	n, further := p.source.Requests(), p.source.Further()
-	switch {
-	case further > 0:
-		return fmt.Sprintf("%d requests and up to %d more for pages not at their first address, %s", n, further, size)
-	case n > 1:
-		return fmt.Sprintf("%d requests, %s", n, size)
+	n, further, then := p.source.Requests(), p.source.Further(), p.source.ThenMost
+	if n == 1 && further == 0 && then == 0 {
+		return size
 	}
-	return size
+	requests := fmt.Sprintf("%d requests", n)
+	if further > 0 {
+		requests += fmt.Sprintf(" and up to %d more for pages not at their first address", further)
+	}
+	if then > 0 {
+		requests += fmt.Sprintf(" and up to %d more for pages named by what is fetched", then)
+	}
+	return requests + ", " + size
 }
 
 // String is the line a refresh states the download in before it begins.

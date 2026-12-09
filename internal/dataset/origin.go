@@ -99,6 +99,10 @@ type Index struct {
 // its documents in a second form from a date it does not state is asked for
 // that form first and for the first where it has none. The address is held
 // to the origin as a page is.
+//
+// Then, when set, names further pages from the pages fetched, as a source
+// whose rows state no title is asked for the titles of the vulnerabilities
+// its rows name.
 type Pages struct {
 	MaxBytes  int64
 	MaxPages  int
@@ -108,6 +112,19 @@ type Pages struct {
 	MaxAsks   int
 	Accept    string
 	Otherwise func(page string) string
+	Then      *Then
+}
+
+// Then is how a dataset names further pages from the pages its listing
+// named: the most it may name for each of those, so the most a fetch may ask
+// for is known before it begins, and how to read their addresses. List is
+// given the pages fetched as one stream, in the order they are kept, a gate's
+// answer first, and the address the listing was fetched from. The further
+// pages are held to the origin and to what its place may serve, fetched as
+// pages are, and kept after them in the order List gives them.
+type Then struct {
+	PerPage int
+	List    func(fetched io.Reader, at *url.URL) ([]string, error)
 }
 
 // Gate is an address read before a listing: the most its answer may hold,
