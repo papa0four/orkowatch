@@ -31,13 +31,9 @@ func ask(ctx context.Context, category, attribute, value string) (string, error)
 	return out, nil
 }
 
-// lookup finds the account match picks through Directory Services. key is an
-// identifier when it is numeric and a name otherwise.
-func lookup(ctx context.Context, key string, match func(Account) bool) (Account, error) {
-	attribute := attributeName
-	if _, numeric := ParseID(key); numeric {
-		attribute = attributeUID
-	}
+// lookup finds the account match picks through Directory Services, asked by
+// attribute, which the caller states: a name made of digits is still a name.
+func lookup(ctx context.Context, attribute, key string, match func(Account) bool) (Account, error) {
 	answer, err := ask(ctx, categoryUser, attribute, key)
 	if err != nil {
 		return Account{}, err

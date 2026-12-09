@@ -87,7 +87,7 @@ func ParseAll(data []byte) []Account {
 func ByID(ctx context.Context, uid uint32) (Account, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	return lookup(ctx, FormatID(uid), func(a Account) bool { return a.UID == uid })
+	return lookup(ctx, attributeUID, FormatID(uid), func(a Account) bool { return a.UID == uid })
 }
 
 // ByName returns the account named name. A name that cannot be asked of names
@@ -98,7 +98,7 @@ func ByName(ctx context.Context, name string) (Account, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	return lookup(ctx, name, func(a Account) bool { return a.Name == name })
+	return lookup(ctx, attributeName, name, func(a Account) bool { return a.Name == name })
 }
 
 // askable reports whether name can be asked of: a name holding a field

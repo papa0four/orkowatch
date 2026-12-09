@@ -105,6 +105,13 @@ type (
 	accountState uint8
 )
 
+// fromAccount holds the identity every POSIX platform records for an account
+// as the checks hold it. What the identity means, and whether it is
+// privileged, is the platform reader's judgment.
+func fromAccount(a account.Account) userAccount {
+	return userAccount{username: a.Name, uid: a.UID, gid: a.GID, homeDir: a.Home, shell: a.Shell}
+}
+
 const (
 	// passwordUnknown is the zero value: the credential store was not
 	// readable or has no entry for the account. It never produces a finding.
