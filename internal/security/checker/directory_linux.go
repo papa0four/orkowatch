@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 )
 
@@ -48,20 +48,20 @@ func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report) 
 // encryption types differ between builds, and the configuration does not
 // state which is installed.
 func installedKerberos(ctx context.Context) (programRelease, error) {
-	output, err := exec.CommandContext(ctx, "klist", "-V").Output()
+	output, err := hostcmd.RunProgram(ctx, "klist", "-V")
 	if err != nil {
 		return programRelease{}, fmt.Errorf("klist -V: %w", err)
 	}
-	return parseKrb5Release(string(output))
+	return parseKrb5Release(output)
 }
 
 // installedSSSD asks the sssd binary for its release. The configuration does
 // not state it, and the defaults and file ownership the manual gives differ
 // between releases.
 func installedSSSD(ctx context.Context) (programRelease, error) {
-	output, err := exec.CommandContext(ctx, "sssd", "--version").Output()
+	output, err := hostcmd.RunProgram(ctx, "sssd", "--version")
 	if err != nil {
 		return programRelease{}, fmt.Errorf("sssd --version: %w", err)
 	}
-	return parseSSSDVersion(string(output))
+	return parseSSSDVersion(output)
 }

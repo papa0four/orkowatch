@@ -52,7 +52,9 @@ func TestAuditReportStatesWhatWasInstalled(t *testing.T) {
 }
 
 // The audit command hands what its run installed on opening the store to the
-// report it delivers.
+// report it delivers, and states in the report's system what the run's
+// datasets state of the support of the host's release, here why nothing is
+// stated, since the store holds no record.
 func TestAuditCommandReportsWhatItsRunInstalled(t *testing.T) {
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	data := held.New(func(context.Context, []dataset.Dataset, *osfingerprint.OSInfo, time.Time) (store.Store, store.Adoption, error) {
@@ -91,10 +93,14 @@ func TestAuditCommandReportsWhatItsRunInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report struct {
-		Operator *dataset.Operator `json:"operator"`
+		Operator *dataset.Operator         `json:"operator"`
+		System   *osfingerprint.SystemView `json:"system_info"`
 	}
 	if err := json.Unmarshal(raw, &report); err != nil {
 		t.Fatal(err)
+	}
+	if report.System == nil || report.System.Support == nil || report.System.Support.NotStated == "" {
+		t.Errorf("the report's system states %+v of the support of its release", report.System)
 	}
 	if report.Operator == nil || !slices.Equal(report.Operator.Installed, []string{"kev"}) {
 		t.Errorf("the report states %+v, want kev installed", report.Operator)
@@ -274,4 +280,39 @@ func TestAuditHasNoEnrichFlag(t *testing.T) {
 			t.Errorf("%s: %v, want it refused as unknown", flag, err)
 		}
 	}
+}
+
+// The audit reads the catalog and what states the support of the release of
+// the host its report names; and a result whose host the audit identified
+// itself has that support stated from the run's datasets, while one that
+// carries a statement keeps it and one with no host states nothing.
+func TestAuditStatesTheSupportOfTheRelease(t *testing.T) {
+	var ids []string
+	for _, d := range AuditReads(nil) {
+		ids = append(ids, d.ID())
+	}
+	if !slices.Equal(ids, []string{"kev", "lifecycle", "lifecycle-vendor"}) {
+		t.Errorf("the audit reads %v", ids)
+	}
+
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	data := held.New(func(context.Context, []dataset.Dataset, *osfingerprint.OSInfo, time.Time) (store.Store, store.Adoption, error) {
+		return s, store.Adoption{}, nil
+	}, nil, time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC))
+	result := &audit.Result{HostInfo: &osfingerprint.OSInfo{OS: osfingerprint.OSLinux, Platform: "debian", PlatformVersion: "12"}}
+	StateSupport(context.Background(), data, result)
+	if got := result.HostInfo.Support; got == nil || !strings.HasPrefix(got.NotStated, "lifecycle is not held") {
+		t.Errorf("the audit's host states %+v", got)
+	}
+	if view := result.View(""); view.SystemInfo == nil || view.SystemInfo.Support == nil {
+		t.Errorf("the audit's report does not carry the statement: %+v", view.SystemInfo)
+	}
+	kept := &osfingerprint.Support{Release: "Debian 12 (Bookworm)"}
+	result.HostInfo.Support = kept
+	StateSupport(context.Background(), data, result)
+	if result.HostInfo.Support != kept {
+		t.Error("a statement a module before the audit made was replaced")
+	}
+	StateSupport(context.Background(), data, &audit.Result{})
+	StateSupport(context.Background(), data, nil)
 }

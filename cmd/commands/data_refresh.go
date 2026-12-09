@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -67,8 +68,8 @@ func (d *dataCmd) refreshCmd() *cobra.Command {
 		Short: "Fetch the datasets this host needs, over HTTPS",
 		Long: `Fetch the datasets that apply to this host into the account's store, each
 from the address its source publishes it at. It, and r in the results browser
-of owatch software and owatch all, which runs its steps, are the only ways
-owatch opens a network connection. It connects over HTTPS to the hosts the
+of owatch osinfo, owatch software, and owatch all, which runs its steps, are
+the only ways owatch opens a network connection. It connects over HTTPS to the hosts the
 datasets themselves name and to no other, sends nothing about this host, reads
 no more than a dataset's origin may serve, and gives up on a download that runs
 past the time its size allows or that receives nothing for a minute. A proxy
@@ -78,10 +79,16 @@ connects.
 Each dataset's size, and the time its download is allowed, is printed before it
 is fetched: its size at 256 KiB a second, and never less than ten minutes. A
 dataset whose source answers in pages, a set number of entries a request, is
-fetched up to four pages at a time and states how many requests it takes. One larger
-than 100 MiB, or that takes more than 100 requests, is asked about first;
+fetched up to four pages at a time and states how many requests it takes, and
+how many more it may take for pages asked for at a second address when their
+first holds nothing. A server that states the most requests it takes in a
+window, as the National Vulnerability Database does, is asked no faster: its
+requests start evenly spaced across the window, six seconds apart for NVD.
+One larger than 100 MiB, or that may take more than 100 requests, is asked
+about first;
 --yes skips the question, and is needed for such a dataset when no one is at
-the terminal. What is fetched is
+the terminal. Two datasets kept from the same file fetch it once, and the
+second is not asked about again. What is fetched is
 checked as any dataset is before it replaces the copy held. A download that
 fails because a server is briefly unable to answer, or that stalls, is tried
 three times; one that fails for another reason once. A dataset that could not
@@ -100,7 +107,9 @@ step gets a line as it begins and as it ends.
 --to writes the datasets to a directory to carry to another host, where owatch
 data import installs them. --for names that host by the Target line owatch
 osinfo prints there, os/platform/version/architecture and on Windows the
-installation type, copied as it is printed. Quote it when it holds a space, as Windows does.
+installation type, on Linux under WSL the kernel's release, or in a container
+the build its kernel states, copied as it is printed. Quote it when it holds a
+space, as Windows and a container's do.
 
 refresh never runs as root or from an elevated terminal, and no flag changes
 that. An elevated owatch data status installs what an ordinary account
@@ -182,6 +191,8 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 // where its data was found, or why it was not; the address the download is
 // named by; its size, as its origin states it or, when the origin states
 // none, the most a fetch may read; and the time the download is allowed.
+// shares names the dataset planned before it whose download it reads, when
+// the two are fetched as one file, which the store then fetches once.
 type planned struct {
 	dataset dataset.Dataset
 	source  fetch.Source
@@ -190,15 +201,22 @@ type planned struct {
 	size    int64
 	stated  bool
 	allowed time.Duration
+	shares  string
 }
 
 // large reports whether the download is asked about before it is fetched:
-// it is larger than largeDownload, or takes more than manyRequests.
-func (p planned) large() bool { return p.size > largeDownload || p.source.Requests() > manyRequests }
+// it is larger than largeDownload, or may take more than manyRequests.
+func (p planned) large() bool { return p.size > largeDownload || p.manyRequests() }
+
+// manyRequests reports whether the download may take more than manyRequests,
+// counting the further requests it may take.
+func (p planned) manyRequests() bool {
+	return p.source.Requests()+p.source.Further() > manyRequests
+}
 
 // why is what makes the download one asked about, as a refresh names it.
 func (p planned) why() string {
-	if p.source.Requests() > manyRequests {
+	if p.manyRequests() {
 		return fmt.Sprintf("more than %d requests", manyRequests)
 	}
 	return "larger than " + dataset.Size(largeDownload)
@@ -206,13 +224,17 @@ func (p planned) why() string {
 
 // described is the download's size as a refresh names it: as stated, or as
 // what it may be at most, after the number of requests it takes when it
-// takes more than one.
+// takes more than one, and the further requests it may take.
 func (p planned) described() string {
 	size := dataset.Size(p.size)
 	if !p.stated {
 		size = "up to " + size
 	}
-	if n := p.source.Requests(); n > 1 {
+	n, further := p.source.Requests(), p.source.Further()
+	switch {
+	case further > 0:
+		return fmt.Sprintf("%d requests and up to %d more for pages not at their first address, %s", n, further, size)
+	case n > 1:
 		return fmt.Sprintf("%d requests, %s", n, size)
 	}
 	return size
@@ -220,14 +242,23 @@ func (p planned) described() string {
 
 // String is the line a refresh states the download in before it begins.
 func (p planned) String() string {
-	return fmt.Sprintf("%s: %s from %s, allowed %s", p.dataset.ID(), p.described(), p.address, p.allowed)
+	return fmt.Sprintf("%s: %s from %s, allowed %s%s", p.dataset.ID(), p.described(), p.address, p.allowed, p.shared())
 }
 
 // brief is the line without the address the data is fetched from, for the
 // results browser, where a long address would not fit beside the size. The
 // address is in owatch data refresh and owatch data status.
 func (p planned) brief() string {
-	return fmt.Sprintf("%s: %s, allowed %s", p.dataset.ID(), p.described(), p.allowed)
+	return fmt.Sprintf("%s: %s, allowed %s%s", p.dataset.ID(), p.described(), p.allowed, p.shared())
+}
+
+// shared is what a download's line says of the dataset whose download it
+// reads, and nothing for a download of its own.
+func (p planned) shared() string {
+	if p.shares == "" {
+		return ""
+	}
+	return "; the same file as " + p.shares + ", fetched once for both"
 }
 
 // refreshPlan is what a refresh for host would fetch: each dataset that
@@ -279,6 +310,9 @@ func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo) (
 			p.address, p.size = own.URL, own.Limit(w)
 		}
 		p.allowed = f.TimeLimit(p.size)
+		if at := slices.IndexFunc(plan.datasets, func(earlier planned) bool { return store.SharesDownload(earlier.dataset, w, host) }); at >= 0 {
+			p.shares = plan.datasets[at].dataset.ID()
+		}
 		plan.datasets = append(plan.datasets, p)
 	}
 	return plan, nil
@@ -344,16 +378,23 @@ func (d *dataCmd) refreshDest(ctx context.Context, to string) (store.Store, erro
 
 // choose prints the download of each of wanted, tells report how large each
 // is to be, and returns those to fetch: every one that is not large, and each
-// large one the operator agrees to, or all with yes. It returns how many large
-// ones were declined, or could not be asked about.
+// large one the operator agrees to, or all with yes. One that reads the
+// download of a dataset already chosen downloads nothing more, so it is
+// chosen with it and not asked about. It returns how many large ones were
+// declined, or could not be asked about.
 func (d *dataCmd) choose(out, prompt io.Writer, wanted []planned, yes bool, report *progress.Report) (chosen []planned, declined int, err error) {
 	ew := render.NewErrWriter(out)
 	for _, w := range wanted {
+		if !slices.ContainsFunc(chosen, func(c planned) bool { return c.dataset.ID() == w.shares }) {
+			// The dataset whose download it would read is not fetched, so
+			// it is fetched, and asked about, as its own.
+			w.shares = ""
+		}
 		report.Expect(w.dataset.ID(), w.size, w.stated)
 		ew.Printf("%s\n", render.HostText(w.String()))
 
 		switch {
-		case !w.large() || yes:
+		case !w.large() || yes || w.shares != "":
 			chosen = append(chosen, w)
 		case !d.interactive():
 			ew.Printf("%s\n", render.HostText(fmt.Sprintf("%s: not fetched: it is %s; pass --yes to fetch it", w.dataset.ID(), w.why())))

@@ -37,7 +37,7 @@ func matchedView() vulnmatch.View {
 			}},
 		},
 		NotMatched: []vulnmatch.NotMatched{{ID: "CVE-2026-4", Package: "nodejs", Installed: "1:20.1-1.module+el9", Reason: "a module build"}},
-		Counts:     vulnmatch.Counts{FixAvailable: 1, Unfixed: 2, NotMatched: 1},
+		Counts:     vulnmatch.Counts{Packages: 3, FixAvailable: 1, Unfixed: 2, NotMatched: 1},
 	}
 	return v
 }
@@ -65,9 +65,66 @@ func TestFixShownWithProducts(t *testing.T) {
 	if got := field(vulnerabilitiesTab(matchedView()).Records[0], "fix published for"); got != "" {
 		t.Errorf("a fix no product is named for shows %q", got)
 	}
-	if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fix 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6  Important") {
+	if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6  Important") {
 		t.Errorf("the software tab lists %q", got)
 	}
+}
+
+// A fix only a subscription gives, or whose terms its vendor does not state,
+// is never shown as one the host can install: the row says so after the fix,
+// the status filter offers each status the match holds, each product the fix
+// is published for is named with what it needs, and the Software tab counts
+// and lists it so.
+func TestFixNotCarriedShown(t *testing.T) {
+	for _, tt := range []struct {
+		status, needs, span, summary string
+		counts                       vulnmatch.Counts
+	}{
+		{vulnmatch.StatusFixSubscription, "Available with Ubuntu Pro: https://ubuntu.com/pro", "fix 3.0.2-2, needs a subscription", "1 need a subscription",
+			vulnmatch.Counts{FixSubscription: 1}},
+		{vulnmatch.StatusFixUnstated, "terms not stated by its vendor", "fix 3.0.2-2, terms not stated", "1 with terms not stated",
+			vulnmatch.Counts{FixUnstated: 1}},
+		{vulnmatch.StatusFixUpstream, "upstream", "fix 3.0.2-2, upstream", "1 fixed upstream",
+			vulnmatch.Counts{FixUpstream: 1}},
+		{vulnmatch.StatusFixNotReleased, "not released for this edition", "fix 3.0.2-2, not released for this edition", "1 not released for this edition",
+			vulnmatch.Counts{FixNotReleased: 1}},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			v := notCarriedView(tt.status, tt.needs, tt.counts)
+			tab := vulnerabilitiesTab(v)
+			r := tab.Records[0]
+			if got := r.Subtitle.String(); got != "Important  "+tt.span {
+				t.Errorf("row %q", got)
+			}
+			if !slices.Equal(tab.Filters[0].Options, []string{tui.All, "fix available", tt.status, "unfixed", "not matched"}) || tab.Filters[0].Start != tui.All {
+				t.Errorf("status filter %+v", tab.Filters[0])
+			}
+			named := "Ubuntu:Pro:22.04:LTS (" + tt.needs + ")"
+			if got := field(r, "fix published for"); got != named {
+				t.Errorf("fix published for %q", got)
+			}
+			if got := field(r, "records"); !strings.Contains(got, "fixed in 3.0.2-2 for "+named) {
+				t.Errorf("records %q", got)
+			}
+			if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for "+named) {
+				t.Errorf("the software tab lists %q", got)
+			}
+			if got := packageSummary(v.Packages[1]).String(); !strings.HasPrefix(got, tt.summary+", 1 unfixed") {
+				t.Errorf("the software tab sums %q", got)
+			}
+		})
+	}
+}
+
+// notCarriedView is matchedView with its fixable vulnerability of openssl
+// given status, its fix published for Ubuntu Pro needing needs, and counts.
+func notCarriedView(status, needs string, counts vulnmatch.Counts) vulnmatch.View {
+	v := matchedView()
+	openssl := &v.Packages[1].Vulnerabilities[0]
+	openssl.Status = status
+	openssl.Advisories[0].Products = []vulnmatch.ProductFix{{Product: "Ubuntu:Pro:22.04:LTS", Fixed: []string{"3.0.2-2"}, Needs: needs}}
+	v.Counts = counts
+	return v
 }
 
 // field returns the value of the field labeled label in r.
@@ -365,18 +422,99 @@ func TestVulnerabilitiesTabUnversioned(t *testing.T) {
 	}
 }
 
-// The word a record marks a package with is shown with that record in the
-// Vulnerabilities tab and with the vulnerability in the Software tab.
+// The word a record marks a package with is shown with who marked it, with
+// that record in the Vulnerabilities tab and with the vulnerability in the
+// Software tab.
 func TestMarkedInTheBrowser(t *testing.T) {
 	v := matchedView()
 	v.Order = "dpkg"
 	v.Packages[0].Vulnerabilities[0].Advisories[0].Marked = "unimportant"
+	v.Packages[0].Vulnerabilities[0].Advisories[0].MarkedBy = "Debian's security tracker"
 	tab := vulnerabilitiesTab(v)
-	if got := field(tab.Records[2], "records"); got != "UBUNTU-CVE-2026-3  marked unimportant" {
+	if got := field(tab.Records[2], "records"); got != "UBUNTU-CVE-2026-3  marked unimportant by Debian's security tracker" {
 		t.Errorf("the Vulnerabilities tab lists the record as %q", got)
 	}
 	software := softwareTab(inventory(), &v)
-	if got := field(recordOf(t, software, "bash"), "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-3  unfixed  UBUNTU-CVE-2026-3  marked unimportant" {
+	if got := field(recordOf(t, software, "bash"), "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-3  unfixed  UBUNTU-CVE-2026-3  marked unimportant by Debian's security tracker" {
 		t.Errorf("the Software tab lists bash's match as %q", got)
+	}
+}
+
+// A vulnerability of a kernel says in its record whether the kernel runs;
+// one of a package, and one of a unit of the system that is no kernel, say
+// nothing of a kernel.
+func TestVulnerabilitiesTabKernelState(t *testing.T) {
+	found := func(id string) []vulnmatch.Vulnerability {
+		return []vulnmatch.Vulnerability{{ID: id, Status: vulnmatch.StatusFixAvailable, Fixed: "7.0.0-45.45", Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"UBUNTU-" + id}}}
+	}
+	v := matchedView()
+	v.Systems = append(v.Systems,
+		vulnmatch.System{Name: "linux", Installed: "7.0.0-43.43", Kernel: "7.0.0-43-generic"},
+		vulnmatch.System{Name: "linux", Installed: "7.0.0-44.44", Kernel: "7.0.0-44-generic", Running: true},
+		vulnmatch.System{Name: "Windows", Installed: "10.0.1"})
+	v.Packages = append(v.Packages,
+		vulnmatch.PackageMatches{Package: "linux", Installed: "7.0.0-43.43", System: true, Vulnerabilities: found("CVE-2026-9")},
+		vulnmatch.PackageMatches{Package: "linux", Installed: "7.0.0-44.44", System: true, Vulnerabilities: found("CVE-2026-8")},
+		vulnmatch.PackageMatches{Package: "Windows", Installed: "10.0.1", System: true, Vulnerabilities: found("CVE-2026-7")},
+		vulnmatch.PackageMatches{Package: "linux", Installed: "7.0.0-44.44", Vulnerabilities: found("CVE-2026-6")})
+	seen := 0
+	for _, r := range vulnerabilitiesTab(v).Records {
+		want := ""
+		switch {
+		case strings.HasPrefix(r.Title, "CVE-2026-9"):
+			want, seen = "installed, not running", seen+1
+		case strings.HasPrefix(r.Title, "CVE-2026-8"):
+			want, seen = "running", seen+1
+		}
+		if got := field(r, "kernel"); got != want {
+			t.Errorf("%s: kernel %q, want %q", r.Title, got, want)
+		}
+		// Only a kernel not running says so in its row of the list.
+		if got, want := strings.HasSuffix(r.Subtitle.String(), "  kernel installed, not running"), want == "installed, not running"; got != want || strings.Contains(r.Subtitle.String(), "kernel running") {
+			t.Errorf("%s: the row reads %q", r.Title, r.Subtitle.String())
+		}
+	}
+	if seen != 2 {
+		t.Errorf("the tab lists %d of the two kernels' vulnerabilities", seen)
+	}
+}
+
+// A vulnerability of the running kernel that a kernel installed above it
+// fixes says so in its record; one the newer kernel does not fix, and one of
+// a package, do not.
+func TestVulnerabilitiesTabFixedByNewerKernel(t *testing.T) {
+	v := matchedView()
+	v.Systems = []vulnmatch.System{{Name: "kernel-core", Installed: "6.19.10-300.fc44", Newer: &vulnmatch.NewerKernel{Installed: "7.3.6-200.fc44", Fixed: []string{"CVE-2026-10"}}}}
+	v.Packages = append(v.Packages, vulnmatch.PackageMatches{Package: "kernel-core", Installed: "6.19.10-300.fc44", System: true, Vulnerabilities: []vulnmatch.Vulnerability{
+		{ID: "CVE-2026-10", Status: vulnmatch.StatusFixAvailable, Fixed: "7.0.0-1.fc44", Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"FEDORA-2026-1"}},
+		{ID: "CVE-2026-11", Status: vulnmatch.StatusUnfixed, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"FEDORA-2026-2"}},
+	}})
+	for _, r := range vulnerabilitiesTab(v).Records {
+		want := ""
+		if strings.HasPrefix(r.Title, "CVE-2026-10") {
+			want = "kernel-core 7.3.6-200.fc44, not running"
+		}
+		if got := field(r, "fixed in the kernel installed"); got != want {
+			t.Errorf("%s: %q, want %q", r.Title, got, want)
+		}
+	}
+}
+
+// A record that refers to advisories beside its own names each on its line
+// in the records field, with the advisory's address where there is one; one
+// that refers to none reads as before.
+func TestRecordsNameTheAdvisoriesTheyReferTo(t *testing.T) {
+	v := matchedView()
+	before := field(vulnerabilitiesTab(v).Records[0], "records")
+	openssl := &v.Packages[1].Vulnerabilities[0]
+	openssl.Advisories[1].References = []vulnrecord.Reference{
+		{ID: "SA-26:77.netlink", Address: "https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc"}, {ID: "SA-16:07"}}
+	got := field(vulnerabilitiesTab(v).Records[0], "records")
+	if !strings.Contains(got, "  refers to SA-26:77.netlink https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc  refers to SA-16:07") ||
+		strings.Count(got, "refers to") != 2 {
+		t.Errorf("records %q", got)
+	}
+	if after := field(vulnerabilitiesTab(matchedView()).Records[0], "records"); after != before || strings.Contains(after, "refers to") {
+		t.Errorf("records that refer to none read %q, before %q", after, before)
 	}
 }

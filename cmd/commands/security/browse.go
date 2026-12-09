@@ -101,9 +101,8 @@ func sourceTabs(src BrowserSource) []tui.Tab {
 		tabs = append(tabs, tui.Tab{ID: tui.TabSoftware, Name: "Software", Note: notRun(src.Modules, selection.NameSoftware)})
 	}
 
-	// The vulnerabilities are offered by a report whose software was
-	// matched, which says why when no match was made; a report from before
-	// matching opens as it did.
+	// The vulnerabilities are offered by a report whose system or software
+	// was matched, which says why when no match was made.
 	if src.Vulns != nil {
 		tabs = append(tabs, vulnerabilitiesTab(*src.Vulns))
 	}
@@ -262,10 +261,13 @@ func moduleNote(modules []ModuleNote, name string) (string, bool) {
 	return "", false
 }
 
-// systemTab is the host's fingerprint as one record, shown whole, with what
-// the match vulns found in each unit of the host's system it judged, as
-// every view states it. A match not made judged no system, and the Software
-// and Vulnerabilities tabs say why.
+// basePackagesField is the System tab's field of the packages FreeBSD's base
+// system is installed as, which lists each after their count.
+const basePackagesField = "base system packages"
+
+// systemTab is the host's fingerprint as one record, shown whole, with where
+// to find what the match vulns found in the system when it found anything
+// there. The tab states no finding of its own.
 func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	fields := []tui.SummaryLine{{Label: "os", Value: safeLines(system.OS)}}
 	add := func(label, value string) {
@@ -277,6 +279,12 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	add("platform", system.Platform)
 	add("version", system.PlatformVersion)
 	add("kernel", system.KernelVersion)
+	add("kernel package", system.KernelPackage())
+	if system.Kernels != nil && system.Kernels.NotRead == "" {
+		kernels := system.KernelsNotRunning()
+		add("kernels installed, not running", strings.Join(append([]string{strconv.Itoa(len(kernels))}, kernels...), "\n"))
+	}
+	add("kernel awaiting a restart", system.KernelAwaitingRestart())
 	add("architecture", system.Architecture)
 	add("target", system.Target)
 	extra := make([]string, 0, len(system.AdditionalInfo))
@@ -287,10 +295,36 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	for _, name := range extra {
 		add(name, system.AdditionalInfo[name])
 	}
-	if vulns != nil {
-		for _, s := range vulns.Systems {
-			add("vulnerabilities", s.Name+" "+s.Installed+": "+vulns.SystemFound(s))
+	for _, l := range system.FreeBSD.Lines("userland", "kernel running", "kernel installed", basePackagesField, "freebsd base system") {
+		if l.Label == basePackagesField && system.FreeBSD.PackagesNotRead == "" {
+			l.Value = strings.Join(append([]string{l.Value}, system.FreeBSD.PackageLines()...), "\n")
 		}
+		add(l.Label, l.Value)
+	}
+	for _, l := range system.Container.Lines("container") {
+		add(l.Label, l.Value)
+	}
+	for _, l := range system.KernelBuild.Lines("kernel build") {
+		add(l.Label, l.Value)
+	}
+	for _, l := range system.WSL.Lines("wsl", "wsl package") {
+		add(l.Label, l.Value)
+	}
+	if lines := system.Repositories.Lines("package repository", "package repositories"); len(lines) > 0 {
+		values := make([]string, len(lines))
+		for i, l := range lines {
+			values[i] = l.Value
+		}
+		add("package repositories", strings.Join(values, "\n"))
+	}
+	for _, l := range system.ESU.Lines("extended security updates") {
+		add(l.Label, l.Value)
+	}
+	for _, l := range system.Support.Lines("release", "release support", "vendor's lifecycle page") {
+		add(l.Label, l.Value)
+	}
+	if vulns != nil {
+		add("vulnerabilities", vulns.SystemPointer())
 	}
 	return tui.Tab{ID: tui.TabSystem, Name: "System", Records: []tui.Record{{
 		Title:    safeLines(system.Hostname),
@@ -327,7 +361,8 @@ func datasetsTab(v *dataset.View, operator *dataset.Operator) tui.Tab {
 		add("state", string(r.State))
 		add("needs attention", r.Attention)
 		add("reason", r.Reason)
-		add("date of the data", r.DataDate)
+		add("date of the data", r.DataDated())
+		add("newest record published", r.NewestPublished)
 		add("version", r.Version)
 		add("fetched", r.Fetched)
 		if r.Size > 0 {
@@ -499,12 +534,20 @@ func setWeaknessAndCVSS(item *tui.Item, def *audit.FindingView) {
 }
 
 // summaryLines lists the run's figures as the audit already counted them:
+// why the host was not identified, where it was not, the rules applied,
 // checks by result, conditions, findings by severity, the data the counts of
 // known-exploited vulnerabilities by weakness class were read from, and
 // duration.
 func summaryLines(view *audit.View) []tui.SummaryLine {
 	summary := view.Summary
-	lines := []tui.SummaryLine{{Label: "checks", Value: strconv.Itoa(summary.TotalChecks)}}
+	var lines []tui.SummaryLine
+	if view.SystemInfoError != "" {
+		lines = append(lines, tui.SummaryLine{Label: "system", Value: safeLines("not identified: " + view.SystemInfoError)})
+	}
+	if view.Rules != nil {
+		lines = append(lines, tui.SummaryLine{Label: "rules", Value: safeLines(view.Rules.Text())})
+	}
+	lines = append(lines, tui.SummaryLine{Label: "checks", Value: strconv.Itoa(summary.TotalChecks)})
 	for _, result := range finding.Results() {
 		if count := summary.Checks[result]; count > 0 {
 			lines = append(lines, tui.SummaryLine{Label: "  " + string(result), Value: strconv.Itoa(count)})

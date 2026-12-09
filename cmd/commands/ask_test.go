@@ -95,9 +95,15 @@ func TestNoModuleCommandHasYes(t *testing.T) {
 }
 
 // all reads what its modules not skipped read and the catalog the audit
-// consults: on a host a dataset of records covers, that dataset, the catalog,
-// and the scores; on one none covers, the catalog alone, for the audit; and
-// nothing, so it asks nothing, when software and the audit are both skipped.
+// consults: for the OS fingerprint module the records that state the support
+// of the host's release, of which a host reads those that apply to it; on a
+// host a dataset of records covers, that dataset, the catalog,
+// and the scores, for the OS fingerprint module to judge the system and for
+// the software module to judge the packages, each naming them, which the
+// question before a run names once; on Windows for the OS fingerprint module
+// alone, whose applications no dataset covers; on a host none covers, the
+// catalog and the records of the release's support, for the audit; and nothing, so it asks nothing, when the OS
+// fingerprint, software, and the audit are all skipped.
 func TestAllReads(t *testing.T) {
 	ids := func(skip []string, host *osfingerprint.OSInfo) []string {
 		reads := (&allCmd{audit: &security.AuditFlags{}, skipModules: skip}).reads()
@@ -112,16 +118,22 @@ func TestAllReads(t *testing.T) {
 	}
 	ubuntu := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
 	windows := &osfingerprint.OSInfo{OS: "windows"}
+	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
 	for name, c := range map[string]struct {
 		skip []string
 		host *osfingerprint.OSInfo
 		want []string
 	}{
-		"everything on ubuntu":  {nil, ubuntu, []string{"osv-ubuntu", "kev", "epss", "kev"}},
-		"everything on windows": {nil, windows, []string{"kev"}},
-		"software alone":        {[]string{selection.NameAudit}, ubuntu, []string{"osv-ubuntu", "kev", "epss"}},
-		"the audit alone":       {[]string{selection.NameSoftware}, ubuntu, []string{"kev"}},
-		"neither":               {[]string{selection.NameSoftware, selection.NameAudit}, ubuntu, nil},
+		"everything on ubuntu":           {nil, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"everything on windows":          {nil, windows11, []string{"lifecycle", "lifecycle-vendor", "msrc-windows", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"everything on macOS":            {nil, mac, []string{"lifecycle", "lifecycle-vendor", "apple-macos", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"windows, osinfo skipped":        {[]string{selection.NameOS}, windows11, []string{"kev", "lifecycle", "lifecycle-vendor"}},
+		"a host no dataset covers":       {nil, windows, []string{"lifecycle", "lifecycle-vendor", "kev", "lifecycle", "lifecycle-vendor"}},
+		"osinfo skipped":                 {[]string{selection.NameOS}, ubuntu, []string{"osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"software skipped":               {[]string{selection.NameSoftware}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"osinfo and software skipped":    {[]string{selection.NameOS, selection.NameSoftware}, ubuntu, []string{"kev", "lifecycle", "lifecycle-vendor"}},
+		"software and the audit skipped": {[]string{selection.NameSoftware, selection.NameAudit}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss"}},
+		"all three skipped":              {[]string{selection.NameOS, selection.NameSoftware, selection.NameAudit}, ubuntu, nil},
 	} {
 		if got := ids(c.skip, c.host); !slices.Equal(got, c.want) {
 			t.Errorf("%s: reads %v, want %v", name, got, c.want)

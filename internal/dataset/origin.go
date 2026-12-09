@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Origin is where a dataset's data is fetched from and the terms it comes
@@ -40,6 +41,13 @@ type Origin struct {
 	// Elsewhere that states no pages of its own. An origin with an index has
 	// no pages at any place.
 	Pages *Pages
+
+	// Files are further addresses fetched after URL, in order, for data a
+	// source publishes in parts no listing names, as a tracker beside the
+	// archive indexes its fixes are judged by; Keep is given them with URL's
+	// as one file. An origin with files has no index, no pages, and no place
+	// elsewhere.
+	Files []string
 
 	// RedirectHosts are the hosts, other than those of URL and Elsewhere,
 	// that a redirect may lead to. A redirect anywhere else is refused, so
@@ -85,14 +93,21 @@ type Index struct {
 // and every page, for a source that answers in more than one form and
 // chooses by the request's Accept header, as Microsoft's CVRF documents
 // answer XML unless asked for JSON.
+//
+// Otherwise, when set, gives for a page the address asked when the page's own
+// answers that it holds nothing there, or none, as a source that publishes
+// its documents in a second form from a date it does not state is asked for
+// that form first and for the first where it has none. The address is held
+// to the origin as a page is.
 type Pages struct {
-	MaxBytes int64
-	MaxPages int
-	List     func(listing io.Reader, at *url.URL) ([]string, error)
-	Gate     *Gate
-	Lead     func(answer io.Reader, at *url.URL, ask func(address string) (io.Reader, error)) (listing string, err error)
-	MaxAsks  int
-	Accept   string
+	MaxBytes  int64
+	MaxPages  int
+	List      func(listing io.Reader, at *url.URL) ([]string, error)
+	Gate      *Gate
+	Lead      func(answer io.Reader, at *url.URL, ask func(address string) (io.Reader, error)) (listing string, err error)
+	MaxAsks   int
+	Accept    string
+	Otherwise func(page string) string
 }
 
 // Gate is an address read before a listing: the most its answer may hold,
@@ -105,7 +120,7 @@ type Gate struct {
 }
 
 // Place is an address data may be at, and its standing: what holding the data
-// there says of it, as an archive says a release receives no updates, which
+// there says of it, as an archive says a copy was fetched from it, which
 // the manifest of a copy fetched from it records and every report shows. A
 // place with nothing to say has no standing. Pages, when set, is how the data
 // is found in pages there in place of the origin's, as a source that
@@ -115,7 +130,8 @@ type Gate struct {
 // another. License and Attribution, when set, are the terms of the data
 // there where they are not the origin's, as a second publication of the same
 // facts is attributed to itself, so no copy credits a source it did not come
-// from.
+// from. Rate, when set, is the most requests the place's server takes, which
+// every request a fetch makes to its host is held to.
 type Place struct {
 	URL         string
 	Standing    string
@@ -123,6 +139,26 @@ type Place struct {
 	MaxBytes    int64
 	License     string
 	Attribution string
+	Rate        Rate
+}
+
+// Rate is the most requests a server takes in a window, as the server states
+// it. A fetch starts its requests to the host one every Per/Requests, so no
+// window holds more than Requests and each request is that gap apart.
+type Rate struct {
+	Requests int
+	Per      time.Duration
+}
+
+// RateAt is the rate of the origin's place on host, and whether one states
+// it.
+func (o Origin) RateAt(host string) (Rate, bool) {
+	for _, place := range o.Places() {
+		if u, err := url.Parse(place.URL); err == nil && place.Rate != (Rate{}) && strings.EqualFold(u.Hostname(), host) {
+			return place.Rate, true
+		}
+	}
+	return Rate{}, false
 }
 
 // Location is where an index places the data: its address, the SHA-256 the
@@ -164,11 +200,11 @@ func (p Place) Limit(d Dataset) int64 {
 	return FetchLimit(d)
 }
 
-// Hosts returns the hosts a fetch of the data may reach: those of its places
-// and the redirect hosts, in lower case, each once. It refuses an origin with
-// a place that is not an HTTPS address of a host or whose standing or terms a
-// terminal would act on, or that lists an empty redirect host, so a fetch never starts from an origin it could not hold to
-// its list.
+// Hosts returns the hosts a fetch of the data may reach: those of its places,
+// its files, and the redirect hosts, in lower case, each once. It refuses an
+// origin with a place or file that is not an HTTPS address of a host, a place
+// whose standing or terms a terminal would act on, or an empty redirect host,
+// so a fetch never starts from an origin it could not hold to its list.
 func (o Origin) Hosts() ([]string, error) {
 	var hosts []string
 	add := func(h string) {
@@ -176,18 +212,23 @@ func (o Origin) Hosts() ([]string, error) {
 			hosts = append(hosts, h)
 		}
 	}
+	var sources []string
 	for _, place := range o.Places() {
-		if err := validSource(place.URL); err != nil {
+		if err := place.validTexts(); err != nil {
 			return nil, err
 		}
-		for name, text := range map[string]string{"standing": place.Standing, "license": place.License, "attribution": place.Attribution} {
-			if err := validText(name, text); err != nil {
-				return nil, err
-			}
+		if r := place.Rate; r != (Rate{}) && (r.Requests <= 0 || r.Per <= 0) {
+			return nil, refuse("the rate of %s is %d requests in %s, which is no rate", place.URL, r.Requests, r.Per)
 		}
-		u, err := url.Parse(place.URL)
+		sources = append(sources, place.URL)
+	}
+	for _, source := range append(sources, o.Files...) {
+		if err := validSource(source); err != nil {
+			return nil, err
+		}
+		u, err := url.Parse(source)
 		if err != nil {
-			return nil, refuse("the source %q is not an address", place.URL)
+			return nil, refuse("the source %q is not an address", source)
 		}
 		add(u.Hostname())
 	}
@@ -198,6 +239,17 @@ func (o Origin) Hosts() ([]string, error) {
 		add(h)
 	}
 	return hosts, nil
+}
+
+// validTexts refuses a place whose standing or terms a terminal would act
+// on.
+func (p Place) validTexts() error {
+	for name, text := range map[string]string{"standing": p.Standing, "license": p.License, "attribution": p.Attribution} {
+		if err := validText(name, text); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Allows refuses an address a fetch of the data may not reach: one that is

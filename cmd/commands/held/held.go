@@ -18,9 +18,12 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/apple"
+	"github.com/papa0four/orkowatch/internal/dataset/elts"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
+	"github.com/papa0four/orkowatch/internal/dataset/lifecycle"
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/dataset/osv"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
@@ -28,6 +31,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -36,14 +40,15 @@ import (
 // packages it names, how its records of one vulnerability combine, its
 // records given one at a time as they are checked, the release whose records
 // a match of a host reads, which a match carries as its Version, and the
-// units of host's system its records name.
+// units of host's system its records name, with those of them it cannot
+// judge, each saying why.
 type Source interface {
 	dataset.Dataset
 	Manager() string
 	Combining() vulnrecord.Combining
 	Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error)
 	Release(host *osfingerprint.OSInfo) (string, error)
-	Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry
+	Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System)
 }
 
 // Opener opens the store a process reads, made ready to read for host at now,
@@ -75,28 +80,58 @@ type Run struct {
 }
 
 // Known lists the datasets this version of owatch knows: the catalog, the
-// scores, and those installed packages are matched against. A source is added
+// scores, the record of the releases of the host's product, its vendor's own
+// record of them, and those installed packages are matched against. A source is added
 // here, or to Matched, as a type that satisfies dataset.Dataset; the commands
 // and the store read every source through that interface and name none. They
 // are listed in name order, which is the order status shows them in.
 func Known() []dataset.Dataset {
-	known := append([]dataset.Dataset{epss.Scores{}, kev.Catalog{}}, Datasets(Matched())...)
+	known := append([]dataset.Dataset{epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{}}, Datasets(Matched())...)
 	slices.SortFunc(known, func(a, b dataset.Dataset) int { return strings.Compare(a.ID(), b.ID()) })
 	return known
 }
 
 // Matched lists the datasets installed packages are matched against, of
 // which a host reads those that apply to it, the first the one its match is
-// of: OSV's for each distribution it covers, Fedora's updates and then its
-// tracking bugs, Microsoft's Security Update Guide on Windows, and VuXML on
-// FreeBSD. Each is a Source, so a dataset that
-// does not give all of what matching reads does not build.
+// of: OSV's for each distribution it covers, then Freexian's Extended LTS
+// tracker beside Debian's for a release past Debian's LTS, Fedora's updates
+// and then its tracking bugs, Microsoft's Security Update Guide on Windows,
+// Apple's security releases on macOS, and VuXML on FreeBSD, and last those that judge a kernel alone, the Linux
+// kernel's own and Ubuntu's as read for the kernel of a container's host,
+// each of which names a kernel no package installs, and the guide's rows of the Windows Subsystem
+// for Linux, which name the WSL package and Microsoft's kernel: a host's
+// packages are what its match is of, where a dataset covers them. Each is a Source, so a dataset that
+// does not give all of what matching reads does not build, and each that
+// keeps less than it fetches is listed as keeping, so one whose Keep is not
+// what dataset.Keeper states does not build either.
 func Matched() []Source {
-	var sources []Source
+	var sources, kernels []Source
 	for _, d := range osv.Datasets() {
-		sources = append(sources, d)
+		if d.KernelAlone() {
+			kernels = append(kernels, kept(d)...)
+			continue
+		}
+		sources = append(sources, kept(d)...)
 	}
-	return append(sources, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, vuxml.Document{})
+	sources = append(append(sources, kept(elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, msrc.Guide{}, apple.MacOS{})...), vuxml.Document{})
+	return append(append(sources, kernels...), kept(msrc.WSL{})...)
+}
+
+// keeping is a Source that keeps less than its origin serves. The store tells
+// one by asserting dataset.Keeper, and would hold the whole download of a
+// source whose Keep had drifted from it, so Matched lists each through this.
+type keeping interface {
+	Source
+	dataset.Keeper
+}
+
+// kept is keepers as the sources they are.
+func kept(keepers ...keeping) []Source {
+	out := make([]Source, 0, len(keepers))
+	for _, k := range keepers {
+		out = append(out, k)
+	}
+	return out
 }
 
 // Datasets is sources as the datasets they are, for what reads or installs
@@ -245,6 +280,51 @@ func (r *Run) Exploited(ctx context.Context, host *osfingerprint.OSInfo) (kev.In
 		r.exploitedRead = true
 	}
 	return r.exploited, r.exploitedUse
+}
+
+// noReleases is why nothing is stated of the support of a system no record
+// of releases owatch reads names.
+const noReleases = "no dataset owatch knows states the releases of this system"
+
+// Support is what the run's datasets state of the support of host's release:
+// endoflife.date's record of it, with its vendor's own record where the
+// vendor publishes one and the run holds it, or what the host's own product
+// states where no vendor's record is read, and what was read of each; or
+// why nothing is stated, as a record not held or one that names no release
+// of host.
+func (r *Run) Support(ctx context.Context, host *osfingerprint.OSInfo) *osfingerprint.Support {
+	releases, vendor := lifecycle.Releases{}, lifecycle.Vendor{}
+	if !releases.AppliesTo(host) {
+		return &osfingerprint.Support{NotStated: noReleases}
+	}
+	var release lifecycle.Release
+	read := r.Read(ctx, releases, host, func(data io.Reader) (facts dataset.Facts, err error) {
+		release, facts, err = releases.Read(data, host)
+		return facts, err
+	})
+	if read.NotDone != "" {
+		return &osfingerprint.Support{NotStated: read.NotDone}
+	}
+	lines := read.Lines()
+	var own lifecycle.VendorRelease
+	if vendor.AppliesTo(host) {
+		read := r.Read(ctx, vendor, host, func(data io.Reader) (facts dataset.Facts, err error) {
+			own, facts, err = vendor.Read(data, host)
+			return facts, err
+		})
+		lines = append(lines, read.Lines()...)
+	} else if stated, ok := lifecycle.HostStates(host); ok {
+		own = stated
+	}
+	support := lifecycle.Statement(release, own, r.now)
+	support.Datasets = lines
+	return &support
+}
+
+// SupportReads is what Support reads, of which a host reads those that
+// apply to it.
+func SupportReads(*osfingerprint.OSInfo) []dataset.Dataset {
+	return []dataset.Dataset{lifecycle.Releases{}, lifecycle.Vendor{}}
 }
 
 // Catalog is the catalog of known-exploited vulnerabilities, which Exploited

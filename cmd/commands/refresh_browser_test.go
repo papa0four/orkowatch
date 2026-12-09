@@ -17,6 +17,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
+	"github.com/papa0four/orkowatch/internal/dataset/lifecycle"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/audit"
@@ -46,7 +47,7 @@ func unmatched() *ScanResult {
 		OSInfo:        debian,
 		Software:      installed("3.0.11-1"),
 		Vulns:         v,
-		Modules:       []moduleRun{softwareModule(v)},
+		Modules:       []moduleRun{inventoryModule(selection.NameSoftware), matchRow(v)},
 		SecurityAudit: &audit.Result{},
 	}
 }
@@ -108,13 +109,13 @@ func TestLiveRefreshMatchesAgain(t *testing.T) {
 	if matched.Vulns.NotDone != "" || len(matched.Vulns.Packages) != 1 || matched.Vulns.Packages[0].Vulnerabilities[0].ID != "CVE-2026-0001" {
 		t.Errorf("matched again: %+v", matched.Vulns)
 	}
-	if len(matched.Modules) != 1 || !strings.Contains(matched.Modules[0].Reason, "matched against records") {
-		t.Errorf("the software row is %+v", matched.Modules)
+	if len(matched.Modules) != 2 || matched.Modules[0] != inventoryModule(selection.NameSoftware) || !strings.HasPrefix(matched.Modules[1].Reason, "matched against records") {
+		t.Errorf("the rows are %+v", matched.Modules)
 	}
 	if matched.SecurityAudit.KnownExploited == nil || !strings.HasPrefix(matched.SecurityAudit.KnownExploited.NotDone, "kev is not held") {
 		t.Errorf("the audit was not recounted: %+v", matched.SecurityAudit.KnownExploited)
 	}
-	if result.Vulns.NotDone == "" || result.SecurityAudit.KnownExploited != nil || !strings.Contains(result.Modules[0].Reason, "not done") {
+	if result.Vulns.NotDone == "" || result.SecurityAudit.KnownExploited != nil || !strings.Contains(result.Modules[1].Reason, "not done") {
 		t.Errorf("the run's own result changed: %+v, %+v", result.Vulns, result.Modules)
 	}
 }
@@ -158,20 +159,21 @@ func TestLiveRefreshElevated(t *testing.T) {
 	}
 }
 
-// The software row a match records replaces the one an earlier match
-// recorded, and is added where there was none.
-func TestMatchSoftwareRecordsItsRow(t *testing.T) {
+// The row a match records is added after the modules' rows where there was
+// none, and replaces the one an earlier match recorded; the software module's
+// row is left as it was.
+func TestMatchRecordsItsRow(t *testing.T) {
 	m, data, _ := matching(t)
-	result := &ScanResult{OSInfo: debian, Software: installed("3.0.11-1"), Modules: []moduleRun{
-		{Name: selection.NameOS, Result: "informational"}, {Name: selection.NameSoftware, Result: "informational", Reason: "before"}}}
-	matchSoftware(context.Background(), m, data, result)
-	if len(result.Modules) != 2 || result.Modules[1].Reason == "before" || result.Vulns == nil {
-		t.Errorf("modules %+v", result.Modules)
-	}
-	result.Modules = result.Modules[:1]
-	matchSoftware(context.Background(), m, data, result)
-	if len(result.Modules) != 2 || result.Modules[1].Name != selection.NameSoftware {
+	software := moduleRun{Name: selection.NameSoftware, Result: "informational", Reason: "before"}
+	result := &ScanResult{OSInfo: debian, Software: installed("3.0.11-1"), Modules: []moduleRun{software}}
+	matchWith(context.Background(), m, data, result)
+	if len(result.Modules) != 2 || result.Modules[0] != software || result.Modules[1] != matchRow(result.Vulns) {
 		t.Errorf("with no row before: %+v", result.Modules)
+	}
+	result.Modules[1].Reason = "an earlier match"
+	matchWith(context.Background(), m, data, result)
+	if len(result.Modules) != 2 || result.Modules[0] != software || result.Modules[1] != matchRow(result.Vulns) {
+		t.Errorf("with a row before: %+v", result.Modules)
 	}
 }
 
@@ -182,6 +184,13 @@ func TestMatchSoftwareRecordsItsRow(t *testing.T) {
 // from.
 func savedFile(t *testing.T, version string) (path string, d *dataCmd, m inventoryMatching, s store.Store, origins *served) {
 	t.Helper()
+	return savedFileOf(t, version, nil, installed("3.0.11-1"))
+}
+
+// savedFileOf is savedFile of a report whose system section is system, none
+// when nil, and whose inventory is entries.
+func savedFileOf(t *testing.T, version string, system *osfingerprint.SystemView, entries []softwarelist.SoftwareEntry) (path string, d *dataCmd, m inventoryMatching, s store.Store, origins *served) {
+	t.Helper()
 	d, s, origins = refreshing(t, false, "")
 	m, _, _ = matching(t)
 	m.matched = []held.Source{testRecords{datasettest.Dataset{Name: "records", Applies: true, From: at("records")}}}
@@ -191,12 +200,13 @@ func savedFile(t *testing.T, version string) (path string, d *dataCmd, m invento
 	d.run = func() *held.Run { return heldIn(s, held.Datasets(m.matched)...) }
 
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
-	v := m.run(context.Background(), heldIn(s, held.Datasets(m.matched)...), debian, installed("3.0.11-1"))
+	v := m.run(context.Background(), heldIn(s, held.Datasets(m.matched)...), judged{system: debian, packages: entries, inventoried: true})
 	v.Version = version
-	view := softwarelist.View(installed("3.0.11-1"))
+	view := softwarelist.View(entries)
 	all := allResult{
 		Timestamp: "2026-11-25T12:00:00Z",
-		Modules:   []moduleRun{softwareModule(v)},
+		Modules:   []moduleRun{inventoryModule(selection.NameSoftware), matchRow(v)},
+		System:    system,
 		Software:  &view,
 		Vulns:     v,
 		Security: &audit.View{Results: []audit.CheckView{{Key: "ssh", Name: "SSH", Result: finding.ResultFail, Conditions: []audit.ConditionView{{
@@ -272,9 +282,53 @@ func TestSavedRefreshMatchesAgain(t *testing.T) {
 	}
 }
 
+// A saved report matched again judges the system it names, as it was taken,
+// not the system the host matching it runs now: the kernel it ran is the
+// running one, though the host now runs the other, here units the test
+// records do not name. One that names no system has its packages alone
+// matched, and says nothing of a system.
+func TestSavedRefreshJudgesItsOwnSystem(t *testing.T) {
+	kernel := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.192-3", Kernel: "6.1.0-57-amd64"}
+	newer := softwarelist.SoftwareEntry{Name: "linux-image-6.1.0-58-amd64", Version: "6.1.193-1", Manager: "dpkg", Source: "linux", SourceVersion: "6.1.193-1", Kernel: "6.1.0-58-amd64"}
+	now := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", KernelVersion: "6.1.0-58-amd64",
+		Kernels: &osfingerprint.Kernels{Installed: []softwarelist.SoftwareEntry{kernel, newer}}}
+	taken := now.View()
+	taken.KernelVersion = "6.1.0-57-amd64"
+
+	for _, c := range []struct {
+		name   string
+		system *osfingerprint.SystemView
+		want   []string
+	}{
+		{"its own kernel", &taken, []string{
+			"The system, linux 6.1.192-3, kernel running: not judged: no record names it",
+			"The system, linux 6.1.193-1, kernel installed, not running: not judged: no record names it"}},
+		{"no system section", nil, nil},
+	} {
+		path, d, m, s, _ := savedFileOf(t, "Debian:12", c.system, installed("3.0.11-1"))
+		d.host = func() (*osfingerprint.OSInfo, error) { return now, nil }
+		refresh := openedRefresh(t, path, d, m, s)
+		if _, err := refresh.Plan(context.Background()); err != nil {
+			t.Fatalf("%s: plan: %v", c.name, err)
+		}
+		report, err := refresh.Fetch(context.Background(), func(string) {})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(report.Text, want) {
+				t.Errorf("%s: the text lacks %q:\n%s", c.name, want, report.Text)
+			}
+		}
+		if got := strings.Count(report.Text, "The system, "); got != len(c.want) || !strings.Contains(report.Text, "fixed in 3.0.15-1") {
+			t.Errorf("%s: the text states %d units of the system, want %d, or lacks the packages' match:\n%s", c.name, got, len(c.want), report.Text)
+		}
+	}
+}
+
 // A saved report matched against another release fetches nothing and says
-// where it can be matched again; one never matched, and a report with no
-// inventory, offer no refresh.
+// where it can be matched again; one never matched offers no refresh, and a
+// matched report of a system alone, as owatch osinfo writes, offers one.
 func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 	path, d, m, s, origins := savedFile(t, "Debian:11")
 	built := false
@@ -292,7 +346,84 @@ func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 	if savedRefreshFor(d, m, heldIn(s), path, unmatchedAll, delivery.FormatText) != nil {
 		t.Error("a report never matched offers a refresh")
 	}
-	if savedRefreshFor(d, m, heldIn(s), path, allResult{Vulns: unmatchedAll.Vulns}, delivery.FormatText) != nil {
-		t.Error("a report with no inventory offers a refresh")
+	system := debian.View()
+	matched := notDone("records", "")
+	matched.Version = "Debian:12"
+	if savedRefreshFor(d, m, heldIn(s), path, allResult{System: &system, Vulns: matched}, delivery.FormatText) == nil {
+		t.Error("a matched report of a system alone offers no refresh")
+	}
+}
+
+// A report matched again states the support of its system's release again
+// from what the store then holds, a live run's and a saved report's alike,
+// and leaves the report it was made from as it was.
+func TestRefreshStatesTheSupportOfTheReleaseAgain(t *testing.T) {
+	m, data, s := matching(t)
+	record, err := os.ReadFile(filepath.Join("..", "..", "internal", "dataset", "lifecycle", "testdata", "debian.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	datasettest.Put(t, s.Root(), lifecycle.Releases{}, string(record), dataNow.Add(-time.Hour), nil)
+	system := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "h", Architecture: "amd64",
+		Support: &osfingerprint.Support{NotStated: "lifecycle is not held"}}
+
+	result := &ScanResult{OSInfo: system}
+	live := &liveRun{matching: m, result: result, title: "owatch osinfo", out: textOut(t)}
+	report, err := live.rematch(context.Background(), data, system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := live.result.OSInfo.Support; got.Release != "Debian 12 (Bookworm)" || len(got.Phases) != 3 || !strings.Contains(report.Text, "Release: Debian 12 (Bookworm)") {
+		t.Errorf("a live run matched again states %+v:\n%s", got, report.Text)
+	}
+	if result.OSInfo.Support.NotStated == "" || live.result == result {
+		t.Errorf("the run's own result was changed: %+v", result.OSInfo.Support)
+	}
+
+	view := system.View()
+	saved := &savedRun{matching: m, all: allResult{System: &view}, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return dataNow }}
+	report, err = saved.rematch(context.Background(), data, system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := saved.all.System.Support; got.Release != "Debian 12 (Bookworm)" || !strings.Contains(report.Text, "Debian LTS: ends 2028-06-30") {
+		t.Errorf("a saved report matched again states %+v:\n%s", got, report.Text)
+	}
+	if view.Support.NotStated == "" {
+		t.Error("the report as read was changed")
+	}
+}
+
+// A saved report matched again gives every dataset it reads the system the
+// report names, with the support of its release stated again, and not the
+// host matching it: what a dataset reads of the system, as its repositories
+// or its license, is the report's.
+func TestSavedRefreshGivesTheDatasetsTheReportsSystem(t *testing.T) {
+	s := store.At(filepath.Join(t.TempDir(), "store"))
+	var judged []*osfingerprint.OSInfo
+	sources := []held.Source{
+		noting{testRecords{datasettest.Dataset{Name: "records", Applies: true}}, &judged},
+		noting{testRecords{datasettest.Dataset{Name: "records-also", Applies: true}}, &judged},
+	}
+	for _, name := range []string{"records", "records-also"} {
+		datasettest.Put(t, s.Root(), datasettest.Dataset{Name: name}, datasettest.Content, dataNow.Add(-time.Hour), nil)
+	}
+	this := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "this",
+		Repositories: &osfingerprint.Repositories{NotRead: "this host's"}}
+	m := inventoryMatching{host: func() (*osfingerprint.OSInfo, error) { return this, nil }, matched: sources, coverage: "Debian"}
+	taken := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "taken",
+		Repositories: &osfingerprint.Repositories{NotRead: "the report's"}, Support: &osfingerprint.Support{NotStated: "as saved"}}
+	view := taken.View()
+	saved := &savedRun{matching: m, all: allResult{System: &view}, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return dataNow }}
+	if _, err := saved.rematch(context.Background(), heldIn(s, held.Datasets(sources)...), this); err != nil {
+		t.Fatal(err)
+	}
+	if len(judged) != len(sources) {
+		t.Fatalf("%d reads judged a system, want %d", len(judged), len(sources))
+	}
+	for i, j := range judged {
+		if j.Hostname != "taken" || j.Repositories == nil || j.Repositories.NotRead != "the report's" || j.Support == nil || j.Support.NotStated == "as saved" {
+			t.Errorf("read %d judged %s with repositories %+v and support %+v", i+1, j.Hostname, j.Repositories, j.Support)
+		}
 	}
 }

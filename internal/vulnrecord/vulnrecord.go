@@ -27,6 +27,22 @@ type (
 		Scores          []Score
 		Affected        []Affected
 		Claim           Claim
+
+		// References are the advisories the record refers to beside its
+		// own, each by its publisher's name, as a VuXML entry names the
+		// FreeBSD security advisories it records. A source that states none
+		// leaves it empty, and a view of the match then writes nothing of
+		// them; an OSV record's references beyond its first advisory are
+		// such advisories, which OSV's reading does not keep today.
+		References []Reference
+	}
+
+	// Reference is an advisory a record refers to: the name its publisher
+	// gives it, and where it publishes it, where that is known. Its keys are
+	// those a view of a match serializes it with.
+	Reference struct {
+		ID      string `json:"id"`
+		Address string `json:"address,omitempty"`
 	}
 
 	// Affected is a package a record affects, the ecosystem it names the
@@ -35,18 +51,31 @@ type (
 	// package, as a tracker files against, where the manager's records name
 	// binary packages: each installed package built from it is affected.
 	// Marked is the source's own word on the package in that ecosystem, as
-	// Debian's security tracker marks one unimportant or end-of-life, or none.
+	// Debian's security tracker marks one unimportant or end-of-life, or none,
+	// and MarkedBy who marked it, so the words of two sources that use the
+	// same words are never read as one's.
 	// ByProduct says Ecosystem is a product of the release a host may not
 	// have, as SUSE publishes each fix for a module or a support stream such
 	// as LTSS, so the fix is shown with the products it is published for.
+	// Terms is what a fix published in Ecosystem takes beyond the release's
+	// own repositories, and Needs the source's own words on it, where its
+	// records give them.
 	Affected struct {
 		Package   string
 		Ecosystem string
 		Ranges    [][]Bound
 		Source    bool
 		Marked    string
+		MarkedBy  string
 		ByProduct bool
+		Terms     Terms
+		Needs     string
 	}
+
+	// Terms is what a fix published in an ecosystem takes, as its vendor
+	// states it, so a fix only a subscription gives is never shown as one
+	// the host's repositories carry.
+	Terms int
 
 	// Bound is one bound of a range: what it says of versions, and the
 	// version it says it of.
@@ -112,6 +141,33 @@ const (
 	// FixUnversioned says the source names a fix for the packages and no
 	// version that carries it, as Microsoft names an update with no build.
 	FixUnversioned
+)
+
+// The terms a fix is published under. Carried is the zero value, so a source
+// that states no terms states the release's own fix.
+const (
+	// Carried is a fix the release's own repositories carry.
+	Carried Terms = iota
+
+	// Subscription is a fix only a subscription of its own gives, as
+	// Ubuntu Pro or Red Hat's Extended Update Support does.
+	Subscription
+
+	// Unstated is a fix published for a product whose vendor does not
+	// state what it takes.
+	Unstated
+
+	// Upstream is a fix the software's own project has published in a
+	// version of its own, which reaches the host once whoever builds the
+	// host's copy ships one built on that version, as a fix of the Linux
+	// kernel reaches a WSL host in a kernel Microsoft builds.
+	Upstream
+
+	// NotReleased is a fix published only for editions or products the
+	// host is not, which its own updates never give it, as Microsoft goes on
+	// publishing fixes of a Windows 11 version for Enterprise and Education
+	// after Home and Pro's servicing of it ends.
+	NotReleased
 )
 
 // Combining is how the records of one source that name one vulnerability

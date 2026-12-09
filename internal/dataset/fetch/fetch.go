@@ -30,6 +30,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -191,12 +192,18 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 	return 0
 }
 
-// Client fetches datasets. pause waits between the tries of a request.
+// Client fetches datasets. pause waits between the tries of a request, and
+// before a request to a host whose server states a rate. next is when the
+// next request to each such host may start, so the requests of every fetch
+// the client makes, and every try of one, are held to the rate together.
 type Client struct {
 	transport http.RoundTripper
 	timeout   time.Duration
 	stall     time.Duration
 	pause     func(context.Context, time.Duration) error
+
+	pacing sync.Mutex
+	next   map[string]time.Time
 }
 
 // errTimeLimit and errStalled are why a download was ended before it
@@ -263,7 +270,8 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 // when the origin has no index, its size when Stated, the most the place
 // may serve, which a fetch reads no more than, and the media type its pages
 // are asked for in, when they state one. For an origin with pages, URL is the
-// listing and Pages the addresses it named, fetched in order.
+// listing, Pages the addresses it named, fetched in order, and Otherwise the
+// second address of each page its pages state one for.
 type Source struct {
 	Origin      dataset.Origin
 	URL         string
@@ -276,10 +284,15 @@ type Source struct {
 	Limit       int64
 	Accept      string
 	Pages       []string
+	Otherwise   map[string]string
 }
 
 // Requests is how many requests fetching the source takes.
 func (s Source) Requests() int { return max(1, len(s.Pages)) }
+
+// Further is how many more requests fetching the source may take: one for
+// each page with a second address, asked when its own holds nothing.
+func (s Source) Further() int { return len(s.Otherwise) }
 
 // sumPattern is a SHA-256 written as an index must state one.
 var sumPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -316,11 +329,11 @@ func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerpr
 }
 
 // locateTimeout is how long locating the data of origin may take:
-// sizeTimeout for every answer its places may need, in the order they are
-// tried, so a place led to its listing through several answers is not cut
-// short by a limit sized for one.
+// sizeTimeout for every answer its places and files may need, in the order
+// they are tried, so a place led to its listing through several answers is
+// not cut short by a limit sized for one.
 func locateTimeout(origin dataset.Origin) time.Duration {
-	answers := 0
+	answers := len(origin.Files)
 	for _, place := range origin.Places() {
 		answers++
 		pages := origin.PagesAt(place)
@@ -339,11 +352,15 @@ func locateTimeout(origin dataset.Origin) time.Duration {
 }
 
 // checkWays refuses an origin whose index, or whose pages at any of its
-// places, cannot be read as stated: an index with pages, and an index, pages,
+// places, cannot be read as stated: files beside any other way, an index
+// with pages, and an index, pages,
 // or a gate without what reading it needs, answers a lead may ask stated
 // without a lead or as fewer than none, and a place that may hold more than
 // the origin may serve.
 func checkWays(d dataset.Dataset, origin dataset.Origin) error {
+	if len(origin.Files) > 0 && (origin.Index != nil || origin.Pages != nil || len(origin.Elsewhere) > 0) {
+		return lasting("%s states files beside an index, pages, or a place elsewhere", d.ID())
+	}
 	if origin.Index != nil && (origin.Index.MaxBytes <= 0 || origin.Index.Locate == nil) {
 		return lasting("%s states an index without its limit and reader", d.ID())
 	}
@@ -371,6 +388,9 @@ func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 // standing.
 func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset.Origin, place dataset.Place) (src Source, err error) {
 	pages, limit := origin.PagesAt(place), place.Limit(d)
+	if len(origin.Files) > 0 {
+		return c.locateFiles(ctx, origin, place, limit)
+	}
 	method := http.MethodHead
 	if origin.Index != nil || pages != nil {
 		method = http.MethodGet
@@ -402,6 +422,31 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 	}
 	src.Standing = place.Standing
 	return src, err
+}
+
+// locateFiles locates the data of an origin with files at place, its own:
+// place's address and then each file, fetched in that order as pages are,
+// each asked its size first. The size is stated only when every answer
+// states its own, and is otherwise the most place may serve.
+func (c *Client) locateFiles(ctx context.Context, origin dataset.Origin, place dataset.Place, limit int64) (Source, error) {
+	addresses := append([]string{place.URL}, origin.Files...)
+	var size int64
+	stated := true
+	for _, address := range addresses {
+		resp, err := c.do(ctx, http.MethodHead, origin, address, "")
+		if err != nil {
+			return Source{}, err
+		}
+		if err := resp.Body.Close(); err != nil {
+			return Source{}, err
+		}
+		size += resp.ContentLength
+		stated = stated && resp.ContentLength >= 0
+	}
+	if !stated {
+		size = limit
+	}
+	return Source{Origin: origin, URL: place.URL, Standing: place.Standing, Size: size, Stated: stated, Limit: limit, Pages: addresses}, nil
 }
 
 // readLimited reads body, what place answered, refusing more than limit
@@ -510,8 +555,9 @@ func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin datase
 
 // readListing reads the listing of place, read from address, the place's own
 // or the one its lead named, from body by how, for the pages the data of d is
-// in, each held to origin, no more than it may name. The size is not stated:
-// the most its place may serve is what the pages may hold together.
+// in, no more than it may name, and the second address how states for each,
+// every address held to origin. The size is not stated: the most its place
+// may serve is what the pages may hold together.
 func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, address string, body io.Reader) (Source, error) {
 	listing, at, err := readLimited(ctx, body, how.MaxBytes, address, "listing")
 	if err != nil {
@@ -524,20 +570,41 @@ func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin data
 	case len(pages) > how.MaxPages:
 		return Source{}, lasting("the listing at %s names %d pages, more than the %d %s may take", address, len(pages), how.MaxPages, d.ID())
 	}
+	var otherwise map[string]string
 	for _, page := range pages {
-		u, err := url.Parse(page)
-		if err != nil {
-			return Source{}, lasting("the listing at %s names %q, which is not an address", address, dataset.Printable(page))
-		}
-		if err := origin.Allows(u); err != nil {
+		if err := allowed(origin, page); err != nil {
 			return Source{}, lasting("the listing at %s names a page that is refused: %w", address, err)
 		}
+		if how.Otherwise == nil {
+			continue
+		}
+		second := how.Otherwise(page)
+		if second == "" {
+			continue
+		}
+		if err := allowed(origin, second); err != nil {
+			return Source{}, lasting("the listing at %s names a page whose second address is refused: %w", address, err)
+		}
+		if otherwise == nil {
+			otherwise = make(map[string]string)
+		}
+		otherwise[page] = second
 	}
 	if how.Gate != nil {
 		pages = append([]string{how.Gate.URL}, pages...)
 	}
 	limit := place.Limit(d)
-	return Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Accept: how.Accept, Pages: pages}, nil
+	return Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Accept: how.Accept, Pages: pages, Otherwise: otherwise}, nil
+}
+
+// allowed refuses address when it is not an address or origin does not allow
+// it.
+func allowed(origin dataset.Origin, address string) error {
+	u, err := url.Parse(address)
+	if err != nil {
+		return fmt.Errorf("%q is not an address", dataset.Printable(address))
+	}
+	return origin.Allows(u)
 }
 
 // located is the source an index at place gives, held to origin: an address
@@ -575,12 +642,13 @@ const pagesInFlight = 4
 // a source serves.
 const spillAt = 4 << 20
 
-// heldPage is a page fetched ahead of its turn: in memory until it passes
-// spillAt, then in a file of dir.
+// heldPage is a page fetched ahead of its turn, from address: in memory
+// until it passes spillAt, then in a file of dir.
 type heldPage struct {
-	dir  string
-	mem  bytes.Buffer
-	file *os.File
+	address string
+	dir     string
+	mem     bytes.Buffer
+	file    *os.File
 }
 
 // Write holds p, moving what is held to a file once it would pass spillAt.
@@ -601,16 +669,20 @@ func (h *heldPage) Write(p []byte) (int, error) {
 	return h.mem.Write(p)
 }
 
-// writeTo writes the page to w.
-func (h *heldPage) writeTo(w io.Writer) error {
+// writeTo writes the page to sink as a part fetched from its address.
+func (h *heldPage) writeTo(sink dataset.Sink) error {
+	w, err := sink.Part(h.address)
+	if err != nil {
+		return err
+	}
 	if h.file == nil {
-		_, err := h.mem.WriteTo(w)
+		_, err = h.mem.WriteTo(w)
 		return err
 	}
 	if _, err := h.file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	_, err := io.Copy(w, h.file)
+	_, err = io.Copy(w, h.file)
 	return err
 }
 
@@ -666,9 +738,10 @@ func (d *drawing) Read(p []byte) (int, error) {
 // them fetched up to pagesInFlight at a time and written one after another
 // in the order its listing gave them; a page that cannot be fetched ends the
 // fetch. A page past spillAt is held in a file in scratch while it waits its
-// turn, and every such file is removed before Fetch returns. A download that
-// fails for a reason that may clear is tried again: a page by itself, and
-// data in one file from its start, w restarted first.
+// turn, and every such file is removed before Fetch returns. Each page, and
+// data in one file, is written to w as a part fetched from the address that
+// answered. A download that fails for a reason that may clear is tried again:
+// a page by itself, and data in one file from its start, w restarted first.
 func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scratch string, w dataset.Sink) error {
 	if scratch == "" {
 		return lasting("%s: no directory to hold its pages in was given", d.ID())
@@ -683,7 +756,11 @@ func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scrat
 				}
 			}
 			tried = true
-			return c.fetchOne(ctx, src, src.URL, left, w)
+			part, err := w.Part(src.URL)
+			if err != nil {
+				return err
+			}
+			return c.fetchOne(ctx, src, src.URL, left, part)
 		})
 	}
 	return c.fetchPages(ctx, src, left, scratch, w)
@@ -698,7 +775,7 @@ func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scrat
 // failure and no page it ended is taken for it. No page's download outlives
 // the call. A page that cannot be fetched, and one that arrived after the
 // fetch ended, has its file removed.
-func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scratch string, w io.Writer) (err error) {
+func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scratch string, w dataset.Sink) (err error) {
 	arrived := make([]chan *heldPage, len(src.Pages))
 	for i := range arrived {
 		arrived[i] = make(chan *heldPage, 1)
@@ -743,16 +820,34 @@ func (c *Client) fetchPages(ctx context.Context, src Source, left *budget, scrat
 }
 
 // fetchPage fetches address, one of src's pages, into a page held in scratch,
-// drawing on left. A try that fails for a reason that may clear is followed
-// by one from an empty page, so a page is fetched again by itself. A page
-// that cannot be fetched has its file removed.
+// drawing on left, or from its second address when address answers that it
+// holds nothing there. A page that is at neither fails as the second does,
+// naming both.
 func (c *Client) fetchPage(ctx context.Context, src Source, address string, left *budget, scratch string) (*heldPage, error) {
-	page := &heldPage{dir: scratch}
+	page, err := c.fetchHeld(ctx, src, address, left, scratch)
+	second, ok := src.Otherwise[address]
+	var first *Error
+	if err == nil || !ok || !errors.As(err, &first) || !first.missing {
+		return page, err
+	}
+	page, err = c.fetchHeld(ctx, src, second, left, scratch)
+	if fe := (*Error)(nil); errors.As(err, &fe) {
+		fe.err = fmt.Errorf("%w, and %w", first.err, fe.err)
+	}
+	return page, err
+}
+
+// fetchHeld fetches address into a page held in scratch, drawing on left. A
+// try that fails for a reason that may clear is followed by one from an empty
+// page, so a page is fetched again by itself. A page that cannot be fetched
+// has its file removed.
+func (c *Client) fetchHeld(ctx context.Context, src Source, address string, left *budget, scratch string) (*heldPage, error) {
+	page := &heldPage{address: address, dir: scratch}
 	err := c.again(ctx, func() error {
 		if err := page.discard(); err != nil {
 			return err
 		}
-		*page = heldPage{dir: scratch}
+		*page = heldPage{address: address, dir: scratch}
 		return c.fetchOne(ctx, Source{Origin: src.Origin, Accept: src.Accept}, address, left, page)
 	})
 	if err != nil {
@@ -864,6 +959,11 @@ func (c *Client) do(ctx context.Context, method string, origin dataset.Origin, a
 	if err := origin.Allows(u); err != nil {
 		return nil, &Error{err: err}
 	}
+	if rate, ok := origin.RateAt(u.Hostname()); ok {
+		if err := c.paced(ctx, strings.ToLower(u.Hostname()), rate); err != nil {
+			return nil, failure(ctx, err)
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, method, address, nil)
 	if err != nil {
 		return nil, &Error{err: err}
@@ -892,6 +992,28 @@ func (c *Client) do(ctx context.Context, method string, origin dataset.Origin, a
 		return nil, errors.Join(status, resp.Body.Close())
 	}
 	return resp, nil
+}
+
+// paced waits until a request to host may start under rate: one every
+// rate.Per/rate.Requests after the one before. Each request takes the next
+// start before it waits, so requests made at once start that gap apart.
+func (c *Client) paced(ctx context.Context, host string, rate dataset.Rate) error {
+	gap := rate.Per / time.Duration(rate.Requests)
+	c.pacing.Lock()
+	now := time.Now()
+	start := now
+	if next := c.next[host]; next.After(now) {
+		start = next
+	}
+	if c.next == nil {
+		c.next = map[string]time.Time{}
+	}
+	c.next[host] = start.Add(gap)
+	c.pacing.Unlock()
+	if wait := start.Sub(now); wait > 0 {
+		return c.pause(ctx, wait)
+	}
+	return nil
 }
 
 // errRedirect marks a redirect that was refused, and errProxy a proxy that

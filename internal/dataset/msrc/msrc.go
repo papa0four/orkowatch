@@ -10,7 +10,6 @@ package msrc
 
 import (
 	"cmp"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +26,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -140,10 +140,11 @@ type (
 
 	// article is an update that fixes a row's vulnerability.
 	article struct {
-		Name     string `json:"articleName"`
-		URL      string `json:"articleUrl"`
-		Download string `json:"downloadName"`
-		Build    string `json:"fixedBuildNumber"`
+		Name        string `json:"articleName"`
+		URL         string `json:"articleUrl"`
+		Download    string `json:"downloadName"`
+		DownloadURL string `json:"downloadUrl"`
+		Build       string `json:"fixedBuildNumber"`
 	}
 
 	// keptHeader opens what is kept: the release it was kept for, the
@@ -221,12 +222,12 @@ func (Guide) Release(host *osfingerprint.OSInfo) (string, error) {
 }
 
 // Systems is the host's Windows at its full build, the one unit the guide's
-// records name.
-func (Guide) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+// records name, and none it cannot judge.
+func (Guide) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	if _, err := productOf(host); err != nil {
-		return nil
+		return nil, nil
 	}
-	return []softwarelist.SoftwareEntry{{Name: host.Platform, Version: host.PlatformVersion, Manager: softwarelist.ManagerWindows}}
+	return []softwarelist.SoftwareEntry{{Name: host.Platform, Version: host.PlatformVersion, Manager: softwarelist.ManagerWindows}}, nil
 }
 
 // Origin is the guide's first row of host's product in the order of product
@@ -259,7 +260,7 @@ func (Guide) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 // or, for a host named by a target that states none, a client or a server as
 // its platform says.
 func productOf(host *osfingerprint.OSInfo) (product, error) {
-	if host == nil || host.OS != "windows" {
+	if host == nil || host.OS != osfingerprint.OSWindows {
 		return product{}, errors.New("msrc-windows is for Windows hosts")
 	}
 	base, err := pkgversion.WindowsBase(host.PlatformVersion)
@@ -353,12 +354,17 @@ func firstProduct(answer io.Reader) (int, error) {
 	return a.Value[0].ProductID, nil
 }
 
-// list reads the guide's count of the products' rows for the pages that
-// hold them, in the order of their identifiers, each asking for the count
-// again so the pages can be held to it. A count of none is refused rather
-// than kept as products with nothing, and a count more pages than the
-// dataset may take hold is refused before any page is named.
+// list is listPages for the rows of a host's Windows products.
 func list(r io.Reader, at *url.URL) ([]string, error) {
+	return listPages(r, at, maxPages, "the guide counts no rows of the products of this host's build, architecture, and installation type")
+}
+
+// listPages reads the guide's count of the rows a query at at matches for the
+// pages that hold them, in the order of their identifiers, each asking for
+// the count again so the pages can be held to it. A count of none is refused
+// with none rather than kept as nothing, and a count more than most pages
+// hold is refused before any page is named.
+func listPages(r io.Reader, at *url.URL, most int, none string) ([]string, error) {
 	var l page
 	if err := json.NewDecoder(r).Decode(&l); err != nil {
 		return nil, fmt.Errorf("not the guide's answer: %w", err)
@@ -367,9 +373,9 @@ func list(r io.Reader, at *url.URL) ([]string, error) {
 	case l.Count == nil:
 		return nil, errors.New("the guide's answer states no count of rows")
 	case *l.Count <= 0:
-		return nil, errors.New("the guide counts no rows of the products of this host's build, architecture, and installation type")
-	case *l.Count > maxPages*pageSize:
-		return nil, fmt.Errorf("the guide counts %d rows, more than the %d pages of %d it may take hold", *l.Count, maxPages, pageSize)
+		return nil, errors.New(none)
+	case *l.Count > most*pageSize:
+		return nil, fmt.Errorf("the guide counts %d rows, more than the %d pages of %d it may take hold", *l.Count, most, pageSize)
 	}
 	var pages []string
 	for skip := 0; skip < *l.Count; skip += pageSize {
@@ -390,18 +396,18 @@ func list(r io.Reader, at *url.URL) ([]string, error) {
 // documents from their listing, and writes the product's vulnerabilities as
 // owatch keeps them, compressed with gzip, in the one form either is kept
 // in. A download from anywhere else is refused.
-func (g Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, from dataset.Place, w io.Writer) error {
+func (g Guide) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writer) error {
 	p, err := productOf(host)
 	if err != nil {
 		return err
 	}
-	switch from.URL {
+	switch fetched.From.URL {
 	case g.Origin(host).URL:
-		return keepPages(fetched, size, p, w)
+		return keepPages(fetched.Data, fetched.Size, p, w)
 	case documentsListing:
-		return keepDocuments(fetched, size, p, w)
+		return keepDocuments(fetched.Data, fetched.Size, p, w)
 	}
-	return fmt.Errorf("the data came from %s, which is neither the guide nor Microsoft's monthly documents", dataset.Printable(from.URL))
+	return fmt.Errorf("the data came from %s, which is neither the guide nor Microsoft's monthly documents", dataset.Printable(fetched.From.URL))
 }
 
 // keepPages reads the guide's pages of p and writes its vulnerabilities.
@@ -417,23 +423,9 @@ func (g Guide) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo,
 // fixed build that is not four numbers, are left out and counted, and pages
 // that leave no vulnerability are refused, since Check refuses data of none.
 func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
-	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
-	g := gathered{product: p, count: -1, seen: map[string]bool{}, entries: map[string]*entry{}, names: map[string]bool{}, ofBase: map[int]bool{}}
-	for {
-		var pg page
-		err := dec.Decode(&pg)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("a page is not the guide's answer: %w", err)
-		}
-		if err := g.page(pg); err != nil {
-			return err
-		}
-	}
-	if g.count <= 0 || g.rows != g.count {
-		return fmt.Errorf("the pages hold %d rows of the %d the guide counts", g.rows, g.count)
+	g := gathered{product: p, entries: map[string]*entry{}, names: map[string]bool{}, ofBase: map[int]bool{}}
+	if err := readPages(fetched, size, g.add); err != nil {
+		return err
 	}
 	for _, id := range slices.Sorted(maps.Keys(g.ofBase)) {
 		if !g.ofBase[id] {
@@ -451,47 +443,35 @@ func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return writeKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
+	return dataset.WriteKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
 }
 
-// gathered is what Keep has read of the pages of product: the count the
-// pages state, or -1 before the first, the rows read and seen, each
+// guidePages is the guide's pages of rows.
+var guidePages = dataset.CountedPages[page, row]{Source: "the guide", Whose: "the guide's", Entry: "row",
+	Total: func(pg page) *int { return pg.Count }, Entries: func(pg page) []row { return pg.Value }, ID: func(r row) string { return r.ID }}
+
+// readPages reads the guide's pages as they were fetched and gives each row
+// to add, as dataset.CountedPages reads them.
+func readPages(fetched io.ReaderAt, size int64, add func(row) error) error {
+	return guidePages.Read(fetched, size, add)
+}
+
+// gathered is what Keep has read of the pages of product: each
 // vulnerability's entry, the identifiers left out, the names of the
 // products the rows name, and for each of their product IDs whether a row
 // of it is of product's base and architecture.
 type gathered struct {
-	product     product
-	count, rows int
-	seen        map[string]bool
-	entries     map[string]*entry
-	leftIDs     int
-	names       map[string]bool
-	ofBase      map[int]bool
+	product product
+	entries map[string]*entry
+	leftIDs int
+	names   map[string]bool
+	ofBase  map[int]bool
 }
 
-// page reads pg, which must state the count every page before it stated.
-func (g *gathered) page(pg page) error {
-	if pg.Count == nil || (g.count >= 0 && *pg.Count != g.count) {
-		return errors.New("the pages do not state one count of rows; the rows changed while they were fetched")
-	}
-	g.count = *pg.Count
-	for _, r := range pg.Value {
-		if err := g.add(r); err != nil {
-			return err
-		}
-	}
-	g.rows += len(pg.Value)
-	return nil
-}
-
-// add reads r, which must be on no page before it, notes its product, and
-// keeps it, merged with any row before it of the same vulnerability, or
-// counts it left out.
+// add reads r, notes its product, and keeps it, merged with any row before
+// it of the same vulnerability, or counts it left out.
 func (g *gathered) add(r row) error {
-	if g.seen[r.ID] {
-		return fmt.Errorf("row %s is on two pages; the rows changed while they were fetched", dataset.Printable(r.ID))
-	}
-	g.seen[r.ID], g.names[r.Product] = true, true
+	g.names[r.Product] = true
 	g.ofBase[r.ProductID] = g.ofBase[r.ProductID] || (r.Base == g.product.base && r.Arch == g.product.arch)
 	k, leftBuilds, ok, err := r.kept(g.product.base)
 	switch e, held := g.entries[k.ID]; {
@@ -518,7 +498,7 @@ func (r row) kept(base string) (kept, int, bool, error) {
 		return kept{}, 0, false, nil
 	}
 	k := kept{ID: r.CVE, Published: r.Initial, Modified: r.Released, Severity: r.Severity, Impact: r.Impact, Vector: r.Vector}
-	if _, err := k.valid(); err != nil {
+	if _, _, err := k.valid(); err != nil {
 		return kept{}, 0, false, err
 	}
 	left := 0
@@ -555,27 +535,26 @@ func kindOf(download string) string {
 }
 
 // valid refuses a kept vulnerability whose identifier, dates, or text are
-// not as Keep keeps them, and gives when it was last modified.
-func (k kept) valid() (time.Time, error) {
+// not as Keep keeps them, and gives when it was published and last modified.
+func (k kept) valid() (published, modified time.Time, err error) {
 	if !dataset.ValidCVE(k.ID) && !advisoryPattern.MatchString(k.ID) {
-		return time.Time{}, fmt.Errorf("%s is neither a CVE nor an advisory", dataset.Printable(k.ID))
+		return time.Time{}, time.Time{}, fmt.Errorf("%s is neither a CVE nor an advisory", dataset.Printable(k.ID))
 	}
-	if _, err := time.Parse(time.RFC3339, k.Published); err != nil {
-		return time.Time{}, fmt.Errorf("its published time %q is not a time", dataset.Printable(k.Published))
+	if published, err = time.Parse(time.RFC3339, k.Published); err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("its published time %q is not a time", dataset.Printable(k.Published))
 	}
-	modified, err := time.Parse(time.RFC3339, k.Modified)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("its modified time %q is not a time", dataset.Printable(k.Modified))
+	if modified, err = time.Parse(time.RFC3339, k.Modified); err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("its modified time %q is not a time", dataset.Printable(k.Modified))
 	}
 	for what, text := range map[string]string{"severity": k.Severity, "impact": k.Impact, "vector": k.Vector} {
 		if text == "" {
 			continue
 		}
 		if err := dataset.CheckText("its "+what, text); err != nil {
-			return time.Time{}, err
+			return time.Time{}, time.Time{}, err
 		}
 	}
-	return modified, nil
+	return published, modified, nil
 }
 
 // valid refuses a fix whose KB or article is not text, whose kind is not one
@@ -607,22 +586,6 @@ func (f fix) valid(base string) error {
 	return err
 }
 
-// writeKept writes the header and the records, one JSON object a line,
-// compressed with gzip.
-func writeKept(w io.Writer, head keptHeader, records []kept) error {
-	gz := gzip.NewWriter(w)
-	enc := json.NewEncoder(gz)
-	if err := enc.Encode(head); err != nil {
-		return err
-	}
-	for _, k := range records {
-		if err := enc.Encode(k); err != nil {
-			return err
-		}
-	}
-	return gz.Close()
-}
-
 // Check reads what was kept whole and refuses it unless it is host's
 // product's vulnerabilities as Keep keeps them.
 func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
@@ -640,8 +603,12 @@ func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts,
 // checked, counted in the note, and not given, since no build has or lacks
 // it. One whose ordinary updates the guide states no build for is given
 // last, once every update is dated, bounded as cumulative's bar settles. The
-// data's date is the newest change, its version the release, and its note
-// the product the guide named and what was left out of it.
+// data's date is the newest change, its newest publication the latest time a
+// vulnerability was first released, its version the release, and its note
+// the product the guide named and what was left out of it, and, when records
+// are given, how they were judged against the end of the host's servicing:
+// Check gives none and judges nothing, so the data's own note says nothing
+// of a host whose support it never read.
 func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	p, err := productOf(host)
 	if err != nil {
@@ -652,15 +619,19 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	var newest time.Time
+	var newest, newestPublished time.Time
 	named, unnamed, ratedApart := map[string]bool{}, 0, 0
 	later := cumulative{days: map[string]map[string]int{}, builds: map[string]string{}}
+	var serviced servicing
+	if each != nil {
+		serviced = servicingOf(host, head.Product)
+	}
 	for i := range head.Records {
 		var k kept
 		if err := dec.Decode(&k); err != nil {
 			return dataset.Facts{}, stored.Err(fmt.Errorf("vulnerability %d of %d cannot be read: %w", i+1, head.Records, err))
 		}
-		recs, modified, err := k.records(host.Platform, release, p.base, nil)
+		recs, published, modified, err := k.records(host.Platform, release, p.base, nil, serviced)
 		if err != nil {
 			return dataset.Facts{}, fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
 		}
@@ -668,14 +639,13 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 			return dataset.Facts{}, fmt.Errorf("%s is named twice", k.ID)
 		}
 		named[k.ID] = true
-		if modified.After(newest) {
-			newest = modified
-		}
+		newest = dataset.Later(newest, modified)
+		newestPublished = dataset.Later(newestPublished, published)
 		if len(recs) == 0 {
 			unnamed++
 		}
 		ratedApart += k.ratedApart()
-		if err := later.take(each, k, recs); err != nil {
+		if err := later.take(each, k, published, recs); err != nil {
 			return dataset.Facts{}, err
 		}
 	}
@@ -686,10 +656,102 @@ func (Guide) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
-	if err := later.give(each, host.Platform, release, p.base); err != nil {
+	if err := later.give(each, host.Platform, release, p.base, serviced); err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Date: newest, Version: release, Note: head.note(unnamed, ratedApart)}, nil
+	return dataset.Facts{Date: newest, NewestPublished: newestPublished, Version: release, Note: head.note(unnamed, ratedApart) + serviced.note()}, nil
+}
+
+// The product and the needs of a fix Microsoft releases to the Extended
+// Security Updates program alone.
+const (
+	extendedProduct = "Extended Security Updates"
+	extendedNeeds   = "valid license for the Extended Security Updates is required"
+)
+
+// servicing is when the host's release stops getting the fixes Microsoft
+// releases, as the support of the release states its phases: the name and
+// the last day of the phase whose end ends its updates for every host, and
+// whether that day has passed; the last day of the extended phase after it,
+// where there is one; the years of Extended Security Updates the host's
+// license is read for; and the product the guide names, which goes on
+// getting fixes the release no longer does. A host whose support states no
+// such day is not judged, and unjudged says why.
+type servicing struct {
+	name, security, extended string
+	ended                    bool
+	license                  *osfingerprint.ESULicense
+	product, unjudged        string
+}
+
+// servicingOf is the servicing of host's release, the guide naming it product.
+func servicingOf(host *osfingerprint.OSInfo, product string) servicing {
+	s := servicing{license: host.ESU, product: product}
+	switch {
+	case host.Support == nil:
+		s.unjudged = "the support of its release was not read"
+		return s
+	case host.Support.NotStated != "":
+		s.unjudged = "the support of its release is not stated: " + host.Support.NotStated
+		return s
+	}
+	for _, p := range host.Support.Phases {
+		switch p.Of {
+		case osfingerprint.PhaseSecurity:
+			s.name, s.security, s.ended = p.Name, p.Ends, p.Ended
+		case osfingerprint.PhaseExtended:
+			s.extended = p.Ends
+		}
+	}
+	if _, err := time.Parse(time.DateOnly, s.security); err != nil {
+		return servicing{unjudged: "the support of its release states no day its security support ends"}
+	}
+	if _, err := time.Parse(time.DateOnly, s.extended); s.extended != "" && err != nil {
+		return servicing{unjudged: "the support of its release states no day its extended support ends"}
+	}
+	return s
+}
+
+// judge sets what a's fix of a vulnerability first released at published
+// takes: the release's own fix to the end of its security support; after
+// it, Extended Security Updates', which the host's own updates carry when
+// its license is for the year the fix was released in, to that phase's end;
+// and a fix not released for the host's edition, published for the product
+// the guide names, after both.
+func (s servicing) judge(a *vulnrecord.Affected, published time.Time) {
+	day := published.Format(time.DateOnly)
+	switch {
+	case s.security == "" || day <= s.security:
+	case day <= s.extended:
+		a.Ecosystem, a.ByProduct, a.Needs = extendedProduct, true, extendedNeeds
+		if !s.licensed(day) {
+			a.Terms = vulnrecord.Subscription
+		}
+	default:
+		a.Ecosystem, a.ByProduct, a.Terms = s.product, true, vulnrecord.NotReleased
+	}
+}
+
+// licensed reports whether the host's license is for the year of Extended
+// Security Updates day falls in.
+func (s servicing) licensed(day string) bool {
+	at := slices.IndexFunc(osfingerprint.ESUYears, func(y osfingerprint.ESUYear) bool { return day <= y.Ends })
+	return at >= 0 && s.license != nil && slices.Contains(s.license.Licensed, osfingerprint.ESUYears[at].Year)
+}
+
+// note is what of the fixes s judged a note states: those released after the
+// security support ended and what they take, or why they were not judged.
+func (s servicing) note() string {
+	switch {
+	case s.unjudged != "":
+		return "; fixes not judged against the end of its servicing, " + s.unjudged
+	case !s.ended:
+		return ""
+	case s.extended != "":
+		return fmt.Sprintf("; fixes released after its %s ended on %s need Extended Security Updates, to %s; those after are not released for this edition",
+			s.name, s.security, s.extended)
+	}
+	return fmt.Sprintf("; fixes released after its %s ended on %s are not released for this edition, which has no Extended Security Updates", s.name, s.security)
 }
 
 // give gives each of records to each, when there is one to give them to.
@@ -719,13 +781,10 @@ type cumulative struct {
 	held   []kept
 }
 
-// take dates k's updates and gives each its records, or holds k back for give
-// when every ordinary update it names has no build.
-func (c *cumulative) take(each func(vulnrecord.Record) error, k kept, recs []vulnrecord.Record) error {
-	published, err := time.Parse(time.RFC3339, k.Published)
-	if err != nil {
-		return fmt.Errorf("%s: its published time %q is not a time", dataset.Printable(k.ID), dataset.Printable(k.Published))
-	}
+// take dates k's updates by the day it was published and gives each its
+// records, or holds k back for give when every ordinary update it names has
+// no build.
+func (c *cumulative) take(each func(vulnrecord.Record) error, k kept, published time.Time, recs []vulnrecord.Record) error {
 	day := published.Format(time.DateOnly)
 	for _, f := range k.Fixes {
 		c.date(f, day)
@@ -834,8 +893,8 @@ func (c *cumulative) bar(kb string, dated map[string]string) (string, error) {
 }
 
 // give gives each the records of every vulnerability held back, each update
-// with no build bounded by its bar.
-func (c *cumulative) give(each func(vulnrecord.Record) error, system, release, base string) error {
+// with no build bounded by its bar, judged by serviced.
+func (c *cumulative) give(each func(vulnrecord.Record) error, system, release, base string, serviced servicing) error {
 	dated := c.dated()
 	for _, k := range c.held {
 		bars := map[string]string{}
@@ -849,7 +908,7 @@ func (c *cumulative) give(each func(vulnrecord.Record) error, system, release, b
 			}
 			bars[f.KB] = bar
 		}
-		recs, _, err := k.records(system, release, base, bars)
+		recs, _, _, err := k.records(system, release, base, bars, serviced)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
 		}
@@ -905,15 +964,16 @@ func openKept(data io.Reader, release string) (*dataset.Gzipped, *json.Decoder, 
 
 // records are the kept vulnerability as records of system, one for each
 // update that fixes it, named by its KB as the guide names the update, after
-// judging it as Keep would have kept it, and when it last changed. Each
-// ordinary fix is a record of its own, so the build that reaches any one of
-// them is cleared by it, as FixClears settles; with none, each update is a
-// fix named with no version, below the build bars names for its KB when
-// there is one. A vulnerability the guide names no update for gives none.
-func (k kept) records(system, release, base string, bars map[string]string) ([]vulnrecord.Record, time.Time, error) {
-	modified, err := k.valid()
+// judging it as Keep would have kept it, when it was published, and when it
+// last changed. Each ordinary fix is a record of its own, so the build that
+// reaches any one of them is cleared by it, as FixClears settles; with none,
+// each update is a fix named with no version, below the build bars names for
+// its KB when there is one. A vulnerability the guide names no update for gives none.
+// Each fix is judged by serviced by when the vulnerability was first released.
+func (k kept) records(system, release, base string, bars map[string]string, serviced servicing) ([]vulnrecord.Record, time.Time, time.Time, error) {
+	published, modified, err := k.valid()
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, time.Time{}, err
 	}
 	var scores []vulnrecord.Score
 	if strings.HasPrefix(k.Vector, "CVSS:3") {
@@ -922,10 +982,10 @@ func (k kept) records(system, release, base string, bars map[string]string) ([]v
 	var ordinary, unversioned []vulnrecord.Record
 	for _, f := range k.Fixes {
 		if err := f.valid(base); err != nil {
-			return nil, time.Time{}, err
+			return nil, time.Time{}, time.Time{}, err
 		}
 		if f.Severity != "" && f.Severity == k.Severity {
-			return nil, time.Time{}, fmt.Errorf("its update %s states the vulnerability's own severity as its own", dataset.Printable(f.KB))
+			return nil, time.Time{}, time.Time{}, fmt.Errorf("its update %s states the vulnerability's own severity as its own", dataset.Printable(f.KB))
 		}
 		rec := vulnrecord.Record{ID: "KB" + f.KB, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified,
 			Advisory: f.URL, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores}
@@ -936,17 +996,19 @@ func (k kept) records(system, release, base string, bars map[string]string) ([]v
 				bounds = append(bounds, vulnrecord.Bound{Kind: vulnrecord.Before, Version: bar})
 			}
 			rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release, Ranges: [][]vulnrecord.Bound{bounds}}}
+			serviced.judge(&rec.Affected[0], published)
 			unversioned = append(unversioned, rec)
 			continue
 		}
 		rec.Affected = []vulnrecord.Affected{{Package: system, Ecosystem: release,
 			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: f.Build}}}}}
+		serviced.judge(&rec.Affected[0], published)
 		ordinary = append(ordinary, rec)
 	}
 	if len(ordinary) > 0 {
-		return ordinary, modified, nil
+		return ordinary, published, modified, nil
 	}
-	return unversioned, modified, nil
+	return unversioned, published, modified, nil
 }
 
 // ratedApart is 1 when an update of k states a severity of its own, and 0

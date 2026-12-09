@@ -7,12 +7,22 @@ package softwarelist
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"strings"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
-// The package managers an entry can come from, as an entry names its own, and
-// Windows, whose own servicing updates the system its builds name.
+// The package managers an entry can come from, as an entry names its own,
+// Windows, whose own servicing updates the system its builds name, the
+// Linux kernel as kernel.org releases it, which names a kernel no package
+// installs by the upstream version it is built on, the Windows Subsystem for
+// Linux as Microsoft releases it, which names the WSL package a host runs
+// under and Microsoft's WSL 2 kernel by Microsoft's own versions, and macOS
+// as Apple releases it, which names the system by Apple's own versions.
 // Vulnerability data is published per manager and compared by each manager's
 // own version order, so the matching of installed software to CVEs selects
 // the data and the comparison by this value.
@@ -23,6 +33,10 @@ const (
 	ManagerPacman  = "pacman"
 	ManagerPkg     = "pkg"
 	ManagerWindows = "windows"
+
+	ManagerLinuxKernel = "linux-kernel"
+	ManagerWSL         = "wsl"
+	ManagerMacOS       = "macos"
 )
 
 // SoftwareEntry is one installed package as its package manager states it.
@@ -32,7 +46,13 @@ const (
 // SourceVersion is that package's version where the manager states one apart
 // from the entry's own. A field a manager does not have is empty, and an
 // entry read from no package manager, an application on Windows or macOS,
-// carries a name and a version alone.
+// carries a name and a version alone. Kernel is the release, as uname -r
+// names it, of the Linux kernel whose image the package installs, as the
+// manager records the package's files; the entry whose Kernel is the host's
+// kernel version is the running kernel, and another with one is a kernel
+// installed beside it. A dpkg kernel image's Source and SourceVersion are the
+// kernel's source as the image states it was built using, since the source
+// dpkg names for it only signs the image.
 type SoftwareEntry struct {
 	Name          string `json:"name" yaml:"name"`
 	Version       string `json:"version,omitempty" yaml:"version,omitempty"`
@@ -40,6 +60,7 @@ type SoftwareEntry struct {
 	Architecture  string `json:"architecture,omitempty" yaml:"architecture,omitempty"`
 	Source        string `json:"source,omitempty" yaml:"source,omitempty"`
 	SourceVersion string `json:"source_version,omitempty" yaml:"source_version,omitempty"`
+	Kernel        string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
 }
 
 // SoftwareView is the serializable projection of a software inventory. This
@@ -56,6 +77,51 @@ func View(entries []SoftwareEntry) SoftwareView {
 		Count:    len(entries),
 		Packages: entries,
 	}
+}
+
+// freebsdBaseOrigin begins the origin pkg states for each package of
+// FreeBSD's base system, as base/FreeBSD-runtime, on a host whose base system
+// is installed as packages.
+const freebsdBaseOrigin = "base/"
+
+// OfFreeBSDBase reports whether e is a package of FreeBSD's base system: the
+// system's, which the OS fingerprint states, and no package of the
+// inventory.
+func (e SoftwareEntry) OfFreeBSDBase() bool {
+	return e.Manager == ManagerPkg && strings.HasPrefix(e.Source, freebsdBaseOrigin)
+}
+
+// Named is the name and version of e as its manager's records name it:
+// the source package and its version where the manager states them, the
+// entry's own otherwise. rpm's records name binary packages, and its entries
+// state no source version; VuXML names pkg's packages by their package name,
+// where pkg's entries state their port's origin as the source.
+func (e SoftwareEntry) Named() (name, version string) {
+	if e.Manager == ManagerRPM || e.Manager == ManagerPkg {
+		return e.Name, e.Version
+	}
+	name, version = e.Name, e.Version
+	if e.Source != "" {
+		name = e.Source
+	}
+	if e.SourceVersion != "" {
+		version = e.SourceVersion
+	}
+	return name, version
+}
+
+// Running is the entries that install the kernel the host runs, release as
+// uname -r names it: one on a host whose kernel a package installs, and none
+// on one whose kernel no package installs, as a container or WSL, or when
+// release is not known.
+func Running(entries []SoftwareEntry, release string) []SoftwareEntry {
+	var running []SoftwareEntry
+	for _, e := range entries {
+		if release != "" && e.Kernel == release {
+			running = append(running, e)
+		}
+	}
+	return running
 }
 
 // GetInstalledSoftwareList returns the installed software packages as a
@@ -82,4 +148,21 @@ func WriteText(w io.Writer, v SoftwareView) error {
 		}
 	}
 	return nil
+}
+
+// ask runs a package manager's query. It reports the manager absent when its
+// program is in none of the system's directories.
+func ask(ctx context.Context, program string, args ...string) (output []byte, present bool, err error) {
+	path, err := hostcmd.Find(program)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
+	}
+	printed, err := hostcmd.Run(ctx, path, args...)
+	if err != nil {
+		return nil, true, fmt.Errorf("%s: %w", program, err)
+	}
+	return []byte(printed), true, nil
 }

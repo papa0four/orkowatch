@@ -5,9 +5,12 @@
 package checker
 
 import (
+	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -93,5 +96,64 @@ func TestScanEntryEvidenceLocation(t *testing.T) {
 	system := names(scanEntry{path: "/usr/bin/su", mode: fs.FileMode(0o4755)}.evidence())
 	if _, ok := system[finding.FactLocation]; ok {
 		t.Errorf("an entry in neither place has a location fact: %v", system)
+	}
+}
+
+// An identifier the name service answers it does not hold is unknown, and
+// one it could not be asked of is neither known nor unknown: the entry is not
+// called unowned, the error says why, and the identifier is asked of once.
+func TestResolutionOfAnIdentifierNotAsked(t *testing.T) {
+	failed := errors.New("getent passwd 1000: signal: killed, run with no environment")
+	asked := map[uint32]int{}
+	ids := &identityCache{
+		users:  map[uint32]lookup{0: {known: true}},
+		groups: map[uint32]lookup{0: {known: true}},
+		ask: func(_ context.Context, _ identityKind, id uint32) (bool, error) {
+			asked[id]++
+			if id == 1000 {
+				return false, failed
+			}
+			return false, nil
+		},
+	}
+	for range 2 {
+		if user, group, err := ids.resolution(context.Background(), 1000, 0); !user || !group || !errors.Is(err, failed) {
+			t.Errorf("a user not asked of: known %v and %v, %v", user, group, err)
+		}
+	}
+	if user, group, err := ids.resolution(context.Background(), 2000, 0); user || !group || err != nil {
+		t.Errorf("a user the name service does not hold: known %v and %v, %v", user, group, err)
+	}
+	if asked[1000] != 1 || asked[2000] != 1 {
+		t.Errorf("asked %v, want each identifier once", asked)
+	}
+}
+
+// Entries whose owner could not be looked up leave the unowned rule
+// inconclusive, saying how many and why, where no entry was found unowned;
+// the other rules are judged as they would be.
+func TestReportScanWithOwnersNotAsked(t *testing.T) {
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	r := newReport(checkIdentity{osCtx: linux})
+	reportScan(r, fsScan{unasked: 2, lookupErr: errors.New("getent passwd 1000: exit status 1"), scanned: 3}, nil)
+	got := conditions(r)
+	want := "the owner or group of 2 entries could not be looked up, so whether they have one is not known: getent passwd 1000: exit status 1"
+	if unowned := got[ruleUnowned]; unowned.Result != finding.ResultError || unowned.Reason != want {
+		t.Errorf("unowned rule = %s (%s), want an error saying %q", unowned.Result, unowned.Reason, want)
+	}
+	if setID := got[ruleSetID]; setID.Result != finding.ResultPass {
+		t.Errorf("setuid rule = %s (%s), want a pass", setID.Result, setID.Reason)
+	}
+}
+
+// Who holds root's group, where it could not be read, is said with why, so
+// an entry marked undetermined for it carries its reason in the report.
+func TestReportScanSaysWhyRootsGroupWasNotRead(t *testing.T) {
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	r := newReport(checkIdentity{osCtx: linux})
+	reportScan(r, fsScan{reachErr: errors.New("getent passwd: exit status 1"), scanned: 1}, nil)
+	want := finding.SymbolWarning + " who holds root's group could not be read, so an entry beneath a directory only root's group can traverse is marked undetermined: getent passwd: exit status 1"
+	if !slices.Contains(r.result.Details, want) {
+		t.Errorf("details %q lack %q", r.result.Details, want)
 	}
 }

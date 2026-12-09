@@ -4,6 +4,7 @@ package account
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/papa0four/orkowatch/internal/radix"
 )
@@ -16,6 +17,9 @@ const (
 	// idBitSize is the width of uid_t and gid_t, in which the databases write
 	// an identifier.
 	idBitSize = 32
+
+	// signedLimit is how far below zero a signed number of that width reaches.
+	signedLimit = 1 << (idBitSize - 1)
 )
 
 // ParseID reads a numeric identifier from an account database, reporting
@@ -29,6 +33,23 @@ func ParseID(field string) (uint32, bool) {
 		return 0, false
 	}
 	return uint32(id), true
+}
+
+// ParseSignedID reads an identifier a program printed as a signed number of
+// the identifier's width, as macOS prints nobody's, 4294967294, as -2. The
+// identifier is the unsigned number of the same bits.
+func ParseSignedID(field string) (uint32, bool) {
+	digits, negative := strings.CutPrefix(field, "-")
+	id, ok := ParseID(digits)
+	switch {
+	case !ok:
+		return 0, false
+	case !negative:
+		return id, true
+	case id == 0 || id > signedLimit:
+		return 0, false
+	}
+	return -id, true
 }
 
 // FormatID writes an identifier as the account databases do.

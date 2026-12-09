@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/selection"
 )
 
@@ -16,14 +17,21 @@ func newSoftwareCmd() *cobra.Command {
 		short: "List installed software on the host",
 		long: `The software command gathers and lists the installed software packages from the host operating system, including version details where available.
 
-On ` + coverage + `,
+On ` + render.List(coveredSoftware) + `,
 the packages are then matched against the host's dataset, which owatch data
-refresh fetches: OSV's data of the host's distribution, on Fedora the
+refresh fetches: OSV's data of the host's distribution, with Freexian's
+Extended LTS security tracker beside it on Debian 9, 10, and 11, past Debian's
+LTS, a fix only Freexian's archive gives needing a subscription unless the
+host's package repositories name that archive, on Fedora the
 updateinfo of the host's release, the file dnf reads, with the release's open
 security tracking bugs, or on FreeBSD the FreeBSD project's VuXML, the document
-pkg audit reads. On Windows it is the system's build that is matched, against
-Microsoft's Security Update Guide for the host's product, or its monthly CVRF
-documents, and not the applications installed. A tracking bug says a vulnerability is tracked against a
+pkg audit reads. The packages alone are judged. A package that installs a
+kernel is the system's: owatch osinfo and owatch all list and judge it, as they
+do the Windows build, and it is no package of this list. On FreeBSD, a package
+of the base system, installed as packages, is the system's as well, which owatch
+osinfo and owatch all list, and is no package of this list. On Windows and macOS
+the entries are applications, which no dataset owatch knows covers: no dataset
+is read, no match is made, and the section says so. A tracking bug says a vulnerability is tracked against a
 package, not that the package is affected, and is shown as that. The report
 gains a
 Vulnerabilities section: each CVE that CISA's Known Exploited Vulnerabilities
@@ -31,7 +39,9 @@ catalog lists, first and whether fixed or not, then each other CVE with a fix
 available, the unfixed counted by package, and what could not be matched. On
 Debian, a package Debian's security tracker marks unimportant or end-of-life
 is shown with that word and counted, and the data's note says what each word
-means. With
+means; each word is named with the tracker that marked it, and Freexian's
+states no meaning for its words, of which undetermined marks an issue it has
+not decided. With
 no dataset held, the section says matching was not done and what to run, and
 with no catalog held, that known exploitation was not read.
 

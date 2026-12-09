@@ -76,12 +76,26 @@ func run(d *dataCmd, args ...string) (string, error) {
 // another process holds a new file open for a moment, as a virus scanner on
 // Windows does, and the store tries it again by design.
 func installedLines(id string) string {
+	return triedLines(id, "installing", "installed") + regexp.QuoteMeta(id) + `: installed( after \d attempts)?\n`
+}
+
+// checkedLines is a pattern of the lines a check of id that succeeds writes:
+// each attempt as it begins, each that failed for a reason that passes, and
+// the one that checked it. The check is tried again as an install is.
+func checkedLines(id string) string {
+	return triedLines(id, "checking", "checked")
+}
+
+// triedLines is a pattern of the lines of a step of id that succeeds, doing
+// as it begins and done as it ends: each attempt that failed for a reason
+// that passes, its line quoted when its error spans lines, as one that joins
+// a failed rename and its cleanup does, then the attempt that succeeded.
+func triedLines(id, doing, done string) string {
 	id = regexp.QuoteMeta(id)
 	attempt := `( \(attempt \d\))?`
 	took := `[0-9a-z.]+`
-	return `(` + id + `: installing` + attempt + `\n` + id + `: installing` + attempt + ` failed after ` + took + `: [^\n]*\n)*` +
-		id + `: installing` + attempt + `\n` + id + `: installed` + attempt + ` in ` + took + `\n` +
-		id + `: installed( after \d attempts)?\n`
+	return `(` + id + `: ` + doing + attempt + `\n"?` + id + `: ` + doing + attempt + ` failed after ` + took + `: [^\n]*\n)*` +
+		id + `: ` + doing + attempt + `\n` + id + `: ` + done + attempt + ` in ` + took + `\n`
 }
 
 // downloadedLines is a pattern of the lines a download of id that succeeds
@@ -111,19 +125,32 @@ func matchesWhole(pattern, text string) bool {
 	return regexp.MustCompile(`^` + pattern + `$`).MatchString(text)
 }
 
-// The pattern of an install takes one that succeeded at once and one the
-// store had to try again, and not one that failed.
-func TestInstalledLines(t *testing.T) {
+// The patterns of an install and of a check take one that succeeded at once
+// and one the store tried again, its error quoted or not, and not one that
+// failed.
+func TestTriedLines(t *testing.T) {
+	install, check := installedLines("wanted"), checkedLines("wanted")
 	for name, tt := range map[string]struct {
-		out  string
-		want bool
+		pattern, out string
+		want         bool
 	}{
-		"at once": {"wanted: installing\nwanted: installed in 0s\nwanted: installed\n", true},
-		"tried again": {"wanted: installing\nwanted: installing failed after 0s: the file is in use\n" +
+		"install at once": {install, "wanted: installing\nwanted: installed in 0s\nwanted: installed\n", true},
+		"install tried again": {install, "wanted: installing\nwanted: installing failed after 0s: the file is in use\n" +
 			"wanted: installing (attempt 2)\nwanted: installed (attempt 2) in 0s\nwanted: installed after 2 attempts\n", true},
-		"failed": {"wanted: installing\nwanted: installing failed after 0s: the disk is full\nwanted: failed after 1 attempt: the disk is full\n", false},
+		// As Windows printed it: the rename's failure and its cleanup's,
+		// joined across a line, so the line is quoted.
+		"install tried again, its error quoted": {install, "wanted: installing\n" +
+			`"wanted: installing failed after 0s: rename C:\\store\\wanted\\manifest.json.partial C:\\store\\wanted\\manifest.json: The process cannot access the file because it is being used by another process.\nremove C:\\store\\wanted\\manifest.json.partial: The process cannot access the file because it is being used by another process."` + "\n" +
+			"wanted: installing (attempt 2)\nwanted: installed (attempt 2) in 0s\nwanted: installed after 2 attempts\n", true},
+		"install failed": {install, "wanted: installing\nwanted: installing failed after 0s: the disk is full\nwanted: failed after 1 attempt: the disk is full\n", false},
+		"check at once":  {check, "wanted: checking\nwanted: checked in 0s\n", true},
+		"check tried again": {check, "wanted: checking\nwanted: checking failed after 0s: dataset unusable: the file is in use\n" +
+			"wanted: checking (attempt 2)\nwanted: checked (attempt 2) in 0s\n", true},
+		"check tried again, its error quoted": {check, "wanted: checking\n" + `"wanted: checking failed after 0s: dataset unusable: one\ntwo"` + "\n" +
+			"wanted: checking (attempt 2)\nwanted: checked (attempt 2) in 0s\n", true},
+		"check failed": {check, "wanted: checking\nwanted: checking failed after 0s: dataset unusable: not the test dataset\n", false},
 	} {
-		if got := matchesWhole(installedLines("wanted"), tt.out); got != tt.want {
+		if got := matchesWhole(tt.pattern, tt.out); got != tt.want {
 			t.Errorf("%s: matched %v, want %v", name, got, tt.want)
 		}
 	}
@@ -167,7 +194,7 @@ func TestDataImport(t *testing.T) {
 	datasettest.Put(t, src, datasettest.Dataset{Name: "wanted"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
 
 	out, err := run(d, "import", src)
-	if err != nil || !matchesWhole(regexp.QuoteMeta("wanted: checking\nwanted: checked in 0s\n")+installedLines("wanted"), out) {
+	if err != nil || !matchesWhole(checkedLines("wanted")+installedLines("wanted"), out) {
 		t.Errorf("import printed %q, %v", out, err)
 	}
 
@@ -374,6 +401,7 @@ var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "almalinux", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.3"},
 	{OS: "linux", Platform: "debian", PlatformVersion: "12.15"},
+	{OS: "linux", Platform: "debian", PlatformVersion: "11.11"},
 	{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"},
 	{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"},
 	{OS: "linux", Platform: "fedora", PlatformVersion: "44"},
@@ -381,8 +409,13 @@ var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "rocky", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "sles", PlatformVersion: "15.6"},
 	{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"},
+	{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2",
+		WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58"}},
+	{OS: "linux", Platform: "arch", PlatformVersion: "rolling", KernelVersion: "7.0.0-44-generic",
+		KernelBuild: &osfingerprint.KernelBuild{Distribution: osfingerprint.KernelUbuntu, Version: "7.0.0-44.44", Flavour: "generic", Upstream: "7.0.14"}},
 	{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"},
 	{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"},
+	{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"},
 }
 
 // fetchable fails the test unless k applies to a host of the systems owatch
@@ -408,8 +441,8 @@ func fetchable(t *testing.T, k dataset.Dataset) {
 // hold that no other dataset has, a host of the systems owatch matches that it
 // applies to, an origin a fetch for that host can start from, a limit on what
 // it may hold, and a license its manifest records. They are listed in name
-// order. CISA's catalog, FIRST's scores, OSV's data for nine releases of distributions,
-// Fedora's updates and tracking bugs, Microsoft's Security Update Guide, and VuXML are among them, and a store without them lists
+// order. CISA's catalog, FIRST's scores, OSV's data for nine releases of distributions and for the Linux kernel,
+// Freexian's Extended LTS tracker, Fedora's updates and tracking bugs, Microsoft's Security Update Guide, and VuXML are among them, and a store without them lists
 // each that applies to the host as not held.
 func TestKnownDatasets(t *testing.T) {
 	seen := map[string]bool{}
@@ -423,7 +456,7 @@ func TestKnownDatasets(t *testing.T) {
 		ids = append(ids, id)
 		fetchable(t, k)
 	}
-	for _, id := range []string{"epss", "fedora-tracking-bugs", "fedora-updates", "kev", "msrc-windows", "osv-almalinux", "osv-alpine", "osv-debian", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "vuxml"} {
+	for _, id := range []string{"apple-macos", "epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "msrc-wsl", "osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel", "vuxml"} {
 		if !seen[id] {
 			t.Errorf("the known datasets are %v, want %s among them", ids, id)
 		}

@@ -1,6 +1,6 @@
 # Third-party notices
 
-owatch carries content from MITRE: MITRE ATT&CK® data inside the binary, references to the Common Weakness Enumeration (CWE™), and identifiers from the Common Attack Pattern Enumeration and Classification (CAPEC™). MITRE's terms of use for each grant a royalty-free license to use it for research, development and commercial purposes, on the condition that any copy reproduces MITRE's copyright designation and the license. It also names the Center for Threat-Informed Defense's mapping of NIST controls to ATT&CK and carries NIST SP 800-53 control titles; their notices follow. It reads FIRST's EPSS scores, CISA's Known Exploited Vulnerabilities catalog, and the FreeBSD project's VuXML, which it does not carry: `owatch data refresh` fetches them into the operator's dataset store, and their terms follow too. This file is that reproduction. It is embedded in the owatch binary, so every copy carries it, and `owatch notices` prints it.
+owatch carries content from MITRE: MITRE ATT&CK® data inside the binary, references to the Common Weakness Enumeration (CWE™), and identifiers from the Common Attack Pattern Enumeration and Classification (CAPEC™). MITRE's terms of use for each grant a royalty-free license to use it for research, development and commercial purposes, on the condition that any copy reproduces MITRE's copyright designation and the license. It also names the Center for Threat-Informed Defense's mapping of NIST controls to ATT&CK and carries NIST SP 800-53 control titles; their notices follow. It reads FIRST's EPSS scores, CISA's Known Exploited Vulnerabilities catalog, endoflife.date's records of releases, the distributions' own records of their releases, and the FreeBSD project's VuXML, which it does not carry: `owatch data refresh` fetches them into the operator's dataset store, and their terms follow too. This file is that reproduction. It is embedded in the owatch binary, so every copy carries it, and `owatch notices` prints it.
 
 The text inside each fenced block below is the publisher's, reproduced as published.
 
@@ -340,6 +340,49 @@ The KEV database is distributed under the Creative Commons 0 1.0 License. You ma
 
 Every report that reads the catalog states owatch's own attribution of it: "CISA Known Exploited Vulnerabilities Catalog. Use of this information does not authorize use of the CISA Logo or DHS Seal, and is not an endorsement by CISA or DHS."
 
+## endoflife.date
+
+What owatch reads: the record of the releases of the host's product that endoflife.date publishes at https://endoflife.date/api/v1/products/, one file a product, as https://endoflife.date/api/v1/products/debian/ for a Debian host, which `owatch data refresh` fetches into the dataset store and keeps as it was fetched. owatch does not carry the records; its tests carry the twelve it reads, as published on 2026-12-02. The description of the API, https://endoflife.date/docs/api/v1/openapi.yml, states its license as the MIT License and names https://github.com/endoflife-date/endoflife.date/blob/master/LICENSE, reproduced here in full.
+
+```text
+Copyright 2020 endoflife.date contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+Every listing of the dataset states owatch's own attribution of it: "endoflife.date, https://endoflife.date. Copyright 2020 endoflife.date contributors."
+
+## The distributions' own records of their releases
+
+What owatch reads: the record a distribution publishes of its own releases, which `owatch data refresh` fetches into the dataset store on a host of that distribution and keeps as it was fetched: on Debian and Ubuntu the lists of distro-info-data, https://salsa.debian.org/debian/distro-info-data/-/raw/main/debian.csv and https://salsa.debian.org/debian/distro-info-data/-/raw/main/ubuntu.csv; on Alpine its list of releases, https://alpinelinux.org/releases.json; on Fedora Bodhi's record of the host's release, as https://bodhi.fedoraproject.org/releases/F44; and on Red Hat Enterprise Linux Red Hat's product life cycle data, https://access.redhat.com/product-life-cycles/api/v1/products?name=Red%20Hat%20Enterprise%20Linux. owatch does not carry the records; its tests carry each as published on 2026-12-02.
+
+The copyright file of distro-info-data, https://salsa.debian.org/debian/distro-info-data/-/raw/main/debian/copyright, states its copyright and license for every file, reproduced here as it states them.
+
+```text
+Copyright: 2009-2024, Benjamin Drung <bdrung@debian.org>
+           2009-2021, Stefano Rivera <stefanor@debian.org>
+License: ISC
+ Permission to use, copy, modify, and/or distribute this software for any
+ purpose with or without fee is hereby granted, provided that the above
+ copyright notice and this permission notice appear in all copies.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+ REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+ AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+ INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+ LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+ PERFORMANCE OF THIS SOFTWARE.
+```
+
+Alpine Linux states no license with its list of releases, Fedora none with Bodhi's record of a release, and Red Hat none with its product life cycle data.
+
+Every listing of the dataset states owatch's own attribution of the record it holds: "distro-info-data, https://salsa.debian.org/debian/distro-info-data. Copyright 2009-2024 Benjamin Drung, 2009-2021 Stefano Rivera."; "Alpine Linux's list of releases, https://alpinelinux.org/releases/"; "Fedora's Bodhi, https://bodhi.fedoraproject.org"; or "Red Hat's product life cycles, https://access.redhat.com/product-life-cycles".
+
 ## VuXML
 
 What owatch reads: the VuXML document of the FreeBSD Ports Collection that vuxml.freebsd.org publishes at https://vuxml.freebsd.org/freebsd/vuln.xml.bz2, the document `pkg audit` reads, which `owatch data refresh` fetches into the dataset store on a FreeBSD host and keeps as it was fetched. owatch does not carry the document; its tests carry an excerpt of it, which keeps the notice below where the document has it, unmodified. The document opens with the license below, and owatch's reports show matches drawn from it, so the license is reproduced here in full.
@@ -395,11 +438,27 @@ Every report that reads the bugs states owatch's own attribution of them: "Fedor
 
 What owatch reads: the rows of Microsoft's Security Update Guide for each Windows product a host's build, architecture, and installation type name, at https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct, which `owatch data refresh` asks for on a Windows host, or for one named with `--for`, after one request for each of those products and one more, at most four requests at a time and for that host's products alone. When that address answers that it is gone, `owatch data refresh` reads Microsoft's monthly CVRF documents in its place: the listing at https://api.msrc.microsoft.com/cvrf/v3.0/updates and every document it names, at most four requests at a time, and keeps the same facts of the host's product from them. owatch keeps facts of each vulnerability alone: its CVE or advisory identifier, its dates, severity, impact, and CVSS vector, and each update that fixes it by its KB, its article's address, and its fixed build. owatch does not carry the guide's data; its tests carry rows and documents written for them in the guide's and the documents' forms, and no copy of Microsoft's.
 
+On a Linux host under the Windows Subsystem for Linux, or for one named with `--for`, `owatch data refresh` asks the same address for the rows of the products Microsoft names the Windows Subsystem for Linux by, after one request for their count, at most four requests at a time. owatch keeps facts of each vulnerability alone: its CVE or advisory identifier, its dates, severity, impact, and CVSS vector, and each version of the WSL package or of Microsoft's WSL 2 kernel that fixes it, with its article's address.
+
+When the guide's address answers that it is gone, `owatch data refresh` reads in its place the CVEs the National Vulnerability Database lists of the Windows Subsystem for Linux, at https://services.nvd.nist.gov/rest/json/cves/2.0, after one request for their count, at most four requests at a time, and keeps the same facts of each: its CVE identifier, its dates, its CVSS vector, and each version of the WSL package the CVE's own source states it is affected below, with the address of its first reference. A refresh asks NVD two or three times, each request starting six seconds after the one before, so no 30 seconds hold more than the five requests in a rolling 30 seconds NVD allows without an API key, as https://nvd.nist.gov/developers/start-here states. owatch does not carry NVD's data; its tests carry answers written for them in NVD's form. NVD's terms of use, https://nvd.nist.gov/developers/terms-of-use, state that NVD "is being made available as a public service" and state no license of its data.
+
+Every report that reads data fetched from NVD states the notice those terms ask a service that uses the API to display: "This product uses the NVD API but is not endorsed or certified by the NVD."
+
 No license states the terms of the guide's data or the documents'.
 
 Every report that reads the data states owatch's own attribution of it: "Microsoft Security Update Guide, https://msrc.microsoft.com/update-guide".
 
 Every report that reads data fetched from the documents states instead: "Microsoft Security Response Center, monthly CVRF documents, https://api.msrc.microsoft.com/cvrf/v3.0/updates".
+
+## Apple security releases
+
+What owatch reads: Apple's security releases page, https://support.apple.com/en-us/100100, which `owatch data refresh` asks for on a macOS host, or for one named with `--for`, and the advisory of each release of macOS it links to, as CSAF at https://support.apple.com/content/dam/edam/applecare/images/en_US/otherassets/security/, or as its page at https://support.apple.com/en-us/ where Apple publishes no CSAF of it, at most four requests at a time. When the releases page answers that it is gone, `owatch data refresh` reads in its place the CVEs Apple assigned as the National Vulnerability Database lists them, at https://services.nvd.nist.gov/rest/json/cves/2.0, after one request for their count, at most four requests at a time and each starting six seconds after the one before, so no 30 seconds hold more than the five requests NVD allows without an API key. owatch keeps facts of each vulnerability alone: its CVE identifier, its dates, its CVSS vector where NVD gives one, and each release of macOS that fixes it, with its advisory's number. owatch does not carry Apple's data; its tests carry advisories and pages written for them in Apple's forms, and no copy of Apple's.
+
+No license states the terms of Apple's data.
+
+Every report that reads the data states owatch's own attribution of it: "Apple security releases, https://support.apple.com/en-us/100100".
+
+Every report that reads data fetched from NVD states NVD's notice: "This product uses the NVD API but is not endorsed or certified by the NVD."
 
 ## OSV's data for Debian
 
@@ -409,18 +468,18 @@ No license states the terms of OSV's records for Debian: OSV's list of its data 
 
 Every report that reads the records states owatch's own attribution of them: "Vulnerability data from OSV, https://osv.dev, as converted from the distribution's own security data".
 
-## OSV's data for openSUSE
+## SUSE's data for openSUSE
 
-What owatch reads: OSV's records for openSUSE at https://storage.googleapis.com/osv-vulnerabilities/openSUSE/all.zip, which `owatch data refresh` fetches on an openSUSE Leap or Tumbleweed host, or for one named with `--for`. OSV converts them from SUSE's published update advisories, https://ftp.suse.com/pub/projects/security/osv/all.json, and owatch keeps the records of the host's release alone, each binary package with its fixed version, as facts of each vulnerability.
+What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on an openSUSE Leap or Tumbleweed host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version, as facts of each vulnerability.
 
-No license states the terms of OSV's records for openSUSE: OSV's list of its data sources, https://google.github.io/osv.dev/data/, does not name SUSE's.
+No license states the terms of the records: none is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/, read on 2026-12-01.
 
-Every report that reads the records states owatch's own attribution of them: "Vulnerability data from OSV, https://osv.dev, as converted from the distribution's own security data".
+Every report that reads the records states owatch's own attribution of them: "Vulnerability data from SUSE, https://ftp.suse.com/pub/projects/security/osv/, its update advisories as OSV records".
 
-## OSV's data for SUSE Linux Enterprise
+## SUSE's data for SUSE Linux Enterprise
 
-What owatch reads: OSV's records for SUSE Linux Enterprise at https://storage.googleapis.com/osv-vulnerabilities/SUSE/all.zip, which `owatch data refresh` fetches on a SUSE Linux Enterprise Server host, or for one named with `--for`. OSV converts them from SUSE's published update advisories, https://ftp.suse.com/pub/projects/security/osv/all.json, and owatch keeps the records of the host's release alone, each binary package with its fixed version and the product it is published for, as facts of each vulnerability.
+What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on a SUSE Linux Enterprise Server host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version and the product it is published for, as facts of each vulnerability.
 
-No license states the terms of OSV's records for SUSE Linux Enterprise: OSV's list of its data sources, https://google.github.io/osv.dev/data/, does not name SUSE's.
+No license states the terms of the records: none is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/, read on 2026-12-01.
 
-Every report that reads the records states owatch's own attribution of them: "Vulnerability data from OSV, https://osv.dev, as converted from the distribution's own security data".
+Every report that reads the records states owatch's own attribution of them: "Vulnerability data from SUSE, https://ftp.suse.com/pub/projects/security/osv/, its update advisories as OSV records".

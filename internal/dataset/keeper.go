@@ -19,14 +19,33 @@ type Keeper interface {
 	// larger file is refused before it is read.
 	FetchMaxBytes() int64
 
-	// Keep reads the fetched file, size bytes, and writes to kept what host
-	// needs of it. from is where the file came from, its address and its
-	// place's standing as the manifest records them: a listing's address for
-	// data in pages, and the file's own for data an index named, so a source
-	// that publishes the same facts in more than one form reads each in its
-	// own. It refuses a file that is not what the source publishes, as Check
+	// Keep reads the fetched file and writes to kept what host needs of it.
+	// It refuses a file that is not what the source publishes, as Check
 	// refuses data, so nothing is kept from a file that would not pass.
-	Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, from Place, kept io.Writer) error
+	Keep(fetched Fetched, host *osfingerprint.OSInfo, kept io.Writer) error
+}
+
+// Fetched is a file a refresh fetched for a Keeper: its data, Size bytes;
+// From, where it came from, its address and its place's standing as the
+// manifest records them, a listing's address for data in pages and the
+// file's own for data an index named, so a source that publishes the same
+// facts in more than one form reads each in its own; and Parts, the parts it
+// was fetched in, in order, so parts in more than one form are each read in
+// their own.
+type Fetched struct {
+	Data  io.ReaderAt
+	Size  int64
+	From  Place
+	Parts []Part
+}
+
+// Part is a part of a fetched file: the address it was fetched from, which
+// for a page asked for at its second address is that address, and where its
+// bytes are in the file.
+type Part struct {
+	URL    string
+	Offset int64
+	Size   int64
 }
 
 // FetchLimit is the most the file d's origin serves may hold: what d keeps

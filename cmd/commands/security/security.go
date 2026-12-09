@@ -189,7 +189,10 @@ This command checks various security aspects including:
 You can run all checks or specify individual checks to run.
 
 The audit reads CISA's Known Exploited Vulnerabilities catalog for its count of
-known-exploited vulnerabilities in each finding's weakness class.
+known-exploited vulnerabilities in each finding's weakness class, and the
+records of the host's release (lifecycle, and lifecycle-vendor where the
+distribution publishes its own) for the support of the release, which closes
+the system's lines of its report as owatch osinfo states it.
 
 ` + held.AskHelp + `
 
@@ -425,14 +428,11 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 		})
 		var err error
 		result, err = auditor.RunAudit(ctx)
+		StateSupport(ctx, data, result)
 		return err
 	})
 	if runErr != nil {
 		return fmt.Errorf("audit failed: %w", runErr)
-	}
-
-	if c.verbose && result != nil && result.FingerprintError != nil {
-		fmt.Fprintf(os.Stderr, "[!] OS fingerprint unavailable: %v\n", result.FingerprintError)
 	}
 
 	if err := c.outputResults(result, data.Operator(), mask); err != nil {
@@ -455,9 +455,21 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 }
 
 // AuditReads is what the audit reads: the catalog, whose counts of
-// known-exploited vulnerabilities by weakness class it gives each finding.
-func AuditReads(*osfingerprint.OSInfo) []dataset.Dataset {
-	return []dataset.Dataset{held.Catalog()}
+// known-exploited vulnerabilities by weakness class it gives each finding,
+// and what states the support of the release of the host its report names.
+func AuditReads(host *osfingerprint.OSInfo) []dataset.Dataset {
+	return append([]dataset.Dataset{held.Catalog()}, held.SupportReads(host)...)
+}
+
+// StateSupport states, in the system an audit's result names, what data's
+// datasets state of the support of its release, where the audit identified
+// the host itself and nothing has stated it; a host a module before the
+// audit identified carries its own. A result with no system states nothing.
+func StateSupport(ctx context.Context, data *held.Run, result *audit.Result) {
+	if result == nil || result.HostInfo == nil || result.HostInfo.Support != nil {
+		return
+	}
+	result.HostInfo.Support = data.Support(ctx, result.HostInfo)
 }
 
 // ExploitedClasses is how the audit reads, through a run's data, how many

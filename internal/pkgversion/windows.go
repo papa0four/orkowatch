@@ -43,18 +43,7 @@ func Windows(a, b string) (int, error) {
 // windowsBuild reads the four numbers of build.
 func windowsBuild(build string) ([windowsParts]uint64, error) {
 	var numbers [windowsParts]uint64
-	parts := strings.Split(build, ".")
-	if len(parts) != windowsParts {
-		return numbers, notVersion(windowsScheme, build, "it is not four numbers")
-	}
-	for i, part := range parts {
-		n, err := strconv.ParseUint(part, radix.Decimal, 32)
-		if err != nil {
-			return numbers, notVersion(windowsScheme, build, "a part is not a 32-bit number in digits")
-		}
-		numbers[i] = n
-	}
-	return numbers, nil
+	return numbers, dotted(windowsScheme, build, numbers[:], true, "it is not four numbers")
 }
 
 // WindowsBase is the base product version of a Windows build, the build at

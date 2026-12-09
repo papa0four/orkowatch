@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func TestManifestRoundTrip(t *testing.T) {
 	// A manifest of a copy fetched from a place with a standing keeps it,
 	// in the same format as one without.
 	archived := goodManifest()
-	archived.Standing = "Fedora 42 is archived and receives no updates"
+	archived.Standing = "fetched from Fedora's archive"
 	buf.Reset()
 	if err := archived.Encode(&buf); err != nil {
 		t.Fatal(err)
@@ -183,7 +184,7 @@ type testKeeper struct{ testDataset }
 
 func (testKeeper) FetchMaxBytes() int64 { return 4 << 10 }
 
-func (testKeeper) Keep(io.ReaderAt, int64, *osfingerprint.OSInfo, Place, io.Writer) error { return nil }
+func (testKeeper) Keep(Fetched, *osfingerprint.OSInfo, io.Writer) error { return nil }
 
 // A dataset's fetch limit is its own limit unless it keeps less than its
 // origin serves, and then the limit it states for the origin's file.
@@ -257,18 +258,42 @@ func TestOriginHosts(t *testing.T) {
 	if err != nil || len(hosts) != 2 || hosts[0] != "data.example" || hosts[1] != "cdn.example" {
 		t.Errorf("hosts %q, %v", hosts, err)
 	}
+	hosts, err = Origin{URL: "https://data.example/k", Files: []string{"https://Files.example/a", "https://data.example/b"}}.Hosts()
+	if err != nil || !slices.Equal(hosts, []string{"data.example", "files.example"}) {
+		t.Errorf("with files, hosts %q, %v", hosts, err)
+	}
 	for name, o := range map[string]Origin{
 		"plain HTTP":                {URL: "http://data.example/kev.json"},
 		"no address":                {},
 		"a redirect with path":      {URL: "https://data.example/k", RedirectHosts: []string{"cdn.example/x"}},
 		"a redirect with port":      {URL: "https://data.example/k", RedirectHosts: []string{"cdn.example:8443"}},
 		"an empty redirect":         {URL: "https://data.example/k", RedirectHosts: []string{""}},
+		"a file over HTTP":          {URL: "https://data.example/k", Files: []string{"http://files.example/f"}},
+		"an empty file":             {URL: "https://data.example/k", Files: []string{""}},
 		"elsewhere over HTTP":       {URL: "https://data.example/k", Elsewhere: []Place{{URL: "http://archive.example/k"}}},
 		"elsewhere empty":           {URL: "https://data.example/k", Elsewhere: []Place{{}}},
 		"a standing with an escape": {URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://archive.example/k", Standing: "archived\x1b[2J"}}},
+		"a rate of no requests":     {URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://api.example/k", Rate: Rate{Per: time.Second}}}},
+		"a rate in no time":         {URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://api.example/k", Rate: Rate{Requests: 5}}}},
+		"a rate below none":         {URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://api.example/k", Rate: Rate{Requests: -1, Per: time.Second}}}},
 	} {
 		if _, err := o.Hosts(); !errors.Is(err, ErrManifest) {
 			t.Errorf("%s: gave %v, want it refused", name, err)
+		}
+	}
+}
+
+// The rate of a host is that of the origin's place on it, whatever the case
+// of its name, and a host whose place states none, or no place's, has none.
+func TestOriginRateAt(t *testing.T) {
+	rate := Rate{Requests: 5, Per: 30 * time.Second}
+	o := Origin{URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://API.example/cves?q=1", Rate: rate}}}
+	if got, ok := o.RateAt("api.EXAMPLE"); !ok || got != rate {
+		t.Errorf("the rate of the place's host is %+v, %v", got, ok)
+	}
+	for _, host := range []string{"data.example", "elsewhere.example"} {
+		if got, ok := o.RateAt(host); ok {
+			t.Errorf("%s has the rate %+v", host, got)
 		}
 	}
 }
@@ -309,11 +334,13 @@ func TestTermsAtAPlace(t *testing.T) {
 	}
 }
 
-// An origin allows an HTTPS address on one of its hosts, in any case and on
-// any port, and no other.
+// An origin allows an HTTPS address on one of its hosts, its files' among
+// them, in any case and on any port, and no other.
 func TestOriginAllows(t *testing.T) {
-	o := Origin{URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://archive.example/k"}}, RedirectHosts: []string{"cdn.example"}}
+	o := Origin{URL: "https://data.example/k", Elsewhere: []Place{{URL: "https://archive.example/k"}}, Files: []string{"https://Files.example/f"},
+		RedirectHosts: []string{"cdn.example"}}
 	for address, allowed := range map[string]bool{
+		"https://files.example/other":  true,
 		"https://cdn.example/x":        true,
 		"https://CDN.Example/x":        true,
 		"https://cdn.example:8443/x":   true,
@@ -337,5 +364,16 @@ func TestOriginAllows(t *testing.T) {
 	}
 	if err := (Origin{}).Allows(&url.URL{Scheme: "https", Host: "data.example"}); err == nil {
 		t.Error("an origin with no address allowed an address")
+	}
+}
+
+// Later gives the later of two times in either order, and the other where one
+// is zero.
+func TestLater(t *testing.T) {
+	early, late := time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	for _, tt := range [][2]time.Time{{early, late}, {late, early}, {time.Time{}, late}, {late, time.Time{}}} {
+		if got := Later(tt[0], tt[1]); !got.Equal(late) {
+			t.Errorf("Later(%v, %v) = %v", tt[0], tt[1], got)
+		}
 	}
 }

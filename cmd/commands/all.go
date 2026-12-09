@@ -68,6 +68,18 @@ type (
 		Datasets      *dataset.View
 		SecurityAudit *audit.Result
 		Errors        []string
+
+		// installed is the host's inventory as the run read it, once, for
+		// every module that needs it.
+		installed inventoryRead
+	}
+
+	// inventoryRead is the host's software inventory read once: done when it
+	// was read, with what the read gave.
+	inventoryRead struct {
+		done    bool
+		entries []softwarelist.SoftwareEntry
+		err     error
 	}
 
 	// moduleRun records one module's outcome in the result vocabulary the
@@ -345,10 +357,16 @@ type inventory struct {
 // alone takes it from here too, so a module is added in this one place.
 func inventoryModules() []inventory {
 	return []inventory{
-		{selection.NameOS, selection.ModuleOS, "OS fingerprint", collectOSInfo, nil},
-		{selection.NameSoftware, selection.ModuleSoftware, "software inventory", collectSoftware, hostMatching().reads},
+		{selection.NameOS, selection.ModuleOS, "OS fingerprint", collectOSInfo, systemReads},
+		{selection.NameSoftware, selection.ModuleSoftware, "software inventory", collectSoftware, hostMatching().packageReads},
 		{selection.NameListeners, selection.ModuleListeners, "sockets", collectListeners, nil},
 	}
+}
+
+// systemReads is what the OS fingerprint module reads for host: the records
+// that state the support of its release, and what judges its system.
+func systemReads(host *osfingerprint.OSInfo) []dataset.Dataset {
+	return append(held.SupportReads(host), hostMatching().systemReads(host)...)
 }
 
 // auditMask returns the checks the audit module will run, which is none of
@@ -386,12 +404,14 @@ func (c *allCmd) reads() held.Reads {
 }
 
 // tasks lists what the progress display shows a row for: the inventory
-// modules, each under its name, then every audit check.
+// modules, each under its name, the match of what they collected, then every
+// audit check.
 func (c *allCmd) tasks(mask selection.CheckMask) []tui.Task {
 	var tasks []tui.Task
 	for _, module := range inventoryModules() {
 		tasks = append(tasks, tui.Task{ID: module.name, Label: module.label, Skipped: c.isModuleSkipped(module.name)})
 	}
+	tasks = append(tasks, tui.Task{ID: nameVulnerabilities, Label: "vulnerability match", Skipped: c.nothingToMatch()})
 	return append(tasks, security.CheckTasks(c.auditMask(mask))...)
 }
 
@@ -411,6 +431,7 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 		module.collect(ctx, data, result)
 		reporter.Finish(module.name, moduleOutcome(result.Modules))
 	}
+	c.match(ctx, data, result, reporter)
 
 	if c.isModuleSkipped(selection.NameAudit) {
 		result.Modules = append(result.Modules, skippedModule(selection.NameAudit))
@@ -427,55 +448,161 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 }
 
 // collectOSInfo runs the OS fingerprint module and records how it ended in
-// result, whether the module returned or failed. The fingerprint is read
-// without a context, so the one every module is given goes unused, as does
-// the run's data.
-func collectOSInfo(_ context.Context, _ *held.Run, result *ScanResult) {
+// result, whether the module returned or failed. On Linux it also reads the
+// run's inventory for the packages that install a kernel, and on FreeBSD for
+// the packages its base system is installed as. It reads through
+// data what the run's datasets state of the support of the release.
+func collectOSInfo(ctx context.Context, data *held.Run, result *ScanResult) {
 	osInfo, err := osfingerprint.GetOSFingerprint()
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("OS fingerprint error: %v", err))
 		result.Modules = append(result.Modules, erroredModule(selection.NameOS, err))
 		return
 	}
+	if osInfo.OS == osfingerprint.OSLinux {
+		osInfo.Kernels = kernelsOf(ctx, &result.installed)
+	}
+	if osInfo.FreeBSD != nil {
+		osInfo.FreeBSD.Packages, osInfo.FreeBSD.PackagesNotRead = basePackagesOf(ctx, &result.installed)
+	}
+	osInfo.Support = data.Support(ctx, osInfo)
 	result.OSInfo = osInfo
 	result.Modules = append(result.Modules, inventoryModule(selection.NameOS))
 }
 
+// get reads the inventory the first time and gives the same result after.
+func (r *inventoryRead) get(ctx context.Context) ([]softwarelist.SoftwareEntry, error) {
+	if !r.done {
+		r.entries, r.err = softwarelist.GetInstalledSoftwareList(ctx)
+		r.done = true
+	}
+	return r.entries, r.err
+}
+
+// kernelsOf is the packages of the run's inventory that install a kernel, or
+// why the inventory could not be read, which does not fail the fingerprint.
+func kernelsOf(ctx context.Context, installed *inventoryRead) *osfingerprint.Kernels {
+	entries, err := installed.get(ctx)
+	if err != nil {
+		return &osfingerprint.Kernels{NotRead: err.Error()}
+	}
+	kernels := &osfingerprint.Kernels{}
+	for _, e := range entries {
+		if e.Kernel != "" {
+			kernels.Installed = append(kernels.Installed, e)
+		}
+	}
+	return kernels
+}
+
+// basePackagesOf is the packages of the run's inventory that FreeBSD's base
+// system is installed as, or why the inventory could not be read, which does
+// not fail the fingerprint.
+func basePackagesOf(ctx context.Context, installed *inventoryRead) ([]softwarelist.SoftwareEntry, string) {
+	entries, err := installed.get(ctx)
+	if err != nil {
+		return nil, err.Error()
+	}
+	var base []softwarelist.SoftwareEntry
+	for _, e := range entries {
+		if e.OfFreeBSDBase() {
+			base = append(base, e)
+		}
+	}
+	return base, ""
+}
+
 // collectSoftware runs the software inventory module and records how it ended
-// in result, as collectOSInfo does. The inventory is then matched against the
-// vulnerability dataset of the host's distribution as data reads it, with the
-// fingerprint the run read or, when it read none, one read here.
-func collectSoftware(ctx context.Context, data *held.Run, result *ScanResult) {
-	software, err := softwarelist.GetInstalledSoftwareList(ctx)
+// in result, as collectOSInfo does. A package that installs a kernel, and one
+// of FreeBSD's base system, is the system's, which the OS fingerprint module
+// states, and is no package of the inventory. It reads no dataset: a run matches what its modules collected
+// once they have all run.
+func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
+	installed, err := result.installed.get(ctx)
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("Software inventory error: %v", err))
 		result.Modules = append(result.Modules, erroredModule(selection.NameSoftware, err))
 		return
 	}
-	result.Software = software
-	matchSoftware(ctx, hostMatching(), data, result)
+	result.Software = make([]softwarelist.SoftwareEntry, 0, len(installed))
+	for _, e := range installed {
+		if e.Kernel == "" && !e.OfFreeBSDBase() {
+			result.Software = append(result.Software, e)
+		}
+	}
+	result.Modules = append(result.Modules, inventoryModule(selection.NameSoftware))
 }
 
-// matchSoftware matches result's inventory with m against what data holds and
-// records the software module's row with what the match found, replacing the
-// row an earlier match recorded, so a run matched again after its datasets
-// are refreshed says what the later match found.
-func matchSoftware(ctx context.Context, m inventoryMatching, data *held.Run, result *ScanResult) {
-	result.Vulns = m.run(ctx, data, result.OSInfo, result.Software)
-	result.Modules = withSoftwareRow(result.Modules, result.Vulns)
+// nameVulnerabilities names the match's row in a report's modules and in the
+// progress display. The match is not a module: nothing skips it by name, and
+// it runs when a module collected something to match.
+const nameVulnerabilities = "vulnerabilities"
+
+// ranToEnd reports whether modules holds the row of the module name as one
+// that ran to its end.
+func ranToEnd(modules []moduleRun, name string) bool {
+	return slices.ContainsFunc(modules, func(r moduleRun) bool {
+		return r.Name == name && r.Result == finding.ResultInformational
+	})
 }
 
-// withSoftwareRow is modules with the software module's row saying what v
-// found: in place of the row an earlier match recorded, or after the others
-// when there is none. A live run and a saved report matched again both
-// record the row by it.
-func withSoftwareRow(modules []moduleRun, v *vulnmatch.View) []moduleRun {
-	row := softwareModule(v)
-	if at := slices.IndexFunc(modules, func(r moduleRun) bool { return r.Name == selection.NameSoftware }); at >= 0 {
+// matchCollected matches what result's modules collected against what data
+// holds, once for a run and after its modules, and reports whether there was
+// anything to match: the system of an OS fingerprint module, or the inventory
+// of a software module, that ran to its end.
+func matchCollected(ctx context.Context, data *held.Run, result *ScanResult) bool {
+	if !ranToEnd(result.Modules, selection.NameOS) && !ranToEnd(result.Modules, selection.NameSoftware) {
+		return false
+	}
+	matchWith(ctx, hostMatching(), data, result)
+	return true
+}
+
+// matchWith matches what result holds with m against what data holds, the
+// system when the run fingerprinted it and the packages when it inventoried
+// them, and records the match's row, replacing the row an earlier match
+// recorded, so a run matched again after its datasets are refreshed says what
+// the later match found.
+func matchWith(ctx context.Context, m inventoryMatching, data *held.Run, result *ScanResult) {
+	result.Vulns = m.run(ctx, data, judged{
+		system:      result.OSInfo,
+		packages:    result.Software,
+		inventoried: ranToEnd(result.Modules, selection.NameSoftware),
+	})
+	result.Modules = withMatchRow(result.Modules, result.Vulns)
+}
+
+// withMatchRow is modules with the match's row saying what v found: in place
+// of the row an earlier match recorded, or after the others when there is
+// none. A live run and a saved report matched again both record the row by it.
+func withMatchRow(modules []moduleRun, v *vulnmatch.View) []moduleRun {
+	row := matchRow(v)
+	if at := slices.IndexFunc(modules, func(r moduleRun) bool { return r.Name == nameVulnerabilities }); at >= 0 {
 		modules[at] = row
 		return modules
 	}
 	return append(modules, row)
+}
+
+// nothingToMatch reports whether the run skips both modules whose collection
+// a match judges, the OS fingerprint and the software inventory.
+func (c *allCmd) nothingToMatch() bool {
+	return c.isModuleSkipped(selection.NameOS) && c.isModuleSkipped(selection.NameSoftware)
+}
+
+// match runs the match after the modules and tells the display how it ended.
+// A run with the OS fingerprint and the software modules both skipped has
+// nothing to match.
+func (c *allCmd) match(ctx context.Context, data *held.Run, result *ScanResult, reporter tui.Reporter) {
+	if c.nothingToMatch() {
+		return
+	}
+	reporter.Start(nameVulnerabilities)
+	outcome := tui.Outcome{Result: finding.ResultNotApplicable, Reason: "neither the system nor the software inventory was read"}
+	if matchCollected(ctx, data, result) {
+		outcome = tui.Outcome{Result: finding.ResultInformational, Reason: result.Vulns.Summary()}
+	}
+	reporter.Finish(nameVulnerabilities, outcome)
 }
 
 // collectListeners runs the sockets module and records how it ended in
@@ -518,11 +645,10 @@ func inventoryModule(name string) moduleRun {
 	return moduleRun{Name: name, Result: finding.ResultInformational, Reason: "inventory, not a compliance judgment"}
 }
 
-// softwareModule is the row for the software module: an inventory, so it
-// neither passes nor fails, and the match made of it as the match states
-// itself, so a run whose match was not made says why.
-func softwareModule(v *vulnmatch.View) moduleRun {
-	return moduleRun{Name: selection.NameSoftware, Result: finding.ResultInformational, Reason: "inventory, " + v.Summary()}
+// matchRow is the row for the match, as the match states itself, so one that
+// was not made says why. It judges nothing, so it neither passes nor fails.
+func matchRow(v *vulnmatch.View) moduleRun {
+	return moduleRun{Name: nameVulnerabilities, Result: finding.ResultInformational, Reason: v.Summary()}
 }
 
 // auditModule is the row for the audit, whose result is the aggregate of the
@@ -566,7 +692,9 @@ func incompleteDetail(result *ScanResult) string {
 
 // runSecurityAuditModule runs the audit with what the modules before it read,
 // so the host is fingerprinted, its sockets read, and the dataset store opened
-// once for the whole run.
+// once for the whole run. A host the audit identified itself, the OS
+// fingerprint module skipped, has the support of its release stated as that
+// module states it.
 func (c *allCmd) runSecurityAuditModule(ctx context.Context, data *held.Run, mask selection.CheckMask, hostInfo *osfingerprint.OSInfo, hostSockets *sockets.View, reporter tui.Reporter) (*audit.Result, error) {
 	auditor := audit.NewSecurityAuditor(audit.Options{
 		Observer:       security.Observe(reporter),
@@ -577,7 +705,9 @@ func (c *allCmd) runSecurityAuditModule(ctx context.Context, data *held.Run, mas
 		Sockets:        hostSockets,
 		KnownExploited: security.ExploitedClasses(data),
 	})
-	return auditor.RunAudit(ctx)
+	result, err := auditor.RunAudit(ctx)
+	security.StateSupport(ctx, data, result)
+	return result, err
 }
 
 // View returns the typed serialization structure for the all command.
@@ -634,17 +764,21 @@ func (r allReport) WriteText(w io.Writer) error {
 // through as the full report, and what owatch browse shows for a saved file
 // are one text.
 func writeAllText(w io.Writer, v allResult) error {
-	if len(v.Modules) == 1 {
-		return writeSingleModuleText(w, v)
+	if name, ok := ranAlone(v.Modules); ok {
+		return writeSingleModuleText(w, v, name)
 	}
 	ew := render.NewErrWriter(w)
 	ew.Printf("owatch all  --  %s\n\n", v.Timestamp)
 
 	// module accounting
 	if len(v.Modules) > 0 {
+		width := 0
+		for _, m := range v.Modules {
+			width = max(width, len(m.Name))
+		}
 		ew.Printf("Modules:\n")
 		for _, m := range v.Modules {
-			ew.Printf("  %-10s %s\n", m.Name, strings.ToUpper(string(m.Result)))
+			ew.Printf("  %-*s %s\n", width, m.Name, strings.ToUpper(string(m.Result)))
 		}
 		ew.Printf("\n")
 	}
@@ -659,10 +793,10 @@ func writeAllText(w io.Writer, v allResult) error {
 	// inventory modules come first and the audit after a blank line.
 	inventory := []textSection{
 		{v.System != nil, func() string { return "System" },
-			func(w io.Writer) error { return osfingerprint.WriteViewText(w, *v.System) }},
+			func(w io.Writer) error { return writeSystem(w, v) }},
 		{v.Software != nil, func() string { return fmt.Sprintf("Software: %d packages installed", v.Software.Count) },
 			func(w io.Writer) error { return softwarelist.WriteText(w, *v.Software) }},
-		{v.Vulns != nil, func() string { return "\nVulnerabilities" },
+		{v.Vulns != nil, func() string { return "\n" + vulnerabilitiesHeading },
 			func(w io.Writer) error { return vulnmatch.WriteText(w, *v.Vulns) }},
 		{v.Sockets != nil, func() string { return "\nSockets" },
 			func(w io.Writer) error { return sockets.WriteText(w, *v.Sockets) }},
@@ -711,29 +845,30 @@ func writeSections(ew *render.ErrWriter, w io.Writer, sections []textSection) er
 // writeSingleModuleText writes the report of a command that ran one inventory
 // module, such as osinfo or owatch data status, as that module's own text with no all-report
 // heading around it, after what the run installed from the operator's store.
-// The projection holds one module row only for such a command, so a saved
+// The projection names one module only for such a command, so a saved
 // report is rendered as the run that wrote it was.
-func writeSingleModuleText(w io.Writer, v allResult) error {
+func writeSingleModuleText(w io.Writer, v allResult, name string) error {
 	if err := dataset.WriteOperatorText(w, v.Operator); err != nil {
 		return err
 	}
-	switch v.Modules[0].Name {
+	switch name {
 	case selection.NameOS:
-		if v.System != nil {
-			return osfingerprint.WriteViewText(w, *v.System)
+		if v.System == nil {
+			return nil
 		}
+		if err := writeSystem(w, v); err != nil {
+			return err
+		}
+		return writeMatch(w, v.Vulns)
 	case selection.NameSoftware:
 		view := softwarelist.SoftwareView{}
 		if v.Software != nil {
 			view = *v.Software
 		}
-		if err := softwarelist.WriteText(w, view); err != nil || v.Vulns == nil {
+		if err := softwarelist.WriteText(w, view); err != nil {
 			return err
 		}
-		if _, err := io.WriteString(w, "\nVulnerabilities\n"); err != nil {
-			return err
-		}
-		return vulnmatch.WriteText(w, *v.Vulns)
+		return writeMatch(w, v.Vulns)
 	case selection.NameListeners:
 		if v.Sockets != nil {
 			return sockets.WriteText(w, *v.Sockets)
@@ -744,6 +879,50 @@ func writeSingleModuleText(w io.Writer, v allResult) error {
 		}
 	}
 	return nil
+}
+
+// vulnerabilitiesHeading heads the match's section of a text report.
+const vulnerabilitiesHeading = "Vulnerabilities"
+
+// writeSystem writes v's system as its module writes it, then, where the
+// match found a vulnerability in the system, the line that sends the reader
+// to the match's section: the system's own text states no finding.
+func writeSystem(w io.Writer, v allResult) error {
+	if err := osfingerprint.WriteViewText(w, *v.System); err != nil || v.Vulns == nil {
+		return err
+	}
+	pointer := v.Vulns.SystemPointer()
+	if pointer == "" {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "%s: %s\n", vulnerabilitiesHeading, pointer)
+	return err
+}
+
+// writeMatch writes the match of what one module collected under its heading,
+// after that module's own text, or nothing for a report that holds no match.
+func writeMatch(w io.Writer, v *vulnmatch.View) error {
+	if v == nil {
+		return nil
+	}
+	if _, err := io.WriteString(w, "\n"+vulnerabilitiesHeading+"\n"); err != nil {
+		return err
+	}
+	return vulnmatch.WriteText(w, *v)
+}
+
+// ranAlone is the module of a report whose rows name one module, with or
+// without the match of what it collected, as a command that runs one module
+// writes.
+func ranAlone(modules []moduleRun) (string, bool) {
+	name, n := "", 0
+	for _, m := range modules {
+		if m.Name != nameVulnerabilities {
+			name = m.Name
+			n++
+		}
+	}
+	return name, n == 1
 }
 
 func (c *allCmd) isModuleSkipped(module string) bool {

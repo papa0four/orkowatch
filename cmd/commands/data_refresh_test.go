@@ -32,6 +32,7 @@ type served struct {
 	limits       map[string]int64
 	attributions map[string]string
 	pages        map[string]int
+	further      map[string]int
 	addresses    map[string]string
 	standings    map[string]string
 	locateErrs   map[string]error
@@ -60,6 +61,12 @@ func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 	for i := range s.pages[d.ID()] {
 		src.Pages = append(src.Pages, fmt.Sprintf("%s?page=%d", address, i))
 	}
+	for i := range s.further[d.ID()] {
+		if src.Otherwise == nil {
+			src.Otherwise = make(map[string]string)
+		}
+		src.Otherwise[src.Pages[i]] = fmt.Sprintf("%s?second=%d", address, i)
+	}
 	return src, nil
 }
 
@@ -72,8 +79,7 @@ func (s *served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, _
 	if err := s.fails[d.ID()]; err != nil {
 		return err
 	}
-	_, err := io.WriteString(w, datasettest.Content)
-	return err
+	return datasettest.Write(w, src.URL, datasettest.Content)
 }
 
 // forDebian is a test dataset that applies to Debian hosts alone.
@@ -113,7 +119,7 @@ func TestDataRefresh(t *testing.T) {
 	d, s, origins := refreshing(t, false, "")
 	out, err := run(d, "refresh")
 	if err != nil || !matchesWhole(regexp.QuoteMeta("wanted: 39 B from https://data.example/wanted, allowed 10m0s\n")+
-		downloadedLines("wanted", "39 B", "39 B")+regexp.QuoteMeta("wanted: checking\nwanted: checked in 0s\n")+installedLines("wanted"), out) {
+		downloadedLines("wanted", "39 B", "39 B")+checkedLines("wanted")+installedLines("wanted"), out) {
 		t.Errorf("refresh printed %q, %v", out, err)
 	}
 	if !fetchedOnly(origins.fetched, "wanted") || !holds(s.Root(), "wanted") || holds(s.Root(), "debian-data") {
@@ -393,6 +399,24 @@ func TestDataRefreshAtTheRequestLimit(t *testing.T) {
 	}
 }
 
+// The further requests a download may take for pages at a second address are
+// stated after the requests it takes, and counted with them toward the limit:
+// 90 and 10 more are not asked about, where 90 and 11 more are.
+func TestDataRefreshStatesFurtherRequests(t *testing.T) {
+	d, _, origins := refreshing(t, false, "")
+	origins.pages = map[string]int{"wanted": 90}
+	origins.further = map[string]int{"wanted": 10}
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].large() || plan.datasets[0].described() != "90 requests and up to 10 more for pages not at their first address, 39 B" {
+		t.Fatalf("at the limit planned %+v as %q, %v", plan, plan.datasets[0].described(), err)
+	}
+	origins.further["wanted"] = 11
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	if err != nil || !plan.datasets[0].large() || plan.datasets[0].why() != "more than 100 requests" {
+		t.Fatalf("past the limit planned %+v, %v", plan, err)
+	}
+}
+
 // A download of exactly 100 MiB is not large: it is planned as not large and
 // fetched without a question, where one byte more is asked about.
 func TestDataRefreshAtTheLargeLimit(t *testing.T) {
@@ -535,6 +559,65 @@ func TestDataRefreshElevatedWithAMalformedFor(t *testing.T) {
 	} {
 		if _, err := run(d, args...); err == nil || errors.Is(err, errRefreshElevated) || !strings.Contains(err.Error(), "--for") {
 			t.Errorf("%v gave %v, want the --for refusal", args, err)
+		}
+	}
+}
+
+// keptWhole is a test dataset that keeps what it fetches, so it holds what
+// it keeps and not the file.
+type keptWhole struct{ datasettest.Dataset }
+
+func (keptWhole) FetchMaxBytes() int64 { return datasettest.MaxBytes }
+
+func (keptWhole) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, kept io.Writer) error {
+	_, err := io.Copy(kept, io.NewSectionReader(fetched.Data, 0, fetched.Size))
+	return err
+}
+
+// Two datasets fetched as one file are fetched once: the second's line says
+// it is the same file as the first, and a large file agreed to for the first
+// is not asked about again. Declined for the first, the second is asked
+// about on its own, as a download of its own.
+func TestDataRefreshFetchesASharedFileOnce(t *testing.T) {
+	sharing := func(t *testing.T, interactive bool, answer string) (*dataCmd, store.Store, *served) {
+		d, s, origins := refreshing(t, interactive, answer)
+		d.known = []dataset.Dataset{
+			keptWhole{datasettest.Dataset{Name: "first", Applies: true, From: at("shared")}},
+			keptWhole{datasettest.Dataset{Name: "second", Applies: true, From: at("shared")}},
+			datasettest.Dataset{Name: "wanted", Applies: true, From: at("wanted")},
+		}
+		return d, s, origins
+	}
+	const same = "; the same file as first, fetched once for both"
+	d, s, origins := sharing(t, false, "")
+	out, err := run(d, "refresh")
+	if err != nil || !slices.Equal(origins.fetched, []string{"first", "wanted"}) || !holds(s.Root(), "first") || !holds(s.Root(), "second") || !holds(s.Root(), "wanted") {
+		t.Fatalf("printed %q, error %v, fetched %q", out, err, origins.fetched)
+	}
+	if !strings.Contains(out, "second: up to 1.0 KiB from https://data.example/shared, allowed 10m0s"+same+"\n") || strings.Count(out, "the same file as") != 1 ||
+		strings.Contains(out, "second: downloading") || !strings.Contains(out, "second: kept the records this host needs") {
+		t.Errorf("printed %q", out)
+	}
+
+	for name, tt := range map[string]struct {
+		answer  string
+		asked   int
+		fetched []string
+		held    []string
+	}{
+		"agreed to once": {"y\n", 1, []string{"first", "wanted"}, []string{"first", "second", "wanted"}},
+		"declined":       {"n\n", 2, []string{"wanted"}, []string{"wanted"}},
+	} {
+		d, s, origins := sharing(t, true, tt.answer)
+		origins.sizes["first"], origins.sizes["second"] = largeDownload+1, largeDownload+1
+		out, err := run(d, "refresh")
+		if n := strings.Count(out, "? [y/N]"); (err == nil) != (tt.asked == 1) || n != tt.asked || !slices.Equal(origins.fetched, tt.fetched) || (tt.asked == 2) == strings.Contains(out, "the same file as") {
+			t.Errorf("%s: asked %d times and fetched %q, want %d and %q; printed %q", name, n, origins.fetched, tt.asked, tt.fetched, out)
+		}
+		for _, id := range []string{"first", "second", "wanted"} {
+			if holds(s.Root(), id) != slices.Contains(tt.held, id) {
+				t.Errorf("%s: the store holds %s: %v", name, id, holds(s.Root(), id))
+			}
 		}
 	}
 }

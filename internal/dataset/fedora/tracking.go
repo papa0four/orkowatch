@@ -3,7 +3,6 @@
 package fedora
 
 import (
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -157,7 +157,7 @@ func (TrackingBugs) Combining() vulnrecord.Combining { return Updates{}.Combinin
 
 // Systems is the units of host's system the updates name, which the bugs are
 // filed against alike.
-func (TrackingBugs) Systems(host *osfingerprint.OSInfo) []softwarelist.SoftwareEntry {
+func (TrackingBugs) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
 	return Updates{}.Systems(host)
 }
 
@@ -267,12 +267,12 @@ func list(r io.Reader, _ *url.URL) ([]string, error) {
 // names no CVE, or has been closed since it was listed, is left out. A page
 // that holds an error, or a bug that is not public, refuses the pages, so
 // nothing is kept from them.
-func (t TrackingBugs) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
+func (t TrackingBugs) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
 	release, err := t.Release(host)
 	if err != nil {
 		return err
 	}
-	dec := json.NewDecoder(io.NewSectionReader(fetched, 0, size))
+	dec := json.NewDecoder(io.NewSectionReader(fetched.Data, 0, fetched.Size))
 	var p product
 	if err := dec.Decode(&p); err != nil {
 		return fmt.Errorf("the pages do not open with Bugzilla's answer of Fedora's versions: %w", err)
@@ -285,7 +285,7 @@ func (t TrackingBugs) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.
 		if dec.More() {
 			return fmt.Errorf("pages follow the answer that %s is not an active version", release)
 		}
-		return writeTracked(kept, release, false, nil)
+		return dataset.WriteKept(kept, trackedHeader{Release: release, Active: &active}, []tracked(nil))
 	}
 	keep, err := keptPages(dec, host.PlatformVersion)
 	if err != nil {
@@ -294,7 +294,7 @@ func (t TrackingBugs) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.
 	if len(keep) == 0 {
 		return fmt.Errorf("the pages hold no open tracking bug of %s", release)
 	}
-	return writeTracked(kept, release, true, keep)
+	return dataset.WriteKept(kept, trackedHeader{Release: release, Active: &active, Bugs: len(keep)}, keep)
 }
 
 // keptPages reads the pages from dec to their end and gives each bug of
@@ -377,23 +377,6 @@ func summaryCVEs(summary string) []string {
 	return out
 }
 
-// writeTracked writes the bugs kept for release, compressed with gzip: the
-// release, whether it is an active version, and how many follow, then each
-// bug, one JSON object a line.
-func writeTracked(w io.Writer, release string, active bool, bugs []tracked) error {
-	gz := gzip.NewWriter(w)
-	enc := json.NewEncoder(gz)
-	if err := enc.Encode(trackedHeader{Release: release, Active: &active, Bugs: len(bugs)}); err != nil {
-		return err
-	}
-	for _, b := range bugs {
-		if err := enc.Encode(b); err != nil {
-			return err
-		}
-	}
-	return gz.Close()
-}
-
 // Check reads what was kept whole and refuses it unless it is the bugs
 // kept for host's release. It gives the latest change of a bug as the data's
 // date, and the release as its version.
@@ -438,9 +421,7 @@ func (t TrackingBugs) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 		if err != nil {
 			return dataset.Facts{}, err
 		}
-		if changed.After(newest) {
-			newest = changed
-		}
+		newest = dataset.Later(newest, changed)
 	}
 	var extra json.RawMessage
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {

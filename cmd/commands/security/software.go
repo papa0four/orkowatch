@@ -15,22 +15,25 @@ import (
 // The Software tab's filter by what was matched to each package, its options
 // beyond all, and the key that switches between all and the affected.
 const (
-	matchedFilter     = "vulnerabilities"
-	optionAffected    = "affected"
-	optionFixable     = "fix available"
+	matchedFilter  = "vulnerabilities"
+	optionAffected = "affected"
+	optionFixable  = "fix available"
+
 	affectedSwitchKey = "a"
 )
 
-// softwareTab is the installed packages, one record each, after a record for
-// each unit of the host's system a match judged, such as Windows at its
-// build, which is shown as a package is. When the software
-// was matched, each package of the manager matched shows how many
+// softwareTab is the installed packages, one record each. When packages
+// were matched, each package of the manager matched shows how many
 // vulnerabilities it has with a fix available and unfixed and the worst
 // severity among them, lists them in its detail, and the tab filters to the
 // affected packages or those with a fix available; a switches between all
 // and the affected. A package is joined to its match by the name and version
-// the records use, so the binaries of one source share its vulnerabilities.
-// With no match made, the tab is the inventory, and each package says why.
+// the records use, so the binaries of one source share its vulnerabilities,
+// and a package that is part of a unit of the host's system shows that
+// unit's. A unit of the system has no record here: the System tab states it
+// and the Vulnerabilities tab what was found in it. An application of a
+// system whose applications no dataset covers says so. With no match made,
+// the tab is the inventory, and each package says why.
 func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabSoftware, Name: "Software"}
 	matches := map[unitKey]vulnmatch.PackageMatches{}
@@ -39,20 +42,14 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		for _, pkg := range vulns.Packages {
 			matches[unitKey{pkg.Package, pkg.Installed, pkg.System}] = pkg
 		}
+	}
+	filtered := matched && vulns.Counts.Packages > 0
+	if filtered {
 		tab.Filters = []tui.Filter{{Name: matchedFilter, Options: []string{tui.All, optionAffected, optionFixable}, Start: tui.All}}
 		tab.Switch = tui.Switch{Key: affectedSwitchKey, Filter: matchedFilter, A: tui.All, B: optionAffected, Hint: "affected or all"}
 	}
 
 	tab.Records = make([]tui.Record, 0, len(software.Packages))
-	if matched {
-		for _, s := range vulns.Systems {
-			found, affected := matches[unitKey{s.Name, s.Installed, true}]
-			record := tui.Record{Title: safeLines(s.Name), Subtitle: tui.Plain(safeLines(s.Installed))}
-			record.Fields = withMatch(&record, []tui.SummaryLine{{Label: "system", Value: safeLines(s.Name)}, {Label: "installed", Value: safeLines(s.Installed)}},
-				s.Installed, found, affected, *vulns, "the system")
-			tab.Records = append(tab.Records, record)
-		}
-	}
 	for _, pkg := range software.Packages {
 		fields := []tui.SummaryLine{{Label: "name", Value: safeLines(pkg.Name)}}
 		for _, field := range []tui.SummaryLine{
@@ -67,14 +64,15 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 			}
 		}
 		record := tui.Record{Title: safeLines(pkg.Name), Subtitle: tui.Plain(safeLines(pkg.Version))}
-		switch {
-		case matched && pkg.Manager == vulns.Order:
-			name, version := vulnmatch.Named(pkg)
-			found, affected := matches[unitKey{name, version, false}]
-			fields = withMatch(&record, fields, pkg.Version, found, affected, *vulns, "the package")
-		case matched:
+		if filtered {
 			record.Filters = [][]string{nil}
-		case vulns != nil:
+		}
+		switch {
+		case filtered && pkg.Manager == vulns.Order:
+			fields = packageMatch(&record, fields, pkg, matches, *vulns)
+		case vulns != nil && vulns.ApplicationsNote() != "":
+			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.ApplicationsNote())})
+		case vulns != nil && !matched:
 			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines("Matching was not done: " + vulns.NotDone)})
 		}
 		record.Fields = fields
@@ -85,7 +83,8 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 
 // unitKey joins a record of the Software tab to its match: the unit's name
 // and version as the records name them, and whether it is a unit of the
-// host's system, so a package is never joined to the system's match.
+// host's system, so a package is joined to the system's match only when the
+// match holds it as part of the system.
 type unitKey struct {
 	name, version string
 	system        bool
@@ -108,6 +107,26 @@ func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, fou
 		tui.SummaryLine{Label: "matched against " + matchedAgainst(vulns), Value: safeLines(vulnerabilityLines(found))})
 }
 
+// packageMatch is fields with what vulns found in the unit pkg is part of,
+// matches holding each unit's match: the system's, or why it was not judged,
+// when pkg is part of the system, and its own otherwise.
+func packageMatch(record *tui.Record, fields []tui.SummaryLine, pkg softwarelist.SoftwareEntry, matches map[unitKey]vulnmatch.PackageMatches, vulns vulnmatch.View) []tui.SummaryLine {
+	name, version, system := vulns.UnitOf(pkg)
+	if system != nil && system.NotJudged != "" {
+		return notJudged(record, fields, vulns, *system)
+	}
+	found, affected := matches[unitKey{name, version, system != nil}]
+	return withMatch(record, fields, pkg.Version, found, affected, vulns, "the "+unitLabel(system != nil))
+}
+
+// notJudged is fields with why s, a unit of the host's system, was not
+// judged, as every view states it, and puts record under no option of the
+// filter, since nothing was found in it or cleared.
+func notJudged(record *tui.Record, fields []tui.SummaryLine, vulns vulnmatch.View, s vulnmatch.System) []tui.SummaryLine {
+	record.Filters = [][]string{nil}
+	return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.SystemFound(s))})
+}
+
 // matchedOptions are the options of the Software tab's filter a package
 // falls under: affected when it has any vulnerability, and fix available
 // when one of them has a fix.
@@ -124,7 +143,8 @@ func matchedOptions(found vulnmatch.PackageMatches, affected bool) []string {
 	return options
 }
 
-// packageSummary states a package's tally, those with a fix, those unfixed,
+// packageSummary states a package's tally, those with a fix, by what it
+// needs or that it is not released for the host's edition, those unfixed,
 // those with a tracking bug open, and those with a fix and no version stated,
 // and names the worst severity among them, in its tone.
 func packageSummary(found vulnmatch.PackageMatches) tui.Line {
@@ -141,6 +161,10 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 		word  string
 	}{
 		{c.Fixable, "fixable"},
+		{c.Subscription, "need a subscription"},
+		{c.Unstated, "with terms not stated"},
+		{c.Upstream, "fixed upstream"},
+		{c.NotReleased, "not released for this edition"},
 		{c.Unfixed, "unfixed"},
 		{c.Tracked, "with a tracking bug open"},
 		{c.Unversioned, "with no fixed version stated"},
@@ -164,10 +188,7 @@ func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 	for _, v := range found.Vulnerabilities {
 		line := v.ID + "  " + v.Status
 		if v.Fixed != "" {
-			line = v.ID + "  fix " + v.Fixed
-			if products := v.FixedFor(); len(products) > 0 {
-				line += " for " + strings.Join(products, ", ")
-			}
+			line = v.ID + "  " + v.FixText()
 		}
 		if v.Severity.Label != "" {
 			line += "  " + v.Severity.Label
@@ -175,8 +196,12 @@ func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 		if len(v.Records) > 0 {
 			line += "  " + strings.Join(v.Records, ", ")
 		}
-		if marked := v.Marked(); len(marked) > 0 {
-			line += "  marked " + strings.Join(marked, ", ")
+		if marks := v.Marks(); len(marks) > 0 {
+			named := make([]string, len(marks))
+			for i, mark := range marks {
+				named[i] = mark.String()
+			}
+			line += "  marked " + strings.Join(named, ", ")
 		}
 		lines = append(lines, line)
 	}

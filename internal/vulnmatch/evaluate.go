@@ -28,11 +28,12 @@ const (
 
 // judgment is one record's verdict on an installed version, with the fixed
 // versions its ranges give above the installed one, the lowest of which is
-// the update that clears it.
+// the update that clears it, and the terms those fixes are published under.
 type judgment struct {
 	verdict verdict
 	above   []string
 	claim   vulnrecord.Claim
+	terms   vulnrecord.Terms
 }
 
 // judge evaluates the ranges of one package of a record against an installed

@@ -140,19 +140,8 @@ func (s Store) importOne(ctx context.Context, op operation, src Store, e os.DirE
 	}
 
 	p := s.report()
-	var (
-		m    dataset.Manifest
-		held string
-	)
-	if err := step(p, id, StepCheck, 1, func() (err error) {
-		if m, err = src.read(d, now, checkWith(d, host)); err != nil {
-			return err
-		}
-		if h, err := s.read(d, now, checkWith(d, host)); err == nil && !m.Fetched.After(h.Fetched) {
-			held = h.Fetched.UTC().Format(time.RFC3339)
-		}
-		return nil
-	}); err != nil {
+	m, held, err := s.check(ctx, p, src, d, host, now)
+	if err != nil {
 		return refuse(err.Error())
 	}
 	if held != "" {
@@ -169,6 +158,28 @@ func (s Store) importOne(ctx context.Context, op operation, src Store, e os.DirE
 		return s.failed(id, op, attempts, err, now)
 	}
 	return Outcome{ID: id, Result: Installed, Attempts: attempts}
+}
+
+// check is the step before an install, telling p of each attempt: d read from
+// src, the copy offered, as d's own check judges it for host, which gives the
+// manifest offered, and, when s holds a copy fetched no earlier, when that one
+// was fetched. A read that fails because a file is briefly held, as a virus
+// scanner holds a file just written, is tried again as an install is.
+func (s Store) check(ctx context.Context, p Progress, src Store, d dataset.Dataset, host *osfingerprint.OSInfo, now time.Time) (m dataset.Manifest, held string, err error) {
+	attempt := 0
+	_, err = retry(ctx, func() error {
+		attempt++
+		return step(p, d.ID(), StepCheck, attempt, func() (err error) {
+			if m, err = src.read(d, now, checkWith(d, host)); err != nil {
+				return err
+			}
+			if h, err := s.read(d, now, checkWith(d, host)); err == nil && !m.Fetched.After(h.Fetched) {
+				held = h.Fetched.UTC().Format(time.RFC3339)
+			}
+			return nil
+		})
+	})
+	return m, held, err
 }
 
 // failed is the outcome of a dataset op could not bring into the store,

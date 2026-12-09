@@ -5,6 +5,7 @@
 package checker
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -53,17 +54,30 @@ type (
 	// scan's workers consult the cache at once.
 	identityCache struct {
 		mu     sync.RWMutex
-		users  map[uint32]bool
-		groups map[uint32]bool
+		users  map[uint32]lookup
+		groups map[uint32]lookup
+		ask    func(ctx context.Context, kind identityKind, id uint32) (bool, error)
 	}
 
-	// fsScan is the outcome of one filesystem traversal.
+	// lookup is what is known of one identifier: whether a principal holds
+	// it, or, where the name service could not be asked, why.
+	lookup struct {
+		known bool
+		err   error
+	}
+
+	// fsScan is the outcome of one filesystem traversal. unasked counts the
+	// entries whose owner or group the name service could not be asked of,
+	// and lookupErr says why for the first.
 	fsScan struct {
 		suid       []scanEntry
 		worldWrite []scanEntry
 		unowned    []scanEntry
 		left       []leftMount
 		tableErr   error
+		reachErr   error
+		lookupErr  error
+		unasked    int
 		unreadable int
 		scanned    int
 	}
@@ -211,14 +225,15 @@ func newIdentityCache() *identityCache {
 	return &identityCache{
 		users:  localIDs(account.PasswdFile),
 		groups: localIDs(unixGroupFile),
+		ask:    nameServiceKnows,
 	}
 }
 
 // localIDs returns the numeric identifiers declared by a colon-delimited
 // account database. An unreadable file yields an empty set, which is safe:
 // every identifier then falls through to the name service
-func localIDs(path string) map[uint32]bool {
-	ids := make(map[uint32]bool)
+func localIDs(path string) map[uint32]lookup {
+	ids := make(map[uint32]lookup)
 	data, err := os.ReadFile(path) // #nosec G304 -- path is a package constant
 	if err != nil {
 		return ids
@@ -229,7 +244,7 @@ func localIDs(path string) map[uint32]bool {
 			continue
 		}
 		if id, ok := account.ParseID(fields[account.IDField]); ok {
-			ids[id] = true
+			ids[id] = lookup{known: true}
 		}
 	}
 	return ids
@@ -240,11 +255,13 @@ func localIDs(path string) map[uint32]bool {
 // first failure, because an entry owned by root whose group is a container's
 // is not an entry with no owner, and saying so requires knowing which one
 // failed. The extra lookups are bounded by distinct indentifiers rather than by
-// entries because the cache memoizes per identifier.
-func (c *identityCache) resolution(ctx context.Context, uid, gid uint32) (userKnown, groupKnown bool) {
-	userKnown = c.known(ctx, c.users, identityKindUser, uid)
-	groupKnown = c.known(ctx, c.groups, identityKindGroup, gid)
-	return userKnown, groupKnown
+// entries because the cache memoizes per identifier. An identifier the name
+// service could not be asked of is not called unknown, since nothing says it
+// is: err says why it was not asked.
+func (c *identityCache) resolution(ctx context.Context, uid, gid uint32) (userKnown, groupKnown bool, err error) {
+	userKnown, userErr := c.known(ctx, c.users, identityKindUser, uid)
+	groupKnown, groupErr := c.known(ctx, c.groups, identityKindGroup, gid)
+	return userKnown || userErr != nil, groupKnown || groupErr != nil, cmp.Or(userErr, groupErr)
 }
 
 // known consults the cache, falling back to the name service for identifiers
@@ -254,23 +271,25 @@ func (c *identityCache) resolution(ctx context.Context, uid, gid uint32) (userKn
 // Nearly every lookup is a hit and takes only the read lock. A miss takes the
 // write lock for the whole name service query and checks again once it holds
 // it, so two workers that miss on the same identifier produce one query, and
-// the map is never written while another worker reads it.
-func (c *identityCache) known(ctx context.Context, cache map[uint32]bool, kind identityKind, id uint32) bool {
+// the map is never written while another worker reads it. A query that
+// fails is kept as well, so an identifier is asked of once however many
+// entries carry it.
+func (c *identityCache) known(ctx context.Context, cache map[uint32]lookup, kind identityKind, id uint32) (bool, error) {
 	c.mu.RLock()
-	resolved, seen := cache[id]
+	got, seen := cache[id]
 	c.mu.RUnlock()
 	if seen {
-		return resolved
+		return got.known, got.err
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if resolved, seen := cache[id]; seen {
-		return resolved
+	if got, seen := cache[id]; seen {
+		return got.known, got.err
 	}
-	resolved = nameServiceKnows(ctx, kind, id)
-	cache[id] = resolved
-	return resolved
+	known, err := c.ask(ctx, kind, id)
+	cache[id] = lookup{known: known, err: err}
+	return known, err
 }
 
 // NewPermissionChecker returns the file permission checker for Unix-like
@@ -453,6 +472,7 @@ func (p *UnixPermissionChecker) scanFilesystem(ctx context.Context, root string)
 	})
 	counter.finish()
 	scan.sort()
+	scan.reachErr = w.denied.failure()
 	return scan, err
 }
 
@@ -589,7 +609,11 @@ func (w *fsWalk) readDir(ctx context.Context, dir treewalk.Dir[walkState]) ([]tr
 func (w *fsWalk) classify(ctx context.Context, found *fsScan, path string, info fs.FileInfo, uid, gid uint32, reach reachability) {
 	found.scanned++
 	mode := info.Mode()
-	userKnown, groupKnown := w.ids.resolution(ctx, uid, gid)
+	userKnown, groupKnown, lookupErr := w.ids.resolution(ctx, uid, gid)
+	if lookupErr != nil {
+		found.unasked++
+		found.lookupErr = cmp.Or(found.lookupErr, lookupErr)
+	}
 	entry := scanEntry{
 		path:       path,
 		mode:       mode,
@@ -635,6 +659,8 @@ func (s *fsScan) merge(found fsScan) {
 	s.worldWrite = append(s.worldWrite, found.worldWrite...)
 	s.unowned = append(s.unowned, found.unowned...)
 	s.left = append(s.left, found.left...)
+	s.lookupErr = cmp.Or(s.lookupErr, found.lookupErr)
+	s.unasked += found.unasked
 	s.unreadable += found.unreadable
 	s.scanned += found.scanned
 }
@@ -689,13 +715,16 @@ func (r reachability) label() string {
 }
 
 // fileIdentity returns the numeric owner, group, and device of info, and
-// reports whether the platform supplied them.
+// reports whether the platform supplied them. The device is only compared
+// with another's, to tell where a filesystem ends, so on a platform that
+// holds it signed, as macOS and OpenBSD do, widening it keeps two devices
+// that differ apart.
 func fileIdentity(info fs.FileInfo) (uid, gid uint32, dev uint64, ok bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return 0, 0, 0, false
 	}
-	return st.Uid, st.Gid, uint64(st.Dev), true
+	return st.Uid, st.Gid, uint64(st.Dev), true // #nosec G115 -- compared for equality alone, which sign extension preserves
 }
 
 // evidence returns the entry as the facts observed about it. The identifiers
@@ -753,13 +782,20 @@ func reportScan(r *report, scan fsScan, scanErr error) {
 	}
 	incomplete := strings.Join(gaps, "; ")
 
+	var unasked string
+	if scan.unasked > 0 {
+		unasked = fmt.Sprintf("the owner or group of %d entries could not be looked up, so whether they have one is not known: %v",
+			scan.unasked, scan.lookupErr)
+	}
+
 	categories := []struct {
 		entries []scanEntry
 		key     registry.FindingKey
+		gap     string
 	}{
-		{scan.suid, ruleSetID},
-		{scan.worldWrite, ruleWorldWritable},
-		{scan.unowned, ruleUnowned},
+		{scan.suid, ruleSetID, incomplete},
+		{scan.worldWrite, ruleWorldWritable, incomplete},
+		{scan.unowned, ruleUnowned, strings.Join(slices.DeleteFunc([]string{incomplete, unasked}, func(gap string) bool { return gap == "" }), "; ")},
 	}
 
 	for _, category := range categories {
@@ -770,8 +806,8 @@ func reportScan(r *report, scan fsScan, scanErr error) {
 				found = append(found, entry.evidence())
 			}
 			r.observed(category.key, found...)
-		case incomplete != "":
-			r.inconclusive(finding.ResultError, incomplete, category.key)
+		case category.gap != "":
+			r.inconclusive(finding.ResultError, category.gap, category.key)
 		default:
 			r.pass(category.key)
 		}
@@ -780,5 +816,13 @@ func reportScan(r *report, scan fsScan, scanErr error) {
 	r.note(finding.SymbolInfo, "Scanned %d entries", scan.scanned)
 	if incomplete != "" {
 		r.note(finding.SymbolWarning, "%s", incomplete)
+	}
+	if unasked != "" {
+		r.note(finding.SymbolWarning, "%s", unasked)
+	}
+	if scan.reachErr != nil {
+		r.note(finding.SymbolWarning,
+			"who holds root's group could not be read, so an entry beneath a directory only root's group can traverse is marked %s: %v",
+			finding.ReachUndetermined, scan.reachErr)
 	}
 }

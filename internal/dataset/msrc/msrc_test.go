@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -34,13 +35,14 @@ const (
 )
 
 // testHost is a Windows host at build on arch, of installation, named
-// platform.
+// platform, whose release's security support has not ended.
 func testHost(build, arch, installation, platform string) *osfingerprint.OSInfo {
 	info := map[string]string{}
 	if installation != "" {
 		info["InstallationType"] = installation
 	}
-	return &osfingerprint.OSInfo{OS: "windows", Platform: platform, PlatformVersion: build, Architecture: arch, AdditionalInfo: info}
+	return &osfingerprint.OSInfo{OS: "windows", Platform: platform, PlatformVersion: build, Architecture: arch, AdditionalInfo: info,
+		Support: &osfingerprint.Support{Phases: []osfingerprint.Phase{{Name: "Security Support", Of: osfingerprint.PhaseSecurity, Ends: "2099-01-01"}}}}
 }
 
 // client is a Windows 11 26H2 host behind November's update.
@@ -75,7 +77,7 @@ func pagesOf(t *testing.T, count int, pages ...[]row) []byte {
 // keep is what Keep keeps of fetched for host.
 func keep(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	var kept bytes.Buffer
-	err := Guide{}.Keep(bytes.NewReader(fetched), int64(len(fetched)), host, Guide{}.Origin(host).Places()[0], &kept)
+	err := Guide{}.Keep(datasettest.Fetched(fetched, Guide{}.Origin(host).Places()[0]), host, &kept)
 	return kept.Bytes(), err
 }
 
@@ -126,8 +128,8 @@ func TestGuideStatesItself(t *testing.T) {
 		t.Errorf("release %q, %v", rel, err)
 	}
 	want := []softwarelist.SoftwareEntry{{Name: "Microsoft Windows 11 Pro", Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
-	if got := g.Systems(client); !slices.Equal(got, want) {
-		t.Errorf("systems %+v", got)
+	if got, unjudged := g.Systems(client); !slices.Equal(got, want) || unjudged != nil {
+		t.Errorf("systems %+v, not judged %+v", got, unjudged)
 	}
 	o := g.Origin(client)
 	u, err := url.Parse(o.URL)
@@ -155,7 +157,7 @@ func TestGuideStatesItself(t *testing.T) {
 		t.Errorf("the documents' place is %+v", docs)
 	}
 	linux := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64"}
-	if g.AppliesTo(linux) || g.Systems(linux) != nil || g.Origin(linux).URL != "" {
+	if units, unjudged := g.Systems(linux); g.AppliesTo(linux) || units != nil || unjudged != nil || g.Origin(linux).URL != "" {
 		t.Error("the guide applies to Linux")
 	}
 }
@@ -697,7 +699,8 @@ func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
 		t.Errorf("note %q", facts.Note)
 	}
 	host := testHost("10.0.26300.9711", "amd64", "Client", "Microsoft Windows 11 Pro")
-	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host))
+	judged, _ := Guide{}.Systems(host)
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, judged, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +810,8 @@ type found struct{ status, fixed, records string }
 func matchedAt(t *testing.T, kept []byte, build string) map[string]found {
 	t.Helper()
 	host := testHost(build, "amd64", "Client", "Microsoft Windows 11 Pro")
-	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, Guide{}.Systems(host))
+	judged, _ := Guide{}.Systems(host)
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, judged, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -824,4 +828,160 @@ func matchedAt(t *testing.T, kept []byte, build string) map[string]found {
 		}
 	}
 	return got
+}
+
+// The data's newest publication is the latest time a vulnerability was first
+// released, whichever was changed last, apart from the data's date, its
+// newest change.
+func TestNewestPublished(t *testing.T) {
+	first := testRow("a1", "CVE-2026-1001", 20, update("5070001", "10.0.26300.10075", "Security Update"))
+	first.Initial = "2026-09-01T07:00:00Z"
+	second := testRow("a2", "CVE-2026-1002", 12, update("5070001", "10.0.26300.10075", "Security Update"))
+	kept, err := keep(pagesOf(t, 2, []row{first, second}), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, facts := recordsOf(t, kept, client)
+	if !facts.Date.Equal(time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)) || !facts.NewestPublished.Equal(time.Date(2026, 10, 14, 7, 0, 0, 0, time.UTC)) {
+		t.Errorf("dated %v, newest published %v", facts.Date, facts.NewestPublished)
+	}
+}
+
+// A vulnerability first released by the last day of the release's security
+// support is fixed by the release's own updates; after it, by Extended
+// Security Updates to that phase's end, carried by the host's own updates
+// when its license is for the year it was released in and a subscription
+// otherwise; and after both, or after a security support no extended phase
+// follows, by a fix not released for the host's edition, published for the
+// guide's product. Each kind of fix, held back or not, is judged alike, and a
+// host whose support is not stated is not judged and is noted so. A check of
+// the data gives no records, so its note says nothing of fixes.
+
+// judgedAs is what judging a fix sets of the package it affects.
+type judgedAs struct {
+	Ecosystem string
+	ByProduct bool
+	Terms     vulnrecord.Terms
+	Needs     string
+}
+
+func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
+	const (
+		win10   = "Windows 10 Version 22H2 for x64-based Systems"
+		ended10 = "; fixes released after its Security Support ended on 2025-10-14 need Extended Security Updates, to 2028-10-10; those after are not released for this edition"
+	)
+	vuln := func(id, published string, fixes string) string {
+		return `{"id":"` + id + `","published":"` + published + `T07:00:00Z","modified":"2028-12-12T08:00:00Z","severity":"Important","fixes":[` + fixes + `]}`
+	}
+	data10 := gzipped(t,
+		`{"release":"10.0.19045 x64 client","product":"`+win10+`","records":7,"left_ids":0,"left_builds":0}`,
+		vuln("CVE-2025-0001", "2025-09-09", `{"kb":"5060001","build":"10.0.19045.6300"}`),
+		vuln("CVE-2025-0002", "2025-10-14", `{"kb":"5060002","build":"10.0.19045.6456"}`),
+		vuln("CVE-2025-0003", "2025-11-11", `{"kb":"5060003","build":"10.0.19045.6575"}`),
+		vuln("CVE-2025-0006", "2025-11-11", `{"kb":"5060006","kind":"hotpatch"}`),
+		vuln("CVE-2026-0004", "2026-11-10", `{"kb":"5060004","build":"10.0.19045.7000"}`),
+		vuln("CVE-2026-0007", "2026-11-10", `{"kb":"5060007"}`),
+		vuln("CVE-2028-0005", "2028-11-14", `{"kb":"5060005","build":"10.0.19045.9000"}`))
+	data11 := gzipped(t,
+		`{"release":"10.0.26300 x64 client","product":"`+product26300+`","records":2,"left_ids":0,"left_builds":0}`,
+		vuln("CVE-2026-0011", "2026-10-13", `{"kb":"5070011","build":"10.0.26300.9000"}`),
+		vuln("CVE-2026-0012", "2026-11-10", `{"kb":"5070012","build":"10.0.26300.9500"}`))
+	support := func(phases ...osfingerprint.Phase) *osfingerprint.Support {
+		return &osfingerprint.Support{Phases: phases}
+	}
+	security := func(ends string) osfingerprint.Phase {
+		return osfingerprint.Phase{Name: "Security Support", Of: osfingerprint.PhaseSecurity, Ends: ends, Ended: true}
+	}
+	extended := osfingerprint.Phase{Name: "Extended Security Updates", Of: osfingerprint.PhaseExtended, Ends: "2028-10-10"}
+	host := func(build, platform string, s *osfingerprint.Support, esu *osfingerprint.ESULicense) *osfingerprint.OSInfo {
+		h := testHost(build, "amd64", "Client", platform)
+		h.Support, h.ESU = s, esu
+		return h
+	}
+	own := func(release string) judgedAs { return judgedAs{Ecosystem: release} }
+	esu := func(terms vulnrecord.Terms) judgedAs {
+		return judgedAs{Ecosystem: "Extended Security Updates", ByProduct: true, Terms: terms,
+			Needs: "valid license for the Extended Security Updates is required"}
+	}
+	notReleased := func(product string) judgedAs {
+		return judgedAs{Ecosystem: product, ByProduct: true, Terms: vulnrecord.NotReleased}
+	}
+	release10 := "10.0.19045 x64 client"
+	for name, tt := range map[string]struct {
+		data []byte
+		host *osfingerprint.OSInfo
+		want map[string]judgedAs
+		note string
+	}{
+		"Windows 10 22H2 with no license": {data10, host("10.0.19045.6000", "Microsoft Windows 10 Pro", support(security("2025-10-14"), extended), &osfingerprint.ESULicense{}),
+			map[string]judgedAs{"KB5060001": own(release10), "KB5060002": own(release10), "KB5060003": esu(vulnrecord.Subscription),
+				"KB5060006": esu(vulnrecord.Subscription), "KB5060004": esu(vulnrecord.Subscription), "KB5060007": esu(vulnrecord.Subscription),
+				"KB5060005": notReleased(win10)},
+			win10 + ended10},
+		"Windows 10 22H2 licensed for year 1": {data10, host("10.0.19045.6000", "Microsoft Windows 10 Pro", support(security("2025-10-14"), extended), &osfingerprint.ESULicense{Licensed: []int{1}}),
+			map[string]judgedAs{"KB5060001": own(release10), "KB5060002": own(release10), "KB5060003": esu(vulnrecord.Carried),
+				"KB5060006": esu(vulnrecord.Carried), "KB5060004": esu(vulnrecord.Subscription), "KB5060007": esu(vulnrecord.Subscription),
+				"KB5060005": notReleased(win10)},
+			win10 + ended10},
+		"Windows 11 Home past its end": {data11, host("10.0.26300.8000", "Microsoft Windows 11 Home", support(security("2026-10-13")), nil),
+			map[string]judgedAs{"KB5070011": own("10.0.26300 x64 client"), "KB5070012": notReleased(product26300)},
+			product26300 + "; fixes released after its Security Support ended on 2026-10-13 are not released for this edition, which has no Extended Security Updates"},
+		"Windows 10 22H2 whose support is not stated": {data10, host("10.0.19045.6000", "Microsoft Windows 10 Pro", &osfingerprint.Support{NotStated: "not held"}, &osfingerprint.ESULicense{}),
+			map[string]judgedAs{"KB5060001": own(release10), "KB5060002": own(release10), "KB5060003": own(release10),
+				"KB5060006": own(release10), "KB5060004": own(release10), "KB5060007": own(release10), "KB5060005": own(release10)},
+			win10 + "; fixes not judged against the end of its servicing, the support of its release is not stated: not held"},
+	} {
+		records, facts := recordsOf(t, tt.data, tt.host)
+		got := map[string]judgedAs{}
+		for _, r := range records {
+			a := r.Affected[0]
+			got[r.ID] = judgedAs{Ecosystem: a.Ecosystem, ByProduct: a.ByProduct, Terms: a.Terms, Needs: a.Needs}
+		}
+		if !maps.Equal(got, tt.want) {
+			t.Errorf("%s: judged %+v, want %+v", name, got, tt.want)
+		}
+		if facts.Note != tt.note {
+			t.Errorf("%s: noted %q, want %q", name, facts.Note, tt.note)
+		}
+		if checked, err := (Guide{}).Check(asRead(tt.data), tt.host); err != nil || strings.Contains(checked.Note, "fixes") {
+			t.Errorf("%s: a check, which gives no records, noted %q, %v", name, checked.Note, err)
+		}
+	}
+}
+
+// A match states each judged fix by its status: the release's own and a
+// licensed year's fix available, an unlicensed year's needing a
+// subscription, and one after Extended Security Updates not released for the
+// host's edition.
+func TestJudgedFixesAreMatchedByTheirStatus(t *testing.T) {
+	data := gzipped(t,
+		`{"release":"10.0.19045 x64 client","product":"Windows 10 Version 22H2 for x64-based Systems","records":4,"left_ids":0,"left_builds":0}`,
+		`{"id":"CVE-2025-0001","published":"2025-09-09T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060001","build":"10.0.19045.6300"}]}`,
+		`{"id":"CVE-2025-0003","published":"2025-11-11T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060003","build":"10.0.19045.6575"}]}`,
+		`{"id":"CVE-2026-0004","published":"2026-11-10T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060004","build":"10.0.19045.7000"}]}`,
+		`{"id":"CVE-2028-0005","published":"2028-11-14T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060005","build":"10.0.19045.9000"}]}`)
+	host := testHost("10.0.19045.6000", "amd64", "Client", "Microsoft Windows 10 Pro")
+	host.Support = &osfingerprint.Support{Phases: []osfingerprint.Phase{
+		{Name: "Security Support", Of: osfingerprint.PhaseSecurity, Ends: "2025-10-14", Ended: true},
+		{Name: "Extended Security Updates", Of: osfingerprint.PhaseExtended, Ends: "2028-10-10"}}}
+	host.ESU = &osfingerprint.ESULicense{Licensed: []int{1}}
+	judged, _ := Guide{}.Systems(host)
+	m, err := vulnmatch.New(softwarelist.ManagerWindows, Guide{}.Combining(), nil, judged, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Guide{}).Records(asRead(data), host, m.Add); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, p := range m.Result().Packages {
+		for _, v := range p.Vulnerabilities {
+			got[v.ID] = v.Status
+		}
+	}
+	want := map[string]string{"CVE-2025-0001": vulnmatch.StatusFixAvailable, "CVE-2025-0003": vulnmatch.StatusFixAvailable,
+		"CVE-2026-0004": vulnmatch.StatusFixSubscription, "CVE-2028-0005": vulnmatch.StatusFixNotReleased}
+	if !maps.Equal(got, want) {
+		t.Errorf("matched %v, want %v", got, want)
+	}
 }

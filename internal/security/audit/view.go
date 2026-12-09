@@ -9,7 +9,31 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
+
+// Text is the rules as one line: the families, or the generic Linux rules
+// alone and why.
+func (r Rules) Text() string {
+	if r.Fallback != "" {
+		return "generic Linux rules alone: " + r.Fallback
+	}
+	names := make([]string, len(r.Families))
+	for i, family := range r.Families {
+		names[i] = string(family)
+	}
+	return strings.Join(names, ", ")
+}
+
+// rulesOf is the rules ctx applies, and nil on a platform whose rules are
+// not chosen by family.
+func rulesOf(ctx registry.OSContext) *Rules {
+	families := ctx.Rules()
+	if families == nil {
+		return nil
+	}
+	return &Rules{Families: families, Fallback: ctx.Fallback}
+}
 
 type (
 	// View is the serializable projection of a completed Result, filtered
@@ -20,6 +44,8 @@ type (
 		Duration           string                    `json:"duration" yaml:"duration"`
 		MinSeverity        string                    `json:"min_severity,omitempty" yaml:"min_severity,omitempty"`
 		SystemInfo         *osfingerprint.SystemView `json:"system_info,omitempty" yaml:"system_info,omitempty"`
+		SystemInfoError    string                    `json:"system_info_error,omitempty" yaml:"system_info_error,omitempty"`
+		Rules              *Rules                    `json:"rules,omitempty" yaml:"rules,omitempty"`
 		Results            []CheckView               `json:"results" yaml:"results"`
 		Summary            Summary                   `json:"summary" yaml:"summary"`
 		FindingsSuppressed int                       `json:"findings_suppressed,omitempty" yaml:"findings_suppressed,omitempty"`
@@ -36,6 +62,13 @@ type (
 		// fact, so the audit command sets it on its own report and the View
 		// of a Result never does: under all, the run states it once.
 		Operator *dataset.Operator `json:"operator,omitempty" yaml:"operator,omitempty"`
+	}
+
+	// Rules are the families whose rules the audit applied, most specific
+	// first, and, where those are the generic Linux rules alone, why.
+	Rules struct {
+		Families []registry.Distro `json:"families" yaml:"families"`
+		Fallback string            `json:"fallback,omitempty" yaml:"fallback,omitempty"`
 	}
 
 	// CheckView is the serializable projection of a single check's result.
@@ -108,6 +141,10 @@ func (r *Result) View(minSeverity string) View {
 		Summary:        r.Summary,
 		ReferenceCWEs:  r.CWEs,
 		KnownExploited: r.KnownExploited,
+		Rules:          r.Rules,
+	}
+	if r.HostInfo == nil && r.FingerprintError != nil {
+		v.SystemInfoError = r.FingerprintError.Error()
 	}
 
 	if r.HostInfo != nil {

@@ -29,6 +29,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/xmldoc"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -153,7 +154,7 @@ func (Updates) ID() string { return id }
 // AppliesTo reports whether host runs a release of Fedora, whose updates the
 // dataset holds.
 func (Updates) AppliesTo(host *osfingerprint.OSInfo) bool {
-	return host != nil && host.OS == "linux" && host.Platform == "fedora" && releasePattern.MatchString(host.PlatformVersion)
+	return host != nil && host.OS == osfingerprint.OSLinux && host.Platform == "fedora" && releasePattern.MatchString(host.PlatformVersion)
 }
 
 // Gives is what the updates give a run: the installed packages matched
@@ -169,7 +170,8 @@ func (Updates) FetchMaxBytes() int64 { return maxFetched }
 // Origin is the index of host's release's updates repository, which names
 // the updateinfo by its checksum, and then the same index in Fedora's
 // archive, where a release Fedora no longer updates is moved; the archive's
-// standing says so. It is no origin at all for a host the dataset does not
+// standing says the copy came from there, and what is stated of the support
+// of the release says when its updates ended. It is no origin at all for a host the dataset does not
 // apply to, which a fetch refuses.
 func (u Updates) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 	if !u.AppliesTo(host) {
@@ -180,7 +182,7 @@ func (u Updates) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 		URL: repository + n + index,
 		Elsewhere: []dataset.Place{{
 			URL:      archive + n + index,
-			Standing: "Fedora " + n + " is archived and receives no updates",
+			Standing: "fetched from Fedora's archive",
 		}},
 		Index:       &dataset.Index{MaxBytes: maxIndex, Locate: locate},
 		License:     license,
@@ -198,10 +200,12 @@ func (Updates) Manager() string { return softwarelist.ManagerRPM }
 // earlier one named and ship a later build.
 func (Updates) Combining() vulnrecord.Combining { return vulnrecord.AnyRange }
 
-// Systems is none yet: the running kernel is a unit of the system the
-// updates name, and it is given here by the work that matches the operating
-// system release and kernel.
-func (Updates) Systems(*osfingerprint.OSInfo) []softwarelist.SoftwareEntry { return nil }
+// Systems is none of the updates' own: the running kernel, the unit of the
+// system the updates name, is an installed package the match takes from the
+// inventory, as for every distribution.
+func (Updates) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	return nil, nil
+}
 
 // Release is the release a match of host reads, the Version that match
 // carries.
@@ -248,12 +252,12 @@ func locate(r io.Reader, at *url.URL) (dataset.Location, error) {
 // can hold, and updates that are not security updates are left out. A file
 // that is not a Fedora updateinfo, or holds no security update of the
 // release, is refused, so nothing is kept from it.
-func (u Updates) Keep(fetched io.ReaderAt, size int64, host *osfingerprint.OSInfo, _ dataset.Place, kept io.Writer) error {
+func (u Updates) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
 	release, err := u.Release(host)
 	if err != nil {
 		return err
 	}
-	z, err := zstd.NewReader(io.NewSectionReader(fetched, 0, size), zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxMemory(maxExpanded))
+	z, err := zstd.NewReader(io.NewSectionReader(fetched.Data, 0, fetched.Size), zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxMemory(maxExpanded))
 	if err != nil {
 		return err
 	}
@@ -331,17 +335,19 @@ func (u Updates) Records(data io.Reader, host *osfingerprint.OSInfo, each func(v
 // kept refuses any other update; a read of the file Fedora serves passes
 // them over, and gives keep each security update of the release as raw, the
 // bytes of the file that hold it. newest is the latest time the updates read
-// give, and given how many were read.
+// give, published the latest time one of them was issued, and given how many
+// were read.
 type reader struct {
-	dec     *xml.Decoder
-	release string
-	kept    bool
-	each    func(vulnrecord.Record) error
-	keep    func(raw []byte) error
-	raw     []byte
-	newest  time.Time
-	given   int
-	stopped error
+	dec       *xml.Decoder
+	release   string
+	kept      bool
+	each      func(vulnrecord.Record) error
+	keep      func(raw []byte) error
+	raw       []byte
+	newest    time.Time
+	published time.Time
+	given     int
+	stopped   error
 }
 
 // read reads the updateinfo from its root to its end. An error each or keep
@@ -394,14 +400,13 @@ func (r *reader) update(start xml.StartElement, from int64) error {
 	if !r.kept && (u.Release != r.release || u.Type != "security") {
 		return nil
 	}
-	rec, dated, err := u.record(r.release)
+	rec, issued, dated, err := u.record(r.release)
 	if err != nil {
 		return fmt.Errorf("update %s: %w", dataset.Printable(u.ID), err)
 	}
 	r.given++
-	if dated.After(r.newest) {
-		r.newest = dated
-	}
+	r.newest = dataset.Later(r.newest, dated)
+	r.published = dataset.Later(r.published, issued)
 	if r.keep != nil {
 		err = r.keep(r.raw[from:r.dec.InputOffset()])
 	} else if r.each != nil {
@@ -414,8 +419,8 @@ func (r *reader) update(start xml.StartElement, from int64) error {
 }
 
 // finish reads past the root's end to the end of the file and gives what the
-// release's updates say of the data: the latest time they give, and the
-// release.
+// release's updates say of the data: the latest time they give, the latest
+// one was issued, and the release.
 func (r *reader) finish() (dataset.Facts, error) {
 	if err := xmldoc.End(r.dec); err != nil {
 		return dataset.Facts{}, err
@@ -423,32 +428,29 @@ func (r *reader) finish() (dataset.Facts, error) {
 	if r.given == 0 {
 		return dataset.Facts{}, fmt.Errorf("the updateinfo holds no security update of %s", r.release)
 	}
-	return dataset.Facts{Date: r.newest, Version: r.release}, nil
+	return dataset.Facts{Date: r.newest, NewestPublished: r.published, Version: r.release}, nil
 }
 
-// record is the security update of release as matching reads it, and the
-// latest time it gives. Its CVEs are those its references' titles name, each
+// record is the security update of release as matching reads it, when it
+// was issued, and the latest time it gives. Its CVEs are those its references' titles name, each
 // once; an update naming none is matched by its identifier. Each binary
 // package it ships is affected before the build it ships; its source package
 // is not installed and is left out. An update of another release, or one
 // that is not a security update, is refused.
-func (u update) record(release string) (*vulnrecord.Record, time.Time, error) {
+func (u update) record(release string) (*vulnrecord.Record, time.Time, time.Time, error) {
 	switch {
 	case !updatePattern.MatchString(u.ID):
-		return nil, time.Time{}, errors.New("its identifier is not an update's")
+		return nil, time.Time{}, time.Time{}, errors.New("its identifier is not an update's")
 	case u.Release != release:
-		return nil, time.Time{}, fmt.Errorf("it is an update of %s, not %s", dataset.Printable(u.Release), release)
+		return nil, time.Time{}, time.Time{}, fmt.Errorf("it is an update of %s, not %s", dataset.Printable(u.Release), release)
 	case u.Type != "security":
-		return nil, time.Time{}, fmt.Errorf("it is a %s update, not a security update", dataset.Printable(u.Type))
+		return nil, time.Time{}, time.Time{}, fmt.Errorf("it is a %s update, not a security update", dataset.Printable(u.Type))
 	}
 	issued, updated, err := u.times()
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, time.Time{}, err
 	}
-	latest := issued
-	if updated.After(latest) {
-		latest = updated
-	}
+	latest := dataset.Later(issued, updated)
 	r := vulnrecord.Record{
 		ID:              u.ID,
 		Vulnerabilities: u.cves(),
@@ -458,14 +460,14 @@ func (u update) record(release string) (*vulnrecord.Record, time.Time, error) {
 	}
 	if u.Severity != "None" && u.Severity != "" {
 		if err := dataset.CheckText("its severity", u.Severity); err != nil {
-			return nil, time.Time{}, err
+			return nil, time.Time{}, time.Time{}, err
 		}
 		r.Rating = u.Severity
 	}
 	if r.Affected, err = u.affected(); err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, time.Time{}, err
 	}
-	return &r, latest, nil
+	return &r, issued, latest, nil
 }
 
 // times are when the update was issued, which it must state, and last

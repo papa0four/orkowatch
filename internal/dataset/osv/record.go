@@ -3,6 +3,7 @@
 package osv
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,16 +28,24 @@ var boundOf = map[string]vulnrecord.Kind{
 }
 
 // matching is r as the matcher reads it, each event of its ranges the bound
-// it names, and each package's ecosystem a product of the release where
-// byProduct says its ecosystems are. A kept record's ranges hold those four
-// events alone, each naming one version, as validRange holds them.
-func (r Record) matching(byProduct bool) vulnrecord.Record {
+// it names, each package named as the unit rel's records judge where they
+// judge one, and each package's ecosystem what rel says it is: a product of
+// the release or not, and the terms its fixes are published under, with the
+// word it is marked with named with who marked it. A kept record's ranges
+// hold those four events alone, each naming one version, as validRange holds
+// them.
+func (r Record) matching(rel release) vulnrecord.Record {
 	m := vulnrecord.Record{ID: r.ID, Vulnerabilities: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating}
 	for _, s := range r.Severity {
 		m.Scores = append(m.Scores, vulnrecord.Score{Type: s.Type, Score: s.Score})
 	}
 	for _, a := range r.Affected {
-		affected := vulnrecord.Affected{Package: a.Package, Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source, ByProduct: byProduct}
+		byProduct, terms := rel.productOf(a.Ecosystem)
+		affected := vulnrecord.Affected{Package: cmp.Or(rel.unit, a.Package), Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source,
+			ByProduct: byProduct, Terms: terms, Needs: a.Availability}
+		if a.Marked != "" {
+			affected.MarkedBy = rel.marking.By
+		}
 		for _, events := range a.Ranges {
 			var bounds []vulnrecord.Bound
 			for _, e := range events {
@@ -70,7 +79,8 @@ type record struct {
 	References []reference `json:"references"`
 }
 
-// affected is one package a record names, in one ecosystem.
+// affected is one package a record names, in one ecosystem, with every
+// version of it there the record lists as affected.
 type affected struct {
 	Package struct {
 		Name      string `json:"name"`
@@ -80,6 +90,7 @@ type affected struct {
 		Type   string  `json:"type"`
 		Events []Event `json:"events"`
 	} `json:"ranges"`
+	Versions []string        `json:"versions"`
 	Specific json.RawMessage `json:"ecosystem_specific"`
 }
 
@@ -117,15 +128,17 @@ type Record struct {
 
 // Affected is a package of the release a kept record affects, the ranges of
 // its versions that are affected, the word its distribution marks it with,
-// where it is one kept, and whether it names a source package, each
-// installed package built from it affected, where a record that lists
-// binaries lists none.
+// where it is one kept, whether it names a source package, each installed
+// package built from it affected, where a record that lists binaries lists
+// none, and, in an ecosystem whose fixes the release's repositories do not
+// carry, what its record states a fix there needs.
 type Affected struct {
-	Package   string    `json:"package"`
-	Ecosystem string    `json:"ecosystem"`
-	Ranges    [][]Event `json:"ranges"`
-	Marked    string    `json:"marked,omitempty"`
-	Source    bool      `json:"source,omitempty"`
+	Package      string    `json:"package"`
+	Ecosystem    string    `json:"ecosystem"`
+	Ranges       [][]Event `json:"ranges"`
+	Marked       string    `json:"marked,omitempty"`
+	Source       bool      `json:"source,omitempty"`
+	Availability string    `json:"availability,omitempty"`
 }
 
 // keptFor returns what is kept of r for rel, and nil when r affects nothing
@@ -134,6 +147,9 @@ type Affected struct {
 // and one Ubuntu record of 2026-11-24 carried one beside a CVSS score. What
 // is kept is held to the form valid judges.
 func (r record) keptFor(rel release, seen map[string]bool) (*Record, error) {
+	if rel.leaves != "" && strings.HasPrefix(r.ID, rel.leaves) {
+		return nil, nil
+	}
 	affected, err := r.affectedIn(rel, seen)
 	if err != nil || len(affected) == 0 {
 		return nil, err
@@ -150,8 +166,9 @@ func (r record) keptFor(rel release, seen map[string]bool) (*Record, error) {
 	return &k, nil
 }
 
-// affectedIn returns the packages r affects in rel, noting in seen, up to a
-// bound, every ecosystem r names. A range of rel's that is not in the
+// affectedIn returns the packages r affects in rel, the one package rel
+// keeps alone where it keeps one, noting in seen, up to a bound, every
+// ecosystem r names. A range of rel's that is not in the
 // distribution's own order refuses r.
 func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error) {
 	var affected []Affected
@@ -160,7 +177,7 @@ func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error
 		if len(seen) < maxEcosystemsSeen {
 			seen[eco] = true
 		}
-		if !rel.accepts(eco) {
+		if !rel.accepts(eco) || (rel.only != "" && a.Package.Name != rel.only) {
 			continue
 		}
 		if rel.binaries {
@@ -173,20 +190,36 @@ func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error
 			}
 			continue
 		}
-		marked, err := markedOf(a.Specific, rel.marks)
+		ka, err := keptAs(a, rel, eco)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", dataset.Printable(a.Package.Name), err)
-		}
-		ka := Affected{Package: a.Package.Name, Ecosystem: eco, Marked: marked}
-		for _, rg := range a.Ranges {
-			if rg.Type != rangeEcosystem {
-				return nil, fmt.Errorf("a range of %s is of type %q, not %s", dataset.Printable(a.Package.Name), dataset.Printable(rg.Type), rangeEcosystem)
-			}
-			ka.Ranges = append(ka.Ranges, rg.Events)
+			return nil, err
 		}
 		affected = append(affected, ka)
 	}
 	return affected, nil
+}
+
+// keptAs is a, a package of a record of rel in eco whose record names it
+// alone, as it is kept: with the word its distribution marks it with, what
+// its record states a fix there needs, and its ranges, each of which must be
+// in the distribution's own order.
+func keptAs(a affected, rel release, eco string) (Affected, error) {
+	marked, err := markedOf(a.Specific, rel.marking)
+	if err != nil {
+		return Affected{}, fmt.Errorf("%s: %w", dataset.Printable(a.Package.Name), err)
+	}
+	availability, err := availabilityOf(a.Specific, rel, eco)
+	if err != nil {
+		return Affected{}, fmt.Errorf("%s: %w", dataset.Printable(a.Package.Name), err)
+	}
+	ka := Affected{Package: a.Package.Name, Ecosystem: eco, Marked: marked, Availability: availability}
+	for _, rg := range a.Ranges {
+		if rg.Type != rangeEcosystem {
+			return Affected{}, fmt.Errorf("a range of %s is of type %q, not %s", dataset.Printable(a.Package.Name), dataset.Printable(rg.Type), rangeEcosystem)
+		}
+		ka.Ranges = append(ka.Ranges, rg.Events)
+	}
+	return ka, nil
 }
 
 // binariesOf is each binary package a lists in its ecosystem-specific
@@ -246,11 +279,12 @@ func withBinaries(affected, binaries []Affected) ([]Affected, error) {
 	return affected, nil
 }
 
-// markedOf is the word of marks an affected package's ecosystem-specific
-// part states as its urgency, or none. A distribution that keeps no marks
-// has the part left unread, so its form refuses nothing of theirs.
-func markedOf(specific json.RawMessage, marks map[string]string) (string, error) {
-	if len(marks) == 0 || len(specific) == 0 {
+// markedOf is the word marking keeps that an affected package's
+// ecosystem-specific part states as its urgency, or none. A distribution
+// that keeps no words has the part left unread, so its form refuses nothing
+// of theirs.
+func markedOf(specific json.RawMessage, marking *dataset.Marking) (string, error) {
+	if marking == nil || len(specific) == 0 {
 		return "", nil
 	}
 	var part struct {
@@ -259,10 +293,27 @@ func markedOf(specific json.RawMessage, marks map[string]string) (string, error)
 	if err := json.Unmarshal(specific, &part); err != nil {
 		return "", fmt.Errorf("its ecosystem_specific part does not state an urgency as text: %w", err)
 	}
-	if _, kept := marks[part.Urgency]; kept {
+	if marking.Kept(part.Urgency) {
 		return part.Urgency, nil
 	}
 	return "", nil
+}
+
+// availabilityOf is what an affected package's ecosystem-specific part states
+// a fix in eco needs, as Ubuntu states "Available with Ubuntu Pro", where
+// rel's repositories do not carry eco's fixes, or none. A part of a release
+// that carries them is left unread, so its form refuses nothing.
+func availabilityOf(specific json.RawMessage, rel release, eco string) (string, error) {
+	if _, terms := rel.productOf(eco); terms == vulnrecord.Carried || len(specific) == 0 {
+		return "", nil
+	}
+	var part struct {
+		Availability string `json:"availability"`
+	}
+	if err := json.Unmarshal(specific, &part); err != nil {
+		return "", fmt.Errorf("its ecosystem_specific part does not state an availability as text: %w", err)
+	}
+	return part.Availability, nil
 }
 
 // cves lists the CVEs r names, in its identifier, its upstream, and its
@@ -297,25 +348,38 @@ func (r record) rating() string {
 	return ""
 }
 
-// advisory is the address of r's first advisory, or none.
+// advisory is the address of the first advisory r lists at an HTTPS address
+// of a host, which a report may state: a record may list one at another
+// address before it, as the Linux kernel's records list Xen's. A record that
+// lists advisories and none at such an address gives its first, which valid
+// refuses, and one that lists none gives none.
 func (r record) advisory() string {
+	first := ""
 	for _, ref := range r.References {
-		if ref.Type == "ADVISORY" {
+		if ref.Type != "ADVISORY" {
+			continue
+		}
+		if validAdvisory(ref.URL) == nil {
 			return ref.URL
 		}
+		first = cmp.Or(first, ref.URL)
 	}
-	return ""
+	return first
 }
+
+// errMisnamed is a record whose identifier is not one a record may have.
+var errMisnamed = errors.New("is not a record's identifier")
 
 // valid refuses k unless it is in the form the OSV schema gives a record, for
 // rel: an identifier, the times it was modified and published, CVEs written
 // as CVEs are, an HTTPS advisory, scores of text, and at least one package of
 // rel, each with ranges that open with an introduced event and do not hold
-// both a fixed and a last affected event.
+// both a fixed and a last affected event; and not one of the records rel's
+// data holds that are not kept.
 func (k Record) valid(rel release) error {
 	switch {
 	case !identifier.MatchString(k.ID):
-		return fmt.Errorf("%q is not a record's identifier", dataset.Printable(k.ID))
+		return fmt.Errorf("%q %w", dataset.Printable(k.ID), errMisnamed)
 	case !validTime(k.Modified):
 		return fmt.Errorf("the time it was modified, %q, is not an RFC 3339 time", dataset.Printable(k.Modified))
 	case k.Published != "" && !validTime(k.Published):
@@ -324,6 +388,8 @@ func (k Record) valid(rel release) error {
 		return errors.New("its CVEs are not listed once each, in order")
 	case len(k.Affected) == 0:
 		return errors.New("it affects no package")
+	case rel.leaves != "" && strings.HasPrefix(k.ID, rel.leaves):
+		return fmt.Errorf("it is a record %s's data holds that is not kept", rel.name)
 	}
 	for _, cve := range k.CVEs {
 		if !dataset.ValidCVE(cve) {
@@ -352,10 +418,12 @@ func (k Record) valid(rel release) error {
 	return nil
 }
 
-// valid refuses a package that is not named, is not of rel, is marked with a
+// valid refuses a package that is not named, is not of rel, is not the one
+// package rel keeps alone, is marked with a
 // word rel's records are not kept with, is kept as a source package where
-// rel's records list no binaries, or has a range that is not in the schema's
-// form.
+// rel's records list no binaries, states what a fix needs in an ecosystem
+// whose fixes rel carries or as anything but text, or has a range that is not
+// in the schema's form.
 func (a Affected) valid(rel release) error {
 	if err := dataset.CheckText("a package's name", a.Package); err != nil {
 		return err
@@ -363,11 +431,22 @@ func (a Affected) valid(rel release) error {
 	if !rel.accepts(a.Ecosystem) {
 		return fmt.Errorf("%s is in %s, not %s", dataset.Printable(a.Package), dataset.Printable(a.Ecosystem), rel.name)
 	}
-	if _, kept := rel.marks[a.Marked]; a.Marked != "" && !kept {
+	if rel.only != "" && a.Package != rel.only {
+		return fmt.Errorf("%s is kept where the records are of %s alone", dataset.Printable(a.Package), dataset.Printable(rel.only))
+	}
+	if a.Marked != "" && !rel.marking.Kept(a.Marked) {
 		return fmt.Errorf("%s is marked %q, which is not a word %s's records are kept with", dataset.Printable(a.Package), dataset.Printable(a.Marked), rel.name)
 	}
 	if a.Source && !rel.binaries {
 		return fmt.Errorf("%s is kept as a source package, which only a release whose records list binaries keeps", dataset.Printable(a.Package))
+	}
+	if a.Availability != "" {
+		if _, terms := rel.productOf(a.Ecosystem); terms == vulnrecord.Carried {
+			return fmt.Errorf("%s is kept with what a fix needs in %s, whose fixes the release carries", dataset.Printable(a.Package), dataset.Printable(a.Ecosystem))
+		}
+		if err := dataset.CheckText("what a fix needs", a.Availability); err != nil {
+			return err
+		}
 	}
 	if len(a.Ranges) == 0 {
 		return fmt.Errorf("%s has no range of versions", dataset.Printable(a.Package))

@@ -24,52 +24,77 @@ import (
 // streams name one package, and do not say which stream each fix is for.
 var moduleMarks = []string{".module_el", ".module+el"}
 
-// versionOrders are the version orders of the managers whose packages the
-// records of distributions, and FreeBSD's VuXML, name, and of the Windows
-// builds Microsoft's records name.
-var versionOrders = map[string]pkgversion.Compare{
-	softwarelist.ManagerDpkg:    pkgversion.Dpkg,
-	softwarelist.ManagerRPM:     pkgversion.RPM,
-	softwarelist.ManagerAPK:     pkgversion.APK,
-	softwarelist.ManagerPkg:     pkgversion.Pkg,
-	softwarelist.ManagerWindows: pkgversion.Windows,
-}
-
-// Matcher matches one manager's installed packages against records given one
-// at a time, so the records are never held together.
+// Matcher matches one manager's installed packages, and the units of the
+// host's system, against records given one at a time, so the records are
+// never held together. A unit of the system may be of another manager than
+// the packages, as a kernel no package installs is, and is then ordered as
+// its own manager orders versions and judged by that manager's records alone.
 type Matcher struct {
 	manager   string
-	compare   pkgversion.Compare
 	combining vulnrecord.Combining
 	installed map[string][]*unit
 	bySource  map[string][]*unit
 	pairs     map[pairKey]*pair
+
+	// running is the release of the kernel the host runs, as uname -r names
+	// it, empty when the match judges no kernel.
+	running string
 }
+
+// noRecord is why a unit of the host's system no record names was not judged.
+const noRecord = "no record names it"
 
 // unit is a package as the records name it, at one installed version: the
 // source package on dpkg and apk, whose records name sources, and the binary
 // package on rpm, whose records name binaries. A unit of the host's system is
-// held apart from a package of the same name and version.
+// held apart from a package of the same name and version. A unit is of the
+// manager whose records name it, and its versions are ordered as that manager
+// orders them.
 type unit struct {
+	manager  string
+	compare  pkgversion.Compare
 	name     string
 	version  string
 	binaries []string
 	covered  bool
 	system   bool
+
+	// kernel is the release, as uname -r names it, of the Linux kernel an
+	// entry of the unit installs.
+	kernel string
+}
+
+// asSystem is u as a view lists a unit of the host's system: not judged when
+// no record names it, the running kernel when it installs the kernel the
+// host runs, and with the order its versions were compared in when that is
+// not the packages'.
+func (m *Matcher) asSystem(u *unit) System {
+	s := System{Name: u.name, Installed: u.version, Kernel: u.kernel, Running: u.kernel != "" && u.kernel == m.running}
+	if u.manager != m.manager {
+		s.Order = u.manager
+	}
+	if !u.covered {
+		s.NotJudged = noRecord
+	}
+	return s
 }
 
 // pairKey is one vulnerability and one installed unit.
 type pairKey struct {
 	id      string
+	manager string
 	name    string
 	version string
 	system  bool
 }
 
-// pair is what every record naming one vulnerability and one unit said.
+// pair is what every record naming one vulnerability and one unit said, its
+// fixed versions held by the terms each is published under, combined as the
+// source of its records states.
 type pair struct {
+	combining  vulnrecord.Combining
 	judgments  []judgment
-	fixes      []string
+	fixes      map[vulnrecord.Terms][]string
 	records    []string
 	advisories []Advisory
 	severity   []vulnrecord.Score
@@ -81,71 +106,79 @@ type pair struct {
 // and of the units of the host's system in systems, whose records of one
 // vulnerability combine as combining states. A system unit is judged as a
 // package is and kept apart from the packages, so the system is never counted
-// as one of them. A manager whose version order is not known cannot be
-// matched, and a system unit of another manager is refused, since its version
-// cannot be ordered.
-func New(manager string, combining vulnrecord.Combining, entries, systems []softwarelist.SoftwareEntry) (*Matcher, error) {
-	compare, ok := versionOrders[manager]
+// as one of them; an installed package named as a system unit at its version,
+// as Ubuntu's kernel modules are named as the kernel built from their source,
+// is part of that unit, so the two are not judged twice. Every kernel a
+// package installs is a system unit, and running is the release of the one
+// the host runs, empty when systems holds no kernel. A manager whose version
+// order is not known cannot be matched, and a system unit of such a manager
+// is refused, since its version cannot be ordered; one of a manager other
+// than the packages' is held in its own order.
+func New(manager string, combining vulnrecord.Combining, entries, systems []softwarelist.SoftwareEntry, running string) (*Matcher, error) {
+	compare, ok := pkgversion.For(manager)
 	if !ok {
 		return nil, fmt.Errorf("no version order is known for packages of %q", manager)
 	}
-	m := &Matcher{manager: manager, compare: compare, combining: combining, installed: map[string][]*unit{}, bySource: map[string][]*unit{}, pairs: map[pairKey]*pair{}}
+	m := &Matcher{manager: manager, combining: combining, installed: map[string][]*unit{}, bySource: map[string][]*unit{}, pairs: map[pairKey]*pair{}, running: running}
+	for _, e := range systems {
+		own, ok := pkgversion.For(e.Manager)
+		if !ok {
+			return nil, fmt.Errorf("no version order is known for the system unit %q, of %q", e.Name, e.Manager)
+		}
+		m.include(e, true, own)
+	}
 	for _, e := range entries {
 		if e.Manager == manager {
-			m.include(e, false)
+			m.include(e, false, compare)
 		}
-	}
-	for _, e := range systems {
-		if e.Manager != manager {
-			return nil, fmt.Errorf("the system unit %q is of %q, not %q", e.Name, e.Manager, manager)
-		}
-		m.include(e, true)
 	}
 	return m, nil
 }
 
 // include adds e to the unit it is named as: a unit of the host's system when
-// system is set, an installed package otherwise. A system unit names no
-// installed packages built from it.
-func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool) {
-	name, version := Named(e)
-	at := slices.IndexFunc(m.installed[name], func(u *unit) bool { return u.version == version && u.system == system })
+// system is set or a system unit of e's name and version is held, an
+// installed package otherwise. A unit names the installed packages that are
+// part of it, so a system unit that is no installed package, as Windows at
+// its build, names none. The unit is of e's manager, whose order compare is.
+func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool, compare pkgversion.Compare) {
+	name, version := e.Named()
+	at := slices.IndexFunc(m.installed[name], func(u *unit) bool {
+		return u.manager == e.Manager && u.version == version && (u.system || !system)
+	})
 	if at < 0 {
-		m.installed[name] = append(m.installed[name], &unit{name: name, version: version, system: system})
+		m.installed[name] = append(m.installed[name], &unit{manager: e.Manager, compare: compare, name: name, version: version, system: system})
 		at = len(m.installed[name]) - 1
 	}
 	u := m.installed[name][at]
 	if !system && !slices.Contains(u.binaries, e.Name) {
 		u.binaries = append(u.binaries, e.Name)
 	}
+	if e.Kernel != "" {
+		u.kernel = e.Kernel
+	}
 	if e.Source != "" && !slices.Contains(m.bySource[e.Source], u) {
 		m.bySource[e.Source] = append(m.bySource[e.Source], u)
 	}
 }
 
-// Named is the name and version of entry as its manager's records name it:
-// the source package and its version where the manager states them, the
-// entry's own otherwise. rpm's records name binary packages, and its entries
-// state no source version; VuXML names pkg's packages by their package name,
-// where pkg's entries state their port's origin as the source.
-func Named(e softwarelist.SoftwareEntry) (string, string) {
-	if e.Manager == softwarelist.ManagerRPM || e.Manager == softwarelist.ManagerPkg {
-		return e.Name, e.Version
-	}
-	name, version := e.Name, e.Version
-	if e.Source != "" {
-		name = e.Source
-	}
-	if e.SourceVersion != "" {
-		version = e.SourceVersion
-	}
-	return name, version
+// Add judges one record of the matcher's own manager against the installed
+// packages it names: those of the name, or for a package named as a source,
+// each installed package built from it.
+func (m *Matcher) Add(r vulnrecord.Record) error {
+	return m.add(m.manager, m.combining, r)
 }
 
-// Add judges one record against the installed packages it names: those of
-// the name, or for a package named as a source, each installed package built
-// from it.
-func (m *Matcher) Add(r vulnrecord.Record) error {
+// From is Add for the records of a source of manager's packages, which
+// combine as combining states: each is judged against the units of that
+// manager alone, so a record never judges a unit of another manager that
+// has its package's name.
+func (m *Matcher) From(manager string, combining vulnrecord.Combining) func(vulnrecord.Record) error {
+	return func(r vulnrecord.Record) error { return m.add(manager, combining, r) }
+}
+
+// add judges r, a record of a source of manager's packages whose records
+// combine as combining states, against the units of manager it names.
+func (m *Matcher) add(manager string, combining vulnrecord.Combining, r vulnrecord.Record) error {
 	ids := r.Vulnerabilities
 	if len(ids) == 0 {
 		ids = []string{r.ID}
@@ -156,11 +189,14 @@ func (m *Matcher) Add(r vulnrecord.Record) error {
 			units = m.bySource[a.Package]
 		}
 		for _, u := range units {
+			if u.manager != manager {
+				continue
+			}
 			u.covered = true
-			j, err := judge(u.version, a.Ranges, m.compare)
-			j.claim = r.Claim
+			j, err := judge(u.version, a.Ranges, u.compare)
+			j.claim, j.terms = r.Claim, a.Terms
 			for _, id := range ids {
-				m.pair(pairKey{id: id, name: u.name, version: u.version, system: u.system}).note(r, a, j, err)
+				m.pair(pairKey{id: id, manager: u.manager, name: u.name, version: u.version, system: u.system}, combining).note(r, a, j, err)
 			}
 		}
 	}
@@ -174,18 +210,23 @@ func (m *Matcher) Add(r vulnrecord.Record) error {
 func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err error) {
 	if !slices.Contains(p.records, r.ID) {
 		p.records = append(p.records, r.ID)
-		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: severityOf(r.Scores, ratingOf(r))})
+		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: severityOf(r.Scores, ratingOf(r)), References: r.References})
 	}
 	own := &p.advisories[slices.Index(p.records, r.ID)]
-	own.Marked = cmp.Or(own.Marked, a.Marked)
+	if own.Marked == "" {
+		own.Marked, own.MarkedBy = a.Marked, a.MarkedBy
+	}
 	if err != nil {
 		p.err = cmp.Or(p.err, err.Error())
 		return
 	}
 	fixes := fixedIn(a.Ranges)
 	own.Fixed = appendNew(own.Fixed, fixes...)
-	if a.ByProduct && len(fixes) > 0 {
-		own.addProduct(a.Ecosystem, fixes)
+	if len(fixes) > 0 {
+		own.addProduct(a.Ecosystem, fixes, needsOf(a))
+		if !a.ByProduct {
+			own.releaseOwn = appendNew(own.releaseOwn, a.Ecosystem)
+		}
 	}
 	for _, s := range r.Scores {
 		if !slices.Contains(own.Scores, s) {
@@ -193,7 +234,10 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 		}
 	}
 	p.judgments = append(p.judgments, j)
-	p.fixes = appendNew(p.fixes, fixes...)
+	if p.fixes == nil {
+		p.fixes = map[vulnrecord.Terms][]string{}
+	}
+	p.fixes[a.Terms] = appendNew(p.fixes[a.Terms], fixes...)
 	if r.Rating != "" {
 		p.ratings = appendNew(p.ratings, r.Rating)
 	}
@@ -204,14 +248,75 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 	}
 }
 
-// addProduct notes fixed as published for product, each version once.
-func (a *Advisory) addProduct(product string, fixed []string) {
+// addProduct notes fixed as published for product, each version once, with
+// what a fix there needs.
+func (a *Advisory) addProduct(product string, fixed []string, needs string) {
 	at := slices.IndexFunc(a.Products, func(p ProductFix) bool { return p.Product == product })
 	if at < 0 {
-		a.Products = append(a.Products, ProductFix{Product: product})
+		a.Products = append(a.Products, ProductFix{Product: product, Needs: needs})
 		at = len(a.Products) - 1
 	}
 	a.Products[at].Fixed = appendNew(a.Products[at].Fixed, fixed...)
+}
+
+// shown is advisories as every view shows them: each with the release's own
+// streams it was noted with kept only for the versions a product of the
+// release publishes as well, in that record or another of the same
+// vulnerability, so a fix the release carries is named with the release
+// beside the product that also publishes it, whichever record names each, and
+// a fix no product publishes names neither.
+func shown(advisories []Advisory) []Advisory {
+	var named []string
+	for _, a := range advisories {
+		for _, p := range a.Products {
+			if !slices.Contains(a.releaseOwn, p.Product) {
+				named = appendNew(named, p.Fixed...)
+			}
+		}
+	}
+	out := make([]Advisory, len(advisories))
+	for i, a := range advisories {
+		out[i] = a
+		out[i].releaseOwn = nil
+		if len(a.releaseOwn) == 0 {
+			continue
+		}
+		out[i].Products = nil
+		for _, p := range a.Products {
+			if slices.Contains(a.releaseOwn, p.Product) {
+				p.Fixed = slices.DeleteFunc(slices.Clone(p.Fixed), func(v string) bool { return !slices.Contains(named, v) })
+			}
+			if len(p.Fixed) > 0 {
+				out[i].Products = append(out[i].Products, p)
+			}
+		}
+	}
+	return out
+}
+
+// The needs of a fix whose source gives no words of its own on its terms.
+const (
+	needsSubscription = "a subscription"
+	needsUnstated     = "terms not stated by its vendor"
+	needsUpstream     = "upstream"
+	needsNotReleased  = "not released for this edition"
+)
+
+// needsOf is what a fix published for a's product needs, as a view states
+// it: nothing where the release's repositories carry it, and otherwise the
+// source's own words where it gives them.
+func needsOf(a vulnrecord.Affected) string {
+	switch a.Terms {
+	case vulnrecord.Carried:
+		return ""
+	case vulnrecord.Unstated:
+		return needsUnstated
+	case vulnrecord.Upstream:
+		return needsUpstream
+	case vulnrecord.NotReleased:
+		return needsNotReleased
+	}
+	return cmp.Or(a.Needs, needsSubscription)
 }
 
 // ratingOf is r's rating as severityOf reads ratings, or none.
@@ -222,11 +327,26 @@ func ratingOf(r vulnrecord.Record) []string {
 	return []string{r.Rating}
 }
 
-// pair returns the pair of key, made when it is new.
-func (m *Matcher) pair(key pairKey) *pair {
+// decidingFixes are p's fixed versions of the first terms fixStatuses names
+// that any record gives one under, those decide fixes a version at: a module
+// build is judged by them alone, since a fix published for another product,
+// as a support stream, says which product it is for, where several of one
+// terms do not say which module stream each is for.
+func (p *pair) decidingFixes() []string {
+	for _, f := range fixStatuses {
+		if fixes := p.fixes[f.terms]; len(fixes) > 0 {
+			return fixes
+		}
+	}
+	return nil
+}
+
+// pair returns the pair of key, made when it is new, its records combining
+// as combining states.
+func (m *Matcher) pair(key pairKey, combining vulnrecord.Combining) *pair {
 	p, ok := m.pairs[key]
 	if !ok {
-		p = &pair{}
+		p = &pair{combining: combining}
 		m.pairs[key] = p
 	}
 	return p
@@ -245,7 +365,7 @@ func (m *Matcher) Result() View {
 	for _, units := range m.installed {
 		for _, u := range units {
 			if u.system {
-				v.Systems = append(v.Systems, System{Name: u.name, Installed: u.version})
+				v.Systems = append(v.Systems, m.asSystem(u))
 				continue
 			}
 			v.Installed++
@@ -259,9 +379,9 @@ func (m *Matcher) Result() View {
 		switch {
 		case p.err != "":
 			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system, Reason: "the versions cannot be compared: " + p.err})
-		case isModuleBuild(key.version) && len(p.fixes) > 1:
+		case isModuleBuild(key.version) && len(p.decidingFixes()) > 1:
 			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system,
-				Reason: fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(p.fixes))})
+				Reason: fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(p.decidingFixes()))})
 		default:
 			found, ok, err := m.decide(key, p)
 			switch {
@@ -276,6 +396,7 @@ func (m *Matcher) Result() View {
 		slices.SortFunc(pkg.Vulnerabilities, vulnerabilityOrder)
 		v.Packages = append(v.Packages, *pkg)
 	}
+	m.markNewer(&v, affected)
 	slices.SortFunc(v.Packages, func(a, b PackageMatches) int {
 		return cmp.Or(systemFirst(a.System, b.System), strings.Compare(a.Package, b.Package), strings.Compare(a.Installed, b.Installed))
 	})
@@ -289,9 +410,30 @@ func (m *Matcher) Result() View {
 	return v
 }
 
-// statusOrder puts the vulnerabilities with a fix available ahead of the
-// unfixed.
-var statusOrder = map[string]string{StatusFixAvailable: "0", StatusUnfixed: "1", StatusTracked: "2", StatusUnversioned: "3"}
+// statusOrder puts the vulnerabilities with a fix ahead of the unfixed, a fix
+// the release carries first.
+var statusOrder = map[string]string{
+	StatusFixAvailable: "0", StatusFixSubscription: "1", StatusFixUnstated: "2", StatusFixUpstream: "3", StatusFixNotReleased: "4",
+	StatusUnfixed: "5", StatusTracked: "6", StatusUnversioned: "7",
+}
+
+// fixStatuses are the statuses of a vulnerability with a fix above its
+// installed version, by the terms of that fix, in the order decide prefers
+// them: one the release's repositories carry, then one a stated
+// subscription gives, which says how to get it, then one whose terms are not
+// stated, then one published upstream, which reaches the host with no more
+// than an update once its builder ships it, then one not released for the
+// host's edition, which it cannot get at all.
+var fixStatuses = []struct {
+	terms  vulnrecord.Terms
+	status string
+}{
+	{vulnrecord.Carried, StatusFixAvailable},
+	{vulnrecord.Subscription, StatusFixSubscription},
+	{vulnrecord.Unstated, StatusFixUnstated},
+	{vulnrecord.Upstream, StatusFixUpstream},
+	{vulnrecord.NotReleased, StatusFixNotReleased},
+}
 
 // claimStatus is the status of a vulnerability that only records making
 // each claim name: a fix named without a version outranks a tracking bug,
@@ -328,6 +470,7 @@ func vulnerabilityOrder(a, b Vulnerability) int {
 // unitKey is an installed package as the records name it, at one version, or
 // a unit of the host's system.
 type unitKey struct {
+	manager string
 	name    string
 	version string
 	system  bool
@@ -336,7 +479,7 @@ type unitKey struct {
 // packageOf returns the affected package of key in affected, made with the
 // binaries built from it when it is new.
 func (m *Matcher) packageOf(affected map[unitKey]*PackageMatches, key pairKey) *PackageMatches {
-	k := unitKey{name: key.name, version: key.version, system: key.system}
+	k := unitKey{manager: key.manager, name: key.name, version: key.version, system: key.system}
 	pkg, ok := affected[k]
 	if !ok {
 		pkg = &PackageMatches{Package: key.name, Installed: key.version, System: key.system}
@@ -348,17 +491,87 @@ func (m *Matcher) packageOf(affected map[unitKey]*PackageMatches, key pairKey) *
 	return pkg
 }
 
+// markNewer sets on the running kernel among v's units of the system the
+// kernel installed above it, from affected, each unit's vulnerabilities.
+func (m *Matcher) markNewer(v *View, affected map[unitKey]*PackageMatches) {
+	for i, s := range v.Systems {
+		if u := m.unit(pairKey{manager: cmp.Or(s.Order, m.manager), name: s.Name, version: s.Installed, system: true}); u != nil && s.Running {
+			v.Systems[i].Newer = m.newerKernel(u, affected, v.NotMatched)
+		}
+	}
+}
+
+// newestAbove is the newest kernel installed under u's name, u itself when
+// none is above it. A kernel whose version cannot be ordered against the
+// newest found is passed over.
+func (m *Matcher) newestAbove(u *unit) *unit {
+	kernels := map[string]*unit{}
+	var versions []string
+	for _, c := range m.installed[u.name] {
+		if c.manager == u.manager && c.system && c.kernel != "" {
+			kernels[c.version] = c
+			versions = append(versions, c.version)
+		}
+	}
+	if newest, ok := kernels[pkgversion.Newest(u.compare, u.version, versions)]; ok {
+		return newest
+	}
+	return u
+}
+
+// idsOf is the identifiers of pkg's vulnerabilities, none when pkg is nil.
+func idsOf(pkg *PackageMatches) map[string]bool {
+	ids := map[string]bool{}
+	if pkg != nil {
+		for _, found := range pkg.Vulnerabilities {
+			ids[found.ID] = true
+		}
+	}
+	return ids
+}
+
+// newerKernel is the newest kernel installed beside u, the running kernel,
+// under its name and above its version in the manager's order, with the
+// vulnerabilities of u that kernel does not have, in the order u lists them;
+// or nil when none is installed above it. A kernel whose version cannot be
+// ordered against u's is passed over, since it cannot be said to be newer,
+// and a vulnerability whose pair with the newer kernel was not matched is not
+// counted as fixed, since what it is there is not known.
+func (m *Matcher) newerKernel(u *unit, affected map[unitKey]*PackageMatches, notMatched []NotMatched) *NewerKernel {
+	newest := m.newestAbove(u)
+	if newest == u {
+		return nil
+	}
+	has := idsOf(affected[unitKey{manager: newest.manager, name: newest.name, version: newest.version, system: true}])
+	for _, n := range notMatched {
+		if n.System && n.Package == newest.name && n.Installed == newest.version {
+			has[n.ID] = true
+		}
+	}
+	fixed := []string{}
+	if pkg := affected[unitKey{manager: u.manager, name: u.name, version: u.version, system: true}]; pkg != nil {
+		for _, found := range pkg.Vulnerabilities {
+			if !has[found.ID] {
+				fixed = append(fixed, found.ID)
+			}
+		}
+	}
+	return &NewerKernel{Installed: newest.version, Fixed: fixed}
+}
+
 // decide is the vulnerability the judgments of one pair make, if they make
-// one, combined as the matcher's source states: under FixClears a record that
+// one, combined as the source of its records states: under FixClears a record that
 // cleared the version settles it, and under AnyRange a record that holds it
-// does. Fixed versions that cannot be ordered among themselves are an error.
+// does. A version in a range is fixed at the lowest fix above it of the first
+// terms fixStatuses names that any record gives one under. Fixed versions of
+// those terms that cannot be ordered among themselves are an error.
 func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
-	var above []string
+	above := map[vulnrecord.Terms][]string{}
 	in, fixed := false, false
 	var claimed vulnrecord.Claim
 	for _, j := range p.judgments {
 		switch {
-		case j.verdict == cleared && m.combining == vulnrecord.FixClears:
+		case j.verdict == cleared && p.combining == vulnrecord.FixClears:
 			return Vulnerability{}, false, nil
 		case j.verdict == cleared:
 			fixed = true
@@ -366,7 +579,7 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 			claimed = max(claimed, j.claim)
 		case j.verdict == inside:
 			in = true
-			above = append(above, j.above...)
+			above[j.terms] = append(above[j.terms], j.above...)
 		}
 	}
 	if !in {
@@ -376,24 +589,28 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 		if !ok || fixed {
 			return Vulnerability{}, false, nil
 		}
-		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: p.advisories}, true, nil
+		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: shown(p.advisories)}, true, nil
 	}
-	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: p.advisories}
-	if len(above) > 0 {
-		lowest, err := m.lowest(above)
-		if err != nil {
-			return Vulnerability{}, false, err
+	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: shown(p.advisories)}
+	for _, f := range fixStatuses {
+		if fixes := above[f.terms]; len(fixes) > 0 {
+			lowest, err := lowest(fixes, m.unit(key).compare)
+			if err != nil {
+				return Vulnerability{}, false, err
+			}
+			found.Fixed, found.Status = lowest, f.status
+			break
 		}
-		found.Fixed, found.Status = lowest, StatusFixAvailable
 	}
 	return found, true, nil
 }
 
-// lowest is the lowest of versions, which holds at least one.
-func (m *Matcher) lowest(versions []string) (string, error) {
+// lowest is the lowest of versions, which holds at least one, in compare's
+// order.
+func lowest(versions []string, compare pkgversion.Compare) (string, error) {
 	low := versions[0]
 	for _, v := range versions[1:] {
-		at, err := order(v, low, m.compare)
+		at, err := order(v, low, compare)
 		if err != nil {
 			return "", err
 		}
@@ -407,7 +624,7 @@ func (m *Matcher) lowest(versions []string) (string, error) {
 // unit returns the installed unit of key.
 func (m *Matcher) unit(key pairKey) *unit {
 	for _, u := range m.installed[key.name] {
-		if u.version == key.version && u.system == key.system {
+		if u.manager == key.manager && u.version == key.version && u.system == key.system {
 			return u
 		}
 	}

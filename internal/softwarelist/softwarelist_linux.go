@@ -11,10 +11,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // Where the package managers that are read from their own files keep what is
@@ -59,6 +60,27 @@ const (
 	// percent signs on one line and its value on the next.
 	pacmanLocal = "/var/lib/pacman/local"
 	pacmanDesc  = "desc"
+
+	// bootDir is where dpkg's and rpm's kernel packages install a kernel's
+	// image, named imagePrefix and the release. apk's install theirs in
+	// apkBoot named imagePrefix and the flavor, and the release is the
+	// directory directly under apkModules that the same package installs.
+	bootDir     = "/boot"
+	imagePrefix = "vmlinuz-"
+	apkBoot     = "boot"
+	apkModules  = "lib/modules/"
+
+	// notOwned is the exit status dpkg-query -S and rpm -qf give for a file
+	// no package installs, and dpkgDiversion begins a line of dpkg-query -S
+	// that names a diversion rather than a package.
+	notOwned      = 1
+	dpkgDiversion = "diversion by "
+
+	// dpkgBuiltUsing asks dpkg-query for the sources a package states it was
+	// built using, each as name (= version). Debian's and Ubuntu's kernel
+	// images are built by a signing source and state the kernel's source,
+	// the one their security records name, as their only such source.
+	dpkgBuiltUsing = "-f=${Built-Using}"
 
 	fieldSeparator = "\t"
 )
@@ -121,7 +143,13 @@ func readDpkg(ctx context.Context) ([]SoftwareEntry, bool, error) {
 		return nil, present, err
 	}
 	entries, err := parseDpkg(string(output))
-	return entries, true, err
+	if err != nil {
+		return nil, true, err
+	}
+	if err := markKernels(ctx, entries, bootDir, dpkgOwners); err != nil {
+		return nil, true, err
+	}
+	return entries, true, kernelSources(ctx, entries, dpkgBuiltUsingOf)
 }
 
 // readRPM asks rpm for every package in its database.
@@ -131,20 +159,134 @@ func readRPM(ctx context.Context) ([]SoftwareEntry, bool, error) {
 		return nil, present, err
 	}
 	entries, err := parseRPM(string(output))
-	return entries, true, err
+	if err != nil {
+		return nil, true, err
+	}
+	return entries, true, markKernels(ctx, entries, bootDir, rpmOwners)
 }
 
-// ask runs a package manager's query. It reports the manager absent when its
-// program is not on the host.
-func ask(ctx context.Context, program string, args ...string) (output []byte, present bool, err error) {
-	output, err = exec.CommandContext(ctx, program, args...).Output() // #nosec G204 -- fixed program and arguments
+// markKernels sets Kernel on each of entries whose package installs a kernel
+// image in dir, as owners names the packages that install a file. An image
+// no package installs, as a kernel built by hand, marks nothing, and a host
+// with no dir, as a container, has no kernel of its own.
+func markKernels(ctx context.Context, entries []SoftwareEntry, dir string, owners func(context.Context, string) ([]SoftwareEntry, error)) error {
+	files, err := os.ReadDir(dir)
 	switch {
-	case errors.Is(err, exec.ErrNotFound):
-		return nil, false, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
 	case err != nil:
-		return nil, true, fmt.Errorf("%s: %w", program, err)
+		return fmt.Errorf("kernel images: %w", err)
 	}
-	return output, true, nil
+	for _, file := range files {
+		release, image := strings.CutPrefix(file.Name(), imagePrefix)
+		if !image || release == "" || file.IsDir() {
+			continue
+		}
+		owned, err := owners(ctx, filepath.Join(dir, file.Name()))
+		if err != nil {
+			return err
+		}
+		for i := range entries {
+			if slices.ContainsFunc(owned, func(o SoftwareEntry) bool { return isOwner(o, entries[i]) }) {
+				entries[i].Kernel = release
+			}
+		}
+	}
+	return nil
+}
+
+// isOwner reports whether owner, a package as an owner query names it, is
+// e: of its name, and of its version and architecture where the query names
+// them.
+func isOwner(owner, e SoftwareEntry) bool {
+	return owner.Name == e.Name && (owner.Version == "" || owner.Version == e.Version) &&
+		(owner.Architecture == "" || owner.Architecture == e.Architecture)
+}
+
+// owned asks program, dpkg-query -S or rpm -qf, which packages install a
+// file, giving no answer for a file no package installs.
+func owned(ctx context.Context, program string, args ...string) ([]byte, error) {
+	output, _, err := ask(ctx, program, args...)
+	if code, exited := hostcmd.ExitCode(err); exited && code == notOwned {
+		return nil, nil
+	}
+	return output, err
+}
+
+// dpkgOwners asks dpkg-query which packages install path.
+func dpkgOwners(ctx context.Context, path string) ([]SoftwareEntry, error) {
+	output, err := owned(ctx, "dpkg-query", "-S", path)
+	if err != nil {
+		return nil, err
+	}
+	return parseDpkgOwners(string(output), path), nil
+}
+
+// rpmOwners asks rpm which packages install path, in the form the inventory
+// reads them.
+func rpmOwners(ctx context.Context, path string) ([]SoftwareEntry, error) {
+	output, err := owned(ctx, "rpm", "-qf", "--queryformat", rpmFormat, path)
+	if err != nil {
+		return nil, err
+	}
+	return parseRPM(string(output))
+}
+
+// parseDpkgOwners reads dpkg-query -S's answer for path: a line of the
+// packages that install it, apart by a comma and a space, each with its
+// architecture after a colon where dpkg names one, then a colon, a space,
+// and path. A line of a diversion names no package that installs path.
+func parseDpkgOwners(output, path string) []SoftwareEntry {
+	var owners []SoftwareEntry
+	for _, line := range strings.Split(output, "\n") {
+		names, found := strings.CutSuffix(line, ": "+path)
+		if !found || strings.HasPrefix(names, dpkgDiversion) {
+			continue
+		}
+		for _, name := range strings.Split(names, ", ") {
+			name, arch, _ := strings.Cut(name, ":")
+			owners = append(owners, SoftwareEntry{Name: name, Architecture: arch})
+		}
+	}
+	return owners
+}
+
+// kernelSources sets the source of each of entries that installs a kernel
+// image to the one source builtUsing says it was built using, the kernel's,
+// which the records name in place of the source that signed the image. An
+// image that names none or several keeps the source its manager states.
+func kernelSources(ctx context.Context, entries []SoftwareEntry, builtUsing func(context.Context, SoftwareEntry) (string, error)) error {
+	for i, e := range entries {
+		if e.Kernel == "" {
+			continue
+		}
+		used, err := builtUsing(ctx, e)
+		if err != nil {
+			return err
+		}
+		if name, version, ok := parseBuiltUsing(used); ok {
+			entries[i].Source, entries[i].SourceVersion = name, version
+		}
+	}
+	return nil
+}
+
+// dpkgBuiltUsingOf asks dpkg-query for the sources e states it was built
+// using.
+func dpkgBuiltUsingOf(ctx context.Context, e SoftwareEntry) (string, error) {
+	output, _, err := ask(ctx, "dpkg-query", "-W", dpkgBuiltUsing, e.Name)
+	return string(output), err
+}
+
+// parseBuiltUsing reads a Built-Using field that names one source,
+// name (= version).
+func parseBuiltUsing(field string) (name, version string, ok bool) {
+	name, rest, found := strings.Cut(strings.TrimSpace(field), " (= ")
+	version, closed := strings.CutSuffix(rest, ")")
+	if !found || !closed || name == "" || version == "" || strings.ContainsAny(name+version, ", ") {
+		return "", "", false
+	}
+	return name, version, true
 }
 
 // readAPK reads apk's database of installed packages.
@@ -277,15 +419,22 @@ func rpmSourceName(file string) string {
 }
 
 // parseAPK reads apk's database. A record with no name is not a package and
-// is passed over, as the lines of a record that list its files are.
+// is passed over, as the lines of a record that list its files are, but for
+// those that show it installs a kernel: an image in apkBoot named imagePrefix
+// and its flavor, and its release's directory directly under apkModules.
 func parseAPK(data string) []SoftwareEntry {
 	var entries []SoftwareEntry
 	entry := SoftwareEntry{Manager: ManagerAPK}
+	var dir, release string
+	var image bool
 	keep := func() {
 		if entry.Name != "" {
+			if image {
+				entry.Kernel = release
+			}
 			entries = append(entries, entry)
 		}
-		entry = SoftwareEntry{Manager: ManagerAPK}
+		entry, dir, release, image = SoftwareEntry{Manager: ManagerAPK}, "", "", false
 	}
 
 	for _, line := range strings.Split(data, "\n") {
@@ -307,6 +456,13 @@ func parseAPK(data string) []SoftwareEntry {
 			entry.Architecture = value
 		case "o":
 			entry.Source = value
+		case "F":
+			dir = value
+			if r, found := strings.CutPrefix(value, apkModules); found && r != "" && !strings.Contains(r, "/") {
+				release = r
+			}
+		case "R":
+			image = image || (dir == apkBoot && strings.HasPrefix(value, imagePrefix))
 		}
 	}
 	keep()

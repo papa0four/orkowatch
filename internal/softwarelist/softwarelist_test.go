@@ -4,6 +4,7 @@ package softwarelist
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -43,5 +44,66 @@ func TestEntryWritesWhatItsManagerStates(t *testing.T) {
 	want := `{"name":"bash","version":"5.2.15-2+b13","manager":"dpkg","architecture":"amd64","source":"bash","source_version":"5.2.15-2"}`
 	if string(written) != want {
 		t.Errorf("wrote %s, want %s", written, want)
+	}
+}
+
+// The running kernel is the entries marked with the host's release; a kernel
+// installed beside it, an entry marked with none, and a release not known
+// give none.
+func TestRunning(t *testing.T) {
+	entries := []SoftwareEntry{
+		{Name: "linux-image-7.0.0-44-generic", Kernel: "7.0.0-44-generic"},
+		{Name: "linux-image-7.0.0-43-generic", Kernel: "7.0.0-43-generic"},
+		{Name: "bash"},
+	}
+	if got := Running(entries, "7.0.0-44-generic"); len(got) != 1 || got[0].Name != "linux-image-7.0.0-44-generic" {
+		t.Errorf("Running() = %+v, want the 7.0.0-44 image alone", got)
+	}
+	for _, release := range []string{"", "6.18.58.1-microsoft-standard-WSL2"} {
+		if got := Running(entries, release); got != nil {
+			t.Errorf("Running(%q) = %+v, want none", release, got)
+		}
+	}
+}
+
+// An entry is named as its manager's records name it: by its source package
+// and that package's version on dpkg and apk, where the manager states them,
+// and by its own name and version on rpm and pkg, and where no source is
+// stated.
+func TestEntryIsNamedAsItsRecordsNameIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		entry SoftwareEntry
+		want  []string
+	}{
+		"dpkg with a source":       {SoftwareEntry{Name: "libssl3", Version: "3.0.11-1+b1", Manager: ManagerDpkg, Source: "openssl", SourceVersion: "3.0.11-1"}, []string{"openssl", "3.0.11-1"}},
+		"dpkg with no source":      {SoftwareEntry{Name: "bash", Version: "5.2.15-2", Manager: ManagerDpkg}, []string{"bash", "5.2.15-2"}},
+		"apk with a source":        {SoftwareEntry{Name: "libcrypto3", Version: "3.3.2-r0", Manager: ManagerAPK, Source: "openssl"}, []string{"openssl", "3.3.2-r0"}},
+		"rpm, whatever its source": {SoftwareEntry{Name: "kernel-core", Version: "6.19.10-300.fc44", Manager: ManagerRPM, Source: "kernel", SourceVersion: "1"}, []string{"kernel-core", "6.19.10-300.fc44"}},
+		"pkg, whatever its origin": {SoftwareEntry{Name: "curl", Version: "8.9.1_1", Manager: ManagerPkg, Source: "ftp/curl"}, []string{"curl", "8.9.1_1"}},
+		"an entry of no manager":   {SoftwareEntry{Name: "7-Zip", Version: "23.01"}, []string{"7-Zip", "23.01"}},
+	} {
+		if n, v := c.entry.Named(); !slices.Equal([]string{n, v}, c.want) {
+			t.Errorf("%s: named %q %q, want %q", name, n, v, c.want)
+		}
+	}
+}
+
+// A package pkg states was built from an origin under base/ is FreeBSD's
+// base system's, as each of FreeBSD 15.1's pkgbase packages was; a port, and
+// another manager's package, are not.
+func TestOfFreeBSDBase(t *testing.T) {
+	for _, tt := range []struct {
+		entry SoftwareEntry
+		base  bool
+	}{
+		{SoftwareEntry{Name: "FreeBSD-kernel-generic", Version: "15.1p8", Manager: ManagerPkg, Source: "base/FreeBSD-kernel-generic"}, true},
+		{SoftwareEntry{Name: "FreeBSD-runtime", Version: "15.1", Manager: ManagerPkg, Source: "base/FreeBSD-runtime"}, true},
+		{SoftwareEntry{Name: "pkg", Version: "2.4.2", Manager: ManagerPkg, Source: "ports-mgmt/pkg"}, false},
+		{SoftwareEntry{Name: "openssl", Version: "3.0.17", Manager: ManagerPkg, Source: "security/openssl"}, false},
+		{SoftwareEntry{Name: "base-files", Version: "12.4", Manager: ManagerDpkg, Source: "base/base-files"}, false},
+	} {
+		if got := tt.entry.OfFreeBSDBase(); got != tt.base {
+			t.Errorf("%s from %s of %s: base %v", tt.entry.Name, tt.entry.Source, tt.entry.Manager, got)
+		}
 	}
 }

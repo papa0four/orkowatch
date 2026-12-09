@@ -86,27 +86,49 @@ with no network. Each account has its own store, at a fixed place under the
 account's home. A run as root or from an elevated terminal uses another, the
 protected store in the system's data directory, which only the system and its
 administrators can change. Only owatch data refresh, and r in the results
-browser of owatch software and owatch all, which refreshes through it, open a
-network connection, and neither runs elevated.
+browser of owatch osinfo, owatch software, and owatch all, which refreshes
+through it, open a network connection, and neither runs elevated.
 
 The datasets are CISA's Known Exploited Vulnerabilities catalog (kev), FIRST's
-EPSS scores (epss), OSV's data for AlmaLinux, Alpine, Debian, openSUSE Leap and
-Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise
-Server, and Ubuntu (osv-almalinux and the others), of which a host holds
-its own distribution's; on Fedora the updateinfo of the host's release
+EPSS scores (epss), endoflife.date's record of the releases of the host's
+product, with the dates each release's support ends (lifecycle), which status
+shows the host's release named in, the distribution's own record of its
+releases on Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu
+(lifecycle-vendor), OSV's data for AlmaLinux, Alpine, Debian, Red Hat
+Enterprise Linux, Rocky Linux, and Ubuntu, and SUSE's own for openSUSE Leap
+and Tumbleweed and SUSE Linux Enterprise Server, its update advisories as OSV
+records (osv-almalinux and the others), of which a host holds
+its own distribution's, and, where it runs Microsoft's WSL 2 kernel, the Linux
+kernel's own CVE records (osv-linux), 61 MiB, of which owatch keeps those that
+state versions, and, under the Windows Subsystem for Linux, the rows of
+Microsoft's Security Update Guide that name it (msrc-wsl), with the version of
+the WSL package or of Microsoft's WSL 2 kernel that fixes each, or, when the
+guide's address is gone, the CVEs the National Vulnerability Database lists
+of it, which name no fix of the kernel, and, in a container whose host's
+kernel Ubuntu built, Ubuntu's records of that kernel's one source package
+(osv-ubuntu-kernel), kept from the file Ubuntu's own are; on Debian 9, 10, and 11, past Debian's LTS,
+Freexian's Extended LTS security tracker (freexian-elts), 147 MB, which one
+asks about first, read with Debian's last source indexes of the release and
+its security suite, of which owatch keeps the release's issues alone; on Fedora the updateinfo of the host's release
 (fedora-updates), the file dnf reads, and the release's open security tracking
 bugs in Red Hat Bugzilla (fedora-tracking-bugs), about 320 requests a refresh,
 which one asks about first; on FreeBSD the FreeBSD project's VuXML
-(vuxml), the document pkg audit reads, kept as it is fetched; and on Windows
+(vuxml), the document pkg audit reads, kept as it is fetched; on Windows
 Microsoft's Security Update Guide (msrc-windows), or its monthly CVRF documents
 when the guide's address is gone, of which owatch keeps the vulnerabilities of
 each product the host's build, architecture, and installation type name, with
-the updates that fix each. OSV publishes
+the updates that fix each; and on macOS Apple's security releases of it
+(apple-macos), each advisory Apple's security releases page links to read as
+CSAF, or as its page where Apple publishes no CSAF of it, or, when that page
+answers that it is gone, the CVEs Apple assigned as the National
+Vulnerability Database lists them, of which owatch keeps each CVE with the
+releases of macOS that fix it. OSV publishes
 every release of a distribution in one file, and owatch keeps the records of
 the host's release alone; of the updateinfo, owatch keeps the release's
 security updates alone; and status shows which release that is. A Fedora
 release Fedora has archived is fetched from its archive, and status and every
-report say it receives no updates.`,
+report that reads it say so; when its updates ended is stated with the support
+of the release, by owatch osinfo, owatch all, and owatch audit.`,
 		Args: cliargs.None,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := cmd.Help(); err != nil {
