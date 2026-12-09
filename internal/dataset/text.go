@@ -64,6 +64,21 @@ func Abridged(text string) (kept string, cut bool) {
 	return kept, true
 }
 
+// CheckAbridged refuses prose a dataset kept, named as what, that CheckText
+// refuses or that is said to be cut and holds nothing. Prose that holds
+// nothing and is not cut is a source that stated none, and is not refused.
+// Every dataset that keeps what Abridged returns judges it by CheckAbridged
+// when it reads it back.
+func CheckAbridged(what, kept string, cut bool) error {
+	switch {
+	case kept != "":
+		return CheckText(what, kept)
+	case cut:
+		return fmt.Errorf("%s is said to be cut and holds no text", what)
+	}
+	return nil
+}
+
 // cutText is text held to MaxText bytes, ended at a character's boundary, and
 // whether any of it was left off.
 func cutText(text string) (string, bool) {

@@ -3,6 +3,7 @@
 package dataset
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -78,4 +79,27 @@ func TestAbridged(t *testing.T) {
 // tail is the end of text, as a failure quotes it.
 func tail(text string) string {
 	return text[max(0, len(text)-12):]
+}
+
+// Prose a dataset kept is refused when it holds what CheckText refuses, or
+// is said to be cut and holds nothing; prose that holds nothing and is not
+// cut is none, and is not refused.
+func TestCheckAbridged(t *testing.T) {
+	for name, c := range map[string]struct {
+		kept string
+		cut  bool
+		want string
+	}{
+		"prose":               {"a heap overflow", false, ""},
+		"prose that was cut":  {strings.Repeat("a", MaxText), true, ""},
+		"none":                {"", false, ""},
+		"cut to nothing":      {"", true, "a description is said to be cut and holds no text"},
+		"several lines":       {"a heap\noverflow", false, "a description holds a control character"},
+		"longer than is kept": {strings.Repeat("a", MaxText+1), true, "a description is longer than 1024 bytes"},
+	} {
+		err := CheckAbridged("a description", c.kept, c.cut)
+		if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
+			t.Errorf("%s: gave %v, want %q", name, err, c.want)
+		}
+	}
 }
