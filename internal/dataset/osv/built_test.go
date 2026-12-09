@@ -339,7 +339,7 @@ func TestBuiltKernelsRecordsRefuse(t *testing.T) {
 		t.Errorf("an older kernel of the same source was refused: %v", err)
 	}
 
-	const head = `{"format":2,"release":"Ubuntu kernel, flavour generic"`
+	const head = `{"format":3,"release":"Ubuntu kernel, flavour generic"`
 	const one = `{"id":"UBUNTU-CVE-2026-0001","cves":["CVE-2026-0001"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"linux","ecosystem":"Ubuntu:26.04:LTS","ranges":[[{"introduced":"0"}]]}]}`
 	const tail = `{"records":1,"modified":"2026-12-01T10:00:00Z"}`
 	of := func(part string) string { return head + `,"of":` + part + `}` }
@@ -365,7 +365,7 @@ func TestBuiltKernelsRecordsRefuse(t *testing.T) {
 		}
 	}
 	ubuntu := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04"}
-	own := `{"format":2,"release":"Ubuntu:26.04","of":{"release":"26.04","source":"linux","versions":["7.0.0-44.44"]}}`
+	own := `{"format":3,"release":"Ubuntu:26.04","of":{"release":"26.04","source":"linux","versions":["7.0.0-44.44"]}}`
 	if _, err := dump(t, "osv-ubuntu").Check(asRead(keptData(t, own, one, tail)), ubuntu); err == nil || !strings.Contains(err.Error(), "say they are of one source package, which osv-ubuntu's are not") {
 		t.Errorf("Ubuntu's own records of one source package were checked: %v", err)
 	}

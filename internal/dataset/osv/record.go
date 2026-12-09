@@ -35,7 +35,8 @@ var boundOf = map[string]vulnrecord.Kind{
 // hold those four events alone, each naming one version, as validRange holds
 // them.
 func (r Record) matching(rel release) vulnrecord.Record {
-	m := vulnrecord.Record{ID: r.ID, Vulnerabilities: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating}
+	m := vulnrecord.Record{ID: r.ID, Vulnerabilities: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating,
+		Description: r.Description}
 	for _, s := range r.Severity {
 		m.Scores = append(m.Scores, vulnrecord.Score{Type: s.Type, Score: s.Score})
 	}
@@ -72,6 +73,7 @@ type record struct {
 	Published  string      `json:"published"`
 	Withdrawn  string      `json:"withdrawn"`
 	Summary    string      `json:"summary"`
+	Details    string      `json:"details"`
 	Aliases    []string    `json:"aliases"`
 	Upstream   []string    `json:"upstream"`
 	Severity   []Severity  `json:"severity"`
@@ -113,17 +115,19 @@ type reference struct {
 
 // Record is a record as owatch keeps it: its identifier, the CVEs it names,
 // when it was published and last modified, its advisory's address, the
-// rating its title opens with where it has one, its scores, and the packages
-// of the release it affects with their ranges.
+// rating its title opens with where it has one, what it states of itself
+// where it states anything, its scores, and the packages of the release it
+// affects with their ranges.
 type Record struct {
-	ID        string     `json:"id"`
-	CVEs      []string   `json:"cves"`
-	Published string     `json:"published,omitempty"`
-	Modified  string     `json:"modified"`
-	Advisory  string     `json:"advisory,omitempty"`
-	Rating    string     `json:"rating,omitempty"`
-	Severity  []Severity `json:"severity,omitempty"`
-	Affected  []Affected `json:"affected"`
+	ID          string          `json:"id"`
+	CVEs        []string        `json:"cves"`
+	Published   string          `json:"published,omitempty"`
+	Modified    string          `json:"modified"`
+	Advisory    string          `json:"advisory,omitempty"`
+	Rating      string          `json:"rating,omitempty"`
+	Description vulnrecord.Text `json:"description,omitzero"`
+	Severity    []Severity      `json:"severity,omitempty"`
+	Affected    []Affected      `json:"affected"`
 }
 
 // Affected is a package of the release a kept record affects, the ranges of
@@ -154,7 +158,8 @@ func (r record) keptFor(rel release, seen map[string]bool) (*Record, error) {
 	if err != nil || len(affected) == 0 {
 		return nil, err
 	}
-	k := Record{ID: r.ID, CVEs: r.cves(), Published: r.Published, Modified: r.Modified, Advisory: r.advisory(), Rating: r.rating(), Affected: affected}
+	k := Record{ID: r.ID, CVEs: r.cves(), Published: r.Published, Modified: r.Modified, Advisory: r.advisory(), Rating: r.rating(),
+		Description: r.description(), Affected: affected}
 	for _, s := range r.Severity {
 		if s.Type != "" && s.Score != "" {
 			k.Severity = append(k.Severity, s)
@@ -338,14 +343,24 @@ func (r record) cves() []string {
 // write theirs: "Important: kernel security update".
 var ratings = []string{"Critical", "Important", "Moderate", "Low"}
 
-// rating is the rating r's title opens with, as written, or none. It is the
-// only part of the title kept.
+// rating is the rating r's title opens with, as written, or none.
 func (r record) rating() string {
 	word, _, found := strings.Cut(r.Summary, ": ")
 	if found && slices.Contains(ratings, word) {
 		return word
 	}
 	return ""
+}
+
+// description is what r states of itself, as it is kept: its title, or its
+// details where it has no title, as Alpine's records and a distribution's
+// record of one CVE have none.
+func (r record) description() vulnrecord.Text {
+	text, cut := dataset.Abridged(r.Summary)
+	if text == "" {
+		text, cut = dataset.Abridged(r.Details)
+	}
+	return vulnrecord.Text{Text: text, Cut: cut}
 }
 
 // advisory is the address of the first advisory r lists at an HTTPS address
@@ -372,7 +387,8 @@ var errMisnamed = errors.New("is not a record's identifier")
 
 // valid refuses k unless it is in the form the OSV schema gives a record, for
 // rel: an identifier, the times it was modified and published, CVEs written
-// as CVEs are, an HTTPS advisory, scores of text, and at least one package of
+// as CVEs are, an HTTPS advisory, a description of text where it has one,
+// scores of text, and at least one package of
 // rel, each with ranges that open with an introduced event and do not hold
 // both a fixed and a last affected event; and not one of the records rel's
 // data holds that are not kept.
@@ -401,6 +417,9 @@ func (k Record) valid(rel release) error {
 	}
 	if k.Rating != "" && !slices.Contains(ratings, k.Rating) {
 		return fmt.Errorf("%q is not an advisory's rating", dataset.Printable(k.Rating))
+	}
+	if err := dataset.CheckAbridged("its description", k.Description.Text, k.Description.Cut); err != nil {
+		return err
 	}
 	for _, s := range k.Severity {
 		if err := dataset.CheckText("a score's type", s.Type); err != nil {

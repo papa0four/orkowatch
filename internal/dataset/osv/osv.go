@@ -90,7 +90,8 @@ const (
 	// Alpine 3.24's 0.30 MiB, Debian 13's 1.90 MiB, Red Hat Enterprise
 	// Linux 8's 0.64 MiB, Rocky Linux 8's 0.23 MiB, openSUSE Tumbleweed's
 	// 0.62 MiB and SUSE Linux Enterprise 15 SP6's 0.50 MiB on 2026-12-01, and
-	// Ubuntu 22.04's 2.46 MiB.
+	// Ubuntu 22.04's 2.46 MiB. Kept with each record's description, Debian
+	// 13's were 10.80 MiB and Ubuntu 22.04's 12.23 MiB on 2026-12-09.
 	keptRelease       = 32 << 20
 	ubuntuKeptRelease = 64 << 20
 
@@ -99,7 +100,7 @@ const (
 
 	// keptFormat is the version of the kept data this owatch writes and
 	// reads.
-	keptFormat = 2
+	keptFormat = 3
 )
 
 // The events a range may hold, as the OSV schema names them.
