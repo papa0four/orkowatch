@@ -259,27 +259,30 @@ func (p *pair) note(of, id string, r vulnrecord.Record, a vulnrecord.Affected, j
 }
 
 // describe notes the text r, a record of the dataset of, states of the
-// vulnerability id: its own of that vulnerability where it states one of
-// each, and the record's otherwise. A text another record of the pair states
-// names r beside that record, so a text is held once however many state it,
-// with the address of the first of them that gives one; a text no other
-// states is held as its own, so records that differ are each shown.
+// vulnerability id: each of its own of that vulnerability where it states
+// them of each, and the record's otherwise. A text another record of the
+// pair states names r beside that record, so a text is held once however
+// many state it, with the address of the first of them that gives one; a
+// text no other states is held as its own, so records that differ are each
+// shown.
 func (p *pair) describe(of, id string, r vulnrecord.Record) {
-	text, ok := r.Described[id]
+	texts, ok := r.Described[id]
 	if !ok {
-		text = r.Description
+		texts = []vulnrecord.Text{r.Description}
 	}
-	if text.Text == "" {
-		return
+	for _, text := range texts {
+		if text.Text == "" {
+			continue
+		}
+		at := slices.IndexFunc(p.descriptions, func(d Description) bool { return d.Text == text.Text && d.Cut == text.Cut })
+		if at < 0 {
+			p.descriptions = append(p.descriptions, Description{Text: text.Text, Cut: text.Cut, of: of})
+			at = len(p.descriptions) - 1
+		}
+		d := &p.descriptions[at]
+		d.Records = append(d.Records, r.ID)
+		d.Address = cmp.Or(d.Address, r.Advisory)
 	}
-	at := slices.IndexFunc(p.descriptions, func(d Description) bool { return d.Text == text.Text && d.Cut == text.Cut })
-	if at < 0 {
-		p.descriptions = append(p.descriptions, Description{Text: text.Text, Cut: text.Cut, of: of})
-		at = len(p.descriptions) - 1
-	}
-	d := &p.descriptions[at]
-	d.Records = append(d.Records, r.ID)
-	d.Address = cmp.Or(d.Address, r.Advisory)
 }
 
 // addProduct notes fixed as published for product, each version once, with

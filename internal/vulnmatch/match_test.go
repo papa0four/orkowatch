@@ -1907,12 +1907,15 @@ func describedIn(v View) map[string][]string {
 // gives one, and records that state different texts, or one text whole and
 // cut, are each held with their own. A record that states a text of each
 // vulnerability it names gives each its own, and its text of itself to any
-// other; a record that names a package twice is named once; and records
-// that state nothing give no description.
+// other, and one that states several of a vulnerability gives it each; a
+// record that names a package twice is named once; and records that state
+// nothing give no description.
 func TestDescriptions(t *testing.T) {
 	entries := []softwarelist.SoftwareEntry{{Name: "curl", Version: "1.0-1", Manager: softwarelist.ManagerDpkg}}
 	each := said("UPDATE-1", "https://updates.example/1", "curl-2.0-1", false, "CVE-2026-1", "CVE-2026-2")
-	each.Described = map[string]vulnrecord.Text{"CVE-2026-1": {Text: "curl: a heap overflow", Cut: true}}
+	each.Described = map[string][]vulnrecord.Text{"CVE-2026-1": {{Text: "curl: a heap overflow", Cut: true}}}
+	several := said("UPDATE-2", "https://updates.example/2", "", false, "CVE-2026-1")
+	several.Described = map[string][]vulnrecord.Text{"CVE-2026-1": {{Text: "curl: a heap overflow"}, {Text: "libcurl: a heap overflow"}}}
 	twice := said("TWICE-1", "", "named twice", false, "CVE-2026-1")
 	twice.Affected = append(twice.Affected, twice.Affected[0])
 	for name, c := range map[string]struct {
@@ -1929,6 +1932,8 @@ func TestDescriptions(t *testing.T) {
 			map[string][]string{"CVE-2026-1": {"a heap overflow by A-1 at ", "a heap overflow (cut) by B-1 at "}}},
 		"a text of each vulnerability": {[]vulnrecord.Record{each},
 			map[string][]string{"CVE-2026-1": {"curl: a heap overflow (cut) by UPDATE-1 at https://updates.example/1"}, "CVE-2026-2": {"curl-2.0-1 by UPDATE-1 at https://updates.example/1"}}},
+		"several texts of one vulnerability": {[]vulnrecord.Record{several, said("A-1", "", "libcurl: a heap overflow", false, "CVE-2026-1")},
+			map[string][]string{"CVE-2026-1": {"curl: a heap overflow by UPDATE-2 at https://updates.example/2", "libcurl: a heap overflow by UPDATE-2,A-1 at https://updates.example/2"}}},
 		"a package named twice": {[]vulnrecord.Record{twice},
 			map[string][]string{"CVE-2026-1": {"named twice by TWICE-1 at "}}},
 	} {
@@ -1993,7 +1998,8 @@ func TestReadFrom(t *testing.T) {
 
 // The text report writes, under each vulnerability it lists, what its records
 // state of it: one description alone, several each led by the records that
-// state it, and a cut one saying that it was cut and where the whole text is,
+// state it, several the same records state with no lead, and a cut one
+// saying that it was cut and where the whole text is,
 // in the lists of the known exploited, of those with a fix available, and of
 // those a status lists. A text that holds a character a terminal would act
 // on is written quoted, a vulnerability no record describes has no such
@@ -2012,6 +2018,9 @@ func TestWriteTextDescribes(t *testing.T) {
 			Description{Text: "curl - security update", Records: []string{"B-1", "C-1"}, Address: "https://b.example/1"}),
 		fixable("CVE-2026-2", []string{"D-1"}, Description{Text: "curl: an overflow", Records: []string{"D-1"}, Address: "https://d.example/1"}),
 		fixable("CVE-2026-3", []string{"E-1"}),
+		fixable("CVE-2026-8", []string{"H-1"},
+			Description{Text: "curl: an underflow", Records: []string{"H-1"}},
+			Description{Text: "libcurl: an underflow", Records: []string{"H-1"}}),
 		exploited,
 		{ID: "CVE-2026-5", Status: StatusTracked, Records: []string{"bug-1"}, Descriptions: []Description{{Text: "curl: tracked", Records: []string{"bug-1"}}}},
 		{ID: "CVE-2026-6", Status: StatusUnversioned, Records: []string{"KB1"}, Descriptions: []Description{{Text: "curl: no build\x1b[2J", Records: []string{"KB1"}}}},
@@ -2032,6 +2041,9 @@ func TestWriteTextDescribes(t *testing.T) {
 			"  -           CVE-2026-2           curl 1.0-1, fixed in 2.0-1; named by D-1\n" +
 			"      curl: an overflow\n" +
 			"  -           CVE-2026-3           curl 1.0-1, fixed in 2.0-1; named by E-1\n" +
+			"  -           CVE-2026-8           curl 1.0-1, fixed in 2.0-1; named by H-1\n" +
+			"      curl: an underflow\n" +
+			"      libcurl: an underflow\n" +
 			"\n",
 		"  CVE-2026-5           curl 1.0-1, bug-1\n      curl: tracked\n",
 		"  CVE-2026-6           curl 1.0-1, KB1\n      \"curl: no build\\x1b[2J\"\n",

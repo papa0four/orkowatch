@@ -259,10 +259,12 @@ func (d Description) CutNote() string {
 }
 
 // StatedBy names the records that state d of found, as every view leads a
-// description with them where found has several, so no text is taken for
-// another record's. It is empty where d is all found's records state of it.
+// description with them where found's descriptions are of different records,
+// so no text is taken for another record's. It is empty where every
+// description is stated by the records that state d, as where d is the only
+// one, or one record states several.
 func (found Vulnerability) StatedBy(d Description) string {
-	if len(found.Descriptions) < 2 {
+	if !slices.ContainsFunc(found.Descriptions, func(other Description) bool { return !slices.Equal(other.Records, d.Records) }) {
 		return ""
 	}
 	return strings.Join(d.Records, ", ")

@@ -39,11 +39,11 @@ type (
 		// Description is what the record's source states of it, empty for
 		// a source that states nothing, and Described what it states of
 		// each vulnerability it names, by that vulnerability, where it
-		// states one of each, as a Fedora update's references do. A
-		// vulnerability Described names has that text, and any other the
-		// record's.
+		// states them of each, as a Fedora update's references do, each
+		// text once. A vulnerability Described names has those texts, and
+		// any other the record's.
 		Description Text
-		Described   map[string]Text
+		Described   map[string][]Text
 	}
 
 	// Text is what a source states of a vulnerability, or of the advisory

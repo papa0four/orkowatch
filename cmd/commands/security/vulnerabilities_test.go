@@ -560,14 +560,21 @@ func TestDescriptionField(t *testing.T) {
 	if seen != len(want) {
 		t.Errorf("the tab holds %d of the %d records looked for", seen, len(want))
 	}
-	single := v
-	single.Packages = slices.Clone(v.Packages)
-	one := openssl[0]
-	one.Descriptions = one.Descriptions[1:]
-	single.Packages[1].Vulnerabilities = []vulnmatch.Vulnerability{one}
-	for _, r := range vulnerabilitiesTab(single).Records {
-		if r.Title == "CVE-2026-1  openssl" && field(r, "description") != "openssl vulnerability" {
-			t.Errorf("one description is shown %q, want its text alone", field(r, "description"))
+	for want, descriptions := range map[string][]vulnmatch.Description{
+		"openssl vulnerability": openssl[0].Descriptions[1:],
+		"openssl: an overflow\n\nlibssl: an overflow": {
+			{Text: "openssl: an overflow", Records: []string{"FEDORA-2026-0123456789"}},
+			{Text: "libssl: an overflow", Records: []string{"FEDORA-2026-0123456789"}}},
+	} {
+		single := v
+		single.Packages = slices.Clone(v.Packages)
+		one := openssl[0]
+		one.Descriptions = descriptions
+		single.Packages[1].Vulnerabilities = []vulnmatch.Vulnerability{one}
+		for _, r := range vulnerabilitiesTab(single).Records {
+			if r.Title == "CVE-2026-1  openssl" && field(r, "description") != want {
+				t.Errorf("descriptions of the same records are shown %q, want their texts alone, %q", field(r, "description"), want)
+			}
 		}
 	}
 }
