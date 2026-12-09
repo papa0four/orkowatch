@@ -85,11 +85,12 @@ type (
 	// Document is VuXML as a dataset.
 	Document struct{}
 
-	// entry is one vuln element: its identifier, whether it was
-	// cancelled, the packages it affects, the CVEs and FreeBSD security
-	// advisories it names, and its dates. Its description is not kept.
+	// entry is one vuln element: its identifier, its topic, which is its
+	// description, whether it was cancelled, the packages it affects, the
+	// CVEs and FreeBSD security advisories it names, and its dates.
 	entry struct {
 		VID        string     `xml:"vid,attr"`
+		Topic      string     `xml:"topic"`
 		Cancelled  *struct{}  `xml:"cancelled"`
 		Packages   []packages `xml:"affects>package"`
 		CVEs       []string   `xml:"references>cvename"`
@@ -222,8 +223,8 @@ func (d Document) Records(data io.Reader, host *osfingerprint.OSInfo, each func(
 }
 
 // reader is one read of an expanded document: its decoder, what it has read,
-// the most it may read, what each entry is given to, and what the entries so
-// far say of the data.
+// the most it may read, what each entry is given to, what the entries so far
+// say of the data, and left how many of them are given without a description.
 type reader struct {
 	dec     *xml.Decoder
 	counted *dataset.Counted
@@ -231,6 +232,7 @@ type reader struct {
 	each    func(vulnrecord.Record) error
 	newest  time.Time
 	given   int
+	left    dataset.Undescribed
 	stopped error
 }
 
@@ -285,7 +287,7 @@ func (r *reader) entry(start xml.StartElement) error {
 	if err := r.dec.DecodeElement(&e, &start); err != nil {
 		return fmt.Errorf("an entry cannot be read: %w", err)
 	}
-	rec, dated, err := e.record()
+	rec, dated, err := e.record(&r.left)
 	switch {
 	case err != nil:
 		return fmt.Errorf("entry %s: %w", dataset.Printable(e.VID), err)
@@ -304,7 +306,8 @@ func (r *reader) entry(start xml.StartElement) error {
 }
 
 // finish reads past the root's end to the end of the file and gives what the
-// entries say of the data: the newest date they give, and the release.
+// entries say of the data: the newest date they give, the release, and how
+// many are given without a description.
 func (r *reader) finish() (dataset.Facts, error) {
 	if err := xmldoc.End(r.dec); err != nil {
 		return dataset.Facts{}, err
@@ -312,14 +315,15 @@ func (r *reader) finish() (dataset.Facts, error) {
 	if r.given == 0 {
 		return dataset.Facts{}, errors.New("the document holds no entry")
 	}
-	return dataset.Facts{Date: r.newest, Version: release}, nil
+	return dataset.Facts{Date: r.newest, Version: release, Note: r.left.Note()}, nil
 }
 
 // record is the entry as matching reads it, and the newest date it gives,
 // or nil for a cancelled entry, which affects nothing. A name in its
 // references that is not a CVE, such as the CAN- names of 2005, is left out;
-// an entry naming no CVE is matched by its identifier.
-func (e entry) record() (*vulnrecord.Record, time.Time, error) {
+// an entry naming no CVE is matched by its identifier. A topic that cannot
+// be kept is counted in left.
+func (e entry) record(left *dataset.Undescribed) (*vulnrecord.Record, time.Time, error) {
 	if !vidPattern.MatchString(e.VID) {
 		return nil, time.Time{}, errors.New("its identifier is not a UUID")
 	}
@@ -334,6 +338,7 @@ func (e entry) record() (*vulnrecord.Record, time.Time, error) {
 		return nil, time.Time{}, errors.New("it names no package")
 	}
 	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html"}
+	r.Description.Text, r.Description.Cut = left.Keep(e.Topic)
 	for _, sa := range e.Advisories {
 		if err := dataset.CheckText("its security advisory", sa); err != nil {
 			return nil, time.Time{}, err

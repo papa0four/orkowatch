@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -90,17 +91,18 @@ func TestDocumentStatesItself(t *testing.T) {
 	}
 }
 
-// Each entry of the excerpt is given as matching reads it: its CVEs, the
-// page pkg audit names for it, and each name of each package with its
-// ranges, a range with no lower bound from the first version and a bare *
-// the first version, as pkg reads it. A cancelled entry is not given, a CAN-
-// name is left out, a name a package gives twice is given once, a package
-// whose only range holds no version, as before a bare * does, is left out,
-// and the document's date is its newest.
+// Each entry of the excerpt is given as matching reads it: its CVEs, its
+// topic as its description, the page pkg audit names for it, and each name
+// of each package with its ranges, a range with no lower bound from the
+// first version and a bare * the first version, as pkg reads it. A
+// cancelled entry is not given, a CAN- name is left out, a name a package
+// gives twice is given once, a package whose only range holds no version,
+// as before a bare * does, is left out, and the document's date is its
+// newest.
 func TestRecordsOfTheExcerpt(t *testing.T) {
 	data := recorded(t)
 	facts, err := Document{}.Check(bytes.NewReader(data), freebsd)
-	if err != nil || facts.Version != "FreeBSD ports" || !facts.Date.Equal(time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)) {
+	if err != nil || facts.Version != "FreeBSD ports" || facts.Note != "" || !facts.Date.Equal(time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("facts %+v, %v", facts, err)
 	}
 	got, err := records(t, data)
@@ -123,6 +125,7 @@ func TestRecordsOfTheExcerpt(t *testing.T) {
 	psgi := got["a22c60b3-e987-11f1-97dc-40b034429ecf"]
 	if !slices.Equal(psgi.Vulnerabilities, []string{"CVE-2026-120637", "CVE-2026-120638", "CVE-2026-120639", "CVE-2026-120647"}) ||
 		psgi.Advisory != "https://vuxml.FreeBSD.org/freebsd/a22c60b3-e987-11f1-97dc-40b034429ecf.html" ||
+		psgi.Description != (vulnrecord.Text{Text: "p5-CGI-PSGI -- multiple vulnerabilities"}) || psgi.Described != nil ||
 		!reflect.DeepEqual(ranges(psgi, "p5-CGI-PSGI"), [][]vulnrecord.Bound{{from("0"), before("0.16")}}) ||
 		psgi.Affected[0].Ecosystem != "FreeBSD ports" {
 		t.Errorf("an upper bound alone: %+v", psgi)
@@ -457,5 +460,55 @@ func TestEntriesReferToTheirAdvisories(t *testing.T) {
 	bad := document(entry(vid, "<freebsdsa></freebsdsa>"))
 	if _, err := read(strings.NewReader(bad), maxExpanded, nil); err == nil || !strings.Contains(err.Error(), "its security advisory is empty") {
 		t.Errorf("an advisory with no name gave %v", err)
+	}
+}
+
+// An entry is described by its topic, each run of white space one space, and
+// one longer than a kept text may be is cut at a word. A topic holding a
+// character a terminal would act on costs its entry its description, never
+// the document its entries, and the data's note counts it; a cancelled
+// entry, which is not given, is not counted, nor is an entry with no topic,
+// which states none. Every entry of the excerpt is described, whole, with
+// no address of its own.
+func TestEntriesAreDescribedByTheirTopics(t *testing.T) {
+	recs, err := records(t, recorded(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for vid, r := range recs {
+		if r.Description.Text == "" || r.Description.Cut || r.Description.Address != "" {
+			t.Errorf("%s is described %+v", vid, r.Description)
+		}
+	}
+	entry := func(vid, topic string) string {
+		return `<vuln vid="` + vid + `">` + topic + sound + `<dates><entry>2026-01-02</entry></dates></vuln>`
+	}
+	word := "word "
+	long := strings.Repeat(word, dataset.MaxText/len(word)+2)
+	doc := document(
+		entry("a4e4a74c-0000-4000-8000-000000000001", "<topic>curl --\n\t  heap overflow </topic>"),
+		entry("a4e4a74c-0000-4000-8000-000000000002", "<topic>"+long+"</topic>"),
+		entry("a4e4a74c-0000-4000-8000-000000000003", "<topic>curl -- \u009b2J</topic>"),
+		entry("a4e4a74c-0000-4000-8000-000000000004", ""),
+		`<vuln vid="a4e4a74c-0000-4000-8000-000000000005"><topic>curl -- \u009b2J</topic><cancelled/></vuln>`)
+	got := map[string]vulnrecord.Text{}
+	facts, err := read(strings.NewReader(doc), maxExpanded, func(r vulnrecord.Record) error {
+		got[r.ID] = r.Description
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]vulnrecord.Text{
+		"a4e4a74c-0000-4000-8000-000000000001": {Text: "curl -- heap overflow"},
+		"a4e4a74c-0000-4000-8000-000000000002": {Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxText+1)/len(word)), " "), Cut: true},
+		"a4e4a74c-0000-4000-8000-000000000003": {},
+		"a4e4a74c-0000-4000-8000-000000000004": {},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("entries are described %+v, want %+v", got, want)
+	}
+	if facts.Note != dataset.Undescribed(1).Note() {
+		t.Errorf("the note is %q", facts.Note)
 	}
 }
