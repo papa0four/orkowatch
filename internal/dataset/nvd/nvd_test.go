@@ -60,10 +60,12 @@ func TestPlace(t *testing.T) {
 }
 
 // Read gives each CVE of NVD's pages, with what its source states it
-// affects, its times in UTC, and its first CVSS version 3 vector; a time in
-// another form is refused, naming which.
+// affects, its times in UTC, its first CVSS version 3 vector, and its first
+// description in English, read at its page at NVD; a time in another form is
+// refused, naming which.
 func TestRead(t *testing.T) {
 	fetched := `{"totalResults":2,"vulnerabilities":[{"cve":{"id":"CVE-2026-0001","published":"2026-11-09T19:15:46.153","lastModified":"2026-11-12T02:00:01.5",` +
+		`"descriptions":[{"lang":"es","value":"Un fallo."},{"lang":"en","value":"A flaw."},{"lang":"en","value":"Another."}],` +
 		`"metrics":{"cvssMetricV31":[{"cvssData":{"vectorString":"CVSS:3.1/AV:N"}}]},` +
 		`"affected":[{"affectedData":[{"product":"macOS","versions":[{"status":"affected","lessThan":"15.8.3"},{"status":"affected","lessThan":"26.7.3"}]}]}]}}]}` + "\n" +
 		`{"totalResults":2,"vulnerabilities":[{"cve":{"id":"CVE-2026-0002","published":"2026-11-09T19:15:46","lastModified":"2026-11-09T19:15:46",` +
@@ -94,5 +96,11 @@ func TestRead(t *testing.T) {
 	}
 	if (CVE{}).Vector() != "" {
 		t.Error("a CVE with no score gave a vector")
+	}
+	if first.Description() != "A flaw." || got[1].Description() != "" {
+		t.Errorf("the descriptions are %q and %q", first.Description(), got[1].Description())
+	}
+	if Detail("CVE-2026-0001") != "https://nvd.nist.gov/vuln/detail/CVE-2026-0001" {
+		t.Errorf("the page of a CVE is %q", Detail("CVE-2026-0001"))
 	}
 }

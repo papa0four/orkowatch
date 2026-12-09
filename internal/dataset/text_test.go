@@ -128,6 +128,33 @@ func TestCheckOwnPage(t *testing.T) {
 	}
 }
 
+// A description kept by a dataset whose records are described on a page of
+// their own is refused where CheckAbridged refuses it, where it is read at
+// an address that is none of its pages or at none, and where it holds
+// nothing and is said to be read somewhere.
+func TestCheckReadAt(t *testing.T) {
+	const first, second = "https://pages.example/1", "https://other.example/1"
+	for name, c := range map[string]struct {
+		kept vulnrecord.Text
+		want string
+	}{
+		"at its first page":    {vulnrecord.Text{Text: "a heap overflow", Cut: true, Address: first}, ""},
+		"at its second page":   {vulnrecord.Text{Text: "a heap overflow", Address: second}, ""},
+		"none":                 {vulnrecord.Text{}, ""},
+		"cut to nothing":       {vulnrecord.Text{Cut: true}, "a description is said to be cut and holds no text"},
+		"several lines":        {vulnrecord.Text{Text: "a heap\noverflow", Address: first}, "a description holds a control character"},
+		"at another page":      {vulnrecord.Text{Text: "a heap overflow", Address: "https://pages.example/2"}, `a description is said to be read at "https://pages.example/2", which is not its page`},
+		"at no page":           {vulnrecord.Text{Text: "a heap overflow"}, `a description is said to be read at "", which is not its page`},
+		"a page of no text":    {vulnrecord.Text{Address: first}, `a description holds no text and is said to be read at "https://pages.example/1"`},
+		"an address that acts": {vulnrecord.Text{Text: "a heap overflow", Address: "https://pages.example/\x1b[2J"}, `a description is said to be read at "https://pages.example/?[2J", which is not its page`},
+	} {
+		err := CheckReadAt("a description", c.kept, first, second)
+		if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
+			t.Errorf("%s: gave %v, want %q", name, err, c.want)
+		}
+	}
+}
+
 // Prose is kept abridged, and prose that holds a character a terminal would
 // act on once it is abridged is not kept and is counted, where prose a source
 // did not state, and prose whose such character is past where it is cut, are

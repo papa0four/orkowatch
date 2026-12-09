@@ -955,9 +955,11 @@ products the host's base build, architecture, and installation type (client, ser
 or Server Core) name, one request for each and one more, then how many rows those
 products have, and then every row of them alone, 1,000 a request, whatever build each
 row states, since Microsoft states some of a product's rows with no build, with
-10.0.0, or with a release that shares its updates: 10 requests and 9.0 MiB for
-Windows Server 2016 on 2026-11-30, kept as 56 KiB, and 5 requests and 2.7 MiB for
-Windows 11 26H2, kept as 12 KiB. A build that names more than eight products is
+10.0.0, or with a release that shares its updates. It then asks for the title of
+each vulnerability those rows name, 300 a request, which it states before it begins
+as requests for pages named by what is fetched: 8 requests for rows and 27 for
+titles, 30.6 MiB, for Windows Server 2019 on 2026-12-09, kept as 154 KiB, and 3 and
+8, 10.5 MiB, for Windows 11 26H2, kept as 47 KiB. A build that names more than eight products is
 refused rather than kept in part. `status` shows its version as the build,
 architecture, and installation type, as `10.0.26300 x64 client`, and its note names
 each product as Microsoft does. Each update is a record named by its KB. A hotpatch's
@@ -977,7 +979,8 @@ CVE was released in (`system.esu_license.licensed`) and which need a license
 otherwise; after that phase, or where none follows, as on Windows 11 Home and Pro,
 its fix is not released for this edition. Where the support is not stated, fixes
 are not judged so, and the note says why. Microsoft states no license for the data;
-owatch keeps facts of each vulnerability alone.
+owatch keeps facts of each vulnerability and its title, which a report shows as the
+vulnerability's description, read at its page in the guide.
 
 When the guide's address answers that it is gone, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked

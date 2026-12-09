@@ -4,6 +4,7 @@ package dataset
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -123,6 +124,24 @@ func CheckOwnPage(what string, kept vulnrecord.Text) error {
 		return fmt.Errorf("%s is said to be read somewhere but its record's page", what)
 	}
 	return CheckAbridged(what, kept.Text, kept.Cut)
+}
+
+// CheckReadAt refuses a description a dataset kept, named as what, that
+// CheckAbridged refuses, or that is not said to be read at one of pages. A
+// dataset whose records are described on a page that is not their advisory
+// keeps that page's address, and judges each description it reads back by
+// CheckReadAt. One that holds nothing is read nowhere.
+func CheckReadAt(what string, kept vulnrecord.Text, pages ...string) error {
+	if err := CheckAbridged(what, kept.Text, kept.Cut); err != nil {
+		return err
+	}
+	switch {
+	case kept.Text == "" && kept.Address != "":
+		return fmt.Errorf("%s holds no text and is said to be read at %q", what, Printable(kept.Address))
+	case kept.Text != "" && !slices.Contains(pages, kept.Address):
+		return fmt.Errorf("%s is said to be read at %q, which is not its page", what, Printable(kept.Address))
+	}
+	return nil
 }
 
 // cutText is text held to MaxText bytes, ended at a character's boundary, and

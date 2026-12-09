@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/nvd"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -30,6 +31,7 @@ const (
 func nvdOf(id string, products ...nvd.Product) nvd.Entry {
 	var e nvd.Entry
 	text := `{"cve":{"id":"` + id + `","published":"2026-10-13T19:21:15.073","lastModified":"2026-10-29T15:03:57.737",
+		"descriptions":[{"lang":"es","value":"Una vulnerabilidad"},{"lang":"en","value":"A flaw of ` + id + `\n in  WSL."},{"lang":"en","value":"A second"}],
 		"metrics":{"cvssMetricV31":[{"cvssData":{"vectorString":"` + vector + `"}}],"ssvcV203":[{"source":"x"}]},
 		"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:microsoft:windows_subsystem_for_linux:*:*:*:*:*:*:*:*","versionEndExcluding":"9.9.9"}]}]}],
 		"references":[{"url":"http://msrc.microsoft.com/old"},{"url":"` + guidePage + id + `"}]}}`
@@ -97,7 +99,9 @@ func keepFromNVD(fetched []byte) ([]byte, error) {
 // NVD is the rows' second place, asked for the CVEs of the product that are
 // not rejected, with a standing that says the data is NVD's and what it
 // lacks, the notice NVD's terms ask for as its attribution, no license
-// stated as for the guide's, and pages its count names from its own listing.
+// stated, as for the guide's, of the facts and the description it keeps where
+// the guide's keeps a title, and pages its count names from its own listing,
+// which name no further pages.
 func TestNVDIsTheSecondPlace(t *testing.T) {
 	origin := WSL{}.Origin(wslHostAt("3.0.5.0", ""))
 	places := origin.Places()
@@ -114,11 +118,12 @@ func TestNVDIsTheSecondPlace(t *testing.T) {
 	if !strings.Contains(second.Standing, "fetched from the National Vulnerability Database, as the Security Update Guide's address answers that it is gone") ||
 		!strings.Contains(second.Standing, "a fix of Microsoft's WSL 2 kernel is not told from the package's there, and is left out") ||
 		attribution != "This product uses the NVD API but is not endorsed or certified by the NVD." ||
-		license != "No license stated for the data; owatch keeps facts of each vulnerability alone" || second.MaxBytes <= 0 || second.MaxBytes > (WSL{}).FetchMaxBytes() {
+		license != "No license stated for the data; owatch keeps facts of each vulnerability and its description" ||
+		origin.License != "No license stated for the data; owatch keeps facts of each vulnerability and its title" || second.MaxBytes <= 0 || second.MaxBytes > (WSL{}).FetchMaxBytes() {
 		t.Errorf("NVD's place states %q, %q, %q, %d", second.Standing, license, attribution, second.MaxBytes)
 	}
 	pages := origin.PagesAt(second)
-	if pages == origin.Pages || pages.List == nil {
+	if pages == origin.Pages || pages.List == nil || pages.Then != nil {
 		t.Fatalf("NVD's pages are the guide's: %+v", pages)
 	}
 	listed, err := pages.List(strings.NewReader(`{"totalResults":2001,"vulnerabilities":[]}`), at)
@@ -147,12 +152,15 @@ func TestNVDIsTheSecondPlace(t *testing.T) {
 // fix of the package for each version of three numbers a product of WSL is
 // stated affected below, by the CVE's own source and not by NVD's ranges,
 // each once, with the first reference that is an address, the times in UTC,
-// and the vector. A CVE whose source states no such version, or no product,
+// the vector, and NVD's first description in English, folded, read at the
+// CVE's page at NVD. One whose description holds a character a terminal
+// would act on is kept without it and counted. A CVE whose source states no such version, or no product,
 // is kept with no fix and counted; an end of four numbers and an identifier
 // that is no CVE are left out and counted; a CVE whose source names only
 // another product is left out and not counted; and nothing names the kernel.
 func TestKeepsNVDsCVEs(t *testing.T) {
 	entries := nvdEntries()
+	entries[1].CVE.Descriptions[1].Value = "A flaw\u009b2J"
 	kept, err := keepFromNVD(nvdAnswers(t, len(entries), entries[:2], entries[2:]))
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +174,7 @@ func TestKeepsNVDsCVEs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type given struct{ id, unit, advisory, published, modified, fixed string }
+	type given struct{ id, unit, advisory, published, modified, fixed, described, at string }
 	var got []given
 	for _, r := range records {
 		a := r.Affected[0]
@@ -174,19 +182,19 @@ func TestKeepsNVDsCVEs(t *testing.T) {
 			len(a.Ranges) != 1 || a.Ranges[0][0] != (vulnrecord.Bound{Kind: vulnrecord.From, Version: vulnrecord.First}) || a.Ranges[0][1].Kind != vulnrecord.Before {
 			t.Errorf("the record is %+v", r)
 		}
-		got = append(got, given{r.ID, a.Package, r.Advisory, r.Published, r.Modified, a.Ranges[0][1].Version})
+		got = append(got, given{r.ID, a.Package, r.Advisory, r.Published, r.Modified, a.Ranges[0][1].Version, r.Description.Text, r.Description.Address})
 	}
 	const pkg, published, modified = "Windows Subsystem for Linux", "2026-10-13T19:21:15Z", "2026-10-29T15:03:57Z"
 	want := []given{
-		{"CVE-2026-0001", pkg, guidePage + "CVE-2026-0001", published, modified, "2.5.10"},
-		{"CVE-2026-0002", pkg, guidePage + "CVE-2026-0002", published, modified, "2.7.10"},
-		{"CVE-2026-0005", pkg, guidePage + "CVE-2026-0005", published, modified, "3.0.1"},
+		{"CVE-2026-0001", pkg, guidePage + "CVE-2026-0001", published, modified, "2.5.10", "A flaw of CVE-2026-0001 in WSL.", "https://nvd.nist.gov/vuln/detail/CVE-2026-0001"},
+		{"CVE-2026-0002", pkg, guidePage + "CVE-2026-0002", published, modified, "2.7.10", "", ""},
+		{"CVE-2026-0005", pkg, guidePage + "CVE-2026-0005", published, modified, "3.0.1", "A flaw of CVE-2026-0005 in WSL.", "https://nvd.nist.gov/vuln/detail/CVE-2026-0005"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the records are %+v, want %+v", got, want)
 	}
 	for _, part := range []string{"; 1 left out, their identifiers neither a CVE nor an advisory", "; 1 fixed versions left out, naming neither the package nor the kernel",
-		"; 2 not matched, no fixed version kept for them"} {
+		"; 2 not matched, no fixed version kept for them", "; " + dataset.Undescribed(1).Note()} {
 		if !strings.Contains(facts.Note, part) {
 			t.Errorf("the note %q does not say %q", facts.Note, part)
 		}

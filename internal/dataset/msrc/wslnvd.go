@@ -26,6 +26,10 @@ const (
 	nvdStanding = "fetched from the National Vulnerability Database, as the Security Update Guide's address answers that it is gone; " +
 		"a fix of Microsoft's WSL 2 kernel is not told from the package's there, and is left out"
 
+	// nvdLicense is what data fetched from NVD says of its license, as it
+	// keeps NVD's description where the guide's keeps a title.
+	nvdLicense = "No license stated for the data; owatch keeps facts of each vulnerability and its description"
+
 	// maxNVDPages and maxNVDFetched bound the pages of the product's CVEs,
 	// nine in one page of 24 KB on 2026-12-05, and what they hold.
 	maxNVDPages   = 2
@@ -33,10 +37,12 @@ const (
 )
 
 // nvdPlace is NVD as a second place of the rows: the CVEs of the product it
-// names WSL by. Its terms are NVD's attribution and the origin's license,
-// since NVD's state none, as the guide's state none.
+// names WSL by. Its terms are NVD's attribution and no license, since NVD's
+// terms state none, as the guide's state none.
 func nvdPlace() dataset.Place {
-	return nvd.Place("virtualMatchString="+nvdCPE, nvdStanding, maxNVDPages, maxNVDFetched, "of the Windows Subsystem for Linux")
+	place := nvd.Place("virtualMatchString="+nvdCPE, nvdStanding, maxNVDPages, maxNVDFetched, "of the Windows Subsystem for Linux")
+	place.License = nvdLicense
+	return place
 }
 
 // nvdListing is the address of NVD's listing of the product's CVEs, which
@@ -47,10 +53,10 @@ var nvdListing = nvdPlace().URL
 // keeps the guide's rows, so what is kept is read alike wherever it came
 // from.
 func keepNVD(fetched io.ReaderAt, size int64, w io.Writer) error {
-	head := wslHeader{Release: wslRelease}
+	head := wslHeader{Format: wslFormat, Release: wslRelease}
 	var records []wslKept
 	err := nvd.Read(fetched, size, func(c nvd.CVE) error {
-		k, left, ok, err := wslKeptOf(c)
+		k, left, ok, err := wslKeptOf(c, &head.Undescribed)
 		switch {
 		case err != nil:
 			return fmt.Errorf("%s: %w", dataset.Printable(c.ID), err)
@@ -77,8 +83,9 @@ func keepNVD(fetched io.ReaderAt, size int64, w io.Writer) error {
 // source states name none of WSL, as NVD names the Visual Studio Code WSL
 // extension by WSL's own product. A CVE whose source states no product at
 // all is kept with no fix. NVD writes its times in UTC with no zone, which
-// are kept with it.
-func wslKeptOf(c nvd.CVE) (wslKept, int, bool, error) {
+// are kept with it. It is described by NVD's description in English, read at
+// its page at NVD; one that cannot be kept is counted in undescribed.
+func wslKeptOf(c nvd.CVE, undescribed *dataset.Undescribed) (wslKept, int, bool, error) {
 	if !dataset.ValidCVE(c.ID) {
 		return wslKept{}, 0, false, nil
 	}
@@ -92,6 +99,7 @@ func wslKeptOf(c nvd.CVE) (wslKept, int, bool, error) {
 		return wslKept{}, 0, false, nil
 	}
 	k.Fixes = fixes
+	k.Description = describedAt(c.Description(), nvd.Detail(c.ID), undescribed)
 	_, _, err = k.valid()
 	return k, left, true, err
 }

@@ -24,6 +24,12 @@ const (
 	// api is the address of NVD's CVE API.
 	api = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
+	// detail is the address of a CVE's page at NVD, before its identifier.
+	detail = "https://nvd.nist.gov/vuln/detail/"
+
+	// english is the language of the description that is kept.
+	english = "en"
+
 	// Attribution is the notice NVD's terms of use ask a service that uses
 	// its API to display, in their words. The terms state no license of the
 	// data.
@@ -79,6 +85,10 @@ type (
 		References []struct {
 			URL string `json:"url"`
 		} `json:"references"`
+		Descriptions []struct {
+			Lang  string `json:"lang"`
+			Value string `json:"value"`
+		} `json:"descriptions"`
 	}
 
 	// Metric is a CVSS score of a CVE.
@@ -174,6 +184,20 @@ func (c CVE) Times() (published, modified time.Time, err error) {
 	}
 	return published, modified, nil
 }
+
+// Description is the first description the CVE states in English, or none.
+func (c CVE) Description() string {
+	for _, d := range c.Descriptions {
+		if d.Lang == english {
+			return d.Value
+		}
+	}
+	return ""
+}
+
+// Detail is the address of the page of the CVE named id at NVD, where its
+// description is read.
+func Detail(id string) string { return detail + id }
 
 // Vector is the first CVSS version 3 vector the CVE states, or none.
 func (c CVE) Vector() string {

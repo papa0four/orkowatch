@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func testVuln(cve, revised, severity, impact, vector, pid string, fixes ...testF
 			remediations = append(remediations, map[string]any{"URL": "https://support.microsoft.com/help/" + f.kb, "ProductID": ids, "Type": remedyArticle, "SubType": f.kb})
 		}
 	}
-	v := map[string]any{"CVE": cve, "ProductStatuses": []map[string]any{{"ProductID": ids, "Type": 3}},
+	v := map[string]any{"CVE": cve, "Title": map[string]string{"Value": "Title of " + cve}, "ProductStatuses": []map[string]any{{"ProductID": ids, "Type": 3}},
 		"Threats":         []map[string]any{{"Description": map[string]string{"Value": impact}, "ProductID": ids, "Type": threatImpact}, {"Description": map[string]string{"Value": severity}, "ProductID": ids, "Type": threatSeverity}},
 		"Remediations":    remediations,
 		"RevisionHistory": []map[string]string{{"Date": revised}}}
@@ -99,7 +100,7 @@ func keepDocs(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 func described(records []vulnrecord.Record) []string {
 	var lines []string
 	for _, r := range records {
-		lines = append(lines, fmt.Sprintf("%s %v %s %s claim %d rating %s advisory %s scores %v affected %+v", r.ID, r.Vulnerabilities, r.Published, r.Modified, r.Claim, r.Rating, r.Advisory, r.Scores, r.Affected))
+		lines = append(lines, fmt.Sprintf("%s %v %s %s claim %d rating %s advisory %s described %+v scores %v affected %+v", r.ID, r.Vulnerabilities, r.Published, r.Modified, r.Claim, r.Rating, r.Advisory, r.Description, r.Scores, r.Affected))
 	}
 	slices.Sort(lines)
 	return lines
@@ -108,8 +109,8 @@ func described(records []vulnrecord.Record) []string {
 // The same vulnerabilities written as the guide's pages and as monthly
 // documents are kept as the same records, with the same note: each update
 // a record of its own named by its KB, its kind, its article, its build, the
-// vulnerability's severity and vector, and one the documents name no update
-// for counted and not given.
+// vulnerability's severity and vector, and its title, read at its page in
+// the guide, and one the documents name no update for counted and not given.
 func TestTheDocumentsKeepWhatTheGuideKeeps(t *testing.T) {
 	rows := []row{
 		testRow("a1", "CVE-2026-1001", 11, update("5070001", "10.0.26300.10075", "Security Update")),
@@ -119,7 +120,8 @@ func TestTheDocumentsKeepWhatTheGuideKeeps(t *testing.T) {
 	for i := range rows {
 		rows[i].Released = rows[i].Initial
 	}
-	guide, err := keep(pagesOf(t, 3, rows), client)
+	guide, err := keepTitled(t, client, pagesOf(t, 3, rows),
+		titlesOf(t, titled{"CVE-2026-1001", "Title of CVE-2026-1001"}, titled{"CVE-2026-1002", "Title of CVE-2026-1002"}, titled{"ADV260002", "Title of ADV260002"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +148,54 @@ func TestTheDocumentsKeepWhatTheGuideKeeps(t *testing.T) {
 	}
 	if guideFacts != docFacts {
 		t.Errorf("the guide's facts %+v, the documents' %+v", guideFacts, docFacts)
+	}
+	want := vulnrecord.Text{Text: "Title of CVE-2026-1001", Address: "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1001"}
+	if at := slices.IndexFunc(fromDocs, func(r vulnrecord.Record) bool { return r.Vulnerabilities[0] == "CVE-2026-1001" }); at < 0 || fromDocs[at].Description != want {
+		t.Errorf("the documents describe CVE-2026-1001 as %+v, want %+v", fromDocs, want)
+	}
+}
+
+// A vulnerability a document names twice keeps the first title either entry
+// states, and two titles are no conflict; one whose newest document gives it
+// no title is kept without one, whatever an older document titled it; and a
+// title that holds a character a terminal would act on is not kept, and the
+// note counts it.
+func TestTheDocumentsTitles(t *testing.T) {
+	const pid = "21946"
+	products := map[string]string{pid: product26300}
+	revised := "2026-10-14T07:00:00"
+	vuln := func(cve, title, kb string) map[string]any {
+		v := testVuln(cve, revised, "Important", "Elevation of Privilege", vector, pid, testFix{kb, "10.0.26300.10075", "Security Update", true})
+		v["Title"] = map[string]string{"Value": title}
+		if title == "" {
+			delete(v, "Title")
+		}
+		return v
+	}
+	kept, err := keepDocs(documentsOf(t,
+		testDoc{id: "2026-Nov", released: "2026-11-10T08:00:00", products: products, vulns: []map[string]any{
+			vuln("CVE-2026-1001", "", "5070001"), vuln("CVE-2026-1001", "The  second entry's", "5070002"), vuln("CVE-2026-1001", "A third", "5070003"),
+			vuln("CVE-2026-1002", "", "5070001"),
+			vuln("CVE-2026-1003", "Windows\u009b2J", "5070001"),
+		}},
+		testDoc{id: "2026-Oct", released: "2026-10-14T07:00:00", products: products, vulns: []map[string]any{vuln("CVE-2026-1002", "An older title", "5070001")}},
+	), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, facts := recordsOf(t, kept, client)
+	got := map[string]string{}
+	for _, r := range records {
+		got[r.Vulnerabilities[0]+" "+r.ID] = r.Description.Text + " at " + r.Description.Address
+	}
+	const first = "The second entry's at https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1001"
+	want := map[string]string{"CVE-2026-1001 KB5070001": first, "CVE-2026-1001 KB5070002": first, "CVE-2026-1001 KB5070003": first,
+		"CVE-2026-1002 KB5070001": " at ", "CVE-2026-1003 KB5070001": " at "}
+	if !maps.Equal(got, want) {
+		t.Errorf("the descriptions are %q, want %q", got, want)
+	}
+	if !strings.HasSuffix(facts.Note, "; "+dataset.Undescribed(1).Note()) {
+		t.Errorf("the note is %q", facts.Note)
 	}
 }
 

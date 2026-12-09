@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/nvd"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -45,6 +46,10 @@ const (
 	maxWSLFetched  = 8 << 20
 	maxWSLKept     = 1 << 20
 	maxWSLExpanded = 8 << 20
+
+	// wslFormat is the form of what is kept, written in its header. Data
+	// kept in another is refused until it is refreshed.
+	wslFormat = 1
 
 	// wslNote is what the data's note says of how its fixes are read.
 	wslNote = "Microsoft's own CVEs of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of " +
@@ -83,25 +88,31 @@ type (
 	// Linux as a dataset of a Linux host under it.
 	WSL struct{}
 
-	// wslHeader opens what is kept: the release it was kept for, how many
-	// vulnerabilities follow, and how many rows and fixed versions the
-	// guide gave that were left out.
+	// wslHeader opens what is kept: its form, the release it was kept for,
+	// how many vulnerabilities follow, how many rows and fixed versions the
+	// guide gave that were left out, and how many vulnerabilities are kept
+	// without their descriptions.
 	wslHeader struct {
-		Release   string `json:"release"`
-		Records   int    `json:"records"`
-		LeftIDs   int    `json:"left_ids"`
-		LeftFixes int    `json:"left_fixes"`
+		Format      int                 `json:"format"`
+		Release     string              `json:"release"`
+		Records     int                 `json:"records"`
+		LeftIDs     int                 `json:"left_ids"`
+		LeftFixes   int                 `json:"left_fixes"`
+		Undescribed dataset.Undescribed `json:"undescribed,omitempty"`
 	}
 
-	// wslKept is a vulnerability as owatch keeps it.
+	// wslKept is a vulnerability as owatch keeps it, described by the
+	// guide's title of it or by NVD's description, with the address of the
+	// page it is read at.
 	wslKept struct {
-		ID        string   `json:"id"`
-		Published string   `json:"published"`
-		Modified  string   `json:"modified"`
-		Severity  string   `json:"severity,omitempty"`
-		Impact    string   `json:"impact,omitempty"`
-		Vector    string   `json:"vector,omitempty"`
-		Fixes     []wslFix `json:"fixes,omitempty"`
+		ID          string          `json:"id"`
+		Published   string          `json:"published"`
+		Modified    string          `json:"modified"`
+		Severity    string          `json:"severity,omitempty"`
+		Impact      string          `json:"impact,omitempty"`
+		Vector      string          `json:"vector,omitempty"`
+		Description vulnrecord.Text `json:"description,omitzero"`
+		Fixes       []wslFix        `json:"fixes,omitempty"`
 	}
 
 	// wslFix is a version that fixes a kept vulnerability: the unit it is a
@@ -176,15 +187,16 @@ func (d WSL) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, 
 }
 
 // Origin is the guide's first row of the products, which leads to the count
-// of their rows, which names the pages they are fetched in, and then NVD's
-// CVEs of the product it names WSL by, tried when the guide answers that it
-// holds nothing there. It is the same for every host the dataset applies to.
+// of their rows, which names the pages they are fetched in, whose rows name
+// the pages of their vulnerabilities' titles, and then NVD's CVEs of the
+// product it names WSL by, tried when the guide answers that it holds
+// nothing there. It is the same for every host the dataset applies to.
 func (WSL) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	query := url.Values{"$filter": {wslProducts}, "$top": {"1"}, "$count": {"true"}}
 	return dataset.Origin{
 		URL:         guide + "?" + query.Encode(),
 		MaxBytes:    maxWSLFetched,
-		Pages:       &dataset.Pages{MaxBytes: maxListing, MaxPages: maxWSLPages, List: listWSL},
+		Pages:       &dataset.Pages{MaxBytes: maxListing, MaxPages: maxWSLPages, List: listWSL, Then: &dataset.Then{PerPage: titlePages, List: listTitles}},
 		Elsewhere:   []dataset.Place{nvdPlace()},
 		License:     license,
 		Attribution: attribution,
@@ -202,8 +214,9 @@ func listWSL(r io.Reader, at *url.URL) ([]string, error) {
 // in the one form either is kept in. Of the guide's rows: A row whose
 // identifier is neither a CVE nor an advisory, and a fixed version that
 // names neither unit, are left out and counted. A vulnerability named by
-// more than one row is kept once, with the fixes of each. Pages that leave
-// no vulnerability, and a download from anywhere else, are refused.
+// more than one row is kept once, with the fixes of each, and described by
+// the title the guide gives it. Pages that leave no vulnerability, and a
+// download from anywhere else, are refused.
 func (d WSL) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writer) error {
 	if !d.AppliesTo(host) {
 		return errors.New(wslHosts)
@@ -215,9 +228,9 @@ func (d WSL) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writ
 	default:
 		return fmt.Errorf("the data came from %s, which is neither the guide nor NVD", dataset.Printable(fetched.From.URL))
 	}
-	head := wslHeader{Release: wslRelease}
+	head := wslHeader{Format: wslFormat, Release: wslRelease}
 	held := map[string]*wslKept{}
-	err := readPages(fetched.Data, fetched.Size, func(r row) error {
+	titles, err := readGuide(fetched, func(r row) error {
 		k, left, ok, err := r.wslKept()
 		switch {
 		case err != nil:
@@ -242,6 +255,7 @@ func (d WSL) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writ
 	head.Records = len(held)
 	records := make([]*wslKept, 0, len(held))
 	for _, id := range slices.Sorted(maps.Keys(held)) {
+		held[id].Description = describedAt(titles[id], pageOf(id), &head.Undescribed)
 		records = append(records, held[id])
 	}
 	return dataset.WriteKept(w, head, records)
@@ -251,7 +265,7 @@ func (d WSL) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writ
 // versions were left out, or not ok when its identifier is neither a CVE
 // nor an advisory.
 func (r row) wslKept() (wslKept, int, bool, error) {
-	if !dataset.ValidCVE(r.CVE) && !advisoryPattern.MatchString(r.CVE) {
+	if !identified(r.CVE) {
 		return wslKept{}, 0, false, nil
 	}
 	k := wslKept{ID: r.CVE, Published: r.Initial, Modified: r.Released, Severity: r.Severity, Impact: r.Impact, Vector: r.Vector}
@@ -338,12 +352,16 @@ func (k *wslKept) merge(other wslKept) error {
 }
 
 // valid refuses a kept vulnerability whose identifier, dates, or text are
-// not as Keep keeps them, or a fix of it that names no unit, states no
-// version of WSL, or gives an article that is no address, and gives when it
-// was published and last modified.
+// not as Keep keeps them, whose description is read anywhere but its page in
+// the guide or at NVD, or a fix of it that names no unit, states no version
+// of WSL, or gives an article that is no address, and gives when it was
+// published and last modified.
 func (k wslKept) valid() (published, modified time.Time, err error) {
 	stated := kept{ID: k.ID, Published: k.Published, Modified: k.Modified, Severity: k.Severity, Impact: k.Impact, Vector: k.Vector}
 	if published, modified, err = stated.valid(); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if err := dataset.CheckReadAt("its description", k.Description, pageOf(k.ID), nvd.Detail(k.ID)); err != nil {
 		return time.Time{}, time.Time{}, err
 	}
 	for _, f := range k.Fixes {
@@ -429,7 +447,7 @@ func (d WSL) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 }
 
 // records are the kept vulnerability as records of the units its fixes
-// name, one for each fix, named by the vulnerability.
+// name, one for each fix, named by the vulnerability and described as it is.
 func (k wslKept) records() []vulnrecord.Record {
 	var scores []vulnrecord.Score
 	if strings.HasPrefix(k.Vector, "CVSS:3") {
@@ -438,27 +456,30 @@ func (k wslKept) records() []vulnrecord.Record {
 	records := make([]vulnrecord.Record, 0, len(k.Fixes))
 	for _, f := range k.Fixes {
 		records = append(records, vulnrecord.Record{ID: k.ID, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified,
-			Advisory: f.URL, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores,
+			Advisory: f.URL, Description: k.Description, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores,
 			Affected: []vulnrecord.Affected{{Package: unitNames[f.Unit], Ecosystem: wslRelease,
 				Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: f.Version}}}}}})
 	}
 	return records
 }
 
-// check refuses a header not kept for the one release, or counting no
-// vulnerability.
+// check refuses a header of another form, not kept for the one release, or
+// counting no vulnerability.
 func (h wslHeader) check() error {
 	switch {
+	case h.Format != wslFormat:
+		return fmt.Errorf("kept guide data of format %d, where this version of owatch reads %d", h.Format, wslFormat)
 	case h.Release != wslRelease:
 		return fmt.Errorf("the guide's data was kept for %s, not %s", dataset.Printable(h.Release), wslRelease)
-	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftFixes < 0:
+	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftFixes < 0 || h.Undescribed < 0:
 		return errors.New("the guide's data kept counts no vulnerability")
 	}
 	return nil
 }
 
 // note is how the data's fixes are read, what of the guide's rows was left
-// out, and how many of its vulnerabilities, unnamed, have no fix kept.
+// out, how many of its vulnerabilities, unnamed, have no fix kept, and how
+// many are kept without their descriptions.
 func (h wslHeader) note(unnamed int) string {
 	note := wslNote
 	if h.LeftIDs > 0 {
@@ -469,6 +490,9 @@ func (h wslHeader) note(unnamed int) string {
 	}
 	if unnamed > 0 {
 		note += fmt.Sprintf("; %d not matched, no fixed version kept for them", unnamed)
+	}
+	if left := h.Undescribed.Note(); left != "" {
+		note += "; " + left
 	}
 	return note
 }
