@@ -936,7 +936,7 @@ above it is shown with that fix. A release Bugzilla no longer names an active ve
 archived one, keeps no tracking bug, since a `[fedora-all]` bug is filed for the releases
 current when it is filed, and `status` and every report say no tracking bugs are filed
 for it. No license states the terms of Bugzilla's bug data; owatch keeps facts of each
-bug alone.
+bug and its summary.
 
 VuXML is the FreeBSD project's own document of the vulnerabilities of the Ports
 Collection, one file for every FreeBSD release, so `status` shows its version as
