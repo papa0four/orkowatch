@@ -47,11 +47,14 @@ type (
 	}
 
 	// Text is what a source states of a vulnerability, or of the advisory
-	// that names it, as its dataset keeps it, and whether it was cut to be
-	// kept. Its keys are those a dataset keeps it with.
+	// that names it, as its dataset keeps it, whether it was cut to be
+	// kept, and where its record lists that it is read, empty where that
+	// is the record's advisory. Its keys are those a dataset keeps it
+	// with.
 	Text struct {
-		Text string `json:"text"`
-		Cut  bool   `json:"cut,omitempty"`
+		Text    string `json:"text"`
+		Cut     bool   `json:"cut,omitempty"`
+		Address string `json:"address,omitempty"`
 	}
 
 	// Reference is an advisory a record refers to: the name its publisher

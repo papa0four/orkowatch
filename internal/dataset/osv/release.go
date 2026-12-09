@@ -18,8 +18,9 @@ import (
 // whether its records list the binary packages they affect, where any of its
 // ecosystems are products a host may not have, each fix published for its
 // own, what each is, the identifiers that begin the records of its data that
-// are not kept, and the note of its kept records when they hold any of a
-// stream kept beside its own, whose fixes its repositories do not carry.
+// are not kept, where the pages of its records of one CVE are, and the note
+// of its kept records when they hold any of a stream kept beside its own,
+// whose fixes its repositories do not carry.
 // Each distribution's release is named from the platform version its hosts
 // report, as read on a host of each on 2026-11-24.
 type release struct {
@@ -29,6 +30,7 @@ type release struct {
 	binaries bool
 	products func(ecosystem string) (bool, vulnrecord.Terms)
 	leaves   string
+	pages    string
 	streamed string
 
 	// only, when set, is the one package of the release's records that is
@@ -37,6 +39,15 @@ type release struct {
 	// are those of its one source package, judged as the kernel's unit.
 	only string
 	unit string
+}
+
+// page reports whether address is the page of the record id, a record of
+// one CVE, where r's distribution states that CVE: under where r's pages
+// are, and named by the CVE id ends with. A release that names no pages has
+// none, its records' advisories being where what they state is read.
+func (r release) page(id, address string) bool {
+	cve, under := strings.CutPrefix(address, r.pages)
+	return r.pages != "" && under && dataset.ValidCVE(cve) && strings.HasSuffix(id, cve)
 }
 
 // productOf is what ecosystem is of r: whether it is a product a host may
@@ -122,6 +133,11 @@ const (
 	livepatchNotice = "LSN-"
 )
 
+// ubuntuPages is where Ubuntu states each CVE, the page a record of one CVE
+// lists as a report beside the notice that fixes it, its advisory, where it
+// has one: each of 1,500 such records read on 2026-12-09 listed it.
+const ubuntuPages = "https://ubuntu.com/security/"
+
 // ubuntuStreamed is the note of an Ubuntu release whose Ubuntu Pro records
 // are kept.
 const ubuntuStreamed = "the release's Ubuntu Pro records are kept beside its own: a fix only Ubuntu Pro gives is counted as one " +
@@ -149,7 +165,7 @@ func ubuntu(version string) (release, error) {
 		return release{}, notRelease("Ubuntu", version)
 	}
 	name, pro := "Ubuntu:"+version, ubuntuPro+version
-	return release{name: name, products: ubuntuTerms, leaves: livepatchNotice, streamed: ubuntuStreamed, accepts: func(eco string) bool {
+	return release{name: name, products: ubuntuTerms, leaves: livepatchNotice, pages: ubuntuPages, streamed: ubuntuStreamed, accepts: func(eco string) bool {
 		return eco == name || eco == name+":LTS" || eco == pro || eco == pro+":LTS"
 	}}, nil
 }

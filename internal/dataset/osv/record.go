@@ -160,7 +160,7 @@ func (r record) keptFor(rel release, seen map[string]bool, left *dataset.Undescr
 		return nil, err
 	}
 	k := Record{ID: r.ID, CVEs: r.cves(), Published: r.Published, Modified: r.Modified, Advisory: r.advisory(), Rating: r.rating(),
-		Description: r.description(left), Affected: affected}
+		Description: r.description(rel, left), Affected: affected}
 	for _, s := range r.Severity {
 		if s.Type != "" && s.Score != "" {
 			k.Severity = append(k.Severity, s)
@@ -355,15 +355,23 @@ func (r record) rating() string {
 
 // description is what r states of itself, as it is kept: its title, or its
 // details where it has no title, as Alpine's records and a distribution's
-// record of one CVE have none. One that cannot be kept is none, and counted
+// record of one CVE have none, read at the page of rel's that r lists as a
+// report, where it lists one. One that cannot be kept is none, and counted
 // in left.
-func (r record) description(left *dataset.Undescribed) vulnrecord.Text {
+func (r record) description(rel release, left *dataset.Undescribed) vulnrecord.Text {
 	stated := r.Summary
 	if strings.TrimSpace(stated) == "" {
 		stated = r.Details
 	}
 	text, cut := left.Keep(stated)
-	return vulnrecord.Text{Text: text, Cut: cut}
+	if text == "" {
+		return vulnrecord.Text{}
+	}
+	kept := vulnrecord.Text{Text: text, Cut: cut}
+	if at := slices.IndexFunc(r.References, func(ref reference) bool { return ref.Type == "REPORT" && rel.page(r.ID, ref.URL) }); at >= 0 {
+		kept.Address = r.References[at].URL
+	}
+	return kept
 }
 
 // advisory is the address of the first advisory r lists at an HTTPS address
@@ -385,16 +393,29 @@ func (r record) advisory() string {
 	return first
 }
 
+// described refuses k unless its description is as description keeps one
+// for rel: text CheckAbridged does not refuse, read nowhere of its own or at
+// k's page.
+func (k Record) described(rel release) error {
+	if err := dataset.CheckAbridged("its description", k.Description.Text, k.Description.Cut); err != nil {
+		return err
+	}
+	if at := k.Description.Address; at != "" && (k.Description.Text == "" || !rel.page(k.ID, at)) {
+		return fmt.Errorf("its description is said to be read at %q, which is not its page", dataset.Printable(at))
+	}
+	return nil
+}
+
 // errMisnamed is a record whose identifier is not one a record may have.
 var errMisnamed = errors.New("is not a record's identifier")
 
 // valid refuses k unless it is in the form the OSV schema gives a record, for
 // rel: an identifier, the times it was modified and published, CVEs written
-// as CVEs are, an HTTPS advisory, a description of text where it has one,
-// scores of text, and at least one package of
-// rel, each with ranges that open with an introduced event and do not hold
-// both a fixed and a last affected event; and not one of the records rel's
-// data holds that are not kept.
+// as CVEs are, an HTTPS advisory, a description as described holds one,
+// scores of text, and at least one package of rel, each with ranges that
+// open with an introduced event and do not hold both a fixed and a last
+// affected event; and not one of the records rel's data holds that are not
+// kept.
 func (k Record) valid(rel release) error {
 	switch {
 	case !identifier.MatchString(k.ID):
@@ -421,7 +442,7 @@ func (k Record) valid(rel release) error {
 	if k.Rating != "" && !slices.Contains(ratings, k.Rating) {
 		return fmt.Errorf("%q is not an advisory's rating", dataset.Printable(k.Rating))
 	}
-	if err := dataset.CheckAbridged("its description", k.Description.Text, k.Description.Cut); err != nil {
+	if err := k.described(rel); err != nil {
 		return err
 	}
 	for _, s := range k.Severity {

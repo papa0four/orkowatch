@@ -986,16 +986,84 @@ func TestRedHatStreamsKept(t *testing.T) {
 	}
 }
 
-// Kept Ubuntu data that holds a Livepatch notice, or states what a fix needs
-// in the release's own stream, is refused.
+// An Ubuntu record of one CVE is kept with the page it lists as a report,
+// where what it states is read, beside the notice that is its advisory, and
+// matching is given both; a notice, which lists the pages of the CVEs it
+// fixes, a record that lists another CVE's page or its own as something
+// other than a report, and a record with no description are kept with none,
+// as is a record of a release that names no pages.
+func TestKeepDescriptionAddress(t *testing.T) {
+	jammy := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	const page, notice = "https://ubuntu.com/security/CVE-2026-1234", "https://ubuntu.com/security/notices/USN-1-1"
+	of := func(eco, details string, refs ...string) func(map[string]any) {
+		return func(r map[string]any) {
+			r["details"] = details
+			r["affected"].([]map[string]any)[0]["package"] = map[string]string{"name": "openssl", "ecosystem": eco}
+			listed := []map[string]string{}
+			for i := 0; i < len(refs); i += 2 {
+				listed = append(listed, map[string]string{"type": refs[i], "url": refs[i+1]})
+			}
+			r["references"] = listed
+		}
+	}
+	for name, c := range map[string]struct {
+		d    Dump
+		host *osfingerprint.OSInfo
+		id   string
+		edit func(map[string]any)
+		want vulnrecord.Text
+	}{
+		"its page beside its notice": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "A heap overflow", "ADVISORY", notice, "REPORT", "https://www.cve.org/CVERecord?id=CVE-2026-1234", "REPORT", page),
+			vulnrecord.Text{Text: "A heap overflow", Address: page}},
+		"its page alone": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "A heap overflow", "REPORT", page),
+			vulnrecord.Text{Text: "A heap overflow", Address: page}},
+		"a notice": {dump(t, "osv-ubuntu"), jammy, "USN-1-1", of("Ubuntu:22.04:LTS", "openssl vulnerability", "ADVISORY", notice, "REPORT", page),
+			vulnrecord.Text{Text: "openssl vulnerability"}},
+		"another CVE's page": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "A heap overflow", "REPORT", "https://ubuntu.com/security/CVE-2026-12345", "REPORT", "https://ubuntu.com/security/CVE-2026-123"),
+			vulnrecord.Text{Text: "A heap overflow"}},
+		"its page as a web page": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "A heap overflow", "WEB", page),
+			vulnrecord.Text{Text: "A heap overflow"}},
+		"no description": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "", "REPORT", page),
+			vulnrecord.Text{}},
+		"a release that names no pages": {dump(t, "osv-alpine"), alpine, "UBUNTU-CVE-2026-1234", of("Alpine:v3.20", "A heap overflow", "REPORT", "CVE-2026-1234", "REPORT", page),
+			vulnrecord.Text{Text: "A heap overflow"}},
+	} {
+		kept, err := keep(t, c.d, zipped(t, entry("x.json", rec(c.id, c.edit))), c.host)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var got []vulnrecord.Record
+		if _, err := c.d.Records(bytes.NewReader(kept), c.host, func(r vulnrecord.Record) error {
+			got = append(got, r)
+			return nil
+		}); err != nil || len(got) != 1 || got[0].Description != c.want {
+			t.Errorf("%s: read back %+v, %v; want the description %+v", name, got, err, c.want)
+		}
+	}
+}
+
+// Kept Ubuntu data that holds a Livepatch notice, states what a fix needs
+// in the release's own stream, or says a description is read somewhere that
+// is not its record's page is refused.
 func TestUbuntuKeptRefuses(t *testing.T) {
 	host := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
 	head, tail := `{"format":3,"release":"Ubuntu:22.04"}`, `{"records":1,"modified":"2026-12-01T10:00:00Z"}`
+	const described = `{"id":"UBUNTU-CVE-2026-1001","cves":["CVE-2026-1001"],"modified":"2026-12-01T10:00:00Z","description":{"text":"A heap overflow","address":"https://ubuntu.com/security/CVE-2026-1001"},"affected":[{"package":"openssl","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"3.0.2-2"}]]}]}`
+	if _, err := dump(t, "osv-ubuntu").Check(bytes.NewReader(keptData(t, head, described, tail)), host); err != nil {
+		t.Fatalf("a description read at its record's page is refused: %v", err)
+	}
 	for name, tt := range map[string]struct{ line, reason string }{
 		"a Livepatch notice": {`{"id":"LSN-0086-1","cves":["CVE-2026-1003"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"linux","ecosystem":"Ubuntu:Pro:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"5.15.0-1008.12"}]]}]}`,
 			"not kept"},
 		"availability of its own": {`{"id":"UBUNTU-CVE-2026-1001","cves":["CVE-2026-1001"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"3.0.2-2"}]],"availability":"No subscription required"}]}`,
 			"whose fixes the release carries"},
+		"a description read at a notice":           {strings.Replace(described, "CVE-2026-1001\"}", "notices/USN-1-1\"}", 1), "which is not its page"},
+		"a description read at another CVE's page": {strings.Replace(described, "CVE-2026-1001\"}", "CVE-2026-1002\"}", 1), "which is not its page"},
+		"a description read at another host":       {strings.Replace(described, "https://ubuntu.com/security/", "https://ubuntu.com.example/security/", 1), "which is not its page"},
+		"a description read at no CVE's page":      {strings.Replace(described, "CVE-2026-1001\"}", "1001\"}", 1), "which is not its page"},
+		"an address of no description":             {strings.Replace(described, `"text":"A heap overflow"`, `"text":""`, 1), "which is not its page"},
 	} {
 		if _, err := dump(t, "osv-ubuntu").Check(bytes.NewReader(keptData(t, head, tt.line, tail)), host); err == nil || !strings.Contains(err.Error(), tt.reason) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.reason)

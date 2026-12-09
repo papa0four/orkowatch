@@ -1904,8 +1904,9 @@ func describedIn(v View) map[string][]string {
 
 // A vulnerability holds each text its records state of it once: records that
 // state one text are named together, with the address of the first that
-// gives one, and records that state different texts, or one text whole and
-// cut, are each held with their own. A record that states a text of each
+// gives one, a text's own before its record's advisory, and records that
+// state different texts, or one text whole and cut, are each held with their
+// own. A record that states a text of each
 // vulnerability it names gives each its own, and its text of itself to any
 // other, and one that states several of a vulnerability gives it each; a
 // record that names a package twice is named once; and records that state
@@ -1916,6 +1917,8 @@ func TestDescriptions(t *testing.T) {
 	each.Described = map[string][]vulnrecord.Text{"CVE-2026-1": {{Text: "curl: a heap overflow", Cut: true}}}
 	several := said("UPDATE-2", "https://updates.example/2", "", false, "CVE-2026-1")
 	several.Described = map[string][]vulnrecord.Text{"CVE-2026-1": {{Text: "curl: a heap overflow"}, {Text: "libcurl: a heap overflow"}}}
+	paged := said("PAGED-1", "https://notices.example/1", "a heap overflow", false, "CVE-2026-1")
+	paged.Description.Address = "https://pages.example/CVE-2026-1"
 	twice := said("TWICE-1", "", "named twice", false, "CVE-2026-1")
 	twice.Affected = append(twice.Affected, twice.Affected[0])
 	for name, c := range map[string]struct {
@@ -1934,6 +1937,8 @@ func TestDescriptions(t *testing.T) {
 			map[string][]string{"CVE-2026-1": {"curl: a heap overflow (cut) by UPDATE-1 at https://updates.example/1"}, "CVE-2026-2": {"curl-2.0-1 by UPDATE-1 at https://updates.example/1"}}},
 		"several texts of one vulnerability": {[]vulnrecord.Record{several, said("A-1", "", "libcurl: a heap overflow", false, "CVE-2026-1")},
 			map[string][]string{"CVE-2026-1": {"curl: a heap overflow by UPDATE-2 at https://updates.example/2", "libcurl: a heap overflow by UPDATE-2,A-1 at https://updates.example/2"}}},
+		"a text read at its own address": {[]vulnrecord.Record{paged, said("B-1", "https://b.example/1", "a heap overflow", false, "CVE-2026-1")},
+			map[string][]string{"CVE-2026-1": {"a heap overflow by PAGED-1,B-1 at https://pages.example/CVE-2026-1"}}},
 		"a package named twice": {[]vulnrecord.Record{twice},
 			map[string][]string{"CVE-2026-1": {"named twice by TWICE-1 at "}}},
 	} {

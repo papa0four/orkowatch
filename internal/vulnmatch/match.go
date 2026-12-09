@@ -262,9 +262,9 @@ func (p *pair) note(of, id string, r vulnrecord.Record, a vulnrecord.Affected, j
 // vulnerability id: each of its own of that vulnerability where it states
 // them of each, and the record's otherwise. A text another record of the
 // pair states names r beside that record, so a text is held once however
-// many state it, with the address of the first of them that gives one; a
-// text no other states is held as its own, so records that differ are each
-// shown.
+// many state it, with the address of the first of them that gives one, the
+// text's own before its record's advisory; a text no other states is held as
+// its own, so records that differ are each shown.
 func (p *pair) describe(of, id string, r vulnrecord.Record) {
 	texts, ok := r.Described[id]
 	if !ok {
@@ -281,7 +281,7 @@ func (p *pair) describe(of, id string, r vulnrecord.Record) {
 		}
 		d := &p.descriptions[at]
 		d.Records = append(d.Records, r.ID)
-		d.Address = cmp.Or(d.Address, r.Advisory)
+		d.Address = cmp.Or(d.Address, text.Address, r.Advisory)
 	}
 }
 
