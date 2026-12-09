@@ -41,4 +41,41 @@ func TestPrintable(t *testing.T) {
 	if got := Printable("curl"); got != "curl" {
 		t.Errorf("plain text shown as %q", got)
 	}
+	if got := Printable(strings.Repeat("a", MaxText-1) + "\u00e9b"); got != strings.Repeat("a", MaxText-1)+"..." {
+		t.Errorf("a text whose character straddles the limit ends %q", got[MaxText-4:])
+	}
+}
+
+// A source's prose is kept with each run of white space as one space, and
+// whole when it fits; a longer one is ended at the last word that fits, or at
+// the last character where it has no word that does, and is said to be cut.
+func TestAbridged(t *testing.T) {
+	words := strings.Repeat("word ", MaxText/5)
+	for name, c := range map[string]struct {
+		text, want string
+		cut        bool
+	}{
+		"white space folded":         {"  a heap\n\toverflow \r\n in  it ", "a heap overflow in it", false},
+		"nothing":                    {" \n ", "", false},
+		"the most a text may hold":   {strings.Repeat("a", MaxText), strings.Repeat("a", MaxText), false},
+		"the most, after folding":    {strings.Repeat("a", MaxText-2) + " \n b ", strings.Repeat("a", MaxText-2) + " b", false},
+		"cut inside a word":          {words + "overflowing", strings.TrimSuffix(words, " "), true},
+		"cut where a word ends":      {"b " + strings.Repeat("a", MaxText-2) + " more", "b " + strings.Repeat("a", MaxText-2), true},
+		"cut before the space":       {strings.Repeat("a", MaxText-1) + " more", strings.Repeat("a", MaxText-1), true},
+		"no word that fits":          {strings.Repeat("a", MaxText+5), strings.Repeat("a", MaxText), true},
+		"a character over the limit": {strings.Repeat("a", MaxText-1) + "\u00e9b", strings.Repeat("a", MaxText-1), true},
+	} {
+		got, cut := Abridged(c.text)
+		if got != c.want || cut != c.cut {
+			t.Errorf("%s: kept %d bytes ending %q, cut %v; want %d bytes ending %q, cut %v", name, len(got), tail(got), cut, len(c.want), tail(c.want), c.cut)
+		}
+		if err := CheckText("a description", got); got != "" && err != nil {
+			t.Errorf("%s: what was kept is refused: %v", name, err)
+		}
+	}
+}
+
+// tail is the end of text, as a failure quotes it.
+func tail(text string) string {
+	return text[max(0, len(text)-12):]
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // MaxText bounds a string a dataset keeps from its source: an identifier, a
@@ -29,8 +30,9 @@ func CheckText(what, value string) error {
 }
 
 // Printable is text a refusal quotes from a source, each control character
-// shown as a question mark and the text cut at MaxText, so a refusal of
-// untrusted data cannot act on the terminal that shows it.
+// shown as a question mark and the text cut at the last character within
+// MaxText, so a refusal of untrusted data cannot act on the terminal that
+// shows it.
 func Printable(text string) string {
 	text = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -38,8 +40,39 @@ func Printable(text string) string {
 		}
 		return r
 	}, text)
-	if len(text) > MaxText {
-		text = text[:MaxText] + "..."
+	if kept, long := cutText(text); long {
+		return kept + "..."
 	}
 	return text
+}
+
+// Abridged is a source's prose as a dataset keeps it: each run of white space
+// one space, none at either end, and a text longer than MaxText ended at the
+// last word that fits, which cut reports. Prose is never refused for its
+// length, and what Abridged returns is still judged by CheckText.
+func Abridged(text string) (kept string, cut bool) {
+	folded := strings.Join(strings.Fields(text), " ")
+	kept, long := cutText(folded)
+	if !long {
+		return folded, false
+	}
+	if folded[len(kept)] != ' ' {
+		if end := strings.LastIndexByte(kept, ' '); end > 0 {
+			kept = kept[:end]
+		}
+	}
+	return kept, true
+}
+
+// cutText is text held to MaxText bytes, ended at a character's boundary, and
+// whether any of it was left off.
+func cutText(text string) (string, bool) {
+	if len(text) <= MaxText {
+		return text, false
+	}
+	end := MaxText
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end], true
 }
