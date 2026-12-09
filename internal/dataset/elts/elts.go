@@ -53,16 +53,19 @@ const (
 	// maxFetched bounds the tracker and Debian's indexes together: 147 MB
 	// and 12 MB on 2026-12-04. maxIndexes bounds what the indexes expand
 	// to: bullseye's main to 44.7 MB, its security suite's to 3.4 MB.
-	// maxKept bounds a release's kept issues, compressed, 0.35 MB for each
-	// of the three releases on 2026-12-04, and maxKeptExpanded what they
-	// may expand to.
+	// maxKept bounds a release's kept issues, compressed, and
+	// maxKeptExpanded what they may expand to: with each issue's
+	// description, about 10.6 MiB and 41.6 MiB for stretch, the largest of
+	// the three releases, in the tracker of 2026-12-04.
 	maxFetched      = 512 << 20
 	maxIndexes      = 256 << 20
-	maxKept         = 8 << 20
-	maxKeptExpanded = 64 << 20
+	maxKept         = 32 << 20
+	maxKeptExpanded = 128 << 20
 
-	// keptFormat is the form of what is kept, written in its header.
-	keptFormat = 1
+	// keptFormat is the form of what is kept, written in its header. Issues
+	// kept in format 1 hold no description, and are refused until they are
+	// refreshed.
+	keptFormat = 2
 
 	// The statuses the tracker gives a release's issue.
 	resolved     = "resolved"
@@ -135,24 +138,27 @@ type (
 		Urgency string `json:"urgency"`
 	}
 
-	// header opens what is kept: its form, the release, and how many issues
-	// follow.
+	// header opens what is kept: its form, the release, how many issues
+	// follow, and how many of them are kept without a description.
 	header struct {
-		Format  int    `json:"format"`
-		Release string `json:"release"`
-		Issues  int    `json:"issues"`
+		Format      int                 `json:"format"`
+		Release     string              `json:"release"`
+		Issues      int                 `json:"issues"`
+		Undescribed dataset.Undescribed `json:"undescribed,omitempty"`
 	}
 
 	// entry is an issue of a package as owatch keeps it: the package, the
 	// issue by the tracker's name for it, the version that fixes it, where
-	// one does, whether only Freexian's archive gives that version, and the
-	// tracker's word on it, where it is one kept.
+	// one does, whether only Freexian's archive gives that version, the
+	// tracker's word on it, where it is one kept, and what the tracker
+	// states of the issue, where it states anything.
 	entry struct {
-		Package  string `json:"package"`
-		Issue    string `json:"issue"`
-		Fixed    string `json:"fixed,omitempty"`
-		Freexian bool   `json:"freexian,omitempty"`
-		Marked   string `json:"marked,omitempty"`
+		Package     string          `json:"package"`
+		Issue       string          `json:"issue"`
+		Fixed       string          `json:"fixed,omitempty"`
+		Freexian    bool            `json:"freexian,omitempty"`
+		Marked      string          `json:"marked,omitempty"`
+		Description vulnrecord.Text `json:"description,omitzero"`
 	}
 )
 
@@ -236,9 +242,11 @@ func versions() string {
 // Keep reads the fetched tracker, then Debian's indexes after it, and keeps
 // the issues of host's release: each package's issue as the tracker names
 // it, the version that fixes it, marked as Freexian's alone where it is above
-// every version Debian's archive and security suite hold of the package, and
-// the tracker's word on it. An issue that never affected the release is left
-// out. The tracker is read a package at a time, so its whole is never held.
+// every version Debian's archive and security suite hold of the package, the
+// tracker's word on it, and what the tracker states of it. An issue that
+// never affected the release is left out, and one whose description cannot
+// be kept is kept without it and counted in the header. The tracker is read
+// a package at a time, so its whole is never held.
 // A tracker or an index in any other form refuses what was fetched, so
 // nothing is kept from it.
 func (Tracker) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
@@ -247,7 +255,8 @@ func (Tracker) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io
 		return err
 	}
 	dec := json.NewDecoder(io.NewSectionReader(fetched.Data, 0, fetched.Size))
-	entries, err := readTracker(dec, rel.codename)
+	head := header{Format: keptFormat, Release: rel.name()}
+	entries, err := readTracker(dec, rel.codename, &head.Undescribed)
 	if err != nil {
 		return fmt.Errorf("not the tracker's data: %w", err)
 	}
@@ -264,12 +273,14 @@ func (Tracker) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io
 			return err
 		}
 	}
-	return dataset.WriteKept(kept, header{Format: keptFormat, Release: rel.name(), Issues: len(entries)}, entries)
+	head.Issues = len(entries)
+	return dataset.WriteKept(kept, head, entries)
 }
 
 // readTracker reads the tracker's data from dec, a package at a time, and
-// gives each issue of codename as it is kept, in order of package and issue.
-func readTracker(dec *json.Decoder, codename string) ([]entry, error) {
+// gives each issue of codename as it is kept, in order of package and issue,
+// counting in left each kept without its description.
+func readTracker(dec *json.Decoder, codename string, left *dataset.Undescribed) ([]entry, error) {
 	if err := delim(dec, '{'); err != nil {
 		return nil, err
 	}
@@ -284,7 +295,8 @@ func readTracker(dec *json.Decoder, codename string) ([]entry, error) {
 			return nil, errors.New("a package is not named")
 		}
 		var issues map[string]struct {
-			Releases map[string]trackedRelease `json:"releases"`
+			Description string                    `json:"description"`
+			Releases    map[string]trackedRelease `json:"releases"`
 		}
 		if err := dec.Decode(&issues); err != nil {
 			return nil, fmt.Errorf("%s: %w", dataset.Printable(pkg), err)
@@ -299,6 +311,7 @@ func readTracker(dec *json.Decoder, codename string) ([]entry, error) {
 				return nil, fmt.Errorf("%s of %s: %w", dataset.Printable(issue), dataset.Printable(pkg), err)
 			}
 			if keep {
+				e.Description.Text, e.Description.Cut = left.Keep(it.Description)
 				entries = append(entries, e)
 			}
 		}
@@ -508,12 +521,13 @@ func (Tracker) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vul
 	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Version: rel.name(), Note: note(carried, kernel, words)}, nil
+	return dataset.Facts{Version: rel.name(), Note: note(carried, kernel, words, head.Undescribed)}, nil
 }
 
 // valid refuses an issue not in the form Keep keeps: a package's name and a
 // version as text, the tracker's name of an issue, Freexian's alone only with
-// a fix, and a word the tracker's issues are kept with.
+// a fix, a word the tracker's issues are kept with, and a description read
+// on the issue's own page.
 func (e entry) valid() error {
 	if err := dataset.CheckText("a package's name", e.Package); err != nil {
 		return err
@@ -531,7 +545,7 @@ func (e entry) valid() error {
 	if e.Marked != "" && !marking.Kept(e.Marked) {
 		return fmt.Errorf("it is marked %q, which is not a word the tracker's issues are kept with", dataset.Printable(e.Marked))
 	}
-	return nil
+	return dataset.CheckOwnPage("its description", e.Description)
 }
 
 // record is e as matching reads it, of rel, carried where host's repositories
@@ -551,7 +565,7 @@ func (e entry) record(rel release, carried bool) vulnrecord.Record {
 	if e.Marked != "" {
 		a.Marked, a.MarkedBy = e.Marked, marking.By
 	}
-	r := vulnrecord.Record{ID: e.Issue, Advisory: issuePage + e.Issue, Affected: []vulnrecord.Affected{a}}
+	r := vulnrecord.Record{ID: e.Issue, Advisory: issuePage + e.Issue, Description: e.Description, Affected: []vulnrecord.Affected{a}}
 	if dataset.ValidCVE(e.Issue) {
 		r.Vulnerabilities = []string{e.Issue}
 	}
@@ -576,9 +590,9 @@ const kernelPackage = "linux"
 // note is what the data's note says: whose data it is and what it covers, in
 // Freexian's words, how a fix only Freexian's archive gives is told and what
 // it needs, or that host's repositories carry it, Freexian's words on the
-// kernel a release ships where its issues are kept, and what the tracker
-// marked.
-func note(carried, kernel bool, words map[string]bool) string {
+// kernel a release ships where its issues are kept, what the tracker
+// marked, and how many issues left are kept without a description.
+func note(carried, kernel bool, words map[string]bool, left dataset.Undescribed) string {
 	parts := []string{`Freexian's Extended LTS security tracker, of "the subset of packages used by the customers of this service", in Freexian's words`}
 	if carried {
 		parts = append(parts, "a fix above Debian's own last version of its package is one only Freexian's archive gives, which the host's package repositories name, so they carry it")
@@ -594,6 +608,9 @@ func note(carried, kernel bool, words map[string]bool) string {
 	}
 	if marked := marking.Note(present); marked != "" {
 		parts = append(parts, marked)
+	}
+	if undescribed := left.Note(); undescribed != "" {
+		parts = append(parts, undescribed)
 	}
 	return strings.Join(parts, "; ")
 }

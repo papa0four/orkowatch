@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // Text kept from a source is refused when it is empty, longer than MaxText,
@@ -98,6 +100,28 @@ func TestCheckAbridged(t *testing.T) {
 		"longer than is kept": {strings.Repeat("a", MaxText+1), true, "a description is longer than 1024 bytes"},
 	} {
 		err := CheckAbridged("a description", c.kept, c.cut)
+		if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
+			t.Errorf("%s: gave %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// A description kept by a dataset whose records state it on their own page is
+// refused where CheckAbridged refuses it, and where it is said to be read at
+// an address of its own.
+func TestCheckOwnPage(t *testing.T) {
+	for name, c := range map[string]struct {
+		kept vulnrecord.Text
+		want string
+	}{
+		"a description":      {vulnrecord.Text{Text: "a heap overflow", Cut: true}, ""},
+		"none":               {vulnrecord.Text{}, ""},
+		"cut to nothing":     {vulnrecord.Text{Cut: true}, "a description is said to be cut and holds no text"},
+		"several lines":      {vulnrecord.Text{Text: "a heap\noverflow"}, "a description holds a control character"},
+		"an address":         {vulnrecord.Text{Text: "a heap overflow", Address: "https://pages.example/1"}, "a description is said to be read somewhere but its record's page"},
+		"an address of none": {vulnrecord.Text{Address: "https://pages.example/1"}, "a description is said to be read somewhere but its record's page"},
+	} {
+		err := CheckOwnPage("a description", c.kept)
 		if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
 			t.Errorf("%s: gave %v, want %q", name, err, c.want)
 		}

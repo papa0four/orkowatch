@@ -469,10 +469,8 @@ func (b tracked) record(release string, each func(vulnrecord.Record) error) (tim
 		return time.Time{}, fmt.Errorf("bug %d: %q is not a time", b.ID, dataset.Printable(b.Changed))
 	case len(b.CVEs) == 0 || slices.ContainsFunc(b.CVEs, func(c string) bool { return !dataset.ValidCVE(c) }):
 		return time.Time{}, fmt.Errorf("bug %d names no CVE as one is written", b.ID)
-	case b.Description.Address != "":
-		return time.Time{}, fmt.Errorf("bug %d: its description is said to be read somewhere but its page", b.ID)
 	}
-	if err := dataset.CheckAbridged("its description", b.Description.Text, b.Description.Cut); err != nil {
+	if err := dataset.CheckOwnPage("its description", b.Description); err != nil {
 		return time.Time{}, fmt.Errorf("bug %d: %w", b.ID, err)
 	}
 	for what, text := range map[string]string{"component": b.Component, "status": b.Status} {

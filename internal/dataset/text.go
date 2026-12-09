@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // MaxText bounds a string a dataset keeps from its source: an identifier, a
@@ -110,6 +112,17 @@ func CheckAbridged(what, kept string, cut bool) error {
 		return fmt.Errorf("%s is said to be cut and holds no text", what)
 	}
 	return nil
+}
+
+// CheckOwnPage refuses a description a dataset kept, named as what, that
+// CheckAbridged refuses or that is said to be read at an address of its own.
+// A dataset whose records state what they state on their own page keeps no
+// such address, and judges each description it reads back by CheckOwnPage.
+func CheckOwnPage(what string, kept vulnrecord.Text) error {
+	if kept.Address != "" {
+		return fmt.Errorf("%s is said to be read somewhere but its record's page", what)
+	}
+	return CheckAbridged(what, kept.Text, kept.Cut)
 }
 
 // cutText is text held to MaxText bytes, ended at a character's boundary, and

@@ -324,7 +324,7 @@ func TestTrackingRecordsRefuse(t *testing.T) {
 		"another format":                 {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, one), "44", "kept tracking bugs of format 2, where this version of owatch reads 1"},
 		"a description of several lines": {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a\nflaw"}}`, 1)), "44", "bug 1: its description holds a control character"},
 		"a description cut to nothing":   {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"","cut":true}}`, 1)), "44", "said to be cut and holds no text"},
-		"a description read elsewhere":   {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a flaw","address":"https://bugs.example/1"}}`, 1)), "44", "said to be read somewhere but its page"},
+		"a description read elsewhere":   {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a flaw","address":"https://bugs.example/1"}}`, 1)), "44", "bug 1: its description is said to be read somewhere but its record's page"},
 		"fewer than counted":             {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":2}`, one), "44", "bug 2 of 2 cannot be read"},
 		"more than counted":              {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, one, one), "44", "text follows the tracking bugs the header counts"},
 		"a field not written":            {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `"status"`, `"summary":"x","status"`, 1)), "44", "cannot be read"},
