@@ -209,20 +209,40 @@ func (s System) Label() string {
 // Vulnerability is one vulnerability of a package: its identifier, a CVE or,
 // for a record that names none, the record's own; whether a fix is available,
 // and the version that fixes it; its severity and what that rests on, the
-// most severe its records give; its scores as the records give them; the
-// records that name it, and each with what it states of it; when CISA's
-// catalog lists it as known to be exploited, the catalog's entry; and when
-// EPSS scores it, its score and percentile.
+// most severe its records give; its scores as the records give them; what
+// its records state of it, each text once; the records that name it, and
+// each with what it states of it; when CISA's catalog lists it as known to be
+// exploited, the catalog's entry; and when EPSS scores it, its score and
+// percentile.
 type Vulnerability struct {
 	ID                string             `json:"id" yaml:"id"`
 	Status            string             `json:"status" yaml:"status"`
 	Fixed             string             `json:"fixed,omitempty" yaml:"fixed,omitempty"`
 	Severity          Severity           `json:"severity" yaml:"severity"`
 	Scores            []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
+	Descriptions      []Description      `json:"descriptions,omitempty" yaml:"descriptions,omitempty"`
 	Records           []string           `json:"records" yaml:"records"`
 	Advisories        []Advisory         `json:"advisories" yaml:"advisories"`
 	KnownExploited    *kev.Entry         `json:"known_exploited,omitempty" yaml:"known_exploited,omitempty"`
 	ExploitPrediction *epss.Prediction   `json:"exploit_prediction,omitempty" yaml:"exploit_prediction,omitempty"`
+}
+
+// Description is a text records state of a vulnerability, or of the advisory
+// that names it: the text as its dataset keeps it, whether it was cut to be
+// kept, the records that state it, and where to read it, the address of the
+// first of those records that gives one or, where none does, the address
+// their dataset was fetched from. Records that state the same text are named
+// by one Description, and records that state different texts each by their
+// own, so no text is shown twice and none is taken for another's.
+type Description struct {
+	Text    string   `json:"text" yaml:"text"`
+	Cut     bool     `json:"cut,omitempty" yaml:"cut,omitempty"`
+	Records []string `json:"records" yaml:"records"`
+	Address string   `json:"address,omitempty" yaml:"address,omitempty"`
+
+	// of is the dataset the first of Records is of while the match is made,
+	// which ReadFrom reads its address from.
+	of string
 }
 
 // Advisory is one record that names a vulnerability, as its source states
@@ -421,6 +441,27 @@ type Exploited interface {
 // from it: the prediction of each vulnerability it scores.
 type Predictions interface {
 	Prediction(id string) (epss.Prediction, bool)
+}
+
+// ReadFrom states the data v was matched against: use, the dataset the match
+// is of, and also, each further dataset it read records from or why it read
+// none from one. A description none of whose records gives an address is
+// given the address their dataset was fetched from, which is never one made
+// up from an identifier.
+func (v *View) ReadFrom(use dataset.Use, also []dataset.Use) {
+	v.Use, v.Also = use, also
+	sources := map[string]string{ownDataset: use.Source}
+	for _, a := range also {
+		sources[a.ID] = a.Source
+	}
+	for _, pkg := range v.Packages {
+		for _, found := range pkg.Vulnerabilities {
+			for i := range found.Descriptions {
+				d := &found.Descriptions[i]
+				d.Address = cmp.Or(d.Address, sources[d.of])
+			}
+		}
+	}
 }
 
 // MarkExploited marks each vulnerability catalog lists with its entry. use is

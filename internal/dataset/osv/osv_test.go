@@ -1811,7 +1811,7 @@ func TestKernelRecordsMatchByUpstreamVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts, err := d.Records(bytes.NewReader(kept), &wslHost, m.From(d.Manager(), d.Combining()))
+	facts, err := d.Records(bytes.NewReader(kept), &wslHost, m.From(d.ID(), d.Manager(), d.Combining()))
 	if err != nil {
 		t.Fatal(err)
 	}

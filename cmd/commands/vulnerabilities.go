@@ -167,7 +167,7 @@ func (m inventoryMatching) judge(ctx context.Context, data *held.Run, host *osfi
 		notRead(v.Systems, named, first.Manager(), read)
 	}
 	v.Systems = append(v.Systems, unjudged...)
-	v.Use, v.Also = use, also
+	v.ReadFrom(use, also)
 	v.MarkExploited(data.Exploited(ctx, host))
 	v.MarkPredicted(predicted(ctx, data, host, v))
 	return &v
@@ -353,7 +353,7 @@ func readAlso(ctx context.Context, data *held.Run, source held.Source, host, sys
 	if use.NotDone != "" {
 		return use
 	}
-	add := matcher.From(source.Manager(), source.Combining())
+	add := matcher.From(source.ID(), source.Manager(), source.Combining())
 	for _, rec := range records {
 		if err := add(rec); err != nil {
 			return dataset.Use{Provenance: dataset.Provenance{ID: source.ID()}, NotDone: err.Error()}
