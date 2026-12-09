@@ -19,6 +19,9 @@ const (
 	// account.
 	minRegularUID = 500
 
+	// adminGroup is the group whose members macOS lets administer the host.
+	adminGroup = "admin"
+
 	// dsclFields is the attribute name and value a dscl read line consists of.
 	dsclFields = 2
 )
@@ -85,17 +88,12 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 func adminMembers(ctx context.Context) (map[string]bool, error) {
 	members := make(map[string]bool)
 
-	output, err := hostcmd.RunProgram(ctx, "dscacheutil", "-q", "group", "-a", "name", "admin")
+	group, err := account.GroupByName(ctx, adminGroup)
 	if err != nil {
 		return members, err
 	}
-
-	for _, line := range strings.Split(output, "\n") {
-		if list, ok := strings.CutPrefix(line, "users:"); ok {
-			for _, member := range strings.Fields(list) {
-				members[member] = true
-			}
-		}
+	for _, member := range group.Members {
+		members[member] = true
 	}
 	return members, nil
 }
