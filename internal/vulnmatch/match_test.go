@@ -1990,3 +1990,56 @@ func TestReadFrom(t *testing.T) {
 		}
 	}
 }
+
+// The text report writes, under each vulnerability it lists, what its records
+// state of it: one description alone, several each led by the records that
+// state it, and a cut one saying that it was cut and where the whole text is,
+// in the lists of the known exploited, of those with a fix available, and of
+// those a status lists. A vulnerability no record describes has no such
+// line, and one the report counts and does not list has its description in
+// no line.
+func TestWriteTextDescribes(t *testing.T) {
+	fixable := func(id string, records []string, descriptions ...Description) Vulnerability {
+		return Vulnerability{ID: id, Status: StatusFixAvailable, Fixed: "2.0-1", Records: records, Descriptions: descriptions}
+	}
+	exploited := fixable("CVE-2026-4", []string{"F-1"}, Description{Text: "a stack overflow", Cut: true, Records: []string{"F-1"}})
+	exploited.KnownExploited = &kev.Entry{Added: "2026-11-21", Ransomware: "Unknown"}
+	kevUse := dataset.Use{Provenance: dataset.Provenance{ID: "kev", Version: "2026.11.21", DataDate: "2026-11-21", State: dataset.StateCurrent}}
+	v := View{KnownExploited: &kevUse, Installed: 1, Packages: []PackageMatches{{Package: "curl", Installed: "1.0-1", Vulnerabilities: []Vulnerability{
+		fixable("CVE-2026-1", []string{"A-1", "B-1", "C-1"},
+			Description{Text: "a heap overflow", Cut: true, Records: []string{"A-1"}, Address: "https://a.example/1"},
+			Description{Text: "curl - security update", Records: []string{"B-1", "C-1"}, Address: "https://b.example/1"}),
+		fixable("CVE-2026-2", []string{"D-1"}, Description{Text: "curl: an overflow", Records: []string{"D-1"}, Address: "https://d.example/1"}),
+		fixable("CVE-2026-3", []string{"E-1"}),
+		exploited,
+		{ID: "CVE-2026-5", Status: StatusTracked, Records: []string{"bug-1"}, Descriptions: []Description{{Text: "curl: tracked", Records: []string{"bug-1"}}}},
+		{ID: "CVE-2026-6", Status: StatusUnversioned, Records: []string{"KB1"}, Descriptions: []Description{{Text: "curl: no build", Records: []string{"KB1"}}}},
+		{ID: "CVE-2026-7", Status: StatusUnfixed, Records: []string{"G-1"}, Descriptions: []Description{{Text: "never listed", Records: []string{"G-1"}}}},
+	}}}}
+	v.count()
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"  -           CVE-2026-4           curl 1.0-1, fixed in 2.0-1; named by F-1; added 2026-11-21, ransomware use Unknown\n" +
+			"      a stack overflow ... (cut)\n",
+		"\nFix available:\n" +
+			"  -           CVE-2026-1           curl 1.0-1, fixed in 2.0-1; named by A-1, B-1, C-1\n" +
+			"      A-1: a heap overflow ... (cut; full text at https://a.example/1)\n" +
+			"      B-1, C-1: curl - security update\n" +
+			"  -           CVE-2026-2           curl 1.0-1, fixed in 2.0-1; named by D-1\n" +
+			"      curl: an overflow\n" +
+			"  -           CVE-2026-3           curl 1.0-1, fixed in 2.0-1; named by E-1\n" +
+			"\n",
+		"  CVE-2026-5           curl 1.0-1, bug-1\n      curl: tracked\n",
+		"  CVE-2026-6           curl 1.0-1, KB1\n      curl: no build\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the report lacks\n%s\nin\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(b.String(), "never listed") {
+		t.Errorf("the report describes a vulnerability it does not list:\n%s", b.String())
+	}
+}
