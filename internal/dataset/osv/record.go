@@ -148,9 +148,10 @@ type Affected struct {
 // keptFor returns what is kept of r for rel, and nil when r affects nothing
 // of rel. Every ecosystem r names is noted in seen, up to a bound. A score
 // with no type, or no score, is left out: it cannot be shown as its source's,
-// and one Ubuntu record of 2026-11-24 carried one beside a CVSS score. What
-// is kept is held to the form valid judges.
-func (r record) keptFor(rel release, seen map[string]bool) (*Record, error) {
+// and one Ubuntu record of 2026-11-24 carried one beside a CVSS score. A
+// description that cannot be kept is left out and counted in left. What is
+// kept is held to the form valid judges.
+func (r record) keptFor(rel release, seen map[string]bool, left *dataset.Undescribed) (*Record, error) {
 	if rel.leaves != "" && strings.HasPrefix(r.ID, rel.leaves) {
 		return nil, nil
 	}
@@ -159,7 +160,7 @@ func (r record) keptFor(rel release, seen map[string]bool) (*Record, error) {
 		return nil, err
 	}
 	k := Record{ID: r.ID, CVEs: r.cves(), Published: r.Published, Modified: r.Modified, Advisory: r.advisory(), Rating: r.rating(),
-		Description: r.description(), Affected: affected}
+		Description: r.description(left), Affected: affected}
 	for _, s := range r.Severity {
 		if s.Type != "" && s.Score != "" {
 			k.Severity = append(k.Severity, s)
@@ -354,12 +355,14 @@ func (r record) rating() string {
 
 // description is what r states of itself, as it is kept: its title, or its
 // details where it has no title, as Alpine's records and a distribution's
-// record of one CVE have none.
-func (r record) description() vulnrecord.Text {
-	text, cut := dataset.Abridged(r.Summary)
-	if text == "" {
-		text, cut = dataset.Abridged(r.Details)
+// record of one CVE have none. One that cannot be kept is none, and counted
+// in left.
+func (r record) description(left *dataset.Undescribed) vulnrecord.Text {
+	stated := r.Summary
+	if strings.TrimSpace(stated) == "" {
+		stated = r.Details
 	}
+	text, cut := left.Keep(stated)
 	return vulnrecord.Text{Text: text, Cut: cut}
 }
 

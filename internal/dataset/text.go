@@ -46,11 +46,43 @@ func Printable(text string) string {
 	return text
 }
 
-// Abridged is a source's prose as a dataset keeps it: each run of white space
-// one space, none at either end, and a text longer than MaxText ended at the
-// last word that fits, which cut reports. Prose is never refused for its
-// length, and what Abridged returns is still judged by CheckText.
-func Abridged(text string) (kept string, cut bool) {
+// Undescribed counts the records a dataset keeps without the prose their
+// source states of them, as it keeps a source's records. Prose decides
+// nothing of a match, so prose that cannot be kept costs a record its
+// description and never a release its records, and the dataset's note says
+// how many were kept without one.
+type Undescribed int
+
+// Keep is a source's prose as a dataset keeps it: each run of white space one
+// space, none at either end, and a text longer than MaxText ended at the last
+// word that fits, which cut reports, so prose is never left out for its
+// length. Prose that then holds a character a terminal would act on is not
+// kept, and is counted.
+func (u *Undescribed) Keep(text string) (kept string, cut bool) {
+	kept, cut = abridged(text)
+	if CheckAbridged("prose", kept, cut) != nil {
+		*u++
+		return "", false
+	}
+	return kept, cut
+}
+
+// Note is what a dataset's note says of the records u counts, or nothing
+// when it counts none.
+func (u Undescribed) Note() string {
+	switch u {
+	case 0:
+		return ""
+	case 1:
+		return "1 record is kept without its description, which holds a character a terminal would act on"
+	}
+	return fmt.Sprintf("%d records are kept without their descriptions, each of which holds a character a terminal would act on", int(u))
+}
+
+// abridged is text with each run of white space one space and none at either
+// end, ended at the last word that fits where it is longer than MaxText,
+// which cut reports.
+func abridged(text string) (kept string, cut bool) {
 	folded := strings.Join(strings.Fields(text), " ")
 	kept, long := cutText(folded)
 	if !long {
@@ -67,8 +99,9 @@ func Abridged(text string) (kept string, cut bool) {
 // CheckAbridged refuses prose a dataset kept, named as what, that CheckText
 // refuses or that is said to be cut and holds nothing. Prose that holds
 // nothing and is not cut is a source that stated none, and is not refused.
-// Every dataset that keeps what Abridged returns judges it by CheckAbridged
-// when it reads it back.
+// Every dataset that keeps what Undescribed.Keep returns judges it by
+// CheckAbridged when it reads it back, where it is the dataset's own writing
+// and a text Keep would not have kept means the data was changed.
 func CheckAbridged(what, kept string, cut bool) error {
 	switch {
 	case kept != "":

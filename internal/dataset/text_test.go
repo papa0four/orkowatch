@@ -66,7 +66,7 @@ func TestAbridged(t *testing.T) {
 		"no word that fits":          {strings.Repeat("a", MaxText+5), strings.Repeat("a", MaxText), true},
 		"a character over the limit": {strings.Repeat("a", MaxText-1) + "\u00e9b", strings.Repeat("a", MaxText-1), true},
 	} {
-		got, cut := Abridged(c.text)
+		got, cut := abridged(c.text)
 		if got != c.want || cut != c.cut {
 			t.Errorf("%s: kept %d bytes ending %q, cut %v; want %d bytes ending %q, cut %v", name, len(got), tail(got), cut, len(c.want), tail(c.want), c.cut)
 		}
@@ -101,5 +101,42 @@ func TestCheckAbridged(t *testing.T) {
 		if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
 			t.Errorf("%s: gave %v, want %q", name, err, c.want)
 		}
+	}
+}
+
+// Prose is kept abridged, and prose that holds a character a terminal would
+// act on once it is abridged is not kept and is counted, where prose a source
+// did not state, and prose whose such character is past where it is cut, are
+// not; the note says how many were counted, and nothing of none.
+func TestUndescribed(t *testing.T) {
+	var left Undescribed
+	words := strings.Repeat("word ", MaxText/5)
+	for name, c := range map[string]struct {
+		text, want string
+		cut        bool
+		counted    Undescribed
+	}{
+		"prose":                       {" a heap\n overflow ", "a heap overflow", false, 0},
+		"none":                        {" \n", "", false, 0},
+		"an escape past where it cut": {words + "over\x1b[2Jflowing", strings.TrimSuffix(words, " "), true, 0},
+		"an escape":                   {"a heap\x1b[2J overflow", "", false, 1},
+		"an escape in prose cut":      {"a\x7f " + words + "overflowing", "", false, 1},
+	} {
+		before := left
+		if got, cut := left.Keep(c.text); got != c.want || cut != c.cut || left-before != c.counted {
+			t.Errorf("%s: kept %q, cut %v, counted %d; want %q, cut %v, counted %d", name, tail(got), cut, left-before, tail(c.want), c.cut, c.counted)
+		}
+	}
+	for count, want := range map[Undescribed]string{
+		0: "",
+		1: "1 record is kept without its description, which holds a character a terminal would act on",
+		2: "2 records are kept without their descriptions, each of which holds a character a terminal would act on",
+	} {
+		if got := count.Note(); got != want {
+			t.Errorf("%d counted are noted %q, want %q", count, got, want)
+		}
+	}
+	if left != 2 {
+		t.Errorf("%d were counted, want 2", left)
 	}
 }

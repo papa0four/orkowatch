@@ -1873,8 +1873,10 @@ func TestAdvisoryIsTheFirstAtAnHTTPSAddress(t *testing.T) {
 // A record is kept with what it states of itself: its title, or its details
 // where it has none, each run of white space one space, and cut where it is
 // longer than a dataset keeps, saying so; a record that states neither keeps
-// no description. What is kept is given to matching as it was kept, and data
-// kept with a description is sound.
+// no description, and one whose text holds a character a terminal would act
+// on is kept without it, which the data's note counts, where it refuses
+// nothing. What is kept is given to matching as it was kept, and data kept
+// with a description is sound.
 func TestKeepDescription(t *testing.T) {
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
 	words := strings.Repeat("word ", dataset.MaxText/5)
@@ -1886,12 +1888,14 @@ func TestKeepDescription(t *testing.T) {
 		edit func(map[string]any)
 		want vulnrecord.Text
 		kept string
+		note string
 	}{
-		"a title":                {stating("Important: openssl security update", "The details\nof it"), vulnrecord.Text{Text: "Important: openssl security update"}, `"description":{"text":"Important: openssl security update"}`},
-		"details alone":          {stating("", "A heap\n overflow  in it. "), vulnrecord.Text{Text: "A heap overflow in it."}, `"description":{"text":"A heap overflow in it."}`},
-		"a title of white space": {stating(" \n", "A heap overflow"), vulnrecord.Text{Text: "A heap overflow"}, `"description":{"text":"A heap overflow"}`},
-		"details too long":       {stating("", words+"overflowing"), vulnrecord.Text{Text: strings.TrimSuffix(words, " "), Cut: true}, ` word","cut":true}`},
-		"neither":                {nil, vulnrecord.Text{}, ""},
+		"a title":                {stating("Important: openssl security update", "The details\nof it"), vulnrecord.Text{Text: "Important: openssl security update"}, `"description":{"text":"Important: openssl security update"}`, ""},
+		"details alone":          {stating("", "A heap\n overflow  in it. "), vulnrecord.Text{Text: "A heap overflow in it."}, `"description":{"text":"A heap overflow in it."}`, ""},
+		"a title of white space": {stating(" \n", "A heap overflow"), vulnrecord.Text{Text: "A heap overflow"}, `"description":{"text":"A heap overflow"}`, ""},
+		"details too long":       {stating("", words+"overflowing"), vulnrecord.Text{Text: strings.TrimSuffix(words, " "), Cut: true}, ` word","cut":true}`, ""},
+		"neither":                {nil, vulnrecord.Text{}, "", ""},
+		"a title with an escape": {stating("openssl\x1b[2J update", "A heap overflow"), vulnrecord.Text{}, `"undescribed":1`, "1 record is kept without its description"},
 	} {
 		kept, err := keep(t, d, zipped(t, entry("x.json", rec("A-1", c.edit))), alpine)
 		if err != nil {
@@ -1899,11 +1903,15 @@ func TestKeepDescription(t *testing.T) {
 			continue
 		}
 		var got []vulnrecord.Record
-		if _, err := d.Records(bytes.NewReader(kept), alpine, func(r vulnrecord.Record) error {
+		facts, err := d.Records(bytes.NewReader(kept), alpine, func(r vulnrecord.Record) error {
 			got = append(got, r)
 			return nil
-		}); err != nil || len(got) != 1 || got[0].Description != c.want {
+		})
+		if err != nil || len(got) != 1 || got[0].Description != c.want {
 			t.Errorf("%s: read back %+v, %v; want the description %+v", name, got, err, c.want)
+		}
+		if strings.Contains(facts.Note, "without") != (c.note != "") || !strings.Contains(facts.Note, c.note) {
+			t.Errorf("%s: the note is %q, want it to say %q", name, facts.Note, c.note)
 		}
 		gz, err := gzip.NewReader(bytes.NewReader(kept))
 		if err != nil {
@@ -1913,7 +1921,7 @@ func TestKeepDescription(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.kept == "" && bytes.Contains(text, []byte("description")) || !bytes.Contains(text, []byte(c.kept)) {
+		if c.want.Text == "" && bytes.Contains(text, []byte("description")) || !bytes.Contains(text, []byte(c.kept)) {
 			t.Errorf("%s: kept as\n%s\nwant it to hold %q, and no description where there is none", name, text, c.kept)
 		}
 	}
