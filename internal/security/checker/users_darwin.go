@@ -7,6 +7,7 @@ package checker
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -19,8 +20,8 @@ const (
 	// account.
 	minRegularUID = 500
 
-	// dsclFields is the attribute name and value a dscl read line consists of.
-	dsclFields = 2
+	// adminGroup is the group whose members macOS lets administer the host.
+	adminGroup = "admin"
 )
 
 // readHostAccounts enumerates accounts through Directory Services, resolving
@@ -85,56 +86,32 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 func adminMembers(ctx context.Context) (map[string]bool, error) {
 	members := make(map[string]bool)
 
-	output, err := hostcmd.RunProgram(ctx, "dscacheutil", "-q", "group", "-a", "name", "admin")
+	group, err := account.GroupByName(ctx, adminGroup)
 	if err != nil {
 		return members, err
 	}
-
-	for _, line := range strings.Split(output, "\n") {
-		if list, ok := strings.CutPrefix(line, "users:"); ok {
-			for _, member := range strings.Fields(list) {
-				members[member] = true
-			}
-		}
+	for _, member := range group.Members {
+		members[member] = true
 	}
 	return members, nil
 }
 
-// readAccount reads one account's identity from its directory record.
+// readAccount reads one account's identity as Directory Services resolves
+// it, which is the identity a login and a file's owner take. A name dscl
+// lists that resolves to no account is an error and not an account.
 func readAccount(ctx context.Context, username string) (userAccount, error) {
 	if !isSafeUsername(username) {
 		return userAccount{}, fmt.Errorf("account %q: name is not safe to pass to dscl", username)
 	}
 
-	output, err := hostcmd.RunProgram(ctx, "dscl", ".", "read", "/Users/"+username,
-		"UniqueID", "PrimaryGroupID", "NFSHomeDirectory", "UserShell")
-	if err != nil {
-		return userAccount{}, fmt.Errorf("dscl . read /Users/%s: %w", username, err)
+	resolved, err := account.ByName(ctx, username)
+	switch {
+	case errors.Is(err, account.ErrNotFound):
+		return userAccount{}, fmt.Errorf("account %q: dscl lists it and Directory Services resolves no account by that name", username)
+	case err != nil:
+		return userAccount{}, fmt.Errorf("account %q: %w", username, err)
 	}
-
-	entry := userAccount{username: username}
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < dsclFields {
-			continue
-		}
-
-		switch fields[0] {
-		case "UniqueID:":
-			if uid, ok := account.ParseID(fields[1]); ok {
-				entry.uid = uid
-			}
-		case "PrimaryGroupID:":
-			if gid, ok := account.ParseID(fields[1]); ok {
-				entry.gid = gid
-			}
-		case "NFSHomeDirectory:":
-			entry.homeDir = fields[1]
-		case "UserShell:":
-			entry.shell = fields[1]
-		}
-	}
-	return entry, nil
+	return fromAccount(resolved), nil
 }
 
 // readAccountState reports whether the account's directory record allows it

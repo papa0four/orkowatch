@@ -87,16 +87,23 @@ func ParseAll(data []byte) []Account {
 func ByID(ctx context.Context, uid uint32) (Account, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	return lookup(ctx, FormatID(uid), func(a Account) bool { return a.UID == uid })
+	return lookup(ctx, attributeUID, FormatID(uid), func(a Account) bool { return a.UID == uid })
 }
 
-// ByName returns the account named name. A name holding a field separator or
-// a line break names no account, and is refused before anything is asked.
+// ByName returns the account named name. A name that cannot be asked of names
+// no account, and is refused before anything is asked.
 func ByName(ctx context.Context, name string) (Account, error) {
-	if name == "" || strings.ContainsAny(name, ":\n") {
+	if !askable(name) {
 		return Account{}, ErrNotFound
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	return lookup(ctx, name, func(a Account) bool { return a.Name == name })
+	return lookup(ctx, attributeName, name, func(a Account) bool { return a.Name == name })
+}
+
+// askable reports whether name can be asked of: a name holding a field
+// separator or a line break is no name, and one beginning with a hyphen is
+// read as an option by the program asked.
+func askable(name string) bool {
+	return name != "" && name[0] != '-' && !strings.ContainsAny(name, ":\n")
 }

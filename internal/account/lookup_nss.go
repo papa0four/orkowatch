@@ -37,8 +37,9 @@ func Local() ([]Account, error) {
 // lookup finds the account match picks: in the local file first, which needs
 // no other process, and then through the name service by key, which reaches a
 // directory service. The name service's answer is held to match as well, so
-// a reply for another account is not taken for this one.
-func lookup(ctx context.Context, key string, match func(Account) bool) (Account, error) {
+// a reply for another account is not taken for this one. getent takes an
+// identifier and a name alike, so which of them key is goes unused.
+func lookup(ctx context.Context, _, key string, match func(Account) bool) (Account, error) {
 	if accounts, err := Local(); err == nil {
 		for _, a := range accounts {
 			if match(a) {

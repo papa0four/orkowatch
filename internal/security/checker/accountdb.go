@@ -17,13 +17,6 @@ import (
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
-// fromAccount holds the identity every POSIX platform records for an account
-// as the checks hold it. What the identity means, and whether it is
-// privileged, is the platform reader's judgment.
-func fromAccount(a account.Account) userAccount {
-	return userAccount{username: a.Name, uid: a.UID, gid: a.GID, homeDir: a.Home, shell: a.Shell}
-}
-
 // localAccounts returns the accounts the local passwd file declares.
 func localAccounts() ([]userAccount, error) {
 	local, err := account.Local()
