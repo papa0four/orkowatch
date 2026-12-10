@@ -166,6 +166,11 @@ const (
 	// FixUnversioned says the source names a fix for the packages and no
 	// version that carries it, as Microsoft names an update with no build.
 	FixUnversioned
+
+	// NoVersion says the source names the packages and states no version
+	// of them, as NVD names a product at no version or at every one, which
+	// does not say whether the version installed is affected.
+	NoVersion
 )
 
 // The terms a fix is published under. Carried is the zero value, so a source

@@ -534,7 +534,7 @@ func (m *Matcher) Result() View {
 // the release carries first.
 var statusOrder = map[string]string{
 	StatusFixAvailable: "0", StatusFixSubscription: "1", StatusFixUnstated: "2", StatusFixUpstream: "3", StatusFixNotReleased: "4",
-	StatusUnfixed: "5", StatusTracked: "6", StatusUnversioned: "7",
+	StatusUnfixed: "5", StatusTracked: "6", StatusUnversioned: "7", StatusNoVersion: "8",
 }
 
 // fixStatuses are the statuses of a vulnerability with a fix above its
@@ -558,7 +558,9 @@ var fixStatuses = []struct {
 // claimStatus is the status of a vulnerability that only records making
 // each claim name: a fix named without a version outranks a tracking bug,
 // since it says a fix exists.
-var claimStatus = map[vulnrecord.Claim]string{vulnrecord.Tracks: StatusTracked, vulnrecord.FixUnversioned: StatusUnversioned}
+var claimStatus = map[vulnrecord.Claim]string{
+	vulnrecord.Tracks: StatusTracked, vulnrecord.FixUnversioned: StatusUnversioned, vulnrecord.NoVersion: StatusNoVersion,
+}
 
 // vulnerabilityOrder is the one order every view lists vulnerabilities in,
 // within a package and across packages. Those known to be exploited come
