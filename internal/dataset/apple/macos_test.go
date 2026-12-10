@@ -85,14 +85,16 @@ func csafOf(t *testing.T, name, version string, cves ...string) string {
 	return string(b)
 }
 
-// pageOf is an advisory's page: of the release name, released on released
-// and revised on revised where it is stated, fixing each of cves under a
-// component of its own, after a mention of CVE-2026-9002 that opens no
-// paragraph.
+// pageOf is an advisory's page as Apple serves one: titled for the release
+// name, with a heading about Apple's updates and one naming the release
+// above the day it was released, released on released and revised on revised
+// where it is stated, fixing each of cves under a component of its own,
+// after a mention of CVE-2026-9002 that opens no paragraph.
 func pageOf(name, released, revised string, cves ...string) string {
 	var b strings.Builder
 	b.WriteString("\uFEFF\n<!DOCTYPE html>\n<html><head></head><body><h1 class=\"gb-header\">" + titlePrefix + name + "</h1>")
-	b.WriteString(`<p class="gb-paragraph">Released ` + released + `</p><p class="gb-paragraph">See CVE-2026-9002 elsewhere.</p>`)
+	b.WriteString(`<h2 class="gb-header">About Apple security updates</h2><h2 class="gb-header">` + name + "</h2>\n")
+	b.WriteString(`<div class="note gb-note"><p class="gb-paragraph">Released ` + released + `</p></div><p class="gb-paragraph">See CVE-2026-9002 elsewhere.</p>`)
 	for i, cve := range cves {
 		fmt.Fprintf(&b, `<h3 class="gb-header">Component %d</h3><p class="gb-paragraph">Available for: macOS</p><p class="gb-paragraph">Impact: A test</p>`+
 			`<p class="gb-paragraph">Description: A test.</p><p class="gb-paragraph">%s: A Researcher</p>`, i, cve)
@@ -331,7 +333,8 @@ func TestTheSystem(t *testing.T) {
 
 // Keep refuses advisories it cannot read whole: a CSAF of another product
 // or of two versions, whose title and version disagree, or that names no CVE
-// fixed in its release; a page with no heading, no date, or no CVE; a part
+// fixed in its release; a page with no heading naming a release of macOS or
+// with two, no date, or no CVE; a part
 // from anywhere else; an advisory read twice; and data from another place.
 func TestKeepRefusesWhatIsNotAnAdvisory(t *testing.T) {
 	sequoia := csafOf(t, "macOS Sequoia", "15.8.3", "CVE-2026-0001")
@@ -340,12 +343,14 @@ func TestKeepRefusesWhatIsNotAnAdvisory(t *testing.T) {
 		fetched dataset.Fetched
 		says    string
 	}{
-		"another product":       {fetchedFrom(releasesPage, part{csafPrefix + "1.json", csafOf(t, "iOS", "26.7.3", "CVE-2026-0001")}), "advisory 1: its title"},
-		"two versions":          {fetchedFrom(releasesPage, part{csafPrefix + "1.json", two}), "advisory 1: it names 2 product versions"},
-		"disagreeing versions":  {fetchedFrom(releasesPage, part{csafPrefix + "1.json", strings.Replace(sequoia, `"name":"15.8.3"`, `"name":"15.8.2"`, 1)}), "its title names 15.8.3 and its product version 15.8.2"},
-		"no CVE fixed in it":    {fetchedFrom(releasesPage, part{csafPrefix + "1.json", csafOf(t, "macOS Sequoia", "15.8.3")}), "names no CVE fixed in its release"},
-		"not CSAF":              {fetchedFrom(releasesPage, part{csafPrefix + "1.json", "<html>"}), "advisory 1: not an advisory as CSAF"},
-		"a page of no release":  {fetchedFrom(releasesPage, part{advisoryPrefix + "1", pageOf("iOS 26.7.3", "November 9, 2026", "", "CVE-2026-0001")}), "advisory 1: its title"},
+		"another product":      {fetchedFrom(releasesPage, part{csafPrefix + "1.json", csafOf(t, "iOS", "26.7.3", "CVE-2026-0001")}), "advisory 1: its title"},
+		"two versions":         {fetchedFrom(releasesPage, part{csafPrefix + "1.json", two}), "advisory 1: it names 2 product versions"},
+		"disagreeing versions": {fetchedFrom(releasesPage, part{csafPrefix + "1.json", strings.Replace(sequoia, `"name":"15.8.3"`, `"name":"15.8.2"`, 1)}), "its title names 15.8.3 and its product version 15.8.2"},
+		"no CVE fixed in it":   {fetchedFrom(releasesPage, part{csafPrefix + "1.json", csafOf(t, "macOS Sequoia", "15.8.3")}), "names no CVE fixed in its release"},
+		"not CSAF":             {fetchedFrom(releasesPage, part{csafPrefix + "1.json", "<html>"}), "advisory 1: not an advisory as CSAF"},
+		"a page of no release": {fetchedFrom(releasesPage, part{advisoryPrefix + "1", pageOf("iOS 26.7.3", "November 9, 2026", "", "CVE-2026-0001")}), "advisory 1: its page has no heading naming a release of macOS"},
+		"a page of two releases": {fetchedFrom(releasesPage, part{advisoryPrefix + "1", strings.Replace(pageOf("macOS Sequoia 15.7.4", "November 9, 2026", "", "CVE-2026-0001"), "</h2>\n", "</h2>\n<h2>macOS Sonoma 14.7.8</h2>", 1)}),
+			"advisory 1: its page has 2 headings naming a release of macOS, where an advisory's has one"},
 		"a page with no date":   {fetchedFrom(releasesPage, part{advisoryPrefix + "1", strings.Replace(pageOf("macOS Sequoia 15.7.4", "November 9, 2026", "", "CVE-2026-0001"), "Released", "Out", 1)}), "states no date of release"},
 		"a page revised before": {fetchedFrom(releasesPage, part{advisoryPrefix + "1", pageOf("macOS Sequoia 15.7.4", "November 9, 2026", "October 01, 2026", "CVE-2026-0001")}), "is not a date after its release"},
 		"a page with no CVE":    {fetchedFrom(releasesPage, part{advisoryPrefix + "1", pageOf("macOS Sequoia 15.7.4", "November 9, 2026", "")}), "its page names no CVE"},
@@ -360,6 +365,29 @@ func TestKeepRefusesWhatIsNotAnAdvisory(t *testing.T) {
 	}
 	if err := (MacOS{}).Keep(advisories(t), &osfingerprint.OSInfo{OS: osfingerprint.OSLinux}, io.Discard); err == nil {
 		t.Error("data was kept for a Linux host")
+	}
+}
+
+// A page is read by the one heading that names its release, whatever its
+// title: Apple serves pages whose title is empty, and whose title runs the
+// release's words together.
+func TestAPageIsReadByItsReleaseHeading(t *testing.T) {
+	page := pageOf("macOS Sonoma 14.7.8", "August 20, 2025", "", "CVE-2026-0001")
+	const title = titlePrefix + "macOS Sonoma 14.7.8</h1>"
+	for name, served := range map[string]string{
+		"as titled":                page,
+		"an empty title":           strings.Replace(page, title, "</h1>", 1),
+		"a title run together":     strings.Replace(page, title, titlePrefix+"macOSSonoma14.7.8</h1>", 1),
+		"a title of another":       strings.Replace(page, title, titlePrefix+"macOS Sequoia 15.6.1</h1>", 1),
+		"space around the heading": strings.Replace(page, ">macOS Sonoma 14.7.8</h2>", ">\n  macOS Sonoma 14.7.8 </h2>", 1),
+	} {
+		if !strings.Contains(served, "<h2") || (name != "as titled" && served == page) {
+			t.Fatalf("%s: the page was not changed", name)
+		}
+		a, err := readPage([]byte(served))
+		if err != nil || a.version != "14.7.8" || !slices.Equal(a.cves, []string{"CVE-2026-0001"}) {
+			t.Errorf("%s: read %+v, %v", name, a, err)
+		}
 	}
 }
 

@@ -98,13 +98,13 @@ var (
 	advisoryNumber = regexp.MustCompile(`^[0-9]{1,12}$`)
 
 	// The parts of the releases page and an advisory's page that are read:
-	// a row and its cells, a cell's link, an advisory's heading, its date of
-	// release and of last revision, and a paragraph that opens with a CVE,
-	// as each fix's does.
+	// a row and its cells, a cell's link, a heading of an advisory, its date
+	// of release and of last revision, and a paragraph that opens with a
+	// CVE, as each fix's does.
 	rowPattern      = regexp.MustCompile(`(?s)<tr>(.*?)</tr>`)
 	cellPattern     = regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`)
 	linkPattern     = regexp.MustCompile(`<a href="([^"]+)"[^>]*>([^<]*)</a>`)
-	headingPattern  = regexp.MustCompile(`(?s)<h1[^>]*>\s*` + titlePrefix + `([^<]+?)\s*</h1>`)
+	headingPattern  = regexp.MustCompile(`(?s)<h2[^>]*>\s*([^<]+?)\s*</h2>`)
 	releasedPattern = regexp.MustCompile(`Released ([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})`)
 	revisedPattern  = regexp.MustCompile(`itemprop=['"]datePublished['"]>\s*([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})`)
 	cvePattern      = regexp.MustCompile(`<p[^>]*>\s*(CVE-[0-9]{4}-[0-9]{4,19})\b`)
@@ -499,17 +499,29 @@ func readCSAF(data []byte) (advisory, error) {
 	return a, nil
 }
 
-// readPage reads an advisory as its page: the release its heading names,
-// the date it was released and the date it was last revised, the date of
-// release where it states none, and each CVE a paragraph opens with, as each
-// fix's does. A page with no such heading, date, or CVE is refused.
+// readPage reads an advisory as its page: the release named by the one
+// second-level heading that names one, the date it was released and the date
+// it was last revised, the date of release where it states none, and each
+// CVE a paragraph opens with, as each fix's does. The page's title is not
+// read: of the 73 pages read on 2026-12-09, four gave it empty or with its
+// words run together, where each had one such heading. A page with no such
+// heading or more than one, no date, or no CVE is refused.
 func readPage(data []byte) (advisory, error) {
 	page := string(data)
-	heading := headingPattern.FindStringSubmatch(page)
-	if heading == nil {
-		return advisory{}, errors.New("its page has no heading naming a release of macOS")
+	var named []string
+	for _, heading := range headingPattern.FindAllStringSubmatch(page, -1) {
+		if releaseName.MatchString(heading[1]) {
+			named = append(named, heading[1])
+		}
 	}
-	version, err := titleVersion(titlePrefix + strings.TrimSpace(heading[1]))
+	switch len(named) {
+	case 0:
+		return advisory{}, errors.New("its page has no heading naming a release of macOS")
+	case 1:
+	default:
+		return advisory{}, fmt.Errorf("its page has %d headings naming a release of macOS, where an advisory's has one", len(named))
+	}
+	version, err := titleVersion(titlePrefix + named[0])
 	if err != nil {
 		return advisory{}, err
 	}
