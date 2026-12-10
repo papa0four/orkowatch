@@ -275,9 +275,11 @@ func TestSoftwareTabShowsWhatTheManagerStates(t *testing.T) {
 	tab := softwareTab(softwarelist.SoftwareView{Packages: []softwarelist.SoftwareEntry{
 		{Name: "bash", Version: "5.2.15-2+b13", Manager: softwarelist.ManagerDpkg, Architecture: "amd64", Source: "bash", SourceVersion: "5.2.15-2"},
 		{Name: "Some Application", Version: "1.2"},
+		{Name: "Example Editor", Version: "4.2.1", Publisher: "Example Software Ltd", PublisherID: "AB12CD34EF", Addresses: []string{"https://editor.example/", "https://help.example/"},
+			Origin: "identified_developer", Path: "/Applications/Example Editor.app/Contents/Helper.app", Component: true},
 	}}, nil)
-	if len(tab.Records) != 2 {
-		t.Fatalf("%d records, want 2", len(tab.Records))
+	if len(tab.Records) != 3 {
+		t.Fatalf("%d records, want 3", len(tab.Records))
 	}
 
 	labels := func(r tui.Record) string {
@@ -293,6 +295,11 @@ func TestSoftwareTabShowsWhatTheManagerStates(t *testing.T) {
 	}
 	if got := labels(tab.Records[1]); got != "name=Some Application; version=1.2" {
 		t.Errorf("an application's fields are %q, want its name and version alone", got)
+	}
+	wantStated := "name=Example Editor; version=4.2.1; publisher=Example Software Ltd; publisher identifier=AB12CD34EF; addresses=https://editor.example/\nhttps://help.example/; " +
+		"obtained from=identified_developer; path=/Applications/Example Editor.app/Contents/Helper.app; part of other software=yes"
+	if got := labels(tab.Records[2]); got != wantStated {
+		t.Errorf("an application's fields are %q, want %q", got, wantStated)
 	}
 }
 

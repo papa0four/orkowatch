@@ -37,7 +37,7 @@ func TestParseDpkg(t *testing.T) {
 		{Name: "bsdutils", Version: "1:2.38.1-5+deb12u3", Manager: ManagerDpkg, Architecture: "amd64", Source: "util-linux", SourceVersion: "2.38.1-5+deb12u3"},
 		{Name: "libacl1", Version: "2.3.1-3", Manager: ManagerDpkg, Architecture: "amd64", Source: "acl", SourceVersion: "2.3.1-3"},
 	}
-	if !slices.Equal(got, want) {
+	if !slices.EqualFunc(got, want, SoftwareEntry.Equal) {
 		t.Errorf("parseDpkg() =\n  %+v\nwant\n  %+v", got, want)
 	}
 
@@ -67,7 +67,7 @@ func TestParseRPM(t *testing.T) {
 		{Name: "python3-setuptools-wheel", Version: "53.0.0-15.el9", Manager: ManagerRPM, Architecture: "noarch", Source: "python-setuptools"},
 		{Name: "boost-license1_92_0", Version: "1.92.0-1.1", Manager: ManagerRPM, Architecture: "noarch", Source: "boost-base"},
 	}
-	if !slices.Equal(got, want) {
+	if !slices.EqualFunc(got, want, SoftwareEntry.Equal) {
 		t.Errorf("parseRPM() =\n  %+v\nwant\n  %+v", got, want)
 	}
 
@@ -122,7 +122,7 @@ func TestParseAPK(t *testing.T) {
 		{Name: "alpine-baselayout", Version: "3.6.5-r0", Manager: ManagerAPK, Architecture: "x86_64", Source: "alpine-baselayout"},
 		{Name: "busybox-binsh", Version: "1.36.1-r31", Manager: ManagerAPK, Architecture: "x86_64", Source: "busybox"},
 	}
-	if got := parseAPK(data); !slices.Equal(got, want) {
+	if got := parseAPK(data); !slices.EqualFunc(got, want, SoftwareEntry.Equal) {
 		t.Errorf("parseAPK() =\n  %+v\nwant\n  %+v", got, want)
 	}
 
@@ -152,7 +152,7 @@ func TestParseAPK(t *testing.T) {
 		{Name: "boot-file", Version: "1-r0", Manager: ManagerAPK},
 		{Name: "image-named", Version: "1-r0", Manager: ManagerAPK},
 	}
-	if got := parseAPK(kernel); !slices.Equal(got, wantKernel) {
+	if got := parseAPK(kernel); !slices.EqualFunc(got, wantKernel, SoftwareEntry.Equal) {
 		t.Errorf("parseAPK() of a kernel =\n  %+v\nwant\n  %+v", got, wantKernel)
 	}
 
@@ -179,7 +179,7 @@ func TestParseDpkgOwners(t *testing.T) {
 			"/lib/x86_64-linux-gnu/libhistory.so.8.2", nil},
 		{"", "/boot/vmlinuz-6.9.0-custom", nil},
 	} {
-		if got := parseDpkgOwners(c.output, c.path); !slices.Equal(got, c.want) {
+		if got := parseDpkgOwners(c.output, c.path); !slices.EqualFunc(got, c.want, SoftwareEntry.Equal) {
 			t.Errorf("parseDpkgOwners(%q) = %+v, want %+v", c.output, got, c.want)
 		}
 	}
@@ -343,7 +343,7 @@ func TestParsePacmanDesc(t *testing.T) {
 	}, "\n")
 	got, err := parsePacmanDesc(desc)
 	want := SoftwareEntry{Name: "ca-certificates-mozilla", Version: "3.133-1", Manager: ManagerPacman, Architecture: "x86_64", Source: "nss"}
-	if err != nil || got != want {
+	if err != nil || !got.Equal(want) {
 		t.Errorf("parsePacmanDesc() = %+v, %v; want %+v", got, err, want)
 	}
 

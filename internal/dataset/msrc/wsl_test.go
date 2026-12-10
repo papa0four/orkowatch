@@ -199,7 +199,7 @@ func TestWSLSystems(t *testing.T) {
 		"named by a target": {wslHostAt("", ""), nil,
 			[]vulnmatch.System{{Name: "Windows Subsystem for Linux", NotJudged: "its version is not stated"}}},
 	} {
-		if units, unjudged := (WSL{}).Systems(tt.host); !slices.Equal(units, tt.units) || !slices.Equal(unjudged, tt.unjudged) {
+		if units, unjudged := (WSL{}).Systems(tt.host); !slices.EqualFunc(units, tt.units, softwarelist.SoftwareEntry.Equal) || !slices.Equal(unjudged, tt.unjudged) {
 			t.Errorf("%s: units %+v, not judged %+v; want %+v, %+v", name, units, unjudged, tt.units, tt.unjudged)
 		}
 	}
