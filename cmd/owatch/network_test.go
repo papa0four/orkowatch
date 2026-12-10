@@ -21,6 +21,11 @@ const moduleRoot = "../.."
 // matched as a path or as the start of one.
 var connectingImports = []string{"net/http", "crypto/tls", "net/rpc", "net/smtp", "golang.org/x/net", fetchPackage}
 
+// offlineImports are the packages under a connecting path that open no
+// connection, each matched whole: the public suffix list is a table read in
+// place.
+var offlineImports = []string{"golang.org/x/net/publicsuffix"}
+
 // connectingNames are what opens a connection, accepts one, or asks a resolver
 // across the network, named by the package that provides them.
 var connectingNames = map[string][]string{
@@ -124,6 +129,9 @@ func importedConnections(t *testing.T, file *ast.File) ([]string, map[string]str
 			t.Fatal(err)
 		}
 		for _, banned := range connectingImports {
+			if slices.Contains(offlineImports, importPath) {
+				continue
+			}
 			if importPath == banned || strings.HasPrefix(importPath, banned+"/") {
 				found = append(found, "imports "+importPath)
 			}
