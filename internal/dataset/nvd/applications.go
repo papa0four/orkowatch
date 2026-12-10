@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -54,6 +54,8 @@ const (
 	cpeProduct    = 4
 	cpeVersion    = 5
 	cpeUpdate     = 6
+	cpeEdition    = 7
+	cpeSWEdition  = 9
 	cpeTargetSW   = 10
 	cpeOpens      = "cpe"
 	cpeIs         = "2.3"
@@ -87,13 +89,16 @@ type (
 	}
 
 	// application is an application NVD marks vulnerable, by the vendor and
-	// product of its CPE names and what it runs on where they name it, with
-	// the versions they cover.
+	// product of its CPE names and, where they name them, its edition, as
+	// the name's edition and software edition state it, and what it runs
+	// on, with the versions they cover.
 	application struct {
-		Vendor   string `json:"vendor"`
-		Product  string `json:"product"`
-		Target   string `json:"target,omitempty"`
-		Versions []span `json:"versions"`
+		Vendor    string `json:"vendor"`
+		Product   string `json:"product"`
+		Edition   string `json:"edition,omitempty"`
+		SWEdition string `json:"sw_edition,omitempty"`
+		Target    string `json:"target,omitempty"`
+		Versions  []span `json:"versions"`
 	}
 
 	// span is versions one CPE match covers: the version and update it
@@ -127,13 +132,15 @@ type (
 	}
 
 	// counts closes what is kept: how many CVEs precede it, how many of
-	// them by what their source states, how many were left out for naming
-	// no application or stating nothing that can be kept, how many products
-	// a source states were left out, how many CVEs are kept without a
-	// description, and when the newest feed was written.
+	// them by what their source states and how many as the modified feed
+	// gives them, how many were left out for naming no application or
+	// stating nothing that can be kept, how many products a source states
+	// were left out, how many CVEs are kept without a description, and when
+	// the newest feed was written.
 	counts struct {
 		Records     int                 `json:"records"`
 		BySource    int                 `json:"by_source"`
+		Modified    int                 `json:"modified"`
 		Unnamed     int                 `json:"unnamed"`
 		Unstated    int                 `json:"unstated"`
 		LeftStated  int                 `json:"left_stated"`
@@ -172,17 +179,18 @@ func (Applications) MaxBytes() int64 { return maxKept }
 func (Applications) FetchMaxBytes() int64 { return maxFetched }
 
 // Origin is NVD's modified feed, which names the yearly feeds that are
-// fetched as its pages, and is itself the second address of the newest
-// year's, the one feed NVD may not have written yet. It is the same for
-// every host the dataset applies to.
+// fetched as its pages, and is itself fetched after them and as the second
+// address of the newest year's, the one feed NVD may not have written yet.
+// It is the same for every host the dataset applies to.
 func (Applications) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	var newest string
 	list := func(r io.Reader, at *url.URL) ([]string, error) {
-		feeds, err := listFeeds(r, at)
-		if err == nil {
-			newest = feeds[len(feeds)-1]
+		years, err := listFeeds(r, at)
+		if err != nil {
+			return nil, err
 		}
-		return feeds, err
+		newest = years[len(years)-1]
+		return append(years, modifiedFeed), nil
 	}
 	otherwise := func(feed string) string {
 		if feed != newest {
@@ -198,36 +206,54 @@ func (Applications) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	}
 }
 
-// Keep reads each feed fetched, as a stream, and writes each CVE of an
-// application as owatch keeps it, compressed with gzip, as it is read. The
-// parts are the yearly feeds from firstYear, in order; the last may be the
-// modified feed, of which the CVEs of that year are kept. A rejected CVE is
-// passed over. A part from anywhere else, a CVE in two feeds, and feeds that
-// leave no CVE are refused.
+// Keep reads the modified feed, the last part, and then each yearly feed as
+// a stream, from firstYear in order, and writes each CVE of an application
+// as owatch keeps it, compressed with gzip, as it is read. A CVE the
+// modified feed gives as changed since its year's feed was written is kept
+// as the modified feed gives it, whole, and one no yearly feed holds yet is
+// kept after them: the same identifier is the one thing that makes two
+// records one CVE. The newest year's part may be the modified feed, fetched
+// where NVD has not written that year's feed. A rejected CVE is passed over.
+// A part from anywhere else, a CVE in two yearly feeds or twice in one feed,
+// and feeds that leave no CVE are refused.
 func (d Applications) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writer) error {
+	last := len(fetched.Parts) - 1
 	switch {
 	case !d.AppliesTo(host):
 		return errors.New(applicationHosts)
 	case fetched.From.URL != modifiedFeed:
 		return fmt.Errorf("the data came from %s, which is not NVD's feeds", dataset.Printable(fetched.From.URL))
+	case last < 1 || fetched.Parts[last].URL != modifiedFeed:
+		return errors.New("the data does not end with NVD's feed of modified CVEs after its yearly feeds")
 	}
 	out, err := dataset.BeginKept(w, header{Format: keptFormat})
 	if err != nil {
 		return err
 	}
-	k := keeping{out: out, seen: map[string]bool{}}
-	var newest time.Time
-	for i, part := range fetched.Parts {
+	k := keeping{out: out, changed: map[string]change{}, seen: map[string]bool{}}
+	section := func(part dataset.Part) io.Reader { return io.NewSectionReader(fetched.Data, part.Offset, part.Size) }
+	newest, err := k.modified(section(fetched.Parts[last]))
+	if err != nil {
+		return err
+	}
+	for i, part := range fetched.Parts[:last] {
 		year := firstYear + i
-		inPlace := part.URL == modifiedFeed && i == len(fetched.Parts)-1
-		if part.URL != yearFeed(year) && !inPlace {
+		if part.URL == modifiedFeed && i == last-1 {
+			continue
+		}
+		if part.URL != yearFeed(year) {
 			return fmt.Errorf("part %d came from %s, which is not NVD's feed of %d", i+1, dataset.Printable(part.URL), year)
 		}
-		written, err := k.feed(io.NewSectionReader(fetched.Data, part.Offset, part.Size), year, inPlace)
+		written, err := k.year(section(part), year)
 		if err != nil {
 			return err
 		}
 		newest = dataset.Later(newest, written)
+	}
+	for _, id := range slices.Sorted(maps.Keys(k.changed)) {
+		if err := k.write(k.changed[id].cve, true); err != nil {
+			return err
+		}
 	}
 	if k.end.Records == 0 {
 		return errors.New("NVD's feeds hold no CVE of an application")
@@ -240,40 +266,93 @@ func (d Applications) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, 
 }
 
 // keeping is a Keep as it reads its feeds: where it writes, what it has
-// counted, and the CVEs it has read.
+// counted, the CVEs of the modified feed no yearly feed has given yet, and
+// the CVEs the yearly feeds have given.
 type keeping struct {
-	out  *dataset.Kept
-	end  counts
-	seen map[string]bool
+	out     *dataset.Kept
+	end     counts
+	changed map[string]change
+	seen    map[string]bool
 }
 
-// feed reads the feed of year, compressed, and writes each CVE of it that is
-// kept, or, of the modified feed read in its place, each of that year. It
-// returns when NVD wrote the feed.
-func (k *keeping) feed(r io.Reader, year int, inPlace bool) (time.Time, error) {
-	what := "NVD's feed of " + strconv.Itoa(year)
-	feed, err := dataset.OpenGzipped(r, maxFeedExpanded, what)
+// change is a CVE as the modified feed gives it, and when it last changed.
+type change struct {
+	cve CVE
+	at  time.Time
+}
+
+// modified reads the modified feed, compressed, and holds each of its CVEs.
+// It returns when NVD wrote the feed.
+func (k *keeping) modified(r io.Reader) (time.Time, error) {
+	const what = "NVD's feed of modified CVEs"
+	return readCompressed(r, maxModifiedExpanded, what, func(c CVE) error {
+		if _, held := k.changed[c.ID]; held {
+			return fmt.Errorf("%s is in the feed twice", c.ID)
+		}
+		_, at, err := c.Times()
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.ID, err)
+		}
+		k.changed[c.ID] = change{cve: c, at: at}
+		return nil
+	})
+}
+
+// year reads the feed of year, compressed, and writes each CVE of it that is
+// kept: as the modified feed gives it, where that is the later, and as the
+// yearly feed does otherwise. It returns when NVD wrote the feed.
+func (k *keeping) year(r io.Reader, year int) (time.Time, error) {
+	return readCompressed(r, maxFeedExpanded, "NVD's feed of "+strconv.Itoa(year), func(c CVE) error {
+		if k.seen[c.ID] {
+			return fmt.Errorf("%s is in two feeds", c.ID)
+		}
+		k.seen[c.ID] = true
+		later, held := k.changed[c.ID]
+		if !held {
+			return k.write(c, false)
+		}
+		delete(k.changed, c.ID)
+		_, was, err := c.Times()
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.ID, err)
+		}
+		if later.at.After(was) {
+			return k.write(later.cve, true)
+		}
+		return k.write(c, false)
+	})
+}
+
+// write writes c where it is kept, counting it as the modified feed's when
+// it is.
+func (k *keeping) write(c CVE, modified bool) error {
+	record, ok, err := k.end.keep(c)
+	if err != nil {
+		return fmt.Errorf("%s: %w", c.ID, err)
+	}
+	if !ok {
+		return nil
+	}
+	if modified {
+		k.end.Modified++
+	}
+	return k.out.Add(record)
+}
+
+// readCompressed reads a feed compressed as one gzip member that may expand
+// to limit bytes, named what in a refusal, and gives each of its CVEs to
+// each. An identifier that is no CVE is refused. It returns when NVD wrote
+// the feed.
+func readCompressed(r io.Reader, limit int64, what string, each func(CVE) error) (time.Time, error) {
+	feed, err := dataset.OpenGzipped(r, limit, what)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%s: %w", what, err)
 	}
 	written, err := readFeed(feed, func(c CVE) error {
-		switch {
-		case !dataset.ValidCVE(c.ID):
+		if !dataset.ValidCVE(c.ID) {
 			return fmt.Errorf("%s is not a CVE", dataset.Printable(c.ID))
-		case inPlace && !strings.HasPrefix(c.ID, "CVE-"+strconv.Itoa(year)+"-"):
-			return nil
-		case k.seen[c.ID]:
-			return fmt.Errorf("%s is in two feeds", c.ID)
 		}
-		k.seen[c.ID] = true
-		record, ok, err := k.end.keep(c)
-		if err != nil {
-			return fmt.Errorf("%s: %w", c.ID, err)
-		}
-		if !ok {
-			return nil
-		}
-		return k.out.Add(record)
+		return each(c)
 	})
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%s: %w", what, feed.Err(err))
@@ -319,7 +398,7 @@ func (n *counts) keep(c CVE) (kept, bool, error) {
 }
 
 // applicationsOf are the applications c's configurations mark vulnerable,
-// each vendor, product, and target once with every differing span of
+// each vendor, product, edition, and target once with every differing span of
 // versions its matches cover. A name that is no CPE name, and one whose text
 // cannot be kept, are refused: a match depends on them.
 func applicationsOf(c CVE) ([]application, error) {
@@ -333,7 +412,7 @@ func applicationsOf(c CVE) ([]application, error) {
 			continue
 		}
 		at := slices.IndexFunc(apps, func(a application) bool {
-			return a.Vendor == app.Vendor && a.Product == app.Product && a.Target == app.Target
+			return a.Vendor == app.Vendor && a.Product == app.Product && a.Edition == app.Edition && a.SWEdition == app.SWEdition && a.Target == app.Target
 		})
 		if at < 0 {
 			at = len(apps)
@@ -375,7 +454,8 @@ func (m Match) application() (app application, s span, ok bool, err error) {
 	if !m.Vulnerable || f[cpePart] != cpeApp {
 		return application{}, span{}, false, nil
 	}
-	app = application{Vendor: f[cpeVendor], Product: f[cpeProduct], Target: specific(f[cpeTargetSW])}
+	app = application{Vendor: f[cpeVendor], Product: f[cpeProduct],
+		Edition: specific(f[cpeEdition]), SWEdition: specific(f[cpeSWEdition]), Target: specific(f[cpeTargetSW])}
 	s = span{Version: specific(f[cpeVersion]), Update: specific(f[cpeUpdate]),
 		From: m.StartIncluding, After: m.StartExcluding, To: m.EndIncluding, Before: m.EndExcluding}
 	return app, s, true, nil
@@ -441,7 +521,8 @@ func optional(what, text string) error {
 // valid refuses an application whose names or versions are not as Keep
 // keeps them.
 func (a application) valid() error {
-	if err := errors.Join(dataset.CheckText("its vendor", a.Vendor), dataset.CheckText("its product", a.Product), optional("its target", a.Target)); err != nil {
+	if err := errors.Join(dataset.CheckText("its vendor", a.Vendor), dataset.CheckText("its product", a.Product),
+		optional("its edition", a.Edition), optional("its software edition", a.SWEdition), optional("its target", a.Target)); err != nil {
 		return err
 	}
 	if len(a.Versions) == 0 {
@@ -577,19 +658,22 @@ func (n counts) check(read counts) error {
 	case n.Records != read.Records || n.BySource != read.BySource:
 		return fmt.Errorf("the NVD data kept holds %d CVEs, %d of them by what their source states, where it counts %d and %d",
 			read.Records, read.BySource, n.Records, n.BySource)
-	case n.Records <= 0 || n.Unnamed < 0 || n.Unstated < 0 || n.LeftStated < 0 || n.Undescribed < 0:
+	case n.Records <= 0 || n.Modified < 0 || n.Modified > n.Records || n.Unnamed < 0 || n.Unstated < 0 || n.LeftStated < 0 || n.Undescribed < 0:
 		return errors.New("the NVD data kept counts no CVE")
 	}
 	return nil
 }
 
 // note is what the data is of, how many of its CVEs are kept by what their
-// source states, what was left out, and how many are kept without a
-// description.
+// source states and how many as the modified feed gives them, what was left
+// out, and how many are kept without a description.
 func (n counts) note() string {
 	note := fmt.Sprintf("NVD's CVEs of applications, %d of them", n.Records)
 	if n.BySource > 0 {
 		note += fmt.Sprintf(", %d by what their own source states they affect, NVD stating no configuration of them", n.BySource)
+	}
+	if n.Modified > 0 {
+		note += fmt.Sprintf("; %d as NVD's feed of modified CVEs gives them, changed or published since their year's feed was written", n.Modified)
 	}
 	if n.Unnamed > 0 {
 		note += fmt.Sprintf("; %d left out, their configurations naming no application", n.Unnamed)

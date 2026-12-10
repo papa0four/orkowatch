@@ -70,10 +70,14 @@ const (
 
 	// plugin is a CVE of an application whose CPE name quotes colons and
 	// names what it runs on, and of the same product running on anything,
-	// with a description that cannot be kept.
+	// in an edition, in a software edition, and in both, with a description
+	// that cannot be kept.
 	plugin = `{"cve":{"id":"CVE-2003-0006",` + times + `"descriptions":[{"lang":"en","value":"A \u001b flaw."}],` +
 		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:vendor\\:co:plug\\:in:1.0:sp1:*:*:*:wordpress:*:*"},` +
-		`{"vulnerable":true,"criteria":"cpe:2.3:a:vendor\\:co:plug\\:in:2.0:*:*:*:*:*:*:*"}]}]}]}}`
+		`{"vulnerable":true,"criteria":"cpe:2.3:a:vendor\\:co:plug\\:in:2.0:*:*:*:*:*:*:*"},` +
+		`{"vulnerable":true,"criteria":"cpe:2.3:a:vendor\\:co:plug\\:in:2.0:*:mac:*:*:*:*:*"},` +
+		`{"vulnerable":true,"criteria":"cpe:2.3:a:vendor\\:co:plug\\:in:2.0:*:*:*:pro:*:*:*"},` +
+		`{"vulnerable":true,"criteria":"cpe:2.3:a:vendor\\:co:plug\\:in:2.0:*:mac:*:pro:*:*:*"}]}]}]}}`
 
 	// The lines the CVEs above are kept as, and the counts that close them.
 	keptBugzilla = `{"id":"CVE-1999-0001","published":"2002-01-02T03:04:05Z","modified":"2026-11-12T02:00:01Z","vector":"CVSS:3.1/AV:N",` +
@@ -86,8 +90,36 @@ const (
 		`{"version":"1.0","status":"affected","before":"1.5","type":"semver"},{"version":"2.0","status":"affected","at_most":"2.3"}]}]}`
 	keptPlugin = `{"id":"CVE-2003-0006","published":"2002-01-02T03:04:05Z","modified":"2026-11-12T02:00:01Z",` +
 		`"applications":[{"vendor":"vendor\\:co","product":"plug\\:in","target":"wordpress","versions":[{"version":"1.0","update":"sp1"}]},` +
-		`{"vendor":"vendor\\:co","product":"plug\\:in","versions":[{"version":"2.0"}]}]}`
-	keptEnd = `{"end":{"records":3,"by_source":1,"unnamed":1,"unstated":1,"left_stated":3,"undescribed":1,"written":"2026-12-08T03:00:06"}}`
+		`{"vendor":"vendor\\:co","product":"plug\\:in","versions":[{"version":"2.0"}]},` +
+		`{"vendor":"vendor\\:co","product":"plug\\:in","edition":"mac","versions":[{"version":"2.0"}]},` +
+		`{"vendor":"vendor\\:co","product":"plug\\:in","sw_edition":"pro","versions":[{"version":"2.0"}]},` +
+		`{"vendor":"vendor\\:co","product":"plug\\:in","edition":"mac","sw_edition":"pro","versions":[{"version":"2.0"}]}]}`
+
+	// kite and sled are CVEs of an application as their year's feed gives
+	// them. Of the modified feed: kite changed since its year's feed was
+	// written, bugzilla as it was before its year's feed was, sled since
+	// rejected, a CVE no yearly feed holds yet, and one of those that is
+	// rejected.
+	kite = `{"cve":{"id":"CVE-2003-0010",` + times +
+		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:kite:3.0:*:*:*:*:*:*:*"}]}]}]}}`
+	kiteChanged = `{"cve":{"id":"CVE-2003-0010","published":"2002-01-02T03:04:05.678","lastModified":"2026-12-09T03:00:00",` +
+		`"descriptions":[{"lang":"en","value":"Kites."}],` +
+		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:kite:*:*:*:*:*:*:*:*","versionEndExcluding":"3.1"}]}]}]}}`
+	bugzillaBefore = `{"cve":{"id":"CVE-1999-0001","published":"2002-01-02T03:04:05.678","lastModified":"2026-11-12T02:00:01.5",` +
+		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:mozilla:bugzilla:9:*:*:*:*:*:*:*"}]}]}]}}`
+	sled = `{"cve":{"id":"CVE-2003-0007",` + times +
+		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:sled:1.0:*:*:*:*:*:*:*"}]}]}]}}`
+	sledRejected = `{"cve":{"id":"CVE-2003-0007","published":"2002-01-02T03:04:05.678","lastModified":"2026-12-09T00:00:00","vulnStatus":"Rejected"}}`
+	fresh        = `{"cve":{"id":"CVE-2004-0008","published":"2026-12-09T01:00:00","lastModified":"2026-12-09T02:00:00",` +
+		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:glider:3.0:*:*:*:*:*:*:*"}]}]}]}}`
+	freshRejected = `{"cve":{"id":"CVE-2004-0009","published":"2026-12-09T01:00:00","lastModified":"2026-12-09T02:00:00","vulnStatus":"Rejected"}}`
+
+	keptKiteChanged = `{"id":"CVE-2003-0010","published":"2002-01-02T03:04:05Z","modified":"2026-12-09T03:00:00Z",` +
+		`"description":{"text":"Kites.","address":"https://nvd.nist.gov/vuln/detail/CVE-2003-0010"},` +
+		`"applications":[{"vendor":"acme","product":"kite","versions":[{"before":"3.1"}]}]}`
+	keptFresh = `{"id":"CVE-2004-0008","published":"2026-12-09T01:00:00Z","modified":"2026-12-09T02:00:00Z",` +
+		`"applications":[{"vendor":"acme","product":"glider","versions":[{"version":"3.0"}]}]}`
+	keptEnd = `{"end":{"records":5,"by_source":1,"modified":2,"unnamed":1,"unstated":1,"left_stated":3,"undescribed":1,"written":"2026-12-09T20:00:06"}}`
 )
 
 // feed is a feed NVD wrote at stamp that holds entries and counts them.
@@ -127,12 +159,20 @@ func fetched(parts ...part) dataset.Fetched {
 	return dataset.Fetched{Data: bytes.NewReader(all), Size: int64(len(all)), From: dataset.Place{URL: modifiedFeed}, Parts: at}
 }
 
-// sound is the feeds of 2002 and 2003 that hold the CVEs above.
+// changes is the modified feed, written at stamp, that holds entries.
+func changes(t *testing.T, stamp string, entries ...string) part {
+	t.Helper()
+	return part{modifiedFeed, gzipped(t, feed(stamp, entries...))}
+}
+
+// sound is the feeds of 2002 and 2003 that hold the CVEs above, and the
+// modified feed after them.
 func sound(t *testing.T) dataset.Fetched {
 	t.Helper()
 	return fetched(
 		part{yearFeed(2002), gzipped(t, feed("2026-12-08T03:00:06.1319957", bugzilla, system, withdrawn))},
-		part{yearFeed(2003), gzipped(t, feed("2026-12-01T03:00:00.1234567", rocket, nothing, plugin))})
+		part{yearFeed(2003), gzipped(t, feed("2026-12-01T03:00:00.1234567", rocket, nothing, plugin, sled, kite))},
+		changes(t, "2026-12-09T20:00:06.5774847", freshRejected, fresh, kiteChanged, bugzillaBefore, sledRejected))
 }
 
 // expanded is what was kept, expanded.
@@ -151,8 +191,9 @@ func expanded(t *testing.T, kept []byte) string {
 
 // The dataset is of Windows and macOS hosts alone, fetched from NVD's
 // modified feed, whose listing names a yearly feed for each year from 2002 to
-// the year the newest of its CVEs was published in, each with the modified
-// feed as the second address of the newest alone, under NVD's terms.
+// the year the newest of its CVEs was published in and then the modified
+// feed itself, which is also the second address of the newest year's alone,
+// under NVD's terms.
 func TestApplicationsOrigin(t *testing.T) {
 	d := Applications{}
 	if d.ID() != "nvd-applications" || !dataset.ValidID(d.ID()) || !d.AppliesTo(windows) || !d.AppliesTo(mac) || d.AppliesTo(linux) || d.AppliesTo(nil) {
@@ -170,6 +211,7 @@ func TestApplicationsOrigin(t *testing.T) {
 		"https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2002.json.gz",
 		"https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2003.json.gz",
 		"https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2004.json.gz",
+		"https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-modified.json.gz",
 	}
 	if err != nil || !slices.Equal(feeds, want) {
 		t.Errorf("listed %q, %v; want %q", feeds, err, want)
@@ -230,57 +272,66 @@ func TestReadFeed(t *testing.T) {
 }
 
 // Keep writes a header, each CVE of an application a line, and the counts
-// that close them: an application NVD marks vulnerable with each differing
-// span of its versions once, and not a product it runs with, an operating
-// system, or what the CVE's source states; a CVE with no configuration by the
-// products its source states, less those that cannot be kept; and not a
-// rejected CVE, one whose configurations name no application, or one with
-// nothing that can be kept. Check reads it back as NVD's data of the newest
-// feed, dated by its newest change, on Windows and on macOS.
+// that close them: an application NVD marks vulnerable, each edition and
+// target of it apart, with each differing span of its versions once, and not
+// a product it runs with, an operating system, or what the CVE's source
+// states; a CVE with no configuration by the products its source states,
+// less those that cannot be kept; and not a rejected CVE, one whose
+// configurations name no application, or one with nothing that can be kept.
+// A CVE the modified feed gives as changed later is kept as that feed gives
+// it, whole, and one it gives as changed no later as its year's feed does;
+// one it gives as since rejected is not kept, and one no yearly feed holds is
+// kept last. Check reads it back as NVD's data of the newest feed, dated by
+// its newest change, on Windows and on macOS.
 func TestApplicationsKeepAndCheck(t *testing.T) {
 	var kept bytes.Buffer
 	if err := (Applications{}).Keep(sound(t), windows, &kept); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"format":1}` + "\n" + keptBugzilla + "\n" + keptRocket + "\n" + keptPlugin + "\n" + keptEnd + "\n"
+	want := `{"format":1}` + "\n" + keptBugzilla + "\n" + keptRocket + "\n" + keptPlugin + "\n" + keptKiteChanged + "\n" + keptFresh + "\n" + keptEnd + "\n"
 	if got := expanded(t, kept.Bytes()); got != want {
 		t.Fatalf("kept\n%s\nwant\n%s", got, want)
 	}
 	for _, host := range []*osfingerprint.OSInfo{windows, mac} {
 		facts, err := Applications{}.Check(bytes.NewReader(kept.Bytes()), host)
-		note := "NVD's CVEs of applications, 3 of them, 1 by what their own source states they affect, NVD stating no configuration of them; " +
+		note := "NVD's CVEs of applications, 5 of them, 1 by what their own source states they affect, NVD stating no configuration of them; " +
+			"2 as NVD's feed of modified CVEs gives them, changed or published since their year's feed was written; " +
 			"1 left out, their configurations naming no application; 1 left out, with no configuration and no product their source states that can be kept; " +
 			"3 products a source states left out, with no vendor or name or with text that cannot be kept; " +
 			"1 record is kept without its description, which holds a character a terminal would act on"
-		if err != nil || !facts.Date.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) || !facts.NewestPublished.IsZero() ||
-			facts.Version != "feeds written 2026-12-08T03:00:06" || facts.Note != note {
+		if err != nil || !facts.Date.Equal(time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC)) || !facts.NewestPublished.IsZero() ||
+			facts.Version != "feeds written 2026-12-09T20:00:06" || facts.Note != note {
 			t.Errorf("%s: checked as %+v, %v", host.OS, facts, err)
 		}
 	}
 }
 
 // Where NVD has not written the newest year's feed, the modified feed is
-// read in its place, and the CVEs of that year in it are kept.
-func TestApplicationsKeepReadsTheModifiedFeedForAYearWithNoFeed(t *testing.T) {
+// fetched in its place, and its CVEs are kept once, as the modified feed
+// after it gives them.
+func TestApplicationsKeepWhereTheNewestYearHasNoFeed(t *testing.T) {
 	var kept bytes.Buffer
 	err := Applications{}.Keep(fetched(
 		part{yearFeed(2002), gzipped(t, feed("2026-12-08T03:00:06", bugzilla))},
-		part{modifiedFeed, gzipped(t, feed("2026-12-09T20:00:06", bugzilla, rocket))}), mac, &kept)
+		changes(t, "2026-12-09T20:00:06", rocket, fresh),
+		changes(t, "2026-12-09T20:00:06", rocket, fresh)), mac, &kept)
 	if err != nil {
 		t.Fatal(err)
 	}
-	end := `{"end":{"records":2,"by_source":1,"unnamed":0,"unstated":0,"left_stated":2,"written":"2026-12-09T20:00:06"}}`
-	if got, want := expanded(t, kept.Bytes()), `{"format":1}`+"\n"+keptBugzilla+"\n"+keptRocket+"\n"+end+"\n"; got != want {
+	end := `{"end":{"records":3,"by_source":1,"modified":2,"unnamed":0,"unstated":0,"left_stated":2,"written":"2026-12-09T20:00:06"}}`
+	if got, want := expanded(t, kept.Bytes()), `{"format":1}`+"\n"+keptBugzilla+"\n"+keptRocket+"\n"+keptFresh+"\n"+end+"\n"; got != want {
 		t.Errorf("kept\n%s\nwant\n%s", got, want)
 	}
 }
 
 // Keep refuses a host the dataset is not for, a download from anywhere but
-// the modified feed's listing, a part that is not its year's feed, the
-// modified feed in the place of any year but the last, a CVE in two feeds,
-// an identifier that is no CVE, a time that is none, a CPE name that is
-// none or that holds text that cannot be kept, a feed that is cut short or
-// not a feed, and feeds that hold no CVE of an application.
+// the modified feed's listing, parts that do not end with the modified feed
+// after a yearly feed, a part that is not its year's feed, the modified feed
+// in the place of any year but the newest, a CVE in two yearly feeds or
+// twice in the modified feed, an identifier that is no CVE, a time that is
+// none in either, a CPE name that is none or that holds text that cannot be
+// kept, a feed that is cut short or not a feed, and feeds that hold no CVE of
+// an application.
 func TestApplicationsKeepRefuses(t *testing.T) {
 	year := func(y int, entries ...string) part {
 		return part{yearFeed(y), gzipped(t, feed("2026-12-08T03:00:06", entries...))}
@@ -288,6 +339,7 @@ func TestApplicationsKeepRefuses(t *testing.T) {
 	match := func(id, criteria string) string {
 		return `{"cve":{"id":"` + id + `",` + times + `"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"` + criteria + `"}]}]}]}}`
 	}
+	none := changes(t, "2026-12-09T20:00:06")
 	elsewhere := sound(t)
 	elsewhere.From.URL = api
 	cut := gzipped(t, feed("2026-12-08T03:00:06", bugzilla))
@@ -298,21 +350,29 @@ func TestApplicationsKeepRefuses(t *testing.T) {
 	}{
 		"a Linux host":               {sound(t), linux, "nvd-applications is for Windows and macOS hosts"},
 		"from elsewhere":             {elsewhere, windows, "which is not NVD's feeds"},
-		"a year out of place":        {fetched(year(2003, bugzilla)), windows, "part 1 came from " + yearFeed(2003) + ", which is not NVD's feed of 2002"},
-		"the modified feed not last": {fetched(part{modifiedFeed, gzipped(t, feed("2026-12-08T03:00:06", bugzilla))}, year(2003, rocket)), windows, "which is not NVD's feed of 2002"},
-		"a CVE in two feeds":         {fetched(year(2002, bugzilla), year(2003, bugzilla)), windows, "NVD's feed of 2003: CVE-1999-0001 is in two feeds"},
-		"not a CVE":                  {fetched(year(2002, match("CVE-1", "cpe:2.3:a:v:p:*:*:*:*:*:*:*:*"))), windows, "CVE-1 is not a CVE"},
-		"no time":                    {fetched(year(2002, `{"cve":{"id":"CVE-2002-0001"}}`)), windows, "CVE-2002-0001: its published time"},
-		"not a CPE name":             {fetched(year(2002, match("CVE-2002-0001", "cpe:2.3:a:v:p:*:*:*:*:*:*:*"))), windows, "CVE-2002-0001: its criteria"},
-		"an older CPE name":          {fetched(year(2002, match("CVE-2002-0001", "cpe:2.2:a:v:p:*:*:*:*:*:*:*:*"))), windows, "is not a CPE 2.3 name"},
-		"a vendor that is none":      {fetched(year(2002, match("CVE-2002-0001", "cpe:2.3:a::p:*:*:*:*:*:*:*:*"))), windows, "CVE-2002-0001: its vendor is empty"},
-		"a version a terminal reads": {fetched(year(2002, match("CVE-2002-0001", `cpe:2.3:a:v:p:1\u001b0:*:*:*:*:*:*:*`))), windows, "a version of it holds a control character"},
-		"cut short":                  {fetched(part{yearFeed(2002), cut[:len(cut)-6]}), windows, "NVD's feed of 2002"},
-		"not gzip":                   {fetched(part{yearFeed(2002), []byte(feed("2026-12-08T03:00:06", bugzilla))}), windows, "NVD's feed of 2002"},
-		"followed by more":           {fetched(part{yearFeed(2002), append(slices.Clone(cut), cut...)}), windows, "data follows NVD's feed of 2002"},
-		"not a feed":                 {fetched(part{yearFeed(2002), gzipped(t, `{"vulnerabilities":7}`)}), windows, "NVD's feed of 2002: not a feed of NVD's"},
-		"no application":             {fetched(year(2002, system, withdrawn)), windows, "hold no CVE of an application"},
-		"no part":                    {fetched(), windows, "hold no CVE of an application"},
+		"no part":                    {fetched(), windows, "does not end with NVD's feed of modified CVEs after its yearly feeds"},
+		"the modified feed alone":    {fetched(none), windows, "does not end with NVD's feed of modified CVEs after its yearly feeds"},
+		"no modified feed":           {fetched(year(2002, bugzilla), year(2003, rocket)), windows, "does not end with NVD's feed of modified CVEs"},
+		"a year out of place":        {fetched(year(2003, bugzilla), none), windows, "part 1 came from " + yearFeed(2003) + ", which is not NVD's feed of 2002"},
+		"the modified feed too soon": {fetched(none, year(2003, rocket), none), windows, "which is not NVD's feed of 2002"},
+		"a CVE in two feeds":         {fetched(year(2002, bugzilla), year(2003, bugzilla), none), windows, "NVD's feed of 2003: CVE-1999-0001 is in two feeds"},
+		"a CVE twice in one feed":    {fetched(year(2002, bugzilla, bugzilla), none), windows, "NVD's feed of 2002: CVE-1999-0001 is in two feeds"},
+		"twice in the modified feed": {fetched(year(2002, bugzilla), changes(t, "2026-12-09T20:00:06", fresh, fresh)), windows, "NVD's feed of modified CVEs: CVE-2004-0008 is in the feed twice"},
+		"not a CVE":                  {fetched(year(2002, match("CVE-1", "cpe:2.3:a:v:p:*:*:*:*:*:*:*:*")), none), windows, "CVE-1 is not a CVE"},
+		"not a CVE, modified":        {fetched(year(2002, bugzilla), changes(t, "2026-12-09T20:00:06", match("CVE-1", "cpe:2.3:a:v:p:*:*:*:*:*:*:*:*"))), windows, "NVD's feed of modified CVEs: CVE-1 is not a CVE"},
+		"no time":                    {fetched(year(2002, `{"cve":{"id":"CVE-2002-0001"}}`), none), windows, "CVE-2002-0001: its published time"},
+		"no time, modified":          {fetched(year(2002, bugzilla), changes(t, "2026-12-09T20:00:06", `{"cve":{"id":"CVE-2002-0001"}}`)), windows, "NVD's feed of modified CVEs: CVE-2002-0001: its published time"},
+		"no time where it changed":   {fetched(year(2002, `{"cve":{"id":"CVE-2003-0010"}}`), changes(t, "2026-12-09T20:00:06", kiteChanged)), windows, "NVD's feed of 2002: CVE-2003-0010: its published time"},
+		"not a CPE name":             {fetched(year(2002, match("CVE-2002-0001", "cpe:2.3:a:v:p:*:*:*:*:*:*:*")), none), windows, "CVE-2002-0001: its criteria"},
+		"an older CPE name":          {fetched(year(2002, match("CVE-2002-0001", "cpe:2.2:a:v:p:*:*:*:*:*:*:*:*")), none), windows, "is not a CPE 2.3 name"},
+		"a vendor that is none":      {fetched(year(2002, match("CVE-2002-0001", "cpe:2.3:a::p:*:*:*:*:*:*:*:*")), none), windows, "CVE-2002-0001: its vendor is empty"},
+		"a version a terminal reads": {fetched(year(2002, match("CVE-2002-0001", `cpe:2.3:a:v:p:1\u001b0:*:*:*:*:*:*:*`)), none), windows, "a version of it holds a control character"},
+		"cut short":                  {fetched(part{yearFeed(2002), cut[:len(cut)-6]}, none), windows, "NVD's feed of 2002"},
+		"not gzip":                   {fetched(part{yearFeed(2002), []byte(feed("2026-12-08T03:00:06", bugzilla))}, none), windows, "NVD's feed of 2002"},
+		"followed by more":           {fetched(part{yearFeed(2002), append(slices.Clone(cut), 'x')}, none), windows, "data follows NVD's feed of 2002"},
+		"modified followed by more":  {fetched(year(2002, bugzilla), part{modifiedFeed, append(slices.Clone(cut), 'x')}), windows, "data follows NVD's feed of modified CVEs"},
+		"not a feed":                 {fetched(part{yearFeed(2002), gzipped(t, `{"vulnerabilities":7}`)}, none), windows, "NVD's feed of 2002: not a feed of NVD's"},
+		"no application":             {fetched(year(2002, system, withdrawn), none), windows, "hold no CVE of an application"},
 	} {
 		if err := (Applications{}).Keep(tt.fetched, tt.host, io.Discard); err == nil || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: kept, %v; want a refusal saying %q", name, err, tt.says)
@@ -322,13 +382,14 @@ func TestApplicationsKeepRefuses(t *testing.T) {
 
 // Check refuses a host the dataset is not for, and kept data that is not
 // compressed, of another form, with a member Keep does not write, whose
-// counts are not of its CVEs or count none, that ends without its counts or
+// counts are not of its CVEs, count none, or count more from the modified
+// feed than there are, that ends without its counts or
 // has text after them, that names a CVE twice, or with a CVE whose
 // identifier, times, vector, description, or what it affects is not as Keep
 // keeps it.
 func TestApplicationsCheckRefuses(t *testing.T) {
 	end := func(records, bySource int) string {
-		return `{"end":{"records":` + strconv.Itoa(records) + `,"by_source":` + strconv.Itoa(bySource) + `,"unnamed":0,"unstated":0,"left_stated":0,"written":"2026-12-08T03:00:06"}}`
+		return `{"end":{"records":` + strconv.Itoa(records) + `,"by_source":` + strconv.Itoa(bySource) + `,"modified":0,"unnamed":0,"unstated":0,"left_stated":0,"written":"2026-12-08T03:00:06"}}`
 	}
 	cve := func(members string) string {
 		return `{"id":"CVE-2002-0001","published":"2002-01-02T03:04:05Z","modified":"2026-11-12T02:00:01Z",` + members + `}`
@@ -350,6 +411,8 @@ func TestApplicationsCheckRefuses(t *testing.T) {
 		"more CVEs than counted":   {[]string{`{"format":1}`, cve(app), end(2, 0)}, windows, "holds 1 CVEs, 0 of them by what their source states, where it counts 2 and 0"},
 		"more by source":           {[]string{`{"format":1}`, cve(app), end(1, 1)}, windows, "where it counts 1 and 1"},
 		"no CVE":                   {[]string{`{"format":1}`, end(0, 0)}, windows, "counts no CVE"},
+		"modified below none":      {[]string{`{"format":1}`, cve(app), strings.Replace(end(1, 0), `"modified":0`, `"modified":-1`, 1)}, windows, "counts no CVE"},
+		"more modified than CVEs":  {[]string{`{"format":1}`, cve(app), strings.Replace(end(1, 0), `"modified":0`, `"modified":2`, 1)}, windows, "counts no CVE"},
 		"unnamed below none":       {[]string{`{"format":1}`, cve(app), strings.Replace(end(1, 0), `"unnamed":0`, `"unnamed":-1`, 1)}, windows, "counts no CVE"},
 		"unstated below none":      {[]string{`{"format":1}`, cve(app), strings.Replace(end(1, 0), `"unstated":0`, `"unstated":-1`, 1)}, windows, "counts no CVE"},
 		"left below none":          {[]string{`{"format":1}`, cve(app), strings.Replace(end(1, 0), `"left_stated":0`, `"left_stated":-1`, 1)}, windows, "counts no CVE"},
@@ -368,6 +431,8 @@ func TestApplicationsCheckRefuses(t *testing.T) {
 		"affecting both ways":      {[]string{`{"format":1}`, cve(app + "," + said), end(1, 1)}, windows, "does not state what it affects one way"},
 		"an application unnamed":   {[]string{`{"format":1}`, cve(`"applications":[{"vendor":"v","product":"","versions":[{}]}]`), end(1, 0)}, windows, "its product is empty"},
 		"no versions":              {[]string{`{"format":1}`, cve(`"applications":[{"vendor":"v","product":"p","versions":[]}]`), end(1, 0)}, windows, "names no versions"},
+		"an edition too long":      {[]string{`{"format":1}`, cve(`"applications":[{"vendor":"v","product":"p","edition":"` + strings.Repeat("A", dataset.MaxText+1) + `","versions":[{}]}]`), end(1, 0)}, windows, "its edition is longer"},
+		"a software edition acts":  {[]string{`{"format":1}`, cve(`"applications":[{"vendor":"v","product":"p","sw_edition":"a\u001bb","versions":[{}]}]`), end(1, 0)}, windows, "its software edition holds a control character"},
 		"a target a terminal acts": {[]string{`{"format":1}`, cve(`"applications":[{"vendor":"v","product":"p","target":"a\u001bb","versions":[{}]}]`), end(1, 0)}, windows, "its target holds a control character"},
 		"a bound a terminal acts":  {[]string{`{"format":1}`, cve(`"applications":[{"vendor":"v","product":"p","versions":[{"before":"1\u001b"}]}]`), end(1, 0)}, windows, "a version of it holds a control character"},
 		"a statement with no name": {[]string{`{"format":1}`, cve(`"stated":[{"vendor":"","product":"p"}]`), end(1, 1)}, windows, "its vendor is empty"},
