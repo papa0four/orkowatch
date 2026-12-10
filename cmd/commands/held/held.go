@@ -25,6 +25,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
 	"github.com/papa0four/orkowatch/internal/dataset/lifecycle"
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
+	"github.com/papa0four/orkowatch/internal/dataset/nvd"
 	"github.com/papa0four/orkowatch/internal/dataset/osv"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
@@ -81,12 +82,14 @@ type Run struct {
 
 // Known lists the datasets this version of owatch knows: the catalog, the
 // scores, the record of the releases of the host's product, its vendor's own
-// record of them, and those installed packages are matched against. A source is added
+// record of them, NVD's CVEs of applications, which matching of a host's
+// applications will read and which is listed as the keeper it is, and those
+// installed packages are matched against. A source is added
 // here, or to Matched, as a type that satisfies dataset.Dataset; the commands
 // and the store read every source through that interface and name none. They
 // are listed in name order, which is the order status shows them in.
 func Known() []dataset.Dataset {
-	known := append([]dataset.Dataset{epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{}}, Datasets(Matched())...)
+	known := append([]dataset.Dataset{epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{}, dataset.Keeper(nvd.Applications{})}, Datasets(Matched())...)
 	slices.SortFunc(known, func(a, b dataset.Dataset) int { return strings.Compare(a.ID(), b.ID()) })
 	return known
 }

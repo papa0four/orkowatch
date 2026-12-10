@@ -44,11 +44,11 @@ func check(d dataset.Dataset) func(io.Reader) (dataset.Facts, error) {
 	return func(data io.Reader) (dataset.Facts, error) { return d.Check(data, host) }
 }
 
-// owatch knows the record of the releases of a host's product and its
-// vendor's own record of them, so a refresh fetches each and status shows
-// it.
-func TestKnownHoldsTheReleases(t *testing.T) {
-	for _, id := range []string{"lifecycle", "lifecycle-vendor"} {
+// owatch knows the record of the releases of a host's product, its vendor's
+// own record of them, and NVD's CVEs of applications, none of them a source
+// of records, so a refresh fetches each and status shows it.
+func TestKnownHoldsWhatIsNoSource(t *testing.T) {
+	for _, id := range []string{"lifecycle", "lifecycle-vendor", "nvd-applications"} {
 		if !slices.ContainsFunc(Known(), func(d dataset.Dataset) bool { return d.ID() == id }) {
 			t.Errorf("owatch does not know the %s dataset", id)
 		}
@@ -59,7 +59,8 @@ func TestKnownHoldsTheReleases(t *testing.T) {
 // each distribution's records, matching of the Windows build for Microsoft's
 // guide and of the macOS release for Apple's security releases, known exploitation for the catalog, exploit prediction for the
 // scores, the support dates of the host's release for the record of its
-// product's releases, and the vendor's own for the vendor's record.
+// product's releases, the vendor's own for the vendor's record, and matching
+// of the installed applications for NVD's CVEs of them.
 func TestKnownGive(t *testing.T) {
 	for _, d := range Known() {
 		want := "matching of the installed packages"
@@ -78,6 +79,8 @@ func TestKnownGive(t *testing.T) {
 			want = "matching of the macOS release"
 		case "msrc-wsl":
 			want = "matching of the WSL package and Microsoft's WSL 2 kernel"
+		case "nvd-applications":
+			want = "matching of the installed applications"
 		case "osv-linux", "osv-ubuntu-kernel":
 			want = "matching of the running kernel"
 		case "lifecycle":
