@@ -80,8 +80,13 @@ type (
 	// Terms is what a fix published in Ecosystem takes beyond the release's
 	// own repositories, and Needs the source's own words on it, where its
 	// records give them.
+	// Vendor is whose product Package is, for a source that names products
+	// by their vendor and not packages, as NVD does: an installed
+	// application is such a product where what its host states of it
+	// confirms the vendor.
 	Affected struct {
 		Package   string
+		Vendor    string
 		Ecosystem string
 		Ranges    [][]Bound
 		Source    bool

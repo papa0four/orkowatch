@@ -10,7 +10,9 @@
 package apptie
 
 import (
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -36,9 +38,11 @@ const originApple = "apple"
 
 // Names are the names an application answers to. System says the entry is
 // the operating system's own, which is matched as the system and has no
-// names here.
+// names here. Version is the version the entry's name states, as Python
+// 3.12.3 (64-bit) states 3.12.3, empty where it states none or more than one.
 type Names struct {
-	System bool
+	System  bool
+	Version string
 
 	products map[string]struct{}
 	vendors  map[string]Evidence
@@ -49,7 +53,7 @@ func Of(entry softwarelist.SoftwareEntry) Names {
 	if entry.Origin == originApple {
 		return Names{System: true}
 	}
-	n := Names{products: map[string]struct{}{}, vendors: map[string]Evidence{}}
+	n := Names{Version: stated(entry.Name), products: map[string]struct{}{}, vendors: map[string]Evidence{}}
 	n.statedBy(entry)
 	for _, address := range entry.Addresses {
 		n.vendor(registered(address), Address)
@@ -61,14 +65,42 @@ func Of(entry softwarelist.SoftwareEntry) Names {
 }
 
 // Tied reports whether vendor's product is the application, and what stated
-// the vendor. Both are compared as fold leaves them, so a name ties however
+// the vendor. Both are compared as Fold leaves them, so a name ties however
 // its words are joined.
 func (n Names) Tied(vendor, product string) (Evidence, bool) {
-	if _, named := n.products[fold(product)]; !named {
+	if _, named := n.products[Fold(product)]; !named {
 		return "", false
 	}
-	by, stated := n.vendors[fold(vendor)]
+	by, stated := n.vendors[Fold(vendor)]
 	return by, stated
+}
+
+// Products are the product names, as Fold leaves them, in no order.
+func (n Names) Products() []string {
+	return slices.Collect(maps.Keys(n.products))
+}
+
+// stated is the one version name states, numbers joined by dots with a v
+// before them or not, or nothing where it states none or more than one.
+func stated(name string) string {
+	var found string
+	for _, word := range strings.Fields(name) {
+		bare := strings.Trim(word, "()")
+		if !numbered(strings.TrimLeft(bare, "vV")) {
+			continue
+		}
+		if found != "" && found != bare {
+			return ""
+		}
+		found = bare
+	}
+	return found
+}
+
+// numbered reports whether word is two or more numbers joined by dots.
+func numbered(word string) bool {
+	parts := strings.Split(word, ".")
+	return len(parts) > 1 && !slices.ContainsFunc(parts, func(part string) bool { return !number(part) })
 }
 
 // statedBy adds the vendor names entry's publisher gives: its words as they
@@ -102,7 +134,7 @@ func (n Names) statedBy(entry softwarelist.SoftwareEntry) {
 
 // vendor adds name unless an earlier statement gave it.
 func (n Names) vendor(name string, by Evidence) {
-	name = fold(name)
+	name = Fold(name)
 	if name == "" {
 		return
 	}
@@ -115,14 +147,14 @@ func (n Names) vendor(name string, by Evidence) {
 // their front as another, since data names a vendor's product without the
 // vendor.
 func (n Names) product(words []string) {
-	if name := fold(strings.Join(words, "")); name != "" {
+	if name := Fold(strings.Join(words, "")); name != "" {
 		n.products[name] = struct{}{}
 	}
 	for i := 1; i < len(words); i++ {
-		if _, vendor := n.vendors[fold(strings.Join(words[:i], ""))]; !vendor {
+		if _, vendor := n.vendors[Fold(strings.Join(words[:i], ""))]; !vendor {
 			continue
 		}
-		if rest := fold(strings.Join(words[i:], "")); rest != "" {
+		if rest := Fold(strings.Join(words[i:], "")); rest != "" {
 			n.products[rest] = struct{}{}
 		}
 	}
@@ -241,10 +273,10 @@ func kept(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '+' || r == '#'
 }
 
-// fold is name in lower case without what separates its words, the form
+// Fold is name in lower case without what separates its words, the form
 // names are compared in: data writes a product's words joined by an
 // underscore or a hyphen or run together, and a host writes them apart.
-func fold(name string) string {
+func Fold(name string) string {
 	return strings.Map(func(r rune) rune {
 		if !kept(r) {
 			return -1

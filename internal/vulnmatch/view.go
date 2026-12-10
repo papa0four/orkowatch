@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/apptie"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
@@ -104,9 +105,12 @@ type View struct {
 	NotMatched []NotMatched     `json:"not_matched,omitempty" yaml:"not_matched,omitempty"`
 
 	// Installed is how many packages, as the records name them, were
-	// matched, and NotCovered how many of those no record names.
+	// matched, NotCovered how many of those no record names, and OfSystem
+	// how many applications inventoried are the system's own, which is
+	// judged as the system and not as they are.
 	Installed  int `json:"-" yaml:"-"`
 	NotCovered int `json:"-" yaml:"-"`
+	OfSystem   int `json:"-" yaml:"-"`
 }
 
 // Counts sums a match: the packages matched and those no record covers, the
@@ -135,6 +139,8 @@ type Counts struct {
 	PackagesWithFixUpstream     int `json:"packages_with_fix_upstream,omitempty" yaml:"packages_with_fix_upstream,omitempty"`
 	FixNotReleased              int `json:"fix_not_released,omitempty" yaml:"fix_not_released,omitempty"`
 	PackagesWithFixNotReleased  int `json:"packages_with_fix_not_released,omitempty" yaml:"packages_with_fix_not_released,omitempty"`
+
+	OfSystem int `json:"applications_of_system,omitempty" yaml:"applications_of_system,omitempty"`
 }
 
 // PackageMatches is one affected package: the package as the records name it,
@@ -142,12 +148,29 @@ type Counts struct {
 // once, with each of its vulnerabilities under it in the order every view
 // lists them. System is set for a unit of the host's system, such as Windows
 // at its build or a kernel, which is not counted among the installed packages.
+// An application is named as its entry names it. Installed is the version it
+// was compared by, and Stated its entry's own where that is another, as the
+// version an application's name states is compared where its entry's is of
+// another numbering. Order is the version order it was compared in where
+// that is not the match's, and Tied each vendor and product of the records
+// it is, with what confirmed the vendor.
 type PackageMatches struct {
 	Package         string          `json:"package" yaml:"package"`
 	Installed       string          `json:"installed" yaml:"installed"`
+	Stated          string          `json:"version_stated,omitempty" yaml:"version_stated,omitempty"`
+	Order           string          `json:"version_order,omitempty" yaml:"version_order,omitempty"`
 	System          bool            `json:"system,omitempty" yaml:"system,omitempty"`
 	Binaries        []string        `json:"binaries,omitempty" yaml:"binaries,omitempty"`
+	Tied            []Tie           `json:"tied,omitempty" yaml:"tied,omitempty"`
 	Vulnerabilities []Vulnerability `json:"vulnerabilities" yaml:"vulnerabilities"`
+}
+
+// Tie is a vendor and product, as records name them, that an installed
+// application is, and what on the host stated the vendor.
+type Tie struct {
+	Vendor  string          `json:"vendor" yaml:"vendor"`
+	Product string          `json:"product" yaml:"product"`
+	By      apptie.Evidence `json:"confirmed_by" yaml:"confirmed_by"`
 }
 
 // System is a unit of the host's system a match judged, such as Windows at
@@ -570,7 +593,7 @@ type NotMatched struct {
 // count fills the counts from what the view holds. The vulnerability totals
 // count the host's system's; the package counts do not.
 func (v *View) count() {
-	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched)}
+	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched), OfSystem: v.OfSystem}
 	for _, pkg := range v.Packages {
 		c := pkg.Tally()
 		v.Counts.FixAvailable += c.Fixable
