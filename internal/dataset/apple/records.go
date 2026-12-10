@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/nvd"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
@@ -43,7 +44,8 @@ func (d MacOS) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts,
 
 // Records is Check that gives each kept vulnerability fixed in host's major
 // release to each, as a record of macOS affected below the first release of
-// that major that fixes it. A vulnerability fixed only in other major
+// that major that fixes it, described as that release's advisory, or NVD,
+// describes it. A vulnerability fixed only in other major
 // releases is given to none: Apple does not state whether a release it did
 // not fix it in is affected, and how many are fixed only in a later one is
 // stated in the note. A host whose version is no version of macOS is given
@@ -78,7 +80,7 @@ func (d MacOS) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vul
 		if err := dec.Decode(&k); err != nil {
 			return dataset.Facts{}, stored.Err(fmt.Errorf("vulnerability %d of %d cannot be read: %w", i+1, head.Records, err))
 		}
-		published, modified, err := k.valid()
+		published, modified, err := k.valid(head.From)
 		switch {
 		case err != nil:
 			return dataset.Facts{}, fmt.Errorf("%s: %w", dataset.Printable(k.ID), err)
@@ -104,8 +106,9 @@ func (d MacOS) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vul
 	return dataset.Facts{Date: newest, NewestPublished: newestPublished, Version: release + " " + r.newestRelease, Note: r.note(head, host.PlatformVersion)}, nil
 }
 
-// take notes k, and gives the record of it for the host's major release, or
-// not ok when no release of that major fixes it.
+// take notes k, and gives the record of it for the host's major release,
+// with what the first release of that major to fix it states of it, or not
+// ok when no release of that major fixes it.
 func (r *read) take(k kept) (vulnrecord.Record, bool) {
 	var first fix
 	later := false
@@ -139,9 +142,13 @@ func (r *read) take(k kept) (vulnrecord.Record, bool) {
 	if first.Advisory != "" {
 		advisory = advisoryPrefix + first.Advisory
 	}
-	return vulnrecord.Record{ID: k.ID, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified, Advisory: advisory, Scores: scores,
+	record := vulnrecord.Record{ID: k.ID, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified, Advisory: advisory, Scores: scores,
 		Affected: []vulnrecord.Affected{{Package: release, Ecosystem: release,
-			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: first.Version}}}}}}, true
+			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: first.Version}}}}}}
+	if len(first.Described) > 0 {
+		record.Described = map[string][]vulnrecord.Text{k.ID: first.Described}
+	}
+	return record, true
 }
 
 // older reports whether version a of macOS is older than b; newer is the
@@ -164,7 +171,8 @@ func newerMajor(a, b string) bool { return older(b, a) }
 // note is what the data is of, where it came from, what of it the host's
 // major release does not judge, as a host below the oldest release of its
 // major the data names or of a major it names none of, how many
-// vulnerabilities are fixed only in a later major, and what was left out.
+// vulnerabilities are fixed only in a later major, what was left out, and
+// how many are kept without a description.
 func (r read) note(head header, version string) string {
 	note := advisoriesNote
 	if head.From == fromNVD {
@@ -190,6 +198,9 @@ func (r read) note(head header, version string) string {
 	if head.LeftFixes > 0 {
 		note += fmt.Sprintf("; %d fixed versions left out, not versions of macOS", head.LeftFixes)
 	}
+	if left := head.Undescribed.Note(); left != "" {
+		note += "; " + left
+	}
 	return note
 }
 
@@ -201,16 +212,18 @@ func (h header) check() error {
 		return fmt.Errorf("the macOS data was kept in form %d, where this version of owatch reads %d", h.Format, keptFormat)
 	case h.From != fromAdvisories && h.From != fromNVD:
 		return fmt.Errorf("the macOS data was kept from %q, which is neither its advisories nor NVD", dataset.Printable(h.From))
-	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftFixes < 0 || h.AsPage < 0 || h.AsPage > h.Advisories:
+	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftFixes < 0 || h.AsPage < 0 || h.AsPage > h.Advisories || h.Undescribed < 0:
 		return errors.New("the macOS data kept counts no vulnerability")
 	}
 	return nil
 }
 
 // valid refuses a kept vulnerability whose identifier, dates, vector, or
-// fixes are not as Keep keeps them, and gives when it was published and last
-// modified.
-func (k kept) valid() (published, modified time.Time, err error) {
+// fixes are not as Keep keeps them from from, and gives when it was
+// published and last modified. What a fix states of it is text read at the
+// fix's own advisory, when kept from the advisories, and at the CVE's page
+// at NVD, when kept from NVD.
+func (k kept) valid(from string) (published, modified time.Time, err error) {
 	if !dataset.ValidCVE(k.ID) {
 		return time.Time{}, time.Time{}, fmt.Errorf("%s is not a CVE", dataset.Printable(k.ID))
 	}
@@ -235,6 +248,23 @@ func (k kept) valid() (published, modified time.Time, err error) {
 		if f.Advisory != "" && !advisoryNumber.MatchString(f.Advisory) {
 			return time.Time{}, time.Time{}, fmt.Errorf("its advisory %q is no number", dataset.Printable(f.Advisory))
 		}
+		for _, d := range f.Described {
+			if err := described(d, from, k.ID); err != nil {
+				return time.Time{}, time.Time{}, err
+			}
+		}
 	}
 	return published, modified, nil
+}
+
+// described refuses d, what a fix of the CVE named id states of it, unless it
+// is text as Keep keeps it from from.
+func described(d vulnrecord.Text, from, id string) error {
+	switch {
+	case d.Text == "":
+		return errors.New("its description holds no text")
+	case from == fromNVD:
+		return dataset.CheckReadAt("its description", d, nvd.Detail(id))
+	}
+	return dataset.CheckOwnPage("its description", d)
 }

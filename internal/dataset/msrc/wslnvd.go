@@ -26,10 +26,6 @@ const (
 	nvdStanding = "fetched from the National Vulnerability Database, as the Security Update Guide's address answers that it is gone; " +
 		"a fix of Microsoft's WSL 2 kernel is not told from the package's there, and is left out"
 
-	// nvdLicense is what data fetched from NVD says of its license, as it
-	// keeps NVD's description where the guide's keeps a title.
-	nvdLicense = "No license stated for the data; owatch keeps facts of each vulnerability and its description"
-
 	// maxNVDPages and maxNVDFetched bound the pages of the product's CVEs,
 	// nine in one page of 24 KB on 2026-12-05, and what they hold.
 	maxNVDPages   = 2
@@ -37,12 +33,9 @@ const (
 )
 
 // nvdPlace is NVD as a second place of the rows: the CVEs of the product it
-// names WSL by. Its terms are NVD's attribution and no license, since NVD's
-// terms state none, as the guide's state none.
+// names WSL by, under the terms nvd.Place states.
 func nvdPlace() dataset.Place {
-	place := nvd.Place("virtualMatchString="+nvdCPE, nvdStanding, maxNVDPages, maxNVDFetched, "of the Windows Subsystem for Linux")
-	place.License = nvdLicense
-	return place
+	return nvd.Place("virtualMatchString="+nvdCPE, nvdStanding, maxNVDPages, maxNVDFetched, "of the Windows Subsystem for Linux")
 }
 
 // nvdListing is the address of NVD's listing of the product's CVEs, which

@@ -25,7 +25,7 @@ const apple = "sourceIdentifier=product-security@apple.com"
 func TestPlace(t *testing.T) {
 	p := Place(apple, "from NVD", 4, 64<<20, "that Apple assigned")
 	if p.URL != "https://services.nvd.nist.gov/rest/json/cves/2.0?noRejected&resultsPerPage=1&"+apple ||
-		p.Standing != "from NVD" || p.MaxBytes != 64<<20 || p.Attribution != Attribution || p.License != "" ||
+		p.Standing != "from NVD" || p.MaxBytes != 64<<20 || p.Attribution != Attribution || p.License != License || !strings.Contains(License, "No license stated") ||
 		p.Pages == nil || p.Pages.MaxPages != 4 || p.Pages.MaxBytes != maxListing || p.Rate.Requests != 5 || p.Rate.Per != 30*time.Second {
 		t.Fatalf("the place is %+v", p)
 	}

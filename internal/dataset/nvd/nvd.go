@@ -35,6 +35,10 @@ const (
 	// data.
 	Attribution = "This product uses the NVD API but is not endorsed or certified by the NVD."
 
+	// License is what data fetched from NVD says of its license: the terms
+	// state none, and a dataset keeps NVD's description of each CVE.
+	License = "No license stated for the data; owatch keeps facts of each vulnerability and its description"
+
 	// PageSize is how many CVEs each page asks for, the most NVD gives in
 	// one.
 	PageSize = 2000
@@ -124,13 +128,13 @@ type (
 // with standing, what holding them says of the data, held to maxBytes in no
 // more than maxPages pages. The listing asks for one CVE, whose answer states
 // how many there are; a count of none refuses the listing, saying none, what
-// it was asked for. Every request is held to the rate NVD takes without an
+// it was asked for. Its terms are License and Attribution. Every request is held to the rate NVD takes without an
 // API key.
 func Place(query, standing string, maxPages int, maxBytes int64, none string) dataset.Place {
 	list := func(r io.Reader, at *url.URL) ([]string, error) { return listPages(r, at, maxPages, none) }
 	return dataset.Place{URL: api + "?noRejected&resultsPerPage=1&" + query, Standing: standing, MaxBytes: maxBytes,
-		Pages:       &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list},
-		Attribution: Attribution, Rate: dataset.Rate{Requests: publicRequests, Per: publicWindow}}
+		Pages:   &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list},
+		License: License, Attribution: Attribution, Rate: dataset.Rate{Requests: publicRequests, Per: publicWindow}}
 }
 
 // listPages reads NVD's count of the query's CVEs for the pages that hold
