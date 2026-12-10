@@ -39,7 +39,7 @@ func windowsMatch(found bool) (softwarelist.SoftwareView, vulnmatch.View) {
 		}}}
 		v.Counts.Unversioned = 1
 	}
-	apps := softwarelist.View([]softwarelist.SoftwareEntry{{Name: windows, Version: build}, {Name: "An Application", Version: "1.0"}})
+	apps := softwarelist.View([]softwarelist.SoftwareEntry{{Name: windows, Version: build}, {Name: "An Application", Version: "1.0", Manager: softwarelist.ManagerApplication}})
 	return apps, v
 }
 
@@ -59,7 +59,7 @@ func TestSoftwareTabApplications(t *testing.T) {
 			t.Fatalf("found %v: records %+v, filters %+v, switch %+v", found, tab.Records, tab.Filters, tab.Switch)
 		}
 		for _, app := range tab.Records {
-			if len(app.Filters) != 0 || field(app, "vulnerabilities") != note || field(app, "system") != "" {
+			if len(app.Filters) != 0 || field(app, "vulnerabilities") != note || field(app, "system") != "" || field(app, "package manager") != "" {
 				t.Errorf("found %v: the application %s is under %q with %+v", found, app.Title, app.Filters, app.Fields)
 			}
 		}

@@ -238,7 +238,8 @@ version, with what the host states of it beside them: on Windows the publisher a
 web addresses its registry entry gives, and whether the entry is marked a system
 component; on macOS its path, where it was obtained from, the developer who signed it
 with that developer's team identifier, and whether its bundle lies inside another
-application.
+application. Each such entry names its manager as `application`, since no package
+manager installed it.
 
 `owatch software`, and `owatch all` when its software module runs, then match the
 packages against the vulnerability dataset of the host's distribution (see

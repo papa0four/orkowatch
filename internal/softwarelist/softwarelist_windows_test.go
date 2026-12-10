@@ -44,7 +44,7 @@ func (k uninstallKey) GetIntegerValue(name string) (uint64, uint32, error) {
 var _ uninstallValues = registry.Key(0)
 
 // An entry states what its key does beside its name and version: its
-// publisher, each web address of the three the key may give, once and in
+// publisher, that it is an application, each web address of the three the key may give, once and in
 // their order, and whether the key marks it a system component. A key with no display name
 // is no product.
 func TestUninstallEntry(t *testing.T) {
@@ -57,22 +57,22 @@ func TestUninstallEntry(t *testing.T) {
 			text: map[string]string{"DisplayName": "Example Editor", "DisplayVersion": "4.2.1", "Publisher": "Example Software Ltd",
 				"URLInfoAbout": "https://editor.example/", "HelpLink": "https://help.example/", "URLUpdateInfo": "https://editor.example/"},
 			numbers: map[string]uint64{"SystemComponent": 0}},
-			SoftwareEntry{Name: "Example Editor", Version: "4.2.1", Publisher: "Example Software Ltd",
+			SoftwareEntry{Name: "Example Editor", Version: "4.2.1", Manager: ManagerApplication, Publisher: "Example Software Ltd",
 				Addresses: []string{"https://editor.example/", "https://help.example/"}}, true},
 		"a name alone": {uninstallKey{text: map[string]string{"DisplayName": "Example Editor"}},
-			SoftwareEntry{Name: "Example Editor"}, true},
+			SoftwareEntry{Name: "Example Editor", Manager: ManagerApplication}, true},
 		"help where no about": {uninstallKey{text: map[string]string{"DisplayName": "Example Editor", "HelpLink": "https://help.example/", "URLUpdateInfo": "https://update.example/"}},
-			SoftwareEntry{Name: "Example Editor", Addresses: []string{"https://help.example/", "https://update.example/"}}, true},
+			SoftwareEntry{Name: "Example Editor", Manager: ManagerApplication, Addresses: []string{"https://help.example/", "https://update.example/"}}, true},
 		"update where no other": {uninstallKey{text: map[string]string{"DisplayName": "Example Editor", "URLInfoAbout": "", "URLUpdateInfo": "https://update.example/"}},
-			SoftwareEntry{Name: "Example Editor", Addresses: []string{"https://update.example/"}}, true},
+			SoftwareEntry{Name: "Example Editor", Manager: ManagerApplication, Addresses: []string{"https://update.example/"}}, true},
 		"a system component": {uninstallKey{text: map[string]string{"DisplayName": "Example Runtime Part"}, numbers: map[string]uint64{"SystemComponent": 1}},
-			SoftwareEntry{Name: "Example Runtime Part", Component: true}, true},
+			SoftwareEntry{Name: "Example Runtime Part", Manager: ManagerApplication, Component: true}, true},
 		"a mark that is not one": {uninstallKey{text: map[string]string{"DisplayName": "Example Runtime Part"}, numbers: map[string]uint64{"SystemComponent": 2}},
-			SoftwareEntry{Name: "Example Runtime Part"}, true},
+			SoftwareEntry{Name: "Example Runtime Part", Manager: ManagerApplication}, true},
 		"a mark that is text": {uninstallKey{text: map[string]string{"DisplayName": "Example Runtime Part", "SystemComponent": "1"}},
-			SoftwareEntry{Name: "Example Runtime Part"}, true},
+			SoftwareEntry{Name: "Example Runtime Part", Manager: ManagerApplication}, true},
 		"a version that is a number": {uninstallKey{text: map[string]string{"DisplayName": "Example Editor"}, numbers: map[string]uint64{"DisplayVersion": 4}},
-			SoftwareEntry{Name: "Example Editor"}, true},
+			SoftwareEntry{Name: "Example Editor", Manager: ManagerApplication}, true},
 		"no name":       {uninstallKey{text: map[string]string{"DisplayVersion": "4.2.1", "Publisher": "Example Software Ltd"}}, SoftwareEntry{}, false},
 		"an empty name": {uninstallKey{text: map[string]string{"DisplayName": ""}}, SoftwareEntry{}, false},
 	} {

@@ -55,7 +55,7 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		for _, field := range []tui.SummaryLine{
 			{Label: "version", Value: pkg.Version},
 			{Label: "architecture", Value: pkg.Architecture},
-			{Label: "package manager", Value: pkg.Manager},
+			{Label: "package manager", Value: packageManager(pkg)},
 			{Label: "source package", Value: pkg.Source},
 			{Label: "source version", Value: pkg.SourceVersion},
 			{Label: "publisher", Value: pkg.Publisher},
@@ -85,6 +85,15 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		tab.Records = append(tab.Records, record)
 	}
 	return tab
+}
+
+// packageManager is the package manager that installed pkg, and none for an
+// application, which none did.
+func packageManager(pkg softwarelist.SoftwareEntry) string {
+	if pkg.Manager == softwarelist.ManagerApplication {
+		return ""
+	}
+	return pkg.Manager
 }
 
 // partOf is the word the tab shows for an entry that is a part of other

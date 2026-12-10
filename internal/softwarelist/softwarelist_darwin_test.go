@@ -114,16 +114,16 @@ func TestParseApplications(t *testing.T) {
 	}
 	const developer, team = "Example Software (Pty) Ltd", "AB12CD34EF"
 	want := []SoftwareEntry{
-		{Name: "Example Editor", Version: "4.2.1", Origin: "identified_developer", Path: "/Applications/Example Editor.app", Publisher: developer, PublisherID: team},
-		{Name: "Example Editor Helper", Version: "4.2.1", Origin: "identified_developer", Publisher: developer, PublisherID: team, Component: true,
+		{Name: "Example Editor", Manager: ManagerApplication, Version: "4.2.1", Origin: "identified_developer", Path: "/Applications/Example Editor.app", Publisher: developer, PublisherID: team},
+		{Name: "Example Editor Helper", Manager: ManagerApplication, Version: "4.2.1", Origin: "identified_developer", Publisher: developer, PublisherID: team, Component: true,
 			Path: "/Applications/Example Editor.app/Contents/Frameworks/Example Editor Helper.app"},
-		{Name: "Example Notes", Version: "2.0", Origin: "mac_app_store", Path: "/Applications/Example Notes.app"},
-		{Name: "Example Tool", Version: "1.0", Origin: "identified_developer", Path: "/Applications/Example Tool.app"},
-		{Name: "Photos", Version: "10.0", Origin: "apple", Path: "/System/Applications/Photos.app"},
-		{Name: "Photos", Version: "10.0", Origin: "apple", Path: "/Volumes/Backup/Applications/Photos.app"},
-		{Name: "Siri", Version: "1.0", Origin: "apple", Path: "/System/Applications/Siri.app"},
-		{Name: "Siri", Version: "3406.12.1", Origin: "apple", Path: "/System/Library/CoreServices/Siri.app"},
-		{Name: "Unversioned Helper", Origin: "unknown", Path: "/Library/Application Support/Helper.app"},
+		{Name: "Example Notes", Manager: ManagerApplication, Version: "2.0", Origin: "mac_app_store", Path: "/Applications/Example Notes.app"},
+		{Name: "Example Tool", Manager: ManagerApplication, Version: "1.0", Origin: "identified_developer", Path: "/Applications/Example Tool.app"},
+		{Name: "Photos", Manager: ManagerApplication, Version: "10.0", Origin: "apple", Path: "/System/Applications/Photos.app"},
+		{Name: "Photos", Manager: ManagerApplication, Version: "10.0", Origin: "apple", Path: "/Volumes/Backup/Applications/Photos.app"},
+		{Name: "Siri", Manager: ManagerApplication, Version: "1.0", Origin: "apple", Path: "/System/Applications/Siri.app"},
+		{Name: "Siri", Manager: ManagerApplication, Version: "3406.12.1", Origin: "apple", Path: "/System/Library/CoreServices/Siri.app"},
+		{Name: "Unversioned Helper", Manager: ManagerApplication, Origin: "unknown", Path: "/Library/Application Support/Helper.app"},
 	}
 	if !slices.EqualFunc(got, want, SoftwareEntry.Equal) {
 		t.Errorf("parseApplications() =\n  %+v\nwant\n  %+v", got, want)

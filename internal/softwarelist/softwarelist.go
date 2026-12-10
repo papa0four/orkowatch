@@ -23,7 +23,9 @@ import (
 // installs by the upstream version it is built on, the Windows Subsystem for
 // Linux as Microsoft releases it, which names the WSL package a host runs
 // under and Microsoft's WSL 2 kernel by Microsoft's own versions, and macOS
-// as Apple releases it, which names the system by Apple's own versions.
+// as Apple releases it, which names the system by Apple's own versions, and
+// an application, which no package manager installed and whose version is
+// its own vendor's.
 // Vulnerability data is published per manager and compared by each manager's
 // own version order, so the matching of installed software to CVEs selects
 // the data and the comparison by this value.
@@ -38,6 +40,8 @@ const (
 	ManagerLinuxKernel = "linux-kernel"
 	ManagerWSL         = "wsl"
 	ManagerMacOS       = "macos"
+
+	ManagerApplication = "application"
 )
 
 // SoftwareEntry is one installed package as its package manager states it.
