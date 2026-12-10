@@ -167,7 +167,7 @@ func TestGuideStatesItself(t *testing.T) {
 		t.Errorf("release %q, %v", rel, err)
 	}
 	want := []softwarelist.SoftwareEntry{{Name: "Microsoft Windows 11 Pro", Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
-	if got, unjudged := g.Systems(client); !slices.Equal(got, want) || unjudged != nil {
+	if got, unjudged := g.Systems(client); !slices.EqualFunc(got, want, softwarelist.SoftwareEntry.Equal) || unjudged != nil {
 		t.Errorf("systems %+v, not judged %+v", got, unjudged)
 	}
 	o := g.Origin(client)

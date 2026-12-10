@@ -139,7 +139,7 @@ func TestTheBuiltKernelsDataset(t *testing.T) {
 		}
 	}
 	want := []softwarelist.SoftwareEntry{{Name: "Ubuntu kernel", Version: "7.0.0-44.44", Manager: softwarelist.ManagerDpkg, Kernel: "7.0.0-44-generic"}}
-	if got, _ := d.Systems(host); !slices.Equal(got, want) {
+	if got, _ := d.Systems(host); !slices.EqualFunc(got, want, softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("the unit is %+v, want %+v", got, want)
 	}
 	if release, err := d.Release(host); err != nil || release != "Ubuntu kernel, flavour generic" {

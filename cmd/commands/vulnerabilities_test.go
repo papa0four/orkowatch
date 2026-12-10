@@ -700,7 +700,7 @@ func TestSystemsOfEveryKernel(t *testing.T) {
 		{"a system not collected", nil, nil, nil},
 	} {
 		systems, unjudged := systemsOf(sources, c.system)
-		if !slices.Equal(systems, c.wantSystems) || !slices.Equal(unjudged, c.wantUnjudged) {
+		if !slices.EqualFunc(systems, c.wantSystems, softwarelist.SoftwareEntry.Equal) || !slices.Equal(unjudged, c.wantUnjudged) {
 			t.Errorf("%s: systemsOf() = %+v, %+v; want %+v, %+v", c.name, systems, unjudged, c.wantSystems, c.wantUnjudged)
 		}
 	}
@@ -734,7 +734,7 @@ func TestSavedReportJudgesItsBuild(t *testing.T) {
 	view := taken.View()
 	systems, unjudged := systemsOf([]held.Source{msrc.Guide{}}, view.Host())
 	want := []softwarelist.SoftwareEntry{{Name: windows11.Platform, Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
-	if !slices.Equal(systems, want) || unjudged != nil {
+	if !slices.EqualFunc(systems, want, softwarelist.SoftwareEntry.Equal) || unjudged != nil {
 		t.Errorf("systemsOf() = %+v, %+v; want %+v", systems, unjudged, want)
 	}
 }
@@ -1122,16 +1122,16 @@ func TestRunReadsItsInventoryOnce(t *testing.T) {
 	entries := append(installed("3.0.11-1"), kernel, base)
 	result := &ScanResult{installed: inventoryRead{done: true, entries: slices.Clone(entries)}}
 	collectSoftware(context.Background(), nil, result)
-	if !slices.Equal(result.Software, installed("3.0.11-1")) || result.Modules[0] != inventoryModule(selection.NameSoftware) {
+	if !slices.EqualFunc(result.Software, installed("3.0.11-1"), softwarelist.SoftwareEntry.Equal) || result.Modules[0] != inventoryModule(selection.NameSoftware) {
 		t.Errorf("the software module collected %+v, rows %+v", result.Software, result.Modules)
 	}
-	if !slices.Equal(result.installed.entries, entries) {
+	if !slices.EqualFunc(result.installed.entries, entries, softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("the run's read of the inventory was changed: %+v", result.installed.entries)
 	}
-	if kernels := kernelsOf(context.Background(), &result.installed); kernels.NotRead != "" || !slices.Equal(kernels.Installed, []softwarelist.SoftwareEntry{kernel}) {
+	if kernels := kernelsOf(context.Background(), &result.installed); kernels.NotRead != "" || !slices.EqualFunc(kernels.Installed, []softwarelist.SoftwareEntry{kernel}, softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("the system's kernel packages are %+v", kernels)
 	}
-	if packages, notRead := basePackagesOf(context.Background(), &result.installed); notRead != "" || !slices.Equal(packages, []softwarelist.SoftwareEntry{base}) {
+	if packages, notRead := basePackagesOf(context.Background(), &result.installed); notRead != "" || !slices.EqualFunc(packages, []softwarelist.SoftwareEntry{base}, softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("the base system's packages are %+v, %q", packages, notRead)
 	}
 
@@ -1166,7 +1166,7 @@ func TestOSModuleReadsKernelPackagesOnLinux(t *testing.T) {
 		t.Errorf("with no dataset held the support of the release is %+v", support)
 	}
 	if freebsd := result.OSInfo.FreeBSD; (freebsd != nil) != (result.OSInfo.OS == osfingerprint.OSFreeBSD) ||
-		freebsd != nil && !slices.Equal(freebsd.Packages, []softwarelist.SoftwareEntry{base}) {
+		freebsd != nil && !slices.EqualFunc(freebsd.Packages, []softwarelist.SoftwareEntry{base}, softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("on %s the module read the base system %+v", result.OSInfo.OS, freebsd)
 	}
 	kernels := result.OSInfo.Kernels
@@ -1176,7 +1176,7 @@ func TestOSModuleReadsKernelPackagesOnLinux(t *testing.T) {
 		}
 		return
 	}
-	if kernels == nil || !slices.Equal(kernels.Installed, []softwarelist.SoftwareEntry{kernel}) {
+	if kernels == nil || !slices.EqualFunc(kernels.Installed, []softwarelist.SoftwareEntry{kernel}, softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("on Linux the module read the kernel packages %+v", kernels)
 	}
 }
@@ -1308,11 +1308,11 @@ func TestSystemsOfAKernelUnderWSL(t *testing.T) {
 	want := []softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerLinuxKernel, Kernel: microsoft},
 		{Name: "Windows Subsystem for Linux", Version: "3.0.5.0", Manager: softwarelist.ManagerWSL},
 		{Name: "WSL 2 kernel", Version: "6.18.58.1", Manager: softwarelist.ManagerWSL, Kernel: microsoft}}
-	if !slices.Equal(systems, want) || unjudged != nil {
+	if !slices.EqualFunc(systems, want, softwarelist.SoftwareEntry.Equal) || unjudged != nil {
 		t.Errorf("Microsoft's kernel: %+v, %+v; want %+v judged", systems, unjudged, want)
 	}
 	own.Kernels = nil
-	if systems, unjudged := systemsOf(m.sources(own), own); !slices.Equal(systems, want) || unjudged != nil {
+	if systems, unjudged := systemsOf(m.sources(own), own); !slices.EqualFunc(systems, want, softwarelist.SoftwareEntry.Equal) || unjudged != nil {
 		t.Errorf("Microsoft's kernel, no kernel packages collected: %+v, %+v; want %+v judged", systems, unjudged, want)
 	}
 	distribution := m.sources(wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""))[:1]
@@ -1407,7 +1407,7 @@ func TestTheBuiltKernelsDatasetFollowsTheContainersOwn(t *testing.T) {
 		}
 		systems, unjudged := systemsOf(m.sources(tt.host), tt.host)
 		want := []softwarelist.SoftwareEntry{{Name: "Ubuntu kernel", Version: "7.0.0-44.44", Manager: softwarelist.ManagerDpkg, Kernel: "7.0.0-44-generic"}}
-		if !slices.Equal(systems, want) || unjudged != nil {
+		if !slices.EqualFunc(systems, want, softwarelist.SoftwareEntry.Equal) || unjudged != nil {
 			t.Errorf("%s: units %+v, not judged %+v; want %+v judged", name, systems, unjudged, want)
 		}
 	}

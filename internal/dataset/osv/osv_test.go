@@ -1815,7 +1815,7 @@ func TestKernelDumpAppliesToAKernelOfAStatedUpstreamVersion(t *testing.T) {
 		}
 	}
 	want := []softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerLinuxKernel, Kernel: "6.18.58.1-microsoft-standard-WSL2"}}
-	if got, _ := d.Systems(&wslHost); !slices.Equal(got, want) {
+	if got, _ := d.Systems(&wslHost); !slices.EqualFunc(got, want, softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("the kernel's dump names %+v, want %+v", got, want)
 	}
 	if got := d.Gives(); got != "matching of the running kernel" {
@@ -1854,7 +1854,7 @@ func TestKernelDumpAppliesToAWSLHostsTarget(t *testing.T) {
 		}
 		got, _ := d.Systems(host)
 		units, _ := d.Systems(&named)
-		if want && !slices.Equal(got, units) {
+		if want && !slices.EqualFunc(got, units, softwarelist.SoftwareEntry.Equal) {
 			t.Errorf("%s: names the units %+v, want %+v", value, got, units)
 		}
 	}

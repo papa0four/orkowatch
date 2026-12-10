@@ -58,6 +58,12 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 			{Label: "package manager", Value: pkg.Manager},
 			{Label: "source package", Value: pkg.Source},
 			{Label: "source version", Value: pkg.SourceVersion},
+			{Label: "publisher", Value: pkg.Publisher},
+			{Label: "publisher identifier", Value: pkg.PublisherID},
+			{Label: "addresses", Value: strings.Join(pkg.Addresses, "\n")},
+			{Label: "obtained from", Value: pkg.Origin},
+			{Label: "path", Value: pkg.Path},
+			{Label: "part of other software", Value: partOf(pkg)},
 		} {
 			if field.Value != "" {
 				fields = append(fields, tui.SummaryLine{Label: field.Label, Value: safeLines(field.Value)})
@@ -79,6 +85,15 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		tab.Records = append(tab.Records, record)
 	}
 	return tab
+}
+
+// partOf is the word the tab shows for an entry that is a part of other
+// software, and none for one that is not.
+func partOf(pkg softwarelist.SoftwareEntry) string {
+	if pkg.Component {
+		return "yes"
+	}
+	return ""
 }
 
 // unitKey joins a record of the Software tab to its match: the unit's name

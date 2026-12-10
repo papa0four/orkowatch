@@ -23,7 +23,7 @@ func TestParsePkgQuery(t *testing.T) {
 		{Name: "FreeBSD-acct", Version: "15.1", Manager: ManagerPkg, Architecture: "FreeBSD:15:amd64", Source: "base/FreeBSD-acct"},
 		{Name: "FreeBSD-acpi-dbg", Version: "15.1", Manager: ManagerPkg, Architecture: "FreeBSD:15:amd64", Source: "base/FreeBSD-acpi-dbg"},
 	}
-	if !slices.Equal(got, want) {
+	if !slices.EqualFunc(got, want, SoftwareEntry.Equal) {
 		t.Errorf("parsePkgQuery() =\n  %+v\nwant\n  %+v", got, want)
 	}
 

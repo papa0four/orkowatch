@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"reflect"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
@@ -44,9 +45,17 @@ const (
 // the release where the manager has them. Source is the package the entry was
 // built from, which is what a distribution's security data names, and
 // SourceVersion is that package's version where the manager states one apart
-// from the entry's own. A field a manager does not have is empty, and an
-// entry read from no package manager, an application on Windows or macOS,
-// carries a name and a version alone. Kernel is the release, as uname -r
+// from the entry's own. A field a manager does not have is empty. An entry
+// read from no package manager, an application on Windows or macOS, carries
+// its name and version with what the host states of it beside them:
+// Publisher is who the Windows registry says published it, or the developer
+// whose signature macOS reports, with PublisherID that developer's team
+// identifier; Addresses are the web addresses the registry gives for it,
+// each once; Origin
+// is where macOS says it was obtained from, in macOS's word; Path is where
+// its bundle lies; and Component says it is a part of other software, as
+// the registry marks a system component or as a bundle inside another
+// application is. Kernel is the release, as uname -r
 // names it, of the Linux kernel whose image the package installs, as the
 // manager records the package's files; the entry whose Kernel is the host's
 // kernel version is the running kernel, and another with one is a kernel
@@ -61,6 +70,19 @@ type SoftwareEntry struct {
 	Source        string `json:"source,omitempty" yaml:"source,omitempty"`
 	SourceVersion string `json:"source_version,omitempty" yaml:"source_version,omitempty"`
 	Kernel        string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
+	Publisher     string `json:"publisher,omitempty" yaml:"publisher,omitempty"`
+	PublisherID   string `json:"publisher_id,omitempty" yaml:"publisher_id,omitempty"`
+	Origin        string `json:"origin,omitempty" yaml:"origin,omitempty"`
+	Path          string `json:"path,omitempty" yaml:"path,omitempty"`
+	Component     bool   `json:"component,omitempty" yaml:"component,omitempty"`
+
+	Addresses []string `json:"addresses,omitempty" yaml:"addresses,omitempty"`
+}
+
+// Equal reports whether e and other state the same of one entry. An entry
+// holds a list, so the language's own comparison does not serve.
+func (e SoftwareEntry) Equal(other SoftwareEntry) bool {
+	return reflect.DeepEqual(e, other)
 }
 
 // SoftwareView is the serializable projection of a software inventory. This

@@ -234,7 +234,11 @@ not the signing package dpkg names as its source. It reads dpkg, rpm, apk and pa
 on Linux, every one the host has, and pkg on FreeBSD. A package dpkg has removed but
 still remembers, and the signing keys rpm keeps in its package database, are not
 software and are left out. On Windows and macOS an entry is an application's name and
-version.
+version, with what the host states of it beside them: on Windows the publisher and the
+web addresses its registry entry gives, and whether the entry is marked a system
+component; on macOS its path, where it was obtained from, the developer who signed it
+with that developer's team identifier, and whether its bundle lies inside another
+application.
 
 `owatch software`, and `owatch all` when its software module runs, then match the
 packages against the vulnerability dataset of the host's distribution (see
