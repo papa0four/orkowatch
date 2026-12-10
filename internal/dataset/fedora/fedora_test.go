@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -241,7 +242,8 @@ func (want wanted) check(t *testing.T, r vulnrecord.Record) {
 }
 
 // The excerpt gives each of its security updates of Fedora 44 as a record:
-// its CVEs from its references' titles, each once and in order, or none, its
+// its CVEs from its references' titles, each once and in order and described
+// by the title that names it, without the branch it ends with, or none, its
 // severity as the source's rating with None as none stated, its times, its
 // page, and each binary package before its build, with the epoch written as
 // the inventory writes it and the source package left out. The bugfix and the
@@ -282,6 +284,14 @@ func TestRecordsOfTheExcerpt(t *testing.T) {
 	soup := got["FEDORA-2026-f06a7887af"]
 	if len(soup.Vulnerabilities) != 13 || soup.Vulnerabilities[0] != "CVE-2026-3099" || soup.Vulnerabilities[12] != "CVE-2026-103399" {
 		t.Errorf("libsoup3's update names %q", soup.Vulnerabilities)
+	}
+	flaws := []vulnrecord.Text{{Text: "CVE-2026-3632 CVE-2026-3633 CVE-2026-3634 libsoup3: various flaws"}}
+	if len(soup.Described) != 13 || !slices.Equal(soup.Described["CVE-2026-3632"], flaws) || !slices.Equal(soup.Described["CVE-2026-3634"], flaws) ||
+		!slices.Equal(soup.Described["CVE-2026-3099"], []vulnrecord.Text{{Text: "CVE-2026-3099 libsoup3: Libsoup: Authentication bypass via digest authentication replay attack"}}) {
+		t.Errorf("libsoup3's update describes %+v", soup.Described)
+	}
+	if none := got["FEDORA-2026-09e76d9a09"]; none.Described != nil || facts.Note != "" {
+		t.Errorf("an update that names no CVE describes %+v, and the data notes %q", none.Described, facts.Note)
 	}
 	names := map[string]int{}
 	for _, a := range soup.Affected {
@@ -494,6 +504,62 @@ func TestExpandsPastTheLimit(t *testing.T) {
 	}
 	if _, err := (Updates{}).Check(&b, f44); err == nil || !strings.Contains(err.Error(), "the kept updateinfo expands past") {
 		t.Errorf("what was kept past the limit gave %v", err)
+	}
+}
+
+// An update's references describe the CVEs their titles name: a title is
+// kept folded and without the branch a tracking bug's ends with, once for a
+// CVE however many references state it, and titles that differ are each
+// kept, in the order they are stated; a title naming no CVE describes none.
+// A title that holds a character a terminal would act on is not kept, and
+// its update, kept with what its other titles state, is counted once in the
+// data's note however many such titles it has.
+func TestDescribedByItsReferences(t *testing.T) {
+	titled := func(ident string, titles ...string) string {
+		refs := ""
+		for _, title := range titles {
+			refs += `<reference href="https://bugzilla.redhat.com/show_bug.cgi?id=1" id="1" type="bugzilla" title="` + title + `"/>`
+		}
+		u := strings.Replace(updateOf("Fedora 44", pkg), "FEDORA-2026-0123456789", ident, 1)
+		at, end := strings.Index(u, "<references>"), strings.Index(u, "</references>")
+		return u[:at+len("<references>")] + refs + u[end:]
+	}
+	const overflow, crash = "CVE-2026-1001 speex: speex: an overflow", "CVE-2026-1001 mingw-speex: a  crash"
+	document := `<updates>` +
+		titled("FEDORA-2026-000000000a", overflow+" [fedora-all]", overflow+" [epel-9]", " "+crash+"  [fedora-rawhide] ", overflow, "speex-1.2.1 is available",
+			"CVE-2026-1002 CVE-2026-1003 speex: various flaws [fedora-44]", "CVE-2026-1003 speex: [fedora-44] is where it was found") +
+		titled("FEDORA-2026-000000000b", "CVE-2026-1004 speex: a&#x9b;2J flaw [fedora-all]", "CVE-2026-1004 speex: another&#127;", "CVE-2026-1005 speex: a flaw") +
+		titled("FEDORA-2026-000000000c", "CVE-2026-1006 speex: a&#x9b;2J flaw") +
+		`</updates>`
+	got, facts, err := records(t, compressed(t, document), f44)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := func(texts ...string) []vulnrecord.Text {
+		out := make([]vulnrecord.Text, 0, len(texts))
+		for _, text := range texts {
+			out = append(out, vulnrecord.Text{Text: text})
+		}
+		return out
+	}
+	for id, want := range map[string]struct {
+		cves      []string
+		described map[string][]vulnrecord.Text
+	}{
+		"FEDORA-2026-000000000a": {[]string{"CVE-2026-1001", "CVE-2026-1002", "CVE-2026-1003"}, map[string][]vulnrecord.Text{
+			"CVE-2026-1001": said(overflow, "CVE-2026-1001 mingw-speex: a crash"),
+			"CVE-2026-1002": said("CVE-2026-1002 CVE-2026-1003 speex: various flaws"),
+			"CVE-2026-1003": said("CVE-2026-1002 CVE-2026-1003 speex: various flaws", "CVE-2026-1003 speex: [fedora-44] is where it was found"),
+		}},
+		"FEDORA-2026-000000000b": {[]string{"CVE-2026-1004", "CVE-2026-1005"}, map[string][]vulnrecord.Text{"CVE-2026-1005": said("CVE-2026-1005 speex: a flaw")}},
+		"FEDORA-2026-000000000c": {[]string{"CVE-2026-1006"}, nil},
+	} {
+		if r := got[id]; !slices.Equal(r.Vulnerabilities, want.cves) || !reflect.DeepEqual(r.Described, want.described) {
+			t.Errorf("%s names %q and describes %+v, want %q and %+v", id, r.Vulnerabilities, r.Described, want.cves, want.described)
+		}
+	}
+	if want := "2 records are kept without their descriptions, each of which holds a character a terminal would act on"; facts.Note != want {
+		t.Errorf("the data notes %q, want %q", facts.Note, want)
 	}
 }
 

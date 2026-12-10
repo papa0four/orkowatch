@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"maps"
 	"net/url"
@@ -65,14 +66,19 @@ const (
 	// release is what the data is of, the name its records give the unit.
 	release = "macOS"
 
-	// keptFormat is the form Keep keeps the data in.
-	keptFormat = 1
+	// keptFormat is the form Keep keeps the data in. Data kept in another
+	// is refused until it is refreshed.
+	keptFormat = 2
+
+	// impactNote is the title of the note of a vulnerability, in an
+	// advisory as CSAF, that states its impact, which is its description.
+	impactNote = "Impact"
 
 	// The places what is kept came from, as its header names them.
 	fromAdvisories = "advisories"
 	fromNVD        = "nvd"
 
-	license     = "No license stated for the data; owatch keeps facts of each vulnerability alone"
+	license     = "No license stated for the data; owatch keeps facts of each vulnerability and the impact its advisory states"
 	attribution = "Apple security releases, " + releasesPage
 
 	// nvdStanding is what holding data fetched from NVD says of it.
@@ -98,16 +104,17 @@ var (
 	advisoryNumber = regexp.MustCompile(`^[0-9]{1,12}$`)
 
 	// The parts of the releases page and an advisory's page that are read:
-	// a row and its cells, a cell's link, an advisory's heading, its date of
-	// release and of last revision, and a paragraph that opens with a CVE,
-	// as each fix's does.
+	// a row and its cells, a cell's link, a heading of an advisory, its date
+	// of release and of last revision, and the paragraphs of a fix: the one
+	// that opens it, saying what it is available for, the one that states
+	// its impact, and each that opens with a CVE.
 	rowPattern      = regexp.MustCompile(`(?s)<tr>(.*?)</tr>`)
 	cellPattern     = regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`)
 	linkPattern     = regexp.MustCompile(`<a href="([^"]+)"[^>]*>([^<]*)</a>`)
-	headingPattern  = regexp.MustCompile(`(?s)<h1[^>]*>\s*` + titlePrefix + `([^<]+?)\s*</h1>`)
+	headingPattern  = regexp.MustCompile(`(?s)<h2[^>]*>\s*([^<]+?)\s*</h2>`)
 	releasedPattern = regexp.MustCompile(`Released ([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})`)
 	revisedPattern  = regexp.MustCompile(`itemprop=['"]datePublished['"]>\s*([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})`)
-	cvePattern      = regexp.MustCompile(`<p[^>]*>\s*(CVE-[0-9]{4}-[0-9]{4,19})\b`)
+	fixPattern      = regexp.MustCompile(`(?s)<p[^>]*>\s*(?:(Available for:)|Impact:(.*?)</p>|(CVE-[0-9]{4}-[0-9]{4,19})\b)`)
 )
 
 type (
@@ -117,16 +124,18 @@ type (
 
 	// header opens what is kept: its form, where it came from, how many
 	// advisories were read and how many of them as their page, how many
-	// vulnerabilities follow, and how many CVEs and fixed versions the
-	// source gave that were left out.
+	// vulnerabilities follow, how many CVEs and fixed versions the source
+	// gave that were left out, and how many vulnerabilities are kept
+	// without a description their source states.
 	header struct {
-		Format     int    `json:"format"`
-		From       string `json:"from"`
-		Advisories int    `json:"advisories,omitempty"`
-		AsPage     int    `json:"as_page,omitempty"`
-		Records    int    `json:"records"`
-		LeftIDs    int    `json:"left_ids"`
-		LeftFixes  int    `json:"left_fixes"`
+		Format      int                 `json:"format"`
+		From        string              `json:"from"`
+		Advisories  int                 `json:"advisories,omitempty"`
+		AsPage      int                 `json:"as_page,omitempty"`
+		Records     int                 `json:"records"`
+		LeftIDs     int                 `json:"left_ids"`
+		LeftFixes   int                 `json:"left_fixes"`
+		Undescribed dataset.Undescribed `json:"undescribed,omitempty"`
 	}
 
 	// kept is a vulnerability as owatch keeps it: its CVE, when it was first
@@ -141,22 +150,27 @@ type (
 	}
 
 	// fix is a release of macOS that fixes a kept vulnerability: its
-	// version, and the number of Apple's advisory of it, where the source
-	// names one.
+	// version, the number of Apple's advisory of it, where the source names
+	// one, and what the source states of the vulnerability there: each
+	// differing impact the advisory states, read at the advisory, or NVD's
+	// description, read at the CVE's page at NVD.
 	fix struct {
-		Version  string `json:"version"`
-		Advisory string `json:"advisory,omitempty"`
+		Version   string            `json:"version"`
+		Advisory  string            `json:"advisory,omitempty"`
+		Described []vulnrecord.Text `json:"described,omitempty"`
 	}
 
 	// advisory is what Keep reads of one of Apple's advisories: its number,
-	// the release it is of, when it was released and last revised, and the
-	// CVEs it fixes, with how many of its entries were left out.
+	// the release it is of, when it was released and last revised, the CVEs
+	// it fixes, and the impacts it states of each as it writes them, with
+	// how many of its entries were left out.
 	advisory struct {
 		number   string
 		version  string
 		released time.Time
 		revised  time.Time
 		cves     []string
+		impacts  map[string][]string
 		left     int
 	}
 )
@@ -245,7 +259,8 @@ func (MacOS) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	}
 }
 
-// nvdPlace is NVD as the second place of the data: the CVEs Apple assigned.
+// nvdPlace is NVD as the second place of the data: the CVEs Apple assigned,
+// under the terms nvd.Place states.
 func nvdPlace() dataset.Place {
 	return nvd.Place(sourceQuery, nvdStanding, maxNVDPages, maxFetched, "that Apple assigned")
 }
@@ -331,13 +346,16 @@ func (d MacOS) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io
 
 // keepAdvisories reads each part fetched, an advisory as CSAF or as its
 // page by the address it came from, and keeps each CVE an advisory names
-// with the release of each that fixes it. An advisory read twice, one that
-// names no CVE, and a part that is neither are refused, as are advisories
-// that leave no vulnerability.
+// with the release of each that fixes it and the impacts that release's
+// advisory states of it. An advisory read twice, one that names no CVE, and
+// a part that is neither are refused, as are advisories that leave no
+// vulnerability. A CVE with an impact that cannot be kept is counted once,
+// however many advisories state it.
 func keepAdvisories(fetched dataset.Fetched, w io.Writer) error {
 	head := header{Format: keptFormat, From: fromAdvisories}
 	held := map[string]*kept{}
 	read := map[string]bool{}
+	unkept := map[string]bool{}
 	for _, part := range fetched.Parts {
 		a, err := readPart(fetched, part)
 		if err != nil {
@@ -353,7 +371,11 @@ func keepAdvisories(fetched dataset.Fetched, w io.Writer) error {
 		}
 		head.LeftIDs += a.left
 		for _, cve := range a.cves {
-			held[cve] = a.keep(held[cve], cve)
+			described, left := a.described(cve)
+			if left {
+				unkept[cve] = true
+			}
+			held[cve] = a.keep(held[cve], cve, described)
 		}
 	}
 	if len(held) == 0 {
@@ -373,8 +395,21 @@ func keepAdvisories(fetched dataset.Fetched, w io.Writer) error {
 		})
 		records = append(records, k)
 	}
-	head.Records = len(records)
+	head.Records, head.Undescribed = len(records), dataset.Undescribed(len(unkept))
 	return dataset.WriteKept(w, head, records)
+}
+
+// described is the impacts a states of cve as they are kept, each differing
+// one once, and whether one of them could not be kept.
+func (a advisory) described(cve string) (texts []vulnrecord.Text, unkept bool) {
+	var left dataset.Undescribed
+	for _, impact := range a.impacts[cve] {
+		kept, cut := left.Keep(impact)
+		if text := (vulnrecord.Text{Text: kept, Cut: cut}); kept != "" && !slices.Contains(texts, text) {
+			texts = append(texts, text)
+		}
+	}
+	return texts, left > 0
 }
 
 // readPart is the advisory part holds, read as CSAF or as its page by the
@@ -406,23 +441,24 @@ func wrap(number string, err error) error {
 }
 
 // keep is k, the vulnerability cve as kept so far or none, with a's release
-// as a fix of it, first published when the earliest advisory naming it was
-// released and last changed when the latest was revised.
-func (a advisory) keep(k *kept, cve string) *kept {
+// as a fix of it, described as a describes it, first published when the
+// earliest advisory naming it was released and last changed when the latest
+// was revised. An advisory is read once and names each CVE once, so its fix
+// is never one k holds.
+func (a advisory) keep(k *kept, cve string, described []vulnrecord.Text) *kept {
 	released, revised := a.released.UTC().Format(time.RFC3339), a.revised.UTC().Format(time.RFC3339)
+	f := fix{Version: a.version, Advisory: a.number, Described: described}
 	if k == nil {
-		return &kept{ID: cve, Published: released, Modified: revised, Fixes: []fix{{Version: a.version, Advisory: a.number}}}
+		return &kept{ID: cve, Published: released, Modified: revised, Fixes: []fix{f}}
 	}
 	k.Published, k.Modified = min(k.Published, released), max(k.Modified, revised)
-	if !slices.Contains(k.Fixes, fix{Version: a.version, Advisory: a.number}) {
-		k.Fixes = append(k.Fixes, fix{Version: a.version, Advisory: a.number})
-	}
+	k.Fixes = append(k.Fixes, f)
 	return k
 }
 
 // csafDocument is what is read of an advisory as CSAF: its title and dates,
-// its products, and its vulnerabilities, each with the products it is fixed
-// in.
+// its products, and its vulnerabilities, each with its notes and the
+// products it is fixed in.
 type csafDocument struct {
 	Document struct {
 		Title    string `json:"title"`
@@ -433,7 +469,11 @@ type csafDocument struct {
 	} `json:"document"`
 	ProductTree csafBranch `json:"product_tree"`
 	Vulns       []struct {
-		CVE    string `json:"cve"`
+		CVE   string `json:"cve"`
+		Notes []struct {
+			Title string `json:"title"`
+			Text  string `json:"text"`
+		} `json:"notes"`
 		Status struct {
 			Fixed []string `json:"fixed"`
 		} `json:"product_status"`
@@ -464,7 +504,8 @@ func (b csafBranch) versions() []csafBranch {
 }
 
 // readCSAF reads an advisory as CSAF: one release of macOS, whose title and
-// one product version name the same version, and each CVE fixed in it. A
+// one product version name the same version, and each CVE fixed in it, with
+// what each note titled as its impact states. A
 // vulnerability that is no CVE, or that is not fixed in the release, is
 // left out and counted. An advisory of anything else is refused.
 func readCSAF(data []byte) (advisory, error) {
@@ -485,13 +526,18 @@ func readCSAF(data []byte) (advisory, error) {
 	case doc.Document.Tracking.Initial.IsZero() || doc.Document.Tracking.Current.Before(doc.Document.Tracking.Initial):
 		return advisory{}, errors.New("its dates of release and revision are not stated in order")
 	}
-	a := advisory{version: version, released: doc.Document.Tracking.Initial, revised: doc.Document.Tracking.Current}
+	a := advisory{version: version, released: doc.Document.Tracking.Initial, revised: doc.Document.Tracking.Current, impacts: map[string][]string{}}
 	for _, v := range doc.Vulns {
 		if !dataset.ValidCVE(v.CVE) || !slices.Contains(v.Status.Fixed, versions[0].Product.ID) {
 			a.left++
 			continue
 		}
 		a.cves = appendNew(a.cves, v.CVE)
+		for _, note := range v.Notes {
+			if note.Title == impactNote {
+				a.impacts[v.CVE] = append(a.impacts[v.CVE], note.Text)
+			}
+		}
 	}
 	if len(a.cves) == 0 {
 		return advisory{}, errors.New("it names no CVE fixed in its release")
@@ -499,17 +545,31 @@ func readCSAF(data []byte) (advisory, error) {
 	return a, nil
 }
 
-// readPage reads an advisory as its page: the release its heading names,
-// the date it was released and the date it was last revised, the date of
-// release where it states none, and each CVE a paragraph opens with, as each
-// fix's does. A page with no such heading, date, or CVE is refused.
+// readPage reads an advisory as its page: the release named by the one
+// second-level heading that names one, the date it was released and the date
+// it was last revised, the date of release where it states none, and each
+// CVE a paragraph opens with, as each fix's does, with the impact stated
+// since the paragraph that opens its fix, its entities read as the
+// characters they name. The page's title is not
+// read: of the 73 pages read on 2026-12-09, four gave it empty or with its
+// words run together, where each had one such heading. A page with no such
+// heading or more than one, no date, or no CVE is refused.
 func readPage(data []byte) (advisory, error) {
 	page := string(data)
-	heading := headingPattern.FindStringSubmatch(page)
-	if heading == nil {
-		return advisory{}, errors.New("its page has no heading naming a release of macOS")
+	var named []string
+	for _, heading := range headingPattern.FindAllStringSubmatch(page, -1) {
+		if releaseName.MatchString(heading[1]) {
+			named = append(named, heading[1])
+		}
 	}
-	version, err := titleVersion(titlePrefix + strings.TrimSpace(heading[1]))
+	switch len(named) {
+	case 0:
+		return advisory{}, errors.New("its page has no heading naming a release of macOS")
+	case 1:
+	default:
+		return advisory{}, fmt.Errorf("its page has %d headings naming a release of macOS, where an advisory's has one", len(named))
+	}
+	version, err := titleVersion(titlePrefix + named[0])
 	if err != nil {
 		return advisory{}, err
 	}
@@ -527,9 +587,20 @@ func readPage(data []byte) (advisory, error) {
 			return advisory{}, fmt.Errorf("its date of revision %q is not a date after its release", dataset.Printable(date[1]))
 		}
 	}
-	a := advisory{version: version, released: released, revised: revised}
-	for _, m := range cvePattern.FindAllStringSubmatch(page, -1) {
-		a.cves = appendNew(a.cves, m[1])
+	a := advisory{version: version, released: released, revised: revised, impacts: map[string][]string{}}
+	impact := ""
+	for _, m := range fixPattern.FindAllStringSubmatch(page, -1) {
+		switch available, stated, cve := m[1], m[2], m[3]; {
+		case available != "":
+			impact = ""
+		case cve == "":
+			impact = html.UnescapeString(stated)
+		default:
+			a.cves = appendNew(a.cves, cve)
+			if impact != "" {
+				a.impacts[cve] = append(a.impacts[cve], impact)
+			}
+		}
 	}
 	if len(a.cves) == 0 {
 		return advisory{}, errors.New("its page names no CVE")
@@ -561,7 +632,8 @@ func appendNew(list []string, s string) []string {
 
 // keepNVD reads NVD's pages of the CVEs Apple assigned and keeps each whose
 // record states macOS affected below a version, with each such version as a
-// fix. A CVE whose record names no macOS is another product's and is left
+// fix, described by NVD's description in English, read at the CVE's page at
+// NVD. A CVE whose record names no macOS is another product's and is left
 // out uncounted; one that is no CVE, and a version that is no version of
 // macOS, as a Background Security Improvement's, are left out and counted.
 func keepNVD(fetched dataset.Fetched, w io.Writer) error {
@@ -580,6 +652,11 @@ func keepNVD(fetched dataset.Fetched, w io.Writer) error {
 		published, modified, err := c.Times()
 		if err != nil {
 			return fmt.Errorf("%s: %w", dataset.Printable(c.ID), err)
+		}
+		if text, cut := head.Undescribed.Keep(c.Description()); text != "" {
+			for i := range fixes {
+				fixes[i].Described = []vulnrecord.Text{{Text: text, Cut: cut, Address: nvd.Detail(c.ID)}}
+			}
 		}
 		records = append(records, kept{ID: c.ID, Published: published.Format(time.RFC3339), Modified: modified.Format(time.RFC3339), Vector: c.Vector(), Fixes: fixes})
 		return nil
@@ -604,7 +681,7 @@ func macOSFixes(c nvd.CVE) (fixes []fix, left int) {
 			}
 			for _, v := range product.Versions {
 				switch _, err := pkgversion.MacOS(v.Before, v.Before); {
-				case v.Status != nvd.Affected || v.Before == "" || slices.Contains(fixes, fix{Version: v.Before}):
+				case v.Status != nvd.Affected || v.Before == "" || slices.ContainsFunc(fixes, func(f fix) bool { return f.Version == v.Before }):
 				case err != nil:
 					left++
 				default:

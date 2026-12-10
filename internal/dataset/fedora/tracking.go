@@ -55,6 +55,11 @@ const (
 	maxTrackingKept     = 4 << 20
 	maxTrackingExpanded = 32 << 20
 
+	// trackedFormat is the version of the kept bugs this owatch writes and
+	// reads, which their header states. Bugs kept before a header stated
+	// one, without their summaries, are refused until they are refreshed.
+	trackedFormat = 1
+
 	// allReleases is what a tracking bug filed on rawhide names in its
 	// summary when it applies to every current release.
 	allReleases = "[fedora-all]"
@@ -63,7 +68,7 @@ const (
 	// fetched by its identifier can have reached since it was listed.
 	closed = "CLOSED"
 
-	trackingLicense     = "No license stated for the bug data; owatch keeps facts of each bug alone"
+	trackingLicense     = "No license stated for the bug data; owatch keeps facts of each bug and its summary"
 	trackingAttribution = "Fedora's security tracking bugs, Red Hat Bugzilla, https://bugzilla.redhat.com"
 )
 
@@ -100,13 +105,16 @@ type (
 		Changed      string   `json:"last_change_time"`
 	}
 
-	// trackedHeader opens what is kept: the release it was kept for,
-	// whether Bugzilla named it an active version, and how many bugs
-	// follow, none for a version that is not.
+	// trackedHeader opens what is kept: its format, the release it was
+	// kept for, whether Bugzilla named it an active version, how many bugs
+	// follow, none for a version that is not, and how many of them are
+	// kept without a description.
 	trackedHeader struct {
-		Release string `json:"release"`
-		Active  *bool  `json:"active"`
-		Bugs    int    `json:"bugs"`
+		Format      int                 `json:"format"`
+		Release     string              `json:"release"`
+		Active      *bool               `json:"active"`
+		Bugs        int                 `json:"bugs"`
+		Undescribed dataset.Undescribed `json:"undescribed,omitempty"`
 	}
 
 	// product is Bugzilla's answer of a product's versions, each named and
@@ -121,13 +129,15 @@ type (
 		} `json:"products"`
 	}
 
-	// tracked is a bug as owatch keeps it: its facts, and not its summary.
+	// tracked is a bug as owatch keeps it: its facts, and its summary as
+	// what it states of the CVEs it tracks.
 	tracked struct {
-		ID        int      `json:"id"`
-		Component string   `json:"component"`
-		Status    string   `json:"status"`
-		Changed   string   `json:"changed"`
-		CVEs      []string `json:"cves"`
+		ID          int             `json:"id"`
+		Component   string          `json:"component"`
+		Status      string          `json:"status"`
+		Changed     string          `json:"changed"`
+		CVEs        []string        `json:"cves"`
+		Description vulnrecord.Text `json:"description,omitzero"`
 	}
 )
 
@@ -263,8 +273,9 @@ func list(r io.Reader, _ *url.URL) ([]string, error) {
 // is filed for the releases current when it is filed. Otherwise it writes the
 // open bugs of host's release, and those of rawhide that apply to every
 // release, as owatch keeps them: each bug's number, component, status, last
-// change, and the CVEs its summary names, compressed with gzip. A bug that
-// names no CVE, or has been closed since it was listed, is left out. A page
+// change, the CVEs its summary names, and that summary, compressed with
+// gzip. A bug that names no CVE, or has been closed since it was listed, is
+// left out, and one whose summary cannot be kept is kept without it. A page
 // that holds an error, or a bug that is not public, refuses the pages, so
 // nothing is kept from them.
 func (t TrackingBugs) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
@@ -285,22 +296,25 @@ func (t TrackingBugs) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, 
 		if dec.More() {
 			return fmt.Errorf("pages follow the answer that %s is not an active version", release)
 		}
-		return dataset.WriteKept(kept, trackedHeader{Release: release, Active: &active}, []tracked(nil))
+		return dataset.WriteKept(kept, trackedHeader{Format: trackedFormat, Release: release, Active: &active}, []tracked(nil))
 	}
-	keep, err := keptPages(dec, host.PlatformVersion)
+	head := trackedHeader{Format: trackedFormat, Release: release, Active: &active}
+	keep, err := keptPages(dec, host.PlatformVersion, &head.Undescribed)
 	if err != nil {
 		return err
 	}
 	if len(keep) == 0 {
 		return fmt.Errorf("the pages hold no open tracking bug of %s", release)
 	}
-	return dataset.WriteKept(kept, trackedHeader{Release: release, Active: &active, Bugs: len(keep)}, keep)
+	head.Bugs = len(keep)
+	return dataset.WriteKept(kept, head, keep)
 }
 
 // keptPages reads the pages from dec to their end and gives each bug of
 // them as owatch keeps it for release, refusing a page that holds an error or
-// is not Bugzilla's answer.
-func keptPages(dec *json.Decoder, release string) ([]tracked, error) {
+// is not Bugzilla's answer, and counting in left each kept without a
+// description.
+func keptPages(dec *json.Decoder, release string, left *dataset.Undescribed) ([]tracked, error) {
 	var keep []tracked
 	for {
 		var p page
@@ -314,7 +328,7 @@ func keptPages(dec *json.Decoder, release string) ([]tracked, error) {
 			return nil, errors.New("a page holds an error from Bugzilla")
 		}
 		for _, b := range p.Bugs {
-			k, ok, err := b.kept(release)
+			k, ok, err := b.kept(release, left)
 			if err != nil {
 				return nil, fmt.Errorf("bug %d: %w", b.ID, err)
 			}
@@ -327,8 +341,10 @@ func keptPages(dec *json.Decoder, release string) ([]tracked, error) {
 
 // kept is the bug as owatch keeps it, once for each component it is filed
 // against, when it is an open tracking bug of release or applies to every
-// release, and names a CVE.
-func (b bug) kept(release string) ([]tracked, bool, error) {
+// release, and names a CVE. Each is kept with the bug's summary, without the
+// branch it ends with, as what it states of those CVEs, and counted in left
+// where that cannot be kept.
+func (b bug) kept(release string, left *dataset.Undescribed) ([]tracked, bool, error) {
 	if b.DataCategory != "Public" {
 		return nil, false, errors.New("it is not a public bug")
 	}
@@ -349,12 +365,15 @@ func (b bug) kept(release string) ([]tracked, bool, error) {
 	if err := dataset.CheckText("its status", b.Status); err != nil {
 		return nil, false, err
 	}
+	var unkept dataset.Undescribed
+	text, cut := unkept.Keep(trackerPattern.ReplaceAllString(strings.TrimSpace(b.Summary), ""))
 	var out []tracked
 	for _, c := range b.Component {
 		if err := dataset.CheckText("its component", c); err != nil {
 			return nil, false, err
 		}
-		out = append(out, tracked{ID: b.ID, Component: c, Status: b.Status, Changed: b.Changed, CVEs: cves})
+		out = append(out, tracked{ID: b.ID, Component: c, Status: b.Status, Changed: b.Changed, CVEs: cves, Description: vulnrecord.Text{Text: text, Cut: cut}})
+		*left += unkept
 	}
 	if len(out) == 0 {
 		return nil, false, errors.New("it names no component")
@@ -378,8 +397,9 @@ func summaryCVEs(summary string) []string {
 }
 
 // Check reads what was kept whole and refuses it unless it is the bugs
-// kept for host's release. It gives the latest change of a bug as the data's
-// date, and the release as its version.
+// kept for host's release, in the format this owatch reads. It gives the
+// latest change of a bug as the data's date, the release as its version, and
+// how many bugs are kept without a description as its note.
 func (t TrackingBugs) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
 	return t.Records(data, host, nil)
 }
@@ -404,6 +424,8 @@ func (t TrackingBugs) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 		return dataset.Facts{}, stored.Err(fmt.Errorf("not the tracking bugs kept: %w", err))
 	}
 	switch {
+	case head.Format != trackedFormat:
+		return dataset.Facts{}, fmt.Errorf("kept tracking bugs of format %d, where this version of owatch reads %d", head.Format, trackedFormat)
 	case head.Release != release:
 		return dataset.Facts{}, fmt.Errorf("the tracking bugs were kept for %s, not %s", dataset.Printable(head.Release), release)
 	case head.Active == nil:
@@ -433,7 +455,7 @@ func (t TrackingBugs) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 	if *head.Active && head.Bugs == 0 {
 		return dataset.Facts{}, fmt.Errorf("no open tracking bug of %s is kept", release)
 	}
-	return dataset.Facts{Date: newest, Version: release}, nil
+	return dataset.Facts{Date: newest, Version: release, Note: head.Undescribed.Note()}, nil
 }
 
 // record gives the kept bug to each, after judging it as Keep would have
@@ -448,6 +470,9 @@ func (b tracked) record(release string, each func(vulnrecord.Record) error) (tim
 	case len(b.CVEs) == 0 || slices.ContainsFunc(b.CVEs, func(c string) bool { return !dataset.ValidCVE(c) }):
 		return time.Time{}, fmt.Errorf("bug %d names no CVE as one is written", b.ID)
 	}
+	if err := dataset.CheckOwnPage("its description", b.Description); err != nil {
+		return time.Time{}, fmt.Errorf("bug %d: %w", b.ID, err)
+	}
 	for what, text := range map[string]string{"component": b.Component, "status": b.Status} {
 		if err := dataset.CheckText(what, text); err != nil {
 			return time.Time{}, fmt.Errorf("bug %d: %w", b.ID, err)
@@ -461,6 +486,7 @@ func (b tracked) record(release string, each func(vulnrecord.Record) error) (tim
 		Vulnerabilities: b.CVEs,
 		Modified:        changed.UTC().Format(time.RFC3339),
 		Advisory:        bugPage + strconv.Itoa(b.ID),
+		Description:     b.Description,
 		Claim:           vulnrecord.Tracks,
 		Affected: []vulnrecord.Affected{{Package: b.Component, Ecosystem: release, Source: true,
 			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}},

@@ -16,6 +16,7 @@ import (
 	"io"
 	"maps"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -41,6 +42,29 @@ const (
 	// 2026-11-28.
 	pageSize = 1000
 
+	// titlesName names the guide's rows of vulnerabilities, each with its
+	// title, at the address beside the rows of affected products, which
+	// state none.
+	titlesName = "vulnerability"
+
+	// titlesPerPage is how many vulnerabilities one request for titles
+	// names: on 2026-12-09 the guide answered an address naming 300 and
+	// refused one naming 400, of 8.9 KB, as too long. titlePages is the most
+	// such requests a page of rows may need, were each row of it another
+	// vulnerability.
+	titlesPerPage = 300
+	titlePages    = (pageSize + titlesPerPage - 1) / titlesPerPage
+
+	// vulnerabilityPage and advisoryPage are the addresses of a
+	// vulnerability's page and an advisory's in the guide, before its
+	// identifier, where its title is read.
+	vulnerabilityPage = "https://msrc.microsoft.com/update-guide/vulnerability/"
+	advisoryPage      = "https://msrc.microsoft.com/update-guide/advisory/"
+
+	// keptFormat is the form of what is kept, written in its header. Data
+	// kept in another is refused until it is refreshed.
+	keptFormat = 1
+
 	// maxListing bounds the listing and each answer read on the way to it,
 	// one row and the count: about 2 KiB on 2026-11-28.
 	maxListing = 64 << 10
@@ -58,9 +82,11 @@ const (
 	// any product read on 2026-11-30, was 7,131 rows in 8 pages of 10.4 MiB.
 	// maxPages and maxFetched, the most the guide's place may serve, are
 	// those of maxProducts products, so no product the lead may find is
-	// refused for room.
+	// refused for room. The titles are held to the same room: Windows
+	// Server 2019's 8 pages of rows and the 27 of their vulnerabilities'
+	// titles were 30.6 MiB together on 2026-12-09.
 	productPages   = 16
-	productFetched = 32 << 20
+	productFetched = 64 << 20
 	maxPages       = maxProducts * productPages
 	maxFetched     = maxProducts * productFetched
 
@@ -70,7 +96,7 @@ const (
 	maxKept     = 4 << 20
 	maxExpanded = 64 << 20
 
-	license     = "No license stated for the data; owatch keeps facts of each vulnerability alone"
+	license     = "No license stated for the data; owatch keeps facts of each vulnerability and its title"
 	attribution = "Microsoft Security Update Guide, https://msrc.microsoft.com/update-guide"
 )
 
@@ -147,26 +173,43 @@ type (
 		Build       string `json:"fixedBuildNumber"`
 	}
 
-	// keptHeader opens what is kept: the release it was kept for, the
-	// product the guide named, how many records follow, and how many rows
-	// and fixed builds the guide gave that were left out.
-	keptHeader struct {
-		Release    string `json:"release"`
-		Product    string `json:"product"`
-		Records    int    `json:"records"`
-		LeftIDs    int    `json:"left_ids"`
-		LeftBuilds int    `json:"left_builds"`
+	// titlePage is the guide's answer of vulnerabilities: the count the
+	// query matches, and each of them.
+	titlePage struct {
+		Count *int     `json:"@odata.count"`
+		Value []titled `json:"value"`
 	}
 
-	// kept is a vulnerability as owatch keeps it.
+	// titled is a vulnerability as the guide titles it.
+	titled struct {
+		CVE   string `json:"cveNumber"`
+		Title string `json:"cveTitle"`
+	}
+
+	// keptHeader opens what is kept: its form, the release it was kept for,
+	// the product the guide named, how many records follow, how many rows
+	// and fixed builds the guide gave that were left out, and how many
+	// records are kept without their titles.
+	keptHeader struct {
+		Format      int                 `json:"format"`
+		Release     string              `json:"release"`
+		Product     string              `json:"product"`
+		Records     int                 `json:"records"`
+		LeftIDs     int                 `json:"left_ids"`
+		LeftBuilds  int                 `json:"left_builds"`
+		Undescribed dataset.Undescribed `json:"undescribed,omitempty"`
+	}
+
+	// kept is a vulnerability as owatch keeps it, described by its title.
 	kept struct {
-		ID        string `json:"id"`
-		Published string `json:"published"`
-		Modified  string `json:"modified"`
-		Severity  string `json:"severity,omitempty"`
-		Impact    string `json:"impact,omitempty"`
-		Vector    string `json:"vector,omitempty"`
-		Fixes     []fix  `json:"fixes,omitempty"`
+		ID          string          `json:"id"`
+		Published   string          `json:"published"`
+		Modified    string          `json:"modified"`
+		Severity    string          `json:"severity,omitempty"`
+		Impact      string          `json:"impact,omitempty"`
+		Vector      string          `json:"vector,omitempty"`
+		Description vulnrecord.Text `json:"description,omitzero"`
+		Fixes       []fix           `json:"fixes,omitempty"`
 	}
 
 	// fix is an update that fixes a kept vulnerability: its KB, its article,
@@ -233,7 +276,8 @@ func (Guide) Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, 
 // Origin is the guide's first row of host's product in the order of product
 // IDs, which leads to the count of the rows of every product of its base,
 // architecture, and installation type, which names the pages they are
-// fetched in, pageSize a page, and then Microsoft's listing of its monthly
+// fetched in, pageSize a page, whose rows name the pages of their
+// vulnerabilities' titles, and then Microsoft's listing of its monthly
 // documents, which names each document, tried when the guide answers that it
 // holds nothing there. It is no origin at all for a host the dataset does not
 // apply to, which a fetch refuses.
@@ -246,7 +290,8 @@ func (Guide) Origin(host *osfingerprint.OSInfo) dataset.Origin {
 	return dataset.Origin{
 		URL:      guide + "?" + query.Encode(),
 		MaxBytes: maxFetched,
-		Pages:    &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list, Lead: p.lead, MaxAsks: maxProducts},
+		Pages: &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list, Lead: p.lead, MaxAsks: maxProducts,
+			Then: &dataset.Then{PerPage: titlePages, List: listTitles}},
 		Elsewhere: []dataset.Place{{URL: documentsListing, Standing: documentsStanding, MaxBytes: maxDocumentsFetched,
 			Pages:   &dataset.Pages{MaxBytes: maxDocumentsListing, MaxPages: maxDocuments, List: listDocuments, Accept: "application/json"},
 			License: license, Attribution: documentsAttribution}},
@@ -391,6 +436,64 @@ func listPages(r io.Reader, at *url.URL, most int, none string) ([]string, error
 	return pages, nil
 }
 
+// listTitles reads the pages of rows fetched from the address beside at for
+// the vulnerabilities they name, and names the pages of their titles: the
+// guide's rows of those vulnerabilities, titlesPerPage a page, in the order
+// of their identifiers. Only an identifier that is a CVE or an advisory is
+// asked for, so nothing a row states is written into an address but those.
+func listTitles(fetched io.Reader, at *url.URL) ([]string, error) {
+	named := map[string]bool{}
+	dec := json.NewDecoder(fetched)
+	for {
+		var pg page
+		err := dec.Decode(&pg)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("a page is not the guide's answer: %w", err)
+		}
+		for _, r := range pg.Value {
+			if identified(r.CVE) {
+				named[r.CVE] = true
+			}
+		}
+	}
+	var pages []string
+	for ids := range slices.Chunk(slices.Sorted(maps.Keys(named)), titlesPerPage) {
+		u := *at
+		u.Path = path.Join(path.Dir(at.Path), titlesName)
+		u.RawQuery = url.Values{"$filter": {"cveNumber in ('" + strings.Join(ids, "','") + "')"}, "$top": {strconv.Itoa(pageSize)}, "$count": {"true"}}.Encode()
+		pages = append(pages, u.String())
+	}
+	return pages, nil
+}
+
+// identified reports whether id is a CVE or an advisory, the identifiers a
+// vulnerability is kept by.
+func identified(id string) bool {
+	return dataset.ValidCVE(id) || advisoryPattern.MatchString(id)
+}
+
+// pageOf is the address of the page of the vulnerability or advisory named
+// id in the guide, where its title is read.
+func pageOf(id string) string {
+	if advisoryPattern.MatchString(id) {
+		return advisoryPage + id
+	}
+	return vulnerabilityPage + id
+}
+
+// describedAt is stated as a description read at at is kept. One that cannot
+// be kept is none, and counted in left.
+func describedAt(stated, at string, left *dataset.Undescribed) vulnrecord.Text {
+	text, cut := left.Keep(stated)
+	if text == "" {
+		return vulnrecord.Text{}
+	}
+	return vulnrecord.Text{Text: text, Cut: cut, Address: at}
+}
+
 // Keep reads what was fetched in the form of the place it came from, the
 // guide's pages from the guide's own address or Microsoft's monthly CVRF
 // documents from their listing, and writes the product's vulnerabilities as
@@ -403,7 +506,7 @@ func (g Guide) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Wr
 	}
 	switch fetched.From.URL {
 	case g.Origin(host).URL:
-		return keepPages(fetched.Data, fetched.Size, p, w)
+		return keepPages(fetched, p, w)
 	case documentsListing:
 		return keepDocuments(fetched.Data, fetched.Size, p, w)
 	}
@@ -422,9 +525,12 @@ func (g Guide) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Wr
 // states. A row whose identifier is neither a CVE nor an advisory, and a
 // fixed build that is not four numbers, are left out and counted, and pages
 // that leave no vulnerability are refused, since Check refuses data of none.
-func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
+// Each vulnerability is described by the title the guide gives it, where it
+// gives one.
+func keepPages(fetched dataset.Fetched, p product, w io.Writer) error {
 	g := gathered{product: p, entries: map[string]*entry{}, names: map[string]bool{}, ofBase: map[int]bool{}}
-	if err := readPages(fetched, size, g.add); err != nil {
+	titles, err := readGuide(fetched, g.add)
+	if err != nil {
 		return err
 	}
 	for _, id := range slices.Sorted(maps.Keys(g.ofBase)) {
@@ -432,18 +538,63 @@ func keepPages(fetched io.ReaderAt, size int64, p product, w io.Writer) error {
 			return fmt.Errorf("the rows name product %d, none of whose rows is of %s on %s", id, p.base, p.arch)
 		}
 	}
-	records, left, err := keptRecords(g.entries)
+	for id, e := range g.entries {
+		e.title = titles[id]
+	}
+	head := keptHeader{Format: keptFormat, Release: p.release(), LeftIDs: g.leftIDs}
+	records, err := keptRecords(g.entries, &head)
 	if err != nil {
 		return err
 	}
 	if len(records) == 0 {
 		return errors.New("the guide gave no vulnerability named by a CVE or an advisory")
 	}
-	named, err := productsNamed(maps.Keys(g.names))
-	if err != nil {
+	if head.Product, err = productsNamed(maps.Keys(g.names)); err != nil {
 		return err
 	}
-	return dataset.WriteKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: g.leftIDs, LeftBuilds: left}, records)
+	return dataset.WriteKept(w, head, records)
+}
+
+// readGuide reads what was fetched from the guide by the address of each
+// part: the pages of rows, which come first, each row given to add as
+// readPages reads them, and the pages of titles after them, which it gives by
+// the identifier each is of. A page of rows after one of titles is refused,
+// as is a page of titles that is not the guide's answer or does not hold
+// every vulnerability it counts. A vulnerability titled twice keeps the first.
+func readGuide(fetched dataset.Fetched, add func(row) error) (map[string]string, error) {
+	rows := fetched.Size
+	var after []dataset.Part
+	for _, part := range fetched.Parts {
+		at, err := url.Parse(part.URL)
+		switch {
+		case err == nil && path.Base(at.Path) == titlesName:
+			if after == nil {
+				rows = part.Offset
+			}
+			after = append(after, part)
+		case after != nil:
+			return nil, errors.New("a page of the guide's rows follows the pages of their titles")
+		}
+	}
+	if err := readPages(fetched.Data, rows, add); err != nil {
+		return nil, err
+	}
+	titles := map[string]string{}
+	for _, part := range after {
+		var pg titlePage
+		if err := json.NewDecoder(io.NewSectionReader(fetched.Data, part.Offset, part.Size)).Decode(&pg); err != nil {
+			return nil, fmt.Errorf("a page of titles is not the guide's answer: %w", err)
+		}
+		if pg.Count == nil || *pg.Count != len(pg.Value) {
+			return nil, fmt.Errorf("a page of titles holds %d vulnerabilities, not each one the guide counts for it", len(pg.Value))
+		}
+		for _, t := range pg.Value {
+			if _, held := titles[t.CVE]; !held {
+				titles[t.CVE] = t.Title
+			}
+		}
+	}
+	return titles, nil
 }
 
 // guidePages is the guide's pages of rows.
@@ -494,7 +645,7 @@ func (g *gathered) add(r row) error {
 // product's updates, as 10.0.22621.5335 for Windows 11 23H2. An update whose
 // build is left out is kept without one, since the guide named it.
 func (r row) kept(base string) (kept, int, bool, error) {
-	if !dataset.ValidCVE(r.CVE) && !advisoryPattern.MatchString(r.CVE) {
+	if !identified(r.CVE) {
 		return kept{}, 0, false, nil
 	}
 	k := kept{ID: r.CVE, Published: r.Initial, Modified: r.Released, Severity: r.Severity, Impact: r.Impact, Vector: r.Vector}
@@ -535,9 +686,10 @@ func kindOf(download string) string {
 }
 
 // valid refuses a kept vulnerability whose identifier, dates, or text are
-// not as Keep keeps them, and gives when it was published and last modified.
+// not as Keep keeps them, or whose description is not read at its own page
+// in the guide, and gives when it was published and last modified.
 func (k kept) valid() (published, modified time.Time, err error) {
-	if !dataset.ValidCVE(k.ID) && !advisoryPattern.MatchString(k.ID) {
+	if !identified(k.ID) {
 		return time.Time{}, time.Time{}, fmt.Errorf("%s is neither a CVE nor an advisory", dataset.Printable(k.ID))
 	}
 	if published, err = time.Parse(time.RFC3339, k.Published); err != nil {
@@ -553,6 +705,9 @@ func (k kept) valid() (published, modified time.Time, err error) {
 		if err := dataset.CheckText("its "+what, text); err != nil {
 			return time.Time{}, time.Time{}, err
 		}
+	}
+	if err := dataset.CheckReadAt("its description", k.Description, pageOf(k.ID)); err != nil {
+		return time.Time{}, time.Time{}, err
 	}
 	return published, modified, nil
 }
@@ -594,8 +749,9 @@ func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts,
 
 // Records is Check that gives each kept vulnerability to each as records of
 // the host's system, as its platform names it, one for each update that fixes
-// it, named by its KB. A build at or above any of its ordinary fixes has it. A
-// hotpatch's build and a servicing stack update's are kept and not compared:
+// it, named by its KB and described by the vulnerability's title. A build at
+// or above any of its ordinary fixes has it. A hotpatch's build and a
+// servicing stack update's are kept and not compared:
 // an ordinary build can fall between a vulnerability's hotpatch fix and its
 // ordinary fix, and a servicing stack update does not move the build. One
 // with no ordinary fixed build is a fix named with no version, and one the
@@ -988,7 +1144,7 @@ func (k kept) records(system, release, base string, bars map[string]string, serv
 			return nil, time.Time{}, time.Time{}, fmt.Errorf("its update %s states the vulnerability's own severity as its own", dataset.Printable(f.KB))
 		}
 		rec := vulnrecord.Record{ID: "KB" + f.KB, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified,
-			Advisory: f.URL, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores}
+			Advisory: f.URL, Description: k.Description, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores}
 		if f.Build == "" || f.Kind != "" {
 			rec.Claim = vulnrecord.FixUnversioned
 			bounds := []vulnrecord.Bound{{Kind: vulnrecord.From, Version: vulnrecord.First}}
@@ -1023,21 +1179,24 @@ func (k kept) ratedApart() int {
 	return 0
 }
 
-// check refuses a header not kept for release, counting no vulnerability, or
-// naming a product that is not text.
+// check refuses a header of another form, not kept for release, counting no
+// vulnerability, or naming a product that is not text.
 func (h keptHeader) check(release string) error {
 	switch {
+	case h.Format != keptFormat:
+		return fmt.Errorf("kept guide data of format %d, where this version of owatch reads %d", h.Format, keptFormat)
 	case h.Release != release:
 		return fmt.Errorf("the guide's data was kept for %s, not %s", dataset.Printable(h.Release), release)
-	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftBuilds < 0:
+	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftBuilds < 0 || h.Undescribed < 0:
 		return errors.New("the guide's data kept counts no vulnerability")
 	}
 	return dataset.CheckText("the product", h.Product)
 }
 
 // note is the product the guide named, what of its rows was left out, how
-// many of its vulnerabilities, unnamed, it names no update for, and how many,
-// ratedApart, are rated differently for different updates.
+// many of its vulnerabilities, unnamed, it names no update for, how many,
+// ratedApart, are rated differently for different updates, and how many are
+// kept without their titles.
 func (h keptHeader) note(unnamed, ratedApart int) string {
 	note := h.Product
 	if h.LeftIDs > 0 {
@@ -1051,6 +1210,9 @@ func (h keptHeader) note(unnamed, ratedApart int) string {
 	}
 	if ratedApart > 0 {
 		note += fmt.Sprintf("; %d rated differently for different updates, each rating kept with its update", ratedApart)
+	}
+	if left := h.Undescribed.Note(); left != "" {
+		note += "; " + left
 	}
 	return note
 }

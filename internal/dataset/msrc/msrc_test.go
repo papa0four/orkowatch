@@ -74,6 +74,45 @@ func pagesOf(t *testing.T, count int, pages ...[]row) []byte {
 	return b.Bytes()
 }
 
+// titlesAt is an address the guide's titles are fetched from.
+const titlesAt = "https://api.msrc.microsoft.com/sug/v2.0/en-US/vulnerability?%24count=true"
+
+// titlesOf is a page of titles as the guide answers one, counting each.
+func titlesOf(t *testing.T, titles ...titled) string {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"@odata.count": len(titles), "value": titles})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// fetchedOf is rows as pagesOf writes them, fetched from from, and after
+// them each of pages, a page of titles, each in a part of its own address,
+// as a fetch writes them.
+func fetchedOf(t *testing.T, from dataset.Place, rows []byte, pages ...string) dataset.Fetched {
+	t.Helper()
+	var b datasettest.Buffer
+	if err := datasettest.Write(&b, from.URL, string(rows)); err != nil {
+		t.Fatal(err)
+	}
+	for _, pg := range pages {
+		if err := datasettest.Write(&b, titlesAt, pg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dataset.Fetched{Data: bytes.NewReader(b.Bytes()), Size: int64(b.Len()), From: from, Parts: b.Parts()}
+}
+
+// keepTitled is what Keep keeps for host of rows and the pages of titles
+// fetched after them.
+func keepTitled(t *testing.T, host *osfingerprint.OSInfo, rows []byte, pages ...string) ([]byte, error) {
+	t.Helper()
+	var kept bytes.Buffer
+	err := Guide{}.Keep(fetchedOf(t, Guide{}.Origin(host).Places()[0], rows, pages...), host, &kept)
+	return kept.Bytes(), err
+}
+
 // keep is what Keep keeps of fetched for host.
 func keep(fetched []byte, host *osfingerprint.OSInfo) ([]byte, error) {
 	var kept bytes.Buffer
@@ -147,7 +186,7 @@ func TestGuideStatesItself(t *testing.T) {
 	if !strings.Contains(o.License, "No license stated") || !strings.Contains(o.Attribution, "https://msrc.microsoft.com/update-guide") {
 		t.Errorf("terms %q, %q", o.License, o.Attribution)
 	}
-	if o.MaxBytes != 256<<20 || g.FetchMaxBytes() != 1<<30 || len(o.Elsewhere) != 1 {
+	if o.MaxBytes != 512<<20 || g.FetchMaxBytes() != 1<<30 || len(o.Elsewhere) != 1 {
 		t.Fatalf("the guide's place may hold %d of the %d the dataset may serve, with %d places elsewhere", o.MaxBytes, g.FetchMaxBytes(), len(o.Elsewhere))
 	}
 	if docs := o.Elsewhere[0]; docs.URL != "https://api.msrc.microsoft.com/cvrf/v3.0/updates" || docs.MaxBytes != 1<<30 || docs.Pages == nil ||
@@ -684,7 +723,7 @@ func TestKeepTakesEveryRowOfTheProducts(t *testing.T) {
 // update with its own rating, the most severe the vulnerability's.
 func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
 	data := gzipped(t,
-		`{"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`,
+		`{"format":1,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`,
 		`{"id":"CVE-2026-1801","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","severity":"Important",`+
 			`"fixes":[{"kb":"5070001","build":"10.0.26300.10075"},{"kb":"5070002","build":"10.0.26300.10080","severity":"Critical"}]}`)
 	records, facts := recordsOf(t, data, client)
@@ -732,7 +771,7 @@ func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
 // product, counts more or fewer vulnerabilities than follow, holds a field or
 // a kind it does not write or a build off its base, or has anything after it.
 func TestRecordsRefuse(t *testing.T) {
-	const head = `{"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
+	const head = `{"format":1,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
 	const vuln = `{"id":"CVE-2026-1301","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","fixes":[{"kb":"5070001","build":"10.0.26300.10075"}]}`
 	if _, err := (Guide{}).Check(asRead(gzipped(t, head, vuln)), client); err != nil {
 		t.Fatalf("the kept data written by hand is refused: %v", err)
@@ -874,7 +913,7 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 		return `{"id":"` + id + `","published":"` + published + `T07:00:00Z","modified":"2028-12-12T08:00:00Z","severity":"Important","fixes":[` + fixes + `]}`
 	}
 	data10 := gzipped(t,
-		`{"release":"10.0.19045 x64 client","product":"`+win10+`","records":7,"left_ids":0,"left_builds":0}`,
+		`{"format":1,"release":"10.0.19045 x64 client","product":"`+win10+`","records":7,"left_ids":0,"left_builds":0}`,
 		vuln("CVE-2025-0001", "2025-09-09", `{"kb":"5060001","build":"10.0.19045.6300"}`),
 		vuln("CVE-2025-0002", "2025-10-14", `{"kb":"5060002","build":"10.0.19045.6456"}`),
 		vuln("CVE-2025-0003", "2025-11-11", `{"kb":"5060003","build":"10.0.19045.6575"}`),
@@ -883,7 +922,7 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 		vuln("CVE-2026-0007", "2026-11-10", `{"kb":"5060007"}`),
 		vuln("CVE-2028-0005", "2028-11-14", `{"kb":"5060005","build":"10.0.19045.9000"}`))
 	data11 := gzipped(t,
-		`{"release":"10.0.26300 x64 client","product":"`+product26300+`","records":2,"left_ids":0,"left_builds":0}`,
+		`{"format":1,"release":"10.0.26300 x64 client","product":"`+product26300+`","records":2,"left_ids":0,"left_builds":0}`,
 		vuln("CVE-2026-0011", "2026-10-13", `{"kb":"5070011","build":"10.0.26300.9000"}`),
 		vuln("CVE-2026-0012", "2026-11-10", `{"kb":"5070012","build":"10.0.26300.9500"}`))
 	support := func(phases ...osfingerprint.Phase) *osfingerprint.Support {
@@ -955,7 +994,7 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 // host's edition.
 func TestJudgedFixesAreMatchedByTheirStatus(t *testing.T) {
 	data := gzipped(t,
-		`{"release":"10.0.19045 x64 client","product":"Windows 10 Version 22H2 for x64-based Systems","records":4,"left_ids":0,"left_builds":0}`,
+		`{"format":1,"release":"10.0.19045 x64 client","product":"Windows 10 Version 22H2 for x64-based Systems","records":4,"left_ids":0,"left_builds":0}`,
 		`{"id":"CVE-2025-0001","published":"2025-09-09T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060001","build":"10.0.19045.6300"}]}`,
 		`{"id":"CVE-2025-0003","published":"2025-11-11T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060003","build":"10.0.19045.6575"}]}`,
 		`{"id":"CVE-2026-0004","published":"2026-11-10T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060004","build":"10.0.19045.7000"}]}`,
@@ -983,5 +1022,201 @@ func TestJudgedFixesAreMatchedByTheirStatus(t *testing.T) {
 		"CVE-2026-0004": vulnmatch.StatusFixSubscription, "CVE-2028-0005": vulnmatch.StatusFixNotReleased}
 	if !maps.Equal(got, want) {
 		t.Errorf("matched %v, want %v", got, want)
+	}
+}
+
+// rowsAt is an address the guide's rows are listed at.
+func rowsAt(t *testing.T) *url.URL {
+	t.Helper()
+	at, err := url.Parse("https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct?%24filter=productId+eq+12345&%24top=1&%24count=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+// The guide's pages, and WSL's, name further pages, four at most for each
+// page of rows. Rows that name no vulnerability ask for nothing, and a page
+// that is not the guide's is refused.
+func TestTitlesAreAskedOfTheRows(t *testing.T) {
+	for name, pages := range map[string]*dataset.Pages{"the guide": Guide{}.Origin(client).Pages, "WSL": WSL{}.Origin(wslHostAt("3.0.5.0", "")).Pages} {
+		if pages.Then == nil || pages.Then.PerPage != 4 || pages.Then.List == nil {
+			t.Fatalf("%s names further pages as %+v", name, pages.Then)
+		}
+	}
+	at := rowsAt(t)
+	if pages, err := listTitles(bytes.NewReader(pagesOf(t, 1, []row{testRow("c1", "Not-a-CVE", 11)})), at); err != nil || len(pages) != 0 {
+		t.Errorf("rows that name no vulnerability ask for %q, %v", pages, err)
+	}
+	if _, err := listTitles(strings.NewReader("<html>"), at); err == nil || !strings.Contains(err.Error(), "a page is not the guide's answer") {
+		t.Errorf("a page that is not the guide's gave %v", err)
+	}
+}
+
+// The further pages are the guide's rows of the vulnerabilities the rows
+// fetched name, by identifier, each once, 300 a request and in order, at the
+// address beside the rows' own. An identifier that is neither a CVE nor an
+// advisory is never written into an address.
+func TestTheRowsNameThePagesOfTheirTitles(t *testing.T) {
+	at := rowsAt(t)
+	var first, second []row
+	var want []string
+	for i := range 301 {
+		id := fmt.Sprintf("CVE-2026-%04d", 9000-i)
+		want = append(want, id)
+		first = append(first, testRow(strconv.Itoa(i), id, 11))
+	}
+	slices.Sort(want)
+	want = append([]string{"ADV260002"}, want...)
+	second = append(second, testRow("b1", "ADV260002", 11), testRow("b2", "CVE-2026-9000", 11), testRow("b3", "CVE-2026-1') or (1 eq 1", 11), testRow("b4", "", 11))
+	pages, err := listTitles(bytes.NewReader(pagesOf(t, 305, first, second)), at)
+	if err != nil || len(pages) != 2 {
+		t.Fatalf("the pages are %q, %v", pages, err)
+	}
+	var asked []string
+	for i, p := range pages {
+		u, err := url.Parse(p)
+		if err != nil || u.Scheme != "https" || u.Host != at.Host || u.Path != "/sug/v2.0/en-US/vulnerability" {
+			t.Fatalf("page %q, %v", p, err)
+		}
+		q := u.Query()
+		filter := q.Get("$filter")
+		if len(q) != 3 || q.Get("$top") != "1000" || q.Get("$count") != "true" || !strings.HasPrefix(filter, "cveNumber in ('") || !strings.HasSuffix(filter, "')") {
+			t.Fatalf("page %d asks %s", i, u.RawQuery)
+		}
+		ids := strings.Split(strings.TrimSuffix(strings.TrimPrefix(filter, "cveNumber in ('"), "')"), "','")
+		if want := []int{300, 2}[i]; len(ids) != want {
+			t.Errorf("page %d names %d vulnerabilities, want %d", i, len(ids), want)
+		}
+		asked = append(asked, ids...)
+	}
+	if !slices.Equal(asked, want) {
+		t.Errorf("the pages ask for %q, want %q", asked, want)
+	}
+}
+
+// A vulnerability is described by the title the guide gives it, folded, read
+// at its own page in the guide, an advisory at an advisory's, and each of
+// its updates' records carries it. A title too long is cut at a word, the
+// first of two is kept, one for a vulnerability the rows do not name is
+// passed over, and a vulnerability with no title is kept without one and not
+// counted. A title that holds a character a terminal would act on is not
+// kept, and the note counts it. A match shows the title once, however many
+// updates fix its vulnerability.
+func TestVulnerabilitiesAreDescribedByTheirTitles(t *testing.T) {
+	rows := []row{
+		testRow("a1", "CVE-2026-1001", 11, update("5070001", "10.0.26300.10075", "Security Update"), update("5070002", "10.0.26300.10080", "Security Update")),
+		testRow("a2", "ADV260002", 11, update("5070001", "10.0.26300.10075", "Security Update")),
+		testRow("a3", "CVE-2026-1003", 11, update("5070001", "10.0.26300.10075", "Security Update")),
+		testRow("a4", "CVE-2026-1004", 11, update("5070001", "10.0.26300.10075", "Security Update")),
+		testRow("a5", "CVE-2026-1005", 11, update("5070001", "10.0.26300.10075", "Security Update")),
+	}
+	const word = "title "
+	kept, err := keepTitled(t, client, pagesOf(t, len(rows), rows),
+		titlesOf(t, titled{"CVE-2026-1001", "  Windows Kernel  Elevation of\nPrivilege Vulnerability "}, titled{"ADV260002", "Latest Servicing Stack Updates"}),
+		titlesOf(t, titled{"CVE-2026-1001", "A second title"}, titled{"CVE-2026-1003", "Windows\u009b2J"}, titled{"CVE-2026-1004", strings.Repeat(word, dataset.MaxText/len(word)+2)},
+			titled{"CVE-2026-1005", ""}, titled{"CVE-2026-9999", "Another product's"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, facts := recordsOf(t, kept, client)
+	got := map[string]vulnrecord.Text{}
+	for _, r := range records {
+		id := r.Vulnerabilities[0] + " " + r.ID
+		got[id] = r.Description
+		if r.Advisory == r.Description.Address {
+			t.Errorf("%s is described at its update's article, %q", id, r.Advisory)
+		}
+	}
+	const guidePages = "https://msrc.microsoft.com/update-guide/"
+	kernel := vulnrecord.Text{Text: "Windows Kernel Elevation of Privilege Vulnerability", Address: guidePages + "vulnerability/CVE-2026-1001"}
+	want := map[string]vulnrecord.Text{
+		"CVE-2026-1001 KB5070001": kernel,
+		"CVE-2026-1001 KB5070002": kernel,
+		"ADV260002 KB5070001":     {Text: "Latest Servicing Stack Updates", Address: guidePages + "advisory/ADV260002"},
+		"CVE-2026-1003 KB5070001": {},
+		"CVE-2026-1004 KB5070001": {Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxText+1)/len(word)), " "), Cut: true, Address: guidePages + "vulnerability/CVE-2026-1004"},
+		"CVE-2026-1005 KB5070001": {},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the descriptions are %+v, want %+v", got, want)
+	}
+	if !strings.HasSuffix(facts.Note, "; "+dataset.Undescribed(1).Note()) {
+		t.Errorf("the note is %q", facts.Note)
+	}
+	var text strings.Builder
+	if err := vulnmatch.WriteText(&text, matchedWindows(t, kept, "10.0.26300.9711")); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(text.String(), "\n      Windows Kernel Elevation of Privilege Vulnerability\n"); n != 1 {
+		t.Errorf("a match shows the title of a vulnerability two updates fix %d times:\n%s", n, text.String())
+	}
+	plain, err := keepTitled(t, client, pagesOf(t, 1, rows[:1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records, facts := recordsOf(t, plain, client); records[0].Description != (vulnrecord.Text{}) || strings.Contains(facts.Note, "description") {
+		t.Errorf("rows fetched with no titles are described %+v and noted %q", records[0].Description, facts.Note)
+	}
+}
+
+// Pages of titles are refused when one is not the guide's answer, states no
+// count, or holds fewer vulnerabilities than it counts, and when a page of
+// rows follows them.
+func TestKeepRefusesPagesOfTitles(t *testing.T) {
+	rows := pagesOf(t, 1, []row{testRow("a1", "CVE-2026-1001", 11, update("5070001", "10.0.26300.10075", "Security Update"))})
+	for name, tt := range map[string]struct{ page, says string }{
+		"not the guide's answer": {"<html>", "a page of titles is not the guide's answer"},
+		"no count":               {`{"value":[]}`, "a page of titles holds 0 vulnerabilities, not each one the guide counts for it"},
+		"fewer than counted":     {`{"@odata.count":2,"value":[{"cveNumber":"CVE-2026-1001","cveTitle":"A title"}]}`, "a page of titles holds 1 vulnerabilities"},
+	} {
+		if _, err := keepTitled(t, client, rows, tt.page); err == nil || !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: kept, %v; want a refusal saying %q", name, err, tt.says)
+		}
+	}
+	from := Guide{}.Origin(client).Places()[0]
+	var b datasettest.Buffer
+	for _, part := range [][2]string{{from.URL, string(rows)}, {titlesAt, titlesOf(t)}, {from.URL, string(rows)}} {
+		if err := datasettest.Write(&b, part[0], part[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var kept bytes.Buffer
+	err := Guide{}.Keep(dataset.Fetched{Data: bytes.NewReader(b.Bytes()), Size: int64(b.Len()), From: from, Parts: b.Parts()}, client, &kept)
+	if err == nil || !strings.Contains(err.Error(), "a page of the guide's rows follows the pages of their titles") {
+		t.Errorf("rows after titles gave %v", err)
+	}
+}
+
+// What was kept is refused when it is of another form, as data kept before
+// titles were, or when a description of it is not as Keep keeps one: read at
+// a page that is not its vulnerability's, read nowhere, holding a character
+// a terminal would act on, or cut and holding nothing.
+func TestRecordsRefuseDescriptions(t *testing.T) {
+	const head = `{"format":1,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
+	vuln := func(description string) string {
+		return `{"id":"CVE-2026-1301","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","description":` + description + `,"fixes":[{"kb":"5070001","build":"10.0.26300.10075"}]}`
+	}
+	const page = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1301"
+	if _, err := (Guide{}).Check(asRead(gzipped(t, head, vuln(`{"text":"A title","address":"`+page+`"}`))), client); err != nil {
+		t.Fatalf("a description as Keep keeps one is refused: %v", err)
+	}
+	for name, tt := range map[string]struct{ head, description, says string }{
+		"no format":             {strings.Replace(head, `"format":1,`, "", 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 0, where this version of owatch reads 1"},
+		"a later format":        {strings.Replace(head, `"format":1`, `"format":2`, 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 2"},
+		"undescribed below 0":   {strings.Replace(head, `"left_builds":0`, `"left_builds":0,"undescribed":-1`, 1), `{"text":"A title","address":"` + page + `"}`, "counts no vulnerability"},
+		"another's page":        {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1302"}`, "which is not its page"},
+		"an advisory's page":    {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/advisory/CVE-2026-1301"}`, "which is not its page"},
+		"NVD's page":            {head, `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-1301"}`, "which is not its page"},
+		"no page":               {head, `{"text":"A title"}`, "which is not its page"},
+		"a page with no text":   {head, `{"text":"","address":"` + page + `"}`, "holds no text and is said to be read at"},
+		"a control character":   {head, `{"text":"A\u001b[2J title","address":"` + page + `"}`, "its description holds a control character"},
+		"cut, with no text":     {head, `{"text":"","cut":true}`, "is said to be cut and holds no text"},
+		"a field not written":   {head, `{"text":"A title","address":"` + page + `","source":"x"}`, "unknown field"},
+		"text longer than kept": {head, `{"text":"` + strings.Repeat("a", dataset.MaxText+1) + `","address":"` + page + `"}`, "its description is longer than"},
+	} {
+		if _, err := (Guide{}).Check(asRead(gzipped(t, tt.head, vuln(tt.description))), client); err == nil || !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.says)
+		}
 	}
 }

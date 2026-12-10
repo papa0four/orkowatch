@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -47,20 +48,28 @@ func releases(rows ...string) string {
 }
 
 // csafOf is advisory number as CSAF: of the release name, fixing each of
-// cves, and naming beside them a vulnerability fixed in another product and
-// one named by no CVE.
+// cves, each with the notes Apple writes of one, its impact naming it and
+// the version, and naming beside them a vulnerability fixed in another
+// product and one named by no CVE.
 func csafOf(t *testing.T, name, version string, cves ...string) string {
 	t.Helper()
 	product := "APPLE-macos-" + strings.ReplaceAll(version, ".", "_")
+	type note struct {
+		Category string `json:"category"`
+		Text     string `json:"text"`
+		Title    string `json:"title"`
+	}
 	type vuln struct {
 		CVE    string `json:"cve,omitempty"`
+		Notes  []note `json:"notes"`
 		Status struct {
 			Fixed []string `json:"fixed"`
 		} `json:"product_status"`
 	}
 	vulns := []vuln{}
 	for _, cve := range append(cves, "CVE-2026-9001", "") {
-		v := vuln{CVE: cve}
+		v := vuln{CVE: cve, Notes: []note{{"summary", "Impact of " + cve + " in " + version, "Impact"},
+			{"details", "A logic issue was addressed with improved checks.", "Description"}, {"general", name, "Available for"}}}
 		v.Status.Fixed = []string{product}
 		switch cve {
 		case "CVE-2026-9001":
@@ -85,17 +94,24 @@ func csafOf(t *testing.T, name, version string, cves ...string) string {
 	return string(b)
 }
 
-// pageOf is an advisory's page: of the release name, released on released
-// and revised on revised where it is stated, fixing each of cves under a
-// component of its own, after a mention of CVE-2026-9002 that opens no
-// paragraph.
+// pageOf is an advisory's page as Apple serves one: titled for the release
+// name, with a heading about Apple's updates and one naming the release
+// above the day it was released, released on released and revised on revised
+// where it is stated, fixing each of cves under a component of its own,
+// headed in each of the two ways Apple heads one, with an impact that names
+// the CVE and holds an entity and a run of spaces, after a mention of
+// CVE-2026-9002 that opens no paragraph.
 func pageOf(name, released, revised string, cves ...string) string {
 	var b strings.Builder
 	b.WriteString("\uFEFF\n<!DOCTYPE html>\n<html><head></head><body><h1 class=\"gb-header\">" + titlePrefix + name + "</h1>")
-	b.WriteString(`<p class="gb-paragraph">Released ` + released + `</p><p class="gb-paragraph">See CVE-2026-9002 elsewhere.</p>`)
+	b.WriteString(`<h2 class="gb-header">About Apple security updates</h2><h2 class="gb-header">` + name + "</h2>\n")
+	b.WriteString(`<div class="note gb-note"><p class="gb-paragraph">Released ` + released + `</p></div><p class="gb-paragraph">See CVE-2026-9002 elsewhere.</p>`)
 	for i, cve := range cves {
-		fmt.Fprintf(&b, `<h3 class="gb-header">Component %d</h3><p class="gb-paragraph">Available for: macOS</p><p class="gb-paragraph">Impact: A test</p>`+
-			`<p class="gb-paragraph">Description: A test.</p><p class="gb-paragraph">%s: A Researcher</p>`, i, cve)
+		heading := `<h3 class="gb-header">Component %d</h3>`
+		if i%2 == 1 {
+			heading = `<p class="gb-paragraph"><b>Component %d</b></p>`
+		}
+		fmt.Fprintf(&b, heading+pageFix, i, cve, cve)
 	}
 	if revised != "" {
 		b.WriteString("<time\n dateTime=" + revised + "itemprop='datePublished'>" + revised + "</time>")
@@ -103,6 +119,12 @@ func pageOf(name, released, revised string, cves ...string) string {
 	b.WriteString("</body></html>")
 	return b.String()
 }
+
+// pageFix is a fix as a page states one, after its component's heading: what
+// it is available for, its impact, its description, and its CVE.
+const pageFix = `<p class="gb-paragraph">Available for: macOS</p>
+<p class="gb-paragraph">Impact: A process may be able to read  %s&rsquo;s memory</p>
+<p class="gb-paragraph">Description: A test.</p><p class="gb-paragraph">%s: A Researcher</p>`
 
 // part is a part of a fetch: where it came from, and what it holds.
 type part struct{ address, body string }
@@ -331,7 +353,8 @@ func TestTheSystem(t *testing.T) {
 
 // Keep refuses advisories it cannot read whole: a CSAF of another product
 // or of two versions, whose title and version disagree, or that names no CVE
-// fixed in its release; a page with no heading, no date, or no CVE; a part
+// fixed in its release; a page with no heading naming a release of macOS or
+// with two, no date, or no CVE; a part
 // from anywhere else; an advisory read twice; and data from another place.
 func TestKeepRefusesWhatIsNotAnAdvisory(t *testing.T) {
 	sequoia := csafOf(t, "macOS Sequoia", "15.8.3", "CVE-2026-0001")
@@ -340,12 +363,14 @@ func TestKeepRefusesWhatIsNotAnAdvisory(t *testing.T) {
 		fetched dataset.Fetched
 		says    string
 	}{
-		"another product":       {fetchedFrom(releasesPage, part{csafPrefix + "1.json", csafOf(t, "iOS", "26.7.3", "CVE-2026-0001")}), "advisory 1: its title"},
-		"two versions":          {fetchedFrom(releasesPage, part{csafPrefix + "1.json", two}), "advisory 1: it names 2 product versions"},
-		"disagreeing versions":  {fetchedFrom(releasesPage, part{csafPrefix + "1.json", strings.Replace(sequoia, `"name":"15.8.3"`, `"name":"15.8.2"`, 1)}), "its title names 15.8.3 and its product version 15.8.2"},
-		"no CVE fixed in it":    {fetchedFrom(releasesPage, part{csafPrefix + "1.json", csafOf(t, "macOS Sequoia", "15.8.3")}), "names no CVE fixed in its release"},
-		"not CSAF":              {fetchedFrom(releasesPage, part{csafPrefix + "1.json", "<html>"}), "advisory 1: not an advisory as CSAF"},
-		"a page of no release":  {fetchedFrom(releasesPage, part{advisoryPrefix + "1", pageOf("iOS 26.7.3", "November 9, 2026", "", "CVE-2026-0001")}), "advisory 1: its title"},
+		"another product":      {fetchedFrom(releasesPage, part{csafPrefix + "1.json", csafOf(t, "iOS", "26.7.3", "CVE-2026-0001")}), "advisory 1: its title"},
+		"two versions":         {fetchedFrom(releasesPage, part{csafPrefix + "1.json", two}), "advisory 1: it names 2 product versions"},
+		"disagreeing versions": {fetchedFrom(releasesPage, part{csafPrefix + "1.json", strings.Replace(sequoia, `"name":"15.8.3"`, `"name":"15.8.2"`, 1)}), "its title names 15.8.3 and its product version 15.8.2"},
+		"no CVE fixed in it":   {fetchedFrom(releasesPage, part{csafPrefix + "1.json", csafOf(t, "macOS Sequoia", "15.8.3")}), "names no CVE fixed in its release"},
+		"not CSAF":             {fetchedFrom(releasesPage, part{csafPrefix + "1.json", "<html>"}), "advisory 1: not an advisory as CSAF"},
+		"a page of no release": {fetchedFrom(releasesPage, part{advisoryPrefix + "1", pageOf("iOS 26.7.3", "November 9, 2026", "", "CVE-2026-0001")}), "advisory 1: its page has no heading naming a release of macOS"},
+		"a page of two releases": {fetchedFrom(releasesPage, part{advisoryPrefix + "1", strings.Replace(pageOf("macOS Sequoia 15.7.4", "November 9, 2026", "", "CVE-2026-0001"), "</h2>\n", "</h2>\n<h2>macOS Sonoma 14.7.8</h2>", 1)}),
+			"advisory 1: its page has 2 headings naming a release of macOS, where an advisory's has one"},
 		"a page with no date":   {fetchedFrom(releasesPage, part{advisoryPrefix + "1", strings.Replace(pageOf("macOS Sequoia 15.7.4", "November 9, 2026", "", "CVE-2026-0001"), "Released", "Out", 1)}), "states no date of release"},
 		"a page revised before": {fetchedFrom(releasesPage, part{advisoryPrefix + "1", pageOf("macOS Sequoia 15.7.4", "November 9, 2026", "October 01, 2026", "CVE-2026-0001")}), "is not a date after its release"},
 		"a page with no CVE":    {fetchedFrom(releasesPage, part{advisoryPrefix + "1", pageOf("macOS Sequoia 15.7.4", "November 9, 2026", "")}), "its page names no CVE"},
@@ -360,6 +385,29 @@ func TestKeepRefusesWhatIsNotAnAdvisory(t *testing.T) {
 	}
 	if err := (MacOS{}).Keep(advisories(t), &osfingerprint.OSInfo{OS: osfingerprint.OSLinux}, io.Discard); err == nil {
 		t.Error("data was kept for a Linux host")
+	}
+}
+
+// A page is read by the one heading that names its release, whatever its
+// title: Apple serves pages whose title is empty, and whose title runs the
+// release's words together.
+func TestAPageIsReadByItsReleaseHeading(t *testing.T) {
+	page := pageOf("macOS Sonoma 14.7.8", "August 20, 2025", "", "CVE-2026-0001")
+	const title = titlePrefix + "macOS Sonoma 14.7.8</h1>"
+	for name, served := range map[string]string{
+		"as titled":                page,
+		"an empty title":           strings.Replace(page, title, "</h1>", 1),
+		"a title run together":     strings.Replace(page, title, titlePrefix+"macOSSonoma14.7.8</h1>", 1),
+		"a title of another":       strings.Replace(page, title, titlePrefix+"macOS Sequoia 15.6.1</h1>", 1),
+		"space around the heading": strings.Replace(page, ">macOS Sonoma 14.7.8</h2>", ">\n  macOS Sonoma 14.7.8 </h2>", 1),
+	} {
+		if !strings.Contains(served, "<h2") || (name != "as titled" && served == page) {
+			t.Fatalf("%s: the page was not changed", name)
+		}
+		a, err := readPage([]byte(served))
+		if err != nil || a.version != "14.7.8" || !slices.Equal(a.cves, []string{"CVE-2026-0001"}) {
+			t.Errorf("%s: read %+v, %v", name, a, err)
+		}
 	}
 }
 
@@ -389,8 +437,9 @@ func nvdCVE(id string, products map[string][]string) map[string]any {
 		data = append(data, map[string]any{"vendor": "Apple", "product": name, "versions": versions})
 	}
 	return map[string]any{"id": id, "published": "2026-11-09T19:15:46.153", "lastModified": "2026-11-12T02:00:01.5",
-		"metrics":  map[string]any{"cvssMetricV31": []any{map[string]any{"cvssData": map[string]any{"vectorString": "CVSS:3.1/AV:N"}}}},
-		"affected": []any{map[string]any{"source": "product-security@apple.com", "affectedData": data}}}
+		"descriptions": []any{map[string]string{"lang": "es", "value": "Un fallo."}, map[string]string{"lang": "en", "value": "NVD's words\n of " + id}},
+		"metrics":      map[string]any{"cvssMetricV31": []any{map[string]any{"cvssData": map[string]any{"vectorString": "CVSS:3.1/AV:N"}}}},
+		"affected":     []any{map[string]any{"source": "product-security@apple.com", "affectedData": data}}}
 }
 
 // NVD's CVEs Apple assigned are kept as the advisories are: each whose
@@ -452,7 +501,8 @@ func TestCheckRefusesWhatWasNotKept(t *testing.T) {
 		data []byte
 		says string
 	}{
-		"another form":    {write(header{Format: 2, From: fromAdvisories, Records: 1}, good), "kept in form 2"},
+		"another form":    {write(header{Format: 1, From: fromAdvisories, Records: 1}, good), "kept in form 1, where this version of owatch reads 2"},
+		"undescribed < 0": {write(header{Format: keptFormat, From: fromAdvisories, Records: 1, Undescribed: -1}, good), "counts no vulnerability"},
 		"another place":   {write(header{Format: keptFormat, From: "elsewhere", Records: 1}, good), "neither its advisories nor NVD"},
 		"no record":       {write(header{Format: keptFormat, From: fromNVD}), "counts no vulnerability"},
 		"a bad version":   {write(head, badVersion), "its fixed version"},
@@ -463,6 +513,174 @@ func TestCheckRefusesWhatWasNotKept(t *testing.T) {
 		"not kept":        {[]byte("CVE-2026-0001"), "not Apple's data kept"},
 	} {
 		if _, err := (MacOS{}).Check(bytes.NewReader(tt.data), macAt("15.8.3")); err == nil || !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: gave %v, want a refusal saying %q", name, err, tt.says)
+		}
+	}
+}
+
+// describedFor is what the records of kept for host state of each
+// vulnerability, by its CVE, with the advisory each names, and the data's
+// note.
+func describedFor(t *testing.T, kept []byte, host *osfingerprint.OSInfo) (map[string][]vulnrecord.Text, map[string]string, string) {
+	t.Helper()
+	described, advisory := map[string][]vulnrecord.Text{}, map[string]string{}
+	facts, err := (MacOS{}).Records(bytes.NewReader(kept), host, func(r vulnrecord.Record) error {
+		if r.Description != (vulnrecord.Text{}) || len(r.Described) > 1 {
+			t.Errorf("%s is described as %+v and %+v", r.ID, r.Description, r.Described)
+		}
+		described[r.ID], advisory[r.ID] = r.Described[r.ID], r.Advisory
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return described, advisory, facts.Note
+}
+
+// A vulnerability is described by the impact the advisory of the release
+// that fixes it for the host states, read as CSAF or as its page, so a host
+// of another major release reads its own advisory's words. A page's impact
+// is folded, with its entities read as characters, and one stated of a CVE
+// twice is kept once.
+func TestAVulnerabilityIsDescribedByItsAdvisorysImpact(t *testing.T) {
+	kept := keep(t, advisories(t), macAt("15.0"))
+	page := func(cve string) []vulnrecord.Text {
+		return []vulnrecord.Text{{Text: "A process may be able to read " + cve + "\u2019s memory"}}
+	}
+	got, advisory, note := describedFor(t, kept, macAt("15.0"))
+	want := map[string][]vulnrecord.Text{
+		"CVE-2026-0001": page("CVE-2026-0001"),
+		"CVE-2026-0002": {{Text: "Impact of CVE-2026-0002 in 15.8.3"}},
+		"CVE-2026-0003": page("CVE-2026-0003"),
+	}
+	if !reflect.DeepEqual(got, want) || advisory["CVE-2026-0001"] != advisoryPrefix+"126349" || strings.Contains(note, "description") {
+		t.Errorf("macOS 15 reads %+v at %q, noted %q; want %+v", got, advisory, note, want)
+	}
+	got, advisory, _ = describedFor(t, kept, macAt("26.0"))
+	want = map[string][]vulnrecord.Text{"CVE-2026-0001": {{Text: "Impact of CVE-2026-0001 in 26.7.3"}}, "CVE-2026-0004": {{Text: "Impact of CVE-2026-0004 in 26.7.3"}}}
+	if !reflect.DeepEqual(got, want) || advisory["CVE-2026-0001"] != advisoryPrefix+"149719" {
+		t.Errorf("macOS 26 reads %+v at %q, want %+v", got, advisory, want)
+	}
+	var text strings.Builder
+	judged, _ := MacOS{}.Systems(macAt("15.0"))
+	m, err := vulnmatch.New(softwarelist.ManagerMacOS, MacOS{}.Combining(), nil, judged, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (MacOS{}).Records(bytes.NewReader(kept), macAt("15.0"), m.Add); err != nil {
+		t.Fatal(err)
+	}
+	if err := vulnmatch.WriteText(&text, m.Result()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "\n      Impact of CVE-2026-0002 in 15.8.3\n") {
+		t.Errorf("a match does not show the impact:\n%s", text.String())
+	}
+}
+
+// Of one advisory: a CVE stated twice with two impacts has both, in the
+// page's order; one whose fix states no impact has none and is not counted,
+// whatever the fix before it stated; one whose impact holds a character a
+// terminal would act on has none, and the note counts it once, however many
+// advisories state it so; and a long impact is cut at a word.
+func TestImpactsOfAPage(t *testing.T) {
+	fix := func(impact, cve string) string {
+		stated := `<p class="gb-paragraph">Impact: ` + impact + `</p>`
+		if impact == "" {
+			stated = ""
+		}
+		return `<h3 class="gb-header">Kernel</h3><p class="gb-paragraph">Available for: macOS Sequoia</p>` + stated +
+			`<p class="gb-paragraph">Description: A test.</p><p class="gb-paragraph">` + cve + `: A Researcher</p>`
+	}
+	const word = "impact "
+	body := fix("An app may be able to elevate privileges", "CVE-2026-0001") + fix("A user may be able to elevate privileges", "CVE-2026-0001") +
+		fix("", "CVE-2026-0002") + fix("An app may\u009b2J", "CVE-2026-0003") + fix(strings.Repeat(word, dataset.MaxText/len(word)+2), "CVE-2026-0004") +
+		fix("An app may be able to elevate privileges", "CVE-2026-0005") + `<p class="gb-paragraph">CVE-2026-0006: Another Researcher</p>`
+	served := func(version string) string {
+		return strings.Replace(pageOf("macOS Sequoia "+version, "November 9, 2026", ""), "</body>", body+"</body>", 1)
+	}
+	kept := keep(t, fetchedFrom(releasesPage, part{advisoryPrefix + "1", served("15.8.3")}, part{advisoryPrefix + "2", served("15.8.4")}), macAt("15.0"))
+	got, _, note := describedFor(t, kept, macAt("15.0"))
+	app := vulnrecord.Text{Text: "An app may be able to elevate privileges"}
+	want := map[string][]vulnrecord.Text{
+		"CVE-2026-0001": {app, {Text: "A user may be able to elevate privileges"}},
+		"CVE-2026-0002": nil,
+		"CVE-2026-0003": nil,
+		"CVE-2026-0004": {{Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxText+1)/len(word)), " "), Cut: true}},
+		"CVE-2026-0005": {app},
+		"CVE-2026-0006": {app},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the impacts are %+v, want %+v", got, want)
+	}
+	if !strings.HasSuffix(note, "; "+dataset.Undescribed(1).Note()) {
+		t.Errorf("the note is %q", note)
+	}
+}
+
+// From NVD, a vulnerability is described by NVD's description in English,
+// folded, read at the CVE's page at NVD, whichever release fixes it for the
+// host; one whose description cannot be kept is kept without it and counted,
+// and a CVE that is not kept is not counted.
+func TestNVDsCVEsAreDescribedByNVD(t *testing.T) {
+	acts := nvdCVE("CVE-2026-0002", map[string][]string{"macOS": {"15.8.3"}})
+	acts["descriptions"] = []any{map[string]string{"lang": "en", "value": "A flaw\u009b2J"}}
+	other := nvdCVE("CVE-2026-0003", map[string][]string{"iOS and iPadOS": {"26.7.3"}})
+	other["descriptions"] = acts["descriptions"]
+	kept := keep(t, fetchedFrom(nvdPlace().URL, part{nvdPlace().URL, nvdAnswer(t, 3,
+		nvdCVE("CVE-2026-0001", map[string][]string{"macOS": {"15.8.3", "26.7.3"}}), acts, other)}), macAt("15.0"))
+	for _, version := range []string{"15.0", "26.0"} {
+		got, _, note := describedFor(t, kept, macAt(version))
+		if want := []vulnrecord.Text{{Text: "NVD's words of CVE-2026-0001", Address: "https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}}; !reflect.DeepEqual(got["CVE-2026-0001"], want) {
+			t.Errorf("macOS %s reads %+v, want %+v", version, got["CVE-2026-0001"], want)
+		}
+		if got["CVE-2026-0002"] != nil || !strings.HasSuffix(note, "; "+dataset.Undescribed(1).Note()) {
+			t.Errorf("macOS %s reads %+v of the CVE whose description acts, noted %q", version, got["CVE-2026-0002"], note)
+		}
+	}
+	if o := (MacOS{}).Origin(macAt("15.0")); o.License != "No license stated for the data; owatch keeps facts of each vulnerability and the impact its advisory states" ||
+		o.Elsewhere[0].License != "No license stated for the data; owatch keeps facts of each vulnerability and its description" {
+		t.Errorf("the licenses are %q and %q", o.License, o.Elsewhere[0].License)
+	}
+}
+
+// What a fix states of its vulnerability is refused on reading back unless
+// it is text as Keep keeps it: read at the fix's own advisory when kept from
+// the advisories, and at the CVE's page at NVD when kept from NVD.
+func TestCheckRefusesDescriptionsNotKept(t *testing.T) {
+	const page = "https://nvd.nist.gov/vuln/detail/CVE-2026-0001"
+	check := func(from string, d vulnrecord.Text) error {
+		k := kept{ID: "CVE-2026-0001", Published: "2026-11-09T00:00:00Z", Modified: "2026-11-09T00:00:00Z",
+			Fixes: []fix{{Version: "15.8.3", Described: []vulnrecord.Text{d}}}}
+		var b bytes.Buffer
+		if err := dataset.WriteKept(&b, header{Format: keptFormat, From: from, Records: 1}, []kept{k}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := (MacOS{}).Check(bytes.NewReader(b.Bytes()), macAt("15.8.3"))
+		return err
+	}
+	if err := check(fromAdvisories, vulnrecord.Text{Text: "An impact", Cut: true}); err != nil {
+		t.Errorf("an impact as kept is refused: %v", err)
+	}
+	if err := check(fromNVD, vulnrecord.Text{Text: "A description", Address: page}); err != nil {
+		t.Errorf("NVD's description as kept is refused: %v", err)
+	}
+	for name, tt := range map[string]struct {
+		from string
+		d    vulnrecord.Text
+		says string
+	}{
+		"an impact read at NVD":          {fromAdvisories, vulnrecord.Text{Text: "An impact", Address: page}, "is said to be read somewhere but its record's page"},
+		"an impact that acts":            {fromAdvisories, vulnrecord.Text{Text: "An\x1b[2J impact"}, "its description holds a control character"},
+		"an impact of no text":           {fromAdvisories, vulnrecord.Text{}, "its description holds no text"},
+		"an impact too long":             {fromAdvisories, vulnrecord.Text{Text: strings.Repeat("a", dataset.MaxText+1)}, "its description is longer than"},
+		"NVD's read nowhere":             {fromNVD, vulnrecord.Text{Text: "A description"}, "which is not its page"},
+		"NVD's read at another's page":   {fromNVD, vulnrecord.Text{Text: "A description", Address: "https://nvd.nist.gov/vuln/detail/CVE-2026-0002"}, "which is not its page"},
+		"NVD's of no text":               {fromNVD, vulnrecord.Text{Address: page}, "its description holds no text"},
+		"NVD's that acts":                {fromNVD, vulnrecord.Text{Text: "A\x1b[2J description", Address: page}, "its description holds a control character"},
+		"NVD's said cut to nothing kept": {fromNVD, vulnrecord.Text{Cut: true, Address: page}, "its description holds no text"},
+	} {
+		if err := check(tt.from, tt.d); err == nil || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: gave %v, want a refusal saying %q", name, err, tt.says)
 		}
 	}

@@ -4,8 +4,12 @@ package dataset
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // MaxText bounds a string a dataset keeps from its source: an identifier, a
@@ -29,8 +33,9 @@ func CheckText(what, value string) error {
 }
 
 // Printable is text a refusal quotes from a source, each control character
-// shown as a question mark and the text cut at MaxText, so a refusal of
-// untrusted data cannot act on the terminal that shows it.
+// shown as a question mark and the text cut at the last character within
+// MaxText, so a refusal of untrusted data cannot act on the terminal that
+// shows it.
 func Printable(text string) string {
 	text = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -38,8 +43,116 @@ func Printable(text string) string {
 		}
 		return r
 	}, text)
-	if len(text) > MaxText {
-		text = text[:MaxText] + "..."
+	if kept, long := cutText(text); long {
+		return kept + "..."
 	}
 	return text
+}
+
+// Undescribed counts the records a dataset keeps without the prose their
+// source states of them, as it keeps a source's records. Prose decides
+// nothing of a match, so prose that cannot be kept costs a record its
+// description and never a release its records, and the dataset's note says
+// how many were kept without one.
+type Undescribed int
+
+// Keep is a source's prose as a dataset keeps it: each run of white space one
+// space, none at either end, and a text longer than MaxText ended at the last
+// word that fits, which cut reports, so prose is never left out for its
+// length. Prose that then holds a character a terminal would act on is not
+// kept, and is counted.
+func (u *Undescribed) Keep(text string) (kept string, cut bool) {
+	kept, cut = abridged(text)
+	if CheckAbridged("prose", kept, cut) != nil {
+		*u++
+		return "", false
+	}
+	return kept, cut
+}
+
+// Note is what a dataset's note says of the records u counts, or nothing
+// when it counts none.
+func (u Undescribed) Note() string {
+	switch u {
+	case 0:
+		return ""
+	case 1:
+		return "1 record is kept without its description, which holds a character a terminal would act on"
+	}
+	return fmt.Sprintf("%d records are kept without their descriptions, each of which holds a character a terminal would act on", int(u))
+}
+
+// abridged is text with each run of white space one space and none at either
+// end, ended at the last word that fits where it is longer than MaxText,
+// which cut reports.
+func abridged(text string) (kept string, cut bool) {
+	folded := strings.Join(strings.Fields(text), " ")
+	kept, long := cutText(folded)
+	if !long {
+		return folded, false
+	}
+	if folded[len(kept)] != ' ' {
+		if end := strings.LastIndexByte(kept, ' '); end > 0 {
+			kept = kept[:end]
+		}
+	}
+	return kept, true
+}
+
+// CheckAbridged refuses prose a dataset kept, named as what, that CheckText
+// refuses or that is said to be cut and holds nothing. Prose that holds
+// nothing and is not cut is a source that stated none, and is not refused.
+// Every dataset that keeps what Undescribed.Keep returns judges it by
+// CheckAbridged when it reads it back, where it is the dataset's own writing
+// and a text Keep would not have kept means the data was changed.
+func CheckAbridged(what, kept string, cut bool) error {
+	switch {
+	case kept != "":
+		return CheckText(what, kept)
+	case cut:
+		return fmt.Errorf("%s is said to be cut and holds no text", what)
+	}
+	return nil
+}
+
+// CheckOwnPage refuses a description a dataset kept, named as what, that
+// CheckAbridged refuses or that is said to be read at an address of its own.
+// A dataset whose records state what they state on their own page keeps no
+// such address, and judges each description it reads back by CheckOwnPage.
+func CheckOwnPage(what string, kept vulnrecord.Text) error {
+	if kept.Address != "" {
+		return fmt.Errorf("%s is said to be read somewhere but its record's page", what)
+	}
+	return CheckAbridged(what, kept.Text, kept.Cut)
+}
+
+// CheckReadAt refuses a description a dataset kept, named as what, that
+// CheckAbridged refuses, or that is not said to be read at one of pages. A
+// dataset whose records are described on a page that is not their advisory
+// keeps that page's address, and judges each description it reads back by
+// CheckReadAt. One that holds nothing is read nowhere.
+func CheckReadAt(what string, kept vulnrecord.Text, pages ...string) error {
+	if err := CheckAbridged(what, kept.Text, kept.Cut); err != nil {
+		return err
+	}
+	switch {
+	case kept.Text == "" && kept.Address != "":
+		return fmt.Errorf("%s holds no text and is said to be read at %q", what, Printable(kept.Address))
+	case kept.Text != "" && !slices.Contains(pages, kept.Address):
+		return fmt.Errorf("%s is said to be read at %q, which is not its page", what, Printable(kept.Address))
+	}
+	return nil
+}
+
+// cutText is text held to MaxText bytes, ended at a character's boundary, and
+// whether any of it was left off.
+func cutText(text string) (string, bool) {
+	if len(text) <= MaxText {
+		return text, false
+	}
+	end := MaxText
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end], true
 }

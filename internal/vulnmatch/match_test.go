@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
@@ -1778,7 +1780,7 @@ func TestMatchSystemOfAnotherOrder(t *testing.T) {
 	held := record("CVE-2026-1", []string{"CVE-2026-1"}, "unit", events("introduced", vulnrecord.First, "fixed", "1.2"))
 	passed := record("PASSED-1", []string{"CVE-2026-1"}, "unit", events("introduced", vulnrecord.First, "fixed", "1.2_alpha1"))
 	sooner := record("SOONER-1", []string{"CVE-2026-1"}, "unit", events("introduced", vulnrecord.First, "fixed", "1.2_rc2"))
-	from := m.From(softwarelist.ManagerAPK, vulnrecord.AnyRange)
+	from := m.From("other", softwarelist.ManagerAPK, vulnrecord.AnyRange)
 	alone := record("CVE-2026-2", []string{"CVE-2026-2"}, "unit", events("introduced", vulnrecord.First, "fixed", "1.2"))
 	for _, r := range []vulnrecord.Record{held, passed, sooner, alone} {
 		if err := from(r); err != nil {
@@ -1871,5 +1873,191 @@ func TestFixUpstreamText(t *testing.T) {
 	carried := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "rpm"}}, record("CVE-2026-73", []string{"CVE-2026-73"}, "openssl", events("introduced", "0", "fixed", "1.3-1")))
 	if asJSON, err := json.Marshal(carried); err != nil || strings.Contains(string(asJSON), "upstream") {
 		t.Errorf("a match with no fix upstream encodes one: %s, %v", asJSON, err)
+	}
+}
+
+// said is a record that names cves in curl below 2.0-1, with the address of
+// its advisory and the text it states.
+func said(id, advisory, text string, cut bool, cves ...string) vulnrecord.Record {
+	r := record(id, cves, "curl", events("introduced", vulnrecord.First, "fixed", "2.0-1"))
+	r.Advisory, r.Description = advisory, vulnrecord.Text{Text: text, Cut: cut}
+	return r
+}
+
+// describedIn is the descriptions v holds of each vulnerability, by its
+// identifier: each one's text, whether it was cut, its records, and its
+// address.
+func describedIn(v View) map[string][]string {
+	out := map[string][]string{}
+	for _, m := range v.InOrder() {
+		out[m.Vulnerability.ID] = []string{}
+		for _, d := range m.Vulnerability.Descriptions {
+			cut := ""
+			if d.Cut {
+				cut = " (cut)"
+			}
+			out[m.Vulnerability.ID] = append(out[m.Vulnerability.ID], d.Text+cut+" by "+strings.Join(d.Records, ",")+" at "+d.Address)
+		}
+	}
+	return out
+}
+
+// A vulnerability holds each text its records state of it once: records that
+// state one text are named together, with the address of the first that
+// gives one, a text's own before its record's advisory, and records that
+// state different texts, or one text whole and cut, are each held with their
+// own. A record that states a text of each
+// vulnerability it names gives each its own, and its text of itself to any
+// other, and one that states several of a vulnerability gives it each; a
+// record that names a package twice is named once; and records that state
+// nothing give no description.
+func TestDescriptions(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "curl", Version: "1.0-1", Manager: softwarelist.ManagerDpkg}}
+	each := said("UPDATE-1", "https://updates.example/1", "curl-2.0-1", false, "CVE-2026-1", "CVE-2026-2")
+	each.Described = map[string][]vulnrecord.Text{"CVE-2026-1": {{Text: "curl: a heap overflow", Cut: true}}}
+	several := said("UPDATE-2", "https://updates.example/2", "", false, "CVE-2026-1")
+	several.Described = map[string][]vulnrecord.Text{"CVE-2026-1": {{Text: "curl: a heap overflow"}, {Text: "libcurl: a heap overflow"}}}
+	paged := said("PAGED-1", "https://notices.example/1", "a heap overflow", false, "CVE-2026-1")
+	paged.Description.Address = "https://pages.example/CVE-2026-1"
+	twice := said("TWICE-1", "", "named twice", false, "CVE-2026-1")
+	twice.Affected = append(twice.Affected, twice.Affected[0])
+	for name, c := range map[string]struct {
+		records []vulnrecord.Record
+		want    map[string][]string
+	}{
+		"no text": {[]vulnrecord.Record{said("A-1", "https://a.example/1", "", false, "CVE-2026-1")},
+			map[string][]string{"CVE-2026-1": {}}},
+		"one text of two records": {[]vulnrecord.Record{said("A-1", "", "a heap overflow", false, "CVE-2026-1"), said("B-1", "https://b.example/1", "a heap overflow", false, "CVE-2026-1"), said("C-1", "https://c.example/1", "a heap overflow", false, "CVE-2026-1")},
+			map[string][]string{"CVE-2026-1": {"a heap overflow by A-1,B-1,C-1 at https://b.example/1"}}},
+		"two texts": {[]vulnrecord.Record{said("A-1", "", "a heap overflow", false, "CVE-2026-1"), said("B-1", "https://b.example/1", "curl - security update", false, "CVE-2026-1")},
+			map[string][]string{"CVE-2026-1": {"a heap overflow by A-1 at ", "curl - security update by B-1 at https://b.example/1"}}},
+		"one text, whole and cut": {[]vulnrecord.Record{said("A-1", "", "a heap overflow", false, "CVE-2026-1"), said("B-1", "", "a heap overflow", true, "CVE-2026-1")},
+			map[string][]string{"CVE-2026-1": {"a heap overflow by A-1 at ", "a heap overflow (cut) by B-1 at "}}},
+		"a text of each vulnerability": {[]vulnrecord.Record{each},
+			map[string][]string{"CVE-2026-1": {"curl: a heap overflow (cut) by UPDATE-1 at https://updates.example/1"}, "CVE-2026-2": {"curl-2.0-1 by UPDATE-1 at https://updates.example/1"}}},
+		"several texts of one vulnerability": {[]vulnrecord.Record{several, said("A-1", "", "libcurl: a heap overflow", false, "CVE-2026-1")},
+			map[string][]string{"CVE-2026-1": {"curl: a heap overflow by UPDATE-2 at https://updates.example/2", "libcurl: a heap overflow by UPDATE-2,A-1 at https://updates.example/2"}}},
+		"a text read at its own address": {[]vulnrecord.Record{paged, said("B-1", "https://b.example/1", "a heap overflow", false, "CVE-2026-1")},
+			map[string][]string{"CVE-2026-1": {"a heap overflow by PAGED-1,B-1 at https://pages.example/CVE-2026-1"}}},
+		"a package named twice": {[]vulnrecord.Record{twice},
+			map[string][]string{"CVE-2026-1": {"named twice by TWICE-1 at "}}},
+	} {
+		if got := describedIn(matched(t, softwarelist.ManagerDpkg, entries, c.records...)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: described %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A view states the data it was matched against, and a description none of
+// whose records gives an address is given the address their own dataset was
+// fetched from, the match's or another's, where one whose record gives an
+// address keeps it. A report writes a description under the keys every
+// report has, and none for a vulnerability that has none.
+func TestReadFrom(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "curl", Version: "1.0-1", Manager: softwarelist.ManagerDpkg}}
+	m, err := New(softwarelist.ManagerDpkg, vulnrecord.FixClears, entries, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []vulnrecord.Record{said("A-1", "", "a heap overflow", true, "CVE-2026-1"), said("B-1", "https://b.example/1", "curl - security update", false, "CVE-2026-1"), said("D-1", "", "", false, "CVE-2026-3")} {
+		if err := m.Add(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.From("tracking", softwarelist.ManagerDpkg, vulnrecord.FixClears)(said("bug-1", "", "curl: an overflow", false, "CVE-2026-1")); err != nil {
+		t.Fatal(err)
+	}
+	v := m.Result()
+	use := dataset.Use{Provenance: dataset.Provenance{ID: "records", Source: "https://data.example/records"}}
+	also := []dataset.Use{{Provenance: dataset.Provenance{ID: "tracking", Source: "https://data.example/tracking"}}, {Provenance: dataset.Provenance{ID: "other"}, NotDone: "other is not held"}}
+	v.ReadFrom(use, also)
+	if v.Use != use || !slices.Equal(v.Also, also) {
+		t.Errorf("the view states %+v and %+v", v.Use, v.Also)
+	}
+	want := map[string][]string{"CVE-2026-3": {}, "CVE-2026-1": {
+		"a heap overflow (cut) by A-1 at https://data.example/records",
+		"curl - security update by B-1 at https://b.example/1",
+		"curl: an overflow by bug-1 at https://data.example/tracking"}}
+	if got := describedIn(v); !reflect.DeepEqual(got, want) {
+		t.Errorf("described %q, want %q", got, want)
+	}
+
+	found := v.Packages[0].Vulnerabilities
+	if len(found) != 2 || found[0].ID != "CVE-2026-1" {
+		t.Fatalf("the vulnerabilities are %+v", found)
+	}
+	const keys = `"descriptions":[{"text":"a heap overflow","cut":true,"records":["A-1"],"address":"https://data.example/records"},{"text":"curl - security update","records":["B-1"],"address":"https://b.example/1"},`
+	if data, err := json.Marshal(found[0]); err != nil || !strings.Contains(string(data), keys) {
+		t.Errorf("the JSON report writes %s, %v; want %s", data, err, keys)
+	}
+	const yamlKeys = "descriptions:\n    - text: a heap overflow\n      cut: true\n      records:\n        - A-1\n      address: https://data.example/records\n    - text: curl - security update\n      records:\n        - B-1\n      address: https://b.example/1\n"
+	if data, err := yaml.Marshal(found[0]); err != nil || !strings.Contains(string(data), yamlKeys) {
+		t.Errorf("the YAML report writes %s, %v; want %s", data, err, yamlKeys)
+	}
+	for _, marshal := range []func(any) ([]byte, error){json.Marshal, yaml.Marshal} {
+		if data, err := marshal(found[1]); err != nil || strings.Contains(string(data), "descriptions") {
+			t.Errorf("a vulnerability no record describes is written %s, %v", data, err)
+		}
+	}
+}
+
+// The text report writes, under each vulnerability it lists, what its records
+// state of it: one description alone, several each led by the records that
+// state it, several the same records state with no lead, and a cut one
+// saying that it was cut and where the whole text is,
+// in the lists of the known exploited, of those with a fix available, and of
+// those a status lists. A text that holds a character a terminal would act
+// on is written quoted, a vulnerability no record describes has no such
+// line, and one the report counts and does not list has its description in
+// no line.
+func TestWriteTextDescribes(t *testing.T) {
+	fixable := func(id string, records []string, descriptions ...Description) Vulnerability {
+		return Vulnerability{ID: id, Status: StatusFixAvailable, Fixed: "2.0-1", Records: records, Descriptions: descriptions}
+	}
+	exploited := fixable("CVE-2026-4", []string{"F-1"}, Description{Text: "a stack overflow", Cut: true, Records: []string{"F-1"}})
+	exploited.KnownExploited = &kev.Entry{Added: "2026-11-21", Ransomware: "Unknown"}
+	kevUse := dataset.Use{Provenance: dataset.Provenance{ID: "kev", Version: "2026.11.21", DataDate: "2026-11-21", State: dataset.StateCurrent}}
+	v := View{KnownExploited: &kevUse, Installed: 1, Packages: []PackageMatches{{Package: "curl", Installed: "1.0-1", Vulnerabilities: []Vulnerability{
+		fixable("CVE-2026-1", []string{"A-1", "B-1", "C-1"},
+			Description{Text: "a heap overflow", Cut: true, Records: []string{"A-1"}, Address: "https://a.example/1"},
+			Description{Text: "curl - security update", Records: []string{"B-1", "C-1"}, Address: "https://b.example/1"}),
+		fixable("CVE-2026-2", []string{"D-1"}, Description{Text: "curl: an overflow", Records: []string{"D-1"}, Address: "https://d.example/1"}),
+		fixable("CVE-2026-3", []string{"E-1"}),
+		fixable("CVE-2026-8", []string{"H-1"},
+			Description{Text: "curl: an underflow", Records: []string{"H-1"}},
+			Description{Text: "libcurl: an underflow", Records: []string{"H-1"}}),
+		exploited,
+		{ID: "CVE-2026-5", Status: StatusTracked, Records: []string{"bug-1"}, Descriptions: []Description{{Text: "curl: tracked", Records: []string{"bug-1"}}}},
+		{ID: "CVE-2026-6", Status: StatusUnversioned, Records: []string{"KB1"}, Descriptions: []Description{{Text: "curl: no build\x1b[2J", Records: []string{"KB1"}}}},
+		{ID: "CVE-2026-7", Status: StatusUnfixed, Records: []string{"G-1"}, Descriptions: []Description{{Text: "never listed", Records: []string{"G-1"}}}},
+	}}}}
+	v.count()
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"  -           CVE-2026-4           curl 1.0-1, fixed in 2.0-1; named by F-1; added 2026-11-21, ransomware use Unknown\n" +
+			"      a stack overflow ... (cut)\n",
+		"\nFix available:\n" +
+			"  -           CVE-2026-1           curl 1.0-1, fixed in 2.0-1; named by A-1, B-1, C-1\n" +
+			"      A-1: a heap overflow ... (cut; full text at https://a.example/1)\n" +
+			"      B-1, C-1: curl - security update\n" +
+			"  -           CVE-2026-2           curl 1.0-1, fixed in 2.0-1; named by D-1\n" +
+			"      curl: an overflow\n" +
+			"  -           CVE-2026-3           curl 1.0-1, fixed in 2.0-1; named by E-1\n" +
+			"  -           CVE-2026-8           curl 1.0-1, fixed in 2.0-1; named by H-1\n" +
+			"      curl: an underflow\n" +
+			"      libcurl: an underflow\n" +
+			"\n",
+		"  CVE-2026-5           curl 1.0-1, bug-1\n      curl: tracked\n",
+		"  CVE-2026-6           curl 1.0-1, KB1\n      \"curl: no build\\x1b[2J\"\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the report lacks\n%s\nin\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(b.String(), "never listed") {
+		t.Errorf("the report describes a vulnerability it does not list:\n%s", b.String())
 	}
 }

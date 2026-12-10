@@ -35,6 +35,26 @@ type (
 		// them; an OSV record's references beyond its first advisory are
 		// such advisories, which OSV's reading does not keep today.
 		References []Reference
+
+		// Description is what the record's source states of it, empty for
+		// a source that states nothing, and Described what it states of
+		// each vulnerability it names, by that vulnerability, where it
+		// states them of each, as a Fedora update's references do, each
+		// text once. A vulnerability Described names has those texts, and
+		// any other the record's.
+		Description Text
+		Described   map[string][]Text
+	}
+
+	// Text is what a source states of a vulnerability, or of the advisory
+	// that names it, as its dataset keeps it, whether it was cut to be
+	// kept, and where its record lists that it is read, empty where that
+	// is the record's advisory. Its keys are those a dataset keeps it
+	// with.
+	Text struct {
+		Text    string `json:"text"`
+		Cut     bool   `json:"cut,omitempty"`
+		Address string `json:"address,omitempty"`
 	}
 
 	// Reference is an advisory a record refers to: the name its publisher

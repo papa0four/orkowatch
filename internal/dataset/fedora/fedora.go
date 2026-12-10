@@ -89,6 +89,11 @@ var (
 	// dataset.ValidCVE then judges.
 	cvePattern = regexp.MustCompile(`CVE-[0-9]{4}-[0-9]+`)
 
+	// trackerPattern is what ends the title of a bug that tracks a
+	// vulnerability in one branch: the branch, which says nothing of the
+	// vulnerability, and by which alone the bugs of one differ.
+	trackerPattern = regexp.MustCompile(` ?\[(fedora|epel)-[a-z0-9.]+\]$`)
+
 	// epochPattern is an epoch as a package element states it.
 	epochPattern = regexp.MustCompile(`^[0-9]{1,10}$`)
 )
@@ -98,7 +103,8 @@ type (
 	Updates struct{}
 
 	// update is one update element: its type, identifier, dates, release,
-	// severity, references, and packages. Its description is not kept.
+	// severity, references, and packages. Its description, which is of the
+	// update and not of what it fixes, is not read.
 	update struct {
 		Type       string      `xml:"type,attr"`
 		ID         string      `xml:"id"`
@@ -116,7 +122,7 @@ type (
 	}
 
 	// reference is one reference of an update, whose title names the CVEs
-	// of a bug it closes.
+	// of a bug it closes and says what they are.
 	reference struct {
 		Title string `xml:"title,attr"`
 	}
@@ -335,8 +341,8 @@ func (u Updates) Records(data io.Reader, host *osfingerprint.OSInfo, each func(v
 // kept refuses any other update; a read of the file Fedora serves passes
 // them over, and gives keep each security update of the release as raw, the
 // bytes of the file that hold it. newest is the latest time the updates read
-// give, published the latest time one of them was issued, and given how many
-// were read.
+// give, published the latest time one of them was issued, given how many
+// were read, and left how many of them are read without a description.
 type reader struct {
 	dec       *xml.Decoder
 	release   string
@@ -347,6 +353,7 @@ type reader struct {
 	newest    time.Time
 	published time.Time
 	given     int
+	left      dataset.Undescribed
 	stopped   error
 }
 
@@ -400,7 +407,7 @@ func (r *reader) update(start xml.StartElement, from int64) error {
 	if !r.kept && (u.Release != r.release || u.Type != "security") {
 		return nil
 	}
-	rec, issued, dated, err := u.record(r.release)
+	rec, issued, dated, err := u.record(r.release, &r.left)
 	if err != nil {
 		return fmt.Errorf("update %s: %w", dataset.Printable(u.ID), err)
 	}
@@ -420,7 +427,7 @@ func (r *reader) update(start xml.StartElement, from int64) error {
 
 // finish reads past the root's end to the end of the file and gives what the
 // release's updates say of the data: the latest time they give, the latest
-// one was issued, and the release.
+// one was issued, the release, and how many are read without a description.
 func (r *reader) finish() (dataset.Facts, error) {
 	if err := xmldoc.End(r.dec); err != nil {
 		return dataset.Facts{}, err
@@ -428,16 +435,18 @@ func (r *reader) finish() (dataset.Facts, error) {
 	if r.given == 0 {
 		return dataset.Facts{}, fmt.Errorf("the updateinfo holds no security update of %s", r.release)
 	}
-	return dataset.Facts{Date: r.newest, NewestPublished: r.published, Version: r.release}, nil
+	return dataset.Facts{Date: r.newest, NewestPublished: r.published, Version: r.release, Note: r.left.Note()}, nil
 }
 
 // record is the security update of release as matching reads it, when it
-// was issued, and the latest time it gives. Its CVEs are those its references' titles name, each
-// once; an update naming none is matched by its identifier. Each binary
-// package it ships is affected before the build it ships; its source package
-// is not installed and is left out. An update of another release, or one
-// that is not a security update, is refused.
-func (u update) record(release string) (*vulnrecord.Record, time.Time, time.Time, error) {
+// was issued, and the latest time it gives. Its CVEs are those its
+// references' titles name, each once and described by those titles; an
+// update naming none is matched by its identifier, and one with a title that
+// cannot be kept is counted in left. Each binary package it ships is affected
+// before the build it ships; its source package is not installed and is left
+// out. An update of another release, or one that is not a security update,
+// is refused.
+func (u update) record(release string, left *dataset.Undescribed) (*vulnrecord.Record, time.Time, time.Time, error) {
 	switch {
 	case !updatePattern.MatchString(u.ID):
 		return nil, time.Time{}, time.Time{}, errors.New("its identifier is not an update's")
@@ -452,12 +461,12 @@ func (u update) record(release string) (*vulnrecord.Record, time.Time, time.Time
 	}
 	latest := dataset.Later(issued, updated)
 	r := vulnrecord.Record{
-		ID:              u.ID,
-		Vulnerabilities: u.cves(),
-		Published:       issued.Format(time.RFC3339),
-		Modified:        latest.Format(time.RFC3339),
-		Advisory:        updatePage + u.ID,
+		ID:        u.ID,
+		Published: issued.Format(time.RFC3339),
+		Modified:  latest.Format(time.RFC3339),
+		Advisory:  updatePage + u.ID,
 	}
+	r.Vulnerabilities, r.Described = u.named(left)
 	if u.Severity != "None" && u.Severity != "" {
 		if err := dataset.CheckText("its severity", u.Severity); err != nil {
 			return nil, time.Time{}, time.Time{}, err
@@ -488,18 +497,37 @@ func (u update) times() (issued, updated time.Time, err error) {
 	return issued, updated, nil
 }
 
-// cves are the CVEs the update's references name in their titles, each once
-// and in the order they are named.
-func (u update) cves() []string {
-	var out []string
+// named are the CVEs the update's references name in their titles, each once
+// and in the order they are named, and what those titles state of each: the
+// title, without the branch a tracking bug's ends with, once however many
+// references state it. An update with a title that cannot be kept is counted
+// once in left, and its CVEs have what its other titles state.
+func (u update) named(left *dataset.Undescribed) (cves []string, described map[string][]vulnrecord.Text) {
+	var unkept dataset.Undescribed
 	for _, ref := range u.References {
-		for _, cve := range cvePattern.FindAllString(ref.Title, -1) {
-			if dataset.ValidCVE(cve) && !slices.Contains(out, cve) {
-				out = append(out, cve)
+		named := slices.DeleteFunc(cvePattern.FindAllString(ref.Title, -1), func(cve string) bool { return !dataset.ValidCVE(cve) })
+		if len(named) == 0 {
+			continue
+		}
+		kept, cut := unkept.Keep(trackerPattern.ReplaceAllString(strings.TrimSpace(ref.Title), ""))
+		text := vulnrecord.Text{Text: kept, Cut: cut}
+		for _, cve := range named {
+			if !slices.Contains(cves, cve) {
+				cves = append(cves, cve)
 			}
+			if kept == "" || slices.Contains(described[cve], text) {
+				continue
+			}
+			if described == nil {
+				described = map[string][]vulnrecord.Text{}
+			}
+			described[cve] = append(described[cve], text)
 		}
 	}
-	return out
+	if unkept > 0 {
+		*left++
+	}
+	return cves, described
 }
 
 // affected is each binary package the update ships, once for each build, as

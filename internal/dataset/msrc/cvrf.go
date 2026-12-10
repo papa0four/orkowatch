@@ -97,6 +97,7 @@ type (
 	// reads it.
 	vulnerability struct {
 		CVE             string        `json:"CVE"`
+		Title           text          `json:"Title"`
 		Threats         []threat      `json:"Threats"`
 		CVSSScoreSets   []scoreSet    `json:"CVSSScoreSets"`
 		Remediations    []remediation `json:"Remediations"`
@@ -147,18 +148,18 @@ func keepDocuments(fetched io.ReaderAt, size int64, p product, w io.Writer) erro
 	if err := eachDocument(io.NewSectionReader(fetched, 0, size), d.document, d.vulnerability); err != nil {
 		return err
 	}
-	records, left, err := d.records()
+	head := keptHeader{Format: keptFormat, Release: p.release()}
+	records, err := d.records(&head)
 	if err != nil {
 		return err
 	}
 	if len(records) == 0 {
 		return errors.New("the monthly CVRF documents give no vulnerability of this host's product named by a CVE or an advisory")
 	}
-	named, err := productsNamed(maps.Values(picked))
-	if err != nil {
+	if head.Product, err = productsNamed(maps.Values(picked)); err != nil {
 		return err
 	}
-	return dataset.WriteKept(w, keptHeader{Release: p.release(), Product: named, Records: len(records), LeftIDs: d.leftIDs, LeftBuilds: left}, records)
+	return dataset.WriteKept(w, head, records)
 }
 
 // listDocuments reads Microsoft's listing of its monthly documents for the
@@ -395,12 +396,13 @@ type documentEntries struct {
 }
 
 // entry is a vulnerability as kept from the entries that name it, the
-// newest document's or the guide's rows: what is kept, the fixed builds left
-// out of it, the release of its document, where its entries are, and why
-// they cannot be kept together, which for a document counts only once no
-// newer document names it.
+// newest document's or the guide's rows: what is kept, its title as its
+// source states it, the fixed builds left out of it, the release of its
+// document, where its entries are, and why they cannot be kept together,
+// which for a document counts only once no newer document names it.
 type entry struct {
 	k        kept
+	title    string
 	left     int
 	released time.Time
 	where    string
@@ -422,7 +424,8 @@ func (d *documentEntries) document(t tracking, _ productTree) error {
 
 // vulnerability keeps v when it is of a picked product, in place of an entry
 // from an older document or merged with another entry of the same
-// document, or counts its identifier left out. Every v is noted as named by
+// document, which keeps the first title either states, or counts its
+// identifier left out. Every v is noted as named by
 // the document, whatever its products, since a newer document that names a
 // vulnerability without the picked products takes them out of it.
 func (d *documentEntries) vulnerability(v vulnerability) error {
@@ -432,7 +435,7 @@ func (d *documentEntries) vulnerability(v vulnerability) error {
 	if !v.of(d.picked) {
 		return nil
 	}
-	if !dataset.ValidCVE(v.CVE) && !advisoryPattern.MatchString(v.CVE) {
+	if !identified(v.CVE) {
 		d.leftIDs++
 		return nil
 	}
@@ -442,9 +445,10 @@ func (d *documentEntries) vulnerability(v vulnerability) error {
 	}
 	switch e, ok := d.entries[v.CVE]; {
 	case !ok || d.released.After(e.released):
-		d.entries[v.CVE] = &entry{k: k, left: left, released: d.released, where: "in the document of " + d.released.Format(time.RFC3339)}
+		d.entries[v.CVE] = &entry{k: k, title: v.Title.Value, left: left, released: d.released, where: "in the document of " + d.released.Format(time.RFC3339)}
 	case d.released.Equal(e.released):
 		e.merge(k, left)
+		e.title = cmp.Or(e.title, v.Title.Value)
 	}
 	return nil
 }
@@ -490,32 +494,36 @@ func (e *entry) merge(k kept, left int) {
 }
 
 // records is every vulnerability kept, in the order of their identifiers,
-// and the fixed builds left out of them. A vulnerability a newer document
+// counted in head as keptRecords counts them. A vulnerability a newer document
 // names without the picked products is not theirs: Microsoft restates a
 // vulnerability it named against the wrong products for those it affects,
 // as the September 2022 document does CVE-2020-35538 for CBL-Mariner alone
 // after August's named it against Windows. A vulnerability whose newest
 // document names it twice in conflict is refused.
-func (d *documentEntries) records() ([]kept, int, error) {
+func (d *documentEntries) records(head *keptHeader) ([]kept, error) {
 	maps.DeleteFunc(d.entries, func(id string, e *entry) bool { return d.named[id].After(e.released) })
-	return keptRecords(d.entries)
+	head.LeftIDs = d.leftIDs
+	return keptRecords(d.entries, head)
 }
 
 // keptRecords is every vulnerability of entries, in the order of their
-// identifiers, and the fixed builds left out of them. One whose entries are
-// in conflict is refused.
-func keptRecords(entries map[string]*entry) ([]kept, int, error) {
+// identifiers, each described by its title, read at its page in the guide.
+// It counts in head the records, the fixed builds left out of them, and
+// those whose titles cannot be kept. One whose entries are in conflict is
+// refused.
+func keptRecords(entries map[string]*entry, head *keptHeader) ([]kept, error) {
 	var records []kept
-	left := 0
 	for _, id := range slices.Sorted(maps.Keys(entries)) {
 		e := entries[id]
 		if e.conflict != nil {
-			return nil, 0, e.conflict
+			return nil, e.conflict
 		}
+		e.k.Description = describedAt(e.title, pageOf(id), &head.Undescribed)
 		records = append(records, e.k)
-		left += e.left
+		head.LeftBuilds += e.left
 	}
-	return records, left, nil
+	head.Records = len(records)
+	return records, nil
 }
 
 // later reports whether a is a later time than b. A time that does not parse

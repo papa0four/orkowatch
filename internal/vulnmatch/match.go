@@ -90,16 +90,18 @@ type pairKey struct {
 
 // pair is what every record naming one vulnerability and one unit said, its
 // fixed versions held by the terms each is published under, combined as the
-// source of its records states.
+// source of its records states, and each text its records state of the
+// vulnerability once.
 type pair struct {
-	combining  vulnrecord.Combining
-	judgments  []judgment
-	fixes      map[vulnrecord.Terms][]string
-	records    []string
-	advisories []Advisory
-	severity   []vulnrecord.Score
-	ratings    []string
-	err        string
+	combining    vulnrecord.Combining
+	judgments    []judgment
+	fixes        map[vulnrecord.Terms][]string
+	records      []string
+	advisories   []Advisory
+	descriptions []Description
+	severity     []vulnrecord.Score
+	ratings      []string
+	err          string
 }
 
 // New returns a matcher of the packages in entries that manager installed,
@@ -165,20 +167,25 @@ func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool, compare pkg
 // packages it names: those of the name, or for a package named as a source,
 // each installed package built from it.
 func (m *Matcher) Add(r vulnrecord.Record) error {
-	return m.add(m.manager, m.combining, r)
+	return m.add(ownDataset, m.manager, m.combining, r)
 }
 
-// From is Add for the records of a source of manager's packages, which
-// combine as combining states: each is judged against the units of that
-// manager alone, so a record never judges a unit of another manager that
-// has its package's name.
-func (m *Matcher) From(manager string, combining vulnrecord.Combining) func(vulnrecord.Record) error {
-	return func(r vulnrecord.Record) error { return m.add(manager, combining, r) }
+// From is Add for the records of the dataset id, a source of manager's
+// packages, which combine as combining states: each is judged against the
+// units of that manager alone, so a record never judges a unit of another
+// manager that has its package's name.
+func (m *Matcher) From(id, manager string, combining vulnrecord.Combining) func(vulnrecord.Record) error {
+	return func(r vulnrecord.Record) error { return m.add(id, manager, combining, r) }
 }
 
-// add judges r, a record of a source of manager's packages whose records
-// combine as combining states, against the units of manager it names.
-func (m *Matcher) add(manager string, combining vulnrecord.Combining, r vulnrecord.Record) error {
+// ownDataset names, among a match's records, the dataset the match is of,
+// whose records Add gives; From names any other by its identifier.
+const ownDataset = ""
+
+// add judges r, a record of the dataset of, a source of manager's packages
+// whose records combine as combining states, against the units of manager
+// it names.
+func (m *Matcher) add(of, manager string, combining vulnrecord.Combining, r vulnrecord.Record) error {
 	ids := r.Vulnerabilities
 	if len(ids) == 0 {
 		ids = []string{r.ID}
@@ -196,21 +203,24 @@ func (m *Matcher) add(manager string, combining vulnrecord.Combining, r vulnreco
 			j, err := judge(u.version, a.Ranges, u.compare)
 			j.claim, j.terms = r.Claim, a.Terms
 			for _, id := range ids {
-				m.pair(pairKey{id: id, manager: u.manager, name: u.name, version: u.version, system: u.system}, combining).note(r, a, j, err)
+				m.pair(pairKey{id: id, manager: u.manager, name: u.name, version: u.version, system: u.system}, combining).note(of, id, r, a, j, err)
 			}
 		}
 	}
 	return nil
 }
 
-// note records what r said of the pair through its package a: the record,
-// with what it states of it as its own, the word it marks a with among them,
-// and the product of a fix where a's ecosystem is one, and its judgment,
-// fixed versions, and scores, or that the versions could not be compared.
-func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err error) {
+// note records what r, a record of the dataset of, said of the pair of the
+// vulnerability id through its package a: the record, with what it states of
+// it as its own, the word it marks a with among them, and the product of a
+// fix where a's ecosystem is one, the text it states of the vulnerability,
+// and its judgment, fixed versions, and scores, or that the versions could
+// not be compared.
+func (p *pair) note(of, id string, r vulnrecord.Record, a vulnrecord.Affected, j judgment, err error) {
 	if !slices.Contains(p.records, r.ID) {
 		p.records = append(p.records, r.ID)
 		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: severityOf(r.Scores, ratingOf(r)), References: r.References})
+		p.describe(of, id, r)
 	}
 	own := &p.advisories[slices.Index(p.records, r.ID)]
 	if own.Marked == "" {
@@ -245,6 +255,33 @@ func (p *pair) note(r vulnrecord.Record, a vulnrecord.Affected, j judgment, err 
 		if !slices.Contains(p.severity, s) {
 			p.severity = append(p.severity, s)
 		}
+	}
+}
+
+// describe notes the text r, a record of the dataset of, states of the
+// vulnerability id: each of its own of that vulnerability where it states
+// them of each, and the record's otherwise. A text another record of the
+// pair states names r beside that record, so a text is held once however
+// many state it, with the address of the first of them that gives one, the
+// text's own before its record's advisory; a text no other states is held as
+// its own, so records that differ are each shown.
+func (p *pair) describe(of, id string, r vulnrecord.Record) {
+	texts, ok := r.Described[id]
+	if !ok {
+		texts = []vulnrecord.Text{r.Description}
+	}
+	for _, text := range texts {
+		if text.Text == "" {
+			continue
+		}
+		at := slices.IndexFunc(p.descriptions, func(d Description) bool { return d.Text == text.Text && d.Cut == text.Cut })
+		if at < 0 {
+			p.descriptions = append(p.descriptions, Description{Text: text.Text, Cut: text.Cut, of: of})
+			at = len(p.descriptions) - 1
+		}
+		d := &p.descriptions[at]
+		d.Records = append(d.Records, r.ID)
+		d.Address = cmp.Or(d.Address, text.Address, r.Advisory)
 	}
 }
 
@@ -589,9 +626,9 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 		if !ok || fixed {
 			return Vulnerability{}, false, nil
 		}
-		return Vulnerability{ID: key.id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: shown(p.advisories)}, true, nil
+		return p.found(key.id, status), true, nil
 	}
-	found := Vulnerability{ID: key.id, Status: StatusUnfixed, Severity: severityOf(p.severity, p.ratings), Scores: p.severity, Records: p.records, Advisories: shown(p.advisories)}
+	found := p.found(key.id, StatusUnfixed)
 	for _, f := range fixStatuses {
 		if fixes := above[f.terms]; len(fixes) > 0 {
 			lowest, err := lowest(fixes, m.unit(key).compare)
@@ -603,6 +640,12 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 		}
 	}
 	return found, true, nil
+}
+
+// found is the vulnerability id as p's records state it, with status.
+func (p *pair) found(id, status string) Vulnerability {
+	return Vulnerability{ID: id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity,
+		Descriptions: p.descriptions, Records: p.records, Advisories: shown(p.advisories)}
 }
 
 // lowest is the lowest of versions, which holds at least one, in compare's

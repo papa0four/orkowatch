@@ -4,6 +4,7 @@ package msrc
 
 import (
 	"bytes"
+	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -415,7 +416,7 @@ func TestWSLKeepRefuses(t *testing.T) {
 // the dataset is not for.
 func TestWSLRecordsRefuse(t *testing.T) {
 	host := wslHostAt("3.0.5.0", "")
-	const head = `{"release":"Windows Subsystem for Linux","records":1,"left_ids":0,"left_fixes":0}`
+	const head = `{"format":1,"release":"Windows Subsystem for Linux","records":1,"left_ids":0,"left_fixes":0}`
 	const dates = `"published":"2026-10-13T07:00:00Z","modified":"2026-10-14T07:00:00Z"`
 	one := `{"id":"CVE-2026-0001",` + dates + `,"fixes":[{"unit":"package","version":"2.7.10","url":"https://github.com/microsoft/WSL/releases/tag/2.7.10"}]}`
 	if _, err := (WSL{}).Check(asRead(gzipped(t, head, one)), host); err != nil {
@@ -426,9 +427,9 @@ func TestWSLRecordsRefuse(t *testing.T) {
 		lines []string
 		says  string
 	}{
-		"another release":         {[]string{`{"release":"10.0.26300 x64 client","records":1,"left_ids":0,"left_fixes":0}`, one}, "was kept for"},
-		"a count of none":         {[]string{`{"release":"Windows Subsystem for Linux","records":0,"left_ids":0,"left_fixes":0}`}, "counts no vulnerability"},
-		"the Windows header":      {[]string{`{"release":"Windows Subsystem for Linux","product":"x","records":1,"left_ids":0,"left_builds":0}`, one}, "not the guide's data kept"},
+		"another release":         {[]string{`{"format":1,"release":"10.0.26300 x64 client","records":1,"left_ids":0,"left_fixes":0}`, one}, "was kept for"},
+		"a count of none":         {[]string{`{"format":1,"release":"Windows Subsystem for Linux","records":0,"left_ids":0,"left_fixes":0}`}, "counts no vulnerability"},
+		"the Windows header":      {[]string{`{"format":1,"release":"Windows Subsystem for Linux","product":"x","records":1,"left_ids":0,"left_builds":0}`, one}, "not the guide's data kept"},
 		"a field not written":     {[]string{head, fix(`{"unit":"package","version":"2.7.10","kb":"5070000"}`)}, "cannot be read"},
 		"a unit that is neither":  {[]string{head, fix(`{"unit":"windows","version":"2.7.10"}`)}, "neither the package nor the kernel"},
 		"no version":              {[]string{head, fix(`{"unit":"package","version":""}`)}, "its fixed version"},
@@ -436,8 +437,8 @@ func TestWSLRecordsRefuse(t *testing.T) {
 		"an http article":         {[]string{head, fix(`{"unit":"package","version":"2.7.10","url":"http://github.com/microsoft/WSL"}`)}, "is no address"},
 		"an article with no host": {[]string{head, fix(`{"unit":"package","version":"2.7.10","url":"https:///releases"}`)}, "is no address"},
 		"not a CVE":               {[]string{head, `{"id":"GHSA-0000",` + dates + `}`}, "neither a CVE nor an advisory"},
-		"named twice":             {[]string{`{"release":"Windows Subsystem for Linux","records":2,"left_ids":0,"left_fixes":0}`, one, one}, "CVE-2026-0001 is named twice"},
-		"fewer than counted":      {[]string{`{"release":"Windows Subsystem for Linux","records":2,"left_ids":0,"left_fixes":0}`, one}, "vulnerability 2 of 2 cannot be read"},
+		"named twice":             {[]string{`{"format":1,"release":"Windows Subsystem for Linux","records":2,"left_ids":0,"left_fixes":0}`, one, one}, "CVE-2026-0001 is named twice"},
+		"fewer than counted":      {[]string{`{"format":1,"release":"Windows Subsystem for Linux","records":2,"left_ids":0,"left_fixes":0}`, one}, "vulnerability 2 of 2 cannot be read"},
 		"text after them":         {[]string{head, one, one}, "text follows the vulnerabilities"},
 	} {
 		if _, err := (WSL{}).Check(asRead(gzipped(t, tt.lines...)), host); err == nil || !strings.Contains(err.Error(), tt.says) {
@@ -449,5 +450,69 @@ func TestWSLRecordsRefuse(t *testing.T) {
 	}
 	if _, err := (WSL{}).Check(asRead(gzipped(t, head, one)), &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu"}); err == nil || !strings.Contains(err.Error(), "msrc-wsl is for Linux hosts under WSL") {
 		t.Errorf("a host not under WSL checked: %v", err)
+	}
+}
+
+// A vulnerability of WSL is described by the title the guide gives it, read
+// at its page in the guide, on each of its fixes' records; one whose title
+// cannot be kept is counted in the note.
+func TestWSLIsDescribedByTheGuidesTitles(t *testing.T) {
+	rows := wslRows()
+	host := wslHostAt("3.0.5.0", "")
+	var kept bytes.Buffer
+	fetched := fetchedOf(t, WSL{}.Origin(host).Places()[0], pagesOf(t, len(rows), rows), titlesOf(t,
+		titled{"CVE-2026-0001", "Windows Subsystem for Linux  Elevation of Privilege Vulnerability"}, titled{"CVE-2026-0003", "A kernel\u009b2J"}, titled{"CVE-2026-0005", "Rated apart"}))
+	if err := (WSL{}).Keep(fetched, host, &kept); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]vulnrecord.Text{}
+	facts, err := WSL{}.Records(asRead(kept.Bytes()), host, func(r vulnrecord.Record) error {
+		got[r.ID+" "+r.Affected[0].Ranges[0][1].Version] = r.Description
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const page = "https://msrc.microsoft.com/update-guide/vulnerability/"
+	want := map[string]vulnrecord.Text{
+		"CVE-2026-0001 2.7.10":    {Text: "Windows Subsystem for Linux Elevation of Privilege Vulnerability", Address: page + "CVE-2026-0001"},
+		"CVE-2026-0002 3.0.1":     {},
+		"CVE-2026-0003 5.15.62.1": {},
+		"CVE-2026-0005 2.5.10":    {Text: "Rated apart", Address: page + "CVE-2026-0005"},
+		"CVE-2026-0005 2.6.2":     {Text: "Rated apart", Address: page + "CVE-2026-0005"},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the descriptions are %+v, want %+v", got, want)
+	}
+	if !strings.HasSuffix(facts.Note, "; "+dataset.Undescribed(1).Note()) {
+		t.Errorf("the note is %q", facts.Note)
+	}
+}
+
+// What was kept is refused when it is of another form, or when a description
+// of it is read anywhere but its vulnerability's page in the guide or at
+// NVD, or is not text as Keep keeps it.
+func TestWSLRecordsRefuseDescriptions(t *testing.T) {
+	host := wslHostAt("3.0.5.0", "")
+	const head = `{"format":1,"release":"Windows Subsystem for Linux","records":1,"left_ids":0,"left_fixes":0}`
+	vuln := func(description string) string {
+		return `{"id":"CVE-2026-0001","published":"2026-10-13T07:00:00Z","modified":"2026-10-14T07:00:00Z","description":` + description + `}`
+	}
+	for _, page := range []string{"https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-0001", "https://nvd.nist.gov/vuln/detail/CVE-2026-0001"} {
+		if _, err := (WSL{}).Check(asRead(gzipped(t, head, vuln(`{"text":"A title","address":"`+page+`"}`))), host); err != nil {
+			t.Errorf("a description read at %s is refused: %v", page, err)
+		}
+	}
+	for name, tt := range map[string]struct{ head, description, says string }{
+		"no format":           {strings.Replace(head, `"format":1,`, "", 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "kept guide data of format 0, where this version of owatch reads 1"},
+		"undescribed below 0": {strings.Replace(head, `"left_fixes":0`, `"left_fixes":0,"undescribed":-1`, 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "counts no vulnerability"},
+		"another's page":      {head, `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0002"}`, "which is not its page"},
+		"another site":        {head, `{"text":"A title","address":"https://example.com/CVE-2026-0001"}`, "which is not its page"},
+		"no page":             {head, `{"text":"A title"}`, "which is not its page"},
+		"a control character": {head, `{"text":"A\u001b[2J title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "its description holds a control character"},
+	} {
+		if _, err := (WSL{}).Check(asRead(gzipped(t, tt.head, vuln(tt.description))), host); err == nil || !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: checked, %v; want a refusal saying %q", name, err, tt.says)
+		}
 	}
 }

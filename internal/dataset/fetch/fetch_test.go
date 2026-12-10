@@ -1316,6 +1316,188 @@ func TestPagesRefuses(t *testing.T) {
 	}
 }
 
+// titled is the test dataset paged from the listing at /list of o, whose
+// pages name a further page for each word they hold, t/ and the word beside
+// the listing, at most perPage for each page listed.
+func (o *origin) titled(perPage int) datasettest.Dataset {
+	d := o.paged("/list", 10)
+	d.From.Pages.Then = &dataset.Then{PerPage: perPage, List: func(fetched io.Reader, at *url.URL) ([]string, error) {
+		data, err := io.ReadAll(fetched)
+		if err != nil {
+			return nil, err
+		}
+		var pages []string
+		for _, word := range strings.Fields(string(data)) {
+			pages = append(pages, at.ResolveReference(&url.URL{Path: "t/" + word}).String())
+		}
+		return pages, nil
+	}}
+	return d
+}
+
+// The pages a source's pages name are fetched after them, in the order they
+// are named, each kept as a part of its own after the pages that named it.
+// They are named from the pages as they are kept, in order, beside the
+// listing's address, and the most there may be, known once the listing is
+// read, is their number for each page listed.
+func TestFurtherPagesAreNamedByThePagesFetched(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":  send(t, "p/1 p/2", true),
+		"/p/1":   send(t, "one two ", true),
+		"/p/2":   send(t, "three ", false),
+		"/t/one": send(t, "1", true), "/t/two": send(t, "2", false), "/t/three": send(t, "3", true),
+	})
+	d := o.titled(2)
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil || src.Then == nil || src.ThenMost != 4 || src.Requests() != 2 {
+		t.Fatalf("located %+v, %v", src, err)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one two three 123" {
+		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	parts := []dataset.Part{{URL: o.URL + "/p/1", Size: 8}, {URL: o.URL + "/p/2", Offset: 8, Size: 6},
+		{URL: o.URL + "/t/one", Offset: 14, Size: 1}, {URL: o.URL + "/t/two", Offset: 15, Size: 1}, {URL: o.URL + "/t/three", Offset: 16, Size: 1}}
+	if !slices.Equal(got.Parts(), parts) {
+		t.Errorf("fetched in the parts %+v, want %+v", got.Parts(), parts)
+	}
+	if src, err := o.client.Locate(context.Background(), o.paged("/list", 10), nil); err != nil || src.Then != nil || src.ThenMost != 0 {
+		t.Errorf("pages that name none located %+v, %v", src, err)
+	}
+}
+
+// Pages that name no further page are the whole fetch, and a reader that
+// names its pages without reading every page does not hold the fetch.
+func TestFurtherPagesMayBeNone(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list": send(t, "p/1 p/2", true),
+		"/p/1":  send(t, strings.Repeat("x", 300), true),
+		"/p/2":  send(t, strings.Repeat("y", 300), true),
+		"/t/x":  send(t, "!", true),
+	})
+	d := o.titled(1)
+	for name, tt := range map[string]struct {
+		list func(io.Reader, *url.URL) ([]string, error)
+		want string
+	}{
+		"none named": {func(fetched io.Reader, _ *url.URL) ([]string, error) {
+			_, err := io.Copy(io.Discard, fetched)
+			return nil, err
+		}, strings.Repeat("x", 300) + strings.Repeat("y", 300)},
+		"read in part": {func(fetched io.Reader, at *url.URL) ([]string, error) {
+			_, err := fetched.Read(make([]byte, 1))
+			return []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}, err
+		}, strings.Repeat("x", 300) + strings.Repeat("y", 300) + "!"},
+	} {
+		d.From.Pages.Then.List = tt.list
+		src, err := o.client.Locate(context.Background(), d, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), patience)
+		var got datasettest.Buffer
+		if err := o.client.Fetch(ctx, d, src, t.TempDir(), &got); err != nil || got.String() != tt.want {
+			t.Errorf("%s: fetched %d bytes, %v", name, got.Len(), err)
+		}
+		cancel()
+	}
+}
+
+// Further pages that are more than their source may name, one on another
+// host, pages their reader refuses, and pages that with those before them
+// hold more than the place may serve end the fetch for good, the first two
+// before any further page is asked for; a page that cannot be fetched ends
+// it as it ends any fetch, and its reader is not waited for. Further pages
+// stated without their number or reader are refused before anything is
+// asked.
+func TestFurtherPagesRefuse(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":   send(t, "p/1", true),
+		"/p/1":    send(t, "one two", true),
+		"/t/one":  send(t, strings.Repeat("1", datasettest.MaxBytes-10), true),
+		"/t/two":  send(t, "2222", true),
+		"/broken": send(t, "p/gone", true),
+		"/p/gone": status(http.StatusNotFound),
+	})
+	fetch := func(d datasettest.Dataset) (int, error) {
+		src, err := o.client.Locate(context.Background(), d, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := len(o.received())
+		ctx, cancel := context.WithTimeout(context.Background(), patience)
+		defer cancel()
+		var got datasettest.Buffer
+		err = o.client.Fetch(ctx, d, src, t.TempDir(), &got)
+		return len(o.received()) - before, err
+	}
+	if asked, err := fetch(o.titled(1)); !refused(err, "/list name 2 further pages, more than the 1 they may") || asked != 1 {
+		t.Errorf("more than may be named gave %v after %d requests", err, asked)
+	}
+	if asked, err := fetch(o.titled(2)); !refused(err, "left of the 1024 the dataset's origin may serve") || asked != 3 {
+		t.Errorf("past what the place may serve gave %v after %d requests", err, asked)
+	}
+	away := o.titled(2)
+	away.From.Pages.Then.List = func(io.Reader, *url.URL) ([]string, error) { return []string{"https://elsewhere.example/t/1"}, nil }
+	if asked, err := fetch(away); !refused(err, "name a further page that is refused: elsewhere.example is not a host this dataset is fetched from") || asked != 1 {
+		t.Errorf("a further page on another host gave %v after %d requests", err, asked)
+	}
+	failing := o.titled(2)
+	failing.From.Pages.Then.List = func(io.Reader, *url.URL) ([]string, error) { return nil, errors.New("a row names no vulnerability") }
+	if asked, err := fetch(failing); !refused(err, "the further pages of "+o.URL+"/list: a row names no vulnerability") || asked != 1 {
+		t.Errorf("pages their reader refuses gave %v after %d requests", err, asked)
+	}
+	broken := o.titled(2)
+	broken.From.URL = o.URL + "/broken"
+	if _, err := fetch(broken); err == nil || !strings.Contains(err.Error(), "/p/gone") {
+		t.Errorf("a page that cannot be fetched gave %v", err)
+	}
+	for name, then := range map[string]*dataset.Then{
+		"no number": {List: lineListing},
+		"no reader": {PerPage: 1},
+	} {
+		d := o.paged("/list", 10)
+		d.From.Pages.Then = then
+		before := len(o.received())
+		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states further pages without their number and reader") || len(o.received()) != before {
+			t.Errorf("further pages with %s gave %v", name, err)
+		}
+	}
+}
+
+// A gate that stands the listing down leaves no further page to name, and
+// one that does not opens the pages they are named from.
+func TestFurtherPagesBehindAGate(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/inactive": send(t, "inactive", true),
+		"/active":   send(t, "active ", true),
+		"/list":     send(t, "p/1", true),
+		"/p/1":      send(t, "one ", true),
+		"/t/active": send(t, "A", true), "/t/one": send(t, "1", true),
+	})
+	gate := func(answer io.Reader) (string, error) {
+		text, err := io.ReadAll(answer)
+		if strings.HasPrefix(string(text), "inactive") {
+			return "stood down", err
+		}
+		return "", err
+	}
+	d := o.titled(2)
+	d.From.Pages.Gate = &dataset.Gate{URL: o.URL + "/inactive", MaxBytes: 64, Read: gate}
+	if src, err := o.client.Locate(context.Background(), d, nil); err != nil || src.Then != nil || src.ThenMost != 0 {
+		t.Errorf("a gate that stands the listing down located %+v, %v", src, err)
+	}
+	d.From.Pages.Gate.URL = o.URL + "/active"
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil || src.ThenMost != 2 {
+		t.Fatalf("an open gate located %+v, %v", src, err)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "active one A1" {
+		t.Errorf("fetched %q, %v", got.String(), err)
+	}
+}
+
 // gated is the test dataset paged from the listing at /list of o, read after
 // the gate at gate, whose answer "inactive" stands the listing down.
 func (o *origin) gated(gate string) datasettest.Dataset {

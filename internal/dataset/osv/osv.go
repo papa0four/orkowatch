@@ -90,7 +90,8 @@ const (
 	// Alpine 3.24's 0.30 MiB, Debian 13's 1.90 MiB, Red Hat Enterprise
 	// Linux 8's 0.64 MiB, Rocky Linux 8's 0.23 MiB, openSUSE Tumbleweed's
 	// 0.62 MiB and SUSE Linux Enterprise 15 SP6's 0.50 MiB on 2026-12-01, and
-	// Ubuntu 22.04's 2.46 MiB.
+	// Ubuntu 22.04's 2.46 MiB. Kept with each record's description, Debian
+	// 13's were 10.80 MiB and Ubuntu 22.04's 12.23 MiB on 2026-12-09.
 	keptRelease       = 32 << 20
 	ubuntuKeptRelease = 64 << 20
 
@@ -99,7 +100,7 @@ const (
 
 	// keptFormat is the version of the kept data this owatch writes and
 	// reads.
-	keptFormat = 2
+	keptFormat = 3
 )
 
 // The events a range may hold, as the OSV schema names them.
@@ -351,7 +352,8 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 
 // Keep reads the dump and writes the records of host's release, each held to
 // the OSV schema's form. A withdrawn record is left out, and a record of the
-// release whose identifier is not one is left out and counted, so one record
+// release whose identifier is not one is left out and counted, as a
+// description that cannot be kept is, so one record
 // its publisher misnamed does not cost a release every other. A record of the
 // release that is otherwise not in that form refuses the dump, naming it, so
 // nothing is kept from a dump that would not pass whole. A dump with no record of the
@@ -385,7 +387,7 @@ func (d Dump) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.
 		if rec.Withdrawn != "" {
 			return nil
 		}
-		keep, err := rec.keptFor(rel, seen)
+		keep, err := rec.keptFor(rel, seen, &tally.Undescribed)
 		switch {
 		case errors.Is(err, errMisnamed):
 			tally.Misnamed++
@@ -633,7 +635,7 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 			return dataset.Facts{}, stored.Err(fmt.Errorf("the records end before their trailer: %w", err))
 		}
 		if line.Records != nil {
-			read.misnamed = line.Misnamed
+			read.misnamed, read.undescribed = line.Misnamed, line.Undescribed
 			return finish(dec, stored, got, line, rel, d.noteOf(read, rel, head.Of), read.published)
 		}
 		if err := line.valid(rel); err != nil {
@@ -670,14 +672,17 @@ func (d Dump) keptRelease(head header, rel release, host *osfingerprint.OSInfo) 
 // them: how many are the distribution's tracker's, the words their packages
 // are marked with, how many name a source package where they list no
 // binary, whether any is of an ecosystem whose fixes the release's
-// repositories do not carry, and the latest time one was first published.
+// repositories do not carry, how many were left out for their identifier and
+// how many kept without their description, and the latest time one was
+// first published.
 type reading struct {
-	tracked   int
-	marked    map[string]bool
-	bySource  int
-	misnamed  int
-	streamed  bool
-	published time.Time
+	tracked     int
+	marked      map[string]bool
+	bySource    int
+	misnamed    int
+	undescribed dataset.Undescribed
+	streamed    bool
+	published   time.Time
 }
 
 // take notes k, of rel, the tracker's when its identifier begins with
@@ -741,6 +746,9 @@ func (d Dump) noteOf(read reading, rel release, of *keptOf) string {
 	case read.misnamed > 1:
 		parts = append(parts, fmt.Sprintf("%d records of the release are left out, their identifiers not being a record's", read.misnamed))
 	}
+	if left := read.undescribed.Note(); left != "" {
+		parts = append(parts, left)
+	}
 	return strings.Join(parts, "; ")
 }
 
@@ -781,12 +789,14 @@ type header struct {
 }
 
 // trailer ends kept records: how many there are, the newest time one was
-// modified, which no record after it can change, and how many of the
-// release's records were left out for an identifier that is not one.
+// modified, which no record after it can change, how many of the release's
+// records were left out for an identifier that is not one, and how many are
+// kept without their description.
 type trailer struct {
-	Records  int    `json:"records"`
-	Modified string `json:"modified"`
-	Misnamed int    `json:"misnamed,omitempty"`
+	Records     int                 `json:"records"`
+	Modified    string              `json:"modified"`
+	Misnamed    int                 `json:"misnamed,omitempty"`
+	Undescribed dataset.Undescribed `json:"undescribed,omitempty"`
 }
 
 // add counts r.
@@ -801,8 +811,9 @@ func (t *trailer) add(r Record) {
 // alone has a count.
 type keptLine struct {
 	Record
-	Records  *int `json:"records,omitempty"`
-	Misnamed int  `json:"misnamed,omitempty"`
+	Records     *int                `json:"records,omitempty"`
+	Misnamed    int                 `json:"misnamed,omitempty"`
+	Undescribed dataset.Undescribed `json:"undescribed,omitempty"`
 }
 
 // named lists up to maxEcosystemsNamed of the releases seen, in order, and

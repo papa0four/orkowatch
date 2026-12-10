@@ -24,10 +24,20 @@ const (
 	// api is the address of NVD's CVE API.
 	api = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
+	// detail is the address of a CVE's page at NVD, before its identifier.
+	detail = "https://nvd.nist.gov/vuln/detail/"
+
+	// english is the language of the description that is kept.
+	english = "en"
+
 	// Attribution is the notice NVD's terms of use ask a service that uses
 	// its API to display, in their words. The terms state no license of the
 	// data.
 	Attribution = "This product uses the NVD API but is not endorsed or certified by the NVD."
+
+	// License is what data fetched from NVD says of its license: the terms
+	// state none, and a dataset keeps NVD's description of each CVE.
+	License = "No license stated for the data; owatch keeps facts of each vulnerability and its description"
 
 	// PageSize is how many CVEs each page asks for, the most NVD gives in
 	// one.
@@ -79,6 +89,10 @@ type (
 		References []struct {
 			URL string `json:"url"`
 		} `json:"references"`
+		Descriptions []struct {
+			Lang  string `json:"lang"`
+			Value string `json:"value"`
+		} `json:"descriptions"`
 	}
 
 	// Metric is a CVSS score of a CVE.
@@ -114,13 +128,13 @@ type (
 // with standing, what holding them says of the data, held to maxBytes in no
 // more than maxPages pages. The listing asks for one CVE, whose answer states
 // how many there are; a count of none refuses the listing, saying none, what
-// it was asked for. Every request is held to the rate NVD takes without an
+// it was asked for. Its terms are License and Attribution. Every request is held to the rate NVD takes without an
 // API key.
 func Place(query, standing string, maxPages int, maxBytes int64, none string) dataset.Place {
 	list := func(r io.Reader, at *url.URL) ([]string, error) { return listPages(r, at, maxPages, none) }
 	return dataset.Place{URL: api + "?noRejected&resultsPerPage=1&" + query, Standing: standing, MaxBytes: maxBytes,
-		Pages:       &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list},
-		Attribution: Attribution, Rate: dataset.Rate{Requests: publicRequests, Per: publicWindow}}
+		Pages:   &dataset.Pages{MaxBytes: maxListing, MaxPages: maxPages, List: list},
+		License: License, Attribution: Attribution, Rate: dataset.Rate{Requests: publicRequests, Per: publicWindow}}
 }
 
 // listPages reads NVD's count of the query's CVEs for the pages that hold
@@ -174,6 +188,20 @@ func (c CVE) Times() (published, modified time.Time, err error) {
 	}
 	return published, modified, nil
 }
+
+// Description is the first description the CVE states in English, or none.
+func (c CVE) Description() string {
+	for _, d := range c.Descriptions {
+		if d.Lang == english {
+			return d.Value
+		}
+	}
+	return ""
+}
+
+// Detail is the address of the page of the CVE named id at NVD, where its
+// description is read.
+func Detail(id string) string { return detail + id }
 
 // Vector is the first CVSS version 3 vector the CVE states, or none.
 func (c CVE) Vector() string {

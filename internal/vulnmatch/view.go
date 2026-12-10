@@ -209,20 +209,91 @@ func (s System) Label() string {
 // Vulnerability is one vulnerability of a package: its identifier, a CVE or,
 // for a record that names none, the record's own; whether a fix is available,
 // and the version that fixes it; its severity and what that rests on, the
-// most severe its records give; its scores as the records give them; the
-// records that name it, and each with what it states of it; when CISA's
-// catalog lists it as known to be exploited, the catalog's entry; and when
-// EPSS scores it, its score and percentile.
+// most severe its records give; its scores as the records give them; what
+// its records state of it, each text once; the records that name it, and
+// each with what it states of it; when CISA's catalog lists it as known to be
+// exploited, the catalog's entry; and when EPSS scores it, its score and
+// percentile.
 type Vulnerability struct {
 	ID                string             `json:"id" yaml:"id"`
 	Status            string             `json:"status" yaml:"status"`
 	Fixed             string             `json:"fixed,omitempty" yaml:"fixed,omitempty"`
 	Severity          Severity           `json:"severity" yaml:"severity"`
 	Scores            []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
+	Descriptions      []Description      `json:"descriptions,omitempty" yaml:"descriptions,omitempty"`
 	Records           []string           `json:"records" yaml:"records"`
 	Advisories        []Advisory         `json:"advisories" yaml:"advisories"`
 	KnownExploited    *kev.Entry         `json:"known_exploited,omitempty" yaml:"known_exploited,omitempty"`
 	ExploitPrediction *epss.Prediction   `json:"exploit_prediction,omitempty" yaml:"exploit_prediction,omitempty"`
+}
+
+// Description is a text records state of a vulnerability, or of the advisory
+// that names it: the text as its dataset keeps it, whether it was cut to be
+// kept, the records that state it, and where to read it, the address of the
+// first of those records that gives one or, where none does, the address
+// their dataset was fetched from. Records that state the same text are named
+// by one Description, and records that state different texts each by their
+// own, so no text is shown twice and none is taken for another's.
+type Description struct {
+	Text    string   `json:"text" yaml:"text"`
+	Cut     bool     `json:"cut,omitempty" yaml:"cut,omitempty"`
+	Records []string `json:"records" yaml:"records"`
+	Address string   `json:"address,omitempty" yaml:"address,omitempty"`
+
+	// of is the dataset the first of Records is of while the match is made,
+	// which ReadFrom reads its address from.
+	of string
+}
+
+// CutNote is what every view says of d when it was cut: that it was, and
+// where the whole text is read, so a cut text is never taken for the whole.
+// It is empty for a text that was not cut.
+func (d Description) CutNote() string {
+	switch {
+	case !d.Cut:
+		return ""
+	case d.Address == "":
+		return "cut"
+	}
+	return "cut; full text at " + d.Address
+}
+
+// StatedBy names the records that state d of found, as every view leads a
+// description with them where found's descriptions are of different records,
+// so no text is taken for another record's. It is empty where every
+// description is stated by the records that state d, as where d is the only
+// one, or one record states several.
+func (found Vulnerability) StatedBy(d Description) string {
+	if !slices.ContainsFunc(found.Descriptions, func(other Description) bool { return !slices.Equal(other.Records, d.Records) }) {
+		return ""
+	}
+	return strings.Join(d.Records, ", ")
+}
+
+// descriptionLines is what found's records state of it, a line each, as the
+// text report writes them under it: one description alone, and several each
+// led by the records that state it; a text that was cut ends by saying so.
+func descriptionLines(found Vulnerability) []string {
+	lines := make([]string, 0, len(found.Descriptions))
+	for _, d := range found.Descriptions {
+		line := d.Text
+		if by := found.StatedBy(d); by != "" {
+			line = by + ": " + line
+		}
+		if note := d.CutNote(); note != "" {
+			line += " ... (" + note + ")"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// writeDescribed writes what found's records state of it under its line of
+// a list of the text report.
+func writeDescribed(ew *render.ErrWriter, found Vulnerability) {
+	for _, line := range descriptionLines(found) {
+		ew.Printf("      %s\n", render.HostText(line))
+	}
 }
 
 // Advisory is one record that names a vulnerability, as its source states
@@ -423,6 +494,27 @@ type Predictions interface {
 	Prediction(id string) (epss.Prediction, bool)
 }
 
+// ReadFrom states the data v was matched against: use, the dataset the match
+// is of, and also, each further dataset it read records from or why it read
+// none from one. A description none of whose records gives an address is
+// given the address their dataset was fetched from, which is never one made
+// up from an identifier.
+func (v *View) ReadFrom(use dataset.Use, also []dataset.Use) {
+	v.Use, v.Also = use, also
+	sources := map[string]string{ownDataset: use.Source}
+	for _, a := range also {
+		sources[a.ID] = a.Source
+	}
+	for _, pkg := range v.Packages {
+		for _, found := range pkg.Vulnerabilities {
+			for i := range found.Descriptions {
+				d := &found.Descriptions[i]
+				d.Address = cmp.Or(d.Address, sources[d.of])
+			}
+		}
+	}
+}
+
 // MarkExploited marks each vulnerability catalog lists with its entry. use is
 // the catalog's data, or why it was not read, in which case catalog lists
 // nothing and the view says so.
@@ -568,7 +660,8 @@ func (p PackageMatches) Tally() Tally {
 // alone; the EPSS scores file, or why
 // it was not read; every vulnerability known to be exploited, fixed or not, or
 // why that was not read; the rest of those with a fix available, one a line
-// led by its severity and, when the scores were read, its EPSS score; for
+// led by its severity and, when the scores were read, its EPSS score; under
+// each vulnerability it lists, what its records state of it; for
 // those whose fix needs a subscription, and those whose fix's terms are not
 // stated, a count for each package and what the fix needs; and for the
 // unfixed, a count for each package. Both lists are in the order every view
@@ -881,7 +974,7 @@ func claimedParts(tracked, unversioned int) []string {
 
 // writeListed writes each vulnerability of v with status, count of them,
 // under its title, the units they are in, and what the status says, with the
-// records that name it.
+// records that name it and what they state of it.
 func writeListed(ew *render.ErrWriter, v View, status, title, says string, count int) {
 	if count == 0 {
 		return
@@ -891,6 +984,7 @@ func writeListed(ew *render.ErrWriter, v View, status, title, says string, count
 	for _, l := range v.InOrder() {
 		if found := l.Vulnerability; found.Status == status {
 			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s, %s", found.ID, l.Package.Package, l.Package.Installed, recordsOf(found))))
+			writeDescribed(ew, found)
 		}
 	}
 }
@@ -940,20 +1034,20 @@ func (v View) InOrder() []Listed {
 
 // writeFixAvailable writes the vulnerabilities of v with a fix available that
 // are not known to be exploited, which are listed before them, one a line led
-// by its severity and ending with the records that name it.
+// by its severity and ending with the records that name it, with what they
+// state of it under it.
 func writeFixAvailable(ew *render.ErrWriter, v View) {
-	var lines []string
-	for _, l := range v.InOrder() {
-		if found := l.Vulnerability; found.Status == StatusFixAvailable && found.KnownExploited == nil {
-			lines = append(lines, fmt.Sprintf("%-11s %s%-20s %s %s, %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.FixText(), namedBy(found)))
-		}
-	}
-	if len(lines) == 0 {
+	listed := slices.DeleteFunc(v.InOrder(), func(l Listed) bool {
+		return l.Vulnerability.Status != StatusFixAvailable || l.Vulnerability.KnownExploited != nil
+	})
+	if len(listed) == 0 {
 		return
 	}
 	ew.Printf("\nFix available:\n")
-	for _, line := range lines {
-		ew.Printf("  %s\n", render.HostText(line))
+	for _, l := range listed {
+		found := l.Vulnerability
+		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.FixText(), namedBy(found))))
+		writeDescribed(ew, found)
 	}
 }
 
@@ -1094,9 +1188,8 @@ func sortedMarks(counts map[Mark]int) []Mark {
 
 // writeKnownExploited writes the vulnerabilities of v the catalog of
 // known-exploited vulnerabilities lists, fixed or not, with the records that
-// name each, under the catalog's
-// data and attribution; that none is listed; or why the
-// catalog was not read.
+// name each and what they state of it, under the catalog's data and
+// attribution; that none is listed; or why the catalog was not read.
 func writeKnownExploited(ew *render.ErrWriter, v View) {
 	catalog := v.KnownExploited
 	switch {
@@ -1124,6 +1217,7 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 		state += namedBy(found)
 		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s; added %s, ransomware use %s",
 			severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, found.KnownExploited.Added, found.KnownExploited.Ransomware)))
+		writeDescribed(ew, found)
 	}
 	if catalog.Attribution != "" {
 		ew.Printf("  %s\n", render.HostText(catalog.Attribution))

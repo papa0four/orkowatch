@@ -33,6 +33,7 @@ type served struct {
 	attributions map[string]string
 	pages        map[string]int
 	further      map[string]int
+	then         map[string]int
 	addresses    map[string]string
 	standings    map[string]string
 	locateErrs   map[string]error
@@ -67,6 +68,7 @@ func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 		}
 		src.Otherwise[src.Pages[i]] = fmt.Sprintf("%s?second=%d", address, i)
 	}
+	src.ThenMost = s.then[d.ID()]
 	return src, nil
 }
 
@@ -411,6 +413,31 @@ func TestDataRefreshStatesFurtherRequests(t *testing.T) {
 		t.Fatalf("at the limit planned %+v as %q, %v", plan, plan.datasets[0].described(), err)
 	}
 	origins.further["wanted"] = 11
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	if err != nil || !plan.datasets[0].large() || plan.datasets[0].why() != "more than 100 requests" {
+		t.Fatalf("past the limit planned %+v, %v", plan, err)
+	}
+}
+
+// The further requests a download may take for pages named by what is
+// fetched are stated after the requests it takes, and after those for pages
+// at a second address, and counted with both toward the limit: 80, 10 more,
+// and 10 more are not asked about, where 80, 10, and 11 more are.
+func TestDataRefreshStatesRequestsNamedByWhatIsFetched(t *testing.T) {
+	d, _, origins := refreshing(t, false, "")
+	origins.pages = map[string]int{"wanted": 80}
+	origins.then = map[string]int{"wanted": 20}
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].large() || plan.datasets[0].described() != "80 requests and up to 20 more for pages named by what is fetched, 39 B" {
+		t.Fatalf("at the limit planned %+v as %q, %v", plan, plan.datasets[0].described(), err)
+	}
+	origins.further = map[string]int{"wanted": 10}
+	origins.then["wanted"] = 10
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	if want := "80 requests and up to 10 more for pages not at their first address and up to 10 more for pages named by what is fetched, 39 B"; err != nil || plan.datasets[0].large() || plan.datasets[0].described() != want {
+		t.Fatalf("with both planned %+v as %q, %v", plan, plan.datasets[0].described(), err)
+	}
+	origins.then["wanted"] = 11
 	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
 	if err != nil || !plan.datasets[0].large() || plan.datasets[0].why() != "more than 100 requests" {
 		t.Fatalf("past the limit planned %+v, %v", plan, err)

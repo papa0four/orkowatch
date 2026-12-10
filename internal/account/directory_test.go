@@ -32,7 +32,7 @@ func TestAccountInReadsAnAnswer(t *testing.T) {
 		t.Errorf("accountIn gave %+v, %v, want %+v", got, err, want)
 	}
 
-	const nobody = 4294967294
+	const nobody uint32 = 4294967294
 	got, err = accountIn(nobodyAnswer, func(a Account) bool { return a.UID == nobody })
 	if err != nil || got.Name != "nobody" || got.GID != nobody {
 		t.Errorf("accountIn gave %+v, %v, want nobody with the identifier and group %d", got, err, nobody)

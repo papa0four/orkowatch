@@ -65,7 +65,8 @@ func (r testRecords) Records(data io.Reader, host *osfingerprint.OSInfo, each fu
 	}
 	facts.Version = "Debian:12"
 	return facts, each(vulnrecord.Record{ID: "DSA-1", Vulnerabilities: []string{"CVE-2026-0001"}, Modified: "2026-11-20T00:00:00Z",
-		Affected: []vulnrecord.Affected{{Package: "openssl", Ecosystem: "Debian:12", Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "3.0.15-1"}}}}}})
+		Description: vulnrecord.Text{Text: "openssl - security update"},
+		Affected:    []vulnrecord.Affected{{Package: "openssl", Ecosystem: "Debian:12", Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "3.0.15-1"}}}}}})
 }
 
 var debian = &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12"}
@@ -893,7 +894,8 @@ func (t testTracking) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 		return facts, err
 	}
 	err = each(vulnrecord.Record{ID: "bug-1", Vulnerabilities: []string{"CVE-2026-0002"}, Claim: vulnrecord.Tracks,
-		Affected: []vulnrecord.Affected{{Package: "openssl", Source: true, Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}}})
+		Description: vulnrecord.Text{Text: "openssl: an overflow"},
+		Affected:    []vulnrecord.Affected{{Package: "openssl", Source: true, Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}}}}}})
 	if err == nil && t.fails {
 		err = errors.New("the tracking data is damaged")
 	}
@@ -928,6 +930,15 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 	}
 	if got := statusesOf(v); !slices.Equal(got, []string{"CVE-2026-0001 fix available", "CVE-2026-0002 tracking bug open"}) {
 		t.Errorf("matched %q", got)
+	}
+	sourced := map[string]string{}
+	for _, l := range v.InOrder() {
+		for _, d := range l.Vulnerability.Descriptions {
+			sourced[l.Vulnerability.ID] = d.Text + " at " + d.Address
+		}
+	}
+	if want := map[string]string{"CVE-2026-0001": "openssl - security update at https://data.example/records", "CVE-2026-0002": "openssl: an overflow at https://data.example/tracking"}; !maps.Equal(sourced, want) {
+		t.Errorf("each description is sourced %q, want its own dataset's address: %q", sourced, want)
 	}
 	if reads := m.reads(debian); len(reads) != 4 || reads[0].ID() != "records" || reads[1].ID() != "tracking" {
 		t.Errorf("matching reads %v", reads)

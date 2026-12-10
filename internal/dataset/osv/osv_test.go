@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"reflect"
@@ -612,7 +613,7 @@ func TestNewestPublished(t *testing.T) {
 		return `{"id":"` + id + `","cves":["CVE-2026-1234"],` + published + `"modified":"` + modified +
 			`","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`
 	}
-	data := keptData(t, `{"format":2,"release":"Alpine:v3.20"}`,
+	data := keptData(t, `{"format":3,"release":"Alpine:v3.20"}`,
 		record("A-1", "2026-08-31T22:00:00Z", "2026-11-20T10:00:00Z"),
 		record("A-2", "2026-03-01T00:00:00Z", "2026-11-23T10:00:00Z"),
 		record("A-3", "", "2026-11-01T10:00:00Z"),
@@ -628,7 +629,7 @@ func TestNewestPublished(t *testing.T) {
 // a trailer that counts them, with nothing after it.
 func TestCheckRefuses(t *testing.T) {
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	head := `{"format":2,"release":"Alpine:v3.20"}`
+	head := `{"format":3,"release":"Alpine:v3.20"}`
 	line := `{"id":"A-1","cves":["CVE-2026-1234"],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
 	d := dump(t, "osv-alpine")
@@ -641,21 +642,25 @@ func TestCheckRefuses(t *testing.T) {
 		lines  []string
 		reason string
 	}{
-		"another format":      {[]string{`{"format":1,"release":"Alpine:v3.20"}`, line, tail}, "kept OSV records of format 1, where this version of owatch reads 2"},
-		"no header":           {[]string{`{"format":`}, "not kept OSV records: "},
-		"another release":     {[]string{`{"format":2,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
-		"no trailer":          {[]string{head, line}, "end before their trailer"},
-		"a count too high":    {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "counts 2 records where 1"},
-		"a newer change":      {[]string{head, line, `{"records":1,"modified":"2026-11-24T10:00:00Z"}`}, "newest change"},
-		"text after":          {[]string{head, line, tail, `{"records":1}`}, "text follows"},
-		"a stray brace after": {[]string{head, line, tail, `}`}, "text follows"},
-		"no records":          {[]string{head, `{"records":0,"modified":""}`}, "no record of Alpine:v3.20"},
-		"an unknown field":    {[]string{head, strings.Replace(line, `"id"`, `"extra":1,"id"`, 1), tail}, "unknown field"},
-		"a record elsewhere":  {[]string{head, strings.Replace(line, `"Alpine:v3.20"`, `"Alpine:v3.19"`, 1), tail}, "not Alpine:v3.20"},
-		"a malformed CVE":     {[]string{head, strings.Replace(line, "CVE-2026-1234", "CVE-26-1", 1), tail}, "not a CVE"},
-		"CVEs out of order":   {[]string{head, strings.Replace(line, `["CVE-2026-1234"]`, `["CVE-2026-2","CVE-2026-1"]`, 1), tail}, "once each, in order"},
-		"no introduced event": {[]string{head, strings.Replace(line, `{"introduced":"0"},`, "", 1), tail}, "no introduced event"},
-		"not gzip":            {nil, "not kept OSV records"},
+		"another format":                 {[]string{`{"format":1,"release":"Alpine:v3.20"}`, line, tail}, "kept OSV records of format 1, where this version of owatch reads 3"},
+		"no header":                      {[]string{`{"format":`}, "not kept OSV records: "},
+		"another release":                {[]string{`{"format":3,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
+		"no trailer":                     {[]string{head, line}, "end before their trailer"},
+		"a count too high":               {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "counts 2 records where 1"},
+		"a newer change":                 {[]string{head, line, `{"records":1,"modified":"2026-11-24T10:00:00Z"}`}, "newest change"},
+		"text after":                     {[]string{head, line, tail, `{"records":1}`}, "text follows"},
+		"a stray brace after":            {[]string{head, line, tail, `}`}, "text follows"},
+		"no records":                     {[]string{head, `{"records":0,"modified":""}`}, "no record of Alpine:v3.20"},
+		"an unknown field":               {[]string{head, strings.Replace(line, `"id"`, `"extra":1,"id"`, 1), tail}, "unknown field"},
+		"a record elsewhere":             {[]string{head, strings.Replace(line, `"Alpine:v3.20"`, `"Alpine:v3.19"`, 1), tail}, "not Alpine:v3.20"},
+		"a malformed CVE":                {[]string{head, strings.Replace(line, "CVE-2026-1234", "CVE-26-1", 1), tail}, "not a CVE"},
+		"CVEs out of order":              {[]string{head, strings.Replace(line, `["CVE-2026-1234"]`, `["CVE-2026-2","CVE-2026-1"]`, 1), tail}, "once each, in order"},
+		"no introduced event":            {[]string{head, strings.Replace(line, `{"introduced":"0"},`, "", 1), tail}, "no introduced event"},
+		"a description of several lines": {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"a heap\noverflow"},"affected"`, 1), tail}, "its description holds a control character"},
+		"a description too long":         {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"`+strings.Repeat("a", dataset.MaxText+1)+`"},"affected"`, 1), tail}, "its description is longer than 1024 bytes"},
+		"a description cut to nothing":   {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"","cut":true},"affected"`, 1), tail}, "said to be cut and holds no text"},
+		"a description of another form":  {[]string{head, strings.Replace(line, `"affected"`, `"description":"a heap overflow","affected"`, 1), tail}, "cannot unmarshal"},
+		"not gzip":                       {nil, "not kept OSV records"},
 	} {
 		data := []byte("plain text")
 		if tt.lines != nil {
@@ -703,7 +708,7 @@ func TestRecords(t *testing.T) {
 	}
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	head := `{"format":2,"release":"Alpine:v3.20"}`
+	head := `{"format":3,"release":"Alpine:v3.20"}`
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
 	given := 0
 	if _, err := d.Records(bytes.NewReader(keptData(t, head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`)), alpine, func(vulnrecord.Record) error {
@@ -755,7 +760,7 @@ func TestRating(t *testing.T) {
 	}
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	head := `{"format":2,"release":"Alpine:v3.20"}`
+	head := `{"format":3,"release":"Alpine:v3.20"}`
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","rating":"Severe","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
 	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, head, line, tail)), alpine); err == nil || !strings.Contains(err.Error(), "not an advisory's rating") {
@@ -981,16 +986,84 @@ func TestRedHatStreamsKept(t *testing.T) {
 	}
 }
 
-// Kept Ubuntu data that holds a Livepatch notice, or states what a fix needs
-// in the release's own stream, is refused.
+// An Ubuntu record of one CVE is kept with the page it lists as a report,
+// where what it states is read, beside the notice that is its advisory, and
+// matching is given both; a notice, which lists the pages of the CVEs it
+// fixes, a record that lists another CVE's page or its own as something
+// other than a report, and a record with no description are kept with none,
+// as is a record of a release that names no pages.
+func TestKeepDescriptionAddress(t *testing.T) {
+	jammy := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	const page, notice = "https://ubuntu.com/security/CVE-2026-1234", "https://ubuntu.com/security/notices/USN-1-1"
+	of := func(eco, details string, refs ...string) func(map[string]any) {
+		return func(r map[string]any) {
+			r["details"] = details
+			r["affected"].([]map[string]any)[0]["package"] = map[string]string{"name": "openssl", "ecosystem": eco}
+			listed := []map[string]string{}
+			for i := 0; i < len(refs); i += 2 {
+				listed = append(listed, map[string]string{"type": refs[i], "url": refs[i+1]})
+			}
+			r["references"] = listed
+		}
+	}
+	for name, c := range map[string]struct {
+		d    Dump
+		host *osfingerprint.OSInfo
+		id   string
+		edit func(map[string]any)
+		want vulnrecord.Text
+	}{
+		"its page beside its notice": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "A heap overflow", "ADVISORY", notice, "REPORT", "https://www.cve.org/CVERecord?id=CVE-2026-1234", "REPORT", page),
+			vulnrecord.Text{Text: "A heap overflow", Address: page}},
+		"its page alone": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "A heap overflow", "REPORT", page),
+			vulnrecord.Text{Text: "A heap overflow", Address: page}},
+		"a notice": {dump(t, "osv-ubuntu"), jammy, "USN-1-1", of("Ubuntu:22.04:LTS", "openssl vulnerability", "ADVISORY", notice, "REPORT", page),
+			vulnrecord.Text{Text: "openssl vulnerability"}},
+		"another CVE's page": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "A heap overflow", "REPORT", "https://ubuntu.com/security/CVE-2026-12345", "REPORT", "https://ubuntu.com/security/CVE-2026-123"),
+			vulnrecord.Text{Text: "A heap overflow"}},
+		"its page as a web page": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "A heap overflow", "WEB", page),
+			vulnrecord.Text{Text: "A heap overflow"}},
+		"no description": {dump(t, "osv-ubuntu"), jammy, "UBUNTU-CVE-2026-1234", of("Ubuntu:22.04:LTS", "", "REPORT", page),
+			vulnrecord.Text{}},
+		"a release that names no pages": {dump(t, "osv-alpine"), alpine, "UBUNTU-CVE-2026-1234", of("Alpine:v3.20", "A heap overflow", "REPORT", "CVE-2026-1234", "REPORT", page),
+			vulnrecord.Text{Text: "A heap overflow"}},
+	} {
+		kept, err := keep(t, c.d, zipped(t, entry("x.json", rec(c.id, c.edit))), c.host)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var got []vulnrecord.Record
+		if _, err := c.d.Records(bytes.NewReader(kept), c.host, func(r vulnrecord.Record) error {
+			got = append(got, r)
+			return nil
+		}); err != nil || len(got) != 1 || got[0].Description != c.want {
+			t.Errorf("%s: read back %+v, %v; want the description %+v", name, got, err, c.want)
+		}
+	}
+}
+
+// Kept Ubuntu data that holds a Livepatch notice, states what a fix needs
+// in the release's own stream, or says a description is read somewhere that
+// is not its record's page is refused.
 func TestUbuntuKeptRefuses(t *testing.T) {
 	host := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
-	head, tail := `{"format":2,"release":"Ubuntu:22.04"}`, `{"records":1,"modified":"2026-12-01T10:00:00Z"}`
+	head, tail := `{"format":3,"release":"Ubuntu:22.04"}`, `{"records":1,"modified":"2026-12-01T10:00:00Z"}`
+	const described = `{"id":"UBUNTU-CVE-2026-1001","cves":["CVE-2026-1001"],"modified":"2026-12-01T10:00:00Z","description":{"text":"A heap overflow","address":"https://ubuntu.com/security/CVE-2026-1001"},"affected":[{"package":"openssl","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"3.0.2-2"}]]}]}`
+	if _, err := dump(t, "osv-ubuntu").Check(bytes.NewReader(keptData(t, head, described, tail)), host); err != nil {
+		t.Fatalf("a description read at its record's page is refused: %v", err)
+	}
 	for name, tt := range map[string]struct{ line, reason string }{
 		"a Livepatch notice": {`{"id":"LSN-0086-1","cves":["CVE-2026-1003"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"linux","ecosystem":"Ubuntu:Pro:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"5.15.0-1008.12"}]]}]}`,
 			"not kept"},
 		"availability of its own": {`{"id":"UBUNTU-CVE-2026-1001","cves":["CVE-2026-1001"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"3.0.2-2"}]],"availability":"No subscription required"}]}`,
 			"whose fixes the release carries"},
+		"a description read at a notice":           {strings.Replace(described, "CVE-2026-1001\"}", "notices/USN-1-1\"}", 1), "which is not its page"},
+		"a description read at another CVE's page": {strings.Replace(described, "CVE-2026-1001\"}", "CVE-2026-1002\"}", 1), "which is not its page"},
+		"a description read at another host":       {strings.Replace(described, "https://ubuntu.com/security/", "https://ubuntu.com.example/security/", 1), "which is not its page"},
+		"a description read at no CVE's page":      {strings.Replace(described, "CVE-2026-1001\"}", "1001\"}", 1), "which is not its page"},
+		"an address of no description":             {strings.Replace(described, `"text":"A heap overflow"`, `"text":""`, 1), "which is not its page"},
 	} {
 		if _, err := dump(t, "osv-ubuntu").Check(bytes.NewReader(keptData(t, head, tt.line, tail)), host); err == nil || !strings.Contains(err.Error(), tt.reason) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.reason)
@@ -1135,7 +1208,7 @@ func TestLeapMatchByTerms(t *testing.T) {
 // names no tracker records, are not.
 func TestUntrackedReleaseIsNoted(t *testing.T) {
 	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
-	head := `{"format":2,"release":"Debian:11"}`
+	head := `{"format":3,"release":"Debian:11"}`
 	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"1.1.1w-0+deb11u2"}]]}]}`
 	tracker := `{"id":"DEBIAN-CVE-2026-0002","cves":["CVE-2026-0002"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"}]]}]}`
 	one := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
@@ -1166,7 +1239,7 @@ func TestUntrackedReleaseIsNoted(t *testing.T) {
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
-	if facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":2,"release":"Alpine:v3.20"}`, line, tail)), alpine); err != nil || facts.Note != "" {
+	if facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":3,"release":"Alpine:v3.20"}`, line, tail)), alpine); err != nil || facts.Note != "" {
 		t.Errorf("Alpine's records gave %+v, %v", facts, err)
 	}
 }
@@ -1220,7 +1293,7 @@ func TestDebianMarkingsKept(t *testing.T) {
 func TestKeptMarkingsChecked(t *testing.T) {
 	d := dump(t, "osv-debian")
 	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
-	head := `{"format":2,"release":"Debian:11"}`
+	head := `{"format":3,"release":"Debian:11"}`
 	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"firefox-esr","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"115.0-1"}]],"marked":"end-of-life"}]}`
 	tail := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
 	facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, tail)), debian11)
@@ -1235,7 +1308,7 @@ func TestKeptMarkingsChecked(t *testing.T) {
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]],"marked":"unimportant"}]}`
-	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":2,"release":"Alpine:v3.20"}`, line, `{"records":1,"modified":"2026-11-23T10:00:00Z"}`)), alpine); err == nil {
+	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":3,"release":"Alpine:v3.20"}`, line, `{"records":1,"modified":"2026-11-23T10:00:00Z"}`)), alpine); err == nil {
 		t.Error("an Alpine package kept marked was not refused")
 	}
 }
@@ -1567,7 +1640,7 @@ func TestNoBinaryKeptBySource(t *testing.T) {
 
 	debian := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}
 	line := `{"id":"DSA-1-1","cves":[],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"bash","ecosystem":"Debian:12","ranges":[[{"introduced":"0"}]],"source":true}]}`
-	if _, err := dump(t, "osv-debian").Check(bytes.NewReader(keptData(t, `{"format":2,"release":"Debian:12"}`, line, `{"records":1,"modified":"2026-11-20T10:00:00Z"}`)), debian); err == nil ||
+	if _, err := dump(t, "osv-debian").Check(bytes.NewReader(keptData(t, `{"format":3,"release":"Debian:12"}`, line, `{"records":1,"modified":"2026-11-20T10:00:00Z"}`)), debian); err == nil ||
 		!strings.Contains(err.Error(), "kept as a source package") {
 		t.Errorf("a Debian package kept as a source gave %v, want it refused", err)
 	}
@@ -1811,7 +1884,7 @@ func TestKernelRecordsMatchByUpstreamVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts, err := d.Records(bytes.NewReader(kept), &wslHost, m.From(d.Manager(), d.Combining()))
+	facts, err := d.Records(bytes.NewReader(kept), &wslHost, m.From(d.ID(), d.Manager(), d.Combining()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1862,5 +1935,62 @@ func TestAdvisoryIsTheFirstAtAnHTTPSAddress(t *testing.T) {
 	}
 	if got := advisories["CVE-2024-27393"]; got != "https://github.com/CVEProject/cvelistV5/tree/main/cves/2024/27xxx/CVE-2024-27393.json" {
 		t.Errorf("the advisory of a record that lists one at an http address first is %q", got)
+	}
+}
+
+// A record is kept with what it states of itself: its title, or its details
+// where it has none, each run of white space one space, and cut where it is
+// longer than a dataset keeps, saying so; a record that states neither keeps
+// no description, and one whose text holds a character a terminal would act
+// on is kept without it, which the data's note counts, where it refuses
+// nothing. What is kept is given to matching as it was kept, and data kept
+// with a description is sound.
+func TestKeepDescription(t *testing.T) {
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	words := strings.Repeat("word ", dataset.MaxText/5)
+	stating := func(summary, details string) func(map[string]any) {
+		return func(r map[string]any) { r["summary"], r["details"] = summary, details }
+	}
+	d := dump(t, "osv-alpine")
+	for name, c := range map[string]struct {
+		edit func(map[string]any)
+		want vulnrecord.Text
+		kept string
+		note string
+	}{
+		"a title":                {stating("Important: openssl security update", "The details\nof it"), vulnrecord.Text{Text: "Important: openssl security update"}, `"description":{"text":"Important: openssl security update"}`, ""},
+		"details alone":          {stating("", "A heap\n overflow  in it. "), vulnrecord.Text{Text: "A heap overflow in it."}, `"description":{"text":"A heap overflow in it."}`, ""},
+		"a title of white space": {stating(" \n", "A heap overflow"), vulnrecord.Text{Text: "A heap overflow"}, `"description":{"text":"A heap overflow"}`, ""},
+		"details too long":       {stating("", words+"overflowing"), vulnrecord.Text{Text: strings.TrimSuffix(words, " "), Cut: true}, ` word","cut":true}`, ""},
+		"neither":                {nil, vulnrecord.Text{}, "", ""},
+		"a title with an escape": {stating("openssl\x1b[2J update", "A heap overflow"), vulnrecord.Text{}, `"undescribed":1`, "1 record is kept without its description"},
+	} {
+		kept, err := keep(t, d, zipped(t, entry("x.json", rec("A-1", c.edit))), alpine)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var got []vulnrecord.Record
+		facts, err := d.Records(bytes.NewReader(kept), alpine, func(r vulnrecord.Record) error {
+			got = append(got, r)
+			return nil
+		})
+		if err != nil || len(got) != 1 || got[0].Description != c.want {
+			t.Errorf("%s: read back %+v, %v; want the description %+v", name, got, err, c.want)
+		}
+		if strings.Contains(facts.Note, "without") != (c.note != "") || !strings.Contains(facts.Note, c.note) {
+			t.Errorf("%s: the note is %q, want it to say %q", name, facts.Note, c.note)
+		}
+		gz, err := gzip.NewReader(bytes.NewReader(kept))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := io.ReadAll(gz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.want.Text == "" && bytes.Contains(text, []byte("description")) || !bytes.Contains(text, []byte(c.kept)) {
+			t.Errorf("%s: kept as\n%s\nwant it to hold %q, and no description where there is none", name, text, c.kept)
+		}
 	}
 }

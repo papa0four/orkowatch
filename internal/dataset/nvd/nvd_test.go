@@ -25,7 +25,7 @@ const apple = "sourceIdentifier=product-security@apple.com"
 func TestPlace(t *testing.T) {
 	p := Place(apple, "from NVD", 4, 64<<20, "that Apple assigned")
 	if p.URL != "https://services.nvd.nist.gov/rest/json/cves/2.0?noRejected&resultsPerPage=1&"+apple ||
-		p.Standing != "from NVD" || p.MaxBytes != 64<<20 || p.Attribution != Attribution || p.License != "" ||
+		p.Standing != "from NVD" || p.MaxBytes != 64<<20 || p.Attribution != Attribution || p.License != License || !strings.Contains(License, "No license stated") ||
 		p.Pages == nil || p.Pages.MaxPages != 4 || p.Pages.MaxBytes != maxListing || p.Rate.Requests != 5 || p.Rate.Per != 30*time.Second {
 		t.Fatalf("the place is %+v", p)
 	}
@@ -60,10 +60,12 @@ func TestPlace(t *testing.T) {
 }
 
 // Read gives each CVE of NVD's pages, with what its source states it
-// affects, its times in UTC, and its first CVSS version 3 vector; a time in
-// another form is refused, naming which.
+// affects, its times in UTC, its first CVSS version 3 vector, and its first
+// description in English, read at its page at NVD; a time in another form is
+// refused, naming which.
 func TestRead(t *testing.T) {
 	fetched := `{"totalResults":2,"vulnerabilities":[{"cve":{"id":"CVE-2026-0001","published":"2026-11-09T19:15:46.153","lastModified":"2026-11-12T02:00:01.5",` +
+		`"descriptions":[{"lang":"es","value":"Un fallo."},{"lang":"en","value":"A flaw."},{"lang":"en","value":"Another."}],` +
 		`"metrics":{"cvssMetricV31":[{"cvssData":{"vectorString":"CVSS:3.1/AV:N"}}]},` +
 		`"affected":[{"affectedData":[{"product":"macOS","versions":[{"status":"affected","lessThan":"15.8.3"},{"status":"affected","lessThan":"26.7.3"}]}]}]}}]}` + "\n" +
 		`{"totalResults":2,"vulnerabilities":[{"cve":{"id":"CVE-2026-0002","published":"2026-11-09T19:15:46","lastModified":"2026-11-09T19:15:46",` +
@@ -94,5 +96,11 @@ func TestRead(t *testing.T) {
 	}
 	if (CVE{}).Vector() != "" {
 		t.Error("a CVE with no score gave a vector")
+	}
+	if first.Description() != "A flaw." || got[1].Description() != "" {
+		t.Errorf("the descriptions are %q and %q", first.Description(), got[1].Description())
+	}
+	if Detail("CVE-2026-0001") != "https://nvd.nist.gov/vuln/detail/CVE-2026-0001" {
+		t.Errorf("the page of a CVE is %q", Detail("CVE-2026-0001"))
 	}
 }
