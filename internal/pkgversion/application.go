@@ -19,11 +19,12 @@ const applicationScheme = "application"
 // version; words order by their letters, whatever their case, so rc0 is
 // before rc1 and 1.2a before 1.2b. A word where the other version has
 // nothing comes after it, as 4.0.5a does 4.0.5, unless it names a
-// pre-release, as rc does. A word where the other has a number is refused,
-// since nothing orders 6.x and 6.2, unless it names a pre-release, which is
-// before every number there. A v before a version, as sources write V2.0.3,
-// is no part of it, a version with no number is refused, and versions
-// written alike are one version.
+// pre-release, as rc does, or is an a or a b with a digit on each side, which
+// is an alpha or a beta, as in 3.13.0b1. A word where the other has a number
+// is refused, since nothing orders 6.x and 6.2, unless it names a
+// pre-release, which is before every number there. A v before a version, as
+// sources write V2.0.3, is no part of it, a version with no number is
+// refused, and versions written alike are one version.
 func Application(a, b string) (int, error) {
 	if err := unusable(applicationScheme, a, b); err != nil {
 		return 0, err
@@ -61,6 +62,9 @@ func Application(a, b string) (int, error) {
 // numbers name.
 var preReleases = []string{"alpha", "beta", "rc", "pre", "preview", "dev", "snapshot", "nightly"}
 
+// shortPreReleases are the pre-releases a letter between two digits names.
+var shortPreReleases = map[string]string{"a": "alpha", "b": "beta"}
+
 // comparePieces orders x and y, the pieces two versions have at one place,
 // either of them nothing where its version has ended, and is not ok where a
 // word that names no pre-release meets a number.
@@ -85,7 +89,8 @@ func isWord(piece string) bool { return piece != "" && !isDigit(piece[0]) }
 
 // applicationPieces are the numbers and the words of version, which is not
 // empty, in order, the words in lower case, without a v before its first
-// number.
+// number, and with an a or a b between two digits as the pre-release it
+// names.
 func applicationPieces(version string) ([]string, error) {
 	var pieces []string
 	numbered := false
@@ -100,6 +105,9 @@ func applicationPieces(version string) ([]string, error) {
 			end++
 		}
 		piece := strings.ToLower(version[i:end])
+		if named, short := shortPreReleases[piece]; short && i > 0 && isDigit(version[i-1]) && end < len(version) && isDigit(version[end]) {
+			piece = named
+		}
 		// A v that opens the version before a number is no piece of it.
 		opens := piece == "v" && len(pieces) == 0 && end < len(version) && isDigit(version[end])
 		if !opens {

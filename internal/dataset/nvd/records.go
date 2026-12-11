@@ -184,31 +184,35 @@ func (a application) on(system string) bool {
 
 // bounds is the range s covers, or not ok where it states no version: its
 // bounds, with no lower one read as the first version, or the version it
-// names alone, with the update the name states, as rc1 or sp1, after it,
-// which the order of applications reads as the pieces after its numbers.
+// names alone, which is every version of a wildcard's part where it ends in
+// one, and otherwise itself with the update the name states, as rc1 or sp1,
+// after it, which the order of applications reads as the pieces after its
+// numbers.
 func (s span) bounds() ([]vulnrecord.Bound, bool) {
 	if s.From == "" && s.After == "" && s.To == "" && s.Before == "" {
 		if s.Version == "" || s.Version == cpeNone {
 			return nil, false
 		}
-		version := s.Version
 		if s.Update != "" && s.Update != cpeNone {
-			version += " " + s.Update
+			return []vulnrecord.Bound{{Kind: vulnrecord.Exactly, Version: s.Version + " " + s.Update}}, true
 		}
-		return []vulnrecord.Bound{{Kind: vulnrecord.Exactly, Version: version}}, true
+		return named(s.Version), true
 	}
 	bounds := []vulnrecord.Bound{{Kind: vulnrecord.From, Version: vulnrecord.First}}
-	switch {
+	opens := ""
+	switch next, wild := past(s.After); {
 	case s.From != "":
-		bounds[0].Version = s.From
+		bounds[0], opens = lower(s.From), s.From
+	case wild:
+		bounds[0].Version = next
 	case s.After != "":
 		bounds[0] = vulnrecord.Bound{Kind: vulnrecord.After, Version: s.After}
 	}
 	switch {
 	case s.Before != "":
-		bounds = append(bounds, vulnrecord.Bound{Kind: vulnrecord.Before, Version: s.Before})
+		bounds = append(bounds, upper(opens, s.Before, vulnrecord.Before))
 	case s.To != "":
-		bounds = append(bounds, vulnrecord.Bound{Kind: vulnrecord.UpTo, Version: s.To})
+		bounds = append(bounds, upper(opens, s.To, vulnrecord.UpTo))
 	}
 	return bounds, true
 }
@@ -255,28 +259,42 @@ func (s statement) ranges() (ranges [][]vulnrecord.Bound, unversioned bool) {
 // states no version: from its version to its bound, or what its version
 // states alone.
 func (v stated) affected() []vulnrecord.Bound {
-	upper, kind := v.Before, vulnrecord.Before
-	if upper == "" {
-		upper, kind = v.AtMost, vulnrecord.UpTo
+	end, kind := v.Before, vulnrecord.Before
+	if end == "" {
+		end, kind = v.AtMost, vulnrecord.UpTo
 	}
-	if upper == "" {
+	if end == "" {
 		return alone(v.Version)
 	}
 	// A fix written as a version "or later" is that version.
-	if at, ok := sentence(upper); ok && len(at) == 1 {
-		upper = at[0].Version
+	if at, ok := sentence(end); ok && len(at) == 1 {
+		end = at[0].Version
 	}
-	bounds := []vulnrecord.Bound{lower(v.Version)}
-	switch next, wild := past(upper); {
-	case upper == vulnrecord.Infinity:
-	case wild:
-		// The versions a wildcard stands for end the range, and none of
-		// them is said to fix it.
-		bounds = append(bounds, vulnrecord.Bound{Kind: vulnrecord.Limit, Version: next})
-	default:
-		bounds = append(bounds, vulnrecord.Bound{Kind: kind, Version: upper})
+	if end == vulnrecord.Infinity {
+		return []vulnrecord.Bound{lower(v.Version)}
 	}
-	return bounds
+	return []vulnrecord.Bound{lower(v.Version), upper(v.Version, end, kind)}
+}
+
+// upper is the bound that ends at version a range that opens at opens,
+// written as kind. A wildcard stands for every version of its part, which
+// ends the range past them with none of them said to fix it. One written as
+// the version the range ends before does so only where the range opens in
+// its part, as 4.0 before 4.* does: before 12.5.x of a range that opens
+// elsewhere may end at 12.5 or past it, and is left as it is written, which
+// orders every version outside 12.5 and none in it.
+func upper(opens, version string, kind vulnrecord.Kind) vulnrecord.Bound {
+	prefix, wild := wildcard(version)
+	if !wild || kind == vulnrecord.Before && !partOf(opens, prefix) {
+		return vulnrecord.Bound{Kind: kind, Version: version}
+	}
+	next, _ := next(prefix)
+	return vulnrecord.Bound{Kind: vulnrecord.Limit, Version: next}
+}
+
+// partOf reports whether version is prefix or a version of its part.
+func partOf(version, prefix string) bool {
+	return version == prefix || strings.HasPrefix(version, prefix+".")
 }
 
 // lower is the bound a range that opens at version enters at: the first
@@ -309,6 +327,12 @@ func alone(version string) []vulnrecord.Bound {
 	if bounds, ok := sentence(version); ok {
 		return bounds
 	}
+	return named(version)
+}
+
+// named is the range a version names alone: every version of a wildcard's
+// part, or itself.
+func named(version string) []vulnrecord.Bound {
 	if prefix, wild := wildcard(version); wild {
 		next, _ := past(version)
 		return []vulnrecord.Bound{{Kind: vulnrecord.From, Version: prefix}, {Kind: vulnrecord.Limit, Version: next}}
