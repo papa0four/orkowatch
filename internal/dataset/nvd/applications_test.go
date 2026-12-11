@@ -258,7 +258,7 @@ func TestApplicationsOrigin(t *testing.T) {
 	}
 	o := d.Origin(windows)
 	if o.URL != "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-modified.meta" || o.License != License || o.Attribution != Attribution ||
-		o.Pages == nil || o.Pages.MaxBytes != 4<<10 || o.Pages.MaxPages != 2 || o.Pages.Then == nil || o.Pages.Then.PerPage != 32 ||
+		o.Pages == nil || o.Pages.MaxBytes != 4<<10 || o.Pages.MaxPages != 2 || o.Pages.Then == nil || o.Pages.Then.PerPage != 32 || !o.Pages.Then.Ahead ||
 		d.MaxBytes() != maxKept || d.FetchMaxBytes() != maxFetched {
 		t.Fatalf("the origin is %+v", o)
 	}
@@ -287,8 +287,8 @@ func TestApplicationsOrigin(t *testing.T) {
 		"the year's feed written": {modified + year, through2004},
 		"the year's not written":  {modified + modified, slices.Concat(through2004[:2], through2004[3:])},
 	} {
-		if feeds, err := o.Pages.Then.List(strings.NewReader(tt.metas), nil, nil); err != nil || !slices.Equal(feeds, tt.want) {
-			t.Errorf("%s: named %q, %v; want %q", name, feeds, err, tt.want)
+		if feeds, err := o.Pages.Then.List(strings.NewReader(tt.metas), nil, nil); err != nil || !slices.Equal(feeds.Pages, tt.want) {
+			t.Errorf("%s: named %q, %v; want %q", name, feeds.Pages, err, tt.want)
 		}
 	}
 	for name, tt := range map[string]struct{ metas, says string }{
@@ -299,7 +299,7 @@ func TestApplicationsOrigin(t *testing.T) {
 		"the first year unwritten": {strings.Repeat(metaFile("2002-01-01T00:30:00-05:00", sum), 2), "written in 2002, before its first yearly feed"},
 	} {
 		if feeds, err := o.Pages.Then.List(strings.NewReader(tt.metas), nil, nil); err == nil || !strings.Contains(err.Error(), tt.says) {
-			t.Errorf("%s: named %q, %v; want a refusal saying %q", name, feeds, err, tt.says)
+			t.Errorf("%s: named %q, %v; want a refusal saying %q", name, feeds.Pages, err, tt.says)
 		}
 	}
 }
@@ -358,15 +358,15 @@ func TestReadMetas(t *testing.T) {
 	}
 	eastern := time.FixedZone("", -5*60*60)
 	for i, want := range []meta{
-		{time.Date(2026, 12, 10, 10, 0, 8, 0, eastern), strings.Repeat("ab", 32)},
-		{time.Date(2026, 12, 10, 3, 1, 40, 0, eastern), second},
+		{time.Date(2026, 12, 10, 10, 0, 8, 0, eastern), strings.Repeat("ab", 32), 5348604},
+		{time.Date(2026, 12, 10, 3, 1, 40, 0, eastern), second, 5348604},
 	} {
 		_, offset := got[i].written.Zone()
-		if !got[i].written.Equal(want.written) || offset != -5*60*60 || got[i].sha256 != want.sha256 {
+		if !got[i].written.Equal(want.written) || offset != -5*60*60 || got[i].sha256 != want.sha256 || got[i].gzSize != want.gzSize {
 			t.Errorf("file %d read as %+v, want %+v", i+1, got[i], want)
 		}
 	}
-	if got, err := readMetas(strings.NewReader("lastModifiedDate:2026-12-10T15:00:08Z\nsha256:" + second)); err != nil || len(got) != 1 || got[0].sha256 != second {
+	if got, err := readMetas(strings.NewReader("lastModifiedDate:2026-12-10T15:00:08Z\nsha256:" + second)); err != nil || len(got) != 1 || got[0].sha256 != second || got[0].gzSize != 0 {
 		t.Errorf("a file of line feeds with no last one read as %+v, %v", got, err)
 	}
 	for name, tt := range map[string]struct{ files, says string }{
@@ -380,6 +380,11 @@ func TestReadMetas(t *testing.T) {
 		"a SHA-256 not one":    {file("2026-12-10T10:00:08-05:00", strings.Repeat("xy", 32)), "which is none or a second one"},
 		"a SHA-256 and more":   {file("2026-12-10T10:00:08-05:00", first+"zz"), "which is none or a second one"},
 		"a SHA-256 twice":      {file("2026-12-10T10:00:08-05:00", first) + "sha256:" + second + "\r\n", "which is none or a second one"},
+		"a size not one":       {strings.Replace(file("2026-12-10T10:00:08-05:00", first), "gzSize:5348604", "gzSize:5 MB", 1), `fetched as "5 MB" bytes, which is no size or a second one`},
+		"a size of nothing":    {strings.Replace(file("2026-12-10T10:00:08-05:00", first), "gzSize:5348604", "gzSize:0", 1), "which is no size or a second one"},
+		"a size less than":     {strings.Replace(file("2026-12-10T10:00:08-05:00", first), "gzSize:5348604", "gzSize:-5", 1), "which is no size or a second one"},
+		"a size past any":      {strings.Replace(file("2026-12-10T10:00:08-05:00", first), "gzSize:5348604", "gzSize:99999999999999999999", 1), "which is no size or a second one"},
+		"a size twice":         {strings.Replace(file("2026-12-10T10:00:08-05:00", first), "gzSize:5348604", "gzSize:5348604\r\ngzSize:7", 1), "which is no size or a second one"},
 		"no SHA-256":           {"lastModifiedDate:2026-12-10T10:00:08-05:00\r\nsize:7\r\n", "written at 2026-12-10T10:00:08-05:00 states no SHA-256"},
 		"none in the first":    {"lastModifiedDate:2026-12-10T10:00:08-05:00\r\n" + file("2026-12-10T03:01:40-05:00", second), "written at 2026-12-10T10:00:08-05:00 states no SHA-256"},
 		"files run together":   {strings.TrimSuffix(file("2026-12-10T10:00:08-05:00", first), "\r\n") + file("2026-12-10T03:01:40-05:00", second), "which is none or a second one"},
@@ -739,8 +744,13 @@ func TestApplicationsKeptCurrent(t *testing.T) {
 	held := keptFrom(t, sound(t))
 	modified := changes(t, newerRejected, newer, kiteChanged, nothing, bugzillaLater, systemNamed, rocketRejected, pluginUnnamed)
 	sum := sumOf(expanded(t, modified.data))
-	if feeds, err := listFeeds(strings.NewReader(metaFile(later, sum)+metaFile(yearStamped, strings.Repeat("0C", 32))), heldAs(held), nil); err != nil || !slices.Equal(feeds, []string{modifiedFeed}) {
-		t.Fatalf("over the copy held the feeds are %q, %v", feeds, err)
+	ofYear := strings.Replace(metaFile(yearStamped, strings.Repeat("0C", 32)), "gzSize:5348604", "gzSize:19000000", 1)
+	if feeds, err := listFeeds(strings.NewReader(metaFile(later, sum)+ofYear), heldAs(held), nil); err != nil || !slices.Equal(feeds.Pages, []string{modifiedFeed}) || feeds.Size != 5348604 {
+		t.Fatalf("over the copy held the feeds are %q, of %d bytes, %v", feeds.Pages, feeds.Size, err)
+	}
+	unsized := strings.Replace(metaFile(later, sum), "gzSize:5348604\r\n", "", 1)
+	if feeds, err := listFeeds(strings.NewReader(unsized+ofYear), heldAs(held), nil); err != nil || !slices.Equal(feeds.Pages, []string{modifiedFeed}) || feeds.Size != 0 {
+		t.Fatalf("with no size stated the feeds are %q, of %d bytes, %v", feeds.Pages, feeds.Size, err)
 	}
 	current := keptFrom(t, over(refreshAt(later, sum, true, modified), held))
 	head := `{"format":2,"feed":{"written":"` + later + `","sha256":"` + strings.ToLower(sum) + `"},"whole":{"written":"` + stamped + `"}}`
@@ -806,8 +816,8 @@ func TestApplicationsKeptAsHeld(t *testing.T) {
 	held := keptFrom(t, sound(t))
 	sum := sumOf(expanded(t, changes(t, freshRejected, fresh, kiteChanged, bugzillaBefore, sledRejected).data))
 	metas := metaFile(stamped, sum) + metaFile(yearStamped, strings.Repeat("0C", 32))
-	if feeds, err := listFeeds(strings.NewReader(metas), heldAs(held), nil); err != nil || len(feeds) != 0 {
-		t.Fatalf("over a copy current to the feed the feeds are %q, %v", feeds, err)
+	if feeds, err := listFeeds(strings.NewReader(metas), heldAs(held), nil); err != nil || len(feeds.Pages) != 0 || feeds.Size != 0 {
+		t.Fatalf("over a copy current to the feed the feeds are %q, of %d bytes, %v", feeds.Pages, feeds.Size, err)
 	}
 	if got := keptFrom(t, over(refreshOf(sum, true), held)); !bytes.Equal(got, held) {
 		t.Errorf("kept %d bytes that are not the %d held", len(got), len(held))
@@ -851,8 +861,8 @@ func TestApplicationsFeedsAreChosenOverTheCopyHeld(t *testing.T) {
 		if tt.whole {
 			want = []string{yearFeed(2002), yearFeed(2003), modifiedFeed}
 		}
-		if err != nil || !slices.Equal(feeds, want) {
-			t.Errorf("%s: the feeds are %q, %v; want %q", name, feeds, err, want)
+		if err != nil || !slices.Equal(feeds.Pages, want) || (feeds.Size != 0) == tt.whole {
+			t.Errorf("%s: the feeds are %q, of %d bytes, %v; want %q", name, feeds.Pages, feeds.Size, err, want)
 		}
 		if !tt.whole {
 			continue
@@ -872,7 +882,7 @@ func TestApplicationsFeedsAreChosenOverTheCopyHeld(t *testing.T) {
 	before := metaFile("2003-12-09T20:00:07-05:00", sum) + metaFile(yearStamped, strings.Repeat("0C", 32))
 	if feeds, err := listFeeds(strings.NewReader(before), heldAs(held), nil); err == nil ||
 		!strings.Contains(err.Error(), "written at 2003-12-09T20:00:07-05:00, before the one the copy held is current to, written at 2003-12-09T20:00:08-05:00") {
-		t.Errorf("a feed written before the copy's gave %q, %v", feeds, err)
+		t.Errorf("a feed written before the copy's gave %q, %v", feeds.Pages, err)
 	}
 }
 

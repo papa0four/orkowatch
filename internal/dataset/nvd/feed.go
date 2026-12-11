@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,10 +46,12 @@ const (
 	metaSuffix   = ".meta"
 	modifiedMeta = feedPrefix + "modified" + metaSuffix
 
-	// metaWritten and metaSHA256 are the members of a META file that are
-	// read: when NVD last wrote the feed, which opens the file, and the
-	// SHA-256 of the feed expanded.
+	// metaWritten, metaGzSize, and metaSHA256 are the members of a META
+	// file that are read: when NVD last wrote the feed, which opens the
+	// file, the size of the feed as it is fetched, compressed with gzip, and
+	// the SHA-256 of the feed expanded.
 	metaWritten = "lastModifiedDate"
+	metaGzSize  = "gzSize"
 	metaSHA256  = "sha256"
 )
 
@@ -59,19 +62,21 @@ func yearFeed(year int) string { return feedPrefix + strconv.Itoa(year) + feedSu
 func yearMeta(year int) string { return feedPrefix + strconv.Itoa(year) + metaSuffix }
 
 // meta is what a feed's META file states of it: when NVD last wrote the
-// feed, with the offset NVD states, and the SHA-256 of the feed expanded, in
-// lower-case hexadecimal.
+// feed, with the offset NVD states, the SHA-256 of the feed expanded, in
+// lower-case hexadecimal, and the size of the feed as it is fetched, or 0
+// where the file states none.
 type meta struct {
 	written time.Time
 	sha256  string
+	gzSize  int64
 }
 
 // readMetas reads META files that follow one another, as a fetch gives the
 // pages it fetched, each a line for each member, the time the feed was
 // written first. A member that is not read is passed over, as readFeed
 // passes over one. A line that states no member, a time with no offset, a
-// SHA-256 that is none or stated twice, a file that states none, and no file
-// at all are refused.
+// SHA-256 or a size that is none or stated twice, a file that states no
+// SHA-256, and no file at all are refused.
 func readMetas(r io.Reader) ([]meta, error) {
 	var metas []meta
 	lines := bufio.NewScanner(r)
@@ -94,6 +99,13 @@ func readMetas(r io.Reader) ([]meta, error) {
 				return nil, fmt.Errorf("the META file states the SHA-256 %q, which is none or a second one", dataset.Printable(value))
 			}
 			last.sha256 = strings.ToLower(value)
+		case key == metaGzSize:
+			last := &metas[len(metas)-1]
+			size, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || size <= 0 || last.gzSize != 0 {
+				return nil, fmt.Errorf("the META file states that its feed is fetched as %q bytes, which is no size or a second one", dataset.Printable(value))
+			}
+			last.gzSize = size
 		}
 	}
 	if err := lines.Err(); err != nil {
@@ -123,14 +135,19 @@ func listMetas(r io.Reader, _ *url.URL) ([]string, error) {
 
 // listFeeds reads the META files a refresh fetched for the feeds it
 // fetches, chosen over held, the copy held: none, the modified feed alone,
-// or every yearly feed and then the modified feed.
-func listFeeds(fetched io.Reader, held dataset.Held, _ *url.URL) ([]string, error) {
+// with the size its META file states, or every yearly feed and then the
+// modified feed, whose sizes together the two files do not state.
+func listFeeds(fetched io.Reader, held dataset.Held, _ *url.URL) (dataset.Further, error) {
 	metas, err := readMetas(fetched)
 	if err != nil {
-		return nil, err
+		return dataset.Further{}, err
 	}
 	chosen, err := choose(metas, held)
-	return chosen.feeds, err
+	further := dataset.Further{Pages: chosen.feeds}
+	if slices.Equal(chosen.feeds, []string{modifiedFeed}) {
+		further.Size = metas[0].gzSize
+	}
+	return further, err
 }
 
 // newestYear is the newest year NVD has a feed of, read from the META files

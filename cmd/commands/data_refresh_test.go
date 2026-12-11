@@ -25,8 +25,9 @@ import (
 // served stands in for the datasets' origins: the size each states, the most
 // its place may serve when that is less than its dataset's limit, the
 // address each is found at when it is not its origin's own, or the error
-// locating it gives; what each sends; and a record of which were located and
-// which fetched, and from where.
+// locating it gives; what each sends; which had their pages read as they
+// were located; and a record of which were located, over a copy held or
+// none, and which fetched, and from where.
 type served struct {
 	sizes        map[string]int64
 	limits       map[string]int64
@@ -34,6 +35,7 @@ type served struct {
 	pages        map[string]int
 	further      map[string]int
 	then         map[string]int
+	ahead        map[string]bool
 	addresses    map[string]string
 	standings    map[string]string
 	locateErrs   map[string]error
@@ -44,8 +46,9 @@ type served struct {
 	over         []bool
 }
 
-func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprint.OSInfo) (fetch.Source, error) {
+func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprint.OSInfo, held dataset.Held) (fetch.Source, error) {
 	s.located = append(s.located, d.ID())
+	s.over = append(s.over, held != nil)
 	if err := s.locateErrs[d.ID()]; err != nil {
 		return fetch.Source{}, err
 	}
@@ -70,6 +73,11 @@ func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 		src.Otherwise[src.Pages[i]] = fmt.Sprintf("%s?second=%d", address, i)
 	}
 	src.ThenMost = s.then[d.ID()]
+	if s.ahead[d.ID()] {
+		// Its pages were read as it was located, so it is the pages they
+		// named alone, which may be none.
+		src.Ahead = []fetch.Page{{URL: address + "?read", Data: []byte("read")}}
+	}
 	return src, nil
 }
 
@@ -79,7 +87,6 @@ func (*served) TimeLimit(int64) time.Duration { return 10 * time.Minute }
 func (s *served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, _ string, w dataset.Sink) error {
 	s.fetched = append(s.fetched, d.ID())
 	s.from = append(s.from, src.URL)
-	s.over = append(s.over, src.Held != nil)
 	if err := s.fails[d.ID()]; err != nil {
 		return err
 	}
@@ -282,7 +289,7 @@ func TestPlanRefreshTakesThePlacesLimit(t *testing.T) {
 	d, _, origins := refreshing(t, false, "")
 	delete(origins.sizes, "wanted")
 	origins.limits = map[string]int64{"wanted": 512}
-	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu"})
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu"}, d.open)
 	if err != nil || len(plan.datasets) != 1 {
 		t.Fatalf("plan %+v, %v", plan, err)
 	}
@@ -299,7 +306,7 @@ func TestPlanRefresh(t *testing.T) {
 	debian := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12"}
 	d, _, origins := refreshing(t, false, "")
 	origins.sizes["debian-data"] = largeDownload + 1
-	plan, err := d.planRefresh(context.Background(), debian)
+	plan, err := d.planRefresh(context.Background(), debian, d.open)
 	if err != nil || len(plan.datasets) != 2 || plan.host != debian {
 		t.Fatalf("plan %+v, %v", plan, err)
 	}
@@ -318,7 +325,7 @@ func TestPlanRefresh(t *testing.T) {
 	}
 
 	delete(origins.sizes, "wanted")
-	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu"})
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu"}, d.open)
 	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].stated || plan.datasets[0].size != dataset.FetchLimit(plan.datasets[0].dataset) ||
 		!strings.HasPrefix(plan.datasets[0].String(), "wanted: up to ") {
 		t.Errorf("with no size stated, on a host only wanted applies to: %+v, %v", plan, err)
@@ -326,14 +333,19 @@ func TestPlanRefresh(t *testing.T) {
 
 	built := false
 	d.fetcher = func() (fetcher, error) { built = true; return origins, nil }
+	opened := false
+	open := func(ctx context.Context) (store.Store, error) {
+		opened = true
+		return d.open(ctx)
+	}
 	d.known = nil
-	if plan, err := d.planRefresh(context.Background(), debian); err != nil || len(plan.datasets) != 0 || built {
-		t.Errorf("with nothing known: %+v, %v, a fetcher built %v", plan, err, built)
+	if plan, err := d.planRefresh(context.Background(), debian, open); err != nil || len(plan.datasets) != 0 || built || opened {
+		t.Errorf("with nothing known: %+v, %v, a fetcher built %v, the store opened %v", plan, err, built, opened)
 	}
 	d.known = []dataset.Dataset{datasettest.Dataset{Name: "wanted", Applies: true}}
 	d.elevated = func() bool { return true }
-	if _, err := d.planRefresh(context.Background(), debian); !errors.Is(err, errRefreshElevated) || built {
-		t.Errorf("elevated: %v, a fetcher built %v", err, built)
+	if _, err := d.planRefresh(context.Background(), debian, open); !errors.Is(err, errRefreshElevated) || built || opened {
+		t.Errorf("elevated: %v, a fetcher built %v, the store opened %v", err, built, opened)
 	}
 	if len(origins.fetched) != 0 {
 		t.Errorf("planning fetched %q", origins.fetched)
@@ -353,12 +365,12 @@ func (*steps) Ended(string, store.Step, error)           {}
 func TestRefreshPlanFetch(t *testing.T) {
 	debian := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12"}
 	d, s, origins := refreshing(t, false, "")
-	plan, err := d.planRefresh(context.Background(), debian)
+	plan, err := d.planRefresh(context.Background(), debian, d.open)
 	if err != nil || len(plan.datasets) != 2 {
 		t.Fatalf("plan %+v, %v", plan, err)
 	}
 	var told steps
-	outcomes, err := plan.fetch(context.Background(), s, plan.datasets[:1], dataNow, &told)
+	outcomes, err := plan.fetch(context.Background(), plan.datasets[:1], dataNow, &told)
 	if err != nil || len(outcomes) != 1 || outcomes[0].ID != "wanted" || outcomes[0].Result != store.Installed {
 		t.Errorf("outcomes %+v, %v", outcomes, err)
 	}
@@ -370,7 +382,7 @@ func TestRefreshPlanFetch(t *testing.T) {
 	}
 
 	origins.fails["debian-data"] = unreachable{}
-	if _, err := plan.fetch(context.Background(), s, plan.datasets[1:], dataNow, &told); !errors.Is(err, store.ErrUnreachable) {
+	if _, err := plan.fetch(context.Background(), plan.datasets[1:], dataNow, &told); !errors.Is(err, store.ErrUnreachable) {
 		t.Errorf("with no network the fetch ended with %v", err)
 	}
 }
@@ -381,12 +393,12 @@ func TestRefreshPlanFetch(t *testing.T) {
 func TestDataRefreshAtTheRequestLimit(t *testing.T) {
 	d, s, origins := refreshing(t, false, "")
 	origins.pages = map[string]int{"wanted": manyRequests}
-	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].large() || plan.datasets[0].described() != "100 requests, 39 B" {
 		t.Fatalf("at the limit planned %+v as %q, %v", plan, plan.datasets[0].described(), err)
 	}
 	origins.pages["wanted"] = manyRequests + 1
-	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || !plan.datasets[0].large() || plan.datasets[0].why() != "more than 100 requests" {
 		t.Fatalf("past the limit planned %+v, %v", plan, err)
 	}
@@ -410,12 +422,12 @@ func TestDataRefreshStatesFurtherRequests(t *testing.T) {
 	d, _, origins := refreshing(t, false, "")
 	origins.pages = map[string]int{"wanted": 90}
 	origins.further = map[string]int{"wanted": 10}
-	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].large() || plan.datasets[0].described() != "90 requests and up to 10 more for pages not at their first address, 39 B" {
 		t.Fatalf("at the limit planned %+v as %q, %v", plan, plan.datasets[0].described(), err)
 	}
 	origins.further["wanted"] = 11
-	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || !plan.datasets[0].large() || plan.datasets[0].why() != "more than 100 requests" {
 		t.Fatalf("past the limit planned %+v, %v", plan, err)
 	}
@@ -429,18 +441,18 @@ func TestDataRefreshStatesRequestsNamedByWhatIsFetched(t *testing.T) {
 	d, _, origins := refreshing(t, false, "")
 	origins.pages = map[string]int{"wanted": 80}
 	origins.then = map[string]int{"wanted": 20}
-	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].large() || plan.datasets[0].described() != "80 requests and up to 20 more for pages named by what is fetched, 39 B" {
 		t.Fatalf("at the limit planned %+v as %q, %v", plan, plan.datasets[0].described(), err)
 	}
 	origins.further = map[string]int{"wanted": 10}
 	origins.then["wanted"] = 10
-	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if want := "80 requests and up to 10 more for pages not at their first address and up to 10 more for pages named by what is fetched, 39 B"; err != nil || plan.datasets[0].large() || plan.datasets[0].described() != want {
 		t.Fatalf("with both planned %+v as %q, %v", plan, plan.datasets[0].described(), err)
 	}
 	origins.then["wanted"] = 11
-	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || !plan.datasets[0].large() || plan.datasets[0].why() != "more than 100 requests" {
 		t.Fatalf("past the limit planned %+v, %v", plan, err)
 	}
@@ -451,7 +463,7 @@ func TestDataRefreshStatesRequestsNamedByWhatIsFetched(t *testing.T) {
 func TestDataRefreshAtTheLargeLimit(t *testing.T) {
 	d, s, origins := refreshing(t, false, "")
 	origins.sizes["wanted"] = largeDownload
-	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].large() {
 		t.Fatalf("at the limit planned %+v, %v", plan, err)
 	}
@@ -464,29 +476,28 @@ func TestDataRefreshAtTheLargeLimit(t *testing.T) {
 // the dataset may hold, named as up to that from its origin's own address.
 // It is located again when it is fetched, and fetched from where it is then
 // found.
-// TestFetchIsOverTheCopyHeld shows a dataset is fetched from its source with
-// the copy the store holds as the refresh begins, and with none where the
-// store holds none.
-func TestFetchIsOverTheCopyHeld(t *testing.T) {
-	d, s, origins := refreshing(t, false, "")
+// TestPlanIsOverTheCopyHeld shows a dataset is located with the copy the
+// plan's store holds, and with none where the store holds none.
+func TestPlanIsOverTheCopyHeld(t *testing.T) {
+	d, _, origins := refreshing(t, false, "")
 	for i := range 2 {
-		plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+		plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := plan.fetch(context.Background(), s, plan.datasets, dataNow.Add(time.Duration(i)*time.Minute), &steps{}); err != nil {
+		if _, err := plan.fetch(context.Background(), plan.datasets, dataNow.Add(time.Duration(i)*time.Minute), &steps{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if want := []bool{false, true}; !slices.Equal(origins.over, want) {
-		t.Errorf("the fetches were over a copy held: %v, want %v", origins.over, want)
+		t.Errorf("the datasets were located over a copy held: %v, want %v", origins.over, want)
 	}
 }
 
 func TestPlanRefreshWithALocateThatFails(t *testing.T) {
-	d, s, origins := refreshing(t, false, "")
+	d, _, origins := refreshing(t, false, "")
 	origins.locateErrs = map[string]error{"wanted": errors.New("HEAD answered 500")}
-	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || len(plan.datasets) != 1 {
 		t.Fatalf("plan %+v, %v", plan, err)
 	}
@@ -497,7 +508,7 @@ func TestPlanRefreshWithALocateThatFails(t *testing.T) {
 
 	delete(origins.locateErrs, "wanted")
 	origins.addresses = map[string]string{"wanted": "https://mirror.example/wanted"}
-	if _, err := plan.fetch(context.Background(), s, plan.datasets, dataNow, &steps{}); err != nil {
+	if _, err := plan.fetch(context.Background(), plan.datasets, dataNow, &steps{}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(origins.located, []string{"wanted", "wanted"}) || !fetchedOnly(origins.from, "https://mirror.example/wanted") {
@@ -513,7 +524,7 @@ func TestPlanRefreshOfAnUnlocatedDatasetTakesItsOwnPlacesLimit(t *testing.T) {
 	from.MaxBytes = 512
 	d.known = []dataset.Dataset{datasettest.Dataset{Name: "wanted", Applies: true, From: from}}
 	origins.locateErrs = map[string]error{"wanted": errors.New("HEAD answered 500")}
-	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || len(plan.datasets) != 1 {
 		t.Fatalf("plan %+v, %v", plan, err)
 	}
@@ -530,14 +541,14 @@ func TestPlanRefreshNamesWhereItWasFound(t *testing.T) {
 	origins.addresses = map[string]string{"wanted": "https://mirror.example/repodata/0123-wanted.zst"}
 	origins.standings = map[string]string{"wanted": "the release is archived"}
 	origins.attributions = map[string]string{"wanted": "The mirror's own publication"}
-	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil || len(plan.datasets) != 1 {
 		t.Fatalf("plan %+v, %v", plan, err)
 	}
 	if got, want := plan.datasets[0].String(), "wanted: 39 B from https://mirror.example/repodata/0123-wanted.zst, allowed 10m0s"; got != want {
 		t.Errorf("the line is %q, want %q", got, want)
 	}
-	if _, err := plan.fetch(context.Background(), s, plan.datasets, dataNow, &steps{}); err != nil {
+	if _, err := plan.fetch(context.Background(), plan.datasets, dataNow, &steps{}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(origins.located, []string{"wanted"}) || !fetchedOnly(origins.from, "https://mirror.example/repodata/0123-wanted.zst") {
@@ -556,7 +567,7 @@ func TestPlanRefreshWithNoFetcher(t *testing.T) {
 	d, _, _ := refreshing(t, false, "")
 	broken := errors.New("no trusted roots")
 	d.fetcher = func() (fetcher, error) { return nil, broken }
-	if plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}); !errors.Is(err, broken) || len(plan.datasets) != 0 || plan.f != nil {
+	if plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open); !errors.Is(err, broken) || len(plan.datasets) != 0 || plan.f != nil {
 		t.Errorf("with no fetcher: %+v, %v", plan, err)
 	}
 }
@@ -576,12 +587,12 @@ func TestDataRefreshForAHostNoDatasetCovers(t *testing.T) {
 // dataset is declined.
 func TestRefreshPlanFetchesNothingChosen(t *testing.T) {
 	d, s, origins := refreshing(t, false, "")
-	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var told steps
-	outcomes, err := plan.fetch(context.Background(), s, nil, dataNow, &told)
+	outcomes, err := plan.fetch(context.Background(), nil, dataNow, &told)
 	if err != nil || len(outcomes) != 0 || len(origins.fetched) != 0 || len(told) != 0 || holds(s.Root(), "wanted") {
 		t.Errorf("outcomes %+v, %v, fetched %q, told %q", outcomes, err, origins.fetched, told)
 	}
@@ -667,5 +678,63 @@ func TestDataRefreshFetchesASharedFileOnce(t *testing.T) {
 				t.Errorf("%s: the store holds %s: %v", name, id, holds(s.Root(), id))
 			}
 		}
+	}
+}
+
+// A dataset whose pages were read as it was located states what a refresh
+// will fetch: the pages those named, by their number and size, and that
+// nothing is fetched where they named none, which is not asked about and is
+// still kept, checked, and installed. The results browser's line says the
+// same.
+func TestDataRefreshStatesWhatItWillFetch(t *testing.T) {
+	d, s, origins := refreshing(t, false, "")
+	origins.ahead = map[string]bool{"wanted": true}
+	origins.sizes["wanted"] = 0
+	out, err := run(d, "refresh")
+	if err != nil || !strings.HasPrefix(out, "wanted: nothing to fetch, the copy held is current\nwanted: checking\n") || strings.Contains(out, "download") ||
+		!fetchedOnly(origins.fetched, "wanted") || !holds(s.Root(), "wanted") {
+		t.Errorf("with nothing to fetch refresh printed %q, %v, and fetched %q", out, err, origins.fetched)
+	}
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
+	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].large() || plan.datasets[0].brief() != "wanted: nothing to fetch, the copy held is current" {
+		t.Fatalf("with nothing to fetch planned %+v, %v", plan, err)
+	}
+	origins.sizes["wanted"] = 5 << 20
+	for pages, want := range map[int]string{
+		1: "wanted: 5.0 MiB from https://data.example/wanted?page=0, allowed 10m0s",
+		3: "wanted: 3 requests, 5.0 MiB from https://data.example/wanted, allowed 10m0s",
+	} {
+		origins.pages = map[string]int{"wanted": pages}
+		plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
+		if err != nil || plan.datasets[0].large() || plan.datasets[0].String() != want {
+			t.Errorf("with %d pages left planned %q, %v; want %q", pages, plan.datasets[0], err, want)
+		}
+	}
+	delete(origins.sizes, "wanted")
+	origins.pages = map[string]int{"wanted": 3}
+	plan, err = d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
+	if err != nil || plan.datasets[0].large() || plan.datasets[0].described() != "3 requests, up to 1.0 KiB" {
+		t.Errorf("with no size stated planned %q, %v", plan.datasets[0], err)
+	}
+}
+
+// A dataset the plan could not locate is located again as it is fetched,
+// over the copy held as its fetch begins.
+func TestDataRefreshLocatesAgainOverTheCopyHeld(t *testing.T) {
+	d, _, origins := refreshing(t, false, "")
+	if _, err := run(d, "refresh"); err != nil {
+		t.Fatal(err)
+	}
+	origins.locateErrs = map[string]error{"wanted": errors.New("the origin did not answer")}
+	plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{}, d.open)
+	if err != nil || plan.datasets[0].missed == nil {
+		t.Fatalf("planned %+v, %v", plan, err)
+	}
+	origins.locateErrs, origins.over = nil, nil
+	if _, err := plan.fetch(context.Background(), plan.datasets, dataNow.Add(time.Minute), &steps{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []bool{true}; !slices.Equal(origins.over, want) {
+		t.Errorf("located again over a copy held: %v, want %v", origins.over, want)
 	}
 }

@@ -124,9 +124,22 @@ type Pages struct {
 // was fetched from. The further
 // pages are held to the origin and to what its place may serve, fetched as
 // pages are, and kept after them in the order List gives them.
+//
+// Ahead says the listing's pages are read as a refresh is planned, each held
+// to the listing's MaxBytes, so the plan states the further pages a refresh
+// will ask for over the copy held, and not the most it may. Such pages are
+// read behind no gate.
 type Then struct {
 	PerPage int
-	List    func(fetched io.Reader, held Held, at *url.URL) ([]string, error)
+	Ahead   bool
+	List    func(fetched io.Reader, held Held, at *url.URL) (Further, error)
+}
+
+// Further is the further pages a dataset names, and their size together
+// where its source states it, or 0.
+type Further struct {
+	Pages []string
+	Size  int64
 }
 
 // Gate is an address read before a listing: the most its answer may hold,

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,7 +126,7 @@ func TestFetchAndWhatItSends(t *testing.T) {
 	o := serve(t, map[string]http.HandlerFunc{"/data": send(t, datasettest.Content, true)})
 	d := o.at("/data")
 
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil || !src.Stated || src.Size != int64(len(datasettest.Content)) || src.URL != o.URL+"/data" || src.SHA256 != "" {
 		t.Errorf("located %+v, %v", src, err)
 	}
@@ -203,7 +204,7 @@ func TestLocateThroughAnIndex(t *testing.T) {
 	})
 	d := o.indexed("/repo/repodata/index")
 
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	want := Source{Origin: d.From, URL: o.URL + "/repo/repodata/data/file.xml", SHA256: sumOf(datasettest.Content), Size: int64(len(datasettest.Content)), Stated: true}
 	if err != nil || src.URL != want.URL || src.SHA256 != want.SHA256 || src.Size != want.Size || !src.Stated {
 		t.Fatalf("located %+v, %v; want %+v", src, err, want)
@@ -233,7 +234,7 @@ func TestLocatedChecksum(t *testing.T) {
 		"/file":  send(t, datasettest.Content, true),
 	})
 	d := o.indexed("/index")
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +275,7 @@ func TestTheWindowsDatasetFallsBackToTheDocuments(t *testing.T) {
 	from.Elsewhere[0].URL = o.URL + "/cvrf/listing"
 	d := redirectedGuide{from: from}
 
-	src, err := o.client.Locate(context.Background(), d, host)
+	src, err := o.client.Locate(context.Background(), d, host, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +300,7 @@ func TestTheWindowsDatasetFallsBackToTheDocuments(t *testing.T) {
 
 	guideAnswer = status(http.StatusServiceUnavailable)
 	before, waited := len(o.received()), len(o.waited())
-	if _, err := o.client.Locate(context.Background(), d, host); err == nil {
+	if _, err := o.client.Locate(context.Background(), d, host, nil); err == nil {
 		t.Error("a guide answering 503 was passed over")
 	}
 	o.triedOnly(t, "/sug", before, waited)
@@ -334,7 +335,7 @@ func TestTheWindowsDatasetIsLedToEveryProduct(t *testing.T) {
 	})
 	from := msrc.Guide{}.Origin(host)
 	from.URL = strings.Replace(from.URL, "https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct", o.URL+"/sug", 1)
-	src, err := o.client.Locate(context.Background(), redirectedGuide{from: from}, host)
+	src, err := o.client.Locate(context.Background(), redirectedGuide{from: from}, host, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,36 +392,36 @@ func TestLocateMovesOnFromMissing(t *testing.T) {
 		"/data":        send(t, datasettest.Content, true),
 	})
 
-	if src, err := o.client.Locate(context.Background(), o.indexed("/gone", "/removed", "/archive/idx"), nil); err != nil || src.URL != o.URL+"/archive/file" || src.Standing != "found at /archive/idx" {
+	if src, err := o.client.Locate(context.Background(), o.indexed("/gone", "/removed", "/archive/idx"), nil, nil); err != nil || src.URL != o.URL+"/archive/file" || src.Standing != "found at /archive/idx" {
 		t.Errorf("an index past two missing places: %+v, %v", src, err)
 	}
 	plain := datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + "/gone", Elsewhere: []dataset.Place{{URL: o.URL + "/data", Standing: "found at /data"}}}}
-	if src, err := o.client.Locate(context.Background(), plain, nil); err != nil || src.URL != o.URL+"/data" || !src.Stated || src.Standing != "found at /data" {
+	if src, err := o.client.Locate(context.Background(), plain, nil, nil); err != nil || src.URL != o.URL+"/data" || !src.Stated || src.Standing != "found at /data" {
 		t.Errorf("data past a missing place: %+v, %v", src, err)
 	}
 	plain.From.URL = o.URL + "/data"
-	if src, err := o.client.Locate(context.Background(), plain, nil); err != nil || src.URL != o.URL+"/data" || src.Standing != "" {
+	if src, err := o.client.Locate(context.Background(), plain, nil, nil); err != nil || src.URL != o.URL+"/data" || src.Standing != "" {
 		t.Errorf("data at the origin's own address: %+v, %v, want no standing", src, err)
 	}
 	termed := datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + "/gone", License: "CC0 1.0", Attribution: "The source",
 		Elsewhere: []dataset.Place{{URL: o.URL + "/data", Attribution: "The other publication"}}}}
-	if src, err := o.client.Locate(context.Background(), termed, nil); err != nil || src.License != "CC0 1.0" || src.Attribution != "The other publication" {
+	if src, err := o.client.Locate(context.Background(), termed, nil, nil); err != nil || src.License != "CC0 1.0" || src.Attribution != "The other publication" {
 		t.Errorf("data at a place stating its attribution: %+v, %v", src, err)
 	}
 	termed.From.URL = o.URL + "/data"
-	if src, err := o.client.Locate(context.Background(), termed, nil); err != nil || src.License != "CC0 1.0" || src.Attribution != "The source" {
+	if src, err := o.client.Locate(context.Background(), termed, nil, nil); err != nil || src.License != "CC0 1.0" || src.Attribution != "The source" {
 		t.Errorf("data at the origin's own address: %+v, %v, want the origin's terms", src, err)
 	}
 	for _, first := range []string{"/down", "/forbidden"} {
 		before, waited := len(o.received()), len(o.waited())
-		_, err := o.client.Locate(context.Background(), o.indexed(first, "/archive/idx"), nil)
+		_, err := o.client.Locate(context.Background(), o.indexed(first, "/archive/idx"), nil, nil)
 		if err == nil || !strings.Contains(err.Error(), first) {
 			t.Errorf("%s first gave %v, want its own failure", first, err)
 		}
 		o.triedOnly(t, first, before, waited)
 	}
 	var fe *Error
-	if _, err := o.client.Locate(context.Background(), o.indexed("/gone", "/removed"), nil); !errors.As(err, &fe) || fe.passing || !strings.Contains(err.Error(), "/removed") {
+	if _, err := o.client.Locate(context.Background(), o.indexed("/gone", "/removed"), nil, nil); !errors.As(err, &fe) || fe.passing || !strings.Contains(err.Error(), "/removed") {
 		t.Errorf("only missing places gave %v, want the last place's failure", err)
 	}
 }
@@ -453,7 +454,7 @@ func TestLocateRefuses(t *testing.T) {
 		"/huge":      fmt.Sprintf("as %d bytes", datasettest.MaxBytes+1),
 	} {
 		before := len(o.received())
-		if _, err := o.client.Locate(context.Background(), o.indexed(path), nil); !refused(err, what) {
+		if _, err := o.client.Locate(context.Background(), o.indexed(path), nil, nil); !refused(err, what) {
 			t.Errorf("%s gave %v, want it refused for good: %s", path, err, what)
 		}
 		if asked := len(o.received()) - before; asked != 1 {
@@ -465,7 +466,7 @@ func TestLocateRefuses(t *testing.T) {
 		"no reader": {MaxBytes: 1 << 10},
 	} {
 		d := datasettest.Dataset{Name: "wanted", From: dataset.Origin{URL: o.URL + "/big", Index: index}}
-		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states an index without its limit and reader") {
+		if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, "states an index without its limit and reader") {
 			t.Errorf("an index with %s gave %v", name, err)
 		}
 	}
@@ -524,7 +525,7 @@ func TestAPlaceStatesItsOwnPages(t *testing.T) {
 	d := o.paged("/list", 10)
 	docs := dataset.Place{URL: o.URL + "/docs", Standing: "from the documents", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing}}
 	d.From.Elsewhere = []dataset.Place{docs}
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil || src.Standing != "from the documents" || !slices.Equal(src.Pages, []string{o.URL + "/d/1", o.URL + "/d/2"}) {
 		t.Fatalf("located %+v, %v", src, err)
 	}
@@ -535,13 +536,13 @@ func TestAPlaceStatesItsOwnPages(t *testing.T) {
 
 	docs.Pages = &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 1, List: commaListing}
 	d.From.Elsewhere = []dataset.Place{docs}
-	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "names 2 pages, more than the 1") {
+	if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, "names 2 pages, more than the 1") {
 		t.Errorf("the place's own page limit gave %v", err)
 	}
 	docs.Pages = &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing, Gate: o.gated(o.URL + "/inactive").From.Pages.Gate}
 	d.From.Elsewhere = []dataset.Place{docs}
 	before := len(o.received())
-	src, err = o.client.Locate(context.Background(), d, nil)
+	src, err = o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil || src.Standing != "the release is not one the tracker files for" || !slices.Equal(src.Pages, []string{o.URL + "/inactive"}) {
 		t.Errorf("a gate the place's pages state located %+v, %v", src, err)
 	}
@@ -553,7 +554,7 @@ func TestAPlaceStatesItsOwnPages(t *testing.T) {
 	docs.Pages = &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2}
 	d.From.Elsewhere = []dataset.Place{docs}
 	before = len(o.received())
-	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states pages without their limits and reader") {
+	if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, "states pages without their limits and reader") {
 		t.Errorf("a place's pages with no reader gave %v", err)
 	}
 	if asked := len(o.received()) - before; asked != 0 {
@@ -577,7 +578,7 @@ func TestPagesAskForTheirMediaType(t *testing.T) {
 	gate := gated.From.Pages.Gate
 	d := o.paged("/list", 10)
 	d.From.Elsewhere = []dataset.Place{{URL: o.URL + "/docs", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing, Gate: gate, Accept: "application/json"}}}
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +586,7 @@ func TestPagesAskForTheirMediaType(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := o.paged("/open", 10)
-	src, err = o.client.Locate(context.Background(), plain, nil)
+	src, err = o.client.Locate(context.Background(), plain, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,24 +631,24 @@ func TestAPlaceStatesItsOwnLimit(t *testing.T) {
 	docs := dataset.Place{URL: o.URL + "/docs", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 2, List: commaListing}, MaxBytes: 1000}
 	d := o.paged("/list", 10)
 	d.From.Elsewhere = []dataset.Place{docs}
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil || src.Size != 1000 || src.Limit != 1000 || src.Stated {
 		t.Fatalf("a place limited to 1000 bytes located %+v, %v", src, err)
 	}
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &datasettest.Buffer{}); !refused(err, "of the 1000") {
 		t.Errorf("two pages of 600 bytes at a place of 1000 gave %v, want them refused", err)
 	}
-	if src, err := o.client.Locate(context.Background(), o.paged("/open", 10), nil); err != nil || src.Size != datasettest.MaxBytes || src.Limit != datasettest.MaxBytes {
+	if src, err := o.client.Locate(context.Background(), o.paged("/open", 10), nil, nil); err != nil || src.Size != datasettest.MaxBytes || src.Limit != datasettest.MaxBytes {
 		t.Errorf("the origin's own place located %+v, %v, want the dataset's limit", src, err)
 	}
 
 	indexed := o.indexed("/list", "/index")
 	indexed.From.Elsewhere[0].MaxBytes = 5
-	if _, err := o.client.Locate(context.Background(), indexed, nil); !refused(err, "may serve 1 to 5") {
+	if _, err := o.client.Locate(context.Background(), indexed, nil, nil); !refused(err, "may serve 1 to 5") {
 		t.Errorf("an index giving more than its place may hold gave %v", err)
 	}
 	plain := datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + "/list", Elsewhere: []dataset.Place{{URL: o.URL + "/file", MaxBytes: 100}}}}
-	if src, err := o.client.Locate(context.Background(), plain, nil); err != nil || src.Limit != 100 {
+	if src, err := o.client.Locate(context.Background(), plain, nil, nil); err != nil || src.Limit != 100 {
 		t.Errorf("a plain address at a place of 100 bytes located %+v, %v", src, err)
 	}
 
@@ -655,7 +656,7 @@ func TestAPlaceStatesItsOwnLimit(t *testing.T) {
 		over := o.paged("/list", 10)
 		over.From.Elsewhere = []dataset.Place{{URL: o.URL + "/docs", MaxBytes: limit}}
 		before := len(o.received())
-		if _, err := o.client.Locate(context.Background(), over, nil); !refused(err, fmt.Sprintf("may hold %d bytes, where its origin may serve 1 to %d", limit, datasettest.MaxBytes)) {
+		if _, err := o.client.Locate(context.Background(), over, nil, nil); !refused(err, fmt.Sprintf("may hold %d bytes, where its origin may serve 1 to %d", limit, datasettest.MaxBytes)) {
 			t.Errorf("a place of %d bytes gave %v", limit, err)
 		}
 		if asked := len(o.received()) - before; asked != 0 {
@@ -665,12 +666,12 @@ func TestAPlaceStatesItsOwnLimit(t *testing.T) {
 
 	own := o.paged("/open", 10)
 	own.From.MaxBytes = 1000
-	if src, err := o.client.Locate(context.Background(), own, nil); err != nil || src.URL != o.URL+"/open" || src.Size != 1000 || src.Limit != 1000 {
+	if src, err := o.client.Locate(context.Background(), own, nil, nil); err != nil || src.URL != o.URL+"/open" || src.Size != 1000 || src.Limit != 1000 {
 		t.Errorf("an origin limiting its own place to 1000 bytes located %+v, %v", src, err)
 	}
 	own.From.MaxBytes = datasettest.MaxBytes + 1
 	before := len(o.received())
-	if _, err := o.client.Locate(context.Background(), own, nil); !refused(err, fmt.Sprintf("may hold %d bytes, where its origin may serve 1 to %d", datasettest.MaxBytes+1, datasettest.MaxBytes)) {
+	if _, err := o.client.Locate(context.Background(), own, nil, nil); !refused(err, fmt.Sprintf("may hold %d bytes, where its origin may serve 1 to %d", datasettest.MaxBytes+1, datasettest.MaxBytes)) {
 		t.Errorf("an origin's own place over the dataset's limit gave %v", err)
 	}
 	if asked := len(o.received()) - before; asked != 0 {
@@ -744,7 +745,7 @@ func numbered(n int) string {
 func (o *origin) fetching(ctx context.Context, t *testing.T, n int) (*datasettest.Buffer, <-chan error) {
 	t.Helper()
 	d := o.paged("/list", n)
-	src, err := o.client.Locate(ctx, d, nil)
+	src, err := o.client.Locate(ctx, d, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -813,7 +814,7 @@ func TestAPageLargerThanSpillAtIsHeldInAFile(t *testing.T) {
 			"/p/3":  send(t, " three", true),
 		})
 		d := roomy{o.paged("/list", 3)}
-		src, err := o.client.Locate(context.Background(), d, nil)
+		src, err := o.client.Locate(context.Background(), d, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -838,7 +839,7 @@ func TestAPageLargerThanSpillAtIsHeldInAFile(t *testing.T) {
 
 	o := serve(t, map[string]http.HandlerFunc{"/list": send(t, "p/1", true), "/p/1": send(t, "one", true)})
 	d := o.paged("/list", 1)
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -883,7 +884,7 @@ func TestPagesAreKeptInTheListingsOrder(t *testing.T) {
 		"/unused": send(t, "never", true),
 	})
 	d := o.paged("/list", 3)
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	want := []string{o.URL + "/p/1", o.URL + "/p/2", o.URL + "/p/3"}
 	if err != nil || !slices.Equal(src.Pages, want) || src.Requests() != 3 || src.Stated || src.Size != dataset.FetchLimit(d) || src.URL != o.URL+"/list" {
 		t.Fatalf("located %+v, %v", src, err)
@@ -922,7 +923,7 @@ func TestRequestsAreHeldToTheRateTheirServerStates(t *testing.T) {
 	d := o.paged("/list", 3)
 	const gap = 5 * time.Second
 	d.From.Elsewhere = []dataset.Place{{URL: o.URL + "/elsewhere", Rate: dataset.Rate{Requests: 2, Per: 2 * gap}}}
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -972,7 +973,7 @@ func TestAPageNotAtItsAddressIsAskedAtItsSecond(t *testing.T) {
 		})
 		d := o.paged("/list", 2)
 		d.From.Pages.Otherwise = tt.otherwise
-		src, err := o.client.Locate(context.Background(), d, nil)
+		src, err := o.client.Locate(context.Background(), d, nil, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -1016,7 +1017,7 @@ func TestASecondAddressIsHeldToTheOrigin(t *testing.T) {
 	o := serve(t, map[string]http.HandlerFunc{"/list": send(t, "p/1", true), "/p/1": send(t, "one", true)})
 	d := o.paged("/list", 1)
 	d.From.Pages.Otherwise = func(string) string { return "https://elsewhere.example/d/1" }
-	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "whose second address is refused: elsewhere.example is not a host") {
+	if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, "whose second address is refused: elsewhere.example is not a host") {
 		t.Errorf("a second address on another host gave %v", err)
 	}
 	if o.asked("/p/1") {
@@ -1199,7 +1200,7 @@ func TestAPageThatFailsEndsTheFetch(t *testing.T) {
 	}
 
 	big := o.paged("/large", 2)
-	src, err := o.client.Locate(context.Background(), big, nil)
+	src, err := o.client.Locate(context.Background(), big, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1292,7 +1293,7 @@ func TestPagesRefuses(t *testing.T) {
 		"/garbled": {10, "the listing at"},
 	} {
 		before := len(o.received())
-		if _, err := o.client.Locate(context.Background(), o.paged(path, tt.pages), nil); !refused(err, tt.what) {
+		if _, err := o.client.Locate(context.Background(), o.paged(path, tt.pages), nil, nil); !refused(err, tt.what) {
 			t.Errorf("%s gave %v, want it refused for good: %s", path, err, tt.what)
 		}
 		if asked := len(o.received()) - before; asked != 1 {
@@ -1301,7 +1302,7 @@ func TestPagesRefuses(t *testing.T) {
 	}
 	both := o.paged("/many", 10)
 	both.From.Index = &dataset.Index{MaxBytes: 1 << 10, Locate: lineIndex}
-	if _, err := o.client.Locate(context.Background(), both, nil); !refused(err, "states both an index and pages") {
+	if _, err := o.client.Locate(context.Background(), both, nil, nil); !refused(err, "states both an index and pages") {
 		t.Errorf("an origin with an index and pages gave %v", err)
 	}
 	for name, pages := range map[string]*dataset.Pages{
@@ -1310,7 +1311,7 @@ func TestPagesRefuses(t *testing.T) {
 		"no reader":   {MaxBytes: 1 << 10, MaxPages: 10},
 	} {
 		d := datasettest.Dataset{Name: "wanted", From: dataset.Origin{URL: o.URL + "/many", Pages: pages}}
-		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states pages without their limits and reader") {
+		if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, "states pages without their limits and reader") {
 			t.Errorf("pages with %s gave %v", name, err)
 		}
 	}
@@ -1321,16 +1322,16 @@ func TestPagesRefuses(t *testing.T) {
 // the listing, at most perPage for each page listed.
 func (o *origin) titled(perPage int) datasettest.Dataset {
 	d := o.paged("/list", 10)
-	d.From.Pages.Then = &dataset.Then{PerPage: perPage, List: func(fetched io.Reader, _ dataset.Held, at *url.URL) ([]string, error) {
+	d.From.Pages.Then = &dataset.Then{PerPage: perPage, List: func(fetched io.Reader, _ dataset.Held, at *url.URL) (dataset.Further, error) {
 		data, err := io.ReadAll(fetched)
 		if err != nil {
-			return nil, err
+			return dataset.Further{}, err
 		}
 		var pages []string
 		for _, word := range strings.Fields(string(data)) {
 			pages = append(pages, at.ResolveReference(&url.URL{Path: "t/" + word}).String())
 		}
-		return pages, nil
+		return dataset.Further{Pages: pages}, nil
 	}}
 	return d
 }
@@ -1348,8 +1349,8 @@ func TestFurtherPagesAreNamedByThePagesFetched(t *testing.T) {
 		"/t/one": send(t, "1", true), "/t/two": send(t, "2", false), "/t/three": send(t, "3", true),
 	})
 	d := o.titled(2)
-	src, err := o.client.Locate(context.Background(), d, nil)
-	if err != nil || src.Then == nil || src.ThenMost != 4 || src.Requests() != 2 {
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
+	if err != nil || src.Then == nil || src.ThenMost != 4 || src.Requests() != 2 || src.From() != o.URL+"/list" {
 		t.Fatalf("located %+v, %v", src, err)
 	}
 	var got datasettest.Buffer
@@ -1361,13 +1362,13 @@ func TestFurtherPagesAreNamedByThePagesFetched(t *testing.T) {
 	if !slices.Equal(got.Parts(), parts) {
 		t.Errorf("fetched in the parts %+v, want %+v", got.Parts(), parts)
 	}
-	if src, err := o.client.Locate(context.Background(), o.paged("/list", 10), nil); err != nil || src.Then != nil || src.ThenMost != 0 {
+	if src, err := o.client.Locate(context.Background(), o.paged("/list", 10), nil, nil); err != nil || src.Then != nil || src.ThenMost != 0 {
 		t.Errorf("pages that name none located %+v, %v", src, err)
 	}
 }
 
-// What names the further pages is given the copy held as the refresh began,
-// as the source it is fetched from states it, and none where it states none.
+// What names the further pages is given the copy held the source was
+// located with, and none where it was located with none.
 func TestFurtherPagesAreNamedOverTheCopyHeld(t *testing.T) {
 	o := serve(t, map[string]http.HandlerFunc{
 		"/list": send(t, "p/1", true),
@@ -1376,27 +1377,30 @@ func TestFurtherPagesAreNamedOverTheCopyHeld(t *testing.T) {
 	})
 	var gave []string
 	d := o.paged("/list", 10)
-	d.From.Pages.Then = &dataset.Then{PerPage: 1, List: func(_ io.Reader, held dataset.Held, at *url.URL) ([]string, error) {
+	d.From.Pages.Then = &dataset.Then{PerPage: 1, List: func(_ io.Reader, held dataset.Held, at *url.URL) (dataset.Further, error) {
 		if held == nil {
 			gave = append(gave, "none")
-			return nil, nil
+			return dataset.Further{}, nil
 		}
 		err := held(func(r io.Reader) error {
 			data, err := io.ReadAll(r)
 			gave = append(gave, string(data))
 			return err
 		})
-		return []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}, err
+		return dataset.Further{Pages: []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}}, err
 	}}
-	src, err := o.client.Locate(context.Background(), d, nil)
-	if err != nil {
-		t.Fatal(err)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
+	if err != nil || src.From() != o.URL+"/list" {
+		t.Fatalf("located %+v, %v", src, err)
 	}
 	var got datasettest.Buffer
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one" {
 		t.Fatalf("with no copy held fetched %q, %v", got.String(), err)
 	}
-	src.Held = func(consume func(io.Reader) error) error { return consume(strings.NewReader("the copy held")) }
+	src, err = o.client.Locate(context.Background(), d, nil, func(consume func(io.Reader) error) error { return consume(strings.NewReader("the copy held")) })
+	if err != nil {
+		t.Fatal(err)
+	}
 	got = datasettest.Buffer{}
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one!" {
 		t.Fatalf("over a copy held fetched %q, %v", got.String(), err)
@@ -1417,20 +1421,20 @@ func TestFurtherPagesMayBeNone(t *testing.T) {
 	})
 	d := o.titled(1)
 	for name, tt := range map[string]struct {
-		list func(io.Reader, dataset.Held, *url.URL) ([]string, error)
+		list func(io.Reader, dataset.Held, *url.URL) (dataset.Further, error)
 		want string
 	}{
-		"none named": {func(fetched io.Reader, _ dataset.Held, _ *url.URL) ([]string, error) {
+		"none named": {func(fetched io.Reader, _ dataset.Held, _ *url.URL) (dataset.Further, error) {
 			_, err := io.Copy(io.Discard, fetched)
-			return nil, err
+			return dataset.Further{}, err
 		}, strings.Repeat("x", 300) + strings.Repeat("y", 300)},
-		"read in part": {func(fetched io.Reader, _ dataset.Held, at *url.URL) ([]string, error) {
+		"read in part": {func(fetched io.Reader, _ dataset.Held, at *url.URL) (dataset.Further, error) {
 			_, err := fetched.Read(make([]byte, 1))
-			return []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}, err
+			return dataset.Further{Pages: []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}}, err
 		}, strings.Repeat("x", 300) + strings.Repeat("y", 300) + "!"},
 	} {
 		d.From.Pages.Then.List = tt.list
-		src, err := o.client.Locate(context.Background(), d, nil)
+		src, err := o.client.Locate(context.Background(), d, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1460,7 +1464,7 @@ func TestFurtherPagesRefuse(t *testing.T) {
 		"/p/gone": status(http.StatusNotFound),
 	})
 	fetch := func(d datasettest.Dataset) (int, error) {
-		src, err := o.client.Locate(context.Background(), d, nil)
+		src, err := o.client.Locate(context.Background(), d, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1478,15 +1482,15 @@ func TestFurtherPagesRefuse(t *testing.T) {
 		t.Errorf("past what the place may serve gave %v after %d requests", err, asked)
 	}
 	away := o.titled(2)
-	away.From.Pages.Then.List = func(io.Reader, dataset.Held, *url.URL) ([]string, error) {
-		return []string{"https://elsewhere.example/t/1"}, nil
+	away.From.Pages.Then.List = func(io.Reader, dataset.Held, *url.URL) (dataset.Further, error) {
+		return dataset.Further{Pages: []string{"https://elsewhere.example/t/1"}}, nil
 	}
 	if asked, err := fetch(away); !refused(err, "name a further page that is refused: elsewhere.example is not a host this dataset is fetched from") || asked != 1 {
 		t.Errorf("a further page on another host gave %v after %d requests", err, asked)
 	}
 	failing := o.titled(2)
-	failing.From.Pages.Then.List = func(io.Reader, dataset.Held, *url.URL) ([]string, error) {
-		return nil, errors.New("a row names no vulnerability")
+	failing.From.Pages.Then.List = func(io.Reader, dataset.Held, *url.URL) (dataset.Further, error) {
+		return dataset.Further{}, errors.New("a row names no vulnerability")
 	}
 	if asked, err := fetch(failing); !refused(err, "the further pages of "+o.URL+"/list: a row names no vulnerability") || asked != 1 {
 		t.Errorf("pages their reader refuses gave %v after %d requests", err, asked)
@@ -1497,13 +1501,13 @@ func TestFurtherPagesRefuse(t *testing.T) {
 		t.Errorf("a page that cannot be fetched gave %v", err)
 	}
 	for name, then := range map[string]*dataset.Then{
-		"no number": {List: func(r io.Reader, _ dataset.Held, at *url.URL) ([]string, error) { return lineListing(r, at) }},
+		"no number": {List: func(io.Reader, dataset.Held, *url.URL) (dataset.Further, error) { return dataset.Further{}, nil }},
 		"no reader": {PerPage: 1},
 	} {
 		d := o.paged("/list", 10)
 		d.From.Pages.Then = then
 		before := len(o.received())
-		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states further pages without their number and reader") || len(o.received()) != before {
+		if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, "states further pages without their number and reader") || len(o.received()) != before {
 			t.Errorf("further pages with %s gave %v", name, err)
 		}
 	}
@@ -1528,11 +1532,11 @@ func TestFurtherPagesBehindAGate(t *testing.T) {
 	}
 	d := o.titled(2)
 	d.From.Pages.Gate = &dataset.Gate{URL: o.URL + "/inactive", MaxBytes: 64, Read: gate}
-	if src, err := o.client.Locate(context.Background(), d, nil); err != nil || src.Then != nil || src.ThenMost != 0 {
+	if src, err := o.client.Locate(context.Background(), d, nil, nil); err != nil || src.Then != nil || src.ThenMost != 0 {
 		t.Errorf("a gate that stands the listing down located %+v, %v", src, err)
 	}
 	d.From.Pages.Gate.URL = o.URL + "/active"
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil || src.ThenMost != 2 {
 		t.Fatalf("an open gate located %+v, %v", src, err)
 	}
@@ -1574,7 +1578,7 @@ func TestGateBeforeTheListing(t *testing.T) {
 		"/p/2":      send(t, " two", true),
 	})
 	down := o.gated(o.URL + "/inactive")
-	src, err := o.client.Locate(context.Background(), down, nil)
+	src, err := o.client.Locate(context.Background(), down, nil, nil)
 	if err != nil || src.Requests() != 1 || src.Standing != "the release is not one the tracker files for" || !slices.Equal(src.Pages, []string{o.URL + "/inactive"}) {
 		t.Fatalf("a gate that stands the listing down located %+v, %v", src, err)
 	}
@@ -1589,7 +1593,7 @@ func TestGateBeforeTheListing(t *testing.T) {
 	}
 
 	up := o.gated(o.URL + "/active")
-	src, err = o.client.Locate(context.Background(), up, nil)
+	src, err = o.client.Locate(context.Background(), up, nil, nil)
 	if err != nil || src.Standing != "" || !slices.Equal(src.Pages, []string{o.URL + "/active", o.URL + "/p/1", o.URL + "/p/2"}) {
 		t.Fatalf("an open gate located %+v, %v", src, err)
 	}
@@ -1615,7 +1619,7 @@ func TestGateRefuses(t *testing.T) {
 		"past its limit":      {o.URL + "/big", "the gate at " + o.URL + "/big is more than the 64 bytes it may hold"},
 		"refused by its read": {o.URL + "/other", `"neither" is not the gate's answer`},
 	} {
-		_, err := o.client.Locate(context.Background(), o.gated(tt.gate), nil)
+		_, err := o.client.Locate(context.Background(), o.gated(tt.gate), nil, nil)
 		var fe *Error
 		if err == nil || !strings.Contains(err.Error(), tt.what) || !errors.As(err, &fe) || fe.passing {
 			t.Errorf("%s: gave %v, want it refused for good: %s", name, err, tt.what)
@@ -1628,7 +1632,7 @@ func TestGateRefuses(t *testing.T) {
 	}
 	d := o.gated(o.URL + "/other")
 	d.From.Pages.Gate.Read = nil
-	if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states a gate without its address, limit, and reader") {
+	if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, "states a gate without its address, limit, and reader") {
 		t.Errorf("a gate with no reader gave %v", err)
 	}
 }
@@ -1685,7 +1689,7 @@ func TestALeadFindsTheListing(t *testing.T) {
 		"/active":    send(t, "active", true),
 	})
 	d := o.led(2)
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	if err != nil || src.URL != o.URL+"/first" || !slices.Equal(src.Pages, []string{o.URL + "/lists/p/1", o.URL + "/lists/p/2"}) {
 		t.Fatalf("located %+v, %v", src, err)
 	}
@@ -1703,7 +1707,7 @@ func TestALeadFindsTheListing(t *testing.T) {
 
 	gated := o.led(2)
 	gated.From.Pages.Gate = o.gated(o.URL + "/active").From.Pages.Gate
-	src, err = o.client.Locate(context.Background(), gated, nil)
+	src, err = o.client.Locate(context.Background(), gated, nil, nil)
 	if err != nil || !slices.Equal(src.Pages, []string{o.URL + "/active", o.URL + "/lists/p/1", o.URL + "/lists/p/2"}) {
 		t.Errorf("a lead behind a gate located %+v, %v", src, err)
 	}
@@ -1771,7 +1775,7 @@ func TestALeadRefuses(t *testing.T) {
 		d := o.paged(tt.place, 10)
 		d.From.Pages.Lead, d.From.Pages.MaxAsks = tt.lead, tt.maxAsks
 		before := len(o.received())
-		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, tt.what) {
+		if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, tt.what) {
 			t.Errorf("%s: gave %v, want it refused for good: %s", name, err, tt.what)
 		}
 		for _, r := range o.received()[before:] {
@@ -1786,7 +1790,7 @@ func TestALeadRefuses(t *testing.T) {
 	} {
 		before := len(o.received())
 		d := datasettest.Dataset{Name: "wanted", From: dataset.Origin{URL: o.URL + "/first", Pages: pages}}
-		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states that a lead may ask") {
+		if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, "states that a lead may ask") {
 			t.Errorf("answers %s gave %v", name, err)
 		}
 		if asked := len(o.received()) - before; asked != 0 {
@@ -1817,7 +1821,7 @@ func TestALeadIsTriedAgainWhole(t *testing.T) {
 		"/next/c":    status(http.StatusNotFound),
 		"/docs":      send(t, "d/1", true),
 	})
-	src, err := o.client.Locate(context.Background(), o.led(2), nil)
+	src, err := o.client.Locate(context.Background(), o.led(2), nil, nil)
 	if err != nil || !slices.Equal(src.Pages, []string{o.URL + "/lists/p/1"}) {
 		t.Fatalf("a lead with one answer tried again located %+v, %v", src, err)
 	}
@@ -1832,23 +1836,28 @@ func TestALeadIsTriedAgainWhole(t *testing.T) {
 	d := o.paged("/gone", 10)
 	d.From.Pages.Lead, d.From.Pages.MaxAsks = chain(), 2
 	d.From.Elsewhere = []dataset.Place{{URL: o.URL + "/docs", Standing: "from the documents", Pages: &dataset.Pages{MaxBytes: 1 << 10, MaxPages: 1, List: commaListing}}}
-	if src, err := o.client.Locate(context.Background(), d, nil); err != nil || src.URL != o.URL+"/docs" || src.Standing != "from the documents" || !slices.Equal(src.Pages, []string{o.URL + "/d/1"}) {
+	if src, err := o.client.Locate(context.Background(), d, nil, nil); err != nil || src.URL != o.URL+"/docs" || src.Standing != "from the documents" || !slices.Equal(src.Pages, []string{o.URL + "/d/1"}) {
 		t.Errorf("a lead that asked for an answer held nowhere located %+v, %v, want the next place", src, err)
 	}
 }
 
 // Locating is allowed sizeTimeout for every answer the origin's places may
 // need, in the order they are tried: the place's own, its gate, each answer
-// its lead may ask, and the listing the lead names.
+// its lead may ask, the listing the lead names, and each page read ahead
+// with its second address.
 func TestLocateTimeout(t *testing.T) {
 	plain := dataset.Origin{URL: "https://example.com/data"}
 	paged := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing}
 	gated := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing, Gate: &dataset.Gate{}}
 	led := &dataset.Pages{MaxBytes: 1, MaxPages: 1, List: lineListing, Gate: &dataset.Gate{}, Lead: chain(), MaxAsks: 8}
+	ahead := &dataset.Pages{MaxBytes: 1, MaxPages: 3, List: lineListing, Then: &dataset.Then{PerPage: 1, Ahead: true}}
+	then := &dataset.Pages{MaxBytes: 1, MaxPages: 3, List: lineListing, Then: &dataset.Then{PerPage: 1}}
 	for name, tt := range map[string]struct {
 		origin  dataset.Origin
 		answers time.Duration
 	}{
+		"pages read ahead":    {dataset.Origin{URL: plain.URL, Pages: ahead}, 7},
+		"pages not read":      {dataset.Origin{URL: plain.URL, Pages: then}, 1},
 		"one place":           {plain, 1},
 		"paged":               {dataset.Origin{URL: plain.URL, Pages: paged}, 1},
 		"gated":               {dataset.Origin{URL: plain.URL, Pages: gated}, 2},
@@ -2311,7 +2320,7 @@ func TestFilesAreFetchedInOrder(t *testing.T) {
 		"/unstated": send(t, "four", false),
 	})
 	d := datasettest.Dataset{Name: "wanted", Applies: true, From: dataset.Origin{URL: o.URL + "/data", Files: []string{o.URL + "/f/1", o.URL + "/f/2"}}}
-	src, err := o.client.Locate(context.Background(), d, nil)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
 	want := []string{o.URL + "/data", o.URL + "/f/1", o.URL + "/f/2"}
 	if err != nil || !slices.Equal(src.Pages, want) || src.Requests() != 3 || !src.Stated || src.Size != 13 || src.URL != o.URL+"/data" {
 		t.Fatalf("located %+v, %v", src, err)
@@ -2332,7 +2341,7 @@ func TestFilesAreFetchedInOrder(t *testing.T) {
 	}
 
 	d.From.Files = append(d.From.Files, o.URL+"/unstated")
-	if src, err := o.client.Locate(context.Background(), d, nil); err != nil || src.Stated || src.Size != dataset.FetchLimit(d) || len(src.Pages) != 4 {
+	if src, err := o.client.Locate(context.Background(), d, nil, nil); err != nil || src.Stated || src.Size != dataset.FetchLimit(d) || len(src.Pages) != 4 {
 		t.Errorf("with a file whose size is not stated, located %+v, %v", src, err)
 	}
 }
@@ -2348,11 +2357,216 @@ func TestFilesBesideAnotherWayAreRefused(t *testing.T) {
 		"elsewhere": {URL: o.URL + "/data", Files: files, Elsewhere: []dataset.Place{{URL: o.URL + "/data"}}},
 	} {
 		d := datasettest.Dataset{Name: "wanted", Applies: true, From: from}
-		if _, err := o.client.Locate(context.Background(), d, nil); !refused(err, "states files beside an index, pages, or a place elsewhere") {
+		if _, err := o.client.Locate(context.Background(), d, nil, nil); !refused(err, "states files beside an index, pages, or a place elsewhere") {
 			t.Errorf("files beside %s gave %v", name, err)
 		}
 	}
 	if n := len(o.received()); n != 0 {
 		t.Errorf("the origin was asked %d times", n)
+	}
+}
+
+// ahead is titled with its pages read as the source is located.
+func (o *origin) ahead(perPage int) datasettest.Dataset {
+	d := o.titled(perPage)
+	d.From.Pages.Then.Ahead = true
+	return d
+}
+
+// paths is the path of each request o received.
+func (o *origin) paths() []string {
+	var paths []string
+	for _, r := range o.received() {
+		paths = append(paths, r.URL.Path)
+	}
+	return paths
+}
+
+// Pages read ahead are fetched as their source is located, and the source
+// is then the further pages they name, their number and no bound of it. A
+// fetch writes the pages as they were read, each a part from its address,
+// without asking for them again, and then the further pages.
+func TestPagesReadAheadNameWhatIsFetched(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":  send(t, "p/1 p/2", true),
+		"/p/1":   send(t, "one two ", true),
+		"/p/2":   send(t, "three ", false),
+		"/t/one": send(t, "1", true), "/t/two": send(t, "2", false), "/t/three": send(t, "3", true),
+	})
+	d := o.ahead(2)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
+	further := []string{o.URL + "/t/one", o.URL + "/t/two", o.URL + "/t/three"}
+	read := []Page{{URL: o.URL + "/p/1", Data: []byte("one two ")}, {URL: o.URL + "/p/2", Data: []byte("three ")}}
+	if err != nil || !slices.Equal(src.Pages, further) || !reflect.DeepEqual(src.Ahead, read) || src.Requests() != 3 || src.Further() != 0 ||
+		src.Then != nil || src.ThenMost != 0 || src.Stated || src.Size != datasettest.MaxBytes || src.URL != o.URL+"/list" || src.From() != o.URL+"/list" {
+		t.Fatalf("located %+v, %v", src, err)
+	}
+	if want := []string{"/list", "/p/1", "/p/2"}; !slices.Equal(o.paths(), want) {
+		t.Fatalf("locating asked for %q, want %q", o.paths(), want)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one two three 123" {
+		t.Fatalf("fetched %q, %v", got.String(), err)
+	}
+	parts := []dataset.Part{{URL: o.URL + "/p/1", Size: 8}, {URL: o.URL + "/p/2", Offset: 8, Size: 6},
+		{URL: o.URL + "/t/one", Offset: 14, Size: 1}, {URL: o.URL + "/t/two", Offset: 15, Size: 1}, {URL: o.URL + "/t/three", Offset: 16, Size: 1}}
+	if !slices.Equal(got.Parts(), parts) {
+		t.Errorf("fetched in the parts %+v, want %+v", got.Parts(), parts)
+	}
+	asked := o.paths()
+	slices.Sort(asked)
+	if want := []string{"/list", "/p/1", "/p/2", "/t/one", "/t/three", "/t/two"}; !slices.Equal(asked, want) {
+		t.Errorf("locating and fetching asked for %q, want each once: %q", asked, want)
+	}
+}
+
+// Pages read ahead name the further pages over the copy held the source is
+// located with. Where they state the size of those, it is the source's,
+// stated; where they name none, nothing is left to fetch, and a fetch writes
+// the pages read and asks for nothing.
+func TestPagesReadAheadStateWhatIsFetched(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list": send(t, "p/1", true),
+		"/p/1":  send(t, "one", true),
+		"/t/x":  send(t, "!!", true),
+	})
+	d := o.paged("/list", 10)
+	d.From.Pages.Then = &dataset.Then{PerPage: 1, Ahead: true, List: func(fetched io.Reader, held dataset.Held, at *url.URL) (dataset.Further, error) {
+		if _, err := io.ReadAll(fetched); err != nil || held == nil {
+			return dataset.Further{}, err
+		}
+		var over string
+		err := held(func(r io.Reader) error {
+			data, err := io.ReadAll(r)
+			over = string(data)
+			return err
+		})
+		if over != "the copy held" {
+			return dataset.Further{}, errors.New("not over the copy held")
+		}
+		return dataset.Further{Pages: []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}, Size: 2}, err
+	}}
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
+	if err != nil || src.Requests() != 0 || len(src.Pages) != 0 || len(src.Ahead) != 1 || !src.Stated || src.Size != 0 || src.From() != o.URL+"/list" {
+		t.Fatalf("with no copy held located %+v, %v", src, err)
+	}
+	before := len(o.received())
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one" || len(o.received()) != before ||
+		!slices.Equal(got.Parts(), []dataset.Part{{URL: o.URL + "/p/1", Size: 3}}) {
+		t.Fatalf("with nothing to fetch fetched %q in %+v, %v, after %d requests", got.String(), got.Parts(), err, len(o.received())-before)
+	}
+	src, err = o.client.Locate(context.Background(), d, nil, func(consume func(io.Reader) error) error { return consume(strings.NewReader("the copy held")) })
+	if err != nil || src.Requests() != 1 || !src.Stated || src.Size != 2 || src.From() != o.URL+"/t/x" || src.URL != o.URL+"/list" {
+		t.Fatalf("over a copy held located %+v, %v", src, err)
+	}
+	got = datasettest.Buffer{}
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one!!" {
+		t.Errorf("over a copy held fetched %q, %v", got.String(), err)
+	}
+}
+
+// A page read ahead that its address does not hold is read at its second
+// address, and is a part from there; one at neither fails naming both.
+func TestPagesReadAheadAtTheirSecondAddress(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":   send(t, "p/1 p/gone", true),
+		"/p/1":    send(t, "one ", true),
+		"/p/gone": status(http.StatusNotFound),
+		"/second": send(t, "two ", true),
+		"/t/one":  send(t, "1", true), "/t/two": send(t, "2", true),
+	})
+	d := o.ahead(1)
+	d.From.Pages.Otherwise = func(page string) string {
+		if strings.HasSuffix(page, "/p/gone") {
+			return o.URL + "/second"
+		}
+		return ""
+	}
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
+	if err != nil || len(src.Ahead) != 2 || src.Ahead[1].URL != o.URL+"/second" || src.Otherwise != nil || src.Further() != 0 {
+		t.Fatalf("located %+v, %v", src, err)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one two 12" || got.Parts()[1].URL != o.URL+"/second" {
+		t.Errorf("fetched %q in %+v, %v", got.String(), got.Parts(), err)
+	}
+	d.From.Pages.Otherwise = func(page string) string {
+		if strings.HasSuffix(page, "/p/gone") {
+			return o.URL + "/p/gone"
+		}
+		return ""
+	}
+	if _, err := o.client.Locate(context.Background(), d, nil, nil); err == nil || strings.Count(err.Error(), "/p/gone") != 2 {
+		t.Errorf("a page at neither address gave %v", err)
+	}
+}
+
+// Locating refuses pages read ahead that hold more than a page may, that
+// name more further pages than they may, one on another host, or a size
+// those cannot have, that their reader refuses, a listing that names no page
+// to read, and pages read ahead behind a gate, the last before anything is
+// asked. A fetch refuses pages read that hold more together than the place
+// may serve.
+func TestPagesReadAheadRefuse(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":  send(t, "p/1", true),
+		"/p/1":   send(t, "one two", true),
+		"/big":   send(t, "p/big", true),
+		"/p/big": send(t, strings.Repeat("x", 1<<10+1), true),
+		"/none":  send(t, "", true),
+		"/wide":  send(t, "p/a p/b", true),
+		"/p/a":   send(t, strings.Repeat("a", 600), true),
+		"/p/b":   send(t, strings.Repeat("b", 600), true),
+	})
+	locate := func(d datasettest.Dataset) error {
+		_, err := o.client.Locate(context.Background(), d, nil, nil)
+		return err
+	}
+	if err := locate(o.ahead(1)); !refused(err, "/list name 2 further pages, more than the 1 they may") {
+		t.Errorf("more than may be named gave %v", err)
+	}
+	big := o.ahead(1)
+	big.From.URL = o.URL + "/big"
+	if err := locate(big); !refused(err, "the page at "+o.URL+"/p/big is more than the 1024 bytes it may hold") {
+		t.Errorf("a page past its limit gave %v", err)
+	}
+	none := o.ahead(1)
+	none.From.URL = o.URL + "/none"
+	if err := locate(none); !refused(err, "the listing at "+o.URL+"/none names no page to read") {
+		t.Errorf("a listing of no page gave %v", err)
+	}
+	for name, tt := range map[string]struct {
+		further dataset.Further
+		err     error
+		says    string
+	}{
+		"another host":   {dataset.Further{Pages: []string{"https://elsewhere.example/t/1"}}, nil, "name a further page that is refused: elsewhere.example is not a host this dataset is fetched from"},
+		"a reader's no":  {dataset.Further{}, errors.New("a row names no vulnerability"), "the further pages of " + o.URL + "/list: a row names no vulnerability"},
+		"less than none": {dataset.Further{Pages: []string{o.URL + "/t/one"}, Size: -1}, nil, "state that their further pages hold -1 bytes, where the dataset's origin may serve up to 1024"},
+		"past the place": {dataset.Further{Pages: []string{o.URL + "/t/one"}, Size: 1<<10 + 1}, nil, "state that their further pages hold 1025 bytes"},
+	} {
+		d := o.ahead(2)
+		d.From.Pages.Then.List = func(io.Reader, dataset.Held, *url.URL) (dataset.Further, error) { return tt.further, tt.err }
+		if err := locate(d); !refused(err, tt.says) {
+			t.Errorf("%s gave %v", name, err)
+		}
+	}
+	gated := o.ahead(1)
+	gated.From.Pages.Gate = &dataset.Gate{URL: o.URL + "/list", MaxBytes: 64, Read: func(io.Reader) (string, error) { return "", nil }}
+	before := len(o.received())
+	if err := locate(gated); !refused(err, "states pages read ahead behind a gate") || len(o.received()) != before {
+		t.Errorf("pages read ahead behind a gate gave %v", err)
+	}
+	wide := o.ahead(1)
+	wide.From.URL = o.URL + "/wide"
+	wide.From.Pages.Then.List = func(io.Reader, dataset.Held, *url.URL) (dataset.Further, error) { return dataset.Further{}, nil }
+	src, err := o.client.Locate(context.Background(), wide, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), wide, src, t.TempDir(), &got); !refused(err, "/wide hold more than the 1024 bytes the dataset's origin may serve") {
+		t.Errorf("pages read past what the place may serve gave %v", err)
 	}
 }

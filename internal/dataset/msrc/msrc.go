@@ -441,7 +441,7 @@ func listPages(r io.Reader, at *url.URL, most int, none string) ([]string, error
 // guide's rows of those vulnerabilities, titlesPerPage a page, in the order
 // of their identifiers. Only an identifier that is a CVE or an advisory is
 // asked for, so nothing a row states is written into an address but those.
-func listTitles(fetched io.Reader, _ dataset.Held, at *url.URL) ([]string, error) {
+func listTitles(fetched io.Reader, _ dataset.Held, at *url.URL) (dataset.Further, error) {
 	named := map[string]bool{}
 	dec := json.NewDecoder(fetched)
 	for {
@@ -451,7 +451,7 @@ func listTitles(fetched io.Reader, _ dataset.Held, at *url.URL) ([]string, error
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("a page is not the guide's answer: %w", err)
+			return dataset.Further{}, fmt.Errorf("a page is not the guide's answer: %w", err)
 		}
 		for _, r := range pg.Value {
 			if identified(r.CVE) {
@@ -466,7 +466,7 @@ func listTitles(fetched io.Reader, _ dataset.Held, at *url.URL) ([]string, error
 		u.RawQuery = url.Values{"$filter": {"cveNumber in ('" + strings.Join(ids, "','") + "')"}, "$top": {strconv.Itoa(pageSize)}, "$count": {"true"}}.Encode()
 		pages = append(pages, u.String())
 	}
-	return pages, nil
+	return dataset.Further{Pages: pages}, nil
 }
 
 // identified reports whether id is a CVE or an advisory, the identifiers a

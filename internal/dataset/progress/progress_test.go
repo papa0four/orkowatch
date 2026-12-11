@@ -132,3 +132,41 @@ func TestFailureInTheErrorTone(t *testing.T) {
 		t.Errorf("the success ended %q", got)
 	}
 }
+
+// The download of a dataset nothing is fetched for is not shown, where
+// nothing can be rewritten and on a terminal, since it asks for nothing; its
+// other steps are, and so is a download of it that fails.
+func TestNothingFetchedIsNotShown(t *testing.T) {
+	r, out, c := reportOn(nil)
+	r.Nothing("nvd-applications")
+	r.Began("nvd-applications", store.StepDownload, 1)
+	r.Received("nvd-applications", 333)
+	r.Ended("nvd-applications", store.StepDownload, nil)
+	r.Began("nvd-applications", store.StepCheck, 1)
+	c.pass(time.Second)
+	r.Ended("nvd-applications", store.StepCheck, nil)
+	r.Began("nvd-applications", store.StepDownload, 1)
+	r.Ended("nvd-applications", store.StepDownload, errors.New("the disk is full"))
+	want := "nvd-applications: checking\n" +
+		"nvd-applications: checked in 1s\n" +
+		"nvd-applications: downloading failed after 0s: the disk is full\n"
+	if out.String() != want {
+		t.Errorf("wrote\n%s\nwant\n%s", out.String(), want)
+	}
+
+	r, out, c = reportOn(wide)
+	r.Nothing("nvd-applications")
+	r.Began("nvd-applications", store.StepDownload, 1)
+	c.pass(time.Second)
+	r.tick()
+	r.Ended("nvd-applications", store.StepDownload, nil)
+	if out.String() != "" {
+		t.Errorf("on a terminal wrote %q", out.String())
+	}
+	r.Began("nvd-applications", store.StepCheck, 1)
+	c.pass(time.Second)
+	r.tick()
+	if got := lastLine(out.String()); got != "nvd-applications: checking, 1s" {
+		t.Errorf("on a terminal the check's line is %q", got)
+	}
+}

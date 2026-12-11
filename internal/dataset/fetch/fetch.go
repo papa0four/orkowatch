@@ -273,9 +273,11 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 // are asked for in, when they state one. For an origin with pages, URL is the
 // listing, Pages the addresses it named, fetched in order, and Otherwise the
 // second address of each page its pages state one for. Then, when the
-// origin's pages state one, names further pages from those fetched and Held,
-// the copy held as the refresh began, which what fetches sets, no more than
-// ThenMost.
+// origin's pages state one, names further pages from those fetched, over the
+// copy held the source was located with, no more than ThenMost. Where the
+// listing's pages were read ahead, Ahead is those pages as they answered,
+// which a fetch writes without asking again, Pages the further pages they
+// named, which may be none, and Size theirs.
 type Source struct {
 	Origin      dataset.Origin
 	URL         string
@@ -289,17 +291,39 @@ type Source struct {
 	Accept      string
 	Pages       []string
 	Otherwise   map[string]string
-	Then        func(fetched io.Reader, held dataset.Held) ([]string, error)
+	Then        func(fetched io.Reader) (dataset.Further, error)
 	ThenMost    int
-	Held        dataset.Held
+	Ahead       []Page
 }
 
-// Requests is how many requests fetching the source takes.
-func (s Source) Requests() int { return max(1, len(s.Pages)) }
+// Page is a page read as its source was located: the address that answered,
+// and what it answered.
+type Page struct {
+	URL  string
+	Data []byte
+}
+
+// Requests is how many requests fetching the source takes: none where its
+// pages were read ahead and named no further page.
+func (s Source) Requests() int {
+	if len(s.Ahead) > 0 {
+		return len(s.Pages)
+	}
+	return max(1, len(s.Pages))
+}
 
 // Further is how many more requests fetching the source may take: one for
 // each page with a second address, asked when its own holds nothing.
 func (s Source) Further() int { return len(s.Otherwise) }
+
+// From is the address a fetch of the source asks: the one further page its
+// pages named, where they were read ahead and named one, and URL otherwise.
+func (s Source) From() string {
+	if len(s.Ahead) > 0 && len(s.Pages) == 1 {
+		return s.Pages[0]
+	}
+	return s.URL
+}
 
 // sumPattern is a SHA-256 written as an index must state one.
 var sumPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -308,8 +332,9 @@ var sumPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // names in order and moving on only from one that answers it holds nothing
 // there. An origin with no index is asked how large its data is; one with an
 // index has the index read for the data's address, checksum, and size, each
-// held to the origin before anything is fetched.
-func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerprint.OSInfo) (Source, error) {
+// held to the origin before anything is fetched. held is the copy held, or
+// nil, which pages that name further pages name them over.
+func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerprint.OSInfo, held dataset.Held) (Source, error) {
 	origin := d.Origin(host)
 	if _, err := origin.Hosts(); err != nil {
 		return Source{}, &Error{err: err}
@@ -323,7 +348,7 @@ func (c *Client) Locate(ctx context.Context, d dataset.Dataset, host *osfingerpr
 	for i, place := range places {
 		var src Source
 		err := c.again(ctx, func() (err error) {
-			src, err = c.locateAt(ctx, d, origin, place)
+			src, err = c.locateAt(ctx, d, origin, place, held)
 			return err
 		})
 		src.License, src.Attribution = origin.TermsAt(place)
@@ -354,6 +379,10 @@ func locateTimeout(origin dataset.Origin) time.Duration {
 			// Each answer the lead may ask, and the listing it leads to.
 			answers += pages.MaxAsks + 1
 		}
+		if pages.Then != nil && pages.Then.Ahead {
+			// Each page read ahead, and its second address.
+			answers += 2 * pages.MaxPages
+		}
 	}
 	return sizeTimeout * time.Duration(answers)
 }
@@ -362,7 +391,8 @@ func locateTimeout(origin dataset.Origin) time.Duration {
 // places, cannot be read as stated: files beside any other way, an index
 // with pages, and an index, pages,
 // or a gate without what reading it needs, answers a lead may ask stated
-// without a lead or as fewer than none, and a place that may hold more than
+// without a lead or as fewer than none, pages read ahead behind a gate,
+// whose answer they are not read with, and a place that may hold more than
 // the origin may serve.
 func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 	if len(origin.Files) > 0 && (origin.Index != nil || origin.Pages != nil || len(origin.Elsewhere) > 0) {
@@ -387,6 +417,8 @@ func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 			return lasting("%s states that a lead may ask %d answers, where it may ask none or more and only with a lead", d.ID(), pages.MaxAsks)
 		case pages.Then != nil && (pages.Then.PerPage <= 0 || pages.Then.List == nil):
 			return lasting("%s states further pages without their number and reader", d.ID())
+		case pages.Then != nil && pages.Then.Ahead && pages.Gate != nil:
+			return lasting("%s states pages read ahead behind a gate", d.ID())
 		}
 	}
 	return nil
@@ -395,7 +427,7 @@ func checkWays(d dataset.Dataset, origin dataset.Origin) error {
 // locateAt locates the data of d at place, one of origin's places, read by
 // the pages it states or the origin's, the source taking the place's
 // standing.
-func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset.Origin, place dataset.Place) (src Source, err error) {
+func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset.Origin, place dataset.Place, held dataset.Held) (src Source, err error) {
 	pages, limit := origin.PagesAt(place), place.Limit(d)
 	if len(origin.Files) > 0 {
 		return c.locateFiles(ctx, origin, place, limit)
@@ -423,9 +455,9 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 	case origin.Index != nil:
 		src, err = c.readIndex(ctx, d, origin, place, resp.Body)
 	case pages != nil && pages.Lead != nil:
-		src, err = c.readLead(ctx, d, origin, pages, place, resp.Body)
+		src, err = c.readLead(ctx, d, origin, pages, place, resp.Body, held)
 	case pages != nil:
-		src, err = c.readListing(ctx, d, origin, pages, place, place.URL, resp.Body)
+		src, err = c.readListing(ctx, d, origin, pages, place, place.URL, resp.Body, held)
 	default:
 		return Source{Origin: origin, URL: place.URL, Standing: place.Standing, Size: resp.ContentLength, Stated: resp.ContentLength >= 0, Limit: limit}, nil
 	}
@@ -512,7 +544,7 @@ func (c *Client) readAnswer(ctx context.Context, origin dataset.Origin, address 
 // that holds nothing, as any fetch does. A try again starts from the place's
 // own answer, so what the lead gathers is never a part of what the source
 // holds.
-func (c *Client) readLead(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, body io.Reader) (src Source, err error) {
+func (c *Client) readLead(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, body io.Reader, held dataset.Held) (src Source, err error) {
 	first, at, err := readLimited(ctx, body, how.MaxBytes, place.URL, "answer")
 	if err != nil {
 		return Source{}, err
@@ -546,7 +578,7 @@ func (c *Client) readLead(ctx context.Context, d dataset.Dataset, origin dataset
 		return Source{}, err
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
-	return c.readListing(ctx, d, origin, how, place, address, resp.Body)
+	return c.readListing(ctx, d, origin, how, place, address, resp.Body, held)
 }
 
 // readIndex reads the index at place from body for where the data of d is.
@@ -565,10 +597,11 @@ func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin datase
 // readListing reads the listing of place, read from address, the place's own
 // or the one its lead named, from body by how, for the pages the data of d is
 // in, no more than it may name, and the second address how states for each,
-// every address held to origin, and how the further pages are named, when
-// how states it. The size is not stated: the most its place may serve is
+// every address held to origin, and how the further pages are named over
+// held, when how states it, or the further pages themselves where its pages
+// are read ahead. The size is not stated: the most its place may serve is
 // what the pages may hold together.
-func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, address string, body io.Reader) (Source, error) {
+func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, address string, body io.Reader, held dataset.Held) (Source, error) {
 	listing, at, err := readLimited(ctx, body, how.MaxBytes, address, "listing")
 	if err != nil {
 		return Source{}, err
@@ -602,14 +635,83 @@ func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin data
 	}
 	limit := place.Limit(d)
 	src := Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Accept: how.Accept, Pages: pages, Otherwise: otherwise}
-	if then := how.Then; then != nil {
-		src.Then = func(fetched io.Reader, held dataset.Held) ([]string, error) { return then.List(fetched, held, at) }
+	switch then := how.Then; {
+	case then != nil && then.Ahead:
+		return c.readAhead(ctx, how, src, held, at)
+	case then != nil:
+		src.Then = func(fetched io.Reader) (dataset.Further, error) { return then.List(fetched, held, at) }
 		src.ThenMost = then.PerPage * len(pages)
 	}
 	if how.Gate != nil {
 		src.Pages = append([]string{how.Gate.URL}, pages...)
 	}
 	return src, nil
+}
+
+// readAhead reads the pages of src, whose listing was fetched from at, and
+// names the further pages from them over held, as how states. It gives src
+// as a fetch of those alone, with the pages read and the size the further
+// pages are stated to have, or none where none is named. A listing that names
+// no page to read, further pages that may not be fetched, and a size they
+// cannot have are refused.
+func (c *Client) readAhead(ctx context.Context, how *dataset.Pages, src Source, held dataset.Held, at *url.URL) (Source, error) {
+	if len(src.Pages) == 0 {
+		return Source{}, lasting("the listing at %s names no page to read", src.URL)
+	}
+	var read bytes.Buffer
+	for _, address := range src.Pages {
+		page, err := c.readPage(ctx, src.Origin, how, address, src.Otherwise[address])
+		if err != nil {
+			return Source{}, err
+		}
+		src.Ahead = append(src.Ahead, page)
+		read.Write(page.Data)
+	}
+	further, err := how.Then.List(&read, held, at)
+	if err != nil {
+		return Source{}, lasting("the further pages of %s: %w", src.URL, err)
+	}
+	if err := checkFurther(src, further.Pages, how.Then.PerPage*len(src.Pages)); err != nil {
+		return Source{}, err
+	}
+	if further.Size < 0 || further.Size > src.Limit {
+		return Source{}, lasting("the pages of %s state that their further pages hold %d bytes, where the dataset's origin may serve up to %d", src.URL, further.Size, src.Limit)
+	}
+	src.Pages, src.Otherwise = further.Pages, nil
+	if len(further.Pages) == 0 || further.Size > 0 {
+		src.Size, src.Stated = further.Size, true
+	}
+	return src, nil
+}
+
+// readPage reads address, a page read ahead, held to how's limit, or its
+// second address when it has one and its own answers that it holds nothing
+// there. A page that is at neither fails as the second does, naming both.
+func (c *Client) readPage(ctx context.Context, origin dataset.Origin, how *dataset.Pages, address, second string) (Page, error) {
+	data, err := c.readAnswer(ctx, origin, address, how.MaxBytes, how.Accept, "page")
+	var first *Error
+	if err == nil || second == "" || !errors.As(err, &first) || !first.missing {
+		return Page{URL: address, Data: data}, err
+	}
+	data, err = c.readAnswer(ctx, origin, second, how.MaxBytes, how.Accept, "page")
+	if fe := (*Error)(nil); errors.As(err, &fe) {
+		fe.err = fmt.Errorf("%w, and %w", first.err, fe.err)
+	}
+	return Page{URL: second, Data: data}, err
+}
+
+// checkFurther refuses pages, the further pages those of src named, when
+// they are more than most or one is an address src's origin does not allow.
+func checkFurther(src Source, pages []string, most int) error {
+	if len(pages) > most {
+		return lasting("the pages of %s name %d further pages, more than the %d they may", src.URL, len(pages), most)
+	}
+	for _, page := range pages {
+		if err := allowed(src.Origin, page); err != nil {
+			return lasting("the pages of %s name a further page that is refused: %w", src.URL, err)
+		}
+	}
+	return nil
 }
 
 // allowed refuses address when it is not an address or origin does not allow
@@ -753,7 +855,8 @@ func (d *drawing) Read(p []byte) (int, error) {
 // them fetched up to pagesInFlight at a time and written one after another
 // in the order its listing gave them; a page that cannot be fetched ends the
 // fetch. The further pages a source names from those are fetched after them,
-// alike. A page past spillAt is held in a file in scratch while it waits its
+// alike, and pages read as the source was located are written as they were
+// read, not asked for again. A page past spillAt is held in a file in scratch while it waits its
 // turn, and every such file is removed before Fetch returns. Each page, and
 // data in one file, is written to w as a part fetched from the address that
 // answered. A download that fails for a reason that may clear is tried again:
@@ -763,6 +866,9 @@ func (c *Client) Fetch(ctx context.Context, d dataset.Dataset, src Source, scrat
 		return lasting("%s: no directory to hold its pages in was given", d.ID())
 	}
 	left := newBudget(src.Limit)
+	if len(src.Ahead) > 0 {
+		return c.fetchAfter(ctx, src, left, scratch, w)
+	}
 	if len(src.Pages) == 0 {
 		tried := false
 		return c.again(ctx, func() error {
@@ -800,6 +906,25 @@ func (f feeding) Part(address string) (io.Writer, error) {
 	return io.MultiWriter(part, f.to), nil
 }
 
+// fetchAfter writes to w the pages read as src was located, each a part
+// from the address that answered, drawn on left as a page fetched is, and
+// then src's pages, the further pages those named.
+func (c *Client) fetchAfter(ctx context.Context, src Source, left *budget, scratch string, w dataset.Sink) error {
+	for _, page := range src.Ahead {
+		if left.left.Add(-int64(len(page.Data))) < 0 {
+			return lasting("the pages of %s hold more than the %d bytes the dataset's origin may serve", src.URL, left.limit)
+		}
+		part, err := w.Part(page.URL)
+		if err != nil {
+			return err
+		}
+		if _, err := part.Write(page.Data); err != nil {
+			return failure(ctx, fmt.Errorf("write the pages: %w", err))
+		}
+	}
+	return c.fetchPages(ctx, src, left, scratch, w)
+}
+
 // fetchThen writes src's pages to w, giving each to src.Then as it is
 // written, and then the pages it names, drawing on left as the first did.
 // Then reads the pages as they arrive, so none is held for it, and what it
@@ -808,11 +933,11 @@ func (f feeding) Part(address string) (io.Writer, error) {
 // a failure naming them end the fetch.
 func (c *Client) fetchThen(ctx context.Context, src Source, left *budget, scratch string, w dataset.Sink) error {
 	fetched, feed := io.Pipe()
-	var pages []string
+	var further dataset.Further
 	var named error
 	var naming sync.WaitGroup
 	naming.Go(func() {
-		pages, named = src.Then(fetched, src.Held)
+		further, named = src.Then(fetched)
 		_, err := io.Copy(io.Discard, fetched)
 		named = cmp.Or(named, err)
 	})
@@ -824,15 +949,11 @@ func (c *Client) fetchThen(ctx context.Context, src Source, left *budget, scratc
 		return err
 	case named != nil:
 		return lasting("the further pages of %s: %w", src.URL, named)
-	case len(pages) > src.ThenMost:
-		return lasting("the pages of %s name %d further pages, more than the %d they may", src.URL, len(pages), src.ThenMost)
 	}
-	for _, page := range pages {
-		if err := allowed(src.Origin, page); err != nil {
-			return lasting("the pages of %s name a further page that is refused: %w", src.URL, err)
-		}
+	if err := checkFurther(src, further.Pages, src.ThenMost); err != nil {
+		return err
 	}
-	src.Pages = pages
+	src.Pages = further.Pages
 	return c.fetchPages(ctx, src, left, scratch, w)
 }
 
