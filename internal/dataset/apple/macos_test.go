@@ -438,13 +438,16 @@ func nvdCVE(id string, products map[string][]string) map[string]any {
 	}
 	return map[string]any{"id": id, "published": "2026-11-09T19:15:46.153", "lastModified": "2026-11-12T02:00:01.5",
 		"descriptions": []any{map[string]string{"lang": "es", "value": "Un fallo."}, map[string]string{"lang": "en", "value": "NVD's words\n of " + id}},
-		"metrics":      map[string]any{"cvssMetricV31": []any{map[string]any{"cvssData": map[string]any{"vectorString": "CVSS:3.1/AV:N"}}}},
-		"affected":     []any{map[string]any{"source": "product-security@apple.com", "affectedData": data}}}
+		"metrics": map[string]any{
+			"cvssMetricV2":  []any{map[string]any{"cvssData": map[string]any{"vectorString": "AV:N/AC:L/Au:N/C:P/I:P/A:P"}}},
+			"cvssMetricV31": []any{map[string]any{"cvssData": map[string]any{"vectorString": "CVSS:3.1/AV:N"}}},
+			"cvssMetricV40": []any{map[string]any{"cvssData": map[string]any{"vectorString": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"}}}},
+		"affected": []any{map[string]any{"source": "product-security@apple.com", "affectedData": data}}}
 }
 
 // NVD's CVEs Apple assigned are kept as the advisories are: each whose
 // record states macOS affected below versions of it, with those versions as
-// its fixes and its vector, matched by the host's major; a CVE of other
+// its fixes and every vector NVD states, matched by the host's major; a CVE of other
 // products alone is left out uncounted, and a version that is no version of
 // macOS is left out and counted.
 func TestKeepsNVDsCVEsOfMacOS(t *testing.T) {
@@ -464,10 +467,11 @@ func TestKeepsNVDsCVEsOfMacOS(t *testing.T) {
 	}
 	var scored bool
 	if _, err := (MacOS{}).Records(bytes.NewReader(kept), macAt("15.8.1"), func(r vulnrecord.Record) error {
-		scored = slices.Equal(r.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N"}})
+		scored = slices.Equal(r.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N"},
+			{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"}, {Type: "CVSS_V2", Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P"}})
 		return nil
 	}); err != nil || !scored {
-		t.Errorf("the record was not given its vector, %v", err)
+		t.Errorf("the record was not given its vectors, %v", err)
 	}
 	onlyOthers := fetchedFrom(nvdPlace().URL, part{nvdPlace().URL, nvdAnswer(t, 1, nvdCVE("CVE-2026-0003", map[string][]string{"watchOS": {"26.6.1"}}))})
 	if err := (MacOS{}).Keep(onlyOthers, macAt("15.8.1"), io.Discard); err == nil || !strings.Contains(err.Error(), "NVD gave no CVE of macOS") {
@@ -477,7 +481,8 @@ func TestKeepsNVDsCVEsOfMacOS(t *testing.T) {
 
 // Check refuses what was kept unless it is whole and in the form Keep keeps:
 // another form or place, no vulnerability, one that is no CVE or names no
-// release of macOS, one named twice, and text after the records.
+// release of macOS, one whose vector is not of the type it is kept as, one
+// named twice, and text after the records.
 func TestCheckRefusesWhatWasNotKept(t *testing.T) {
 	good := kept{ID: "CVE-2026-0001", Published: "2026-11-09T00:00:00Z", Modified: "2026-11-09T00:00:00Z", Fixes: []fix{{Version: "15.8.3", Advisory: "149720"}}}
 	write := func(head header, records ...kept) []byte {
@@ -491,7 +496,8 @@ func TestCheckRefusesWhatWasNotKept(t *testing.T) {
 	if _, err := (MacOS{}).Check(bytes.NewReader(write(head, good)), macAt("15.8.3")); err != nil {
 		t.Fatalf("what was kept was refused: %v", err)
 	}
-	badVersion, noFix, notCVE := good, good, good
+	badVersion, noFix, notCVE, mistyped := good, good, good, good
+	mistyped.Scores = []vulnrecord.Score{{Type: vulnrecord.ScoreCVSS3, Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P"}}
 	badVersion.Fixes = []fix{{Version: "15.8.3.1"}}
 	noFix.Fixes = nil
 	notCVE.ID = "GHSA-0000-0000-0000"
@@ -501,16 +507,17 @@ func TestCheckRefusesWhatWasNotKept(t *testing.T) {
 		data []byte
 		says string
 	}{
-		"another form":    {write(header{Format: 1, From: fromAdvisories, Records: 1}, good), "kept in form 1, where this version of owatch reads 2"},
-		"undescribed < 0": {write(header{Format: keptFormat, From: fromAdvisories, Records: 1, Undescribed: -1}, good), "counts no vulnerability"},
-		"another place":   {write(header{Format: keptFormat, From: "elsewhere", Records: 1}, good), "neither its advisories nor NVD"},
-		"no record":       {write(header{Format: keptFormat, From: fromNVD}), "counts no vulnerability"},
-		"a bad version":   {write(head, badVersion), "its fixed version"},
-		"no fix":          {write(head, noFix), "names no release that fixes it"},
-		"not a CVE":       {write(head, notCVE), "is not a CVE"},
-		"named twice":     {write(twoHead, good, good), "is named twice"},
-		"text after them": {write(head, good, good), "text follows the vulnerabilities"},
-		"not kept":        {[]byte("CVE-2026-0001"), "not Apple's data kept"},
+		"another form":      {write(header{Format: 2, From: fromAdvisories, Records: 1}, good), "kept in form 2, where this version of owatch reads 3"},
+		"undescribed < 0":   {write(header{Format: keptFormat, From: fromAdvisories, Records: 1, Undescribed: -1}, good), "counts no vulnerability"},
+		"another place":     {write(header{Format: keptFormat, From: "elsewhere", Records: 1}, good), "neither its advisories nor NVD"},
+		"no record":         {write(header{Format: keptFormat, From: fromNVD}), "counts no vulnerability"},
+		"a bad version":     {write(head, badVersion), "its fixed version"},
+		"no fix":            {write(head, noFix), "names no release that fixes it"},
+		"not a CVE":         {write(head, notCVE), "is not a CVE"},
+		"a mistyped vector": {write(head, mistyped), "is not of the type CVSS_V3 it is kept as"},
+		"named twice":       {write(twoHead, good, good), "is named twice"},
+		"text after them":   {write(head, good, good), "text follows the vulnerabilities"},
+		"not kept":          {[]byte("CVE-2026-0001"), "not Apple's data kept"},
 	} {
 		if _, err := (MacOS{}).Check(bytes.NewReader(tt.data), macAt("15.8.3")); err == nil || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: gave %v, want a refusal saying %q", name, err, tt.says)

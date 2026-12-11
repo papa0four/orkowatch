@@ -288,8 +288,9 @@ func (s System) Label() string {
 
 // Vulnerability is one vulnerability of a package: its identifier, a CVE or,
 // for a record that names none, the record's own; whether a fix is available,
-// and the version that fixes it; its severity and what that rests on, the
-// most severe its records give; its scores as the records give them; what
+// and the version that fixes it; the severity it is placed by and what that
+// rests on, of the first scale its records give one on, and its severities
+// on the other scales; its scores as the records give them; what
 // its records state of it, each text once; the records that name it, and
 // each with what it states of it; when CISA's catalog lists it as known to be
 // exploited, the catalog's entry; and when EPSS scores it, its score and
@@ -299,6 +300,7 @@ type Vulnerability struct {
 	Status            string             `json:"status" yaml:"status"`
 	Fixed             string             `json:"fixed,omitempty" yaml:"fixed,omitempty"`
 	Severity          Severity           `json:"severity" yaml:"severity"`
+	OtherSeverities   []Severity         `json:"other_severities,omitempty" yaml:"other_severities,omitempty"`
 	Scores            []vulnrecord.Score `json:"scores,omitempty" yaml:"scores,omitempty"`
 	Descriptions      []Description      `json:"descriptions,omitempty" yaml:"descriptions,omitempty"`
 	Records           []string           `json:"records" yaml:"records"`
@@ -1187,7 +1189,7 @@ func writeFixAvailable(ew *render.ErrWriter, v View) {
 	ew.Printf("\nFix available:\n")
 	for _, l := range listed {
 		found := l.Vulnerability
-		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.FixText(), namedBy(found))))
+		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s%s%-20s %s %s, %s%s", severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.FixText(), namedBy(found))))
 		writeDescribed(ew, found)
 	}
 }
@@ -1210,8 +1212,8 @@ func namedBy(found Vulnerability) string {
 func recordsOf(found Vulnerability) string {
 	labels := map[string]bool{}
 	for _, a := range found.Advisories {
-		if a.Severity.Label != "" {
-			labels[a.Severity.Label] = true
+		if word := a.Severity.Word(); word != "" {
+			labels[word] = true
 		}
 	}
 	rated := len(labels) >= 2
@@ -1222,8 +1224,8 @@ func recordsOf(found Vulnerability) string {
 	parts := make([]string, 0, len(found.Advisories))
 	for _, a := range found.Advisories {
 		part := a.ID
-		if rated && a.Severity.Label != "" {
-			part += " (" + a.Severity.Label + ")"
+		if word := a.Severity.Word(); rated && word != "" {
+			part += " (" + word + ")"
 		}
 		if mark, ok := a.Mark(); ok {
 			part += " marked " + mark.String()
@@ -1356,8 +1358,8 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 			state = found.FixText()
 		}
 		state += namedBy(found)
-		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s; added %s, ransomware use %s",
-			severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, found.KnownExploited.Added, found.KnownExploited.Ransomware)))
+		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s%s%-20s %s %s, %s; added %s, ransomware use %s",
+			severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, found.KnownExploited.Added, found.KnownExploited.Ransomware)))
 		writeDescribed(ew, found)
 	}
 	if catalog.Attribution != "" {
@@ -1406,11 +1408,17 @@ func predictionColumn(v View, found Vulnerability) string {
 	return fmt.Sprintf("%-12s ", word)
 }
 
-// severityWord is a severity as a line of the text report leads with it: the
-// source's label, or a dash where none is stated.
-func severityWord(s Severity) string {
-	if s.Label == "" {
-		return "-"
+// severityColumn is the severity column of a line of the text report, with
+// its trailing space: the severity as its scale words it, or a dash where
+// none is stated, as wide as the longest place a severity can have.
+func severityColumn(s Severity) string {
+	width := 0
+	for _, place := range Places() {
+		width = max(width, len(place.Place()))
 	}
-	return s.Label
+	word := s.Word()
+	if word == "" {
+		word = "-"
+	}
+	return fmt.Sprintf("%-*s ", width, word)
 }

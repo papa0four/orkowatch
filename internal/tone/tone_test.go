@@ -26,7 +26,11 @@ func TestForSeverity(t *testing.T) {
 			t.Errorf("%q is %d, want %d", name, got, tone)
 		}
 	}
-	for _, name := range append(strings.Split(finding.SeverityNames(), ", "), vulnmatch.Levels()...) {
+	names := strings.Split(finding.SeverityNames(), ", ")
+	for _, place := range vulnmatch.Places() {
+		names = append(names, place.Level)
+	}
+	for _, name := range names {
 		if _, ok := want[name]; !ok {
 			t.Errorf("the severity %q has no tone stated in this test", name)
 		}

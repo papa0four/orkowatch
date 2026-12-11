@@ -9,6 +9,8 @@
 // the matcher.
 package vulnrecord
 
+import "strings"
+
 type (
 	// Record is one record of vulnerabilities: its identifier, the
 	// vulnerabilities it covers, when it was published and last modified, the
@@ -123,6 +125,32 @@ type (
 		Score string `json:"score"`
 	}
 )
+
+// The types of a score that is a CVSS vector, as OSV names them. A v2.0
+// vector states no version of its own, so only its type says what it is.
+const (
+	ScoreCVSS2 = "CVSS_V2"
+	ScoreCVSS3 = "CVSS_V3"
+	ScoreCVSS4 = "CVSS_V4"
+)
+
+// The openings of the vectors that state their version.
+const (
+	cvss3 = "CVSS:3."
+	cvss4 = "CVSS:4."
+)
+
+// CVSS is vector as a score of the type its opening states, v3 or v4, or
+// false for a vector that opens as neither.
+func CVSS(vector string) (Score, bool) {
+	switch {
+	case strings.HasPrefix(vector, cvss3):
+		return Score{Type: ScoreCVSS3, Score: vector}, true
+	case strings.HasPrefix(vector, cvss4):
+		return Score{Type: ScoreCVSS4, Score: vector}, true
+	}
+	return Score{}, false
+}
 
 // The bounds a range is made of. A range is judged by walking its bounds in
 // the order of their versions: From and After enter it, Before and UpTo leave

@@ -812,7 +812,7 @@ func TestWriteText(t *testing.T) {
 	for _, want := range []string{
 		"Matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current",
 		"3 packages matched: 1 vulnerability with a fix available in 1 package, 2 unfixed in 1 package, 1 pair not matched, 1 package no record covers",
-		"medium      CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2; named by UBUNTU-CVE-2026-1, USN-1-1\n",
+		"medium          CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2; named by UBUNTU-CVE-2026-1, USN-1-1\n",
 		"openssl 3.0.2-1: 2 unfixed",
 		"CVE-2026-4           nodejs x: a module build",
 	} {
@@ -1073,12 +1073,12 @@ func TestWriteTextKnownExploited(t *testing.T) {
 	}
 	text := b.String()
 	want := "\n3 vulnerabilities known to be exploited, by kev, 2026.11.23, data of 2026-11-23, current:\n" +
-		"  critical    CVE-2026-3           openssl 3.0.2-1, unfixed; named by UBUNTU-CVE-2026-3; added 2026-11-21, ransomware use Unknown\n" +
-		"  medium      CVE-2026-10          bash 5.1, fixed in 5.2; added 2026-11-19, ransomware use Unknown\n" +
-		"  low         CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2; named by USN-2-1; added 2026-11-20, ransomware use Known\n" +
+		"  critical        CVE-2026-3           openssl 3.0.2-1, unfixed; named by UBUNTU-CVE-2026-3; added 2026-11-21, ransomware use Unknown\n" +
+		"  medium          CVE-2026-10          bash 5.1, fixed in 5.2; added 2026-11-19, ransomware use Unknown\n" +
+		"  low             CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2; named by USN-2-1; added 2026-11-20, ransomware use Known\n" +
 		"  Attributed as the catalog asks.\n" +
 		"\nFix available:\n" +
-		"  high        CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2\n"
+		"  high            CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2\n"
 	if !strings.Contains(text, want) {
 		t.Errorf("the text lacks\n%s\nin\n%s", want, text)
 	}
@@ -1094,7 +1094,7 @@ func TestWriteTextKnownExploited(t *testing.T) {
 		v := exploitedView()
 		v.MarkExploited(c.catalog, c.use)
 		b.Reset()
-		if err := WriteText(&b, v); err != nil || !strings.Contains(b.String(), c.want) || !strings.Contains(b.String(), "high        CVE-2026-1") {
+		if err := WriteText(&b, v); err != nil || !strings.Contains(b.String(), c.want) || !strings.Contains(b.String(), "high            CVE-2026-1") {
 			t.Errorf("%s: wrote %q, %v, want %q", name, b.String(), err, c.want)
 		}
 	}
@@ -1114,9 +1114,9 @@ func TestWriteTextPredicted(t *testing.T) {
 	}
 	for _, want := range []string{
 		"\nExploit prediction scored by epss, v2026.06.15, data of 2026-11-23, current.\n  Attributed as FIRST asks.\n",
-		"  critical    EPSS 94.3%   CVE-2026-3           openssl 3.0.2-1, unfixed; added 2026-11-21, ransomware use Unknown\n",
-		"  high        EPSS 0.043%  CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2\n",
-		"  medium      EPSS -       CVE-2026-10          bash 5.1, fixed in 5.2\n",
+		"  critical        EPSS 94.3%   CVE-2026-3           openssl 3.0.2-1, unfixed; added 2026-11-21, ransomware use Unknown\n",
+		"  high            EPSS 0.043%  CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2\n",
+		"  medium          EPSS -       CVE-2026-10          bash 5.1, fixed in 5.2\n",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the text lacks %q:\n%s", want, b.String())
@@ -1127,7 +1127,7 @@ func TestWriteTextPredicted(t *testing.T) {
 	v.MarkPredicted(predictions{}, dataset.Use{Provenance: dataset.Provenance{ID: "epss"}, NotDone: "epss is not held"})
 	b.Reset()
 	if err := WriteText(&b, v); err != nil || !strings.Contains(b.String(), "\nExploit prediction was not read: epss is not held\n") ||
-		strings.Contains(b.String(), "EPSS") || !strings.Contains(b.String(), "  high        CVE-2026-1") {
+		strings.Contains(b.String(), "EPSS") || !strings.Contains(b.String(), "  high            CVE-2026-1") {
 		t.Errorf("the scores not read wrote %q, %v", b.String(), err)
 	}
 }
@@ -2020,16 +2020,16 @@ func TestWriteTextDescribes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"  -           CVE-2026-4           curl 1.0-1, fixed in 2.0-1; named by F-1; added 2026-11-21, ransomware use Unknown\n" +
+		"  -               CVE-2026-4           curl 1.0-1, fixed in 2.0-1; named by F-1; added 2026-11-21, ransomware use Unknown\n" +
 			"      a stack overflow ... (cut)\n",
 		"\nFix available:\n" +
-			"  -           CVE-2026-1           curl 1.0-1, fixed in 2.0-1; named by A-1, B-1, C-1\n" +
+			"  -               CVE-2026-1           curl 1.0-1, fixed in 2.0-1; named by A-1, B-1, C-1\n" +
 			"      A-1: a heap overflow ... (cut; full text at https://a.example/1)\n" +
 			"      B-1, C-1: curl - security update\n" +
-			"  -           CVE-2026-2           curl 1.0-1, fixed in 2.0-1; named by D-1\n" +
+			"  -               CVE-2026-2           curl 1.0-1, fixed in 2.0-1; named by D-1\n" +
 			"      curl: an overflow\n" +
-			"  -           CVE-2026-3           curl 1.0-1, fixed in 2.0-1; named by E-1\n" +
-			"  -           CVE-2026-8           curl 1.0-1, fixed in 2.0-1; named by H-1\n" +
+			"  -               CVE-2026-3           curl 1.0-1, fixed in 2.0-1; named by E-1\n" +
+			"  -               CVE-2026-8           curl 1.0-1, fixed in 2.0-1; named by H-1\n" +
 			"      curl: an underflow\n" +
 			"      libcurl: an underflow\n" +
 			"\n",

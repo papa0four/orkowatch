@@ -86,7 +86,7 @@ func wslKeptOf(c nvd.CVE, undescribed *dataset.Undescribed) (wslKept, int, bool,
 	if err != nil {
 		return wslKept{}, 0, false, err
 	}
-	k := wslKept{ID: c.ID, Published: published.Format(time.RFC3339), Modified: modified.Format(time.RFC3339), Vector: c.Vector()}
+	k := wslKept{ID: c.ID, Published: published.Format(time.RFC3339), Modified: modified.Format(time.RFC3339), Scores: c.Scores()}
 	fixes, left, named := wslFixes(c)
 	if !named && len(c.Affected) > 0 {
 		return wslKept{}, 0, false, nil

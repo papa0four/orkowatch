@@ -1132,8 +1132,8 @@ func (k kept) records(system, release, base string, bars map[string]string, serv
 		return nil, time.Time{}, time.Time{}, err
 	}
 	var scores []vulnrecord.Score
-	if strings.HasPrefix(k.Vector, "CVSS:3") {
-		scores = []vulnrecord.Score{{Type: "CVSS_V3", Score: k.Vector}}
+	if s, ok := vulnrecord.CVSS(k.Vector); ok {
+		scores = []vulnrecord.Score{s}
 	}
 	var ordinary, unversioned []vulnrecord.Record
 	for _, f := range k.Fixes {

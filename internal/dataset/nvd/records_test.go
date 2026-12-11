@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,7 +98,8 @@ func TestApplicationsRecords(t *testing.T) {
 		}
 		first := records[0]
 		if first.Published != "2002-01-02T03:04:05Z" || first.Modified != "2026-11-12T02:00:01Z" || first.Advisory != Detail("CVE-1999-0001") ||
-			!reflect.DeepEqual(first.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N"}}) ||
+			!reflect.DeepEqual(first.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N"},
+				{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"}, {Type: "CVSS_V2", Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P"}}) ||
 			first.Description != (vulnrecord.Text{Text: "A flaw.", Address: Detail("CVE-1999-0001")}) || first.Vulnerabilities != nil {
 			t.Errorf("%s: the first record is %+v", host.OS, first)
 		}
@@ -120,7 +122,8 @@ func TestApplicationsRecords(t *testing.T) {
 // that, a product in both where it states both, each differing range once,
 // and gives no record where every application is of another system.
 func TestKeptRecords(t *testing.T) {
-	k := kept{ID: "CVE-2020-0001", Vector: "AV:N", Applications: []application{
+	scores := []vulnrecord.Score{{Type: vulnrecord.ScoreCVSS2, Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P"}, {Type: vulnrecord.ScoreCVSS4, Score: "CVSS:4.0/AV:N"}}
+	k := kept{ID: "CVE-2020-0001", Scores: scores, Applications: []application{
 		{Vendor: "acme", Product: "kite", Versions: []span{{Version: "1.0"}, {Version: "-"}, {}}},
 		{Vendor: "acme", Product: "kite", SWEdition: "pro", Versions: []span{{Version: "1.0"}, {Version: "2.0"}}},
 		{Vendor: "acme", Product: "sled", Versions: []span{{Version: "-"}}},
@@ -129,7 +132,7 @@ func TestKeptRecords(t *testing.T) {
 	}}
 	records := k.records(osfingerprint.OSWindows)
 	if len(records) != 2 || records[0].ID != k.ID || records[1].ID != k.ID || records[0].Claim != vulnrecord.Affects || records[1].Claim != vulnrecord.NoVersion ||
-		records[0].Scores != nil || records[0].Advisory != Detail(k.ID) || records[1].Advisory != Detail(k.ID) {
+		!slices.Equal(records[0].Scores, scores) || !slices.Equal(records[1].Scores, scores) || records[0].Advisory != Detail(k.ID) || records[1].Advisory != Detail(k.ID) {
 		t.Fatalf("records %+v", records)
 	}
 	if a := records[0].Affected; len(a) != 2 || a[0].Vendor != "acme" || a[0].Package != "kite" || !reflect.DeepEqual(written(a[0].Ranges), []string{"exactly 1.0", "exactly 2.0"}) ||

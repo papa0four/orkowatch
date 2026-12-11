@@ -39,7 +39,8 @@ const (
 	// configurations.
 	bugzilla = `{"cve":{"id":"CVE-1999-0001",` + times + `"vulnStatus":"Modified",` +
 		`"descriptions":[{"lang":"es","value":"Un fallo."},{"lang":"en","value":"A  flaw."}],` +
-		`"metrics":{"cvssMetricV31":[{"cvssData":{"vectorString":"CVSS:3.1/AV:N"}}]},` +
+		`"metrics":{"cvssMetricV2":[{"cvssData":{"vectorString":"AV:N/AC:L/Au:N/C:P/I:P/A:P"}}],"cvssMetricV31":[{"cvssData":{"vectorString":"CVSS:3.1/AV:N"}}],` +
+		`"cvssMetricV40":[{"cvssData":{"vectorString":"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"}}]},` +
 		`"affected":[{"affectedData":[{"vendor":"Mozilla","product":"Bugzilla","versions":[{"version":"2.14","status":"affected"}]}]}],` +
 		`"configurations":[{"nodes":[{"cpeMatch":[` +
 		`{"vulnerable":true,"criteria":"cpe:2.3:a:mozilla:bugzilla:2.14:*:*:*:*:*:*:*"},` +
@@ -83,7 +84,8 @@ const (
 		`{"vulnerable":true,"criteria":"cpe:2.3:a:vendor\\:co:plug\\:in:2.0:*:mac:*:pro:*:*:*"}]}]}]}}`
 
 	// The lines the CVEs above are kept as, and the counts that close them.
-	keptBugzilla = `{"id":"CVE-1999-0001","published":"2002-01-02T03:04:05Z","modified":"2026-11-12T02:00:01Z","vector":"CVSS:3.1/AV:N",` +
+	keptBugzilla = `{"id":"CVE-1999-0001","published":"2002-01-02T03:04:05Z","modified":"2026-11-12T02:00:01Z",` +
+		`"scores":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N"},{"type":"CVSS_V4","score":"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"},{"type":"CVSS_V2","score":"AV:N/AC:L/Au:N/C:P/I:P/A:P"}],` +
 		`"description":{"text":"A flaw.","address":"https://nvd.nist.gov/vuln/detail/CVE-1999-0001"},` +
 		`"applications":[{"vendor":"mozilla","product":"bugzilla","versions":[{"version":"2.14"},{"from":"2.16","before":"2.16.2"}]},` +
 		`{"vendor":"mozilla","product":"firefox","versions":[{"after":"1.0","to":"1.5"}]}]}`
@@ -418,7 +420,7 @@ func TestApplicationsKeepAndCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := strings.ToLower(sumOf(expanded(t, changes(t, freshRejected, fresh, kiteChanged, bugzillaBefore, sledRejected).data)))
-	want := `{"format":2,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + sum + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}` + "\n" +
+	want := `{"format":3,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + sum + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}` + "\n" +
 		keptBugzilla + "\n" + leftSystem + "\n" + with(keptRocket, `"left_stated":2`) + "\n" + leftNothing + "\n" + with(keptPlugin, `"undescribed":true`) + "\n" +
 		with(keptKiteChanged, `"as_modified":true`) + "\n" + with(keptFresh, `"as_modified":true`) + "\n" + keptEnd + "\n"
 	if got := expanded(t, out.Bytes()); got != want {
@@ -456,7 +458,7 @@ func TestApplicationsKeepWhereTheNewestYearHasNoFeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := `{"format":2,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + strings.ToLower(sumOf(expanded(t, modified.data))) + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}`
+	head := `{"format":3,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + strings.ToLower(sumOf(expanded(t, modified.data))) + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}`
 	end := `{"end":{"records":3,"by_source":1,"modified":2,"unnamed":0,"unstated":0,"left_stated":2}}`
 	want := head + "\n" + keptBugzilla + "\n" + with(keptRocket, `"as_modified":true,"left_stated":2`) + "\n" + with(keptFresh, `"as_modified":true`) + "\n" + end + "\n"
 	if got := expanded(t, kept.Bytes()); got != want {
@@ -545,7 +547,7 @@ func TestApplicationsKeepRefuses(t *testing.T) {
 // is not as Keep keeps it, or with a CVE left out that is not as Keep writes
 // one.
 func TestApplicationsCheckRefuses(t *testing.T) {
-	feed := `{"format":2,"feed":{"written":"2026-12-10T10:00:08-05:00","sha256":"` + strings.Repeat("ab", 32) + `"},"whole":`
+	feed := `{"format":3,"feed":{"written":"2026-12-10T10:00:08-05:00","sha256":"` + strings.Repeat("ab", 32) + `"},"whole":`
 	head := feed + `{"written":"2026-12-10T10:00:08-05:00","why":"older"}}`
 	// since is the header of a copy kept current, and did what closes one.
 	since := feed + `{"written":"2026-12-03T10:00:08-05:00"}}`
@@ -590,10 +592,10 @@ func TestApplicationsCheckRefuses(t *testing.T) {
 		says  string
 	}{
 		"a Linux host":               {[]string{head, cve(app), end(1, 0)}, linux, "nvd-applications is for Windows and macOS hosts"},
-		"the form before":            {[]string{`{"format":1}`, cve(app), end(1, 0)}, windows, "kept in form 1, where this version of owatch reads 2"},
-		"another form":               {[]string{strings.Replace(head, `"format":2`, `"format":3`, 1), cve(app), end(1, 0)}, windows, "kept in form 3, where this version of owatch reads 2"},
-		"a header Keep never made":   {[]string{strings.Replace(head, `"format":2`, `"format":2,"from":"nvd"`, 1), cve(app), end(1, 0)}, windows, "not NVD's data kept"},
-		"no feed stated":             {[]string{`{"format":2}`, cve(app), end(1, 0)}, windows, `not NVD's data kept: its feed is said to be written at ""`},
+		"the form before":            {[]string{`{"format":2}`, cve(app), end(1, 0)}, windows, "kept in form 2, where this version of owatch reads 3"},
+		"another form":               {[]string{strings.Replace(head, `"format":3`, `"format":4`, 1), cve(app), end(1, 0)}, windows, "kept in form 4, where this version of owatch reads 3"},
+		"a header Keep never made":   {[]string{strings.Replace(head, `"format":3`, `"format":3,"from":"nvd"`, 1), cve(app), end(1, 0)}, windows, "not NVD's data kept"},
+		"no feed stated":             {[]string{`{"format":3}`, cve(app), end(1, 0)}, windows, `not NVD's data kept: its feed is said to be written at ""`},
 		"no whole fetch stated":      {[]string{feed + `{}}`, cve(app), end(1, 0)}, windows, `not NVD's data kept: its yearly feeds are said to be read at ""`},
 		"read with no offset":        {[]string{feed + `{"written":"2026-12-10T10:00:08","why":"none"}}`, cve(app), end(1, 0)}, windows, "its yearly feeds are said to be read at \"2026-12-10T10:00:08\", which is not a time with its offset"},
 		"read after its feed":        {[]string{feed + `{"written":"2026-12-10T10:00:09-05:00"}}`, cve(app), end(1, 0)}, windows, "its yearly feeds are said to be read at 2026-12-10T10:00:09-05:00, after the feed it is current to was written"},
@@ -643,13 +645,13 @@ func TestApplicationsCheckRefuses(t *testing.T) {
 		"not a CVE":                  {[]string{head, strings.Replace(cve(app), "CVE-2002-0001", "GHSA-1", 1), end(1, 0)}, windows, "GHSA-1 is not a CVE"},
 		"no published time":          {[]string{head, strings.Replace(cve(app), "2002-01-02T03:04:05Z", "2002", 1), end(1, 0)}, windows, "its published time"},
 		"no modified time":           {[]string{head, strings.Replace(cve(app), "2026-11-12T02:00:01Z", "2026", 1), end(1, 0)}, windows, "its modified time"},
-		"a vector too long":          {[]string{head, cve(app + `,"vector":"` + strings.Repeat("A", dataset.MaxText+1) + `"`), end(1, 0)}, windows, "its vector is longer"},
+		"a vector too long":          {[]string{head, cve(app + `,"scores":[{"type":"CVSS_V2","score":"` + strings.Repeat("A", dataset.MaxText+1) + `"}]`), end(1, 0)}, windows, "its vector is longer"},
 		"described elsewhere":        {[]string{head, cve(app + `,"description":{"text":"A flaw.","address":"https://example.com/CVE-2002-0001"}`), end(1, 0)}, windows, "which is not its page"},
 		"described by nothing":       {[]string{head, cve(app + `,"description":{"text":"","cut":true}`), end(1, 0)}, windows, "its description is said to be cut"},
 		"undescribed and described":  {[]string{head, cve(app + `,"description":{"text":"A flaw.","address":"https://nvd.nist.gov/vuln/detail/CVE-2002-0001"},"undescribed":true`), end(1, 0)}, windows, "CVE-2002-0001: it is said to be kept without its description and has one"},
 		"products left of no source": {[]string{head, cve(app + `,"left_stated":2`), end(1, 0)}, windows, "CVE-2002-0001: it counts 2 products left out of what its source states"},
 		"fewer products than none":   {[]string{head, cve(said + `,"left_stated":-1`), end(1, 1)}, windows, "it counts -1 products left out"},
-		"affecting nothing":          {[]string{head, cve(`"vector":"CVSS:3.1/AV:N"`), end(1, 0)}, windows, "does not state what it affects one way"},
+		"affecting nothing":          {[]string{head, cve(`"scores":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N"}]`), end(1, 0)}, windows, "does not state what it affects one way"},
 		"affecting both ways":        {[]string{head, cve(app + "," + said), end(1, 1)}, windows, "does not state what it affects one way"},
 		"an application unnamed":     {[]string{head, cve(`"applications":[{"vendor":"v","product":"","versions":[{}]}]`), end(1, 0)}, windows, "its product is empty"},
 		"no versions":                {[]string{head, cve(`"applications":[{"vendor":"v","product":"p","versions":[]}]`), end(1, 0)}, windows, "names no versions"},
@@ -753,7 +755,7 @@ func TestApplicationsKeptCurrent(t *testing.T) {
 		t.Fatalf("with no size stated the feeds are %q, of %d bytes, %v", feeds.Pages, feeds.Size, err)
 	}
 	current := keptFrom(t, over(refreshAt(later, sum, true, modified), held))
-	head := `{"format":2,"feed":{"written":"` + later + `","sha256":"` + strings.ToLower(sum) + `"},"whole":{"written":"` + stamped + `"}}`
+	head := `{"format":3,"feed":{"written":"` + later + `","sha256":"` + strings.ToLower(sum) + `"},"whole":{"written":"` + stamped + `"}}`
 	end := `{"end":{"records":5,"by_source":0,"modified":5,"unnamed":1,"unstated":1,"left_stated":1},` +
 		`"refresh":{"over":"` + stamped + `","given":8,"same":2,"replaced":1,"added":2,"removed":2,"not_kept":1,"untouched":1}}`
 	want := head + "\n" + keptBugzillaLater + "\n" + keptSystemNamed + "\n" + leftNothing + "\n" + leftPlugin + "\n" +
@@ -781,7 +783,7 @@ func TestApplicationsKeptCurrent(t *testing.T) {
 	again := changes(t, newerRejected, strings.Replace(nothing, "2026-11-12T02:00:01.5", "2026-12-12T02:00:01", 1))
 	againSum := sumOf(expanded(t, again.data))
 	wantAgain := strings.Split(want, "\n")
-	wantAgain[0] = `{"format":2,"feed":{"written":"` + latest + `","sha256":"` + strings.ToLower(againSum) + `"},"whole":{"written":"` + stamped + `"}}`
+	wantAgain[0] = `{"format":3,"feed":{"written":"` + latest + `","sha256":"` + strings.ToLower(againSum) + `"},"whole":{"written":"` + stamped + `"}}`
 	wantAgain[3] = strings.Replace(leftNothing, "2026-11-12T02:00:01Z", "2026-12-12T02:00:01Z", 1)
 	wantAgain[8] = `{"end":{"records":5,"by_source":0,"modified":5,"unnamed":1,"unstated":1,"left_stated":1},` +
 		`"refresh":{"over":"` + later + `","given":2,"same":0,"replaced":0,"added":0,"removed":0,"not_kept":2,"untouched":5}}`
@@ -848,7 +850,7 @@ func TestApplicationsFeedsAreChosenOverTheCopyHeld(t *testing.T) {
 		says    string
 	}{
 		"no copy held":          {"2003-12-10T20:00:08-05:00", nil, true, "none", "no copy being held"},
-		"the form before":       {"2003-12-10T20:00:08-05:00", heldAs(gzipped(t, `{"format":1}`+"\n")), true, "unread", "the copy held being in an earlier form or unreadable"},
+		"the form before":       {"2003-12-10T20:00:08-05:00", heldAs(gzipped(t, `{"format":2}`+"\n")), true, "unread", "the copy held being in an earlier form or unreadable"},
 		"a copy that is none":   {"2003-12-10T20:00:08-05:00", heldAs([]byte("done")), true, "unread", "the copy held being in an earlier form or unreadable"},
 		"a copy not read whole": {"2003-12-10T20:00:08-05:00", damaged, true, "unread", "the copy held being in an earlier form or unreadable"},
 		"seven days and more":   {"2003-12-16T20:00:09-05:00", heldAs(held), true, "older", "the copy held being of a feed written more than 7 days before"},
