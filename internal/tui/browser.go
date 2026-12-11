@@ -151,6 +151,7 @@ type (
 		References     []string
 		Techniques     []string
 		Mitigations    []string
+		RestsOn        []string
 		Evidence       []string
 	}
 
@@ -320,6 +321,7 @@ func buildIndex(items []Item) []itemIndex {
 		fields = append(fields, item.References...)
 		fields = append(fields, item.Techniques...)
 		fields = append(fields, item.Mitigations...)
+		fields = append(fields, item.RestsOn...)
 		index[i].text = strings.ToLower(strings.Join(fields, "\n"))
 		index[i].evidence = make([]string, len(item.Evidence))
 		for j, line := range item.Evidence {
@@ -1399,6 +1401,7 @@ func (b browser) detailText(item Item) (string, int) {
 	section("references", strings.Join(item.References, "\n"))
 	section("MITRE ATT&CK, made available by this finding", strings.Join(item.Techniques, "\n"))
 	section("mitigations", strings.Join(item.Mitigations, "\n"))
+	section("rests on", strings.Join(item.RestsOn, "\n"))
 
 	if len(item.Evidence) == 0 {
 		return out.String(), -1

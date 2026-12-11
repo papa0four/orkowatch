@@ -89,6 +89,12 @@ type (
 		// A definition with no rules is scored by its baseline alone.
 		Records     Records           `yaml:"records"`
 		Environment []EnvironmentRule `yaml:"environment"`
+
+		// RestsOn declares what the condition's control rests on, and
+		// RestsOnNothing why it rests on nothing a vulnerability can be
+		// in. A definition states one of them.
+		RestsOn        *Rests `yaml:"rests_on"`
+		RestsOnNothing string `yaml:"rests_on_nothing"`
 	}
 )
 
@@ -419,6 +425,9 @@ func (d FindingDefinition) validated() (FindingDefinition, error) {
 		return d, err
 	}
 	if err := d.validateEnvironment(); err != nil {
+		return d, err
+	}
+	if err := d.validateRests(); err != nil {
 		return d, err
 	}
 

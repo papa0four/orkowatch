@@ -1,0 +1,151 @@
+// internal/security/registry/components_test.go
+
+package registry
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/papa0four/orkowatch/internal/security/finding"
+)
+
+// The packet filter's paths are those measured, and the load balancer under
+// them is not its code.
+func TestNetfilterPaths(t *testing.T) {
+	c, ok := components["netfilter"]
+	if !ok {
+		t.Fatal("no netfilter component")
+	}
+	for _, p := range []string{"net/netfilter/", "net/ipv4/netfilter/", "net/ipv6/netfilter/", "net/bridge/netfilter/"} {
+		if !slices.Contains(c.SourcePaths, p) {
+			t.Errorf("%s is not a source path of netfilter", p)
+		}
+	}
+	if !slices.Contains(c.NotSourcePaths, "net/netfilter/ipvs/") {
+		t.Error("net/netfilter/ipvs/ is not excluded from netfilter")
+	}
+}
+
+// A components file that names no date, a component a rule could not rest
+// on, a key it does not declare, or one path or name for two components does
+// not load.
+func TestComponentsRefused(t *testing.T) {
+	const head = "verified: \"2026-12-11\"\ncomponents:\n"
+	for name, data := range map[string]string{
+		"no date":                 "components:\n  a:\n    title: A\n",
+		"no title":                head + "  a:\n    source_paths: [\"x/\"]\n",
+		"an absolute path":        head + "  a:\n    title: A\n    source_paths: [\"/x/\"]\n",
+		"a path that climbs":      head + "  a:\n    title: A\n    source_paths: [\"x/../y/\"]\n",
+		"an exclusion elsewhere":  head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n    not_source_paths: [\"y/z/\"]\n",
+		"an exclusion of a file":  head + "  a:\n    title: A\n    source_paths: [\"x/f.c\"]\n    not_source_paths: [\"x/f.c/g\"]\n",
+		"an empty vendor name":    head + "  a:\n    title: A\n    vendor_names: [\" \"]\n",
+		"an undeclared key":       head + "  a:\n    title: A\n    paths: [\"x/\"]\n",
+		"one path for two":        head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n  b:\n    title: B\n    source_paths: [\"x/\"]\n",
+		"one vendor name for two": head + "  a:\n    title: A\n    vendor_names: [N]\n  b:\n    title: B\n    vendor_names: [N]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("the file loaded")
+				}
+			}()
+			mustLoadComponents([]byte(data))
+		})
+	}
+	got := mustLoadComponents([]byte(head + "  a:\n    title: A\n    source_paths: [\"x/\", \"y/f.c\"]\n    not_source_paths: [\"x/z/\"]\n  b:\n    title: B\n"))
+	if len(got) != 2 || len(got["a"].SourcePaths) != 2 {
+		t.Errorf("a well-formed file loaded as %+v", got)
+	}
+}
+
+// A definition says what its control rests on or why nothing, and not both,
+// and names only bundled components; one that does neither does not load.
+func TestDefinitionRests(t *testing.T) {
+	linux := OSContext{Platform: PlatformLinux, Families: []Distro{DistroGeneric}}
+	base, ok := Lookup(linux, "firewall.ufw_inactive")
+	if !ok {
+		t.Fatal("no definition for firewall.ufw_inactive")
+	}
+	for want, change := range map[string]func(*FindingDefinition){
+		"neither rests_on nor rests_on_nothing": func(d *FindingDefinition) { d.RestsOn = nil },
+		"both rests_on and rests_on_nothing":    func(d *FindingDefinition) { d.RestsOnNothing = "why" },
+		"neither packages nor a component":      func(d *FindingDefinition) { d.RestsOn = &Rests{} },
+		"is not a component":                    func(d *FindingDefinition) { d.RestsOn = &Rests{Components: []string{"no-such-filter"}} },
+		"listed twice":                          func(d *FindingDefinition) { d.RestsOn = &Rests{Components: []string{"netfilter", "netfilter"}} },
+	} {
+		d := base
+		change(&d)
+		if _, err := d.validated(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want a refusal holding %q, got %v", want, err)
+		}
+	}
+	nothing := base
+	nothing.RestsOn, nothing.RestsOnNothing = nil, "The control is absent."
+	if _, err := nothing.validated(); err != nil {
+		t.Errorf("a definition that rests on nothing was refused: %v", err)
+	}
+
+	if err := base.CheckRest(finding.RestComponent, "netfilter"); err != nil {
+		t.Errorf("the declared component: %v", err)
+	}
+	if err := base.CheckRest(finding.RestProgram, "/usr/sbin/ufw"); err != nil {
+		t.Errorf("a program, with packages declared: %v", err)
+	}
+	if err := base.CheckRest(finding.RestComponent, "pf"); err == nil {
+		t.Error("a component the definition does not declare was accepted")
+	}
+	if err := nothing.CheckRest(finding.RestComponent, "netfilter"); err == nil {
+		t.Error("a definition that rests on nothing accepted a component")
+	}
+	only := base
+	only.RestsOn = &Rests{Components: []string{"netfilter"}}
+	if err := only.CheckRest(finding.RestProgram, "/usr/sbin/ufw"); err == nil {
+		t.Error("a program was accepted with packages not declared")
+	}
+}
+
+// What each rule rests on is as judged: a firewall manager's rule on its
+// package and the filter, the host's rule on FreeBSD on any of its three
+// filters, a Windows firewall rule on the Windows firewall, and a rule that
+// judges data, or a control that is absent, on nothing.
+func TestRulesRestAsJudged(t *testing.T) {
+	linux := OSContext{Platform: PlatformLinux, Families: []Distro{DistroDebian, DistroGeneric}}
+	freebsd := OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}
+	windows := OSContext{Platform: PlatformWindows}
+	for _, c := range []struct {
+		ctx        OSContext
+		key        FindingKey
+		packages   bool
+		components []string
+	}{
+		{linux, "firewall.iptables_default_accept", true, []string{"netfilter"}},
+		{linux, "firewall.no_active_manager", true, []string{"netfilter"}},
+		{linux, "firewall.ufw_not_installed", false, nil},
+		{linux, "ssh.root_login_permitted", true, nil},
+		{linux, "permissions.suid_sgid_binary", true, nil},
+		{linux, "users.empty_password_hash", false, nil},
+		{linux, "permissions.world_writable_file", false, nil},
+		{freebsd, "firewall.no_active_manager", true, []string{"pf", "ipfw", "ipfilter"}},
+		{windows, "firewall.all_profiles_disabled", false, []string{"windows-firewall"}},
+		{windows, "ssh.root_login_permitted", false, []string{"openssh-for-windows"}},
+		{windows, "permissions.admin_share_present", false, []string{"windows-smb-server"}},
+		{windows, "users.lockout_threshold_disabled", false, []string{"windows-sam", "windows-lsa", "winlogon"}},
+		{windows, "users.uac_disabled", false, nil},
+	} {
+		d, ok := Lookup(c.ctx, c.key)
+		if !ok {
+			t.Errorf("%s: no definition", c.key)
+			continue
+		}
+		if !c.packages && c.components == nil {
+			if d.RestsOn != nil || strings.TrimSpace(d.RestsOnNothing) == "" {
+				t.Errorf("%s rests on %+v, want nothing and why", c.key, d.RestsOn)
+			}
+			continue
+		}
+		if d.RestsOn == nil || d.RestsOn.Packages != c.packages || !slices.Equal(d.RestsOn.Components, c.components) {
+			t.Errorf("%s rests on %+v, want packages %t and components %v", c.key, d.RestsOn, c.packages, c.components)
+		}
+	}
+}

@@ -3,10 +3,13 @@
 package checker
 
 import (
+	"context"
 	"fmt"
+	"slices"
 
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // report accumulates one check's outcome: a condition per rule the check
@@ -18,6 +21,7 @@ type report struct {
 	osCtx  registry.OSContext
 	result finding.AuditResult
 	index  map[registry.FindingKey]int
+	rests  map[registry.FindingKey][]finding.RestsOn
 }
 
 func newReport(id checkIdentity) *report {
@@ -28,6 +32,7 @@ func newReport(id checkIdentity) *report {
 			Description: id.Description(),
 		},
 		index: make(map[registry.FindingKey]int),
+		rests: make(map[registry.FindingKey][]finding.RestsOn),
 	}
 }
 
@@ -115,6 +120,72 @@ func (r *report) inconclusive(result finding.Result, reason string, keys ...regi
 	}
 }
 
+// restsOnProgram records that the rule's control rests on the program at
+// path, whatever the rule concludes. finish names the packages that install
+// it. Stating what the definition does not declare panics, as evidence it
+// does not declare does. The empty key is ignored, as pass ignores it.
+func (r *report) restsOnProgram(key registry.FindingKey, path string) {
+	r.restsOn(key, finding.RestsOn{Kind: finding.RestProgram, Name: path})
+}
+
+// restsOnComponent records that the rule's control rests on the registry's
+// component name, with the registry's title for it.
+func (r *report) restsOnComponent(key registry.FindingKey, name string) {
+	title, _ := registry.ComponentTitle(name)
+	r.restsOn(key, finding.RestsOn{Kind: finding.RestComponent, Name: name, Title: title})
+}
+
+func (r *report) restsOn(key registry.FindingKey, on finding.RestsOn) {
+	if key == "" {
+		return
+	}
+	if err := r.definition(key).CheckRest(on.Kind, on.Name); err != nil {
+		panic("checker: finding key " + string(key) + ": " + err.Error())
+	}
+	if !slices.Contains(r.rests[key], on) {
+		r.rests[key] = append(r.rests[key], on)
+	}
+}
+
+// resolve gives each condition what its rule was recorded as resting on,
+// with each program as the packages the host's package managers say install
+// it, asked for once for the whole check, or as itself where none does.
+// Where they cannot be asked, the programs are left unstated and the check
+// says why: a program is not then known to be no package's.
+func (r *report) resolve(ctx context.Context) {
+	var programs []string
+	for _, rests := range r.rests {
+		for _, on := range rests {
+			if on.Kind == finding.RestProgram && !slices.Contains(programs, on.Name) {
+				programs = append(programs, on.Name)
+			}
+		}
+	}
+	slices.Sort(programs)
+	owners, err := softwarelist.Owners(ctx, programs...)
+	if err != nil {
+		r.note(finding.SymbolInfo, "The packages its conditions rest on could not be asked for: %v", err)
+	}
+	for i := range r.result.Conditions {
+		condition := &r.result.Conditions[i]
+		for _, on := range r.rests[registry.FindingKey(condition.Key)] {
+			switch {
+			case on.Kind != finding.RestProgram:
+				condition.RestsOn = append(condition.RestsOn, on)
+			case err != nil:
+			case len(owners[on.Name]) == 0:
+				condition.RestsOn = append(condition.RestsOn, on)
+			default:
+				for _, owner := range owners[on.Name] {
+					condition.RestsOn = append(condition.RestsOn, finding.RestsOn{
+						Kind: finding.RestPackage, Name: owner.Name, Manager: owner.Manager, File: on.Name,
+					})
+				}
+			}
+		}
+	}
+}
+
 // record merges condition into the rule's standing conclusion. The result
 // higher in precedence wins, so the order in which a checker reaches its
 // conclusions does not change what it reports. Every conclusion passes
@@ -142,11 +213,13 @@ func (r *report) record(key registry.FindingKey, condition finding.Condition) {
 	}
 }
 
-// finish scores each finding on this host and derives the check's result from
-// its conditions. Scoring waits until here because a condition's evidence is
-// complete only once the checker stops recording: a finding scored when first
-// observed would be scored on part of its subjects.
-func (r *report) finish() finding.AuditResult {
+// finish scores each finding on this host, states what each condition rests
+// on, and derives the check's result from its conditions. Scoring waits
+// until here because a condition's evidence is complete only once the
+// checker stops recording: a finding scored when first observed would be
+// scored on part of its subjects.
+func (r *report) finish(ctx context.Context) finding.AuditResult {
+	r.resolve(ctx)
 	for i := range r.result.Conditions {
 		condition := &r.result.Conditions[i]
 		if condition.Finding == nil {

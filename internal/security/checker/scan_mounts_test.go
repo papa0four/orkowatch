@@ -226,7 +226,7 @@ func TestReportScanNamesWhatWasLeft(t *testing.T) {
 
 	r := newReport(checkIdentity{osCtx: linux})
 	reportScan(r, fsScan{left: slices.Clone(meant), scanned: 3}, nil)
-	details := strings.Join(r.finish().Details, "\n")
+	details := strings.Join(r.finish(context.Background()).Details, "\n")
 	for _, want := range []string{
 		"[*] Not walked, pseudo-filesystem: /proc (proc), /sys (sysfs)",
 		"[*] Not walked, network filesystem: /mnt/c (9p)",
@@ -247,7 +247,7 @@ func TestReportScanNamesWhatWasLeft(t *testing.T) {
 		leftMount{point: "/media/late", reason: leftUnlisted})
 	r = newReport(checkIdentity{osCtx: linux})
 	reportScan(r, fsScan{left: gaps, scanned: 3}, nil)
-	details = strings.Join(r.finish().Details, "\n")
+	details = strings.Join(r.finish(context.Background()).Details, "\n")
 	for _, want := range []string{
 		"[!] Not walked, no judgment for the filesystem type: /srv/odd (oddfs)",
 		"[!] Not walked, not in the mount table when the scan began: /media/late",

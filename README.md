@@ -1185,6 +1185,20 @@ evidence sits inside its condition. A finding whose severity on this host is bel
 `--min-severity` is left out together with its evidence; conditions that are not
 findings are always shown.
 
+A condition also states what its rule's control rests on, whether it passed or
+failed, as `rests_on` in JSON and YAML and under "Rests on" in the text report and
+the browser. Each entry has a `kind`:
+
+- `package`: the package that installs a program the check judged, with the package
+  manager that names it (`manager`) and the program asked about (`file`).
+- `program`: a program the check judged that no package installs, by its path.
+- `component`: a part of the system no package of its own provides, such as the
+  Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its
+  `title`.
+
+A rule that judges account data or a file's mode, or whose control is absent, rests
+on nothing and has no `rests_on`.
+
 The summary counts checks and conditions by result and findings by their severity
 on this host.
 

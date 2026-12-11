@@ -70,11 +70,16 @@ const (
 	apkBoot     = "boot"
 	apkModules  = "lib/modules/"
 
-	// notOwned is the exit status dpkg-query -S and rpm -qf give for a file
-	// no package installs, and dpkgDiversion begins a line of dpkg-query -S
+	// notOwned is the exit status dpkg-query -S, rpm -qf, apk info
+	// --who-owns, and pacman -Qo give for a file no package installs, and
+	// dpkgDiversion begins a line of dpkg-query -S
 	// that names a diversion rather than a package.
 	notOwned      = 1
 	dpkgDiversion = "diversion by "
+
+	// usrDir is the directory /bin, /sbin, and /lib are links into on a
+	// host that has merged them.
+	usrDir = "/usr"
 
 	// dpkgBuiltUsing asks dpkg-query for the sources a package states it was
 	// built using, each as name (= version). Debian's and Ubuntu's kernel
@@ -169,7 +174,7 @@ func readRPM(ctx context.Context) ([]SoftwareEntry, bool, error) {
 // image in dir, as owners names the packages that install a file. An image
 // no package installs, as a kernel built by hand, marks nothing, and a host
 // with no dir, as a container, has no kernel of its own.
-func markKernels(ctx context.Context, entries []SoftwareEntry, dir string, owners func(context.Context, string) ([]SoftwareEntry, error)) error {
+func markKernels(ctx context.Context, entries []SoftwareEntry, dir string, owners func(context.Context, []string) (map[string][]SoftwareEntry, error)) error {
 	files, err := os.ReadDir(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -177,18 +182,28 @@ func markKernels(ctx context.Context, entries []SoftwareEntry, dir string, owner
 	case err != nil:
 		return fmt.Errorf("kernel images: %w", err)
 	}
+	releases := make(map[string]string)
+	var images []string
 	for _, file := range files {
 		release, image := strings.CutPrefix(file.Name(), imagePrefix)
 		if !image || release == "" || file.IsDir() {
 			continue
 		}
-		owned, err := owners(ctx, filepath.Join(dir, file.Name()))
-		if err != nil {
-			return err
-		}
+		path := filepath.Join(dir, file.Name())
+		releases[path] = release
+		images = append(images, path)
+	}
+	if len(images) == 0 {
+		return nil
+	}
+	owned, err := owners(ctx, images)
+	if err != nil {
+		return err
+	}
+	for image, packages := range owned {
 		for i := range entries {
-			if slices.ContainsFunc(owned, func(o SoftwareEntry) bool { return isOwner(o, entries[i]) }) {
-				entries[i].Kernel = release
+			if slices.ContainsFunc(packages, func(o SoftwareEntry) bool { return isOwner(o, entries[i]) }) {
+				entries[i].Kernel = releases[image]
 			}
 		}
 	}
@@ -203,33 +218,144 @@ func isOwner(owner, e SoftwareEntry) bool {
 		(owner.Architecture == "" || owner.Architecture == e.Architecture)
 }
 
-// owned asks program, dpkg-query -S or rpm -qf, which packages install a
-// file, giving no answer for a file no package installs.
-func owned(ctx context.Context, program string, args ...string) ([]byte, error) {
-	output, _, err := ask(ctx, program, args...)
+// dpkgLiteral writes a path so dpkg-query -S, which reads what it is asked
+// for as a pattern, reads it as that path alone.
+var dpkgLiteral = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)
+
+// platformOwners asks every package manager the host has which packages
+// install each of files.
+func platformOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
+	owners := make(map[string][]SoftwareEntry)
+	for _, manager := range []func(context.Context, []string) (map[string][]SoftwareEntry, error){dpkgOwners, rpmOwners, apkOwners, pacmanOwners} {
+		found, err := manager(ctx, files)
+		if err != nil {
+			return nil, err
+		}
+		for file, packages := range found {
+			owners[file] = append(owners[file], packages...)
+		}
+	}
+	return owners, nil
+}
+
+// owned asks a manager's program which packages install the files args
+// name, and gives what it printed. A manager that is not installed prints
+// nothing. none says the program exited with notOwned, as each does for a
+// file no package installs, which is no failure.
+func owned(ctx context.Context, program string, args ...string) (printed string, none bool, err error) {
+	path, err := hostcmd.Find(program)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", true, nil
+	case err != nil:
+		return "", false, err
+	}
+	printed, err = hostcmd.Run(ctx, path, args...)
 	if code, exited := hostcmd.ExitCode(err); exited && code == notOwned {
-		return nil, nil
+		return printed, true, nil
 	}
-	return output, err
+	if err != nil {
+		return "", false, fmt.Errorf("%s: %w", program, err)
+	}
+	return printed, false, nil
 }
 
-// dpkgOwners asks dpkg-query which packages install path.
-func dpkgOwners(ctx context.Context, path string) ([]SoftwareEntry, error) {
-	output, err := owned(ctx, "dpkg-query", "-S", path)
+// dpkgOwners asks dpkg-query, once, which packages install each of files.
+// Each line it prints names the path it answers, so a file with no owner
+// among those asked leaves the others their answers. A file is asked for by
+// its unmerged path too, and that path's owners are its own.
+func dpkgOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
+	args := []string{"-S"}
+	aliases := make(map[string]string)
+	for _, file := range files {
+		args = append(args, dpkgLiteral.Replace(file))
+		if alias, ok := unmerged(file); ok {
+			aliases[file] = alias
+			args = append(args, dpkgLiteral.Replace(alias))
+		}
+	}
+	printed, _, err := owned(ctx, "dpkg-query", args...)
 	if err != nil {
 		return nil, err
 	}
-	return parseDpkgOwners(string(output), path), nil
+	owners := make(map[string][]SoftwareEntry)
+	for _, file := range files {
+		packages := parseDpkgOwners(printed, file)
+		if alias, ok := aliases[file]; ok {
+			packages = append(packages, parseDpkgOwners(printed, alias)...)
+		}
+		if len(packages) > 0 {
+			owners[file] = packages
+		}
+	}
+	return owners, nil
 }
 
-// rpmOwners asks rpm which packages install path, in the form the inventory
-// reads them.
-func rpmOwners(ctx context.Context, path string) ([]SoftwareEntry, error) {
-	output, err := owned(ctx, "rpm", "-qf", "--queryformat", rpmFormat, path)
-	if err != nil {
-		return nil, err
+// unmerged is file as dpkg records it when its package installed it before
+// /bin, /sbin, and /lib became links into /usr: the path without the /usr it
+// is now under, where that path still leads to it.
+func unmerged(file string) (string, bool) {
+	alias, under := strings.CutPrefix(file, usrDir)
+	if !under {
+		return "", false
 	}
-	return parseRPM(string(output))
+	if to, err := filepath.EvalSymlinks(alias); err != nil || to != file {
+		return "", false
+	}
+	return alias, true
+}
+
+// rpmOwners asks rpm which packages install each of files, in the form the
+// inventory reads them. rpm's answer does not name the file it is of, so
+// each is asked for alone.
+func rpmOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
+	return eachOwners(ctx, files, func(printed string) ([]SoftwareEntry, error) { return parseRPM(printed) },
+		"rpm", "-qf", "--queryformat", rpmFormat)
+}
+
+// apkOwners asks apk which package installs each of files.
+func apkOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
+	return eachOwners(ctx, files, namedOwners(ManagerAPK), "apk", "info", "-q", "--who-owns")
+}
+
+// pacmanOwners asks pacman which package installs each of files.
+func pacmanOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
+	return eachOwners(ctx, files, namedOwners(ManagerPacman), "pacman", "-Qoq")
+}
+
+// eachOwners asks program, with args and then one of files at a time, which
+// packages install it, and reads each answer with parse.
+func eachOwners(ctx context.Context, files []string, parse func(string) ([]SoftwareEntry, error), program string, args ...string) (map[string][]SoftwareEntry, error) {
+	owners := make(map[string][]SoftwareEntry)
+	for _, file := range files {
+		printed, none, err := owned(ctx, program, append(slices.Clone(args), file)...)
+		if err != nil {
+			return nil, err
+		}
+		if none {
+			continue
+		}
+		packages, err := parse(printed)
+		if err != nil {
+			return nil, err
+		}
+		if len(packages) > 0 {
+			owners[file] = packages
+		}
+	}
+	return owners, nil
+}
+
+// namedOwners reads an answer that is the names of the packages of manager
+// that install a file, apart by white space.
+func namedOwners(manager string) func(string) ([]SoftwareEntry, error) {
+	return func(printed string) ([]SoftwareEntry, error) {
+		var owners []SoftwareEntry
+		for _, name := range strings.Fields(printed) {
+			owners = append(owners, SoftwareEntry{Name: name, Manager: manager})
+		}
+		return owners, nil
+	}
 }
 
 // parseDpkgOwners reads dpkg-query -S's answer for path: a line of the
@@ -245,7 +371,7 @@ func parseDpkgOwners(output, path string) []SoftwareEntry {
 		}
 		for _, name := range strings.Split(names, ", ") {
 			name, arch, _ := strings.Cut(name, ":")
-			owners = append(owners, SoftwareEntry{Name: name, Architecture: arch})
+			owners = append(owners, SoftwareEntry{Name: name, Manager: ManagerDpkg, Architecture: arch})
 		}
 	}
 	return owners

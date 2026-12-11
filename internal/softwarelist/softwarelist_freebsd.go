@@ -63,3 +63,36 @@ func parsePkgQuery(output string) ([]SoftwareEntry, error) {
 	}
 	return entries, nil
 }
+
+// notOwned is the exit status pkg which gives for a file no package
+// installs, and the one pkg gives on a host it is not installed on, where no
+// package installs anything.
+const notOwned = 1
+
+// platformOwners asks pkg which package installs each of files, and then
+// for that package as the inventory reads it. On a host whose base system is
+// installed as packages, a file of the base has one.
+func platformOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
+	owners := make(map[string][]SoftwareEntry)
+	for _, file := range files {
+		named, err := hostcmd.RunProgram(ctx, "pkg", "which", "-q", file)
+		if code, exited := hostcmd.ExitCode(err); exited && code == notOwned {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("pkg which: %w", err)
+		}
+		for _, name := range strings.Fields(named) {
+			output, err := hostcmd.RunProgram(ctx, "pkg", "query", pkgFormat, name)
+			if err != nil {
+				return nil, fmt.Errorf("pkg query: %w", err)
+			}
+			packages, err := parsePkgQuery(output)
+			if err != nil {
+				return nil, err
+			}
+			owners[file] = append(owners[file], packages...)
+		}
+	}
+	return owners, nil
+}

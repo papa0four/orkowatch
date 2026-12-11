@@ -36,6 +36,7 @@ func firewallTools() []firewallTool {
 	return []firewallTool{
 		{
 			name:       "pf",
+			program:    "pfctl",
 			backend:    backendPF,
 			loaded:     deviceLoaded("/dev/pf"),
 			stateArgs:  []string{"pfctl", "-si"},
@@ -45,6 +46,7 @@ func firewallTools() []firewallTool {
 		},
 		{
 			name:       "ipfw",
+			program:    "ipfw",
 			backend:    backendIPFW,
 			loaded:     ipfwLoaded,
 			stateArgs:  []string{"sysctl", ipfwEnable, ipfwDefaultToAccept},
@@ -54,6 +56,7 @@ func firewallTools() []firewallTool {
 		},
 		{
 			name:       "ipfilter",
+			program:    "ipf",
 			backend:    backendIPFilter,
 			loaded:     deviceLoaded("/dev/ipl"),
 			stateArgs:  []string{"ipf", "-V"},

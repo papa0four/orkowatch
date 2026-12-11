@@ -196,17 +196,20 @@ func (u *UnixUserChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(u.checkIdentity)
 
 	u.checkDirectoryClients(ctx, r)
+	for program, rules := range privilegePrograms {
+		r.restsOnInstalled(program, rules...)
+	}
 
 	host, err := readHostAccounts(ctx)
 	if err != nil {
 		reason := fmt.Sprintf("user accounts could not be read: %v", err)
 		r.inconclusive(finding.ResultError, reason, accountRules...)
 		r.inconclusive(finding.ResultError, reason, privilegeRules...)
-		return r.finish()
+		return r.finish(ctx)
 	}
 
 	analyzeUsers(host, r)
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // analyzeUsers judges every account, then concludes the rules no account

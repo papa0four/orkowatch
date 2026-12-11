@@ -89,13 +89,15 @@ type (
 
 	// ConditionView is the serializable projection of one evaluated rule.
 	// Evidence sits beside the finding it caused, so a consumer associates
-	// the two without parsing headings out of free text.
+	// the two without parsing headings out of free text. RestsOn is what
+	// the rule's control rests on, whatever it concluded.
 	ConditionView struct {
 		Key      string             `json:"key" yaml:"key"`
 		Result   finding.Result     `json:"result" yaml:"result"`
 		Reason   string             `json:"reason,omitempty" yaml:"reason,omitempty"`
 		Finding  *FindingView       `json:"finding,omitempty" yaml:"finding,omitempty"`
 		Evidence []finding.Evidence `json:"evidence,omitempty" yaml:"evidence,omitempty"`
+		RestsOn  []finding.RestsOn  `json:"rests_on,omitempty" yaml:"rests_on,omitempty"`
 	}
 
 	// FindingView is the serializable projection of a condition's registry
@@ -193,6 +195,7 @@ func conditionView(condition finding.Condition, minSeverity string, counts Class
 		Result:   condition.Result,
 		Reason:   condition.Reason,
 		Evidence: condition.Evidence,
+		RestsOn:  condition.RestsOn,
 	}
 	if condition.Finding == nil {
 		return view, true

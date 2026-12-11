@@ -24,6 +24,7 @@ users.empty_password_hash:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   cwe: "CWE-258"
@@ -63,6 +64,7 @@ users.no_password_login_shell:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   cwe: "CWE-1390"
@@ -97,6 +99,7 @@ users.uid_zero_non_root:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   cwe: "CWE-266"
@@ -124,6 +127,8 @@ users.regular_user_admin_privileges:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, grant, group]
   cwe: "CWE-266"
@@ -161,6 +166,8 @@ users.sudo_nopasswd:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, grant]
   cwe: "CWE-306"
@@ -195,6 +202,8 @@ users.su_group_member:
   severity: "HIGH"
   cvss_score: 7.3
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, group]
   cwe: "CWE-266"
@@ -226,6 +235,8 @@ users.su_unrestricted:
   severity: "HIGH"
   cvss_score: 7.3
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: []
   no_weakness: "No CWE entry describes a su service that asks no group of its applicant; CWE-284, the nearest class, is discouraged by MITRE."
@@ -255,6 +266,7 @@ users.login_shell_present:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   no_weakness: "CWE-272 concerns dropping an elevated privilege after an operation such as chroot(), which an account with a login shell is not."
@@ -279,6 +291,7 @@ users.system_account_login_shell:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   no_weakness: "CWE-272 concerns dropping an elevated privilege after an operation such as chroot(), which an account with a login shell is not."
@@ -302,6 +315,7 @@ users.nologin_account_password_set:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   no_weakness: "No CWE entry describes an account kept from a session by its shell alone while its password stays usable."
@@ -336,6 +350,8 @@ ssh.config_not_found:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: []
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes a missing configuration file."
@@ -363,6 +379,8 @@ ssh.root_login_permitted:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -405,6 +423,8 @@ ssh.password_auth_enabled:
   severity: "HIGH"
   cvss_score: 8.7
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -458,6 +478,8 @@ ssh.empty_passwords_permitted:
   severity: "CRITICAL"
   cvss_score: 9.2
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -510,6 +532,7 @@ permissions.critical_path_not_root_owned:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [description, uid, expected]
   cwe: "CWE-282"
@@ -539,6 +562,7 @@ permissions.path_exceeds_expected_mode:
   severity: "MEDIUM"
   cvss_score: 6.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [description, mode, expected]
   cwe: "CWE-732"
@@ -570,6 +594,7 @@ permissions.world_writable_file:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   environment:
@@ -605,6 +630,8 @@ permissions.suid_sgid_binary:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   environment:
@@ -652,6 +679,7 @@ permissions.unowned_file:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   cwe: "CWE-732"
@@ -685,6 +713,9 @@ firewall.no_active_manager:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [pf, ipfw, ipfilter]
   records:
     listening: [listening, addresses]
   environment:

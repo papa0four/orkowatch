@@ -23,6 +23,10 @@ import (
 // the configuration decides.
 const ruleSSHDNotRunning registry.FindingKey = "ssh.server_not_running"
 
+// componentOpenSSH is the registry's name for the OpenSSH server Windows
+// provides, which every server rule rests on where it is installed.
+const componentOpenSSH = "openssh-for-windows"
+
 // WindowsSSHChecker implements SSHChecker for Windows systems. listeners
 // returns the host's sockets, from which where sshd listens is recorded.
 type WindowsSSHChecker struct {
@@ -48,6 +52,7 @@ func NewSSHChecker(osCtx registry.OSContext, listeners ListenersFunc) *WindowsSS
 // reads its configuration from the ssh folder under ProgramData, wherever
 // Windows has put that folder. Windows defines no rule for an unset
 // directive and states no default, which is how sshdPlatformFor describes it.
+// Where the server is installed, its rules rest on it.
 func (s *WindowsSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
 
@@ -59,6 +64,9 @@ func (s *WindowsSSHChecker) Check(ctx context.Context) finding.AuditResult {
 		r.inconclusive(finding.ResultNotApplicable, "OpenSSH Server is not installed",
 			ruleSSHDNotRunning, ruleSSHDNoConfig, ruleSSHRootLogin, ruleSSHPassword)
 	default:
+		for _, rule := range []registry.FindingKey{ruleSSHDNotRunning, ruleSSHDNoConfig, ruleSSHRootLogin, ruleSSHPassword} {
+			r.restsOnComponent(rule, componentOpenSSH)
+		}
 		if config, err := winfolder.ProgramData.Path("ssh", "sshd_config"); err != nil {
 			r.inconclusive(finding.ResultError, "OpenSSH configuration could not be located: "+err.Error(),
 				ruleSSHDNoConfig, ruleSSHRootLogin, ruleSSHPassword)
@@ -68,7 +76,7 @@ func (s *WindowsSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	}
 	s.checkPuTTY(r)
 
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // reportSSHDPresence concludes whether the OpenSSH server is running and

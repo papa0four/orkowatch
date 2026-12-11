@@ -504,6 +504,9 @@ func browserItem(condition audit.ConditionView) tui.Item {
 		}
 	}
 
+	for _, on := range condition.RestsOn {
+		item.RestsOn = append(item.RestsOn, safeLines(audit.RestsOnText(on)))
+	}
 	for _, entry := range condition.Evidence {
 		item.Evidence = append(item.Evidence, render.EvidenceText(entry))
 	}

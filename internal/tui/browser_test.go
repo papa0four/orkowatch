@@ -329,3 +329,23 @@ func TestEvidenceToggleNeedsMoreThanThePreview(t *testing.T) {
 		t.Errorf("x on two lines of evidence: full %v, changed %v, footer %q", b.fullEvidence, after != before, plain(b.helpView()))
 	}
 }
+
+// A finding's detail has a section for what it rests on, and a search finds
+// the finding by a word of it.
+func TestDetailStatesWhatAFindingRestsOn(t *testing.T) {
+	r := sidebarReport(2)
+	r.Items[1].RestsOn = []string{"package ufw (dpkg), which installs /usr/sbin/ufw", "component netfilter: The Linux kernel's packet filter"}
+	b := sized(newBrowser(r), 120, 40)
+	text, _ := b.detailText(r.Items[1])
+	for _, want := range []string{"rests on", "package ufw (dpkg), which installs /usr/sbin/ufw", "component netfilter: The Linux kernel's packet filter"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the detail lacks %q:\n%s", want, text)
+		}
+	}
+	if bare, _ := b.detailText(r.Items[0]); strings.Contains(bare, "rests on") {
+		t.Errorf("a finding that rests on nothing has the section:\n%s", bare)
+	}
+	if index := buildIndex(r.Items); !strings.Contains(index[1].text, "netfilter") || strings.Contains(index[0].text, "netfilter") {
+		t.Errorf("the search text of the items: %q, %q", index[0].text, index[1].text)
+	}
+}

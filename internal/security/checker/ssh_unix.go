@@ -34,9 +34,13 @@ func NewSSHChecker(osCtx registry.OSContext, listeners ListenersFunc) *UnixSSHCh
 	}
 }
 
-// Check implements SSHChecker interface for Unix systems
+// Check implements SSHChecker interface for Unix systems. Every rule rests
+// on the server the configuration is read by, where one is installed: a
+// host with the file and no sshd has nothing a vulnerability can be in.
 func (s *UnixSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
-	checkSSHDConfig(ctx, r, sshdConfigPath, sshdPlatformFor(s.osCtx), s.listeners(ctx))
-	return r.finish()
+	platform := sshdPlatformFor(s.osCtx)
+	r.restsOnInstalled(sshdSubject, append(platform.directives(), ruleSSHDNoConfig)...)
+	checkSSHDConfig(ctx, r, sshdConfigPath, platform, s.listeners(ctx))
+	return r.finish(ctx)
 }

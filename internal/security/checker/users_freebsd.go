@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 const (
@@ -33,6 +34,10 @@ const (
 // privilegeRules are the rules on administrative access the FreeBSD reader
 // judges: what sudo answers, and what su requires.
 var privilegeRules = slices.Concat(sudoRules, suRules())
+
+// privilegePrograms are the programs that enforce those rules, which each
+// rests on.
+var privilegePrograms = map[string][]registry.FindingKey{"sudo": sudoRules, "su": suRules()}
 
 // platformRules are the rules of platformRuleSet FreeBSD defines. root's
 // password is what su asks for, so no rule asks for it to be locked. root and
