@@ -184,15 +184,18 @@ func (a application) on(system string) bool {
 
 // bounds is the range s covers, or not ok where it states no version: its
 // bounds, with no lower one read as the first version, or the version it
-// names alone. An update the name states, as rc1 or sp1, is a mark after
-// the version's numbers, which the order of applications does not compare,
-// so it is not read.
+// names alone, with the update the name states, as rc1 or sp1, after it,
+// which the order of applications reads as the pieces after its numbers.
 func (s span) bounds() ([]vulnrecord.Bound, bool) {
 	if s.From == "" && s.After == "" && s.To == "" && s.Before == "" {
 		if s.Version == "" || s.Version == cpeNone {
 			return nil, false
 		}
-		return []vulnrecord.Bound{{Kind: vulnrecord.Exactly, Version: s.Version}}, true
+		version := s.Version
+		if s.Update != "" && s.Update != cpeNone {
+			version += " " + s.Update
+		}
+		return []vulnrecord.Bound{{Kind: vulnrecord.Exactly, Version: version}}, true
 	}
 	bounds := []vulnrecord.Bound{{Kind: vulnrecord.From, Version: vulnrecord.First}}
 	switch {
@@ -259,6 +262,10 @@ func (v stated) affected() []vulnrecord.Bound {
 	if upper == "" {
 		return alone(v.Version)
 	}
+	// A fix written as a version "or later" is that version.
+	if at, ok := sentence(upper); ok && len(at) == 1 {
+		upper = at[0].Version
+	}
 	bounds := []vulnrecord.Bound{lower(v.Version)}
 	switch next, wild := past(upper); {
 	case upper == vulnrecord.Infinity:
@@ -290,13 +297,16 @@ func states(version string) bool {
 }
 
 // alone is the range a version with no bound states: nil where it states
-// none, the comparisons it is written as, every version of a wildcard's
-// part, or itself.
+// none, the comparisons or the sentence it is written as, every version of
+// a wildcard's part, or itself.
 func alone(version string) []vulnrecord.Bound {
 	if !states(version) {
 		return nil
 	}
 	if bounds, ok := compared(version); ok {
+		return bounds
+	}
+	if bounds, ok := sentence(version); ok {
 		return bounds
 	}
 	if prefix, wild := wildcard(version); wild {
@@ -324,6 +334,76 @@ func compared(text string) ([]vulnrecord.Bound, bool) {
 		bounds = append([]vulnrecord.Bound{{Kind: vulnrecord.From, Version: vulnrecord.First}}, bounds...)
 	}
 	return bounds, true
+}
+
+// The words a source writes a range as a sentence with: what comes before
+// the version of one that ends below it or at it, the last word of what may
+// stand before those, and what comes after the version, past and or or, of
+// one that ends at it or opens at it.
+var (
+	sentenceEnds = []struct {
+		phrase string
+		kind   vulnrecord.Kind
+	}{
+		{"prior to", vulnrecord.Before}, {"before", vulnrecord.Before}, {"below", vulnrecord.Before},
+		{"earlier than", vulnrecord.Before}, {"older than", vulnrecord.Before}, {"less than", vulnrecord.Before},
+		{"up to and including", vulnrecord.UpTo}, {"through", vulnrecord.UpTo},
+	}
+	sentenceSubjects = []string{"version", "versions", "release", "releases"}
+	sentenceBefore   = []string{"prior", "earlier", "below", "older", "lower"}
+	sentenceAfter    = []string{"later", "newer", "above", "higher"}
+)
+
+// sentence is the range text states where it is a sentence about one
+// version, the one word of it that holds a digit: every version below it,
+// as "all driver versions prior to 610.57.04" says, with the words of a
+// product's name before the version; every version to it, as "42.00 and
+// prior" and "through 6.5.7" say; or every version from it, as "6.4.1 or
+// later" says. What stands before is nothing or words that end by naming
+// versions, so a sentence about a date or a serial number, and one of any
+// other words, is not read: what it says of the version is not known.
+func sentence(text string) ([]vulnrecord.Bound, bool) {
+	written := strings.Fields(strings.TrimSuffix(strings.TrimSpace(text), "."))
+	words := strings.Fields(strings.ToLower(strings.Join(written, " ")))
+	at := -1
+	for i, word := range words {
+		if !strings.ContainsAny(word, "0123456789") {
+			continue
+		}
+		if at >= 0 {
+			return nil, false
+		}
+		at = i
+	}
+	if at < 0 {
+		return nil, false
+	}
+	version := written[at]
+	before, after := " "+strings.Join(words[:at], " ")+" ", strings.Join(words[at+1:], " ")
+	first := vulnrecord.Bound{Kind: vulnrecord.From, Version: vulnrecord.First}
+	if after == "" {
+		for _, end := range sentenceEnds {
+			if subject, _, found := strings.Cut(before, " "+end.phrase+" "); found && ofVersions(subject) {
+				return []vulnrecord.Bound{first, {Kind: end.kind, Version: version}}, true
+			}
+		}
+	}
+	joined, direction, _ := strings.Cut(strings.TrimSuffix(strings.TrimSuffix(after, " versions"), " version"), " ")
+	switch {
+	case !ofVersions(before) || joined != "and" && joined != "or":
+	case slices.Contains(sentenceBefore, direction):
+		return []vulnrecord.Bound{first, {Kind: vulnrecord.UpTo, Version: version}}, true
+	case slices.Contains(sentenceAfter, direction):
+		return []vulnrecord.Bound{{Kind: vulnrecord.From, Version: version}}, true
+	}
+	return nil, false
+}
+
+// ofVersions reports whether subject, the words a sentence opens with, are
+// none or end by naming versions.
+func ofVersions(subject string) bool {
+	words := strings.Fields(subject)
+	return len(words) == 0 || slices.Contains(sentenceSubjects, words[len(words)-1])
 }
 
 // comparison is the bound part states, a sign and then one version.

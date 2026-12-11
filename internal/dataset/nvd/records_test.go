@@ -202,15 +202,15 @@ func TestApplicationOn(t *testing.T) {
 }
 
 // A span is its bounds, entered at the first version where it states no
-// lower one, or the version it names, whatever update the name states; one
-// that names no version and no bound states none.
+// lower one, or the version it names, with an update after it; one that
+// names no version and no bound states none.
 func TestSpanBounds(t *testing.T) {
 	for _, tt := range []struct {
 		s    span
 		want string
 	}{
 		{span{Version: "2.14"}, "exactly 2.14"},
-		{span{Version: "2.14", Update: "rc1"}, "exactly 2.14"},
+		{span{Version: "2.14", Update: "rc1"}, "exactly 2.14 rc1"},
 		{span{Version: "2.14", Update: "-"}, "exactly 2.14"},
 		{span{From: "1.0", Before: "1.5"}, "from 1.0, before 1.5"},
 		{span{After: "1.0", To: "1.5"}, "after 1.0, up to 1.5"},
@@ -250,20 +250,33 @@ func TestStatementRanges(t *testing.T) {
 		want        []string
 		unversioned bool
 	}{
-		"a version and a fix":                    {statement{Versions: []stated{affected("1.0", "1.5", "")}}, []string{"from 1.0, before 1.5"}, false},
-		"a version and a last":                   {statement{Versions: []stated{affected("2.0", "", "2.3")}}, []string{"from 2.0, up to 2.3"}, false},
-		"from the first":                         {statement{Versions: []stated{affected("0", "1.5", "")}}, []string{"from 0, before 1.5"}, false},
-		"from no version":                        {statement{Versions: []stated{affected("n/a", "", "3.1.4"), affected("-", "2.4", ""), affected(" Unspecified ", "9", "")}}, []string{"from 0, up to 3.1.4", "from 0, before 2.4", "from 0, before 9"}, false},
-		"with no end":                            {statement{Versions: []stated{affected("17", "*", ""), affected("18", "", "*")}}, []string{"from 17", "from 18"}, false},
-		"one version":                            {statement{Versions: []stated{affected("2.50.1", "", ""), affected("2.2 rc2", "", "")}}, []string{"exactly 2.50.1", "exactly 2.2 rc2"}, false},
-		"a wildcard that ends":                   {statement{Versions: []stated{affected("4.0", "4.*", ""), affected("0", "", "6.8.x"), affected("1", "", "153.1.X")}}, []string{"from 4.0, limit 5", "from 0, limit 6.9", "from 1, limit 153.2"}, false},
-		"a wildcard that opens":                  {statement{Versions: []stated{affected("3.3.x", "3.3.2", "")}}, []string{"from 3.3, before 3.3.2"}, false},
-		"a wildcard alone":                       {statement{Versions: []stated{affected("4.5.x", "", "")}}, []string{"from 4.5, limit 4.6"}, false},
-		"no wildcard of numbers":                 {statement{Versions: []stated{affected("VG2.x", "", ""), affected("1", "", "a.*"), affected("1", "", "1..*"), affected("1", "", "18446744073709551615.*"), affected("1", "", "99999999999999999999.*"), affected("1", "", ".*"), affected("1", "", "1..2.*"), affected("1", "", "a.1.*")}}, []string{"exactly VG2.x", "from 1, up to a.*", "from 1, up to 1..*", "from 1, up to 18446744073709551615.*", "from 1, up to 99999999999999999999.*", "from 1, up to .*", "from 1, up to 1..2.*", "from 1, up to a.1.*"}, false},
-		"below":                                  {statement{Versions: []stated{affected("< 2.43.7", "", ""), affected("<=4.0.3", "", "")}}, []string{"from 0, before 2.43.7", "from 0, up to 4.0.3"}, false},
-		"between":                                {statement{Versions: []stated{affected(">= 2.44.0-rc0, < 2.44.4", "", ""), affected("> 1.0 , <= 1.2.0", "", "")}}, []string{"from 2.44.0-rc0, before 2.44.4", "after 1.0, up to 1.2.0"}, false},
-		"equal and above":                        {statement{Versions: []stated{affected("= 1.0.0", "", ""), affected(">=5", "", "")}}, []string{"exactly 1.0.0", "from 5"}, false},
-		"no comparison":                          {statement{Versions: []stated{affected("< 1.0 and above", "", ""), affected("<", "", ""), affected(">= 1, 2", "", ""), affected("< =1", "", "")}}, []string{"exactly < 1.0 and above", "exactly <", "exactly >= 1, 2", "exactly < =1"}, false},
+		"a version and a fix":    {statement{Versions: []stated{affected("1.0", "1.5", "")}}, []string{"from 1.0, before 1.5"}, false},
+		"a version and a last":   {statement{Versions: []stated{affected("2.0", "", "2.3")}}, []string{"from 2.0, up to 2.3"}, false},
+		"from the first":         {statement{Versions: []stated{affected("0", "1.5", "")}}, []string{"from 0, before 1.5"}, false},
+		"from no version":        {statement{Versions: []stated{affected("n/a", "", "3.1.4"), affected("-", "2.4", ""), affected(" Unspecified ", "9", "")}}, []string{"from 0, up to 3.1.4", "from 0, before 2.4", "from 0, before 9"}, false},
+		"with no end":            {statement{Versions: []stated{affected("17", "*", ""), affected("18", "", "*")}}, []string{"from 17", "from 18"}, false},
+		"one version":            {statement{Versions: []stated{affected("2.50.1", "", ""), affected("2.2 rc2", "", "")}}, []string{"exactly 2.50.1", "exactly 2.2 rc2"}, false},
+		"a wildcard that ends":   {statement{Versions: []stated{affected("4.0", "4.*", ""), affected("0", "", "6.8.x"), affected("1", "", "153.1.X")}}, []string{"from 4.0, limit 5", "from 0, limit 6.9", "from 1, limit 153.2"}, false},
+		"a wildcard that opens":  {statement{Versions: []stated{affected("3.3.x", "3.3.2", "")}}, []string{"from 3.3, before 3.3.2"}, false},
+		"a wildcard alone":       {statement{Versions: []stated{affected("4.5.x", "", "")}}, []string{"from 4.5, limit 4.6"}, false},
+		"no wildcard of numbers": {statement{Versions: []stated{affected("VG2.x", "", ""), affected("1", "", "a.*"), affected("1", "", "1..*"), affected("1", "", "18446744073709551615.*"), affected("1", "", "99999999999999999999.*"), affected("1", "", ".*"), affected("1", "", "1..2.*"), affected("1", "", "a.1.*")}}, []string{"exactly VG2.x", "from 1, up to a.*", "from 1, up to 1..*", "from 1, up to 18446744073709551615.*", "from 1, up to 99999999999999999999.*", "from 1, up to .*", "from 1, up to 1..2.*", "from 1, up to a.1.*"}, false},
+		"below":                  {statement{Versions: []stated{affected("< 2.43.7", "", ""), affected("<=4.0.3", "", "")}}, []string{"from 0, before 2.43.7", "from 0, up to 4.0.3"}, false},
+		"between":                {statement{Versions: []stated{affected(">= 2.44.0-rc0, < 2.44.4", "", ""), affected("> 1.0 , <= 1.2.0", "", "")}}, []string{"from 2.44.0-rc0, before 2.44.4", "after 1.0, up to 1.2.0"}, false},
+		"equal and above":        {statement{Versions: []stated{affected("= 1.0.0", "", ""), affected(">=5", "", "")}}, []string{"exactly 1.0.0", "from 5"}, false},
+		"no comparison":          {statement{Versions: []stated{affected("< 1.0 and above", "", ""), affected("<", "", ""), affected(">= 1, 2", "", ""), affected("< =1", "", "")}}, []string{"exactly < 1.0 and above", "exactly <", "exactly >= 1, 2", "exactly < =1"}, false},
+		"a sentence that ends below": {statement{Versions: []stated{affected("All driver versions prior to 610.57.04", "", ""), affected("prior to Kite Atlas 13.0.", "", ""), affected("Versions before v2.1", "", ""),
+			affected("below 3", "", ""), affected("all releases earlier than 4.5", "", ""), affected("older than 6", "", ""), affected("less than 7.0", "", "")}},
+			[]string{"from 0, before 610.57.04", "from 0, before 13.0", "from 0, before v2.1", "from 0, before 3", "from 0, before 4.5", "from 0, before 6", "from 0, before 7.0"}, false},
+		"a sentence that ends at": {statement{Versions: []stated{affected("42.00 and prior", "", ""), affected("versions 10.97.3 and prior", "", ""), affected("1.50.5 or earlier", "", ""), affected("V2.0.03P and earlier versions", "", ""),
+			affected("3.1 and below", "", ""), affected("3.2 or older", "", ""), affected("3.3 and lower version", "", ""), affected("version 3.4 and prior", "", ""), affected("All versions up to and including 11.0.2.337", "", ""), affected("through 6.5.7", "", "")}},
+			[]string{"from 0, up to 42.00", "from 0, up to 10.97.3", "from 0, up to 1.50.5", "from 0, up to V2.0.03P", "from 0, up to 3.1", "from 0, up to 3.2", "from 0, up to 3.3", "from 0, up to 3.4", "from 0, up to 11.0.2.337", "from 0, up to 6.5.7"}, false},
+		"a sentence that opens at": {statement{Versions: []stated{affected("6.4.1 or later", "", ""), affected("1.060 and later", "", ""), affected("2 and newer", "", ""), affected("3 or above", "", ""), affected("release 4 or higher", "", "")}},
+			[]string{"from 6.4.1", "from 1.060", "from 2", "from 3", "from 4"}, false},
+		"a fix or later": {statement{Versions: []stated{affected("0", "5.1.0.0-2798105 or later", ""), affected("1.0", "", "2.0 and later"), affected("1.0", "3.0 and prior", "")}}, []string{"from 0, before 5.1.0.0-2798105", "from 1.0, up to 2.0", "from 1.0, before 3.0 and prior"}, false},
+		"no sentence of versions": {statement{Versions: []stated{affected("Build date before 250807", "", ""), affected("Service Pack 3 and earlier", "", ""), affected("prior to 12.9 Update 1", "", ""), affected("4.5.10 (FW27)", "", ""),
+			affected("10.2 and maybe", "", ""), affected("10.2 with later", "", ""), affected("kite 10.3 and prior", "", ""), affected("about 10.4", "", ""), affected("prior 10.5", "", ""), affected("10.6 and", "", ""), affected("Kite and prior", "", "")}},
+			[]string{"exactly Build date before 250807", "exactly Service Pack 3 and earlier", "exactly prior to 12.9 Update 1", "exactly 4.5.10 (FW27)",
+				"exactly 10.2 and maybe", "exactly 10.2 with later", "exactly kite 10.3 and prior", "exactly about 10.4", "exactly prior 10.5", "exactly 10.6 and", "exactly Kite and prior"}, false},
 		"a default that is not read":             {statement{Default: "affected", Versions: []stated{affected("1.0", "1.5", "")}}, []string{"from 1.0, before 1.5"}, false},
 		"unaffected beside affected":             {statement{Default: "unaffected", Versions: []stated{affected("0", "", "26.3"), unaffected("26.4", "", "")}}, []string{"from 0, up to 26.3"}, false},
 		"unaffected beside affected, no default": {statement{Versions: []stated{affected("4.13.0", "4.101.0", ""), unaffected("4.101.0", "*", "")}}, []string{"from 4.13.0, before 4.101.0"}, false},
