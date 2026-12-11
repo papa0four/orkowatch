@@ -38,7 +38,7 @@ const testAddress = "https://data.example/wanted"
 // writes data, and a count of how many times it ran.
 func serving(data string, fails ...error) (Fetch, *int) {
 	calls := new(int)
-	return func(_ context.Context, d dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
+	return func(_ context.Context, d dataset.Dataset, _ dataset.Held, _ string, w dataset.Sink) (dataset.Place, error) {
 		*calls++
 		source := dataset.Place{URL: d.Origin(nil).URL}
 		if *calls <= len(fails) {
@@ -105,7 +105,7 @@ func TestRefreshInstalls(t *testing.T) {
 func TestRefreshRecordsWhereItFetched(t *testing.T) {
 	s, _ := stores(t)
 	from := func(address, standing string) Fetch {
-		return func(_ context.Context, _ dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
+		return func(_ context.Context, _ dataset.Dataset, _ dataset.Held, _ string, w dataset.Sink) (dataset.Place, error) {
 			err := datasettest.Write(w, testAddress, content)
 			return dataset.Place{URL: address, Standing: standing}, err
 		}
@@ -243,8 +243,9 @@ func TestRefreshToADirectoryThenImport(t *testing.T) {
 // records there where the file came from and the parts it was fetched in.
 type keeping struct {
 	testDataset
-	keep int
-	gave *dataset.Fetched
+	keep   int
+	gave   *dataset.Fetched
+	before *[]string
 }
 
 func (keeping) FetchMaxBytes() int64 { return 4 << 10 }
@@ -256,8 +257,58 @@ func (k keeping) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, kept io.
 	if k.keep < 0 {
 		return errors.New("not what the source publishes")
 	}
+	if k.before != nil {
+		if err := readBefore(fetched.Held, k.before); err != nil {
+			return err
+		}
+	}
 	_, err := io.Copy(kept, io.NewSectionReader(fetched.Data, 0, min(fetched.Size, int64(k.keep))))
 	return err
+}
+
+// readBefore adds to read what before holds, or that it holds nothing.
+func readBefore(before dataset.Held, read *[]string) error {
+	if before == nil {
+		*read = append(*read, "none")
+		return nil
+	}
+	return before(func(r io.Reader) error {
+		data, err := io.ReadAll(r)
+		*read = append(*read, string(data))
+		return err
+	})
+}
+
+// A refresh gives what fetches a dataset, and what keeps it, the copy the
+// store holds as it begins: none where none is held or the one held cannot
+// be read, and otherwise the data that copy holds, not what the refresh is
+// installing.
+func TestRefreshGivesTheCopyHeld(t *testing.T) {
+	var fetching, kept []string
+	d := keeping{testDataset: served, keep: 4 << 10, before: &kept}
+	s, _ := stores(t)
+	serve := func(data string) Fetch {
+		return func(_ context.Context, _ dataset.Dataset, before dataset.Held, _ string, w dataset.Sink) (dataset.Place, error) {
+			if err := readBefore(before, &fetching); err != nil {
+				return dataset.Place{}, err
+			}
+			return dataset.Place{URL: served.From.URL}, datasettest.Write(w, testAddress, data)
+		}
+	}
+	for i, data := range []string{content, content + "\n"} {
+		outcomes, err := s.Refresh(context.Background(), serve(data), []dataset.Dataset{d}, &osfingerprint.OSInfo{}, now.Add(time.Duration(i)*time.Minute))
+		if err != nil || len(outcomes) != 1 || outcomes[0].Result != Installed {
+			t.Fatalf("outcomes %+v, %v", outcomes, err)
+		}
+	}
+	put(t, s, d, content, now.Add(-time.Hour), func(m *dataset.Manifest) { m.Size++ })
+	if _, err := s.Refresh(context.Background(), serve(content), []dataset.Dataset{d}, &osfingerprint.OSInfo{}, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"none", content, "none"}
+	if !slices.Equal(fetching, want) || !slices.Equal(kept, want) {
+		t.Errorf("the fetches were given %q and the keeping %q, want %q", fetching, kept, want)
+	}
 }
 
 // heldKeep is keeping whose Keep fails with err, as many times as fails says,
@@ -332,7 +383,7 @@ func TestTheManifestRecordsThePlacesTerms(t *testing.T) {
 		"the origin's":  {dataset.Place{URL: "https://data.example/wanted"}, served.From.Attribution},
 	} {
 		s, _ := stores(t)
-		fetch := func(_ context.Context, _ dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
+		fetch := func(_ context.Context, _ dataset.Dataset, _ dataset.Held, _ string, w dataset.Sink) (dataset.Place, error) {
 			err := datasettest.Write(w, testAddress, content)
 			return tt.from, err
 		}
@@ -355,7 +406,7 @@ func TestTheManifestRecordsThePlacesTerms(t *testing.T) {
 func TestAFetchIsGivenTheDatasetsStagingDirectory(t *testing.T) {
 	s, _ := stores(t)
 	var gave string
-	fetch := func(_ context.Context, d dataset.Dataset, scratch string, w dataset.Sink) (dataset.Place, error) {
+	fetch := func(_ context.Context, d dataset.Dataset, _ dataset.Held, scratch string, w dataset.Sink) (dataset.Place, error) {
 		gave = scratch
 		held := filepath.Join(scratch, "page-1")
 		if err := os.WriteFile(held, []byte("held"), 0o600); err != nil {
@@ -386,7 +437,7 @@ func TestKeepIsGivenWhereTheDownloadCameFrom(t *testing.T) {
 	d := keeping{testDataset: served, keep: len(content), gave: &gave}
 	s, _ := stores(t)
 	from := dataset.Place{URL: "https://archive.example/wanted", Standing: "from the archive"}
-	fetch := func(_ context.Context, _ dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
+	fetch := func(_ context.Context, _ dataset.Dataset, _ dataset.Held, _ string, w dataset.Sink) (dataset.Place, error) {
 		if err := datasettest.Write(w, "https://archive.example/broken", "lost"); err != nil {
 			return from, err
 		}
@@ -482,7 +533,7 @@ func TestRefreshStopsWhenUnreachable(t *testing.T) {
 	s, _ := stores(t)
 	other := testDataset{Name: "other", Applies: true, From: served.From}
 	var fetched []string
-	fetch := func(_ context.Context, d dataset.Dataset, _ string, _ dataset.Sink) (dataset.Place, error) {
+	fetch := func(_ context.Context, d dataset.Dataset, _ dataset.Held, _ string, _ dataset.Sink) (dataset.Place, error) {
 		fetched = append(fetched, d.ID())
 		return dataset.Place{}, errAway{}
 	}
@@ -537,7 +588,7 @@ func refreshAll(t *testing.T, fetch Fetch, datasets ...dataset.Dataset) (Store, 
 // and the datasets it was asked to fetch, in order.
 func counting(data string, from func(dataset.Dataset) dataset.Place) (Fetch, *[]string) {
 	var asked []string
-	return func(_ context.Context, d dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
+	return func(_ context.Context, d dataset.Dataset, _ dataset.Held, _ string, w dataset.Sink) (dataset.Place, error) {
 		asked = append(asked, d.ID())
 		err := datasettest.Write(w, testAddress, data)
 		return from(d), err
@@ -591,7 +642,7 @@ func TestRefreshFetchesASharedFileOnce(t *testing.T) {
 func TestASharedDownloadIsHeldOnlyWhileRead(t *testing.T) {
 	var held []bool
 	unshared, watched := false, false
-	watching := func(_ context.Context, d dataset.Dataset, scratch string, w dataset.Sink) (dataset.Place, error) {
+	watching := func(_ context.Context, d dataset.Dataset, _ dataset.Held, scratch string, w dataset.Sink) (dataset.Place, error) {
 		if d.ID() != "wanted" {
 			_, err := os.Stat(filepath.Join(filepath.Dir(scratch), "wanted", downloadName))
 			held = append(held, err == nil)

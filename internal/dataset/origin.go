@@ -119,12 +119,14 @@ type Pages struct {
 // named: the most it may name for each of those, so the most a fetch may ask
 // for is known before it begins, and how to read their addresses. List is
 // given the pages fetched as one stream, in the order they are kept, a gate's
-// answer first, and the address the listing was fetched from. The further
+// answer first, the copy held as the refresh began, so a source that states
+// what changed is asked for no more than that, and the address the listing
+// was fetched from. The further
 // pages are held to the origin and to what its place may serve, fetched as
 // pages are, and kept after them in the order List gives them.
 type Then struct {
 	PerPage int
-	List    func(fetched io.Reader, at *url.URL) ([]string, error)
+	List    func(fetched io.Reader, held Held, at *url.URL) ([]string, error)
 }
 
 // Gate is an address read before a listing: the most its answer may hold,
