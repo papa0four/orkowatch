@@ -572,3 +572,16 @@ func TestSystemTabStatesTheContainer(t *testing.T) {
 		}
 	}
 }
+
+// A condition's browser item carries what it rests on, worded as the text
+// report words it.
+func TestBrowserItemCarriesRestsOn(t *testing.T) {
+	item := browserItem(audit.ConditionView{Key: "firewall.ufw_inactive", Result: finding.ResultPass, RestsOn: []finding.RestsOn{
+		{Kind: finding.RestPackage, Name: "ufw", Manager: "dpkg", File: "/usr/sbin/ufw"},
+		{Kind: finding.RestComponent, Name: "netfilter", Title: "The Linux kernel's packet filter"},
+	}})
+	want := []string{"package ufw (dpkg), which installs /usr/sbin/ufw", "component netfilter: The Linux kernel's packet filter"}
+	if !slices.Equal(item.RestsOn, want) {
+		t.Errorf("rests on %q, want %q", item.RestsOn, want)
+	}
+}

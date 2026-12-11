@@ -134,7 +134,7 @@ func TestFirewallRulesRestOnManagerAndFilter(t *testing.T) {
 		return got
 	}
 	stated := func(on []finding.RestsOn) bool {
-		return len(on) >= 2 && on[len(on)-1] == finding.RestsOn{Kind: finding.RestComponent, Name: "netfilter"} &&
+		return len(on) >= 2 && on[len(on)-1] == finding.RestsOn{Kind: finding.RestComponent, Name: "netfilter", Title: "The Linux kernel's packet filter"} &&
 			!slices.ContainsFunc(on[:len(on)-1], func(o finding.RestsOn) bool {
 				return o.Kind != finding.RestPackage || o.Name == "" || o.Manager == "" || o.File != sh
 			})

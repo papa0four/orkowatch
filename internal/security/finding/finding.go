@@ -124,10 +124,12 @@ type (
 	// it is known to bear on the rule. A package is named as the host's
 	// Manager names it, with the File of it the check judged; a program is
 	// the path of one no package installs; a component is a part of the
-	// system no package of its own provides, as the registry names it.
+	// system no package of its own provides, as the registry names it, with
+	// the registry's Title for it.
 	RestsOn struct {
 		Kind    RestKind `json:"kind" yaml:"kind"`
 		Name    string   `json:"name" yaml:"name"`
+		Title   string   `json:"title,omitempty" yaml:"title,omitempty"`
 		Manager string   `json:"manager,omitempty" yaml:"manager,omitempty"`
 		File    string   `json:"file,omitempty" yaml:"file,omitempty"`
 	}

@@ -169,7 +169,34 @@ func writeFinding(ew *render.ErrWriter, condition ConditionView) error {
 			}
 		}
 	}
+	writeRestsOn(ew, "  ", condition.RestsOn)
 	return writeEvidence(ew, "  ", condition.Evidence)
+}
+
+// writeRestsOn renders what a condition's control rests on, one to a line.
+func writeRestsOn(ew *render.ErrWriter, indent string, rests []finding.RestsOn) {
+	if len(rests) == 0 {
+		return
+	}
+	ew.Printf("%sRests on:\n", indent)
+	for _, on := range rests {
+		ew.Printf("%s  %s\n", indent, render.HostText(RestsOnText(on)))
+	}
+}
+
+// RestsOnText renders one thing a control rests on: a package with its
+// manager and the file of it the check judged, a program no package
+// installs, or a component with the registry's title for it. It is shared so
+// every view states it the same way.
+func RestsOnText(on finding.RestsOn) string {
+	switch on.Kind {
+	case finding.RestPackage:
+		return fmt.Sprintf("package %s (%s), which installs %s", on.Name, on.Manager, on.File)
+	case finding.RestProgram:
+		return fmt.Sprintf("program %s, which no package installs", on.Name)
+	default:
+		return fmt.Sprintf("%s %s: %s", on.Kind, on.Name, on.Title)
+	}
 }
 
 // writeWeaknessAndCVSS writes the lines that say what kind of weakness a
@@ -201,9 +228,9 @@ func writeLabeled(ew *render.ErrWriter, label string, lines []string) {
 }
 
 // writeCondition renders a condition that is not a finding as one line: its
-// result, its rule, and the reason when the result needs one. Evidence
-// follows for a condition that recorded any, as one that does not apply to
-// the subjects it names.
+// result, its rule, and the reason when the result needs one. What it rests
+// on follows, and evidence for a condition that recorded any, as one that
+// does not apply to the subjects it names.
 func writeCondition(ew *render.ErrWriter, condition ConditionView) error {
 	symbol := finding.SymbolInfo
 	if condition.Result == finding.ResultPass {
@@ -215,6 +242,7 @@ func writeCondition(ew *render.ErrWriter, condition ConditionView) error {
 		ew.Printf(": %s", render.HostText(condition.Reason))
 	}
 	ew.Printf("\n")
+	writeRestsOn(ew, "    ", condition.RestsOn)
 	return writeEvidence(ew, "    ", condition.Evidence)
 }
 

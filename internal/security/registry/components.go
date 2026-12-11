@@ -107,6 +107,12 @@ func (c Component) check() error {
 	return nil
 }
 
+// ComponentTitle is the bundled title of the component name.
+func ComponentTitle(name string) (string, bool) {
+	c, ok := components[name]
+	return c.Title, ok
+}
+
 // validateRests confirms d says what its control rests on or why it rests on
 // nothing a vulnerability can be in, and not both, and names only bundled
 // components.

@@ -38,9 +38,9 @@ func TestViewCarriesNoEnrichmentKey(t *testing.T) {
 func TestConditionViewCarriesRestsOn(t *testing.T) {
 	on := []finding.RestsOn{
 		{Kind: finding.RestPackage, Name: "ufw", Manager: "dpkg", File: "/usr/sbin/ufw"},
-		{Kind: finding.RestComponent, Name: "netfilter"},
+		{Kind: finding.RestComponent, Name: "netfilter", Title: "The Linux kernel's packet filter"},
 	}
-	const want = `"rests_on":[{"kind":"package","name":"ufw","manager":"dpkg","file":"/usr/sbin/ufw"},{"kind":"component","name":"netfilter"}]`
+	const want = `"rests_on":[{"kind":"package","name":"ufw","manager":"dpkg","file":"/usr/sbin/ufw"},{"kind":"component","name":"netfilter","title":"The Linux kernel's packet filter"}]`
 	for _, result := range []finding.Result{finding.ResultPass, finding.ResultFail, finding.ResultError} {
 		view, shown := conditionView(finding.Condition{Key: "firewall.ufw_inactive", Result: result, RestsOn: on}, "", nil)
 		encoded, err := json.Marshal(view)

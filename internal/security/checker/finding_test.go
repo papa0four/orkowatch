@@ -153,7 +153,7 @@ func TestConditionsStateWhatTheyRestOn(t *testing.T) {
 	}
 	got := r.finish(context.Background())
 
-	want := []finding.RestsOn{{Kind: finding.RestProgram, Name: program}, {Kind: finding.RestComponent, Name: "netfilter"}}
+	want := []finding.RestsOn{{Kind: finding.RestProgram, Name: program}, {Kind: finding.RestComponent, Name: "netfilter", Title: "The Linux kernel's packet filter"}}
 	if len(got.Conditions) != 3 {
 		t.Fatalf("conditions %+v, want the three concluded", got.Conditions)
 	}

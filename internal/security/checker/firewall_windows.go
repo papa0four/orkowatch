@@ -46,6 +46,10 @@ func NewFirewallChecker(osCtx registry.OSContext, listeners ListenersFunc) *Wind
 	}
 }
 
+// componentWindowsFirewall is the registry's name for the Windows firewall,
+// which is part of every Windows host and which both rules rest on.
+const componentWindowsFirewall = "windows-firewall"
+
 // Check implements FirewallChecker interface for Windows systems. Output in
 // which no profile state is recognized is concluded as unknown: netsh prints
 // localized headings, and reading none of them is not the same as reading
@@ -57,6 +61,9 @@ func (f *WindowsFirewallChecker) Check(ctx context.Context) finding.AuditResult 
 	)
 
 	r := newReport(f.checkIdentity)
+	for _, rule := range []registry.FindingKey{partialRule, totalRule} {
+		r.restsOnComponent(rule, componentWindowsFirewall)
+	}
 
 	output, err := hostcmd.RunProgram(ctx, "netsh.exe", "advfirewall", "show", "allprofiles", "state")
 	if err != nil {

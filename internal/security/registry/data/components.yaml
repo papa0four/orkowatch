@@ -34,7 +34,7 @@ components:
   ipfilter:
     title: "FreeBSD's IPFilter packet filter"
   windows-firewall:
-    title: "The Windows firewall: its service and the filtering platform"
+    title: "The Windows firewall, its service and its filtering platform"
     vendor_names:
       - "Windows Defender Firewall Service"
       - "Windows Filtering Platform (WFP)"
