@@ -12,7 +12,7 @@
 # Contributor Onboarding
 # ----------------------
 # Prerequisites:
-#   - Go 1.26+         https://go.dev/dl/
+#   - Go 1.27+         https://go.dev/dl/
 #   - golangci-lint    https://golangci-lint.run/usage/install/
 #   - gosec            go install github.com/securego/gosec/v2/cmd/gosec@latest
 #   - govulncheck      go install golang.org/x/vuln/cmd/govulncheck@latest
