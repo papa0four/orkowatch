@@ -84,6 +84,10 @@ how many more it may take for pages asked for at a second address when their
 first holds nothing. A server that states the most requests it takes in a
 window, as the National Vulnerability Database does, is asked no faster: its
 requests start evenly spaced across the window, six seconds apart for NVD.
+A dataset kept current from less than its source serves whole, as
+nvd-applications is from NVD's feed of modified CVEs, is planned over the copy
+held: its line states what this refresh will fetch, or that nothing is fetched
+where the copy held is current.
 One larger than 100 MiB, or that may take more than 100 requests, is asked
 about first;
 --yes skips the question, and is needed for such a dataset when no one is at

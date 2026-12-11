@@ -270,8 +270,9 @@ func (Applications) FetchMaxBytes() int64 { return maxFetched }
 // Origin is the META file of NVD's modified feed, which NVD asks to be
 // consulted before a feed is fetched. Its pages are that file and the META
 // file of the year it was written in, whose second address is the first's,
-// since NVD may not have written that year's feed yet; the feeds are named
-// from the two. It is the same for every host the dataset applies to.
+// since NVD may not have written that year's feed yet; the two are read as a
+// refresh is planned, and the feeds are named from them over the copy held.
+// It is the same for every host the dataset applies to.
 func (Applications) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	otherwise := func(page string) string {
 		if page == modifiedMeta {
@@ -282,7 +283,7 @@ func (Applications) Origin(*osfingerprint.OSInfo) dataset.Origin {
 	return dataset.Origin{
 		URL: modifiedMeta,
 		Pages: &dataset.Pages{MaxBytes: maxMeta, MaxPages: metaPages, List: listMetas, Otherwise: otherwise,
-			Then: &dataset.Then{PerPage: feedsPerMeta, List: listFeeds}},
+			Then: &dataset.Then{PerPage: feedsPerMeta, Ahead: true, List: listFeeds}},
 		License:     License,
 		Attribution: Attribution,
 	}

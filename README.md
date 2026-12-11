@@ -1076,7 +1076,10 @@ requests for a source that answers in pages, fetched up to four pages at a time,
 many more it may take for pages asked for at a second address when their first holds
 nothing; a server that states the most requests it takes in a window, as the National
 Vulnerability Database does, is asked no faster, its requests starting evenly spaced
-across the window, six seconds apart for NVD; and it asks before one larger than 100 MiB or that may take more than 100 requests; `--yes` skips the
+across the window, six seconds apart for NVD; a dataset kept current from less than its
+source serves whole, as `nvd-applications` is from NVD's feed of modified CVEs, is planned
+over the copy held, so its line states what this refresh will fetch, or that nothing is
+fetched where the copy held is current; and it asks before one larger than 100 MiB or that may take more than 100 requests; `--yes` skips the
 question. What is fetched is checked as any
 dataset is before it replaces the copy held, a download that fails because a
 server is briefly unable to answer, or that stalls, is tried three times, and a
