@@ -21,6 +21,8 @@ ssh.config_not_found:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: []
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes a missing configuration file."
@@ -51,6 +53,8 @@ ssh.root_login_permitted:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -100,6 +104,8 @@ ssh.password_auth_enabled:
   severity: "HIGH"
   cvss_score: 8.7
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -150,6 +156,8 @@ ssh.permit_root_login_not_set:
   severity: "HIGH"
   cvss_score: 8.7
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [state]
     listening: [listening, addresses]
@@ -191,6 +199,8 @@ ssh.password_auth_not_set:
   severity: "HIGH"
   cvss_score: 8.7
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [state]
     listening: [listening, addresses]
@@ -238,6 +248,9 @@ firewall.no_active_manager:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
   records:
     listening: [listening, addresses]
   environment:
@@ -284,6 +297,9 @@ firewall.ufw_inactive:
   severity: "HIGH"
   cvss_score: 8.8
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
   records:
     firewall-manager: [state]
     listening: [listening, addresses]
@@ -332,6 +348,9 @@ firewall.firewalld_not_running:
   severity: "HIGH"
   cvss_score: 8.8
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
   records:
     firewall-manager: [state]
     listening: [listening, addresses]
@@ -380,6 +399,9 @@ firewall.iptables_default_accept:
   severity: "HIGH"
   cvss_score: 8.8
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
   records:
     firewall-manager: [state]
     listening: [listening, addresses]
@@ -432,6 +454,7 @@ users.empty_password_hash:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   cwe: "CWE-258"
@@ -470,6 +493,7 @@ users.uid_zero_non_root:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   cwe: "CWE-266"
@@ -501,6 +525,7 @@ users.root_account_unlocked:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   no_weakness: "No CWE entry describes an unlocked root account; CWE-284, the nearest class, is discouraged by MITRE."
@@ -532,6 +557,8 @@ users.ldap_configured:
   result: "informational"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:H/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [source]
   description: >
@@ -558,6 +585,8 @@ users.ldap_cert_unchecked:
   severity: "CRITICAL"
   cvss_score: 9.1
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     setting: [value, line]
   cwe: "CWE-295"
@@ -596,6 +625,8 @@ users.nslcd_configured:
   result: "informational"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:H/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [source]
     nss-database: [line, value]
@@ -627,6 +658,8 @@ users.nslcd_lookups_unencrypted:
   severity: "HIGH"
   cvss_score: 8.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:L/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     nss-database: [line, value]
     setting: [value, state, line]
@@ -664,6 +697,8 @@ users.nslcd_logins_unencrypted:
   severity: "CRITICAL"
   cvss_score: 9.1
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     pam-rule: [line, services]
     setting: [value, state, line]
@@ -701,6 +736,8 @@ users.nslcd_cert_unchecked:
   severity: "CRITICAL"
   cvss_score: 9.1
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     setting: [value, line]
   cwe: "CWE-295"
@@ -740,6 +777,8 @@ users.nslcd_password_readable:
   severity: "MEDIUM"
   cvss_score: 6.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:H/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [mode, uid, gid, expected]
     setting: [line]
@@ -775,6 +814,8 @@ users.nslcd_ignorecase:
   severity: "LOW"
   cvss_score: 2.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     setting: [value, line]
   cwe: "CWE-178"
@@ -804,6 +845,8 @@ users.kerberos_configured:
   result: "informational"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:H/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [source]
     pam-rule: [line, services]
@@ -835,6 +878,8 @@ users.krb5_weak_enctypes:
   severity: "CRITICAL"
   cvss_score: 9.1
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     setting: [value, state, line, version, description]
   cwe: "CWE-327"
@@ -867,6 +912,8 @@ users.krb5_deprecated_enctypes:
   severity: "HIGH"
   cvss_score: 8.2
   cvss_vector: "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     setting: [value, state, line, version, description]
   cwe: "CWE-327"
@@ -903,6 +950,8 @@ users.sssd_configured:
   result: "informational"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:H/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [source]
     nss-database: [line, value]
@@ -941,6 +990,8 @@ users.sssd_config_readable:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [mode, uid, gid, expected, version]
   cwe: "CWE-732"
@@ -969,6 +1020,8 @@ users.sssd_config_writable:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [mode, uid, gid, expected, version]
   cwe: "CWE-732"
@@ -998,6 +1051,8 @@ users.sssd_ldap_id_unencrypted:
   severity: "HIGH"
   cvss_score: 8.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:L/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     setting: [value, state, line, version]
   cwe: "CWE-319"
@@ -1035,6 +1090,8 @@ users.sssd_ldap_cert_unchecked:
   severity: "CRITICAL"
   cvss_score: 9.1
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     setting: [value, line]
   cwe: "CWE-295"
@@ -1071,6 +1128,8 @@ users.sssd_credentials_cached:
   severity: "MEDIUM"
   cvss_score: 4.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:H/UI:N/VC:N/VI:N/VA:N/SC:H/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     setting: [value, state, line]
   no_weakness: "Caching a salted hash so that logins work while the provider is unreachable is a documented feature; CWE-522 would apply only if the stored form were shown to be insufficiently protected, which the manual does not state."
@@ -1106,6 +1165,8 @@ users.sssd_krb5_tgt_unvalidated:
   severity: "CRITICAL"
   cvss_score: 9.2
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     setting: [value, state, line]
   cwe: "CWE-290"
@@ -1132,6 +1193,8 @@ users.regular_user_admin_privileges:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, grant, group]
   cwe: "CWE-266"
@@ -1175,6 +1238,8 @@ users.sudo_nopasswd:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, grant]
   cwe: "CWE-306"
@@ -1209,6 +1274,7 @@ users.login_shell_present:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   no_weakness: "CWE-272 concerns dropping an elevated privilege after an operation such as chroot(), which an account with a login shell is not."
@@ -1242,6 +1308,7 @@ users.no_password_login_shell:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   cwe: "CWE-1390"
@@ -1286,6 +1353,7 @@ permissions.critical_path_not_root_owned:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [description, uid, expected]
   cwe: "CWE-282"
@@ -1320,6 +1388,7 @@ permissions.path_exceeds_expected_mode:
   severity: "MEDIUM"
   cvss_score: 6.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [description, mode, expected]
   cwe: "CWE-732"
@@ -1355,6 +1424,7 @@ permissions.world_writable_file:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   environment:
@@ -1395,6 +1465,8 @@ permissions.suid_sgid_binary:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   environment:
@@ -1443,6 +1515,7 @@ permissions.unowned_file:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   cwe: "CWE-732"

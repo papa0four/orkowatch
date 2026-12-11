@@ -1,0 +1,150 @@
+// internal/security/registry/components.go
+
+package registry
+
+import (
+	"bytes"
+	_ "embed"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/papa0four/orkowatch/internal/security/finding"
+)
+
+type (
+	// Component is a part of the system no package of its own provides, which
+	// a rule's control can rest on, with what identifies a vulnerability as
+	// being in it: the source paths that are its code, less those under them
+	// that are another's, and the names its vendor gives it. The association
+	// of conditions with matched vulnerabilities reads them.
+	Component struct {
+		Title          string   `yaml:"title"`
+		SourcePaths    []string `yaml:"source_paths"`
+		NotSourcePaths []string `yaml:"not_source_paths"`
+		VendorNames    []string `yaml:"vendor_names"`
+	}
+
+	// componentFile is the bundled components, with the date what identifies
+	// each was measured.
+	componentFile struct {
+		Verified   string               `yaml:"verified"`
+		Components map[string]Component `yaml:"components"`
+	}
+
+	// Rests declares what a condition of a definition states its control
+	// rests on: the packages of the programs its check names, and components.
+	// A checker may state only what is declared.
+	Rests struct {
+		Packages   bool     `yaml:"packages"`
+		Components []string `yaml:"components"`
+	}
+)
+
+var (
+	//go:embed data/components.yaml
+	componentData []byte
+
+	// components is the bundled set. Definitions are validated against it as
+	// they load, so it is read first.
+	components = mustLoadComponents(componentData)
+)
+
+// mustLoadComponents decodes the bundled components strictly and panics on
+// one a rule could not rest on, or on a path or name two of them claim: a
+// vulnerability identified by it would be in both.
+func mustLoadComponents(data []byte) map[string]Component {
+	var file componentFile
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&file); err != nil {
+		panic("registry: failed to parse embedded YAML components.yaml: " + err.Error())
+	}
+	if file.Verified == "" {
+		panic("registry: components.yaml names no verification date")
+	}
+	claimed := make(map[string]string)
+	for _, name := range slices.Sorted(maps.Keys(file.Components)) {
+		if err := file.Components[name].check(); err != nil {
+			panic(fmt.Sprintf("registry: components.yaml: %s: %v", name, err))
+		}
+		for _, id := range slices.Concat(file.Components[name].SourcePaths, file.Components[name].VendorNames) {
+			if other, taken := claimed[id]; taken {
+				panic(fmt.Sprintf("registry: components.yaml: %q identifies both %s and %s", id, other, name))
+			}
+			claimed[id] = name
+		}
+	}
+	return file.Components
+}
+
+// check reports why c cannot be used: it has no title, a source path that is
+// not a clean path within a source tree, a path excluded that is under none
+// of its own, or an empty vendor name.
+func (c Component) check() error {
+	if strings.TrimSpace(c.Title) == "" {
+		return fmt.Errorf("no title")
+	}
+	for _, p := range slices.Concat(c.SourcePaths, c.NotSourcePaths) {
+		if p == "" || path.IsAbs(p) || path.Clean(p) != strings.TrimSuffix(p, "/") {
+			return fmt.Errorf("source path %q is not a clean path within a source tree", p)
+		}
+	}
+	for _, p := range c.NotSourcePaths {
+		if !slices.ContainsFunc(c.SourcePaths, func(own string) bool { return strings.HasSuffix(own, "/") && strings.HasPrefix(p, own) }) {
+			return fmt.Errorf("excluded source path %q is under none of its source paths", p)
+		}
+	}
+	for _, name := range c.VendorNames {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("an empty vendor name")
+		}
+	}
+	return nil
+}
+
+// validateRests confirms d says what its control rests on or why it rests on
+// nothing a vulnerability can be in, and not both, and names only bundled
+// components.
+func (d FindingDefinition) validateRests() error {
+	nothing := strings.TrimSpace(d.RestsOnNothing) != ""
+	switch {
+	case d.RestsOn == nil && !nothing:
+		return fmt.Errorf("neither rests_on nor rests_on_nothing: a definition says what its control rests on, or why nothing")
+	case d.RestsOn != nil && nothing:
+		return fmt.Errorf("both rests_on and rests_on_nothing")
+	case d.RestsOn == nil:
+		return nil
+	}
+	if !d.RestsOn.Packages && len(d.RestsOn.Components) == 0 {
+		return fmt.Errorf("rests_on declares neither packages nor a component")
+	}
+	for i, name := range d.RestsOn.Components {
+		if _, ok := components[name]; !ok {
+			return fmt.Errorf("rests_on: %q is not a component in components.yaml", name)
+		}
+		if slices.Contains(d.RestsOn.Components[:i], name) {
+			return fmt.Errorf("rests_on: component %q is listed twice", name)
+		}
+	}
+	return nil
+}
+
+// CheckRest reports whether d declares that its control rests on a thing of
+// kind, and for a component on the one named. A package and a program are
+// both what a program the check names resolves to.
+func (d FindingDefinition) CheckRest(kind finding.RestKind, name string) error {
+	switch {
+	case d.RestsOn == nil:
+		return fmt.Errorf("the definition declares that it rests on nothing")
+	case kind == finding.RestComponent && !slices.Contains(d.RestsOn.Components, name):
+		return fmt.Errorf("the definition does not declare the component %q", name)
+	case kind != finding.RestComponent && !d.RestsOn.Packages:
+		return fmt.Errorf("the definition does not declare packages")
+	}
+	return nil
+}

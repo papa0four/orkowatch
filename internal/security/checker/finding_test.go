@@ -3,6 +3,10 @@
 package checker
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -102,7 +106,7 @@ func TestFinishScoresTheCompleteEvidence(t *testing.T) {
 		for _, subject := range subjects {
 			r.observed(key, subject)
 		}
-		result := r.finish()
+		result := r.finish(context.Background())
 		if len(result.Conditions) != 1 || result.Conditions[0].Finding == nil || result.Conditions[0].Finding.Host == nil {
 			t.Fatalf("no host score: %+v", result.Conditions)
 		}
@@ -126,5 +130,63 @@ func TestEvidenceOmitsEmptyFacts(t *testing.T) {
 	got := evidence(finding.KindFile, "/x", fact(finding.FactMode, "-rw-r--r--"), fact(finding.FactReach, ""), fact(finding.FactUID, "0"))
 	if len(got.Facts) != 2 || got.Facts[0].Name != finding.FactMode || got.Facts[1].Name != finding.FactUID {
 		t.Errorf("facts = %v", got.Facts)
+	}
+}
+
+// What a rule is recorded as resting on is stated by its condition whatever
+// it concluded, in the order recorded and once each: a program no package
+// installs as itself, and a component by its name. A rule recorded as
+// resting on nothing states nothing, and a rule never concluded has no
+// condition to state it.
+func TestConditionsStateWhatTheyRestOn(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "ufw")
+	if err := os.WriteFile(program, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}})
+	r.pass("firewall.ufw_inactive", "firewall.firewalld_not_running")
+	r.inconclusive(finding.ResultError, "its state could not be read", "firewall.iptables_default_accept")
+	for _, key := range []registry.FindingKey{"firewall.ufw_inactive", "firewall.iptables_default_accept", "firewall.no_active_manager", ""} {
+		r.restsOnProgram(key, program)
+		r.restsOnComponent(key, "netfilter")
+		r.restsOnComponent(key, "netfilter")
+	}
+	got := r.finish(context.Background())
+
+	want := []finding.RestsOn{{Kind: finding.RestProgram, Name: program}, {Kind: finding.RestComponent, Name: "netfilter"}}
+	if len(got.Conditions) != 3 {
+		t.Fatalf("conditions %+v, want the three concluded", got.Conditions)
+	}
+	for _, condition := range got.Conditions {
+		switch condition.Key {
+		case "firewall.ufw_inactive", "firewall.iptables_default_accept":
+			if !slices.Equal(condition.RestsOn, want) {
+				t.Errorf("%s (%s) rests on %+v, want %+v", condition.Key, condition.Result, condition.RestsOn, want)
+			}
+		default:
+			if condition.RestsOn != nil {
+				t.Errorf("%s rests on %+v, want nothing", condition.Key, condition.RestsOn)
+			}
+		}
+	}
+}
+
+// A checker states only what the definition declares: a component it does
+// not name, and anything for a rule that rests on nothing, panics.
+func TestRestsHeldToTheDefinition(t *testing.T) {
+	for name, state := range map[string]func(*report){
+		"an undeclared component":             func(r *report) { r.restsOnComponent("firewall.ufw_inactive", "pf") },
+		"a program for a rule of data":        func(r *report) { r.restsOnProgram("users.empty_password_hash", "/usr/bin/passwd") },
+		"a component for a rule of data":      func(r *report) { r.restsOnComponent("users.empty_password_hash", "netfilter") },
+		"a rule the platform does not define": func(r *report) { r.restsOnComponent("firewall.no_such_rule", "netfilter") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("it was recorded")
+				}
+			}()
+			state(newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}}))
+		})
 	}
 }

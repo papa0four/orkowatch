@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/papa0four/orkowatch/internal/security/finding"
 )
 
 // A report states what the audit found. It has no key saying whether CVE
@@ -27,5 +29,27 @@ func TestViewCarriesNoEnrichmentKey(t *testing.T) {
 		if strings.Contains(string(data), "enrich") {
 			t.Errorf("%s names enrichment:\n%s", format, data)
 		}
+	}
+}
+
+// A condition's view carries what its rule rests on as rests_on, for a rule
+// that held as for one that did not, and no key for a rule that states
+// nothing.
+func TestConditionViewCarriesRestsOn(t *testing.T) {
+	on := []finding.RestsOn{
+		{Kind: finding.RestPackage, Name: "ufw", Manager: "dpkg", File: "/usr/sbin/ufw"},
+		{Kind: finding.RestComponent, Name: "netfilter"},
+	}
+	const want = `"rests_on":[{"kind":"package","name":"ufw","manager":"dpkg","file":"/usr/sbin/ufw"},{"kind":"component","name":"netfilter"}]`
+	for _, result := range []finding.Result{finding.ResultPass, finding.ResultFail, finding.ResultError} {
+		view, shown := conditionView(finding.Condition{Key: "firewall.ufw_inactive", Result: result, RestsOn: on}, "", nil)
+		encoded, err := json.Marshal(view)
+		if err != nil || !shown || !strings.Contains(string(encoded), want) {
+			t.Errorf("%s: %s (shown %t, %v) lacks %s", result, encoded, shown, err, want)
+		}
+	}
+	view, _ := conditionView(finding.Condition{Key: "users.empty_password_hash", Result: finding.ResultPass}, "", nil)
+	if encoded, err := json.Marshal(view); err != nil || strings.Contains(string(encoded), "rests_on") {
+		t.Errorf("a rule that states nothing has the key: %s (%v)", encoded, err)
 	}
 }

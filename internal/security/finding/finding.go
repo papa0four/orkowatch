@@ -70,6 +70,13 @@ const (
 	ResultInformational Result = "informational"
 )
 
+// The kinds of thing a control rests on.
+const (
+	RestPackage   RestKind = "package"
+	RestProgram   RestKind = "program"
+	RestComponent RestKind = "component"
+)
+
 type (
 	// Result is the outcome of evaluating a condition, or the aggregate
 	// outcome of a check's conditions.
@@ -99,13 +106,30 @@ type (
 	// why Result is anything other than pass or fail. Finding is the
 	// registry's description of the condition, present when the rule did
 	// not hold or does not apply; Evidence names the subjects that caused
-	// the result.
+	// the result. RestsOn is what the rule's control rests on, stated
+	// whatever the result.
 	Condition struct {
 		Key      string
 		Result   Result
 		Reason   string
 		Finding  *Finding
 		Evidence []Evidence
+		RestsOn  []RestsOn
+	}
+
+	// RestKind is the sort of thing a control rests on.
+	RestKind string
+
+	// RestsOn is one thing a rule's control rests on, so a vulnerability in
+	// it is known to bear on the rule. A package is named as the host's
+	// Manager names it, with the File of it the check judged; a program is
+	// the path of one no package installs; a component is a part of the
+	// system no package of its own provides, as the registry names it.
+	RestsOn struct {
+		Kind    RestKind `json:"kind" yaml:"kind"`
+		Name    string   `json:"name" yaml:"name"`
+		Manager string   `json:"manager,omitempty" yaml:"manager,omitempty"`
+		File    string   `json:"file,omitempty" yaml:"file,omitempty"`
 	}
 
 	// Finding is the registry's description of a condition.

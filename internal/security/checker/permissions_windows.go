@@ -111,7 +111,7 @@ func (p *WindowsPermissionChecker) Check(ctx context.Context) finding.AuditResul
 	// tree, so they are enumerated whether or not a path narrowed the run.
 	p.checkNetworkShares(ctx, r)
 
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // effectiveRoot returns the operator's scan root when one was supplied and

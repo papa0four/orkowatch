@@ -20,6 +20,8 @@ ssh.server_not_running:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [openssh-for-windows]
   records:
     service: [status]
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes an installed service that is not running."
@@ -50,6 +52,8 @@ ssh.config_not_found:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [openssh-for-windows]
   records:
     file: []
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes a missing configuration file."
@@ -84,6 +88,8 @@ ssh.root_login_permitted:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [openssh-for-windows]
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -135,6 +141,8 @@ ssh.password_auth_enabled:
   severity: "HIGH"
   cvss_score: 8.7
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [openssh-for-windows]
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -187,6 +195,8 @@ firewall.profile_inactive:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-firewall]
   records:
     firewall-profile: [state]
     listening: [listening, addresses]
@@ -234,6 +244,8 @@ firewall.all_profiles_disabled:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-firewall]
   records:
     firewall-profile: [state]
     listening: [listening, addresses]
@@ -285,6 +297,8 @@ users.no_password_required:
   severity: "HIGH"
   cvss_score: 8.6
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     account: [sid, password_required, internet_identity]
   cwe: "CWE-521"
@@ -324,6 +338,8 @@ users.password_min_length_zero:
   severity: "MEDIUM"
   cvss_score: 6.9
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     setting: [value]
   cwe: "CWE-521"
@@ -352,6 +368,8 @@ users.lockout_threshold_disabled:
   severity: "MEDIUM"
   cvss_score: 6.9
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     setting: [value]
   cwe: "CWE-307"
@@ -378,6 +396,8 @@ users.administrator_account_active:
   severity: "HIGH"
   cvss_score: 8.4
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     account: [sid, password_required, internet_identity]
   cwe: "CWE-266"
@@ -409,6 +429,7 @@ users.uac_disabled:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The control is turned off, so there is nothing of it in force for a vulnerability to be in."
   records:
     setting: [value]
   cwe: "CWE-250"
@@ -445,6 +466,8 @@ users.microsoft_account_no_local_password:
   result: "notapplicable"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     account: [sid, password_required, internet_identity]
   description: >
@@ -486,6 +509,8 @@ users.azure_ad_account_no_local_password:
   result: "notapplicable"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records: {}
   description: >
     One or more accounts are joined via Azure Active Directory (Entra ID)
@@ -521,6 +546,8 @@ users.domain_account_no_local_password:
   result: "notapplicable"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records: {}
   description: >
     One or more accounts are sourced from an Active Directory domain
@@ -559,6 +586,8 @@ users.unknown_principal_no_local_password:
   severity: "MEDIUM"
   cvss_score: 6.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records: {}
   no_weakness: "The principal's source could not be determined; no CWE entry describes that, and CWE-287 is discouraged by MITRE."
   description: >
@@ -596,6 +625,7 @@ permissions.everyone_full_control:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     acl-entry: [principal, sid, access, scope]
   cwe: "CWE-732"
@@ -632,6 +662,7 @@ permissions.users_full_control:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     acl-entry: [principal, sid, access, scope]
   cwe: "CWE-732"
@@ -669,6 +700,7 @@ permissions.broad_group_write_access:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:L/VA:L/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     acl-entry: [principal, sid, access, scope]
   cwe: "CWE-732"
@@ -711,6 +743,7 @@ permissions.unresolved_sid_grant:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     acl-entry: [sid, access, scope]
   cwe: "CWE-732"
@@ -736,6 +769,8 @@ permissions.admin_share_present:
   severity: "MEDIUM"
   cvss_score: 5.1
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:H/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-smb-server]
   records:
     share: [listing]
   no_weakness: "Administrative shares are a Windows default and no CWE entry describes them as a weakness; CWE-284 is discouraged by MITRE."

@@ -68,7 +68,7 @@ func (s *WindowsSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	}
 	s.checkPuTTY(r)
 
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // reportSSHDPresence concludes whether the OpenSSH server is running and

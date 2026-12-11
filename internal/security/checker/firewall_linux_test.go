@@ -5,9 +5,12 @@
 package checker
 
 import (
+	"context"
 	"slices"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
+	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
@@ -99,5 +102,59 @@ func TestLinuxFirewallToolKeysAreDefined(t *testing.T) {
 		if _, ok := registry.Lookup(linux, tool.disabledKey); !ok {
 			t.Errorf("%s: rule key %q is not defined for Linux", tool.name, tool.disabledKey)
 		}
+	}
+}
+
+// A manager's rule rests on the package of its program and on the filter it
+// programs, whether it holds or not, and the host's rule on those of the
+// managers found enforcing. A manager not installed rests on nothing, and so
+// does the host's rule when none enforces. sh stands for each manager's
+// program: a package installs it on every host. The file stated is the
+// program as the check found it, link or not.
+func TestFirewallRulesRestOnManagerAndFilter(t *testing.T) {
+	sh, err := hostcmd.Find("sh")
+	if err != nil {
+		t.Skip(err)
+	}
+	state := func(s firewallState) func([]byte) firewallState { return func([]byte) firewallState { return s } }
+	none := func([]byte) []string { return nil }
+	linux := checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}}
+	enforcing := firewallTool{name: "iptables", program: "sh", backend: backendNetfilter, stateArgs: []string{"true"}, parseState: state(firewallEnforcing), parseRules: none, disabledKey: "firewall.iptables_default_accept"}
+	disabled := firewallTool{name: "ufw", program: "sh", backend: backendNetfilter, stateArgs: []string{"true"}, parseState: state(firewallDisabled), parseRules: none, disabledKey: "firewall.ufw_inactive"}
+	absent := firewallTool{name: "firewalld", program: "sh", backend: backendNetfilter, stateArgs: []string{"owatch-no-such-program"}, parseState: state(firewallEnforcing), disabledKey: "firewall.firewalld_not_running"}
+
+	rests := func(tools ...firewallTool) map[string][]finding.RestsOn {
+		r := newReport(linux)
+		reach := evidence(finding.KindListening, "host", fact(finding.FactListening, "none"))
+		(&UnixFirewallChecker{}).judge(context.Background(), tools, reach, r)
+		got := make(map[string][]finding.RestsOn)
+		for _, condition := range r.finish(context.Background()).Conditions {
+			got[condition.Key] = condition.RestsOn
+		}
+		return got
+	}
+	stated := func(on []finding.RestsOn) bool {
+		return len(on) >= 2 && on[len(on)-1] == finding.RestsOn{Kind: finding.RestComponent, Name: "netfilter"} &&
+			!slices.ContainsFunc(on[:len(on)-1], func(o finding.RestsOn) bool {
+				return o.Kind != finding.RestPackage || o.Name == "" || o.Manager == "" || o.File != sh
+			})
+	}
+
+	got := rests(enforcing, disabled, absent)
+	for _, key := range []string{"firewall.iptables_default_accept", "firewall.ufw_inactive", "firewall.no_active_manager"} {
+		if !stated(got[key]) {
+			t.Errorf("%s rests on %+v, want the packages that install %s and then netfilter", key, got[key], sh)
+		}
+	}
+	if on, concluded := got["firewall.firewalld_not_running"]; !concluded || on != nil {
+		t.Errorf("a manager not installed rests on %+v (concluded %t), want nothing", on, concluded)
+	}
+
+	got = rests(disabled, absent)
+	if on, concluded := got["firewall.no_active_manager"]; !concluded || on != nil {
+		t.Errorf("with no manager enforcing the host's rule rests on %+v (concluded %t), want nothing", on, concluded)
+	}
+	if !stated(got["firewall.ufw_inactive"]) {
+		t.Errorf("a manager not enforcing rests on %+v", got["firewall.ufw_inactive"])
 	}
 }

@@ -3,6 +3,7 @@
 package checker
 
 import (
+	"context"
 	"io/fs"
 	"reflect"
 	"strings"
@@ -42,7 +43,7 @@ func nslcdHost(nss, pam bool, lines ...string) fstest.MapFS {
 // conditions returns what r recorded, by rule.
 func conditions(r *report) map[registry.FindingKey]finding.Condition {
 	got := map[registry.FindingKey]finding.Condition{}
-	for _, c := range r.finish().Conditions {
+	for _, c := range r.finish(context.Background()).Conditions {
 		got[registry.FindingKey(c.Key)] = c
 	}
 	return got
@@ -442,7 +443,7 @@ func TestRecordNslcdOrder(t *testing.T) {
 		lookups := []finding.Evidence{evidence(finding.KindNSSEntry, "passwd", fact(finding.FactLine, "/etc/nsswitch.conf:1"))}
 		recordNslcd(r, fsys, ownerOf, lookups, nil)
 		var got []string
-		for _, c := range r.finish().Conditions {
+		for _, c := range r.finish(context.Background()).Conditions {
 			got = append(got, c.Key)
 		}
 		if !reflect.DeepEqual(got, want) {

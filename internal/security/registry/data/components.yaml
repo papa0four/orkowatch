@@ -1,0 +1,63 @@
+# The parts of a system no package of its own provides, which a rule's control
+# can rest on, named by the checker's domain. Each states what identifies a
+# vulnerability as being in it: the source paths that are its code, as a CVE
+# record's programFiles name them, and the names its vendor gives it. A path
+# that ends with a slash is a directory and everything under it.
+#
+# netfilter's paths are those the Linux kernel CNA's records name, read on the
+# verified date: 346 records name a file of them. net/netfilter/ipvs/ is the
+# kernel's load balancer, which no firewall manager programs; 38 records name
+# files of it alone.
+#
+# The Windows names are the tag of the vulnerabilities in Microsoft's Security
+# Update Guide for a Windows 11 client, read on the verified date.
+verified: "2026-12-11"
+components:
+  netfilter:
+    title: "The Linux kernel's packet filter"
+    source_paths:
+      - "net/netfilter/"
+      - "net/ipv4/netfilter/"
+      - "net/ipv6/netfilter/"
+      - "net/bridge/netfilter/"
+      - "include/net/netfilter/"
+      - "include/linux/netfilter/"
+      - "include/uapi/linux/netfilter/"
+      - "net/bridge/br_netfilter_hooks.c"
+      - "net/ipv6/netfilter.c"
+    not_source_paths:
+      - "net/netfilter/ipvs/"
+  pf:
+    title: "FreeBSD's pf packet filter"
+  ipfw:
+    title: "FreeBSD's ipfw packet filter"
+  ipfilter:
+    title: "FreeBSD's IPFilter packet filter"
+  windows-firewall:
+    title: "The Windows firewall: its service and the filtering platform"
+    vendor_names:
+      - "Windows Defender Firewall Service"
+      - "Windows Filtering Platform (WFP)"
+  openssh-for-windows:
+    title: "OpenSSH for Windows"
+    vendor_names:
+      - "OpenSSH for Windows"
+  windows-smb-server:
+    title: "The Windows SMB server"
+    vendor_names:
+      - "Windows SMB Server"
+      - "Windows SMB Server Network Transport Driver (srvnet.sys)"
+  windows-sam:
+    title: "The Windows Security Account Manager"
+    vendor_names:
+      - "Windows Security Account Manager"
+  windows-lsa:
+    title: "The Windows Local Security Authority"
+    vendor_names:
+      - "Windows Local Security Authority (LSA)"
+      - "Windows Local Security Authority Subsystem Service (LSASS)"
+      - "Microsoft Local Security Authority Server (lsasrv)"
+  winlogon:
+    title: "Winlogon"
+    vendor_names:
+      - "Winlogon"

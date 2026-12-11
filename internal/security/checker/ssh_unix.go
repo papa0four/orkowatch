@@ -38,5 +38,5 @@ func NewSSHChecker(osCtx registry.OSContext, listeners ListenersFunc) *UnixSSHCh
 func (s *UnixSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
 	checkSSHDConfig(ctx, r, sshdConfigPath, sshdPlatformFor(s.osCtx), s.listeners(ctx))
-	return r.finish()
+	return r.finish(ctx)
 }

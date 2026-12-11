@@ -27,7 +27,7 @@ func scanOf(t *testing.T, root string) finding.AuditResult {
 	p := NewPermissionChecker(registry.OSContext{Platform: registry.PlatformWindows}, root, nil)
 	r := newReport(p.checkIdentity)
 	p.scanACLs(context.Background(), root, r)
-	return r.finish()
+	return r.finish(context.Background())
 }
 
 // A scan root is a directory walked with what lies under it, or a file judged

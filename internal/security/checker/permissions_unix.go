@@ -317,7 +317,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("scan root could not be resolved: %v", err),
 			ruleExcessMode, ruleNotRootOwned, ruleSetID, ruleWorldWritable, ruleUnowned)
-		return r.finish()
+		return r.finish(ctx)
 	}
 
 	r.note(finding.SymbolInfo, "Scanning %s", root)
@@ -326,7 +326,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	scan, err := p.scanFilesystem(ctx, root)
 	reportScan(r, scan, err)
 
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // effectiveRoot resolves the scan root to a real path: the operator's when one
