@@ -124,13 +124,13 @@ func listMetas(r io.Reader, _ *url.URL) ([]string, error) {
 // listFeeds reads the META files a refresh fetched for the feeds it
 // fetches, chosen over held, the copy held: none, the modified feed alone,
 // or every yearly feed and then the modified feed.
-func listFeeds(fetched io.Reader, held dataset.Held, _ *url.URL) ([]string, error) {
+func listFeeds(fetched io.Reader, held dataset.Held, _ *url.URL) (dataset.Further, error) {
 	metas, err := readMetas(fetched)
 	if err != nil {
-		return nil, err
+		return dataset.Further{}, err
 	}
 	chosen, err := choose(metas, held)
-	return chosen.feeds, err
+	return dataset.Further{Pages: chosen.feeds}, err
 }
 
 // newestYear is the newest year NVD has a feed of, read from the META files

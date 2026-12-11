@@ -57,7 +57,7 @@ func (r *browserRefresh) Plan(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 	}
-	plan, err := r.data.planRefresh(ctx, host)
+	plan, err := r.data.planRefresh(ctx, host, r.data.open)
 	switch {
 	case errors.Is(err, errRefreshElevated):
 		return nil, tui.Leave{Text: r.run.ToFetch(ctx, host) + " Then run this command again."}
@@ -83,16 +83,12 @@ func (r *browserRefresh) Plan(ctx context.Context) ([]string, error) {
 // reads each dataset once. A refresh that does not bring every dataset is an
 // error with what happened to each, and nothing is matched again.
 func (r *browserRefresh) Fetch(ctx context.Context, line func(string)) (tui.Report, error) {
-	dest, err := r.data.open(ctx)
-	if err != nil {
-		return tui.Report{}, err
-	}
 	report := progress.New(lineWriter(line), render.StdoutWidth, r.data.now)
 	for _, p := range r.plan.datasets {
 		report.Expect(p.dataset.ID(), p.size, p.stated)
 	}
 	report.Start()
-	outcomes, err := r.plan.fetch(ctx, dest, r.plan.datasets, r.data.now(), report)
+	outcomes, err := r.plan.fetch(ctx, r.plan.datasets, r.data.now(), report)
 	err = errors.Join(err, report.Stop())
 	switch {
 	case errors.Is(err, store.ErrUnreachable):

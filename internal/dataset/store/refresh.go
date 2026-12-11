@@ -117,7 +117,7 @@ func (s Store) stageAll(ctx context.Context, fetch Fetch, datasets []dataset.Dat
 		dir := filepath.Join(staging, d.ID())
 		later := datasets[i+1:]
 		shared := held.sharedWith(d, host)
-		before := s.before(d, now)
+		before := s.Held(d, now)
 		attempt := 0
 		var fetched download
 		attempts, ferr := retry(ctx, func() (err error) {
@@ -154,9 +154,9 @@ func (s Store) stageAll(ctx context.Context, fetch Fetch, datasets []dataset.Dat
 	return failed, nil, nil
 }
 
-// before is the copy of d the store holds as a refresh of it begins, or nil
-// where it holds none it can read at now.
-func (s Store) before(d dataset.Dataset, now time.Time) dataset.Held {
+// Held is the copy of d the store holds, as a refresh of it is planned and
+// as it begins, or nil where it holds none it can read at now.
+func (s Store) Held(d dataset.Dataset, now time.Time) dataset.Held {
 	if s.Usable(d, now) != nil {
 		return nil
 	}

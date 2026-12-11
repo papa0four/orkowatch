@@ -287,8 +287,8 @@ func TestApplicationsOrigin(t *testing.T) {
 		"the year's feed written": {modified + year, through2004},
 		"the year's not written":  {modified + modified, slices.Concat(through2004[:2], through2004[3:])},
 	} {
-		if feeds, err := o.Pages.Then.List(strings.NewReader(tt.metas), nil, nil); err != nil || !slices.Equal(feeds, tt.want) {
-			t.Errorf("%s: named %q, %v; want %q", name, feeds, err, tt.want)
+		if feeds, err := o.Pages.Then.List(strings.NewReader(tt.metas), nil, nil); err != nil || !slices.Equal(feeds.Pages, tt.want) {
+			t.Errorf("%s: named %q, %v; want %q", name, feeds.Pages, err, tt.want)
 		}
 	}
 	for name, tt := range map[string]struct{ metas, says string }{
@@ -299,7 +299,7 @@ func TestApplicationsOrigin(t *testing.T) {
 		"the first year unwritten": {strings.Repeat(metaFile("2002-01-01T00:30:00-05:00", sum), 2), "written in 2002, before its first yearly feed"},
 	} {
 		if feeds, err := o.Pages.Then.List(strings.NewReader(tt.metas), nil, nil); err == nil || !strings.Contains(err.Error(), tt.says) {
-			t.Errorf("%s: named %q, %v; want a refusal saying %q", name, feeds, err, tt.says)
+			t.Errorf("%s: named %q, %v; want a refusal saying %q", name, feeds.Pages, err, tt.says)
 		}
 	}
 }
@@ -739,8 +739,8 @@ func TestApplicationsKeptCurrent(t *testing.T) {
 	held := keptFrom(t, sound(t))
 	modified := changes(t, newerRejected, newer, kiteChanged, nothing, bugzillaLater, systemNamed, rocketRejected, pluginUnnamed)
 	sum := sumOf(expanded(t, modified.data))
-	if feeds, err := listFeeds(strings.NewReader(metaFile(later, sum)+metaFile(yearStamped, strings.Repeat("0C", 32))), heldAs(held), nil); err != nil || !slices.Equal(feeds, []string{modifiedFeed}) {
-		t.Fatalf("over the copy held the feeds are %q, %v", feeds, err)
+	if feeds, err := listFeeds(strings.NewReader(metaFile(later, sum)+metaFile(yearStamped, strings.Repeat("0C", 32))), heldAs(held), nil); err != nil || !slices.Equal(feeds.Pages, []string{modifiedFeed}) {
+		t.Fatalf("over the copy held the feeds are %q, %v", feeds.Pages, err)
 	}
 	current := keptFrom(t, over(refreshAt(later, sum, true, modified), held))
 	head := `{"format":2,"feed":{"written":"` + later + `","sha256":"` + strings.ToLower(sum) + `"},"whole":{"written":"` + stamped + `"}}`
@@ -806,8 +806,8 @@ func TestApplicationsKeptAsHeld(t *testing.T) {
 	held := keptFrom(t, sound(t))
 	sum := sumOf(expanded(t, changes(t, freshRejected, fresh, kiteChanged, bugzillaBefore, sledRejected).data))
 	metas := metaFile(stamped, sum) + metaFile(yearStamped, strings.Repeat("0C", 32))
-	if feeds, err := listFeeds(strings.NewReader(metas), heldAs(held), nil); err != nil || len(feeds) != 0 {
-		t.Fatalf("over a copy current to the feed the feeds are %q, %v", feeds, err)
+	if feeds, err := listFeeds(strings.NewReader(metas), heldAs(held), nil); err != nil || len(feeds.Pages) != 0 {
+		t.Fatalf("over a copy current to the feed the feeds are %q, %v", feeds.Pages, err)
 	}
 	if got := keptFrom(t, over(refreshOf(sum, true), held)); !bytes.Equal(got, held) {
 		t.Errorf("kept %d bytes that are not the %d held", len(got), len(held))
@@ -851,8 +851,8 @@ func TestApplicationsFeedsAreChosenOverTheCopyHeld(t *testing.T) {
 		if tt.whole {
 			want = []string{yearFeed(2002), yearFeed(2003), modifiedFeed}
 		}
-		if err != nil || !slices.Equal(feeds, want) {
-			t.Errorf("%s: the feeds are %q, %v; want %q", name, feeds, err, want)
+		if err != nil || !slices.Equal(feeds.Pages, want) {
+			t.Errorf("%s: the feeds are %q, %v; want %q", name, feeds.Pages, err, want)
 		}
 		if !tt.whole {
 			continue
@@ -872,7 +872,7 @@ func TestApplicationsFeedsAreChosenOverTheCopyHeld(t *testing.T) {
 	before := metaFile("2003-12-09T20:00:07-05:00", sum) + metaFile(yearStamped, strings.Repeat("0C", 32))
 	if feeds, err := listFeeds(strings.NewReader(before), heldAs(held), nil); err == nil ||
 		!strings.Contains(err.Error(), "written at 2003-12-09T20:00:07-05:00, before the one the copy held is current to, written at 2003-12-09T20:00:08-05:00") {
-		t.Errorf("a feed written before the copy's gave %q, %v", feeds, err)
+		t.Errorf("a feed written before the copy's gave %q, %v", feeds.Pages, err)
 	}
 }
 

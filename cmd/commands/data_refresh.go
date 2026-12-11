@@ -36,10 +36,10 @@ const (
 )
 
 // fetcher is what brings a dataset from its origin: where its data is for a
-// host and how large it is there, how long a download of that size is
-// allowed, and the data from where it was found.
+// host, given the copy held, and how large it is there, how long a download
+// of that size is allowed, and the data from where it was found.
 type fetcher interface {
-	Locate(ctx context.Context, d dataset.Dataset, host *osfingerprint.OSInfo) (fetch.Source, error)
+	Locate(ctx context.Context, d dataset.Dataset, host *osfingerprint.OSInfo, held dataset.Held) (fetch.Source, error)
 	TimeLimit(size int64) time.Duration
 	Fetch(ctx context.Context, d dataset.Dataset, src fetch.Source, scratch string, w dataset.Sink) error
 }
@@ -145,7 +145,7 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 	if err != nil {
 		return err
 	}
-	plan, err := d.planRefresh(ctx, host)
+	plan, err := d.planRefresh(ctx, host, func(ctx context.Context) (store.Store, error) { return d.refreshDest(ctx, to) })
 	if err != nil {
 		return err
 	}
@@ -157,10 +157,6 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 		_, err := fmt.Fprintln(out, render.HostText("This version of owatch knows no dataset for "+whose+"; nothing was fetched."))
 		return err
 	}
-	dest, err := d.refreshDest(ctx, to)
-	if err != nil {
-		return err
-	}
 
 	report := progress.New(out, d.width, d.now)
 	chosen, declined, err := d.choose(out, prompt, plan.datasets, yes, report)
@@ -168,7 +164,7 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 		return err
 	}
 	report.Start()
-	outcomes, err := plan.fetch(ctx, dest, chosen, d.now(), report)
+	outcomes, err := plan.fetch(ctx, chosen, d.now(), report)
 	err = errors.Join(err, report.Stop())
 	unreached := errors.Is(err, store.ErrUnreachable)
 	if err != nil && !unreached {
@@ -188,9 +184,10 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 }
 
 // planned is a dataset a refresh would fetch and what its download is to be:
-// where its data was found, or why it was not; the address the download is
-// named by; its size, as its origin states it or, when the origin states
-// none, the most a fetch may read; and the time the download is allowed.
+// where its data was found, given the copy held, or why it was not; the
+// address the download is named by; its size, as its origin states it or,
+// when the origin states none, the most a fetch may read; and the time the
+// download is allowed.
 // shares names the dataset planned before it whose download it reads, when
 // the two are fetched as one file, which the store then fetches once.
 type planned struct {
@@ -245,15 +242,21 @@ func (p planned) described() string {
 }
 
 // String is the line a refresh states the download in before it begins.
-func (p planned) String() string {
-	return fmt.Sprintf("%s: %s from %s, allowed %s%s", p.dataset.ID(), p.described(), p.address, p.allowed, p.shared())
-}
+func (p planned) String() string { return p.line(" from " + p.address) }
 
 // brief is the line without the address the data is fetched from, for the
 // results browser, where a long address would not fit beside the size. The
 // address is in owatch data refresh and owatch data status.
-func (p planned) brief() string {
-	return fmt.Sprintf("%s: %s, allowed %s%s", p.dataset.ID(), p.described(), p.allowed, p.shared())
+func (p planned) brief() string { return p.line("") }
+
+// line is the download's line, with from where it says where the data is
+// fetched from, or that nothing is fetched, where the source was located
+// over the copy held and names nothing to ask for.
+func (p planned) line(from string) string {
+	if p.source.Requests() == 0 {
+		return p.dataset.ID() + ": nothing to fetch, the copy held is current"
+	}
+	return fmt.Sprintf("%s: %s%s, allowed %s%s", p.dataset.ID(), p.described(), from, p.allowed, p.shared())
 }
 
 // shared is what a download's line says of the dataset whose download it
@@ -265,22 +268,24 @@ func (p planned) shared() string {
 	return "; the same file as " + p.shares + ", fetched once for both"
 }
 
-// refreshPlan is what a refresh for host would fetch: each dataset that
-// applies to host with its download, and the fetcher that sized them, which
-// alone fetches them.
+// refreshPlan is what a refresh for host would fetch into dest: each dataset
+// that applies to host with its download, and the fetcher that sized them,
+// which alone fetches them.
 type refreshPlan struct {
 	host     *osfingerprint.OSInfo
+	dest     store.Store
 	datasets []planned
 	f        fetcher
 }
 
-// planRefresh is the refresh of the datasets that apply to host, each located
-// and sized by its origin. It writes and asks nothing, opens no connection but
-// those that locate and size the data, and refuses an elevated process before
-// building a fetcher, so no caller can plan a refresh that runs elevated. A
-// dataset that could not be located is still planned, by its origin's first
-// address, and is located again when it is fetched.
-func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo) (refreshPlan, error) {
+// planRefresh is the refresh of the datasets that apply to host into the
+// store open gives, each located over the copy that store holds and sized by
+// its origin. It writes and asks nothing, opens no connection but those that
+// locate and size the data, and refuses an elevated process before opening
+// the store or building a fetcher, so no caller can plan a refresh that runs
+// elevated. A dataset that could not be located is still planned, by its
+// origin's first address, and is located again when it is fetched.
+func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo, open func(context.Context) (store.Store, error)) (refreshPlan, error) {
 	if d.elevated() {
 		return refreshPlan{}, errRefreshElevated
 	}
@@ -294,13 +299,17 @@ func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo) (
 	if len(wanted) == 0 {
 		return plan, nil
 	}
+	dest, err := open(ctx)
+	if err != nil {
+		return refreshPlan{}, err
+	}
 	f, err := d.fetcher()
 	if err != nil {
 		return refreshPlan{}, err
 	}
-	plan.f = f
+	plan.dest, plan.f = dest, f
 	for _, w := range wanted {
-		src, err := f.Locate(ctx, w, host)
+		src, err := f.Locate(ctx, w, host, dest.Held(w, d.now()))
 		p := planned{dataset: w, source: src, missed: err, address: src.URL, size: src.Size, stated: src.Stated && err == nil}
 		if !p.stated {
 			// The server did not say, so the most its file may hold is
@@ -322,12 +331,13 @@ func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo) (
 	return plan, nil
 }
 
-// fetch fetches chosen, datasets of the plan, into dest, telling progress each
-// step, and returns what came of each. Each is fetched from where the plan
-// found it, through every attempt, so what is fetched is what was named; one
-// the plan could not locate is located again first. A refresh that can make
-// no connection ends with store.ErrUnreachable.
-func (p refreshPlan) fetch(ctx context.Context, dest store.Store, chosen []planned, now time.Time, progress store.Progress) ([]store.Outcome, error) {
+// fetch fetches chosen, datasets of the plan, into its store, telling
+// progress each step, and returns what came of each. Each is fetched from
+// where the plan found it, through every attempt, so what is fetched is what
+// was named; one the plan could not locate is located again first, over the
+// copy held as its fetch begins. A refresh that can make no connection ends
+// with store.ErrUnreachable.
+func (p refreshPlan) fetch(ctx context.Context, chosen []planned, now time.Time, progress store.Progress) ([]store.Outcome, error) {
 	datasets := make([]dataset.Dataset, len(chosen))
 	found := make(map[string]*planned, len(chosen))
 	for i := range chosen {
@@ -337,16 +347,15 @@ func (p refreshPlan) fetch(ctx context.Context, dest store.Store, chosen []plann
 	from := func(ctx context.Context, d dataset.Dataset, before dataset.Held, scratch string, w dataset.Sink) (dataset.Place, error) {
 		c := found[d.ID()]
 		if c.missed != nil {
-			src, err := p.f.Locate(ctx, d, p.host)
+			src, err := p.f.Locate(ctx, d, p.host, before)
 			if err != nil {
 				return dataset.Place{}, err
 			}
 			c.source, c.missed = src, nil
 		}
-		c.source.Held = before
 		return dataset.Place{URL: c.source.URL, Standing: c.source.Standing, License: c.source.License, Attribution: c.source.Attribution}, p.f.Fetch(ctx, d, c.source, scratch, w)
 	}
-	return dest.Reporting(progress).Refresh(ctx, from, datasets, p.host, now)
+	return p.dest.Reporting(progress).Refresh(ctx, from, datasets, p.host, now)
 }
 
 // noNetwork is the end of a refresh that could make no connection, with the
