@@ -47,7 +47,8 @@ func TestPrivilegeRulesRestOnTheirProgram(t *testing.T) {
 		}
 		if slices.ContainsFunc(condition.RestsOn, func(on finding.RestsOn) bool {
 			owned := on.Kind == finding.RestPackage && on.Name != "" && on.File == path
-			return !owned && !(on.Kind == finding.RestProgram && on.Name == path)
+			unowned := on.Kind == finding.RestProgram && on.Name == path
+			return !owned && !unowned
 		}) {
 			t.Errorf("%s rests on %+v, want only what installs %s", condition.Key, condition.RestsOn, path)
 		}
