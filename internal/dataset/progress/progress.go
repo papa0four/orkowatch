@@ -53,10 +53,11 @@ type Report struct {
 
 // expected is how large a dataset's download is to be: its size as its
 // server states it, or the most a fetch may read when the server does not
-// say.
+// say, or none, where nothing is fetched for it.
 type expected struct {
 	size   int64
 	stated bool
+	none   bool
 }
 
 // running is the step under way: its dataset, step and attempt, when it
@@ -86,6 +87,20 @@ func (r *Report) Expect(id string, size int64, stated bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.expected[id] = expected{size: size, stated: stated}
+}
+
+// Nothing records that nothing is fetched for the dataset id, so its
+// download, which asks for nothing, is not shown unless it fails.
+func (r *Report) Nothing(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.expected[id] = expected{none: true}
+}
+
+// unshown reports whether step of the dataset id is not shown: the download
+// of one nothing is fetched for.
+func (r *Report) unshown(id string, step store.Step) bool {
+	return step == store.StepDownload && r.expected[id].none
 }
 
 // Start begins rewriting the line of the step under way, on a terminal. Stop
@@ -129,6 +144,9 @@ func (r *Report) Began(id string, step store.Step, attempt int) {
 	defer r.mu.Unlock()
 	at := r.now()
 	r.current = &running{id: id, step: step, attempt: attempt, began: at, last: at}
+	if r.unshown(id, step) {
+		return
+	}
 	if r.width != nil {
 		r.rewrite(r.current.text(at, r.expected[id]))
 		return
@@ -156,6 +174,9 @@ func (r *Report) Ended(id string, step store.Step, err error) {
 		current = &running{id: id, step: step, attempt: 1, began: r.now()}
 	}
 	r.current = nil
+	if err == nil && r.unshown(id, step) {
+		return
+	}
 	line := render.HostText(current.ending(r.now(), err))
 	if r.width == nil {
 		r.write(line + "\n")
@@ -172,7 +193,7 @@ func (r *Report) Ended(id string, step store.Step, err error) {
 func (r *Report) tick() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.current != nil && r.width != nil {
+	if r.current != nil && r.width != nil && !r.unshown(r.current.id, r.current.step) {
 		r.rewrite(r.current.text(r.now(), r.expected[r.current.id]))
 	}
 }

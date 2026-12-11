@@ -691,7 +691,7 @@ func TestDataRefreshStatesWhatItWillFetch(t *testing.T) {
 	origins.ahead = map[string]bool{"wanted": true}
 	origins.sizes["wanted"] = 0
 	out, err := run(d, "refresh")
-	if err != nil || !strings.HasPrefix(out, "wanted: nothing to fetch, the copy held is current\n") || strings.Contains(out, "not fetched") ||
+	if err != nil || !strings.HasPrefix(out, "wanted: nothing to fetch, the copy held is current\nwanted: checking\n") || strings.Contains(out, "download") ||
 		!fetchedOnly(origins.fetched, "wanted") || !holds(s.Root(), "wanted") {
 		t.Errorf("with nothing to fetch refresh printed %q, %v, and fetched %q", out, err, origins.fetched)
 	}
@@ -701,7 +701,7 @@ func TestDataRefreshStatesWhatItWillFetch(t *testing.T) {
 	}
 	origins.sizes["wanted"] = 5 << 20
 	for pages, want := range map[int]string{
-		1: "wanted: 5.0 MiB from https://data.example/wanted, allowed 10m0s",
+		1: "wanted: 5.0 MiB from https://data.example/wanted?page=0, allowed 10m0s",
 		3: "wanted: 3 requests, 5.0 MiB from https://data.example/wanted, allowed 10m0s",
 	} {
 		origins.pages = map[string]int{"wanted": pages}

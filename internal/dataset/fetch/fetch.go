@@ -316,6 +316,15 @@ func (s Source) Requests() int {
 // each page with a second address, asked when its own holds nothing.
 func (s Source) Further() int { return len(s.Otherwise) }
 
+// From is the address a fetch of the source asks: the one further page its
+// pages named, where they were read ahead and named one, and URL otherwise.
+func (s Source) From() string {
+	if len(s.Ahead) > 0 && len(s.Pages) == 1 {
+		return s.Pages[0]
+	}
+	return s.URL
+}
+
 // sumPattern is a SHA-256 written as an index must state one.
 var sumPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 

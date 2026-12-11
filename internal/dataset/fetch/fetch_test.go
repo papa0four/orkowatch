@@ -1350,7 +1350,7 @@ func TestFurtherPagesAreNamedByThePagesFetched(t *testing.T) {
 	})
 	d := o.titled(2)
 	src, err := o.client.Locate(context.Background(), d, nil, nil)
-	if err != nil || src.Then == nil || src.ThenMost != 4 || src.Requests() != 2 {
+	if err != nil || src.Then == nil || src.ThenMost != 4 || src.Requests() != 2 || src.From() != o.URL+"/list" {
 		t.Fatalf("located %+v, %v", src, err)
 	}
 	var got datasettest.Buffer
@@ -1390,8 +1390,8 @@ func TestFurtherPagesAreNamedOverTheCopyHeld(t *testing.T) {
 		return dataset.Further{Pages: []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}}, err
 	}}
 	src, err := o.client.Locate(context.Background(), d, nil, nil)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || src.From() != o.URL+"/list" {
+		t.Fatalf("located %+v, %v", src, err)
 	}
 	var got datasettest.Buffer
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one" {
@@ -2398,7 +2398,7 @@ func TestPagesReadAheadNameWhatIsFetched(t *testing.T) {
 	further := []string{o.URL + "/t/one", o.URL + "/t/two", o.URL + "/t/three"}
 	read := []Page{{URL: o.URL + "/p/1", Data: []byte("one two ")}, {URL: o.URL + "/p/2", Data: []byte("three ")}}
 	if err != nil || !slices.Equal(src.Pages, further) || !reflect.DeepEqual(src.Ahead, read) || src.Requests() != 3 || src.Further() != 0 ||
-		src.Then != nil || src.ThenMost != 0 || src.Stated || src.Size != datasettest.MaxBytes || src.URL != o.URL+"/list" {
+		src.Then != nil || src.ThenMost != 0 || src.Stated || src.Size != datasettest.MaxBytes || src.URL != o.URL+"/list" || src.From() != o.URL+"/list" {
 		t.Fatalf("located %+v, %v", src, err)
 	}
 	if want := []string{"/list", "/p/1", "/p/2"}; !slices.Equal(o.paths(), want) {
@@ -2447,7 +2447,7 @@ func TestPagesReadAheadStateWhatIsFetched(t *testing.T) {
 		return dataset.Further{Pages: []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}, Size: 2}, err
 	}}
 	src, err := o.client.Locate(context.Background(), d, nil, nil)
-	if err != nil || src.Requests() != 0 || len(src.Pages) != 0 || len(src.Ahead) != 1 || !src.Stated || src.Size != 0 {
+	if err != nil || src.Requests() != 0 || len(src.Pages) != 0 || len(src.Ahead) != 1 || !src.Stated || src.Size != 0 || src.From() != o.URL+"/list" {
 		t.Fatalf("with no copy held located %+v, %v", src, err)
 	}
 	before := len(o.received())
@@ -2457,7 +2457,7 @@ func TestPagesReadAheadStateWhatIsFetched(t *testing.T) {
 		t.Fatalf("with nothing to fetch fetched %q in %+v, %v, after %d requests", got.String(), got.Parts(), err, len(o.received())-before)
 	}
 	src, err = o.client.Locate(context.Background(), d, nil, func(consume func(io.Reader) error) error { return consume(strings.NewReader("the copy held")) })
-	if err != nil || src.Requests() != 1 || !src.Stated || src.Size != 2 {
+	if err != nil || src.Requests() != 1 || !src.Stated || src.Size != 2 || src.From() != o.URL+"/t/x" || src.URL != o.URL+"/list" {
 		t.Fatalf("over a copy held located %+v, %v", src, err)
 	}
 	got = datasettest.Buffer{}

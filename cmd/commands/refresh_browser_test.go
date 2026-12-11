@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -425,5 +426,23 @@ func TestSavedRefreshGivesTheDatasetsTheReportsSystem(t *testing.T) {
 		if j.Hostname != "taken" || j.Repositories == nil || j.Repositories.NotRead != "the report's" || j.Support == nil || j.Support.NotStated == "as saved" {
 			t.Errorf("read %d judged %s with repositories %+v and support %+v", i+1, j.Hostname, j.Repositories, j.Support)
 		}
+	}
+}
+
+// Where nothing is fetched for a dataset, the plan's line says so, and the
+// fetch shows no download of it, since it asks for nothing.
+func TestLiveRefreshWithNothingToFetch(t *testing.T) {
+	l, _, origins := browsing(t, unmatched())
+	origins.ahead = map[string]bool{"records": true}
+	lines, err := l.Plan(context.Background())
+	if err != nil || len(lines) != 1 || lines[0] != "records: nothing to fetch, the copy held is current" {
+		t.Fatalf("plan %q, %v", lines, err)
+	}
+	var progress []string
+	if _, err := l.Fetch(context.Background(), func(line string) { progress = append(progress, line) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(progress) == 0 || slices.ContainsFunc(progress, func(line string) bool { return strings.Contains(line, "download") }) {
+		t.Errorf("the progress is %q, want steps and no download", progress)
 	}
 }

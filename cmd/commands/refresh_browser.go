@@ -85,7 +85,7 @@ func (r *browserRefresh) Plan(ctx context.Context) ([]string, error) {
 func (r *browserRefresh) Fetch(ctx context.Context, line func(string)) (tui.Report, error) {
 	report := progress.New(lineWriter(line), render.StdoutWidth, r.data.now)
 	for _, p := range r.plan.datasets {
-		report.Expect(p.dataset.ID(), p.size, p.stated)
+		p.expect(report)
 	}
 	report.Start()
 	outcomes, err := r.plan.fetch(ctx, r.plan.datasets, r.data.now(), report)

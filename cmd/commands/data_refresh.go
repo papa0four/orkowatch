@@ -189,7 +189,7 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 
 // planned is a dataset a refresh would fetch and what its download is to be:
 // where its data was found, given the copy held, or why it was not; the
-// address the download is named by; its size, as its origin states it or,
+// address the download is named by, the one it asks where that is one; its size, as its origin states it or,
 // when the origin states none, the most a fetch may read; and the time the
 // download is allowed.
 // shares names the dataset planned before it whose download it reads, when
@@ -257,10 +257,24 @@ func (p planned) brief() string { return p.line("") }
 // fetched from, or that nothing is fetched, where the source was located
 // over the copy held and names nothing to ask for.
 func (p planned) line(from string) string {
-	if p.source.Requests() == 0 {
+	if p.nothing() {
 		return p.dataset.ID() + ": nothing to fetch, the copy held is current"
 	}
 	return fmt.Sprintf("%s: %s%s, allowed %s%s", p.dataset.ID(), p.described(), from, p.allowed, p.shared())
+}
+
+// nothing reports whether nothing is fetched for the dataset: its source was
+// located over the copy held and names nothing to ask for.
+func (p planned) nothing() bool { return p.source.Requests() == 0 }
+
+// expect tells report how large the download is to be, or that there is
+// none.
+func (p planned) expect(report *progress.Report) {
+	if p.nothing() {
+		report.Nothing(p.dataset.ID())
+		return
+	}
+	report.Expect(p.dataset.ID(), p.size, p.stated)
 }
 
 // shared is what a download's line says of the dataset whose download it
@@ -314,7 +328,7 @@ func (d *dataCmd) planRefresh(ctx context.Context, host *osfingerprint.OSInfo, o
 	plan.dest, plan.f = dest, f
 	for _, w := range wanted {
 		src, err := f.Locate(ctx, w, host, dest.Held(w, d.now()))
-		p := planned{dataset: w, source: src, missed: err, address: src.URL, size: src.Size, stated: src.Stated && err == nil}
+		p := planned{dataset: w, source: src, missed: err, address: src.From(), size: src.Size, stated: src.Stated && err == nil}
 		if !p.stated {
 			// The server did not say, so the most its file may hold is
 			// what a fetch could read: what its place may serve.
@@ -408,7 +422,7 @@ func (d *dataCmd) choose(out, prompt io.Writer, wanted []planned, yes bool, repo
 			// it is fetched, and asked about, as its own.
 			w.shares = ""
 		}
-		report.Expect(w.dataset.ID(), w.size, w.stated)
+		w.expect(report)
 		ew.Printf("%s\n", render.HostText(w.String()))
 
 		switch {
