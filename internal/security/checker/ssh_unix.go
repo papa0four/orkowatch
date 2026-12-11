@@ -7,7 +7,6 @@ package checker
 import (
 	"context"
 
-	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -41,11 +40,7 @@ func NewSSHChecker(osCtx registry.OSContext, listeners ListenersFunc) *UnixSSHCh
 func (s *UnixSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
 	platform := sshdPlatformFor(s.osCtx)
-	if program, err := hostcmd.Find(sshdSubject); err == nil {
-		for _, rule := range append(platform.directives(), ruleSSHDNoConfig) {
-			r.restsOnProgram(rule, program)
-		}
-	}
+	r.restsOnInstalled(sshdSubject, append(platform.directives(), ruleSSHDNoConfig)...)
 	checkSSHDConfig(ctx, r, sshdConfigPath, platform, s.listeners(ctx))
 	return r.finish(ctx)
 }

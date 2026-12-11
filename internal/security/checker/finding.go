@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -126,6 +127,19 @@ func (r *report) inconclusive(result finding.Result, reason string, keys ...regi
 // does not declare does. The empty key is ignored, as pass ignores it.
 func (r *report) restsOnProgram(key registry.FindingKey, path string) {
 	r.restsOn(key, finding.RestsOn{Kind: finding.RestProgram, Name: path})
+}
+
+// restsOnInstalled records that each of rules rests on program, where the
+// host has it: a rule whose program is not installed has nothing of it for
+// a vulnerability to be in.
+func (r *report) restsOnInstalled(program string, rules ...registry.FindingKey) {
+	path, err := hostcmd.Find(program)
+	if err != nil {
+		return
+	}
+	for _, rule := range rules {
+		r.restsOnProgram(rule, path)
+	}
 }
 
 // restsOnComponent records that the rule's control rests on the registry's

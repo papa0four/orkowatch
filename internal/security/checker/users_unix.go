@@ -196,6 +196,9 @@ func (u *UnixUserChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(u.checkIdentity)
 
 	u.checkDirectoryClients(ctx, r)
+	for program, rules := range privilegePrograms {
+		r.restsOnInstalled(program, rules...)
+	}
 
 	host, err := readHostAccounts(ctx)
 	if err != nil {

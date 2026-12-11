@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 const (
@@ -28,6 +29,10 @@ const (
 // privilegeRules are the rules on administrative access the Linux reader
 // judges.
 var privilegeRules = sudoRules
+
+// privilegePrograms are the programs that enforce those rules, which each
+// rests on.
+var privilegePrograms = map[string][]registry.FindingKey{"sudo": sudoRules}
 
 // platformRules are the rules of platformRuleSet Linux defines.
 var platformRules = platformRuleSet{rootUnlocked: ruleRootUnlocked}
