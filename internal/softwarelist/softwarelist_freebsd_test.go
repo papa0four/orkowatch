@@ -6,6 +6,8 @@ package softwarelist
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -48,5 +50,40 @@ func TestInventoryOfThisHost(t *testing.T) {
 		if e.Name == "" || e.Version == "" || e.Source == "" || e.Manager != ManagerPkg {
 			t.Errorf("%+v lacks a name, a version, an origin or its package manager", e)
 		}
+	}
+}
+
+// pkg installs its own program, which Owners names as the inventory reads
+// it, whether asked for by its path or by a link to it; a file no package
+// installs and a path that names no file have no owner.
+func TestOwnersOnThisHost(t *testing.T) {
+	const program = "/usr/local/sbin/pkg"
+	if _, err := os.Stat(program); err != nil {
+		t.Skipf("pkg is not installed on this host: %v", err)
+	}
+	dir := t.TempDir()
+	unowned := filepath.Join(dir, "unowned")
+	if err := os.WriteFile(unowned, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	absent := filepath.Join(dir, "absent")
+	link := filepath.Join(dir, "pkg")
+	if err := os.Symlink(program, link); err != nil {
+		t.Fatal(err)
+	}
+	owners, err := Owners(context.Background(), program, link, unowned, absent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, asked := range []string{program, link} {
+		if len(owners[asked]) != 1 {
+			t.Fatalf("%s is installed by %+v, want pkg alone", asked, owners[asked])
+		}
+		if e := owners[asked][0]; e.Name != "pkg" || e.Version == "" || e.Source == "" || e.Manager != ManagerPkg {
+			t.Errorf("%s is installed by %+v, want pkg with its version and origin", asked, e)
+		}
+	}
+	if len(owners[unowned]) != 0 || len(owners[absent]) != 0 {
+		t.Errorf("a file no package installs has %+v and a path that names no file %+v, want none", owners[unowned], owners[absent])
 	}
 }
