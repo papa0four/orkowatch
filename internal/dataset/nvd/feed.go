@@ -27,7 +27,8 @@ const (
 	feedSuffix = ".json.gz"
 
 	// modifiedFeed is the feed of the CVEs NVD lately published or changed:
-	// 13,376 on 2026-12-10, changed since 2026-12-01.
+	// 12,585 on 2026-12-10, the oldest change 8 days and 9 hours before the
+	// feed was written.
 	modifiedFeed = feedPrefix + "modified" + feedSuffix
 
 	// firstYear is the first year with a feed, which also holds the CVEs
@@ -37,10 +38,6 @@ const (
 	// feedFormat and feedVersion are what a feed states of its form.
 	feedFormat  = "NVD_CVE"
 	feedVersion = "2.0"
-
-	// writtenLayout is how the time a feed was written is kept, as NVD
-	// writes it to the second. NVD states no zone of it.
-	writtenLayout = "2006-01-02T15:04:05"
 
 	// metaSuffix ends the address of a feed's META file, which NVD asks to
 	// be consulted before the feed is fetched, and modifiedMeta is that of
@@ -113,100 +110,116 @@ func readMetas(r io.Reader) ([]meta, error) {
 	return metas, nil
 }
 
-// listFeeds reads the modified feed, compressed, for the yearly feeds: one
-// for each year from firstYear to the year the newest of its CVEs was
-// published in, since nothing NVD serves lists them. A feed that holds no
-// CVE is refused.
-func listFeeds(r io.Reader, _ *url.URL) ([]string, error) {
-	feed, err := dataset.OpenGzipped(r, maxModifiedExpanded, "NVD's feed of modified CVEs")
+// listMetas reads the modified feed's META file for the META files a
+// refresh reads: it, and that of the year it was written in, the newest NVD
+// may have a feed of, since nothing NVD serves lists its feeds.
+func listMetas(r io.Reader, _ *url.URL) ([]string, error) {
+	metas, err := readMetas(r)
 	if err != nil {
-		return nil, fmt.Errorf("not a feed of NVD's: %w", err)
-	}
-	var newest time.Time
-	if _, err := readFeed(feed, func(c CVE) error {
-		published, _, err := c.Times()
-		if err != nil {
-			return fmt.Errorf("%s: %w", dataset.Printable(c.ID), err)
-		}
-		newest = dataset.Later(newest, published)
-		return nil
-	}); err != nil {
-		return nil, feed.Err(err)
-	}
-	if err := feed.End(); err != nil {
 		return nil, err
 	}
-	if newest.Year() < firstYear {
-		return nil, errors.New("NVD's feed of modified CVEs holds no CVE published since its first yearly feed")
+	return []string{modifiedMeta, yearMeta(metas[0].written.Year())}, nil
+}
+
+// listFeeds reads the META files a refresh fetched for the feeds it
+// fetches: every yearly feed, and then the modified feed.
+func listFeeds(fetched io.Reader, _ dataset.Held, _ *url.URL) ([]string, error) {
+	metas, err := readMetas(fetched)
+	if err != nil {
+		return nil, err
 	}
+	newest, err := newestYear(metas)
+	if err != nil {
+		return nil, err
+	}
+	return wholeFeeds(newest), nil
+}
+
+// newestYear is the newest year NVD has a feed of, read from the META files
+// a refresh fetched, the modified feed's and then the newest year's: the
+// year the modified feed was written in, or the one before where the second
+// file is the first again, fetched where NVD has not written that year's.
+// Any other number of files, and a year before the first feed, are refused.
+func newestYear(metas []meta) (int, error) {
+	if len(metas) != metaPages {
+		return 0, fmt.Errorf("%d META files were fetched, where a refresh reads %d", len(metas), metaPages)
+	}
+	newest := metas[0].written.Year()
+	if metas[1].sha256 == metas[0].sha256 {
+		newest--
+	}
+	if newest < firstYear {
+		return 0, fmt.Errorf("NVD's feed of modified CVEs is said to be written in %d, before its first yearly feed", metas[0].written.Year())
+	}
+	return newest, nil
+}
+
+// wholeFeeds are the feeds that hold every CVE: one for each year from
+// firstYear to newest, and then the modified feed.
+func wholeFeeds(newest int) []string {
 	var feeds []string
-	for year := firstYear; year <= newest.Year(); year++ {
+	for year := firstYear; year <= newest; year++ {
 		feeds = append(feeds, yearFeed(year))
 	}
-	return feeds, nil
+	return append(feeds, modifiedFeed)
 }
 
 // readFeed reads a feed, expanded, and gives each of its CVEs to each as it
-// is read, so no feed is held whole. It returns when NVD wrote the feed. A
-// feed in another form, one that does not hold the CVEs it counts, and text
-// after it are refused. An error each returns is returned as it is.
-func readFeed(r io.Reader, each func(CVE) error) (written time.Time, err error) {
+// is read, so no feed is held whole. A feed in another form, one that does
+// not hold the CVEs it counts, and text after it are refused. An error each
+// returns is returned as it is.
+func readFeed(r io.Reader, each func(CVE) error) error {
 	dec := json.NewDecoder(r)
 	if err := delim(dec, '{'); err != nil {
-		return time.Time{}, fmt.Errorf("not a feed of NVD's: %w", err)
+		return fmt.Errorf("not a feed of NVD's: %w", err)
 	}
 	var (
-		format, version, stamp string
-		total                  *int
-		read                   = -1
+		format, version string
+		total           *int
+		read            = -1
 	)
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
-			return time.Time{}, fmt.Errorf("not a feed of NVD's: %w", err)
+			return fmt.Errorf("not a feed of NVD's: %w", err)
 		}
 		switch key {
 		case "format":
 			err = dec.Decode(&format)
 		case "version":
 			err = dec.Decode(&version)
-		case "timestamp":
-			err = dec.Decode(&stamp)
 		case "totalResults":
 			err = dec.Decode(&total)
 		case "vulnerabilities":
 			if read >= 0 {
-				return time.Time{}, errors.New("the feed lists its CVEs twice")
+				return errors.New("the feed lists its CVEs twice")
 			}
 			read, err = eachEntry(dec, each)
 			if err != nil {
-				return time.Time{}, err
+				return err
 			}
 		default:
 			var skipped json.RawMessage
 			err = dec.Decode(&skipped)
 		}
 		if err != nil {
-			return time.Time{}, fmt.Errorf("not a feed of NVD's: %w", err)
+			return fmt.Errorf("not a feed of NVD's: %w", err)
 		}
 	}
 	if err := delim(dec, '}'); err != nil {
-		return time.Time{}, fmt.Errorf("not a feed of NVD's: %w", err)
+		return fmt.Errorf("not a feed of NVD's: %w", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return time.Time{}, errors.New("text follows the feed")
+		return errors.New("text follows the feed")
 	}
 	switch {
 	case format != feedFormat || version != feedVersion:
-		return time.Time{}, fmt.Errorf("the feed is in form %q, version %q, where owatch reads %s %s",
+		return fmt.Errorf("the feed is in form %q, version %q, where owatch reads %s %s",
 			dataset.Printable(format), dataset.Printable(version), feedFormat, feedVersion)
 	case total == nil || read != *total:
-		return time.Time{}, fmt.Errorf("the feed holds %d CVEs, which is not the count it states", max(read, 0))
+		return fmt.Errorf("the feed holds %d CVEs, which is not the count it states", max(read, 0))
 	}
-	if written, err = time.Parse(timeLayout, stamp); err != nil {
-		return time.Time{}, fmt.Errorf("the feed states that it was written at %q, which is not a time", dataset.Printable(stamp))
-	}
-	return written, nil
+	return nil
 }
 
 // eachEntry reads a feed's array of CVEs one at a time, giving them to each

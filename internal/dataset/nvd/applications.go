@@ -5,14 +5,16 @@ package nvd
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
-	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -23,15 +25,18 @@ import (
 const (
 	applicationsID = "nvd-applications"
 
-	// maxModified and maxModifiedExpanded bound the modified feed, 5.7 MB
-	// and 74 MB expanded on 2026-12-10; maxFeeds the yearly feeds, 25;
-	// maxFetched what they may hold together, 250 MB; maxFeedExpanded what
-	// one may expand to, 602 MB the largest; and maxKept and maxExpanded
-	// what is kept, compressed and expanded, 45 MB and 252 MB as measured
-	// before the dataset was written.
-	maxModified         = 64 << 20
+	// maxMeta bounds a META file, 164 bytes on 2026-12-10; metaPages is how
+	// many a refresh reads, the modified feed's and the newest year's;
+	// feedsPerMeta the feeds it may fetch for each, 26 in all then;
+	// maxModifiedExpanded what the modified feed may expand to, 70 MB then;
+	// maxFetched what the feeds may hold together, 250 MB; maxFeedExpanded
+	// what one may expand to, 652 MB the largest; and maxKept and
+	// maxExpanded what is kept, compressed and expanded, 45 MB and 252 MB as
+	// measured before the dataset was written.
+	maxMeta             = 4 << 10
+	metaPages           = 2
+	feedsPerMeta        = 32
 	maxModifiedExpanded = 512 << 20
-	maxFeeds            = 64
 	maxFetched          = 1 << 30
 	maxFeedExpanded     = 2 << 30
 	maxKept             = 256 << 20
@@ -39,7 +44,13 @@ const (
 
 	// keptFormat is the form Keep keeps the data in. Data kept in another
 	// is refused until it is refreshed.
-	keptFormat = 1
+	keptFormat = 2
+
+	// whyUnnamed and whyUnstated are why a CVE is left out: its
+	// configurations name no application, or it has no configuration and no
+	// product its source states that can be kept.
+	whyUnnamed  = "unnamed"
+	whyUnstated = "unstated"
 
 	// applicationHosts is the hosts the dataset is for, as a refusal names
 	// them.
@@ -70,16 +81,28 @@ type (
 	// or macOS host, whose applications no distribution tracks.
 	Applications struct{}
 
-	// header opens what is kept: its form.
+	// header opens what is kept: its form, and the modified feed it is
+	// current to.
 	header struct {
-		Format int `json:"format"`
+		Format int   `json:"format"`
+		Feed   stamp `json:"feed"`
+	}
+
+	// stamp is a feed as its META file states it: when NVD wrote it, with
+	// NVD's offset, and the SHA-256 of it expanded.
+	stamp struct {
+		Written string `json:"written"`
+		SHA256  string `json:"sha256"`
 	}
 
 	// kept is a CVE as owatch keeps it: when it was published and last
 	// changed, its CVSS version 3 vector where NVD gives one, NVD's
 	// description, and what it affects: the applications NVD's
 	// configurations of it mark vulnerable, or, where NVD states no
-	// configuration, what the CVE's own source states.
+	// configuration, what the CVE's own source states. It carries what it
+	// adds to the counts that the rest of it does not show: that it is as
+	// the modified feed gave it, that its description could not be kept, and
+	// how many products its source states were left out.
 	kept struct {
 		ID           string          `json:"id"`
 		Published    string          `json:"published"`
@@ -88,6 +111,25 @@ type (
 		Description  vulnrecord.Text `json:"description,omitzero"`
 		Applications []application   `json:"applications,omitempty"`
 		Stated       []statement     `json:"stated,omitempty"`
+		AsModified   bool            `json:"as_modified,omitempty"`
+		Undescribed  bool            `json:"undescribed,omitempty"`
+		LeftStated   int             `json:"left_stated,omitempty"`
+	}
+
+	// leftOut is a CVE that is not kept: when it last changed, why it is
+	// left out, and how many products its source states were left out with
+	// it. It is recorded so the counts stay those of every CVE NVD gives when
+	// one changes.
+	leftOut struct {
+		ID         string `json:"id"`
+		Modified   string `json:"modified"`
+		Why        string `json:"why"`
+		LeftStated int    `json:"left_stated,omitempty"`
+	}
+
+	// leaving is the line of a CVE left out.
+	leaving struct {
+		Left leftOut `json:"left"`
 	}
 
 	// application is an application NVD marks vulnerable, by the vendor and
@@ -133,12 +175,12 @@ type (
 		Type    string `json:"type,omitempty"`
 	}
 
-	// counts closes what is kept: how many CVEs precede it, how many of
-	// them by what their source states and how many as the modified feed
-	// gives them, how many were left out for naming no application or
-	// stating nothing that can be kept, how many products a source states
-	// were left out, how many CVEs are kept without a description, and when
-	// the newest feed was written.
+	// counts closes what is kept: how many CVEs are kept, how many of them
+	// by what their source states and how many as the modified feed gives
+	// them, how many were left out for naming no application or stating
+	// nothing that can be kept, how many products a source states were left
+	// out, and how many CVEs are kept without a description. Each is the
+	// count of the lines before it.
 	counts struct {
 		Records     int                 `json:"records"`
 		BySource    int                 `json:"by_source"`
@@ -147,7 +189,6 @@ type (
 		Unstated    int                 `json:"unstated"`
 		LeftStated  int                 `json:"left_stated"`
 		Undescribed dataset.Undescribed `json:"undescribed,omitempty"`
-		Written     string              `json:"written"`
 	}
 
 	// closing is the last line of what is kept.
@@ -155,11 +196,12 @@ type (
 		End counts `json:"end"`
 	}
 
-	// line is a line of what is kept after its header: a CVE, or the
-	// counts that close it.
+	// line is a line of what is kept after its header: a CVE, a CVE left
+	// out, or the counts that close it.
 	line struct {
 		kept
-		End *counts `json:"end"`
+		Left *leftOut `json:"left"`
+		End  *counts  `json:"end"`
 	}
 )
 
@@ -180,77 +222,72 @@ func (Applications) MaxBytes() int64 { return maxKept }
 // FetchMaxBytes is the most the feeds may hold together.
 func (Applications) FetchMaxBytes() int64 { return maxFetched }
 
-// Origin is NVD's modified feed, which names the yearly feeds that are
-// fetched as its pages, and is itself fetched after them and as the second
-// address of the newest year's, the one feed NVD may not have written yet.
-// It is the same for every host the dataset applies to.
+// Origin is the META file of NVD's modified feed, which NVD asks to be
+// consulted before a feed is fetched. Its pages are that file and the META
+// file of the year it was written in, whose second address is the first's,
+// since NVD may not have written that year's feed yet; the feeds are named
+// from the two. It is the same for every host the dataset applies to.
 func (Applications) Origin(*osfingerprint.OSInfo) dataset.Origin {
-	var newest string
-	list := func(r io.Reader, at *url.URL) ([]string, error) {
-		years, err := listFeeds(r, at)
-		if err != nil {
-			return nil, err
-		}
-		newest = years[len(years)-1]
-		return append(years, modifiedFeed), nil
-	}
-	otherwise := func(feed string) string {
-		if feed != newest {
+	otherwise := func(page string) string {
+		if page == modifiedMeta {
 			return ""
 		}
-		return modifiedFeed
+		return modifiedMeta
 	}
 	return dataset.Origin{
-		URL:         modifiedFeed,
-		Pages:       &dataset.Pages{MaxBytes: maxModified, MaxPages: maxFeeds, List: list, Otherwise: otherwise},
+		URL: modifiedMeta,
+		Pages: &dataset.Pages{MaxBytes: maxMeta, MaxPages: metaPages, List: listMetas, Otherwise: otherwise,
+			Then: &dataset.Then{PerPage: feedsPerMeta, List: listFeeds}},
 		License:     License,
 		Attribution: Attribution,
 	}
 }
 
-// Keep reads the modified feed, the last part, and then each yearly feed as
-// a stream, from firstYear in order, and writes each CVE of an application
-// as owatch keeps it, compressed with gzip, as it is read. A CVE the
-// modified feed gives as changed since its year's feed was written is kept
-// as the modified feed gives it, whole, and one no yearly feed holds yet is
-// kept after them: the same identifier is the one thing that makes two
-// records one CVE. The newest year's part may be the modified feed, fetched
-// where NVD has not written that year's feed. A rejected CVE is passed over.
-// A part from anywhere else, a CVE in two yearly feeds or twice in one feed,
-// and feeds that leave no CVE are refused.
+// Keep reads the two META files, then the modified feed, the last part, and
+// then each yearly feed as a stream, from firstYear in order, and writes each
+// CVE of an application as owatch keeps it, and each left out as one left
+// out, compressed with gzip, as it is read. A CVE the modified feed gives as
+// changed since its year's feed was written is kept as the modified feed
+// gives it, whole, and one no yearly feed holds yet is kept after them: the
+// same identifier is the one thing that makes two records one CVE. A rejected
+// CVE is passed over. Parts that are not the feeds the META files name, a
+// modified feed that is not the one its META file states, a CVE in two yearly
+// feeds or twice in one feed, and feeds that leave no CVE are refused.
 func (d Applications) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, w io.Writer) error {
-	last := len(fetched.Parts) - 1
 	switch {
 	case !d.AppliesTo(host):
 		return errors.New(applicationHosts)
-	case fetched.From.URL != modifiedFeed:
+	case fetched.From.URL != modifiedMeta:
 		return fmt.Errorf("the data came from %s, which is not NVD's feeds", dataset.Printable(fetched.From.URL))
-	case last < 1 || fetched.Parts[last].URL != modifiedFeed:
-		return errors.New("the data does not end with NVD's feed of modified CVEs after its yearly feeds")
+	case len(fetched.Parts) < metaPages || fetched.Parts[0].URL != modifiedMeta:
+		return errors.New("the data does not open with the META file of NVD's feed of modified CVEs and that of its newest year")
 	}
-	out, err := dataset.BeginKept(w, header{Format: keptFormat})
+	section := func(part dataset.Part) io.Reader { return io.NewSectionReader(fetched.Data, part.Offset, part.Size) }
+	metas, err := readMetas(io.MultiReader(section(fetched.Parts[0]), section(fetched.Parts[1])))
+	if err != nil {
+		return err
+	}
+	newest, err := newestYear(metas)
+	if err != nil {
+		return err
+	}
+	feeds := fetched.Parts[metaPages:]
+	if !slices.EqualFunc(feeds, wholeFeeds(newest), func(part dataset.Part, feed string) bool { return part.URL == feed }) {
+		return fmt.Errorf("the feeds fetched are not NVD's yearly feeds from %d to %d and then its feed of modified CVEs", firstYear, newest)
+	}
+	out, err := dataset.BeginKept(w, header{Format: keptFormat, Feed: metas[0].stamp()})
 	if err != nil {
 		return err
 	}
 	k := keeping{out: out, changed: map[string]change{}, seen: map[string]bool{}}
-	section := func(part dataset.Part) io.Reader { return io.NewSectionReader(fetched.Data, part.Offset, part.Size) }
-	newest, err := k.modified(section(fetched.Parts[last]))
-	if err != nil {
+	last := len(feeds) - 1
+	if err := k.modified(section(feeds[last]), metas[0].sha256); err != nil {
 		return err
 	}
-	for i, part := range fetched.Parts[:last] {
-		year := firstYear + i
-		if part.URL == modifiedFeed && i == last-1 {
-			continue
-		}
-		if part.URL != yearFeed(year) {
-			return fmt.Errorf("part %d came from %s, which is not NVD's feed of %d", i+1, dataset.Printable(part.URL), year)
-		}
-		written, err := k.year(section(part), year)
-		if err != nil {
+	for i, part := range feeds[:last] {
+		if err := k.year(section(part), firstYear+i); err != nil {
 			return err
 		}
-		newest = dataset.Later(newest, written)
 	}
 	for _, id := range slices.Sorted(maps.Keys(k.changed)) {
 		if err := k.write(k.changed[id].cve, true); err != nil {
@@ -260,7 +297,6 @@ func (d Applications) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, 
 	if k.end.Records == 0 {
 		return errors.New("NVD's feeds hold no CVE of an application")
 	}
-	k.end.Written = newest.Format(writtenLayout)
 	if err := out.Add(closing{End: k.end}); err != nil {
 		return err
 	}
@@ -284,10 +320,11 @@ type change struct {
 }
 
 // modified reads the modified feed, compressed, and holds each of its CVEs.
-// It returns when NVD wrote the feed.
-func (k *keeping) modified(r io.Reader) (time.Time, error) {
+// A feed that does not expand to what has the SHA-256 sum, which its META
+// file states, is refused.
+func (k *keeping) modified(r io.Reader, sum string) error {
 	const what = "NVD's feed of modified CVEs"
-	return readCompressed(r, maxModifiedExpanded, what, func(c CVE) error {
+	return readCompressed(r, maxModifiedExpanded, what, sum, func(c CVE) error {
 		if _, held := k.changed[c.ID]; held {
 			return fmt.Errorf("%s is in the feed twice", c.ID)
 		}
@@ -300,11 +337,11 @@ func (k *keeping) modified(r io.Reader) (time.Time, error) {
 	})
 }
 
-// year reads the feed of year, compressed, and writes each CVE of it that is
-// kept: as the modified feed gives it, where that is the later, and as the
-// yearly feed does otherwise. It returns when NVD wrote the feed.
-func (k *keeping) year(r io.Reader, year int) (time.Time, error) {
-	return readCompressed(r, maxFeedExpanded, "NVD's feed of "+strconv.Itoa(year), func(c CVE) error {
+// year reads the feed of year, compressed, and writes each CVE of it: as the
+// modified feed gives it, where that is the later, and as the yearly feed
+// does otherwise.
+func (k *keeping) year(r io.Reader, year int) error {
+	return readCompressed(r, maxFeedExpanded, "NVD's feed of "+strconv.Itoa(year), "", func(c CVE) error {
 		if k.seen[c.ID] {
 			return fmt.Errorf("%s is in two feeds", c.ID)
 		}
@@ -325,78 +362,112 @@ func (k *keeping) year(r io.Reader, year int) (time.Time, error) {
 	})
 }
 
-// write writes c where it is kept, counting it as the modified feed's when
-// it is.
+// write writes the line c is, kept or left out, and counts it, a kept one
+// as the modified feed's when it is.
 func (k *keeping) write(c CVE, modified bool) error {
-	record, ok, err := k.end.keep(c)
+	l, err := lineOf(c)
 	if err != nil {
 		return fmt.Errorf("%s: %w", c.ID, err)
 	}
-	if !ok {
-		return nil
+	switch {
+	case l.Left != nil:
+		k.end.add(l)
+		return k.out.Add(leaving{Left: *l.Left})
+	case l.ID != "":
+		l.AsModified = modified
+		k.end.add(l)
+		return k.out.Add(l.kept)
 	}
-	if modified {
-		k.end.Modified++
+	return nil
+}
+
+// add counts l, a CVE kept or left out.
+func (n *counts) add(l line) {
+	if l.Left != nil {
+		switch l.Left.Why {
+		case whyUnnamed:
+			n.Unnamed++
+		case whyUnstated:
+			n.Unstated++
+		}
+		n.LeftStated += l.Left.LeftStated
+		return
 	}
-	return k.out.Add(record)
+	n.Records++
+	n.LeftStated += l.LeftStated
+	if len(l.Stated) > 0 {
+		n.BySource++
+	}
+	if l.AsModified {
+		n.Modified++
+	}
+	if l.Undescribed {
+		n.Undescribed++
+	}
 }
 
 // readCompressed reads a feed compressed as one gzip member that may expand
 // to limit bytes, named what in a refusal, and gives each of its CVEs to
-// each. An identifier that is no CVE is refused. It returns when NVD wrote
-// the feed.
-func readCompressed(r io.Reader, limit int64, what string, each func(CVE) error) (time.Time, error) {
+// each. An identifier that is no CVE is refused, and so, where sum is not
+// empty, is a feed that does not expand to what has that SHA-256.
+func readCompressed(r io.Reader, limit int64, what, sum string, each func(CVE) error) error {
 	feed, err := dataset.OpenGzipped(r, limit, what)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%s: %w", what, err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
-	written, err := readFeed(feed, func(c CVE) error {
+	expanded, hash := io.Reader(feed), sha256.New()
+	if sum != "" {
+		expanded = io.TeeReader(feed, hash)
+	}
+	if err := readFeed(expanded, func(c CVE) error {
 		if !dataset.ValidCVE(c.ID) {
 			return fmt.Errorf("%s is not a CVE", dataset.Printable(c.ID))
 		}
 		return each(c)
-	})
-	if err != nil {
-		return time.Time{}, fmt.Errorf("%s: %w", what, feed.Err(err))
+	}); err != nil {
+		return fmt.Errorf("%s: %w", what, feed.Err(err))
 	}
-	return written, feed.End()
+	if err := feed.End(); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(hash.Sum(nil)); sum != "" && got != sum {
+		return fmt.Errorf("%s is not the feed its META file states: its SHA-256 is %s, where the file states %s; NVD may have written the feed between the two, which another refresh settles", what, got, sum)
+	}
+	return nil
 }
 
-// keep is c as it is kept, counted in n, and whether it is kept: one that
-// is rejected, whose configurations name no application, or that has no
-// configuration and no product its source states that can be kept, is not.
-func (n *counts) keep(c CVE) (kept, bool, error) {
+// lineOf is the line c is kept as: the CVE as it is kept, one left out,
+// whose configurations name no application or that has no configuration and
+// no product its source states that can be kept, or neither for one that is
+// rejected.
+func lineOf(c CVE) (line, error) {
 	if c.Status == rejected {
-		return kept{}, false, nil
+		return line{}, nil
 	}
 	published, modified, err := c.Times()
 	if err != nil {
-		return kept{}, false, err
+		return line{}, err
 	}
 	k := kept{ID: c.ID, Published: published.Format(time.RFC3339), Modified: modified.Format(time.RFC3339), Vector: c.Vector()}
 	if len(c.Configurations) > 0 {
 		if k.Applications, err = applicationsOf(c); err != nil {
-			return kept{}, false, err
+			return line{}, err
 		}
 		if len(k.Applications) == 0 {
-			n.Unnamed++
-			return kept{}, false, nil
+			return line{Left: &leftOut{ID: k.ID, Modified: k.Modified, Why: whyUnnamed}}, nil
 		}
 	} else {
-		var left int
-		k.Stated, left = statedOf(c)
-		n.LeftStated += left
+		k.Stated, k.LeftStated = statedOf(c)
 		if len(k.Stated) == 0 {
-			n.Unstated++
-			return kept{}, false, nil
+			return line{Left: &leftOut{ID: k.ID, Modified: k.Modified, Why: whyUnstated, LeftStated: k.LeftStated}}, nil
 		}
-		n.BySource++
 	}
-	if text, cut := n.Undescribed.Keep(c.Description()); text != "" {
+	var unkept dataset.Undescribed
+	if text, cut := unkept.Keep(c.Description()); text != "" {
 		k.Description = vulnrecord.Text{Text: text, Cut: cut, Address: Detail(c.ID)}
 	}
-	n.Records++
-	return k, true, nil
+	k.Undescribed = unkept > 0
+	return line{kept: k}, nil
 }
 
 // applicationsOf are the applications c's configurations mark vulnerable,
@@ -572,8 +643,13 @@ func (k kept) valid() (modified time.Time, err error) {
 	if err := errors.Join(optional("its vector", k.Vector), dataset.CheckReadAt("its description", k.Description, Detail(k.ID))); err != nil {
 		return time.Time{}, err
 	}
-	if (len(k.Applications) == 0) == (len(k.Stated) == 0) {
+	switch {
+	case (len(k.Applications) == 0) == (len(k.Stated) == 0):
 		return time.Time{}, errors.New("it does not state what it affects one way")
+	case k.Undescribed && k.Description.Text != "":
+		return time.Time{}, errors.New("it is said to be kept without its description and has one")
+	case k.LeftStated < 0 || k.LeftStated > 0 && len(k.Stated) == 0:
+		return time.Time{}, fmt.Errorf("it counts %d products left out of what its source states", k.LeftStated)
 	}
 	for _, a := range k.Applications {
 		if err := a.valid(); err != nil {
@@ -588,10 +664,47 @@ func (k kept) valid() (modified time.Time, err error) {
 	return modified, nil
 }
 
+// valid refuses a CVE left out whose identifier, time, or why it is left out
+// is not as Keep writes it, or that counts products left out where its
+// source could have stated none.
+func (l leftOut) valid() error {
+	if !dataset.ValidCVE(l.ID) {
+		return fmt.Errorf("%s is not a CVE", dataset.Printable(l.ID))
+	}
+	if _, err := time.Parse(time.RFC3339, l.Modified); err != nil {
+		return fmt.Errorf("its modified time %q is not a time", dataset.Printable(l.Modified))
+	}
+	switch {
+	case l.Why != whyUnnamed && l.Why != whyUnstated:
+		return fmt.Errorf("it is left out as %q, which is no reason Keep gives", dataset.Printable(l.Why))
+	case l.LeftStated < 0 || l.LeftStated > 0 && l.Why != whyUnstated:
+		return fmt.Errorf("it counts %d products left out of what its source states", l.LeftStated)
+	}
+	return nil
+}
+
+// stamp is m as what is kept states it.
+func (m meta) stamp() stamp {
+	return stamp{Written: m.written.Format(time.RFC3339), SHA256: m.sha256}
+}
+
+// valid refuses a stamp that is not as a META file is kept: a time with its
+// offset, and a SHA-256 in lower-case hexadecimal.
+func (s stamp) valid() error {
+	if _, err := time.Parse(time.RFC3339, s.Written); err != nil {
+		return fmt.Errorf("its feed is said to be written at %q, which is not a time with its offset", dataset.Printable(s.Written))
+	}
+	if sum, err := hex.DecodeString(s.SHA256); err != nil || len(sum) != sha256.Size || s.SHA256 != strings.ToLower(s.SHA256) {
+		return fmt.Errorf("its feed is said to have the SHA-256 %q, which is none in lower case", dataset.Printable(s.SHA256))
+	}
+	return nil
+}
+
 // Check reads what was kept whole and refuses it unless it is NVD's CVEs of
-// applications as Keep keeps them: its form, each CVE once, and the counts
-// that close it. The data's date is its newest change, and its version when
-// NVD wrote the newest feed it was kept from.
+// applications as Keep keeps them: its form, the feed it is current to, each
+// CVE once, kept or left out, and the counts that close it, which are those
+// of its lines. The data's date is its newest change, and its version when
+// NVD wrote the modified feed it is current to.
 func (d Applications) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
 	return d.read(data, host, func(kept) error { return nil })
 }
@@ -620,34 +733,35 @@ func (d Applications) read(data io.Reader, host *osfingerprint.OSInfo, each func
 	if head.Format != keptFormat {
 		return dataset.Facts{}, fmt.Errorf("the NVD data was kept in form %d, where this version of owatch reads %d", head.Format, keptFormat)
 	}
+	if err := head.Feed.valid(); err != nil {
+		return dataset.Facts{}, fmt.Errorf("not NVD's data kept: %w", err)
+	}
 
 	var newest time.Time
 	var read counts
-	closed := false
+	lines, closed := 0, false
 	named := map[string]bool{}
 	err = dataset.Lines(in, readLine, func(l readOf) error {
+		lines++
 		switch {
 		case closed:
 			return errors.New("text follows the counts that close the CVEs")
 		case l.unread != nil:
-			return fmt.Errorf("line %d after the header cannot be read: %w", read.Records+1, l.unread)
+			return fmt.Errorf("line %d after the header cannot be read: %w", lines, l.unread)
 		case l.End != nil:
-			if err := l.End.check(read); err != nil {
-				return err
-			}
-			read, closed = *l.End, true
-			return nil
+			closed = true
+			return l.End.check(read)
 		case l.invalid != nil:
-			return fmt.Errorf("%s: %w", dataset.Printable(l.ID), l.invalid)
-		case named[l.ID]:
-			return fmt.Errorf("%s is named twice", l.ID)
+			return fmt.Errorf("%s: %w", dataset.Printable(l.id()), l.invalid)
+		case named[l.id()]:
+			return fmt.Errorf("%s is named twice", l.id())
 		}
-		named[l.ID] = true
+		named[l.id()] = true
+		read.add(l.line)
+		if l.Left != nil {
+			return nil
+		}
 		newest = dataset.Later(newest, l.modified)
-		read.Records++
-		if len(l.Stated) > 0 {
-			read.BySource++
-		}
 		return each(l.kept)
 	})
 	switch {
@@ -659,12 +773,20 @@ func (d Applications) read(data io.Reader, host *osfingerprint.OSInfo, each func
 	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Date: newest, Version: "feeds written " + read.Written, Note: read.note()}, nil
+	return dataset.Facts{Date: newest, Version: "feed of modified CVEs written " + head.Feed.Written, Note: read.note()}, nil
+}
+
+// id is the identifier of the CVE l is of, kept or left out.
+func (l line) id() string {
+	if l.Left != nil {
+		return l.Left.ID
+	}
+	return l.ID
 }
 
 // readOf is a line of what is kept as a worker read it: the line, or why it
-// cannot be read, and for a CVE when it was last changed, or why it is not
-// as Keep keeps one. What a line is wrong by is told with its place among
+// cannot be read, and for a CVE when it was last changed, or why it or one
+// left out is not as Keep writes one. What a line is wrong by is told with its place among
 // the lines, which only their order gives.
 type readOf struct {
 	line
@@ -675,7 +797,14 @@ type readOf struct {
 // readLine reads and checks one line after the header.
 func readLine(raw []byte) (readOf, error) {
 	var l readOf
-	if l.unread = decodeLine(raw, &l.line); l.End == nil {
+	l.unread = decodeLine(raw, &l.line)
+	switch {
+	case l.unread != nil:
+	case l.ID != "" && (l.Left != nil || l.End != nil), l.Left != nil && l.End != nil:
+		l.unread = errors.New("it is more than one kind of line")
+	case l.Left != nil:
+		l.invalid = l.Left.valid()
+	case l.End == nil:
 		l.modified, l.invalid = l.valid()
 	}
 	return l, nil
@@ -695,20 +824,22 @@ func decodeLine(raw []byte, v any) error {
 	return nil
 }
 
-// check refuses counts that are not those of read, the CVEs before them, or
-// that count nothing, less than nothing, or no time the feeds were written.
+// check refuses counts that are not those of read, the lines before them,
+// or that count no CVE.
 func (n counts) check(read counts) error {
-	if _, err := time.Parse(writtenLayout, n.Written); err != nil {
-		return fmt.Errorf("the NVD data is said to be of feeds written at %q, which is not a time", dataset.Printable(n.Written))
-	}
 	switch {
-	case n.Records != read.Records || n.BySource != read.BySource:
-		return fmt.Errorf("the NVD data kept holds %d CVEs, %d of them by what their source states, where it counts %d and %d",
-			read.Records, read.BySource, n.Records, n.BySource)
-	case n.Records <= 0 || n.Modified < 0 || n.Modified > n.Records || n.Unnamed < 0 || n.Unstated < 0 || n.LeftStated < 0 || n.Undescribed < 0:
+	case n != read:
+		return fmt.Errorf("the NVD data kept counts %s, where its lines are %s", n.stated(), read.stated())
+	case n.Records <= 0:
 		return errors.New("the NVD data kept counts no CVE")
 	}
 	return nil
+}
+
+// stated is the counts as a refusal states them.
+func (n counts) stated() string {
+	return fmt.Sprintf("%d CVEs, %d by what their source states, %d as the modified feed gives them, and %d without a description, with %d and %d left out and %d products left out",
+		n.Records, n.BySource, n.Modified, n.Undescribed, n.Unnamed, n.Unstated, n.LeftStated)
 }
 
 // note is what the data is of, how many of its CVEs are kept by what their
