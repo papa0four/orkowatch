@@ -763,8 +763,12 @@ func (e scanEntry) unresolved() string {
 // scan left out. A category with entries fails and carries them as evidence.
 // One with none passes only when the traversal saw everything it was meant
 // to: after an incomplete scan, finding nothing is not the same as there
-// being nothing to find.
+// being nothing to find. The setuid rule rests on each file it found.
 func reportScan(r *report, scan fsScan, scanErr error) {
+	for _, entry := range scan.suid {
+		r.restsOnProgram(ruleSetID, entry.path)
+	}
+
 	var gaps []string
 	switch {
 	case scanErr != nil:
