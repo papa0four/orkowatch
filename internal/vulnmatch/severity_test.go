@@ -221,7 +221,7 @@ func TestWriteTextNamesTheScale(t *testing.T) {
 	if err := WriteText(&b, v); err != nil {
 		t.Fatal(err)
 	}
-	if want := "  CVSS 2.0 high CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2; named by A-1 (CVSS 2.0 high), B-1 (high)\n"; !strings.Contains(b.String(), want) {
+	if want := "  CVSS 2.0 high   CVE-2026-1           openssl 3.0.2-1, fixed in 3.0.2-2; named by A-1 (CVSS 2.0 high), B-1 (high)\n"; !strings.Contains(b.String(), want) {
 		t.Errorf("the text lacks %q:\n%s", want, b.String())
 	}
 }

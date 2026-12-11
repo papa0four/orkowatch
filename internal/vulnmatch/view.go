@@ -1189,7 +1189,7 @@ func writeFixAvailable(ew *render.ErrWriter, v View) {
 	ew.Printf("\nFix available:\n")
 	for _, l := range listed {
 		found := l.Vulnerability
-		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s%s", severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.FixText(), namedBy(found))))
+		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s%s%-20s %s %s, %s%s", severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.FixText(), namedBy(found))))
 		writeDescribed(ew, found)
 	}
 }
@@ -1358,8 +1358,8 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 			state = found.FixText()
 		}
 		state += namedBy(found)
-		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-11s %s%-20s %s %s, %s; added %s, ransomware use %s",
-			severityWord(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, found.KnownExploited.Added, found.KnownExploited.Ransomware)))
+		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s%s%-20s %s %s, %s; added %s, ransomware use %s",
+			severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, found.KnownExploited.Added, found.KnownExploited.Ransomware)))
 		writeDescribed(ew, found)
 	}
 	if catalog.Attribution != "" {
@@ -1408,11 +1408,17 @@ func predictionColumn(v View, found Vulnerability) string {
 	return fmt.Sprintf("%-12s ", word)
 }
 
-// severityWord is a severity as a line of the text report leads with it: the
-// source's label, or a dash where none is stated.
-func severityWord(s Severity) string {
-	if s.Label == "" {
-		return "-"
+// severityColumn is the severity column of a line of the text report, with
+// its trailing space: the severity as its scale words it, or a dash where
+// none is stated, as wide as the longest place a severity can have.
+func severityColumn(s Severity) string {
+	width := 0
+	for _, place := range Places() {
+		width = max(width, len(place.Place()))
 	}
-	return s.Word()
+	word := s.Word()
+	if word == "" {
+		word = "-"
+	}
+	return fmt.Sprintf("%-*s ", width, word)
 }
