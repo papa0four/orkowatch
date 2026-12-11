@@ -454,7 +454,7 @@ Every report that reads data fetched from the documents states instead: "Microso
 
 What owatch reads: Apple's security releases page, https://support.apple.com/en-us/100100, which `owatch data refresh` asks for on a macOS host, or for one named with `--for`, and the advisory of each release of macOS it links to, as CSAF at https://support.apple.com/content/dam/edam/applecare/images/en_US/otherassets/security/, or as its page at https://support.apple.com/en-us/ where Apple publishes no CSAF of it, at most four requests at a time. When the releases page answers that it is gone, `owatch data refresh` reads in its place the CVEs Apple assigned as the National Vulnerability Database lists them, at https://services.nvd.nist.gov/rest/json/cves/2.0, after one request for their count, at most four requests at a time and each starting six seconds after the one before, so no 30 seconds hold more than the five requests NVD allows without an API key. owatch keeps facts of each vulnerability, its CVE identifier, its dates, its CVSS vector where NVD gives one, and each release of macOS that fixes it, with its advisory's number, and what its source states of it: from Apple, the impact that release's advisory states, as `Impact:` on its page or the note titled `Impact` in its CSAF, each differing one once; from NVD, its description in English. Each is folded to one line and cut at a word past 1,024 bytes, and one that holds a character a terminal would act on is not kept. owatch does not carry Apple's data; its tests carry advisories and pages written for them in Apple's forms, and no copy of Apple's.
 
-No license states the terms of Apple's data.
+No license states the terms of Apple's data. Apple's support site links Apple's Website Terms of Use, https://www.apple.com/legal/internet-services/terms/site.html, read on 2026-12-11, which state that the site's content "is owned, controlled or licensed by or to Apple", and that information "purposely made available by Apple for downloading from the Site" may be used for a "personal, non-commercial informational purpose". owatch reads only what Apple publishes for download, on the host of the one who asks for it, and carries none of it.
 
 Every report that reads the data states owatch's own attribution of it: "Apple security releases, https://support.apple.com/en-us/100100".
 
@@ -470,7 +470,7 @@ Every report that reads data fetched from NVD states NVD's notice: "This product
 
 What owatch reads: OSV's records for Debian at https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip, which `owatch data refresh` fetches on a Debian host, or for one named with `--for`. OSV converts them from Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, and Debian's advisories, and owatch keeps the records of the host's release alone, as facts of each vulnerability.
 
-No license states the terms of OSV's records for Debian: OSV's list of its data sources, https://google.github.io/osv.dev/data/, names Debian's with no license.
+OSV's list of its data sources, https://google.github.io/osv.dev/data/, read on 2026-12-11, states the license of the advisories it converts: "Debian Security Advisories (CC-BY 4.0)". It names no license for the records it converts from Debian's security tracker, and the tracker's own page states none. The license is at https://creativecommons.org/licenses/by/4.0/. What owatch keeps of each record is the part stated above, not the record as OSV published it.
 
 Every report that reads the records states owatch's own attribution of them: "Vulnerability data from OSV, https://osv.dev, as converted from the distribution's own security data".
 
@@ -478,7 +478,7 @@ Every report that reads the records states owatch's own attribution of them: "Vu
 
 What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on an openSUSE Leap or Tumbleweed host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version, as facts of each vulnerability.
 
-No license states the terms of the records: none is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/, read on 2026-12-01.
+OSV's list of its data sources, https://google.github.io/osv.dev/data/, read on 2026-12-11, states the license of SUSE's records, linked to SUSE's directory of them: "SUSE / openSUSE (CC-BY 4.0)". None is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/. SUSE states the same license with the CSAF form of the same advisories, in each: "CSAF 2.0 data is provided by SUSE under the Creative Commons License 4.0 with Attribution (CC-BY-4.0)." The license is at https://creativecommons.org/licenses/by/4.0/. What owatch keeps of each record is the part stated above, not the record as SUSE published it.
 
 Every report that reads the records states owatch's own attribution of them: "Vulnerability data from SUSE, https://ftp.suse.com/pub/projects/security/osv/, its update advisories as OSV records".
 
@@ -486,6 +486,6 @@ Every report that reads the records states owatch's own attribution of them: "Vu
 
 What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on a SUSE Linux Enterprise Server host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version and the product it is published for, as facts of each vulnerability.
 
-No license states the terms of the records: none is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/, read on 2026-12-01.
+OSV's list of its data sources, https://google.github.io/osv.dev/data/, read on 2026-12-11, states the license of SUSE's records, linked to SUSE's directory of them: "SUSE / openSUSE (CC-BY 4.0)". None is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/. SUSE states the same license with the CSAF form of the same advisories, in each: "CSAF 2.0 data is provided by SUSE under the Creative Commons License 4.0 with Attribution (CC-BY-4.0)." The license is at https://creativecommons.org/licenses/by/4.0/. What owatch keeps of each record is the part stated above, not the record as SUSE published it.
 
 Every report that reads the records states owatch's own attribution of them: "Vulnerability data from SUSE, https://ftp.suse.com/pub/projects/security/osv/, its update advisories as OSV records".

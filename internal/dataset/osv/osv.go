@@ -115,8 +115,9 @@ const (
 // advisories, read from SUSE's own archive of them as OSV records, suseFeed,
 // since OSV's dumps of them lacked 13,647 of its 50,138 on 2026-12-01.
 // suseIndex is the file of the archive that lists its records and is not
-// one. suseLicense is the license stated with them, none, in the archive,
-// its records, or the directory that serves it, and suseUntracked is the
+// one. suseLicense is the license OSV's list of its data sources states of
+// them, the archive, its records, and the directory that serves it stating
+// none, and suseUntracked is the
 // note of every release, since every one of the archive's ranges read on
 // 2026-12-01 fixed its vulnerability and no record stated a severity.
 // suseProducts is the rest of SUSE Linux Enterprise's note, whose records
@@ -125,7 +126,7 @@ const (
 	suseFeed        = "https://ftp.suse.com/pub/projects/security/osv.tar.bz2"
 	suseIndex       = "all.json"
 	suseAttribution = "Vulnerability data from SUSE, https://ftp.suse.com/pub/projects/security/osv/, its update advisories as OSV records"
-	suseLicense     = "No license stated by SUSE with its published update advisories"
+	suseLicense     = "CC-BY 4.0, as OSV's list of its data sources states; SUSE's archive states none"
 	suseUntracked   = "advisories alone: SUSE publishes its update advisories as OSV records, " +
 		"https://ftp.suse.com/pub/projects/security/osv/, each with its fix, so a vulnerability no update " +
 		"fixed is not listed, and none states a severity"
@@ -209,7 +210,8 @@ func Datasets() []Dump {
 		{id: "osv-alpine", directory: "Alpine", platform: "alpine", manager: softwarelist.ManagerAPK, license: "CC-BY-SA 4.0",
 			fetchMax: alpineDump, keptMax: keptRelease, release: alpine},
 		{id: "osv-debian", directory: "Debian", platform: "debian", manager: softwarelist.ManagerDpkg,
-			license:  "No license stated by OSV; converted from Debian's security tracker and advisories",
+			license: "CC-BY 4.0 for Debian's advisories, as OSV's list of its data sources states; " +
+				"none stated for the records converted from Debian's security tracker",
 			fetchMax: debianDump, keptMax: keptRelease, release: major("Debian"),
 			tracked: "DEBIAN-CVE-",
 			untracked: "advisories alone: Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, " +
