@@ -36,22 +36,40 @@ func OpenGzipped(data io.Reader, limit int64, what string) (*Gzipped, error) {
 	return &Gzipped{what: what, limit: limit, compressed: compressed, expanded: Limited(gz, limit)}, nil
 }
 
-// WriteKept writes what a dataset keeps, compressed as one gzip member: head,
-// then each of records, one JSON object a line, as OpenGzipped and a JSON
-// decoder read them back. Every dataset that keeps a header and its records
-// writes them here, so each is written alike.
-func WriteKept[H, R any](w io.Writer, head H, records []R) error {
+// Kept writes what a dataset keeps, compressed as one gzip member, one JSON
+// object a line, as OpenGzipped and a JSON decoder read them back. Every
+// dataset that keeps its data so writes it here, so each is written alike.
+type Kept struct {
+	gz  *gzip.Writer
+	enc *json.Encoder
+}
+
+// BeginKept opens what a dataset keeps in w with head, its first line.
+func BeginKept(w io.Writer, head any) (*Kept, error) {
 	gz := gzip.NewWriter(w)
-	enc := json.NewEncoder(gz)
-	if err := enc.Encode(head); err != nil {
+	k := &Kept{gz: gz, enc: json.NewEncoder(gz)}
+	return k, k.Add(head)
+}
+
+// Add writes line, so a dataset too large to hold writes each record as it
+// reads it.
+func (k *Kept) Add(line any) error { return k.enc.Encode(line) }
+
+// End ends the member. Nothing is kept whole until it returns.
+func (k *Kept) End() error { return k.gz.Close() }
+
+// WriteKept writes head, then each of records, as Kept writes them.
+func WriteKept[H, R any](w io.Writer, head H, records []R) error {
+	k, err := BeginKept(w, head)
+	if err != nil {
 		return err
 	}
 	for _, r := range records {
-		if err := enc.Encode(r); err != nil {
+		if err := k.Add(r); err != nil {
 			return err
 		}
 	}
-	return gz.Close()
+	return k.End()
 }
 
 // Read reads the member, expanded, within the limit.

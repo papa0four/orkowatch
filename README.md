@@ -51,7 +51,8 @@ and open an issue against this doc.
   Windows Subsystem for Linux. A running kernel no installed package holds, as a container's, a
   custom kernel under WSL, WSL 1, which runs no Linux kernel, a FreeBSD version
   that names no release and patch level, as `-STABLE`, and a jail's kernel are
-  stated as not judged. Applications installed on Windows and macOS are not matched. Windows states no hotpatch
+  stated as not judged. Applications installed on Windows and macOS are matched against the
+  National Vulnerability Database's CVEs of applications. Windows states no hotpatch
   enrollment a program running unelevated can read, so a hotpatched host can
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
@@ -234,7 +235,12 @@ not the signing package dpkg names as its source. It reads dpkg, rpm, apk and pa
 on Linux, every one the host has, and pkg on FreeBSD. A package dpkg has removed but
 still remembers, and the signing keys rpm keeps in its package database, are not
 software and are left out. On Windows and macOS an entry is an application's name and
-version.
+version, with what the host states of it beside them: on Windows the publisher and the
+web addresses its registry entry gives, and whether the entry is marked a system
+component; on macOS its path, where it was obtained from, the developer who signed it
+with that developer's team identifier, and whether its bundle lies inside another
+application. Each such entry names its manager as `application`, since no package
+manager installed it.
 
 `owatch software`, and `owatch all` when its software module runs, then match the
 packages against the vulnerability dataset of the host's distribution (see
@@ -254,10 +260,36 @@ Windows the unit matched is the system at its build, as
 `10.0.26100.9974`, not a package: a build at or above the build of any ordinary
 update that fixes a CVE has the fix, in the order of the build's four numbers. On
 macOS the unit is the system at its release, as `26.1`, judged by the first release
-of its major release that fixes each CVE. The
-applications installed on Windows and macOS are not matched: `owatch all` says so
-beside the build's match (`applications_not_matched`), and `owatch software` alone
-reads no dataset there and says no match was made.
+of its major release that fixes each CVE.
+
+On Windows and macOS the inventory is applications, which `owatch software`, and
+`owatch all` when its software module runs, match against the National Vulnerability
+Database's CVEs of applications (`nvd-applications`). An application is tied to a
+vendor and product of the records by its name and by what on the host states its
+vendor: its publisher, its signer, or an address it gives (`packages[].tied`). It is
+then judged by the version its vendor releases, an upstream version match, in an
+order that reads a version piece by piece: numbers as numbers, words by their
+letters, a pre-release such as `rc1` or `3.13.0b1` before its release. Where an
+application's name states a version and its entry another, the name's is compared
+and both are shown (`packages[].version_stated`). The reports call these units
+applications, not packages; the JSON and YAML keys are the same on every system.
+
+- An application tied to no product of a record is counted as not mapped and named
+  (`applications_not_mapped`); this does not say it has no vulnerability.
+- An application that is the system's own, as Apple's are on macOS, is counted
+  (`counts.applications_of_system`) and judged as the system.
+- A CVE that names a product at no version is shown with the application as "no
+  affected version stated" and is not counted as affected.
+- A pair whose versions cannot be ordered is listed as not matched, with the reason.
+
+`owatch all` on these systems reads both datasets: the match is of the applications'
+dataset, with the system's beside it (`also_matched_against`). `owatch software` alone
+reads the applications' dataset only, and `owatch osinfo` the system's only. Where the
+first dataset of a match is not held or cannot be used, the match is of the next
+dataset of another kind, on every system: the report names the one not read, and
+states the packages or applications it would have judged as not judged, with why
+(`packages_not_judged`). Datasets of one package manager, as Debian's records and
+Freexian's tracker, are read together or not at all.
 
 On Linux every kernel an installed package holds is a unit of the system: the package
 that holds the kernel's image, matched by the name and version the
@@ -775,6 +807,7 @@ gives for it:
 | `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, or, when the guide's address is gone, the CVEs the National Vulnerability Database lists of it | `api.msrc.microsoft.com`, `services.nvd.nist.gov` | Linux hosts under WSL | None stated |
+| `nvd-applications` | The National Vulnerability Database's CVEs of applications, kept from its yearly feeds of every CVE, 250 MB, and then kept current from its feed of modified CVEs, about 5 MB a refresh, while the copy held is of a feed written within 7 days | `nvd.nist.gov` | Windows and macOS hosts | No copyright in the United States, as NIST states |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | None stated |

@@ -45,9 +45,9 @@ func check(d dataset.Dataset) func(io.Reader) (dataset.Facts, error) {
 }
 
 // owatch knows the record of the releases of a host's product and its
-// vendor's own record of them, so a refresh fetches each and status shows
-// it.
-func TestKnownHoldsTheReleases(t *testing.T) {
+// vendor's own record of them, neither a source of records, so a refresh
+// fetches each and status shows it.
+func TestKnownHoldsWhatIsNoSource(t *testing.T) {
 	for _, id := range []string{"lifecycle", "lifecycle-vendor"} {
 		if !slices.ContainsFunc(Known(), func(d dataset.Dataset) bool { return d.ID() == id }) {
 			t.Errorf("owatch does not know the %s dataset", id)
@@ -55,11 +55,34 @@ func TestKnownHoldsTheReleases(t *testing.T) {
 	}
 }
 
+// NVD's CVEs of applications are matched against, once among the datasets
+// owatch knows, and listed ahead of the datasets of the Windows build and
+// the macOS release, so a match of a host's applications and its system is
+// of the applications' dataset.
+func TestApplicationsAreMatchedAheadOfTheSystem(t *testing.T) {
+	at := func(id string) int {
+		return slices.IndexFunc(Matched(), func(s Source) bool { return s.ID() == id })
+	}
+	if nvd := at("nvd-applications"); nvd < 0 || nvd > at("msrc-windows") || nvd > at("apple-macos") {
+		t.Errorf("nvd-applications is matched at %d, msrc-windows at %d, apple-macos at %d", nvd, at("msrc-windows"), at("apple-macos"))
+	}
+	known := 0
+	for _, d := range Known() {
+		if d.ID() == "nvd-applications" {
+			known++
+		}
+	}
+	if known != 1 {
+		t.Errorf("owatch knows nvd-applications %d times", known)
+	}
+}
+
 // Every dataset owatch knows says what a run lacks without it: matching for
 // each distribution's records, matching of the Windows build for Microsoft's
 // guide and of the macOS release for Apple's security releases, known exploitation for the catalog, exploit prediction for the
 // scores, the support dates of the host's release for the record of its
-// product's releases, and the vendor's own for the vendor's record.
+// product's releases, the vendor's own for the vendor's record, and matching
+// of the installed applications for NVD's CVEs of them.
 func TestKnownGive(t *testing.T) {
 	for _, d := range Known() {
 		want := "matching of the installed packages"
@@ -78,6 +101,8 @@ func TestKnownGive(t *testing.T) {
 			want = "matching of the macOS release"
 		case "msrc-wsl":
 			want = "matching of the WSL package and Microsoft's WSL 2 kernel"
+		case "nvd-applications":
+			want = "matching of the installed applications"
 		case "osv-linux", "osv-ubuntu-kernel":
 			want = "matching of the running kernel"
 		case "lifecycle":

@@ -18,6 +18,8 @@ func TestForNamesEachManagersOrder(t *testing.T) {
 		softwarelist.ManagerAPK:     APK,
 		softwarelist.ManagerPkg:     Pkg,
 		softwarelist.ManagerWindows: Windows,
+
+		softwarelist.ManagerApplication: Application,
 	} {
 		if compare, ok := For(manager); !ok || reflect.ValueOf(compare).Pointer() != reflect.ValueOf(want).Pointer() {
 			t.Errorf("%s is not given its own order", manager)

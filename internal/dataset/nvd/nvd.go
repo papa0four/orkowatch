@@ -1,10 +1,12 @@
 // internal/dataset/nvd/nvd.go
 
-// Package nvd reads the National Vulnerability Database's CVE API as a place
-// of a dataset's data: the listing whose count names the pages a query's CVEs
-// are in, the pages as a fetch writes them, and each CVE as NVD gives it,
-// with what the CVE's own source states it affects. Every dataset that reads
-// NVD reads it here, so each is held to one form and one set of refusals.
+// Package nvd reads the National Vulnerability Database. Its CVE API is a
+// place of a dataset's data: the listing whose count names the pages a
+// query's CVEs are in, the pages as a fetch writes them, and each CVE as NVD
+// gives it, with what the CVE's own source states it affects. Its yearly
+// feeds, which give every CVE in the API's form, are the dataset of the CVEs
+// of applications. Every dataset that reads NVD reads it here, so each is
+// held to one form and one set of refusals.
 package nvd
 
 import (
@@ -31,13 +33,13 @@ const (
 	english = "en"
 
 	// Attribution is the notice NVD's terms of use ask a service that uses
-	// its API to display, in their words. The terms state no license of the
-	// data.
+	// its API to display, in their words.
 	Attribution = "This product uses the NVD API but is not endorsed or certified by the NVD."
 
-	// License is what data fetched from NVD says of its license: the terms
-	// state none, and a dataset keeps NVD's description of each CVE.
-	License = "No license stated for the data; owatch keeps facts of each vulnerability and its description"
+	// License is what data fetched from NVD says of its license, which
+	// https://www.nist.gov/open/license states of NIST's data: a dataset
+	// keeps NVD's description of each CVE.
+	License = "Not subject to copyright in the United States, as NIST states of its data; owatch keeps facts of each vulnerability and its description"
 
 	// PageSize is how many CVEs each page asks for, the most NVD gives in
 	// one.
@@ -57,6 +59,9 @@ const (
 	// Affected is the status of a version a CVE's source states is
 	// affected.
 	Affected = "affected"
+
+	// rejected is the status of a CVE its source withdrew.
+	rejected = "Rejected"
 
 	// timeLayout is how NVD writes a time, with no zone: its documentation
 	// states that every time is at zero offset from UTC.
@@ -81,6 +86,7 @@ type (
 		ID        string `json:"id"`
 		Published string `json:"published"`
 		Modified  string `json:"lastModified"`
+		Status    string `json:"vulnStatus"`
 		Metrics   struct {
 			V31 []Metric `json:"cvssMetricV31"`
 			V30 []Metric `json:"cvssMetricV30"`
@@ -93,6 +99,27 @@ type (
 			Lang  string `json:"lang"`
 			Value string `json:"value"`
 		} `json:"descriptions"`
+		Configurations []Configuration `json:"configurations"`
+	}
+
+	// Configuration is a set of products NVD's analysts state a CVE applies
+	// to, as nodes of CPE matches.
+	Configuration struct {
+		Nodes []struct {
+			Matches []Match `json:"cpeMatch"`
+		} `json:"nodes"`
+	}
+
+	// Match is a CPE name NVD states of a CVE, with the bounds of the
+	// versions it covers where it states them, and whether what it names is
+	// vulnerable or only what the vulnerable product runs on or with.
+	Match struct {
+		Vulnerable     bool   `json:"vulnerable"`
+		Criteria       string `json:"criteria"`
+		StartIncluding string `json:"versionStartIncluding"`
+		StartExcluding string `json:"versionStartExcluding"`
+		EndIncluding   string `json:"versionEndIncluding"`
+		EndExcluding   string `json:"versionEndExcluding"`
 	}
 
 	// Metric is a CVSS score of a CVE.
@@ -108,18 +135,25 @@ type (
 		Data []Product `json:"affectedData"`
 	}
 
-	// Product is a product a CVE's source states it affects, by the name
-	// the source gives it, with the versions it states.
+	// Product is a product a CVE's source states it affects, by the vendor
+	// and name the source gives it, with the versions it states and the
+	// status of every version it does not.
 	Product struct {
+		Vendor   string    `json:"vendor"`
 		Product  string    `json:"product"`
+		Default  string    `json:"defaultStatus"`
 		Versions []Version `json:"versions"`
 	}
 
-	// Version is versions of a product a source states: their status, and
-	// the version they end before, where it states one.
+	// Version is versions of a product a source states: the version, or the
+	// one they begin at, their status, the version they end before or at,
+	// where it states one, and how it says its versions are ordered.
 	Version struct {
-		Status string `json:"status"`
-		Before string `json:"lessThan"`
+		Version string `json:"version"`
+		Status  string `json:"status"`
+		Before  string `json:"lessThan"`
+		AtMost  string `json:"lessThanOrEqual"`
+		Type    string `json:"versionType"`
 	}
 )
 

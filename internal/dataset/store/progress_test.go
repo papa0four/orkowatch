@@ -74,7 +74,7 @@ func TestRefreshReportsEachStep(t *testing.T) {
 func TestARestartedDownloadIsCountedAgain(t *testing.T) {
 	s, _ := stores(t)
 	p := &recorded{}
-	fetch := func(_ context.Context, d dataset.Dataset, _ string, w dataset.Sink) (dataset.Place, error) {
+	fetch := func(_ context.Context, d dataset.Dataset, _ dataset.Held, _ string, w dataset.Sink) (dataset.Place, error) {
 		if err := datasettest.Write(w, testAddress, content[:len(content)/2]); err != nil {
 			return dataset.Place{}, err
 		}

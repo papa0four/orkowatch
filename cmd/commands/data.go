@@ -117,12 +117,18 @@ which one asks about first; on FreeBSD the FreeBSD project's VuXML
 Microsoft's Security Update Guide (msrc-windows), or its monthly CVRF documents
 when the guide's address is gone, of which owatch keeps the vulnerabilities of
 each product the host's build, architecture, and installation type name, with
-the updates that fix each; and on macOS Apple's security releases of it
+the updates that fix each; on macOS Apple's security releases of it
 (apple-macos), each advisory Apple's security releases page links to read as
 CSAF, or as its page where Apple publishes no CSAF of it, or, when that page
 answers that it is gone, the CVEs Apple assigned as the National
 Vulnerability Database lists them, of which owatch keeps each CVE with the
-releases of macOS that fix it. OSV publishes
+releases of macOS that fix it; and on Windows and macOS the National
+Vulnerability Database's yearly feeds of every CVE (nvd-applications), 250 MB,
+which one asks about first, of which owatch keeps each CVE that names an
+application, with the application's vendor, product, and versions as NVD or
+the CVE's own source states them, and which it then keeps current from NVD's
+feed of modified CVEs, about 5 MB, while the copy held is of a feed written
+within 7 days. OSV publishes
 every release of a distribution in one file, and owatch keeps the records of
 the host's release alone; of the updateinfo, owatch keeps the release's
 security updates alone; and status shows which release that is. A Fedora

@@ -422,6 +422,24 @@ func TestVulnerabilitiesTabUnversioned(t *testing.T) {
 	}
 }
 
+// A match that names a package at no version filters by that status, and the
+// package's summary counts it.
+func TestVulnerabilitiesTabNoVersion(t *testing.T) {
+	v := matchedView()
+	v.Packages = append(v.Packages, vulnmatch.PackageMatches{Package: "Kite Atlas", Installed: "1.4.0", Vulnerabilities: []vulnmatch.Vulnerability{
+		{ID: "CVE-2026-5", Status: vulnmatch.StatusNoVersion, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"CVE-2026-5"}},
+		{ID: "CVE-2026-6", Status: vulnmatch.StatusNoVersion, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"CVE-2026-6"}},
+	}})
+	v.Counts.NoVersion, v.Counts.PackagesWithNoVersion = 2, 1
+	tab := vulnerabilitiesTab(v)
+	if !slices.Equal(tab.Filters[0].Options, []string{tui.All, "fix available", "unfixed", "no affected version stated", "not matched"}) {
+		t.Errorf("status options %q", tab.Filters[0].Options)
+	}
+	if got := packageSummary(v.Packages[len(v.Packages)-1]).String(); got != "2 with no affected version stated" {
+		t.Errorf("the package's summary is %q", got)
+	}
+}
+
 // The word a record marks a package with is shown with who marked it, with
 // that record in the Vulnerabilities tab and with the vulnerability in the
 // Software tab.

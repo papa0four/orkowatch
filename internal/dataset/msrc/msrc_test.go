@@ -167,7 +167,7 @@ func TestGuideStatesItself(t *testing.T) {
 		t.Errorf("release %q, %v", rel, err)
 	}
 	want := []softwarelist.SoftwareEntry{{Name: "Microsoft Windows 11 Pro", Version: "10.0.26300.9711", Manager: softwarelist.ManagerWindows}}
-	if got, unjudged := g.Systems(client); !slices.Equal(got, want) || unjudged != nil {
+	if got, unjudged := g.Systems(client); !slices.EqualFunc(got, want, softwarelist.SoftwareEntry.Equal) || unjudged != nil {
 		t.Errorf("systems %+v, not judged %+v", got, unjudged)
 	}
 	o := g.Origin(client)
@@ -1045,10 +1045,10 @@ func TestTitlesAreAskedOfTheRows(t *testing.T) {
 		}
 	}
 	at := rowsAt(t)
-	if pages, err := listTitles(bytes.NewReader(pagesOf(t, 1, []row{testRow("c1", "Not-a-CVE", 11)})), at); err != nil || len(pages) != 0 {
+	if pages, err := listTitles(bytes.NewReader(pagesOf(t, 1, []row{testRow("c1", "Not-a-CVE", 11)})), nil, at); err != nil || len(pages) != 0 {
 		t.Errorf("rows that name no vulnerability ask for %q, %v", pages, err)
 	}
-	if _, err := listTitles(strings.NewReader("<html>"), at); err == nil || !strings.Contains(err.Error(), "a page is not the guide's answer") {
+	if _, err := listTitles(strings.NewReader("<html>"), nil, at); err == nil || !strings.Contains(err.Error(), "a page is not the guide's answer") {
 		t.Errorf("a page that is not the guide's gave %v", err)
 	}
 }
@@ -1069,7 +1069,7 @@ func TestTheRowsNameThePagesOfTheirTitles(t *testing.T) {
 	slices.Sort(want)
 	want = append([]string{"ADV260002"}, want...)
 	second = append(second, testRow("b1", "ADV260002", 11), testRow("b2", "CVE-2026-9000", 11), testRow("b3", "CVE-2026-1') or (1 eq 1", 11), testRow("b4", "", 11))
-	pages, err := listTitles(bytes.NewReader(pagesOf(t, 305, first, second)), at)
+	pages, err := listTitles(bytes.NewReader(pagesOf(t, 305, first, second)), nil, at)
 	if err != nil || len(pages) != 2 {
 		t.Fatalf("the pages are %q, %v", pages, err)
 	}

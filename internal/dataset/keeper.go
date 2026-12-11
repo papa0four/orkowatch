@@ -31,13 +31,21 @@ type Keeper interface {
 // file's own for data an index named, so a source that publishes the same
 // facts in more than one form reads each in its own; and Parts, the parts it
 // was fetched in, in order, so parts in more than one form are each read in
-// their own.
+// their own. Held is the copy held as the refresh began, for a dataset that
+// keeps it current from less than its source serves whole.
 type Fetched struct {
 	Data  io.ReaderAt
 	Size  int64
 	From  Place
 	Parts []Part
+	Held  Held
 }
+
+// Held reads the copy of a dataset its store holds as a refresh of it
+// begins, as the store reads any: every byte is checked against the copy's
+// manifest, so nothing consume learned may be used unless Held returns nil.
+// It is nil where the store holds no copy it can read.
+type Held func(consume func(io.Reader) error) error
 
 // Part is a part of a fetched file: the address it was fetched from, which
 // for a page asked for at its second address is that address, and where its

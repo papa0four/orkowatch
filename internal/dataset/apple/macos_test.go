@@ -332,7 +332,7 @@ func TestTheReachOfTheData(t *testing.T) {
 // major release is what a match reads.
 func TestTheSystem(t *testing.T) {
 	d := MacOS{}
-	if units, unjudged := d.Systems(macAt("15.8.3")); len(units) != 1 || units[0] != (softwarelist.SoftwareEntry{Name: "macOS", Version: "15.8.3", Manager: softwarelist.ManagerMacOS}) || len(unjudged) != 0 {
+	if units, unjudged := d.Systems(macAt("15.8.3")); len(units) != 1 || !units[0].Equal(softwarelist.SoftwareEntry{Name: "macOS", Version: "15.8.3", Manager: softwarelist.ManagerMacOS}) || len(unjudged) != 0 {
 		t.Errorf("15.8.3 is %+v, %+v", units, unjudged)
 	}
 	for version, why := range map[string]string{"": "its version is not stated", "26.3.1 (a)": "its version is not one Apple numbers macOS by"} {
@@ -639,7 +639,7 @@ func TestNVDsCVEsAreDescribedByNVD(t *testing.T) {
 		}
 	}
 	if o := (MacOS{}).Origin(macAt("15.0")); o.License != "No license stated for the data; owatch keeps facts of each vulnerability and the impact its advisory states" ||
-		o.Elsewhere[0].License != "No license stated for the data; owatch keeps facts of each vulnerability and its description" {
+		o.Elsewhere[0].License != "Not subject to copyright in the United States, as NIST states of its data; owatch keeps facts of each vulnerability and its description" {
 		t.Errorf("the licenses are %q and %q", o.License, o.Elsewhere[0].License)
 	}
 }

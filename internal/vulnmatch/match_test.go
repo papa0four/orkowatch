@@ -1529,7 +1529,8 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 			{Package: "linux", Installed: "7.0.0-43.43", System: true, Vulnerabilities: []Vulnerability{
 				fix("CVE-2026-21", exploited), fix("CVE-2026-27", nil), {ID: "CVE-2026-22", Status: StatusUnfixed, Severity: Severity{Level: LevelNone}},
 				{ID: "CVE-2026-23", Status: StatusTracked, Severity: Severity{Level: LevelNone}},
-				{ID: "CVE-2026-26", Status: StatusUnversioned, Severity: Severity{Level: LevelNone}}}},
+				{ID: "CVE-2026-26", Status: StatusUnversioned, Severity: Severity{Level: LevelNone}},
+				{ID: "CVE-2026-28", Status: StatusNoVersion, Severity: Severity{Level: LevelNone}}}},
 			{Package: "linux", Installed: "7.0.0-44.44", System: true, Vulnerabilities: []Vulnerability{fix("CVE-2026-24", exploited)}},
 			{Package: "bash", Installed: "5.2-1", Vulnerabilities: []Vulnerability{fix("CVE-2026-25", nil)}},
 		}}
@@ -1540,7 +1541,7 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 	}
 	text := b.String()
 	for _, want := range []string{
-		"The system, linux 7.0.0-43.43, kernel installed, not running: 2 vulnerabilities with a fix available, 1 unfixed, 1 tracking bug open, 1 with no fixed version stated, 1 known exploited\n",
+		"The system, linux 7.0.0-43.43, kernel installed, not running: 2 vulnerabilities with a fix available, 1 unfixed, 1 tracking bug open, 1 with no fixed version stated, 1 with no affected version stated, 1 known exploited\n",
 		"The system, linux 7.0.0-44.44, kernel running: 1 vulnerability with a fix available, 0 unfixed\n",
 		"\n1 vulnerability known to be exploited, by kev",
 		"CVE-2026-24          linux 7.0.0-44.44, fixed in 9",
@@ -1550,31 +1551,13 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 			t.Errorf("the text lacks %q:\n%s", want, text)
 		}
 	}
-	for _, not := range []string{"CVE-2026-21", "CVE-2026-22", "CVE-2026-23", "CVE-2026-26", "CVE-2026-27", "Unfixed, by package", "Tracking bugs open", "No fixed version stated"} {
+	for _, not := range []string{"CVE-2026-21", "CVE-2026-22", "CVE-2026-23", "CVE-2026-26", "CVE-2026-27", "CVE-2026-28", "Unfixed, by package", "Tracking bugs open", "No fixed version stated", "No affected version stated"} {
 		if strings.Contains(text, not) {
 			t.Errorf("the text lists %q of the kernel not running:\n%s", not, text)
 		}
 	}
-	if got := len(v.InOrder()); got != 7 || v.Counts.KnownExploited != 2 {
-		t.Errorf("the view holds %d vulnerabilities and counts %d known exploited, want all 7 and 2", got, v.Counts.KnownExploited)
-	}
-}
-
-// A match of an inventory of applications no dataset covers says in its text
-// that they were not matched, and gives every view the words an application
-// states it in; a match of packages a dataset covers says neither.
-func TestApplicationsNotMatched(t *testing.T) {
-	for system, note := range map[string]string{"Windows": "not matched: no dataset covers Windows applications", "": ""} {
-		v := View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows"}}, Applications: system, Packages: []PackageMatches{},
-			Systems: []System{{Name: "Windows", Installed: "10.0.1"}}}
-		var b strings.Builder
-		if err := WriteText(&b, v); err != nil {
-			t.Fatal(err)
-		}
-		const line = "does not say it has none\nThe applications installed were not matched: no dataset owatch knows covers them.\n"
-		if got := strings.Contains(b.String(), line); got != (system != "") || v.ApplicationsNote() != note {
-			t.Errorf("%q: the text states the line: %v, the note is %q:\n%s", system, got, v.ApplicationsNote(), b.String())
-		}
+	if got := len(v.InOrder()); got != 8 || v.Counts.KnownExploited != 2 {
+		t.Errorf("the view holds %d vulnerabilities and counts %d known exploited, want all 8 and 2", got, v.Counts.KnownExploited)
 	}
 }
 

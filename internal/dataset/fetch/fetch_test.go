@@ -1321,7 +1321,7 @@ func TestPagesRefuses(t *testing.T) {
 // the listing, at most perPage for each page listed.
 func (o *origin) titled(perPage int) datasettest.Dataset {
 	d := o.paged("/list", 10)
-	d.From.Pages.Then = &dataset.Then{PerPage: perPage, List: func(fetched io.Reader, at *url.URL) ([]string, error) {
+	d.From.Pages.Then = &dataset.Then{PerPage: perPage, List: func(fetched io.Reader, _ dataset.Held, at *url.URL) ([]string, error) {
 		data, err := io.ReadAll(fetched)
 		if err != nil {
 			return nil, err
@@ -1366,6 +1366,46 @@ func TestFurtherPagesAreNamedByThePagesFetched(t *testing.T) {
 	}
 }
 
+// What names the further pages is given the copy held as the refresh began,
+// as the source it is fetched from states it, and none where it states none.
+func TestFurtherPagesAreNamedOverTheCopyHeld(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list": send(t, "p/1", true),
+		"/p/1":  send(t, "one", true),
+		"/t/x":  send(t, "!", true),
+	})
+	var gave []string
+	d := o.paged("/list", 10)
+	d.From.Pages.Then = &dataset.Then{PerPage: 1, List: func(_ io.Reader, held dataset.Held, at *url.URL) ([]string, error) {
+		if held == nil {
+			gave = append(gave, "none")
+			return nil, nil
+		}
+		err := held(func(r io.Reader) error {
+			data, err := io.ReadAll(r)
+			gave = append(gave, string(data))
+			return err
+		})
+		return []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}, err
+	}}
+	src, err := o.client.Locate(context.Background(), d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got datasettest.Buffer
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one" {
+		t.Fatalf("with no copy held fetched %q, %v", got.String(), err)
+	}
+	src.Held = func(consume func(io.Reader) error) error { return consume(strings.NewReader("the copy held")) }
+	got = datasettest.Buffer{}
+	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one!" {
+		t.Fatalf("over a copy held fetched %q, %v", got.String(), err)
+	}
+	if want := []string{"none", "the copy held"}; !slices.Equal(gave, want) {
+		t.Errorf("the further pages were named over %q, want %q", gave, want)
+	}
+}
+
 // Pages that name no further page are the whole fetch, and a reader that
 // names its pages without reading every page does not hold the fetch.
 func TestFurtherPagesMayBeNone(t *testing.T) {
@@ -1377,14 +1417,14 @@ func TestFurtherPagesMayBeNone(t *testing.T) {
 	})
 	d := o.titled(1)
 	for name, tt := range map[string]struct {
-		list func(io.Reader, *url.URL) ([]string, error)
+		list func(io.Reader, dataset.Held, *url.URL) ([]string, error)
 		want string
 	}{
-		"none named": {func(fetched io.Reader, _ *url.URL) ([]string, error) {
+		"none named": {func(fetched io.Reader, _ dataset.Held, _ *url.URL) ([]string, error) {
 			_, err := io.Copy(io.Discard, fetched)
 			return nil, err
 		}, strings.Repeat("x", 300) + strings.Repeat("y", 300)},
-		"read in part": {func(fetched io.Reader, at *url.URL) ([]string, error) {
+		"read in part": {func(fetched io.Reader, _ dataset.Held, at *url.URL) ([]string, error) {
 			_, err := fetched.Read(make([]byte, 1))
 			return []string{at.ResolveReference(&url.URL{Path: "t/x"}).String()}, err
 		}, strings.Repeat("x", 300) + strings.Repeat("y", 300) + "!"},
@@ -1438,12 +1478,16 @@ func TestFurtherPagesRefuse(t *testing.T) {
 		t.Errorf("past what the place may serve gave %v after %d requests", err, asked)
 	}
 	away := o.titled(2)
-	away.From.Pages.Then.List = func(io.Reader, *url.URL) ([]string, error) { return []string{"https://elsewhere.example/t/1"}, nil }
+	away.From.Pages.Then.List = func(io.Reader, dataset.Held, *url.URL) ([]string, error) {
+		return []string{"https://elsewhere.example/t/1"}, nil
+	}
 	if asked, err := fetch(away); !refused(err, "name a further page that is refused: elsewhere.example is not a host this dataset is fetched from") || asked != 1 {
 		t.Errorf("a further page on another host gave %v after %d requests", err, asked)
 	}
 	failing := o.titled(2)
-	failing.From.Pages.Then.List = func(io.Reader, *url.URL) ([]string, error) { return nil, errors.New("a row names no vulnerability") }
+	failing.From.Pages.Then.List = func(io.Reader, dataset.Held, *url.URL) ([]string, error) {
+		return nil, errors.New("a row names no vulnerability")
+	}
 	if asked, err := fetch(failing); !refused(err, "the further pages of "+o.URL+"/list: a row names no vulnerability") || asked != 1 {
 		t.Errorf("pages their reader refuses gave %v after %d requests", err, asked)
 	}
@@ -1453,7 +1497,7 @@ func TestFurtherPagesRefuse(t *testing.T) {
 		t.Errorf("a page that cannot be fetched gave %v", err)
 	}
 	for name, then := range map[string]*dataset.Then{
-		"no number": {List: lineListing},
+		"no number": {List: func(r io.Reader, _ dataset.Held, at *url.URL) ([]string, error) { return lineListing(r, at) }},
 		"no reader": {PerPage: 1},
 	} {
 		d := o.paged("/list", 10)

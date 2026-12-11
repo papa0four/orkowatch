@@ -339,8 +339,8 @@ type redHatPhase struct {
 // redHatPhases is the phase of a release's support each phase of Red Hat's
 // answer is, by its name there.
 var redHatPhases = map[string]int{
-	"Full support":                             active,
-	"Maintenance support":                      security,
+	"Full support":        active,
+	"Maintenance support": security,
 	"Extended life cycle support (ELS) add-on": extended,
 }
 

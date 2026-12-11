@@ -118,7 +118,7 @@ func TestNVDIsTheSecondPlace(t *testing.T) {
 	if !strings.Contains(second.Standing, "fetched from the National Vulnerability Database, as the Security Update Guide's address answers that it is gone") ||
 		!strings.Contains(second.Standing, "a fix of Microsoft's WSL 2 kernel is not told from the package's there, and is left out") ||
 		attribution != "This product uses the NVD API but is not endorsed or certified by the NVD." ||
-		license != "No license stated for the data; owatch keeps facts of each vulnerability and its description" ||
+		license != "Not subject to copyright in the United States, as NIST states of its data; owatch keeps facts of each vulnerability and its description" ||
 		origin.License != "No license stated for the data; owatch keeps facts of each vulnerability and its title" || second.MaxBytes <= 0 || second.MaxBytes > (WSL{}).FetchMaxBytes() {
 		t.Errorf("NVD's place states %q, %q, %q, %d", second.Standing, license, attribution, second.MaxBytes)
 	}

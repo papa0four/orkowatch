@@ -441,7 +441,7 @@ func listPages(r io.Reader, at *url.URL, most int, none string) ([]string, error
 // guide's rows of those vulnerabilities, titlesPerPage a page, in the order
 // of their identifiers. Only an identifier that is a CVE or an advisory is
 // asked for, so nothing a row states is written into an address but those.
-func listTitles(fetched io.Reader, at *url.URL) ([]string, error) {
+func listTitles(fetched io.Reader, _ dataset.Held, at *url.URL) ([]string, error) {
 	named := map[string]bool{}
 	dec := json.NewDecoder(fetched)
 	for {

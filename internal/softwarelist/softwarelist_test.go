@@ -4,6 +4,7 @@ package softwarelist
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -17,7 +18,7 @@ func TestEntryReadsAndWritesTheEarlierShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := SoftwareEntry{Name: "openssl", Version: "3.0.11"}
-	if len(view.Packages) != 1 || view.Packages[0] != want {
+	if len(view.Packages) != 1 || !view.Packages[0].Equal(want) {
 		t.Errorf("read %+v, want one entry %+v", view.Packages, want)
 	}
 
@@ -105,5 +106,44 @@ func TestOfFreeBSDBase(t *testing.T) {
 		if got := tt.entry.OfFreeBSDBase(); got != tt.base {
 			t.Errorf("%s from %s of %s: base %v", tt.entry.Name, tt.entry.Source, tt.entry.Manager, got)
 		}
+	}
+}
+
+// Entries are equal when every field is, the addresses each in its place,
+// and unequal when any one field differs, whichever it is: a field added to
+// an entry is compared without this test naming it.
+func TestEqual(t *testing.T) {
+	full := func() SoftwareEntry {
+		var e SoftwareEntry
+		v := reflect.ValueOf(&e).Elem()
+		for i := range v.NumField() {
+			switch f := v.Field(i); f.Kind() {
+			case reflect.String:
+				f.SetString("stated")
+			case reflect.Bool:
+				f.SetBool(true)
+			case reflect.Slice:
+				f.Set(reflect.ValueOf([]string{"https://one.example/", "https://two.example/"}))
+			default:
+				t.Fatalf("the test sets no field of kind %s, as %s is", f.Kind(), v.Type().Field(i).Name)
+			}
+		}
+		return e
+	}
+	if a, b := full(), full(); !a.Equal(b) || !(SoftwareEntry{}).Equal(SoftwareEntry{}) {
+		t.Error("entries that state the same are not equal")
+	}
+	for i := range reflect.TypeFor[SoftwareEntry]().NumField() {
+		other := full()
+		f := reflect.ValueOf(&other).Elem().Field(i)
+		f.Set(reflect.Zero(f.Type()))
+		if name := reflect.TypeFor[SoftwareEntry]().Field(i).Name; full().Equal(other) || other.Equal(full()) {
+			t.Errorf("entries that differ in %s are equal", name)
+		}
+	}
+	swapped := full()
+	slices.Reverse(swapped.Addresses)
+	if shorter := full(); full().Equal(swapped) || full().Equal(func() SoftwareEntry { shorter.Addresses = shorter.Addresses[:1]; return shorter }()) {
+		t.Error("entries whose addresses differ in order or number are equal")
 	}
 }
