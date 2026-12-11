@@ -271,6 +271,60 @@ func TestReadFeed(t *testing.T) {
 	}
 }
 
+// A feed's META file is at the feed's address with its own ending. META
+// files that follow one another are each read for when their feed was
+// written, with its offset, and the SHA-256 of the feed expanded, in lower
+// case, as NVD writes them: lines ended by a carriage return and a line feed,
+// members that are not read among them. A line that states no member, a file
+// that does not open with the time, a time with no offset, a SHA-256 that is
+// none or stated twice, a file that states none, and no file at all are
+// refused.
+func TestReadMetas(t *testing.T) {
+	if modifiedMeta != "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-modified.meta" || yearMeta(2026) != "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2026.meta" {
+		t.Errorf("the META files are at %s and %s", modifiedMeta, yearMeta(2026))
+	}
+	file := func(written, sum string) string {
+		return "lastModifiedDate:" + written + "\r\nsize:69518602\r\nzipSize:5348748\r\ngzSize:5348604\r\nsha256:" + sum + "\r\n"
+	}
+	first, second := strings.Repeat("AB", 32), strings.Repeat("0c", 32)
+	got, err := readMetas(strings.NewReader(file("2026-12-10T10:00:08-05:00", first) + file("2026-12-10T03:01:40-05:00", second)))
+	if err != nil || len(got) != 2 {
+		t.Fatalf("read %+v, %v", got, err)
+	}
+	eastern := time.FixedZone("", -5*60*60)
+	for i, want := range []meta{
+		{time.Date(2026, 12, 10, 10, 0, 8, 0, eastern), strings.Repeat("ab", 32)},
+		{time.Date(2026, 12, 10, 3, 1, 40, 0, eastern), second},
+	} {
+		_, offset := got[i].written.Zone()
+		if !got[i].written.Equal(want.written) || offset != -5*60*60 || got[i].sha256 != want.sha256 {
+			t.Errorf("file %d read as %+v, want %+v", i+1, got[i], want)
+		}
+	}
+	if got, err := readMetas(strings.NewReader("lastModifiedDate:2026-12-10T15:00:08Z\nsha256:" + second)); err != nil || len(got) != 1 || got[0].sha256 != second {
+		t.Errorf("a file of line feeds with no last one read as %+v, %v", got, err)
+	}
+	for name, tt := range map[string]struct{ files, says string }{
+		"nothing":              {"", "it holds nothing"},
+		"a line with no colon": {file("2026-12-10T10:00:08-05:00", first) + "done\r\n", `the line "done" states no member`},
+		"an empty line":        {"\r\n" + file("2026-12-10T10:00:08-05:00", first), `the line "" states no member`},
+		"the time not first":   {"size:7\r\n" + file("2026-12-10T10:00:08-05:00", first), `it opens with "size", where lastModifiedDate is expected`},
+		"a time with no zone":  {file("2026-12-10T10:00:08", first), `written at "2026-12-10T10:00:08", which is not a time with its offset`},
+		"no time":              {file("yesterday", first), "which is not a time with its offset"},
+		"a short SHA-256":      {file("2026-12-10T10:00:08-05:00", first[:62]), "which is none or a second one"},
+		"a SHA-256 not one":    {file("2026-12-10T10:00:08-05:00", strings.Repeat("xy", 32)), "which is none or a second one"},
+		"a SHA-256 and more":   {file("2026-12-10T10:00:08-05:00", first+"zz"), "which is none or a second one"},
+		"a SHA-256 twice":      {file("2026-12-10T10:00:08-05:00", first) + "sha256:" + second + "\r\n", "which is none or a second one"},
+		"no SHA-256":           {"lastModifiedDate:2026-12-10T10:00:08-05:00\r\nsize:7\r\n", "written at 2026-12-10T10:00:08-05:00 states no SHA-256"},
+		"none in the first":    {"lastModifiedDate:2026-12-10T10:00:08-05:00\r\n" + file("2026-12-10T03:01:40-05:00", second), "written at 2026-12-10T10:00:08-05:00 states no SHA-256"},
+		"files run together":   {strings.TrimSuffix(file("2026-12-10T10:00:08-05:00", first), "\r\n") + file("2026-12-10T03:01:40-05:00", second), "which is none or a second one"},
+	} {
+		if got, err := readMetas(strings.NewReader(tt.files)); err == nil || !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: read %+v, %v; want a refusal saying %q", name, got, err, tt.says)
+		}
+	}
+}
+
 // Keep writes a header, each CVE of an application a line, and the counts
 // that close them: an application NVD marks vulnerable, each edition and
 // target of it apart, with each differing span of its versions once, and not

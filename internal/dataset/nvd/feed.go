@@ -3,12 +3,16 @@
 package nvd
 
 import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -37,10 +41,77 @@ const (
 	// writtenLayout is how the time a feed was written is kept, as NVD
 	// writes it to the second. NVD states no zone of it.
 	writtenLayout = "2006-01-02T15:04:05"
+
+	// metaSuffix ends the address of a feed's META file, which NVD asks to
+	// be consulted before the feed is fetched, and modifiedMeta is that of
+	// the modified feed.
+	metaSuffix   = ".meta"
+	modifiedMeta = feedPrefix + "modified" + metaSuffix
+
+	// metaWritten and metaSHA256 are the members of a META file that are
+	// read: when NVD last wrote the feed, which opens the file, and the
+	// SHA-256 of the feed expanded.
+	metaWritten = "lastModifiedDate"
+	metaSHA256  = "sha256"
 )
 
 // yearFeed is the address of the feed of the CVEs of year.
 func yearFeed(year int) string { return feedPrefix + strconv.Itoa(year) + feedSuffix }
+
+// yearMeta is the address of the META file of the feed of year.
+func yearMeta(year int) string { return feedPrefix + strconv.Itoa(year) + metaSuffix }
+
+// meta is what a feed's META file states of it: when NVD last wrote the
+// feed, with the offset NVD states, and the SHA-256 of the feed expanded, in
+// lower-case hexadecimal.
+type meta struct {
+	written time.Time
+	sha256  string
+}
+
+// readMetas reads META files that follow one another, as a fetch gives the
+// pages it fetched, each a line for each member, the time the feed was
+// written first. A member that is not read is passed over, as readFeed
+// passes over one. A line that states no member, a time with no offset, a
+// SHA-256 that is none or stated twice, a file that states none, and no file
+// at all are refused.
+func readMetas(r io.Reader) ([]meta, error) {
+	var metas []meta
+	lines := bufio.NewScanner(r)
+	for lines.Scan() {
+		key, value, ok := strings.Cut(lines.Text(), ":")
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("not a META file of NVD's: the line %q states no member", dataset.Printable(lines.Text()))
+		case key == metaWritten:
+			written, err := time.Parse(time.RFC3339, value)
+			if err != nil {
+				return nil, fmt.Errorf("the META file states that its feed was written at %q, which is not a time with its offset", dataset.Printable(value))
+			}
+			metas = append(metas, meta{written: written})
+		case len(metas) == 0:
+			return nil, fmt.Errorf("not a META file of NVD's: it opens with %q, where %s is expected", dataset.Printable(key), metaWritten)
+		case key == metaSHA256:
+			last := &metas[len(metas)-1]
+			if sum, err := hex.DecodeString(value); err != nil || len(sum) != sha256.Size || last.sha256 != "" {
+				return nil, fmt.Errorf("the META file states the SHA-256 %q, which is none or a second one", dataset.Printable(value))
+			}
+			last.sha256 = strings.ToLower(value)
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return nil, fmt.Errorf("not a META file of NVD's: %w", err)
+	}
+	if len(metas) == 0 {
+		return nil, errors.New("not a META file of NVD's: it holds nothing")
+	}
+	for _, m := range metas {
+		if m.sha256 == "" {
+			return nil, fmt.Errorf("the META file of the feed written at %s states no SHA-256", m.written.Format(time.RFC3339))
+		}
+	}
+	return metas, nil
+}
 
 // listFeeds reads the modified feed, compressed, for the yearly feeds: one
 // for each year from firstYear to the year the newest of its CVEs was
