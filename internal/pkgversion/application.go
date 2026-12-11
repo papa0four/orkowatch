@@ -7,14 +7,15 @@ import "strings"
 const applicationScheme = "application"
 
 // Application orders two versions of an application as the application and
-// vulnerability data of it write them, numbers joined by dots: the first
-// number that differs decides, and one a version leaves out is zero, so 1.2
-// and 1.2.0 are one version. No rule orders every application's versions, so
-// a part that is not a number, as the letter of 4.0.5a or the mark of
-// 0.11.0-rc1, is refused, unless a number before it has decided: 0.9_rc is
-// older than 161.0.1 whatever its mark means. Versions written alike are one
-// version. A v before a version, as sources write V2.0.3, and a build in
-// parentheses after one, as 7.2.5 (51704), are no part of it.
+// vulnerability data of it write them, by the numbers joined by dots at
+// their front: the first number that differs decides, and one a version
+// leaves out is zero, so 1.2 and 1.2.0 are one version. What follows the
+// numbers is not compared, since no rule orders every application's marks:
+// 4.0.5a is 4.0.5, 2.44.0-rc0 is 2.44.0, and 7.2.5 (51704) is 7.2.5. A v
+// before a version, as sources write V2.0.3, is no part of it. A version
+// with no number at its front, or with a dot in what follows its numbers,
+// as 1.2.x, 1 . 2 . 6, and 1:4.1-1 have, is refused: its numbers are not
+// all at its front. Versions written alike are one version.
 func Application(a, b string) (int, error) {
 	if err := unusable(applicationScheme, a, b); err != nil {
 		return 0, err
@@ -22,7 +23,14 @@ func Application(a, b string) (int, error) {
 	if a == b {
 		return 0, nil
 	}
-	pa, pb := applicationParts(a), applicationParts(b)
+	pa, err := applicationNumbers(a)
+	if err != nil {
+		return 0, err
+	}
+	pb, err := applicationNumbers(b)
+	if err != nil {
+		return 0, err
+	}
 	for i := 0; i < len(pa) || i < len(pb); i++ {
 		na, nb := "0", "0"
 		if i < len(pa) {
@@ -31,11 +39,6 @@ func Application(a, b string) (int, error) {
 		if i < len(pb) {
 			nb = pb[i]
 		}
-		for _, part := range []struct{ version, number string }{{a, na}, {b, nb}} {
-			if !isNumber(part.number) {
-				return 0, notVersion(applicationScheme, part.version, "a part that decides is not a number")
-			}
-		}
 		if at := compareNumbers(na, nb); at != 0 {
 			return at, nil
 		}
@@ -43,27 +46,33 @@ func Application(a, b string) (int, error) {
 	return 0, nil
 }
 
-// applicationParts are the parts of version, which is not empty, between its
-// dots, without the v before it and the build in parentheses after it.
-func applicationParts(version string) []string {
-	if at := strings.Index(version, " ("); at > 0 && strings.HasSuffix(version, ")") {
-		version = version[:at]
+// applicationNumbers are the numbers joined by dots at the front of
+// version, which is not empty, after a v before them.
+func applicationNumbers(version string) ([]string, error) {
+	rest := version
+	if rest[0] == 'v' || rest[0] == 'V' {
+		rest = rest[1:]
 	}
-	if version[0] == 'v' || version[0] == 'V' {
-		version = version[1:]
-	}
-	return strings.Split(version, ".")
-}
-
-// isNumber reports whether part is digits alone.
-func isNumber(part string) bool {
-	if part == "" {
-		return false
-	}
-	for i := 0; i < len(part); i++ {
-		if !isDigit(part[i]) {
-			return false
+	var numbers []string
+	for {
+		end := 0
+		for end < len(rest) && isDigit(rest[end]) {
+			end++
 		}
+		if end == 0 {
+			break
+		}
+		numbers, rest = append(numbers, rest[:end]), rest[end:]
+		if len(rest) < 2 || rest[0] != '.' || !isDigit(rest[1]) {
+			break
+		}
+		rest = rest[1:]
 	}
-	return true
+	switch {
+	case len(numbers) == 0:
+		return nil, notVersion(applicationScheme, version, "it does not begin with a number")
+	case strings.Contains(rest, "."):
+		return nil, notVersion(applicationScheme, version, "a dot follows what its numbers end at")
+	}
+	return numbers, nil
 }
