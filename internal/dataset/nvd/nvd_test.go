@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // The answers below are written for the tests in the form NVD's CVE API
@@ -60,7 +62,7 @@ func TestPlace(t *testing.T) {
 }
 
 // Read gives each CVE of NVD's pages, with what its source states it
-// affects, its times in UTC, its first CVSS version 3 vector, and its first
+// affects, its times in UTC, every CVSS vector it states, and its first
 // description in English, read at its page at NVD; a time in another form is
 // refused, naming which.
 func TestRead(t *testing.T) {
@@ -78,7 +80,8 @@ func TestRead(t *testing.T) {
 		t.Fatalf("read %+v, %v", got, err)
 	}
 	first := got[0]
-	if first.ID != "CVE-2026-0001" || first.Vector() != "CVSS:3.1/AV:N" || got[1].Vector() != "CVSS:3.0/AV:L" ||
+	if first.ID != "CVE-2026-0001" || !slices.Equal(first.Scores(), []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N"}}) ||
+		!slices.Equal(got[1].Scores(), []vulnrecord.Score{{Type: "CVSS_V3", Score: "CVSS:3.0/AV:L"}}) ||
 		len(first.Affected) != 1 || !slices.Equal(first.Affected[0].Data[0].Versions, []Version{{Status: Affected, Before: "15.8.3"}, {Status: Affected, Before: "26.7.3"}}) {
 		t.Errorf("the first CVE is %+v", first)
 	}
@@ -94,13 +97,42 @@ func TestRead(t *testing.T) {
 			t.Errorf("%s: gave %v", name, err)
 		}
 	}
-	if (CVE{}).Vector() != "" {
-		t.Error("a CVE with no score gave a vector")
+	if got := (CVE{}).Scores(); got != nil {
+		t.Errorf("a CVE with no score gave %+v", got)
 	}
 	if first.Description() != "A flaw." || got[1].Description() != "" {
 		t.Errorf("the descriptions are %q and %q", first.Description(), got[1].Description())
 	}
 	if Detail("CVE-2026-0001") != "https://nvd.nist.gov/vuln/detail/CVE-2026-0001" {
 		t.Errorf("the page of a CVE is %q", Detail("CVE-2026-0001"))
+	}
+}
+
+// Scores gives every vector NVD states of a CVE, each once and typed: those
+// of v3.1, v3.0, and v4.0 as the version each opens as, in that order, and
+// then those of v2.0, told by where NVD gives them. A vector under a version
+// it does not open as, and one that is empty, are not given.
+func TestScores(t *testing.T) {
+	fetched := `{"totalResults":1,"vulnerabilities":[{"cve":{"id":"CVE-2026-0001","published":"2026-11-09T19:15:46","lastModified":"2026-11-09T19:15:46","metrics":{` +
+		`"cvssMetricV2":[{"cvssData":{"vectorString":"AV:N/AC:L/Au:N/C:P/I:P/A:P"}},{"cvssData":{"vectorString":"AV:N/AC:L/Au:N/C:P/I:P/A:P"}},` +
+		`{"cvssData":{"vectorString":"CVSS:3.1/AV:P"}},{"cvssData":{"vectorString":""}},{"cvssData":{"vectorString":"AV:L/AC:L/Au:N/C:P/I:N/A:N"}}],` +
+		`"cvssMetricV40":[{"cvssData":{"vectorString":"CVSS:4.0/AV:N"}},{"cvssData":{"vectorString":"CVSS:3.1/AV:A"}},{"cvssData":{"vectorString":"AV:N/AC:L"}}],` +
+		`"cvssMetricV30":[{"cvssData":{"vectorString":"CVSS:3.0/AV:L"}},{"cvssData":{"vectorString":"CVSS:4.0/AV:L"}}],` +
+		`"cvssMetricV31":[{"cvssData":{"vectorString":"CVSS:3.1/AV:N"}},{"cvssData":{"vectorString":"CVSS:3.1/AV:L"}},{"cvssData":{"vectorString":"CVSS:3.1/AV:N"}}]}}}]}`
+	var got []vulnrecord.Score
+	if err := Read(strings.NewReader(fetched), int64(len(fetched)), func(c CVE) error {
+		got = c.Scores()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []vulnrecord.Score{
+		{Type: vulnrecord.ScoreCVSS3, Score: "CVSS:3.1/AV:N"}, {Type: vulnrecord.ScoreCVSS3, Score: "CVSS:3.1/AV:L"},
+		{Type: vulnrecord.ScoreCVSS3, Score: "CVSS:3.0/AV:L"},
+		{Type: vulnrecord.ScoreCVSS4, Score: "CVSS:4.0/AV:N"},
+		{Type: vulnrecord.ScoreCVSS2, Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P"}, {Type: vulnrecord.ScoreCVSS2, Score: "AV:L/AC:L/Au:N/C:P/I:N/A:N"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("scores %+v, want %+v", got, want)
 	}
 }

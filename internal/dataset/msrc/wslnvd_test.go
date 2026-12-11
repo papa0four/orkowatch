@@ -32,7 +32,8 @@ func nvdOf(id string, products ...nvd.Product) nvd.Entry {
 	var e nvd.Entry
 	text := `{"cve":{"id":"` + id + `","published":"2026-10-13T19:21:15.073","lastModified":"2026-10-29T15:03:57.737",
 		"descriptions":[{"lang":"es","value":"Una vulnerabilidad"},{"lang":"en","value":"A flaw of ` + id + `\n in  WSL."},{"lang":"en","value":"A second"}],
-		"metrics":{"cvssMetricV31":[{"cvssData":{"vectorString":"` + vector + `"}}],"ssvcV203":[{"source":"x"}]},
+		"metrics":{"cvssMetricV2":[{"cvssData":{"vectorString":"` + vector2 + `"}}],"cvssMetricV31":[{"cvssData":{"vectorString":"` + vector + `"}}],
+		"cvssMetricV40":[{"cvssData":{"vectorString":"` + vector4 + `"}}],"ssvcV203":[{"source":"x"}]},
 		"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:microsoft:windows_subsystem_for_linux:*:*:*:*:*:*:*:*","versionEndExcluding":"9.9.9"}]}]}],
 		"references":[{"url":"http://msrc.microsoft.com/old"},{"url":"` + guidePage + id + `"}]}}`
 	if err := json.Unmarshal([]byte(text), &e); err != nil {
@@ -152,7 +153,7 @@ func TestNVDIsTheSecondPlace(t *testing.T) {
 // fix of the package for each version of three numbers a product of WSL is
 // stated affected below, by the CVE's own source and not by NVD's ranges,
 // each once, with the first reference that is an address, the times in UTC,
-// the vector, and NVD's first description in English, folded, read at the
+// every vector NVD states, and NVD's first description in English, folded, read at the
 // CVE's page at NVD. One whose description holds a character a terminal
 // would act on is kept without it and counted. A CVE whose source states no such version, or no product,
 // is kept with no fix and counted; an end of four numbers and an identifier
@@ -178,7 +179,7 @@ func TestKeepsNVDsCVEs(t *testing.T) {
 	var got []given
 	for _, r := range records {
 		a := r.Affected[0]
-		if !reflect.DeepEqual(r.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: vector}}) || r.Rating != "" || r.Claim != vulnrecord.Affects ||
+		if !reflect.DeepEqual(r.Scores, []vulnrecord.Score{{Type: "CVSS_V3", Score: vector}, {Type: "CVSS_V4", Score: vector4}, {Type: "CVSS_V2", Score: vector2}}) || r.Rating != "" || r.Claim != vulnrecord.Affects ||
 			len(a.Ranges) != 1 || a.Ranges[0][0] != (vulnrecord.Bound{Kind: vulnrecord.From, Version: vulnrecord.First}) || a.Ranges[0][1].Kind != vulnrecord.Before {
 			t.Errorf("the record is %+v", r)
 		}

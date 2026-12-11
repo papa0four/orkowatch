@@ -15,11 +15,12 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 const (
@@ -90,6 +91,8 @@ type (
 		Metrics   struct {
 			V31 []Metric `json:"cvssMetricV31"`
 			V30 []Metric `json:"cvssMetricV30"`
+			V40 []Metric `json:"cvssMetricV40"`
+			V2  []Metric `json:"cvssMetricV2"`
 		} `json:"metrics"`
 		Affected   []Stated `json:"affected"`
 		References []struct {
@@ -237,12 +240,31 @@ func (c CVE) Description() string {
 // description is read.
 func Detail(id string) string { return detail + id }
 
-// Vector is the first CVSS version 3 vector the CVE states, or none.
-func (c CVE) Vector() string {
-	for _, m := range append(c.Metrics.V31, c.Metrics.V30...) {
-		if strings.HasPrefix(m.Data.Vector, "CVSS:3") {
-			return m.Data.Vector
+// Scores are the CVSS vectors the CVE states, each once, as scores of their
+// types: those of v3.1, v3.0, and v4.0, each of the version it opens as, and
+// then those of v2.0, which state no version and are told by where NVD
+// gives them. A vector under a version it does not open as is not given.
+func (c CVE) Scores() []vulnrecord.Score {
+	var scores []vulnrecord.Score
+	add := func(s vulnrecord.Score) {
+		if !slices.Contains(scores, s) {
+			scores = append(scores, s)
 		}
 	}
-	return ""
+	for _, stated := range []struct {
+		metrics []Metric
+		as      string
+	}{{c.Metrics.V31, vulnrecord.ScoreCVSS3}, {c.Metrics.V30, vulnrecord.ScoreCVSS3}, {c.Metrics.V40, vulnrecord.ScoreCVSS4}} {
+		for _, m := range stated.metrics {
+			if s, ok := vulnrecord.CVSS(m.Data.Vector); ok && s.Type == stated.as {
+				add(s)
+			}
+		}
+	}
+	for _, m := range c.Metrics.V2 {
+		if _, versioned := vulnrecord.CVSS(m.Data.Vector); !versioned && m.Data.Vector != "" {
+			add(vulnrecord.Score{Type: vulnrecord.ScoreCVSS2, Score: m.Data.Vector})
+		}
+	}
+	return scores
 }

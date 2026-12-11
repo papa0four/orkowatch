@@ -343,12 +343,23 @@ Each vulnerability has a severity, and says what it rests on:
 |---|---|---|
 | Ubuntu priority | Ubuntu | The priority its records state: critical, high, medium, low, or negligible |
 | Advisory rating | AlmaLinux, Rocky Linux, Windows | The rating the advisory's title opens with: Critical, Important, Moderate, or Low, or, on Windows, the severity Microsoft states. It is the advisory's, so every CVE the advisory names carries it |
-| CVSS base score | Where the records state neither, as on Red Hat and Alpine | The CVSS band (critical, high, medium, low) of the highest base score among the vectors the records give, computed from the vector and shown with its version and score |
+| CVSS base score | Where the records state neither, as on Red Hat and Alpine | The CVSS band (critical, high, medium, low) of the highest base score among the v3.0, v3.1, and v4.0 vectors the records give, computed from the vector and shown with its version and score |
 
 The label shown is the source's own word. For filtering and ordering, Important is
 placed with high and Moderate with medium. A CVSS v3.0 vector has the metrics of a
 v3.1 one and is scored with the v3.1 base equations, and is named as v3.0. A
 vulnerability whose records give nothing that can be read has none stated.
+
+CVSS v2.0 has a scale of its own, of low, medium, and high, with no critical, and
+its scores are not those of the later versions, so a v2.0 vector is never placed on
+the scale above. It gives a severity on the CVSS 2.0 scale, the band NVD ranks v2.0
+base scores by: low below 4.0, medium below 7.0, and high from 7.0. A vulnerability
+whose records give only v2.0 vectors, as an older CVE's do, is shown by that
+severity, named with its scale as `CVSS 2.0 high`. One whose records give both is
+shown by the severity above, and its detail and the JSON and YAML reports state the
+v2.0 severity beside it. Vulnerabilities are ordered, and the severity filter lists
+them, by the levels above first, then CVSS 2.0 high, medium, and low, then none
+stated.
 
 Every report also gives each record that names a vulnerability with what that
 record states of it: its advisory's address, its own rating, the fixed versions it
@@ -395,7 +406,9 @@ since a release can carry thousands; the
 JSON and YAML reports hold every match under `vulnerabilities.packages`, each affected
 package once with its installed version and the binaries built from it, and its
 vulnerabilities under it, those known to be exploited first, with their status,
-fixed version, `severity` (its label, level, and basis), `scores` as the records
+fixed version, `severity` (its label, level, and basis, and its `scale` where that
+is not the general one), `other_severities` (its severity on each other scale its
+records give one on), `scores` as the records
 give them, the records that name them, `advisories` (each record's `id`,
 `address`, `severity`, `fixed`, and `scores`, as that record states them, and
 `marked` with `marked_by`, the word a source marks the package with and the

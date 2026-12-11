@@ -128,10 +128,7 @@ func (k kept) records(system string) []vulnrecord.Record {
 			unversioned.add(s.Vendor, s.Product, everyVersion)
 		}
 	}
-	base := vulnrecord.Record{ID: k.ID, Published: k.Published, Modified: k.Modified, Advisory: Detail(k.ID), Description: k.Description}
-	if strings.HasPrefix(k.Vector, "CVSS:3") {
-		base.Scores = []vulnrecord.Score{{Type: "CVSS_V3", Score: k.Vector}}
-	}
+	base := vulnrecord.Record{ID: k.ID, Published: k.Published, Modified: k.Modified, Advisory: Detail(k.ID), Description: k.Description, Scores: k.Scores}
 	var out []vulnrecord.Record
 	if len(affected) > 0 {
 		r := base

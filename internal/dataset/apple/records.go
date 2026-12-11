@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -134,15 +133,11 @@ func (r *read) take(k kept) (vulnrecord.Record, bool) {
 		}
 		return vulnrecord.Record{}, false
 	}
-	var scores []vulnrecord.Score
-	if strings.HasPrefix(k.Vector, "CVSS:3") {
-		scores = []vulnrecord.Score{{Type: "CVSS_V3", Score: k.Vector}}
-	}
 	advisory := ""
 	if first.Advisory != "" {
 		advisory = advisoryPrefix + first.Advisory
 	}
-	record := vulnrecord.Record{ID: k.ID, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified, Advisory: advisory, Scores: scores,
+	record := vulnrecord.Record{ID: k.ID, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified, Advisory: advisory, Scores: k.Scores,
 		Affected: []vulnrecord.Affected{{Package: release, Ecosystem: release,
 			Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: first.Version}}}}}}
 	if len(first.Described) > 0 {
@@ -233,10 +228,8 @@ func (k kept) valid(from string) (published, modified time.Time, err error) {
 	if modified, err = time.Parse(time.RFC3339, k.Modified); err != nil {
 		return time.Time{}, time.Time{}, fmt.Errorf("its modified time %q is not a time", dataset.Printable(k.Modified))
 	}
-	if k.Vector != "" {
-		if err := dataset.CheckText("its vector", k.Vector); err != nil {
-			return time.Time{}, time.Time{}, err
-		}
+	if err := dataset.CheckScores(k.Scores); err != nil {
+		return time.Time{}, time.Time{}, err
 	}
 	if len(k.Fixes) == 0 {
 		return time.Time{}, time.Time{}, errors.New("it names no release that fixes it")

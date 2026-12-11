@@ -191,3 +191,37 @@ func TestUndescribed(t *testing.T) {
 		t.Errorf("%d were counted, want 2", left)
 	}
 }
+
+// CheckScores takes the vectors a dataset keeps, each of the type it opens
+// as and a v2.0 one that opens as none, and refuses one of no CVSS type,
+// one typed as another version than it opens as, one kept twice, and one
+// that is no text to keep.
+func TestCheckScores(t *testing.T) {
+	v3 := vulnrecord.Score{Type: vulnrecord.ScoreCVSS3, Score: "CVSS:3.1/AV:N"}
+	v4 := vulnrecord.Score{Type: vulnrecord.ScoreCVSS4, Score: "CVSS:4.0/AV:N"}
+	v2 := vulnrecord.Score{Type: vulnrecord.ScoreCVSS2, Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P"}
+	if err := CheckScores([]vulnrecord.Score{v3, {Type: vulnrecord.ScoreCVSS3, Score: "CVSS:3.0/AV:N"}, v4, v2}); err != nil {
+		t.Errorf("what is kept is refused: %v", err)
+	}
+	if err := CheckScores(nil); err != nil {
+		t.Errorf("no vector is refused: %v", err)
+	}
+	for name, tt := range map[string]struct {
+		kept []vulnrecord.Score
+		says string
+	}{
+		"another type":        {[]vulnrecord.Score{{Type: "Ubuntu", Score: "medium"}}, `of the type "Ubuntu", which is no version of CVSS`},
+		"no type":             {[]vulnrecord.Score{{Score: "CVSS:3.1/AV:N"}}, "which is no version of CVSS"},
+		"v3 kept as v4":       {[]vulnrecord.Score{{Type: vulnrecord.ScoreCVSS4, Score: "CVSS:3.1/AV:N"}}, "is not of the type CVSS_V4 it is kept as"},
+		"v4 kept as v3":       {[]vulnrecord.Score{{Type: vulnrecord.ScoreCVSS3, Score: "CVSS:4.0/AV:N"}}, "is not of the type CVSS_V3 it is kept as"},
+		"v3 kept as v2":       {[]vulnrecord.Score{{Type: vulnrecord.ScoreCVSS2, Score: "CVSS:3.1/AV:N"}}, "is not of the type CVSS_V2 it is kept as"},
+		"v2 kept as v3":       {[]vulnrecord.Score{{Type: vulnrecord.ScoreCVSS3, Score: v2.Score}}, "is not of the type CVSS_V3 it is kept as"},
+		"kept twice":          {[]vulnrecord.Score{v3, v2, v3}, `"CVSS:3.1/AV:N" is kept twice`},
+		"empty":               {[]vulnrecord.Score{{Type: vulnrecord.ScoreCVSS2}}, "its vector is empty"},
+		"a control character": {[]vulnrecord.Score{v4, {Type: vulnrecord.ScoreCVSS3, Score: "CVSS:3.1/\x1b[2J"}}, "its vector holds a control character"},
+	} {
+		if err := CheckScores(tt.kept); err == nil || !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: %v, want a refusal saying %q", name, err, tt.says)
+		}
+	}
+}

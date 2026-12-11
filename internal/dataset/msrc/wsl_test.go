@@ -389,6 +389,8 @@ func TestWSLKeepRefuses(t *testing.T) {
 	twice.Initial = "2026-09-08T07:00:00Z"
 	undated := wslRow("00000000-0000-0000-0000-000000000009", "CVE-2026-0009", fixedAt("2.7.10"))
 	undated.Released = "yesterday"
+	rescored := wslRow("00000000-0000-0000-0000-000000000009", "CVE-2026-0001", fixedAt("2.7.10"))
+	rescored.Vector = vector4
 	for name, tt := range map[string]struct {
 		fetched []byte
 		says    string
@@ -398,6 +400,7 @@ func TestWSLKeepRefuses(t *testing.T) {
 		"two counts":                  {append(pagesOf(t, 2, rows[:1]), pagesOf(t, 3, rows[1:2])...), "do not state one count"},
 		"no vulnerability":            {pagesOf(t, 1, rows[4:5]), "no vulnerability named by a CVE or an advisory"},
 		"two publish times":           {pagesOf(t, len(rows)+1, append(rows, twice)), "CVE-2026-0001 is named twice with two of its publish time"},
+		"two vectors":                 {pagesOf(t, len(rows)+1, append(rows, rescored)), "CVE-2026-0001 is named twice with differing vectors"},
 		"a date that is none":         {pagesOf(t, 1, []row{undated}), "CVE-2026-0009: its modified time"},
 		"not the guide's answer":      {[]byte("<html>"), "not the guide's answer"},
 		"nothing fetched":             {nil, "rows of the"},
@@ -416,7 +419,7 @@ func TestWSLKeepRefuses(t *testing.T) {
 // the dataset is not for.
 func TestWSLRecordsRefuse(t *testing.T) {
 	host := wslHostAt("3.0.5.0", "")
-	const head = `{"format":1,"release":"Windows Subsystem for Linux","records":1,"left_ids":0,"left_fixes":0}`
+	const head = `{"format":2,"release":"Windows Subsystem for Linux","records":1,"left_ids":0,"left_fixes":0}`
 	const dates = `"published":"2026-10-13T07:00:00Z","modified":"2026-10-14T07:00:00Z"`
 	one := `{"id":"CVE-2026-0001",` + dates + `,"fixes":[{"unit":"package","version":"2.7.10","url":"https://github.com/microsoft/WSL/releases/tag/2.7.10"}]}`
 	if _, err := (WSL{}).Check(asRead(gzipped(t, head, one)), host); err != nil {
@@ -427,9 +430,9 @@ func TestWSLRecordsRefuse(t *testing.T) {
 		lines []string
 		says  string
 	}{
-		"another release":         {[]string{`{"format":1,"release":"10.0.26300 x64 client","records":1,"left_ids":0,"left_fixes":0}`, one}, "was kept for"},
-		"a count of none":         {[]string{`{"format":1,"release":"Windows Subsystem for Linux","records":0,"left_ids":0,"left_fixes":0}`}, "counts no vulnerability"},
-		"the Windows header":      {[]string{`{"format":1,"release":"Windows Subsystem for Linux","product":"x","records":1,"left_ids":0,"left_builds":0}`, one}, "not the guide's data kept"},
+		"another release":         {[]string{`{"format":2,"release":"10.0.26300 x64 client","records":1,"left_ids":0,"left_fixes":0}`, one}, "was kept for"},
+		"a count of none":         {[]string{`{"format":2,"release":"Windows Subsystem for Linux","records":0,"left_ids":0,"left_fixes":0}`}, "counts no vulnerability"},
+		"the Windows header":      {[]string{`{"format":2,"release":"Windows Subsystem for Linux","product":"x","records":1,"left_ids":0,"left_builds":0}`, one}, "not the guide's data kept"},
 		"a field not written":     {[]string{head, fix(`{"unit":"package","version":"2.7.10","kb":"5070000"}`)}, "cannot be read"},
 		"a unit that is neither":  {[]string{head, fix(`{"unit":"windows","version":"2.7.10"}`)}, "neither the package nor the kernel"},
 		"no version":              {[]string{head, fix(`{"unit":"package","version":""}`)}, "its fixed version"},
@@ -437,8 +440,8 @@ func TestWSLRecordsRefuse(t *testing.T) {
 		"an http article":         {[]string{head, fix(`{"unit":"package","version":"2.7.10","url":"http://github.com/microsoft/WSL"}`)}, "is no address"},
 		"an article with no host": {[]string{head, fix(`{"unit":"package","version":"2.7.10","url":"https:///releases"}`)}, "is no address"},
 		"not a CVE":               {[]string{head, `{"id":"GHSA-0000",` + dates + `}`}, "neither a CVE nor an advisory"},
-		"named twice":             {[]string{`{"format":1,"release":"Windows Subsystem for Linux","records":2,"left_ids":0,"left_fixes":0}`, one, one}, "CVE-2026-0001 is named twice"},
-		"fewer than counted":      {[]string{`{"format":1,"release":"Windows Subsystem for Linux","records":2,"left_ids":0,"left_fixes":0}`, one}, "vulnerability 2 of 2 cannot be read"},
+		"named twice":             {[]string{`{"format":2,"release":"Windows Subsystem for Linux","records":2,"left_ids":0,"left_fixes":0}`, one, one}, "CVE-2026-0001 is named twice"},
+		"fewer than counted":      {[]string{`{"format":2,"release":"Windows Subsystem for Linux","records":2,"left_ids":0,"left_fixes":0}`, one}, "vulnerability 2 of 2 cannot be read"},
 		"text after them":         {[]string{head, one, one}, "text follows the vulnerabilities"},
 	} {
 		if _, err := (WSL{}).Check(asRead(gzipped(t, tt.lines...)), host); err == nil || !strings.Contains(err.Error(), tt.says) {
@@ -494,7 +497,7 @@ func TestWSLIsDescribedByTheGuidesTitles(t *testing.T) {
 // NVD, or is not text as Keep keeps it.
 func TestWSLRecordsRefuseDescriptions(t *testing.T) {
 	host := wslHostAt("3.0.5.0", "")
-	const head = `{"format":1,"release":"Windows Subsystem for Linux","records":1,"left_ids":0,"left_fixes":0}`
+	const head = `{"format":2,"release":"Windows Subsystem for Linux","records":1,"left_ids":0,"left_fixes":0}`
 	vuln := func(description string) string {
 		return `{"id":"CVE-2026-0001","published":"2026-10-13T07:00:00Z","modified":"2026-10-14T07:00:00Z","description":` + description + `}`
 	}
@@ -504,7 +507,7 @@ func TestWSLRecordsRefuseDescriptions(t *testing.T) {
 		}
 	}
 	for name, tt := range map[string]struct{ head, description, says string }{
-		"no format":           {strings.Replace(head, `"format":1,`, "", 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "kept guide data of format 0, where this version of owatch reads 1"},
+		"no format":           {strings.Replace(head, `"format":2,`, "", 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "kept guide data of format 0, where this version of owatch reads 2"},
 		"undescribed below 0": {strings.Replace(head, `"left_fixes":0`, `"left_fixes":0,"undescribed":-1`, 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "counts no vulnerability"},
 		"another's page":      {head, `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0002"}`, "which is not its page"},
 		"another site":        {head, `{"text":"A title","address":"https://example.com/CVE-2026-0001"}`, "which is not its page"},

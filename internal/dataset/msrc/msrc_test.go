@@ -32,6 +32,8 @@ import (
 const (
 	product26300 = "Windows 11 Version 26H2 for x64-based Systems"
 	vector       = "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+	vector4      = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+	vector2      = "AV:N/AC:L/Au:N/C:P/I:P/A:P"
 )
 
 // testHost is a Windows host at build on arch, of installation, named
@@ -1218,6 +1220,42 @@ func TestRecordsRefuseDescriptions(t *testing.T) {
 	} {
 		if _, err := (Guide{}).Check(asRead(gzipped(t, tt.head, vuln(tt.description))), client); err == nil || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.says)
+		}
+	}
+}
+
+// The guide's vector of a vulnerability is given as a score of the version
+// it opens as, and one that opens as no version is given as none.
+func TestGuideVectorIsOfItsVersion(t *testing.T) {
+	for stated, want := range map[string][]vulnrecord.Score{
+		vector:  {{Type: vulnrecord.ScoreCVSS3, Score: vector}},
+		vector4: {{Type: vulnrecord.ScoreCVSS4, Score: vector4}},
+		vector2: nil,
+	} {
+		r := testRow("a1", "CVE-2026-1001", 11, update("5070001", "10.0.26300.10075", "Security Update"))
+		r.Vector = stated
+		kept, err := keep(pagesOf(t, 1, []row{r}), client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if records, _ := recordsOf(t, kept, client); len(records) != 1 || !slices.Equal(records[0].Scores, want) {
+			t.Errorf("%s: records %+v, want the scores %+v", stated, records, want)
+		}
+
+		w := wslRow("00000000-0000-0000-0000-000000000001", "CVE-2026-0001", fixedAt("2.7.10"))
+		w.Vector = stated
+		keptWSL, err := keepWSL(pagesOf(t, 1, []row{w}), wslHostAt("2.0.0", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		given := 0
+		if _, err := (WSL{}).Records(asRead(keptWSL), wslHostAt("2.0.0", ""), func(r vulnrecord.Record) error {
+			if given++; !slices.Equal(r.Scores, want) {
+				t.Errorf("%s: the WSL record's scores are %+v, want %+v", stated, r.Scores, want)
+			}
+			return nil
+		}); err != nil || given == 0 {
+			t.Errorf("%s: %d WSL records, %v", stated, given, err)
 		}
 	}
 }

@@ -49,7 +49,7 @@ const (
 
 	// wslFormat is the form of what is kept, written in its header. Data
 	// kept in another is refused until it is refreshed.
-	wslFormat = 1
+	wslFormat = 2
 
 	// wslNote is what the data's note says of how its fixes are read.
 	wslNote = "Microsoft's own CVEs of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of " +
@@ -105,14 +105,14 @@ type (
 	// guide's title of it or by NVD's description, with the address of the
 	// page it is read at.
 	wslKept struct {
-		ID          string          `json:"id"`
-		Published   string          `json:"published"`
-		Modified    string          `json:"modified"`
-		Severity    string          `json:"severity,omitempty"`
-		Impact      string          `json:"impact,omitempty"`
-		Vector      string          `json:"vector,omitempty"`
-		Description vulnrecord.Text `json:"description,omitzero"`
-		Fixes       []wslFix        `json:"fixes,omitempty"`
+		ID          string             `json:"id"`
+		Published   string             `json:"published"`
+		Modified    string             `json:"modified"`
+		Severity    string             `json:"severity,omitempty"`
+		Impact      string             `json:"impact,omitempty"`
+		Scores      []vulnrecord.Score `json:"scores,omitempty"`
+		Description vulnrecord.Text    `json:"description,omitzero"`
+		Fixes       []wslFix           `json:"fixes,omitempty"`
 	}
 
 	// wslFix is a version that fixes a kept vulnerability: the unit it is a
@@ -268,7 +268,10 @@ func (r row) wslKept() (wslKept, int, bool, error) {
 	if !identified(r.CVE) {
 		return wslKept{}, 0, false, nil
 	}
-	k := wslKept{ID: r.CVE, Published: r.Initial, Modified: r.Released, Severity: r.Severity, Impact: r.Impact, Vector: r.Vector}
+	k := wslKept{ID: r.CVE, Published: r.Initial, Modified: r.Released, Severity: r.Severity, Impact: r.Impact}
+	if s, ok := vulnrecord.CVSS(r.Vector); ok {
+		k.Scores = []vulnrecord.Score{s}
+	}
 	left := 0
 	for _, a := range r.Articles {
 		unit, ok := unitOf(a)
@@ -323,11 +326,13 @@ func (k *wslKept) merge(other wslKept) error {
 	for _, field := range []struct{ name, held, other string }{
 		{"publish time", k.Published, other.Published},
 		{"impact", k.Impact, other.Impact},
-		{"vector", k.Vector, other.Vector},
 	} {
 		if field.held != field.other {
 			return fmt.Errorf("%s is named twice with two of its %s, %s and %s", k.ID, field.name, dataset.Printable(field.held), dataset.Printable(field.other))
 		}
+	}
+	if !slices.Equal(k.Scores, other.Scores) {
+		return fmt.Errorf("%s is named twice with differing vectors", k.ID)
 	}
 	_, mine, err := k.valid()
 	if err != nil {
@@ -357,8 +362,11 @@ func (k *wslKept) merge(other wslKept) error {
 // of WSL, or gives an article that is no address, and gives when it was
 // published and last modified.
 func (k wslKept) valid() (published, modified time.Time, err error) {
-	stated := kept{ID: k.ID, Published: k.Published, Modified: k.Modified, Severity: k.Severity, Impact: k.Impact, Vector: k.Vector}
+	stated := kept{ID: k.ID, Published: k.Published, Modified: k.Modified, Severity: k.Severity, Impact: k.Impact}
 	if published, modified, err = stated.valid(); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if err := dataset.CheckScores(k.Scores); err != nil {
 		return time.Time{}, time.Time{}, err
 	}
 	if err := dataset.CheckReadAt("its description", k.Description, pageOf(k.ID), nvd.Detail(k.ID)); err != nil {
@@ -449,14 +457,10 @@ func (d WSL) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnr
 // records are the kept vulnerability as records of the units its fixes
 // name, one for each fix, named by the vulnerability and described as it is.
 func (k wslKept) records() []vulnrecord.Record {
-	var scores []vulnrecord.Score
-	if strings.HasPrefix(k.Vector, "CVSS:3") {
-		scores = []vulnrecord.Score{{Type: "CVSS_V3", Score: k.Vector}}
-	}
 	records := make([]vulnrecord.Record, 0, len(k.Fixes))
 	for _, f := range k.Fixes {
 		records = append(records, vulnrecord.Record{ID: k.ID, Vulnerabilities: []string{k.ID}, Published: k.Published, Modified: k.Modified,
-			Advisory: f.URL, Description: k.Description, Rating: cmp.Or(f.Severity, k.Severity), Scores: scores,
+			Advisory: f.URL, Description: k.Description, Rating: cmp.Or(f.Severity, k.Severity), Scores: k.Scores,
 			Affected: []vulnrecord.Affected{{Package: unitNames[f.Unit], Ecosystem: wslRelease,
 				Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: f.Version}}}}}})
 	}

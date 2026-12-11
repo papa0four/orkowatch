@@ -115,6 +115,29 @@ func CheckAbridged(what, kept string, cut bool) error {
 	return nil
 }
 
+// CheckScores refuses the CVSS vectors a dataset kept of one vulnerability
+// when one is of no type vulnrecord names, is a text CheckText refuses, is
+// typed as another version than it opens as, or is kept twice. Every dataset
+// that keeps a source's vectors judges them by CheckScores when it reads
+// them back.
+func CheckScores(kept []vulnrecord.Score) error {
+	for i, s := range kept {
+		if err := CheckText("its vector", s.Score); err != nil {
+			return err
+		}
+		typed, stated := vulnrecord.CVSS(s.Score)
+		switch {
+		case s.Type != vulnrecord.ScoreCVSS2 && s.Type != vulnrecord.ScoreCVSS3 && s.Type != vulnrecord.ScoreCVSS4:
+			return fmt.Errorf("its vector is of the type %q, which is no version of CVSS", Printable(s.Type))
+		case stated != (s.Type != vulnrecord.ScoreCVSS2) || stated && typed.Type != s.Type:
+			return fmt.Errorf("its vector %q is not of the type %s it is kept as", Printable(s.Score), s.Type)
+		case slices.Contains(kept[:i], s):
+			return fmt.Errorf("its vector %q is kept twice", Printable(s.Score))
+		}
+	}
+	return nil
+}
+
 // CheckOwnPage refuses a description a dataset kept, named as what, that
 // CheckAbridged refuses or that is said to be read at an address of its own.
 // A dataset whose records state what they state on their own page keeps no

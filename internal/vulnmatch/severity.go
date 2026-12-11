@@ -36,10 +36,6 @@ const (
 
 	// ubuntuScore is the type of the score that carries Ubuntu's priority.
 	ubuntuScore = "Ubuntu"
-
-	// cvssV3 and cvssV4 open the vectors the general scale scores.
-	cvssV3 = "CVSS:3."
-	cvssV4 = "CVSS:4.0"
 )
 
 // scale is a scale severities are placed on: its name, which the general
@@ -223,14 +219,15 @@ func cvss2Of(scores []vulnrecord.Score, _ []string) Severity {
 // it states. A vector of another version, or one that is not a base vector,
 // is not scored.
 func baseScore(vector string) (score float64, version string, ok bool) {
-	switch {
-	case strings.HasPrefix(vector, cvssV3):
+	typed, _ := vulnrecord.CVSS(vector)
+	switch typed.Type {
+	case vulnrecord.ScoreCVSS3:
 		v, err := cvss.Parse(vector)
 		if err != nil {
 			return 0, "", false
 		}
 		return v.BaseScore(), v.Version(), true
-	case strings.HasPrefix(vector, cvssV4):
+	case vulnrecord.ScoreCVSS4:
 		v, err := v4.Parse(vector)
 		if err != nil {
 			return 0, "", false

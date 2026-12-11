@@ -45,7 +45,7 @@ const (
 
 	// keptFormat is the form Keep keeps the data in. Data kept in another
 	// is refused until it is refreshed.
-	keptFormat = 2
+	keptFormat = 3
 
 	// whyUnnamed and whyUnstated are why a CVE is left out: its
 	// configurations name no application, or it has no configuration and no
@@ -138,7 +138,7 @@ type (
 	}
 
 	// kept is a CVE as owatch keeps it: when it was published and last
-	// changed, its CVSS version 3 vector where NVD gives one, NVD's
+	// changed, each CVSS vector NVD gives of it, NVD's
 	// description, and what it affects: the applications NVD's
 	// configurations of it mark vulnerable, or, where NVD states no
 	// configuration, what the CVE's own source states. It carries what it
@@ -146,16 +146,16 @@ type (
 	// the modified feed gave it, that its description could not be kept, and
 	// how many products its source states were left out.
 	kept struct {
-		ID           string          `json:"id"`
-		Published    string          `json:"published"`
-		Modified     string          `json:"modified"`
-		Vector       string          `json:"vector,omitempty"`
-		Description  vulnrecord.Text `json:"description,omitzero"`
-		Applications []application   `json:"applications,omitempty"`
-		Stated       []statement     `json:"stated,omitempty"`
-		AsModified   bool            `json:"as_modified,omitempty"`
-		Undescribed  bool            `json:"undescribed,omitempty"`
-		LeftStated   int             `json:"left_stated,omitempty"`
+		ID           string             `json:"id"`
+		Published    string             `json:"published"`
+		Modified     string             `json:"modified"`
+		Scores       []vulnrecord.Score `json:"scores,omitempty"`
+		Description  vulnrecord.Text    `json:"description,omitzero"`
+		Applications []application      `json:"applications,omitempty"`
+		Stated       []statement        `json:"stated,omitempty"`
+		AsModified   bool               `json:"as_modified,omitempty"`
+		Undescribed  bool               `json:"undescribed,omitempty"`
+		LeftStated   int                `json:"left_stated,omitempty"`
 	}
 
 	// leftOut is a CVE that is not kept: when it last changed, why it is
@@ -689,7 +689,7 @@ func lineOf(c CVE) (line, error) {
 	if err != nil {
 		return line{}, err
 	}
-	k := kept{ID: c.ID, Published: published.Format(time.RFC3339), Modified: modified.Format(time.RFC3339), Vector: c.Vector()}
+	k := kept{ID: c.ID, Published: published.Format(time.RFC3339), Modified: modified.Format(time.RFC3339), Scores: c.Scores()}
 	if len(c.Configurations) > 0 {
 		if k.Applications, err = applicationsOf(c); err != nil {
 			return line{}, err
@@ -868,7 +868,7 @@ func (s statement) valid() error {
 	return nil
 }
 
-// valid refuses a kept CVE whose identifier, dates, vector, description, or
+// valid refuses a kept CVE whose identifier, dates, vectors, description, or
 // what it affects are not as Keep keeps them, and gives when it was last
 // changed.
 func (k kept) valid() (modified time.Time, err error) {
@@ -881,7 +881,7 @@ func (k kept) valid() (modified time.Time, err error) {
 	if modified, err = time.Parse(time.RFC3339, k.Modified); err != nil {
 		return time.Time{}, fmt.Errorf("its modified time %q is not a time", dataset.Printable(k.Modified))
 	}
-	if err := errors.Join(optional("its vector", k.Vector), dataset.CheckReadAt("its description", k.Description, Detail(k.ID))); err != nil {
+	if err := errors.Join(dataset.CheckScores(k.Scores), dataset.CheckReadAt("its description", k.Description, Detail(k.ID))); err != nil {
 		return time.Time{}, err
 	}
 	switch {

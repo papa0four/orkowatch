@@ -68,7 +68,7 @@ const (
 
 	// keptFormat is the form Keep keeps the data in. Data kept in another
 	// is refused until it is refreshed.
-	keptFormat = 2
+	keptFormat = 3
 
 	// impactNote is the title of the note of a vulnerability, in an
 	// advisory as CSAF, that states its impact, which is its description.
@@ -139,14 +139,14 @@ type (
 	}
 
 	// kept is a vulnerability as owatch keeps it: its CVE, when it was first
-	// published and last changed, its CVSS version 3 vector where the source
-	// states one, and the releases that fix it.
+	// published and last changed, each CVSS vector its source states of it,
+	// and the releases that fix it.
 	kept struct {
-		ID        string `json:"id"`
-		Published string `json:"published"`
-		Modified  string `json:"modified"`
-		Vector    string `json:"vector,omitempty"`
-		Fixes     []fix  `json:"fixes"`
+		ID        string             `json:"id"`
+		Published string             `json:"published"`
+		Modified  string             `json:"modified"`
+		Scores    []vulnrecord.Score `json:"scores,omitempty"`
+		Fixes     []fix              `json:"fixes"`
 	}
 
 	// fix is a release of macOS that fixes a kept vulnerability: its
@@ -658,7 +658,7 @@ func keepNVD(fetched dataset.Fetched, w io.Writer) error {
 				fixes[i].Described = []vulnrecord.Text{{Text: text, Cut: cut, Address: nvd.Detail(c.ID)}}
 			}
 		}
-		records = append(records, kept{ID: c.ID, Published: published.Format(time.RFC3339), Modified: modified.Format(time.RFC3339), Vector: c.Vector(), Fixes: fixes})
+		records = append(records, kept{ID: c.ID, Published: published.Format(time.RFC3339), Modified: modified.Format(time.RFC3339), Scores: c.Scores(), Fixes: fixes})
 		return nil
 	})
 	if err != nil {
