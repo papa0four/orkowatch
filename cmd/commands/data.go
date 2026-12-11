@@ -126,7 +126,9 @@ releases of macOS that fix it; and on Windows and macOS the National
 Vulnerability Database's yearly feeds of every CVE (nvd-applications), 250 MB,
 which one asks about first, of which owatch keeps each CVE that names an
 application, with the application's vendor, product, and versions as NVD or
-the CVE's own source states them. OSV publishes
+the CVE's own source states them, and which it then keeps current from NVD's
+feed of modified CVEs, about 5 MB, while the copy held is of a feed written
+within 7 days. OSV publishes
 every release of a distribution in one file, and owatch keeps the records of
 the host's release alone; of the updateinfo, owatch keeps the release's
 security updates alone; and status shows which release that is. A Fedora

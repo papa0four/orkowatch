@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"slices"
 	"strconv"
@@ -186,12 +187,17 @@ func fetched(parts ...part) dataset.Fetched {
 	return dataset.Fetched{Data: bytes.NewReader(all), Size: int64(len(all)), From: dataset.Place{URL: modifiedMeta}, Parts: at}
 }
 
-// refreshOf is what a refresh fetches: the META file of a modified feed
-// written at stamped that expands to what has the SHA-256 sum, the META file
+// refreshOf is refreshAt for a modified feed written at stamped.
+func refreshOf(sum string, yearWritten bool, feeds ...part) dataset.Fetched {
+	return refreshAt(stamped, sum, yearWritten, feeds...)
+}
+
+// refreshAt is what a refresh fetches: the META file of a modified feed
+// written at written that expands to what has the SHA-256 sum, the META file
 // of that year's feed, or the first again where NVD has not written the
 // year's, and then feeds.
-func refreshOf(sum string, yearWritten bool, feeds ...part) dataset.Fetched {
-	first := part{modifiedMeta, []byte(metaFile(stamped, sum))}
+func refreshAt(written, sum string, yearWritten bool, feeds ...part) dataset.Fetched {
+	first := part{modifiedMeta, []byte(metaFile(written, sum))}
 	second := first
 	if yearWritten {
 		second = part{yearMeta(2003), []byte(metaFile(yearStamped, strings.Repeat("0C", 32)))}
@@ -395,7 +401,8 @@ func TestReadMetas(t *testing.T) {
 // with why; and not a rejected CVE. A CVE the modified feed gives as changed
 // later is kept as that feed gives it, whole, and says so, and one it gives
 // as changed no later as its year's feed does; one it gives as since rejected
-// is not kept, and one no yearly feed holds is kept last. What reads it back
+// is not kept, and one no yearly feed holds is kept last. The header states
+// that every feed was read with that modified feed, and why. What reads it back
 // for a match is given the CVEs kept, and none left out. Check reads it back
 // as NVD's data current to that modified feed, dated by its newest change, on
 // Windows and on macOS.
@@ -406,7 +413,7 @@ func TestApplicationsKeepAndCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := strings.ToLower(sumOf(expanded(t, changes(t, freshRejected, fresh, kiteChanged, bugzillaBefore, sledRejected).data)))
-	want := `{"format":2,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + sum + `"}}` + "\n" +
+	want := `{"format":2,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + sum + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}` + "\n" +
 		keptBugzilla + "\n" + leftSystem + "\n" + with(keptRocket, `"left_stated":2`) + "\n" + leftNothing + "\n" + with(keptPlugin, `"undescribed":true`) + "\n" +
 		with(keptKiteChanged, `"as_modified":true`) + "\n" + with(keptFresh, `"as_modified":true`) + "\n" + keptEnd + "\n"
 	if got := expanded(t, out.Bytes()); got != want {
@@ -422,6 +429,7 @@ func TestApplicationsKeepAndCheck(t *testing.T) {
 	for _, host := range []*osfingerprint.OSInfo{windows, mac} {
 		facts, err := Applications{}.Check(bytes.NewReader(out.Bytes()), host)
 		note := "NVD's CVEs of applications, 5 of them, 1 by what their own source states they affect, NVD stating no configuration of them; " +
+			"kept from every yearly feed and the feed of modified CVEs, no copy being held; " +
 			"2 as NVD's feed of modified CVEs gives them, changed or published since their year's feed was written; " +
 			"1 left out, their configurations naming no application; 1 left out, with no configuration and no product their source states that can be kept; " +
 			"3 products a source states left out, with no vendor or name or with text that cannot be kept; " +
@@ -443,7 +451,7 @@ func TestApplicationsKeepWhereTheNewestYearHasNoFeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := `{"format":2,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + strings.ToLower(sumOf(expanded(t, modified.data))) + `"}}`
+	head := `{"format":2,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + strings.ToLower(sumOf(expanded(t, modified.data))) + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}`
 	end := `{"end":{"records":3,"by_source":1,"modified":2,"unnamed":0,"unstated":0,"left_stated":2}}`
 	want := head + "\n" + keptBugzilla + "\n" + with(keptRocket, `"as_modified":true,"left_stated":2`) + "\n" + with(keptFresh, `"as_modified":true`) + "\n" + end + "\n"
 	if got := expanded(t, kept.Bytes()); got != want {
@@ -532,7 +540,13 @@ func TestApplicationsKeepRefuses(t *testing.T) {
 // is not as Keep keeps it, or with a CVE left out that is not as Keep writes
 // one.
 func TestApplicationsCheckRefuses(t *testing.T) {
-	head := `{"format":2,"feed":{"written":"2026-12-10T10:00:08-05:00","sha256":"` + strings.Repeat("ab", 32) + `"}}`
+	feed := `{"format":2,"feed":{"written":"2026-12-10T10:00:08-05:00","sha256":"` + strings.Repeat("ab", 32) + `"},"whole":`
+	head := feed + `{"written":"2026-12-10T10:00:08-05:00","why":"older"}}`
+	// since is the header of a copy kept current, and did what closes one.
+	since := feed + `{"written":"2026-12-03T10:00:08-05:00"}}`
+	did := func(members string) string {
+		return `{"end":{"records":2,"by_source":0,"modified":1,"unnamed":0,"unstated":0,"left_stated":0},"refresh":{"over":"2026-12-09T10:00:08-05:00",` + members + `}}`
+	}
 	end := func(records, bySource int) string {
 		return `{"end":{"records":` + strconv.Itoa(records) + `,"by_source":` + strconv.Itoa(bySource) + `,"modified":0,"unnamed":0,"unstated":0,"left_stated":0}}`
 	}
@@ -551,6 +565,16 @@ func TestApplicationsCheckRefuses(t *testing.T) {
 	if _, err := (Applications{}).Check(bytes.NewReader(gzipped(t, strings.Join(sound, "\n")+"\n")), windows); err != nil {
 		t.Fatalf("sound data was refused: %v", err)
 	}
+	counted := `"given":5,"same":1,"replaced":1,"added":0,"removed":1,"not_kept":2,"untouched":1`
+	keptSince := func(header, closing string) []string {
+		return []string{header, cve(app + `,"as_modified":true`), second(cve(app)), closing}
+	}
+	if _, err := (Applications{}).Check(bytes.NewReader(gzipped(t, strings.Join(keptSince(since, did(counted)), "\n")+"\n")), windows); err != nil {
+		t.Fatalf("sound data kept current was refused: %v", err)
+	}
+	recounted := func(old, new string) []string {
+		return keptSince(since, did(strings.Replace(counted, old, new, 1)))
+	}
 	closed := func(old, new string) []string {
 		return append(slices.Clone(sound[:len(sound)-1]), strings.Replace(every, old, new, 1))
 	}
@@ -565,6 +589,23 @@ func TestApplicationsCheckRefuses(t *testing.T) {
 		"another form":               {[]string{strings.Replace(head, `"format":2`, `"format":3`, 1), cve(app), end(1, 0)}, windows, "kept in form 3, where this version of owatch reads 2"},
 		"a header Keep never made":   {[]string{strings.Replace(head, `"format":2`, `"format":2,"from":"nvd"`, 1), cve(app), end(1, 0)}, windows, "not NVD's data kept"},
 		"no feed stated":             {[]string{`{"format":2}`, cve(app), end(1, 0)}, windows, `not NVD's data kept: its feed is said to be written at ""`},
+		"no whole fetch stated":      {[]string{feed + `{}}`, cve(app), end(1, 0)}, windows, `not NVD's data kept: its yearly feeds are said to be read at ""`},
+		"read with no offset":        {[]string{feed + `{"written":"2026-12-10T10:00:08","why":"none"}}`, cve(app), end(1, 0)}, windows, "its yearly feeds are said to be read at \"2026-12-10T10:00:08\", which is not a time with its offset"},
+		"read after its feed":        {[]string{feed + `{"written":"2026-12-10T10:00:09-05:00"}}`, cve(app), end(1, 0)}, windows, "its yearly feeds are said to be read at 2026-12-10T10:00:09-05:00, after the feed it is current to was written"},
+		"read for no reason known":   {[]string{feed + `{"written":"2026-12-10T10:00:08-05:00","why":"whim"}}`, cve(app), end(1, 0)}, windows, `its yearly feeds are said to be read for "whim", which is no reason Keep gives`},
+		"a reason and another feed":  {[]string{feed + `{"written":"2026-12-03T10:00:08-05:00","why":"none"}}`, cve(app), end(1, 0)}, windows, "it states why its yearly feeds were read, and is current to another feed than was read with them"},
+		"a whole fetch that did":     {keptSince(head, did(counted)), windows, "the NVD data kept does not say one way how it was kept"},
+		"kept current, not how":      {keptSince(since, strings.Replace(end(2, 0), `"modified":0`, `"modified":1`, 1)), windows, "the NVD data kept does not say one way how it was kept"},
+		"what it did, not counts":    {[]string{since, cve(app), `{"refresh":{"over":"2026-12-09T10:00:08-05:00",` + counted + `}}`}, windows, "line 2 after the header cannot be read: it is more than one kind of line"},
+		"over no copy":               {keptSince(since, strings.Replace(did(counted), `"over":"2026-12-09T10:00:08-05:00"`, `"over":""`, 1)), windows, `kept over a copy of the feed written at "", which is no time before its own feed's`},
+		"over a later copy":          {keptSince(since, strings.Replace(did(counted), `"over":"2026-12-09T10:00:08-05:00"`, `"over":"2026-12-10T10:00:09-05:00"`, 1)), windows, "which is no time before its own feed's"},
+		"more given than counted":    {recounted(`"given":5`, `"given":6`), windows, "counts 6 CVEs given, which are not the 1, 1, 0, 1, and 2 it counts of them"},
+		"fewer than none the same":   {recounted(`"same":1,"replaced":1`, `"same":-1,"replaced":3`), windows, "counts 5 CVEs given, which are not the -1, 3, 0, 1, and 2"},
+		"fewer than none left":       {recounted(`"untouched":1`, `"untouched":-1`), windows, "counts 5 CVEs given, which are not"},
+		"more replaced than are":     {recounted(`"same":1,"replaced":1`, `"same":0,"replaced":2`), windows, "counts 2 CVEs replaced, 0 added, and 1 left as they were, more than it holds"},
+		"more added than are":        {recounted(`"replaced":1,"added":0,"removed":1,"not_kept":2`, `"replaced":0,"added":2,"removed":1,"not_kept":1`), windows, "counts 0 CVEs replaced, 2 added, and 1 left as they were, more than it holds"},
+		"more as modified than are":  {keptSince(since, did(`"given":5,"same":0,"replaced":2,"added":0,"removed":1,"not_kept":2,"untouched":0`)), windows, "counts 2 CVEs replaced, 0 added, and 0 left as they were, more than it holds"},
+		"more left than are":         {recounted(`"untouched":1`, `"untouched":2`), windows, "counts 1 CVEs replaced, 0 added, and 2 left as they were, more than it holds"},
 		"a feed with no offset":      {[]string{strings.Replace(head, "-05:00", "", 1), cve(app), end(1, 0)}, windows, "which is not a time with its offset"},
 		"a feed's sum cut short":     {[]string{strings.Replace(head, "abab", "", 1), cve(app), end(1, 0)}, windows, "which is none in lower case"},
 		"a feed's sum not one":       {[]string{strings.Replace(head, "abab", "xyxy", 1), cve(app), end(1, 0)}, windows, "which is none in lower case"},
@@ -633,5 +674,265 @@ func TestApplicationsCheckRefuses(t *testing.T) {
 	whole := gzipped(t, head+"\n"+cve(app)+"\n"+end(1, 0)+"\n")
 	if _, err := (Applications{}).Check(bytes.NewReader(append(slices.Clone(whole), 'x')), windows); err == nil || !strings.Contains(err.Error(), "data follows the kept NVD data") {
 		t.Errorf("data with a byte after it was checked, %v", err)
+	}
+}
+
+const (
+	// later is when the second modified feed of the tests was written, a
+	// day after the first, and the CVEs below are what it gives otherwise
+	// than the copy kept from sound holds them: bugzilla changed, system now
+	// naming an application, rocket rejected, plugin naming none, and two
+	// CVEs the copy does not hold, one of them rejected.
+	later         = "2003-12-10T20:00:08-05:00"
+	bugzillaLater = `{"cve":{"id":"CVE-1999-0001","published":"2002-01-02T03:04:05.678","lastModified":"2026-12-11T02:00:01.5",` +
+		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:mozilla:bugzilla:9:*:*:*:*:*:*:*"}]}]}]}}`
+	systemNamed = `{"cve":{"id":"CVE-2002-0002","published":"2002-01-02T03:04:05.678","lastModified":"2026-12-11T03:00:00",` +
+		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:tool:1.0:*:*:*:*:*:*:*"}]}]}]}}`
+	rocketRejected = `{"cve":{"id":"CVE-2003-0004","published":"2003-01-02T03:04:05","lastModified":"2026-12-11T00:00:00","vulnStatus":"Rejected"}}`
+	pluginUnnamed  = `{"cve":{"id":"CVE-2003-0006","published":"2002-01-02T03:04:05.678","lastModified":"2026-12-11T04:00:00",` +
+		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:o:microsoft:windows:*:*:*:*:*:*:*:*"}]}]}]}}`
+	newer = `{"cve":{"id":"CVE-2004-0011","published":"2026-12-11T01:00:00","lastModified":"2026-12-11T02:00:00",` +
+		`"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:balloon:2.0:*:*:*:*:*:*:*"}]}]}]}}`
+	newerRejected = `{"cve":{"id":"CVE-2004-0012","published":"2026-12-11T01:00:00","lastModified":"2026-12-11T02:00:00","vulnStatus":"Rejected"}}`
+
+	keptBugzillaLater = `{"id":"CVE-1999-0001","published":"2002-01-02T03:04:05Z","modified":"2026-12-11T02:00:01Z",` +
+		`"applications":[{"vendor":"mozilla","product":"bugzilla","versions":[{"version":"9"}]}],"as_modified":true}`
+	keptSystemNamed = `{"id":"CVE-2002-0002","published":"2002-01-02T03:04:05Z","modified":"2026-12-11T03:00:00Z",` +
+		`"applications":[{"vendor":"acme","product":"tool","versions":[{"version":"1.0"}]}],"as_modified":true}`
+	keptNewer = `{"id":"CVE-2004-0011","published":"2026-12-11T01:00:00Z","modified":"2026-12-11T02:00:00Z",` +
+		`"applications":[{"vendor":"acme","product":"balloon","versions":[{"version":"2.0"}]}],"as_modified":true}`
+	leftPlugin = `{"left":{"id":"CVE-2003-0006","modified":"2026-12-11T04:00:00Z","why":"unnamed"}}`
+)
+
+// heldAs is a copy held that reads as data.
+func heldAs(data []byte) dataset.Held {
+	return func(consume func(io.Reader) error) error { return consume(bytes.NewReader(data)) }
+}
+
+// keptFrom is what Keep keeps from fetched.
+func keptFrom(t *testing.T, fetched dataset.Fetched) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	if err := (Applications{}).Keep(fetched, windows, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// over is fetched with held, the copy held as its refresh began.
+func over(fetched dataset.Fetched, held []byte) dataset.Fetched {
+	fetched.Held = heldAs(held)
+	return fetched
+}
+
+// A refresh over a copy current to a modified feed written no more than
+// seven days before fetches the modified feed alone, and what is kept is
+// that copy with each CVE the feed gives otherwise in place of the one held:
+// a kept one changed, one left out that now names an application, one kept
+// that is now rejected or names none, each where the held one was, and a CVE
+// the copy did not hold after them. A CVE the feed gives as it is held, and
+// one it does not give, stays as it was. The header states the feed it is
+// now current to and when every feed was read, the closing line what the
+// refresh did, and the note both, in counts. Its CVEs and counts are those
+// a fetch of every feed at the later state keeps.
+func TestApplicationsKeptCurrent(t *testing.T) {
+	held := keptFrom(t, sound(t))
+	modified := changes(t, newerRejected, newer, kiteChanged, nothing, bugzillaLater, systemNamed, rocketRejected, pluginUnnamed)
+	sum := sumOf(expanded(t, modified.data))
+	if feeds, err := listFeeds(strings.NewReader(metaFile(later, sum)+metaFile(yearStamped, strings.Repeat("0C", 32))), heldAs(held), nil); err != nil || !slices.Equal(feeds, []string{modifiedFeed}) {
+		t.Fatalf("over the copy held the feeds are %q, %v", feeds, err)
+	}
+	current := keptFrom(t, over(refreshAt(later, sum, true, modified), held))
+	head := `{"format":2,"feed":{"written":"` + later + `","sha256":"` + strings.ToLower(sum) + `"},"whole":{"written":"` + stamped + `"}}`
+	end := `{"end":{"records":5,"by_source":0,"modified":5,"unnamed":1,"unstated":1,"left_stated":1},` +
+		`"refresh":{"over":"` + stamped + `","given":8,"same":2,"replaced":1,"added":2,"removed":2,"not_kept":1,"untouched":1}}`
+	want := head + "\n" + keptBugzillaLater + "\n" + keptSystemNamed + "\n" + leftNothing + "\n" + leftPlugin + "\n" +
+		with(keptKiteChanged, `"as_modified":true`) + "\n" + with(keptFresh, `"as_modified":true`) + "\n" + keptNewer + "\n" + end + "\n"
+	if got := expanded(t, current); got != want {
+		t.Fatalf("kept\n%s\nwant\n%s", got, want)
+	}
+	facts, err := Applications{}.Check(bytes.NewReader(current), windows)
+	note := "NVD's CVEs of applications, 5 of them; " +
+		"kept current from the feed of modified CVEs over the copy of the feed written 2003-12-09T20:00:08-05:00: of the 8 CVEs it gives, " +
+		"2 were already held as it gives them, 1 replaced one kept, 2 were added, 2 kept before are no longer, rejected or naming no application now, " +
+		"and 1 are not kept, before or now; 1 other CVEs kept were left as they were; " +
+		"5 as a feed of modified CVEs gave them since every yearly feed was read, with the feed written 2003-12-09T20:00:08-05:00; " +
+		"1 left out, their configurations naming no application; 1 left out, with no configuration and no product their source states that can be kept; " +
+		"1 products a source states left out, with no vendor or name or with text that cannot be kept"
+	if err != nil || facts.Version != "feed of modified CVEs written "+later || facts.Note != note || !facts.Date.Equal(time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("checked as %+v, %v", facts, err)
+	}
+
+	// A refresh over that copy in turn, of a feed that gives a CVE left out
+	// that has changed and is left out still, and one neither held nor kept:
+	// the first is left out as the feed gives it, and what the refresh did
+	// is counted over the feed the copy was current to.
+	const latest = "2003-12-11T20:00:08-05:00"
+	again := changes(t, newerRejected, strings.Replace(nothing, "2026-11-12T02:00:01.5", "2026-12-12T02:00:01", 1))
+	againSum := sumOf(expanded(t, again.data))
+	wantAgain := strings.Split(want, "\n")
+	wantAgain[0] = `{"format":2,"feed":{"written":"` + latest + `","sha256":"` + strings.ToLower(againSum) + `"},"whole":{"written":"` + stamped + `"}}`
+	wantAgain[3] = strings.Replace(leftNothing, "2026-11-12T02:00:01Z", "2026-12-12T02:00:01Z", 1)
+	wantAgain[8] = `{"end":{"records":5,"by_source":0,"modified":5,"unnamed":1,"unstated":1,"left_stated":1},` +
+		`"refresh":{"over":"` + later + `","given":2,"same":0,"replaced":0,"added":0,"removed":0,"not_kept":2,"untouched":5}}`
+	if got := expanded(t, keptFrom(t, over(refreshAt(latest, againSum, true, again), current))); got != strings.Join(wantAgain, "\n") {
+		t.Errorf("kept over the copy kept current\n%s\nwant\n%s", got, strings.Join(wantAgain, "\n"))
+	}
+
+	// A fetch of every feed at the later state: the yearly feeds as they
+	// were, and a modified feed that gives every change since they were
+	// written.
+	every := changes(t, freshRejected, fresh, kiteChanged, sledRejected, newerRejected, newer, nothing, bugzillaLater, systemNamed, rocketRejected, pluginUnnamed)
+	whole := refreshAt(later, sumOf(expanded(t, every.data)), true,
+		part{yearFeed(2002), gzipped(t, feed("2026-12-08T03:00:06.1319957", bugzilla, system, withdrawn))},
+		part{yearFeed(2003), gzipped(t, feed("2026-12-01T03:00:00.1234567", rocket, nothing, plugin, sled, kite))}, every)
+	lines := func(kept []byte) (cves []string, counts string) {
+		all := strings.Split(strings.TrimSuffix(expanded(t, kept), "\n"), "\n")
+		cves = slices.Sorted(slices.Values(all[1 : len(all)-1]))
+		counts, _, _ = strings.Cut(strings.TrimSuffix(all[len(all)-1], "}"), `,"refresh"`)
+		return cves, strings.TrimSuffix(counts, "}")
+	}
+	gotCVEs, gotCounts := lines(current)
+	wantCVEs, wantCounts := lines(keptFrom(t, whole))
+	if !slices.Equal(gotCVEs, wantCVEs) || gotCounts != wantCounts {
+		t.Errorf("kept current:\n%s\n%s\na fetch of every feed keeps:\n%s\n%s", strings.Join(gotCVEs, "\n"), gotCounts, strings.Join(wantCVEs, "\n"), wantCounts)
+	}
+}
+
+// Where the modified feed's META file states the feed the copy held is
+// current to, no feed is fetched and the copy is kept as it is, byte for
+// byte.
+func TestApplicationsKeptAsHeld(t *testing.T) {
+	held := keptFrom(t, sound(t))
+	sum := sumOf(expanded(t, changes(t, freshRejected, fresh, kiteChanged, bugzillaBefore, sledRejected).data))
+	metas := metaFile(stamped, sum) + metaFile(yearStamped, strings.Repeat("0C", 32))
+	if feeds, err := listFeeds(strings.NewReader(metas), heldAs(held), nil); err != nil || len(feeds) != 0 {
+		t.Fatalf("over a copy current to the feed the feeds are %q, %v", feeds, err)
+	}
+	if got := keptFrom(t, over(refreshOf(sum, true), held)); !bytes.Equal(got, held) {
+		t.Errorf("kept %d bytes that are not the %d held", len(got), len(held))
+	}
+}
+
+// The feeds a refresh fetches are chosen over the copy held: every feed
+// where none is held, where the one held is of the form before, cannot be
+// read, or could not be read whole, and where it is current to a feed
+// written more than seven days before, each with why, which what is kept
+// states in its header and its note; the modified feed alone to the second
+// within seven days; and a modified feed written before the one the copy is
+// current to is refused.
+func TestApplicationsFeedsAreChosenOverTheCopyHeld(t *testing.T) {
+	held := keptFrom(t, sound(t))
+	none := changes(t)
+	sum := sumOf(expanded(t, none.data))
+	year := part{yearFeed(2002), gzipped(t, feed("2026-12-08T03:00:06", bugzilla))}
+	years := []part{year, {yearFeed(2003), gzipped(t, feed("2026-12-08T03:00:06", rocket))}}
+	damaged := func(consume func(io.Reader) error) error {
+		return errors.Join(consume(bytes.NewReader(held)), errors.New("the checksum disagrees"))
+	}
+	for name, tt := range map[string]struct {
+		written string
+		held    dataset.Held
+		whole   bool
+		why     string
+		says    string
+	}{
+		"no copy held":          {"2003-12-10T20:00:08-05:00", nil, true, "none", "no copy being held"},
+		"the form before":       {"2003-12-10T20:00:08-05:00", heldAs(gzipped(t, `{"format":1}`+"\n")), true, "unread", "the copy held being in an earlier form or unreadable"},
+		"a copy that is none":   {"2003-12-10T20:00:08-05:00", heldAs([]byte("done")), true, "unread", "the copy held being in an earlier form or unreadable"},
+		"a copy not read whole": {"2003-12-10T20:00:08-05:00", damaged, true, "unread", "the copy held being in an earlier form or unreadable"},
+		"seven days and more":   {"2003-12-16T20:00:09-05:00", heldAs(held), true, "older", "the copy held being of a feed written more than 7 days before"},
+		"seven days":            {"2003-12-16T20:00:08-05:00", heldAs(held), false, "", ""},
+		"the same second":       {stamped, heldAs(held), false, "", ""},
+	} {
+		metas := metaFile(tt.written, sum) + metaFile(yearStamped, strings.Repeat("0C", 32))
+		feeds, err := listFeeds(strings.NewReader(metas), tt.held, nil)
+		want := []string{modifiedFeed}
+		if tt.whole {
+			want = []string{yearFeed(2002), yearFeed(2003), modifiedFeed}
+		}
+		if err != nil || !slices.Equal(feeds, want) {
+			t.Errorf("%s: the feeds are %q, %v; want %q", name, feeds, err, want)
+		}
+		if !tt.whole {
+			continue
+		}
+		fetched := refreshAt(tt.written, sum, true, append(slices.Clone(years), none)...)
+		fetched.Held = tt.held
+		kept := keptFrom(t, fetched)
+		head, _, _ := strings.Cut(expanded(t, kept), "\n")
+		if want := `"whole":{"written":"` + tt.written + `","why":"` + tt.why + `"}}`; !strings.HasSuffix(head, want) {
+			t.Errorf("%s: the header is %s, want it to end %s", name, head, want)
+		}
+		facts, err := Applications{}.Check(bytes.NewReader(kept), windows)
+		if want := "; kept from every yearly feed and the feed of modified CVEs, " + tt.says; err != nil || !strings.Contains(facts.Note, want) {
+			t.Errorf("%s: the note is %q, %v; want it to say %q", name, facts.Note, err, want)
+		}
+	}
+	before := metaFile("2003-12-09T20:00:07-05:00", sum) + metaFile(yearStamped, strings.Repeat("0C", 32))
+	if feeds, err := listFeeds(strings.NewReader(before), heldAs(held), nil); err == nil ||
+		!strings.Contains(err.Error(), "written at 2003-12-09T20:00:07-05:00, before the one the copy held is current to, written at 2003-12-09T20:00:08-05:00") {
+		t.Errorf("a feed written before the copy's gave %q, %v", feeds, err)
+	}
+}
+
+// Keeping a copy current refuses feeds that are not those the copy held
+// calls for, a modified feed that is not the one its META file states or
+// that gives a CVE twice, a CVE of it that cannot be kept, a copy held that
+// is not the one the feeds were chosen over, cannot be read through, or
+// could not be read whole, and feeds that leave no CVE.
+func TestApplicationsKeptCurrentRefuses(t *testing.T) {
+	held := keptFrom(t, sound(t))
+	year := part{yearFeed(2002), gzipped(t, feed("2026-12-08T03:00:06", bugzilla))}
+	modified := changes(t, bugzillaLater)
+	sum := sumOf(expanded(t, modified.data))
+	first := sumOf(expanded(t, changes(t, freshRejected, fresh, kiteChanged, bugzillaBefore, sledRejected).data))
+	cutShort := gzipped(t, strings.Join(strings.Split(expanded(t, held), "\n")[:3], "\n")+"\n")
+	another := keptFrom(t, over(refreshAt(later, sum, true, modified), held))
+	turns := 0
+	changing := func(consume func(io.Reader) error) error {
+		if turns++; turns > 1 {
+			return consume(bytes.NewReader(another))
+		}
+		return consume(bytes.NewReader(held))
+	}
+	failing, reads := errors.New("the checksum disagrees"), 0
+	damaged := func(consume func(io.Reader) error) error {
+		if reads++; reads > 1 {
+			return errors.Join(consume(bytes.NewReader(held)), failing)
+		}
+		return consume(bytes.NewReader(held))
+	}
+	all := changes(t, rocketRejected, pluginUnnamed, sledRejected,
+		`{"cve":{"id":"CVE-2003-0010","published":"2002-01-02T03:04:05.678","lastModified":"2026-12-11T03:00:00","vulnStatus":"Rejected"}}`,
+		`{"cve":{"id":"CVE-2004-0008","published":"2026-12-09T01:00:00","lastModified":"2026-12-11T02:00:00","vulnStatus":"Rejected"}}`,
+		strings.Replace(bugzillaLater, `"lastModified"`, `"vulnStatus":"Rejected","lastModified"`, 1))
+	current := func(m part) dataset.Fetched {
+		return over(refreshAt(later, sumOf(expanded(t, m.data)), true, m), held)
+	}
+	withHeld := func(fetched dataset.Fetched, held dataset.Held) dataset.Fetched {
+		fetched.Held = held
+		return fetched
+	}
+	for name, tt := range map[string]struct {
+		fetched dataset.Fetched
+		says    string
+	}{
+		"every feed over a recent copy":  {over(refreshAt(later, sum, false, year, modified), held), "the feeds fetched are not NVD's feed of modified CVEs alone, which the copy held is kept current from"},
+		"no feed over a recent copy":     {over(refreshAt(later, sum, true), held), "the feeds fetched are not NVD's feed of modified CVEs alone"},
+		"a feed over a current copy":     {over(refreshOf(first, true, modified), held), "the feeds fetched are not none, where the copy held is current to NVD's feed of modified CVEs"},
+		"the modified feed, none held":   {refreshAt(later, sum, true, modified), "the feeds fetched are not NVD's yearly feeds from 2002 to 2003 and then its feed of modified CVEs"},
+		"not the feed stated":            {over(refreshAt(later, sumOf("another feed"), true, modified), held), "NVD's feed of modified CVEs is not the feed its META file states"},
+		"a CVE twice":                    {current(changes(t, bugzillaLater, bugzillaLater)), "CVE-1999-0001 is in the feed twice"},
+		"a CVE held that cannot be kept": {current(changes(t, strings.Replace(bugzillaLater, "cpe:2.3", "cpe:2.2", 1))), "CVE-1999-0001: its criteria"},
+		"a new CVE that cannot be kept":  {current(changes(t, strings.Replace(newer, "cpe:2.3", "cpe:2.2", 1))), "CVE-2004-0011: its criteria"},
+		"a copy held cut short":          {withHeld(refreshAt(later, sum, true, modified), heldAs(cutShort)), "the NVD data kept ends without the counts that close it"},
+		"another copy than was chosen":   {withHeld(refreshAt(later, sum, true, modified), changing), "the copy held is not the one the feeds were chosen over"},
+		"a copy not read whole":          {withHeld(refreshAt(later, sum, true, modified), damaged), "the checksum disagrees"},
+		"no CVE left":                    {current(all), "hold no CVE of an application"},
+	} {
+		if err := (Applications{}).Keep(tt.fetched, windows, io.Discard); err == nil || !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: kept, %v; want a refusal saying %q", name, err, tt.says)
+		}
 	}
 }
