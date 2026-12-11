@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/apptie"
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
@@ -29,12 +30,20 @@ var moduleMarks = []string{".module_el", ".module+el"}
 // never held together. A unit of the system may be of another manager than
 // the packages, as a kernel no package installs is, and is then ordered as
 // its own manager orders versions and judged by that manager's records alone.
+// An installed application is a package of any match, in its own order, and
+// is judged by the records that name a vendor and product it is.
 type Matcher struct {
 	manager   string
 	combining vulnrecord.Combining
 	installed map[string][]*unit
 	bySource  map[string][]*unit
 	pairs     map[pairKey]*pair
+
+	// byProduct is the applications by each product name they answer to,
+	// as apptie.Fold leaves it, and ofSystem how many applications given
+	// are the system's own and so not held.
+	byProduct map[string][]*unit
+	ofSystem  int
 
 	// running is the release of the kernel the host runs, as uname -r names
 	// it, empty when the match judges no kernel.
@@ -62,6 +71,13 @@ type unit struct {
 	// kernel is the release, as uname -r names it, of the Linux kernel an
 	// entry of the unit installs.
 	kernel string
+
+	// names are what an application answers to, stated its entry's own
+	// version where version is the one its name states, and tied each
+	// vendor and product a record named that it is.
+	names  apptie.Names
+	stated string
+	tied   []Tie
 }
 
 // asSystem is u as a view lists a unit of the host's system: not judged when
@@ -115,13 +131,15 @@ type pair struct {
 // the host runs, empty when systems holds no kernel. A manager whose version
 // order is not known cannot be matched, and a system unit of such a manager
 // is refused, since its version cannot be ordered; one of a manager other
-// than the packages' is held in its own order.
+// than the packages' is held in its own order. An application in entries is
+// held whatever manager is, since no manager installed it.
 func New(manager string, combining vulnrecord.Combining, entries, systems []softwarelist.SoftwareEntry, running string) (*Matcher, error) {
 	compare, ok := pkgversion.For(manager)
 	if !ok {
 		return nil, fmt.Errorf("no version order is known for packages of %q", manager)
 	}
-	m := &Matcher{manager: manager, combining: combining, installed: map[string][]*unit{}, bySource: map[string][]*unit{}, pairs: map[pairKey]*pair{}, running: running}
+	m := &Matcher{manager: manager, combining: combining, installed: map[string][]*unit{}, bySource: map[string][]*unit{}, pairs: map[pairKey]*pair{},
+		byProduct: map[string][]*unit{}, running: running}
 	for _, e := range systems {
 		own, ok := pkgversion.For(e.Manager)
 		if !ok {
@@ -130,11 +148,53 @@ func New(manager string, combining vulnrecord.Combining, entries, systems []soft
 		m.include(e, true, own)
 	}
 	for _, e := range entries {
-		if e.Manager == manager {
+		switch e.Manager {
+		case softwarelist.ManagerApplication:
+			m.includeApplication(e)
+		case manager:
 			m.include(e, false, compare)
 		}
 	}
 	return m, nil
+}
+
+// includeApplication adds e, an application, as a unit named as e is, unless
+// it is the system's own, which is counted. Entries of one name and version
+// are one unit, with the names of the first. The unit is found by each
+// product name it answers to.
+func (m *Matcher) includeApplication(e softwarelist.SoftwareEntry) {
+	names := apptie.Of(e)
+	if names.System {
+		m.ofSystem++
+		return
+	}
+	version := comparedVersion(names.Version, e.Version)
+	if slices.ContainsFunc(m.installed[e.Name], func(u *unit) bool {
+		return u.manager == e.Manager && u.version == version && !u.system
+	}) {
+		return
+	}
+	u := &unit{manager: e.Manager, compare: pkgversion.Application, name: e.Name, version: version, names: names}
+	if e.Version != version {
+		u.stated = e.Version
+	}
+	m.installed[e.Name] = append(m.installed[e.Name], u)
+	for _, product := range names.Products() {
+		m.byProduct[product] = append(m.byProduct[product], u)
+	}
+}
+
+// comparedVersion is the version an application is compared by, of the one
+// its name states and its entry's own. The entry's is compared where the
+// name states none or the entry's begins with the name's numbers, being the
+// fuller: 4.8.03928 for a name that states 4.8. Otherwise the name's is,
+// since the entry's is of another numbering than the vendor's releases, as
+// 3.12.3150.0 is for Python 3.12.3.
+func comparedVersion(named, own string) string {
+	if named == "" || own == named || strings.HasPrefix(own, named+".") {
+		return own
+	}
+	return named
 }
 
 // include adds e to the unit it is named as: a unit of the host's system when
@@ -191,12 +251,8 @@ func (m *Matcher) add(of, manager string, combining vulnrecord.Combining, r vuln
 		ids = []string{r.ID}
 	}
 	for _, a := range r.Affected {
-		units := m.installed[a.Package]
-		if a.Source {
-			units = m.bySource[a.Package]
-		}
-		for _, u := range units {
-			if u.manager != manager {
+		for _, u := range m.named(a) {
+			if u.manager != manager || !u.is(a) {
 				continue
 			}
 			u.covered = true
@@ -208,6 +264,33 @@ func (m *Matcher) add(of, manager string, combining vulnrecord.Combining, r vuln
 		}
 	}
 	return nil
+}
+
+// named are the units a names: those of its name, for a package named as a
+// source each installed package built from it, and for a product of a vendor
+// the applications that answer to its name.
+func (m *Matcher) named(a vulnrecord.Affected) []*unit {
+	switch {
+	case a.Vendor != "":
+		return m.byProduct[apptie.Fold(a.Package)]
+	case a.Source:
+		return m.bySource[a.Package]
+	}
+	return m.installed[a.Package]
+}
+
+// is reports whether u is what a names, which a unit a names by its package
+// is, and an application is where its names confirm a's vendor; the vendor
+// and product are then noted as tied to it, once.
+func (u *unit) is(a vulnrecord.Affected) bool {
+	if a.Vendor == "" {
+		return true
+	}
+	by, tied := u.names.Tied(a.Vendor, a.Package)
+	if tie := (Tie{Vendor: a.Vendor, Product: a.Package, By: by}); tied && !slices.Contains(u.tied, tie) {
+		u.tied = append(u.tied, tie)
+	}
+	return tied
 }
 
 // note records what r, a record of the dataset of, said of the pair of the
@@ -396,21 +479,10 @@ func (m *Matcher) pair(key pairKey, combining vulnrecord.Combining) *pair {
 // fixed version above it, or unfixed when no record gives one. A version that
 // cannot be ordered, and a module build whose records give more than one
 // fixed version, are not matched, with the reason. The host's system is listed
-// ahead of the packages and is not counted as one.
+// ahead of the packages and is not counted as one. An application no record
+// was tied to is named as not mapped.
 func (m *Matcher) Result() View {
-	v := View{Order: m.manager, Packages: []PackageMatches{}}
-	for _, units := range m.installed {
-		for _, u := range units {
-			if u.system {
-				v.Systems = append(v.Systems, m.asSystem(u))
-				continue
-			}
-			v.Installed++
-			if !u.covered {
-				v.NotCovered++
-			}
-		}
-	}
+	v := m.held()
 	affected := map[unitKey]*PackageMatches{}
 	for key, p := range m.pairs {
 		switch {
@@ -447,11 +519,38 @@ func (m *Matcher) Result() View {
 	return v
 }
 
+// held is the view of the units the matcher holds, before any is judged:
+// the units of the host's system, how many packages are installed and how
+// many of them no record names, and each application among those, which is
+// one no record was tied to.
+func (m *Matcher) held() View {
+	v := View{Order: m.manager, Packages: []PackageMatches{}, OfSystem: m.ofSystem}
+	for _, units := range m.installed {
+		for _, u := range units {
+			switch {
+			case u.system:
+				v.Systems = append(v.Systems, m.asSystem(u))
+				continue
+			case !u.covered && u.manager == softwarelist.ManagerApplication:
+				v.NotMapped = append(v.NotMapped, Unmapped{Package: u.name, Installed: u.version})
+				fallthrough
+			case !u.covered:
+				v.NotCovered++
+			}
+			v.Installed++
+		}
+	}
+	slices.SortFunc(v.NotMapped, func(a, b Unmapped) int {
+		return cmp.Or(strings.Compare(a.Package, b.Package), strings.Compare(a.Installed, b.Installed))
+	})
+	return v
+}
+
 // statusOrder puts the vulnerabilities with a fix ahead of the unfixed, a fix
 // the release carries first.
 var statusOrder = map[string]string{
 	StatusFixAvailable: "0", StatusFixSubscription: "1", StatusFixUnstated: "2", StatusFixUpstream: "3", StatusFixNotReleased: "4",
-	StatusUnfixed: "5", StatusTracked: "6", StatusUnversioned: "7",
+	StatusUnfixed: "5", StatusTracked: "6", StatusUnversioned: "7", StatusNoVersion: "8",
 }
 
 // fixStatuses are the statuses of a vulnerability with a fix above its
@@ -475,7 +574,9 @@ var fixStatuses = []struct {
 // claimStatus is the status of a vulnerability that only records making
 // each claim name: a fix named without a version outranks a tracking bug,
 // since it says a fix exists.
-var claimStatus = map[vulnrecord.Claim]string{vulnrecord.Tracks: StatusTracked, vulnrecord.FixUnversioned: StatusUnversioned}
+var claimStatus = map[vulnrecord.Claim]string{
+	vulnrecord.Tracks: StatusTracked, vulnrecord.FixUnversioned: StatusUnversioned, vulnrecord.NoVersion: StatusNoVersion,
+}
 
 // vulnerabilityOrder is the one order every view lists vulnerabilities in,
 // within a package and across packages. Those known to be exploited come
@@ -521,7 +622,10 @@ func (m *Matcher) packageOf(affected map[unitKey]*PackageMatches, key pairKey) *
 	if !ok {
 		pkg = &PackageMatches{Package: key.name, Installed: key.version, System: key.system}
 		if u := m.unit(key); u != nil {
-			pkg.Binaries = u.binaries
+			pkg.Binaries, pkg.Stated, pkg.Tied = u.binaries, u.stated, u.tied
+			if !u.system && u.manager != m.manager {
+				pkg.Order = u.manager
+			}
 		}
 		affected[k] = pkg
 	}

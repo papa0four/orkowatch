@@ -140,7 +140,7 @@ func uninstallEntry(key uninstallValues) (SoftwareEntry, bool) {
 	if name == "" {
 		return SoftwareEntry{}, false
 	}
-	entry := SoftwareEntry{Name: name, Version: text(valueVersion), Publisher: text(valuePublisher)}
+	entry := SoftwareEntry{Name: name, Version: text(valueVersion), Manager: ManagerApplication, Publisher: text(valuePublisher)}
 	for _, value := range addressValues {
 		if address := text(value); address != "" && !slices.Contains(entry.Addresses, address) {
 			entry.Addresses = append(entry.Addresses, address)

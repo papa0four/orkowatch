@@ -75,7 +75,7 @@ func parseApplications(output []byte) ([]SoftwareEntry, error) {
 		if app.Name == "" {
 			continue
 		}
-		entry := SoftwareEntry{Name: app.Name, Version: app.Version, Origin: app.Origin, Path: app.Path,
+		entry := SoftwareEntry{Name: app.Name, Version: app.Version, Manager: ManagerApplication, Origin: app.Origin, Path: app.Path,
 			Component: strings.Contains(app.Path, bundleSuffix)}
 		if len(app.SignedBy) > 0 {
 			if signer := developerSigner.FindStringSubmatch(app.SignedBy[0]); signer != nil {

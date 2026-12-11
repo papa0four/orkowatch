@@ -31,9 +31,11 @@ const (
 // the records use, so the binaries of one source share its vulnerabilities,
 // and a package that is part of a unit of the host's system shows that
 // unit's. A unit of the system has no record here: the System tab states it
-// and the Vulnerabilities tab what was found in it. An application of a
-// system whose applications no dataset covers says so. With no match made,
-// the tab is the inventory, and each package says why.
+// and the Vulnerabilities tab what was found in it. An application is joined
+// by its name and the version it was compared by, and shows how it was
+// matched. A package the match holds no match of says why: its dataset was
+// not read, it is the system's own, or no record was tied to it. With no
+// match made, the tab is the inventory, and each package says why.
 func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabSoftware, Name: "Software"}
 	matches := map[unitKey]vulnmatch.PackageMatches{}
@@ -55,7 +57,7 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		for _, field := range []tui.SummaryLine{
 			{Label: "version", Value: pkg.Version},
 			{Label: "architecture", Value: pkg.Architecture},
-			{Label: "package manager", Value: pkg.Manager},
+			{Label: "package manager", Value: packageManager(pkg)},
 			{Label: "source package", Value: pkg.Source},
 			{Label: "source version", Value: pkg.SourceVersion},
 			{Label: "publisher", Value: pkg.Publisher},
@@ -74,10 +76,10 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 			record.Filters = [][]string{nil}
 		}
 		switch {
+		case matched && vulns.Unmatched(pkg) != "":
+			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.Unmatched(pkg))})
 		case filtered && pkg.Manager == vulns.Order:
 			fields = packageMatch(&record, fields, pkg, matches, *vulns)
-		case vulns != nil && vulns.ApplicationsNote() != "":
-			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.ApplicationsNote())})
 		case vulns != nil && !matched:
 			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines("Matching was not done: " + vulns.NotDone)})
 		}
@@ -85,6 +87,15 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		tab.Records = append(tab.Records, record)
 	}
 	return tab
+}
+
+// packageManager is the package manager that installed pkg, and none for an
+// application, which none did.
+func packageManager(pkg softwarelist.SoftwareEntry) string {
+	if pkg.Manager == softwarelist.ManagerApplication {
+		return ""
+	}
+	return pkg.Manager
 }
 
 // partOf is the word the tab shows for an entry that is a part of other
@@ -117,9 +128,8 @@ func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, fou
 	}
 	summary := packageSummary(found)
 	record.Subtitle = append(tui.Plain(safeLines(version+"  ")), summary...)
-	return append(fields,
-		tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()},
-		tui.SummaryLine{Label: "matched against " + matchedAgainst(vulns), Value: safeLines(vulnerabilityLines(found))})
+	fields = append(append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()}), matchedAsFields(found)...)
+	return append(fields, tui.SummaryLine{Label: "matched against " + matchedAgainst(vulns), Value: safeLines(vulnerabilityLines(found))})
 }
 
 // packageMatch is fields with what vulns found in the unit pkg is part of,
@@ -131,7 +141,7 @@ func packageMatch(record *tui.Record, fields []tui.SummaryLine, pkg softwarelist
 		return notJudged(record, fields, vulns, *system)
 	}
 	found, affected := matches[unitKey{name, version, system != nil}]
-	return withMatch(record, fields, pkg.Version, found, affected, vulns, "the "+unitLabel(system != nil))
+	return withMatch(record, fields, pkg.Version, found, affected, vulns, "the "+unitLabel(vulns, system != nil))
 }
 
 // notJudged is fields with why s, a unit of the host's system, was not
@@ -160,8 +170,9 @@ func matchedOptions(found vulnmatch.PackageMatches, affected bool) []string {
 
 // packageSummary states a package's tally, those with a fix, by what it
 // needs or that it is not released for the host's edition, those unfixed,
-// those with a tracking bug open, and those with a fix and no version stated,
-// and names the worst severity among them, in its tone.
+// those with a tracking bug open, those with a fix and no version stated, and
+// those with no affected version stated, and names the worst severity among
+// them, in its tone.
 func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 	worst := vulnmatch.Severity{Level: vulnmatch.LevelNone}
 	for _, v := range found.Vulnerabilities {
@@ -183,6 +194,7 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 		{c.Unfixed, "unfixed"},
 		{c.Tracked, "with a tracking bug open"},
 		{c.Unversioned, "with no fixed version stated"},
+		{c.NoVersion, "with no affected version stated"},
 	} {
 		if part.count > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", part.count, part.word))

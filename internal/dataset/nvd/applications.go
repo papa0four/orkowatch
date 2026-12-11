@@ -3,6 +3,8 @@
 package nvd
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -591,6 +593,14 @@ func (k kept) valid() (modified time.Time, err error) {
 // that close it. The data's date is its newest change, and its version when
 // NVD wrote the newest feed it was kept from.
 func (d Applications) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
+	return d.read(data, host, func(kept) error { return nil })
+}
+
+// read is Check, with each CVE given to each in the order it is kept. The
+// lines are decoded and checked on several goroutines, and counted, told
+// from one another, and closed in their order, so what is refused, and at
+// which line, is the same on every run.
+func (d Applications) read(data io.Reader, host *osfingerprint.OSInfo, each func(kept) error) (dataset.Facts, error) {
 	if !d.AppliesTo(host) {
 		return dataset.Facts{}, errors.New(applicationHosts)
 	}
@@ -598,54 +608,91 @@ func (d Applications) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset
 	if err != nil {
 		return dataset.Facts{}, fmt.Errorf("not NVD's data kept: %w", err)
 	}
-	dec := json.NewDecoder(stored)
-	dec.DisallowUnknownFields()
+	in := bufio.NewReader(stored)
 	var head header
-	if err := dec.Decode(&head); err != nil {
+	first, err := in.ReadBytes('\n')
+	if err == nil || errors.Is(err, io.EOF) {
+		err = decodeLine(first, &head)
+	}
+	if err != nil {
 		return dataset.Facts{}, stored.Err(fmt.Errorf("not NVD's data kept: %w", err))
 	}
 	if head.Format != keptFormat {
 		return dataset.Facts{}, fmt.Errorf("the NVD data was kept in form %d, where this version of owatch reads %d", head.Format, keptFormat)
 	}
+
 	var newest time.Time
 	var read counts
+	closed := false
 	named := map[string]bool{}
-	for {
-		var l line
-		if err := dec.Decode(&l); errors.Is(err, io.EOF) {
-			return dataset.Facts{}, stored.Err(errors.New("the NVD data kept ends without the counts that close it"))
-		} else if err != nil {
-			return dataset.Facts{}, stored.Err(fmt.Errorf("line %d after the header cannot be read: %w", read.Records+1, err))
-		}
-		if l.End != nil {
-			if err := l.End.check(read); err != nil {
-				return dataset.Facts{}, err
-			}
-			read = *l.End
-			break
-		}
-		modified, err := l.valid()
+	err = dataset.Lines(in, readLine, func(l readOf) error {
 		switch {
-		case err != nil:
-			return dataset.Facts{}, fmt.Errorf("%s: %w", dataset.Printable(l.ID), err)
+		case closed:
+			return errors.New("text follows the counts that close the CVEs")
+		case l.unread != nil:
+			return fmt.Errorf("line %d after the header cannot be read: %w", read.Records+1, l.unread)
+		case l.End != nil:
+			if err := l.End.check(read); err != nil {
+				return err
+			}
+			read, closed = *l.End, true
+			return nil
+		case l.invalid != nil:
+			return fmt.Errorf("%s: %w", dataset.Printable(l.ID), l.invalid)
 		case named[l.ID]:
-			return dataset.Facts{}, fmt.Errorf("%s is named twice", l.ID)
+			return fmt.Errorf("%s is named twice", l.ID)
 		}
 		named[l.ID] = true
-		newest = dataset.Later(newest, modified)
+		newest = dataset.Later(newest, l.modified)
 		read.Records++
 		if len(l.Stated) > 0 {
 			read.BySource++
 		}
-	}
-	var extra json.RawMessage
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return dataset.Facts{}, stored.Err(errors.New("text follows the counts that close the CVEs"))
+		return each(l.kept)
+	})
+	switch {
+	case err != nil:
+		return dataset.Facts{}, stored.Err(err)
+	case !closed:
+		return dataset.Facts{}, stored.Err(errors.New("the NVD data kept ends without the counts that close it"))
 	}
 	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
 	return dataset.Facts{Date: newest, Version: "feeds written " + read.Written, Note: read.note()}, nil
+}
+
+// readOf is a line of what is kept as a worker read it: the line, or why it
+// cannot be read, and for a CVE when it was last changed, or why it is not
+// as Keep keeps one. What a line is wrong by is told with its place among
+// the lines, which only their order gives.
+type readOf struct {
+	line
+	modified        time.Time
+	unread, invalid error
+}
+
+// readLine reads and checks one line after the header.
+func readLine(raw []byte) (readOf, error) {
+	var l readOf
+	if l.unread = decodeLine(raw, &l.line); l.End == nil {
+		l.modified, l.invalid = l.valid()
+	}
+	return l, nil
+}
+
+// decodeLine reads raw, one line of what is kept, into v, and refuses a
+// member Keep never writes and a line that holds more than one value.
+func decodeLine(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("it holds more than one value")
+	}
+	return nil
 }
 
 // check refuses counts that are not those of read, the CVEs before them, or

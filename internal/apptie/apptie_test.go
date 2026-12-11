@@ -3,6 +3,7 @@
 package apptie
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -223,5 +224,54 @@ func TestOfTheSystemsOwn(t *testing.T) {
 	}
 	if Of(softwarelist.SoftwareEntry{Name: "Photos", Origin: "identified_developer"}).System {
 		t.Error("System = true for an entry not from the system")
+	}
+}
+
+// The version a name states is its one run of numbers joined by dots, a v
+// before it or parentheses around it left out or kept as written, and none
+// where it states no such run or more than one.
+func TestOfTheVersionANameStates(t *testing.T) {
+	for name, want := range map[string]string{
+		"Sled 3.12.3 (64-bit)":          "3.12.3",
+		"Sled":                          "",
+		"Rocket Toolkit 12":             "",
+		"Sled v2.1 (Preview)":           "v2.1",
+		"Kite Runtime - 6.0.33 (x64)":   "6.0.33",
+		"Kite Atlas (1.4.0)":            "1.4.0",
+		"Kite 2015.1 Kit - 14.38.33135": "",
+		"Kite 14.38 Kit 14.38":          "14.38",
+		"Sled 4.ever":                   "",
+		"Sled 1.2beta":                  "",
+		"Sled 1..2":                     "",
+		"Sled Atlas.net":                "",
+		"Kite 365 Sheets":               "",
+		"Sled 3.12.3, the fast":         "",
+	} {
+		if got := Of(softwarelist.SoftwareEntry{Name: name}).Version; got != want {
+			t.Errorf("the version %q states is %q, want %q", name, got, want)
+		}
+	}
+	if got := Of(softwarelist.SoftwareEntry{Name: "Photos 10.0", Origin: "apple"}).Version; got != "" {
+		t.Errorf("the system's own states %q", got)
+	}
+}
+
+// The product names an entry answers to are those Tied compares, as Fold
+// leaves them.
+func TestProducts(t *testing.T) {
+	names := Of(softwarelist.SoftwareEntry{Name: "Kite Atlas-Studio 2.1", Publisher: "Kite"})
+	got := names.Products()
+	slices.Sort(got)
+	want := []string{"atlasstudio", "atlasstudio21", "kiteatlasstudio", "kiteatlasstudio21"}
+	if !slices.Equal(got, want) {
+		t.Errorf("Products() = %q, want %q", got, want)
+	}
+	for _, product := range []string{"Atlas_Studio", "atlas-studio", "ATLAS STUDIO"} {
+		if !slices.Contains(got, Fold(product)) {
+			t.Errorf("Fold(%q) = %q, which is none of %q", product, Fold(product), got)
+		}
+	}
+	if got := Of(softwarelist.SoftwareEntry{Name: "Photos", Origin: "apple"}).Products(); len(got) != 0 {
+		t.Errorf("the system's own answers to %q", got)
 	}
 }

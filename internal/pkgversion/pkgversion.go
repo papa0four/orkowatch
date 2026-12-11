@@ -29,8 +29,8 @@ type Compare func(a, b string) (int, error)
 
 // orders are the version orders of the package managers whose versions owatch
 // compares, of Windows builds, of the Linux kernel's own releases, of
-// Microsoft's releases of the Windows Subsystem for Linux, and of Apple's
-// releases of macOS.
+// Microsoft's releases of the Windows Subsystem for Linux, of Apple's
+// releases of macOS, and of applications.
 var orders = map[string]Compare{
 	softwarelist.ManagerDpkg:    Dpkg,
 	softwarelist.ManagerRPM:     RPM,
@@ -41,6 +41,8 @@ var orders = map[string]Compare{
 	softwarelist.ManagerLinuxKernel: LinuxKernel,
 	softwarelist.ManagerWSL:         WSL,
 	softwarelist.ManagerMacOS:       MacOS,
+
+	softwarelist.ManagerApplication: Application,
 }
 
 // For is the version order of manager's packages, and false for a manager

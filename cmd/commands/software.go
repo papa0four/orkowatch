@@ -30,8 +30,12 @@ kernel is the system's: owatch osinfo and owatch all list and judge it, as they
 do the Windows build, and it is no package of this list. On FreeBSD, a package
 of the base system, installed as packages, is the system's as well, which owatch
 osinfo and owatch all list, and is no package of this list. On Windows and macOS
-the entries are applications, which no dataset owatch knows covers: no dataset
-is read, no match is made, and the section says so. A tracking bug says a vulnerability is tracked against a
+the entries are applications, matched against the National Vulnerability
+Database's CVEs of applications (nvd-applications): each is tied to a vendor and
+product of the records by its name and by what on the host states its vendor,
+and judged by the version its vendor releases, an upstream version match. An
+application tied to no product is counted as not mapped, and one that is the
+system's own is judged as the system. A tracking bug says a vulnerability is tracked against a
 package, not that the package is affected, and is shown as that. The report
 gains a
 Vulnerabilities section: each CVE that CISA's Known Exploited Vulnerabilities
