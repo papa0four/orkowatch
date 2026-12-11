@@ -596,3 +596,71 @@ func TestDescriptionField(t *testing.T) {
 		}
 	}
 }
+
+// A severity of the CVSS v2.0 scale is shown as that scale's wherever it is
+// shown: a vulnerability it alone places leads with it, falls under its own
+// place of the severity filter, after the general scale's, and states none
+// on the general scale; one with a severity on both shows each on its own
+// line; and a package it alone rates names it as its worst.
+func TestSecondScaleIsShownApart(t *testing.T) {
+	on2 := func(level, basis string) vulnmatch.Severity {
+		return vulnmatch.Severity{Label: level, Level: level, Scale: vulnmatch.ScaleCVSS2, Basis: basis}
+	}
+	v := matchedView()
+	bash := &v.Packages[0].Vulnerabilities[0]
+	bash.Severity = on2(vulnmatch.LevelHigh, "CVSS v2.0 base 7.5")
+	bash.Advisories[0].Severity = bash.Severity
+	both := &v.Packages[1].Vulnerabilities[1]
+	both.OtherSeverities = []vulnmatch.Severity{on2(vulnmatch.LevelMedium, "CVSS v2.0 base 5.0")}
+
+	tab := vulnerabilitiesTab(v)
+	var rows []string
+	for _, r := range tab.Records {
+		rows = append(rows, r.Title+" | "+r.Subtitle.String()+" | "+r.Filters[1][0])
+	}
+	want := []string{
+		"CVE-2026-1  openssl | Important  fix 3.0.2-2 | high",
+		"CVE-2026-2  openssl | low  unfixed | low",
+		"CVE-2026-3  bash | CVSS 2.0 high  unfixed | CVSS 2.0 high",
+		"CVE-2026-4  nodejs | not matched | none stated",
+	}
+	if !slices.Equal(rows, want) {
+		t.Errorf("rows\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
+	}
+	severity := tab.Filters[1]
+	if !slices.Equal(severity.Options, []string{tui.All, "high", "low", "CVSS 2.0 high", "none stated"}) || severity.Tones["CVSS 2.0 high"] != tone.High {
+		t.Errorf("severity filter %+v", severity)
+	}
+
+	alone := tab.Records[2]
+	if got := field(alone, "severity"); got != "none stated" {
+		t.Errorf("the general severity of one the v2.0 scale alone places is %q", got)
+	}
+	if got := field(alone, "severity, CVSS 2.0 scale"); got != "high (CVSS v2.0 base 7.5)" {
+		t.Errorf("its v2.0 severity is %q", got)
+	}
+	if got := field(alone, "records"); !strings.Contains(got, "UBUNTU-CVE-2026-3  CVSS 2.0 high") {
+		t.Errorf("its records are %q", got)
+	}
+	for _, f := range alone.Fields {
+		if f.Label == "severity, CVSS 2.0 scale" && f.Tone != tone.High {
+			t.Errorf("its v2.0 severity has the tone %d", f.Tone)
+		}
+	}
+	onBoth := tab.Records[1]
+	if general, second := field(onBoth, "severity"), field(onBoth, "severity, CVSS 2.0 scale"); general != "low (CVSS v3.1 base 3.1)" || second != "medium (CVSS v2.0 base 5.0)" {
+		t.Errorf("one with both shows %q and %q", general, second)
+	}
+	if got := field(tab.Records[0], "severity, CVSS 2.0 scale"); got != "" {
+		t.Errorf("one with no v2.0 severity shows %q", got)
+	}
+
+	v.Order = "dpkg"
+	r := recordOf(t, softwareTab(inventory(), &v), "bash")
+	if got := r.Subtitle.String(); got != "5.1-6ubuntu1  1 unfixed; worst CVSS 2.0 high" {
+		t.Errorf("the package's row is %q", got)
+	}
+	if got := field(r, "matched against "+matchedAgainst(v)); !strings.Contains(got, "CVE-2026-3  unfixed  CVSS 2.0 high") {
+		t.Errorf("the package's vulnerabilities are %q", got)
+	}
+}

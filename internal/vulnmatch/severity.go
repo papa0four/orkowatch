@@ -8,14 +8,14 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/cvss"
+	v2 "github.com/papa0four/orkowatch/internal/cvss/v2"
 	v4 "github.com/papa0four/orkowatch/internal/cvss/v4"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
-// The levels of the one scale every severity is placed on, most severe first,
-// and the place of a vulnerability whose records state nothing to place it
-// by.
+// The levels a severity is placed at, most severe first, and the place of a
+// vulnerability whose records state nothing to place it by.
 const (
 	LevelCritical   = "critical"
 	LevelHigh       = "high"
@@ -25,6 +25,10 @@ const (
 	LevelNone       = "none stated"
 )
 
+// ScaleCVSS2 names the scale of CVSS v2.0, whose base scores are low,
+// medium, or high and stand for other ranges than the later versions'.
+const ScaleCVSS2 = "CVSS 2.0"
+
 // The bases a severity can have.
 const (
 	basisPriority = "Ubuntu priority"
@@ -33,60 +37,138 @@ const (
 	// ubuntuScore is the type of the score that carries Ubuntu's priority.
 	ubuntuScore = "Ubuntu"
 
-	// cvssV3 and cvssV4 open the vectors that are scored.
+	// cvssV3 and cvssV4 open the vectors the general scale scores.
 	cvssV3 = "CVSS:3."
 	cvssV4 = "CVSS:4.0"
 )
 
-// levels is the scale, most severe first.
-var levels = []string{LevelCritical, LevelHigh, LevelMedium, LevelLow, LevelNegligible, LevelNone}
+// scale is a scale severities are placed on: its name, which the general
+// scale has none of, its levels, most severe first, and the severity the
+// scores and ratings of a vulnerability's records give on it, at LevelNone
+// where they give none. No scale reads what another does.
+type scale struct {
+	name   string
+	levels []string
+	of     func(scores []vulnrecord.Score, ratings []string) Severity
+}
 
-// ratingLevels places the ratings of an advisory on the scale: Red Hat's
-// Important is the level below Critical, and its Moderate the one below that.
+// scales is every scale, in the order vulnerabilities are placed by them: a
+// vulnerability is placed by the first that gives it a severity. The general
+// scale takes a distribution's own label and the vectors of CVSS v3 and v4,
+// which share their bands.
+func scales() []scale {
+	return []scale{
+		{levels: generalLevels, of: generalOf},
+		{name: ScaleCVSS2, levels: []string{LevelHigh, LevelMedium, LevelLow}, of: cvss2Of},
+	}
+}
+
+// generalLevels is the levels of the general scale, most severe first.
+var generalLevels = []string{LevelCritical, LevelHigh, LevelMedium, LevelLow, LevelNegligible}
+
+// ratingLevels places the ratings of an advisory on the general scale: Red
+// Hat's Important is the level below Critical, and its Moderate the one
+// below that.
 var ratingLevels = map[string]string{"Critical": LevelCritical, "Important": LevelHigh, "Moderate": LevelMedium, "Low": LevelLow}
 
 // Severity is how severe a vulnerability is, and on what basis: the label as
-// its source words it, the level of the scale that label is placed at, and
-// where it came from, the distribution's own priority or its advisory's
-// rating, or the CVSS version and base score a band was computed from. An
-// advisory's rating is the advisory's, so each vulnerability it names
-// carries it.
+// its source words it, the level that label is placed at, the scale that
+// level is of, none for the general one, and where it came from, the
+// distribution's own priority or its advisory's rating, or the CVSS version
+// and base score a band was computed from. An advisory's rating is the
+// advisory's, so each vulnerability it names carries it.
 type Severity struct {
 	Label string `json:"label,omitempty" yaml:"label,omitempty"`
 	Level string `json:"level" yaml:"level"`
+	Scale string `json:"scale,omitempty" yaml:"scale,omitempty"`
 	Basis string `json:"basis,omitempty" yaml:"basis,omitempty"`
 }
 
-// Levels is the scale severities are placed on, most severe first, ending
-// with the place of those with none stated.
-func Levels() []string { return slices.Clone(levels) }
-
-// Worse reports whether s is placed higher on the scale than other.
-func (s Severity) Worse(other Severity) bool { return rank(s.Level) < rank(other.Level) }
-
-// rank is the place of level on the scale, the most severe first.
-func rank(level string) int {
-	if at := slices.Index(levels, level); at >= 0 {
-		return at
+// Places is every place a severity can have, in order: each level of each
+// scale, most severe first, and last the place of those with none stated.
+// Each is a severity of that scale and level alone.
+func Places() []Severity {
+	var places []Severity
+	for _, sc := range scales() {
+		for _, level := range sc.levels {
+			places = append(places, Severity{Level: level, Scale: sc.name})
+		}
 	}
-	return len(levels)
+	return append(places, Severity{Level: LevelNone})
 }
 
-// severityOf is the severity the records of one vulnerability give it. The
-// distribution's own label is used where the records state one, the most
-// severe of them: an Ubuntu priority, or the rating of an advisory. Where
-// they state none, it is the band of the highest base score among the CVSS
-// vectors they give, which the detail shows as computed. Where they give
-// nothing that can be read, none is stated.
-func severityOf(scores []vulnrecord.Score, ratings []string) Severity {
+// Place names where s is placed: its level, led by its scale's name where
+// it is not of the general scale.
+func (s Severity) Place() string {
+	if s.Scale == "" || s.Level == LevelNone {
+		return s.Level
+	}
+	return s.Scale + " " + s.Level
+}
+
+// Word is s as a line leads with it: the source's label, led by its scale's
+// name where it is not of the general scale, or nothing where none is
+// stated.
+func (s Severity) Word() string {
+	if s.Scale == "" {
+		return s.Label
+	}
+	return s.Scale + " " + s.Label
+}
+
+// Worse reports whether s is placed ahead of other.
+func (s Severity) Worse(other Severity) bool { return s.rank() < other.rank() }
+
+// rank is where s is placed among Places.
+func (s Severity) rank() int {
+	places := Places()
+	at := slices.IndexFunc(places, func(p Severity) bool { return p.Place() == s.Place() })
+	if at < 0 {
+		return len(places)
+	}
+	return at
+}
+
+// severitiesOf is the severities the records of one vulnerability give it,
+// one on each scale that gives one: the one it is placed by, of the first
+// such scale, and those of the others. Where no scale gives one, none is
+// stated.
+func severitiesOf(scores []vulnrecord.Score, ratings []string) (placed Severity, others []Severity) {
+	placed = Severity{Level: LevelNone}
+	for _, sc := range scales() {
+		s := sc.of(scores, ratings)
+		s.Scale = sc.name
+		switch {
+		case s.Level == LevelNone:
+		case placed.Level == LevelNone:
+			placed = s
+		default:
+			others = append(others, s)
+		}
+	}
+	return placed, others
+}
+
+// placedBy is the severity the records of one vulnerability place it by.
+func placedBy(scores []vulnrecord.Score, ratings []string) Severity {
+	placed, _ := severitiesOf(scores, ratings)
+	return placed
+}
+
+// generalOf is the severity on the general scale. The distribution's own
+// label is used where the records state one, the most severe of them: an
+// Ubuntu priority, or the rating of an advisory. Where they state none, it
+// is the band of the highest base score among the CVSS v3 and v4 vectors
+// they give, which the detail shows as computed.
+func generalOf(scores []vulnrecord.Score, ratings []string) Severity {
 	best := Severity{Level: LevelNone}
 	take := func(s Severity) {
-		if rank(s.Level) < rank(best.Level) {
+		if s.Worse(best) {
 			best = s
 		}
 	}
 	for _, s := range scores {
-		if level := strings.ToLower(s.Score); s.Type == ubuntuScore && slices.Contains(levels[:len(levels)-1], level) {
+		if level := strings.ToLower(s.Score); s.Type == ubuntuScore && slices.Contains(generalLevels, level) {
 			take(Severity{Label: level, Level: level, Basis: basisPriority})
 		}
 	}
@@ -116,6 +198,25 @@ func severityOf(scores []vulnrecord.Score, ratings []string) Severity {
 		level = LevelNegligible
 	}
 	return Severity{Label: band, Level: level, Basis: basis}
+}
+
+// cvss2Of is the severity on the scale of CVSS v2.0: the band of the highest
+// base score among the v2.0 vectors the records give.
+func cvss2Of(scores []vulnrecord.Score, _ []string) Severity {
+	highest := -1.0
+	for _, s := range scores {
+		if s.Type != vulnrecord.ScoreCVSS2 {
+			continue
+		}
+		if v, err := v2.Parse(s.Score); err == nil {
+			highest = max(highest, v.BaseScore())
+		}
+	}
+	if highest < 0 {
+		return Severity{Level: LevelNone}
+	}
+	band := strings.ToLower(v2.Band(highest))
+	return Severity{Label: band, Level: band, Basis: fmt.Sprintf("CVSS v%s base %.1f", v2.Version, highest)}
 }
 
 // baseScore scores a CVSS v3.1, v3.0, or v4.0 vector, and says which version

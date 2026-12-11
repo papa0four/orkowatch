@@ -124,6 +124,10 @@ type (
 	}
 )
 
+// ScoreCVSS2 is the type of a score that is a CVSS v2.0 base vector, which
+// states no version of its own.
+const ScoreCVSS2 = "CVSS_V2"
+
 // The bounds a range is made of. A range is judged by walking its bounds in
 // the order of their versions: From and After enter it, Before and UpTo leave
 // it, Exactly is inside at its version alone, and a version at or past a

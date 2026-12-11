@@ -302,7 +302,7 @@ func (u *unit) is(a vulnrecord.Affected) bool {
 func (p *pair) note(of, id string, r vulnrecord.Record, a vulnrecord.Affected, j judgment, err error) {
 	if !slices.Contains(p.records, r.ID) {
 		p.records = append(p.records, r.ID)
-		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: severityOf(r.Scores, ratingOf(r)), References: r.References})
+		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: placedBy(r.Scores, ratingOf(r)), References: r.References})
 		p.describe(of, id, r)
 	}
 	own := &p.advisories[slices.Index(p.records, r.ID)]
@@ -599,7 +599,7 @@ func vulnerabilityOrder(a, b Vulnerability) int {
 	}
 	return cmp.Or(
 		cmp.Compare(known(a), known(b)),
-		cmp.Compare(rank(a.Severity.Level), rank(b.Severity.Level)),
+		cmp.Compare(a.Severity.rank(), b.Severity.rank()),
 		cmp.Compare(score(b), score(a)),
 		strings.Compare(statusOrder[a.Status], statusOrder[b.Status]),
 		strings.Compare(a.ID, b.ID))
@@ -748,7 +748,8 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 
 // found is the vulnerability id as p's records state it, with status.
 func (p *pair) found(id, status string) Vulnerability {
-	return Vulnerability{ID: id, Status: status, Severity: severityOf(p.severity, p.ratings), Scores: p.severity,
+	placed, others := severitiesOf(p.severity, p.ratings)
+	return Vulnerability{ID: id, Status: status, Severity: placed, OtherSeverities: others, Scores: p.severity,
 		Descriptions: p.descriptions, Records: p.records, Advisories: shown(p.advisories)}
 }
 

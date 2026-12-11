@@ -202,7 +202,7 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 	}
 	summary := tui.Plain(strings.Join(parts, ", "))
 	if worst.Level != vulnmatch.LevelNone {
-		summary = append(summary, tui.Span{Text: "; worst "}, tui.Span{Text: safeLines(worst.Label), Tone: tone.ForSeverity(worst.Level)})
+		summary = append(summary, tui.Span{Text: "; worst "}, tui.Span{Text: safeLines(worst.Word()), Tone: tone.ForSeverity(worst.Level)})
 	}
 	return summary
 }
@@ -217,8 +217,8 @@ func vulnerabilityLines(found vulnmatch.PackageMatches) string {
 		if v.Fixed != "" {
 			line = v.ID + "  " + v.FixText()
 		}
-		if v.Severity.Label != "" {
-			line += "  " + v.Severity.Label
+		if word := v.Severity.Word(); word != "" {
+			line += "  " + word
 		}
 		if len(v.Records) > 0 {
 			line += "  " + strings.Join(v.Records, ", ")

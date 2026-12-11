@@ -43,7 +43,7 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 
 	present := map[string]bool{}
 	for _, l := range v.InOrder() {
-		present[l.Vulnerability.Severity.Level] = true
+		present[l.Vulnerability.Severity.Place()] = true
 		tab.Records = append(tab.Records, vulnerabilityRecord(l.Package, l.Vulnerability, data))
 	}
 	for _, n := range v.NotMatched {
@@ -72,10 +72,10 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	}
 	severities := []string{tui.All}
 	tones := map[string]tone.Tone{}
-	for _, level := range vulnmatch.Levels() {
-		if present[level] {
-			severities = append(severities, level)
-			tones[level] = tone.ForSeverity(level)
+	for _, place := range vulnmatch.Places() {
+		if name := place.Place(); present[name] {
+			severities = append(severities, name)
+			tones[name] = tone.ForSeverity(place.Level)
 		}
 	}
 	tab.Filters = []tui.Filter{
@@ -156,8 +156,8 @@ func advisoryLines(found vulnmatch.Vulnerability) string {
 	lines := make([]string, 0, len(found.Advisories))
 	for _, a := range found.Advisories {
 		parts := []string{a.ID}
-		if a.Severity.Label != "" {
-			parts = append(parts, a.Severity.Label)
+		if word := a.Severity.Word(); word != "" {
+			parts = append(parts, word)
 		}
 		if len(a.Fixed) > 0 {
 			parts = append(parts, a.FixedText())
@@ -249,8 +249,8 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 	if found.KnownExploited != nil {
 		parts = append(parts, tui.Span{Text: "exploited", Tone: tone.KnownExploited})
 	}
-	if found.Severity.Label != "" {
-		parts = append(parts, tui.Span{Text: safeLines(found.Severity.Label), Tone: tone.ForSeverity(found.Severity.Level)})
+	if word := found.Severity.Word(); word != "" {
+		parts = append(parts, tui.Span{Text: safeLines(word), Tone: tone.ForSeverity(found.Severity.Level)})
 	}
 	if word := data.view.PredictionWord(found); word != "" {
 		parts = append(parts, tui.Span{Text: word})
@@ -282,7 +282,7 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 	fields = append(append(fields, tui.SummaryLine{Label: "installed", Value: safeLines(pkg.Installed)}), matchedAsFields(pkg)...)
 	fields = append(fields, tui.SummaryLine{Label: "status", Value: found.Status})
 	fields = append(fields, fixFields(pkg, found, data.view)...)
-	fields = append(fields, tui.SummaryLine{Label: "severity", Value: safeLines(severityText(found.Severity)), Tone: tone.ForSeverity(found.Severity.Level)})
+	fields = append(fields, severityFields(found)...)
 	if len(found.Scores) > 0 {
 		scores := make([]string, 0, len(found.Scores))
 		for _, s := range found.Scores {
@@ -305,7 +305,7 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		Title:    safeLines(found.ID + "  " + pkg.Package),
 		Subtitle: subtitle,
 		Fields:   fields,
-		Filters:  [][]string{{found.Status}, {found.Severity.Level}},
+		Filters:  [][]string{{found.Status}, {found.Severity.Place()}},
 	}
 	if data.banded {
 		record.Band = notKnownExploited
@@ -354,6 +354,27 @@ func fixFields(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability, v vu
 	}
 	if s, ok := v.FixedByNewer(pkg, found.ID); ok {
 		fields = append(fields, tui.SummaryLine{Label: "fixed in the kernel installed", Value: safeLines(s.Name + " " + s.Newer.Installed + ", not running")})
+	}
+	return fields
+}
+
+// severityFields is found's severity on each scale, a line a scale: the
+// general scale's first, which states that none is stated where found has
+// none on it, then each other scale's, named.
+func severityFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
+	general := vulnmatch.Severity{Level: vulnmatch.LevelNone}
+	var named []vulnmatch.Severity
+	for _, s := range append([]vulnmatch.Severity{found.Severity}, found.OtherSeverities...) {
+		switch {
+		case s.Scale != "":
+			named = append(named, s)
+		case s.Label != "":
+			general = s
+		}
+	}
+	fields := []tui.SummaryLine{{Label: "severity", Value: safeLines(severityText(general)), Tone: tone.ForSeverity(general.Level)}}
+	for _, s := range named {
+		fields = append(fields, tui.SummaryLine{Label: "severity, " + s.Scale + " scale", Value: safeLines(severityText(s)), Tone: tone.ForSeverity(s.Level)})
 	}
 	return fields
 }
