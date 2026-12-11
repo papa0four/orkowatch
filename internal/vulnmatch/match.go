@@ -479,21 +479,10 @@ func (m *Matcher) pair(key pairKey, combining vulnrecord.Combining) *pair {
 // fixed version above it, or unfixed when no record gives one. A version that
 // cannot be ordered, and a module build whose records give more than one
 // fixed version, are not matched, with the reason. The host's system is listed
-// ahead of the packages and is not counted as one.
+// ahead of the packages and is not counted as one. An application no record
+// was tied to is named as not mapped.
 func (m *Matcher) Result() View {
-	v := View{Order: m.manager, Packages: []PackageMatches{}, OfSystem: m.ofSystem}
-	for _, units := range m.installed {
-		for _, u := range units {
-			if u.system {
-				v.Systems = append(v.Systems, m.asSystem(u))
-				continue
-			}
-			v.Installed++
-			if !u.covered {
-				v.NotCovered++
-			}
-		}
-	}
+	v := m.held()
 	affected := map[unitKey]*PackageMatches{}
 	for key, p := range m.pairs {
 		switch {
@@ -527,6 +516,33 @@ func (m *Matcher) Result() View {
 		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Installed, b.Installed))
 	})
 	v.count()
+	return v
+}
+
+// held is the view of the units the matcher holds, before any is judged:
+// the units of the host's system, how many packages are installed and how
+// many of them no record names, and each application among those, which is
+// one no record was tied to.
+func (m *Matcher) held() View {
+	v := View{Order: m.manager, Packages: []PackageMatches{}, OfSystem: m.ofSystem}
+	for _, units := range m.installed {
+		for _, u := range units {
+			switch {
+			case u.system:
+				v.Systems = append(v.Systems, m.asSystem(u))
+				continue
+			case !u.covered && u.manager == softwarelist.ManagerApplication:
+				v.NotMapped = append(v.NotMapped, Unmapped{Package: u.name, Installed: u.version})
+				fallthrough
+			case !u.covered:
+				v.NotCovered++
+			}
+			v.Installed++
+		}
+	}
+	slices.SortFunc(v.NotMapped, func(a, b Unmapped) int {
+		return cmp.Or(strings.Compare(a.Package, b.Package), strings.Compare(a.Installed, b.Installed))
+	})
 	return v
 }
 

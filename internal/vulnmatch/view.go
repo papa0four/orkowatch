@@ -100,11 +100,13 @@ type View struct {
 	// system was judged when nothing was found in it.
 	Systems []System `json:"systems,omitempty" yaml:"systems,omitempty"`
 
-	// Applications names the system whose installed applications the run
-	// inventoried and no dataset owatch knows covers, as Windows, so a
-	// report says they were not matched; it is empty where the packages
-	// inventoried are ones a dataset covers, or none were.
-	Applications string `json:"applications_not_matched,omitempty" yaml:"applications_not_matched,omitempty"`
+	// NotJudged are the installed packages the match did not judge because
+	// the dataset of their manager was not read, by manager.
+	NotJudged []Unjudged `json:"packages_not_judged,omitempty" yaml:"packages_not_judged,omitempty"`
+
+	// NotMapped are the applications matched that no record's vendor and
+	// product was tied to, so a view of one says so.
+	NotMapped []Unmapped `json:"applications_not_mapped,omitempty" yaml:"applications_not_mapped,omitempty"`
 
 	Counts     Counts           `json:"counts" yaml:"counts"`
 	Packages   []PackageMatches `json:"packages" yaml:"packages"`
@@ -117,6 +119,52 @@ type View struct {
 	Installed  int `json:"-" yaml:"-"`
 	NotCovered int `json:"-" yaml:"-"`
 	OfSystem   int `json:"-" yaml:"-"`
+}
+
+// Unjudged is the installed packages of one manager a match did not judge:
+// the order of their versions, how many the inventory lists, and why.
+type Unjudged struct {
+	Order  string `json:"version_order" yaml:"version_order"`
+	Count  int    `json:"count" yaml:"count"`
+	Reason string `json:"reason" yaml:"reason"`
+}
+
+// Unmapped is an application no record's vendor and product was tied to, at
+// the version it would be compared by.
+type Unmapped struct {
+	Package   string `json:"package" yaml:"package"`
+	Installed string `json:"installed" yaml:"installed"`
+}
+
+// nounOf is what a view calls an installed unit whose versions order orders
+// and that is no unit of the system: an application, or a package.
+func nounOf(order string) string {
+	if order == softwarelist.ManagerApplication {
+		return "application"
+	}
+	return "package"
+}
+
+// Noun is what every view of v calls an installed unit that is no unit of
+// the system.
+func (v View) Noun() string { return nounOf(v.Order) }
+
+// units is n of v's installed units, counted and named.
+func (v View) units(n int) string { return render.Count(n, v.Noun(), v.Noun()+"s") }
+
+// MatchedAs is how an application was matched, as every view states it: by
+// the version its vendor releases, as each vendor and product of the records
+// it is tied to, with what on the host confirmed the vendor. It is empty for
+// a package, which its records name.
+func (p PackageMatches) MatchedAs() string {
+	if len(p.Tied) == 0 {
+		return ""
+	}
+	tied := make([]string, len(p.Tied))
+	for i, tie := range p.Tied {
+		tied[i] = fmt.Sprintf("%s %s, vendor confirmed by its %s", tie.Vendor, tie.Product, tie.By)
+	}
+	return "upstream version match, as " + strings.Join(tied, "; ")
 }
 
 // Counts sums a match: the packages matched and those no record covers, the
@@ -683,9 +731,9 @@ func (p PackageMatches) Tally() Tally {
 // WriteText writes v as the vulnerabilities section of a text report: the
 // dataset, or why no match was made; each unit of the host's system on its own
 // line, which is all the text states of a kernel installed and not running,
-// its vulnerabilities counted there and listed nowhere beneath; that the
-// applications inventoried were not matched, where no dataset covers them;
-// the packages' counts, left out when the match judged the system
+// its vulnerabilities counted there and listed nowhere beneath; the packages
+// not judged because their dataset was not read, and why; the packages'
+// counts, and how each application found affected was matched, left out when the match judged the system
 // alone; the EPSS scores file, or why
 // it was not read; every vulnerability known to be exploited, fixed or not, or
 // why that was not read; the rest of those with a fix available, one a line
@@ -725,12 +773,13 @@ func WriteText(w io.Writer, v View) error {
 			ew.Printf("  %s\n", render.HostText(newer))
 		}
 	}
-	if v.Applications != "" {
-		ew.Printf("The applications installed were not matched: no dataset owatch knows covers them.\n")
+	for _, n := range v.NotJudged {
+		ew.Printf("%s\n", render.HostText(fmt.Sprintf("The %s installed were not judged: %s", render.Count(n.Count, nounOf(n.Order), nounOf(n.Order)+"s"), n.Reason)))
 	}
 	if v.Counts.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
 		ew.Printf("%s\n", render.HostText(countsLine(v)))
 	}
+	writeMatchedAs(ew, v)
 	writeMarked(ew, v)
 
 	writePredicted(ew, v)
@@ -755,12 +804,29 @@ func WriteText(w io.Writer, v View) error {
 	return ew.Err()
 }
 
+// writeMatchedAs writes how each application of v found affected was
+// matched, with the version its entry states where it was compared by
+// another.
+func writeMatchedAs(ew *render.ErrWriter, v View) {
+	for _, pkg := range v.Packages {
+		as := pkg.MatchedAs()
+		if as == "" {
+			continue
+		}
+		if pkg.Stated != "" {
+			as += "; its entry states version " + pkg.Stated
+		}
+		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %s", pkg.Package, pkg.Installed, as)))
+	}
+}
+
 // countsLine is the text report's line of v's counts: the packages matched,
 // the vulnerabilities with a fix available, with a fix that needs a
 // subscription, whose terms are not stated, published upstream, or not
 // released for the host's edition where there are any, and unfixed, each with
 // the units it is in, the pairs not matched, and the packages no record
-// covers. The totals count the system's vulnerabilities with the packages',
+// covers, which for applications are those tied to no product of a record,
+// with those that are the system's own. The totals count the system's vulnerabilities with the packages',
 // so each names the units as unitsOf does: the packages, the system, or both.
 func countsLine(v View) string {
 	c := v.Counts
@@ -781,9 +847,16 @@ func countsLine(v View) string {
 	}
 	parts = append(parts,
 		fmt.Sprintf("%s in %s", render.Count(c.Unfixed, "unfixed", "unfixed"), unitsOf(v, StatusUnfixed)),
-		render.Count(c.NotMatched, "pair", "pairs")+" not matched",
-		render.Count(c.NotCovered, "package", "packages")+" no record covers")
-	return render.Count(c.Packages, "package", "packages") + " matched: " + strings.Join(parts, ", ")
+		render.Count(c.NotMatched, "pair", "pairs")+" not matched")
+	if v.Order == softwarelist.ManagerApplication {
+		parts = append(parts, v.units(c.NotCovered)+" not mapped to a product a record names")
+	} else {
+		parts = append(parts, v.units(c.NotCovered)+" no record covers")
+	}
+	if c.OfSystem > 0 {
+		parts = append(parts, v.units(c.OfSystem)+" the system's own, judged as the system")
+	}
+	return v.units(c.Packages) + " matched: " + strings.Join(parts, ", ")
 }
 
 // writeByNeed writes, under title, for each package of v with count
@@ -795,7 +868,7 @@ func writeByNeed(ew *render.ErrWriter, v View, status, title string, count int) 
 	if count == 0 {
 		return
 	}
-	ew.Printf("\n%s, by package:\n", title)
+	ew.Printf("\n%s, by %s:\n", title, v.Noun())
 	for _, pkg := range v.Packages {
 		var needs []string
 		counts := map[string]int{}
@@ -902,14 +975,27 @@ func (v View) inLists() View {
 	return lists
 }
 
-// ApplicationsNote is what a view of an installed application says of its
-// match where no dataset covers the applications of v's system, and empty
-// where the packages inventoried are ones a dataset covers.
-func (v View) ApplicationsNote() string {
-	if v.Applications == "" {
+// Unmatched is why v holds no match of e, an installed package, as a view of
+// e states it, and empty where it may hold one: the dataset of e's manager
+// was not read, e is an application that is the system's own, or no record's
+// vendor and product was tied to it.
+func (v View) Unmatched(e softwarelist.SoftwareEntry) string {
+	for _, n := range v.NotJudged {
+		if n.Order == e.Manager {
+			return "not judged: " + n.Reason
+		}
+	}
+	if e.Manager != softwarelist.ManagerApplication || v.Order != e.Manager {
 		return ""
 	}
-	return "not matched: no dataset covers " + v.Applications + " applications"
+	if apptie.Of(e).System {
+		return "the system's own, which is judged as the system"
+	}
+	name, version, _ := v.UnitOf(e)
+	if slices.Contains(v.NotMapped, Unmapped{Package: name, Installed: version}) {
+		return "not mapped: no record names a vendor and product it is tied to"
+	}
+	return ""
 }
 
 // NewerFound is what every view states of the kernel installed above s, the
@@ -963,8 +1049,13 @@ func (v View) SystemPointer() string {
 
 // UnitOf is the unit of v that e, an installed package, is part of: the name
 // and version its records name it by, and the unit of the host's system it is
-// part of, nil when the match holds it as a package of its own.
+// part of, nil when the match holds it as a package of its own. An
+// application is named as its entry names it, at the version it is compared
+// by.
 func (v View) UnitOf(e softwarelist.SoftwareEntry) (name, version string, system *System) {
+	if e.Manager == softwarelist.ManagerApplication {
+		return e.Name, comparedVersion(apptie.Of(e).Version, e.Version), nil
+	}
 	name, version = e.Named()
 	if at := slices.IndexFunc(v.Systems, func(s System) bool { return s.Name == name && s.Installed == version }); at >= 0 {
 		return name, version, &v.Systems[at]
@@ -1014,7 +1105,7 @@ func writeNoVersion(ew *render.ErrWriter, v View) {
 	if v.Counts.NoVersion == 0 {
 		return
 	}
-	ew.Printf("\nNo affected version stated, by package; the source names the package and no version of it, which does not say whether the one installed is affected:\n")
+	ew.Printf("\nNo affected version stated, by %[1]s; the source names the %[1]s and no version of it, which does not say whether the one installed is affected:\n", v.Noun())
 	for _, pkg := range v.Packages {
 		if named := pkg.Tally().NoVersion; named > 0 {
 			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %d", pkg.Package, pkg.Installed, named)))
@@ -1057,9 +1148,9 @@ func unitsOf(v View, status string) string {
 	case system && packages == 0:
 		return "the system"
 	case system:
-		return render.Count(packages, "package", "packages") + " and the system"
+		return v.units(packages) + " and the system"
 	}
-	return render.Count(packages, "package", "packages")
+	return v.units(packages)
 }
 
 // Listed is one vulnerability of an affected package.
@@ -1184,7 +1275,7 @@ func writeUnfixed(ew *render.ErrWriter, v View) {
 	if v.Counts.Unfixed == 0 {
 		return
 	}
-	ew.Printf("\nUnfixed, by package:\n")
+	ew.Printf("\nUnfixed, by %s:\n", v.Noun())
 	for _, pkg := range v.Packages {
 		unfixed := pkg.Tally().Unfixed
 		if unfixed == 0 {

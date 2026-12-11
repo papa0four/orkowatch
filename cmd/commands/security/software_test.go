@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/apptie"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/tone"
@@ -28,7 +29,7 @@ func inventory() softwarelist.SoftwareView {
 
 // windowsMatch is a match of a Windows host's build, which found one
 // vulnerability with no fixed version stated in it when found is set and
-// nothing otherwise, and the host's applications, which no dataset covers.
+// nothing otherwise, and an inventory of the host's applications.
 func windowsMatch(found bool) (softwarelist.SoftwareView, vulnmatch.View) {
 	const windows, build = "Microsoft Windows 11 Home", "10.0.26300.10075"
 	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows", Version: "10.0.26300 x64 client", DataDate: "2026-11-10", State: dataset.StateCurrent}},
@@ -43,40 +44,66 @@ func windowsMatch(found bool) (softwarelist.SoftwareView, vulnmatch.View) {
 	return apps, v
 }
 
-// A unit of the host's system has no record in the Software tab, whatever
-// was found in it, and a tab no package of which was matched has no filter
-// and no switch. An application of a system whose applications no dataset
-// covers says so, even one named as the system is, in a match that was made
-// of the system and in one that was not made; a tab of matched packages keeps
-// its filter and its switch.
+// An application is joined to its match by its name and the version it was
+// compared by, shows how it was matched, and falls under the tab's filter;
+// one nothing was found in says so as an application; one no record was tied
+// to, and one that is the system's own, say that; with the applications'
+// dataset not read each says it was not judged and why, and with no match
+// made each says why. The Vulnerabilities tab names the unit an application
+// and shows how it was matched. A tab of matched packages keeps its filter
+// and its switch.
 func TestSoftwareTabApplications(t *testing.T) {
-	const note = "not matched: no dataset covers Windows applications"
-	for _, found := range []bool{true, false} {
-		apps, v := windowsMatch(found)
-		v.Applications = "Windows"
-		tab := softwareTab(apps, &v)
-		if len(tab.Records) != len(apps.Packages) || len(tab.Filters) != 0 || tab.Switch.Key != "" {
-			t.Fatalf("found %v: records %+v, filters %+v, switch %+v", found, tab.Records, tab.Filters, tab.Switch)
-		}
-		for _, app := range tab.Records {
-			if len(app.Filters) != 0 || field(app, "vulnerabilities") != note || field(app, "system") != "" || field(app, "package manager") != "" {
-				t.Errorf("found %v: the application %s is under %q with %+v", found, app.Title, app.Filters, app.Fields)
-			}
+	app := func(name, version, origin string) softwarelist.SoftwareEntry {
+		return softwarelist.SoftwareEntry{Name: name, Version: version, Manager: softwarelist.ManagerApplication, Origin: origin}
+	}
+	apps := softwarelist.View([]softwarelist.SoftwareEntry{app("Blank", "1.0", ""), app("Kite Atlas 3.12.3", "3.12.3150.0", ""), app("Photos", "10.0", "apple"), app("Sled", "2.0", "")})
+	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "nvd-applications"}}, Order: softwarelist.ManagerApplication, Counts: vulnmatch.Counts{Packages: 3},
+		NotMapped: []vulnmatch.Unmapped{{Package: "Blank", Installed: "1.0"}},
+		Packages: []vulnmatch.PackageMatches{{Package: "Kite Atlas 3.12.3", Installed: "3.12.3", Stated: "3.12.3150.0",
+			Tied:            []vulnmatch.Tie{{Vendor: "kite", Product: "atlas", By: apptie.Publisher}},
+			Vulnerabilities: []vulnmatch.Vulnerability{{ID: "CVE-2026-1", Status: vulnmatch.StatusFixAvailable, Fixed: "3.12.4"}}}}}
+	tab := softwareTab(apps, &v)
+	if len(tab.Records) != 4 || len(tab.Filters) != 1 {
+		t.Fatalf("records %+v, filters %+v", tab.Records, tab.Filters)
+	}
+	for at, want := range []string{
+		"not mapped: no record names a vendor and product it is tied to",
+		"1 fixable",
+		"the system's own, which is judged as the system",
+		"none matched; this does not say the application has none",
+	} {
+		if got := field(tab.Records[at], "vulnerabilities"); got != want {
+			t.Errorf("%s says %q, want %q", tab.Records[at].Title, got, want)
 		}
 	}
+	kite := tab.Records[1]
+	if got := field(kite, "matched by"); got != "upstream version match, as kite atlas, vendor confirmed by its publisher" || field(kite, "version its entry states") != "3.12.3150.0" ||
+		!slices.Equal(kite.Filters[0], []string{optionAffected, optionFixable}) || field(tab.Records[3], "matched by") != "" {
+		t.Errorf("the affected application is under %q with %+v", kite.Filters, kite.Fields)
+	}
 
-	apps, _ := windowsMatch(false)
-	notMade := vulnmatch.View{Use: dataset.Use{NotDone: "no dataset owatch knows covers the applications installed on Windows."}, Applications: "Windows"}
-	for _, app := range softwareTab(apps, &notMade).Records {
-		if got := field(app, "vulnerabilities"); got != note {
-			t.Errorf("with no match made the application %s says %q", app.Title, got)
+	v.NotMatched = []vulnmatch.NotMatched{{ID: "CVE-2026-2", Package: "Sled", Installed: "2.0", Reason: "the versions cannot be compared"}}
+	listed := vulnerabilitiesTab(v).Records
+	if len(listed) != 2 || field(listed[0], "application") != "Kite Atlas 3.12.3" || field(listed[0], "package") != "" || field(listed[1], "application") != "Sled" ||
+		field(listed[0], "matched by") != "upstream version match, as kite atlas, vendor confirmed by its publisher" || field(listed[0], "version its entry states") != "3.12.3150.0" {
+		t.Errorf("the Vulnerabilities tab lists %+v", listed)
+	}
+
+	unread := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows"}}, Order: softwarelist.ManagerWindows,
+		NotJudged: []vulnmatch.Unjudged{{Order: softwarelist.ManagerApplication, Count: 4, Reason: "nvd-applications is not held"}}}
+	notMade := vulnmatch.View{Use: dataset.Use{NotDone: "nvd-applications is not held"}}
+	for view, want := range map[*vulnmatch.View]string{&unread: "not judged: nvd-applications is not held", &notMade: "Matching was not done: nvd-applications is not held"} {
+		for _, record := range softwareTab(apps, view).Records {
+			if got := field(record, "vulnerabilities"); got != want || len(record.Filters) != 0 {
+				t.Errorf("the application %s says %q under %q, want %q", record.Title, got, record.Filters, want)
+			}
 		}
 	}
 
 	linux := matchedView()
 	linux.Order = "dpkg"
 	linux.Systems = []vulnmatch.System{{Name: "linux", Installed: "7.0.0-44.44", Kernel: "7.0.0-44-generic", Running: true}}
-	tab := softwareTab(inventory(), &linux)
+	tab = softwareTab(inventory(), &linux)
 	if len(tab.Records) != len(inventory().Packages) || len(tab.Filters) != 1 || tab.Switch.Key != "a" {
 		t.Errorf("a match of packages and a system gives %d records for %d packages, filters %+v, switch %+v", len(tab.Records), len(inventory().Packages), tab.Filters, tab.Switch)
 	}

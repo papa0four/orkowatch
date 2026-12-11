@@ -1561,24 +1561,6 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 	}
 }
 
-// A match of an inventory of applications no dataset covers says in its text
-// that they were not matched, and gives every view the words an application
-// states it in; a match of packages a dataset covers says neither.
-func TestApplicationsNotMatched(t *testing.T) {
-	for system, note := range map[string]string{"Windows": "not matched: no dataset covers Windows applications", "": ""} {
-		v := View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows"}}, Applications: system, Packages: []PackageMatches{},
-			Systems: []System{{Name: "Windows", Installed: "10.0.1"}}}
-		var b strings.Builder
-		if err := WriteText(&b, v); err != nil {
-			t.Fatal(err)
-		}
-		const line = "does not say it has none\nThe applications installed were not matched: no dataset owatch knows covers them.\n"
-		if got := strings.Contains(b.String(), line); got != (system != "") || v.ApplicationsNote() != note {
-			t.Errorf("%q: the text states the line: %v, the note is %q:\n%s", system, got, v.ApplicationsNote(), b.String())
-		}
-	}
-}
-
 // Every kernel a package installs is a unit of the system, the running one
 // marked as running and one installed beside it not, which names no newer
 // kernel though one is above it, and neither is counted among the packages; the packages built from a kernel's source at its

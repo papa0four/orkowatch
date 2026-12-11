@@ -209,12 +209,12 @@ func savedRefreshFor(data *dataCmd, m inventoryMatching, run *held.Run, path str
 }
 
 // check refuses a report matched against another dataset or release than
-// this host's packages are, since this host's store holds its own release's
+// what it holds is matched against on this host, since this host's store holds its own release's
 // records, which importing another's would replace. Such a report can be
 // matched again only on a host of its release.
 func (s *savedRun) check(host *osfingerprint.OSInfo) error {
 	saved := s.all.Vulns.ID + " " + s.all.Vulns.Version
-	id, release, err := s.matching.release(host)
+	id, release, err := s.matching.release(host, collects{system: s.all.System != nil, packages: s.all.Software != nil}, s.all.Vulns.ID)
 	if err != nil {
 		return errors.New(render.HostText(fmt.Sprintf("This report was matched against %s, and %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
 			saved, err, s.all.Vulns.Version)))

@@ -52,7 +52,7 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 			Title:    safeLines(n.ID + "  " + n.Package),
 			Subtitle: tui.Plain(statusNotMatched),
 			Fields: []tui.SummaryLine{
-				{Label: unitLabel(n.System), Value: safeLines(n.Package)},
+				{Label: unitLabel(v, n.System), Value: safeLines(n.Package)},
 				{Label: "installed", Value: safeLines(n.Installed)},
 				{Label: "not matched", Value: safeLines(n.Reason)},
 				{Label: "matched against", Value: against},
@@ -272,16 +272,15 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		}
 		subtitle = append(subtitle, part)
 	}
-	fields := []tui.SummaryLine{{Label: unitLabel(pkg.System), Value: safeLines(pkg.Package)}}
+	fields := []tui.SummaryLine{{Label: unitLabel(data.view, pkg.System), Value: safeLines(pkg.Package)}}
 	if state != "" {
 		fields = append(fields, tui.SummaryLine{Label: "kernel", Value: state})
 	}
 	if len(pkg.Binaries) > 0 {
 		fields = append(fields, tui.SummaryLine{Label: "installed packages built from it", Value: safeLines(strings.Join(pkg.Binaries, ", "))})
 	}
-	fields = append(fields,
-		tui.SummaryLine{Label: "installed", Value: safeLines(pkg.Installed)},
-		tui.SummaryLine{Label: "status", Value: found.Status})
+	fields = append(append(fields, tui.SummaryLine{Label: "installed", Value: safeLines(pkg.Installed)}), matchedAsFields(pkg)...)
+	fields = append(fields, tui.SummaryLine{Label: "status", Value: found.Status})
 	fields = append(fields, fixFields(pkg, found, data.view)...)
 	fields = append(fields, tui.SummaryLine{Label: "severity", Value: safeLines(severityText(found.Severity)), Tone: tone.ForSeverity(found.Severity.Level)})
 	if len(found.Scores) > 0 {
@@ -318,13 +317,28 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 	return record
 }
 
-// unitLabel is what a record calls the unit a vulnerability is of: the host's
-// system, or a package.
-func unitLabel(system bool) string {
+// unitLabel is what a record of v calls the unit a vulnerability is of: the
+// host's system, or what v calls an installed unit, a package or an
+// application.
+func unitLabel(v vulnmatch.View, system bool) string {
 	if system {
 		return "system"
 	}
-	return "package"
+	return v.Noun()
+}
+
+// matchedAsFields are the fields that say how pkg, an application, was
+// matched: the version its entry states where it was compared by another,
+// and the vendor and product it was tied to. A package has none.
+func matchedAsFields(pkg vulnmatch.PackageMatches) []tui.SummaryLine {
+	var fields []tui.SummaryLine
+	if pkg.Stated != "" {
+		fields = append(fields, tui.SummaryLine{Label: "version its entry states", Value: safeLines(pkg.Stated)})
+	}
+	if as := pkg.MatchedAs(); as != "" {
+		fields = append(fields, tui.SummaryLine{Label: "matched by", Value: safeLines(as)})
+	}
+	return fields
 }
 
 // fixFields are the fields that say where found, a vulnerability of pkg, is

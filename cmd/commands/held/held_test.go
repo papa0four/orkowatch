@@ -44,14 +44,36 @@ func check(d dataset.Dataset) func(io.Reader) (dataset.Facts, error) {
 	return func(data io.Reader) (dataset.Facts, error) { return d.Check(data, host) }
 }
 
-// owatch knows the record of the releases of a host's product, its vendor's
-// own record of them, and NVD's CVEs of applications, none of them a source
-// of records, so a refresh fetches each and status shows it.
+// owatch knows the record of the releases of a host's product and its
+// vendor's own record of them, neither a source of records, so a refresh
+// fetches each and status shows it.
 func TestKnownHoldsWhatIsNoSource(t *testing.T) {
-	for _, id := range []string{"lifecycle", "lifecycle-vendor", "nvd-applications"} {
+	for _, id := range []string{"lifecycle", "lifecycle-vendor"} {
 		if !slices.ContainsFunc(Known(), func(d dataset.Dataset) bool { return d.ID() == id }) {
 			t.Errorf("owatch does not know the %s dataset", id)
 		}
+	}
+}
+
+// NVD's CVEs of applications are matched against, once among the datasets
+// owatch knows, and listed ahead of the datasets of the Windows build and
+// the macOS release, so a match of a host's applications and its system is
+// of the applications' dataset.
+func TestApplicationsAreMatchedAheadOfTheSystem(t *testing.T) {
+	at := func(id string) int {
+		return slices.IndexFunc(Matched(), func(s Source) bool { return s.ID() == id })
+	}
+	if nvd := at("nvd-applications"); nvd < 0 || nvd > at("msrc-windows") || nvd > at("apple-macos") {
+		t.Errorf("nvd-applications is matched at %d, msrc-windows at %d, apple-macos at %d", nvd, at("msrc-windows"), at("apple-macos"))
+	}
+	known := 0
+	for _, d := range Known() {
+		if d.ID() == "nvd-applications" {
+			known++
+		}
+	}
+	if known != 1 {
+		t.Errorf("owatch knows nvd-applications %d times", known)
 	}
 }
 

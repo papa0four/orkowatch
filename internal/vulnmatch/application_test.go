@@ -5,6 +5,7 @@ package vulnmatch
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -287,5 +288,124 @@ func TestNoAffectedVersionStated(t *testing.T) {
 	}
 	if raw, err = json.Marshal(Counts{}); err != nil || strings.Contains(string(raw), "no_affected_version_stated") {
 		t.Errorf("counts of none are written %s, %v", raw, err)
+	}
+}
+
+// reported is a match of applications as a report holds it, with the
+// entries it was made of: two found affected, one of them compared by the
+// version its name states, three no record was tied to, one that is the
+// system's own, and a package of a manager whose dataset was not read.
+func reported(t *testing.T) (v View, kite, sled, blank, photos, bash softwarelist.SoftwareEntry) {
+	t.Helper()
+	kite = application("Kite Atlas Studio (User)", "1.4.0", "Kite Corporation")
+	sled = application("Sled 3.12.3 (64-bit)", "3.12.3150.0", "Sled Software Foundation")
+	blank = application("Blank", "1.0", "Blank Co")
+	photos = softwarelist.SoftwareEntry{Name: "Photos", Version: "10.0", Manager: softwarelist.ManagerApplication, Origin: "apple"}
+	bash = softwarelist.SoftwareEntry{Name: "bash", Version: "5.2", Manager: softwarelist.ManagerDpkg}
+	entries := []softwarelist.SoftwareEntry{kite, sled, blank, application("Cedar", "3.0", "Cedar Co"), application("Able", "2.0", "Able Co"), photos, bash}
+	m, err := New(softwarelist.ManagerApplication, vulnrecord.AnyRange, entries, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := ofVendor("CVE-2026-0011", "sled", "sled", events("introduced", "3.12.0", "fixed", "3.13.0"))
+	upstream.Affected[0].Terms = vulnrecord.Upstream
+	for _, r := range []vulnrecord.Record{
+		ofVendor("CVE-2026-0001", "kite", "atlas_studio", events("introduced", "0")),
+		ofVendor("CVE-2026-0003", "sled", "sled", events("introduced", "3.12.0", "fixed", "3.12.4")),
+		ofVendor("CVE-2026-0004", "sled", "sled", events("introduced", "3.12.0", "fixed", "3.12.9")),
+		ofVendor("CVE-2026-0009", "blank_software", "blank", events("introduced", "0")),
+		noVersion("CVE-2026-0010", "kite", "atlas_studio"),
+		upstream,
+	} {
+		if err := m.Add(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v = m.Result()
+	v.Use = dataset.Use{Provenance: dataset.Provenance{ID: "applications"}}
+	v.NotJudged = []Unjudged{{Order: softwarelist.ManagerDpkg, Count: 3, Reason: "records is not held"}}
+	return v, kite, sled, blank, photos, bash
+}
+
+// A match of applications calls its units applications in every line of its
+// text, states how each one found affected was matched, counts those no
+// record was tied to as not mapped and names them in order, counts the
+// system's own, and says of the packages whose dataset was not read that
+// they were not judged; a match of packages states none of it.
+func TestApplicationsReport(t *testing.T) {
+	v, _, _, _, _, _ := reported(t)
+	if v.Order != softwarelist.ManagerApplication || v.Noun() != "application" || (View{Order: softwarelist.ManagerDpkg}).Noun() != "package" {
+		t.Errorf("order %q, noun %q", v.Order, v.Noun())
+	}
+	if !slices.Equal(v.NotMapped, []Unmapped{{Package: "Able", Installed: "2.0"}, {Package: "Blank", Installed: "1.0"}, {Package: "Cedar", Installed: "3.0"}}) {
+		t.Errorf("not mapped %+v", v.NotMapped)
+	}
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"The 3 packages installed were not judged: records is not held",
+		"5 applications matched: 2 vulnerabilities with a fix available in 1 application, 1 fixed upstream in 1 application, 1 unfixed in 1 application, 0 pairs not matched, 3 applications not mapped to a product a record names, 1 application the system's own, judged as the system",
+		"  Kite Atlas Studio (User) 1.4.0: upstream version match, as kite atlas_studio, vendor confirmed by its publisher",
+		"  Sled 3.12.3 (64-bit) 3.12.3: upstream version match, as sled sled, vendor confirmed by its publisher; its entry states version 3.12.3150.0",
+		"Unfixed, by application:",
+		"Fixed upstream, by application:",
+		"No affected version stated, by application; the source names the application and no version of it, which does not say whether the one installed is affected:",
+	} {
+		if !strings.Contains(b.String(), line+"\n") {
+			t.Errorf("the text lacks %q:\n%s", line, b.String())
+		}
+	}
+	if strings.Count(b.String(), "package") != 1 {
+		t.Errorf("the text of a match of applications names packages beyond those not judged:\n%s", b.String())
+	}
+	found := View{Order: softwarelist.ManagerDpkg, Packages: []PackageMatches{{Package: "bash", Installed: "5.2", Vulnerabilities: []Vulnerability{{ID: "CVE-2026-1", Status: StatusUnfixed}}}}}
+	b.Reset()
+	if err := WriteText(&b, found); err != nil || strings.Contains(b.String(), "\n  bash 5.2: \n") {
+		t.Errorf("a package states how it was matched, %v:\n%s", err, b.String())
+	}
+	if (PackageMatches{Package: "bash"}).MatchedAs() != "" {
+		t.Error("a package states how it was matched")
+	}
+}
+
+// A view of an entry says why the match holds no match of it: no record was
+// tied to it, it is the system's own, or its manager's dataset was not read;
+// it says nothing of one the match may hold, which is joined by the version
+// it was compared by, nor of an application in a match of another order.
+func TestViewSaysWhyAnEntryHasNoMatch(t *testing.T) {
+	v, kite, sled, blank, photos, bash := reported(t)
+	for _, tt := range []struct {
+		entry softwarelist.SoftwareEntry
+		want  string
+	}{
+		{kite, ""},
+		{sled, ""},
+		{blank, "not mapped: no record names a vendor and product it is tied to"},
+		{photos, "the system's own, which is judged as the system"},
+		{bash, "not judged: records is not held"},
+	} {
+		if got := v.Unmatched(tt.entry); got != tt.want {
+			t.Errorf("Unmatched(%s) = %q, want %q", tt.entry.Name, got, tt.want)
+		}
+	}
+	if name, version, system := v.UnitOf(sled); name != sled.Name || version != "3.12.3" || system != nil {
+		t.Errorf("UnitOf(sled) = %q, %q, %v", name, version, system)
+	}
+	packages, err := New(softwarelist.ManagerDpkg, vulnrecord.FixClears, []softwarelist.SoftwareEntry{bash, blank}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held := packages.Result(); held.Counts.NotCovered != 2 || !slices.Equal(held.NotMapped, []Unmapped{{Package: "Blank", Installed: "1.0"}}) {
+		t.Errorf("a match of packages counts %d not covered and names %+v not mapped", held.Counts.NotCovered, held.NotMapped)
+	}
+	other := View{Order: softwarelist.ManagerWindows}
+	if got := other.Unmatched(photos); got != "" {
+		t.Errorf("a match of another order says %q of an application", got)
+	}
+	named := View{Order: softwarelist.ManagerDpkg, NotMapped: []Unmapped{{Package: "bash", Installed: "5.2"}}}
+	if got := named.Unmatched(bash); got != "" {
+		t.Errorf("a match of packages says %q of a package", got)
 	}
 }

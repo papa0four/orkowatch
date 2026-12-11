@@ -31,9 +31,11 @@ const (
 // the records use, so the binaries of one source share its vulnerabilities,
 // and a package that is part of a unit of the host's system shows that
 // unit's. A unit of the system has no record here: the System tab states it
-// and the Vulnerabilities tab what was found in it. An application of a
-// system whose applications no dataset covers says so. With no match made,
-// the tab is the inventory, and each package says why.
+// and the Vulnerabilities tab what was found in it. An application is joined
+// by its name and the version it was compared by, and shows how it was
+// matched. A package the match holds no match of says why: its dataset was
+// not read, it is the system's own, or no record was tied to it. With no
+// match made, the tab is the inventory, and each package says why.
 func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabSoftware, Name: "Software"}
 	matches := map[unitKey]vulnmatch.PackageMatches{}
@@ -74,10 +76,10 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 			record.Filters = [][]string{nil}
 		}
 		switch {
+		case matched && vulns.Unmatched(pkg) != "":
+			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.Unmatched(pkg))})
 		case filtered && pkg.Manager == vulns.Order:
 			fields = packageMatch(&record, fields, pkg, matches, *vulns)
-		case vulns != nil && vulns.ApplicationsNote() != "":
-			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.ApplicationsNote())})
 		case vulns != nil && !matched:
 			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines("Matching was not done: " + vulns.NotDone)})
 		}
@@ -126,9 +128,8 @@ func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, fou
 	}
 	summary := packageSummary(found)
 	record.Subtitle = append(tui.Plain(safeLines(version+"  ")), summary...)
-	return append(fields,
-		tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()},
-		tui.SummaryLine{Label: "matched against " + matchedAgainst(vulns), Value: safeLines(vulnerabilityLines(found))})
+	fields = append(append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()}), matchedAsFields(found)...)
+	return append(fields, tui.SummaryLine{Label: "matched against " + matchedAgainst(vulns), Value: safeLines(vulnerabilityLines(found))})
 }
 
 // packageMatch is fields with what vulns found in the unit pkg is part of,
@@ -140,7 +141,7 @@ func packageMatch(record *tui.Record, fields []tui.SummaryLine, pkg softwarelist
 		return notJudged(record, fields, vulns, *system)
 	}
 	found, affected := matches[unitKey{name, version, system != nil}]
-	return withMatch(record, fields, pkg.Version, found, affected, vulns, "the "+unitLabel(system != nil))
+	return withMatch(record, fields, pkg.Version, found, affected, vulns, "the "+unitLabel(vulns, system != nil))
 }
 
 // notJudged is fields with why s, a unit of the host's system, was not

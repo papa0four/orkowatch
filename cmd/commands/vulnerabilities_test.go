@@ -512,11 +512,11 @@ func TestMatchingCoversItsSystems(t *testing.T) {
 		{&osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}, "apple-macos", "macOS 26", "macOS"},
 	} {
 		m := hostMatching()
-		if source := m.source(tt.host); source == nil || source.ID() != tt.id {
-			t.Errorf("a %s host is matched against %v", tt.covered, source)
+		if sources := m.sources(tt.host, collects{system: true}); len(sources) == 0 || sources[0].ID() != tt.id {
+			t.Errorf("a %s host is matched against %v", tt.covered, sources)
 			continue
 		}
-		if id, release, err := m.release(tt.host); err != nil || id != tt.id || release != tt.release {
+		if id, release, err := m.release(tt.host, collects{system: true}, ""); err != nil || id != tt.id || release != tt.release {
 			t.Errorf("%s: release %q %q, %v", tt.covered, id, release, err)
 		}
 		if !strings.Contains(m.coverage, tt.covered) {
@@ -536,12 +536,12 @@ func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	m := hostMatching()
 	openbsd := &osfingerprint.OSInfo{OS: "openbsd", Platform: "openbsd", PlatformVersion: "7.8"}
 	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
-		"and the kernel, build, or release of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, macOS, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
+		"the installed applications of macOS and Windows, and the kernel, build, or release of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, macOS, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
 	if got := coverage(); got != covered {
 		t.Errorf("matching covers %q, want %q", got, covered)
 	}
 	want := "no dataset owatch knows covers this host; matching covers " + covered
-	if _, _, err := m.release(openbsd); err == nil || err.Error() != want {
+	if _, _, err := m.release(openbsd, collects{system: true, packages: true}, ""); err == nil || err.Error() != want {
 		t.Errorf("the release of a host not covered: %v", err)
 	}
 	if v := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), collected(openbsd, nil)); v.NotDone != want {
@@ -573,7 +573,8 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 		"owatch software": {newSoftwareCmd().Long, []string{
 			"On " + render.List(coveredSoftware) + ", the packages are then matched against the host's dataset",
 			"The packages alone are judged. A package that installs a kernel is the system's: owatch osinfo and owatch all list and judge it, as they do the Windows build",
-			"On Windows and macOS the entries are applications, which no dataset owatch knows covers: no dataset is read, no match is made, and the section says so.",
+			"On Windows and macOS the entries are applications, matched against the National Vulnerability Database's CVEs of applications (nvd-applications)",
+			"judged by the version its vendor releases, an upstream version match. An application tied to no product is counted as not mapped, and one that is the system's own is judged as the system.",
 			"In the results browser, r refreshes the datasets the system and the packages were matched against",
 		}, "it is the system's build that is matched"},
 		"owatch osinfo": {newOsinfoCmd().Long, []string{
@@ -618,7 +619,7 @@ func TestFreexianBesideDebian(t *testing.T) {
 		"12.15": {"osv-debian"},
 	} {
 		host := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: version}
-		sources, notDone := m.recordSources(host)
+		sources, notDone := m.recordSources(host, collects{system: true, packages: true})
 		var ids []string
 		for _, s := range sources {
 			ids = append(ids, s.ID())
@@ -757,9 +758,6 @@ func TestMatchJudgesWhatWasCollected(t *testing.T) {
 		t.Errorf("a system alone gave %+v", alone)
 	}
 	packages := m.run(context.Background(), data, collected(nil, installed("3.0.11-1")))
-	if alone.Applications != "" || packages.Applications != "" {
-		t.Errorf("a match of packages a dataset covers names applications: %q, %q", alone.Applications, packages.Applications)
-	}
 	if packages.NotDone != "" || len(packages.Systems) != 0 || len(packages.Packages) != 1 || packages.Packages[0].System || packages.Counts.Packages != 1 || packages.SystemPointer() != "" {
 		t.Errorf("packages alone gave %+v", packages)
 	}
@@ -769,62 +767,210 @@ func TestMatchJudgesWhatWasCollected(t *testing.T) {
 	}
 }
 
-// A system alone that no dataset names a unit of, and packages alone that are
-// applications no dataset covers, are not matched, each saying so in its own
-// words, and where the system is judged when it is; a run of either reads no
-// dataset for it, so it is asked nothing.
+// A system alone that no dataset names a unit of is not matched, and says
+// so; a run of it reads no dataset for it, so it is asked nothing. A run
+// that inventories Windows or macOS reads the dataset of applications and
+// not the system's, and one that fingerprints either reads the system's and
+// not that of applications.
 func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
 	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
 	freebsd := &osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}
 	arch := &osfingerprint.OSInfo{OS: "linux", Platform: "arch"}
 	deb := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}
-	data := func() *held.Run { return heldIn(store.At(filepath.Join(t.TempDir(), "store"))) }
-	const noSystem = "no dataset owatch knows covers this system's kernel, build, or release"
-	for _, c := range []struct {
-		name   string
-		host   *osfingerprint.OSInfo
-		system bool
-		want   string
-	}{
-		{"FreeBSD's system", freebsd, true, noSystem},
-		{"a Linux no dataset covers, its system", arch, true, noSystem},
-		{"Windows's applications", windows11, false, "no dataset owatch knows covers the applications installed on Windows. The system itself is judged by owatch osinfo and owatch all."},
-		{"macOS's applications", mac, false, "no dataset owatch knows covers the applications installed on macOS. The system itself is judged by owatch osinfo and owatch all."},
-	} {
+	for name, host := range map[string]*osfingerprint.OSInfo{"FreeBSD's system": freebsd, "a Linux no dataset covers, its system": arch} {
 		m := hostMatching()
-		m.host = func() (*osfingerprint.OSInfo, error) { return c.host, nil }
-		what := collected(nil, []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}})
-		if c.system {
-			what = judged{system: c.host}
-		}
-		v := m.run(context.Background(), data(), what)
-		if v.NotDone != c.want || v.ID != "" {
-			t.Errorf("%s: the match says %q of %q, want %q", c.name, v.NotDone, v.ID, c.want)
-		}
-		if want := map[bool]string{false: applications[c.host.OS]}[c.system]; v.Applications != want {
-			t.Errorf("%s: the match names the applications of %q, want %q", c.name, v.Applications, want)
+		v := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "store"))), judged{system: host})
+		if v.NotDone != "no dataset owatch knows covers this system's kernel, build, or release" || v.ID != "" {
+			t.Errorf("%s: the match says %q of %q", name, v.NotDone, v.ID)
 		}
 	}
 
 	m := hostMatching()
+	ids := func(reads []dataset.Dataset) string {
+		var named []string
+		for _, d := range reads {
+			named = append(named, d.ID())
+		}
+		return strings.Join(named, " ")
+	}
 	for _, c := range []struct {
 		name             string
 		host             *osfingerprint.OSInfo
-		system, packages bool
+		system, packages string
 	}{
-		{"Debian", deb, true, true},
-		{"Windows", windows11, true, false},
-		{"FreeBSD", freebsd, false, true},
-		{"macOS", mac, true, false},
-		{"a Linux no dataset covers", arch, false, false},
-		{"a host not identified", nil, false, false},
+		{"Debian", deb, "osv-debian kev epss", "osv-debian kev epss"},
+		{"Windows", windows11, "msrc-windows kev epss", "nvd-applications kev epss"},
+		{"FreeBSD", freebsd, "", "vuxml kev epss"},
+		{"macOS", mac, "apple-macos kev epss", "nvd-applications kev epss"},
+		{"a Linux no dataset covers", arch, "", ""},
+		{"a host not identified", nil, "", ""},
 	} {
-		if got := len(m.systemReads(c.host)) > 0; got != c.system {
-			t.Errorf("%s: a run that fingerprints it reads datasets: %v, want %v", c.name, got, c.system)
+		if got := ids(m.systemReads(c.host)); got != c.system {
+			t.Errorf("%s: a run that fingerprints it reads %q, want %q", c.name, got, c.system)
 		}
-		if got := len(m.packageReads(c.host)) > 0; got != c.packages {
-			t.Errorf("%s: a run that inventories it reads datasets: %v, want %v", c.name, got, c.packages)
+		if got := ids(m.packageReads(c.host)); got != c.packages {
+			t.Errorf("%s: a run that inventories it reads %q, want %q", c.name, got, c.packages)
 		}
+	}
+}
+
+// vendorRecords is the test dataset as a source of records of manager's
+// units for every host: one record, of the vendor kite's product atlas below
+// 1.5.
+type vendorRecords struct {
+	datasettest.Dataset
+	manager string
+}
+
+func (r vendorRecords) Manager() string                             { return r.manager }
+func (vendorRecords) Combining() vulnrecord.Combining               { return vulnrecord.AnyRange }
+func (vendorRecords) Release(*osfingerprint.OSInfo) (string, error) { return "every release", nil }
+func (vendorRecords) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System) {
+	return nil, nil
+}
+
+func (r vendorRecords) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
+	facts, err := r.Check(data, host)
+	if err != nil {
+		return facts, err
+	}
+	return facts, each(vulnrecord.Record{ID: "CVE-2026-0101", Affected: []vulnrecord.Affected{{Package: "atlas", Vendor: "kite", Ecosystem: "every release",
+		Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "1.5"}}}}}})
+}
+
+// matchSaid is what a match says of what it read and judged, on one line:
+// its dataset, order, and packages counted, each further dataset with why it
+// was not read, each unit of the system with its order and why it was not
+// judged, the packages not judged, and what was found.
+func matchSaid(v *vulnmatch.View) string {
+	if v.NotDone != "" {
+		return "not done: " + v.NotDone
+	}
+	var parts []string
+	for _, a := range v.Also {
+		parts = append(parts, "also "+a.ID+" "+a.NotDone)
+	}
+	for _, s := range v.Systems {
+		parts = append(parts, "system "+s.Order+" "+s.NotJudged)
+	}
+	for _, n := range v.NotJudged {
+		parts = append(parts, fmt.Sprintf("not judged %d %s %s", n.Count, n.Order, n.Reason))
+	}
+	for _, pkg := range v.Packages {
+		parts = append(parts, fmt.Sprintf("found %s system=%t", pkg.Package, pkg.System))
+	}
+	return fmt.Sprintf("%s %s %d: %s", v.ID, v.Order, v.Counts.Packages, strings.Join(parts, "; "))
+}
+
+// On a host whose inventory is applications, a match of the system and the
+// inventory is of the applications' dataset, with the system's beside it; a
+// match of either alone reads its own dataset and not the other. With the
+// first dataset not read, the match is of the next of another manager: the
+// applications are stated as not judged, with why, where theirs is not read,
+// and the system is, where its own is not. With neither read, or the one a
+// match of one part reads, no match is made, for the first's reason.
+func TestMatchingJudgesApplicationsBesideTheSystem(t *testing.T) {
+	applications := vendorRecords{datasettest.Dataset{Name: "applications", Applies: true}, softwarelist.ManagerApplication}
+	guide := msrc.Guide{}
+	var kept bytes.Buffer
+	if err := guide.Keep(datasettest.Fetched([]byte(guidePage), guide.Origin(windows11).Places()[0]), windows11, &kept); err != nil {
+		t.Fatal(err)
+	}
+	m := hostMatching()
+	m.matched = []held.Source{applications, guide}
+	in := func(held ...dataset.Dataset) *held.Run {
+		s := store.At(filepath.Join(t.TempDir(), "store"))
+		for _, d := range held {
+			data := datasettest.Content
+			if d.ID() == guide.ID() {
+				data = kept.String()
+			}
+			datasettest.Put(t, s.Root(), d, data, dataNow.Add(-time.Hour), nil)
+		}
+		return heldIn(s, applications, guide)
+	}
+	apps := []softwarelist.SoftwareEntry{{Name: "Kite Atlas", Version: "1.4.0", Manager: softwarelist.ManagerApplication, Publisher: "Kite Corporation"}}
+	both, software, system := collected(windows11, apps), collected(nil, apps), judged{system: windows11}
+	const noApplications, noGuide = "applications is not held; fetch it with owatch data refresh, or install it with owatch data import", "msrc-windows is not held; fetch it with owatch data refresh, or install it with owatch data import"
+	for _, tt := range []struct {
+		name string
+		data *held.Run
+		what judged
+		want string
+	}{
+		{"both, each read", in(applications, guide), both, "applications application 1: also msrc-windows ; system windows ; found Microsoft Windows 11 Pro system=true; found Kite Atlas system=false"},
+		{"the inventory alone", in(applications, guide), software, "applications application 1: found Kite Atlas system=false"},
+		{"the system alone", in(applications, guide), system, "msrc-windows windows 0: system  ; found Microsoft Windows 11 Pro system=true"},
+		{"both, the applications' not held", in(guide), both, "msrc-windows windows 0: also applications " + noApplications + "; system  ; not judged 1 application " + noApplications + "; found Microsoft Windows 11 Pro system=true"},
+		{"both, the system's not held", in(applications), both, "applications application 1: also msrc-windows " + noGuide + "; system windows " + noGuide + "; found Kite Atlas system=false"},
+		{"both with no application, the applications' not held", in(guide), collected(windows11, nil), "msrc-windows windows 0: also applications " + noApplications + "; system  ; found Microsoft Windows 11 Pro system=true"},
+		{"both, neither held", in(), both, "not done: " + noApplications},
+		{"the inventory alone, its dataset not held", in(guide), software, "not done: " + noApplications},
+		{"the system alone, its dataset not held", in(applications), system, "not done: " + noGuide},
+	} {
+		if got := matchSaid(m.match(context.Background(), tt.data, windows11, tt.what)); got != tt.want {
+			t.Errorf("%s: %s\n\twant %s", tt.name, got, tt.want)
+		}
+	}
+}
+
+// A saved report is of its release where a dataset its parts are matched
+// against is the one it names, and is judged by the first otherwise.
+func TestReleaseIsOfTheDatasetASavedReportNames(t *testing.T) {
+	m := hostMatching()
+	m.matched = []held.Source{vendorRecords{datasettest.Dataset{Name: "applications", Applies: true}, softwarelist.ManagerApplication}, msrc.Guide{}}
+	for _, tt := range []struct {
+		of     collects
+		saved  string
+		wantID string
+	}{
+		{collects{system: true, packages: true}, "", "applications"},
+		{collects{system: true, packages: true}, "msrc-windows", "msrc-windows"},
+		{collects{system: true, packages: true}, "osv-debian", "applications"},
+		{collects{packages: true}, "msrc-windows", "applications"},
+		{collects{system: true}, "applications", "msrc-windows"},
+	} {
+		if id, _, err := m.release(windows11, tt.of, tt.saved); err != nil || id != tt.wantID {
+			t.Errorf("the release of %+v saved as %q is of %q, %v; want %q", tt.of, tt.saved, id, err, tt.wantID)
+		}
+	}
+
+	system := windows11.View()
+	guide := &vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows", Version: "10.0.26300 x64 client"}}}
+	for name, saved := range map[string]allResult{
+		"a report of the system alone":                              {System: &system, Vulns: guide},
+		"a report of both whose applications' dataset was not read": {System: &system, Software: &softwarelist.SoftwareView{}, Vulns: guide},
+	} {
+		if err := (&savedRun{matching: m, all: saved}).check(windows11); err != nil {
+			t.Errorf("%s is refused on its own host: %v", name, err)
+		}
+	}
+	alone := allResult{Software: &softwarelist.SoftwareView{}, Vulns: guide}
+	if err := (&savedRun{matching: m, all: alone}).check(windows11); err == nil || !strings.Contains(err.Error(), "matched against applications every release") {
+		t.Errorf("a report of the inventory alone that names the system's dataset: %v", err)
+	}
+}
+
+// A first dataset not read is not passed over for one that names nothing of
+// what was collected, nor for another of its manager, which is read beside
+// it or not at all: no match is made, for the reason it was not read.
+func TestNoMatchOfADatasetThatJudgesNothing(t *testing.T) {
+	m, _, s := matching(t)
+	beside := testRecords{datasettest.Dataset{Name: "beside", Applies: true}}
+	other := vendorRecords{datasettest.Dataset{Name: "other", Applies: true}, softwarelist.ManagerAPK}
+	m.matched = append(m.matched, beside, other)
+	for _, d := range []dataset.Dataset{beside, other} {
+		datasettest.Put(t, s.Root(), d, datasettest.Content, dataNow.Add(-time.Hour), nil)
+	}
+	v := m.run(context.Background(), heldIn(s, beside, other), collected(nil, installed("3.0.11-1")))
+	if want := "records is not held; fetch it with owatch data refresh, or install it with owatch data import"; v.NotDone != want || v.ID != "records" {
+		t.Errorf("the match says %q of %q, want %q", v.NotDone, v.ID, want)
+	}
+	mixed := append(installed("3.0.11-1"), softwarelist.SoftwareEntry{Name: "atlas", Version: "1.0", Manager: softwarelist.ManagerAPK})
+	v = m.run(context.Background(), heldIn(s, beside, other), collected(nil, mixed))
+	if v.NotDone != "" || v.ID != "other" || v.Counts.Packages != 1 || len(v.NotJudged) != 1 || v.NotJudged[0].Order != softwarelist.ManagerDpkg || v.NotJudged[0].Count != 1 ||
+		len(v.Also) != 1 || v.Also[0].ID != "records" || v.Also[0].NotDone != v.NotJudged[0].Reason {
+		t.Errorf("with a package the other dataset judges: %+v", v)
 	}
 }
 
@@ -940,7 +1086,7 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 	if want := map[string]string{"CVE-2026-0001": "openssl - security update at https://data.example/records", "CVE-2026-0002": "openssl: an overflow at https://data.example/tracking"}; !maps.Equal(sourced, want) {
 		t.Errorf("each description is sourced %q, want its own dataset's address: %q", sourced, want)
 	}
-	if reads := m.reads(debian); len(reads) != 4 || reads[0].ID() != "records" || reads[1].ID() != "tracking" {
+	if reads := m.reads(debian, collects{system: true, packages: true}); len(reads) != 4 || reads[0].ID() != "records" || reads[1].ID() != "tracking" {
 		t.Errorf("matching reads %v", reads)
 	}
 
@@ -1014,12 +1160,15 @@ const guidePage = `{"@odata.count":1,"value":[{"id":"r1","cveNumber":"CVE-2026-0
 
 // A Windows host is matched against Microsoft's guide among the datasets
 // owatch knows: the match is of the host's product, names the system at its
-// build, and finds what the build is missing under it, with none of the
-// installed applications, which no dataset covers, counted as a package; the
+// build, and finds what the build is missing under it, with the installed
+// applications, whose dataset is not held, stated as not judged; the
 // record that names what was found is the update that fixes it, by its KB.
 func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 	m := hostMatching()
-	guide := m.source(windows11)
+	var guide held.Source
+	if sources := m.sources(windows11, collects{system: true}); len(sources) > 0 {
+		guide = sources[0]
+	}
 	if guide == nil {
 		t.Fatal("no dataset owatch knows covers a Windows host")
 	}
@@ -1033,10 +1182,11 @@ func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 	}
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	datasettest.Put(t, s.Root(), guide, kept.String(), dataNow.Add(-time.Hour), nil)
-	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}
+	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0", Manager: softwarelist.ManagerApplication}}
 	v := m.run(context.Background(), heldIn(s, held.Known()...), collected(windows11, apps))
 	if v.NotDone != "" || v.ID != "msrc-windows" || v.Version != "10.0.26300 x64 client" ||
-		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "Microsoft Windows 11 Pro", Installed: "10.0.26300.9711"}}) || v.Counts.Packages != 0 || v.Applications != "Windows" {
+		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "Microsoft Windows 11 Pro", Installed: "10.0.26300.9711"}}) || v.Counts.Packages != 0 ||
+		len(v.NotJudged) != 1 || v.NotJudged[0].Order != softwarelist.ManagerApplication || !strings.HasPrefix(v.NotJudged[0].Reason, "nvd-applications is not held") {
 		t.Fatalf("the match is %+v", v)
 	}
 	if len(v.Packages) != 1 || !v.Packages[0].System || len(v.Packages[0].Vulnerabilities) != 1 {
@@ -1046,7 +1196,7 @@ func TestMatchingJudgesTheWindowsBuild(t *testing.T) {
 		!slices.Equal(found.Records, []string{"KB5070001"}) {
 		t.Errorf("found %+v", found)
 	}
-	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), collected(windows11, apps)); !strings.Contains(got.NotDone, "msrc-windows is not held") {
+	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), judged{system: windows11}); !strings.Contains(got.NotDone, "msrc-windows is not held") {
 		t.Errorf("with the guide not held: %q", got.NotDone)
 	}
 }
@@ -1061,14 +1211,17 @@ const macOSAdvisory = `{"document":{"category":"csaf_security_advisory","title":
 
 // A Mac is matched against Apple's security releases among the datasets
 // owatch knows: the match is of the host's major release, names the system at
-// its release, and finds what the release is missing under it, with none of
-// the installed applications, which no dataset covers, counted as a package;
+// its release, and finds what the release is missing under it, with the
+// installed applications, whose dataset is not held, stated as not judged;
 // the match carries the newest release the data names, and each
 // vulnerability the address of the advisory that fixes it.
 func TestMatchingJudgesTheMacOSRelease(t *testing.T) {
 	m := hostMatching()
 	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
-	releases := m.source(mac)
+	var releases held.Source
+	if sources := m.sources(mac, collects{system: true}); len(sources) > 0 {
+		releases = sources[0]
+	}
 	if releases == nil {
 		t.Fatal("no dataset owatch knows covers a Mac")
 	}
@@ -1084,10 +1237,11 @@ func TestMatchingJudgesTheMacOSRelease(t *testing.T) {
 	}
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	datasettest.Put(t, s.Root(), releases, kept.String(), dataNow.Add(-time.Hour), nil)
-	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0"}}
+	apps := []softwarelist.SoftwareEntry{{Name: "An Application", Version: "1.0", Manager: softwarelist.ManagerApplication}}
 	v := m.run(context.Background(), heldIn(s, held.Known()...), collected(mac, apps))
 	if v.NotDone != "" || v.ID != "apple-macos" || v.Version != "macOS 26.2" ||
-		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "macOS", Installed: "26.1"}}) || v.Counts.Packages != 0 || v.Applications != "macOS" {
+		!slices.Equal(v.Systems, []vulnmatch.System{{Name: "macOS", Installed: "26.1"}}) || v.Counts.Packages != 0 ||
+		len(v.NotJudged) != 1 || v.NotJudged[0].Count != 1 || !strings.HasPrefix(v.NotJudged[0].Reason, "nvd-applications is not held") {
 		t.Fatalf("the match is %+v", v)
 	}
 	if len(v.Packages) != 1 || !v.Packages[0].System || len(v.Packages[0].Vulnerabilities) != 1 {
@@ -1097,7 +1251,7 @@ func TestMatchingJudgesTheMacOSRelease(t *testing.T) {
 		len(found.Advisories) != 1 || found.Advisories[0].Address != "https://support.apple.com/en-us/149721" {
 		t.Errorf("found %+v", found)
 	}
-	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), collected(mac, apps)); !strings.Contains(got.NotDone, "apple-macos is not held") {
+	if got := m.run(context.Background(), heldIn(store.At(filepath.Join(t.TempDir(), "none")), held.Known()...), judged{system: mac}); !strings.Contains(got.NotDone, "apple-macos is not held") {
 		t.Errorf("with Apple's releases not held: %q", got.NotDone)
 	}
 }
@@ -1267,7 +1421,7 @@ func TestTheKernelsDatasetFollowsTheDistributions(t *testing.T) {
 	m := hostMatching()
 	ids := func(host *osfingerprint.OSInfo) []string {
 		var out []string
-		for _, s := range m.sources(host) {
+		for _, s := range m.sources(host, collects{system: true, packages: true}) {
 			out = append(out, s.ID())
 		}
 		return out
@@ -1304,7 +1458,7 @@ func TestSystemsOfAKernelUnderWSL(t *testing.T) {
 		return []vulnmatch.System{{Name: "Linux kernel", Installed: kernel, NotJudged: reason}}
 	}
 	own := wslSystem("ubuntu", microsoft, osfingerprint.WSLKernelMicrosoft, "6.18.58")
-	systems, unjudged := systemsOf(m.sources(own), own)
+	systems, unjudged := systemsOf(m.sources(own, collects{system: true, packages: true}), own)
 	want := []softwarelist.SoftwareEntry{{Name: "Kernel", Version: "6.18.58", Manager: softwarelist.ManagerLinuxKernel, Kernel: microsoft},
 		{Name: "Windows Subsystem for Linux", Version: "3.0.5.0", Manager: softwarelist.ManagerWSL},
 		{Name: "WSL 2 kernel", Version: "6.18.58.1", Manager: softwarelist.ManagerWSL, Kernel: microsoft}}
@@ -1312,10 +1466,10 @@ func TestSystemsOfAKernelUnderWSL(t *testing.T) {
 		t.Errorf("Microsoft's kernel: %+v, %+v; want %+v judged", systems, unjudged, want)
 	}
 	own.Kernels = nil
-	if systems, unjudged := systemsOf(m.sources(own), own); !slices.EqualFunc(systems, want, softwarelist.SoftwareEntry.Equal) || unjudged != nil {
+	if systems, unjudged := systemsOf(m.sources(own, collects{system: true, packages: true}), own); !slices.EqualFunc(systems, want, softwarelist.SoftwareEntry.Equal) || unjudged != nil {
 		t.Errorf("Microsoft's kernel, no kernel packages collected: %+v, %+v; want %+v judged", systems, unjudged, want)
 	}
-	distribution := m.sources(wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""))[:1]
+	distribution := m.sources(wslSystem("ubuntu", "6.12.9-mykernel", osfingerprint.WSLKernelCustom, ""), collects{system: true, packages: true})[:1]
 	for name, tt := range map[string]struct {
 		system *osfingerprint.OSInfo
 		want   []vulnmatch.System
@@ -1399,13 +1553,13 @@ func TestTheBuiltKernelsDatasetFollowsTheContainersOwn(t *testing.T) {
 		"Arch":   {builtSystem("arch", "rolling"), []string{"osv-ubuntu-kernel"}},
 	} {
 		var got []string
-		for _, s := range m.sources(tt.host) {
+		for _, s := range m.sources(tt.host, collects{system: true, packages: true}) {
 			got = append(got, s.ID())
 		}
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s: matched against %q, want %q", name, got, tt.want)
 		}
-		systems, unjudged := systemsOf(m.sources(tt.host), tt.host)
+		systems, unjudged := systemsOf(m.sources(tt.host, collects{system: true, packages: true}), tt.host)
 		want := []softwarelist.SoftwareEntry{{Name: "Ubuntu kernel", Version: "7.0.0-44.44", Manager: softwarelist.ManagerDpkg, Kernel: "7.0.0-44-generic"}}
 		if !slices.EqualFunc(systems, want, softwarelist.SoftwareEntry.Equal) || unjudged != nil {
 			t.Errorf("%s: units %+v, not judged %+v; want %+v judged", name, systems, unjudged, want)
@@ -1413,8 +1567,8 @@ func TestTheBuiltKernelsDatasetFollowsTheContainersOwn(t *testing.T) {
 	}
 	plain := builtSystem("debian", "12.15")
 	plain.KernelBuild = nil
-	systems, unjudged := systemsOf(m.sources(plain), plain)
-	if len(m.sources(plain)) != 1 || len(systems) != 0 || len(unjudged) != 1 ||
+	systems, unjudged := systemsOf(m.sources(plain, collects{system: true, packages: true}), plain)
+	if len(m.sources(plain, collects{system: true, packages: true})) != 1 || len(systems) != 0 || len(unjudged) != 1 ||
 		unjudged[0].NotJudged != "it is the kernel of the container's host, which no package of the container installs" {
 		t.Errorf("a kernel that states no build: %+v, %+v", systems, unjudged)
 	}
