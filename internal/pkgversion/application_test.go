@@ -40,6 +40,15 @@ func TestApplication(t *testing.T) {
 		{"1.2beta", "1.2", 0},
 		{"2.2 rc2", "2.2", 0},
 		{"0.10_027", "0.10", 0},
+		{"2.55.0.windows.3", "2.55.0", 0},
+		{"2.0_.1", "2.0", 0},
+		{"52.0.", "52", 0},
+		{"1.2-rc1.x", "1.2", 0},
+		{"3", "3.", 0},
+		{"1.2.x", "1.2", 0},
+		{"1..2", "1", 0},
+		{"8.1.1.unknown", "8.1.2", -1},
+		{"1 . 2 . 6", "1", 0},
 		{"7.2.5 (51704", "7.2.5", 0},
 		{"7.2.5(51704)", "7.2.5", 0},
 		{"7.2.5 (51704)", "7.2.5", 0},
@@ -56,19 +65,17 @@ func TestApplication(t *testing.T) {
 	}
 }
 
-// A version with no number at its front, or with a dot in what follows its
-// numbers, is refused, in either place, and so is what is no version at
-// all.
+// A version with no number at its front, or with numbers joined by a dot
+// in what follows its numbers, is refused, in either place, and so is what
+// is no version at all.
 func TestApplicationRefuses(t *testing.T) {
 	for _, tt := range [][2]string{
-		{"1.2", "1.2.x"},
-		{"1.2.x", "1.2"},
-		{"1 . 2 . 6", "1.2.6"},
-		{"1..2", "1.0.3"},
-		{"1.2.", "1.2.1"},
 		{"1:4.1-1", "1"},
+		{"1", "1:4.1-1"},
 		{"16.2.0-14.0.0-r3", "16.2.0"},
-		{"9", "1.2-rc.1"},
+		{"0 to 13.4.1", "1"},
+		{"1416/1.0.0.2026202302", "1"},
+		{"9", "1.2-rc1.1"},
 		{"(51704)", "1"},
 		{"v", "1"},
 		{"vv1", "1"},

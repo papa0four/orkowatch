@@ -148,7 +148,7 @@ func TestApplicationsAreHeldOnce(t *testing.T) {
 // An application whose versions cannot be ordered against a record's is not
 // matched, with the reason, as a package is.
 func TestApplicationCannotCompare(t *testing.T) {
-	v := applicationsMatched(t, softwarelist.ManagerWindows, []softwarelist.SoftwareEntry{application("Kite Atlas", "1.4.x", "Kite")}, nil,
+	v := applicationsMatched(t, softwarelist.ManagerWindows, []softwarelist.SoftwareEntry{application("Kite Atlas", "build 7", "Kite")}, nil,
 		ofVendor("CVE-2026-0001", "kite", "atlas", events("introduced", "0", "fixed", "1.4.0")))
 	if len(v.Packages) != 0 || len(v.NotMatched) != 1 || !strings.Contains(v.NotMatched[0].Reason, "cannot be compared") || v.NotMatched[0].Package != "Kite Atlas" {
 		t.Errorf("packages %+v, not matched %+v", v.Packages, v.NotMatched)

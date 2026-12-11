@@ -202,15 +202,15 @@ func TestApplicationOn(t *testing.T) {
 }
 
 // A span is its bounds, entered at the first version where it states no
-// lower one, or the version it names, with an update as a part after its
-// numbers; one that names no version and no bound states none.
+// lower one, or the version it names, whatever update the name states; one
+// that names no version and no bound states none.
 func TestSpanBounds(t *testing.T) {
 	for _, tt := range []struct {
 		s    span
 		want string
 	}{
 		{span{Version: "2.14"}, "exactly 2.14"},
-		{span{Version: "2.14", Update: "rc1"}, "exactly 2.14.rc1"},
+		{span{Version: "2.14", Update: "rc1"}, "exactly 2.14"},
 		{span{Version: "2.14", Update: "-"}, "exactly 2.14"},
 		{span{From: "1.0", Before: "1.5"}, "from 1.0, before 1.5"},
 		{span{After: "1.0", To: "1.5"}, "after 1.0, up to 1.5"},

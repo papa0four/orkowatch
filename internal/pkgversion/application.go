@@ -2,8 +2,6 @@
 
 package pkgversion
 
-import "strings"
-
 const applicationScheme = "application"
 
 // Application orders two versions of an application as the application and
@@ -11,11 +9,12 @@ const applicationScheme = "application"
 // their front: the first number that differs decides, and one a version
 // leaves out is zero, so 1.2 and 1.2.0 are one version. What follows the
 // numbers is not compared, since no rule orders every application's marks:
-// 4.0.5a is 4.0.5, 2.44.0-rc0 is 2.44.0, and 7.2.5 (51704) is 7.2.5. A v
-// before a version, as sources write V2.0.3, is no part of it. A version
-// with no number at its front, or with a dot in what follows its numbers,
-// as 1.2.x, 1 . 2 . 6, and 1:4.1-1 have, is refused: its numbers are not
-// all at its front. Versions written alike are one version.
+// 4.0.5a is 4.0.5, 2.44.0-rc0 is 2.44.0, 2.55.0.windows.3 is 2.55.0, and
+// 7.2.5 (51704) is 7.2.5. A v before a version, as sources write V2.0.3, is
+// no part of it. A version with no number at its front is refused, and so
+// is one with numbers joined by a dot in what follows, as 1:4.1-1 and
+// "0 to 13.4.1" have: the numbers at its front are then not its version.
+// Versions written alike are one version.
 func Application(a, b string) (int, error) {
 	if err := unusable(applicationScheme, a, b); err != nil {
 		return 0, err
@@ -63,7 +62,7 @@ func applicationNumbers(version string) ([]string, error) {
 			break
 		}
 		numbers, rest = append(numbers, rest[:end]), rest[end:]
-		if len(rest) < 2 || rest[0] != '.' || !isDigit(rest[1]) {
+		if rest == "" || rest[0] != '.' {
 			break
 		}
 		rest = rest[1:]
@@ -71,8 +70,18 @@ func applicationNumbers(version string) ([]string, error) {
 	switch {
 	case len(numbers) == 0:
 		return nil, notVersion(applicationScheme, version, "it does not begin with a number")
-	case strings.Contains(rest, "."):
-		return nil, notVersion(applicationScheme, version, "a dot follows what its numbers end at")
+	case dottedNumber(rest):
+		return nil, notVersion(applicationScheme, version, "numbers joined by a dot follow the numbers at its front")
 	}
 	return numbers, nil
+}
+
+// dottedNumber reports whether text holds two numbers joined by a dot.
+func dottedNumber(text string) bool {
+	for i := 1; i+1 < len(text); i++ {
+		if text[i] == '.' && isDigit(text[i-1]) && isDigit(text[i+1]) {
+			return true
+		}
+	}
+	return false
 }

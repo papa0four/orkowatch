@@ -184,19 +184,15 @@ func (a application) on(system string) bool {
 
 // bounds is the range s covers, or not ok where it states no version: its
 // bounds, with no lower one read as the first version, or the version it
-// names alone. An update the name states, as rc1 or sp1, is a part of the
-// version after its numbers, so it is told from the version without one
-// only where the numbers are the same.
+// names alone. An update the name states, as rc1 or sp1, is a mark after
+// the version's numbers, which the order of applications does not compare,
+// so it is not read.
 func (s span) bounds() ([]vulnrecord.Bound, bool) {
 	if s.From == "" && s.After == "" && s.To == "" && s.Before == "" {
 		if s.Version == "" || s.Version == cpeNone {
 			return nil, false
 		}
-		version := s.Version
-		if s.Update != "" && s.Update != cpeNone {
-			version += "." + s.Update
-		}
-		return []vulnrecord.Bound{{Kind: vulnrecord.Exactly, Version: version}}, true
+		return []vulnrecord.Bound{{Kind: vulnrecord.Exactly, Version: s.Version}}, true
 	}
 	bounds := []vulnrecord.Bound{{Kind: vulnrecord.From, Version: vulnrecord.First}}
 	switch {
