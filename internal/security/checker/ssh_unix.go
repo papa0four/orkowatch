@@ -7,6 +7,7 @@ package checker
 import (
 	"context"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -34,9 +35,17 @@ func NewSSHChecker(osCtx registry.OSContext, listeners ListenersFunc) *UnixSSHCh
 	}
 }
 
-// Check implements SSHChecker interface for Unix systems
+// Check implements SSHChecker interface for Unix systems. Every rule rests
+// on the server the configuration is read by, where one is installed: a
+// host with the file and no sshd has nothing a vulnerability can be in.
 func (s *UnixSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
-	checkSSHDConfig(ctx, r, sshdConfigPath, sshdPlatformFor(s.osCtx), s.listeners(ctx))
+	platform := sshdPlatformFor(s.osCtx)
+	if program, err := hostcmd.Find(sshdSubject); err == nil {
+		for _, rule := range append(platform.directives(), ruleSSHDNoConfig) {
+			r.restsOnProgram(rule, program)
+		}
+	}
+	checkSSHDConfig(ctx, r, sshdConfigPath, platform, s.listeners(ctx))
 	return r.finish(ctx)
 }

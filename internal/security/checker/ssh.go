@@ -205,6 +205,15 @@ func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 	}
 }
 
+// directives are the rules p's platform decides by a directive, the empty
+// key where it defines none.
+func (p sshdPlatform) directives() []registry.FindingKey {
+	return []registry.FindingKey{
+		ruleSSHRootLogin, ruleSSHPassword,
+		p.rootLoginUnset, p.passwordAuthUnset, p.emptyPasswords,
+	}
+}
+
 // parseSSHDConfig reads the configuration in main, read from path, and every
 // file it includes, resolving a relative Include against dir as sshd does. It
 // follows sshd's rules: a keyword is matched without regard to case and may be
@@ -463,10 +472,7 @@ func splitSSHDLine(line string) (keyword string, args []string, err error) {
 // the host's platform defines beyond those every platform has, and what its
 // sshd does with a directive the configuration leaves unset.
 func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, listeners Listeners) {
-	directives := []registry.FindingKey{
-		ruleSSHRootLogin, ruleSSHPassword,
-		platform.rootLoginUnset, platform.passwordAuthUnset, platform.emptyPasswords,
-	}
+	directives := platform.directives()
 
 	file, err := os.Open(path) // #nosec G304 -- path is a platform constant naming the sshd configuration
 	switch {
