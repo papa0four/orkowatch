@@ -39,7 +39,8 @@ const (
 // place it was fetched from, whose address and standing the manifest records:
 // an origin may name more than one place, or an index of where the data is.
 // The place's license and attribution, when it states its own, are recorded
-// in place of the origin's.
+// in place of the origin's. before is the copy held as the refresh begins,
+// or nil, for a source asked for no more than what changed since.
 // scratch is a directory the fetch may hold its own files in while it runs,
 // removed with them when the refresh ends, and by the next refresh when one
 // did not end. The store does not know how data is fetched, and what fetches
@@ -48,7 +49,7 @@ const (
 // the store does not try a fetch again for a failure of the network. A
 // failure that says it is Unreachable means no connection could be made at
 // all.
-type Fetch func(ctx context.Context, d dataset.Dataset, scratch string, w dataset.Sink) (from dataset.Place, err error)
+type Fetch func(ctx context.Context, d dataset.Dataset, before dataset.Held, scratch string, w dataset.Sink) (from dataset.Place, err error)
 
 // ErrUnreachable means a refresh stopped because no connection could be made,
 // as on a host with no network, and fetched none of the datasets after the
@@ -116,11 +117,12 @@ func (s Store) stageAll(ctx context.Context, fetch Fetch, datasets []dataset.Dat
 		dir := filepath.Join(staging, d.ID())
 		later := datasets[i+1:]
 		shared := held.sharedWith(d, host)
+		before := s.before(d, now)
 		attempt := 0
 		var fetched download
 		attempts, ferr := retry(ctx, func() (err error) {
 			attempt++
-			fetched, err = obtain(ctx, s.report(), attempt, fetch, d, dir, shared)
+			fetched, err = obtain(ctx, s.report(), attempt, fetch, d, before, dir, shared)
 			return err
 		})
 		var kept *download
@@ -128,7 +130,7 @@ func (s Store) stageAll(ctx context.Context, fetch Fetch, datasets []dataset.Dat
 			attempt = 0
 			attempts, ferr = retry(ctx, func() (err error) {
 				attempt++
-				kept, err = stage(s.report(), attempt, d, dir, fetched, host, now, shared == nil, shared == nil && sharedBy(d, later, host))
+				kept, err = stage(s.report(), attempt, d, dir, fetched, before, host, now, shared == nil, shared == nil && sharedBy(d, later, host))
 				return err
 			})
 		}
@@ -150,6 +152,18 @@ func (s Store) stageAll(ctx context.Context, fetch Fetch, datasets []dataset.Dat
 		}
 	}
 	return failed, nil, nil
+}
+
+// before is the copy of d the store holds as a refresh of it begins, or nil
+// where it holds none it can read at now.
+func (s Store) before(d dataset.Dataset, now time.Time) dataset.Held {
+	if s.Usable(d, now) != nil {
+		return nil
+	}
+	return func(consume func(io.Reader) error) error {
+		_, err := s.read(d, now, consume)
+		return err
+	}
 }
 
 // download is a file one dataset of a refresh downloaded that a later one
@@ -264,7 +278,7 @@ func (s Store) clearStaging() error {
 // deleted where it is d's own, which own reports, and not retained. With
 // retain, it is left for a later dataset that reads it and returned, where
 // it came from d's own address.
-func stage(p Progress, attempt int, d dataset.Dataset, dir string, fetched download, host *osfingerprint.OSInfo, now time.Time, own, retain bool) (*download, error) {
+func stage(p Progress, attempt int, d dataset.Dataset, dir string, fetched download, before dataset.Held, host *osfingerprint.OSInfo, now time.Time, own, retain bool) (*download, error) {
 	from, origin := fetched.from, d.Origin(host)
 	m := dataset.Manifest{
 		Format:      dataset.ManifestFormat,
@@ -283,7 +297,7 @@ func stage(p Progress, attempt int, d dataset.Dataset, dir string, fetched downl
 		m.OriginSHA256, m.OriginSize = fetched.sum, fetched.size
 		data = filepath.Join(dir, keptName)
 		if err := step(p, d.ID(), StepKeep, attempt, func() (err error) {
-			m.SHA256, m.Size, err = keep(k, fetched, data, host)
+			m.SHA256, m.Size, err = keep(k, fetched, before, data, host)
 			return err
 		}); err != nil {
 			return nil, err
@@ -315,7 +329,7 @@ func stage(p Progress, attempt int, d dataset.Dataset, dir string, fetched downl
 // what d's own origin may serve, or with none the download fetch writes into
 // dir, counted and hashed as it is written and refused past that limit
 // whatever the fetch itself allows, since the limit is the store's to keep.
-func obtain(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset.Dataset, dir string, shared *download) (download, error) {
+func obtain(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset.Dataset, before dataset.Held, dir string, shared *download) (download, error) {
 	if err := os.RemoveAll(dir); err != nil {
 		return download{}, err
 	}
@@ -331,7 +345,7 @@ func obtain(ctx context.Context, p Progress, attempt int, fetch Fetch, d dataset
 	fetched := download{of: d, path: filepath.Join(dir, downloadName)}
 	err := step(p, d.ID(), StepDownload, attempt, func() (err error) {
 		fetched.sum, fetched.size, fetched.parts, err = writeCounted(fetched.path, dataset.FetchLimit(d), func(out *counted) (err error) {
-			fetched.from, err = fetch(ctx, d, dir, &receiving{w: out, p: p, id: d.ID(), attempt: attempt})
+			fetched.from, err = fetch(ctx, d, before, dir, &receiving{w: out, p: p, id: d.ID(), attempt: attempt})
 			return err
 		})
 		return err
@@ -357,7 +371,7 @@ func writeCounted(path string, limit int64, write func(*counted) error) (string,
 // keep writes to the file at to, in place of what an earlier try left there,
 // what k keeps for host from download, held to what k may keep. It returns
 // the checksum and size of what was kept.
-func keep(k dataset.Keeper, download download, to string, host *osfingerprint.OSInfo) (sum string, size int64, err error) {
+func keep(k dataset.Keeper, download download, before dataset.Held, to string, host *osfingerprint.OSInfo) (sum string, size int64, err error) {
 	if err := os.Remove(to); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", 0, err
 	}
@@ -367,7 +381,7 @@ func keep(k dataset.Keeper, download download, to string, host *osfingerprint.OS
 	}
 	defer func() { err = errors.Join(err, fetched.Close()) }()
 	sum, size, _, err = writeCounted(to, k.MaxBytes(), func(out *counted) error {
-		return k.Keep(dataset.Fetched{Data: fetched, Size: download.size, From: download.from, Parts: download.parts}, host, out)
+		return k.Keep(dataset.Fetched{Data: fetched, Size: download.size, From: download.from, Parts: download.parts, Held: before}, host, out)
 	})
 	return sum, size, err
 }

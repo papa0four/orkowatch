@@ -273,8 +273,9 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 // are asked for in, when they state one. For an origin with pages, URL is the
 // listing, Pages the addresses it named, fetched in order, and Otherwise the
 // second address of each page its pages state one for. Then, when the
-// origin's pages state one, names further pages from those fetched, no more
-// than ThenMost.
+// origin's pages state one, names further pages from those fetched and Held,
+// the copy held as the refresh began, which what fetches sets, no more than
+// ThenMost.
 type Source struct {
 	Origin      dataset.Origin
 	URL         string
@@ -288,8 +289,9 @@ type Source struct {
 	Accept      string
 	Pages       []string
 	Otherwise   map[string]string
-	Then        func(fetched io.Reader) ([]string, error)
+	Then        func(fetched io.Reader, held dataset.Held) ([]string, error)
 	ThenMost    int
+	Held        dataset.Held
 }
 
 // Requests is how many requests fetching the source takes.
@@ -601,7 +603,7 @@ func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin data
 	limit := place.Limit(d)
 	src := Source{Origin: origin, URL: place.URL, Size: limit, Limit: limit, Accept: how.Accept, Pages: pages, Otherwise: otherwise}
 	if then := how.Then; then != nil {
-		src.Then = func(fetched io.Reader) ([]string, error) { return then.List(fetched, at) }
+		src.Then = func(fetched io.Reader, held dataset.Held) ([]string, error) { return then.List(fetched, held, at) }
 		src.ThenMost = then.PerPage * len(pages)
 	}
 	if how.Gate != nil {
@@ -810,7 +812,7 @@ func (c *Client) fetchThen(ctx context.Context, src Source, left *budget, scratc
 	var named error
 	var naming sync.WaitGroup
 	naming.Go(func() {
-		pages, named = src.Then(fetched)
+		pages, named = src.Then(fetched, src.Held)
 		_, err := io.Copy(io.Discard, fetched)
 		named = cmp.Or(named, err)
 	})

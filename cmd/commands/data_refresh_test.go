@@ -41,6 +41,7 @@ type served struct {
 	located      []string
 	fetched      []string
 	from         []string
+	over         []bool
 }
 
 func (s *served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprint.OSInfo) (fetch.Source, error) {
@@ -78,6 +79,7 @@ func (*served) TimeLimit(int64) time.Duration { return 10 * time.Minute }
 func (s *served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, _ string, w dataset.Sink) error {
 	s.fetched = append(s.fetched, d.ID())
 	s.from = append(s.from, src.URL)
+	s.over = append(s.over, src.Held != nil)
 	if err := s.fails[d.ID()]; err != nil {
 		return err
 	}
@@ -462,6 +464,25 @@ func TestDataRefreshAtTheLargeLimit(t *testing.T) {
 // the dataset may hold, named as up to that from its origin's own address.
 // It is located again when it is fetched, and fetched from where it is then
 // found.
+// TestFetchIsOverTheCopyHeld shows a dataset is fetched from its source with
+// the copy the store holds as the refresh begins, and with none where the
+// store holds none.
+func TestFetchIsOverTheCopyHeld(t *testing.T) {
+	d, s, origins := refreshing(t, false, "")
+	for i := range 2 {
+		plan, err := d.planRefresh(context.Background(), &osfingerprint.OSInfo{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := plan.fetch(context.Background(), s, plan.datasets, dataNow.Add(time.Duration(i)*time.Minute), &steps{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []bool{false, true}; !slices.Equal(origins.over, want) {
+		t.Errorf("the fetches were over a copy held: %v, want %v", origins.over, want)
+	}
+}
+
 func TestPlanRefreshWithALocateThatFails(t *testing.T) {
 	d, s, origins := refreshing(t, false, "")
 	origins.locateErrs = map[string]error{"wanted": errors.New("HEAD answered 500")}
