@@ -639,7 +639,7 @@ func TestNVDsCVEsAreDescribedByNVD(t *testing.T) {
 		}
 	}
 	if o := (MacOS{}).Origin(macAt("15.0")); o.License != "No license stated for the data; owatch keeps facts of each vulnerability and the impact its advisory states" ||
-		o.Elsewhere[0].License != "No license stated for the data; owatch keeps facts of each vulnerability and its description" {
+		o.Elsewhere[0].License != "Not subject to copyright in the United States, as NIST states of its data; owatch keeps facts of each vulnerability and its description" {
 		t.Errorf("the licenses are %q and %q", o.License, o.Elsewhere[0].License)
 	}
 }

@@ -33,13 +33,13 @@ const (
 	english = "en"
 
 	// Attribution is the notice NVD's terms of use ask a service that uses
-	// its API to display, in their words. The terms state no license of the
-	// data.
+	// its API to display, in their words.
 	Attribution = "This product uses the NVD API but is not endorsed or certified by the NVD."
 
-	// License is what data fetched from NVD says of its license: the terms
-	// state none, and a dataset keeps NVD's description of each CVE.
-	License = "No license stated for the data; owatch keeps facts of each vulnerability and its description"
+	// License is what data fetched from NVD says of its license, which
+	// https://www.nist.gov/open/license states of NIST's data: a dataset
+	// keeps NVD's description of each CVE.
+	License = "Not subject to copyright in the United States, as NIST states of its data; owatch keeps facts of each vulnerability and its description"
 
 	// PageSize is how many CVEs each page asks for, the most NVD gives in
 	// one.
