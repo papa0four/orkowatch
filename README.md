@@ -388,8 +388,17 @@ such as 94.3% or 0.043%. Only the scores of the CVEs matched on the host are kep
 With the scores not held, or not usable, the section says exploit prediction was not
 read, why, and what to run, and no vulnerability is shown with a score.
 
+A matched CVE whose own record in the CVE list (`cve-list`) states any carries its
+detail: the files, components, and routines the record names, the weaknesses it is
+classed by, each with the name MITRE's CWE catalog gives it, the attack patterns
+(CAPEC) by identifier, and its workarounds and solutions, one that was cut to be kept
+saying so and where the whole text is read. Only the detail of the CVEs matched on the
+host is kept. With the list not held, or not usable, the section says detail was not
+read, why, and what to run.
+
 The text report gives the counts, the EPSS scores file read and its attribution or
-why it was not read, every vulnerability known to be exploited in a block of its own
+why it was not read, each dataset read for detail and its attribution or why it was
+not read, each listed vulnerability's detail under it, every vulnerability known to be exploited in a block of its own
 under the catalog's data and attribution, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
 score or a dash where the file gives none, those whose fix needs a subscription,
@@ -416,13 +425,18 @@ source, where it marks it, and `references`, each advisory the record refers to
 beside its own with its `id` and `address`, as a VuXML entry refers to FreeBSD's
 security advisories, where it refers to any),
 `known_exploited` (`date_added`,
-`due_date`, `known_ransomware_use`) where the catalog lists them, and
+`due_date`, `known_ransomware_use`) where the catalog lists them,
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
-them) where the scores file scores them, beside `not_matched`, `counts` (with
+them) where the scores file scores them, and `detail` (`files`, `components`,
+`routines`, `cwe`, `capec`, and `workarounds` and `solutions`, each with its
+`text`, `cut` where the text was cut to be kept, and the `address` it is read
+whole at, each key only where something is stated) where a dataset read for
+detail, as the CVE list (`cve-list`), states any, beside `not_matched`, `counts` (with
 `known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
-beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not, and
-`exploit_prediction_data`, the scores file read or why it was not. The section names the dataset it was matched
+beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not,
+`exploit_prediction_data`, the scores file read or why it was not, and `detail_data`, each dataset
+read for detail or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
 records are of), `source`, `data_date`, `newest_published` (when the newest of
 the release's records was first published, where its data states it), `fetched`,
@@ -482,7 +496,7 @@ owatch all --skip-checks firewall,users,permissions
 
 Before `owatch osinfo`, `owatch software`, `owatch audit`, and `owatch all` collect
 anything, they check the datasets they would read: the dataset of the host's system,
-and then the KEV catalog and the EPSS scores, for the osinfo module on a system whose
+and then the KEV catalog, the EPSS scores, and the CVE list, for the osinfo module on a system whose
 kernel, build, or release is matched and for the software module on a
 distribution it matches, and the KEV catalog for the audit. `owatch software` on
 Windows and macOS reads none and asks nothing. Each is judged from
@@ -575,10 +589,10 @@ exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
 from it, the installed and fixed versions, the severity and its basis, the
 scores as the records give them, the catalog's entry for a CVE known to be
-exploited, the CVE's EPSS score and percentile, the records that name the CVE, each
+exploited, the CVE's EPSS score and percentile, its detail from its own record, the records that name the CVE, each
 on a line with its rating, fixed versions, and advisory's address, the
-dataset, the catalog's data or why it was not read, and the scores file's data or
-why it was not read; a finding's detail in
+dataset, the catalog's data or why it was not read, the scores file's data or
+why it was not read, and the data its detail is from or why it was not read; a finding's detail in
 Findings gives how many vulnerabilities known to be exploited are of its
 weakness class, and the summary names the catalog's data; Sockets lists each socket with its state, ends,
 scope and the processes holding it, or why they could not be read; MITRE ATT&CK® groups the findings by the
@@ -811,6 +825,7 @@ gives for it:
 | Dataset | What it is | Fetched from | Applies to | License |
 |---|---|---|---|---|
 | `apple-macos` | Apple's security releases of macOS, each advisory read as CSAF or as its page, or, when Apple's releases page is gone, the CVEs Apple assigned as the National Vulnerability Database lists them | `support.apple.com`, `services.nvd.nist.gov` | macOS hosts | None stated |
+| `cve-list` | The CVE Program's list of CVE Records, of which owatch keeps what each published record states beyond what a match rests on: the files, components, and routines it names, its CWE and CAPEC identifiers, and its workarounds and solutions. Kept from the zip of every record, 700 MB, which one is asked about first, and then kept current from the zip of what changed since midnight UTC, under 11 MB, while the copy held is of a release made the same day; the list publishes no file of all that changed between two days, so a copy of an earlier day is read whole again | `github.com`, `release-assets.githubusercontent.com` | Every host | CVE Program Terms of Use |
 | `epss` | FIRST's daily Exploit Prediction Scoring System scores | `epss.empiricalsecurity.com` | Every host | None stated |
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
@@ -1042,6 +1057,11 @@ documents and credit them as their own source.
 EPSS scores are from FIRST, https://www.first.org/epss, and are generated by
 Empirical Security. FIRST publishes them free of charge, names no license, and
 asks for attribution where they are used.
+
+CVE Records are from the CVE Program, https://www.cve.org, used under the CVE Program
+Terms of Use, https://www.cve.org/Legal/TermsOfUse, which ask that MITRE's copyright
+designation and license be reproduced; `status` and every report that reads the list
+state them.
 
 CISA distributes the catalog under the Creative Commons 0 1.0 license. Use of it
 does not authorize use of the CISA Logo or DHS Seal and is not an endorsement by

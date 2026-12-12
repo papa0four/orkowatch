@@ -19,6 +19,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/apple"
+	"github.com/papa0four/orkowatch/internal/dataset/cvelist"
 	"github.com/papa0four/orkowatch/internal/dataset/elts"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
@@ -80,14 +81,14 @@ type Run struct {
 	exploitedUse  dataset.Use
 }
 
-// Known lists the datasets this version of owatch knows: the catalog, the
-// scores, the record of the releases of the host's product, its vendor's own
+// Known lists the datasets this version of owatch knows: the CVE list, the
+// catalog, the scores, the record of the releases of the host's product, its vendor's own
 // record of them, and those installed packages are matched against. A source is added
 // here, or to Matched, as a type that satisfies dataset.Dataset; the commands
 // and the store read every source through that interface and name none. They
 // are listed in name order, which is the order status shows them in.
 func Known() []dataset.Dataset {
-	known := append([]dataset.Dataset{epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{}}, Datasets(Matched())...)
+	known := append([]dataset.Dataset{cvelist.List{}, epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{}}, Datasets(Matched())...)
 	slices.SortFunc(known, func(a, b dataset.Dataset) int { return strings.Compare(a.ID(), b.ID()) })
 	return known
 }

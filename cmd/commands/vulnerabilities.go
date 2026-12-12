@@ -13,6 +13,7 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/cvelist"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
@@ -214,7 +215,9 @@ func (m inventoryMatching) judge(ctx context.Context, data *held.Run, host *osfi
 	v.Systems = append(v.Systems, unjudged...)
 	v.ReadFrom(use, slices.Concat(unread, also))
 	v.MarkExploited(data.Exploited(ctx, host))
-	v.MarkPredicted(predicted(ctx, data, host, v))
+	wanted := matchedIDs(v)
+	v.MarkPredicted(readMatched(ctx, data, host, epss.Scores{}, epss.Scores{}.Read, wanted))
+	v.MarkDetailed(readMatched(ctx, data, host, cvelist.List{}, cvelist.List{}.Read, wanted))
 	return &v, use
 }
 
@@ -449,37 +452,44 @@ func (m inventoryMatching) packageReads(host *osfingerprint.OSInfo) []dataset.Da
 }
 
 // reads is what matching reads for what a run collects of host, of: the
-// datasets that judge it, and then the catalog and the scores, which mark
-// and score what was matched. It reads none of them for a host no dataset
-// covers, since no match is made.
+// datasets that judge it, and then the catalog, the scores, and the CVE
+// list, which mark, score, and detail what was matched. It reads none of
+// them for a host no dataset covers, since no match is made.
 func (m inventoryMatching) reads(host *osfingerprint.OSInfo, of collects) []dataset.Dataset {
 	sources := m.sources(host, of)
 	if len(sources) == 0 {
 		return nil
 	}
-	return append(held.Datasets(sources), held.Catalog(), epss.Scores{})
+	return append(held.Datasets(sources), held.Catalog(), epss.Scores{}, cvelist.List{})
 }
 
-// predicted reads the EPSS scores file through data, keeping the predictions
-// of the vulnerabilities v matched and no others: its index, empty when it was
-// not read, and what was read or why nothing was.
-func predicted(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, v vulnmatch.View) (epss.Index, dataset.Use) {
+// matchedIDs reports, of an identifier, whether v matched a vulnerability
+// it names, so a dataset read for what was matched keeps that and no more.
+func matchedIDs(v vulnmatch.View) func(id string) bool {
 	matched := make(map[string]bool)
 	for _, pkg := range v.Packages {
 		for _, found := range pkg.Vulnerabilities {
 			matched[found.ID] = true
 		}
 	}
-	scores := epss.Scores{}
-	var x epss.Index
-	use := data.Read(ctx, scores, host, func(r io.Reader) (facts dataset.Facts, err error) {
-		x, facts, err = scores.Read(r, func(cve string) bool { return matched[cve] })
+	return func(id string) bool { return matched[id] }
+}
+
+// readMatched reads d through data with read, which keeps what d gives of
+// the vulnerabilities wanted and no others: what it kept, nothing when d was
+// not read, and what was read or why nothing was.
+func readMatched[X any](ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, d dataset.Dataset,
+	read func(io.Reader, func(id string) bool) (X, dataset.Facts, error), wanted func(id string) bool) (X, dataset.Use) {
+	var kept X
+	use := data.Read(ctx, d, host, func(r io.Reader) (facts dataset.Facts, err error) {
+		kept, facts, err = read(r, wanted)
 		return facts, err
 	})
 	if use.NotDone != "" {
-		x = epss.Index{}
+		var none X
+		return none, use
 	}
-	return x, use
+	return kept, use
 }
 
 // notDone is the view of a match that was not made, for the dataset named id

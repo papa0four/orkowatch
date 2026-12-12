@@ -90,7 +90,12 @@ browser of owatch osinfo, owatch software, and owatch all, which refreshes
 through it, open a network connection, and neither runs elevated.
 
 The datasets are CISA's Known Exploited Vulnerabilities catalog (kev), FIRST's
-EPSS scores (epss), endoflife.date's record of the releases of the host's
+EPSS scores (epss), the CVE Program's list of CVE Records (cve-list), 700 MB,
+which one asks about first, of which owatch keeps the files, components, and
+routines each record names, its CWE and CAPEC identifiers, and its workarounds
+and solutions, and which it then keeps current from the zip of what changed
+since midnight UTC, while the copy held is of a release made the same day,
+endoflife.date's record of the releases of the host's
 product, with the dates each release's support ends (lifecycle), which status
 shows the host's release named in, the distribution's own record of its
 releases on Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu

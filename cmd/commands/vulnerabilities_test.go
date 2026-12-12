@@ -23,6 +23,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/cvelist"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
@@ -170,8 +171,41 @@ func TestMatchingScoresFromEPSS(t *testing.T) {
 	if v.ExploitPrediction == nil || v.ExploitPrediction.ID != "epss" || v.ExploitPrediction.Version != "v2026.06.15" || v.ExploitPrediction.NotDone != "" {
 		t.Errorf("the match names the scores as %+v", v.ExploitPrediction)
 	}
-	if x, _ := predicted(context.Background(), data, debian, *v); !has(x, "CVE-2026-0001") || has(x, "CVE-1999-0001") {
+	if x, _ := readMatched(context.Background(), data, debian, epss.Scores{}, epss.Scores{}.Read, matchedIDs(*v)); !has(x, "CVE-2026-0001") || has(x, "CVE-1999-0001") {
 		t.Error("the run kept the score of a CVE it did not match, or not of one it did")
+	}
+}
+
+// A match is detailed from the CVE list the run's data holds, keeping what
+// it states of what was matched; with none held it says why and what to run.
+func TestMatchingDetailsFromTheCVEList(t *testing.T) {
+	m, data, s := matching(t)
+	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
+
+	v := m.run(context.Background(), data, collected(debian, installed("3.0.11-1")))
+	if len(v.Detail) != 1 || !strings.HasPrefix(v.Detail[0].NotDone, "cve-list is not held; fetch it with owatch data refresh") || v.Packages[0].Vulnerabilities[0].Detail != nil {
+		t.Errorf("with no list held the match says %+v", v.Detail)
+	}
+
+	datasettest.PutList(t, s.Root(), dataNow.Add(-time.Hour),
+		`{"id":"CVE-1999-0001","cwe":["CWE-20"]}`,
+		`{"id":"CVE-2026-0001","files":["ssl/t1_lib.c"],"cwe":["CWE-125"],"solutions":[{"text":"Update to 3.0.15."}]}`)
+	v = m.run(context.Background(), data, collected(debian, installed("3.0.11-1")))
+	found := v.Packages[0].Vulnerabilities[0].Detail
+	if found == nil || !slices.Equal(found.Files, []string{"ssl/t1_lib.c"}) || !slices.Equal(found.CWE, []string{"CWE-125"}) || len(found.Solutions) != 1 ||
+		found.Solutions[0].Text != "Update to 3.0.15." || !strings.HasSuffix(found.Solutions[0].Address, "/cves/2026/0xxx/CVE-2026-0001.json") {
+		t.Errorf("CVE-2026-0001 is detailed %+v", found)
+	}
+	list := cvelist.List{}
+	if len(v.Detail) != 1 || v.Detail[0].ID != "cve-list" || v.Detail[0].Version != "cve_2026-11-21_0600Z" || v.Detail[0].NotDone != "" || v.Detail[0].Attribution != list.Origin(nil).Attribution {
+		t.Errorf("the match names the list as %+v", v.Detail)
+	}
+	x, _ := readMatched(context.Background(), data, debian, list, list.Read, matchedIDs(*v))
+	if _, kept := x.Detail("CVE-1999-0001"); kept {
+		t.Error("the run kept the detail of a CVE it did not match")
+	}
+	if !slices.ContainsFunc(m.packageReads(debian), func(d dataset.Dataset) bool { return d.ID() == "cve-list" }) {
+		t.Error("a run that matches does not name the CVE list among what it reads")
 	}
 }
 
@@ -798,10 +832,10 @@ func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
 		host             *osfingerprint.OSInfo
 		system, packages string
 	}{
-		{"Debian", deb, "osv-debian kev epss", "osv-debian kev epss"},
-		{"Windows", windows11, "msrc-windows kev epss", "nvd-applications kev epss"},
-		{"FreeBSD", freebsd, "", "vuxml kev epss"},
-		{"macOS", mac, "apple-macos kev epss", "nvd-applications kev epss"},
+		{"Debian", deb, "osv-debian kev epss cve-list", "osv-debian kev epss cve-list"},
+		{"Windows", windows11, "msrc-windows kev epss cve-list", "nvd-applications kev epss cve-list"},
+		{"FreeBSD", freebsd, "", "vuxml kev epss cve-list"},
+		{"macOS", mac, "apple-macos kev epss cve-list", "nvd-applications kev epss cve-list"},
 		{"a Linux no dataset covers", arch, "", ""},
 		{"a host not identified", nil, "", ""},
 	} {
@@ -1086,7 +1120,7 @@ func TestMatchingReadsEveryDatasetOfTheHost(t *testing.T) {
 	if want := map[string]string{"CVE-2026-0001": "openssl - security update at https://data.example/records", "CVE-2026-0002": "openssl: an overflow at https://data.example/tracking"}; !maps.Equal(sourced, want) {
 		t.Errorf("each description is sourced %q, want its own dataset's address: %q", sourced, want)
 	}
-	if reads := m.reads(debian, collects{system: true, packages: true}); len(reads) != 4 || reads[0].ID() != "records" || reads[1].ID() != "tracking" {
+	if reads := m.reads(debian, collects{system: true, packages: true}); len(reads) != 5 || reads[0].ID() != "records" || reads[1].ID() != "tracking" || reads[4].ID() != "cve-list" {
 		t.Errorf("matching reads %v", reads)
 	}
 

@@ -62,8 +62,8 @@ type Origin struct {
 
 // Index is how a dataset finds its data in an index: the most the index may
 // hold, and how to read the data's address from it. Locate is given the
-// address the index was fetched from, which a relative address in it is
-// resolved against.
+// address the index answered from, the one a redirect led to where its place
+// redirects, which a relative address in it is resolved against.
 type Index struct {
 	MaxBytes int64
 	Locate   func(index io.Reader, at *url.URL) (Location, error)
@@ -71,8 +71,10 @@ type Index struct {
 
 // Pages is how a dataset finds its data in pages a listing names: the most
 // the listing may hold, the most pages it may name, and how to read their
-// addresses from it. List is given the address the listing was fetched
-// from. The pages are fetched a few at a time and kept as one file in the
+// addresses from it. List is given the address the listing answered from,
+// the one a redirect led to where the listing's own redirects, as a source
+// names its newest release only in the address it redirects to. The pages
+// are fetched a few at a time and kept as one file in the
 // order List gives them, so the set is the one the listing named however long
 // the fetch takes.
 //
@@ -83,9 +85,10 @@ type Index struct {
 // the pages.
 //
 // A Lead, when set, is how the listing is found: it is given the answer at
-// the place's own address and that address, may ask the origin for up to
-// MaxAsks answers more, and gives the listing's address, as a source asked by a version
-// names every product whose rows are then asked for by the product's own
+// the place's own address and the address that answered, may ask the origin
+// for up to MaxAsks answers more, and gives the listing's address, as a
+// source asked by a version names every product whose rows are then asked
+// for by the product's own
 // key. Every answer is held to MaxBytes and every address to the origin, and
 // the source is still recorded at the place.
 //
@@ -121,14 +124,16 @@ type Pages struct {
 // given the pages fetched as one stream, in the order they are kept, a gate's
 // answer first, the copy held as the refresh began, so a source that states
 // what changed is asked for no more than that, and the address the listing
-// was fetched from. The further
+// answered from. The further
 // pages are held to the origin and to what its place may serve, fetched as
 // pages are, and kept after them in the order List gives them.
 //
 // Ahead says the listing's pages are read as a refresh is planned, each held
 // to the listing's MaxBytes, so the plan states the further pages a refresh
-// will ask for over the copy held, and not the most it may. Such pages are
-// read behind no gate.
+// will ask for over the copy held, and not the most it may. Where List
+// states no size for further pages it names, each is asked its own as the
+// refresh is planned, and one its source no longer holds fails its place as
+// missing, so the next place is read. Such pages are read behind no gate.
 type Then struct {
 	PerPage int
 	Ahead   bool

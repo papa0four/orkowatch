@@ -4,10 +4,8 @@ package nvd
 
 import (
 	"bufio"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1032,7 +1030,7 @@ func readHeader(in *bufio.Reader) (header, error) {
 	var head header
 	first, err := in.ReadBytes('\n')
 	if err == nil || errors.Is(err, io.EOF) {
-		err = decodeLine(first, &head)
+		err = dataset.DecodeLine(first, &head)
 	}
 	switch {
 	case err != nil:
@@ -1127,7 +1125,7 @@ type readOf struct {
 // readLine reads and checks one line after the header.
 func readLine(raw []byte) (readOf, error) {
 	var l readOf
-	l.unread = decodeLine(raw, &l.line)
+	l.unread = dataset.DecodeLine(raw, &l.line)
 	switch {
 	case l.unread != nil:
 	case l.ID != "" && (l.Left != nil || l.End != nil), l.Left != nil && l.End != nil, l.Refresh != nil && l.End == nil:
@@ -1138,20 +1136,6 @@ func readLine(raw []byte) (readOf, error) {
 		l.modified, l.invalid = l.valid()
 	}
 	return l, nil
-}
-
-// decodeLine reads raw, one line of what is kept, into v, and refuses a
-// member Keep never writes and a line that holds more than one value.
-func decodeLine(raw []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("it holds more than one value")
-	}
-	return nil
 }
 
 // check refuses counts that are not those of read, the lines before them,

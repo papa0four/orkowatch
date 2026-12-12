@@ -277,7 +277,8 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 // copy held the source was located with, no more than ThenMost. Where the
 // listing's pages were read ahead, Ahead is those pages as they answered,
 // which a fetch writes without asking again, Pages the further pages they
-// named, which may be none, and Size theirs.
+// named, which may be none, and Size theirs, as the pages read state it or
+// as the further pages each answer when asked.
 type Source struct {
 	Origin      dataset.Origin
 	URL         string
@@ -380,8 +381,9 @@ func locateTimeout(origin dataset.Origin) time.Duration {
 			answers += pages.MaxAsks + 1
 		}
 		if pages.Then != nil && pages.Then.Ahead {
-			// Each page read ahead, and its second address.
-			answers += 2 * pages.MaxPages
+			// Each page read ahead, its second address, and the size of
+			// each further page it may name.
+			answers += (2 + pages.Then.PerPage) * pages.MaxPages
 		}
 	}
 	return sizeTimeout * time.Duration(answers)
@@ -453,11 +455,11 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	switch {
 	case origin.Index != nil:
-		src, err = c.readIndex(ctx, d, origin, place, resp.Body)
+		src, err = c.readIndex(ctx, d, origin, place, resp)
 	case pages != nil && pages.Lead != nil:
-		src, err = c.readLead(ctx, d, origin, pages, place, resp.Body, held)
+		src, err = c.readLead(ctx, d, origin, pages, place, resp, held)
 	case pages != nil:
-		src, err = c.readListing(ctx, d, origin, pages, place, place.URL, resp.Body, held)
+		src, err = c.readListing(ctx, d, origin, pages, place, place.URL, resp, held)
 	default:
 		return Source{Origin: origin, URL: place.URL, Standing: place.Standing, Size: resp.ContentLength, Stated: resp.ContentLength >= 0, Limit: limit}, nil
 	}
@@ -471,18 +473,9 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 // states its own, and is otherwise the most place may serve.
 func (c *Client) locateFiles(ctx context.Context, origin dataset.Origin, place dataset.Place, limit int64) (Source, error) {
 	addresses := append([]string{place.URL}, origin.Files...)
-	var size int64
-	stated := true
-	for _, address := range addresses {
-		resp, err := c.do(ctx, http.MethodHead, origin, address, "")
-		if err != nil {
-			return Source{}, err
-		}
-		if err := resp.Body.Close(); err != nil {
-			return Source{}, err
-		}
-		size += resp.ContentLength
-		stated = stated && resp.ContentLength >= 0
+	size, stated, err := c.sizes(ctx, origin, addresses, "")
+	if err != nil {
+		return Source{}, err
 	}
 	if !stated {
 		size = limit
@@ -490,21 +483,39 @@ func (c *Client) locateFiles(ctx context.Context, origin dataset.Origin, place d
 	return Source{Origin: origin, URL: place.URL, Standing: place.Standing, Size: size, Stated: stated, Limit: limit, Pages: addresses}, nil
 }
 
-// readLimited reads body, what place answered, refusing more than limit
-// bytes, which what names.
-func readLimited(ctx context.Context, body io.Reader, limit int64, place, what string) ([]byte, *url.URL, error) {
-	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+// sizes asks each of addresses, held to origin, its size, in order, with the
+// media type accept names when it names one, and gives their sum, stated
+// only when every answer states its own. An address that holds nothing fails
+// as missing, so what cannot be fetched is known before a fetch begins.
+func (c *Client) sizes(ctx context.Context, origin dataset.Origin, addresses []string, accept string) (size int64, stated bool, err error) {
+	stated = true
+	for _, address := range addresses {
+		resp, err := c.do(ctx, http.MethodHead, origin, address, accept)
+		if err != nil {
+			return 0, false, err
+		}
+		if err := resp.Body.Close(); err != nil {
+			return 0, false, err
+		}
+		size += resp.ContentLength
+		stated = stated && resp.ContentLength >= 0
+	}
+	return size, stated, nil
+}
+
+// readLimited reads resp, the answer to asking place, refusing more than
+// limit bytes, which what names. It gives the address that answered, which
+// is place's own unless a redirect led elsewhere, so what the answer names
+// is resolved against where the answer is.
+func readLimited(ctx context.Context, resp *http.Response, limit int64, place, what string) ([]byte, *url.URL, error) {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	switch {
 	case err != nil:
 		return nil, nil, failure(ctx, fmt.Errorf("read %s: %w", place, err))
 	case int64(len(data)) > limit:
 		return nil, nil, lasting("the %s at %s is more than the %d bytes it may hold", what, place, limit)
 	}
-	at, err := url.Parse(place)
-	if err != nil {
-		return nil, nil, &Error{err: err}
-	}
-	return data, at, nil
+	return data, resp.Request.URL, nil
 }
 
 // readGate reads gate, held to origin and its limit, and gives the standing
@@ -528,14 +539,14 @@ func (c *Client) readAnswer(ctx context.Context, origin dataset.Origin, address 
 	if err != nil {
 		return nil, err
 	}
-	answer, _, err := readLimited(ctx, resp.Body, limit, address, what)
+	answer, _, err := readLimited(ctx, resp, limit, address, what)
 	if err = errors.Join(err, resp.Body.Close()); err != nil {
 		return nil, err
 	}
 	return answer, nil
 }
 
-// readLead reads the answer at place from body by how's lead for the
+// readLead reads the answer at place from resp by how's lead for the
 // listing's address, and reads the listing there. The lead may ask no more
 // answers than how states, so its hops are bounded however the source
 // answers. A failure asking for an answer is the lead's failure whatever the
@@ -544,8 +555,8 @@ func (c *Client) readAnswer(ctx context.Context, origin dataset.Origin, address 
 // that holds nothing, as any fetch does. A try again starts from the place's
 // own answer, so what the lead gathers is never a part of what the source
 // holds.
-func (c *Client) readLead(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, body io.Reader, held dataset.Held) (src Source, err error) {
-	first, at, err := readLimited(ctx, body, how.MaxBytes, place.URL, "answer")
+func (c *Client) readLead(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, resp *http.Response, held dataset.Held) (src Source, err error) {
+	first, at, err := readLimited(ctx, resp, how.MaxBytes, place.URL, "answer")
 	if err != nil {
 		return Source{}, err
 	}
@@ -573,17 +584,17 @@ func (c *Client) readLead(ctx context.Context, d dataset.Dataset, origin dataset
 	case err != nil:
 		return Source{}, lasting("the lead at %s: %w", place.URL, err)
 	}
-	resp, err := c.do(ctx, http.MethodGet, origin, address, how.Accept)
+	listing, err := c.do(ctx, http.MethodGet, origin, address, how.Accept)
 	if err != nil {
 		return Source{}, err
 	}
-	defer func() { err = errors.Join(err, resp.Body.Close()) }()
-	return c.readListing(ctx, d, origin, how, place, address, resp.Body, held)
+	defer func() { err = errors.Join(err, listing.Body.Close()) }()
+	return c.readListing(ctx, d, origin, how, place, address, listing, held)
 }
 
-// readIndex reads the index at place from body for where the data of d is.
-func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin dataset.Origin, place dataset.Place, body io.Reader) (Source, error) {
-	index, at, err := readLimited(ctx, body, origin.Index.MaxBytes, place.URL, "index")
+// readIndex reads the index at place from resp for where the data of d is.
+func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin dataset.Origin, place dataset.Place, resp *http.Response) (Source, error) {
+	index, at, err := readLimited(ctx, resp, origin.Index.MaxBytes, place.URL, "index")
 	if err != nil {
 		return Source{}, err
 	}
@@ -595,14 +606,14 @@ func (c *Client) readIndex(ctx context.Context, d dataset.Dataset, origin datase
 }
 
 // readListing reads the listing of place, read from address, the place's own
-// or the one its lead named, from body by how, for the pages the data of d is
+// or the one its lead named, from resp by how, for the pages the data of d is
 // in, no more than it may name, and the second address how states for each,
 // every address held to origin, and how the further pages are named over
 // held, when how states it, or the further pages themselves where its pages
 // are read ahead. The size is not stated: the most its place may serve is
 // what the pages may hold together.
-func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, address string, body io.Reader, held dataset.Held) (Source, error) {
-	listing, at, err := readLimited(ctx, body, how.MaxBytes, address, "listing")
+func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin dataset.Origin, how *dataset.Pages, place dataset.Place, address string, resp *http.Response, held dataset.Held) (Source, error) {
+	listing, at, err := readLimited(ctx, resp, how.MaxBytes, address, "listing")
 	if err != nil {
 		return Source{}, err
 	}
@@ -648,12 +659,15 @@ func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin data
 	return src, nil
 }
 
-// readAhead reads the pages of src, whose listing was fetched from at, and
+// readAhead reads the pages of src, whose listing answered from at, and
 // names the further pages from them over held, as how states. It gives src
 // as a fetch of those alone, with the pages read and the size the further
-// pages are stated to have, or none where none is named. A listing that names
-// no page to read, further pages that may not be fetched, and a size they
-// cannot have are refused.
+// pages are stated to have, or none where none is named. Where the pages
+// read state no size, each further page is asked its own, so the size is
+// stated when every one answers it, and one that holds nothing fails the
+// place as missing before a fetch begins. A listing that names no page to
+// read, further pages that may not be fetched, and a size they cannot have
+// are refused.
 func (c *Client) readAhead(ctx context.Context, how *dataset.Pages, src Source, held dataset.Held, at *url.URL) (Source, error) {
 	if len(src.Pages) == 0 {
 		return Source{}, lasting("the listing at %s names no page to read", src.URL)
@@ -680,6 +694,16 @@ func (c *Client) readAhead(ctx context.Context, how *dataset.Pages, src Source, 
 	src.Pages, src.Otherwise = further.Pages, nil
 	if len(further.Pages) == 0 || further.Size > 0 {
 		src.Size, src.Stated = further.Size, true
+		return src, nil
+	}
+	size, stated, err := c.sizes(ctx, src.Origin, further.Pages, how.Accept)
+	switch {
+	case err != nil:
+		return Source{}, err
+	case stated && size > src.Limit:
+		return Source{}, lasting("the further pages of %s answer that they hold %d bytes, where the dataset's origin may serve up to %d", src.URL, size, src.Limit)
+	case stated:
+		src.Size, src.Stated = size, true
 	}
 	return src, nil
 }

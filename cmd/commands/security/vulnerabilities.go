@@ -39,7 +39,7 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	}
 	against := matchedAgainst(v)
 	banded := v.KnownExploited != nil && v.KnownExploited.NotDone == ""
-	data := matchData{view: v, against: against, also: alsoText(v), exploitation: useText(v.KnownExploited), prediction: useText(v.ExploitPrediction), banded: banded}
+	data := matchData{view: v, against: against, also: usesText(v.Also), exploitation: useText(v.KnownExploited), prediction: useText(v.ExploitPrediction), detail: usesText(v.Detail), banded: banded}
 
 	present := map[string]bool{}
 	for _, l := range v.InOrder() {
@@ -137,13 +137,13 @@ func useText(use *dataset.Use) string {
 	return safeLines(strings.Join(use.Lines(), "\n"))
 }
 
-// alsoText names each further dataset a match read records from, with its
-// attribution, or why it read nothing from one; it is empty for a match of
-// one dataset.
-func alsoText(v vulnmatch.View) string {
+// usesText names each of uses, the further datasets a match read records
+// from or those it read detail from, with its attribution, or why nothing
+// was read from one; it is empty where there are none.
+func usesText(uses []dataset.Use) string {
 	var lines []string
-	for i := range v.Also {
-		lines = append(lines, v.Also[i].Lines()...)
+	for i := range uses {
+		lines = append(lines, uses[i].Lines()...)
 	}
 	return safeLines(strings.Join(lines, "\n"))
 }
@@ -205,18 +205,19 @@ func matchedAgainst(v vulnmatch.View) string {
 
 // matchData is what every record of the tab shows of the match as a whole:
 // the match, the dataset it was made against, the catalog of known-exploited
-// vulnerabilities and the EPSS scores file as their detail describes them,
-// and whether the records are banded by the catalog.
+// vulnerabilities, the EPSS scores file, and the datasets read for detail as
+// a record describes them, and whether the records are banded by the catalog.
 type matchData struct {
-	view                                    vulnmatch.View
-	against, also, exploitation, prediction string
-	banded                                  bool
+	view                                            vulnmatch.View
+	against, also, exploitation, prediction, detail string
+	banded                                          bool
 }
 
 // fields are what a record of found shows of the match as a whole: what
 // found's records state of it, where they state anything, the records that
 // name found, each with what it states, the datasets it was matched against,
-// and the catalog and scores it was marked and scored from.
+// the catalog and scores it was marked and scored from, and the datasets its
+// detail is from.
 func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 	var fields []tui.SummaryLine
 	if text := descriptionText(found); text != "" {
@@ -229,6 +230,7 @@ func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 		{Label: "also matched against", Value: data.also},
 		{Label: "known exploitation", Value: data.exploitation},
 		{Label: "exploit prediction data", Value: data.prediction},
+		{Label: "detail data", Value: data.detail},
 	} {
 		if f.Value != "" {
 			fields = append(fields, f)
@@ -300,7 +302,7 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 				"percentile %s, the proportion of all scored vulnerabilities with the same score or lower",
 			epss.Percent(p.Score), epss.Percent(p.Percentile))})
 	}
-	fields = append(fields, data.fields(found)...)
+	fields = append(append(fields, detailFields(found)...), data.fields(found)...)
 	record := tui.Record{
 		Title:    safeLines(found.ID + "  " + pkg.Package),
 		Subtitle: subtitle,
@@ -315,6 +317,24 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		record.Filters = append(record.Filters, []string{record.Band})
 	}
 	return record
+}
+
+// detailFields is found's detail as its record shows it, a field of each
+// kind stated: names a line each, and workarounds and solutions set apart by
+// an empty line under a label that says whether there is one or several.
+func detailFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
+	var fields []tui.SummaryLine
+	for _, l := range found.DetailLines() {
+		label, between := l.Label, "\n"
+		if l.Apart {
+			between = "\n\n"
+			if len(l.Values) > 1 {
+				label += "s"
+			}
+		}
+		fields = append(fields, tui.SummaryLine{Label: label, Value: safeLines(strings.Join(l.Values, between))})
+	}
+	return fields
 }
 
 // unitLabel is what a record of v calls the unit a vulnerability is of: the
