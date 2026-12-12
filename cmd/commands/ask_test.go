@@ -125,16 +125,16 @@ func TestAllReads(t *testing.T) {
 		host *osfingerprint.OSInfo
 		want []string
 	}{
-		"everything on ubuntu":           {nil, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
-		"everything on windows":          {nil, windows11, []string{"lifecycle", "lifecycle-vendor", "msrc-windows", "kev", "epss", "nvd-applications", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
-		"everything on macOS":            {nil, mac, []string{"lifecycle", "lifecycle-vendor", "apple-macos", "kev", "epss", "nvd-applications", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
-		"windows, osinfo skipped":        {[]string{selection.NameOS}, windows11, []string{"nvd-applications", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
-		"windows, software skipped":      {[]string{selection.NameSoftware}, windows11, []string{"lifecycle", "lifecycle-vendor", "msrc-windows", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
-		"a build no dataset covers":      {nil, windows, []string{"lifecycle", "lifecycle-vendor", "nvd-applications", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
-		"osinfo skipped":                 {[]string{selection.NameOS}, ubuntu, []string{"osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
-		"software skipped":               {[]string{selection.NameSoftware}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "kev", "lifecycle", "lifecycle-vendor"}},
+		"everything on ubuntu":           {nil, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "osv-ubuntu", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
+		"everything on windows":          {nil, windows11, []string{"lifecycle", "lifecycle-vendor", "msrc-windows", "kev", "epss", "cve-list", "nvd-applications", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
+		"everything on macOS":            {nil, mac, []string{"lifecycle", "lifecycle-vendor", "apple-macos", "kev", "epss", "cve-list", "nvd-applications", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
+		"windows, osinfo skipped":        {[]string{selection.NameOS}, windows11, []string{"nvd-applications", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
+		"windows, software skipped":      {[]string{selection.NameSoftware}, windows11, []string{"lifecycle", "lifecycle-vendor", "msrc-windows", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
+		"a build no dataset covers":      {nil, windows, []string{"lifecycle", "lifecycle-vendor", "nvd-applications", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
+		"osinfo skipped":                 {[]string{selection.NameOS}, ubuntu, []string{"osv-ubuntu", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
+		"software skipped":               {[]string{selection.NameSoftware}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
 		"osinfo and software skipped":    {[]string{selection.NameOS, selection.NameSoftware}, ubuntu, []string{"kev", "lifecycle", "lifecycle-vendor"}},
-		"software and the audit skipped": {[]string{selection.NameSoftware, selection.NameAudit}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss"}},
+		"software and the audit skipped": {[]string{selection.NameSoftware, selection.NameAudit}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list"}},
 		"all three skipped":              {[]string{selection.NameOS, selection.NameSoftware, selection.NameAudit}, ubuntu, nil},
 	} {
 		if got := ids(c.skip, c.host); !slices.Equal(got, c.want) {

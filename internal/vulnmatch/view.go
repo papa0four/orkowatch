@@ -95,6 +95,11 @@ type View struct {
 	// why it was not, for a match that was made.
 	ExploitPrediction *dataset.Use `json:"exploit_prediction_data,omitempty" yaml:"exploit_prediction_data,omitempty"`
 
+	// Detail is each dataset the match's vulnerabilities were given their
+	// detail from, as the CVE list, or why nothing was read of one, for a
+	// match that was made.
+	Detail []dataset.Use `json:"detail_data,omitempty" yaml:"detail_data,omitempty"`
+
 	// Systems are the units of the host's system the match judged, whether
 	// or not any vulnerability was found in them, so a report says the
 	// system was judged when nothing was found in it.
@@ -293,8 +298,8 @@ func (s System) Label() string {
 // on the other scales; its scores as the records give them; what
 // its records state of it, each text once; the records that name it, and
 // each with what it states of it; when CISA's catalog lists it as known to be
-// exploited, the catalog's entry; and when EPSS scores it, its score and
-// percentile.
+// exploited, the catalog's entry; when EPSS scores it, its score and
+// percentile; and its detail, where a dataset read for detail states any.
 type Vulnerability struct {
 	ID                string             `json:"id" yaml:"id"`
 	Status            string             `json:"status" yaml:"status"`
@@ -307,6 +312,7 @@ type Vulnerability struct {
 	Advisories        []Advisory         `json:"advisories" yaml:"advisories"`
 	KnownExploited    *kev.Entry         `json:"known_exploited,omitempty" yaml:"known_exploited,omitempty"`
 	ExploitPrediction *epss.Prediction   `json:"exploit_prediction,omitempty" yaml:"exploit_prediction,omitempty"`
+	Detail            *vulnrecord.Detail `json:"detail,omitempty" yaml:"detail,omitempty"`
 }
 
 // Description is a text records state of a vulnerability, or of the advisory
@@ -576,6 +582,12 @@ type Predictions interface {
 	Prediction(id string) (epss.Prediction, bool)
 }
 
+// Details is a dataset that states detail of vulnerabilities, as a match is
+// given it: the detail of each vulnerability it states any of.
+type Details interface {
+	Detail(id string) (vulnrecord.Detail, bool)
+}
+
 // ReadFrom states the data v was matched against: use, the dataset the match
 // is of, and also, each further dataset it read records from or why it read
 // none from one. A description none of whose records gives an address is
@@ -602,14 +614,11 @@ func (v *View) ReadFrom(use dataset.Use, also []dataset.Use) {
 // nothing and the view says so.
 func (v *View) MarkExploited(catalog Exploited, use dataset.Use) {
 	v.KnownExploited = &use
-	for i := range v.Packages {
-		vulns := v.Packages[i].Vulnerabilities
-		for j := range vulns {
-			if entry, ok := catalog.Entry(vulns[j].ID); ok {
-				vulns[j].KnownExploited = &entry
-			}
+	v.each(func(found *Vulnerability) {
+		if entry, ok := catalog.Entry(found.ID); ok {
+			found.KnownExploited = &entry
 		}
-	}
+	})
 	v.arrange()
 }
 
@@ -618,15 +627,35 @@ func (v *View) MarkExploited(catalog Exploited, use dataset.Use) {
 // and the view says so.
 func (v *View) MarkPredicted(scores Predictions, use dataset.Use) {
 	v.ExploitPrediction = &use
+	v.each(func(found *Vulnerability) {
+		if p, ok := scores.Prediction(found.ID); ok {
+			found.ExploitPrediction = &p
+		}
+	})
+	v.arrange()
+}
+
+// MarkDetailed gives each vulnerability details states anything of that
+// detail. use is the dataset's data, or why it was not read, in which case
+// details states nothing and the view says so. Detail neither orders nor
+// counts a vulnerability, so the view is not arranged again.
+func (v *View) MarkDetailed(details Details, use dataset.Use) {
+	v.Detail = append(v.Detail, use)
+	v.each(func(found *Vulnerability) {
+		if d, ok := details.Detail(found.ID); ok && !d.Empty() {
+			found.Detail = &d
+		}
+	})
+}
+
+// each calls mark with every vulnerability of every package, to change.
+func (v *View) each(mark func(*Vulnerability)) {
 	for i := range v.Packages {
 		vulns := v.Packages[i].Vulnerabilities
 		for j := range vulns {
-			if p, ok := scores.Prediction(vulns[j].ID); ok {
-				vulns[j].ExploitPrediction = &p
-			}
+			mark(&vulns[j])
 		}
 	}
-	v.arrange()
 }
 
 // arrange puts each package's vulnerabilities in the order every view lists

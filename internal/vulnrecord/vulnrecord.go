@@ -54,9 +54,9 @@ type (
 	// is the record's advisory. Its keys are those a dataset keeps it
 	// with.
 	Text struct {
-		Text    string `json:"text"`
-		Cut     bool   `json:"cut,omitempty"`
-		Address string `json:"address,omitempty"`
+		Text    string `json:"text" yaml:"text"`
+		Cut     bool   `json:"cut,omitempty" yaml:"cut,omitempty"`
+		Address string `json:"address,omitempty" yaml:"address,omitempty"`
 	}
 
 	// Detail is what a CVE's own record states of the vulnerability beyond
@@ -66,21 +66,21 @@ type (
 	// empty where the record states none. Its keys are those a dataset
 	// keeps it with.
 	Detail struct {
-		Files       []string `json:"files,omitempty"`
-		Components  []string `json:"components,omitempty"`
-		Routines    []string `json:"routines,omitempty"`
-		CWE         []string `json:"cwe,omitempty"`
-		CAPEC       []string `json:"capec,omitempty"`
-		Workarounds []Text   `json:"workarounds,omitempty"`
-		Solutions   []Text   `json:"solutions,omitempty"`
+		Files       []string `json:"files,omitempty" yaml:"files,omitempty"`
+		Components  []string `json:"components,omitempty" yaml:"components,omitempty"`
+		Routines    []string `json:"routines,omitempty" yaml:"routines,omitempty"`
+		CWE         []string `json:"cwe,omitempty" yaml:"cwe,omitempty"`
+		CAPEC       []string `json:"capec,omitempty" yaml:"capec,omitempty"`
+		Workarounds []Text   `json:"workarounds,omitempty" yaml:"workarounds,omitempty"`
+		Solutions   []Text   `json:"solutions,omitempty" yaml:"solutions,omitempty"`
 	}
 
 	// Reference is an advisory a record refers to: the name its publisher
 	// gives it, and where it publishes it, where that is known. Its keys are
 	// those a view of a match serializes it with.
 	Reference struct {
-		ID      string `json:"id"`
-		Address string `json:"address,omitempty"`
+		ID      string `json:"id" yaml:"id"`
+		Address string `json:"address,omitempty" yaml:"address,omitempty"`
 	}
 
 	// Affected is a package a record affects, the ecosystem it names the

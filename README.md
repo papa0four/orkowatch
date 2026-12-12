@@ -416,13 +416,18 @@ source, where it marks it, and `references`, each advisory the record refers to
 beside its own with its `id` and `address`, as a VuXML entry refers to FreeBSD's
 security advisories, where it refers to any),
 `known_exploited` (`date_added`,
-`due_date`, `known_ransomware_use`) where the catalog lists them, and
+`due_date`, `known_ransomware_use`) where the catalog lists them,
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
-them) where the scores file scores them, beside `not_matched`, `counts` (with
+them) where the scores file scores them, and `detail` (`files`, `components`,
+`routines`, `cwe`, `capec`, and `workarounds` and `solutions`, each with its
+`text`, `cut` where the text was cut to be kept, and the `address` it is read
+whole at, each key only where something is stated) where a dataset read for
+detail, as the CVE list (`cve-list`), states any, beside `not_matched`, `counts` (with
 `known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
-beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not, and
-`exploit_prediction_data`, the scores file read or why it was not. The section names the dataset it was matched
+beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not,
+`exploit_prediction_data`, the scores file read or why it was not, and `detail_data`, each dataset
+read for detail or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
 records are of), `source`, `data_date`, `newest_published` (when the newest of
 the release's records was first published, where its data states it), `fetched`,
