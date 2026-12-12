@@ -1910,6 +1910,33 @@ func TestRedirects(t *testing.T) {
 	}
 }
 
+// An index and a listing that answer through a redirect are read with the
+// address that answered, so what they name is resolved against where they
+// are and not against the address that led there.
+func TestReadersAreGivenTheAddressThatAnswered(t *testing.T) {
+	to := func(target string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target, http.StatusFound) }
+	}
+	o := serve(t, map[string]http.HandlerFunc{
+		"/latest/index":   to("/tag/7/index"),
+		"/tag/7/index":    send(t, fmt.Sprintf("file %s %d", sumOf(datasettest.Content), len(datasettest.Content)), true),
+		"/latest/listing": to("/tag/7/listing"),
+		"/tag/7/listing":  send(t, "one two", true),
+	})
+
+	src, err := o.client.Locate(context.Background(), o.indexed("/latest/index"), nil, nil)
+	if want := o.URL + "/tag/7/file"; err != nil || src.URL != want {
+		t.Errorf("the index located %q, %v; want %q", src.URL, err, want)
+	}
+	src, err = o.client.Locate(context.Background(), o.paged("/latest/listing", 2), nil, nil)
+	if want := []string{o.URL + "/tag/7/one", o.URL + "/tag/7/two"}; err != nil || !slices.Equal(src.Pages, want) {
+		t.Errorf("the listing named %q, %v; want %q", src.Pages, err, want)
+	}
+	if want := o.URL + "/latest/listing"; src.URL != want {
+		t.Errorf("the listing's source is recorded at %q, want its place, %q", src.URL, want)
+	}
+}
+
 // A host a dataset lists is one a redirect may lead to, in any case, and no
 // other is.
 func TestRedirectWithin(t *testing.T) {
