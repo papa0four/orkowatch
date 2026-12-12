@@ -96,9 +96,9 @@ type View struct {
 	// why it was not, for a match that was made.
 	ExploitPrediction *dataset.Use `json:"exploit_prediction_data,omitempty" yaml:"exploit_prediction_data,omitempty"`
 
-	// Detail is each dataset the match's vulnerabilities were given their
-	// detail from, as the CVE list, or why nothing was read of one, for a
-	// match that was made.
+	// Detail is each dataset the match's vulnerabilities were given detail
+	// from beside what their own records state, as the CVE list, or why
+	// nothing was read of one, for a match that was made.
 	Detail []dataset.Use `json:"detail_data,omitempty" yaml:"detail_data,omitempty"`
 
 	// Systems are the units of the host's system the match judged, whether
@@ -300,7 +300,8 @@ func (s System) Label() string {
 // its records state of it, each text once; the records that name it, and
 // each with what it states of it; when CISA's catalog lists it as known to be
 // exploited, the catalog's entry; when EPSS scores it, its score and
-// percentile; and its detail, where a dataset read for detail states any.
+// percentile; and its detail, what its records and each dataset read for
+// detail state of it together, each thing once, where any states something.
 type Vulnerability struct {
 	ID                string             `json:"id" yaml:"id"`
 	Status            string             `json:"status" yaml:"status"`
@@ -364,8 +365,8 @@ type DetailLine struct {
 // DetailLines is found's detail as every view states it, each kind only
 // where something is stated: the files, components, and routines named, the
 // weaknesses by identifier and the name MITRE's catalog gives each, the
-// attack patterns by identifier, and each workaround and solution, one that
-// was cut saying so and where the whole text is.
+// attack patterns by identifier, and each mitigation, workaround, and
+// solution, one that was cut saying so and where the whole text is.
 func (found Vulnerability) DetailLines() []DetailLine {
 	d := found.Detail
 	if d == nil {
@@ -392,6 +393,7 @@ func (found Vulnerability) DetailLines() []DetailLine {
 		{Label: "routines", Values: d.Routines},
 		{Label: "weaknesses", Values: weaknesses},
 		{Label: "attack patterns", Values: d.CAPEC},
+		{Label: "mitigation", Values: texts(d.Mitigations), Apart: true},
 		{Label: "workaround", Values: texts(d.Workarounds), Apart: true},
 		{Label: "solution", Values: texts(d.Solutions), Apart: true},
 	}
@@ -430,7 +432,7 @@ func descriptionLines(found Vulnerability) []string {
 
 // writeDescribed writes what found's records state of it, and then its
 // detail, under its line of a list of the text report: the names of a kind
-// on one line, and each workaround and solution on its own.
+// on one line, and each mitigation, workaround, and solution on its own.
 func writeDescribed(ew *render.ErrWriter, found Vulnerability) {
 	for _, line := range descriptionLines(found) {
 		ew.Printf("      %s\n", render.HostText(line))
@@ -697,16 +699,24 @@ func (v *View) MarkPredicted(scores Predictions, use dataset.Use) {
 	v.arrange()
 }
 
-// MarkDetailed gives each vulnerability details states anything of that
-// detail. use is the dataset's data, or why it was not read, in which case
+// MarkDetailed adds what details states of each vulnerability to the detail
+// it has, what its records and any dataset read before state, each thing
+// once. use is the dataset's data, or why it was not read, in which case
 // details states nothing and the view says so. Detail neither orders nor
 // counts a vulnerability, so the view is not arranged again.
 func (v *View) MarkDetailed(details Details, use dataset.Use) {
 	v.Detail = append(v.Detail, use)
 	v.each(func(found *Vulnerability) {
-		if d, ok := details.Detail(found.ID); ok && !d.Empty() {
-			found.Detail = &d
+		d, ok := details.Detail(found.ID)
+		if !ok || d.Empty() {
+			return
 		}
+		var all vulnrecord.Detail
+		if found.Detail != nil {
+			all.Add(*found.Detail)
+		}
+		all.Add(d)
+		found.Detail = &all
 	})
 }
 

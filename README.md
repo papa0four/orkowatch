@@ -428,10 +428,10 @@ security advisories, where it refers to any),
 `due_date`, `known_ransomware_use`) where the catalog lists them,
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, and `detail` (`files`, `components`,
-`routines`, `cwe`, `capec`, and `workarounds` and `solutions`, each with its
+`routines`, `cwe`, `capec`, and `mitigations`, `workarounds`, and `solutions`, each with its
 `text`, `cut` where the text was cut to be kept, and the `address` it is read
-whole at, each key only where something is stated) where a dataset read for
-detail, as the CVE list (`cve-list`), states any, beside `not_matched`, `counts` (with
+whole at, each key only where something is stated) where its own records or a dataset read for
+detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, beside `not_matched`, `counts` (with
 `known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
 beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not,

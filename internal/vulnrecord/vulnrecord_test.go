@@ -2,7 +2,10 @@
 
 package vulnrecord
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // CVSS types a vector by the version it opens as, v3 for 3.1 and 3.0 and v4
 // for 4.0, and gives none for one that opens as neither, as a v2.0 vector.
@@ -20,5 +23,66 @@ func TestCVSS(t *testing.T) {
 		if ok != (want != "") || got.Type != want || ok && got.Score != vector {
 			t.Errorf("%q: %+v, %t; want the type %q", vector, got, ok, want)
 		}
+	}
+}
+
+// Detail that states anything of any kind is not empty, a mitigation alone
+// among them.
+func TestDetailEmpty(t *testing.T) {
+	if !(Detail{}).Empty() {
+		t.Error("detail that states nothing is not empty")
+	}
+	for name, d := range map[string]Detail{
+		"a file": {Files: []string{"a.c"}}, "a component": {Components: []string{"tls"}}, "a routine": {Routines: []string{"read"}},
+		"a weakness": {CWE: []string{"CWE-79"}}, "an attack pattern": {CAPEC: []string{"CAPEC-1"}},
+		"a mitigation": {Mitigations: []Text{{Text: "Off by default."}}}, "a workaround": {Workarounds: []Text{{Text: "Stop it."}}},
+		"a solution": {Solutions: []Text{{Text: "Update."}}},
+	} {
+		if d.Empty() {
+			t.Errorf("detail that states %s is empty", name)
+		}
+	}
+}
+
+// Adding detail holds what both state together, what was held first, each
+// thing once, a text another states at another address as its own; adding
+// nothing to nothing holds no list; and what was added is not shared with
+// where it came from.
+func TestDetailAdd(t *testing.T) {
+	held := Detail{Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416"},
+		Mitigations: []Text{{Text: "Off by default.", Address: "https://a.example/1"}}}
+	other := Detail{Files: []string{"a.c", "b.c"}, Components: []string{"Windows Kernel", "ntoskrnl"}, Routines: []string{"read"},
+		CWE: []string{"CWE-125", "CWE-416"}, CAPEC: []string{"CAPEC-1"},
+		Mitigations: []Text{{Text: "Off by default.", Address: "https://a.example/1"}, {Text: "Off by default.", Address: "https://b.example/1"}},
+		Workarounds: []Text{{Text: "Stop it.", Cut: true}}, Solutions: []Text{{Text: "Update."}}}
+	got := held
+	got.Add(other)
+	want := Detail{Files: []string{"a.c", "b.c"}, Components: []string{"Windows Kernel", "ntoskrnl"}, Routines: []string{"read"},
+		CWE: []string{"CWE-416", "CWE-125"}, CAPEC: []string{"CAPEC-1"},
+		Mitigations: []Text{{Text: "Off by default.", Address: "https://a.example/1"}, {Text: "Off by default.", Address: "https://b.example/1"}},
+		Workarounds: []Text{{Text: "Stop it.", Cut: true}}, Solutions: []Text{{Text: "Update."}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("added to %+v,\nwant   %+v", got, want)
+	}
+
+	var none Detail
+	none.Add(Detail{})
+	if !reflect.DeepEqual(none, Detail{}) {
+		t.Errorf("nothing added to nothing is %#v", none)
+	}
+
+	var copied Detail
+	copied.Add(other)
+	copied.Files[0], copied.Workarounds[0].Text = "changed", "changed"
+	if other.Files[0] != "a.c" || other.Workarounds[0].Text != "Stop it." {
+		t.Errorf("what was added is shared with where it came from: %+v", other)
+	}
+	first := Detail{Files: make([]string, 1, 4)}
+	first.Files[0] = "a.c"
+	second := first
+	first.Add(Detail{Files: []string{"b.c"}})
+	second.Add(Detail{Files: []string{"c.c"}})
+	if !reflect.DeepEqual(first.Files, []string{"a.c", "b.c"}) || !reflect.DeepEqual(second.Files, []string{"a.c", "c.c"}) {
+		t.Errorf("two details that held one list hold %q and %q", first.Files, second.Files)
 	}
 }

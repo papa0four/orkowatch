@@ -63,11 +63,6 @@ var (
 	// or that it closes the day.
 	tagPattern = regexp.MustCompile(`^cve_([0-9]{4}-[0-9]{2}-[0-9]{2})_(?:([0-9]{4})Z|at_end_of_day)$`)
 
-	// cwePattern and capecPattern are a weakness and an attack pattern as
-	// MITRE numbers them.
-	cwePattern   = regexp.MustCompile(`^CWE-[0-9]{1,9}$`)
-	capecPattern = regexp.MustCompile(`^CAPEC-[0-9]{1,9}$`)
-
 	// wholeReasons are the reasons a copy is kept from the whole list, as a
 	// note states them.
 	wholeReasons = map[string]string{
@@ -266,48 +261,10 @@ func (k kept) valid() error {
 		return errors.New("it states nothing")
 	case k.LeftEntries < 0 || k.LeftTexts < 0:
 		return fmt.Errorf("it counts %d entries and %d texts left out", k.LeftEntries, k.LeftTexts)
+	case len(k.Mitigations) > 0:
+		return errors.New("it states a mitigation, which a record of the list states none of")
 	}
-	for _, list := range []struct {
-		what    string
-		entries []string
-		pattern *regexp.Regexp
-	}{
-		{"file", k.Files, nil}, {"component", k.Components, nil}, {"routine", k.Routines, nil},
-		{"weakness", k.CWE, cwePattern}, {"attack pattern", k.CAPEC, capecPattern},
-	} {
-		for i, entry := range list.entries {
-			switch {
-			case !entryKept(entry, list.pattern):
-				return fmt.Errorf("its %s %q is not one Keep keeps", list.what, dataset.Printable(entry))
-			case slices.Contains(list.entries[:i], entry):
-				return fmt.Errorf("its %s %q is kept twice", list.what, entry)
-			}
-		}
-	}
-	for _, list := range []struct {
-		what  string
-		texts []vulnrecord.Text
-	}{{"workaround", k.Workarounds}, {"solution", k.Solutions}} {
-		for i, text := range list.texts {
-			if err := dataset.CheckOwnPage("its "+list.what, text); err != nil {
-				return err
-			}
-			switch {
-			case text.Text == "":
-				return fmt.Errorf("its %s holds no text", list.what)
-			case slices.Contains(list.texts[:i], text):
-				return fmt.Errorf("its %s is kept twice", list.what)
-			}
-		}
-	}
-	return nil
-}
-
-// entryKept reports whether entry is one a list keeps: text CheckText
-// allows with no space at either end, and one pattern matches where the
-// list has one.
-func entryKept(entry string, pattern *regexp.Regexp) bool {
-	return dataset.CheckText("entry", entry) == nil && entry == strings.TrimSpace(entry) && (pattern == nil || pattern.MatchString(entry))
+	return dataset.CheckDetail(k.Detail)
 }
 
 // add counts k.

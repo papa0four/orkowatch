@@ -4,6 +4,7 @@ package dataset
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -163,6 +164,73 @@ func CheckReadAt(what string, kept vulnrecord.Text, pages ...string) error {
 		return fmt.Errorf("%s holds no text and is said to be read at %q", what, Printable(kept.Address))
 	case kept.Text != "" && !slices.Contains(pages, kept.Address):
 		return fmt.Errorf("%s is said to be read at %q, which is not its page", what, Printable(kept.Address))
+	}
+	return nil
+}
+
+// cwePattern and capecPattern are a weakness and an attack pattern as MITRE
+// numbers them.
+var (
+	cwePattern   = regexp.MustCompile(`^CWE-[0-9]{1,9}$`)
+	capecPattern = regexp.MustCompile(`^CAPEC-[0-9]{1,9}$`)
+)
+
+// ValidCWE reports whether id is written as MITRE numbers a weakness.
+func ValidCWE(id string) bool { return cwePattern.MatchString(id) }
+
+// ValidCAPEC reports whether id is written as MITRE numbers an attack
+// pattern.
+func ValidCAPEC(id string) bool { return capecPattern.MatchString(id) }
+
+// KeepsEntry reports whether entry is one a list of a vulnerability's detail
+// keeps: text CheckText allows, with no space at either end.
+func KeepsEntry(entry string) bool {
+	return CheckText("entry", entry) == nil && entry == strings.TrimSpace(entry)
+}
+
+// CheckDetail refuses detail a dataset kept of a vulnerability that holds an
+// entry KeepsEntry does not keep, a weakness or an attack pattern not
+// written as MITRE numbers one, a text CheckAbridged refuses or that holds
+// nothing, or anything twice. A text is judged by CheckReadAt where the
+// dataset keeps it with one of pages, and by CheckOwnPage where it names
+// none. Every dataset that keeps detail judges it by CheckDetail when it
+// reads it back.
+func CheckDetail(d vulnrecord.Detail, pages ...string) error {
+	for _, list := range []struct {
+		what    string
+		entries []string
+		valid   func(string) bool
+	}{
+		{"file", d.Files, nil}, {"component", d.Components, nil}, {"routine", d.Routines, nil},
+		{"weakness", d.CWE, ValidCWE}, {"attack pattern", d.CAPEC, ValidCAPEC},
+	} {
+		for i, entry := range list.entries {
+			switch {
+			case !KeepsEntry(entry) || list.valid != nil && !list.valid(entry):
+				return fmt.Errorf("its %s %q is not one Keep keeps", list.what, Printable(entry))
+			case slices.Contains(list.entries[:i], entry):
+				return fmt.Errorf("its %s %q is kept twice", list.what, entry)
+			}
+		}
+	}
+	for _, list := range []struct {
+		what  string
+		texts []vulnrecord.Text
+	}{{"mitigation", d.Mitigations}, {"workaround", d.Workarounds}, {"solution", d.Solutions}} {
+		for i, text := range list.texts {
+			err := CheckOwnPage("its "+list.what, text)
+			if len(pages) > 0 {
+				err = CheckReadAt("its "+list.what, text, pages...)
+			}
+			switch {
+			case err != nil:
+				return err
+			case text.Text == "":
+				return fmt.Errorf("its %s holds no text", list.what)
+			case slices.Contains(list.texts[:i], text):
+				return fmt.Errorf("its %s is kept twice", list.what)
+			}
+		}
 	}
 	return nil
 }

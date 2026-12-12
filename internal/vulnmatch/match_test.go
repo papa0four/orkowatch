@@ -1047,6 +1047,64 @@ func TestMarkDetailed(t *testing.T) {
 	}
 }
 
+// A vulnerability carries what its records state of its detail, the records
+// of one vulnerability together and each thing once, and none where they
+// state none; a dataset read for detail adds to it what the records do not
+// state, after it, and takes nothing from it; and a record's own detail is
+// left as it gave it.
+func TestRecordsDetail(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "curl", Version: "1.0-1", Manager: softwarelist.ManagerDpkg}}
+	page := "https://pages.example/CVE-2026-1"
+	first := said("KB1", "", "", false, "CVE-2026-1")
+	first.Detail = vulnrecord.Detail{Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416"},
+		Mitigations: []vulnrecord.Text{{Text: "Off by default.", Address: page}}}
+	second := said("KB2", "", "", false, "CVE-2026-1")
+	second.Detail = vulnrecord.Detail{Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416", "CWE-125"},
+		Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: page}}}
+	twice := second
+	twice.Affected = append(twice.Affected, twice.Affected[0])
+	plain := said("A-1", "", "", false, "CVE-2026-2")
+	v := matched(t, softwarelist.ManagerDpkg, entries, first, twice, plain)
+	stated := map[string]*vulnrecord.Detail{}
+	for _, m := range v.InOrder() {
+		stated[m.Vulnerability.ID] = m.Vulnerability.Detail
+	}
+	own := vulnrecord.Detail{Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416", "CWE-125"},
+		Mitigations: []vulnrecord.Text{{Text: "Off by default.", Address: page}}, Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: page}}}
+	if d := stated["CVE-2026-1"]; d == nil || !reflect.DeepEqual(*d, own) {
+		t.Errorf("CVE-2026-1 is detailed %+v, want %+v", d, own)
+	}
+	if d, ok := stated["CVE-2026-2"]; !ok || d != nil {
+		t.Errorf("CVE-2026-2, whose record states no detail, is detailed %+v, matched %t", d, ok)
+	}
+
+	v.MarkDetailed(details{
+		"CVE-2026-1": {Files: []string{"ntoskrnl.exe"}, CWE: []string{"CWE-125", "CWE-787"}, Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: "https://records.example/1"}}},
+		"CVE-2026-2": {CWE: []string{"CWE-79"}},
+	}, listData)
+	both := vulnrecord.Detail{Files: []string{"ntoskrnl.exe"}, Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416", "CWE-125", "CWE-787"},
+		Mitigations: []vulnrecord.Text{{Text: "Off by default.", Address: page}},
+		Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: page}, {Text: "Stop the service.", Address: "https://records.example/1"}}}
+	for _, m := range v.InOrder() {
+		switch d := m.Vulnerability.Detail; {
+		case m.Vulnerability.ID == "CVE-2026-1" && (d == nil || !reflect.DeepEqual(*d, both)):
+			t.Errorf("CVE-2026-1 is detailed %+v,\nwant %+v", d, both)
+		case m.Vulnerability.ID == "CVE-2026-2" && (d == nil || !reflect.DeepEqual(*d, vulnrecord.Detail{CWE: []string{"CWE-79"}})):
+			t.Errorf("CVE-2026-2 is detailed %+v", d)
+		}
+	}
+	if !reflect.DeepEqual(first.Detail.CWE, []string{"CWE-416"}) || len(second.Detail.Workarounds) != 1 || len(second.Detail.CWE) != 2 {
+		t.Errorf("the records' own detail was changed: %+v, %+v", first.Detail, second.Detail)
+	}
+
+	v.MarkDetailed(details{}, dataset.Use{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"})
+	for _, m := range v.InOrder() {
+		if d := m.Vulnerability.Detail; m.Vulnerability.ID == "CVE-2026-1" && (d == nil || !reflect.DeepEqual(*d, both)) {
+			t.Errorf("a dataset not read left CVE-2026-1 detailed %+v", d)
+		}
+	}
+}
+
 // A report writes a vulnerability's detail under detail with the keys the
 // dataset keeps it by, each only where something is stated, nothing of a
 // vulnerability with none, and the datasets read for it under detail_data.
@@ -1069,6 +1127,7 @@ func TestDetailIsWritten(t *testing.T) {
 		"routines:\n    - read\n":                 {Routines: []string{"read"}},
 		"cwe:\n    - CWE-125\n":                   {CWE: []string{"CWE-125"}},
 		"capec:\n    - CAPEC-100\n":               {CAPEC: []string{"CAPEC-100"}},
+		"mitigations:\n    - text: Off.\n":        {Mitigations: []vulnrecord.Text{{Text: "Off."}}},
 		"workarounds:\n    - text: Disable it.\n": {Workarounds: []vulnrecord.Text{{Text: "Disable it."}}},
 		"solutions:\n    - text: Update.\n":       {Solutions: []vulnrecord.Text{{Text: "Update."}}},
 	} {
@@ -1228,7 +1287,7 @@ func TestWriteTextPredicted(t *testing.T) {
 // attribution, or says why one was not read, and writes a vulnerability's
 // detail under its line after what its records state of it: the names of a
 // kind on one line, a weakness with the name the catalog gives it and one it
-// does not hold by its identifier, each workaround and solution on a line of
+// does not hold by its identifier, each mitigation, workaround, and solution on a line of
 // its own, and a cut text saying so and where it is read whole. A
 // vulnerability with no detail has no such line.
 func TestWriteTextDetailed(t *testing.T) {
@@ -1237,6 +1296,7 @@ func TestWriteTextDetailed(t *testing.T) {
 	v.MarkDetailed(details{
 		"CVE-2026-1": {Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
 			CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
+			Mitigations: []vulnrecord.Text{{Text: "Heartbeats are off by default."}, {Text: "TLS 1.3 is not affected."}},
 			Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat.", Address: "https://records.example/1"}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
 			Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}},
 		"CVE-2026-10": {Solutions: []vulnrecord.Text{{Text: "Update bash", Cut: true}}},
@@ -1255,6 +1315,8 @@ func TestWriteTextDetailed(t *testing.T) {
 			"      routines: tls1_process_heartbeat\n" +
 			"      weaknesses: CWE-125 Out-of-bounds Read; CWE-264\n" +
 			"      attack patterns: CAPEC-540\n" +
+			"      mitigation: Heartbeats are off by default.\n" +
+			"      mitigation: TLS 1.3 is not affected.\n" +
 			"      workaround: Disable the heartbeat.\n" +
 			"      workaround: Or filter it ... (cut; full text at https://records.example/1)\n" +
 			"      solution: Update to 3.0.2-2.\n",

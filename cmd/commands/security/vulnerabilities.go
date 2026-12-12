@@ -320,8 +320,9 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 }
 
 // detailFields is found's detail as its record shows it, a field of each
-// kind stated: names a line each, and workarounds and solutions set apart by
-// an empty line under a label that says whether there is one or several.
+// kind stated: names a line each, and mitigations, workarounds, and
+// solutions set apart by an empty line under a label that says whether there
+// is one or several.
 func detailFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 	var fields []tui.SummaryLine
 	for _, l := range found.DetailLines() {

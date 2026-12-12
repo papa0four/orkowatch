@@ -225,3 +225,71 @@ func TestCheckScores(t *testing.T) {
 		}
 	}
 }
+
+// A weakness and an attack pattern are valid as MITRE numbers them, and in
+// no other form.
+func TestValidCWEAndCAPEC(t *testing.T) {
+	for id, want := range map[string]bool{"CWE-79": true, "CWE-1329": true, "CWE-": false, "CWE-79: XSS": false, "cwe-79": false, " CWE-79": false,
+		"CWE-1234567890": false, "CAPEC-1": false, "NVD-CWE-noinfo": false, "": false} {
+		if got := ValidCWE(id); got != want {
+			t.Errorf("ValidCWE(%q) is %t", id, got)
+		}
+	}
+	for id, want := range map[string]bool{"CAPEC-1": true, "CAPEC-540": true, "CAPEC-": false, "CWE-79": false, "CAPEC-1 ": false, "xCAPEC-1": false, "": false} {
+		if got := ValidCAPEC(id); got != want {
+			t.Errorf("ValidCAPEC(%q) is %t", id, got)
+		}
+	}
+}
+
+// Detail is kept as its dataset keeps it: every entry text with no space at
+// either end, a weakness and an attack pattern as MITRE numbers them, every
+// text prose that holds something, nothing twice, and each text read at one
+// of the dataset's pages where it keeps them with one and at none where it
+// does not.
+func TestCheckDetail(t *testing.T) {
+	const page = "https://pages.example/CVE-2026-1"
+	long := strings.Repeat("a", MaxText+1)
+	whole := vulnrecord.Detail{Files: []string{"a.c"}, Components: []string{"Windows Kernel"}, Routines: []string{"read"}, CWE: []string{"CWE-79", "CWE-80"},
+		CAPEC: []string{"CAPEC-1"}, Mitigations: []vulnrecord.Text{{Text: "Off by default."}}, Workarounds: []vulnrecord.Text{{Text: "Stop it.", Cut: true}},
+		Solutions: []vulnrecord.Text{{Text: "Update."}}}
+	if err := CheckDetail(whole); err != nil {
+		t.Errorf("detail read on its record's page: %v", err)
+	}
+	if err := CheckDetail(vulnrecord.Detail{}); err != nil {
+		t.Errorf("detail that states nothing: %v", err)
+	}
+	paged := vulnrecord.Detail{Mitigations: []vulnrecord.Text{{Text: "Off by default.", Address: page}}, Workarounds: []vulnrecord.Text{{Text: "Stop it.", Address: "https://other.example/1"}}}
+	if err := CheckDetail(paged, page, "https://other.example/1"); err != nil {
+		t.Errorf("detail read at its dataset's pages: %v", err)
+	}
+	text := func(t vulnrecord.Text) []vulnrecord.Text { return []vulnrecord.Text{t} }
+	for name, tt := range map[string]struct {
+		d     vulnrecord.Detail
+		pages []string
+		want  string
+	}{
+		"an empty file":             {vulnrecord.Detail{Files: []string{""}}, nil, `its file "" is not one Keep keeps`},
+		"a file with a space":       {vulnrecord.Detail{Files: []string{"a.c "}}, nil, `its file "a.c " is not one Keep keeps`},
+		"a component too long":      {vulnrecord.Detail{Components: []string{long}}, nil, "is not one Keep keeps"},
+		"a routine with a control":  {vulnrecord.Detail{Routines: []string{"a\x07b"}}, nil, `its routine "a?b" is not one Keep keeps`},
+		"a weakness named":          {vulnrecord.Detail{CWE: []string{"CWE-79: XSS"}}, nil, `its weakness "CWE-79: XSS" is not one Keep keeps`},
+		"an attack pattern unlike":  {vulnrecord.Detail{CAPEC: []string{"CWE-79"}}, nil, `its attack pattern "CWE-79" is not one Keep keeps`},
+		"a file twice":              {vulnrecord.Detail{Files: []string{"a.c", "b.c", "a.c"}}, nil, `its file "a.c" is kept twice`},
+		"a weakness twice":          {vulnrecord.Detail{CWE: []string{"CWE-79", "CWE-79"}}, nil, `its weakness "CWE-79" is kept twice`},
+		"a mitigation with none":    {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{})}, nil, "its mitigation holds no text"},
+		"a mitigation cut to none":  {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Cut: true})}, nil, "its mitigation is said to be cut and holds no text"},
+		"a mitigation too long":     {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: long})}, nil, "its mitigation is longer than 1024 bytes"},
+		"a mitigation twice":        {vulnrecord.Detail{Mitigations: []vulnrecord.Text{{Text: "Off."}, {Text: "Off."}}}, nil, "its mitigation is kept twice"},
+		"a workaround's control":    {vulnrecord.Detail{Workarounds: text(vulnrecord.Text{Text: "a\x1bb"})}, nil, "its workaround holds a control character"},
+		"a solution twice":          {vulnrecord.Detail{Solutions: []vulnrecord.Text{{Text: "Update."}, {Text: "Update."}}}, nil, "its solution is kept twice"},
+		"an address with no pages":  {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: "Off.", Address: page})}, nil, "its mitigation is said to be read somewhere but its record's page"},
+		"no address with pages":     {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: "Off."})}, []string{page}, `its mitigation is said to be read at "", which is not its page`},
+		"another address":           {vulnrecord.Detail{Workarounds: text(vulnrecord.Text{Text: "Stop.", Address: "https://evil.example"})}, []string{page}, `its workaround is said to be read at "https://evil.example", which is not its page`},
+		"a paged solution too long": {vulnrecord.Detail{Solutions: text(vulnrecord.Text{Text: long, Address: page})}, []string{page}, "its solution is longer than 1024 bytes"},
+	} {
+		if err := CheckDetail(tt.d, tt.pages...); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+}
