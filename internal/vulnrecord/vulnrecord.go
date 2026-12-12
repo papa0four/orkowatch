@@ -59,6 +59,22 @@ type (
 		Address string `json:"address,omitempty"`
 	}
 
+	// Detail is what a CVE's own record states of the vulnerability beyond
+	// what a match rests on: the files, components, and routines of the
+	// affected software it names, the weaknesses and attack patterns it
+	// classes it by, and the workarounds and solutions it gives. Each is
+	// empty where the record states none. Its keys are those a dataset
+	// keeps it with.
+	Detail struct {
+		Files       []string `json:"files,omitempty"`
+		Components  []string `json:"components,omitempty"`
+		Routines    []string `json:"routines,omitempty"`
+		CWE         []string `json:"cwe,omitempty"`
+		CAPEC       []string `json:"capec,omitempty"`
+		Workarounds []Text   `json:"workarounds,omitempty"`
+		Solutions   []Text   `json:"solutions,omitempty"`
+	}
+
 	// Reference is an advisory a record refers to: the name its publisher
 	// gives it, and where it publishes it, where that is known. Its keys are
 	// those a view of a match serializes it with.
@@ -125,6 +141,11 @@ type (
 		Score string `json:"score"`
 	}
 )
+
+// Empty reports whether d states nothing.
+func (d Detail) Empty() bool {
+	return len(d.Files)+len(d.Components)+len(d.Routines)+len(d.CWE)+len(d.CAPEC)+len(d.Workarounds)+len(d.Solutions) == 0
+}
 
 // The types of a score that is a CVSS vector, as OSV names them. A v2.0
 // vector states no version of its own, so only its type says what it is.

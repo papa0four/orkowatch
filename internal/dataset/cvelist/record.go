@@ -1,0 +1,163 @@
+// internal/dataset/cvelist/record.go
+
+package cvelist
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
+)
+
+const (
+	// The states of a record. A rejected record is of no vulnerability,
+	// and nothing is kept of it.
+	statePublished = "PUBLISHED"
+	stateRejected  = "REJECTED"
+
+	// english is the language of a text owatch keeps, as a record writes
+	// it, alone or before a region.
+	english = "en"
+)
+
+type (
+	// record is a CVE record of the list, as much of it as owatch reads:
+	// its identifier and state, and its containers, the one of the
+	// authority that assigned the CVE and those others have added to it.
+	record struct {
+		Meta struct {
+			ID    string `json:"cveId"`
+			State string `json:"state"`
+		} `json:"cveMetadata"`
+		Containers struct {
+			CNA container   `json:"cna"`
+			ADP []container `json:"adp"`
+		} `json:"containers"`
+	}
+
+	// container is what one party states of a CVE: for each product it
+	// affects the files, modules, and routines it names, the weaknesses and
+	// attack patterns it classes the CVE by, and its workarounds and
+	// solutions.
+	container struct {
+		Affected []struct {
+			ProgramFiles    []string `json:"programFiles"`
+			Modules         []string `json:"modules"`
+			ProgramRoutines []struct {
+				Name string `json:"name"`
+			} `json:"programRoutines"`
+		} `json:"affected"`
+		ProblemTypes []struct {
+			Descriptions []struct {
+				CWE string `json:"cweId"`
+			} `json:"descriptions"`
+		} `json:"problemTypes"`
+		Impacts []struct {
+			CAPEC string `json:"capecId"`
+		} `json:"impacts"`
+		Workarounds []stated `json:"workarounds"`
+		Solutions   []stated `json:"solutions"`
+	}
+
+	// stated is a text of a record and the language it is written in.
+	stated struct {
+		Lang  string `json:"lang"`
+		Value string `json:"value"`
+	}
+)
+
+// lineOf reads raw, one record of the list, as the CVE owatch keeps of it,
+// and whether it keeps one: a published record that states a file, a
+// component, a routine, a weakness, an attack pattern, a workaround, or a
+// solution that can be kept. What its containers state is kept together,
+// the assigning authority's first, each entry and each text once, in the
+// order stated, the texts those written in English. An entry or a text
+// that cannot be kept is left out and counted, and never costs the CVE the
+// rest. A record that cannot be read, that names no CVE, or whose state is
+// neither published nor rejected is refused, since whether a CVE is kept
+// rests on them.
+func lineOf(raw []byte) (kept, bool, error) {
+	var r record
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return kept{}, false, fmt.Errorf("not a CVE record: %w", err)
+	}
+	switch {
+	case !dataset.ValidCVE(r.Meta.ID):
+		return kept{}, false, fmt.Errorf("a record names %q, which is not a CVE identifier", dataset.Printable(r.Meta.ID))
+	case r.Meta.State == stateRejected:
+		return kept{}, false, nil
+	case r.Meta.State != statePublished:
+		return kept{}, false, fmt.Errorf("the record of %s is in the state %q, which is neither published nor rejected", r.Meta.ID, dataset.Printable(r.Meta.State))
+	}
+	k := kept{ID: r.Meta.ID}
+	for _, c := range append([]container{r.Containers.CNA}, r.Containers.ADP...) {
+		k.state(c)
+	}
+	return k, !k.Empty(), nil
+}
+
+// state adds what c states to k.
+func (k *kept) state(c container) {
+	for _, a := range c.Affected {
+		for _, file := range a.ProgramFiles {
+			k.entry(&k.Files, file, nil)
+		}
+		for _, module := range a.Modules {
+			k.entry(&k.Components, module, nil)
+		}
+		for _, routine := range a.ProgramRoutines {
+			k.entry(&k.Routines, routine.Name, nil)
+		}
+	}
+	for _, p := range c.ProblemTypes {
+		for _, d := range p.Descriptions {
+			k.entry(&k.CWE, d.CWE, cwePattern)
+		}
+	}
+	for _, impact := range c.Impacts {
+		k.entry(&k.CAPEC, impact.CAPEC, capecPattern)
+	}
+	k.texts(&k.Workarounds, c.Workarounds)
+	k.texts(&k.Solutions, c.Solutions)
+}
+
+// entry adds value to list, one of k's, where it is one the list keeps
+// and does not hold. One that states nothing is passed over, and one that
+// cannot be kept is counted.
+func (k *kept) entry(list *[]string, value string, pattern *regexp.Regexp) {
+	value = strings.TrimSpace(value)
+	switch {
+	case value == "" || slices.Contains(*list, value):
+	case !entryKept(value, pattern):
+		k.LeftEntries++
+	default:
+		*list = append(*list, value)
+	}
+}
+
+// inEnglish reports whether lang names English, alone or with a region.
+func inEnglish(lang string) bool {
+	lang = strings.ToLower(lang)
+	return lang == english || strings.HasPrefix(lang, english+"-") || strings.HasPrefix(lang, english+"_")
+}
+
+// texts adds each of stated written in English to list, one of k's, as a
+// dataset keeps prose, where the list does not hold it. One that cannot
+// be kept is counted.
+func (k *kept) texts(list *[]vulnrecord.Text, stated []stated) {
+	for _, s := range stated {
+		if !inEnglish(s.Lang) {
+			continue
+		}
+		var left dataset.Undescribed
+		text, cut := left.Keep(s.Value)
+		k.LeftTexts += int(left)
+		if kept := (vulnrecord.Text{Text: text, Cut: cut}); text != "" && !slices.Contains(*list, kept) {
+			*list = append(*list, kept)
+		}
+	}
+}
