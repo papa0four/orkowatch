@@ -122,3 +122,25 @@ func TestWriteKeptIsReadBack(t *testing.T) {
 		t.Errorf("the member was not whole: %v", err)
 	}
 }
+
+// A line is read into what names its members, and one with a member that is
+// not named, with a second value, or that is no value is refused.
+func TestDecodeLine(t *testing.T) {
+	type record struct {
+		ID string `json:"id"`
+	}
+	var got record
+	if err := DecodeLine([]byte(`{"id":"CVE-2026-0001"}`), &got); err != nil || got.ID != "CVE-2026-0001" {
+		t.Errorf("read %+v, %v", got, err)
+	}
+	for line, what := range map[string]string{
+		`{"id":"CVE-2026-0001","more":1}`:              "unknown field",
+		`{"id":"CVE-2026-0001"}{"id":"CVE-2026-0002"}`: "it holds more than one value",
+		`{"id":`: "unexpected EOF",
+		``:       "EOF",
+	} {
+		if err := DecodeLine([]byte(line), &record{}); err == nil || !strings.Contains(err.Error(), what) {
+			t.Errorf("%q gave %v, want it refused: %s", line, err, what)
+		}
+	}
+}

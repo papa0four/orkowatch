@@ -4,6 +4,7 @@ package dataset
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -57,6 +58,22 @@ func (k *Kept) Add(line any) error { return k.enc.Encode(line) }
 
 // End ends the member. Nothing is kept whole until it returns.
 func (k *Kept) End() error { return k.gz.Close() }
+
+// DecodeLine reads raw, one line of what Kept wrote, into v, and refuses a
+// member v does not name and a line that holds more than one value, so a
+// dataset that reads its lines apart, as Lines gives them, reads each as
+// strictly as a decoder of the whole reads them.
+func DecodeLine(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("it holds more than one value")
+	}
+	return nil
+}
 
 // WriteKept writes head, then each of records, as Kept writes them.
 func WriteKept[H, R any](w io.Writer, head H, records []R) error {
