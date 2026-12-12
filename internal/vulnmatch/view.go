@@ -15,6 +15,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
 	"github.com/papa0four/orkowatch/internal/render"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
@@ -336,14 +337,65 @@ type Description struct {
 // CutNote is what every view says of d when it was cut: that it was, and
 // where the whole text is read, so a cut text is never taken for the whole.
 // It is empty for a text that was not cut.
-func (d Description) CutNote() string {
+func (d Description) CutNote() string { return cutNote(d.Cut, d.Address) }
+
+// cutNote is what every view says of a text that was cut and is read whole
+// at address, where one is known; it is empty for a text that was not cut.
+func cutNote(cut bool, address string) string {
 	switch {
-	case !d.Cut:
+	case !cut:
 		return ""
-	case d.Address == "":
+	case address == "":
 		return "cut"
 	}
-	return "cut; full text at " + d.Address
+	return "cut; full text at " + address
+}
+
+// DetailLine is one kind of detail of a vulnerability as every view states
+// it: what the view calls it and each thing stated. Apart says each is a
+// text of its own, as a workaround is, which a view sets apart from the
+// next, where the others are names it lists together.
+type DetailLine struct {
+	Label  string
+	Values []string
+	Apart  bool
+}
+
+// DetailLines is found's detail as every view states it, each kind only
+// where something is stated: the files, components, and routines named, the
+// weaknesses by identifier and the name MITRE's catalog gives each, the
+// attack patterns by identifier, and each workaround and solution, one that
+// was cut saying so and where the whole text is.
+func (found Vulnerability) DetailLines() []DetailLine {
+	d := found.Detail
+	if d == nil {
+		return nil
+	}
+	weaknesses := make([]string, 0, len(d.CWE))
+	for _, id := range d.CWE {
+		weaknesses = append(weaknesses, registry.WeaknessTitle(id))
+	}
+	texts := func(stated []vulnrecord.Text) []string {
+		out := make([]string, 0, len(stated))
+		for _, t := range stated {
+			line := t.Text
+			if note := cutNote(t.Cut, t.Address); note != "" {
+				line += " ... (" + note + ")"
+			}
+			out = append(out, line)
+		}
+		return out
+	}
+	lines := []DetailLine{
+		{Label: "files", Values: d.Files},
+		{Label: "components", Values: d.Components},
+		{Label: "routines", Values: d.Routines},
+		{Label: "weaknesses", Values: weaknesses},
+		{Label: "attack patterns", Values: d.CAPEC},
+		{Label: "workaround", Values: texts(d.Workarounds), Apart: true},
+		{Label: "solution", Values: texts(d.Solutions), Apart: true},
+	}
+	return slices.DeleteFunc(lines, func(l DetailLine) bool { return len(l.Values) == 0 })
 }
 
 // StatedBy names the records that state d of found, as every view leads a
@@ -376,11 +428,21 @@ func descriptionLines(found Vulnerability) []string {
 	return lines
 }
 
-// writeDescribed writes what found's records state of it under its line of
-// a list of the text report.
+// writeDescribed writes what found's records state of it, and then its
+// detail, under its line of a list of the text report: the names of a kind
+// on one line, and each workaround and solution on its own.
 func writeDescribed(ew *render.ErrWriter, found Vulnerability) {
 	for _, line := range descriptionLines(found) {
 		ew.Printf("      %s\n", render.HostText(line))
+	}
+	for _, l := range found.DetailLines() {
+		stated := []string{strings.Join(l.Values, "; ")}
+		if l.Apart {
+			stated = l.Values
+		}
+		for _, s := range stated {
+			ew.Printf("      %s\n", render.HostText(l.Label+": "+s))
+		}
 	}
 }
 
@@ -814,6 +876,7 @@ func WriteText(w io.Writer, v View) error {
 	writeMarked(ew, v)
 
 	writePredicted(ew, v)
+	writeDetailed(ew, v)
 	lists := v.inLists()
 	writeKnownExploited(ew, lists)
 	writeFixAvailable(ew, lists)
@@ -1410,6 +1473,22 @@ func writePredicted(ew *render.ErrWriter, v View) {
 	ew.Printf("\n%s\n", render.HostText("Exploit prediction scored by "+scores.About()+"."))
 	if scores.Attribution != "" {
 		ew.Printf("  %s\n", render.HostText(scores.Attribution))
+	}
+}
+
+// writeDetailed writes each dataset v's vulnerabilities were given their
+// detail from, with the attribution its source asks for, or why it was not
+// read.
+func writeDetailed(ew *render.ErrWriter, v View) {
+	for _, from := range v.Detail {
+		if from.NotDone != "" {
+			ew.Printf("\n%s\n", render.HostText("Detail was not read: "+from.NotDone))
+			continue
+		}
+		ew.Printf("\n%s\n", render.HostText("Detail from "+from.About()+"."))
+		if from.Attribution != "" {
+			ew.Printf("  %s\n", render.HostText(from.Attribution))
+		}
 	}
 }
 

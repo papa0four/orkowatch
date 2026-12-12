@@ -295,6 +295,58 @@ func TestVulnerabilitiesTabPredicted(t *testing.T) {
 	}
 }
 
+// A record shows its vulnerability's detail after its prediction, each kind
+// under its own label and only where stated: names a line each, a weakness
+// with the catalog's name, workarounds and solutions set apart and labeled
+// by how many there are, a cut one saying so; and every record names the
+// datasets the detail is from, or why one was not read.
+func TestVulnerabilitiesTabDetailed(t *testing.T) {
+	v := matchedView()
+	v.Packages[1].Vulnerabilities[0].Detail = &vulnrecord.Detail{Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
+		CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
+		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat."}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
+		Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}}
+	v.Detail = []dataset.Use{
+		{Provenance: dataset.Provenance{ID: "cve-list", Version: "cve_2026-11-21_0600Z", DataDate: "2026-11-21", State: dataset.StateCurrent, Attribution: "As the CVE Program asks."}},
+		{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"},
+	}
+	tab := vulnerabilitiesTab(v)
+	detailed, plain := tab.Records[0], tab.Records[1]
+	for label, want := range map[string]string{
+		"files":           "ssl/t1_lib.c\nssl/d1_both.c",
+		"components":      "tls",
+		"routines":        "tls1_process_heartbeat",
+		"weaknesses":      "CWE-125 Out-of-bounds Read\nCWE-264",
+		"attack patterns": "CAPEC-540",
+		"workarounds":     "Disable the heartbeat.\n\nOr filter it ... (cut; full text at https://records.example/1)",
+		"solution":        "Update to 3.0.2-2.",
+		"detail data":     "cve-list, cve_2026-11-21_0600Z, data of 2026-11-21, current\nAs the CVE Program asks.\nnot read: another is not held",
+	} {
+		if got := field(detailed, label); got != want {
+			t.Errorf("%s reads %q, want %q", label, got, want)
+		}
+	}
+	var labels []string
+	for _, f := range detailed.Fields {
+		labels = append(labels, f.Label)
+	}
+	if at, after := slices.Index(labels, "files"), slices.Index(labels, "description"); at < slices.Index(labels, "scores, as the records give them") || (after >= 0 && at > after) || at > slices.Index(labels, "records") {
+		t.Errorf("the detail is not between the scores and the records: %q", labels)
+	}
+	for _, label := range []string{"files", "components", "routines", "weaknesses", "attack patterns", "workaround", "workarounds", "solution", "solutions"} {
+		if got := field(plain, label); got != "" {
+			t.Errorf("a vulnerability with no detail shows %s: %q", label, got)
+		}
+	}
+	if field(detailed, "workaround") != "" || field(detailed, "solutions") != "" || field(plain, "detail data") == "" {
+		t.Errorf("the labels do not follow how many are stated, or a record does not name the detail's data: %q", labels)
+	}
+
+	if tab := vulnerabilitiesTab(matchedView()); field(tab.Records[0], "detail data") != "" {
+		t.Errorf("a match not detailed shows detail data %q", field(tab.Records[0], "detail data"))
+	}
+}
+
 // With nothing fixable the tab opens on all; with no match made it says why.
 func TestVulnerabilitiesTabOpensAndNotes(t *testing.T) {
 	v := matchedView()

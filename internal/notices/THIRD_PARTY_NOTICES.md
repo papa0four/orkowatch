@@ -348,6 +348,8 @@ The program's site states MITRE's copyright designation as follows:
 Copyright © 1999-2026, The MITRE Corporation. CVE is a trademark and the CVE logo is a registered trademark of The MITRE Corporation.
 ```
 
+Every report that reads the list states owatch's own attribution of it: "CVE Records from the CVE Program, https://www.cve.org. Copyright © 1999-2026, The MITRE Corporation. CVE is a trademark and the CVE logo is a registered trademark of The MITRE Corporation."
+
 ## CISA Known Exploited Vulnerabilities Catalog
 
 What owatch reads: the catalog CISA publishes at https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json, which `owatch data refresh` fetches into the dataset store. owatch does not carry the catalog. CISA's license file for it, https://github.com/cisagov/kev-data/blob/develop/LICENSE, opens with the notice below, followed by the CC0 1.0 Universal legal code, which attaches no condition to use.

@@ -196,3 +196,20 @@ func TestNoDefinitionMapsToADiscouragedWeakness(t *testing.T) {
 		}
 	}
 }
+
+// A weakness is titled by its identifier and the name the catalog gives it,
+// and by its identifier alone where the catalog holds none of that name, as
+// a category, so no view shows a name it does not have.
+func TestWeaknessTitle(t *testing.T) {
+	for id, want := range map[string]string{
+		"CWE-125":  "CWE-125 Out-of-bounds Read",
+		"CWE-416":  "CWE-416 Use After Free",
+		"CWE-264":  "CWE-264",
+		"CWE-0":    "CWE-0",
+		"CAPEC-94": "CAPEC-94",
+	} {
+		if got := WeaknessTitle(id); got != want {
+			t.Errorf("WeaknessTitle(%q) = %q, want %q", id, got, want)
+		}
+	}
+}

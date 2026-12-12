@@ -1224,6 +1224,54 @@ func TestWriteTextPredicted(t *testing.T) {
 	}
 }
 
+// The text report names each dataset the detail is from with its
+// attribution, or says why one was not read, and writes a vulnerability's
+// detail under its line after what its records state of it: the names of a
+// kind on one line, a weakness with the name the catalog gives it and one it
+// does not hold by its identifier, each workaround and solution on a line of
+// its own, and a cut text saying so and where it is read whole. A
+// vulnerability with no detail has no such line.
+func TestWriteTextDetailed(t *testing.T) {
+	v := exploitedView()
+	v.Packages[1].Vulnerabilities[0].Descriptions = []Description{{Text: "a heap overflow", Records: []string{"A-1"}}}
+	v.MarkDetailed(details{
+		"CVE-2026-1": {Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
+			CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
+			Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat.", Address: "https://records.example/1"}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
+			Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}},
+		"CVE-2026-10": {Solutions: []vulnrecord.Text{{Text: "Update bash", Cut: true}}},
+	}, listData)
+	v.MarkDetailed(details{}, dataset.Use{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"})
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"\nDetail from cve-list, cve_2026-11-21_0600Z, data of 2026-11-21, current.\n  Attributed as the CVE Program asks.\n\nDetail was not read: another is not held\n",
+		"openssl 3.0.2-1, fixed in 3.0.2-2\n" +
+			"      a heap overflow\n" +
+			"      files: ssl/t1_lib.c; ssl/d1_both.c\n" +
+			"      components: tls\n" +
+			"      routines: tls1_process_heartbeat\n" +
+			"      weaknesses: CWE-125 Out-of-bounds Read; CWE-264\n" +
+			"      attack patterns: CAPEC-540\n" +
+			"      workaround: Disable the heartbeat.\n" +
+			"      workaround: Or filter it ... (cut; full text at https://records.example/1)\n" +
+			"      solution: Update to 3.0.2-2.\n",
+		"bash 5.1, fixed in 5.2\n      solution: Update bash ... (cut)\n",
+		"CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2\n\nUnfixed",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, b.String())
+		}
+	}
+
+	b.Reset()
+	if err := WriteText(&b, exploitedView()); err != nil || strings.Contains(b.String(), "Detail") {
+		t.Errorf("a match not detailed wrote %q, %v", b.String(), err)
+	}
+}
+
 // The match states itself on one line: the dataset and what was found, the
 // known exploited counted only when the catalog was read, or why no match
 // was made.
