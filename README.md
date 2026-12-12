@@ -811,6 +811,7 @@ gives for it:
 | Dataset | What it is | Fetched from | Applies to | License |
 |---|---|---|---|---|
 | `apple-macos` | Apple's security releases of macOS, each advisory read as CSAF or as its page, or, when Apple's releases page is gone, the CVEs Apple assigned as the National Vulnerability Database lists them | `support.apple.com`, `services.nvd.nist.gov` | macOS hosts | None stated |
+| `cve-list` | The CVE Program's list of CVE Records, of which owatch keeps what each published record states beyond what a match rests on: the files, components, and routines it names, its CWE and CAPEC identifiers, and its workarounds and solutions. Kept from the zip of every record, 700 MB, which one is asked about first, and then kept current from the zip of what changed since midnight UTC, under 11 MB, while the copy held is of a release made the same day; the list publishes no file of all that changed between two days, so a copy of an earlier day is read whole again | `github.com`, `release-assets.githubusercontent.com` | Every host | CVE Program Terms of Use |
 | `epss` | FIRST's daily Exploit Prediction Scoring System scores | `epss.empiricalsecurity.com` | Every host | None stated |
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |

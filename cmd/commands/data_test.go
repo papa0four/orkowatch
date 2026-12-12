@@ -476,7 +476,7 @@ func TestKnownDatasets(t *testing.T) {
 		t.Fatalf("saved reports: %v, %v", saved, err)
 	}
 	report, err := os.ReadFile(saved[0])
-	if err != nil || !strings.Contains(string(report), "epss  not held\nkev   not held\n") {
+	if err != nil || !strings.Contains(string(report), "cve-list  not held\nepss      not held\nkev       not held\n") {
 		t.Errorf("status of an empty store saved %q, %v", report, err)
 	}
 }
