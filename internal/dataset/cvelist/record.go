@@ -71,7 +71,7 @@ type (
 )
 
 // lineOf reads raw, one record of the list, as the CVE owatch keeps of it,
-// and whether it keeps one: a published record that states a file, a
+// and whether it keeps one, which it names either way: a published record that states a file, a
 // component, a routine, a weakness, an attack pattern, a workaround, or a
 // solution that can be kept. What its containers state is kept together,
 // the assigning authority's first, each entry and each text once, in the
@@ -89,7 +89,7 @@ func lineOf(raw []byte) (kept, bool, error) {
 	case !dataset.ValidCVE(r.Meta.ID):
 		return kept{}, false, fmt.Errorf("a record names %q, which is not a CVE identifier", dataset.Printable(r.Meta.ID))
 	case r.Meta.State == stateRejected:
-		return kept{}, false, nil
+		return kept{ID: r.Meta.ID}, false, nil
 	case r.Meta.State != statePublished:
 		return kept{}, false, fmt.Errorf("the record of %s is in the state %q, which is neither published nor rejected", r.Meta.ID, dataset.Printable(r.Meta.State))
 	}

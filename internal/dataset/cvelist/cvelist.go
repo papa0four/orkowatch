@@ -73,8 +73,8 @@ var (
 	wholeReasons = map[string]string{
 		whyNone:    "no copy being held",
 		whyUnread:  "the copy held not being one this version of owatch reads",
-		whyOlder:   "the copy held being older than the releases that state what changed since",
-		whyMissing: "a release that states what changed since the copy held being gone",
+		whyOlder:   "the copy held being of an earlier day than the newest release, where no file states all that changed between two days",
+		whyMissing: "the file that states what changed since the copy held being gone",
 	}
 )
 
@@ -121,16 +121,19 @@ type (
 		LeftTexts   int `json:"left_texts"`
 	}
 
-	// closing is the last line of what is kept.
+	// closing is the last line of what is kept: its counts, and, in a copy
+	// kept current from what changed, what that did.
 	closing struct {
-		End counts `json:"end"`
+		End     counts `json:"end"`
+		Refresh *tally `json:"refresh,omitempty"`
 	}
 
 	// line is a line of what is kept after its header: a CVE, or the
-	// counts that close it.
+	// counts that close it, with what keeping it current did.
 	line struct {
 		kept
-		End *counts `json:"end"`
+		End     *counts `json:"end"`
+		Refresh *tally  `json:"refresh"`
 	}
 
 	// release is a release of the list as its tag names it: its day, and
@@ -164,7 +167,8 @@ func (x Index) Detail(cve string) (vulnrecord.Detail, bool) {
 // Check reads what was kept whole and refuses it unless it is the list as
 // Keep keeps it: its form, the release it is current to and the one it was
 // read whole from, each CVE once, stating something, and the counts that
-// close it, which are those of its lines. The list is the same for every
+// close it, which are those of its lines, with what keeping it current did
+// where it was kept current. The list is the same for every
 // host, so the host is not consulted. The data's date is when its release
 // is current to, and its version the release.
 func (List) Check(data io.Reader, _ *osfingerprint.OSInfo) (dataset.Facts, error) {
@@ -230,6 +234,9 @@ func readRelease(tag string) (release, error) {
 
 // at is when r is current to.
 func (r release) at() time.Time { return r.day.Add(r.into) }
+
+// daily reports whether r closes its day.
+func (r release) daily() bool { return r.into == endOfDay }
 
 // valid refuses a header that is not as Keep writes one, and gives when
 // the release it is current to is current to.
@@ -327,13 +334,17 @@ func (n counts) stated() string {
 	return fmt.Sprintf("%d CVEs with %d entries and %d texts left out", n.Records, n.LeftEntries, n.LeftTexts)
 }
 
-// note is what the data's facts say of what is kept.
-func (n counts) note(head header) string {
+// note is what the data's facts say of what is kept, did what keeping it
+// current did where it was.
+func (n counts) note(head header, did *tally) string {
 	note := fmt.Sprintf("what the records of %d CVEs state of them", n.Records)
-	if head.Release == head.Whole.Release {
+	if did == nil {
 		note += "; kept from the whole list, " + wholeReasons[head.Whole.Why]
 	} else {
-		note += "; kept current from what changed since the whole list was read from the release " + head.Whole.Release
+		note += fmt.Sprintf("; kept current from what changed since the release %s, over the copy of it: of the %d CVEs that changed, "+
+			"%d were already held as they are, %d replaced one kept, %d were added, %d kept before are no longer, rejected or stating nothing now, "+
+			"and %d are not kept, before or now; %d other CVEs kept were left as they were; the whole list was last read from the release %s",
+			did.Over, did.Given, did.Same, did.Replaced, did.Added, did.Removed, did.NotKept, did.Untouched, head.Whole.Release)
 	}
 	if n.LeftEntries > 0 {
 		note += fmt.Sprintf("; %d files, components, routines, weaknesses, and attack patterns left out, each text that cannot be kept or no identifier of its kind", n.LeftEntries)
@@ -359,7 +370,7 @@ func readLine(raw []byte) (readOf, error) {
 	l.unread = dataset.DecodeLine(raw, &l.line)
 	switch {
 	case l.unread != nil:
-	case l.End != nil && (l.ID != "" || !l.Empty() || l.LeftEntries != 0 || l.LeftTexts != 0):
+	case l.End != nil && (l.ID != "" || !l.Empty() || l.LeftEntries != 0 || l.LeftTexts != 0), l.Refresh != nil && l.End == nil:
 		l.unread = errors.New("it is more than one kind of line")
 	case l.End == nil:
 		l.invalid = l.valid()
@@ -409,6 +420,7 @@ func scan(data io.Reader, opened func(header) error, each func(kept) error) (dat
 	}
 
 	var read counts
+	var did *tally
 	lines, closed := 0, false
 	named := map[string]bool{}
 	err = dataset.Lines(in, readLine, func(l readOf) error {
@@ -419,8 +431,11 @@ func scan(data io.Reader, opened func(header) error, each func(kept) error) (dat
 		case l.unread != nil:
 			return fmt.Errorf("line %d after the header cannot be read: %w", lines, l.unread)
 		case l.End != nil:
-			closed = true
-			return l.End.check(read)
+			closed, did = true, l.Refresh
+			if err := l.End.check(read); err != nil {
+				return err
+			}
+			return did.valid(head, read)
 		case l.invalid != nil:
 			return fmt.Errorf("%s: %w", dataset.Printable(l.ID), l.invalid)
 		case named[l.ID]:
@@ -439,7 +454,7 @@ func scan(data io.Reader, opened func(header) error, each func(kept) error) (dat
 	if err := stored.End(); err != nil {
 		return dataset.Facts{}, err
 	}
-	return dataset.Facts{Date: at, Version: head.Release, Note: read.note(head)}, nil
+	return dataset.Facts{Date: at, Version: head.Release, Note: read.note(head, did)}, nil
 }
 
 // keeping writes what is kept: the header, each CVE, and the counts of
@@ -461,9 +476,10 @@ func (k *keeping) put(l kept) error {
 	return k.out.Add(l)
 }
 
-// close writes the counts and ends what is kept.
-func (k *keeping) close() error {
-	if err := k.out.Add(closing{End: k.n}); err != nil {
+// close writes the counts, with did, what keeping the copy current did
+// where it was, and ends what is kept.
+func (k *keeping) close(did *tally) error {
+	if err := k.out.Add(closing{End: k.n, Refresh: did}); err != nil {
 		return err
 	}
 	return k.out.End()

@@ -16,11 +16,10 @@ import (
 
 const (
 	// hourly and daily are the two kinds of release, and head a header
-	// current to hourly from the whole list of the release at its day's
-	// start.
+	// of the whole list read from hourly.
 	hourly = "cve_2026-12-12_0300Z"
 	daily  = "cve_2026-12-11_at_end_of_day"
-	head   = `{"format":1,"release":"cve_2026-12-12_0300Z","whole":{"release":"cve_2026-12-12_0000Z","why":"none"}}`
+	head   = `{"format":1,"release":"cve_2026-12-12_0300Z","whole":{"release":"cve_2026-12-12_0300Z","why":"none"}}`
 
 	// xz is a CVE kept with one of each thing a record states.
 	xz = `{"id":"CVE-2024-3094","files":["src/liblzma/check/crc64_fast.c"],"components":["liblzma"],"routines":["_get_cpuid"],` +
@@ -60,7 +59,7 @@ func TestWhatIsKeptIsReadBack(t *testing.T) {
 	}, LeftEntries: 2}
 	second := kept{ID: "CVE-2021-44228", Detail: vulnrecord.Detail{Components: []string{"log4j-core"}}, LeftTexts: 1}
 	var b bytes.Buffer
-	k, err := begin(&b, header{Format: keptFormat, Release: hourly, Whole: whole{Release: daily, Why: whyOlder}})
+	k, err := begin(&b, header{Format: keptFormat, Release: hourly, Whole: whole{Release: hourly, Why: whyOlder}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +68,7 @@ func TestWhatIsKeptIsReadBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := k.close(); err != nil {
+	if err := k.close(nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -80,7 +79,7 @@ func TestWhatIsKeptIsReadBack(t *testing.T) {
 	if want := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC); !facts.Date.Equal(want) || facts.Version != hourly {
 		t.Errorf("the facts are %+v, want the release %s and %s", facts, hourly, want)
 	}
-	for _, says := range []string{"what the records of 2 CVEs state of them", "kept current from what changed since the whole list was read from the release " + daily,
+	for _, says := range []string{"what the records of 2 CVEs state of them", "kept from the whole list, the copy held being of an earlier day than the newest release, where no file states all that changed between two days",
 		"2 files, components, routines, weaknesses, and attack patterns left out", "1 workarounds and solutions left out"} {
 		if !strings.Contains(facts.Note, says) {
 			t.Errorf("the note is %q, want it to say %q", facts.Note, says)
@@ -164,8 +163,8 @@ func TestCheckRefuses(t *testing.T) {
 		"a header member":           {[]string{strings.Replace(head, `"format":1`, `"format":1,"more":1`, 1), xz, end(1)}, "unknown field"},
 		"a header and a CVE":        {[]string{head + xz, end(1)}, "not the CVE list kept: it holds more than one value"},
 		"no release":                {[]string{strings.Replace(head, hourly, "latest", 1), xz, end(1)}, `"latest" is not a release of the CVE list`},
-		"no whole release":          {[]string{strings.Replace(head, "cve_2026-12-12_0000Z", "", 1), xz, end(1)}, "read from a release that is none"},
-		"whole after current":       {[]string{strings.Replace(head, "cve_2026-12-12_0000Z", "cve_2026-12-12_0400Z", 1), xz, end(1)}, "read from cve_2026-12-12_0400Z, after cve_2026-12-12_0300Z"},
+		"no whole release":          {[]string{strings.Replace(head, `{"release":"`+hourly, `{"release":"`, 1), xz, end(1)}, "read from a release that is none"},
+		"whole after current":       {[]string{strings.Replace(head, `{"release":"`+hourly, `{"release":"cve_2026-12-12_0400Z`, 1), xz, end(1)}, "read from cve_2026-12-12_0400Z, after cve_2026-12-12_0300Z"},
 		"no reason":                 {[]string{strings.Replace(head, `"why":"none"`, `"why":"often"`, 1), xz, end(1)}, `for the reason "often", which is none`},
 		"no closing":                {[]string{head, xz}, "ends without the counts that close it"},
 		"no CVE":                    {[]string{head, end(0)}, "counts no CVE"},
@@ -230,7 +229,7 @@ func TestCheckRefuses(t *testing.T) {
 // words.
 func TestNoteOfAWholeCopy(t *testing.T) {
 	for why, says := range wholeReasons {
-		at := strings.NewReplacer("cve_2026-12-12_0000Z", hourly, `"why":"none"`, `"why":"`+why+`"`).Replace(head)
+		at := strings.Replace(head, `"why":"none"`, `"why":"`+why+`"`, 1)
 		facts, err := List{}.Check(bytes.NewReader(gzipped(t, at, xz, end(1))), nil)
 		if want := "what the records of 1 CVEs state of them; kept from the whole list, " + says; err != nil || facts.Note != want {
 			t.Errorf("%s: the note is %q, %v, want %q", why, facts.Note, err, want)
