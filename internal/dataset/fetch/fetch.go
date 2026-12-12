@@ -277,7 +277,8 @@ func proxyFromEnvironment(*http.Request) (*url.URL, error) {
 // copy held the source was located with, no more than ThenMost. Where the
 // listing's pages were read ahead, Ahead is those pages as they answered,
 // which a fetch writes without asking again, Pages the further pages they
-// named, which may be none, and Size theirs.
+// named, which may be none, and Size theirs, as the pages read state it or
+// as the further pages each answer when asked.
 type Source struct {
 	Origin      dataset.Origin
 	URL         string
@@ -380,8 +381,9 @@ func locateTimeout(origin dataset.Origin) time.Duration {
 			answers += pages.MaxAsks + 1
 		}
 		if pages.Then != nil && pages.Then.Ahead {
-			// Each page read ahead, and its second address.
-			answers += 2 * pages.MaxPages
+			// Each page read ahead, its second address, and the size of
+			// each further page it may name.
+			answers += (2 + pages.Then.PerPage) * pages.MaxPages
 		}
 	}
 	return sizeTimeout * time.Duration(answers)
@@ -471,23 +473,34 @@ func (c *Client) locateAt(ctx context.Context, d dataset.Dataset, origin dataset
 // states its own, and is otherwise the most place may serve.
 func (c *Client) locateFiles(ctx context.Context, origin dataset.Origin, place dataset.Place, limit int64) (Source, error) {
 	addresses := append([]string{place.URL}, origin.Files...)
-	var size int64
-	stated := true
-	for _, address := range addresses {
-		resp, err := c.do(ctx, http.MethodHead, origin, address, "")
-		if err != nil {
-			return Source{}, err
-		}
-		if err := resp.Body.Close(); err != nil {
-			return Source{}, err
-		}
-		size += resp.ContentLength
-		stated = stated && resp.ContentLength >= 0
+	size, stated, err := c.sizes(ctx, origin, addresses, "")
+	if err != nil {
+		return Source{}, err
 	}
 	if !stated {
 		size = limit
 	}
 	return Source{Origin: origin, URL: place.URL, Standing: place.Standing, Size: size, Stated: stated, Limit: limit, Pages: addresses}, nil
+}
+
+// sizes asks each of addresses, held to origin, its size, in order, with the
+// media type accept names when it names one, and gives their sum, stated
+// only when every answer states its own. An address that holds nothing fails
+// as missing, so what cannot be fetched is known before a fetch begins.
+func (c *Client) sizes(ctx context.Context, origin dataset.Origin, addresses []string, accept string) (size int64, stated bool, err error) {
+	stated = true
+	for _, address := range addresses {
+		resp, err := c.do(ctx, http.MethodHead, origin, address, accept)
+		if err != nil {
+			return 0, false, err
+		}
+		if err := resp.Body.Close(); err != nil {
+			return 0, false, err
+		}
+		size += resp.ContentLength
+		stated = stated && resp.ContentLength >= 0
+	}
+	return size, stated, nil
 }
 
 // readLimited reads resp, the answer to asking place, refusing more than
@@ -649,9 +662,12 @@ func (c *Client) readListing(ctx context.Context, d dataset.Dataset, origin data
 // readAhead reads the pages of src, whose listing answered from at, and
 // names the further pages from them over held, as how states. It gives src
 // as a fetch of those alone, with the pages read and the size the further
-// pages are stated to have, or none where none is named. A listing that names
-// no page to read, further pages that may not be fetched, and a size they
-// cannot have are refused.
+// pages are stated to have, or none where none is named. Where the pages
+// read state no size, each further page is asked its own, so the size is
+// stated when every one answers it, and one that holds nothing fails the
+// place as missing before a fetch begins. A listing that names no page to
+// read, further pages that may not be fetched, and a size they cannot have
+// are refused.
 func (c *Client) readAhead(ctx context.Context, how *dataset.Pages, src Source, held dataset.Held, at *url.URL) (Source, error) {
 	if len(src.Pages) == 0 {
 		return Source{}, lasting("the listing at %s names no page to read", src.URL)
@@ -678,6 +694,16 @@ func (c *Client) readAhead(ctx context.Context, how *dataset.Pages, src Source, 
 	src.Pages, src.Otherwise = further.Pages, nil
 	if len(further.Pages) == 0 || further.Size > 0 {
 		src.Size, src.Stated = further.Size, true
+		return src, nil
+	}
+	size, stated, err := c.sizes(ctx, src.Origin, further.Pages, how.Accept)
+	switch {
+	case err != nil:
+		return Source{}, err
+	case stated && size > src.Limit:
+		return Source{}, lasting("the further pages of %s answer that they hold %d bytes, where the dataset's origin may serve up to %d", src.URL, size, src.Limit)
+	case stated:
+		src.Size, src.Stated = size, true
 	}
 	return src, nil
 }

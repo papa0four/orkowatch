@@ -130,8 +130,10 @@ type Pages struct {
 //
 // Ahead says the listing's pages are read as a refresh is planned, each held
 // to the listing's MaxBytes, so the plan states the further pages a refresh
-// will ask for over the copy held, and not the most it may. Such pages are
-// read behind no gate.
+// will ask for over the copy held, and not the most it may. Where List
+// states no size for further pages it names, each is asked its own as the
+// refresh is planned, and one its source no longer holds fails its place as
+// missing, so the next place is read. Such pages are read behind no gate.
 type Then struct {
 	PerPage int
 	Ahead   bool

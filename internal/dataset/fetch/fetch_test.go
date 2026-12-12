@@ -1856,7 +1856,7 @@ func TestLocateTimeout(t *testing.T) {
 		origin  dataset.Origin
 		answers time.Duration
 	}{
-		"pages read ahead":    {dataset.Origin{URL: plain.URL, Pages: ahead}, 7},
+		"pages read ahead":    {dataset.Origin{URL: plain.URL, Pages: ahead}, 10},
 		"pages not read":      {dataset.Origin{URL: plain.URL, Pages: then}, 1},
 		"one place":           {plain, 1},
 		"paged":               {dataset.Origin{URL: plain.URL, Pages: paged}, 1},
@@ -2410,7 +2410,8 @@ func (o *origin) paths() []string {
 }
 
 // Pages read ahead are fetched as their source is located, and the source
-// is then the further pages they name, their number and no bound of it. A
+// is then the further pages they name, their number and no bound of it, each
+// asked its size, which is not stated where one does not state its own. A
 // fetch writes the pages as they were read, each a part from its address,
 // without asking for them again, and then the further pages.
 func TestPagesReadAheadNameWhatIsFetched(t *testing.T) {
@@ -2428,8 +2429,12 @@ func TestPagesReadAheadNameWhatIsFetched(t *testing.T) {
 		src.Then != nil || src.ThenMost != 0 || src.Stated || src.Size != datasettest.MaxBytes || src.URL != o.URL+"/list" || src.From() != o.URL+"/list" {
 		t.Fatalf("located %+v, %v", src, err)
 	}
-	if want := []string{"/list", "/p/1", "/p/2"}; !slices.Equal(o.paths(), want) {
-		t.Fatalf("locating asked for %q, want %q", o.paths(), want)
+	var asked []string
+	for _, r := range o.received() {
+		asked = append(asked, r.Method+" "+r.URL.Path)
+	}
+	if want := []string{"GET /list", "GET /p/1", "GET /p/2", "HEAD /t/one", "HEAD /t/two", "HEAD /t/three"}; !slices.Equal(asked, want) {
+		t.Fatalf("locating asked for %q, want %q", asked, want)
 	}
 	var got datasettest.Buffer
 	if err := o.client.Fetch(context.Background(), d, src, t.TempDir(), &got); err != nil || got.String() != "one two three 123" {
@@ -2440,10 +2445,62 @@ func TestPagesReadAheadNameWhatIsFetched(t *testing.T) {
 	if !slices.Equal(got.Parts(), parts) {
 		t.Errorf("fetched in the parts %+v, want %+v", got.Parts(), parts)
 	}
-	asked := o.paths()
-	slices.Sort(asked)
-	if want := []string{"/list", "/p/1", "/p/2", "/t/one", "/t/three", "/t/two"}; !slices.Equal(asked, want) {
-		t.Errorf("locating and fetching asked for %q, want each once: %q", asked, want)
+	fetched := o.paths()[len(asked):]
+	slices.Sort(fetched)
+	if want := []string{"/t/one", "/t/three", "/t/two"}; !slices.Equal(fetched, want) {
+		t.Errorf("fetching asked for %q, want only each further page, once: %q", fetched, want)
+	}
+}
+
+// Further pages that pages read ahead name without their size are each asked
+// it: the source states their sum where every one answers its own, and is
+// refused where that is more than its place may serve. One that holds
+// nothing fails its place as missing, so the next place is read, and fails
+// the source at its last. Pages that state the size ask for none.
+func TestFurtherPagesNamedAheadAreAskedTheirSize(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{
+		"/list":  send(t, "p/1", true),
+		"/p/1":   send(t, "one two", true),
+		"/t/one": send(t, "1", true), "/t/two": send(t, "22", true),
+		"/gone":      send(t, "p/gone", true),
+		"/p/gone":    send(t, "one missing", true),
+		"/t/missing": status(http.StatusNotFound),
+		"/large":     send(t, "p/large", true),
+		"/p/large":   send(t, "one big", true),
+		"/t/big":     send(t, strings.Repeat("x", 1<<10), true),
+	})
+	d := o.ahead(2)
+	src, err := o.client.Locate(context.Background(), d, nil, nil)
+	if err != nil || !src.Stated || src.Size != 3 || src.Requests() != 2 {
+		t.Fatalf("located %+v, %v; want the 3 bytes the further pages answer", src, err)
+	}
+
+	gone := o.ahead(2)
+	gone.From.URL = o.URL + "/gone"
+	var fe *Error
+	if _, err := o.client.Locate(context.Background(), gone, nil, nil); !errors.As(err, &fe) || !fe.missing || !strings.Contains(err.Error(), "/t/missing") {
+		t.Errorf("a further page that is gone, at the last place, gave %v", err)
+	}
+	gone.From.Elsewhere = []dataset.Place{{URL: o.URL + "/list", Standing: "read whole"}}
+	src, err = o.client.Locate(context.Background(), gone, nil, nil)
+	if want := []string{o.URL + "/t/one", o.URL + "/t/two"}; err != nil || src.Standing != "read whole" || !slices.Equal(src.Pages, want) || src.Size != 3 {
+		t.Errorf("a further page that is gone located %+v, %v; want the next place's", src, err)
+	}
+
+	large := o.ahead(2)
+	large.From.URL = o.URL + "/large"
+	if _, err := o.client.Locate(context.Background(), large, nil, nil); !refused(err, "/large answer that they hold 1025 bytes, where the dataset's origin may serve up to 1024") {
+		t.Errorf("further pages past what the place may serve gave %v", err)
+	}
+
+	sized := o.ahead(2)
+	sized.From.Pages.Then.List = func(io.Reader, dataset.Held, *url.URL) (dataset.Further, error) {
+		return dataset.Further{Pages: []string{o.URL + "/t/missing"}, Size: 9}, nil
+	}
+	before := len(o.received())
+	src, err = o.client.Locate(context.Background(), sized, nil, nil)
+	if err != nil || !src.Stated || src.Size != 9 || len(o.received())-before != 2 {
+		t.Errorf("pages that state the size located %+v, %v, after %d requests; want it as stated and no page asked", src, err, len(o.received())-before)
 	}
 }
 
