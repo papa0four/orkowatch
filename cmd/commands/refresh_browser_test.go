@@ -180,7 +180,8 @@ func TestMatchRecordsItsRow(t *testing.T) {
 
 // savedFile is an all report saved on a Debian host whose packages were
 // matched against the test records, with the catalog not held, and one
-// finding of CWE-306: written to a file in a temporary directory, with the
+// finding of CWE-306 that rests on the package installed, saved before any
+// association was made: written to a file in a temporary directory, with the
 // data command and store a refresh of it reads, and the origins it fetches
 // from.
 func savedFile(t *testing.T, version string) (path string, d *dataCmd, m inventoryMatching, s store.Store, origins *served) {
@@ -206,12 +207,13 @@ func savedFileOf(t *testing.T, version string, system *osfingerprint.SystemView,
 	view := softwarelist.View(entries)
 	all := allResult{
 		Timestamp: "2026-11-25T12:00:00Z",
-		Modules:   []moduleRun{inventoryModule(selection.NameSoftware), matchRow(v)},
+		Modules:   []moduleRun{inventoryModule(selection.NameSoftware), matchRow(v), {Name: selection.NameAudit, Result: finding.ResultFail}},
 		System:    system,
 		Software:  &view,
 		Vulns:     v,
-		Security: &audit.View{Results: []audit.CheckView{{Key: "ssh", Name: "SSH", Result: finding.ResultFail, Conditions: []audit.ConditionView{{
+		Security: &audit.View{Results: []audit.CheckView{{Key: "ssh", Name: "SSH", Result: finding.ResultFail, Duration: "1s", Conditions: []audit.ConditionView{{
 			Key: "ssh.a", Result: finding.ResultFail,
+			RestsOn: []finding.RestsOn{{Kind: finding.RestPackage, Name: "libssl3", Manager: "dpkg", File: "/usr/lib/libssl.so.3"}},
 			Finding: &audit.FindingView{Title: "a finding", Severity: finding.SeverityHigh, Weakness: &finding.Weakness{ID: "CWE-306", Name: "a weakness"}},
 		}}}}},
 	}
@@ -277,6 +279,11 @@ func TestSavedRefreshMatchesAgain(t *testing.T) {
 	}
 	if !recounted {
 		t.Errorf("the finding was not recounted: %+v", report.Items)
+	}
+	for _, want := range []string{"Vulnerabilities in what it rests on (1):\n    openssl 3.0.11-1: 1\n", "bears on: ssh.a (FAIL, HIGH)"} {
+		if !strings.Contains(report.Text, want) {
+			t.Errorf("the report matched again lacks %q:\n%s", want, report.Text)
+		}
 	}
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) { // #nosec G304 -- a file the test wrote
 		t.Errorf("the file changed: %v", err)

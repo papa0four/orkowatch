@@ -18,6 +18,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
+	"github.com/papa0four/orkowatch/internal/association"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
@@ -241,7 +242,20 @@ func toAllResult(result *ScanResult, minSeverity string) allResult {
 		out.Security = &view
 	}
 
-	return out
+	return out.associated()
+}
+
+// associated is v with each condition of its audit listing the
+// vulnerabilities of its match in what the condition rests on, and each of
+// those listing the condition, when v holds both. A run's projection and a
+// saved report matched again are associated here alike.
+func (v allResult) associated() allResult {
+	if v.Security == nil || v.Vulns == nil {
+		return v
+	}
+	audited, matched := association.Associate(*v.Security, *v.Vulns)
+	v.Security, v.Vulns = &audited, &matched
+	return v
 }
 
 // validateSkipModules rejects any --skip-modules value that is not recognized

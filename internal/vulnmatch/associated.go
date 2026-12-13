@@ -4,8 +4,11 @@ package vulnmatch
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
+	"strings"
 
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
@@ -98,4 +101,103 @@ func (v View) Associated(pkg PackageMatches, found Vulnerability, ties []Conditi
 		a.Mitigations, a.Workarounds = found.Detail.Mitigations, found.Detail.Workarounds
 	}
 	return a
+}
+
+// String is t as every view states it: the package, or the source files or
+// vendor's names that identify the vulnerability as in the component.
+func (t ConditionTie) String() string {
+	if len(t.By) == 0 {
+		return string(t.Kind) + " " + t.On
+	}
+	return fmt.Sprintf("%s %s (%s)", t.Kind, strings.Join(t.By, ", "), t.On)
+}
+
+// tiesText is ties as every view states them on one line.
+func tiesText(ties []ConditionTie) string {
+	parts := make([]string, len(ties))
+	for i, t := range ties {
+		parts[i] = t.String()
+	}
+	return strings.Join(parts, "; ")
+}
+
+// Unit is the unit a is in as every view names it, a kernel with whether it
+// runs.
+func (a Associated) Unit() string {
+	unit := a.Package + " " + a.Installed
+	if a.Kernel != "" {
+		unit += ", kernel " + a.Kernel
+	}
+	return unit
+}
+
+// Text is a on one line as every view states it under a condition: its
+// severity, its identifier, its status, and its ties. A fix the host's own
+// updates give is stated as the version it is fixed in, and any other with
+// the version beside its status, so one the host cannot install is never
+// read as one it can.
+func (a Associated) Text() string {
+	state := a.Status
+	switch {
+	case a.Fixed != "" && a.Status == StatusFixAvailable:
+		state = "fixed in " + a.Fixed
+	case a.Fixed != "":
+		state += " in " + a.Fixed
+	}
+	return fmt.Sprintf("%s%-20s %s; %s", severityColumn(a.Severity), a.ID, state, tiesText(a.Ties))
+}
+
+// Stated is what a's sources state of a mitigation and of a workaround, a
+// line each, as a vulnerability's detail states them.
+func (a Associated) Stated() []string {
+	var lines []string
+	detail := Vulnerability{Detail: &vulnrecord.Detail{Mitigations: a.Mitigations, Workarounds: a.Workarounds}}
+	for _, l := range detail.DetailLines() {
+		for _, text := range l.Values {
+			lines = append(lines, l.Label+": "+text)
+		}
+	}
+	return lines
+}
+
+// Text is c on one line as every view states it under a vulnerability: its
+// rule, what the rule concluded, and the severity of its finding where it has
+// one.
+func (c Condition) Text() string {
+	concluded := strings.ToUpper(string(c.Result))
+	if c.Severity != "" {
+		concluded += ", " + c.Severity
+	}
+	return fmt.Sprintf("%s (%s)", c.Key, concluded)
+}
+
+// WriteAssociated writes listed, the vulnerabilities a condition lists, under
+// indent in a text report: how many there are, then each unit with how many
+// are in it and each of them on a line with what its sources state of a
+// mitigation or a workaround beneath. A kernel installed and not running is
+// counted and its vulnerabilities are not listed, as the text of a match
+// states one. It writes nothing for a condition that lists none.
+func WriteAssociated(ew *render.ErrWriter, indent string, listed []Associated) {
+	if len(listed) == 0 {
+		return
+	}
+	ew.Printf("%sVulnerabilities in what it rests on (%d):\n", indent, len(listed))
+	for len(listed) > 0 {
+		unit := listed[0].Unit()
+		in := slices.IndexFunc(listed, func(a Associated) bool { return a.Unit() != unit })
+		if in < 0 {
+			in = len(listed)
+		}
+		ew.Printf("%s  %s\n", indent, render.HostText(fmt.Sprintf("%s: %d", unit, in)))
+		for _, a := range listed[:in] {
+			if a.Kernel == kernelNotRunning {
+				break
+			}
+			ew.Printf("%s    %s\n", indent, render.HostText(a.Text()))
+			for _, line := range a.Stated() {
+				ew.Printf("%s      %s\n", indent, render.HostText(line))
+			}
+		}
+		listed = listed[in:]
+	}
 }

@@ -1240,6 +1240,31 @@ the browser. Each entry has a `kind`:
 A rule that judges account data or a file's mode, or whose control is absent, rests
 on nothing and has no `rests_on`.
 
+`owatch all` associates the audit with its vulnerability match. A condition lists the
+matched vulnerabilities in what it rests on, whatever it concluded, as `vulnerabilities`
+in JSON and YAML and under "Vulnerabilities in what it rests on" in the text report. A
+vulnerability is tied to a condition in one of three ways, stated as the `kind` of each
+entry of its `ties`, with what the condition rests on as `on`:
+
+- `package`: the vulnerability is in a package the condition rests on.
+- `source path`: the vulnerability is in a unit of the host's system, and its record names
+  source files of a component the condition rests on, listed as `by`.
+- `component name`: the vulnerability is in a unit of the host's system, and its record
+  names a component the condition rests on as its vendor names it, listed as `by`.
+
+Each entry gives the vulnerability's `id`, the unit it is in (`package`, `installed`, and
+`system` for a unit of the host's system), its `status`, `fixed` version, and `severity`,
+and what its sources state as `mitigations` and `workarounds`. Every installed kernel is
+covered, and `kernel_state` says whether one is running or installed and not running; the
+text report counts the vulnerabilities of a kernel that is not running and does not list
+them. In turn each vulnerability of the match lists the conditions it bears on as
+`conditions`, each with its `check`, `key`, `result`, the `title` and `severity` of its
+finding where it has one, and its `ties`, and the text report names them under "bears on".
+The audit names the data the match was made against as `vulnerability_data`, or why no
+match was made, in which case nothing is listed. A vulnerability of FreeBSD's base system
+is matched against the system whole, so it is tied to no condition that rests on one of
+the base system's packages.
+
 The summary counts checks and conditions by result and findings by their severity
 on this host.
 

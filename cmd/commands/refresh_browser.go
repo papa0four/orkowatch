@@ -236,7 +236,8 @@ func (s *savedRun) system() *osfingerprint.OSInfo {
 // rematch is what the report holds, the system it names and its saved
 // inventory, each where it holds one, matched again against what data reads,
 // with the support of the system's release stated again and the audit
-// recounted from the catalog when the report holds one,
+// recounted from the catalog and associated with the match when the report
+// holds one,
 // titled to say the screen was matched again and the file is unchanged. The
 // report as read is copied, not changed; the copy is what a later r matches
 // again.
@@ -258,6 +259,7 @@ func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerpr
 		recounted := s.all.Security.Recounted(data.Exploited(ctx, host))
 		all.Security = &recounted
 	}
+	all = all.associated()
 	title := fmt.Sprintf("owatch browse  %s, matched again %s; the file is unchanged",
 		filepath.Base(s.path), s.now().UTC().Format(savedMatchedTime))
 	report, err := allBrowserReport(title, s.view, all)

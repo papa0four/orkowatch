@@ -32,6 +32,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
+	"github.com/papa0four/orkowatch/internal/security/audit"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -1605,5 +1606,40 @@ func TestTheBuiltKernelsDatasetFollowsTheContainersOwn(t *testing.T) {
 	if len(m.sources(plain, collects{system: true, packages: true})) != 1 || len(systems) != 0 || len(unjudged) != 1 ||
 		unjudged[0].NotJudged != "it is the kernel of the container's host, which no package of the container installs" {
 		t.Errorf("a kernel that states no build: %+v, %+v", systems, unjudged)
+	}
+}
+
+// A run's projection associates the audit it holds with its match: the
+// condition lists the vulnerability in the package it rests on, the
+// vulnerability lists the condition, and the audit names the data matched
+// against. The run's own match is not changed, and a projection holding only
+// one of the two states nothing of the other.
+func TestAllAssociatesTheAuditWithTheMatch(t *testing.T) {
+	audited := &audit.Result{Results: []finding.AuditResult{{Key: "ssh", Conditions: []finding.Condition{{
+		Key: "ssh.root_login_permitted", Result: finding.ResultPass,
+		RestsOn: []finding.RestsOn{{Kind: finding.RestPackage, Name: "libssl3", Manager: "dpkg", File: "/usr/lib/libssl.so.3"}},
+	}}}}}
+	matched := &vulnmatch.View{Order: "dpkg", Packages: []vulnmatch.PackageMatches{{
+		Package: "openssl", Installed: "3.0.11-1", Binaries: []string{"libssl3"},
+		Vulnerabilities: []vulnmatch.Vulnerability{{ID: "CVE-2026-0001", Status: vulnmatch.StatusUnfixed}},
+	}}}
+	matched.ID = "records"
+
+	view := toAllResult(&ScanResult{SecurityAudit: audited, Vulns: matched}, "")
+	listed := view.Security.Results[0].Conditions[0].Vulnerabilities
+	if len(listed) != 1 || listed[0].ID != "CVE-2026-0001" || view.Security.Associated == nil || view.Security.Associated.ID != "records" {
+		t.Errorf("the condition lists %+v, associated with %+v", listed, view.Security.Associated)
+	}
+	if bears := view.Vulns.Packages[0].Vulnerabilities[0].Conditions; len(bears) != 1 || bears[0].Check != "ssh" || bears[0].Key != "ssh.root_login_permitted" {
+		t.Errorf("the vulnerability lists %+v", bears)
+	}
+	if matched.Packages[0].Vulnerabilities[0].Conditions != nil {
+		t.Error("the run's own match was changed")
+	}
+	if alone := toAllResult(&ScanResult{SecurityAudit: audited}, ""); alone.Security.Associated != nil || alone.Vulns != nil {
+		t.Errorf("an audit with no match states %+v", alone.Security.Associated)
+	}
+	if alone := toAllResult(&ScanResult{Vulns: matched}, ""); alone.Security != nil || alone.Vulns != matched {
+		t.Error("a match with no audit is not the run's own")
 	}
 }

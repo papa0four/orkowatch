@@ -439,9 +439,10 @@ func descriptionLines(found Vulnerability) []string {
 	return lines
 }
 
-// writeDescribed writes what found's records state of it, and then its
-// detail, under its line of a list of the text report: the names of a kind
-// on one line, and each mitigation, workaround, and solution on its own.
+// writeDescribed writes what found's records state of it, then its detail,
+// and then the audit conditions it bears on, under its line of a list of the
+// text report: the names of a kind on one line, and each mitigation,
+// workaround, and solution on its own.
 func writeDescribed(ew *render.ErrWriter, found Vulnerability) {
 	for _, line := range descriptionLines(found) {
 		ew.Printf("      %s\n", render.HostText(line))
@@ -454,6 +455,13 @@ func writeDescribed(ew *render.ErrWriter, found Vulnerability) {
 		for _, s := range stated {
 			ew.Printf("      %s\n", render.HostText(l.Label+": "+s))
 		}
+	}
+	if len(found.Conditions) > 0 {
+		bears := make([]string, len(found.Conditions))
+		for i, c := range found.Conditions {
+			bears[i] = c.Text()
+		}
+		ew.Printf("      %s\n", render.HostText("bears on: "+strings.Join(bears, ", ")))
 	}
 }
 
