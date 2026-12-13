@@ -620,10 +620,10 @@ func (b *browser) onFilterKey(key string) {
 
 // moveSidebar moves the left pane's cursor by options, stopping at the first
 // source and the last option. The cursor stops on no heading and no line of
-// the summary, so a step of one goes to an option only when it is on the next
-// line, in view, or the next line to come into view; otherwise, and with no
-// option left to go to, the pane scrolls by a line instead, and every line
-// comes into view on the way. A longer move goes where it is sent.
+// the summary, so a step of one goes to an option only when stepReaches says
+// it does; otherwise, and with no option left to go to, the pane scrolls by a
+// line instead, and every line comes into view on the way. A longer move goes
+// where it is sent.
 func (b *browser) moveSidebar(by int) {
 	last := len(b.tabs) - 1
 	for _, g := range b.filterGroups() {
@@ -635,13 +635,22 @@ func (b *browser) moveSidebar(by int) {
 		moved.filterCursor = to
 		_, line := moved.sidebarLines()
 		first, end := b.sidebarSpan(b.sideTop, len(lines))
-		if by < -1 || by > 1 || line == from+by || (line >= first-1 && line <= end) {
+		if by < -1 || by > 1 || stepReaches(from, line, by, first, end) {
 			b.filterCursor = to
 			b.keepCursorVisible()
 			return
 		}
 	}
 	b.sideTop = min(max(b.sideTop+by, 0), max(len(lines)-b.bodyHeight(), 0))
+}
+
+// stepReaches reports whether a step of by, one line up or down, takes a
+// cursor on line from to its next stop on line to, in a pane showing lines
+// first up to end: the stop is on the very next line, in view, or the next
+// line to come into view. A stop further off has lines before it the cursor
+// cannot stop on, which a step shows by scrolling to them instead.
+func stepReaches(from, to, by, first, end int) bool {
+	return to == from+by || (to >= first-1 && to <= end)
 }
 
 // onListKey moves the selection through the visible items.

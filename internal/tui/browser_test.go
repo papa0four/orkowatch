@@ -587,10 +587,40 @@ func stepsToTheNextLine(t *testing.T, b browser, key string, by int) {
 		_, to := next.sidebarLines()
 		first, end := b.sidebarSpan(b.sideTop, len(lines))
 		near := to == from+by || (to >= first-1 && to <= end)
+		if near != stepReaches(from, to, by, first, end) {
+			t.Fatalf("body %d: stepReaches(%d, %d, %d, %d, %d) is %t", b.bodyHeight(), from, to, by, first, end, !near)
+		}
 		b.onFilterKey(key)
 		if near != (b.filterCursor == was+by) {
 			t.Fatalf("body %d: %s from line %d to the option on line %d, with lines %d to %d in view, left the cursor at %d of %d", b.bodyHeight(), key, from, to, first, end-1, b.filterCursor, was)
 		}
 	}
 	t.Fatalf("body %d: %s never reached the cursor's last stop", b.bodyHeight(), key)
+}
+
+// A step reaches a stop on the next line wherever the pane is scrolled, one
+// in view, and the one on the line next to come into view at either edge, and
+// no other.
+func TestStepReaches(t *testing.T) {
+	const first, end = 10, 15
+	for _, c := range []struct {
+		from, to, by int
+		want         bool
+	}{
+		{from: 2, to: 3, by: 1, want: true},
+		{from: 30, to: 29, by: -1, want: true},
+		{from: 11, to: 14, by: 1, want: true},
+		{from: 14, to: 10, by: -1, want: true},
+		{from: 12, to: 15, by: 1, want: true},
+		{from: 12, to: 9, by: -1, want: true},
+		{from: 12, to: 16, by: 1},
+		{from: 12, to: 8, by: -1},
+		{from: 2, to: 4, by: 1},
+		{from: 30, to: 28, by: -1},
+		{from: 3, to: 2, by: 1},
+	} {
+		if got := stepReaches(c.from, c.to, c.by, first, end); got != c.want {
+			t.Errorf("stepReaches(%d, %d, %d, %d, %d) = %t, want %t", c.from, c.to, c.by, first, end, got, c.want)
+		}
+	}
 }
