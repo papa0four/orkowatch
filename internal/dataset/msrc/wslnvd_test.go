@@ -120,7 +120,7 @@ func TestNVDIsTheSecondPlace(t *testing.T) {
 		!strings.Contains(second.Standing, "a fix of Microsoft's WSL 2 kernel is not told from the package's there, and is left out") ||
 		attribution != "This product uses the NVD API but is not endorsed or certified by the NVD." ||
 		license != "Not subject to copyright in the United States, as NIST states of its data; owatch keeps facts of each vulnerability and its description" ||
-		origin.License != "No license stated for the data; owatch keeps facts of each vulnerability and its title" || second.MaxBytes <= 0 || second.MaxBytes > (WSL{}).FetchMaxBytes() {
+		origin.License != "No license stated for the data; owatch keeps facts of each vulnerability, its title, and what Microsoft states of it in a sentence, a mitigation, or a workaround" || second.MaxBytes <= 0 || second.MaxBytes > (WSL{}).FetchMaxBytes() {
 		t.Errorf("NVD's place states %q, %q, %q, %d", second.Standing, license, attribution, second.MaxBytes)
 	}
 	pages := origin.PagesAt(second)

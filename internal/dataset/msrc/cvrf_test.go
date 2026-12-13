@@ -121,7 +121,7 @@ func TestTheDocumentsKeepWhatTheGuideKeeps(t *testing.T) {
 		rows[i].Released = rows[i].Initial
 	}
 	guide, err := keepTitled(t, client, pagesOf(t, 3, rows),
-		titlesOf(t, titled{"CVE-2026-1001", "Title of CVE-2026-1001"}, titled{"CVE-2026-1002", "Title of CVE-2026-1002"}, titled{"ADV260002", "Title of ADV260002"}))
+		titlesOf(t, titled{CVE: "CVE-2026-1001", Title: "Title of CVE-2026-1001"}, titled{CVE: "CVE-2026-1002", Title: "Title of CVE-2026-1002"}, titled{CVE: "ADV260002", Title: "Title of ADV260002"}))
 	if err != nil {
 		t.Fatal(err)
 	}

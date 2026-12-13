@@ -396,13 +396,13 @@ type documentEntries struct {
 }
 
 // entry is a vulnerability as kept from the entries that name it, the
-// newest document's or the guide's rows: what is kept, its title as its
-// source states it, the fixed builds left out of it, the release of its
+// newest document's or the guide's rows: what is kept, what its source
+// states of it, a document its title alone, the fixed builds left out of it, the release of its
 // document, where its entries are, and why they cannot be kept together,
 // which for a document counts only once no newer document names it.
 type entry struct {
 	k        kept
-	title    string
+	stated   titled
 	left     int
 	released time.Time
 	where    string
@@ -445,10 +445,10 @@ func (d *documentEntries) vulnerability(v vulnerability) error {
 	}
 	switch e, ok := d.entries[v.CVE]; {
 	case !ok || d.released.After(e.released):
-		d.entries[v.CVE] = &entry{k: k, title: v.Title.Value, left: left, released: d.released, where: "in the document of " + d.released.Format(time.RFC3339)}
+		d.entries[v.CVE] = &entry{k: k, stated: titled{Title: v.Title.Value}, left: left, released: d.released, where: "in the document of " + d.released.Format(time.RFC3339)}
 	case d.released.Equal(e.released):
 		e.merge(k, left)
-		e.title = cmp.Or(e.title, v.Title.Value)
+		e.stated.Title = cmp.Or(e.stated.Title, v.Title.Value)
 	}
 	return nil
 }
@@ -507,9 +507,9 @@ func (d *documentEntries) records(head *keptHeader) ([]kept, error) {
 }
 
 // keptRecords is every vulnerability of entries, in the order of their
-// identifiers, each described by its title, read at its page in the guide.
-// It counts in head the records, the fixed builds left out of them, and
-// those whose titles cannot be kept. One whose entries are in conflict is
+// identifiers, each with what its source states of it, read at its page in
+// the guide. It counts in head the records, the fixed builds left out of
+// them, and what of their statements cannot be kept. One whose entries are in conflict is
 // refused.
 func keptRecords(entries map[string]*entry, head *keptHeader) ([]kept, error) {
 	var records []kept
@@ -518,7 +518,7 @@ func keptRecords(entries map[string]*entry, head *keptHeader) ([]kept, error) {
 		if e.conflict != nil {
 			return nil, e.conflict
 		}
-		e.k.Description = describedAt(e.title, pageOf(id), &head.Undescribed)
+		e.k.statement = e.stated.statement(pageOf(id), &head.left)
 		records = append(records, e.k)
 		head.LeftBuilds += e.left
 	}
