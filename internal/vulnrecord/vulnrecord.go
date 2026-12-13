@@ -54,6 +54,12 @@ type (
 		// the record names beyond what a match rests on, empty for a source
 		// that states none.
 		Detail Detail
+
+		// ExploitedPer is who states that the vulnerabilities the record
+		// names are exploited, as Microsoft states it of its own, and empty
+		// for a record whose source does not. It is the publisher's own
+		// statement, apart from any catalog of exploited vulnerabilities.
+		ExploitedPer string
 	}
 
 	// Text is what a source states of a vulnerability, or of the advisory

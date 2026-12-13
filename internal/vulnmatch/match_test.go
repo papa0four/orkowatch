@@ -1204,6 +1204,108 @@ func TestOnePrecedence(t *testing.T) {
 	}
 }
 
+// A vulnerability carries each publisher of its records that states it is
+// exploited, once, and none where none does; such a statement is counted
+// apart from the catalog's, and neither marks, counts, nor orders a
+// vulnerability as the catalog does.
+func TestStatedExploited(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "curl", Version: "1.0-1", Manager: softwarelist.ManagerDpkg}}
+	stated := func(id, by string, cve string) vulnrecord.Record {
+		r := said(id, "", "", false, cve)
+		r.ExploitedPer = by
+		return r
+	}
+	twice := stated("KB3", "Microsoft", "CVE-2026-1")
+	twice.Affected = append(twice.Affected, twice.Affected[0])
+	v := matched(t, softwarelist.ManagerDpkg, entries,
+		stated("KB1", "Microsoft", "CVE-2026-1"), stated("KB2", "Another", "CVE-2026-1"), twice, stated("KB4", "", "CVE-2026-1"),
+		stated("A-1", "", "CVE-2026-0"), stated("B-1", "", "CVE-2026-2"))
+	var got []string
+	for _, m := range v.InOrder() {
+		got = append(got, m.Vulnerability.ID+" "+strings.Join(m.Vulnerability.StatedExploitedBy, ","))
+		if m.Vulnerability.KnownExploited != nil {
+			t.Errorf("%s is marked as the catalog lists one", m.Vulnerability.ID)
+		}
+		if m.Vulnerability.ID != "CVE-2026-1" && m.Vulnerability.StatedExploitedBy != nil {
+			t.Errorf("%s, which no publisher states is exploited, holds %#v", m.Vulnerability.ID, m.Vulnerability.StatedExploitedBy)
+		}
+	}
+	if want := []string{"CVE-2026-0 ", "CVE-2026-1 Microsoft,Another", "CVE-2026-2 "}; !slices.Equal(got, want) {
+		t.Errorf("stated %q, want %q in the order of a match no publisher's statement changes", got, want)
+	}
+	if v.Counts.StatedExploited != 1 || v.Counts.KnownExploited != 0 || v.Packages[0].Tally().Stated != 1 || v.Packages[0].Tally().Known != 0 {
+		t.Errorf("counts %+v, tally %+v; want 1 stated and none known", v.Counts, v.Packages[0].Tally())
+	}
+	v.MarkExploited(catalog{"CVE-2026-2": {Added: "2026-11-20"}}, kevData)
+	if v.Counts.StatedExploited != 1 || v.Counts.KnownExploited != 1 || v.InOrder()[0].Vulnerability.ID != "CVE-2026-2" {
+		t.Errorf("with the catalog read: counts %+v, first %s; want 1 stated, 1 known, and the catalog's first", v.Counts, v.InOrder()[0].Vulnerability.ID)
+	}
+}
+
+// The text lists the vulnerabilities a publisher states are exploited under
+// a heading of their own that says whose statement it is, after the
+// catalog's list, each on a line that ends with who states it, fixed or not;
+// one the catalog lists as well is in both lists; the catalog's list and
+// count hold only what the catalog lists; and with none stated there is no
+// such heading. A report writes who states it and the count under keys of
+// their own, and neither where none is stated.
+func TestWriteTextStatedExploited(t *testing.T) {
+	v := exploitedView()
+	openssl := v.Packages[1].Vulnerabilities
+	openssl[1].StatedExploitedBy, openssl[2].StatedExploitedBy = []string{"Microsoft"}, []string{"Microsoft", "Another"}
+	v.count()
+	v.MarkExploited(catalog{"CVE-2026-3": {Added: "2026-11-21", Ransomware: "Unknown"}, "CVE-2026-10": {Added: "2026-11-19", Ransomware: "Unknown"}}, kevData)
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	want := "\n2 vulnerabilities known to be exploited, by kev, 2026.11.23, data of 2026-11-23, current:\n" +
+		"  critical        CVE-2026-3           openssl 3.0.2-1, unfixed; added 2026-11-21, ransomware use Unknown\n" +
+		"  medium          CVE-2026-10          bash 5.1, fixed in 5.2; added 2026-11-19, ransomware use Unknown\n" +
+		"  Attributed as the catalog asks.\n" +
+		"\n2 vulnerabilities stated as exploited by their publishers, which is the publisher's own statement and not a catalog's:\n" +
+		"  critical        CVE-2026-3           openssl 3.0.2-1, unfixed; stated by Microsoft, Another\n" +
+		"  low             CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2; stated by Microsoft\n" +
+		"\nFix available:\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("the text lacks\n%s\nin\n%s", want, b.String())
+	}
+	if got, want := v.Summary(), "matched against osv-ubuntu: 3 vulnerabilities with a fix available, 1 unfixed, 2 known exploited, 2 stated as exploited by their publishers"; got != want {
+		t.Errorf("summary %q, want %q", got, want)
+	}
+	for name, marshal := range map[string]func(any) ([]byte, error){"JSON": json.Marshal, "YAML": yaml.Marshal} {
+		data, err := marshal(v)
+		text := strings.NewReplacer(`"`, "", " ", "", "\n", "").Replace(string(data))
+		if err != nil || !strings.Contains(text, "stated_exploited_by:[Microsoft,Another]") && !strings.Contains(text, "stated_exploited_by:-Microsoft-Another") ||
+			!strings.Contains(text, "known_exploited:2") || !strings.Contains(text, "stated_exploited:2") {
+			t.Errorf("%s does not write who states it and the count apart from the catalog's: %s, %v", name, data, err)
+		}
+	}
+
+	one := exploitedView()
+	one.Packages[0].Vulnerabilities[0].StatedExploitedBy = []string{"Microsoft"}
+	one.count()
+	b.Reset()
+	if err := WriteText(&b, one); err != nil || !strings.Contains(b.String(), "\n1 vulnerability stated as exploited by its publisher, which is the publisher's own statement and not a catalog's:\n"+
+		"  medium          CVE-2026-10          bash 5.1, fixed in 5.2; stated by Microsoft\n") {
+		t.Errorf("one stated, with no catalog read, wrote %q, %v", b.String(), err)
+	}
+	if got, want := one.Summary(), "matched against osv-ubuntu: 3 vulnerabilities with a fix available, 1 unfixed, 1 stated as exploited by its publisher"; got != want {
+		t.Errorf("summary %q, want %q", got, want)
+	}
+
+	none := exploitedView()
+	b.Reset()
+	if err := WriteText(&b, none); err != nil || strings.Contains(b.String(), "stated") {
+		t.Errorf("a match with none stated wrote %q, %v", b.String(), err)
+	}
+	for _, marshal := range []func(any) ([]byte, error){json.Marshal, yaml.Marshal} {
+		if data, err := marshal(none); err != nil || strings.Contains(string(data), "stated_exploited") {
+			t.Errorf("a match with none stated is written %s, %v", data, err)
+		}
+	}
+}
+
 // The text lists every vulnerability known to be exploited first and apart,
 // fixed or not, the most severe first, with the records that name it where it
 // has any, the catalog's data and attribution, and leaves them out of the list
@@ -1713,8 +1815,8 @@ func TestKernelStateText(t *testing.T) {
 }
 
 // The text states a kernel installed and not running on one line, its
-// vulnerabilities counted there, those known to be exploited among them, and
-// listed nowhere beneath; the running kernel's and the packages' are listed,
+// vulnerabilities counted there, those known to be exploited and those a
+// publisher states are among them, and listed nowhere beneath; the running kernel's and the packages' are listed,
 // under headings that count what they list. Every other view holds them all.
 func TestTextCountsAKernelNotRunning(t *testing.T) {
 	exploited := &kev.Entry{Added: "2026-11-20", Ransomware: "Unknown"}
@@ -1729,13 +1831,14 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 		},
 		Packages: []PackageMatches{
 			{Package: "linux", Installed: "7.0.0-43.43", System: true, Vulnerabilities: []Vulnerability{
-				fix("CVE-2026-21", exploited), fix("CVE-2026-27", nil), {ID: "CVE-2026-22", Status: StatusUnfixed, Severity: Severity{Level: LevelNone}},
+				fix("CVE-2026-21", exploited), fix("CVE-2026-27", nil), {ID: "CVE-2026-22", Status: StatusUnfixed, Severity: Severity{Level: LevelNone}, StatedExploitedBy: []string{"Microsoft"}},
 				{ID: "CVE-2026-23", Status: StatusTracked, Severity: Severity{Level: LevelNone}},
 				{ID: "CVE-2026-26", Status: StatusUnversioned, Severity: Severity{Level: LevelNone}},
 				{ID: "CVE-2026-28", Status: StatusNoVersion, Severity: Severity{Level: LevelNone}}}},
 			{Package: "linux", Installed: "7.0.0-44.44", System: true, Vulnerabilities: []Vulnerability{fix("CVE-2026-24", exploited)}},
 			{Package: "bash", Installed: "5.2-1", Vulnerabilities: []Vulnerability{fix("CVE-2026-25", nil)}},
 		}}
+	v.Packages[2].Vulnerabilities[0].StatedExploitedBy = []string{"Microsoft"}
 	v.count()
 	var b strings.Builder
 	if err := WriteText(&b, v); err != nil {
@@ -1743,9 +1846,12 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 	}
 	text := b.String()
 	for _, want := range []string{
-		"The system, linux 7.0.0-43.43, kernel installed, not running: 2 vulnerabilities with a fix available, 1 unfixed, 1 tracking bug open, 1 with no fixed version stated, 1 with no affected version stated, 1 known exploited\n",
+		"The system, linux 7.0.0-43.43, kernel installed, not running: 2 vulnerabilities with a fix available, 1 unfixed, 1 tracking bug open, 1 with no fixed version stated, 1 with no affected version stated, 1 known exploited, 1 stated as exploited by its publisher\n",
 		"The system, linux 7.0.0-44.44, kernel running: 1 vulnerability with a fix available, 0 unfixed\n",
 		"\n1 vulnerability known to be exploited, by kev",
+		"\n1 vulnerability stated as exploited by its publisher,",
+		"CVE-2026-25          bash 5.2-1, fixed in 9; named by R-CVE-2026-25\n",
+		"CVE-2026-25          bash 5.2-1, fixed in 9; stated by Microsoft\n",
 		"CVE-2026-24          linux 7.0.0-44.44, fixed in 9",
 		"CVE-2026-25          bash 5.2-1, fixed in 9",
 	} {
@@ -1758,8 +1864,8 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 			t.Errorf("the text lists %q of the kernel not running:\n%s", not, text)
 		}
 	}
-	if got := len(v.InOrder()); got != 8 || v.Counts.KnownExploited != 2 {
-		t.Errorf("the view holds %d vulnerabilities and counts %d known exploited, want all 8 and 2", got, v.Counts.KnownExploited)
+	if got := len(v.InOrder()); got != 8 || v.Counts.KnownExploited != 2 || v.Counts.StatedExploited != 2 {
+		t.Errorf("the view holds %d vulnerabilities and counts %d known exploited and %d stated, want all 8, 2, and 2", got, v.Counts.KnownExploited, v.Counts.StatedExploited)
 	}
 }
 

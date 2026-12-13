@@ -107,7 +107,8 @@ type pairKey struct {
 // pair is what every record naming one vulnerability and one unit said, its
 // fixed versions held by the terms each is published under, combined as the
 // source of its records states, each text its records state of the
-// vulnerability once, and the detail they state of it together.
+// vulnerability once, the detail they state of it together, and each
+// publisher that states it is exploited.
 type pair struct {
 	combining    vulnrecord.Combining
 	judgments    []judgment
@@ -116,6 +117,7 @@ type pair struct {
 	advisories   []Advisory
 	descriptions []Description
 	detail       vulnrecord.Detail
+	exploitedPer []string
 	severity     []vulnrecord.Score
 	ratings      []string
 	err          string
@@ -306,6 +308,9 @@ func (p *pair) note(of, id string, r vulnrecord.Record, a vulnrecord.Affected, j
 		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: placedBy(r.Scores, ratingOf(r)), References: r.References})
 		p.describe(of, id, r)
 		p.detail.Add(r.Detail)
+		if r.ExploitedPer != "" {
+			p.exploitedPer = appendNew(p.exploitedPer, r.ExploitedPer)
+		}
 	}
 	own := &p.advisories[slices.Index(p.records, r.ID)]
 	if own.Marked == "" {
@@ -753,7 +758,7 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 func (p *pair) found(id, status string) Vulnerability {
 	placed, others := severitiesOf(p.severity, p.ratings)
 	found := Vulnerability{ID: id, Status: status, Severity: placed, OtherSeverities: others, Scores: p.severity,
-		Descriptions: p.descriptions, Records: p.records, Advisories: shown(p.advisories)}
+		Descriptions: p.descriptions, Records: p.records, Advisories: shown(p.advisories), StatedExploitedBy: p.exploitedPer}
 	if !p.detail.Empty() {
 		found.Detail = &p.detail
 	}
