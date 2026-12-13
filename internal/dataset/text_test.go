@@ -225,3 +225,150 @@ func TestCheckScores(t *testing.T) {
 		}
 	}
 }
+
+// A weakness and an attack pattern are valid as MITRE numbers them, and in
+// no other form.
+func TestValidCWEAndCAPEC(t *testing.T) {
+	for id, want := range map[string]bool{"CWE-79": true, "CWE-1329": true, "CWE-": false, "CWE-79: XSS": false, "cwe-79": false, " CWE-79": false,
+		"CWE-1234567890": false, "CAPEC-1": false, "NVD-CWE-noinfo": false, "": false} {
+		if got := ValidCWE(id); got != want {
+			t.Errorf("ValidCWE(%q) is %t", id, got)
+		}
+	}
+	for id, want := range map[string]bool{"CAPEC-1": true, "CAPEC-540": true, "CAPEC-": false, "CWE-79": false, "CAPEC-1 ": false, "xCAPEC-1": false, "": false} {
+		if got := ValidCAPEC(id); got != want {
+			t.Errorf("ValidCAPEC(%q) is %t", id, got)
+		}
+	}
+}
+
+// Detail is kept as its dataset keeps it: every entry text with no space at
+// either end, a weakness and an attack pattern as MITRE numbers them, every
+// text prose that holds something, nothing twice, and each text read at one
+// of the dataset's pages where it keeps them with one and at none where it
+// does not.
+func TestCheckDetail(t *testing.T) {
+	const page = "https://pages.example/CVE-2026-1"
+	long := strings.Repeat("a", MaxText+1)
+	whole := vulnrecord.Detail{Files: []string{"a.c"}, Components: []string{"Windows Kernel"}, Routines: []string{"read"}, CWE: []string{"CWE-79", "CWE-80"},
+		CAPEC: []string{"CAPEC-1"}, Mitigations: []vulnrecord.Text{{Text: "Off by default."}}, Workarounds: []vulnrecord.Text{{Text: "Stop it.", Cut: true}},
+		Solutions: []vulnrecord.Text{{Text: "Update."}}}
+	if err := CheckDetail(whole); err != nil {
+		t.Errorf("detail read on its record's page: %v", err)
+	}
+	if err := CheckDetail(vulnrecord.Detail{}); err != nil {
+		t.Errorf("detail that states nothing: %v", err)
+	}
+	paged := vulnrecord.Detail{Mitigations: []vulnrecord.Text{{Text: "Off by default.", Address: page}}, Workarounds: []vulnrecord.Text{{Text: "Stop it.", Address: "https://other.example/1"}}}
+	if err := CheckDetail(paged, page, "https://other.example/1"); err != nil {
+		t.Errorf("detail read at its dataset's pages: %v", err)
+	}
+	text := func(t vulnrecord.Text) []vulnrecord.Text { return []vulnrecord.Text{t} }
+	for name, tt := range map[string]struct {
+		d     vulnrecord.Detail
+		pages []string
+		want  string
+	}{
+		"an empty file":             {vulnrecord.Detail{Files: []string{""}}, nil, `its file "" is not one Keep keeps`},
+		"a file with a space":       {vulnrecord.Detail{Files: []string{"a.c "}}, nil, `its file "a.c " is not one Keep keeps`},
+		"a component too long":      {vulnrecord.Detail{Components: []string{long}}, nil, "is not one Keep keeps"},
+		"a routine with a control":  {vulnrecord.Detail{Routines: []string{"a\x07b"}}, nil, `its routine "a?b" is not one Keep keeps`},
+		"a weakness named":          {vulnrecord.Detail{CWE: []string{"CWE-79: XSS"}}, nil, `its weakness "CWE-79: XSS" is not one Keep keeps`},
+		"an attack pattern unlike":  {vulnrecord.Detail{CAPEC: []string{"CWE-79"}}, nil, `its attack pattern "CWE-79" is not one Keep keeps`},
+		"a file twice":              {vulnrecord.Detail{Files: []string{"a.c", "b.c", "a.c"}}, nil, `its file "a.c" is kept twice`},
+		"a weakness twice":          {vulnrecord.Detail{CWE: []string{"CWE-79", "CWE-79"}}, nil, `its weakness "CWE-79" is kept twice`},
+		"a mitigation with none":    {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{})}, nil, "its mitigation holds no text"},
+		"a mitigation cut to none":  {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Cut: true})}, nil, "its mitigation is said to be cut and holds no text"},
+		"a mitigation too long":     {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: long})}, nil, "its mitigation is longer than 1024 bytes"},
+		"a mitigation twice":        {vulnrecord.Detail{Mitigations: []vulnrecord.Text{{Text: "Off."}, {Text: "Off."}}}, nil, "its mitigation is kept twice"},
+		"a workaround's control":    {vulnrecord.Detail{Workarounds: text(vulnrecord.Text{Text: "a\x1bb"})}, nil, "its workaround holds a control character"},
+		"a solution twice":          {vulnrecord.Detail{Solutions: []vulnrecord.Text{{Text: "Update."}, {Text: "Update."}}}, nil, "its solution is kept twice"},
+		"an address with no pages":  {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: "Off.", Address: page})}, nil, "its mitigation is said to be read somewhere but its record's page"},
+		"no address with pages":     {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: "Off."})}, []string{page}, `its mitigation is said to be read at "", which is not its page`},
+		"another address":           {vulnrecord.Detail{Workarounds: text(vulnrecord.Text{Text: "Stop.", Address: "https://evil.example"})}, []string{page}, `its workaround is said to be read at "https://evil.example", which is not its page`},
+		"a paged solution too long": {vulnrecord.Detail{Solutions: text(vulnrecord.Text{Text: long, Address: page})}, []string{page}, "its solution is longer than 1024 bytes"},
+	} {
+		if err := CheckDetail(tt.d, tt.pages...); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+}
+
+// The prose of markup is its text: elements dropped, entities read, white
+// space folded, words either side of a block apart and those either side of
+// an inline element as written, a link's address after its text where the
+// text is not the address and the address is of the web, and no script or
+// style sheet; markup that ends early or is no markup gives what it holds.
+func TestProseOf(t *testing.T) {
+	for name, tt := range map[string]struct{ markup, want string }{
+		"nothing":                  {"", ""},
+		"plain text":               {"Disable  the\n service.", "Disable the service."},
+		"paragraphs":               {"<p>First.</p><p>Second.</p>", "First. Second."},
+		"a paragraph's newline":    {"<p>First.</p>\n<p>Second.</p>\n", "First. Second."},
+		"a break":                  {"one<br>two<br/>three", "one two three"},
+		"a list":                   {"<p>Steps:</p><ul><li>Stop it</li><li>Disable it</li></ul>", "Steps: Stop it Disable it"},
+		"a nested list":            {"<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>", "a b c d"},
+		"a heading and a table":    {"<h3>Impact</h3><table><tr><td>one</td><td>two</td></tr></table>", "Impact one two"},
+		"inline elements":          {"<p><strong>Impact of workaround:</strong> none, for <em>most</em>.</p>", "Impact of workaround: none, for most."},
+		"an inline in a word":      {"un<strong>believ</strong>able", "unbelievable"},
+		"a command":                {"<p>Run <code>Stop-Service -Name Spooler -Force</code></p>", "Run Stop-Service -Name Spooler -Force"},
+		"entities":                 {"<p>A &amp; B &lt;tag&gt; &quot;q&quot; it&#39;s &nbsp;here</p>", "A & B <tag> \"q\" it's here"},
+		"an entity that is a tag":  {"&lt;script&gt;alert(1)&lt;/script&gt;", "<script>alert(1)</script>"},
+		"a link":                   {`<p>See <a href="https://support.example/help/1">this article</a>.</p>`, "See this article (https://support.example/help/1)."},
+		"a link that is its text":  {`<a href="https://support.example/help/1">https://support.example/help/1</a>`, "https://support.example/help/1"},
+		"a link's spaces":          {`<a href=" https://a.example/1 "> the  page </a> here`, "the page (https://a.example/1) here"},
+		"a link's text, spaced":    {`<a href="https://a.example/1"> https://a.example/1  </a>`, "https://a.example/1"},
+		"a link of spaces alone":   {`See <a href="https://a.example/1"> </a>now`, "See https://a.example/1now"},
+		"a link closed in itself":  {`<a href="https://a.example/1"/>the page</a>`, "the page (https://a.example/1)"},
+		"a link with no text":      {`See <a href="https://a.example/1"></a> now`, "See https://a.example/1 now"},
+		"a link with an element":   {`<a href="https://a.example/1"><strong>Read</strong> this</a>`, "Read this (https://a.example/1)"},
+		"an http link":             {`<a href="http://a.example/1">old</a>`, "old (http://a.example/1)"},
+		"a link of no web":         {`<a href="javascript:alert(1)">click</a> <a href="/help/1">here</a> <a href="mailto:a@b.example">mail</a> <a href="https://">x</a>`, "click here mail x"},
+		"a link with no address":   {`<a name="top">Top</a> <a>bare</a>`, "Top bare"},
+		"a link's other attribute": {`<a target="_blank" HREF="https://a.example/1" rel="x">page</a>`, "page (https://a.example/1)"},
+		"two links":                {`<a href="https://a.example/1">one</a> and <a href="https://a.example/2">two</a>`, "one (https://a.example/1) and two (https://a.example/2)"},
+		"a link not closed":        {`see <a href="https://a.example/1">the page`, "see the page (https://a.example/1)"},
+		"a link in a link":         {`<a href="https://a.example/1">one <a href="https://a.example/2">two</a>`, "one (https://a.example/1)two (https://a.example/2)"},
+		"a script":                 {"before<script>alert('x < y')</script>after", "beforeafter"},
+		"a style sheet":            {"<style>p { color: red }</style><p>text</p>", "text"},
+		"a comment":                {"one<!-- hidden -->two", "onetwo"},
+		"upper case":               {"<P>One</P><LI>Two</LI>", "One Two"},
+		"a tag not closed":         {"<p>One<p>Two", "One Two"},
+		"markup cut short":         {"<p>One</p><p>Tw", "One Tw"},
+		"a tag cut short":          {"<p>One</p><a href=\"https://a.exam", "One"},
+		"a lone less-than":         {"a < b and c > d", "a < b and c > d"},
+		"a control character":      {"<p>a\x07b</p>", "a\x07b"},
+		"an unknown element":       {"<custom-thing>kept</custom-thing>", "kept"},
+	} {
+		if got := ProseOf(tt.markup); got != tt.want {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+	for _, block := range []string{"p", "br", "div", "li", "ul", "ol", "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "hr", "table", "tr", "td", "th"} {
+		if got := ProseOf("one<" + block + ">two"); got != "one two" {
+			t.Errorf("words either side of a %s read %q", block, got)
+		}
+		if got := ProseOf("one</" + block + ">two"); got != "one two" {
+			t.Errorf("words either side of the end of a %s read %q", block, got)
+		}
+	}
+	for _, inline := range []string{"strong", "em", "b", "i", "code", "span", "a", "u"} {
+		if got := ProseOf("one<" + inline + ">two</" + inline + ">three"); got != "onetwothree" {
+			t.Errorf("words either side of a %s read %q", inline, got)
+		}
+	}
+}
+
+// What ProseOf gives of markup is kept as any prose is: cut at the last
+// word that fits, and not kept where it holds a character a terminal would
+// act on.
+func TestProseOfIsKeptAsProse(t *testing.T) {
+	var left Undescribed
+	long := "<p>" + strings.Repeat("word ", 300) + "</p>"
+	if kept, cut := left.Keep(ProseOf(long)); !cut || len(kept) > MaxText || !strings.HasSuffix(kept, "word") || left != 0 {
+		t.Errorf("long markup is kept as %d bytes, cut %t, counted %d", len(kept), cut, left)
+	}
+	if kept, cut := left.Keep(ProseOf("<p>a&#27;[31mb</p>")); kept != "" || cut || left != 1 {
+		t.Errorf("markup with an escape is kept as %q, cut %t, counted %d", kept, cut, left)
+	}
+}

@@ -9,7 +9,10 @@
 // the matcher.
 package vulnrecord
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type (
 	// Record is one record of vulnerabilities: its identifier, the
@@ -46,6 +49,17 @@ type (
 		// any other the record's.
 		Description Text
 		Described   map[string][]Text
+
+		// Detail is what the record's source states of each vulnerability
+		// the record names beyond what a match rests on, empty for a source
+		// that states none.
+		Detail Detail
+
+		// ExploitedPer is who states that the vulnerabilities the record
+		// names are exploited, as Microsoft states it of its own, and empty
+		// for a record whose source does not. It is the publisher's own
+		// statement, apart from any catalog of exploited vulnerabilities.
+		ExploitedPer string
 	}
 
 	// Text is what a source states of a vulnerability, or of the advisory
@@ -59,18 +73,21 @@ type (
 		Address string `json:"address,omitempty" yaml:"address,omitempty"`
 	}
 
-	// Detail is what a CVE's own record states of the vulnerability beyond
-	// what a match rests on: the files, components, and routines of the
-	// affected software it names, the weaknesses and attack patterns it
-	// classes it by, and the workarounds and solutions it gives. Each is
-	// empty where the record states none. Its keys are those a dataset
-	// keeps it with.
+	// Detail is what a source states of a vulnerability beyond what a match
+	// rests on: the files, components, and routines of the affected
+	// software it names, the weaknesses and attack patterns it classes it
+	// by, and the mitigations, workarounds, and solutions it gives. A
+	// mitigation is a state the software is in that lessens the
+	// vulnerability, and a workaround a change its user makes, as Microsoft
+	// tells them apart. Each is empty where the source states none. Its
+	// keys are those a dataset keeps it with.
 	Detail struct {
 		Files       []string `json:"files,omitempty" yaml:"files,omitempty"`
 		Components  []string `json:"components,omitempty" yaml:"components,omitempty"`
 		Routines    []string `json:"routines,omitempty" yaml:"routines,omitempty"`
 		CWE         []string `json:"cwe,omitempty" yaml:"cwe,omitempty"`
 		CAPEC       []string `json:"capec,omitempty" yaml:"capec,omitempty"`
+		Mitigations []Text   `json:"mitigations,omitempty" yaml:"mitigations,omitempty"`
 		Workarounds []Text   `json:"workarounds,omitempty" yaml:"workarounds,omitempty"`
 		Solutions   []Text   `json:"solutions,omitempty" yaml:"solutions,omitempty"`
 	}
@@ -144,7 +161,33 @@ type (
 
 // Empty reports whether d states nothing.
 func (d Detail) Empty() bool {
-	return len(d.Files)+len(d.Components)+len(d.Routines)+len(d.CWE)+len(d.CAPEC)+len(d.Workarounds)+len(d.Solutions) == 0
+	return len(d.Files)+len(d.Components)+len(d.Routines)+len(d.CWE)+len(d.CAPEC)+len(d.Mitigations)+len(d.Workarounds)+len(d.Solutions) == 0
+}
+
+// Add adds to d what other states that d does not hold, after what d holds,
+// so what two sources state of one vulnerability is held together, each
+// thing once. It shares nothing with other.
+func (d *Detail) Add(other Detail) {
+	d.Files = withNew(d.Files, other.Files)
+	d.Components = withNew(d.Components, other.Components)
+	d.Routines = withNew(d.Routines, other.Routines)
+	d.CWE = withNew(d.CWE, other.CWE)
+	d.CAPEC = withNew(d.CAPEC, other.CAPEC)
+	d.Mitigations = withNew(d.Mitigations, other.Mitigations)
+	d.Workarounds = withNew(d.Workarounds, other.Workarounds)
+	d.Solutions = withNew(d.Solutions, other.Solutions)
+}
+
+// withNew is held and then each of more it does not hold, in a list of its
+// own.
+func withNew[T comparable](held, more []T) []T {
+	out := slices.Clone(held)
+	for _, m := range more {
+		if !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // The types of a score that is a CVSS vector, as OSV names them. A v2.0

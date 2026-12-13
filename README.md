@@ -376,7 +376,11 @@ exploited now outranks its score, so those known to be exploited come first,
 whether fixed or not, then the rest. Every report and the results browser list
 vulnerabilities by one rule: known exploited first, then the most severe, then the
 highest EPSS score, one with no score after those with one, then a fix available
-ahead of the unfixed, then the identifier. With the
+ahead of the unfixed, then the identifier. A vulnerability a publisher of
+its own records states is exploited is shown as that publisher's statement, apart from the
+catalog's: the text report lists those under a heading of their own with who states each, the
+results browser shows who states it and filters by it, and neither the order nor the catalog's
+count takes it into account, so one that both name is in both. With the
 catalog not held, or not usable, the section says known exploitation was not read,
 why, and what to run.
 
@@ -426,13 +430,16 @@ beside its own with its `id` and `address`, as a VuXML entry refers to FreeBSD's
 security advisories, where it refers to any),
 `known_exploited` (`date_added`,
 `due_date`, `known_ransomware_use`) where the catalog lists them,
+`stated_exploited_by`, each publisher of its records that states it is exploited, which is
+that publisher's own statement and never the catalog's,
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, and `detail` (`files`, `components`,
-`routines`, `cwe`, `capec`, and `workarounds` and `solutions`, each with its
+`routines`, `cwe`, `capec`, and `mitigations`, `workarounds`, and `solutions`, each with its
 `text`, `cut` where the text was cut to be kept, and the `address` it is read
-whole at, each key only where something is stated) where a dataset read for
-detail, as the CVE list (`cve-list`), states any, beside `not_matched`, `counts` (with
-`known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
+whole at, each key only where something is stated) where its own records or a dataset read for
+detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, beside `not_matched`, `counts` (with
+`known_exploited`, the catalog's count, `stated_exploited`, the count of those a publisher states are
+exploited, where there are any, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
 beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not,
 `exploit_prediction_data`, the scores file read or why it was not, and `detail_data`, each dataset
@@ -1040,8 +1047,15 @@ CVE was released in (`system.esu_license.licensed`) and which need a license
 otherwise; after that phase, or where none follows, as on Windows 11 Home and Pro,
 its fix is not released for this edition. Where the support is not stated, fixes
 are not judged so, and the note says why. Microsoft states no license for the data;
-owatch keeps facts of each vulnerability and its title, which a report shows as the
-vulnerability's description, read at its page in the guide.
+owatch keeps facts of each vulnerability, its title, and what the guide's row of it
+states: each sentence Microsoft writes of what it is, the component it is in, the
+weaknesses it is classed by, its mitigations, its workarounds, and whether Microsoft
+states it is exploited. A report shows the title and each sentence as the
+vulnerability's description, read at its page in the guide and kept as Microsoft
+writes it, so a sentence that says Microsoft states no weakness for it is Microsoft's
+own; it shows each mitigation apart from each workaround, and names Microsoft as who
+states the exploitation, apart from the catalog's. The monthly CVRF documents give
+the title alone.
 
 When the guide's address answers that it is gone, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked

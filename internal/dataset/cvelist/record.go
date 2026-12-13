@@ -5,7 +5,6 @@ package cvelist
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -115,24 +114,25 @@ func (k *kept) state(c container) {
 	}
 	for _, p := range c.ProblemTypes {
 		for _, d := range p.Descriptions {
-			k.entry(&k.CWE, d.CWE, cwePattern)
+			k.entry(&k.CWE, d.CWE, dataset.ValidCWE)
 		}
 	}
 	for _, impact := range c.Impacts {
-		k.entry(&k.CAPEC, impact.CAPEC, capecPattern)
+		k.entry(&k.CAPEC, impact.CAPEC, dataset.ValidCAPEC)
 	}
 	k.texts(&k.Workarounds, c.Workarounds)
 	k.texts(&k.Solutions, c.Solutions)
 }
 
-// entry adds value to list, one of k's, where it is one the list keeps
-// and does not hold. One that states nothing is passed over, and one that
-// cannot be kept is counted.
-func (k *kept) entry(list *[]string, value string, pattern *regexp.Regexp) {
+// entry adds value to list, one of k's, where it is one the list keeps,
+// which valid judges where the list has a form of its own, and does not
+// hold. One that states nothing is passed over, and one that cannot be kept
+// is counted.
+func (k *kept) entry(list *[]string, value string, valid func(string) bool) {
 	value = strings.TrimSpace(value)
 	switch {
 	case value == "" || slices.Contains(*list, value):
-	case !entryKept(value, pattern):
+	case !dataset.KeepsEntry(value) || valid != nil && !valid(value):
 		k.LeftEntries++
 	default:
 		*list = append(*list, value)

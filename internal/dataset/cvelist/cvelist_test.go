@@ -201,6 +201,7 @@ func TestCheckRefuses(t *testing.T) {
 		"a workaround's address":    {[]string{head, with(`"workarounds":[{"text":"Stop it.","address":"https://example.com"}]`), end(1)}, "its workaround is said to be read somewhere but its record's page"},
 		"a workaround too long":     {[]string{head, with(`"workarounds":[{"text":"` + long + `"}]`), end(1)}, "its workaround is longer than 1024 bytes"},
 		"a workaround twice":        {[]string{head, with(`"workarounds":[{"text":"Stop it."},{"text":"Stop it."}]`), end(1)}, "its workaround is kept twice"},
+		"a mitigation":              {[]string{head, with(`"mitigations":[{"text":"Off by default."}]`), end(1)}, "it states a mitigation, which a record of the list states none of"},
 		"a solution with none":      {[]string{head, with(`"solutions":[{"text":""}]`), end(1)}, "its solution holds no text"},
 		"a solution with a control": {[]string{head, with(`"solutions":[{"text":"a\u0007b"}]`), end(1)}, "its solution holds a control character"},
 		"a solution twice":          {[]string{head, with(`"solutions":[{"text":"Update."},{"text":"Update."}]`), end(1)}, "its solution is kept twice"},

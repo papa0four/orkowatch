@@ -107,7 +107,8 @@ its own distribution's, and, where it runs Microsoft's WSL 2 kernel, the Linux
 kernel's own CVE records (osv-linux), 61 MiB, of which owatch keeps those that
 state versions, and, under the Windows Subsystem for Linux, the rows of
 Microsoft's Security Update Guide that name it (msrc-wsl), with the version of
-the WSL package or of Microsoft's WSL 2 kernel that fixes each, or, when the
+the WSL package or of Microsoft's WSL 2 kernel that fixes each and what
+Microsoft states of each, or, when the
 guide's address is gone, the CVEs the National Vulnerability Database lists
 of it, which name no fix of the kernel, and, in a container whose host's
 kernel Ubuntu built, Ubuntu's records of that kernel's one source package
@@ -122,7 +123,7 @@ which one asks about first; on FreeBSD the FreeBSD project's VuXML
 Microsoft's Security Update Guide (msrc-windows), or its monthly CVRF documents
 when the guide's address is gone, of which owatch keeps the vulnerabilities of
 each product the host's build, architecture, and installation type name, with
-the updates that fix each; on macOS Apple's security releases of it
+the updates that fix each and what Microsoft states of each; on macOS Apple's security releases of it
 (apple-macos), each advisory Apple's security releases page links to read as
 CSAF, or as its page where Apple publishes no CSAF of it, or, when that page
 answers that it is gone, the CVEs Apple assigned as the National
