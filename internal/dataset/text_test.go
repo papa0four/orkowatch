@@ -293,3 +293,82 @@ func TestCheckDetail(t *testing.T) {
 		}
 	}
 }
+
+// The prose of markup is its text: elements dropped, entities read, white
+// space folded, words either side of a block apart and those either side of
+// an inline element as written, a link's address after its text where the
+// text is not the address and the address is of the web, and no script or
+// style sheet; markup that ends early or is no markup gives what it holds.
+func TestProseOf(t *testing.T) {
+	for name, tt := range map[string]struct{ markup, want string }{
+		"nothing":                  {"", ""},
+		"plain text":               {"Disable  the\n service.", "Disable the service."},
+		"paragraphs":               {"<p>First.</p><p>Second.</p>", "First. Second."},
+		"a paragraph's newline":    {"<p>First.</p>\n<p>Second.</p>\n", "First. Second."},
+		"a break":                  {"one<br>two<br/>three", "one two three"},
+		"a list":                   {"<p>Steps:</p><ul><li>Stop it</li><li>Disable it</li></ul>", "Steps: Stop it Disable it"},
+		"a nested list":            {"<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>", "a b c d"},
+		"a heading and a table":    {"<h3>Impact</h3><table><tr><td>one</td><td>two</td></tr></table>", "Impact one two"},
+		"inline elements":          {"<p><strong>Impact of workaround:</strong> none, for <em>most</em>.</p>", "Impact of workaround: none, for most."},
+		"an inline in a word":      {"un<strong>believ</strong>able", "unbelievable"},
+		"a command":                {"<p>Run <code>Stop-Service -Name Spooler -Force</code></p>", "Run Stop-Service -Name Spooler -Force"},
+		"entities":                 {"<p>A &amp; B &lt;tag&gt; &quot;q&quot; it&#39;s &nbsp;here</p>", "A & B <tag> \"q\" it's here"},
+		"an entity that is a tag":  {"&lt;script&gt;alert(1)&lt;/script&gt;", "<script>alert(1)</script>"},
+		"a link":                   {`<p>See <a href="https://support.example/help/1">this article</a>.</p>`, "See this article (https://support.example/help/1)."},
+		"a link that is its text":  {`<a href="https://support.example/help/1">https://support.example/help/1</a>`, "https://support.example/help/1"},
+		"a link's spaces":          {`<a href=" https://a.example/1 "> the  page </a> here`, "the page (https://a.example/1) here"},
+		"a link's text, spaced":    {`<a href="https://a.example/1"> https://a.example/1  </a>`, "https://a.example/1"},
+		"a link of spaces alone":   {`See <a href="https://a.example/1"> </a>now`, "See https://a.example/1now"},
+		"a link closed in itself":  {`<a href="https://a.example/1"/>the page</a>`, "the page (https://a.example/1)"},
+		"a link with no text":      {`See <a href="https://a.example/1"></a> now`, "See https://a.example/1 now"},
+		"a link with an element":   {`<a href="https://a.example/1"><strong>Read</strong> this</a>`, "Read this (https://a.example/1)"},
+		"an http link":             {`<a href="http://a.example/1">old</a>`, "old (http://a.example/1)"},
+		"a link of no web":         {`<a href="javascript:alert(1)">click</a> <a href="/help/1">here</a> <a href="mailto:a@b.example">mail</a> <a href="https://">x</a>`, "click here mail x"},
+		"a link with no address":   {`<a name="top">Top</a> <a>bare</a>`, "Top bare"},
+		"a link's other attribute": {`<a target="_blank" HREF="https://a.example/1" rel="x">page</a>`, "page (https://a.example/1)"},
+		"two links":                {`<a href="https://a.example/1">one</a> and <a href="https://a.example/2">two</a>`, "one (https://a.example/1) and two (https://a.example/2)"},
+		"a link not closed":        {`see <a href="https://a.example/1">the page`, "see the page (https://a.example/1)"},
+		"a link in a link":         {`<a href="https://a.example/1">one <a href="https://a.example/2">two</a>`, "one (https://a.example/1)two (https://a.example/2)"},
+		"a script":                 {"before<script>alert('x < y')</script>after", "beforeafter"},
+		"a style sheet":            {"<style>p { color: red }</style><p>text</p>", "text"},
+		"a comment":                {"one<!-- hidden -->two", "onetwo"},
+		"upper case":               {"<P>One</P><LI>Two</LI>", "One Two"},
+		"a tag not closed":         {"<p>One<p>Two", "One Two"},
+		"markup cut short":         {"<p>One</p><p>Tw", "One Tw"},
+		"a tag cut short":          {"<p>One</p><a href=\"https://a.exam", "One"},
+		"a lone less-than":         {"a < b and c > d", "a < b and c > d"},
+		"a control character":      {"<p>a\x07b</p>", "a\x07b"},
+		"an unknown element":       {"<custom-thing>kept</custom-thing>", "kept"},
+	} {
+		if got := ProseOf(tt.markup); got != tt.want {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+	for _, block := range []string{"p", "br", "div", "li", "ul", "ol", "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "hr", "table", "tr", "td", "th"} {
+		if got := ProseOf("one<" + block + ">two"); got != "one two" {
+			t.Errorf("words either side of a %s read %q", block, got)
+		}
+		if got := ProseOf("one</" + block + ">two"); got != "one two" {
+			t.Errorf("words either side of the end of a %s read %q", block, got)
+		}
+	}
+	for _, inline := range []string{"strong", "em", "b", "i", "code", "span", "a", "u"} {
+		if got := ProseOf("one<" + inline + ">two</" + inline + ">three"); got != "onetwothree" {
+			t.Errorf("words either side of a %s read %q", inline, got)
+		}
+	}
+}
+
+// What ProseOf gives of markup is kept as any prose is: cut at the last
+// word that fits, and not kept where it holds a character a terminal would
+// act on.
+func TestProseOfIsKeptAsProse(t *testing.T) {
+	var left Undescribed
+	long := "<p>" + strings.Repeat("word ", 300) + "</p>"
+	if kept, cut := left.Keep(ProseOf(long)); !cut || len(kept) > MaxText || !strings.HasSuffix(kept, "word") || left != 0 {
+		t.Errorf("long markup is kept as %d bytes, cut %t, counted %d", len(kept), cut, left)
+	}
+	if kept, cut := left.Keep(ProseOf("<p>a&#27;[31mb</p>")); kept != "" || cut || left != 1 {
+		t.Errorf("markup with an escape is kept as %q, cut %t, counted %d", kept, cut, left)
+	}
+}

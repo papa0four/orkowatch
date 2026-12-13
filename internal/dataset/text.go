@@ -4,11 +4,15 @@ package dataset
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
@@ -81,6 +85,88 @@ func (u Undescribed) Note() string {
 		return "1 record is kept without its description, which holds a character a terminal would act on"
 	}
 	return fmt.Sprintf("%d records are kept without their descriptions, each of which holds a character a terminal would act on", int(u))
+}
+
+// blocks are the elements that end a run of words, so the words either side
+// of one are never read as one word.
+var blocks = map[atom.Atom]bool{
+	atom.P: true, atom.Br: true, atom.Div: true, atom.Li: true, atom.Ul: true, atom.Ol: true, atom.Dl: true, atom.Dt: true, atom.Dd: true,
+	atom.H1: true, atom.H2: true, atom.H3: true, atom.H4: true, atom.H5: true, atom.H6: true, atom.Pre: true, atom.Blockquote: true, atom.Hr: true,
+	atom.Table: true, atom.Tr: true, atom.Td: true, atom.Th: true,
+}
+
+// unread are the elements whose contents are no text of the page.
+var unread = map[atom.Atom]bool{atom.Script: true, atom.Style: true}
+
+// ProseOf is the text of markup, a fragment of HTML a source writes prose
+// in, as Microsoft writes a mitigation: its elements dropped, its entities
+// read, each run of white space one space, and a space where a block ends.
+// A link is its text and then its address in parentheses, where its text is
+// not that address and the address is one of the web, so prose that says
+// where to read more still says where; a script's and a style sheet's
+// contents are left out. Markup that ends early gives what was read. What
+// it gives is still its source's text, for Undescribed.Keep to judge.
+func ProseOf(markup string) string {
+	var prose strings.Builder
+	link, linked, skipping := "", 0, false
+	endLink := func() {
+		text := strings.Join(strings.Fields(prose.String()[linked:]), " ")
+		switch {
+		case link == "" || text == link:
+		case text == "":
+			prose.WriteString(link)
+		default:
+			prose.WriteString(" (" + link + ")")
+		}
+		link = ""
+	}
+	for z := html.NewTokenizer(strings.NewReader(markup)); ; {
+		kind := z.Next()
+		if kind == html.ErrorToken {
+			endLink()
+			return strings.Join(strings.Fields(prose.String()), " ")
+		}
+		if kind == html.TextToken {
+			if !skipping {
+				prose.Write(z.Text())
+			}
+			continue
+		}
+		if kind != html.StartTagToken && kind != html.EndTagToken && kind != html.SelfClosingTagToken {
+			continue
+		}
+		name, attributes := z.TagName()
+		element := atom.Lookup(name)
+		switch {
+		case unread[element]:
+			skipping = kind == html.StartTagToken
+		case blocks[element]:
+			prose.WriteByte(' ')
+		case element == atom.A:
+			endLink()
+			if kind != html.EndTagToken {
+				link, linked = webAddress(z, attributes), prose.Len()
+			}
+		}
+	}
+}
+
+// webAddress is the address the link z has just read the name of leads to,
+// or none where it has none or it is no address of the web.
+func webAddress(z *html.Tokenizer, attributes bool) string {
+	for attributes {
+		var key, value []byte
+		key, value, attributes = z.TagAttr()
+		if string(key) != "href" {
+			continue
+		}
+		address := strings.TrimSpace(string(value))
+		if u, err := url.Parse(address); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+			return address
+		}
+		return ""
+	}
+	return ""
 }
 
 // abridged is text with each run of white space one space and none at either
