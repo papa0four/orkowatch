@@ -118,9 +118,10 @@ type unitKey struct {
 
 // withMatch is fields with what vulns found in a unit at version, noun naming
 // it: how many vulnerabilities and the worst severity, which record's subtitle
-// also states after the version, and each of them; or that none was found,
-// which does not say it has none. It puts record under the filter's options
-// the unit falls under.
+// also states after the version, and each of them as a reference to its
+// record of the Vulnerabilities tab; or that none was found, which does not
+// say it has none. It puts record under the filter's options the unit falls
+// under.
 func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, found vulnmatch.PackageMatches, affected bool, vulns vulnmatch.View, noun string) []tui.SummaryLine {
 	record.Filters = [][]string{matchedOptions(found, affected)}
 	if !affected {
@@ -128,8 +129,8 @@ func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, fou
 	}
 	summary := packageSummary(found)
 	record.Subtitle = append(tui.Plain(safeLines(version+"  ")), summary...)
-	fields = append(append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()}), matchedAsFields(found)...)
-	return append(fields, tui.SummaryLine{Label: "matched against " + matchedAgainst(vulns), Value: safeLines(vulnerabilityLines(found))})
+	record.References = []tui.ReferenceGroup{{Label: "matched against " + matchedAgainst(vulns), References: vulnerabilityReferences(found)}}
+	return append(append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()}), matchedAsFields(found)...)
 }
 
 // packageMatch is fields with what vulns found in the unit pkg is part of,
@@ -205,32 +206,4 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 		summary = append(summary, tui.Span{Text: "; worst "}, tui.Span{Text: safeLines(worst.Word()), Tone: tone.ForSeverity(worst.Level)})
 	}
 	return summary
-}
-
-// vulnerabilityLines lists a package's vulnerabilities, one a line, in the
-// match's order: those with a fix first, then by severity, each with the
-// records that name it.
-func vulnerabilityLines(found vulnmatch.PackageMatches) string {
-	lines := make([]string, 0, len(found.Vulnerabilities))
-	for _, v := range found.Vulnerabilities {
-		line := v.ID + "  " + v.Status
-		if v.Fixed != "" {
-			line = v.ID + "  " + v.FixText()
-		}
-		if word := v.Severity.Word(); word != "" {
-			line += "  " + word
-		}
-		if len(v.Records) > 0 {
-			line += "  " + strings.Join(v.Records, ", ")
-		}
-		if marks := v.Marks(); len(marks) > 0 {
-			named := make([]string, len(marks))
-			for i, mark := range marks {
-				named[i] = mark.String()
-			}
-			line += "  marked " + strings.Join(named, ", ")
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n")
 }

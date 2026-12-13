@@ -581,11 +581,11 @@ and a source with none reads n/a there; the summary belongs to findings. The
 browser has a source for each
 part of the run: Findings lists each finding with its severity and shows the selected one in
 full with what triggered it (the rule that failed, what it found, the severity the registry
-gives it, the techniques it is mapped to) and its evidence; System shows the host's fingerprint; Software lists the
+gives it, the techniques it is mapped to) and its evidence; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
 installed packages and can be searched, and when the software was matched each
 package's row gives how many of its CVEs have a fix available, a fix that needs
 a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
-not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them, and its
+not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them with their weaknesses (CWE) where the detail data states them, each line a reference that enter opens in Vulnerabilities, and its
 filter chooses all, the affected packages, or those with a fix available;
 Vulnerabilities, when the software was
 matched, lists each CVE of each affected package in that order, those known to be
@@ -649,7 +649,9 @@ full report under `t` are plain text, for the tools that read them.
 | `tab`, `shift+tab` | Move between the left, list and detail panes |
 | up/down, pgup/pgdn, home/end | Move through the focused pane |
 | left/right | Pan the detail pane or the full report sideways |
-| `enter` | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane |
+| `enter` | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record of another source, open that source on the record, with any filter or kept search there that would hide it set to show it |
+| up/down in a detail with references | Go to the next reference, shown reversed, or scroll a line where the next is not yet near; a reference scrolled out of view gives the cursor to the nearest one in view |
+| `backspace` | Go back to the record a reference was followed from, on that reference; each `backspace` goes back one more |
 | `esc` | In the list, clear a kept search, or with none kept go back to the left pane, to the filter last applied; in the detail pane, go back to the list |
 | `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
 | `a` | On Findings, show every evaluated rule, not only findings and rules that could not be evaluated; on Software, switch between every package and the affected ones |

@@ -265,9 +265,9 @@ func moduleNote(modules []ModuleNote, name string) (string, bool) {
 // system is installed as, which lists each after their count.
 const basePackagesField = "base system packages"
 
-// systemTab is the host's fingerprint as one record, shown whole, with where
-// to find what the match vulns found in the system when it found anything
-// there. The tab states no finding of its own.
+// systemTab is the host's fingerprint as one record, shown whole, with what
+// the match vulns found in each unit of the system, each vulnerability a
+// reference to its record of the Vulnerabilities tab.
 func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	fields := []tui.SummaryLine{{Label: "os", Value: safeLines(system.OS)}}
 	add := func(label, value string) {
@@ -323,14 +323,28 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	for _, l := range system.Support.Lines("release", "release support", "vendor's lifecycle page") {
 		add(l.Label, l.Value)
 	}
-	if vulns != nil {
-		add("vulnerabilities", vulns.SystemPointer())
-	}
 	return tui.Tab{ID: tui.TabSystem, Name: "System", Records: []tui.Record{{
-		Title:    safeLines(system.Hostname),
-		Subtitle: tui.Plain(safeLines(system.OS + " " + system.PlatformVersion)),
-		Fields:   fields,
+		Title:      safeLines(system.Hostname),
+		Subtitle:   tui.Plain(safeLines(system.OS + " " + system.PlatformVersion)),
+		Fields:     fields,
+		References: systemReferences(vulns),
 	}}}
+}
+
+// systemReferences are the vulnerabilities vulns found in the host's
+// system, a group for each unit it found any in, and none when no match was
+// made or it found none there.
+func systemReferences(vulns *vulnmatch.View) []tui.ReferenceGroup {
+	if vulns == nil {
+		return nil
+	}
+	var groups []tui.ReferenceGroup
+	for _, unit := range vulns.Packages {
+		if unit.System && len(unit.Vulnerabilities) > 0 {
+			groups = append(groups, tui.ReferenceGroup{Label: safeLines("vulnerabilities of " + unit.Package + " " + unit.Installed), References: vulnerabilityReferences(unit)})
+		}
+	}
+	return groups
 }
 
 // datasetsTab is what the run did with the operator's datasets, when it did

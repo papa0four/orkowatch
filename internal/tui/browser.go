@@ -214,11 +214,13 @@ type (
 
 		// tabs lists the views on offer and active is the one showing. panes
 		// is parallel to tabs, nil for findings; queries holds each tab's
-		// search while another tab is showing.
+		// search while another tab is showing. trail is the places references
+		// were followed from, the last followed last.
 		tabs    []tabDef
 		active  int
 		panes   []*recordPane
 		queries []string
+		trail   []place
 
 		// refreshing is the refresh r asked for, and leave the text a
 		// refresh that cannot be made here closed the browser with.
@@ -228,9 +230,13 @@ type (
 )
 
 // Browse opens the results browser on report and returns when the operator
-// leaves it. A refresh that cannot be made here closes it with a Leave, whose
-// text is for the caller to print.
+// leaves it. A report with a reference that leads nowhere is not opened. A
+// refresh that cannot be made here closes it with a Leave, whose text is for
+// the caller to print.
 func Browse(report Report) error {
+	if err := report.Check(); err != nil {
+		return err
+	}
 	final, err := tea.NewProgram(newBrowser(report)).Run()
 	if errors.Is(err, tea.ErrInterrupted) {
 		return nil
@@ -348,7 +354,18 @@ func (b browser) Init() tea.Cmd {
 	return nil
 }
 
+// Update takes a message and then, in this one place, shows the active
+// tab's reference cursor or not by where the keyboard now is, so no way of
+// moving the keyboard leaves it shown in a pane that has lost it.
 func (b browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m, cmd := b.update(msg)
+	if next, ok := m.(browser); ok {
+		next.keyReferences()
+	}
+	return m, cmd
+}
+
+func (b browser) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m, cmd, ok := b.onRefreshMsg(msg); ok {
 		return m, cmd
 	}
@@ -396,6 +413,9 @@ func (b browser) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// The cursor is where it was left, on the filter last applied.
 		b.focus = focusFilters
 		b.keepCursorVisible()
+		return b, nil
+	case key == backKey:
+		b.back()
 		return b, nil
 	}
 
@@ -620,10 +640,10 @@ func (b *browser) onFilterKey(key string) {
 
 // moveSidebar moves the left pane's cursor by options, stopping at the first
 // source and the last option. The cursor stops on no heading and no line of
-// the summary, so a step of one goes to an option only when it is on the next
-// line, in view, or the next line to come into view; otherwise, and with no
-// option left to go to, the pane scrolls by a line instead, and every line
-// comes into view on the way. A longer move goes where it is sent.
+// the summary, so a step of one goes to an option only when stepReaches says
+// it does; otherwise, and with no option left to go to, the pane scrolls by a
+// line instead, and every line comes into view on the way. A longer move goes
+// where it is sent.
 func (b *browser) moveSidebar(by int) {
 	last := len(b.tabs) - 1
 	for _, g := range b.filterGroups() {
@@ -635,13 +655,22 @@ func (b *browser) moveSidebar(by int) {
 		moved.filterCursor = to
 		_, line := moved.sidebarLines()
 		first, end := b.sidebarSpan(b.sideTop, len(lines))
-		if by < -1 || by > 1 || line == from+by || (line >= first-1 && line <= end) {
+		if by < -1 || by > 1 || stepReaches(from, line, by, first, end) {
 			b.filterCursor = to
 			b.keepCursorVisible()
 			return
 		}
 	}
 	b.sideTop = min(max(b.sideTop+by, 0), max(len(lines)-b.bodyHeight(), 0))
+}
+
+// stepReaches reports whether a step of by, one line up or down, takes a
+// cursor on line from to its next stop on line to, in a pane showing lines
+// first up to end: the stop is on the very next line, in view, or the next
+// line to come into view. A stop further off has lines before it the cursor
+// cannot stop on, which a step shows by scrolling to them instead.
+func stepReaches(from, to, by, first, end int) bool {
+	return to == from+by || (to >= first-1 && to <= end)
 }
 
 // onListKey moves the selection through the visible items.
@@ -1022,12 +1051,17 @@ func (b browser) help() []hint {
 	if len(b.tabs) > 1 {
 		tabs = []hint{keyHint("prev/next source", "[ ]")}
 	}
+	// A reference followed leaves a place to go back to.
+	var back []hint
+	if len(b.trail) > 0 {
+		back = []hint{keyHint("back", backKey)}
+	}
 	// common lists the hints of a pane in the order they are dropped from the end
 	// when the window is narrow: movement first and kept longest, then clearing a
 	// kept search, the way to the full report, the sources and the panes, and
 	// last the toggles that only the findings have, then search.
 	common := func(before []hint, toggles ...hint) []hint {
-		out := before
+		out := append(before, back...)
 		if b.clearsSearch() {
 			out = append(out, keyHint("clear search", "esc"))
 		}
@@ -1050,9 +1084,17 @@ func (b browser) help() []hint {
 
 	pn := b.activePane()
 	// From the list, esc goes back to the left pane once no search is kept.
-	var back []hint
+	var left []hint
 	if b.escToFilters() {
-		back = []hint{keyHint("left pane", "esc")}
+		left = []hint{keyHint("left pane", "esc")}
+	}
+	// In a detail with the cursor on a reference, enter opens what it leads
+	// to.
+	detail := []hint{scroll, pan}
+	if pn != nil {
+		if _, selected := pn.selected(); selected {
+			detail = append(detail, keyHint("open", "enter"))
+		}
 	}
 	switch {
 	case b.showText && len(b.tabs) == 0:
@@ -1066,19 +1108,19 @@ func (b browser) help() []hint {
 	case b.focus == focusFilters && pn != nil:
 		return common([]hint{keyHint("move", "up/down"), keyHint("open source", "enter")})
 	case pn != nil && pn.listless():
-		return append([]hint{scroll, pan}, append(tabs, report, quit)...)
+		return append(append(detail, back...), append(tabs, report, quit)...)
 	case pn != nil && b.focus == focusDetail:
-		return common([]hint{scroll, pan, keyHint("list", "esc")})
+		return common(append(detail, keyHint("list", "esc")))
 	case pn != nil && pn.tab.Switch.Key != "":
-		return common(append([]hint{move, keyHint("detail", "enter")}, back...), keyHint(pn.tab.Switch.Hint, pn.tab.Switch.Key))
+		return common(append([]hint{move, keyHint("detail", "enter")}, left...), keyHint(pn.tab.Switch.Hint, pn.tab.Switch.Key))
 	case pn != nil:
-		return common(append([]hint{move, keyHint("detail", "enter")}, back...))
+		return common(append([]hint{move, keyHint("detail", "enter")}, left...))
 	case b.focus == focusFilters:
 		return common([]hint{keyHint("move", "up/down"), keyHint("apply", "enter")}, findings...)
 	case b.focus == focusDetail:
 		return common([]hint{scroll, pan, keyHint("list", "esc")}, findings...)
 	default:
-		return common(append([]hint{move, keyHint("detail", "enter")}, back...), findings...)
+		return common(append([]hint{move, keyHint("detail", "enter")}, left...), findings...)
 	}
 }
 

@@ -108,13 +108,41 @@ type (
 	// the record falls under, in the tab's order. Band is the part of the
 	// list the record is in, which the list heads with the band's name where
 	// it changes, so a tab gives the records of one band together; a tab
-	// whose records have none has no headings.
+	// whose records have none has no headings. Key names the record within
+	// its tab for the references that lead to it, and is empty for a record
+	// none does. References are the records of other tabs this one leads to,
+	// shown after the fields.
 	Record struct {
-		Title    string
-		Subtitle Line
-		Fields   []SummaryLine
-		Filters  [][]string
-		Band     string
+		Title      string
+		Subtitle   Line
+		Fields     []SummaryLine
+		Filters    [][]string
+		Band       string
+		Key        string
+		References []ReferenceGroup
+	}
+
+	// ReferenceGroup is references under one label, shown as a field is: the
+	// label, then each reference on a line of its own.
+	ReferenceGroup struct {
+		Label      string
+		References []Reference
+	}
+
+	// Reference leads from a record to the record of Tab whose key is Key.
+	// Text is the line it is shown as. It names its target by identifier
+	// alone, so any tab's records lead to any other's.
+	Reference struct {
+		Text string
+		Tab  string
+		Key  string
+	}
+
+	// referenceSpan is a reference of the detail shown and the lines it is
+	// drawn on, from first up to end.
+	referenceSpan struct {
+		Reference
+		first, end int
 	}
 
 	// Line is text in runs, each drawn in its tone, so only the words that
@@ -150,18 +178,31 @@ type (
 	// Tea model goes through. groups are the tab's filters as the left pane
 	// walks them. lines are the visible records with the headings of their
 	// bands, and lineOf the line of each visible record; listTop counts
-	// lines, and cursor visible records.
+	// lines, and cursor visible records. keys is the record each key names.
+	// shown is the record the detail holds, drawn at width as drawn, and
+	// spans where its references are in it, so the detail is drawn again only
+	// for another record or another width. reference is the span the detail's
+	// cursor is on, or -1; keyed is whether the detail has the keyboard, which
+	// is when the cursor is shown; and marked the span drawn as the cursor's,
+	// or -1.
 	recordPane struct {
-		tab     Tab
-		index   []string
-		groups  []*filterGroup
-		visible []int
-		lines   []listLine
-		lineOf  []int
-		cursor  int
-		listTop int
-		shown   int
-		detail  viewport.Model
+		tab       Tab
+		index     []string
+		keys      map[string]int
+		groups    []*filterGroup
+		visible   []int
+		lines     []listLine
+		lineOf    []int
+		cursor    int
+		listTop   int
+		shown     int
+		width     int
+		drawn     []string
+		spans     []referenceSpan
+		reference int
+		keyed     bool
+		marked    int
+		detail    viewport.Model
 	}
 
 	// filterGroup is a group of filter options as the left pane draws and
@@ -257,17 +298,16 @@ func buildPanes(report Report, tabs []tabDef) []*recordPane {
 }
 
 func newRecordPane(tab Tab) *recordPane {
-	p := &recordPane{tab: tab, shown: -1, detail: viewport.New()}
+	p := &recordPane{tab: tab, shown: -1, reference: -1, marked: -1, detail: viewport.New()}
 	p.detail.KeyMap = detailKeys
 	p.detail.SetHorizontalStep(sideScroll)
 	p.index = make([]string, len(tab.Records))
+	p.keys = make(map[string]int)
 	for i, r := range tab.Records {
-		var text strings.Builder
-		text.WriteString(r.Title + "\n" + r.Subtitle.String())
-		for _, f := range r.Fields {
-			text.WriteString("\n" + f.Label + " " + f.Value)
+		p.index[i] = r.searched()
+		if r.Key != "" {
+			p.keys[r.Key] = i
 		}
-		p.index[i] = strings.ToLower(text.String())
 	}
 	for at, f := range tab.Filters {
 		g := &filterGroup{name: f.Name, options: f.Options, labels: f.Options, counts: make([]int, len(f.Options)), spares: f.Spares, tones: f.Tones}
@@ -282,6 +322,23 @@ func newRecordPane(tab Tab) *recordPane {
 		p.groups = append(p.groups, g)
 	}
 	return p
+}
+
+// searched is the text a search looks in for the record, in lower case: its
+// title, its subtitle, its fields, and its references under their labels.
+func (r Record) searched() string {
+	var text strings.Builder
+	text.WriteString(r.Title + "\n" + r.Subtitle.String())
+	for _, f := range r.Fields {
+		text.WriteString("\n" + f.Label + " " + f.Value)
+	}
+	for _, g := range r.References {
+		text.WriteString("\n" + g.Label)
+		for _, ref := range g.References {
+			text.WriteString("\n" + ref.Text)
+		}
+	}
+	return strings.ToLower(text.String())
 }
 
 // admits reports whether record i falls under the option chosen in each of
@@ -336,7 +393,8 @@ func (p *recordPane) refilter(needle string) {
 
 // show keeps the selection inside the list's rows, with the heading of its
 // band when it is the band's first, and loads it into the detail pane, which
-// keeps its place when the same record is redrawn.
+// keeps its place when the same record is drawn at another width and is left
+// as it is when nothing of it changed.
 func (p *recordPane) show(rows, width int) {
 	if len(p.visible) > 0 {
 		line := p.lineOf[p.cursor]
@@ -352,7 +410,7 @@ func (p *recordPane) show(rows, width int) {
 	}
 
 	if len(p.visible) == 0 {
-		p.shown = -1
+		p.shown, p.drawn, p.spans, p.reference, p.marked = -1, nil, nil, -1, -1
 		message := p.tab.Note
 		if message == "" {
 			message = "nothing matches the search"
@@ -361,13 +419,19 @@ func (p *recordPane) show(rows, width int) {
 		return
 	}
 	index := p.visible[p.cursor]
+	if index == p.shown && width == p.width {
+		return
+	}
 	var offset int
 	if index == p.shown {
 		offset = p.detail.YOffset()
+	} else {
+		p.reference = -1
 	}
-	p.detail.SetContent(recordText(p.tab.Records[index], width))
+	p.drawn, p.spans = recordLines(p.tab.Records[index], width)
+	p.detail.SetContentLines(slices.Clone(p.drawn))
 	p.detail.SetYOffset(offset)
-	p.shown = index
+	p.shown, p.width, p.marked = index, width, -1
 }
 
 // switchFilter moves the filter the tab's switch names between its two
@@ -502,19 +566,33 @@ func detailWrap(width int) lipgloss.Style {
 	return lipgloss.NewStyle().Width(max(width-1, minWidth))
 }
 
-// recordText renders one record for the detail pane: its title, its
-// subtitle, and each field under its label.
-func recordText(r Record, width int) string {
+// recordLines renders one record for the detail pane as its lines: its
+// title, its subtitle, each field under its label, and each group of
+// references under its label, a reference to a line or as many as it wraps
+// to. spans says which lines each reference is drawn on.
+func recordLines(r Record, width int) (lines []string, spans []referenceSpan) {
 	wrap := detailWrap(width)
-	var out strings.Builder
-	out.WriteString(styleText.Bold(true).Render(wrap.Render(r.Title)) + "\n")
+	add := func(text string) { lines = append(lines, strings.Split(text, "\n")...) }
+	add(styleText.Bold(true).Render(wrap.Render(r.Title)))
 	if len(r.Subtitle) > 0 {
-		out.WriteString(wrap.Render(r.Subtitle.render(styleMuted)) + "\n")
+		add(wrap.Render(r.Subtitle.render(styleMuted)))
 	}
 	for _, f := range r.Fields {
-		out.WriteString("\n" + styleMuted.Render(f.Label) + "\n" + wrap.Render(f.Tone.Render(f.Value)) + "\n")
+		lines = append(lines, "")
+		add(styleMuted.Render(f.Label))
+		add(wrap.Render(f.Tone.Render(f.Value)))
 	}
-	return out.String()
+	for _, g := range r.References {
+		lines = append(lines, "")
+		add(styleMuted.Render(g.Label))
+		for _, ref := range g.References {
+			first := len(lines)
+			add(wrap.Render(ref.Text))
+			spans = append(spans, referenceSpan{Reference: ref, first: first, end: len(lines)})
+		}
+	}
+	// The line under the last keeps the detail's end clear of the pane's.
+	return append(lines, ""), spans
 }
 
 // layout sizes the pane's detail to the browser's main pane: the whole body
@@ -635,15 +713,16 @@ func (b browser) onRecordKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		b.onFilterKey(k)
 		return b, nil
 	}
-	if p.listless() {
-		return b, scroll(&p.detail, msg)
-	}
-	if b.focus == focusDetail {
-		if k == "esc" {
+	if p.listless() || b.focus == focusDetail {
+		switch ref, selected := p.selected(); {
+		case k == "esc":
 			b.focus = focusList
 			return b, nil
+		case k == "enter" && selected:
+			b.follow(ref)
+			return b, nil
 		}
-		return b, scroll(&p.detail, msg)
+		return b, p.onDetailKey(msg)
 	}
 	if p.switchFilter(k) {
 		b.refilter()
