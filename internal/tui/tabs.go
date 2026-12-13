@@ -179,23 +179,30 @@ type (
 	// walks them. lines are the visible records with the headings of their
 	// bands, and lineOf the line of each visible record; listTop counts
 	// lines, and cursor visible records. keys is the record each key names.
-	// shown is the record the detail holds, drawn at width, and spans where
-	// its references are in it, so the detail is drawn again only for another
-	// record or another width.
+	// shown is the record the detail holds, drawn at width as drawn, and
+	// spans where its references are in it, so the detail is drawn again only
+	// for another record or another width. reference is the span the detail's
+	// cursor is on, or -1; keyed is whether the detail has the keyboard, which
+	// is when the cursor is shown; and marked the span drawn as the cursor's,
+	// or -1.
 	recordPane struct {
-		tab     Tab
-		index   []string
-		keys    map[string]int
-		groups  []*filterGroup
-		visible []int
-		lines   []listLine
-		lineOf  []int
-		cursor  int
-		listTop int
-		shown   int
-		width   int
-		spans   []referenceSpan
-		detail  viewport.Model
+		tab       Tab
+		index     []string
+		keys      map[string]int
+		groups    []*filterGroup
+		visible   []int
+		lines     []listLine
+		lineOf    []int
+		cursor    int
+		listTop   int
+		shown     int
+		width     int
+		drawn     []string
+		spans     []referenceSpan
+		reference int
+		keyed     bool
+		marked    int
+		detail    viewport.Model
 	}
 
 	// filterGroup is a group of filter options as the left pane draws and
@@ -291,7 +298,7 @@ func buildPanes(report Report, tabs []tabDef) []*recordPane {
 }
 
 func newRecordPane(tab Tab) *recordPane {
-	p := &recordPane{tab: tab, shown: -1, detail: viewport.New()}
+	p := &recordPane{tab: tab, shown: -1, reference: -1, marked: -1, detail: viewport.New()}
 	p.detail.KeyMap = detailKeys
 	p.detail.SetHorizontalStep(sideScroll)
 	p.index = make([]string, len(tab.Records))
@@ -403,7 +410,7 @@ func (p *recordPane) show(rows, width int) {
 	}
 
 	if len(p.visible) == 0 {
-		p.shown = -1
+		p.shown, p.drawn, p.spans, p.reference, p.marked = -1, nil, nil, -1, -1
 		message := p.tab.Note
 		if message == "" {
 			message = "nothing matches the search"
@@ -418,11 +425,13 @@ func (p *recordPane) show(rows, width int) {
 	var offset int
 	if index == p.shown {
 		offset = p.detail.YOffset()
+	} else {
+		p.reference = -1
 	}
-	lines, spans := recordLines(p.tab.Records[index], width)
-	p.detail.SetContentLines(lines)
+	p.drawn, p.spans = recordLines(p.tab.Records[index], width)
+	p.detail.SetContentLines(slices.Clone(p.drawn))
 	p.detail.SetYOffset(offset)
-	p.shown, p.width, p.spans = index, width, spans
+	p.shown, p.width, p.marked = index, width, -1
 }
 
 // switchFilter moves the filter the tab's switch names between its two
@@ -704,15 +713,16 @@ func (b browser) onRecordKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		b.onFilterKey(k)
 		return b, nil
 	}
-	if p.listless() {
-		return b, scroll(&p.detail, msg)
-	}
-	if b.focus == focusDetail {
-		if k == "esc" {
+	if p.listless() || b.focus == focusDetail {
+		switch ref, selected := p.selected(); {
+		case k == "esc":
 			b.focus = focusList
 			return b, nil
+		case k == "enter" && selected:
+			b.follow(ref)
+			return b, nil
 		}
-		return b, scroll(&p.detail, msg)
+		return b, p.onDetailKey(msg)
 	}
 	if p.switchFilter(k) {
 		b.refilter()

@@ -649,7 +649,9 @@ full report under `t` are plain text, for the tools that read them.
 | `tab`, `shift+tab` | Move between the left, list and detail panes |
 | up/down, pgup/pgdn, home/end | Move through the focused pane |
 | left/right | Pan the detail pane or the full report sideways |
-| `enter` | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane |
+| `enter` | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record of another source, open that source on the record, with any filter or kept search there that would hide it set to show it |
+| up/down in a detail with references | Go to the next reference, shown reversed, or scroll a line where the next is not yet near; a reference scrolled out of view gives the cursor to the nearest one in view |
+| `backspace` | Go back to the record a reference was followed from, on that reference; each `backspace` goes back one more |
 | `esc` | In the list, clear a kept search, or with none kept go back to the left pane, to the filter last applied; in the detail pane, go back to the list |
 | `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
 | `a` | On Findings, show every evaluated rule, not only findings and rules that could not be evaluated; on Software, switch between every package and the affected ones |

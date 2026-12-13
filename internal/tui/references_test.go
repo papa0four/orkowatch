@@ -4,10 +4,13 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
@@ -238,5 +241,485 @@ func TestRecordPaneHoldsReferences(t *testing.T) {
 	p.cursor = 1
 	if p.show(4, 200); p.shown != 1 || len(p.spans) != 0 {
 		t.Errorf("another record left record %d and %d spans", p.shown, len(p.spans))
+	}
+}
+
+// library is a report of two tabs the browser has no name for. The first
+// shelf leads to each of the books, the fourth by a line that wraps, and to
+// the second again under another label; the first book leads back to the
+// other shelf, and to the second book, of its own tab. The books are filtered by binding, calf and cloth by turns,
+// and the tab opens on calf.
+func library(books int) Report {
+	shelf := Record{Title: "north wall", Fields: []SummaryLine{{Label: "room", Value: "reading room"}, {Label: "wood", Value: "oak"}}}
+	on := ReferenceGroup{Label: "books on it"}
+	var records []Record
+	for i := range books {
+		key, binding := fmt.Sprintf("book%02d", i), []string{"calf", "cloth"}[i%2]
+		text := key + "  " + binding
+		if i == 3 {
+			text += "  " + strings.Repeat("with a plate of every plant ", 6) + "and an index"
+		}
+		on.References = append(on.References, Reference{Text: text, Tab: tabBooks, Key: key})
+		records = append(records, Record{Title: "Book " + key, Subtitle: Plain(binding), Key: key, Filters: [][]string{{binding}}})
+	}
+	records[0].References = []ReferenceGroup{{Label: "shelved on", References: []Reference{{Text: "south wall", Tab: tabShelves, Key: "south"}}},
+		{Label: "bound with", References: []Reference{{Text: "book01", Tab: tabBooks, Key: "book01"}}}}
+	shelf.References = []ReferenceGroup{on, {Label: "on loan", References: []Reference{{Text: "book01  cloth", Tab: tabBooks, Key: "book01"}}}}
+	return Report{
+		Title: "owatch all",
+		Tabs: []Tab{
+			{ID: tabShelves, Name: "Shelves", Records: []Record{shelf, {Title: "south wall", Key: "south"}}},
+			{ID: tabBooks, Name: "Books", Records: records, Filters: []Filter{{Name: "binding", Options: []string{All, "calf", "cloth"}, Start: "calf"}}},
+		},
+	}
+}
+
+// librarian is the browser over library in a window of the given height, as
+// the terminal's first message of its size leaves it.
+func librarian(t *testing.T, books, height int) browser {
+	t.Helper()
+	report := library(books)
+	if err := report.check(); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := newBrowser(report).Update(tea.WindowSizeMsg{Width: 120, Height: height})
+	return m.(browser)
+}
+
+// markedLines are the lines of the pane's detail drawn as the cursor's.
+func markedLines(p *recordPane) []int {
+	var marked []int
+	for i, line := range strings.Split(p.detail.GetContent(), "\n") {
+		if i < len(p.drawn) && line != p.drawn[i] {
+			marked = append(marked, i)
+		}
+	}
+	return marked
+}
+
+// spanLines are the lines span n of the pane's detail takes.
+func spanLines(p *recordPane, n int) []int {
+	var lines []int
+	for i := p.spans[n].first; i < p.spans[n].end; i++ {
+		lines = append(lines, i)
+	}
+	return lines
+}
+
+// Enter on a reference opens the tab it leads to on that record, its detail
+// shown and the keyboard in its list, between two tabs the browser has no
+// name for; the list, the search, and the filters there then work as they do
+// when the tab is opened by its own key.
+func TestFollowOpensTheRecord(t *testing.T) {
+	b := librarian(t, 12, 40)
+	b = pressCode(b, tea.KeyEnter)
+	shelves := b.activePane()
+	if ref, ok := shelves.selected(); !ok || ref.Key != "book00" || b.focus != focusDetail {
+		t.Fatalf("in the detail the cursor is on %+v (%t), focus %v", ref, ok, b.focus)
+	}
+	b = pressCode(pressCode(b, tea.KeyDown), tea.KeyDown)
+	b = pressCode(b, tea.KeyEnter)
+	books := b.activePane()
+	if b.tabs[b.active].id != tabBooks || b.focus != focusList || len(b.trail) != 1 {
+		t.Fatalf("enter opened %q with focus %v and %d places kept", b.tabs[b.active].id, b.focus, len(b.trail))
+	}
+	if got := books.tab.Records[books.visible[books.cursor]].Key; got != "book02" || books.shown != books.visible[books.cursor] {
+		t.Fatalf("the list is on %q and the detail holds record %d", got, books.shown)
+	}
+	if detail := plain(books.detail.View()); !strings.Contains(detail, "Book book02") {
+		t.Errorf("the detail does not show the record:\n%s", detail)
+	}
+	if books.groups[0].option() != "calf" {
+		t.Errorf("a record the list already showed moved the filter to %q", books.groups[0].option())
+	}
+
+	// The tab is as if it had been reached from its own list.
+	b = pressCode(b, tea.KeyDown)
+	if got := books.tab.Records[books.visible[books.cursor]].Key; got != "book04" {
+		t.Errorf("down in the list went to %q", got)
+	}
+	b = keep(b, "book10")
+	if len(books.visible) != 1 || books.tab.Records[books.visible[0]].Key != "book10" {
+		t.Errorf("a search shows %v", books.visible)
+	}
+	b = pressCode(b, tea.KeyEscape)
+	b.focus = focusFilters
+	b.filterCursor = len(b.tabs) + 2
+	b = pressCode(b, tea.KeyEnter)
+	if books.groups[0].option() != "cloth" || len(books.visible) != 6 {
+		t.Errorf("the filter chose %q and shows %d books", books.groups[0].option(), len(books.visible))
+	}
+}
+
+// A reference whose record a filter hides, or a kept search, still opens on
+// it: the filter goes to the option that admits every record and the search
+// is cleared.
+func TestFollowAdmitsAHiddenRecord(t *testing.T) {
+	b := librarian(t, 12, 40)
+	b = pressCode(pressCode(b, tea.KeyEnter), tea.KeyDown)
+	b = pressCode(b, tea.KeyEnter)
+	books := b.activePane()
+	if got := books.tab.Records[books.visible[books.cursor]].Key; got != "book01" || books.groups[0].options[books.groups[0].chosen] != All {
+		t.Fatalf("a cloth book under the calf filter opened on %q with the filter at %q", got, books.groups[0].options[books.groups[0].chosen])
+	}
+
+	b = librarian(t, 12, 40)
+	b = keep(press(b, "2"), "book08")
+	b = pressCode(press(b, "1"), tea.KeyEnter)
+	b = pressCode(b, tea.KeyEnter)
+	books = b.activePane()
+	if got := books.tab.Records[books.visible[books.cursor]].Key; got != "book00" || b.query != "" {
+		t.Fatalf("under a kept search for another book the tab opened on %q with the search %q", got, b.query)
+	}
+	if books.groups[0].option() != "calf" {
+		t.Errorf("a filter that showed the record went to %q when the search was cleared", books.groups[0].option())
+	}
+
+	// A reference to a record of the same tab opens on it in the list too.
+	b = pressCode(pressCode(pressCode(b, tea.KeyEnter), tea.KeyDown), tea.KeyEnter)
+	if got := books.tab.Records[books.visible[books.cursor]].Key; got != "book01" || b.focus != focusList || len(b.trail) != 2 {
+		t.Fatalf("a reference within the tab opened %q with focus %v and %d places kept", got, b.focus, len(b.trail))
+	}
+
+	b = librarian(t, 12, 40)
+	b = keep(press(b, "2"), "book")
+	b = pressCode(press(b, "1"), tea.KeyEnter)
+	b = pressCode(b, tea.KeyEnter)
+	if b.query != "book" {
+		t.Errorf("a kept search that shows the record was changed to %q", b.query)
+	}
+}
+
+// A filter with no option that admits every record goes to the record's own
+// option, and a report with a keyed record that no option of such a filter
+// shows is refused.
+func TestAdmitWithoutAll(t *testing.T) {
+	report := library(4)
+	report.Tabs[1].Filters[0].Options = []string{"calf", "cloth"}
+	if err := report.check(); err != nil {
+		t.Fatalf("a filter that shows every keyed record under an option is refused: %v", err)
+	}
+	p := newRecordPane(report.Tabs[1])
+	p.admit(1)
+	if p.groups[0].option() != "cloth" {
+		t.Errorf("the filter went to %q", p.groups[0].option())
+	}
+	p.admit(3)
+	if p.groups[0].option() != "cloth" {
+		t.Errorf("a filter that showed the record went to %q", p.groups[0].option())
+	}
+
+	report.Tabs[1].Records[1].Filters = [][]string{{"vellum"}}
+	err := report.check()
+	if err == nil || !strings.Contains(err.Error(), `"Book book01"`) || !strings.Contains(err.Error(), `"binding"`) {
+		t.Errorf("a keyed record no option shows gave %v", err)
+	}
+	report.Tabs[1].Filters[0].Spares = "rare"
+	report.Tabs[1].Records[1].Band = "rare"
+	if err := report.check(); err != nil {
+		t.Errorf("a record of the band the filter spares is refused: %v", err)
+	}
+}
+
+// Backspace returns to the record a reference was followed from, with the
+// keyboard in its detail, on the reference and at the line it was left at;
+// places are returned to last first; and with none kept it does nothing.
+func TestBackReturnsToThePlace(t *testing.T) {
+	b := librarian(t, 12, 22)
+	if b = pressCode(b, tea.KeyBackspace); b.active != 0 || b.focus != focusList || len(b.trail) != 0 {
+		t.Fatalf("backspace with no place kept left tab %d, focus %v", b.active, b.focus)
+	}
+	b = pressCode(b, tea.KeyEnter)
+	for range 9 {
+		b = pressCode(b, tea.KeyDown)
+	}
+	shelves := b.activePane()
+	left, offset := shelves.reference, shelves.detail.YOffset()
+	if left != 9 || offset == 0 {
+		t.Fatalf("nine steps left the cursor on reference %d with the detail at line %d", left, offset)
+	}
+	b = pressCode(b, tea.KeyEnter)
+	if hints := plain(b.helpView()); !strings.Contains(hints, "(backspace) back") {
+		t.Errorf("the hints name no way back:\n%s", hints)
+	}
+
+	// From the book reached, on to the first book, and from it to its shelf.
+	b = pressCode(b, tea.KeyHome)
+	b = pressCode(pressCode(b, tea.KeyEnter), tea.KeyEnter)
+	if got := b.activePane().tab.Records[b.activePane().shown].Key; got != "south" || len(b.trail) != 2 {
+		t.Fatalf("the second reference opened %q with %d places kept", got, len(b.trail))
+	}
+
+	b = pressCode(b, tea.KeyBackspace)
+	books := b.activePane()
+	if b.tabs[b.active].id != tabBooks || books.tab.Records[books.shown].Key != "book00" || b.focus != focusDetail || len(b.trail) != 1 {
+		t.Fatalf("the first backspace left tab %q, focus %v, %d places", b.tabs[b.active].id, b.focus, len(b.trail))
+	}
+	if ref, ok := books.selected(); !ok || ref.Key != "south" {
+		t.Errorf("the cursor came back on %+v (%t)", ref, ok)
+	}
+	b = pressCode(b, tea.KeyBackspace)
+	if b.tabs[b.active].id != tabShelves || b.focus != focusDetail || shelves.reference != left || shelves.detail.YOffset() != offset || len(b.trail) != 0 {
+		t.Fatalf("the second backspace left tab %q, focus %v, reference %d, line %d", b.tabs[b.active].id, b.focus, shelves.reference, shelves.detail.YOffset())
+	}
+	if got := markedLines(shelves); !slices.Equal(got, spanLines(shelves, left)) {
+		t.Errorf("the lines %v are drawn as the cursor's, want %v", got, spanLines(shelves, left))
+	}
+	if hints := plain(b.helpView()); strings.Contains(hints, "backspace") {
+		t.Errorf("the hints name a way back with no place kept:\n%s", hints)
+	}
+}
+
+// detailWalk records what a walk through a pane's detail has shown: each
+// line that was in view and each reference the cursor was on.
+type detailWalk struct {
+	p    *recordPane
+	seen []bool
+	on   []bool
+}
+
+// look records the detail as it stands after key and holds it to what every
+// frame keeps: the cursor's reference in view, and drawn as the cursor's on
+// every line it takes and on no other.
+func (w detailWalk) look(t *testing.T, key string) {
+	t.Helper()
+	p := w.p
+	top, end := p.detail.YOffset(), min(p.detail.YOffset()+p.detail.Height(), len(p.drawn))
+	for i := top; i < end; i++ {
+		w.seen[i] = true
+	}
+	var want []int
+	if p.reference >= 0 {
+		w.on[p.reference] = true
+		want = spanLines(p, p.reference)
+		if span := p.spans[p.reference]; span.first >= end || span.end <= top {
+			t.Fatalf("%s: the cursor's reference %d is on lines %d to %d, outside lines %d to %d", key, p.reference, span.first, span.end-1, top, end-1)
+		}
+	}
+	if got := markedLines(p); !slices.Equal(got, want) {
+		t.Fatalf("%s: the lines %v are drawn as the cursor's, want %v", key, got, want)
+	}
+}
+
+// Up and down bring every line of a detail taller than its pane into view
+// and put the cursor on every reference, each way by itself and at several
+// heights, a pane of one line among them; the cursor's reference is always
+// in view and is drawn as the cursor's on every line it takes, and on no
+// other.
+func TestDetailCursorReachesEveryReference(t *testing.T) {
+	for _, height := range []int{9, 10, 14, 18, 26} {
+		b := librarian(t, 12, height)
+		b = pressCode(b, tea.KeyEnter)
+		p := b.activePane()
+		walk := detailWalk{p: p, seen: make([]bool, len(p.drawn)), on: make([]bool, len(p.spans))}
+		walk.look(t, "enter")
+		for _, key := range []rune{tea.KeyDown, tea.KeyUp} {
+			name := fmt.Sprintf("height %d, %s", height, tea.KeyPressMsg{Code: key}.String())
+			for range 3 * len(p.drawn) {
+				b = pressCode(b, key)
+				walk.look(t, name)
+			}
+			if slices.Contains(walk.seen, false) || slices.Contains(walk.on, false) {
+				t.Errorf("%s: lines seen %v, references the cursor was on %v", name, walk.seen, walk.on)
+			}
+			clear(walk.seen)
+			clear(walk.on)
+			walk.look(t, name)
+		}
+		// At the top the cursor is on the first reference where the pane is
+		// tall enough to hold it, and on none where it is not.
+		want := -1
+		if p.spans[0].first < p.detail.Height() {
+			want = 0
+		}
+		if p.detail.YOffset() != 0 || p.reference != want {
+			t.Errorf("height %d: up came to rest at line %d on reference %d, want %d", height, p.detail.YOffset(), p.reference, want)
+		}
+	}
+}
+
+// A reference scrolled out of view is not the one enter follows: the cursor
+// goes to the nearest in view, and with none in view enter follows nothing.
+func TestEnterFollowsOnlyAReferenceInView(t *testing.T) {
+	b := librarian(t, 12, 18)
+	b = pressCode(b, tea.KeyEnter)
+	p := b.activePane()
+	b = pressCode(b, tea.KeyEnd)
+	top := p.detail.YOffset()
+	if p.reference <= 0 || p.spans[p.reference].end <= top || p.spans[p.reference-1].end > top {
+		t.Fatalf("at the end the cursor is on reference %d, not the first in view, with the detail at line %d", p.reference, top)
+	}
+	if ref, ok := p.selected(); !ok || ref != p.spans[p.reference].Reference {
+		t.Fatalf("enter would follow %+v (%t)", ref, ok)
+	}
+	b = pressCode(b, tea.KeyPgUp)
+	top = p.detail.YOffset()
+	if p.reference < 0 || p.spans[p.reference].first >= top+p.detail.Height() || p.spans[p.reference+1].first < top+p.detail.Height() {
+		t.Fatalf("a page up left the cursor on reference %d, not the last in view, with the detail at line %d", p.reference, top)
+	}
+
+	// A pane of one line at the top of the detail holds no reference.
+	p.detail.SetHeight(1)
+	p.detail.SetYOffset(0)
+	p.key(true)
+	if _, ok := p.selected(); ok || len(markedLines(p)) != 0 {
+		t.Fatalf("with no reference in view the cursor is on %d", p.reference)
+	}
+	if b = pressCode(b, tea.KeyEnter); b.tabs[b.active].id != tabShelves || len(b.trail) != 0 {
+		t.Errorf("enter with no reference in view opened %q", b.tabs[b.active].id)
+	}
+
+	// A list the search leaves empty has no record, and so no reference.
+	b = librarian(t, 12, 40)
+	b = pressCode(pressCode(b, tea.KeyEnter), tea.KeyEscape)
+	b = pressCode(keep(b, "no such shelf"), tea.KeyEnter)
+	p = b.activePane()
+	if _, ok := p.selected(); ok || b.focus != focusDetail || !strings.Contains(plain(p.detail.View()), "nothing matches the search") {
+		t.Fatalf("with no record listed the cursor is on reference %d and the detail shows:\n%s", p.reference, plain(p.detail.View()))
+	}
+	if b = pressCode(b, tea.KeyEnter); b.tabs[b.active].id != tabShelves || len(b.trail) != 0 {
+		t.Errorf("enter with no record listed opened %q", b.tabs[b.active].id)
+	}
+}
+
+// The cursor's reference is drawn as the cursor's only while the detail has
+// the keyboard, and the hints then name enter; a tab that is its detail alone
+// has the keyboard there whenever the left pane does not.
+func TestReferenceCursorFollowsTheKeyboard(t *testing.T) {
+	b := librarian(t, 12, 40)
+	p := b.activePane()
+	if len(markedLines(p)) != 0 || strings.Contains(plain(b.helpView()), "(enter) open") {
+		t.Fatalf("with the keyboard in the list the lines %v are drawn as the cursor's", markedLines(p))
+	}
+	b = pressCode(b, tea.KeyEnter)
+	if !slices.Equal(markedLines(p), spanLines(p, 0)) || !strings.Contains(plain(b.helpView()), "(enter) open") {
+		t.Fatalf("in the detail the lines %v are drawn as the cursor's; hints:\n%s", markedLines(p), plain(b.helpView()))
+	}
+	for name, leave := range map[string]func(browser) browser{
+		"esc":             func(b browser) browser { return pressCode(b, tea.KeyEscape) },
+		"tab":             func(b browser) browser { return pressCode(b, tea.KeyTab) },
+		"the search":      func(b browser) browser { return press(b, "/") },
+		"the full report": func(b browser) browser { return press(b, "t") },
+	} {
+		if after := leave(b); len(markedLines(p)) != 0 {
+			t.Errorf("after %s, focus %v, the lines %v are still drawn as the cursor's", name, after.focus, markedLines(p))
+		}
+		pressCode(b, tea.KeyDown)
+		pressCode(b, tea.KeyUp)
+		if !slices.Equal(markedLines(p), spanLines(p, 0)) {
+			t.Fatalf("after %s and back the lines %v are drawn as the cursor's", name, markedLines(p))
+		}
+	}
+
+	// The cursor is drawn again when the window's width draws the detail
+	// again.
+	if _, _ = b.Update(tea.WindowSizeMsg{Width: 100, Height: 40}); p.width == 93 || !slices.Equal(markedLines(p), spanLines(p, 0)) {
+		t.Fatalf("at another width, %d, the lines %v are drawn as the cursor's, want %v", p.width, markedLines(p), spanLines(p, 0))
+	}
+
+	// One record alone is shown whole, and its detail has the keyboard from
+	// the start.
+	report := library(4)
+	report.Tabs[0].Records = report.Tabs[0].Records[:1]
+	report.Tabs[1].Records[0].References = nil
+	m, _ := newBrowser(report).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	b = m.(browser)
+	alone := b.activePane()
+	if !alone.listless() || !slices.Equal(markedLines(alone), spanLines(alone, 0)) {
+		t.Fatalf("a record shown whole has the lines %v drawn as the cursor's", markedLines(alone))
+	}
+	b.focus = focusFilters
+	if b = pressCode(b, tea.KeyDown); len(markedLines(alone)) != 0 {
+		t.Errorf("with the keyboard in the left pane the lines %v are drawn as the cursor's", markedLines(alone))
+	}
+	b.focus = focusList
+	if b = pressCode(pressCode(b, tea.KeyDown), tea.KeyEnter); b.tabs[b.active].id != tabBooks {
+		t.Errorf("enter on the record shown whole opened %q", b.tabs[b.active].id)
+	}
+	if b = press(b, "1"); !strings.Contains(plain(b.helpView()), "(backspace) back") {
+		t.Errorf("on the record shown whole, with a place kept, the hints name no way back:\n%s", plain(b.helpView()))
+	}
+}
+
+// A step brings all of the reference it goes to into view, by its first line
+// where the pane is too short for all of it, and the cursor of one record is
+// not kept for the next.
+func TestStepRevealsTheReference(t *testing.T) {
+	report := library(12)
+	report.Tabs[0].Records[1].References = []ReferenceGroup{{Label: "books on it", References: []Reference{
+		{Text: "book00", Tab: tabBooks, Key: "book00"}, {Text: "book01", Tab: tabBooks, Key: "book01"},
+	}}}
+	p := newRecordPane(report.Tabs[0])
+	p.refilter("")
+	p.detail.SetWidth(60)
+	wrapped := func() referenceSpan { return p.spans[3] }
+	for _, c := range []struct {
+		name         string
+		height, from int
+		by           int
+		want         func() int
+	}{
+		{"down to a wrapped reference below the pane", 6, 2, 1, func() int { return wrapped().end - 6 }},
+		{"down to one taller than the pane", 2, 2, 1, func() int { return wrapped().first }},
+		{"up to a wrapped reference above the pane", 6, 4, -1, func() int { return wrapped().first }},
+		{"up to one taller than the pane", 2, 4, -1, func() int { return wrapped().end - 2 }},
+	} {
+		p.shown = -1
+		p.detail.SetHeight(c.height)
+		p.show(4, 60)
+		if lines := wrapped().end - wrapped().first; lines < 3 || lines > 5 {
+			t.Fatalf("the fourth reference takes %d lines, which these panes of 2 and 6 lines do not test", lines)
+		}
+		p.reference = c.from
+		at := p.spans[c.from].end - c.height
+		if c.by < 0 {
+			at = p.spans[c.from].first
+		}
+		p.detail.SetYOffset(at)
+		if !p.step(c.by) || p.reference != 3 || p.detail.YOffset() != c.want() {
+			t.Errorf("%s: the cursor is on reference %d with the detail at line %d, want line %d", c.name, p.reference, p.detail.YOffset(), c.want())
+		}
+	}
+
+	p.detail.SetHeight(10)
+	p.key(true)
+	p.cursor = 1
+	p.show(4, 60)
+	p.key(true)
+	if ref, ok := p.selected(); p.reference != 0 || !ok || ref.Key != "book00" {
+		t.Errorf("another record's detail opened with the cursor on reference %d", p.reference)
+	}
+}
+
+// A record with no reference scrolls line for line as its viewport does, and
+// enter in its detail does nothing.
+func TestDetailWithoutReferencesScrolls(t *testing.T) {
+	report := library(4)
+	var fields []SummaryLine
+	for i := range 30 {
+		fields = append(fields, SummaryLine{Label: fmt.Sprintf("field%d", i), Value: "value"})
+	}
+	report.Tabs[0].Records[1].Fields = fields
+	m, _ := newBrowser(report).Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	b := pressCode(pressCode(m.(browser), tea.KeyDown), tea.KeyEnter)
+	p := b.activePane()
+	want := 0
+	for _, step := range []struct {
+		key  rune
+		move func(height, limit int) int
+	}{
+		{tea.KeyDown, func(int, int) int { return want + 1 }},
+		{tea.KeyDown, func(int, int) int { return want + 1 }},
+		{tea.KeyPgDown, func(height, limit int) int { return min(want+height, limit) }},
+		{tea.KeyUp, func(int, int) int { return want - 1 }},
+		{tea.KeyEnd, func(_, limit int) int { return limit }},
+		{tea.KeyEnter, func(int, int) int { return want }},
+		{tea.KeyHome, func(int, int) int { return 0 }},
+	} {
+		b = pressCode(b, step.key)
+		want = step.move(p.detail.Height(), len(p.drawn)-p.detail.Height())
+		if p.detail.YOffset() != want || len(markedLines(p)) != 0 || b.focus != focusDetail || b.active != 0 {
+			t.Fatalf("after %s the detail is at line %d, want %d; focus %v", tea.KeyPressMsg{Code: step.key}.String(), p.detail.YOffset(), want, b.focus)
+		}
 	}
 }

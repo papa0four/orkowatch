@@ -35,13 +35,13 @@ func sidebarReport(checks int) Report {
 }
 
 func press(b browser, key string) browser {
-	m, _ := b.onKey(tea.KeyPressMsg{Code: rune(key[0]), Text: key})
+	m, _ := b.Update(tea.KeyPressMsg{Code: rune(key[0]), Text: key})
 	return m.(browser)
 }
 
 // pressCode presses a key that types nothing, such as esc or enter.
 func pressCode(b browser, code rune) browser {
-	m, _ := b.onKey(tea.KeyPressMsg{Code: code})
+	m, _ := b.Update(tea.KeyPressMsg{Code: code})
 	return m.(browser)
 }
 

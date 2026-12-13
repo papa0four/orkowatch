@@ -44,7 +44,7 @@ func refreshable(refresh Refresher) browser {
 
 // pressing presses key and returns the browser with the command it gave.
 func pressing(b browser, key string) (browser, tea.Cmd) {
-	m, cmd := b.onKey(tea.KeyPressMsg{Code: rune(key[0]), Text: key})
+	m, cmd := b.Update(tea.KeyPressMsg{Code: rune(key[0]), Text: key})
 	return m.(browser), cmd
 }
 

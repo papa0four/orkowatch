@@ -214,11 +214,13 @@ type (
 
 		// tabs lists the views on offer and active is the one showing. panes
 		// is parallel to tabs, nil for findings; queries holds each tab's
-		// search while another tab is showing.
+		// search while another tab is showing. trail is the places references
+		// were followed from, the last followed last.
 		tabs    []tabDef
 		active  int
 		panes   []*recordPane
 		queries []string
+		trail   []place
 
 		// refreshing is the refresh r asked for, and leave the text a
 		// refresh that cannot be made here closed the browser with.
@@ -352,7 +354,18 @@ func (b browser) Init() tea.Cmd {
 	return nil
 }
 
+// Update takes a message and then, in this one place, shows the active
+// tab's reference cursor or not by where the keyboard now is, so no way of
+// moving the keyboard leaves it shown in a pane that has lost it.
 func (b browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m, cmd := b.update(msg)
+	if next, ok := m.(browser); ok {
+		next.keyReferences()
+	}
+	return m, cmd
+}
+
+func (b browser) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m, cmd, ok := b.onRefreshMsg(msg); ok {
 		return m, cmd
 	}
@@ -400,6 +413,9 @@ func (b browser) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// The cursor is where it was left, on the filter last applied.
 		b.focus = focusFilters
 		b.keepCursorVisible()
+		return b, nil
+	case key == backKey:
+		b.back()
 		return b, nil
 	}
 
@@ -1035,12 +1051,17 @@ func (b browser) help() []hint {
 	if len(b.tabs) > 1 {
 		tabs = []hint{keyHint("prev/next source", "[ ]")}
 	}
+	// A reference followed leaves a place to go back to.
+	var back []hint
+	if len(b.trail) > 0 {
+		back = []hint{keyHint("back", backKey)}
+	}
 	// common lists the hints of a pane in the order they are dropped from the end
 	// when the window is narrow: movement first and kept longest, then clearing a
 	// kept search, the way to the full report, the sources and the panes, and
 	// last the toggles that only the findings have, then search.
 	common := func(before []hint, toggles ...hint) []hint {
-		out := before
+		out := append(before, back...)
 		if b.clearsSearch() {
 			out = append(out, keyHint("clear search", "esc"))
 		}
@@ -1063,9 +1084,17 @@ func (b browser) help() []hint {
 
 	pn := b.activePane()
 	// From the list, esc goes back to the left pane once no search is kept.
-	var back []hint
+	var left []hint
 	if b.escToFilters() {
-		back = []hint{keyHint("left pane", "esc")}
+		left = []hint{keyHint("left pane", "esc")}
+	}
+	// In a detail with the cursor on a reference, enter opens what it leads
+	// to.
+	detail := []hint{scroll, pan}
+	if pn != nil {
+		if _, selected := pn.selected(); selected {
+			detail = append(detail, keyHint("open", "enter"))
+		}
 	}
 	switch {
 	case b.showText && len(b.tabs) == 0:
@@ -1079,19 +1108,19 @@ func (b browser) help() []hint {
 	case b.focus == focusFilters && pn != nil:
 		return common([]hint{keyHint("move", "up/down"), keyHint("open source", "enter")})
 	case pn != nil && pn.listless():
-		return append([]hint{scroll, pan}, append(tabs, report, quit)...)
+		return append(append(detail, back...), append(tabs, report, quit)...)
 	case pn != nil && b.focus == focusDetail:
-		return common([]hint{scroll, pan, keyHint("list", "esc")})
+		return common(append(detail, keyHint("list", "esc")))
 	case pn != nil && pn.tab.Switch.Key != "":
-		return common(append([]hint{move, keyHint("detail", "enter")}, back...), keyHint(pn.tab.Switch.Hint, pn.tab.Switch.Key))
+		return common(append([]hint{move, keyHint("detail", "enter")}, left...), keyHint(pn.tab.Switch.Hint, pn.tab.Switch.Key))
 	case pn != nil:
-		return common(append([]hint{move, keyHint("detail", "enter")}, back...))
+		return common(append([]hint{move, keyHint("detail", "enter")}, left...))
 	case b.focus == focusFilters:
 		return common([]hint{keyHint("move", "up/down"), keyHint("apply", "enter")}, findings...)
 	case b.focus == focusDetail:
 		return common([]hint{scroll, pan, keyHint("list", "esc")}, findings...)
 	default:
-		return common(append([]hint{move, keyHint("detail", "enter")}, back...), findings...)
+		return common(append([]hint{move, keyHint("detail", "enter")}, left...), findings...)
 	}
 }
 
