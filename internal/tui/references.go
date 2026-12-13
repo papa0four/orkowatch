@@ -25,11 +25,11 @@ type place struct {
 	offset    int
 }
 
-// check refuses a report whose references cannot all be followed: one in
+// Check refuses a report whose references cannot all be followed: one in
 // which two records of a tab have the same key, or a reference names a tab
 // the report does not hold or a key no record of that tab has. It is asked
 // before a report is shown, so a reference on screen always leads somewhere.
-func (r Report) check() error {
+func (r Report) Check() error {
 	held := make(map[string]map[string]bool, len(r.Tabs))
 	for _, t := range r.Tabs {
 		keys := make(map[string]bool)

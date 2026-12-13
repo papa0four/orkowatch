@@ -65,7 +65,7 @@ func TestFixShownWithProducts(t *testing.T) {
 	if got := field(vulnerabilitiesTab(matchedView()).Records[0], "fix published for"); got != "" {
 		t.Errorf("a fix no product is named for shows %q", got)
 	}
-	if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6  Important") {
+	if got := texts(vulnerabilityReferences(v.Packages[1])); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6  Important") {
 		t.Errorf("the software tab lists %q", got)
 	}
 }
@@ -106,7 +106,7 @@ func TestFixNotCarriedShown(t *testing.T) {
 			if got := field(r, "records"); !strings.Contains(got, "fixed in 3.0.2-2 for "+named) {
 				t.Errorf("records %q", got)
 			}
-			if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for "+named) {
+			if got := texts(vulnerabilityReferences(v.Packages[1])); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for "+named) {
 				t.Errorf("the software tab lists %q", got)
 			}
 			if got := packageSummary(v.Packages[1]).String(); !strings.HasPrefix(got, tt.summary+", 1 unfixed") {
@@ -128,6 +128,25 @@ func notCarriedView(status, needs string, counts vulnmatch.Counts) vulnmatch.Vie
 }
 
 // field returns the value of the field labeled label in r.
+// listed is the text of the references r shows under label, one a line.
+func listed(r tui.Record, label string) string {
+	for _, group := range r.References {
+		if group.Label == label {
+			return texts(group.References)
+		}
+	}
+	return ""
+}
+
+// texts are the lines of references, in their order.
+func texts(references []tui.Reference) string {
+	lines := make([]string, len(references))
+	for i, reference := range references {
+		lines[i] = reference.Text
+	}
+	return strings.Join(lines, "\n")
+}
+
 func field(r tui.Record, label string) string {
 	for _, f := range r.Fields {
 		if f.Label == label {
@@ -566,7 +585,7 @@ func TestMarkedInTheBrowser(t *testing.T) {
 		t.Errorf("the Vulnerabilities tab lists the record as %q", got)
 	}
 	software := softwareTab(inventory(), &v)
-	if got := field(recordOf(t, software, "bash"), "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-3  unfixed  UBUNTU-CVE-2026-3  marked unimportant by Debian's security tracker" {
+	if got := listed(recordOf(t, software, "bash"), "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-3  unfixed  UBUNTU-CVE-2026-3  marked unimportant by Debian's security tracker" {
 		t.Errorf("the Software tab lists bash's match as %q", got)
 	}
 }
@@ -773,7 +792,7 @@ func TestSecondScaleIsShownApart(t *testing.T) {
 	if got := r.Subtitle.String(); got != "5.1-6ubuntu1  1 unfixed; worst CVSS 2.0 high" {
 		t.Errorf("the package's row is %q", got)
 	}
-	if got := field(r, "matched against "+matchedAgainst(v)); !strings.Contains(got, "CVE-2026-3  unfixed  CVSS 2.0 high") {
+	if got := listed(r, "matched against "+matchedAgainst(v)); !strings.Contains(got, "CVE-2026-3  unfixed  CVSS 2.0 high") {
 		t.Errorf("the package's vulnerabilities are %q", got)
 	}
 }

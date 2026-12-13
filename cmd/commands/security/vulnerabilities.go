@@ -314,7 +314,46 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 	}
 	fields = append(append(fields, detailFields(found)...), data.fields(found)...)
 	band, filters := data.placed(found)
-	return tui.Record{Title: safeLines(found.ID + "  " + pkg.Package), Subtitle: subtitle, Fields: fields, Band: band, Filters: filters}
+	return tui.Record{Title: safeLines(found.ID + "  " + pkg.Package), Subtitle: subtitle, Key: vulnerabilityKey(pkg, found.ID), Fields: fields, Band: band, Filters: filters}
+}
+
+// vulnerabilityKey names the record of the vulnerability id of pkg within
+// the tab: no two of a match share the vulnerability, the unit's name and
+// version, and whether the unit is of the host's system.
+func vulnerabilityKey(pkg vulnmatch.PackageMatches, id string) string {
+	return fmt.Sprintf("%q of %q at %q, of the system: %t", id, pkg.Package, pkg.Installed, pkg.System)
+}
+
+// vulnerabilityReferences lists a unit's vulnerabilities in the match's
+// order, those with a fix first, then by severity, each a reference to its
+// record of the tab that states its fix or status, its severity, its
+// weaknesses, and the records that name it.
+func vulnerabilityReferences(found vulnmatch.PackageMatches) []tui.Reference {
+	references := make([]tui.Reference, 0, len(found.Vulnerabilities))
+	for _, v := range found.Vulnerabilities {
+		line := v.ID + "  " + v.Status
+		if v.Fixed != "" {
+			line = v.ID + "  " + v.FixText()
+		}
+		if word := v.Severity.Word(); word != "" {
+			line += "  " + word
+		}
+		if v.Detail != nil && len(v.Detail.CWE) > 0 {
+			line += "  " + strings.Join(v.Detail.CWE, ", ")
+		}
+		if len(v.Records) > 0 {
+			line += "  " + strings.Join(v.Records, ", ")
+		}
+		if marks := v.Marks(); len(marks) > 0 {
+			named := make([]string, len(marks))
+			for i, mark := range marks {
+				named[i] = mark.String()
+			}
+			line += "  marked " + strings.Join(named, ", ")
+		}
+		references = append(references, tui.Reference{Text: safeLines(line), Tab: tui.TabVulnerabilities, Key: vulnerabilityKey(found, v.ID)})
+	}
+	return references
 }
 
 // placed is the band found's record is in, the catalog's when the records

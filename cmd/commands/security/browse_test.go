@@ -16,6 +16,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/tui"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // A run opens on the findings when the audit ran, and otherwise on the first
@@ -223,16 +224,27 @@ func TestSummaryNamesTheCatalog(t *testing.T) {
 
 // The Software tab shows what a package's manager states of it, and for an
 // entry with a name and a version alone shows only those.
-// The System tab sends its reader to the Vulnerabilities tab when the match
-// found a vulnerability in the system, stating no count and no vulnerability
-// of its own, and says nothing of a match that found none there, was not
-// read, was not made, or judged no system.
+// The System tab lists what the match found in each unit of the system
+// under the unit's name and version, with the weaknesses the detail read
+// states, and lists nothing of a match that found none there, was not read,
+// was not made, or judged no system.
 func TestSystemTabStatesTheMatch(t *testing.T) {
 	system := osfingerprint.SystemView{OS: "windows", Hostname: "host", Platform: "Microsoft Windows 11 Home", PlatformVersion: "10.0.26300.10075"}
 	_, v := windowsMatch(true)
+	v.Packages[0].Vulnerabilities[0].Detail = &vulnrecord.Detail{CWE: []string{"CWE-416", "CWE-787"}}
 	tab := systemTab(system, &v)
-	if got := field(tab.Records[0], "vulnerabilities"); got != "found in this system; see the Vulnerabilities section" {
-		t.Errorf("the System tab states %q", got)
+	if got := listed(tab.Records[0], "vulnerabilities of Microsoft Windows 11 Home 10.0.26300.10075"); got != "CVE-2026-1  "+vulnmatch.StatusUnversioned+"  Important  CWE-416, CWE-787  KB5132043" || len(tab.Records[0].References) != 1 {
+		t.Errorf("the System tab lists %q in %+v", got, tab.Records[0].References)
+	}
+	// One weakness is listed as it is, and only a unit of the system that
+	// something was found in has a group.
+	v.Packages[0].Vulnerabilities[0].Detail.CWE = []string{"CWE-416"}
+	v.Packages = append(v.Packages,
+		vulnmatch.PackageMatches{Package: "An Application", Installed: "1.0", Vulnerabilities: v.Packages[0].Vulnerabilities},
+		vulnmatch.PackageMatches{Package: "Windows Subsystem for Linux", Installed: "2.6.3", System: true})
+	record := systemTab(system, &v).Records[0]
+	if got := listed(record, "vulnerabilities of Microsoft Windows 11 Home 10.0.26300.10075"); got != "CVE-2026-1  "+vulnmatch.StatusUnversioned+"  Important  CWE-416  KB5132043" || len(record.References) != 1 {
+		t.Errorf("the System tab lists %q in %+v", got, record.References)
 	}
 	_, clear := windowsMatch(false)
 	for name, vulns := range map[string]*vulnmatch.View{
@@ -241,10 +253,91 @@ func TestSystemTabStatesTheMatch(t *testing.T) {
 		"no match made": {Use: dataset.Use{NotDone: "msrc-windows is not held"}},
 		"no system":     {Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu"}}},
 	} {
-		if got := field(systemTab(system, vulns).Records[0], "vulnerabilities"); got != "" {
-			t.Errorf("%s: the System tab states %q", name, got)
+		if got := systemTab(system, vulns).Records[0].References; got != nil {
+			t.Errorf("%s: the System tab lists %+v", name, got)
 		}
 	}
+}
+
+// Every reference of the System and Software tabs leads to the record of
+// the Vulnerabilities tab that is of its vulnerability in its unit, for a
+// match of packages and for one of the system, so the browser opens the
+// report and enter on a reference opens that record.
+func TestReferencesLeadToTheirVulnerability(t *testing.T) {
+	software, system := inventory(), osfingerprint.SystemView{OS: "windows", Hostname: "host"}
+	packages := matchedView()
+	packages.Order = "dpkg"
+	// The same vulnerability in two units is two records, each led to by
+	// its own unit's reference.
+	packages.Packages[0].Vulnerabilities = append(packages.Packages[0].Vulnerabilities, packages.Packages[1].Vulnerabilities[0])
+	apps, windows := windowsMatch(true)
+	for name, src := range map[string]BrowserSource{
+		"packages": {Software: &software, Vulns: &packages},
+		"system":   {System: &system, Software: &apps, Vulns: &windows},
+	} {
+		report := BrowserReport(src)
+		if err := report.Check(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if followed := followedReferences(t, report); followed < len(src.Vulns.InOrder()) {
+			t.Errorf("%s: %d references lead to a record, of a match of %d vulnerabilities", name, followed, len(src.Vulns.InOrder()))
+		}
+	}
+}
+
+// A vulnerability's record is named by the vulnerability, its unit's name
+// and version, and whether the unit is of the system, so records that differ
+// in any one of them have keys that differ.
+func TestVulnerabilityKeyNamesOneRecord(t *testing.T) {
+	unit := vulnmatch.PackageMatches{Package: "openssl", Installed: "3.0.2-1"}
+	named, version, system := unit, unit, unit
+	named.Package, version.Installed, system.System = "bash", "3.0.2-2", true
+	keys := []string{vulnerabilityKey(unit, "CVE-2026-1"), vulnerabilityKey(unit, "CVE-2026-2"), vulnerabilityKey(named, "CVE-2026-1"),
+		vulnerabilityKey(version, "CVE-2026-1"), vulnerabilityKey(system, "CVE-2026-1")}
+	slices.Sort(keys)
+	if len(slices.Compact(keys)) != 5 {
+		t.Errorf("the keys are %q", keys)
+	}
+}
+
+// followedReferences counts the references of report's System and Software
+// tabs, each of which must lead to the record of the Vulnerabilities tab
+// that names its vulnerability and the unit of the group it is listed in.
+func followedReferences(t *testing.T, report tui.Report) int {
+	t.Helper()
+	at := slices.IndexFunc(report.Tabs, func(tab tui.Tab) bool { return tab.ID == tui.TabVulnerabilities })
+	byKey := map[string]tui.Record{}
+	for _, r := range report.Tabs[at].Records {
+		byKey[r.Key] = r
+	}
+	followed := 0
+	for _, tab := range report.Tabs[:at] {
+		for _, r := range tab.Records {
+			for _, group := range r.References {
+				for _, reference := range group.References {
+					id, _, _ := strings.Cut(reference.Text, "  ")
+					target, held := byKey[reference.Key]
+					if unit := target.Fields; reference.Tab != tui.TabVulnerabilities || !held || !strings.HasPrefix(target.Title, id+"  ") || !unitNamed(r, group, unit[0].Value) {
+						t.Errorf("%q of %s, %q leads to %q", r.Title, tab.Name, reference.Text, target.Title)
+					}
+					followed++
+				}
+			}
+		}
+	}
+	return followed
+}
+
+// unitNamed reports whether unit, the unit a record of the Vulnerabilities
+// tab is of, is the one r's group lists: the unit a System group's label
+// names, or the source package of a Software record, which is the record's
+// own name where its manager states no source.
+func unitNamed(r tui.Record, group tui.ReferenceGroup, unit string) bool {
+	if strings.HasPrefix(group.Label, "vulnerabilities of ") {
+		return strings.HasPrefix(group.Label, "vulnerabilities of "+unit+" ")
+	}
+	source := field(r, "source package")
+	return unit == source || (source == "" && unit == r.Title)
 }
 
 // The System tab states the kernel installed above the running one as the

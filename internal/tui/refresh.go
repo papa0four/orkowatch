@@ -177,7 +177,7 @@ func (b browser) onRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		// one that could not be fetched does not.
 		err := msg.err
 		if err == nil {
-			err = msg.report.check()
+			err = msg.report.Check()
 		}
 		if err != nil {
 			b.endAttempt(err.Error())

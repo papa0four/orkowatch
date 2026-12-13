@@ -234,7 +234,7 @@ type (
 // refresh that cannot be made here closes it with a Leave, whose text is for
 // the caller to print.
 func Browse(report Report) error {
-	if err := report.check(); err != nil {
+	if err := report.Check(); err != nil {
 		return err
 	}
 	final, err := tea.NewProgram(newBrowser(report)).Run()

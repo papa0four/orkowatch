@@ -52,10 +52,10 @@ func referring() Report {
 // which; one with no reference, and one whose references all lead somewhere,
 // is not.
 func TestReportCheck(t *testing.T) {
-	if err := sidebarReport(2).check(); err != nil {
+	if err := sidebarReport(2).Check(); err != nil {
 		t.Errorf("a report with no reference is refused: %v", err)
 	}
-	if err := referring().check(); err != nil {
+	if err := referring().Check(); err != nil {
 		t.Errorf("a report whose references lead somewhere is refused: %v", err)
 	}
 	for name, c := range map[string]struct {
@@ -88,7 +88,7 @@ func TestReportCheck(t *testing.T) {
 	} {
 		report := referring()
 		c.spoil(&report)
-		err := report.check()
+		err := report.Check()
 		if err == nil {
 			t.Errorf("%s: the report is not refused", name)
 			continue
@@ -279,7 +279,7 @@ func library(books int) Report {
 func librarian(t *testing.T, books, height int) browser {
 	t.Helper()
 	report := library(books)
-	if err := report.check(); err != nil {
+	if err := report.Check(); err != nil {
 		t.Fatal(err)
 	}
 	m, _ := newBrowser(report).Update(tea.WindowSizeMsg{Width: 120, Height: height})
@@ -396,7 +396,7 @@ func TestFollowAdmitsAHiddenRecord(t *testing.T) {
 func TestAdmitWithoutAll(t *testing.T) {
 	report := library(4)
 	report.Tabs[1].Filters[0].Options = []string{"calf", "cloth"}
-	if err := report.check(); err != nil {
+	if err := report.Check(); err != nil {
 		t.Fatalf("a filter that shows every keyed record under an option is refused: %v", err)
 	}
 	p := newRecordPane(report.Tabs[1])
@@ -410,13 +410,13 @@ func TestAdmitWithoutAll(t *testing.T) {
 	}
 
 	report.Tabs[1].Records[1].Filters = [][]string{{"vellum"}}
-	err := report.check()
+	err := report.Check()
 	if err == nil || !strings.Contains(err.Error(), `"Book book01"`) || !strings.Contains(err.Error(), `"binding"`) {
 		t.Errorf("a keyed record no option shows gave %v", err)
 	}
 	report.Tabs[1].Filters[0].Spares = "rare"
 	report.Tabs[1].Records[1].Band = "rare"
-	if err := report.check(); err != nil {
+	if err := report.Check(); err != nil {
 		t.Errorf("a record of the band the filter spares is refused: %v", err)
 	}
 }
