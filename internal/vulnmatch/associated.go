@@ -71,13 +71,11 @@ type (
 	}
 )
 
-// Installs reports whether pkg is the package name of manager: one of the
-// installed packages built from it, or, for a unit of the host's system,
-// which lists none, the unit itself.
+// Installs reports whether name, a package of manager, is one of the
+// installed packages pkg is built into. A unit of the host's system lists
+// none: the match does not say which of the system's packages a
+// vulnerability of it is in, so it is no package by name.
 func (v View) Installs(pkg PackageMatches, manager, name string) bool {
-	if pkg.System {
-		return pkg.Package == name
-	}
 	return cmp.Or(pkg.Order, v.Order) == manager && slices.Contains(pkg.Binaries, name)
 }
 

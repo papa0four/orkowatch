@@ -90,19 +90,24 @@ func TestPackageTie(t *testing.T) {
 	}
 }
 
-// A unit of the system lists no installed packages, and is the package a
-// condition rests on when it has its name.
-func TestPackageTieToAUnitOfTheSystem(t *testing.T) {
-	a := audited(resting("ssh.root_login", finding.ResultPass, finding.RestsOn{Kind: finding.RestPackage, Name: "FreeBSD-ssh", Manager: softwarelist.ManagerPkg}))
+// A package of the system itself, as FreeBSD's base is installed, is no unit
+// of a match: the system is matched whole, and a vulnerability of it is not
+// known to be in that package, so nothing is tied by its name.
+func TestPackageOfTheSystemIsNotTied(t *testing.T) {
+	a := audited(resting("ssh.root_login_permitted", finding.ResultPass,
+		finding.RestsOn{Kind: finding.RestPackage, Name: "FreeBSD-ssh", Manager: softwarelist.ManagerPkg},
+		finding.RestsOn{Kind: finding.RestPackage, Name: "FreeBSD", Manager: softwarelist.ManagerPkg},
+		finding.RestsOn{Kind: finding.RestPackage, Name: "curl", Manager: softwarelist.ManagerPkg}))
 	m := vulnmatch.View{Order: softwarelist.ManagerPkg, Packages: []vulnmatch.PackageMatches{
-		{Package: "FreeBSD-ssh", Installed: "15", System: true, Vulnerabilities: []vulnmatch.Vulnerability{in("CVE-1", nil, nil)}},
-		{Package: "FreeBSD-runtime", Installed: "15", System: true, Vulnerabilities: []vulnmatch.Vulnerability{in("CVE-2", nil, nil)}},
+		{Package: "FreeBSD", Installed: "15.1", System: true, Vulnerabilities: []vulnmatch.Vulnerability{in("CVE-1", nil, nil)}},
+		{Package: "FreeBSD-kernel", Installed: "15.1", System: true, Vulnerabilities: []vulnmatch.Vulnerability{in("CVE-2", nil, nil)}},
+		{Package: "curl", Installed: "8.1", Binaries: []string{"curl"}, Vulnerabilities: []vulnmatch.Vulnerability{in("CVE-3", nil, nil)}},
 	}}
 	a, m = Associate(a, m)
-	if got, want := listedBy(a), []string{"CVE-1 15 package:FreeBSD-ssh"}; !slices.Equal(got, want) {
+	if got, want := listedBy(a), []string{"CVE-3 8.1 package:curl"}; !slices.Equal(got, want) {
 		t.Errorf("the condition lists %q, want %q", got, want)
 	}
-	if got := m.Packages[0].Vulnerabilities[0].Conditions; len(got) != 1 || got[0].Result != finding.ResultPass || got[0].Title != "" {
+	if got := m.Packages[2].Vulnerabilities[0].Conditions; len(got) != 1 || got[0].Result != finding.ResultPass || got[0].Title != "" {
 		t.Errorf("a condition that passed is listed as %+v", got)
 	}
 }
