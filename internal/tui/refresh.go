@@ -173,8 +173,14 @@ func (b browser) onRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if msg.attempt != b.refreshing.attempt {
 			return b, nil, true
 		}
-		if msg.err != nil {
-			b.endAttempt(msg.err.Error())
+		// A report with a reference that leads nowhere replaces nothing, as
+		// one that could not be fetched does not.
+		err := msg.err
+		if err == nil {
+			err = msg.report.check()
+		}
+		if err != nil {
+			b.endAttempt(err.Error())
 			return b, nil, true
 		}
 		return b.replacedBy(msg.report), nil, true

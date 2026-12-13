@@ -228,9 +228,13 @@ type (
 )
 
 // Browse opens the results browser on report and returns when the operator
-// leaves it. A refresh that cannot be made here closes it with a Leave, whose
-// text is for the caller to print.
+// leaves it. A report with a reference that leads nowhere is not opened. A
+// refresh that cannot be made here closes it with a Leave, whose text is for
+// the caller to print.
 func Browse(report Report) error {
+	if err := report.check(); err != nil {
+		return err
+	}
 	final, err := tea.NewProgram(newBrowser(report)).Run()
 	if errors.Is(err, tea.ErrInterrupted) {
 		return nil
