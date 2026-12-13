@@ -764,7 +764,7 @@ func (g Guide) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts,
 
 // Records is Check that gives each kept vulnerability to each as records of
 // the host's system, as its platform names it, one for each update that fixes
-// it, named by its KB and described by the vulnerability's title. A build at
+// it, named by its KB and stating what the guide states of the vulnerability. A build at
 // or above any of its ordinary fixes has it. A hotpatch's build and a
 // servicing stack update's are kept and not compared:
 // an ordinary build can fall between a vulnerability's hotpatch fix and its

@@ -1047,8 +1047,15 @@ CVE was released in (`system.esu_license.licensed`) and which need a license
 otherwise; after that phase, or where none follows, as on Windows 11 Home and Pro,
 its fix is not released for this edition. Where the support is not stated, fixes
 are not judged so, and the note says why. Microsoft states no license for the data;
-owatch keeps facts of each vulnerability and its title, which a report shows as the
-vulnerability's description, read at its page in the guide.
+owatch keeps facts of each vulnerability, its title, and what the guide's row of it
+states: each sentence Microsoft writes of what it is, the component it is in, the
+weaknesses it is classed by, its mitigations, its workarounds, and whether Microsoft
+states it is exploited. A report shows the title and each sentence as the
+vulnerability's description, read at its page in the guide and kept as Microsoft
+writes it, so a sentence that says Microsoft states no weakness for it is Microsoft's
+own; it shows each mitigation apart from each workaround, and names Microsoft as who
+states the exploitation, apart from the catalog's. The monthly CVRF documents give
+the title alone.
 
 When the guide's address answers that it is gone, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked
