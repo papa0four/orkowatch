@@ -349,3 +349,248 @@ func TestDetailStatesWhatAFindingRestsOn(t *testing.T) {
 		t.Errorf("the search text of the items: %q, %q", index[0].text, index[1].text)
 	}
 }
+
+// tallSidebar is a browser whose left pane has the keyboard and ends in a
+// summary of several lines, in a terminal of the given height.
+func tallSidebar(height int) browser {
+	r := sidebarReport(3)
+	r.Summary = nil
+	for i := range 6 {
+		r.Summary = append(r.Summary, SummaryLine{Label: fmt.Sprintf("line%d", i), Value: "1"})
+	}
+	b := sized(newBrowser(r), 100, height)
+	b.focus = focusFilters
+	return b
+}
+
+// sidebarHeights are terminal heights from a body of one row to the tallest
+// that does not hold the whole pane of tallSidebar.
+func sidebarHeights(t *testing.T) []int {
+	t.Helper()
+	var heights []int
+	for height := 1; ; height++ {
+		b := tallSidebar(height)
+		lines, _ := b.sidebarLines()
+		if b.bodyHeight() >= len(lines) {
+			return heights
+		}
+		if b.bodyHeight() == 1 {
+			heights = heights[:0]
+		}
+		heights = append(heights, height)
+	}
+}
+
+// lastStop is the left pane's last cursor position: its last filter option.
+func lastStop(b browser) int {
+	last := len(b.tabs) - 1
+	for _, g := range b.filterGroups() {
+		last += len(g.options)
+	}
+	return last
+}
+
+// sidebarWalk presses key in the left pane until the pane no longer changes,
+// calling each with the browser before the first press and after every one.
+func sidebarWalk(t *testing.T, b *browser, key string, each func()) {
+	t.Helper()
+	lines, _ := b.sidebarLines()
+	each()
+	for range 2 * len(lines) {
+		before, cursor, top := b.filterView(), b.filterCursor, b.sideTop
+		b.onFilterKey(key)
+		if b.filterView() == before && b.filterCursor == cursor && b.sideTop == top {
+			return
+		}
+		each()
+	}
+	t.Fatalf("%q never came to rest in a pane of %d lines", key, len(lines))
+}
+
+const sidebarAbove, sidebarBelow = "  more above", "  more below"
+
+// sidebarFrame is the left pane as it is drawn: its window without styling,
+// where the window starts, and whether the cursor's line is in it.
+type sidebarFrame struct {
+	rows        []string
+	top, total  int
+	cursorShown bool
+}
+
+func (f sidebarFrame) String() string { return strings.Join(f.rows, "\n") }
+
+// frameOf draws b's left pane, marking in seen each line shown as it is.
+func frameOf(b browser, seen []bool) sidebarFrame {
+	lines, cursorLine := b.sidebarLines()
+	window, top := b.sidebarWindow()
+	f := sidebarFrame{top: top, total: len(lines)}
+	for i, row := range window {
+		if row == lines[top+i] {
+			seen[top+i] = true
+		}
+		f.cursorShown = f.cursorShown || row == lines[cursorLine]
+		f.rows = append(f.rows, plain(row))
+	}
+	return f
+}
+
+// check holds a frame to what every frame keeps: the cursor's line in view
+// wherever a second row leaves room for it, no marker in a body the two
+// markers would fill, and, once the cursor has moved, a marker at each edge
+// with more beyond it.
+func (f sidebarFrame) check(t *testing.T, moved bool) {
+	t.Helper()
+	body := len(f.rows)
+	if body > 1 && !f.cursorShown {
+		t.Errorf("body %d, top %d: the cursor's line is not in the window:\n%s", body, f.top, f)
+	}
+	last := f.rows[body-1]
+	marked := f.rows[0] == sidebarAbove || last == sidebarBelow
+	if marked && body <= sidebarMarkers {
+		t.Errorf("body %d: a marker takes a row:\n%s", body, f)
+	}
+	if !moved || body <= sidebarMarkers {
+		return
+	}
+	if f.top > 0 && f.rows[0] != sidebarAbove {
+		t.Errorf("body %d, top %d: the cursor moved and no more above is shown:\n%s", body, f.top, f)
+	}
+	if f.top+body < f.total && last != sidebarBelow {
+		t.Errorf("body %d, top %d: the cursor moved and no more below is shown:\n%s", body, f.top, f)
+	}
+}
+
+// Every line of the left pane, the summary's last included, is brought into
+// view by the keys that move through it, at every height of the body; the
+// cursor's line stays in view wherever a second row leaves room for it, under
+// no marker; and a marker is drawn only where a key reveals more that way.
+func TestSidebarShowsEveryLine(t *testing.T) {
+	for _, height := range sidebarHeights(t) {
+		b := tallSidebar(height)
+		lines, _ := b.sidebarLines()
+		seen := make([]bool, len(lines))
+		cursor := b.filterCursor
+		var f sidebarFrame
+		look := func() {
+			f = frameOf(b, seen)
+			f.check(t, b.filterCursor != cursor)
+			cursor = b.filterCursor
+		}
+		body, end := b.bodyHeight(), len(lines)-1
+
+		sidebarWalk(t, &b, "down", look)
+		if f.rows[body-1] != plain(lines[end]) || f.top+body != len(lines) {
+			t.Errorf("body %d: down came to rest at top %d without the pane's last line:\n%s", body, f.top, f)
+		}
+		if _, at := b.sidebarLines(); body > sidebarMarkers && f.rows[0] != sidebarAbove && f.rows[0] != plain(lines[at]) {
+			t.Errorf("body %d: neither more above nor the cursor's line at top %d:\n%s", body, f.top, f)
+		}
+
+		sidebarWalk(t, &b, "up", look)
+		if f.top != 0 || f.rows[0] != plain(lines[0]) {
+			t.Errorf("body %d: up came to rest at top %d without the pane's first line:\n%s", body, f.top, f)
+		}
+		if body > sidebarMarkers && f.rows[body-1] != sidebarBelow {
+			t.Errorf("body %d: no more below at the top of a pane of %d lines:\n%s", body, len(lines), f)
+		}
+		for i, was := range seen {
+			if !was {
+				t.Errorf("body %d: line %d of the pane, %q, was never shown", body, i, plain(lines[i]))
+			}
+		}
+	}
+}
+
+// The keys that move by a page move the cursor a page of options, and they
+// and the keys that go to an end scroll the left pane as up and down do once
+// the cursor is at its last stop.
+func TestSidebarPageAndEndKeysScroll(t *testing.T) {
+	b := tallSidebar(9)
+	page := b.bodyHeight() - 1
+	b.onFilterKey("pgdown")
+	if b.filterCursor != page {
+		t.Fatalf("pgdown moved the cursor to %d in a body of %d rows", b.filterCursor, page+1)
+	}
+	b.onFilterKey("end")
+	last := b.filterCursor
+	b.onFilterKey("pgup")
+	if b.filterCursor != last-page {
+		t.Fatalf("pgup moved the cursor from %d to %d in a body of %d rows", last, b.filterCursor, page+1)
+	}
+
+	for _, keys := range [][2]string{{"pgdown", "pgup"}, {"end", "home"}} {
+		b := tallSidebar(12)
+		lines, _ := b.sidebarLines()
+		sidebarWalk(t, &b, keys[0], func() {})
+		if window, _ := b.sidebarWindow(); window[len(window)-1] != lines[len(lines)-1] {
+			t.Errorf("%s came to rest without the pane's last line:\n%s", keys[0], plain(strings.Join(window, "\n")))
+		}
+		sidebarWalk(t, &b, keys[1], func() {})
+		if window, top := b.sidebarWindow(); top != 0 || window[0] != lines[0] || b.filterCursor != 0 {
+			t.Errorf("%s came to rest at top %d, cursor %d:\n%s", keys[1], top, b.filterCursor, plain(strings.Join(window, "\n")))
+		}
+	}
+}
+
+// The cursor stops on the sources and the filter options alone however far
+// the pane scrolls, and enter on a cursor the pane has scrolled past applies
+// the option the pane's first row shows.
+func TestSidebarCursorStaysOnOptions(t *testing.T) {
+	b := tallSidebar(9)
+	last := lastStop(b)
+	sidebarWalk(t, &b, "down", func() {
+		if b.filterCursor < 0 || b.filterCursor > last {
+			t.Fatalf("the cursor is at %d, outside the %d sources and options", b.filterCursor, last+1)
+		}
+	})
+	lines, cursorLine := b.sidebarLines()
+	window, top := b.sidebarWindow()
+	if b.filterCursor != last || cursorLine >= top || window[0] != lines[cursorLine] {
+		t.Fatalf("cursor %d of %d on line %d, top %d: the first row is not the last option:\n%s", b.filterCursor, last, cursorLine, top, plain(strings.Join(window, "\n")))
+	}
+	b.onFilterKey("enter")
+	check := b.findings[1]
+	if check.chosen != len(check.options)-1 || b.focus != focusList {
+		t.Fatalf("enter chose option %d of %d with focus %v", check.chosen, len(check.options), b.focus)
+	}
+}
+
+// A step moves the cursor at once to an option on the very next line, in
+// view, or next to come into view, at every height and however far the pane
+// is scrolled, and scrolls the pane otherwise: the pane scrolls without the
+// cursor only for lines the cursor cannot stop on.
+func TestSidebarStepMovesToTheNextLine(t *testing.T) {
+	for _, height := range sidebarHeights(t) {
+		down := tallSidebar(height)
+		stepsToTheNextLine(t, down, "down", 1)
+		up := tallSidebar(height)
+		sidebarWalk(t, &up, "end", func() {})
+		stepsToTheNextLine(t, up, "up", -1)
+	}
+}
+
+// stepsToTheNextLine presses key, a step of by, until the cursor has no
+// option left that way, holding each press to moving the cursor exactly when
+// the option is near.
+func stepsToTheNextLine(t *testing.T, b browser, key string, by int) {
+	t.Helper()
+	lines, _ := b.sidebarLines()
+	last := lastStop(b)
+	for range 2 * len(lines) {
+		was := b.filterCursor
+		if was+by < 0 || was+by > last {
+			return
+		}
+		_, from := b.sidebarLines()
+		next := b
+		next.filterCursor += by
+		_, to := next.sidebarLines()
+		first, end := b.sidebarSpan(b.sideTop, len(lines))
+		near := to == from+by || (to >= first-1 && to <= end)
+		b.onFilterKey(key)
+		if near != (b.filterCursor == was+by) {
+			t.Fatalf("body %d: %s from line %d to the option on line %d, with lines %d to %d in view, left the cursor at %d of %d", b.bodyHeight(), key, from, to, first, end-1, b.filterCursor, was)
+		}
+	}
+	t.Fatalf("body %d: %s never reached the cursor's last stop", b.bodyHeight(), key)
+}
