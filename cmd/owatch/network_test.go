@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -21,10 +22,29 @@ const moduleRoot = "../.."
 // matched as a path or as the start of one.
 var connectingImports = []string{"net/http", "crypto/tls", "net/rpc", "net/smtp", "golang.org/x/net", fetchPackage}
 
-// offlineImports are the packages under a connecting path that open no
-// connection, each matched whole: the public suffix list is a table read in
-// place.
-var offlineImports = []string{"golang.org/x/net/publicsuffix"}
+// offlineImports are the packages under a connecting path that owatch may
+// import because what it calls of them opens no connection, each matched
+// whole, with the connecting packages each may be built by way of. The HTML
+// tokenizer and its table of element names read the text they are given and
+// are built from none. The public suffix list is a table read in place; it
+// imports the cookie jar to declare that its list is one a jar can use, so
+// it is built from that and what that is built from, and from nothing else
+// that connects. What each is built from is checked in the version owatch
+// builds with, so a later version that came to connect another way fails.
+var offlineImports = map[string][]string{
+	"golang.org/x/net/publicsuffix": {"net/http/cookiejar"},
+	"golang.org/x/net/html":         nil,
+	"golang.org/x/net/html/atom":    nil,
+}
+
+// The standard library's package of network connections, which exists to
+// open them as the connecting imports do, and the directory it keeps its own
+// copies of other modules' packages under, each judged as the package it is
+// a copy of.
+const (
+	connectingPackage = "net"
+	vendored          = "vendor/"
+)
 
 // connectingNames are what opens a connection, accepts one, or asks a resolver
 // across the network, named by the package that provides them.
@@ -90,6 +110,110 @@ func TestNoCommandOpensANetworkConnection(t *testing.T) {
 	}
 }
 
+// No package excepted as offline is built from a package that exists to open
+// network connections, or from the standard library's own, but by way of
+// those its exception names: the exception is by name, and this holds it to
+// what the package is in the version owatch builds with.
+func TestOfflineImportsOpenNoConnection(t *testing.T) {
+	for offline, by := range offlineImports {
+		for _, wrong := range unexcepted(t, offline, by) {
+			t.Error(wrong)
+		}
+	}
+	for name, c := range map[string]struct {
+		offline string
+		by      []string
+		want    string
+	}{
+		"built from what connects, by way of nothing": {"golang.org/x/net/publicsuffix", nil, "golang.org/x/net/publicsuffix, excepted as opening no connection, is built from net/http/cookiejar"},
+		"the standard library's own package":          {"golang.org/x/net/publicsuffix", nil, "golang.org/x/net/publicsuffix, excepted as opening no connection, is built from net"},
+		"its copy of another module's":                {"golang.org/x/net/publicsuffix", nil, "is built from vendor/golang.org/x/net/http2/hpack"},
+		"a way it is not built by":                    {"golang.org/x/net/html", []string{"net/http/cookiejar"}, "golang.org/x/net/html is excepted as built by way of net/http/cookiejar, which it is not built from"},
+		"another way than the one named":              {"net/http/cookiejar", []string{"crypto/tls"}, "net/http/cookiejar, excepted as opening no connection, is built from net/http"},
+	} {
+		if wrong := unexcepted(t, c.offline, c.by); !slices.ContainsFunc(wrong, func(w string) bool { return strings.Contains(w, c.want) }) {
+			t.Errorf("%s: %q, want %q among them", name, wrong, c.want)
+		}
+	}
+}
+
+// unexcepted lists what is wrong with excepting offline as opening no
+// connection but by way of by: each way it is not built from, and each
+// connecting package it is built from that no way is.
+func unexcepted(t *testing.T, offline string, by []string) []string {
+	t.Helper()
+	var wrong []string
+	built := builtFrom(t, offline)
+	allowed := map[string]bool{}
+	for _, way := range by {
+		if !slices.Contains(built, way) {
+			wrong = append(wrong, offline+" is excepted as built by way of "+way+", which it is not built from")
+		}
+		for _, dep := range builtFrom(t, way) {
+			allowed[dep] = true
+		}
+	}
+	for _, dep := range built {
+		if dep != offline && connects(dep) && !allowed[dep] {
+			wrong = append(wrong, offline+", excepted as opening no connection, is built from "+dep)
+		}
+	}
+	return wrong
+}
+
+// builtFrom lists every package importPath is built from, itself among them,
+// as the go command lists them.
+func builtFrom(t *testing.T, importPath string) []string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", importPath).Output()
+	if err != nil {
+		t.Fatalf("listing what %s is built from: %v", importPath, err)
+	}
+	built := strings.Fields(string(out))
+	if !slices.Contains(built, importPath) {
+		t.Fatalf("what %s is built from does not name it: %q", importPath, built)
+	}
+	return built
+}
+
+// connects reports whether importPath, or the package it is the standard
+// library's copy of, is one that exists to open network connections and is
+// not excepted as offline.
+func connects(importPath string) bool {
+	importPath = strings.TrimPrefix(importPath, vendored)
+	if _, offline := offlineImports[importPath]; offline {
+		return false
+	}
+	if importPath == connectingPackage {
+		return true
+	}
+	for _, banned := range connectingImports {
+		if importPath == banned || strings.HasPrefix(importPath, banned+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// A package connects when it is the standard library's package of network
+// connections, a connecting import or one under it, or the standard
+// library's copy of one, and not when it only shares the start of a name
+// with one, parses addresses, or is excepted as offline.
+func TestConnects(t *testing.T) {
+	for importPath, want := range map[string]bool{
+		"net": true, "net/http": true, "net/http/cookiejar": true, "net/http/internal/http2": true, "crypto/tls": true, "crypto/tls/internal/fips140tls": true,
+		"net/rpc": true, "net/smtp": true, "golang.org/x/net/http2": true, "golang.org/x/net": true, "vendor/golang.org/x/net/http2/hpack": true,
+		"vendor/golang.org/x/net/dns/dnsmessage": true, fetchPackage: true,
+		"net/url": false, "net/netip": false, "net/textproto": false, "network": false, "net/httpx": false, "crypto/tlsx": false, "strings": false, "crypto/sha256": false,
+		"golang.org/x/net/html": false, "golang.org/x/net/html/atom": false, "golang.org/x/net/publicsuffix": false, "golang.org/x/network": false,
+		"golang.org/x/net/html/charset": true, "golang.org/x/sys/windows": false,
+	} {
+		if got := connects(importPath); got != want {
+			t.Errorf("connects(%q) is %t", importPath, got)
+		}
+	}
+}
+
 // judge fails the test for each way the file at path, named rel within the
 // module, could open a connection it is not allowed.
 func judge(t *testing.T, path, rel string) {
@@ -129,7 +253,7 @@ func importedConnections(t *testing.T, file *ast.File) ([]string, map[string]str
 			t.Fatal(err)
 		}
 		for _, banned := range connectingImports {
-			if slices.Contains(offlineImports, importPath) {
+			if _, offline := offlineImports[importPath]; offline {
 				continue
 			}
 			if importPath == banned || strings.HasPrefix(importPath, banned+"/") {
