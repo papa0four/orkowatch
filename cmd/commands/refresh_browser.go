@@ -15,6 +15,7 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/internal/dataset/progress"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -114,7 +115,7 @@ func (r *browserRefresh) Fetch(ctx context.Context, line func(string)) (tui.Repo
 // liveRun is what the refresh of a live run's browser matches again: the
 // run's result, and how its report is titled, filtered, and encoded.
 type liveRun struct {
-	matching inventoryMatching
+	matching matching.Matching
 	result   *ScanResult
 	title    string
 	severity string
@@ -126,7 +127,7 @@ type liveRun struct {
 // host no dataset covers or a run that collected neither a system nor an
 // inventory. run is the run's own data, which says what an elevated run is to
 // do instead.
-func liveRefreshFor(data *dataCmd, m inventoryMatching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
+func liveRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
 	if refresh, _ := newLiveRefresh(data, m, run, result, title, minSeverity, out); refresh != nil {
 		return refresh
 	}
@@ -134,7 +135,7 @@ func liveRefreshFor(data *dataCmd, m inventoryMatching, run *held.Run, result *S
 }
 
 // newLiveRefresh is liveRefreshFor's refresh with the run it matches again.
-func newLiveRefresh(data *dataCmd, m inventoryMatching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) (*browserRefresh, *liveRun) {
+func newLiveRefresh(data *dataCmd, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) (*browserRefresh, *liveRun) {
 	if result.Vulns == nil || result.Vulns.ID == "" {
 		return nil, nil
 	}
@@ -180,7 +181,7 @@ func (l *liveRun) rematch(ctx context.Context, data *held.Run, host *osfingerpri
 // report as its file holds it, the file's path, and the format its full
 // report is shown in. The file is never written.
 type savedRun struct {
-	matching inventoryMatching
+	matching matching.Matching
 	all      allResult
 	path     string
 	view     delivery.Format
@@ -196,7 +197,7 @@ const savedMatchedTime = "2006-01-02 15:04 UTC"
 // it by. Which host the report came from is judged by the dataset and release
 // it was matched against, which a report of owatch software alone, with no
 // system section, names too.
-func savedRefreshFor(data *dataCmd, m inventoryMatching, run *held.Run, path string, all allResult, view delivery.Format) tui.Refresher {
+func savedRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, path string, all allResult, view delivery.Format) tui.Refresher {
 	if all.Vulns == nil || all.Vulns.ID == "" || all.Vulns.Version == "" {
 		return nil
 	}
@@ -210,7 +211,7 @@ func savedRefreshFor(data *dataCmd, m inventoryMatching, run *held.Run, path str
 // matched again only on a host of its release.
 func (s *savedRun) check(host *osfingerprint.OSInfo) error {
 	saved := s.all.Vulns.ID + " " + s.all.Vulns.Version
-	id, release, err := s.matching.release(host, collects{system: s.all.System != nil, packages: s.all.Software != nil}, s.all.Vulns.ID)
+	id, release, err := s.matching.Release(host, matching.Collects{System: s.all.System != nil, Packages: s.all.Software != nil}, s.all.Vulns.ID)
 	if err != nil {
 		return errors.New(render.HostText(fmt.Sprintf("This report was matched against %s, and %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
 			saved, err, s.all.Vulns.Version)))
@@ -243,17 +244,17 @@ func (s *savedRun) system() *osfingerprint.OSInfo {
 // again.
 func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
 	all := s.all
-	what := judged{system: s.system()}
+	what := matching.Judged{System: s.system()}
 	if s.all.Software != nil {
-		what.packages, what.inventoried = s.all.Software.Packages, true
+		what.Packages, what.Inventoried = s.all.Software.Packages, true
 	}
-	if what.system != nil {
+	if what.System != nil {
 		system := *s.all.System
-		system.Support = data.Support(ctx, what.system)
+		system.Support = data.Support(ctx, what.System)
 		all.System = &system
-		what.system = system.Host()
+		what.System = system.Host()
 	}
-	all.Vulns = s.matching.match(ctx, data, host, what)
+	all.Vulns = s.matching.Match(ctx, data, host, what)
 	all.Modules = withMatchRow(slices.Clone(s.all.Modules), all.Vulns)
 	if s.all.Security != nil {
 		recounted := s.all.Security.Recounted(data.Exploited(ctx, host))

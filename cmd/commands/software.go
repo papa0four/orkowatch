@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/selection"
 )
@@ -17,7 +18,7 @@ func newSoftwareCmd() *cobra.Command {
 		short: "List installed software on the host",
 		long: `The software command gathers and lists the installed software packages from the host operating system, including version details where available.
 
-On ` + render.List(coveredSoftware) + `,
+On ` + render.List(matching.CoveredSoftware) + `,
 the packages are then matched against the host's dataset, which owatch data
 refresh fetches: OSV's data of the host's distribution, with Freexian's
 Extended LTS security tracker beside it on Debian 9, 10, and 11, past Debian's

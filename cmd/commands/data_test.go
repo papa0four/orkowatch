@@ -16,6 +16,7 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
@@ -25,7 +26,9 @@ import (
 	"github.com/papa0four/orkowatch/internal/tui"
 )
 
-var dataNow = time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+// dataNow is when the tests read their data, the time the shared records
+// are read at.
+var dataNow = matchingtest.Now
 
 // testData is the data command over a store in a temporary directory that
 // knows the test dataset, answering any question with answer.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -141,7 +142,7 @@ func (c *browseCmd) runE(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if saved.isAll() {
-		report.Refresh = savedRefreshFor(hostData(), hostMatching(), held.ForHost(), path, saved.all(), view)
+		report.Refresh = savedRefreshFor(hostData(), matching.ForHost(), held.ForHost(), path, saved.all(), view)
 	}
 	return delivery.Browse(report)
 }

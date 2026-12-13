@@ -17,6 +17,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/cliargs"
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/association"
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -72,15 +73,7 @@ type (
 
 		// installed is the host's inventory as the run read it, once, for
 		// every module that needs it.
-		installed inventoryRead
-	}
-
-	// inventoryRead is the host's software inventory read once: done when it
-	// was read, with what the read gave.
-	inventoryRead struct {
-		done    bool
-		entries []softwarelist.SoftwareEntry
-		err     error
+		installed matching.Inventory
 	}
 
 	// moduleRun records one module's outcome in the result vocabulary the
@@ -337,7 +330,7 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 	// the results browser open for as long as the operator reads, and that
 	// time is not the scan's.
 	result.Duration = time.Since(startTime)
-	refresh := liveRefreshFor(hostData(), hostMatching(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
+	refresh := liveRefreshFor(hostData(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
 	if err := c.out.Deliver(allReport{title: "owatch all", minSeverity: c.audit.MinSeverity(), result: result, refresh: refresh}, mask); err != nil {
 		return err
 	}
@@ -372,7 +365,7 @@ type inventory struct {
 func inventoryModules() []inventory {
 	return []inventory{
 		{selection.NameOS, selection.ModuleOS, "OS fingerprint", collectOSInfo, systemReads},
-		{selection.NameSoftware, selection.ModuleSoftware, "software inventory", collectSoftware, hostMatching().packageReads},
+		{selection.NameSoftware, selection.ModuleSoftware, "software inventory", collectSoftware, matching.ForHost().PackageReads},
 		{selection.NameListeners, selection.ModuleListeners, "sockets", collectListeners, nil},
 	}
 }
@@ -380,7 +373,7 @@ func inventoryModules() []inventory {
 // systemReads is what the OS fingerprint module reads for host: the records
 // that state the support of its release, and what judges its system.
 func systemReads(host *osfingerprint.OSInfo) []dataset.Dataset {
-	return append(held.SupportReads(host), hostMatching().systemReads(host)...)
+	return append(held.SupportReads(host), matching.ForHost().SystemReads(host)...)
 }
 
 // auditMask returns the checks the audit module will run, which is none of
@@ -474,56 +467,14 @@ func collectOSInfo(ctx context.Context, data *held.Run, result *ScanResult) {
 		return
 	}
 	if osInfo.OS == osfingerprint.OSLinux {
-		osInfo.Kernels = kernelsOf(ctx, &result.installed)
+		osInfo.Kernels = result.installed.Kernels(ctx)
 	}
 	if osInfo.FreeBSD != nil {
-		osInfo.FreeBSD.Packages, osInfo.FreeBSD.PackagesNotRead = basePackagesOf(ctx, &result.installed)
+		osInfo.FreeBSD.Packages, osInfo.FreeBSD.PackagesNotRead = result.installed.BasePackages(ctx)
 	}
 	osInfo.Support = data.Support(ctx, osInfo)
 	result.OSInfo = osInfo
 	result.Modules = append(result.Modules, inventoryModule(selection.NameOS))
-}
-
-// get reads the inventory the first time and gives the same result after.
-func (r *inventoryRead) get(ctx context.Context) ([]softwarelist.SoftwareEntry, error) {
-	if !r.done {
-		r.entries, r.err = softwarelist.GetInstalledSoftwareList(ctx)
-		r.done = true
-	}
-	return r.entries, r.err
-}
-
-// kernelsOf is the packages of the run's inventory that install a kernel, or
-// why the inventory could not be read, which does not fail the fingerprint.
-func kernelsOf(ctx context.Context, installed *inventoryRead) *osfingerprint.Kernels {
-	entries, err := installed.get(ctx)
-	if err != nil {
-		return &osfingerprint.Kernels{NotRead: err.Error()}
-	}
-	kernels := &osfingerprint.Kernels{}
-	for _, e := range entries {
-		if e.Kernel != "" {
-			kernels.Installed = append(kernels.Installed, e)
-		}
-	}
-	return kernels
-}
-
-// basePackagesOf is the packages of the run's inventory that FreeBSD's base
-// system is installed as, or why the inventory could not be read, which does
-// not fail the fingerprint.
-func basePackagesOf(ctx context.Context, installed *inventoryRead) ([]softwarelist.SoftwareEntry, string) {
-	entries, err := installed.get(ctx)
-	if err != nil {
-		return nil, err.Error()
-	}
-	var base []softwarelist.SoftwareEntry
-	for _, e := range entries {
-		if e.OfFreeBSDBase() {
-			base = append(base, e)
-		}
-	}
-	return base, ""
 }
 
 // collectSoftware runs the software inventory module and records how it ended
@@ -532,18 +483,13 @@ func basePackagesOf(ctx context.Context, installed *inventoryRead) ([]softwareli
 // states, and is no package of the inventory. It reads no dataset: a run matches what its modules collected
 // once they have all run.
 func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
-	installed, err := result.installed.get(ctx)
+	software, err := result.installed.Software(ctx)
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("Software inventory error: %v", err))
 		result.Modules = append(result.Modules, erroredModule(selection.NameSoftware, err))
 		return
 	}
-	result.Software = make([]softwarelist.SoftwareEntry, 0, len(installed))
-	for _, e := range installed {
-		if e.Kernel == "" && !e.OfFreeBSDBase() {
-			result.Software = append(result.Software, e)
-		}
-	}
+	result.Software = software
 	result.Modules = append(result.Modules, inventoryModule(selection.NameSoftware))
 }
 
@@ -568,7 +514,7 @@ func matchCollected(ctx context.Context, data *held.Run, result *ScanResult) boo
 	if !ranToEnd(result.Modules, selection.NameOS) && !ranToEnd(result.Modules, selection.NameSoftware) {
 		return false
 	}
-	matchWith(ctx, hostMatching(), data, result)
+	matchWith(ctx, matching.ForHost(), data, result)
 	return true
 }
 
@@ -577,11 +523,11 @@ func matchCollected(ctx context.Context, data *held.Run, result *ScanResult) boo
 // them, and records the match's row, replacing the row an earlier match
 // recorded, so a run matched again after its datasets are refreshed says what
 // the later match found.
-func matchWith(ctx context.Context, m inventoryMatching, data *held.Run, result *ScanResult) {
-	result.Vulns = m.run(ctx, data, judged{
-		system:      result.OSInfo,
-		packages:    result.Software,
-		inventoried: ranToEnd(result.Modules, selection.NameSoftware),
+func matchWith(ctx context.Context, m matching.Matching, data *held.Run, result *ScanResult) {
+	result.Vulns = m.Run(ctx, data, matching.Judged{
+		System:      result.OSInfo,
+		Packages:    result.Software,
+		Inventoried: ranToEnd(result.Modules, selection.NameSoftware),
 	})
 	result.Modules = withMatchRow(result.Modules, result.Vulns)
 }

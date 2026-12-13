@@ -17,6 +17,8 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/lifecycle"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
@@ -42,11 +44,11 @@ func textOut(t *testing.T) *delivery.Flags {
 // unmatched is a run on Debian whose inventory was not matched, its records
 // not held, with the audit's counts read from no catalog.
 func unmatched() *ScanResult {
-	v := notDone("records", "records is not held; fetch it with owatch data refresh, or install it with owatch data import")
+	v := matching.NotDone("records", "records is not held; fetch it with owatch data refresh, or install it with owatch data import")
 	return &ScanResult{
 		Timestamp:     dataNow,
-		OSInfo:        debian,
-		Software:      installed("3.0.11-1"),
+		OSInfo:        matchingtest.Debian,
+		Software:      matchingtest.Installed("3.0.11-1"),
 		Vulns:         v,
 		Modules:       []moduleRun{inventoryModule(selection.NameSoftware), matchRow(v)},
 		SecurityAudit: &audit.Result{},
@@ -58,12 +60,12 @@ func unmatched() *ScanResult {
 func browsing(t *testing.T, result *ScanResult) (*browserRefresh, *liveRun, *served) {
 	t.Helper()
 	d, s, origins := refreshing(t, false, "")
-	m, _, _ := matching(t)
-	m.matched = []held.Source{testRecords{datasettest.Dataset{Name: "records", Applies: true, From: at("records")}}}
+	m, _, _ := debianMatching(t)
+	m.Matched = []held.Source{matchingtest.Source{Dataset: datasettest.Dataset{Name: "records", Applies: true, From: at("records")}}}
 	origins.sizes["records"] = int64(len(datasettest.Content))
-	d.known = held.Datasets(m.matched)
-	d.run = func() *held.Run { return heldIn(s, held.Datasets(m.matched)...) }
-	refresh, live := newLiveRefresh(d, m, heldIn(s, held.Datasets(m.matched)...), result, "owatch all", "", textOut(t))
+	d.known = held.Datasets(m.Matched)
+	d.run = func() *held.Run { return matchingtest.HeldIn(s, held.Datasets(m.Matched)...) }
+	refresh, live := newLiveRefresh(d, m, matchingtest.HeldIn(s, held.Datasets(m.Matched)...), result, "owatch all", "", textOut(t))
 	if refresh == nil {
 		t.Fatalf("no refresh for %+v", result.Vulns)
 	}
@@ -74,12 +76,12 @@ func browsing(t *testing.T, result *ScanResult) (*browserRefresh, *liveRun, *ser
 // one no dataset covers, or with no inventory matched, does not.
 func TestLiveRefreshOffered(t *testing.T) {
 	d, _, _ := refreshing(t, false, "")
-	m, data, _ := matching(t)
+	m, data, _ := debianMatching(t)
 	if liveRefreshFor(d, m, data, unmatched(), "owatch all", "", textOut(t)) == nil {
 		t.Error("a run matched against records offers no refresh")
 	}
 	uncovered := unmatched()
-	uncovered.Vulns = notDone("", "no dataset owatch knows covers this host")
+	uncovered.Vulns = matching.NotDone("", "no dataset owatch knows covers this host")
 	for name, result := range map[string]*ScanResult{"no dataset covers it": uncovered, "no inventory matched": {}} {
 		if liveRefreshFor(d, m, data, result, "owatch all", "", textOut(t)) != nil {
 			t.Errorf("%s: a refresh is offered", name)
@@ -164,9 +166,9 @@ func TestLiveRefreshElevated(t *testing.T) {
 // none, and replaces the one an earlier match recorded; the software module's
 // row is left as it was.
 func TestMatchRecordsItsRow(t *testing.T) {
-	m, data, _ := matching(t)
+	m, data, _ := debianMatching(t)
 	software := moduleRun{Name: selection.NameSoftware, Result: "informational", Reason: "before"}
-	result := &ScanResult{OSInfo: debian, Software: installed("3.0.11-1"), Modules: []moduleRun{software}}
+	result := &ScanResult{OSInfo: matchingtest.Debian, Software: matchingtest.Installed("3.0.11-1"), Modules: []moduleRun{software}}
 	matchWith(context.Background(), m, data, result)
 	if len(result.Modules) != 2 || result.Modules[0] != software || result.Modules[1] != matchRow(result.Vulns) {
 		t.Errorf("with no row before: %+v", result.Modules)
@@ -184,25 +186,25 @@ func TestMatchRecordsItsRow(t *testing.T) {
 // association was made: written to a file in a temporary directory, with the
 // data command and store a refresh of it reads, and the origins it fetches
 // from.
-func savedFile(t *testing.T, version string) (path string, d *dataCmd, m inventoryMatching, s store.Store, origins *served) {
+func savedFile(t *testing.T, version string) (path string, d *dataCmd, m matching.Matching, s store.Store, origins *served) {
 	t.Helper()
-	return savedFileOf(t, version, nil, installed("3.0.11-1"))
+	return savedFileOf(t, version, nil, matchingtest.Installed("3.0.11-1"))
 }
 
 // savedFileOf is savedFile of a report whose system section is system, none
 // when nil, and whose inventory is entries.
-func savedFileOf(t *testing.T, version string, system *osfingerprint.SystemView, entries []softwarelist.SoftwareEntry) (path string, d *dataCmd, m inventoryMatching, s store.Store, origins *served) {
+func savedFileOf(t *testing.T, version string, system *osfingerprint.SystemView, entries []softwarelist.SoftwareEntry) (path string, d *dataCmd, m matching.Matching, s store.Store, origins *served) {
 	t.Helper()
 	d, s, origins = refreshing(t, false, "")
-	m, _, _ = matching(t)
-	m.matched = []held.Source{testRecords{datasettest.Dataset{Name: "records", Applies: true, From: at("records")}}}
+	m, _, _ = debianMatching(t)
+	m.Matched = []held.Source{matchingtest.Source{Dataset: datasettest.Dataset{Name: "records", Applies: true, From: at("records")}}}
 	origins.sizes["records"] = int64(len(datasettest.Content))
-	d.known = held.Datasets(m.matched)
-	d.host = func() (*osfingerprint.OSInfo, error) { return debian, nil }
-	d.run = func() *held.Run { return heldIn(s, held.Datasets(m.matched)...) }
+	d.known = held.Datasets(m.Matched)
+	d.host = func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }
+	d.run = func() *held.Run { return matchingtest.HeldIn(s, held.Datasets(m.Matched)...) }
 
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
-	v := m.run(context.Background(), heldIn(s, held.Datasets(m.matched)...), judged{system: debian, packages: entries, inventoried: true})
+	v := m.Run(context.Background(), matchingtest.HeldIn(s, held.Datasets(m.Matched)...), matching.Judged{System: matchingtest.Debian, Packages: entries, Inventoried: true})
 	v.Version = version
 	view := softwarelist.View(entries)
 	all := allResult{
@@ -230,7 +232,7 @@ func savedFileOf(t *testing.T, version string, system *osfingerprint.SystemView,
 
 // openedRefresh is the refresh owatch browse offers on the saved report at
 // path, or nil.
-func openedRefresh(t *testing.T, path string, d *dataCmd, m inventoryMatching, s store.Store) tui.Refresher {
+func openedRefresh(t *testing.T, path string, d *dataCmd, m matching.Matching, s store.Store) tui.Refresher {
 	t.Helper()
 	data, err := os.ReadFile(path) // #nosec G304 -- a file the test wrote
 	if err != nil {
@@ -240,7 +242,7 @@ func openedRefresh(t *testing.T, path string, d *dataCmd, m inventoryMatching, s
 	if err != nil || !saved.isAll() {
 		t.Fatalf("read %v, all %v", err, saved.isAll())
 	}
-	return savedRefreshFor(d, m, heldIn(s, held.Datasets(m.matched)...), path, saved.all(), delivery.FormatText)
+	return savedRefreshFor(d, m, matchingtest.HeldIn(s, held.Datasets(m.Matched)...), path, saved.all(), delivery.FormatText)
 }
 
 // A saved report matched against this host's dataset and release is matched
@@ -313,7 +315,7 @@ func TestSavedRefreshJudgesItsOwnSystem(t *testing.T) {
 			"The system, linux 6.1.193-1, kernel installed, not running: not judged: no record names it"}},
 		{"no system section", nil, nil},
 	} {
-		path, d, m, s, _ := savedFileOf(t, "Debian:12", c.system, installed("3.0.11-1"))
+		path, d, m, s, _ := savedFileOf(t, "Debian:12", c.system, matchingtest.Installed("3.0.11-1"))
 		d.host = func() (*osfingerprint.OSInfo, error) { return now, nil }
 		refresh := openedRefresh(t, path, d, m, s)
 		if _, err := refresh.Plan(context.Background()); err != nil {
@@ -350,14 +352,14 @@ func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 		t.Errorf("another release: %v, a fetcher built %v, fetched %q", err, built, origins.fetched)
 	}
 
-	unmatchedAll := allResult{Software: &softwarelist.SoftwareView{}, Vulns: notDone("records", "records is not held")}
-	if savedRefreshFor(d, m, heldIn(s), path, unmatchedAll, delivery.FormatText) != nil {
+	unmatchedAll := allResult{Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("records", "records is not held")}
+	if savedRefreshFor(d, m, matchingtest.HeldIn(s), path, unmatchedAll, delivery.FormatText) != nil {
 		t.Error("a report never matched offers a refresh")
 	}
-	system := debian.View()
-	matched := notDone("records", "")
+	system := matchingtest.Debian.View()
+	matched := matching.NotDone("records", "")
 	matched.Version = "Debian:12"
-	if savedRefreshFor(d, m, heldIn(s), path, allResult{System: &system, Vulns: matched}, delivery.FormatText) == nil {
+	if savedRefreshFor(d, m, matchingtest.HeldIn(s), path, allResult{System: &system, Vulns: matched}, delivery.FormatText) == nil {
 		t.Error("a matched report of a system alone offers no refresh")
 	}
 }
@@ -366,7 +368,7 @@ func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 // from what the store then holds, a live run's and a saved report's alike,
 // and leaves the report it was made from as it was.
 func TestRefreshStatesTheSupportOfTheReleaseAgain(t *testing.T) {
-	m, data, s := matching(t)
+	m, data, s := debianMatching(t)
 	record, err := os.ReadFile(filepath.Join("..", "..", "internal", "dataset", "lifecycle", "testdata", "debian.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -410,20 +412,20 @@ func TestSavedRefreshGivesTheDatasetsTheReportsSystem(t *testing.T) {
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	var judged []*osfingerprint.OSInfo
 	sources := []held.Source{
-		noting{testRecords{datasettest.Dataset{Name: "records", Applies: true}}, &judged},
-		noting{testRecords{datasettest.Dataset{Name: "records-also", Applies: true}}, &judged},
+		matchingtest.Noting{Source: matchingtest.Source{Dataset: datasettest.Dataset{Name: "records", Applies: true}}, Judged: &judged},
+		matchingtest.Noting{Source: matchingtest.Source{Dataset: datasettest.Dataset{Name: "records-also", Applies: true}}, Judged: &judged},
 	}
 	for _, name := range []string{"records", "records-also"} {
 		datasettest.Put(t, s.Root(), datasettest.Dataset{Name: name}, datasettest.Content, dataNow.Add(-time.Hour), nil)
 	}
 	this := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "this",
 		Repositories: &osfingerprint.Repositories{NotRead: "this host's"}}
-	m := inventoryMatching{host: func() (*osfingerprint.OSInfo, error) { return this, nil }, matched: sources, coverage: "Debian"}
+	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return this, nil }, Matched: sources, Coverage: "Debian"}
 	taken := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "taken",
 		Repositories: &osfingerprint.Repositories{NotRead: "the report's"}, Support: &osfingerprint.Support{NotStated: "as saved"}}
 	view := taken.View()
 	saved := &savedRun{matching: m, all: allResult{System: &view}, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return dataNow }}
-	if _, err := saved.rematch(context.Background(), heldIn(s, held.Datasets(sources)...), this); err != nil {
+	if _, err := saved.rematch(context.Background(), matchingtest.HeldIn(s, held.Datasets(sources)...), this); err != nil {
 		t.Fatal(err)
 	}
 	if len(judged) != len(sources) {
