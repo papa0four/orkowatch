@@ -320,6 +320,10 @@ type Vulnerability struct {
 	StatedExploitedBy []string           `json:"stated_exploited_by,omitempty" yaml:"stated_exploited_by,omitempty"`
 	ExploitPrediction *epss.Prediction   `json:"exploit_prediction,omitempty" yaml:"exploit_prediction,omitempty"`
 	Detail            *vulnrecord.Detail `json:"detail,omitempty" yaml:"detail,omitempty"`
+
+	// Conditions are the audit conditions the vulnerability bears on, when
+	// the match was associated with an audit.
+	Conditions []Condition `json:"conditions,omitempty" yaml:"conditions,omitempty"`
 }
 
 // Description is a text records state of a vulnerability, or of the advisory

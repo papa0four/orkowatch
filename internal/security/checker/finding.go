@@ -131,8 +131,8 @@ func (r *report) restsOnProgram(key registry.FindingKey, path string) {
 // restsOnComponent records that the rule's control rests on the registry's
 // component name, with the registry's title for it.
 func (r *report) restsOnComponent(key registry.FindingKey, name string) {
-	title, _ := registry.ComponentTitle(name)
-	r.restsOn(key, finding.RestsOn{Kind: finding.RestComponent, Name: name, Title: title})
+	c, _ := registry.ComponentOf(name)
+	r.restsOn(key, finding.RestsOn{Kind: finding.RestComponent, Name: name, Title: c.Title})
 }
 
 func (r *report) restsOn(key registry.FindingKey, on finding.RestsOn) {
