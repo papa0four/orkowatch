@@ -571,7 +571,12 @@ whole-filesystem scan produces far more lines than a terminal keeps. Every
 command opens the same layout. The left pane lists the sources, each with the
 key that opens it, above the active source's filters and the run's summary; it
 scrolls when it is taller than the window, and a window too narrow for it shows
-the sources as a bar along the top. Findings and Vulnerabilities have filters,
+the sources as a bar along the top. The cursor stops on the sources and the
+filter options; where it has none left to go to, or a heading lies between it
+and the next, up and down scroll the pane a line, so every line of it, the
+summary's last included, can be brought into view, and the line the cursor is
+on stays in the row at that edge. `more above` and `more below` mark an edge
+with more beyond it. Findings and Vulnerabilities have filters,
 and a source with none reads n/a there; the summary belongs to findings. The
 browser has a source for each
 part of the run: Findings lists each finding with its severity and shows the selected one in

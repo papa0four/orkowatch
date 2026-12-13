@@ -38,6 +38,11 @@ const (
 	optionLead = 2
 	countGap   = 1
 
+	// sidebarMarkers is the rows the left pane's two markers of more above
+	// and more below can take. They are drawn only in a taller pane, so they
+	// never take its only lines.
+	sidebarMarkers = 2
+
 	// The banner: the brand on its right, the separator between the run, the
 	// host and the time on its left, the least room kept between the two
 	// sides, and the form the time is written in.
@@ -567,24 +572,25 @@ func (b browser) filterGroups() []*filterGroup {
 // option under the cursor: it opens a source or sets a filter.
 func (b *browser) onFilterKey(key string) {
 	sources := len(b.tabs)
-	last := sources - 1
-	for _, g := range b.filterGroups() {
-		last += len(g.options)
-	}
-	defer b.keepCursorVisible()
+	page := max(b.bodyHeight()-1, 1)
 	switch key {
 	case "up":
-		b.filterCursor = max(b.filterCursor-1, 0)
+		b.moveSidebar(-1)
 	case "down":
-		b.filterCursor = min(b.filterCursor+1, last)
+		b.moveSidebar(1)
 	case "pgup":
-		b.filterCursor = max(b.filterCursor-max(b.bodyHeight()-1, 1), 0)
+		b.moveSidebar(-page)
 	case "pgdown":
-		b.filterCursor = min(b.filterCursor+max(b.bodyHeight()-1, 1), last)
-	case "home":
-		b.filterCursor = 0
-	case "end":
-		b.filterCursor = last
+		b.moveSidebar(page)
+	case "home", "end":
+		// The pane has more lines than options, so its length reaches either
+		// end of both.
+		lines, _ := b.sidebarLines()
+		if key == "home" {
+			b.moveSidebar(-len(lines))
+		} else {
+			b.moveSidebar(len(lines))
+		}
 	case "enter", "space":
 		option := b.filterCursor - sources
 		// Enter on the source already open goes into its list, as enter on
@@ -610,6 +616,32 @@ func (b *browser) onFilterKey(key string) {
 			option -= len(g.options)
 		}
 	}
+}
+
+// moveSidebar moves the left pane's cursor by options, stopping at the first
+// source and the last option. The cursor stops on no heading and no line of
+// the summary, so a step of one goes to an option only when it is on the next
+// line, in view, or the next line to come into view; otherwise, and with no
+// option left to go to, the pane scrolls by a line instead, and every line
+// comes into view on the way. A longer move goes where it is sent.
+func (b *browser) moveSidebar(by int) {
+	last := len(b.tabs) - 1
+	for _, g := range b.filterGroups() {
+		last += len(g.options)
+	}
+	lines, from := b.sidebarLines()
+	if to := min(max(b.filterCursor+by, 0), last); to != b.filterCursor {
+		moved := *b
+		moved.filterCursor = to
+		_, line := moved.sidebarLines()
+		first, end := b.sidebarSpan(b.sideTop, len(lines))
+		if by < -1 || by > 1 || line == from+by || (line >= first-1 && line <= end) {
+			b.filterCursor = to
+			b.keepCursorVisible()
+			return
+		}
+	}
+	b.sideTop = min(max(b.sideTop+by, 0), max(len(lines)-b.bodyHeight(), 0))
 }
 
 // onListKey moves the selection through the visible items.
@@ -1121,44 +1153,78 @@ func (b browser) total() int {
 	return admitted
 }
 
-// filterView renders the left pane's window onto its lines: the pane is
-// scrolled to keep the cursor in view when its contents are taller than the
-// body, and says so at the edge that has more.
+// filterView renders the left pane's window onto its lines.
 func (b browser) filterView() string {
 	window, _ := b.sidebarWindow()
 	return strings.Join(window, "\n")
 }
 
 // sidebarWindow returns the lines of the left pane that fit the body and the
-// index of the first of them, marking where more lies above or below.
+// index of the first of them, marking where more lies above or below. A pane
+// scrolled past the cursor shows the cursor's line in the row at that edge,
+// where a second row leaves room for the lines scrolled to, so what enter
+// applies is always on screen.
 func (b browser) sidebarWindow() (window []string, top int) {
 	lines, cursorLine := b.sidebarLines()
 	height := b.bodyHeight()
 	top = min(b.sideTop, max(len(lines)-height, 0))
-	end := min(top+height, len(lines))
-	window = slices.Clone(lines[top:end])
-	if top > 0 && cursorLine != top {
+	window = slices.Clone(lines[top:min(top+height, len(lines))])
+	first, end := b.sidebarSpan(top, len(lines))
+	last := len(window) - 1
+	switch {
+	case cursorLine <= top && last > 0:
+		window[0] = lines[cursorLine]
+	case first > top:
 		window[0] = styleMuted.Render("  more above")
 	}
-	if end < len(lines) && cursorLine != end-1 {
-		window[len(window)-1] = styleMuted.Render("  more below")
+	switch {
+	case cursorLine >= top+last && last > 0:
+		window[last] = lines[cursorLine]
+	case end <= top+last:
+		window[last] = styleMuted.Render("  more below")
 	}
 	return window, top
 }
 
+// sidebarSpan returns the lines, from first up to end, that a left pane of
+// total lines scrolled to top shows as they are: all that fit the body but
+// the row a marker takes at each edge with more beyond it.
+func (b browser) sidebarSpan(top, total int) (first, end int) {
+	height := b.bodyHeight()
+	first, end = top, min(top+height, total)
+	if height <= sidebarMarkers {
+		return first, end
+	}
+	if top > 0 {
+		first++
+	}
+	if end < total {
+		end--
+	}
+	return first, end
+}
+
 // keepCursorVisible scrolls the left pane just far enough that the line under
-// the cursor is inside it. It runs wherever the cursor or the pane's height
-// changes, so the render itself holds no state.
+// the cursor is inside it and under no marker. It runs wherever the cursor or
+// the pane's height changes, so the render itself holds no state.
 func (b *browser) keepCursorVisible() {
 	lines, cursorLine := b.sidebarLines()
 	height := b.bodyHeight()
-	switch {
-	case cursorLine < b.sideTop:
-		b.sideTop = cursorLine
-	case cursorLine >= b.sideTop+height:
-		b.sideTop = cursorLine - height + 1
+	limit := max(len(lines)-height, 0)
+	b.sideTop = min(max(b.sideTop, 0), limit)
+	// A marker is drawn wherever the pane is scrolled from an edge, so a
+	// cursor brought in from beyond an edge rests one row inside it.
+	margin := 0
+	if height > sidebarMarkers {
+		margin = 1
 	}
-	b.sideTop = min(max(b.sideTop, 0), max(len(lines)-height, 0))
+	switch first, end := b.sidebarSpan(b.sideTop, len(lines)); {
+	case cursorLine < first:
+		b.sideTop = cursorLine - margin
+	case cursorLine >= end:
+		b.sideTop = cursorLine - height + 1 + margin
+	}
+	b.sideTop = min(max(b.sideTop, 0), limit)
 }
 
 // sidebarLines lays out the left pane: the sources with the key that opens
