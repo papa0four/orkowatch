@@ -182,7 +182,7 @@ func TestTextListsVulnerabilitiesInWhatAConditionRestsOn(t *testing.T) {
 	if got := text(v); strings.Contains(got, "Vulnerabilities in what conditions rest on") {
 		t.Errorf("a view no match was associated with says:\n%s", got)
 	}
-	v.Associated = &dataset.Use{Provenance: dataset.Provenance{ID: "debian-12"}}
+	v.Associated = &vulnmatch.Against{Use: dataset.Use{Provenance: dataset.Provenance{ID: "debian-12"}}}
 	got := text(v)
 	block := "Vulnerabilities in what it rests on (1):\n%[1]s  openssh 9.6: 1\n%[1]s    " + listed[0].Text() + "\n"
 	for _, want := range []string{
@@ -197,7 +197,7 @@ func TestTextListsVulnerabilitiesInWhatAConditionRestsOn(t *testing.T) {
 	if strings.Count(got, "Vulnerabilities in what it rests on") != 2 {
 		t.Errorf("a condition that lists none says so:\n%s", got)
 	}
-	v.Associated = &dataset.Use{NotDone: "no dataset is held"}
+	v.Associated = &vulnmatch.Against{Use: dataset.Use{NotDone: "no dataset is held"}}
 	if got := text(v); !strings.Contains(got, "Vulnerabilities in what conditions rest on: not read: no dataset is held\n") {
 		t.Errorf("with no match made the text says:\n%s", got)
 	}

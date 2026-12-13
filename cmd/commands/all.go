@@ -418,7 +418,7 @@ func (c *allCmd) tasks(mask selection.CheckMask) []tui.Task {
 	for _, module := range inventoryModules() {
 		tasks = append(tasks, tui.Task{ID: module.name, Label: module.label, Skipped: c.isModuleSkipped(module.name)})
 	}
-	tasks = append(tasks, tui.Task{ID: nameVulnerabilities, Label: "vulnerability match", Skipped: c.nothingToMatch()})
+	tasks = append(tasks, tui.Task{ID: matching.Name, Label: matching.Label, Skipped: c.nothingToMatch()})
 	return append(tasks, security.CheckTasks(c.auditMask(mask))...)
 }
 
@@ -460,17 +460,11 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 // the packages its base system is installed as. It reads through
 // data what the run's datasets state of the support of the release.
 func collectOSInfo(ctx context.Context, data *held.Run, result *ScanResult) {
-	osInfo, err := osfingerprint.GetOSFingerprint()
+	osInfo, err := result.installed.System(ctx)
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("OS fingerprint error: %v", err))
 		result.Modules = append(result.Modules, erroredModule(selection.NameOS, err))
 		return
-	}
-	if osInfo.OS == osfingerprint.OSLinux {
-		osInfo.Kernels = result.installed.Kernels(ctx)
-	}
-	if osInfo.FreeBSD != nil {
-		osInfo.FreeBSD.Packages, osInfo.FreeBSD.PackagesNotRead = result.installed.BasePackages(ctx)
 	}
 	osInfo.Support = data.Support(ctx, osInfo)
 	result.OSInfo = osInfo
@@ -492,11 +486,6 @@ func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
 	result.Software = software
 	result.Modules = append(result.Modules, inventoryModule(selection.NameSoftware))
 }
-
-// nameVulnerabilities names the match's row in a report's modules and in the
-// progress display. The match is not a module: nothing skips it by name, and
-// it runs when a module collected something to match.
-const nameVulnerabilities = "vulnerabilities"
 
 // ranToEnd reports whether modules holds the row of the module name as one
 // that ran to its end.
@@ -537,7 +526,7 @@ func matchWith(ctx context.Context, m matching.Matching, data *held.Run, result 
 // none. A live run and a saved report matched again both record the row by it.
 func withMatchRow(modules []moduleRun, v *vulnmatch.View) []moduleRun {
 	row := matchRow(v)
-	if at := slices.IndexFunc(modules, func(r moduleRun) bool { return r.Name == nameVulnerabilities }); at >= 0 {
+	if at := slices.IndexFunc(modules, func(r moduleRun) bool { return r.Name == matching.Name }); at >= 0 {
 		modules[at] = row
 		return modules
 	}
@@ -557,12 +546,12 @@ func (c *allCmd) match(ctx context.Context, data *held.Run, result *ScanResult, 
 	if c.nothingToMatch() {
 		return
 	}
-	reporter.Start(nameVulnerabilities)
+	reporter.Start(matching.Name)
 	outcome := tui.Outcome{Result: finding.ResultNotApplicable, Reason: "neither the system nor the software inventory was read"}
 	if matchCollected(ctx, data, result) {
 		outcome = tui.Outcome{Result: finding.ResultInformational, Reason: result.Vulns.Summary()}
 	}
-	reporter.Finish(nameVulnerabilities, outcome)
+	reporter.Finish(matching.Name, outcome)
 }
 
 // collectListeners runs the sockets module and records how it ended in
@@ -608,7 +597,7 @@ func inventoryModule(name string) moduleRun {
 // matchRow is the row for the match, as the match states itself, so one that
 // was not made says why. It judges nothing, so it neither passes nor fails.
 func matchRow(v *vulnmatch.View) moduleRun {
-	return moduleRun{Name: nameVulnerabilities, Result: finding.ResultInformational, Reason: v.Summary()}
+	return moduleRun{Name: matching.Name, Result: finding.ResultInformational, Reason: v.Summary()}
 }
 
 // auditModule is the row for the audit, whose result is the aggregate of the
@@ -877,7 +866,7 @@ func writeMatch(w io.Writer, v *vulnmatch.View) error {
 func ranAlone(modules []moduleRun) (string, bool) {
 	name, n := "", 0
 	for _, m := range modules {
-		if m.Name != nameVulnerabilities {
+		if m.Name != matching.Name {
 			name = m.Name
 			n++
 		}

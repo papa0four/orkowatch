@@ -17,13 +17,13 @@ import (
 
 // Associate returns a and m with each condition of a listing the
 // vulnerabilities of m in what it rests on, and each of those listing the
-// condition, whatever the condition concluded. a states the data m was
-// matched against, or why no match was made, in which case nothing is
+// condition, whatever the condition concluded. a states what m was matched
+// against and left out, or why no match was made, in which case nothing is
 // listed. Neither view given is changed, and what an earlier association
 // listed is replaced, so a view is associated again with a later match.
 func Associate(a audit.View, m vulnmatch.View) (audit.View, vulnmatch.View) {
-	use := m.Use
-	a.Associated = &use
+	against := m.Against()
+	a.Associated = &against
 	m.Packages = unlisted(m.Packages)
 
 	results := make([]audit.CheckView, len(a.Results))

@@ -215,6 +215,11 @@ func TestAssociateAgain(t *testing.T) {
 	if got := listedBy(later); !slices.Equal(got, []string{"CVE-9 7.0 source path:netfilter"}) || later.Associated.ID != "debian-CVE-9" {
 		t.Errorf("associated with a later match, the condition lists %q of %s", got, later.Associated.ID)
 	}
+	partial := unit("CVE-9")
+	partial.Systems = []vulnmatch.System{{Name: "userland", Installed: "7.0", NotJudged: "no record names it"}}
+	if left, _ := Associate(once, partial); len(left.Associated.Systems) != 1 || left.Associated.Systems[0].Name != "userland" {
+		t.Errorf("associated with a match that left a unit out, the audit states %+v", left.Associated)
+	}
 	notDone := vulnmatch.View{Use: dataset.Use{NotDone: "no dataset is held"}, Packages: matched.Packages}
 	none, cleared := Associate(once, notDone)
 	if none.Associated.NotDone != "no dataset is held" || listedBy(none) != nil || conditionsOf(cleared, "7.0", "CVE-1") != nil {

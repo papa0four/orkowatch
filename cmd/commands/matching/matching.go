@@ -74,6 +74,13 @@ func coverage() string {
 	return "the installed software of " + render.List(CoveredSoftware) + ", the installed applications of " + render.List(coveredApplications) + ", and the kernel, build, or release of " + render.List(systems)
 }
 
+// Name and Label name the match's row, in a report's modules and in the
+// progress of a run. The match is no module: nothing skips it by name.
+const (
+	Name  = "vulnerabilities"
+	Label = "vulnerability match"
+)
+
 // Judged is what a match judges: the system a run fingerprinted, nil when it
 // collected none, and the packages it inventoried, with whether it did. A
 // match judges the system only where the run collected it, and the packages

@@ -1240,7 +1240,12 @@ the browser. Each entry has a `kind`:
 A rule that judges account data or a file's mode, or whose control is absent, rests
 on nothing and has no `rests_on`.
 
-`owatch all` associates the audit with its vulnerability match. A condition lists the
+`owatch all` and `owatch audit` associate the audit with a vulnerability match of the
+host. `owatch audit` reads the host's software inventory and matches the system and the
+packages itself, ahead of its checks, against the datasets `owatch osinfo` and `owatch
+software` match them against; its report lists the vulnerabilities in what a condition
+rests on and no other, which `owatch all` lists in its Vulnerabilities section. A
+condition lists the
 matched vulnerabilities in what it rests on, whatever it concluded, as `vulnerabilities`
 in JSON and YAML and under "Vulnerabilities in what it rests on" in the text report. A
 vulnerability is tied to a condition in one of three ways, stated as the `kind` of each
@@ -1261,7 +1266,11 @@ them. In turn each vulnerability of the match lists the conditions it bears on a
 `conditions`, each with its `check`, `key`, `result`, the `title` and `severity` of its
 finding where it has one, and its `ties`, and the text report names them under "bears on".
 The audit names the data the match was made against as `vulnerability_data`, or why no
-match was made, in which case nothing is listed. A vulnerability of FreeBSD's base system
+match was made, in which case nothing is listed. Beside the dataset it states what the
+match left out: each further dataset read, or why it was not, as `also_matched_against`,
+the units of the system not judged as `systems_not_judged`, the packages not judged as
+`packages_not_judged`, and, where `owatch audit` could not read the inventory and so
+matched the system alone, why as `packages_not_read`. A vulnerability of FreeBSD's base system
 is matched against the system whole, so it is tied to no condition that rests on one of
 the base system's packages.
 

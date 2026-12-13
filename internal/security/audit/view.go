@@ -64,10 +64,10 @@ type (
 		// of a Result never does: under all, the run states it once.
 		Operator *dataset.Operator `json:"operator,omitempty" yaml:"operator,omitempty"`
 
-		// Associated is the data of the match each condition's
-		// vulnerabilities were associated from, or why none was. It is nil
-		// for a view no match was associated with.
-		Associated *dataset.Use `json:"vulnerability_data,omitempty" yaml:"vulnerability_data,omitempty"`
+		// Associated is what the match each condition's vulnerabilities
+		// were associated from was made against and left out, or why none
+		// was made. It is nil for a view no match was associated with.
+		Associated *vulnmatch.Against `json:"vulnerability_data,omitempty" yaml:"vulnerability_data,omitempty"`
 	}
 
 	// Rules are the families whose rules the audit applied, most specific

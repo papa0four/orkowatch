@@ -242,12 +242,12 @@ func TestAllShowsTheMatch(t *testing.T) {
 	if len(shown.calls) != 0 {
 		t.Errorf("with both excluded the display was told %q", shown.calls)
 	}
-	if tasks := excluded.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == nameVulnerabilities && task.Skipped }) {
+	if tasks := excluded.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == matching.Name && task.Skipped }) {
 		t.Errorf("with both excluded the tasks are %+v", tasks)
 	}
 	for _, one := range []string{selection.NameOS, selection.NameSoftware} {
 		c := &allCmd{skipModules: []string{one}}
-		if tasks := c.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == nameVulnerabilities && !task.Skipped }) {
+		if tasks := c.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == matching.Name && !task.Skipped }) {
 			t.Errorf("with %s alone excluded the tasks are %+v", one, tasks)
 		}
 	}
@@ -322,7 +322,7 @@ func TestMatchRowStatesTheMatch(t *testing.T) {
 	matched := m.Run(context.Background(), reads, collected(matchingtest.Debian, matchingtest.Installed("3.0.11-1")))
 	for _, v := range []*vulnmatch.View{matched, matching.NotDone("records", "records is not held")} {
 		row := matchRow(v)
-		if row.Name != nameVulnerabilities || row.Result != finding.ResultInformational || row.Reason != v.Summary() {
+		if row.Name != matching.Name || row.Result != finding.ResultInformational || row.Reason != v.Summary() {
 			t.Errorf("the row is %+v for the match %q", row, v.Summary())
 		}
 	}

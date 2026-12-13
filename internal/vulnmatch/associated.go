@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
@@ -200,4 +201,84 @@ func WriteAssociated(ew *render.ErrWriter, indent string, listed []Associated) {
 		}
 		listed = listed[in:]
 	}
+}
+
+// Against is what a match was made against and what it left out, as an audit
+// associated with it states it where no view of the match is beside it: the
+// dataset, or why no match was made; each further dataset read, or why it
+// was not; the units of the host's system that were not judged; and the
+// packages that were not.
+type Against struct {
+	dataset.Use `yaml:",inline"`
+
+	Also      []dataset.Use `json:"also_matched_against,omitempty" yaml:"also_matched_against,omitempty"`
+	Systems   []System      `json:"systems_not_judged,omitempty" yaml:"systems_not_judged,omitempty"`
+	NotJudged []Unjudged    `json:"packages_not_judged,omitempty" yaml:"packages_not_judged,omitempty"`
+
+	// PackagesNotRead is why the run read no inventory for the match to
+	// judge. It is the run's fact, so the command that read the inventory
+	// sets it and a view of a match never does: under all, the software
+	// module's row states it.
+	PackagesNotRead string `json:"packages_not_read,omitempty" yaml:"packages_not_read,omitempty"`
+}
+
+// Against is what v was matched against and what it left out.
+func (v View) Against() Against {
+	against := Against{Use: v.Use, Also: slices.Clone(v.Also), NotJudged: slices.Clone(v.NotJudged)}
+	for _, s := range v.Systems {
+		if s.NotJudged != "" {
+			against.Systems = append(against.Systems, s)
+		}
+	}
+	return against
+}
+
+// Lines are what a report says of a: the dataset on the first line, as
+// dataset.Use states it, then each further dataset, each unit not judged,
+// and the packages not judged, worded as the text of a match words them,
+// then why no inventory was read.
+func (a Against) Lines() []string {
+	lines := append(a.Use.Lines(), alsoLines(a.Also)...)
+	for _, s := range a.Systems {
+		lines = append(lines, s.said("not judged: "+s.NotJudged))
+	}
+	for _, n := range a.NotJudged {
+		lines = append(lines, n.said())
+	}
+	if a.PackagesNotRead != "" {
+		lines = append(lines, "The installed software was not judged: its inventory was not read: "+a.PackagesNotRead)
+	}
+	return lines
+}
+
+// alsoLines are what a text says of each further dataset a match read, with
+// its attribution under it, or why it was not read.
+func alsoLines(also []dataset.Use) []string {
+	var lines []string
+	for _, use := range also {
+		if use.NotDone != "" {
+			lines = append(lines, "Also not read: "+use.NotDone)
+			continue
+		}
+		lines = append(lines, "Also matched against "+use.About())
+		if use.Attribution != "" {
+			lines = append(lines, "  "+use.Attribution)
+		}
+	}
+	return lines
+}
+
+// said is the line a text gives s, a unit of the host's system, named with
+// its kernel's state when it is one, saying found of it.
+func (s System) said(found string) string {
+	named := s.Label()
+	if state := s.KernelState(); state != "" {
+		named += ", kernel " + state
+	}
+	return "The system, " + named + ": " + found
+}
+
+// said is the line a text gives the packages n counts.
+func (n Unjudged) said() string {
+	return fmt.Sprintf("The %s installed were not judged: %s", render.Count(n.Count, nounOf(n.Order), nounOf(n.Order)+"s"), n.Reason)
 }

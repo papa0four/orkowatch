@@ -3,9 +3,11 @@
 package vulnmatch
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
@@ -81,5 +83,54 @@ func TestTextNamesTheConditionsAVulnerabilityBearsOn(t *testing.T) {
 	found.Conditions = nil
 	if got := write(found); strings.Contains(got, "bears on") {
 		t.Errorf("a vulnerability that bears on no condition wrote %q", got)
+	}
+}
+
+// What a match was made against and left out is its dataset, each further
+// dataset, the units not judged, and the packages not judged, stated in the
+// lines the text of a match states them in, then why no inventory was read;
+// a unit that was judged is no part of it, and a match not made says why.
+func TestAgainstStatesWhatAMatchLeftOut(t *testing.T) {
+	v := View{
+		Use: dataset.Use{Provenance: dataset.Provenance{ID: "records", Attribution: "Records of the tests"}},
+		Also: []dataset.Use{
+			{Provenance: dataset.Provenance{ID: "tracker", Attribution: "The tracker"}},
+			{Provenance: dataset.Provenance{ID: "other"}, NotDone: "other is not held"},
+		},
+		Systems: []System{
+			{Name: "linux", Installed: "6.1.192-3", Kernel: "6.1.0-57-amd64", Running: true, NotJudged: "no record names it"},
+			{Name: "linux", Installed: "6.1.193-1", Kernel: "6.1.0-58-amd64"},
+		},
+		NotJudged: []Unjudged{{Order: "apk", Count: 2, Reason: "other is not held"}},
+	}
+	against := v.Against()
+	if len(against.Systems) != 1 || against.Systems[0].Installed != "6.1.192-3" || len(against.Also) != 2 || len(against.NotJudged) != 1 {
+		t.Fatalf("the match was made against %+v", against)
+	}
+	against.PackagesNotRead = "no package manager"
+	want := []string{
+		v.About(),
+		"Records of the tests",
+		"Also matched against " + v.Also[0].About(),
+		"  The tracker",
+		"Also not read: other is not held",
+		"The system, linux 6.1.192-3, kernel running: not judged: no record names it",
+		"The 2 packages installed were not judged: other is not held",
+		"The installed software was not judged: its inventory was not read: no package manager",
+	}
+	if got := against.Lines(); !slices.Equal(got, want) {
+		t.Errorf("the lines are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	var text strings.Builder
+	if err := WriteText(&text, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range want[2:7] {
+		if !strings.Contains(text.String(), line+"\n") {
+			t.Errorf("the text of the match lacks %q:\n%s", line, text.String())
+		}
+	}
+	if got := (View{Use: dataset.Use{NotDone: "records is not held"}}).Against().Lines(); !slices.Equal(got, []string{"not read: records is not held"}) {
+		t.Errorf("a match not made states %q", got)
 	}
 }

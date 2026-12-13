@@ -330,7 +330,7 @@ func TestSavedRefreshJudgesItsOwnSystem(t *testing.T) {
 				t.Errorf("%s: the text lacks %q:\n%s", c.name, want, report.Text)
 			}
 		}
-		if got := strings.Count(report.Text, "The system, "); got != len(c.want) || !strings.Contains(report.Text, "fixed in 3.0.15-1") {
+		if got := strings.Count(report.Text, "\nThe system, "); got != len(c.want) || !strings.Contains(report.Text, "fixed in 3.0.15-1") {
 			t.Errorf("%s: the text states %d units of the system, want %d, or lacks the packages' match:\n%s", c.name, got, len(c.want), report.Text)
 		}
 	}

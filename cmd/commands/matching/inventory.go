@@ -35,9 +35,27 @@ func (r *Inventory) Get(ctx context.Context) ([]softwarelist.SoftwareEntry, erro
 	return r.entries, r.err
 }
 
-// Kernels is the packages of the inventory that install a kernel, or why the
-// inventory could not be read, which does not fail a fingerprint.
-func (r *Inventory) Kernels(ctx context.Context) *osfingerprint.Kernels {
+// System is the host's fingerprint with what of its system the inventory
+// holds: on Linux the packages that install a kernel, and on FreeBSD the
+// packages its base system is installed as. An inventory that could not be
+// read does not fail it: the system says why it has neither.
+func (r *Inventory) System(ctx context.Context) (*osfingerprint.OSInfo, error) {
+	host, err := osfingerprint.GetOSFingerprint()
+	if err != nil {
+		return nil, err
+	}
+	if host.OS == osfingerprint.OSLinux {
+		host.Kernels = r.kernels(ctx)
+	}
+	if host.FreeBSD != nil {
+		host.FreeBSD.Packages, host.FreeBSD.PackagesNotRead = r.basePackages(ctx)
+	}
+	return host, nil
+}
+
+// kernels is the packages of the inventory that install a kernel, or why the
+// inventory could not be read.
+func (r *Inventory) kernels(ctx context.Context) *osfingerprint.Kernels {
 	entries, err := r.Get(ctx)
 	if err != nil {
 		return &osfingerprint.Kernels{NotRead: err.Error()}
@@ -51,10 +69,9 @@ func (r *Inventory) Kernels(ctx context.Context) *osfingerprint.Kernels {
 	return kernels
 }
 
-// BasePackages is the packages of the inventory that FreeBSD's base system
-// is installed as, or why the inventory could not be read, which does not
-// fail a fingerprint.
-func (r *Inventory) BasePackages(ctx context.Context) ([]softwarelist.SoftwareEntry, string) {
+// basePackages is the packages of the inventory that FreeBSD's base system
+// is installed as, or why the inventory could not be read.
+func (r *Inventory) basePackages(ctx context.Context) ([]softwarelist.SoftwareEntry, string) {
 	entries, err := r.Get(ctx)
 	if err != nil {
 		return nil, err.Error()

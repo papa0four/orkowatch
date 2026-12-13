@@ -879,28 +879,17 @@ func WriteText(w io.Writer, v View) error {
 		return ew.Err()
 	}
 	ew.Printf("%s\n", render.HostText("Matched against "+v.About()))
-	for _, also := range v.Also {
-		if also.NotDone != "" {
-			ew.Printf("%s\n", render.HostText("Also not read: "+also.NotDone))
-			continue
-		}
-		ew.Printf("%s\n", render.HostText("Also matched against "+also.About()))
-		if also.Attribution != "" {
-			ew.Printf("  %s\n", render.HostText(also.Attribution))
-		}
+	for _, line := range alsoLines(v.Also) {
+		ew.Printf("%s\n", render.HostText(line))
 	}
 	for _, s := range v.Systems {
-		named := s.Label()
-		if state := s.KernelState(); state != "" {
-			named += ", kernel " + state
-		}
-		ew.Printf("%s\n", render.HostText("The system, "+named+": "+v.SystemFound(s)+v.knownBeside(s)))
+		ew.Printf("%s\n", render.HostText(s.said(v.SystemFound(s)+v.knownBeside(s))))
 		if newer := NewerFound(s); newer != "" {
 			ew.Printf("  %s\n", render.HostText(newer))
 		}
 	}
 	for _, n := range v.NotJudged {
-		ew.Printf("%s\n", render.HostText(fmt.Sprintf("The %s installed were not judged: %s", render.Count(n.Count, nounOf(n.Order), nounOf(n.Order)+"s"), n.Reason)))
+		ew.Printf("%s\n", render.HostText(n.said()))
 	}
 	if v.Counts.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
 		ew.Printf("%s\n", render.HostText(countsLine(v)))

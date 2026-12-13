@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/cliargs"
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/internal/association"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
@@ -27,6 +30,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/tui"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
 type (
@@ -66,15 +70,31 @@ type (
 		// out owns the output destination flags and the emission of the
 		// finished report.
 		out *delivery.Flags
+
+		// installed is the run's one read of the host's inventory, and
+		// matching what it is matched with, held here so a test gives its
+		// own.
+		installed matching.Inventory
+		matching  matching.Matching
 	}
 
 	// auditReport adapts a finished audit result to delivery.Report. It pairs the
-	// result with the command whose min-severity governs its projection, and
-	// with what the run installed from the operator's store.
+	// result with the command whose min-severity governs its projection, with
+	// what the run installed from the operator's store, and with the match of
+	// the host its conditions are associated with.
 	auditReport struct {
 		c        *auditCmd
 		result   *audit.Result
 		operator *dataset.Operator
+		matched  hostMatch
+	}
+
+	// hostMatch is the match of the host an audit command's run made: the
+	// view of it, nil when none was made, and why the run read no inventory
+	// for it to judge, when it read none.
+	hostMatch struct {
+		view            *vulnmatch.View
+		packagesNotRead string
 	}
 )
 
@@ -171,7 +191,7 @@ func NewCmd() *cobra.Command {
 
 // newAuditCmd returns the audit command with the state its flags write into.
 func newAuditCmd() (*auditCmd, *cobra.Command) {
-	c := &auditCmd{}
+	c := &auditCmd{matching: matching.ForHost()}
 
 	cmd := &cobra.Command{
 		Use:     "audit",
@@ -193,6 +213,13 @@ known-exploited vulnerabilities in each finding's weakness class, and the
 records of the host's release (lifecycle, and lifecycle-vendor where the
 distribution publishes its own) for the support of the release, which closes
 the system's lines of its report as owatch osinfo states it.
+
+Ahead of its checks the audit reads the host's software inventory and matches
+the system and the packages against the datasets owatch osinfo and owatch
+software match them against. Under what each condition rests on, the report
+lists the vulnerabilities found there, and no other: owatch all lists every
+one. The report names the data matched against with what the match left out,
+or why no match was made.
 
 ` + held.AskHelp + `
 
@@ -354,7 +381,7 @@ func (c *auditCmd) runE(cmd *cobra.Command, _ []string) error {
 
 	interactive := render.StdoutIsTerminal() && render.StdinIsTerminal()
 	data := held.ForHost()
-	if err := data.Ask(cmd.Context(), AuditReads, interactive, os.Stdin, os.Stderr); err != nil {
+	if err := data.Ask(cmd.Context(), c.reads, interactive, os.Stdin, os.Stderr); err != nil {
 		return err
 	}
 	switch err := c.audit.ConfirmFullScan(mask, c.scanRoot, interactive, os.Stdin, os.Stderr); {
@@ -410,20 +437,25 @@ func (c *auditCmd) logVerboseConfig(mask selection.CheckMask) {
 // started is left running. Whatever finished is reported before the error
 // that says the run was cut short, and whether it was is settled when the
 // audit returns: the time the results browser then stays open is not the
-// audit's. The audit reads its datasets through data, and the report states
-// what opening the store installed.
+// audit's. The host is matched first, and the checks run on the host that
+// was matched. The audit reads its datasets through data, and the report
+// states what opening the store installed.
 func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckMask, data *held.Run) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), c.timeout)
 	defer cancel()
 
 	var result *audit.Result
+	var matched hostMatch
 	ending, runErr := tui.Run(ctx, c.progressOptions(mask), func(ctx context.Context, reporter tui.Reporter) error {
+		var host *osfingerprint.OSInfo
+		host, matched = c.matchHost(ctx, data, reporter)
 		auditor := audit.NewSecurityAuditor(audit.Options{
 			Observer:       Observe(reporter),
 			FilePermsPath:  c.scanRoot,
 			MinSeverity:    c.audit.MinSeverity(),
 			Checks:         selection.EnabledChecks(mask),
 			Unselected:     c.audit.Unselected(mask),
+			HostInfo:       host,
 			KnownExploited: ExploitedClasses(data),
 		})
 		var err error
@@ -435,7 +467,7 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 		return fmt.Errorf("audit failed: %w", runErr)
 	}
 
-	if err := c.outputResults(result, data.Operator(), mask); err != nil {
+	if err := c.outputResults(result, data.Operator(), matched, mask); err != nil {
 		return err
 	}
 
@@ -452,6 +484,38 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 		return fmt.Errorf("%s; results shown are incomplete; rerun with a longer --timeout or %s", cause, hint)
 	}
 	return fmt.Errorf("%s; results shown are incomplete", cause)
+}
+
+// reads is what the audit command reads: what the audit does, and what the
+// host's system and packages are matched against.
+func (c *auditCmd) reads(host *osfingerprint.OSInfo) []dataset.Dataset {
+	return slices.Concat(AuditReads(host), c.matching.SystemReads(host), c.matching.PackageReads(host))
+}
+
+// matchHost reads the host's inventory, once, and matches its system and its
+// packages against what data holds, ahead of the checks, whose conditions are
+// then associated with what it found, and tells the display how it ended. The
+// host it gives is the one the audit is of, nil when it could not be
+// identified, which the audit then says itself. An inventory that could not
+// be read leaves the system matched alone, with why.
+func (c *auditCmd) matchHost(ctx context.Context, data *held.Run, reporter tui.Reporter) (*osfingerprint.OSInfo, hostMatch) {
+	reporter.Start(matching.Name)
+	host, err := c.installed.System(ctx)
+	if err != nil {
+		reason := "the host could not be identified: " + err.Error()
+		reporter.Finish(matching.Name, tui.Outcome{Result: finding.ResultError, Reason: reason})
+		return nil, hostMatch{view: matching.NotDone("", reason)}
+	}
+	what := matching.Judged{System: host}
+	var matched hostMatch
+	if packages, err := c.installed.Software(ctx); err != nil {
+		matched.packagesNotRead = err.Error()
+	} else {
+		what.Packages, what.Inventoried = packages, true
+	}
+	matched.view = c.matching.Run(ctx, data, what)
+	reporter.Finish(matching.Name, tui.Outcome{Result: finding.ResultInformational, Reason: matched.view.Summary()})
+	return host, matched
 }
 
 // AuditReads is what the audit reads: the catalog, whose counts of
@@ -488,7 +552,7 @@ func ExploitedClasses(data *held.Run) func(context.Context, *osfingerprint.OSInf
 func (c *auditCmd) progressOptions(mask selection.CheckMask) tui.Options {
 	opts := tui.Options{
 		Title:       "owatch audit",
-		Tasks:       CheckTasks(mask),
+		Tasks:       append([]tui.Task{{ID: matching.Name, Label: matching.Label}}, CheckTasks(mask)...),
 		Interactive: render.StdoutIsTerminal(),
 		Verbose:     c.verbose,
 	}
@@ -498,19 +562,25 @@ func (c *auditCmd) progressOptions(mask selection.CheckMask) tui.Options {
 	return opts
 }
 
-func (c *auditCmd) outputResults(result *audit.Result, operator *dataset.Operator, mask selection.CheckMask) error {
+func (c *auditCmd) outputResults(result *audit.Result, operator *dataset.Operator, matched hostMatch, mask selection.CheckMask) error {
 	if result == nil || len(result.Results) == 0 {
 		return errors.New("audit produced no results")
 	}
 
-	return c.out.Deliver(auditReport{c: c, result: result, operator: operator}, mask)
+	return c.out.Deliver(auditReport{c: c, result: result, operator: operator, matched: matched}, mask)
 }
 
 // view is the severity-filtered audit projection with what the run installed
-// from the operator's store, which View, Browse, and WriteText all render.
+// from the operator's store, associated with the run's match of the host,
+// which View, Browse, and WriteText all render. The match itself is no part
+// of the audit's report: each condition lists what of it bears on it.
 func (r auditReport) view() audit.View {
 	v := r.result.View(r.c.audit.MinSeverity())
 	v.Operator = r.operator
+	if r.matched.view != nil {
+		v, _ = association.Associate(v, *r.matched.view)
+		v.Associated.PackagesNotRead = r.matched.packagesNotRead
+	}
 	return v
 }
 

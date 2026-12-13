@@ -28,10 +28,10 @@ func TestInventoryIsReadOnceAndDivided(t *testing.T) {
 	if software, err := inventory.Software(ctx); err != nil || !slices.EqualFunc(software, matchingtest.Installed("3.0.11-1"), softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("the software is %+v, %v", software, err)
 	}
-	if kernels := inventory.Kernels(ctx); kernels.NotRead != "" || !slices.EqualFunc(kernels.Installed, []softwarelist.SoftwareEntry{kernel}, softwarelist.SoftwareEntry.Equal) {
+	if kernels := inventory.kernels(ctx); kernels.NotRead != "" || !slices.EqualFunc(kernels.Installed, []softwarelist.SoftwareEntry{kernel}, softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("the system's kernel packages are %+v", kernels)
 	}
-	if packages, notRead := inventory.BasePackages(ctx); notRead != "" || !slices.EqualFunc(packages, []softwarelist.SoftwareEntry{base}, softwarelist.SoftwareEntry.Equal) {
+	if packages, notRead := inventory.basePackages(ctx); notRead != "" || !slices.EqualFunc(packages, []softwarelist.SoftwareEntry{base}, softwarelist.SoftwareEntry.Equal) {
 		t.Errorf("the base system's packages are %+v, %q", packages, notRead)
 	}
 	if got, err := inventory.Get(ctx); err != nil || !slices.EqualFunc(got, entries, softwarelist.SoftwareEntry.Equal) || reads != 1 {
@@ -43,10 +43,10 @@ func TestInventoryIsReadOnceAndDivided(t *testing.T) {
 		reads++
 		return nil, errors.New(why)
 	}}
-	if kernels := failed.Kernels(ctx); kernels.NotRead != why || len(kernels.Installed) != 0 {
+	if kernels := failed.kernels(ctx); kernels.NotRead != why || len(kernels.Installed) != 0 {
 		t.Errorf("with the inventory not read the kernel packages are %+v", kernels)
 	}
-	if packages, notRead := failed.BasePackages(ctx); notRead != why || packages != nil {
+	if packages, notRead := failed.basePackages(ctx); notRead != why || packages != nil {
 		t.Errorf("with the inventory not read the base packages are %+v, %q", packages, notRead)
 	}
 	if software, err := failed.Software(ctx); err == nil || err.Error() != why || software != nil || reads != 2 {
