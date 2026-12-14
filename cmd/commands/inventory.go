@@ -12,6 +12,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/cliargs"
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 )
@@ -81,8 +82,8 @@ func newModuleCmd(m standaloneModule, module inventory, name string, data func()
 			result.Operator = run.Operator()
 			result.Duration = time.Since(started)
 			title := "owatch " + name
-			refresh := liveRefreshFor(hostData(), hostMatching(), run, result, title, "", out)
-			return out.Deliver(allReport{title: title, result: result, refresh: refresh}, module.mask)
+			offered := liveRefreshFor(hostData(), matching.ForHost(), run, result, title, "", out)
+			return out.Deliver(allReport{title: title, result: result, refresh: offered}, module.mask)
 		},
 	}
 	out = delivery.Bind(cmd)

@@ -258,7 +258,8 @@ func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 // exploitation, severity, the EPSS score, then the status, with the known
 // exploitation and the severity in their tones, and ends by saying so when
 // the vulnerability is of a kernel installed and not running, so the list
-// shows which of its rows are not of what the host runs.
+// shows which of its rows are not of what the host runs. Its detail ends
+// with the audit conditions it bears on.
 func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability, data matchData) tui.Record {
 	var parts []tui.Span
 	if found.KnownExploited != nil {
@@ -314,14 +315,30 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 	}
 	fields = append(append(fields, detailFields(found)...), data.fields(found)...)
 	band, filters := data.placed(found)
-	return tui.Record{Title: safeLines(found.ID + "  " + pkg.Package), Subtitle: subtitle, Key: vulnerabilityKey(pkg, found.ID), Fields: fields, Band: band, Filters: filters}
+	return tui.Record{Title: safeLines(found.ID + "  " + pkg.Package), Subtitle: subtitle, Key: vulnerabilityKey(found.ID, pkg.Package, pkg.Installed, pkg.System), Fields: fields, Band: band, Filters: filters,
+		References: conditionReferences(found)}
 }
 
-// vulnerabilityKey names the record of the vulnerability id of pkg within
-// the tab: no two of a match share the vulnerability, the unit's name and
-// version, and whether the unit is of the host's system.
-func vulnerabilityKey(pkg vulnmatch.PackageMatches, id string) string {
-	return fmt.Sprintf("%q of %q at %q, of the system: %t", id, pkg.Package, pkg.Installed, pkg.System)
+// conditionReferences are the audit conditions found bears on, each a
+// reference to its rule's record of the Findings tab, worded as the text
+// report words it and ending with its ties. A vulnerability that bears on
+// none has no group.
+func conditionReferences(found vulnmatch.Vulnerability) []tui.ReferenceGroup {
+	if len(found.Conditions) == 0 {
+		return nil
+	}
+	group := tui.ReferenceGroup{Label: "bears on"}
+	for _, c := range found.Conditions {
+		group.References = append(group.References, tui.Reference{Text: safeLines(c.Text() + "; " + c.Tied()), Tab: tui.TabFindings, Key: safeLines(c.Key)})
+	}
+	return []tui.ReferenceGroup{group}
+}
+
+// vulnerabilityKey names the record of the vulnerability id of the unit pkg
+// at installed within the tab: no two of a match share the vulnerability,
+// the unit's name and version, and whether the unit is of the host's system.
+func vulnerabilityKey(id, pkg, installed string, system bool) string {
+	return fmt.Sprintf("%q of %q at %q, of the system: %t", id, pkg, installed, system)
 }
 
 // vulnerabilityReferences lists a unit's vulnerabilities in the match's
@@ -351,7 +368,7 @@ func vulnerabilityReferences(found vulnmatch.PackageMatches) []tui.Reference {
 			}
 			line += "  marked " + strings.Join(named, ", ")
 		}
-		references = append(references, tui.Reference{Text: safeLines(line), Tab: tui.TabVulnerabilities, Key: vulnerabilityKey(found, v.ID)})
+		references = append(references, tui.Reference{Text: safeLines(line), Tab: tui.TabVulnerabilities, Key: vulnerabilityKey(v.ID, found.Package, found.Installed, found.System)})
 	}
 	return references
 }

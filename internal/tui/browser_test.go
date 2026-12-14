@@ -11,23 +11,57 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/papa0four/orkowatch/internal/tone"
 )
 
 var escapes = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 func plain(s string) string { return escapes.ReplaceAllString(s, "") }
 
+// ruleRecord is a record of a Findings tab as the audit command builds one:
+// a row of a mark, the severity in its tone and column, and the title with
+// its check; a heading of the severity, the check, and the key; and its
+// severity and check as the options it falls under.
+func ruleRecord(check, key, severity, title string, fields ...SummaryLine) Record {
+	toned := tone.ForSeverity(strings.ToUpper(severity))
+	return Record{
+		Title:   title,
+		Key:     key,
+		Row:     Line{{Text: "[!] "}, {Text: fmt.Sprintf("%-14s", severity), Tone: toned}, {Text: title + "  (" + check + ")"}},
+		Heading: Line{{Text: strings.ToUpper(severity), Tone: toned}, {Text: "  " + check + "  " + key}},
+		Fields:  fields,
+		Filters: [][]string{{severity}, {check}},
+	}
+}
+
+// findingsOf is a Findings tab of records, narrowed by severity, each option
+// in its tone, and by the checks its records name.
+func findingsOf(records ...Record) Tab {
+	severity := Filter{Name: "severity", Options: []string{All}, Tones: map[string]tone.Tone{}}
+	for _, level := range []string{"critical", "high", "medium", "low", "none"} {
+		severity.Options = append(severity.Options, level)
+		severity.Tones[level] = tone.ForSeverity(strings.ToUpper(level))
+	}
+	check := Filter{Name: "check", Options: []string{All}}
+	for _, r := range records {
+		if !slices.Contains(check.Options, r.Filters[1][0]) {
+			check.Options = append(check.Options, r.Filters[1][0])
+		}
+	}
+	return Tab{ID: TabFindings, Name: "Findings", Noun: "rules", Records: records, Filters: []Filter{severity, check}}
+}
+
 func sidebarReport(checks int) Report {
-	var items []Item
+	var records []Record
 	for i := 0; i < checks; i++ {
-		items = append(items, Item{Check: fmt.Sprintf("check%d", i), Key: fmt.Sprintf("check%d.rule", i),
-			Result: "fail", Severity: "HIGH", Title: "a finding"})
+		records = append(records, ruleRecord(fmt.Sprintf("check%d", i), fmt.Sprintf("check%d.rule", i), "high", "a finding"))
 	}
 	return Report{
 		Title:   "owatch all",
-		Items:   items,
 		Summary: []SummaryLine{{Label: "checks", Value: "3"}},
 		Tabs: []Tab{
+			findingsOf(records...),
 			{ID: TabSystem, Name: "System", Note: "system note"},
 			{ID: TabSoftware, Name: "Software", Note: "software note"},
 		},
@@ -145,77 +179,53 @@ func TestStartTab(t *testing.T) {
 	}
 }
 
-// A finding's detail says what raised it: the rule, what it found, its
-// evidence, its severity and the techniques it makes available.
-func TestFindingDetailSaysWhatTriggeredIt(t *testing.T) {
-	r := sidebarReport(0)
-	r.Items = []Item{{Check: "users", Key: "users.no_password_required", Result: "fail", Severity: "HIGH",
-		Title: "Account may have a blank password", Reason: "blank password permitted",
-		Evidence:   []string{"- alice"},
-		Techniques: []string{"T1078.003 Local Accounts (Persistence)"}}}
-	b := sized(newBrowser(r), 120, 40)
-	detail := plain(b.detail.View())
-	for _, want := range []string{"triggered by", "rule      users.no_password_required", "found     blank password permitted",
-		"evidence  1 entry", "severity  HIGH", "attack    T1078.003, because this rule failed"} {
-		if !strings.Contains(detail, want) {
-			t.Errorf("detail is missing %q:\n%s", want, detail)
-		}
-	}
-}
-
-// A search finds a finding by its scores: the CVSS-BE label and a modified
-// metric find only the finding the host's evidence modified, and the baseline's
-// label finds both.
-func TestSearchFindsScores(t *testing.T) {
-	r := sidebarReport(0)
-	r.Items = []Item{
-		{Check: "ssh", Key: "ssh.moved", Result: "fail", Severity: "HIGH", Title: "moved",
-			CVSS:          "9.3 CRITICAL  CVSS-B v4.0, baseline for the condition",
-			HostCVSS:      "8.6 HIGH  CVSS-BE v4.0\nMAV:L from listening loopback-only on 1 of 1 subject",
-			SeverityBasis: "the CVSS-BE severity on this host; the registry rates the rule CRITICAL"},
-		{Check: "ssh", Key: "ssh.kept", Result: "fail", Severity: "CRITICAL", Title: "kept",
-			CVSS:          "9.3 CRITICAL  CVSS-B v4.0, baseline for the condition",
-			HostCVSS:      "none; the evidence recorded on this host modified no metric, so the CVSS-B baseline stands",
-			SeverityBasis: "the registry's rating for this rule"},
-	}
-	b := sized(newBrowser(r), 120, 40)
-	for query, want := range map[string][]int{"CVSS-BE": {0}, "mav:l": {0}, "cvss-b v4.0": {0, 1}, "registry's rating": {1}} {
-		b.query = query
-		b.refilterFindings()
-		if !slices.Equal(b.visible, want) {
-			t.Errorf("searching %q leaves %v, want %v", query, b.visible, want)
-		}
-	}
-}
-
-// The detail pane shows the baseline and the score on this host under their
-// own headings and says what the severity rests on, and at a narrow and a wide
-// window no line runs past the pane.
-func TestFindingDetailShowsBothScores(t *testing.T) {
-	r := sidebarReport(0)
-	r.Items = []Item{{Check: "ssh", Key: "ssh.root_login_permitted", Result: "fail", Severity: "HIGH",
-		Title: "Root login over SSH is permitted", Evidence: []string{"- listening=loopback-only"},
-		SeverityBasis:  "the CVSS-BE severity on this host; the registry rates the rule CRITICAL",
-		ClassExploited: "43 vulnerabilities known to be exploited are of CWE-306, this finding's weakness class.",
-		CVSS:           "9.3 CRITICAL  CVSS-B v4.0, baseline for the condition, not measured on this host  CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N\ncalculator: https://www.first.org/cvss/calculator/4.0#CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
-		HostCVSS: "8.6 HIGH  CVSS-BE v4.0, Modified Base metrics derived from evidence recorded on this host  CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/MAV:L\n" +
-			"MAV:L from listening loopback-only on 1 of 1 subject: sshd listens only on loopback addresses\n" +
-			"  Implementation Guide, Modified Attack Vector (MAV): \"the service is exposed locally\""}}
+// A record's detail draws its heading above its title, the toned run in bold
+// and the rest muted, has no title line for a record with no title, and at a
+// narrow and a wide window no line of it runs past the pane.
+func TestDetailDrawsAHeadingAboveTheTitle(t *testing.T) {
+	record := ruleRecord("ssh", "ssh.root_login_permitted", "high", "Root login over SSH is permitted",
+		SummaryLine{Label: "CVSS on this host", Value: "8.6 HIGH  CVSS-BE v4.0, Modified Base metrics derived from evidence recorded on this host  CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/MAV:L"})
 	for _, width := range []int{50, 160} {
-		b := sized(newBrowser(r), width, 60)
-		text, _ := b.detailText(r.Items[0])
-		detail := plain(text)
-		for _, want := range []string{"known exploited in its class 43 vulnerabilities known to be exploited are of CWE-306",
-			"CVSS baseline", "9.3 CRITICAL", "CVSS on this host", "8.6 HIGH", "CVSS-BE", "MAV:L from listening",
-			"severity  HIGH, the CVSS-BE severity on this host; the registry rates the rule CRITICAL"} {
-			if !strings.Contains(strings.Join(strings.Fields(detail), " "), strings.Join(strings.Fields(want), " ")) {
-				t.Errorf("at width %d the detail lacks %q:\n%s", width, want, detail)
+		lines, _, at := recordLines(record, width, folding{})
+		if want := tone.High.Style().Bold(true).Render("HIGH") + styleMuted.Render("  ssh  ssh.root_login_permitted"); lines[0] != wrapped(width, want) {
+			t.Errorf("at width %d the detail begins %q, want %q", width, lines[0], want)
+		}
+		if strings.TrimSpace(plain(lines[1])) != "Root login over SSH is permitted" || at.top != -1 {
+			t.Errorf("at width %d the title is %q and the fold at %d", width, plain(lines[1]), at.top)
+		}
+		for _, line := range lines {
+			if w := lipgloss.Width(line); w > width {
+				t.Errorf("at width %d a line is %d wide: %q", width, w, line)
 			}
 		}
-		for _, line := range strings.Split(detail, "\n") {
-			if w := lipgloss.Width(line); w > b.mainWidth() {
-				t.Errorf("at width %d a line is %d wide, past the pane's %d: %q", width, w, b.mainWidth(), line)
-			}
+	}
+	record.Title = ""
+	if lines, _, _ := recordLines(record, 160, folding{}); strings.TrimSpace(plain(lines[1])) != "" || strings.TrimSpace(plain(lines[2])) != "CVSS on this host" {
+		t.Errorf("a record with no title is drawn %q", lines[:3])
+	}
+}
+
+// wrapped is text as a detail width columns wide holds a line that fits it.
+func wrapped(width int, text string) string {
+	return strings.Split(detailWrap(width).Render(text), "\n")[0]
+}
+
+// A search finds a record by a word of any field, of its heading, and of any
+// line of a field of many lines.
+func TestSearchFindsFieldsHeadingsAndLines(t *testing.T) {
+	r := sidebarReport(0)
+	r.Tabs[0] = findingsOf(
+		ruleRecord("ssh", "ssh.moved", "high", "moved",
+			SummaryLine{Label: "CVSS on this host", Value: "8.6 HIGH  CVSS-BE v4.0\nMAV:L from listening loopback-only"},
+			SummaryLine{Label: "evidence", Lines: []string{"- listening=Loopback-only", "- port=22"}}),
+		ruleRecord("users", "users.kept", "critical", "kept",
+			SummaryLine{Label: "CVSS on this host", Value: "none; the CVSS-B baseline stands"}),
+	)
+	b := sized(newBrowser(r), 120, 40)
+	for query, want := range map[string][]int{"CVSS-BE": {0}, "mav:l": {0}, "cvss-b": {0, 1}, "users.kept": {1}, "port=22": {0}, "loopback-only": {0}, "critical": {1}} {
+		b = pressCode(b, tea.KeyEscape)
+		if b = keep(b, query); !slices.Equal(b.activePane().visible, want) {
+			t.Errorf("searching %q leaves %v, want %v", query, b.activePane().visible, want)
 		}
 	}
 }
@@ -230,17 +240,17 @@ func TestEscClearsAKeptSearch(t *testing.T) {
 	b := sized(newBrowser(r), 160, 40)
 	offers := func(b browser) bool { return strings.Contains(plain(b.helpView()), "(esc) clear search") }
 
-	if b = keep(b, "check1"); len(b.visible) != 1 || !offers(b) {
-		t.Fatalf("a kept search lists %d and offers esc %v", len(b.visible), offers(b))
+	if b = keep(b, "check1"); len(b.activePane().visible) != 1 || !offers(b) {
+		t.Fatalf("a kept search lists %d and offers esc %v", len(b.activePane().visible), offers(b))
 	}
-	if b = pressCode(b, tea.KeyEscape); b.query != "" || len(b.visible) != 3 || offers(b) {
-		t.Errorf("esc on the list left %q, %d listed, esc offered %v", b.query, len(b.visible), offers(b))
+	if b = pressCode(b, tea.KeyEscape); b.query != "" || len(b.activePane().visible) != 3 || offers(b) {
+		t.Errorf("esc on the list left %q, %d listed, esc offered %v", b.query, len(b.activePane().visible), offers(b))
 	}
 
 	b = keep(b, "check1")
 	b.focus = focusFilters
-	if b = pressCode(b, tea.KeyEscape); b.query != "" || len(b.visible) != 3 {
-		t.Errorf("esc on the left pane left %q and %d listed", b.query, len(b.visible))
+	if b = pressCode(b, tea.KeyEscape); b.query != "" || len(b.activePane().visible) != 3 {
+		t.Errorf("esc on the left pane left %q and %d listed", b.query, len(b.activePane().visible))
 	}
 
 	b.focus = focusList
@@ -251,8 +261,8 @@ func TestEscClearsAKeptSearch(t *testing.T) {
 	if b = pressCode(b, tea.KeyEscape); b.focus != focusList || b.query != "check1" {
 		t.Errorf("the first esc in the detail pane gave focus %d and search %q", b.focus, b.query)
 	}
-	if b = pressCode(b, tea.KeyEscape); b.query != "" || len(b.visible) != 3 {
-		t.Errorf("the second esc left %q and %d listed", b.query, len(b.visible))
+	if b = pressCode(b, tea.KeyEscape); b.query != "" || len(b.activePane().visible) != 3 {
+		t.Errorf("the second esc left %q and %d listed", b.query, len(b.activePane().visible))
 	}
 
 	b = keep(press(b, "l"), "beta")
@@ -264,35 +274,50 @@ func TestEscClearsAKeptSearch(t *testing.T) {
 	}
 }
 
-// A finding with more evidence than the detail pane loads says under the
-// evidence heading how much is shown and what x shows instead. Each press of x
-// switches between the two, moves the pane to the heading so the change is in
-// view, and changes the notice and the footer's hint.
-func TestEvidenceToggleShowsWhatChanged(t *testing.T) {
-	const extra = 3
-	total := evidencePreview + extra
-	r := sidebarReport(0)
-	item := Item{Check: "permissions", Key: "permissions.world_writable_file", Result: "fail", Severity: "HIGH", Title: "a finding"}
+// linesReport is a report whose Findings tab holds two records, the first
+// with a field of total lines.
+func linesReport(total int) Report {
+	var lines []string
 	for i := 0; i < total; i++ {
-		item.Evidence = append(item.Evidence, fmt.Sprintf("- /tmp/file%d", i))
+		lines = append(lines, fmt.Sprintf("- /tmp/file%d", i))
 	}
-	r.Items = []Item{item}
-	last := fmt.Sprintf("- /tmp/file%d", total-1)
-	preview := fmt.Sprintf("showing the first %d; press x to show all %d", evidencePreview, total)
-	all := fmt.Sprintf("showing all %d; press x to show the first %d", total, evidencePreview)
+	r := sidebarReport(0)
+	r.Tabs[0] = findingsOf(
+		ruleRecord("permissions", "permissions.world_writable_file", "high", "a finding", SummaryLine{Label: "evidence", Lines: lines}),
+		ruleRecord("ssh", "ssh.other", "low", "another"),
+	)
+	return r
+}
 
-	// The window is wide enough for the footer to keep the findings' toggles,
+// A record with a field of more lines than the detail pane loads says under
+// the field's heading how much is shown and what x shows instead. Each press
+// of x, from the list, the detail, and the left pane, switches between the
+// two, moves the pane to the heading so the change is in view, and changes
+// the notice and the footer's hint. The lines are drawn as they are, not
+// wrapped.
+func TestLinesFoldShowsWhatChanged(t *testing.T) {
+	const extra = 3
+	total := linesPreview + extra
+	last := fmt.Sprintf("- /tmp/file%d", total-1)
+	edge, past := fmt.Sprintf("- /tmp/file%d\n", linesPreview-1), fmt.Sprintf("- /tmp/file%d\n", linesPreview)
+	preview := fmt.Sprintf("showing the first %d; press x to show all %d", linesPreview, total)
+	all := fmt.Sprintf("showing all %d; press x to show the first %d", total, linesPreview)
+
+	// The window is wide enough for the footer to keep the tab's toggles,
 	// which a narrow one drops first.
-	b := sized(newBrowser(r), 240, 40)
+	b := sized(newBrowser(linesReport(total)), 240, 40)
 	state := func(b browser) (content, top, footer string) {
-		text, _ := b.detailText(item)
-		view := strings.Split(plain(b.detail.View()), "\n")
-		return plain(text), strings.TrimSpace(view[0]) + "\n" + strings.TrimSpace(view[1]), plain(b.helpView())
+		p := b.activePane()
+		view := strings.Split(plain(p.detail.View()), "\n")
+		return plain(strings.Join(p.drawn, "\n")), strings.TrimSpace(view[0]) + "\n" + strings.TrimSpace(view[1]), plain(b.helpView())
 	}
 
 	content, _, footer := state(b)
 	if !strings.Contains(content, preview) || strings.Contains(content, last) || !strings.Contains(footer, "(x) all evidence") {
 		t.Fatalf("before x: notice %v, last line %v, footer %q", strings.Contains(content, preview), strings.Contains(content, last), footer)
+	}
+	if !strings.Contains(content, edge) || strings.Contains(content, past) {
+		t.Errorf("the preview holds its last line %v and the line past it %v", strings.Contains(content, edge), strings.Contains(content, past))
 	}
 
 	b = press(b, "x")
@@ -304,6 +329,7 @@ func TestEvidenceToggleShowsWhatChanged(t *testing.T) {
 		t.Errorf("after x the pane begins %q, want %q", top, want)
 	}
 
+	b.focus = focusDetail
 	b = press(b, "x")
 	content, top, footer = state(b)
 	if !strings.Contains(content, preview) || strings.Contains(content, last) || !strings.Contains(footer, "(x) all evidence") {
@@ -312,41 +338,72 @@ func TestEvidenceToggleShowsWhatChanged(t *testing.T) {
 	if want := fmt.Sprintf("evidence (%d)\n%s", total, preview); top != want {
 		t.Errorf("after a second x the pane begins %q, want %q", top, want)
 	}
+
+	b.focus = focusFilters
+	if b = press(b, "x"); !b.activePane().fold.whole || !strings.Contains(plain(b.helpView()), "(x) less evidence") {
+		t.Errorf("x from the left pane: whole %v, footer %q", b.activePane().fold.whole, plain(b.helpView()))
+	}
+
+	long := strings.Repeat("a long path ", 40)
+	wide, _, _ := recordLines(Record{Title: "x", Fields: []SummaryLine{{Label: "evidence", Lines: []string{long}}}}, 60, folding{})
+	if !slices.Contains(wide, long) {
+		t.Errorf("a line of the field was wrapped: %q", wide)
+	}
 }
 
-// On a finding with no more evidence than the preview, x changes nothing and
-// the footer does not offer it.
-func TestEvidenceToggleNeedsMoreThanThePreview(t *testing.T) {
-	r := sidebarReport(0)
-	item := Item{Check: "permissions", Key: "permissions.world_writable_file", Result: "fail", Severity: "HIGH", Title: "a finding",
-		Evidence: []string{"- /tmp/a", "- /tmp/b"}}
-	r.Items = []Item{item}
-	b := sized(newBrowser(r), 120, 40)
-	before, _ := b.detailText(item)
+// On a record with no more lines than the preview, every line is drawn with
+// no notice, x changes nothing, and the footer does not offer it; another
+// record selected has the preview again.
+func TestLinesFoldNeedsMoreThanThePreview(t *testing.T) {
+	b := sized(newBrowser(linesReport(linesPreview)), 240, 40)
+	before := slices.Clone(b.activePane().drawn)
+	if content := plain(strings.Join(before, "\n")); strings.Contains(content, "showing") || !strings.Contains(content, fmt.Sprintf("- /tmp/file%d\n", linesPreview-1)) {
+		t.Errorf("a field of as many lines as the preview has a notice or lacks its last line")
+	}
 	b = press(b, "x")
-	after, _ := b.detailText(item)
-	if b.fullEvidence || after != before || strings.Contains(plain(b.helpView()), "(x)") {
-		t.Errorf("x on two lines of evidence: full %v, changed %v, footer %q", b.fullEvidence, after != before, plain(b.helpView()))
+	if p := b.activePane(); p.fold.whole || !slices.Equal(p.drawn, before) || strings.Contains(plain(b.helpView()), "(x)") {
+		t.Errorf("x on as many lines as the preview: whole %v, changed %v, footer %q", p.fold.whole, !slices.Equal(p.drawn, before), plain(b.helpView()))
+	}
+
+	b = press(sized(newBrowser(linesReport(linesPreview+1)), 240, 40), "x")
+	b = pressCode(pressCode(b, tea.KeyDown), tea.KeyUp)
+	if p := b.activePane(); p.fold.whole || p.folded.top < 0 {
+		t.Errorf("back on the record: whole %v, fold at %d", p.fold.whole, p.folded.top)
 	}
 }
 
-// A finding's detail has a section for what it rests on, and a search finds
-// the finding by a word of it.
-func TestDetailStatesWhatAFindingRestsOn(t *testing.T) {
-	r := sidebarReport(2)
-	r.Items[1].RestsOn = []string{"package ufw (dpkg), which installs /usr/sbin/ufw", "component netfilter: The Linux kernel's packet filter"}
-	b := sized(newBrowser(r), 120, 40)
-	text, _ := b.detailText(r.Items[1])
-	for _, want := range []string{"rests on", "package ufw (dpkg), which installs /usr/sbin/ufw", "component netfilter: The Linux kernel's packet filter"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the detail lacks %q:\n%s", want, text)
-		}
+// A kept search leaves of a field of many lines only the lines that match
+// it, and the field's heading says how many of how many; a record the search
+// keeps by another field has none of the field's lines.
+func TestSearchNarrowsAFieldOfManyLines(t *testing.T) {
+	b := keep(sized(newBrowser(linesReport(30)), 240, 60), "file2")
+	content := plain(strings.Join(b.activePane().drawn, "\n"))
+	if !strings.Contains(content, "evidence (11 of 30 match the search)\n- /tmp/file2\n- /tmp/file20\n") || strings.Contains(content, "- /tmp/file3\n") {
+		t.Errorf("the search leaves:\n%s", content)
 	}
-	if bare, _ := b.detailText(r.Items[0]); strings.Contains(bare, "rests on") {
-		t.Errorf("a finding that rests on nothing has the section:\n%s", bare)
+	b = keep(pressCode(b, tea.KeyEscape), "world_writable")
+	if content = plain(strings.Join(b.activePane().drawn, "\n")); !strings.Contains(content, "evidence (0 of 30 match the search)\n") || strings.Contains(content, "/tmp/file") {
+		t.Errorf("a record kept by its heading shows:\n%s", content)
 	}
-	if index := buildIndex(r.Items); !strings.Contains(index[1].text, "netfilter") || strings.Contains(index[0].text, "netfilter") {
-		t.Errorf("the search text of the items: %q, %q", index[0].text, index[1].text)
+	if b = pressCode(b, tea.KeyEscape); !strings.Contains(plain(strings.Join(b.activePane().drawn, "\n")), "evidence (30)\n- /tmp/file0\n") {
+		t.Errorf("with the search cleared the field is not whole")
+	}
+}
+
+// A list whose filters admit nothing says so, and one a search empties says
+// that.
+func TestEmptyListSaysWhy(t *testing.T) {
+	b := sized(newBrowser(linesReport(2)), 120, 40)
+	p := b.activePane()
+	p.groups[0].chosen = slices.Index(p.groups[0].options, "critical")
+	b.refilter()
+	if got := plain(p.detail.View()); !strings.Contains(got, "nothing matches the current filters") {
+		t.Errorf("filters that admit nothing show %q", got)
+	}
+	p.groups[0].chosen = 0
+	b.refilter()
+	if b = keep(b, "no such text"); !strings.Contains(plain(b.activePane().detail.View()), "nothing matches the search") {
+		t.Errorf("a search that matches nothing shows %q", plain(b.activePane().detail.View()))
 	}
 }
 
@@ -549,7 +606,7 @@ func TestSidebarCursorStaysOnOptions(t *testing.T) {
 		t.Fatalf("cursor %d of %d on line %d, top %d: the first row is not the last option:\n%s", b.filterCursor, last, cursorLine, top, plain(strings.Join(window, "\n")))
 	}
 	b.onFilterKey("enter")
-	check := b.findings[1]
+	check := b.activePane().groups[1]
 	if check.chosen != len(check.options)-1 || b.focus != focusList {
 		t.Fatalf("enter chose option %d of %d with focus %v", check.chosen, len(check.options), b.focus)
 	}

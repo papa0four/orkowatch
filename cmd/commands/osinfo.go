@@ -6,6 +6,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/selection"
 )
@@ -94,10 +96,10 @@ is the product's own. A release the record does not name, a
 record not held, and a system no record names are each said, with why.
 
 The system is then matched against the host's dataset, which owatch data
-refresh fetches. On ` + render.List(coveredKernels) + `
+refresh fetches. On ` + render.List(matching.CoveredKernels) + `
 it is every kernel an installed package holds, the running one and those
 installed beside it, named as the distribution's records name the kernel, and
-on ` + render.List(coveredBuilds) + ` the build, against Microsoft's Security Update Guide or its monthly
+on ` + render.List(matching.CoveredBuilds) + ` the build, against Microsoft's Security Update Guide or its monthly
 CVRF documents. A Windows fix is judged by the end of the release's security
 support, as its support states it: a CVE first released after that end is
 fixed by Extended Security Updates where an extended phase follows, which the
@@ -105,7 +107,7 @@ host's own updates carry when its license is for the year the CVE was
 released in and which need a license otherwise; after that phase, or where
 none follows, as on Windows 11 Home and Pro, its fix is not released for this
 edition. Where the support is not stated, fixes are not judged so, and the
-dataset's note says why. On ` + render.List(coveredBases) + ` it is the base system, against
+dataset's note says why. On ` + render.List(matching.CoveredBases) + ` it is the base system, against
 VuXML's FreeBSD and FreeBSD-kernel entries as pkg's base audit reads them: the
 userland, the running kernel, and the installed kernel where it differs, each
 at the release and patch level freebsd-version gives it, so a kernel updated
@@ -131,7 +133,7 @@ the fix may read as fixed and not hold it. A WSL package whose version was
 not read is stated as not judged, with why. A running
 kernel no installed package holds, as in a container, a custom kernel under
 WSL, WSL 1, which runs no Linux kernel, and one no record names, are stated as
-not judged, with why. On ` + render.List(coveredReleases) + ` it is the release, at its
+not judged, with why. On ` + render.List(matching.CoveredReleases) + ` it is the release, at its
 version, as 26.1, against Apple's security releases of macOS (apple-macos),
 each CVE fixed at the first release of the host's major release that fixes
 it. A CVE Apple fixed only in a later major release is counted in the
@@ -146,7 +148,7 @@ and that a Background Security Improvement installed on the host is not read.
 
 The report opens in the results browser on a terminal, with the same layout as an audit.
 
-` + refreshHelp,
+` + refresh.Help,
 		example: `  # Open the OS fingerprint in the results browser
   owatch osinfo
 

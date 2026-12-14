@@ -121,8 +121,8 @@ func TestRefreshReplacesTheReport(t *testing.T) {
 		t.Errorf("the progress line is not shown:\n%s", shown)
 	}
 	b, _ = settle(t, b, cmd)
-	if b.report.Title != "owatch software" || len(b.report.Items) != 3 || b.refreshing.phase != refreshIdle || b.tabs[b.active].id != TabSoftware {
-		t.Errorf("after the fetch: title %q, %d items, phase %v, tab %s", b.report.Title, len(b.report.Items), b.refreshing.phase, b.tabs[b.active].id)
+	if b.report.Title != "owatch software" || len(b.report.Tabs[0].Records) != 3 || b.refreshing.phase != refreshIdle || b.tabs[b.active].id != TabSoftware {
+		t.Errorf("after the fetch: title %q, %d rules, phase %v, tab %s", b.report.Title, len(b.report.Tabs[0].Records), b.refreshing.phase, b.tabs[b.active].id)
 	}
 	if b.width != 120 || b.height != 30 || b.report.Refresh == nil {
 		t.Errorf("the replaced browser is %dx%d, refresh %v", b.width, b.height, b.report.Refresh != nil)
@@ -141,7 +141,7 @@ func TestRefreshFailureKeepsTheResults(t *testing.T) {
 	b, cmd = pressing(b, "y")
 	b, _ = settle(t, b, cmd)
 	screen := plain(b.render())
-	if b.report.Title != "owatch all" || len(b.report.Items) != 2 || !strings.Contains(screen, "The refresh failed:") ||
+	if b.report.Title != "owatch all" || len(b.report.Tabs[0].Records) != 2 || !strings.Contains(screen, "The refresh failed:") ||
 		!strings.Contains(screen, "1 of 3 datasets not refreshed") ||
 		!strings.Contains(screen, "Refresh failed; any key returns to the results") {
 		t.Errorf("after a failure: title %q, screen\n%s", b.report.Title, screen)

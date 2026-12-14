@@ -10,13 +10,14 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
 // WriteViewText renders a completed audit as text: why the host was not
 // identified, where it was not, what its run installed from the operator's
 // store, the rules it applied, the data its counts of known exploitation
-// came from, each check with its findings, the suppression notice, and the
-// summary. It renders
+// came from, the data its conditions' vulnerabilities were matched against,
+// each check with its findings, the suppression notice, and the summary. It renders
 // from the projection a saved report carries, so a live run and a saved report
 // show the same text. It does not render the system block; callers write that
 // separately via osfingerprint.WriteViewText. The first write error, if any, is
@@ -49,6 +50,14 @@ func WriteViewText(w io.Writer, v View) error {
 	if v.KnownExploited != nil {
 		lines := v.KnownExploited.Lines()
 		ew.Printf("%s\n", render.HostText("Known exploited, counted by weakness class: "+lines[0]))
+		for _, line := range lines[1:] {
+			ew.Printf("  %s\n", render.HostText(line))
+		}
+		ew.Printf("\n")
+	}
+	if v.Associated != nil {
+		lines := v.Associated.Lines()
+		ew.Printf("%s\n", render.HostText("Vulnerabilities in what conditions rest on: "+lines[0]))
 		for _, line := range lines[1:] {
 			ew.Printf("  %s\n", render.HostText(line))
 		}
@@ -131,7 +140,8 @@ func writeCheck(ew *render.ErrWriter, check CheckView, minSeverity string) error
 
 // writeFinding renders a failed condition as its severity line followed by
 // the rule it failed, each populated field of the finding, and the evidence
-// that caused it, indented beneath.
+// that caused it, indented beneath, with the vulnerabilities in what it rests
+// on after what it rests on.
 func writeFinding(ew *render.ErrWriter, condition ConditionView) error {
 	def := condition.Finding
 	if err := render.FindingLine(ew, "", def.Severity, def.Title); err != nil {
@@ -170,6 +180,7 @@ func writeFinding(ew *render.ErrWriter, condition ConditionView) error {
 		}
 	}
 	writeRestsOn(ew, "  ", condition.RestsOn)
+	vulnmatch.WriteAssociated(ew, "  ", condition.Vulnerabilities)
 	return writeEvidence(ew, "  ", condition.Evidence)
 }
 
@@ -229,7 +240,7 @@ func writeLabeled(ew *render.ErrWriter, label string, lines []string) {
 
 // writeCondition renders a condition that is not a finding as one line: its
 // result, its rule, and the reason when the result needs one. What it rests
-// on follows, and evidence for a condition that recorded any, as one that
+// on and the vulnerabilities in it follow, and evidence for a condition that recorded any, as one that
 // does not apply to the subjects it names.
 func writeCondition(ew *render.ErrWriter, condition ConditionView) error {
 	symbol := finding.SymbolInfo
@@ -243,6 +254,7 @@ func writeCondition(ew *render.ErrWriter, condition ConditionView) error {
 	}
 	ew.Printf("\n")
 	writeRestsOn(ew, "    ", condition.RestsOn)
+	vulnmatch.WriteAssociated(ew, "    ", condition.Vulnerabilities)
 	return writeEvidence(ew, "    ", condition.Evidence)
 }
 

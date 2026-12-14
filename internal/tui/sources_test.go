@@ -43,14 +43,14 @@ func TestSourcesAreAColumn(t *testing.T) {
 	}
 }
 
-// The line above a list names what it counts before the counts, so one
-// finding reads as it should, and a record tab's line has the same form.
+// The line above a list names what it counts before the counts, on the
+// findings as on every tab.
 func TestCountLinesNameTheirNounFirst(t *testing.T) {
-	r := sidebarReport(1)
+	r := sidebarReport(2)
 	two := []Record{{Title: "a"}, {Title: "b"}}
 	r.Tabs = append(r.Tabs, Tab{ID: TabSockets, Name: "Sockets", Records: two})
 	b := sized(newBrowser(r), 120, 30)
-	if frame := plain(b.render()); !strings.Contains(frame, "findings and errors: 1 of 1") {
+	if frame := plain(b.render()); !strings.Contains(frame, "rules: 2 of 2") {
 		t.Errorf("the findings list's line lacks its count:\n%s", frame)
 	}
 	b = press(b, "l")
@@ -62,7 +62,7 @@ func TestCountLinesNameTheirNounFirst(t *testing.T) {
 // The footer states navigation and not the key of each source, which the left
 // pane lists, so it does not grow with the sources.
 func TestFooterDoesNotNameSourceKeys(t *testing.T) {
-	r := sidebarReport(1)
+	r := sidebarReport(2)
 	r.Tabs = append(r.Tabs, Tab{ID: TabAttack, Name: "MITRE ATT&CK", Note: "n"})
 	footer := plain(sized(newBrowser(r), 140, 30).helpView())
 	for _, want := range []string{"([ ]) prev/next source", "(tab) switch pane"} {

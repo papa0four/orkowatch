@@ -107,10 +107,27 @@ func (c Component) check() error {
 	return nil
 }
 
-// ComponentTitle is the bundled title of the component name.
-func ComponentTitle(name string) (string, bool) {
+// ComponentOf is the bundled component name.
+func ComponentOf(name string) (Component, bool) {
 	c, ok := components[name]
-	return c.Title, ok
+	return c, ok
+}
+
+// HasFile reports whether file, a path within a source tree, is c's code:
+// one of its source paths or under one, and under none it excludes.
+func (c Component) HasFile(file string) bool {
+	holds := func(p string) bool {
+		if strings.HasSuffix(p, "/") {
+			return strings.HasPrefix(file, p)
+		}
+		return file == p
+	}
+	return slices.ContainsFunc(c.SourcePaths, holds) && !slices.ContainsFunc(c.NotSourcePaths, holds)
+}
+
+// HasName reports whether name is one c's vendor gives it.
+func (c Component) HasName(name string) bool {
+	return slices.Contains(c.VendorNames, name)
 }
 
 // validateRests confirms d says what its control rests on or why it rests on

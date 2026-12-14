@@ -14,7 +14,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/tone"
 )
 
@@ -59,18 +58,16 @@ const (
 	searchLines = 1
 	ruleLines   = 1
 
-	// resultColumn is the width the severity or result label is padded to
-	// in a list row.
-	resultColumn = 14
-
 	// summaryLabelWidth is the column the summary's figures line up at.
 	summaryLabelWidth = 14
 
-	// evidencePreview is how many evidence lines the detail pane loads until
-	// the operator asks for the rest. A whole-filesystem scan can attach
-	// tens of thousands to one finding, and loading them all on every
-	// cursor move makes the list lag.
-	evidencePreview = 500
+	// linesPreview is how many lines of a field of many lines the detail
+	// pane loads until the operator asks for the rest with foldKey. A
+	// whole-filesystem scan can attach tens of thousands of evidence lines to
+	// one finding, and loading them all on every cursor move makes the list
+	// lag.
+	linesPreview = 500
+	foldKey      = "x"
 
 	// sideScroll is how many columns one left or right key press moves a
 	// pane whose lines are wider than it is.
@@ -98,16 +95,13 @@ type (
 		Host    string
 		When    string
 		Summary []SummaryLine
-		Items   []Item
 
-		// FindingsNote stands in for the findings tab when there are no rules
-		// to list, as when the audit was skipped. Tabs are the other sources'
-		// views, in the order they are offered.
-		FindingsNote string
-		Tabs         []Tab
+		// Tabs are the sources' views, in the order they are offered. The
+		// summary is shown beside the tab whose identifier is TabFindings.
+		Tabs []Tab
 
 		// Start is the identifier of the tab the browser opens on. Empty, or
-		// naming a tab the report does not offer, it opens on the findings.
+		// naming a tab the report does not offer, it opens on the first.
 		Start string
 		Text  string
 
@@ -118,54 +112,16 @@ type (
 
 	// SummaryLine is one labeled figure in the browser's summary, or one
 	// field of a record's detail. Tone colors the whole value, for a field
-	// whose value is one meaning, such as a severity.
+	// whose value is one meaning, such as a severity. Lines, when it has
+	// any, is the field's value in place of Value: many lines shown as they
+	// are, not wrapped, the first linesPreview of them until foldKey asks
+	// for the rest, and only those a search matches while one is kept. Its
+	// label is followed by how many there are.
 	SummaryLine struct {
 		Label string
 		Value string
 		Tone  tone.Tone
-	}
-
-	// Item is one evaluated rule. A finding carries the registry's text and
-	// the evidence that caused it, each piece of evidence already rendered
-	// as one line. Every other rule carries its result and, where it has
-	// one, the reason.
-	Item struct {
-		Check      string
-		Key        string
-		Result     finding.Result
-		Reason     string
-		Severity   string
-		Title      string
-		Categories []string
-
-		// Weakness is the CWE entry the finding maps to, with MITRE's
-		// description of it, or the reason none fits, and ClassExploited how
-		// many vulnerabilities known to be exploited are of that class. CVSS
-		// is the registry's baseline and HostCVSS the score on this host with
-		// what it rests on, each labeled with what it is a statement about.
-		// SeverityBasis says which of them Severity is.
-		Weakness       string
-		WeaknessAbout  string
-		ClassExploited string
-		CVSS           string
-		HostCVSS       string
-		SeverityBasis  string
-		Description    string
-		Impact         string
-		Resolution     string
-		References     []string
-		Techniques     []string
-		Mitigations    []string
-		RestsOn        []string
-		Evidence       []string
-	}
-
-	// itemIndex is an item's searchable text, lower-cased once when the
-	// browser opens so a keystroke costs a substring test rather than a
-	// conversion of every line of every item's evidence.
-	itemIndex struct {
-		text     string
-		evidence []string
+		Lines []string
 	}
 
 	// browser is the results browser's state.
@@ -176,11 +132,8 @@ type (
 		height int
 		focus  focus
 
-		// findings are the Findings tab's filters: severity, then check.
-		findings     []*filterGroup
 		filterCursor int
 		sideTop      int
-		findingsOnly bool
 
 		// query is the search text. It is a plain string edited here rather
 		// than a text input component, which would bring clipboard access
@@ -188,32 +141,11 @@ type (
 		query     string
 		searching bool
 
-		visible []int
-		cursor  int
-		listTop int
-
-		// shown is the item the detail pane holds, or -1, so the pane keeps
-		// its scroll position when it is redrawn for the same item.
-		// fullEvidence is whether the operator asked for all of that item's
-		// evidence rather than the first evidencePreview lines. evidenceTop
-		// is the line of the pane its evidence heading is on, where x moves
-		// the pane, or -1 when it has none.
-		shown        int
-		fullEvidence bool
-		evidenceTop  int
-
-		// index holds each item's searchable text, parallel to
-		// report.Items. evidence is the shown item's evidence lines that
-		// the search leaves in: all of them when there is no search.
-		index    []itemIndex
-		evidence []string
-
-		detail   viewport.Model
 		text     viewport.Model
 		showText bool
 
 		// tabs lists the views on offer and active is the one showing. panes
-		// is parallel to tabs, nil for findings; queries holds each tab's
+		// is parallel to tabs; queries holds each tab's
 		// search while another tab is showing. trail is the places references
 		// were followed from, the last followed last.
 		tabs    []tabDef
@@ -247,70 +179,27 @@ func Browse(report Report) error {
 	return err
 }
 
-// isFinding reports whether the item is a rule that failed with a finding to
-// show for it.
-func (i Item) isFinding() bool {
-	return i.Result == finding.ResultFail && i.Title != ""
-}
-
-// needsAttention reports whether the operator has something to act on or to
-// know: a finding, or a rule that could not be evaluated. A rule that errored
-// says nothing about the host either way, so a view limited to findings would
-// hide that a check, say one that needs elevated privileges, never got an
-// answer.
-func (i Item) needsAttention() bool {
-	return i.isFinding() || i.Result == finding.ResultError || i.Result == finding.ResultUnknown
-}
-
 func newBrowser(report Report) browser {
 	b := browser{
-		report:       report,
-		width:        defaultWidth,
-		height:       defaultHeight,
-		focus:        focusList,
-		findingsOnly: true,
-		shown:        -1,
-		detail:       viewport.New(),
-		text:         viewport.New(),
+		report: report,
+		width:  defaultWidth,
+		height: defaultHeight,
+		focus:  focusList,
+		text:   viewport.New(),
 	}
 	b.tabs = buildTabs(report)
-	b.panes = buildPanes(report, b.tabs)
+	b.panes = buildPanes(report)
 	b.queries = make([]string, len(b.tabs))
 	// A run with nothing to list, such as one that skipped every module,
 	// still has its report to read.
 	b.showText = len(b.tabs) == 0
-	b.detail.KeyMap = detailKeys
 	b.text.KeyMap = detailKeys
-	b.detail.SetHorizontalStep(sideScroll)
 	b.text.SetHorizontalStep(sideScroll)
 	b.text.SetContent(report.Text)
 
-	severity := &filterGroup{name: "severity", options: []string{allFilter}, labels: []string{allFilter}, tones: map[string]tone.Tone{}}
-	levels := finding.Severities()
-	for i := len(levels) - 1; i >= 0; i-- {
-		severity.options = append(severity.options, levels[i])
-		severity.labels = append(severity.labels, strings.ToLower(levels[i]))
-		severity.tones[levels[i]] = tone.ForSeverity(levels[i])
-	}
-	check := &filterGroup{name: "check", options: []string{allFilter}}
-	seen := make(map[string]bool)
-	for _, item := range report.Items {
-		if !seen[item.Check] {
-			seen[item.Check] = true
-			check.options = append(check.options, item.Check)
-		}
-	}
-	check.labels = check.options
-	b.findings = []*filterGroup{severity, check}
-
-	b.index = buildIndex(report.Items)
-
 	b.layout()
-	b.refilterFindings()
 	for _, p := range b.panes {
-		if p != nil {
-			p.refilter("")
-		}
+		p.refilter("")
 	}
 	b.showSelected()
 	for i, t := range b.tabs {
@@ -319,35 +208,6 @@ func newBrowser(report Report) browser {
 		}
 	}
 	return b
-}
-
-// buildIndex lower-cases every field of every item a search looks in.
-func buildIndex(items []Item) []itemIndex {
-	index := make([]itemIndex, len(items))
-	for i, item := range items {
-		fields := []string{item.Title, item.Key, item.Check, item.Reason, item.Description,
-			item.Impact, item.Resolution, item.Weakness, item.WeaknessAbout, item.ClassExploited,
-			item.CVSS, item.HostCVSS, item.SeverityBasis}
-		fields = append(fields, item.Categories...)
-		fields = append(fields, item.References...)
-		fields = append(fields, item.Techniques...)
-		fields = append(fields, item.Mitigations...)
-		fields = append(fields, item.RestsOn...)
-		index[i].text = strings.ToLower(strings.Join(fields, "\n"))
-		index[i].evidence = make([]string, len(item.Evidence))
-		for j, line := range item.Evidence {
-			index[i].evidence[j] = strings.ToLower(line)
-		}
-	}
-	return index
-}
-
-// matches reports whether needle, already lower-case, is in the item's
-// fields or in any line of its evidence.
-func (x itemIndex) matches(needle string) bool {
-	return strings.Contains(x.text, needle) || slices.ContainsFunc(x.evidence, func(line string) bool {
-		return strings.Contains(line, needle)
-	})
 }
 
 func (b browser) Init() tea.Cmd {
@@ -433,7 +293,7 @@ func (b browser) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return b, nil
 	case "/":
-		if p := b.activePane(); p == nil || !p.listless() {
+		if p := b.activePane(); p != nil && !p.listless() {
 			b.searching = true
 			b.focus = focusList
 		}
@@ -449,7 +309,7 @@ func (b browser) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if b.activePane() != nil {
 		return b.onRecordKey(msg)
 	}
-	return b.onFindingKey(msg)
+	return b, nil
 }
 
 // clearsSearch reports whether esc clears the search: one is kept, and the
@@ -484,38 +344,6 @@ func (b browser) onTabKey(k string) (browser, bool) {
 		return b, true
 	}
 	return b, false
-}
-
-// onFindingKey drives the findings tab: its two toggles, then the focused pane.
-func (b browser) onFindingKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	key := msg.String()
-	switch key {
-	case "a":
-		b.findingsOnly = !b.findingsOnly
-		b.refilter()
-		return b, nil
-	case "x":
-		if b.evidenceFolds() {
-			b.fullEvidence = !b.fullEvidence
-			b.showSelected()
-			b.detail.SetYOffset(b.evidenceTop)
-		}
-		return b, nil
-	}
-
-	switch b.focus {
-	case focusFilters:
-		b.onFilterKey(key)
-	case focusList:
-		b.onListKey(key)
-	case focusDetail:
-		if key == "esc" {
-			b.focus = focusList
-			return b, nil
-		}
-		return b, scroll(&b.detail, msg)
-	}
-	return b, nil
 }
 
 // scroll moves a scrolling pane. The viewport binds no keys for its two
@@ -579,12 +407,12 @@ func (b *browser) cycleFocus(step focus) {
 }
 
 // filterGroups are the filters of the active tab, as the left pane walks
-// them: the findings' severity and check, or the record tab's own.
+// them.
 func (b browser) filterGroups() []*filterGroup {
 	if p := b.activePane(); p != nil {
 		return p.groups
 	}
-	return b.findings
+	return nil
 }
 
 // onFilterKey moves through the left pane as one column: the sources, then
@@ -673,65 +501,13 @@ func stepReaches(from, to, by, first, end int) bool {
 	return to == from+by || (to >= first-1 && to <= end)
 }
 
-// onListKey moves the selection through the visible items.
-func (b *browser) onListKey(key string) {
-	page := max(b.listHeight()-1, 1)
-	switch key {
-	case "up":
-		b.cursor--
-	case "down":
-		b.cursor++
-	case "pgup":
-		b.cursor -= page
-	case "pgdown":
-		b.cursor += page
-	case "home":
-		b.cursor = 0
-	case "end":
-		b.cursor = len(b.visible) - 1
-	case "enter":
-		b.focus = focusDetail
-		return
-	default:
-		return
-	}
-	b.cursor = min(max(b.cursor, 0), max(len(b.visible)-1, 0))
-	b.showSelected()
-}
-
 // refilter recomputes what the search leaves visible on the active tab, and
 // resets the selection to the first of it.
 func (b *browser) refilter() {
 	if p := b.activePane(); p != nil {
 		p.refilter(b.needle())
 		p.show(b.listHeight(), b.mainWidth())
-		return
 	}
-	b.refilterFindings()
-}
-
-// refilterFindings recomputes which items the filters and the search leave
-// visible, and resets the selection to the first of them.
-func (b *browser) refilterFindings() {
-	needle := strings.ToLower(strings.TrimSpace(b.query))
-	b.visible = b.visible[:0]
-	severity, check := b.findings[0].option(), b.findings[1].option()
-	for i, item := range b.report.Items {
-		switch {
-		case !b.admits(item):
-		case severity != "" && item.Severity != severity:
-		case check != "" && item.Check != check:
-		case needle != "" && !b.index[i].matches(needle):
-		default:
-			b.visible = append(b.visible, i)
-		}
-	}
-	b.cursor = 0
-	b.listTop = 0
-	// The evidence the pane holds depends on the search, so it is rebuilt
-	// even when the same item stays selected.
-	b.shown = -1
-	b.showFinding()
 }
 
 // needle is the search text as it is matched: trimmed and lower-case.
@@ -739,71 +515,11 @@ func (b browser) needle() string {
 	return strings.ToLower(strings.TrimSpace(b.query))
 }
 
-// evidenceFor returns the lines of an item's evidence the search leaves in,
-// which is all of them when nothing is being searched for.
-func (b browser) evidenceFor(index int) []string {
-	lines := b.report.Items[index].Evidence
-	needle := b.needle()
-	if needle == "" {
-		return lines
-	}
-	var kept []string
-	for i, lower := range b.index[index].evidence {
-		if strings.Contains(lower, needle) {
-			kept = append(kept, lines[i])
-		}
-	}
-	return kept
-}
-
 // showSelected loads the selection of the active tab into its detail pane.
 func (b *browser) showSelected() {
 	if p := b.activePane(); p != nil {
 		p.show(b.listHeight(), b.mainWidth())
-		return
 	}
-	b.showFinding()
-}
-
-// showFinding keeps the selection inside the list's window and loads the
-// selected item into the detail pane. The pane starts at the top for a newly
-// selected item and keeps its place when the same item is redrawn, as it is
-// when the window is resized.
-func (b *browser) showFinding() {
-	rows := b.listHeight()
-	switch {
-	case b.cursor < b.listTop:
-		b.listTop = b.cursor
-	case b.cursor >= b.listTop+rows:
-		b.listTop = b.cursor - rows + 1
-	}
-
-	if len(b.visible) == 0 {
-		b.shown = -1
-		b.detail.SetContent(styleMuted.Render("nothing matches the current filters"))
-		return
-	}
-	index := b.visible[b.cursor]
-	var offset int
-	if index == b.shown {
-		offset = b.detail.YOffset()
-	} else {
-		b.fullEvidence = false
-	}
-	if index != b.shown {
-		b.evidence = b.evidenceFor(index)
-	}
-	text, top := b.detailText(b.report.Items[index])
-	b.detail.SetContent(text)
-	b.detail.SetYOffset(offset)
-	b.shown = index
-	b.evidenceTop = top
-}
-
-// evidenceFolds reports whether the selected item has more evidence lines than
-// the preview, so x switches between the preview and all of them.
-func (b browser) evidenceFolds() bool {
-	return b.shown >= 0 && len(b.evidence) > evidencePreview
 }
 
 // layout sizes the panes to the window. A focused filter pane that no longer
@@ -813,14 +529,10 @@ func (b *browser) layout() {
 		b.focus = focusList
 	}
 	b.keepCursorVisible()
-	b.detail.SetWidth(b.mainWidth())
-	b.detail.SetHeight(max(b.bodyHeight()-b.listHeight()-searchLines-ruleLines, 1))
 	b.text.SetWidth(max(b.width, 1))
 	b.text.SetHeight(b.bodyHeight())
 	for _, p := range b.panes {
-		if p != nil {
-			p.layout(*b)
-		}
+		p.layout(*b)
 	}
 }
 
@@ -873,21 +585,7 @@ func (b browser) render() string {
 		return top + "\n" + b.text.View() + "\n" + footer
 	}
 
-	var body string
-	switch p := b.activePane(); {
-	case p != nil:
-		body = b.recordBody(p)
-	case len(b.report.Items) == 0:
-		body = fitPane(styleMuted.Render(b.report.FindingsNote), b.mainWidth(), b.bodyHeight())
-	default:
-		main := lipgloss.JoinVertical(lipgloss.Left,
-			b.searchView(),
-			b.listView(),
-			styleMuted.Render(strings.Repeat(ruleChar, b.mainWidth())),
-			b.detail.View(),
-		)
-		body = fitPane(main, b.mainWidth(), b.bodyHeight())
-	}
+	body := b.recordBody(b.activePane())
 	if b.sidebarShown() {
 		body = lipgloss.JoinHorizontal(lipgloss.Top,
 			fitPane(b.filterView(), filterWidth, b.bodyHeight()),
@@ -1059,8 +757,13 @@ func (b browser) help() []hint {
 	// common lists the hints of a pane in the order they are dropped from the end
 	// when the window is narrow: movement first and kept longest, then clearing a
 	// kept search, the way to the full report, the sources and the panes, and
-	// last the toggles that only the findings have, then search.
-	common := func(before []hint, toggles ...hint) []hint {
+	// last the tab's own toggles, then search.
+	pn := b.activePane()
+	var toggles []hint
+	if pn != nil {
+		toggles = pn.toggles()
+	}
+	common := func(before []hint) []hint {
 		out := append(before, back...)
 		if b.clearsSearch() {
 			out = append(out, keyHint("clear search", "esc"))
@@ -1074,15 +777,7 @@ func (b browser) help() []hint {
 		out = append(out, toggles...)
 		return append(out, search, quit)
 	}
-	findings := []hint{keyHint("all rules", "a")}
-	switch {
-	case b.evidenceFolds() && b.fullEvidence:
-		findings = append(findings, keyHint("less evidence", "x"))
-	case b.evidenceFolds():
-		findings = append(findings, keyHint("all evidence", "x"))
-	}
 
-	pn := b.activePane()
 	// From the list, esc goes back to the left pane once no search is kept.
 	var left []hint
 	if b.escToFilters() {
@@ -1103,49 +798,17 @@ func (b browser) help() []hint {
 		return append([]hint{scroll, pan, keyHint("back", "t", "or", "esc")}, append(tabs, quit)...)
 	case b.searching:
 		return []hint{label("type to search"), keyHint("keep", "enter"), keyHint("clear", "esc")}
-	case b.focus == focusFilters && pn != nil && len(pn.groups) > 0:
+	case b.focus == focusFilters && len(pn.groups) > 0:
 		return common([]hint{keyHint("move", "up/down"), keyHint("open or apply", "enter")})
-	case b.focus == focusFilters && pn != nil:
-		return common([]hint{keyHint("move", "up/down"), keyHint("open source", "enter")})
-	case pn != nil && pn.listless():
-		return append(append(detail, back...), append(tabs, report, quit)...)
-	case pn != nil && b.focus == focusDetail:
-		return common(append(detail, keyHint("list", "esc")))
-	case pn != nil && pn.tab.Switch.Key != "":
-		return common(append([]hint{move, keyHint("detail", "enter")}, left...), keyHint(pn.tab.Switch.Hint, pn.tab.Switch.Key))
-	case pn != nil:
-		return common(append([]hint{move, keyHint("detail", "enter")}, left...))
 	case b.focus == focusFilters:
-		return common([]hint{keyHint("move", "up/down"), keyHint("apply", "enter")}, findings...)
+		return common([]hint{keyHint("move", "up/down"), keyHint("open source", "enter")})
+	case pn.listless():
+		return append(append(detail, back...), append(append(tabs, toggles...), report, quit)...)
 	case b.focus == focusDetail:
-		return common([]hint{scroll, pan, keyHint("list", "esc")}, findings...)
+		return common(append(detail, keyHint("list", "esc")))
 	default:
-		return common(append([]hint{move, keyHint("detail", "enter")}, left...), findings...)
+		return common(append([]hint{move, keyHint("detail", "enter")}, left...))
 	}
-}
-
-// searchView is the line above the list: the search text when there is any,
-// how many items are shown of how many the scope admits, and the filters
-// narrowing them. The scope is named before the counts, so it reads the same
-// whatever they are, one included. A severity filter shows only findings, since no other rule
-// has a severity, and the line says so.
-func (b browser) searchView() string {
-	severity, check := b.findings[0].option(), b.findings[1].option()
-	scope := "findings and errors"
-	switch {
-	case severity != "":
-		scope = "findings"
-	case !b.findingsOnly:
-		scope = "rules"
-	}
-	status := fmt.Sprintf("%s: %d of %d", scope, len(b.visible), b.total())
-	if severity != "" {
-		status += "  severity " + strings.ToLower(severity)
-	}
-	if check != "" {
-		status += "  check " + check
-	}
-	return b.queryLine(status)
 }
 
 // queryLine renders the line above a list: the search text when there is any,
@@ -1167,32 +830,6 @@ func (b browser) queryLine(status string) string {
 		return b.paneTitle(line, focusList)
 	}
 	return styleText.Render(line)
-}
-
-// admits reports whether the scope lets an item through before the other
-// filters and the search: findings only when a severity is chosen, since no
-// other rule has one; findings and rules that could not be evaluated in the
-// default view; every rule once the toggle is on.
-func (b browser) admits(item Item) bool {
-	switch {
-	case b.findings[0].option() != "":
-		return item.isFinding()
-	case b.findingsOnly:
-		return item.needsAttention()
-	default:
-		return true
-	}
-}
-
-// total counts the items the scope admits.
-func (b browser) total() int {
-	var admitted int
-	for _, item := range b.report.Items {
-		if b.admits(item) {
-			admitted++
-		}
-	}
-	return admitted
 }
 
 // filterView renders the left pane's window onto its lines.
@@ -1270,10 +907,9 @@ func (b *browser) keepCursorVisible() {
 }
 
 // sidebarLines lays out the left pane: the sources with the key that opens
-// each, then the findings filters and the run's summary. A source other than
-// the findings has none of those yet, and the pane says so rather than
-// leaving the space empty, so the layout is the same on every source and
-// findings can later attach to them without it changing. It returns the line
+// each, then the active tab's filters and, beside the findings, the run's
+// summary. A source with neither says so rather than leaving the space
+// empty, so the layout is the same on every source. It returns the line
 // the cursor is on as well, which is what scrolling follows.
 func (b browser) sidebarLines() (lines []string, cursorLine int) {
 	option := func(index int, label string, t tone.Tone, selected bool) {
@@ -1389,147 +1025,4 @@ func (b browser) paneTitle(title string, pane focus) string {
 		return styleTitle.Render(title)
 	}
 	return styleMuted.Render(title)
-}
-
-// listView renders the rows of the list that fall inside its window.
-func (b browser) listView() string {
-	rows := b.listHeight()
-	lines := make([]string, 0, rows)
-	for row := b.listTop; row < min(b.listTop+rows, len(b.visible)); row++ {
-		item := b.report.Items[b.visible[row]]
-		lead, word, rest := b.rowParts(item)
-		var line string
-		switch {
-		case row == b.cursor && b.focus != focusFilters:
-			line = styleSelected.Render(fmt.Sprintf("%-*s", b.mainWidth(), truncate(lead+word+rest, b.mainWidth())))
-		default:
-			line = truncate(lead+itemTone(item).Render(word)+rest, b.mainWidth())
-		}
-		lines = append(lines, line)
-	}
-	for len(lines) < rows {
-		lines = append(lines, "")
-	}
-	return strings.Join(lines, "\n")
-}
-
-// rowParts is one item as a single list line, in three parts: what leads it,
-// the word that carries its severity or result, padded to its column, and the
-// rest, so the word alone can be drawn in its tone.
-func (b browser) rowParts(item Item) (lead, word, rest string) {
-	text := b.rowText(item)
-	lead, after, _ := strings.Cut(text, " ")
-	return lead + " ", after[:resultColumn], after[resultColumn:]
-}
-
-// rowText is one item as a single list line.
-func (browser) rowText(item Item) string {
-	if item.isFinding() {
-		symbol, _ := finding.SeverityFormat(item.Severity)
-		return fmt.Sprintf("%s %-*s%s  (%s)", symbol, resultColumn, strings.ToLower(item.Severity), item.Title, item.Check)
-	}
-	line := fmt.Sprintf("%s %-*s%s  (%s)", resultMark(item.Result), resultColumn, string(item.Result), item.Key, item.Check)
-	if item.Reason != "" {
-		line += "  " + item.Reason
-	}
-	return line
-}
-
-// triggerText says what raised a finding: the rule that failed and what it
-// found, the evidence recorded for it, the severity and what it rests on, and
-// the ATT&CK techniques the rule is mapped to, so each of those can be
-// traced back to the host observation it came from.
-func triggerText(item Item) string {
-	lines := []string{"rule      " + item.Key + "  (" + item.Check + " check failed)"}
-	if item.Reason != "" {
-		lines = append(lines, "found     "+item.Reason)
-	}
-	switch n := len(item.Evidence); n {
-	case 0:
-		lines = append(lines, "evidence  none recorded; the rule's result alone raised it")
-	case 1:
-		lines = append(lines, "evidence  1 entry, listed below")
-	default:
-		lines = append(lines, fmt.Sprintf("evidence  %d entries, listed below", n))
-	}
-	severity := "severity  " + item.Severity
-	if item.SeverityBasis != "" {
-		severity += ", " + item.SeverityBasis
-	}
-	lines = append(lines, severity)
-	var ids []string
-	for _, technique := range item.Techniques {
-		if fields := strings.Fields(technique); len(fields) > 0 {
-			ids = append(ids, fields[0])
-		}
-	}
-	if len(ids) > 0 {
-		lines = append(lines, "attack    "+strings.Join(ids, ", ")+", because this rule failed")
-	}
-	return strings.Join(lines, "\n")
-}
-
-// detailText renders everything known about one item for the detail pane, and
-// returns the line its evidence heading is on, or -1 when it has no evidence.
-// Evidence longer than the preview says under its heading how much is shown
-// and what x shows instead, so the line x moves the pane to says what changed.
-func (b browser) detailText(item Item) (string, int) {
-	wrap := detailWrap(b.mainWidth())
-	var out strings.Builder
-
-	heading := string(item.Result)
-	if item.isFinding() {
-		heading = item.Severity
-	}
-	out.WriteString(itemTone(item).Style().Bold(true).Render(strings.ToUpper(heading)) +
-		styleMuted.Render("  "+item.Check+"  "+item.Key) + "\n")
-	if item.Title != "" {
-		out.WriteString(styleText.Bold(true).Render(wrap.Render(item.Title)) + "\n")
-	}
-	if item.Reason != "" {
-		out.WriteString(wrap.Render(item.Reason) + "\n")
-	}
-
-	section := func(name, body string) {
-		if strings.TrimSpace(body) != "" {
-			out.WriteString("\n" + styleMuted.Render(name) + "\n" + wrap.Render(strings.TrimSpace(body)) + "\n")
-		}
-	}
-	if item.isFinding() {
-		section("triggered by", triggerText(item))
-	}
-	section("weakness", strings.TrimSpace(item.Weakness+"\n"+item.WeaknessAbout))
-	section("known exploited in its class", item.ClassExploited)
-	section("CVSS baseline", item.CVSS)
-	section("CVSS on this host", item.HostCVSS)
-	section("categories", strings.Join(item.Categories, ", "))
-	section("description", item.Description)
-	section("impact", item.Impact)
-	section("resolution", item.Resolution)
-	section("references", strings.Join(item.References, "\n"))
-	section("MITRE ATT&CK, made available by this finding", strings.Join(item.Techniques, "\n"))
-	section("mitigations", strings.Join(item.Mitigations, "\n"))
-	section("rests on", strings.Join(item.RestsOn, "\n"))
-
-	if len(item.Evidence) == 0 {
-		return out.String(), -1
-	}
-	title := fmt.Sprintf("evidence (%d)", len(item.Evidence))
-	if len(b.evidence) != len(item.Evidence) {
-		title = fmt.Sprintf("evidence (%d of %d match the search)", len(b.evidence), len(item.Evidence))
-	}
-	out.WriteString("\n")
-	top := strings.Count(out.String(), "\n")
-	out.WriteString(styleMuted.Render(title) + "\n")
-	lines := b.evidence
-	switch {
-	case len(lines) <= evidencePreview:
-	case b.fullEvidence:
-		out.WriteString(styleNotice.Render(fmt.Sprintf("showing all %d; press x to show the first %d", len(lines), evidencePreview)) + "\n")
-	default:
-		out.WriteString(styleNotice.Render(fmt.Sprintf("showing the first %d; press x to show all %d", evidencePreview, len(lines))) + "\n")
-		lines = lines[:evidencePreview]
-	}
-	out.WriteString(strings.Join(lines, "\n") + "\n")
-	return out.String(), top
 }

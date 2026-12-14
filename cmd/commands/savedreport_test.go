@@ -37,8 +37,8 @@ func TestSavedReportWithEnrichmentKeyOpens(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s with the key: %v", format, err)
 		}
-		if !reflect.DeepEqual(saved.Items, current.Items) {
-			t.Errorf("%s: the findings differ with the key present\n got  %+v\n want %+v", format, saved.Items, current.Items)
+		if !reflect.DeepEqual(saved.Tabs[0], current.Tabs[0]) {
+			t.Errorf("%s: the findings differ with the key present\n got  %+v\n want %+v", format, saved.Tabs[0], current.Tabs[0])
 		}
 	}
 }

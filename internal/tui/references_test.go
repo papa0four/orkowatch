@@ -134,8 +134,8 @@ func TestRefreshRefusesAReference(t *testing.T) {
 	b, cmd = pressing(b, "y")
 	b, _ = settle(t, b, cmd)
 	screen := plain(b.render())
-	if len(b.report.Items) != 2 || len(b.report.Tabs) != 2 || b.report.Tabs[0].ID != TabSystem {
-		t.Fatalf("the report shown was replaced: %d items, tabs %v", len(b.report.Items), b.report.Tabs)
+	if len(b.report.Tabs) != 3 || b.report.Tabs[1].ID != TabSystem {
+		t.Fatalf("the report shown was replaced: tabs %v", b.report.Tabs)
 	}
 	for _, want := range []string{"The refresh failed:", `"gazetteer"`, "holds none with that key", "Refresh failed; any key returns to the results"} {
 		if !strings.Contains(screen, want) {
@@ -153,7 +153,7 @@ func TestRefreshRefusesAReference(t *testing.T) {
 func TestRecordLinesDrawReferences(t *testing.T) {
 	record := referring().Tabs[0].Records[0]
 	for _, width := range []int{50, 200} {
-		lines, spans := recordLines(record, width)
+		lines, spans, _ := recordLines(record, width, folding{})
 		if len(spans) != 2 {
 			t.Fatalf("width %d: %d spans, want one for each reference", width, len(spans))
 		}
@@ -201,7 +201,7 @@ func TestRecordLinesWithoutReferences(t *testing.T) {
 	want := styleText.Bold(true).Render(wrap.Render("north wall")) + "\n" + wrap.Render(styleMuted.Render("oak")) + "\n" +
 		"\n" + styleMuted.Render("room") + "\n" + wrap.Render("reading room") + "\n" +
 		"\n" + styleMuted.Render("holds") + "\n" + wrap.Render("atlas\nherbal") + "\n"
-	lines, spans := recordLines(record, width)
+	lines, spans, _ := recordLines(record, width, folding{})
 	if got := strings.Join(lines, "\n"); got != want || len(spans) != 0 {
 		t.Errorf("the record is drawn\n%q\nwant\n%q\nwith %d spans", got, want, len(spans))
 	}
@@ -348,6 +348,45 @@ func TestFollowOpensTheRecord(t *testing.T) {
 	b = pressCode(b, tea.KeyEnter)
 	if books.groups[0].option() != "cloth" || len(books.visible) != 6 {
 		t.Errorf("the filter chose %q and shows %d books", books.groups[0].option(), len(books.visible))
+	}
+}
+
+// A reference to a rule opens the Findings tab on its record, with the
+// filter that hid it set to show it, and backspace returns to the record the
+// reference was followed from, on that reference.
+func TestFollowOpensAFinding(t *testing.T) {
+	report := sidebarReport(3)
+	report.Tabs[0].Filters[0].Start = "critical"
+	report.Tabs[1] = Tab{ID: TabSystem, Name: "System", Records: []Record{
+		{Title: "the host", References: []ReferenceGroup{{Label: "rules that rest on it", References: []Reference{
+			{Text: "check1.rule", Tab: TabFindings, Key: "check1.rule"},
+		}}}},
+		{Title: "another host"},
+	}}
+	if err := report.Check(); err != nil {
+		t.Fatal(err)
+	}
+	b := sized(newBrowser(report), 150, 40)
+	if rules := b.activePane(); len(rules.visible) != 0 {
+		t.Fatalf("the severity filter shows %d rules", len(rules.visible))
+	}
+
+	b = pressCode(press(b, "2"), tea.KeyEnter)
+	b = pressCode(b, tea.KeyEnter)
+	rules := b.activePane()
+	if b.tabs[b.active].id != TabFindings || b.focus != focusList || len(b.trail) != 1 || len(rules.visible) != 3 {
+		t.Fatalf("enter opened %q with focus %v, %d places kept, and %d rules listed", b.tabs[b.active].id, b.focus, len(b.trail), len(rules.visible))
+	}
+	if got := rules.tab.Records[rules.visible[rules.cursor]].Key; got != "check1.rule" || rules.shown != rules.visible[rules.cursor] {
+		t.Fatalf("the list is on %q and the detail holds record %d", got, rules.shown)
+	}
+	if detail := plain(rules.detail.View()); !strings.Contains(detail, "HIGH  check1  check1.rule") || rules.groups[0].options[rules.groups[0].chosen] != All {
+		t.Errorf("the severity filter is at %q and the detail shows:\n%s", rules.groups[0].options[rules.groups[0].chosen], detail)
+	}
+
+	b = pressCode(b, tea.KeyBackspace)
+	if ref, ok := b.activePane().selected(); b.tabs[b.active].id != TabSystem || b.focus != focusDetail || !ok || ref.Key != "check1.rule" || len(b.trail) != 0 {
+		t.Errorf("backspace left tab %q, focus %v, on %+v (%t), %d places kept", b.tabs[b.active].id, b.focus, ref, ok, len(b.trail))
 	}
 }
 

@@ -3,11 +3,14 @@
 package audit
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
 // hostScored is a finding whose baseline is the Implementation Guide's 9.3 web
@@ -151,5 +154,51 @@ func TestTextStatesWhatAConditionRestsOn(t *testing.T) {
 	}
 	if bare := write(writeCondition, ConditionView{Key: "users.empty_password_hash", Result: finding.ResultPass}); strings.Contains(bare, "Rests on") {
 		t.Errorf("a condition that rests on nothing says: %s", bare)
+	}
+}
+
+// The text report names the data the conditions' vulnerabilities were
+// matched against, or why no match was made, and nothing where no match was
+// associated; and lists a condition's vulnerabilities after what it rests
+// on, for a finding and for a condition that is not one.
+func TestTextListsVulnerabilitiesInWhatAConditionRestsOn(t *testing.T) {
+	listed := []vulnmatch.Associated{{
+		ID: "CVE-2026-0001", Package: "openssh", Installed: "9.6", Status: vulnmatch.StatusUnfixed,
+		Ties: []vulnmatch.ConditionTie{{Kind: vulnmatch.TiePackage, On: "openssh-server"}},
+	}}
+	on := []finding.RestsOn{{Kind: finding.RestPackage, Name: "openssh-server", Manager: "dpkg", File: "/usr/sbin/sshd"}}
+	v := View{Results: []CheckView{{Name: "SSH", Duration: "1s", Conditions: []ConditionView{
+		{Key: "ssh.a", Result: finding.ResultFail, Finding: hostScored(), RestsOn: on, Vulnerabilities: listed, Evidence: []finding.Evidence{{Subject: "sshd_config"}}},
+		{Key: "ssh.b", Result: finding.ResultPass, RestsOn: on, Vulnerabilities: listed},
+		{Key: "ssh.c", Result: finding.ResultPass, RestsOn: on},
+	}}}}
+	text := func(v View) string {
+		var out strings.Builder
+		if err := WriteViewText(&out, v); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if got := text(v); strings.Contains(got, "Vulnerabilities in what conditions rest on") {
+		t.Errorf("a view no match was associated with says:\n%s", got)
+	}
+	v.Associated = &vulnmatch.Against{Use: dataset.Use{Provenance: dataset.Provenance{ID: "debian-12"}}}
+	got := text(v)
+	block := "Vulnerabilities in what it rests on (1):\n%[1]s  openssh 9.6: 1\n%[1]s    " + listed[0].Text() + "\n"
+	for _, want := range []string{
+		"Vulnerabilities in what conditions rest on: " + v.Associated.Lines()[0] + "\n\nCheck: SSH",
+		"which installs /usr/sbin/sshd\n  " + fmt.Sprintf(block, "  ") + "  Evidence (1):",
+		"ssh.b\n    Rests on:\n      package openssh-server (dpkg), which installs /usr/sbin/sshd\n    " + fmt.Sprintf(block, "    "),
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the text lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "Vulnerabilities in what it rests on") != 2 {
+		t.Errorf("a condition that lists none says so:\n%s", got)
+	}
+	v.Associated = &vulnmatch.Against{Use: dataset.Use{NotDone: "no dataset is held"}}
+	if got := text(v); !strings.Contains(got, "Vulnerabilities in what conditions rest on: not read: no dataset is held\n") {
+		t.Errorf("with no match made the text says:\n%s", got)
 	}
 }

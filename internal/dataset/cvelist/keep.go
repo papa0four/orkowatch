@@ -58,9 +58,9 @@ const (
 	// late 2026 the zip of the whole list held 697 MB.
 	maxFetched = 2 << 30
 
-	// wholeStanding is what holding a copy read from the whole list says
-	// of it, where what changed since the copy held could not be fetched.
-	wholeStanding = "read whole, as the file that states what changed since the copy held is gone"
+	// beforeStanding is what holding a copy read from the release before
+	// the newest says of it, where the newest lacks a file it should hold.
+	beforeStanding = "read from the release before the newest, which lacks a file of its own"
 
 	// license and attribution are the CVE Program's terms of use, which
 	// grant the license and ask that MITRE's copyright designation go with
@@ -111,42 +111,51 @@ func (List) FetchMaxBytes() int64 { return maxFetched }
 // Origin is the address that redirects to the list's newest release, whose
 // own address names it. Its one page is that release's notes, read as a
 // refresh is planned, and the files a refresh fetches are named over the
-// copy held. A second place at the same address names the whole list
-// whatever copy is held, and is read where the file of what changed since
-// that copy is gone. It is the same for every host.
+// copy held. A second place at the same address reads the release before
+// the newest, and is read where a file the newest should hold is gone, so a
+// newest release that lacks a file does not leave a host without the list.
+// It is the same for every host.
 func (List) Origin(*osfingerprint.OSInfo) dataset.Origin {
-	pages := func(whole bool) *dataset.Pages {
-		return &dataset.Pages{MaxBytes: maxListing, MaxPages: 1, List: listNotes, Then: &dataset.Then{PerPage: maxAssets, Ahead: true,
-			List: func(_ io.Reader, held dataset.Held, at *url.URL) (dataset.Further, error) {
-				return listAssets(at, held, whole)
-			}}}
+	pages := func(before bool) *dataset.Pages {
+		return &dataset.Pages{MaxBytes: maxListing, MaxPages: 1,
+			List: func(_ io.Reader, at *url.URL) ([]string, error) { return listNotes(at, before) },
+			Then: &dataset.Then{PerPage: maxAssets, Ahead: true,
+				List: func(_ io.Reader, held dataset.Held, at *url.URL) (dataset.Further, error) {
+					return listAssets(at, held, before)
+				}}}
 	}
 	return dataset.Origin{
 		URL:           latest,
 		Pages:         pages(false),
-		Elsewhere:     []dataset.Place{{URL: latest, Standing: wholeStanding, Pages: pages(true)}},
+		Elsewhere:     []dataset.Place{{URL: latest, Standing: beforeStanding, Pages: pages(true)}},
 		RedirectHosts: []string{assetHost},
 		License:       license,
 		Attribution:   attribution,
 	}
 }
 
-// releaseAt is the tag of the release at is the address of, the one the
-// newest release's address redirected to.
-func releaseAt(at *url.URL) (string, error) {
+// releaseAt is the tag of the release read, where the newest release's
+// address redirected to at: the release at is the address of, or the one
+// before it where before is set.
+func releaseAt(at *url.URL, before bool) (string, error) {
 	tag, found := strings.CutPrefix(at.Path, releasePath)
 	if !found {
 		return "", fmt.Errorf("the newest release answered from %q, which is not the address of a release", dataset.Printable(at.String()))
 	}
-	if _, err := readRelease(tag); err != nil {
+	newest, err := readRelease(tag)
+	switch {
+	case err != nil:
 		return "", err
+	case before:
+		return newest.before(), nil
 	}
 	return tag, nil
 }
 
-// listNotes names the notes of the newest release, which answered from at.
-func listNotes(_ io.Reader, at *url.URL) ([]string, error) {
-	tag, err := releaseAt(at)
+// listNotes names the notes of the newest release, which answered from at,
+// or of the release before it where before is set.
+func listNotes(at *url.URL, before bool) ([]string, error) {
+	tag, err := releaseAt(at, before)
 	if err != nil {
 		return nil, err
 	}
@@ -154,14 +163,14 @@ func listNotes(_ io.Reader, at *url.URL) ([]string, error) {
 }
 
 // listAssets names the files a refresh fetches of the newest release, which
-// answered from at, chosen over held, or the whole list whatever is held
-// where whole is set.
-func listAssets(at *url.URL, held dataset.Held, whole bool) (dataset.Further, error) {
-	tag, err := releaseAt(at)
+// answered from at, or of the release before it where before is set, chosen
+// over held.
+func listAssets(at *url.URL, held dataset.Held, before bool) (dataset.Further, error) {
+	tag, err := releaseAt(at, before)
 	if err != nil {
 		return dataset.Further{}, err
 	}
-	chosen, err := choose(tag, held, whole)
+	chosen, err := choose(tag, held)
 	return dataset.Further{Pages: chosen.assets}, err
 }
 
@@ -214,14 +223,13 @@ func currentAsset(tag string, r release) string {
 // newest. Where the copy held is current to it, or to the release that
 // opens the day after the one it closes, none; where it is current to an
 // earlier release of the same day, the file of what changed since
-// that day's midnight, unless whole is set, which says it is gone; and
-// otherwise the whole list, with why. A day's files state what changed
+// that day's midnight; and otherwise the whole list, with why. A day's files state what changed
 // since the whole list of that day was written, some time after its
 // midnight, and none states what changed between the last file of one day
 // and the whole list of the next, so a copy of an earlier day is never kept
 // current from them. A release before the one the copy held is current to
 // is refused, since nothing it holds could keep that copy current.
-func choose(tag string, held dataset.Held, whole bool) (choice, error) {
+func choose(tag string, held dataset.Held) (choice, error) {
 	newest, err := readRelease(tag)
 	if err != nil {
 		return choice{}, err
@@ -256,12 +264,9 @@ func choose(tag string, held dataset.Held, whole bool) (choice, error) {
 		return choice{}, fmt.Errorf("the newest release of the CVE list is %s, before %s, which the copy held is current to", tag, over.Release)
 	case !since.day.Equal(newest.day):
 		all.why = whyOlder
-	case whole:
-		all.why = whyMissing
-	default:
-		return choice{tag: tag, assets: []string{currentAsset(tag, newest)}, over: over}, nil
+		return all, nil
 	}
-	return all, nil
+	return choice{tag: tag, assets: []string{currentAsset(tag, newest)}, over: over}, nil
 }
 
 // called is what the files of c are, as a refusal of other parts names
@@ -283,19 +288,21 @@ func (c choice) called() string {
 // was fetched; and otherwise every record of the whole list, with what
 // changed since its midnight over them. Each CVE whose record states
 // something is written as owatch keeps it, compressed with gzip, as it is
-// read. Where the data came from the place that reads the whole list
-// whatever is held, the whole list is what the files must be. Files that
-// are not those the release and the copy held call for, and a CVE twice in
-// the whole list, are refused.
+// read. Data from a place the list does not name, files that are not those
+// the release and the copy held call for, and a CVE twice in the whole list,
+// are refused.
 func (List) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, w io.Writer) error {
 	if fetched.From.URL != latest || len(fetched.Parts) == 0 {
 		return fmt.Errorf("the data came from %s, which is not the CVE list's newest release", dataset.Printable(fetched.From.URL))
+	}
+	if standing := fetched.From.Standing; standing != "" && standing != beforeStanding {
+		return fmt.Errorf("the data came from a place of the standing %q, which is none the CVE list names", dataset.Printable(fetched.From.Standing))
 	}
 	tag, noted := notesOf(fetched.Parts[0].URL)
 	if !noted {
 		return errors.New("the data does not open with the notes of a release of the CVE list")
 	}
-	chosen, err := choose(tag, fetched.Held, fetched.From.Standing == wholeStanding)
+	chosen, err := choose(tag, fetched.Held)
 	if err != nil {
 		return err
 	}

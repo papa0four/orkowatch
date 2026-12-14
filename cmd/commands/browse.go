@@ -18,6 +18,7 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -86,7 +87,8 @@ report names, its kernels and Windows build as they were when it was saved, not
 those this host runs now; a report with no system section, as one of owatch
 software, has its packages alone matched. A report
 matched against another release can be matched again only on a host of that
-release.`, delivery.LosslessNames()),
+release. A saved report of owatch audit holds no inventory to match again, so
+r is not offered on it; a saved report of owatch all holds one.`, delivery.LosslessNames()),
 		Example: `  # Open the newest report in the current directory
   owatch browse
 
@@ -141,7 +143,7 @@ func (c *browseCmd) runE(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if saved.isAll() {
-		report.Refresh = savedRefreshFor(hostData(), hostMatching(), held.ForHost(), path, saved.all(), view)
+		report.Refresh = savedRefreshFor(hostData(), matching.ForHost(), held.ForHost(), path, saved.all(), view)
 	}
 	return delivery.Browse(report)
 }

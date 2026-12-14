@@ -27,6 +27,35 @@ func TestNetfilterPaths(t *testing.T) {
 	}
 }
 
+// A file is a component's code when it is one of its source paths or under
+// one that is a directory, and under none it excludes; a name is its own
+// only as its vendor writes it.
+func TestComponentHas(t *testing.T) {
+	c, _ := ComponentOf("netfilter")
+	for file, want := range map[string]bool{
+		"net/netfilter/nf_tables_api.c":     true,
+		"net/ipv6/netfilter.c":              true,
+		"net/ipv6/netfilter/nf_reject.c":    true,
+		"net/netfilter/ipvs/ip_vs_core.c":   false,
+		"net/ipv6/netfilter.c.orig":         false,
+		"net/netfilter":                     false,
+		"drivers/net/netfilter/x.c":         false,
+		"net/bridge/br_netfilter_hooks.c/x": false,
+		"":                                  false,
+	} {
+		if got := c.HasFile(file); got != want {
+			t.Errorf("HasFile(%q) = %t, want %t", file, got, want)
+		}
+	}
+	lsa, ok := ComponentOf("windows-lsa")
+	if !ok || !lsa.HasName("Microsoft Local Security Authority Server (lsasrv)") || lsa.HasName("microsoft local security authority server (lsasrv)") || lsa.HasName("Winlogon") || c.HasName("") {
+		t.Errorf("windows-lsa, found %t, has names it should not or lacks its own", ok)
+	}
+	if _, ok := ComponentOf("no-such-component"); ok {
+		t.Error("a component that is not bundled was found")
+	}
+}
+
 // A components file that names no date, a component a rule could not rest
 // on, a key it does not declare, or one path or name for two components does
 // not load.

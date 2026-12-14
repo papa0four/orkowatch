@@ -106,7 +106,7 @@ func TestAssetsOfARelease(t *testing.T) {
 	at := func(tag string) *url.URL {
 		return &url.URL{Scheme: "https", Host: "github.com", Path: "/CVEProject/cvelistV5/releases/tag/" + tag}
 	}
-	if got, err := listNotes(nil, at(hourly)); err != nil || !slices.Equal(got, []string{notes}) {
+	if got, err := listNotes(at(hourly), false); err != nil || !slices.Equal(got, []string{notes}) {
 		t.Errorf("the notes of %s are %q, %v", hourly, got, err)
 	}
 	for name, tt := range map[string]struct {
@@ -117,7 +117,7 @@ func TestAssetsOfARelease(t *testing.T) {
 		"another tag":    {at("v1.0"), `"v1.0" is not a release of the CVE list`},
 		"a path below":   {at(hourly + "/more"), "is not a release of the CVE list"},
 	} {
-		if got, err := listNotes(nil, tt.at); err == nil || !strings.Contains(err.Error(), tt.what) {
+		if got, err := listNotes(tt.at, false); err == nil || !strings.Contains(err.Error(), tt.what) {
 			t.Errorf("%s gave %q, %v, want it refused: %s", name, got, err, tt.what)
 		}
 		if got, err := listAssets(tt.at, nil, false); err == nil || !strings.Contains(err.Error(), tt.what) {
@@ -145,6 +145,77 @@ func TestAssetsOfARelease(t *testing.T) {
 	}
 }
 
+// The release before one made at an hour is the one made at the hour
+// before, before the one that opens a day the one that closes the day
+// before, and before the one that closes a day the day's last made at an
+// hour, across the end of a month and of a year.
+func TestReleaseBefore(t *testing.T) {
+	for tag, want := range map[string]string{
+		hourly:                         "cve_2026-12-12_0200Z",
+		"cve_2026-12-12_0100Z":         "cve_2026-12-12_0000Z",
+		"cve_2026-12-12_2300Z":         "cve_2026-12-12_2200Z",
+		"cve_2026-12-12_0000Z":         daily,
+		daily:                          "cve_2026-12-11_2300Z",
+		"cve_2026-12-01_0000Z":         "cve_2026-11-30_at_end_of_day",
+		"cve_2027-01-01_0000Z":         "cve_2026-12-31_at_end_of_day",
+		"cve_2028-03-01_0000Z":         "cve_2028-02-29_at_end_of_day",
+		"cve_2026-12-31_at_end_of_day": "cve_2026-12-31_2300Z",
+	} {
+		r, err := readRelease(tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := r.before()
+		if earlier, err := readRelease(got); got != want || err != nil || earlier.at().After(r.at()) {
+			t.Errorf("the release before %s is %s, %v, want %s", tag, got, err, want)
+		}
+	}
+}
+
+// A place that reads the release before the newest names that release's
+// notes and files, chosen over the copy held as the newest's are: the whole
+// list of the day before where the newest opens a day, the one file of what
+// changed where the copy held is of the same day, and none where the copy
+// held is of that release. A copy held that is current to the newest is not
+// given up for the release before.
+func TestAssetsOfTheReleaseBefore(t *testing.T) {
+	at := func(tag string) *url.URL {
+		return &url.URL{Scheme: "https", Host: "github.com", Path: releasePath + tag}
+	}
+	const before = true
+	opened := "cve_2026-12-12_0000Z"
+	if got, err := listNotes(at(opened), before); err != nil || !slices.Equal(got, []string{base + daily + "/release_notes.md"}) {
+		t.Errorf("the notes of the release before %s are %q, %v", opened, got, err)
+	}
+	wholeDay := []string{base + "cve_2026-12-11_0000Z/2026-12-11_all_CVEs_at_midnight.zip.zip", base + daily + "/2026-12-11_delta_CVEs_at_end_of_day.zip"}
+	earlier := "cve_2026-12-12_0200Z"
+	wholeEarlier := []string{base + earlier + "/2026-12-12_all_CVEs_at_midnight.zip.zip", base + earlier + "/2026-12-12_delta_CVEs_at_0200Z.zip"}
+	for name, tt := range map[string]struct {
+		newest string
+		held   dataset.Held
+		want   []string
+	}{
+		"no copy, a day opened":            {opened, nil, wholeDay},
+		"no copy, an hour":                 {hourly, nil, wholeEarlier},
+		"a copy of the release before":     {hourly, holding(copyOf(t, earlier)), nil},
+		"a copy of the day's close":        {opened, holding(copyOf(t, daily)), nil},
+		"a copy earlier the same day":      {hourly, holding(copyOf(t, "cve_2026-12-12_0100Z")), wholeEarlier[1:]},
+		"a copy of an earlier day":         {hourly, holding(copyOf(t, "cve_2026-12-10_0500Z")), wholeEarlier},
+		"a copy earlier in the day closed": {opened, holding(copyOf(t, "cve_2026-12-11_0500Z")), wholeDay[1:]},
+	} {
+		got, err := listAssets(at(tt.newest), tt.held, before)
+		if err != nil || !slices.Equal(got.Pages, tt.want) || len(got.Pages) > maxAssets {
+			t.Errorf("%s: the files are %q, %v, want %q", name, got.Pages, err, tt.want)
+		}
+	}
+	if got, err := listAssets(at(hourly), holding(copyOf(t, hourly)), before); err == nil || !strings.Contains(err.Error(), "before "+hourly+", which the copy held is current to") {
+		t.Errorf("over a copy of the newest the release before gave %q, %v", got.Pages, err)
+	}
+	if got, err := listNotes(at("v1.0"), before); err == nil {
+		t.Errorf("a tag that is none named the notes %q", got)
+	}
+}
+
 // copyOf is a kept copy of the whole list read from tag, holding xz.
 func copyOf(t *testing.T, tag string) []byte {
 	t.Helper()
@@ -152,10 +223,9 @@ func copyOf(t *testing.T, tag string) []byte {
 }
 
 // The files a refresh fetches are chosen over the copy held: none where it
-// is current; the whole list where none is held, it cannot be read, it is
-// of an earlier day, or the file of what changed is gone; and otherwise the
-// one file of what changed since the day's midnight, of the newest
-// release's hour or of its day.
+// is current; the whole list where none is held, it cannot be read, or it
+// is of an earlier day; and otherwise the one file of what changed since the
+// day's midnight, of the newest release's hour or of its day.
 func TestChoose(t *testing.T) {
 	eod := base + "cve_2026-12-11_at_end_of_day/2026-12-11_delta_CVEs_at_end_of_day.zip"
 	hour := base + hourly + "/2026-12-12_delta_CVEs_at_0300Z.zip"
@@ -164,32 +234,26 @@ func TestChoose(t *testing.T) {
 	for name, tt := range map[string]struct {
 		newest string
 		held   dataset.Held
-		whole  bool
 		assets []string
 		why    string
 	}{
-		"no copy":                      {hourly, nil, false, whole, whyNone},
-		"no copy, whole asked":         {hourly, nil, true, whole, whyNone},
-		"a copy that is none":          {hourly, holding([]byte("not gzip")), false, whole, whyUnread},
-		"a copy of another form":       {hourly, holding(gzipped(t, strings.Replace(head, `"format":1`, `"format":0`, 1), xz, end(1))), false, whole, whyUnread},
-		"current":                      {hourly, holding(copyOf(t, hourly)), false, nil, ""},
-		"current, whole asked":         {hourly, holding(copyOf(t, hourly)), true, nil, ""},
-		"closed, the next day held":    {daily, holding(copyOf(t, "cve_2026-12-12_0000Z")), false, nil, ""},
-		"opened, the day before held":  {"cve_2026-12-12_0000Z", holding(copyOf(t, daily)), false, []string{base + "cve_2026-12-12_0000Z/2026-12-12_all_CVEs_at_midnight.zip.zip", base + "cve_2026-12-12_0000Z/2026-12-12_delta_CVEs_at_0000Z.zip"}, whyOlder},
-		"earlier the same day":         {hourly, holding(copyOf(t, "cve_2026-12-12_0100Z")), false, []string{hour}, ""},
-		"the day's start":              {hourly, holding(copyOf(t, "cve_2026-12-12_0000Z")), false, []string{hour}, ""},
-		"the file gone":                {hourly, holding(copyOf(t, "cve_2026-12-12_0100Z")), true, whole, whyMissing},
-		"the day before closed":        {hourly, holding(copyOf(t, daily)), false, whole, whyOlder},
-		"the day before's last hour":   {hourly, holding(copyOf(t, "cve_2026-12-11_2300Z")), false, whole, whyOlder},
-		"days before":                  {hourly, holding(copyOf(t, "cve_2026-12-09_1200Z")), false, whole, whyOlder},
-		"days before, whole asked":     {hourly, holding(copyOf(t, "cve_2026-12-09_1200Z")), true, whole, whyOlder},
-		"to a closed day, the same":    {daily, holding(copyOf(t, "cve_2026-12-11_0500Z")), false, []string{eod}, ""},
-		"to a closed day, its start":   {daily, holding(copyOf(t, "cve_2026-12-11_0000Z")), false, []string{eod}, ""},
-		"to a closed day, gone":        {daily, holding(copyOf(t, "cve_2026-12-11_0500Z")), true, wholeDay, whyMissing},
-		"to a closed day, from before": {daily, holding(copyOf(t, "cve_2026-12-10_2300Z")), false, wholeDay, whyOlder},
-		"to a closed day, from closed": {daily, holding(copyOf(t, "cve_2026-12-10_at_end_of_day")), false, wholeDay, whyOlder},
+		"no copy":                      {hourly, nil, whole, whyNone},
+		"a copy that is none":          {hourly, holding([]byte("not gzip")), whole, whyUnread},
+		"a copy of another form":       {hourly, holding(gzipped(t, strings.Replace(head, `"format":1`, `"format":0`, 1), xz, end(1))), whole, whyUnread},
+		"current":                      {hourly, holding(copyOf(t, hourly)), nil, ""},
+		"closed, the next day held":    {daily, holding(copyOf(t, "cve_2026-12-12_0000Z")), nil, ""},
+		"opened, the day before held":  {"cve_2026-12-12_0000Z", holding(copyOf(t, daily)), []string{base + "cve_2026-12-12_0000Z/2026-12-12_all_CVEs_at_midnight.zip.zip", base + "cve_2026-12-12_0000Z/2026-12-12_delta_CVEs_at_0000Z.zip"}, whyOlder},
+		"earlier the same day":         {hourly, holding(copyOf(t, "cve_2026-12-12_0100Z")), []string{hour}, ""},
+		"the day's start":              {hourly, holding(copyOf(t, "cve_2026-12-12_0000Z")), []string{hour}, ""},
+		"the day before closed":        {hourly, holding(copyOf(t, daily)), whole, whyOlder},
+		"the day before's last hour":   {hourly, holding(copyOf(t, "cve_2026-12-11_2300Z")), whole, whyOlder},
+		"days before":                  {hourly, holding(copyOf(t, "cve_2026-12-09_1200Z")), whole, whyOlder},
+		"to a closed day, the same":    {daily, holding(copyOf(t, "cve_2026-12-11_0500Z")), []string{eod}, ""},
+		"to a closed day, its start":   {daily, holding(copyOf(t, "cve_2026-12-11_0000Z")), []string{eod}, ""},
+		"to a closed day, from before": {daily, holding(copyOf(t, "cve_2026-12-10_2300Z")), wholeDay, whyOlder},
+		"to a closed day, from closed": {daily, holding(copyOf(t, "cve_2026-12-10_at_end_of_day")), wholeDay, whyOlder},
 	} {
-		got, err := choose(tt.newest, tt.held, tt.whole)
+		got, err := choose(tt.newest, tt.held)
 		if err != nil || got.why != tt.why || got.tag != tt.newest || !slices.Equal(got.assets, tt.assets) || len(got.assets) > maxAssets {
 			t.Errorf("%s: chose %+v, %v, want %q for the reason %q", name, got, err, tt.assets, tt.why)
 		}
@@ -198,12 +262,12 @@ func TestChoose(t *testing.T) {
 		}
 	}
 	for held, newest := range map[string]string{"cve_2026-12-12_0400Z": hourly, "cve_2026-12-11_at_end_of_day": "cve_2026-12-11_2300Z", "cve_2026-12-12_0100Z": daily} {
-		if got, err := choose(newest, holding(copyOf(t, held)), false); err == nil ||
+		if got, err := choose(newest, holding(copyOf(t, held))); err == nil ||
 			!strings.Contains(err.Error(), "the newest release of the CVE list is "+newest+", before "+held+", which the copy held is current to") {
 			t.Errorf("%s, before the copy held of %s, chose %+v, %v", newest, held, got, err)
 		}
 	}
-	if got, err := choose("latest", nil, false); err == nil {
+	if got, err := choose("latest", nil); err == nil {
 		t.Errorf("a tag that is none chose %+v", got)
 	}
 }
@@ -242,15 +306,76 @@ func TestKeepWhole(t *testing.T) {
 		t.Errorf("kept\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	// Read whole where a file of what changed is gone, over a copy that
-	// would otherwise be kept current, and over one of an earlier day.
-	for standing, tt := range map[string]struct{ held, why string }{
-		wholeStanding: {"cve_2026-12-12_0100Z", whyMissing},
-		"":            {"cve_2026-12-11_2300Z", whyOlder},
+	// Read whole over a copy of an earlier day.
+	const held = "cve_2026-12-11_2300Z"
+	got = lines(t, keepOf(t, fetchedAs("", holding(copyOf(t, held)), part{notes, nil}, part{assets[0], whole}, part{assets[1], changed})))
+	if want := strings.Replace(head, `"why":"none"`, `"why":"`+whyOlder+`"`, 1); got[0] != want || len(got) != 7 {
+		t.Errorf("over a copy of %s kept %d lines under %s, want %s", held, len(got), got[0], want)
+	}
+}
+
+// What came from a place that reads the release before the newest is kept
+// as that release's: the copy is current to it and says the whole list was
+// read from it, or is kept current from the one file of what changed. The files
+// of the newest release are refused there, as those of the release before
+// are at the first place's notes of the newest.
+func TestKeepTheReleaseBefore(t *testing.T) {
+	const earlier = "cve_2026-12-12_0200Z"
+	r, err := readRelease(earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assets, earlierNotes := wholeAssets(earlier, r), base+earlier+"/release_notes.md"
+	whole := list(t, recorded("CVE-2026-0003", "PUBLISHED", stating("CWE-1")))
+	changed := delta(t, recorded("CVE-2026-0009", "PUBLISHED", stating("CWE-9")))
+	headOf := func(why string) string {
+		return strings.Replace(strings.ReplaceAll(head, hourly, earlier), `"why":"none"`, `"why":"`+why+`"`, 1)
+	}
+	sameDay := holding(copyOf(t, "cve_2026-12-12_0100Z"))
+	for name, tt := range map[string]struct {
+		standing string
+		held     dataset.Held
+		why      string
+	}{
+		"no copy":        {beforeStanding, nil, whyNone},
+		"an earlier day": {beforeStanding, holding(copyOf(t, "cve_2026-12-11_2300Z")), whyOlder},
 	} {
-		got := lines(t, keepOf(t, fetchedAs(standing, holding(copyOf(t, tt.held)), part{notes, nil}, part{assets[0], whole}, part{assets[1], changed})))
-		if want := strings.Replace(head, `"why":"none"`, `"why":"`+tt.why+`"`, 1); got[0] != want || len(got) != 7 {
-			t.Errorf("over a copy of %s kept %d lines under %s, want %s", tt.held, len(got), got[0], want)
+		kept := keepOf(t, fetchedAs(tt.standing, tt.held, part{earlierNotes, nil}, part{assets[0], whole}, part{assets[1], changed}))
+		got := lines(t, kept)
+		want := []string{headOf(tt.why), `{"id":"CVE-2026-0003","cwe":["CWE-1"]}`, `{"id":"CVE-2026-0009","cwe":["CWE-9"]}`, end(2)}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: kept\n%s\nwant\n%s", name, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		if facts, err := (List{}).Check(bytes.NewReader(kept), nil); err != nil || facts.Version != earlier {
+			t.Errorf("%s: the copy is of %q, %v, want %s", name, facts.Version, err, earlier)
+		}
+	}
+
+	current := lines(t, keepOf(t, fetchedAs(beforeStanding, sameDay, part{earlierNotes, nil}, part{assets[1], changed})))
+	if want := `{"format":1,"release":"` + earlier + `","whole":{"release":"cve_2026-12-12_0100Z","why":"none"}}`; current[0] != want || len(current) != 4 {
+		t.Errorf("kept current from the release before\n%s", strings.Join(current, "\n"))
+	}
+	held := copyOf(t, earlier)
+	if same := keepOf(t, fetchedAs(beforeStanding, holding(held), part{earlierNotes, nil})); !bytes.Equal(same, held) {
+		t.Error("a copy of the release before was not kept as it is")
+	}
+
+	newest, err := readRelease(hourly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ofNewest := wholeAssets(hourly, newest)
+	for name, tt := range map[string]struct {
+		fetched dataset.Fetched
+		what    string
+	}{
+		"the newest's files":      {fetchedAs(beforeStanding, nil, part{earlierNotes, nil}, part{ofNewest[0], whole}, part{ofNewest[1], changed}), "of the release " + earlier},
+		"the earlier's at newest": {fetchedAs("", nil, part{notes, nil}, part{assets[0], whole}, part{assets[1], changed}), "of the release " + hourly},
+		"a standing not named":    {fetchedAs("read from a mirror", nil, part{earlierNotes, nil}, part{assets[0], whole}, part{assets[1], changed}), `a place of the standing "read from a mirror", which is none the CVE list names`},
+	} {
+		var b bytes.Buffer
+		if err := (List{}).Keep(tt.fetched, nil, &b); err == nil || !strings.Contains(err.Error(), tt.what) {
+			t.Errorf("%s gave %v, want it refused: %s", name, err, tt.what)
 		}
 	}
 }
@@ -280,7 +405,7 @@ func TestKeepCurrent(t *testing.T) {
 		recorded("CVE-2026-0010", "REJECTED", ""),
 		recorded("CVE-2026-0012", "PUBLISHED", `"title":"states nothing"`),
 	)
-	chosen, err := choose(hourly, holding(held), false)
+	chosen, err := choose(hourly, holding(held))
 	if err != nil || len(chosen.assets) != 1 {
 		t.Fatalf("chose %+v, %v", chosen, err)
 	}
@@ -304,7 +429,7 @@ func TestKeepCurrent(t *testing.T) {
 	// A copy kept current is kept current again, the whole list still
 	// read from where it was, and a copy that is current is kept as it is.
 	const later = "cve_2026-12-12_0500Z"
-	next, err := choose(later, holding(kept), false)
+	next, err := choose(later, holding(kept))
 	if err != nil || len(next.assets) != 1 {
 		t.Fatalf("chose %+v, %v", next, err)
 	}
@@ -358,7 +483,6 @@ func TestKeepRefuses(t *testing.T) {
 		"files in another order": {fetchedAs("", nil, part{notes, nil}, part{assets[1], changed}, part{assets[0], whole}), "the files fetched are not the zip of the whole CVE list"},
 		"whole over a copy":      {fetchedAs("", held, part{notes, nil}, part{assets[0], whole}, part{assets[1], changed}), "the files fetched are not the zip of what changed, which keeps the copy of the release cve_2026-12-12_0100Z current to the release " + hourly},
 		"changes with no copy":   {fetchedAs("", nil, part{notes, nil}, part{hour, changed}), "the files fetched are not the zip of the whole CVE list"},
-		"changes, whole asked":   {fetchedAs(wholeStanding, held, part{notes, nil}, part{hour, changed}), "the files fetched are not the zip of the whole CVE list"},
 		"files over a current":   {fetchedAs("", holding(copyOf(t, hourly)), part{notes, nil}, part{hour, changed}), "the files fetched are not none, where the copy held is current to the newest release, " + hourly},
 		"an older release":       {fetchedAs("", holding(copyOf(t, "cve_2026-12-12_0400Z")), part{notes, nil}), "before cve_2026-12-12_0400Z, which the copy held is current to"},
 		"a list that is no zip":  {fetchedAs("", nil, part{notes, nil}, part{assets[0], []byte("no zip")}, part{assets[1], changed}), assets[0] + ": not the zip of the CVE list"},
@@ -410,9 +534,10 @@ func TestCheckRefusesWhatKeepingCurrentDid(t *testing.T) {
 	}
 }
 
-// The origin is the newest release's address, read ahead through its notes
-// at both places, the second of which reads the whole list, on hosts the
-// dataset names, with the license and attribution of the CVE Program.
+// The origin is the newest release's address, read ahead through a release's
+// notes at each of its two places, the newest and the release before it,
+// the second with a standing of its own, on hosts the dataset names, with
+// the license and attribution of the CVE Program.
 func TestOrigin(t *testing.T) {
 	o := List{}.Origin(nil)
 	hosts, err := o.Hosts()
@@ -420,19 +545,26 @@ func TestOrigin(t *testing.T) {
 		t.Errorf("the origin's hosts are %q, %v", hosts, err)
 	}
 	places := o.Places()
-	if len(places) != 2 || places[0].URL != latest || places[1].URL != latest || places[0].Standing != "" || places[1].Standing != wholeStanding {
+	if len(places) != 2 || places[0].URL != latest || places[1].URL != latest || places[0].Standing != "" || places[1].Standing != beforeStanding {
 		t.Fatalf("the origin's places are %+v", places)
 	}
 	at := &url.URL{Scheme: "https", Host: "github.com", Path: releasePath + hourly}
 	held := holding(copyOf(t, "cve_2026-12-12_0100Z"))
-	for i, want := range []int{1, 2} {
+	for i, want := range []struct {
+		release string
+		files   int
+	}{{hourly, 1}, {"cve_2026-12-12_0200Z", 1}} {
 		pages := o.PagesAt(places[i])
 		if pages.MaxPages != 1 || pages.Then == nil || !pages.Then.Ahead || pages.Then.PerPage != maxAssets || pages.Gate != nil {
 			t.Errorf("place %d is read by %+v", i, pages)
 		}
+		read, err := pages.List(nil, at)
+		if err != nil || !slices.Equal(read, []string{base + want.release + "/release_notes.md"}) {
+			t.Errorf("place %d reads the notes %q, %v, want those of %s", i, read, err, want.release)
+		}
 		got, err := pages.Then.List(nil, held, at)
-		if err != nil || len(got.Pages) != want {
-			t.Errorf("place %d names %q, %v, want %d files", i, got.Pages, err, want)
+		if err != nil || len(got.Pages) != want.files || !strings.HasPrefix(got.Pages[0], base+want.release+"/") {
+			t.Errorf("place %d names %q, %v, want %d files of %s", i, got.Pages, err, want.files, want.release)
 		}
 	}
 	if (List{}).FetchMaxBytes() != maxFetched || o.License == "" || o.Attribution == "" {
