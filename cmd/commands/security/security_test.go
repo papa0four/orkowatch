@@ -23,6 +23,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -420,12 +421,17 @@ func TestAuditCommandMatchesTheHost(t *testing.T) {
 	}
 }
 
-// The help of owatch audit says the audit matches the host and what of the
-// match its report lists.
+// The help of owatch audit says the audit matches the host, what of the
+// match its report lists, and what r of its results browser does, in the
+// words the other commands say it, and that a saved audit offers none.
 func TestAuditHelpSaysItMatchesTheHost(t *testing.T) {
 	for _, want := range []string{
 		"Ahead of its checks the audit reads the host's software inventory and matches",
 		"lists the vulnerabilities found there, and no other: owatch all lists every",
+		refresh.Help,
+		"under owatch audit and owatch all it also recounts the audit's",
+		"No check is run again: each condition stands as the run found it",
+		"holds no inventory to match again, so owatch browse offers no r on it",
 	} {
 		if long := NewCmd().Long; !strings.Contains(long, want) {
 			t.Errorf("the help lacks %q", want)

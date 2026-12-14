@@ -18,12 +18,13 @@ import (
 	"github.com/papa0four/orkowatch/internal/tui"
 )
 
-// Help is what the help of owatch osinfo, owatch software, and owatch all
-// says of r in the results browser, so the three say it alike.
+// Help is what the help of owatch osinfo, owatch software, owatch audit, and
+// owatch all says of r in the results browser, so the four say it alike.
 const Help = `In the results browser, r refreshes the datasets the system and the packages
 were matched against and matches them again, after naming each dataset with its
-size and asking; under owatch all it also recounts the audit's counts of known-exploited
-vulnerabilities. Elevated, it fetches nothing and prints what to run instead.`
+size and asking; under owatch audit and owatch all it also recounts the audit's
+counts of known-exploited vulnerabilities. Elevated, it fetches nothing and
+prints what to run instead.`
 
 // Browser is the r of the results browser of a report that was matched
 // against a dataset: it refreshes the host's datasets through owatch data

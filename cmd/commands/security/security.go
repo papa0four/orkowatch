@@ -228,6 +228,12 @@ lists the vulnerabilities found there, and no other: owatch all lists every
 one. The report names the data matched against with what the match left out,
 or why no match was made.
 
+` + refresh.Help + `
+No check is run again: each condition stands as the run found it, and lists
+again the vulnerabilities in what it rests on. A saved report of owatch audit
+holds no inventory to match again, so owatch browse offers no r on it; a saved
+report of owatch all holds one.
+
 ` + held.AskHelp + `
 
 ` + held.ElevatedHelp,
