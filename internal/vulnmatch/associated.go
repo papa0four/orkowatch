@@ -211,6 +211,12 @@ func (u AssociatedUnit) Text() string {
 // view.
 const AssociatedHeading = "Vulnerabilities in what it rests on"
 
+// Tied is each way the vulnerability that lists c bears on it, on one line as
+// every view states them.
+func (c Condition) Tied() string {
+	return tiesText(c.Ties)
+}
+
 // WriteAssociated writes listed, the vulnerabilities a condition lists, under
 // indent in a text report: how many there are, then each unit with how many
 // are in it and each of them on a line with what its sources state of a

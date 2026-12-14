@@ -151,3 +151,57 @@ func TestRuleCountsAKernelNotRunning(t *testing.T) {
 		t.Errorf("the row counts %q", got)
 	}
 }
+
+// A vulnerability's record leads to each audit condition it bears on: a
+// reference to the rule's record of the Findings tab that states the rule,
+// what it concluded, the severity of its finding, and the tie. One that
+// bears on none has no references.
+func TestVulnerabilityLeadsToItsConditions(t *testing.T) {
+	audited, matched := associatedViews()
+	matched.Packages = append(matched.Packages, vulnmatch.PackageMatches{Package: "zlib", Installed: "1.3", Vulnerabilities: []vulnmatch.Vulnerability{
+		{ID: "CVE-2026-4", Status: vulnmatch.StatusUnfixed}}})
+	report := BrowserReport(BrowserSource{Audit: &audited, Vulns: &matched})
+	if err := report.Check(); err != nil {
+		t.Fatal(err)
+	}
+	rules := map[string]string{}
+	for _, r := range report.Tabs[0].Records {
+		rules[r.Key] = r.Heading.String()
+	}
+	want := map[string]string{
+		"CVE-2026-1  openssh": "ssh.root_login (FAIL, high); package openssh-server",
+		"CVE-2026-2  openssh": "ssh.root_login (FAIL, high); package openssh-server",
+		"CVE-2026-3  sudo":    "ssh.sudo_present (PASS); package sudo",
+		"CVE-2026-4  zlib":    "",
+	}
+	records := report.Tabs[slices.IndexFunc(report.Tabs, func(tab tui.Tab) bool { return tab.ID == tui.TabVulnerabilities })].Records
+	if len(records) != len(want) {
+		t.Fatalf("the tab holds %d records", len(records))
+	}
+	for _, r := range records {
+		text := want[r.Title]
+		if text == "" {
+			if r.References != nil {
+				t.Errorf("%s bears on nothing and has the references %+v", r.Title, r.References)
+			}
+			continue
+		}
+		if len(r.References) != 1 || r.References[0].Label != "bears on" || len(r.References[0].References) != 1 {
+			t.Fatalf("%s has the references %+v", r.Title, r.References)
+		}
+		key, _, _ := strings.Cut(text, " ")
+		if ref := r.References[0].References[0]; ref.Text != text || ref.Tab != tui.TabFindings || ref.Key != key || !strings.HasSuffix(rules[ref.Key], key) {
+			t.Errorf("%s has the reference %+v leading to %q, want %q to the rule %s", r.Title, ref, rules[ref.Key], text, key)
+		}
+	}
+}
+
+// A report whose vulnerability names a rule its audit does not hold is
+// refused, so no reference on screen leads nowhere.
+func TestVulnerabilityOfARuleNotHeldIsRefused(t *testing.T) {
+	audited, matched := associatedViews()
+	matched.Packages[0].Vulnerabilities[0].Conditions[0].Key = "ssh.not_held"
+	if err := BrowserReport(BrowserSource{Audit: &audited, Vulns: &matched}).Check(); err == nil || !strings.Contains(err.Error(), "ssh.not_held") {
+		t.Errorf("the report is checked as %v", err)
+	}
+}

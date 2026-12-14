@@ -605,7 +605,7 @@ scores as the records give them, the catalog's entry for a CVE known to be
 exploited, the CVE's EPSS score and percentile, its detail from its own record, the records that name the CVE, each
 on a line with its rating, fixed versions, and advisory's address, the
 dataset, the catalog's data or why it was not read, the scores file's data or
-why it was not read, and the data its detail is from or why it was not read; a finding's detail in
+why it was not read, and the data its detail is from or why it was not read, and, when the run also audited the host, the rules whose controls rest on what the CVE is in, each with what it concluded, a line that enter opens in Findings; a finding's detail in
 Findings gives how many vulnerabilities known to be exploited are of its
 weakness class, and the summary names the catalog's data; Sockets lists each socket with its state, ends,
 scope and the processes holding it, or why they could not be read; MITRE ATT&CK® groups the findings by the
