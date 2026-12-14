@@ -4,8 +4,6 @@ package tui
 
 import (
 	"charm.land/lipgloss/v2"
-
-	"github.com/papa0four/orkowatch/internal/tone"
 )
 
 // The colors of the terminal views' own frame, apart from the palette that
@@ -38,12 +36,3 @@ var (
 	// styleSelected marks the row the keyboard is on.
 	styleSelected = lipgloss.NewStyle().Reverse(true)
 )
-
-// itemTone is the tone of a browser item's word: its severity when it is a
-// finding, its result otherwise.
-func itemTone(item Item) tone.Tone {
-	if item.isFinding() {
-		return tone.ForSeverity(item.Severity)
-	}
-	return tone.ForResult(item.Result)
-}

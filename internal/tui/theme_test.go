@@ -24,21 +24,29 @@ func TestFrameIsNotThePalette(t *testing.T) {
 	}
 }
 
-// A finding's row colors only the word of its severity, and a rule that did
-// not fail only the word of its result; the rest of the row is plain.
+// A record's row given as a line colors only its toned run, here the word of
+// a rule's severity; the rest of the row is plain. The row the keyboard is
+// on is drawn reversed, whichever pane has the keyboard.
 func TestRowColorsOnlyItsWord(t *testing.T) {
-	b := newBrowser(Report{Title: "owatch audit", Items: []Item{
-		{Check: "ssh", Key: "ssh.root", Result: "fail", Severity: "HIGH", Title: "root may log in"},
-		{Check: "ssh", Key: "ssh.read", Result: "error", Reason: "not readable"},
-	}})
+	b := newBrowser(Report{Title: "owatch audit", Tabs: []Tab{findingsOf(
+		ruleRecord("ssh", "ssh.root", "high", "root may log in"),
+		ruleRecord("ssh", "ssh.read", "low", "ssh.read"),
+		ruleRecord("ssh", "ssh.other", "low", "other"),
+	)}})
 	b.width, b.height = 160, 40
 	b.focus = focusFilters
-	lines := strings.Split(b.listView(), "\n")
+	p := b.activePane()
+	p.cursor = 2
+	const resultColumn = 14
+	lines := strings.Split(p.listView(b.listHeight(), b.mainWidth(), true), "\n")
+	if lines[2] != styleSelected.Render(fmt.Sprintf("%-*s", b.mainWidth(), p.tab.Records[2].Row.String())) {
+		t.Errorf("the cursor's row is drawn %q", lines[2])
+	}
 	for i, want := range []struct {
 		tn   tone.Tone
 		word string
 		rest string
-	}{{tone.High, "high", "root may log in"}, {tone.Error, "error", "ssh.read"}} {
+	}{{tone.High, "high", "root may log in"}, {tone.Low, "low", "ssh.read"}} {
 		line := lines[i]
 		colored := want.tn.Render(fmt.Sprintf("%-*s", resultColumn, want.word))
 		if !strings.Contains(line, colored) {
@@ -101,7 +109,7 @@ func TestRecordRowTones(t *testing.T) {
 // The findings' severity options are drawn with their word in its tone, and
 // an option of a tab's filter that names no tone is drawn plain.
 func TestFilterOptionTones(t *testing.T) {
-	b := newBrowser(Report{Title: "owatch audit", Items: []Item{{Check: "ssh", Key: "ssh.root", Result: "fail", Severity: "HIGH", Title: "x"}}})
+	b := newBrowser(Report{Title: "owatch audit", Tabs: []Tab{findingsOf(ruleRecord("ssh", "ssh.root", "high", "x"))}})
 	b.width, b.height = 160, 40
 	lines, _ := b.sidebarLines()
 	text := strings.Join(lines, "\n")
@@ -128,7 +136,7 @@ func TestFilterOptionTones(t *testing.T) {
 // a search in it is drawn as before.
 func TestListHeadingShowsTheKeyboard(t *testing.T) {
 	for name, b := range map[string]browser{
-		"findings": newBrowser(Report{Title: "owatch audit", Items: []Item{{Check: "ssh", Key: "ssh.root", Result: "fail", Severity: "HIGH", Title: "x"}}}),
+		"findings": newBrowser(Report{Title: "owatch audit", Tabs: []Tab{findingsOf(ruleRecord("ssh", "ssh.root", "high", "x"), ruleRecord("ssh", "ssh.b", "low", "y"))}}),
 		"records":  newBrowser(Report{Title: "owatch all", Tabs: []Tab{{ID: TabSoftware, Name: "Software", Records: []Record{{Title: "bash"}}}}}),
 	} {
 		b.width, b.height = 160, 40

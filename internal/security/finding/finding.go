@@ -396,6 +396,21 @@ func EffectiveSeverity(f Finding) string {
 	return f.Severity
 }
 
+// ResultMark returns the report symbol for a result, so every view of one
+// carries the mark the text report uses.
+func ResultMark(result Result) string {
+	switch result {
+	case ResultPass:
+		return SymbolOK
+	case ResultFail:
+		return SymbolWarning
+	case ResultError, ResultUnknown:
+		return SymbolError
+	default:
+		return SymbolInfo
+	}
+}
+
 // SeverityFormat returns the display symbol and fixed-width padded severity label
 func SeverityFormat(severity string) (symbol, label string) {
 	switch strings.ToUpper(severity) {
