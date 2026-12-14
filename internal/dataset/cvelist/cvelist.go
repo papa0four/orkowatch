@@ -45,10 +45,9 @@ const (
 
 	// The reasons a copy is kept from the whole list and not from what
 	// changed since the copy held.
-	whyNone    = "none"
-	whyUnread  = "unread"
-	whyOlder   = "older"
-	whyMissing = "missing"
+	whyNone   = "none"
+	whyUnread = "unread"
+	whyOlder  = "older"
 
 	// dayLayout and hourLayout are how a release's tag writes its day and
 	// its hour, in UTC, and endOfDay the day's length, when the release
@@ -66,10 +65,9 @@ var (
 	// wholeReasons are the reasons a copy is kept from the whole list, as a
 	// note states them.
 	wholeReasons = map[string]string{
-		whyNone:    "no copy being held",
-		whyUnread:  "the copy held not being one this version of owatch reads",
-		whyOlder:   "the copy held being of an earlier day than the newest release, where no file states all that changed between two days",
-		whyMissing: "the file that states what changed since the copy held being gone",
+		whyNone:   "no copy being held",
+		whyUnread: "the copy held not being one this version of owatch reads",
+		whyOlder:  "the copy held being of an earlier day than the newest release, where no file states all that changed between two days",
 	}
 )
 
