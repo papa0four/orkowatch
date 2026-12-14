@@ -14,10 +14,10 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/cliargs"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/progress"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
-	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/selection"
@@ -38,7 +38,7 @@ type dataCmd struct {
 	interactive func() bool
 	in          io.Reader
 	elevated    func() bool
-	fetcher     func() (fetcher, error)
+	fetcher     func() (refresh.Fetcher, error)
 	width       func() int
 }
 
@@ -52,18 +52,30 @@ func newDataCmd() *cobra.Command {
 // browser's refresh shares, so both refresh through one fetcher, one store,
 // and one check of elevation.
 func hostData() *dataCmd {
+	on := refresh.OnHost()
 	return &dataCmd{
-		known:       held.Known(),
-		open:        store.ForProcess,
-		run:         held.ForHost,
+		known:       on.Planner.Known,
+		open:        on.Open,
+		run:         on.NewRun,
 		host:        osfingerprint.GetOSFingerprint,
-		now:         time.Now,
+		now:         on.Planner.Now,
 		interactive: atTerminal,
 		in:          os.Stdin,
-		elevated:    elevation.Elevated,
-		fetcher:     newFetcher,
+		elevated:    on.Planner.Elevated,
+		fetcher:     on.Planner.Fetcher,
 		width:       progressWidth(),
 	}
+}
+
+// planner is what the data commands plan a refresh with.
+func (d *dataCmd) planner() refresh.Planner {
+	return refresh.Planner{Known: d.known, Now: d.now, Elevated: d.elevated, Fetcher: d.fetcher}
+}
+
+// browser is the results browser's refresh over the data commands' state,
+// for a report built by run, with nothing yet to match again.
+func (d *dataCmd) browser(run *held.Run) *refresh.Browser {
+	return &refresh.Browser{Planner: d.planner(), Open: d.open, NewRun: d.run, Run: run}
 }
 
 // progressWidth is how the data commands ask the width of the terminal their
@@ -269,7 +281,7 @@ func (d *dataCmd) runImport(ctx context.Context, out io.Writer, from string) err
 	if len(outcomes) == 0 {
 		return fmt.Errorf("no dataset found in %s", from)
 	}
-	refused, err := printOutcomes(out, outcomes)
+	refused, err := refresh.PrintOutcomes(out, outcomes)
 	if err != nil {
 		return err
 	}
@@ -277,27 +289,6 @@ func (d *dataCmd) runImport(ctx context.Context, out io.Writer, from string) err
 		return fmt.Errorf("%d of %s in %s not imported", refused, render.Count(len(outcomes), "dataset", "datasets"), from)
 	}
 	return nil
-}
-
-// printOutcomes writes one line per dataset an import or a refresh dealt
-// with, and returns how many need the operator.
-func printOutcomes(out io.Writer, outcomes []store.Outcome) (int, error) {
-	ew := render.NewErrWriter(out)
-	refused := 0
-	for _, o := range outcomes {
-		line := fmt.Sprintf("%s: %s", o.ID, o.Result)
-		if o.Attempts > 1 || o.Result == store.Failed {
-			line += " after " + render.Count(o.Attempts, "attempt", "attempts")
-		}
-		if o.Reason != "" {
-			line += ": " + o.Reason
-		}
-		ew.Printf("%s\n", render.HostText(line))
-		if o.NeedsAttention() {
-			refused++
-		}
-	}
-	return refused, ew.Err()
 }
 
 // removeCmd returns owatch data remove.
