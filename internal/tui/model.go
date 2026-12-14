@@ -286,7 +286,7 @@ func (m model) rowView(row taskRow) string {
 		return styleMuted.Render(marker("-") + label + "not selected")
 	case taskFinished:
 		t, summary := outcomeSummary(row.outcome)
-		line := t.Render(marker(resultMark(row.outcome.Result))) + styleText.Render(label) + t.Render(summary) +
+		line := t.Render(marker(finding.ResultMark(row.outcome.Result))) + styleText.Render(label) + t.Render(summary) +
 			styleMuted.Render("  "+clock(row.took)+noted(row.note))
 		if row.outcome.Reason != "" && len(row.outcome.Findings) == 0 {
 			line += "\n" + styleMuted.Render(truncate(marker("")+row.outcome.Reason, m.width))
@@ -346,21 +346,6 @@ func outcomeSummary(outcome Outcome) (tone.Tone, string) {
 		return tone.ForSeverity(worst), render.Count(count, "finding", "findings")
 	}
 	return tone.ForResult(outcome.Result), string(outcome.Result)
-}
-
-// resultMark returns the report symbol for a result, so a row in the display
-// carries the same mark the text report uses.
-func resultMark(result finding.Result) string {
-	switch result {
-	case finding.ResultPass:
-		return finding.SymbolOK
-	case finding.ResultFail:
-		return finding.SymbolWarning
-	case finding.ResultError, finding.ResultUnknown:
-		return finding.SymbolError
-	default:
-		return finding.SymbolInfo
-	}
 }
 
 // fraction returns part of whole as the progress bar wants it, treating a

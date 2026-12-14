@@ -467,7 +467,7 @@ func TestVulnerabilitiesTabOffered(t *testing.T) {
 		return out
 	}
 	v := matchedView()
-	if got := ids(BrowserSource{Vulns: &v}); !slices.Equal(got[:3], []string{tui.TabSystem, tui.TabSoftware, tui.TabVulnerabilities}) {
+	if got := ids(BrowserSource{Vulns: &v}); !slices.Equal(got[:4], []string{tui.TabFindings, tui.TabSystem, tui.TabSoftware, tui.TabVulnerabilities}) {
 		t.Errorf("with a match the tabs are %q", got)
 	}
 	if got := ids(BrowserSource{}); slices.Contains(got, tui.TabVulnerabilities) {

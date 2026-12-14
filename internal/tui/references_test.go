@@ -134,8 +134,8 @@ func TestRefreshRefusesAReference(t *testing.T) {
 	b, cmd = pressing(b, "y")
 	b, _ = settle(t, b, cmd)
 	screen := plain(b.render())
-	if len(b.report.Items) != 2 || len(b.report.Tabs) != 2 || b.report.Tabs[0].ID != TabSystem {
-		t.Fatalf("the report shown was replaced: %d items, tabs %v", len(b.report.Items), b.report.Tabs)
+	if len(b.report.Tabs) != 3 || b.report.Tabs[1].ID != TabSystem {
+		t.Fatalf("the report shown was replaced: tabs %v", b.report.Tabs)
 	}
 	for _, want := range []string{"The refresh failed:", `"gazetteer"`, "holds none with that key", "Refresh failed; any key returns to the results"} {
 		if !strings.Contains(screen, want) {
@@ -153,7 +153,7 @@ func TestRefreshRefusesAReference(t *testing.T) {
 func TestRecordLinesDrawReferences(t *testing.T) {
 	record := referring().Tabs[0].Records[0]
 	for _, width := range []int{50, 200} {
-		lines, spans := recordLines(record, width)
+		lines, spans, _ := recordLines(record, width, folding{})
 		if len(spans) != 2 {
 			t.Fatalf("width %d: %d spans, want one for each reference", width, len(spans))
 		}
@@ -201,7 +201,7 @@ func TestRecordLinesWithoutReferences(t *testing.T) {
 	want := styleText.Bold(true).Render(wrap.Render("north wall")) + "\n" + wrap.Render(styleMuted.Render("oak")) + "\n" +
 		"\n" + styleMuted.Render("room") + "\n" + wrap.Render("reading room") + "\n" +
 		"\n" + styleMuted.Render("holds") + "\n" + wrap.Render("atlas\nherbal") + "\n"
-	lines, spans := recordLines(record, width)
+	lines, spans, _ := recordLines(record, width, folding{})
 	if got := strings.Join(lines, "\n"); got != want || len(spans) != 0 {
 		t.Errorf("the record is drawn\n%q\nwant\n%q\nwith %d spans", got, want, len(spans))
 	}

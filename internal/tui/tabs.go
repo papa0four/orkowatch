@@ -43,8 +43,8 @@ const (
 )
 
 type (
-	// Tab is one source's view in the browser beyond the findings list: a
-	// list of records with a detail pane, in that source's own terms. A tab
+	// Tab is one source's view in the browser: a list of records with a
+	// detail pane, in that source's own terms. A tab
 	// with no records shows Note instead, which is how a module that was
 	// skipped or failed says so.
 	Tab struct {
@@ -104,7 +104,10 @@ type (
 	}
 
 	// Record is one row of a tab. Its fields are shown in the detail pane in
-	// the order given. Filters is the options of each of the tab's filters
+	// the order given. Row, when it has any, is the record's line of the
+	// list in place of its title and subtitle, and Heading a line the detail
+	// draws above the title, its toned runs in bold. A record with no title
+	// has no title line. Filters is the options of each of the tab's filters
 	// the record falls under, in the tab's order. Band is the part of the
 	// list the record is in, which the list heads with the band's name where
 	// it changes, so a tab gives the records of one band together; a tab
@@ -115,6 +118,8 @@ type (
 	Record struct {
 		Title      string
 		Subtitle   Line
+		Row        Line
+		Heading    Line
 		Fields     []SummaryLine
 		Filters    [][]string
 		Band       string
@@ -184,10 +189,17 @@ type (
 	// for another record or another width. reference is the span the detail's
 	// cursor is on, or -1; keyed is whether the detail has the keyboard, which
 	// is when the cursor is shown; and marked the span drawn as the cursor's,
-	// or -1.
+	// or -1. lower is each record's fields of many lines in lower case, for
+	// the search to narrow them by, needle the search the visible records
+	// were kept by, fold how the shown record's fields of many lines are
+	// drawn, and folded where the one x opens and closes is.
 	recordPane struct {
 		tab       Tab
 		index     []string
+		lower     [][][]string
+		needle    string
+		fold      folding
+		folded    folded
 		keys      map[string]int
 		groups    []*filterGroup
 		visible   []int
@@ -203,6 +215,22 @@ type (
 		keyed     bool
 		marked    int
 		detail    viewport.Model
+	}
+
+	// folding is how a record's fields of many lines are drawn: kept is, for
+	// each field, the lines a search leaves of it, nil for a field with all
+	// of its own, and whole whether the lines past the preview are shown.
+	folding struct {
+		kept  [][]string
+		whole bool
+	}
+
+	// folded is the field of the detail drawn that has more lines than the
+	// preview: the line its heading is on, -1 when the detail has no such
+	// field, and its label.
+	folded struct {
+		top   int
+		label string
 	}
 
 	// filterGroup is a group of filter options as the left pane draws and
@@ -258,13 +286,9 @@ var (
 	}
 )
 
-// buildTabs lists the tabs a report offers, findings first. The findings tab
-// is there when there are rules to list or a note to give in their place.
+// buildTabs lists the tabs a report offers, in its order.
 func buildTabs(report Report) []tabDef {
-	var tabs []tabDef
-	if len(report.Items) > 0 || report.FindingsNote != "" {
-		tabs = append(tabs, tabDef{id: TabFindings, name: "Findings", letter: tabLetters[TabFindings]})
-	}
+	tabs := make([]tabDef, 0, len(report.Tabs))
 	for _, t := range report.Tabs {
 		tabs = append(tabs, tabDef{id: t.ID, name: t.Name, letter: tabLetters[t.ID], attention: t.Attention})
 	}
@@ -281,30 +305,25 @@ func (t tabDef) nameStyle(plain lipgloss.Style) lipgloss.Style {
 	return plain
 }
 
-// buildPanes returns one pane per tab, parallel to tabs: nil for the
-// findings tab, which the browser draws itself.
-func buildPanes(report Report, tabs []tabDef) []*recordPane {
-	panes := make([]*recordPane, len(tabs))
-	sources := make(map[string]Tab, len(report.Tabs))
-	for _, t := range report.Tabs {
-		sources[t.ID] = t
-	}
-	for i, t := range tabs {
-		if t.id != TabFindings {
-			panes[i] = newRecordPane(sources[t.id])
-		}
+// buildPanes returns one pane per tab of report, in its order.
+func buildPanes(report Report) []*recordPane {
+	panes := make([]*recordPane, len(report.Tabs))
+	for i, t := range report.Tabs {
+		panes[i] = newRecordPane(t)
 	}
 	return panes
 }
 
 func newRecordPane(tab Tab) *recordPane {
-	p := &recordPane{tab: tab, shown: -1, reference: -1, marked: -1, detail: viewport.New()}
+	p := &recordPane{tab: tab, shown: -1, reference: -1, marked: -1, folded: folded{top: -1}, detail: viewport.New()}
 	p.detail.KeyMap = detailKeys
 	p.detail.SetHorizontalStep(sideScroll)
 	p.index = make([]string, len(tab.Records))
+	p.lower = make([][][]string, len(tab.Records))
 	p.keys = make(map[string]int)
 	for i, r := range tab.Records {
 		p.index[i] = r.searched()
+		p.lower[i] = r.lowered()
 		if r.Key != "" {
 			p.keys[r.Key] = i
 		}
@@ -325,12 +344,16 @@ func newRecordPane(tab Tab) *recordPane {
 }
 
 // searched is the text a search looks in for the record, in lower case: its
-// title, its subtitle, its fields, and its references under their labels.
+// heading, its title, its subtitle, its fields with every line of those of
+// many lines, and its references under their labels.
 func (r Record) searched() string {
 	var text strings.Builder
-	text.WriteString(r.Title + "\n" + r.Subtitle.String())
+	text.WriteString(r.Heading.String() + "\n" + r.Title + "\n" + r.Subtitle.String())
 	for _, f := range r.Fields {
 		text.WriteString("\n" + f.Label + " " + f.Value)
+		for _, line := range f.Lines {
+			text.WriteString("\n" + line)
+		}
 	}
 	for _, g := range r.References {
 		text.WriteString("\n" + g.Label)
@@ -339,6 +362,50 @@ func (r Record) searched() string {
 		}
 	}
 	return strings.ToLower(text.String())
+}
+
+// lowered is the record's fields of many lines in lower case, each parallel
+// to the field's lines and nil for any other field, or nil when the record
+// has no such field. They are lower-cased once, when the browser opens, so a
+// keystroke of a search costs a substring test of each line.
+func (r Record) lowered() [][]string {
+	var lower [][]string
+	for at, f := range r.Fields {
+		if len(f.Lines) == 0 {
+			continue
+		}
+		if lower == nil {
+			lower = make([][]string, len(r.Fields))
+		}
+		lower[at] = make([]string, len(f.Lines))
+		for i, line := range f.Lines {
+			lower[at][i] = strings.ToLower(line)
+		}
+	}
+	return lower
+}
+
+// kept is, for each field of record index, the lines the pane's search leaves
+// of it: nil for a field that is not of many lines, and for every field when
+// nothing is searched for, which keeps all.
+func (p *recordPane) kept(index int) [][]string {
+	if p.needle == "" || p.lower[index] == nil {
+		return nil
+	}
+	fields := p.tab.Records[index].Fields
+	kept := make([][]string, len(fields))
+	for at, lower := range p.lower[index] {
+		if lower == nil {
+			continue
+		}
+		kept[at] = []string{}
+		for i, line := range lower {
+			if strings.Contains(line, p.needle) {
+				kept[at] = append(kept[at], fields[at].Lines[i])
+			}
+		}
+	}
+	return kept
 }
 
 // admits reports whether record i falls under the option chosen in each of
@@ -366,6 +433,7 @@ func (p *recordPane) listless() bool {
 // already lower-case, heads each band among them where it changes, and
 // selects the first.
 func (p *recordPane) refilter(needle string) {
+	p.needle = needle
 	p.visible = p.visible[:0]
 	for i, text := range p.index {
 		if p.admits(i) && (needle == "" || strings.Contains(text, needle)) {
@@ -410,10 +478,14 @@ func (p *recordPane) show(rows, width int) {
 	}
 
 	if len(p.visible) == 0 {
-		p.shown, p.drawn, p.spans, p.reference, p.marked = -1, nil, nil, -1, -1
+		p.shown, p.drawn, p.spans, p.reference, p.marked, p.folded = -1, nil, nil, -1, -1, folded{top: -1}
 		message := p.tab.Note
-		if message == "" {
+		switch {
+		case message != "":
+		case p.needle != "":
 			message = "nothing matches the search"
+		default:
+			message = "nothing matches the current filters"
 		}
 		p.detail.SetContent(styleMuted.Render(detailWrap(width).Render(message)))
 		return
@@ -427,11 +499,50 @@ func (p *recordPane) show(rows, width int) {
 		offset = p.detail.YOffset()
 	} else {
 		p.reference = -1
+		p.fold = folding{kept: p.kept(index)}
 	}
-	p.drawn, p.spans = recordLines(p.tab.Records[index], width)
-	p.detail.SetContentLines(slices.Clone(p.drawn))
+	p.draw(index, width)
 	p.detail.SetYOffset(offset)
+}
+
+// draw loads record index into the detail pane at width, as the pane's fold
+// has its fields of many lines.
+func (p *recordPane) draw(index, width int) {
+	p.drawn, p.spans, p.folded = recordLines(p.tab.Records[index], width, p.fold)
+	p.detail.SetContentLines(slices.Clone(p.drawn))
 	p.shown, p.width, p.marked = index, width, -1
+}
+
+// toggleFold shows all the lines of the shown record's field that has more
+// than the preview, or the preview again, with the detail at the field's
+// heading, where what changed is said. It reports whether key is the fold's
+// and there is such a field.
+func (p *recordPane) toggleFold(key string) bool {
+	if key != foldKey || p.shown < 0 || p.folded.top < 0 {
+		return false
+	}
+	p.fold.whole = !p.fold.whole
+	p.draw(p.shown, p.width)
+	p.detail.SetYOffset(p.folded.top)
+	return true
+}
+
+// toggles are the hints of the keys that are the tab's own: its switch, and
+// the fold of the shown record's field of many lines when it has one past
+// the preview.
+func (p *recordPane) toggles() []hint {
+	var hints []hint
+	if sw := p.tab.Switch; sw.Key != "" {
+		hints = append(hints, keyHint(sw.Hint, sw.Key))
+	}
+	switch {
+	case p.shown < 0 || p.folded.top < 0:
+	case p.fold.whole:
+		hints = append(hints, keyHint("less "+p.folded.label, foldKey))
+	default:
+		hints = append(hints, keyHint("all "+p.folded.label, foldKey))
+	}
+	return hints
 }
 
 // switchFilter moves the filter the tab's switch names between its two
@@ -495,7 +606,10 @@ func (p *recordPane) listView(rows, width int, selected bool) string {
 		row := at.row
 		record := p.tab.Records[p.visible[row]]
 		text, toned := record.Title, style.Render(record.Title)
-		if len(record.Subtitle) > 0 {
+		switch {
+		case len(record.Row) > 0:
+			text, toned = record.Row.String(), record.Row.render(style)
+		case len(record.Subtitle) > 0:
 			text += "  " + record.Subtitle.String()
 			toned += style.Render("  ") + record.Subtitle.render(style)
 		}
@@ -566,21 +680,77 @@ func detailWrap(width int) lipgloss.Style {
 	return lipgloss.NewStyle().Width(max(width-1, minWidth))
 }
 
+// heading renders a record's heading: each part with a meaning bold in its
+// tone, and the rest muted.
+func (l Line) heading() string {
+	var heading strings.Builder
+	for _, s := range l {
+		if s.Tone == tone.Plain {
+			heading.WriteString(styleMuted.Render(s.Text))
+		} else {
+			heading.WriteString(s.Tone.Style().Bold(true).Render(s.Text))
+		}
+	}
+	return heading.String()
+}
+
+// listed renders a field of many lines: its label with how many lines it
+// has, or how many of them the search kept, then kept, not wrapped. Past the
+// preview it lists only the first of them unless whole is asked for, under a
+// line saying which and what the fold key shows instead.
+func (f SummaryLine) listed(kept []string, whole bool) []string {
+	label := fmt.Sprintf("%s (%d)", f.Label, len(f.Lines))
+	if len(kept) != len(f.Lines) {
+		label = fmt.Sprintf("%s (%d of %d match the search)", f.Label, len(kept), len(f.Lines))
+	}
+	lines := []string{styleMuted.Render(label)}
+	switch {
+	case len(kept) <= linesPreview:
+	case whole:
+		lines = append(lines, styleNotice.Render(fmt.Sprintf("showing all %d; press %s to show the first %d", len(kept), foldKey, linesPreview)))
+	default:
+		lines = append(lines, styleNotice.Render(fmt.Sprintf("showing the first %d; press %s to show all %d", linesPreview, foldKey, len(kept))))
+		kept = kept[:linesPreview]
+	}
+	return append(lines, kept...)
+}
+
 // recordLines renders one record for the detail pane as its lines: its
-// title, its subtitle, each field under its label, and each group of
-// references under its label, a reference to a line or as many as it wraps
-// to. spans says which lines each reference is drawn on.
-func recordLines(r Record, width int) (lines []string, spans []referenceSpan) {
+// heading, its title, its subtitle, each field under its label, and each
+// group of references under its label, a reference to a line or as many as it
+// wraps to. A field of many lines is drawn as fold has it: the lines the
+// search left, counted beside its label, not wrapped, and past the preview
+// only the first of them unless the whole is asked for, with a line saying
+// which and what the fold key shows instead. spans says which lines each
+// reference is drawn on, and at where the first field past the preview is.
+func recordLines(r Record, width int, fold folding) (lines []string, spans []referenceSpan, at folded) {
+	at.top = -1
 	wrap := detailWrap(width)
 	add := func(text string) { lines = append(lines, strings.Split(text, "\n")...) }
-	add(styleText.Bold(true).Render(wrap.Render(r.Title)))
+	if len(r.Heading) > 0 {
+		add(wrap.Render(r.Heading.heading()))
+	}
+	if r.Title != "" {
+		add(styleText.Bold(true).Render(wrap.Render(r.Title)))
+	}
 	if len(r.Subtitle) > 0 {
 		add(wrap.Render(r.Subtitle.render(styleMuted)))
 	}
-	for _, f := range r.Fields {
+	for i, f := range r.Fields {
 		lines = append(lines, "")
-		add(styleMuted.Render(f.Label))
-		add(wrap.Render(f.Tone.Render(f.Value)))
+		if len(f.Lines) == 0 {
+			add(styleMuted.Render(f.Label))
+			add(wrap.Render(f.Tone.Render(f.Value)))
+			continue
+		}
+		kept := f.Lines
+		if i < len(fold.kept) && fold.kept[i] != nil {
+			kept = fold.kept[i]
+		}
+		if len(kept) > linesPreview && at.top < 0 {
+			at = folded{top: len(lines), label: f.Label}
+		}
+		lines = append(lines, f.listed(kept, fold.whole)...)
 	}
 	for _, g := range r.References {
 		lines = append(lines, "")
@@ -592,7 +762,7 @@ func recordLines(r Record, width int) (lines []string, spans []referenceSpan) {
 		}
 	}
 	// The line under the last keeps the detail's end clear of the pane's.
-	return append(lines, ""), spans
+	return append(lines, ""), spans, at
 }
 
 // layout sizes the pane's detail to the browser's main pane: the whole body
@@ -606,13 +776,14 @@ func (p *recordPane) layout(b browser) {
 	p.detail.SetHeight(height)
 }
 
-// isFindings reports whether the findings tab, or no tab at all, is showing.
+// isFindings reports whether the findings tab, or no tab at all, is showing,
+// which is where the run's summary is.
 func (b browser) isFindings() bool {
 	return len(b.tabs) == 0 || b.tabs[b.active].id == TabFindings
 }
 
-// activePane returns the record pane of the active tab, nil on the findings
-// tab.
+// activePane returns the record pane of the active tab, nil when the report
+// offers no tab.
 func (b browser) activePane() *recordPane {
 	if len(b.panes) == 0 {
 		return nil
@@ -704,11 +875,19 @@ func (b browser) recordBody(p *recordPane) string {
 	return fitPane(main, b.mainWidth(), b.bodyHeight())
 }
 
-// onRecordKey drives a record tab: the list, or the detail pane when it has
-// the keyboard or there is no list.
+// onRecordKey drives a record tab: the tab's own toggles from any pane, then
+// the left pane, the list, or the detail pane when it has the keyboard or
+// there is no list.
 func (b browser) onRecordKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	p := b.activePane()
 	k := msg.String()
+	if p.switchFilter(k) {
+		b.refilter()
+		return b, nil
+	}
+	if p.toggleFold(k) {
+		return b, nil
+	}
 	if b.focus == focusFilters {
 		b.onFilterKey(k)
 		return b, nil
@@ -723,10 +902,6 @@ func (b browser) onRecordKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return b, nil
 		}
 		return b, p.onDetailKey(msg)
-	}
-	if p.switchFilter(k) {
-		b.refilter()
-		return b, nil
 	}
 	if p.onListKey(k, b.listHeight()) {
 		b.focus = focusDetail

@@ -276,11 +276,13 @@ func TestSavedRefreshMatchesAgain(t *testing.T) {
 		t.Errorf("fetched %q; the text does not mark the CVE known exploited:\n%s", origins.fetched, report.Text)
 	}
 	var recounted bool
-	for _, item := range report.Items {
-		recounted = recounted || strings.Contains(item.ClassExploited, "1 vulnerability known to be exploited")
+	for _, rule := range report.Tabs[0].Records {
+		recounted = recounted || slices.ContainsFunc(rule.Fields, func(f tui.SummaryLine) bool {
+			return f.Label == "known exploited in its class" && strings.Contains(f.Value, "1 vulnerability known to be exploited")
+		})
 	}
 	if !recounted {
-		t.Errorf("the finding was not recounted: %+v", report.Items)
+		t.Errorf("the finding was not recounted: %+v", report.Tabs[0].Records)
 	}
 	for _, want := range []string{"Vulnerabilities in what it rests on (1):\n    openssl 3.0.11-1: 1\n", "bears on: ssh.a (FAIL, HIGH)"} {
 		if !strings.Contains(report.Text, want) {

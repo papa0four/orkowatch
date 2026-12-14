@@ -580,8 +580,9 @@ with more beyond it. Findings and Vulnerabilities have filters,
 and a source with none reads n/a there; the summary belongs to findings. The
 browser has a source for each
 part of the run: Findings lists each finding with its severity and shows the selected one in
-full with what triggered it (the rule that failed, what it found, the severity the registry
-gives it, the techniques it is mapped to) and its evidence; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
+full with what the rule found, what triggered it (the rule that failed, the severity the registry
+gives it, the techniques it is mapped to) and its evidence, and its filters choose a severity, a check, and
+the rules that need attention or every rule, each option with how many fall under it; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
 installed packages and can be searched, and when the software was matched each
 package's row gives how many of its CVEs have a fix available, a fix that needs
 a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
@@ -654,8 +655,8 @@ full report under `t` are plain text, for the tools that read them.
 | `backspace` | Go back to the record a reference was followed from, on that reference; each `backspace` goes back one more |
 | `esc` | In the list, clear a kept search, or with none kept go back to the left pane, to the filter last applied; in the detail pane, go back to the list |
 | `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
-| `a` | On Findings, show every evaluated rule, not only findings and rules that could not be evaluated; on Software, switch between every package and the affected ones |
-| `x` | On Findings, load all of a finding's evidence when only the first 500 lines are shown |
+| `a` | On Findings, switch the `show` filter between the rules that need attention (findings and rules that could not be evaluated) and every evaluated rule; on Software, switch between every package and the affected ones |
+| `x` | On Findings, show all of a finding's evidence when only the first 500 lines are shown, and the first 500 again |
 | `r` | On `owatch osinfo`, `owatch software`, or `owatch all` whose system or packages were matched against a dataset, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release |
 | `t` | Show the complete plain report; `t` or `esc` returns |
 | `esc` | Return from the detail pane to the list |

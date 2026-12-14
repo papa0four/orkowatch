@@ -104,35 +104,40 @@ func TestRecordTabFilters(t *testing.T) {
 	}
 }
 
-// The Findings tab's severity and check filters narrow its list as they did
-// before every tab could have filters: a severity shows the findings of that
-// severity, a check the rules of that check.
+// The Findings tab's severity and check filters narrow its list as any
+// tab's do and show their counts: a severity shows the records of that
+// severity, a check those of that check, and the line above the list counts
+// the tab's records as every tab's does.
 func TestFindingsFilters(t *testing.T) {
-	report := Report{Title: "owatch audit", Items: []Item{
-		{Check: "ssh", Key: "ssh.a", Result: "fail", Severity: "HIGH", Title: "a"},
-		{Check: "ssh", Key: "ssh.b", Result: "fail", Severity: "LOW", Title: "b"},
-		{Check: "users", Key: "users.c", Result: "fail", Severity: "HIGH", Title: "c"},
-	}}
+	report := Report{Title: "owatch audit", Tabs: []Tab{findingsOf(
+		ruleRecord("ssh", "ssh.a", "high", "a"),
+		ruleRecord("ssh", "ssh.b", "low", "b"),
+		ruleRecord("users", "users.c", "high", "c"),
+	)}}
 	b := sized(newBrowser(report), 120, 40)
+	p := b.activePane()
 	keys := func(b browser) string {
 		var out []string
-		for _, i := range b.visible {
-			out = append(out, b.report.Items[i].Key)
+		for _, i := range p.visible {
+			out = append(out, p.tab.Records[i].Key)
 		}
 		return strings.Join(out, ",")
 	}
 	if got := keys(b); got != "ssh.a,ssh.b,users.c" {
 		t.Fatalf("the findings open on %q", got)
 	}
-	high := 1 + slices.Index(b.findings[0].options[1:], "HIGH")
+	high := slices.Index(p.groups[0].options, "high")
 	b = apply(b, high)
 	if got := keys(b); got != "ssh.a,users.c" {
 		t.Errorf("severity high shows %q", got)
 	}
 	b = apply(b, 0)
-	b = apply(b, len(b.findings[0].options)+2)
-	if got := keys(b); got != "users.c" || !strings.Contains(plain(b.searchView()), "check users") {
-		t.Errorf("check users shows %q, status %q", got, plain(b.searchView()))
+	b = apply(b, len(p.groups[0].options)+2)
+	if got := keys(b); got != "users.c" || !strings.Contains(plain(b.render()), "rules: 1 of 3") {
+		t.Errorf("check users shows %q:\n%s", got, plain(b.render()))
+	}
+	if frame := plain(b.render()); !regexp.MustCompile(`high\s+2 │`).MatchString(frame) || !regexp.MustCompile(`users\s+1 │`).MatchString(frame) {
+		t.Errorf("the filters lack their counts:\n%s", frame)
 	}
 }
 
