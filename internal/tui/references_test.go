@@ -351,6 +351,45 @@ func TestFollowOpensTheRecord(t *testing.T) {
 	}
 }
 
+// A reference to a rule opens the Findings tab on its record, with the
+// filter that hid it set to show it, and backspace returns to the record the
+// reference was followed from, on that reference.
+func TestFollowOpensAFinding(t *testing.T) {
+	report := sidebarReport(3)
+	report.Tabs[0].Filters[0].Start = "critical"
+	report.Tabs[1] = Tab{ID: TabSystem, Name: "System", Records: []Record{
+		{Title: "the host", References: []ReferenceGroup{{Label: "rules that rest on it", References: []Reference{
+			{Text: "check1.rule", Tab: TabFindings, Key: "check1.rule"},
+		}}}},
+		{Title: "another host"},
+	}}
+	if err := report.Check(); err != nil {
+		t.Fatal(err)
+	}
+	b := sized(newBrowser(report), 150, 40)
+	if rules := b.activePane(); len(rules.visible) != 0 {
+		t.Fatalf("the severity filter shows %d rules", len(rules.visible))
+	}
+
+	b = pressCode(press(b, "2"), tea.KeyEnter)
+	b = pressCode(b, tea.KeyEnter)
+	rules := b.activePane()
+	if b.tabs[b.active].id != TabFindings || b.focus != focusList || len(b.trail) != 1 || len(rules.visible) != 3 {
+		t.Fatalf("enter opened %q with focus %v, %d places kept, and %d rules listed", b.tabs[b.active].id, b.focus, len(b.trail), len(rules.visible))
+	}
+	if got := rules.tab.Records[rules.visible[rules.cursor]].Key; got != "check1.rule" || rules.shown != rules.visible[rules.cursor] {
+		t.Fatalf("the list is on %q and the detail holds record %d", got, rules.shown)
+	}
+	if detail := plain(rules.detail.View()); !strings.Contains(detail, "HIGH  check1  check1.rule") || rules.groups[0].options[rules.groups[0].chosen] != All {
+		t.Errorf("the severity filter is at %q and the detail shows:\n%s", rules.groups[0].options[rules.groups[0].chosen], detail)
+	}
+
+	b = pressCode(b, tea.KeyBackspace)
+	if ref, ok := b.activePane().selected(); b.tabs[b.active].id != TabSystem || b.focus != focusDetail || !ok || ref.Key != "check1.rule" || len(b.trail) != 0 {
+		t.Errorf("backspace left tab %q, focus %v, on %+v (%t), %d places kept", b.tabs[b.active].id, b.focus, ref, ok, len(b.trail))
+	}
+}
+
 // A reference whose record a filter hides, or a kept search, still opens on
 // it: the filter goes to the option that admits every record and the search
 // is cleared.
