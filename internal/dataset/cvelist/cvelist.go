@@ -45,10 +45,9 @@ const (
 
 	// The reasons a copy is kept from the whole list and not from what
 	// changed since the copy held.
-	whyNone    = "none"
-	whyUnread  = "unread"
-	whyOlder   = "older"
-	whyMissing = "missing"
+	whyNone   = "none"
+	whyUnread = "unread"
+	whyOlder  = "older"
 
 	// dayLayout and hourLayout are how a release's tag writes its day and
 	// its hour, in UTC, and endOfDay the day's length, when the release
@@ -66,10 +65,9 @@ var (
 	// wholeReasons are the reasons a copy is kept from the whole list, as a
 	// note states them.
 	wholeReasons = map[string]string{
-		whyNone:    "no copy being held",
-		whyUnread:  "the copy held not being one this version of owatch reads",
-		whyOlder:   "the copy held being of an earlier day than the newest release, where no file states all that changed between two days",
-		whyMissing: "the file that states what changed since the copy held being gone",
+		whyNone:   "no copy being held",
+		whyUnread: "the copy held not being one this version of owatch reads",
+		whyOlder:  "the copy held being of an earlier day than the newest release, where no file states all that changed between two days",
 	}
 )
 
@@ -232,6 +230,17 @@ func (r release) at() time.Time { return r.day.Add(r.into) }
 
 // daily reports whether r closes its day.
 func (r release) daily() bool { return r.into == endOfDay }
+
+// before is the tag of the release made before r: the one that closes the
+// day before for the one that opens a day, and otherwise the one made at the
+// hour before, which for the one that closes a day is the day's last.
+func (r release) before() string {
+	if r.into == 0 {
+		return fmt.Sprintf(dayTag, dayOf(r.day.AddDate(0, 0, -1)))
+	}
+	earlier := r.at().Add(-time.Hour)
+	return fmt.Sprintf(hourTag, dayOf(earlier), earlier.Format(hourLayout))
+}
 
 // valid refuses a header that is not as Keep writes one, and gives when
 // the release it is current to is current to.

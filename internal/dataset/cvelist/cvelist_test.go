@@ -227,7 +227,8 @@ func TestCheckRefuses(t *testing.T) {
 }
 
 // A copy read from the whole list says why it was, each reason in its own
-// words.
+// words, and one that states a reason owatch does not give is refused, so
+// it is read whole again.
 func TestNoteOfAWholeCopy(t *testing.T) {
 	for why, says := range wholeReasons {
 		at := strings.Replace(head, `"why":"none"`, `"why":"`+why+`"`, 1)
@@ -236,7 +237,14 @@ func TestNoteOfAWholeCopy(t *testing.T) {
 			t.Errorf("%s: the note is %q, %v, want %q", why, facts.Note, err, want)
 		}
 	}
-	if len(wholeReasons) != 4 {
-		t.Errorf("%d reasons are stated, where a copy is read whole for 4", len(wholeReasons))
+	if len(wholeReasons) != 3 {
+		t.Errorf("%d reasons are stated, where a copy is read whole for 3", len(wholeReasons))
+	}
+	other := gzipped(t, strings.Replace(head, `"why":"none"`, `"why":"missing"`, 1), xz, end(1))
+	if _, err := (List{}).Check(bytes.NewReader(other), nil); err == nil || !strings.Contains(err.Error(), `for the reason "missing", which is none`) {
+		t.Errorf("a copy read whole for a reason that is none gave %v", err)
+	}
+	if chosen, err := choose(hourly, holding(other)); err != nil || chosen.why != whyUnread || len(chosen.assets) != maxAssets {
+		t.Errorf("over such a copy a refresh chose %+v, %v, want the whole list as the copy is not read", chosen, err)
 	}
 }
