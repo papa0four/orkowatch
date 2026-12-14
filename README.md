@@ -449,7 +449,8 @@ records are of), `source`, `data_date`, `newest_published` (when the newest of
 the release's records was first published, where its data states it), `fetched`,
 `state`, `license`, and `attribution`. With no dataset held, or one that cannot be used, the section says matching was not done,
 why, and what to run. Each product a fix is published for is given in each record's `products` with
-`needs`, what a fix there needs, where it needs anything. `owatch audit` does not match.
+`needs`, what a fix there needs, where it needs anything. `owatch audit` matches the host too, and its
+report holds no such section: it lists the vulnerabilities in what each condition rests on, under the condition.
 
 `owatch listeners` reads every socket the host reports, in every state, from the
 host's own tables, and connects to nothing. On Linux it lists TCP, UDP, raw,
