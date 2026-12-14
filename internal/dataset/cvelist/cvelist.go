@@ -233,6 +233,17 @@ func (r release) at() time.Time { return r.day.Add(r.into) }
 // daily reports whether r closes its day.
 func (r release) daily() bool { return r.into == endOfDay }
 
+// before is the tag of the release made before r: the one that closes the
+// day before for the one that opens a day, and otherwise the one made at the
+// hour before, which for the one that closes a day is the day's last.
+func (r release) before() string {
+	if r.into == 0 {
+		return fmt.Sprintf(dayTag, dayOf(r.day.AddDate(0, 0, -1)))
+	}
+	earlier := r.at().Add(-time.Hour)
+	return fmt.Sprintf(hourTag, dayOf(earlier), earlier.Format(hourLayout))
+}
+
 // valid refuses a header that is not as Keep writes one, and gives when
 // the release it is current to is current to.
 func (h header) valid() (time.Time, error) {
