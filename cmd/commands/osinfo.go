@@ -7,6 +7,7 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/selection"
 )
@@ -147,7 +148,7 @@ and that a Background Security Improvement installed on the host is not read.
 
 The report opens in the results browser on a terminal, with the same layout as an audit.
 
-` + refreshHelp,
+` + refresh.Help,
 		example: `  # Open the OS fingerprint in the results browser
   owatch osinfo
 

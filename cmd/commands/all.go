@@ -18,6 +18,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/association"
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -138,7 +139,7 @@ func newAllCmd() *cobra.Command {
 
 Results can be output in various formats and saved to a file.
 
-` + refreshHelp + `
+` + refresh.Help + `
 
 ` + held.AskHelp + `
 
@@ -330,8 +331,8 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 	// the results browser open for as long as the operator reads, and that
 	// time is not the scan's.
 	result.Duration = time.Since(startTime)
-	refresh := liveRefreshFor(hostData(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
-	if err := c.out.Deliver(allReport{title: "owatch all", minSeverity: c.audit.MinSeverity(), result: result, refresh: refresh}, mask); err != nil {
+	offered := liveRefreshFor(hostData(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
+	if err := c.out.Deliver(allReport{title: "owatch all", minSeverity: c.audit.MinSeverity(), result: result, refresh: offered}, mask); err != nil {
 		return err
 	}
 

@@ -344,8 +344,8 @@ func refreshCmdLong(t *testing.T) string {
 // The help of each command says what it judges, naming the systems from the
 // lists of what matching covers: owatch osinfo the kernels and the build,
 // owatch software the packages alone and where the system is judged, and
-// each, with owatch data and owatch browse, that r is offered on a report of
-// owatch osinfo too.
+// each, with owatch data and owatch browse, where r is offered: on a report
+// of owatch osinfo and of owatch audit too, and not on a saved audit.
 func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 	for name, c := range map[string]struct {
 		long    string
@@ -369,12 +369,13 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 			"Before it collects anything, the command checks the datasets it reads",
 			"In the results browser, r refreshes the datasets the system and the packages were matched against",
 		}, "On Windows and macOS the entries are applications"},
-		"owatch data":         {newDataCmd().Long, []string{"r in the results browser of owatch osinfo, owatch software, and owatch all, which refreshes through it"}, "browser of owatch software and owatch all"},
-		"owatch data refresh": {refreshCmdLong(t), []string{"r in the results browser of owatch osinfo, owatch software, and owatch all, which runs its steps"}, "browser of owatch software and owatch all"},
+		"owatch data":         {newDataCmd().Long, []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, which refreshes through it"}, "owatch software, and owatch all"},
+		"owatch data refresh": {refreshCmdLong(t), []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, which runs its steps"}, "owatch software, and owatch all"},
 		"owatch browse": {newBrowseCmd().Long, []string{
 			"On a saved report of owatch osinfo, owatch software, or owatch all that was matched against this host's own dataset and release",
 			"matches again what it holds, the system it names and its saved packages",
 			"a report with no system section, as one of owatch software, has its packages alone matched",
+			"A saved report of owatch audit holds no inventory to match again, so r is not offered on it; a saved report of owatch all holds one",
 		}, "says its system was not judged"},
 	} {
 		help := strings.Join(strings.Fields(c.long), " ")

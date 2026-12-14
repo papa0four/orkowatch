@@ -70,7 +70,20 @@ var allowedToConnect = []string{"internal/dataset/fetch/fetch.go"}
 // allowedToFetch lists the files that may import the package that connects:
 // the refresh's, whose steps owatch data refresh and r in the results browser
 // run, and no other, so nothing else can reach a connection through it.
-var allowedToFetch = []string{"cmd/commands/data_refresh.go"}
+var allowedToFetch = []string{"cmd/commands/refresh/refresh.go"}
+
+// The stand-in for the datasets' origins that the tests of a refresh give it
+// in place of a fetcher: its file, which imports the package that connects
+// for the types a fetcher is given and returns, its package, which test
+// files alone may import, and those types, which are all it may name of the
+// package that connects, so it can reach no connection and nothing a command
+// is built from can reach it.
+const (
+	standInFile    = "cmd/commands/refresh/refreshtest/refreshtest.go"
+	standInPackage = "github.com/papa0four/orkowatch/cmd/commands/refresh/refreshtest"
+)
+
+var standInNames = []string{"Source", "Page"}
 
 // No file of owatch outside the first list above imports a package that
 // exists to open network connections, or names a function or type that
@@ -222,11 +235,57 @@ func judge(t *testing.T, path, rel string) {
 		return
 	}
 	for _, found := range connections(t, path) {
-		if found == "imports "+fetchPackage && slices.Contains(allowedToFetch, rel) {
+		if found == "imports "+fetchPackage && (slices.Contains(allowedToFetch, rel) || rel == standInFile) {
 			continue
 		}
 		t.Errorf("%s: %s", rel, found)
 	}
+	for _, found := range standInMisuse(t, path, rel == standInFile) {
+		t.Errorf("%s: %s", rel, found)
+	}
+}
+
+// standInMisuse lists how the file at path, which is no test file, breaks
+// what the stand-in is held to: it imports the stand-in's package, or, when
+// it is the stand-in, names something of the package that connects other
+// than the types it is allowed.
+func standInMisuse(t *testing.T, path string, standIn bool) []string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	fetch := ""
+	for _, spec := range file.Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch importPath {
+		case standInPackage:
+			found = append(found, "imports "+standInPackage+", which is for tests alone")
+		case fetchPackage:
+			fetch = importPath[strings.LastIndex(importPath, "/")+1:]
+			if spec.Name != nil {
+				fetch = spec.Name.Name
+			}
+		}
+	}
+	if !standIn || fetch == "" {
+		return found
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == fetch && !slices.Contains(standInNames, sel.Sel.Name) {
+			found = append(found, "names "+fetchPackage+"."+sel.Sel.Name+", which the stand-in for the origins may not")
+		}
+		return true
+	})
+	return found
 }
 
 // connections lists what in the file at path could open a network connection.

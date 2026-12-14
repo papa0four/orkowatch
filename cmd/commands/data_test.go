@@ -17,6 +17,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh/refreshtest"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
@@ -117,12 +118,6 @@ func downloadedLines(id, size, got string) string {
 	return `(` + begin + `(` + ended + `|` + failed + `))*` + begin + ended
 }
 
-// fetchedOnly reports whether fetched names id and nothing else, once or as
-// many times as the store tried again.
-func fetchedOnly(fetched []string, id string) bool {
-	return len(fetched) > 0 && !slices.ContainsFunc(fetched, func(f string) bool { return f != id })
-}
-
 // matchesWhole reports whether text is wholly what pattern describes.
 func matchesWhole(pattern, text string) bool {
 	return regexp.MustCompile(`^` + pattern + `$`).MatchString(text)
@@ -183,7 +178,7 @@ func TestDownloadedLines(t *testing.T) {
 			t.Errorf("%s: matched %v, want %v", name, got, tt.want)
 		}
 	}
-	if !fetchedOnly([]string{"wanted", "wanted"}, "wanted") || fetchedOnly(nil, "wanted") || fetchedOnly([]string{"wanted", "other"}, "wanted") {
+	if !refreshtest.FetchedOnly([]string{"wanted", "wanted"}, "wanted") || refreshtest.FetchedOnly(nil, "wanted") || refreshtest.FetchedOnly([]string{"wanted", "other"}, "wanted") {
 		t.Error("fetchedOnly does not take the dataset alone, once or more")
 	}
 }

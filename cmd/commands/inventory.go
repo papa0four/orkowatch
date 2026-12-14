@@ -82,8 +82,8 @@ func newModuleCmd(m standaloneModule, module inventory, name string, data func()
 			result.Operator = run.Operator()
 			result.Duration = time.Since(started)
 			title := "owatch " + name
-			refresh := liveRefreshFor(hostData(), matching.ForHost(), run, result, title, "", out)
-			return out.Deliver(allReport{title: title, result: result, refresh: refresh}, module.mask)
+			offered := liveRefreshFor(hostData(), matching.ForHost(), run, result, title, "", out)
+			return out.Deliver(allReport{title: title, result: result, refresh: offered}, module.mask)
 		},
 	}
 	out = delivery.Bind(cmd)
