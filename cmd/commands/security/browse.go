@@ -83,7 +83,7 @@ func sourceTabs(src BrowserSource) []tui.Tab {
 	var tabs []tui.Tab
 	if src.Audit == nil {
 		tabs = append(tabs, tui.Tab{ID: tui.TabFindings, Name: findingsName, Note: notRun(src.Modules, selection.NameAudit)})
-	} else if tab, ok := findingsTab(src.Audit); ok {
+	} else if tab, ok := findingsTab(src.Audit, src.Vulns != nil && src.Vulns.NotDone == ""); ok {
 		tabs = append(tabs, tab)
 	}
 	if src.System != nil {
@@ -460,8 +460,8 @@ func mitigationLines(mitigations []finding.Mitigation) string {
 // summaryLines lists the run's figures as the audit already counted them:
 // why the host was not identified, where it was not, the rules applied,
 // checks by result, conditions, findings by severity, the data the counts of
-// known-exploited vulnerabilities by weakness class were read from, and
-// duration.
+// known-exploited vulnerabilities by weakness class were read from, the data
+// each condition's vulnerabilities were matched against, and duration.
 func summaryLines(view *audit.View) []tui.SummaryLine {
 	summary := view.Summary
 	var lines []tui.SummaryLine
@@ -493,6 +493,9 @@ func summaryLines(view *audit.View) []tui.SummaryLine {
 	}
 	if view.KnownExploited != nil {
 		lines = append(lines, tui.SummaryLine{Label: "known exploited", Value: safeLines(view.KnownExploited.Lines()[0])})
+	}
+	if view.Associated != nil {
+		lines = append(lines, tui.SummaryLine{Label: "vulnerability data", Value: safeLines(view.Associated.Lines()[0])})
 	}
 	return append(lines, tui.SummaryLine{Label: "duration", Value: shortDuration(view.Duration)})
 }

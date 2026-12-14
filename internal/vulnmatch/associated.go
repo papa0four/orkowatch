@@ -172,34 +172,63 @@ func (c Condition) Text() string {
 	return fmt.Sprintf("%s (%s)", c.Key, concluded)
 }
 
+// AssociatedUnit is the vulnerabilities a condition lists that are in one
+// unit: the unit as every view names it, how many there are, and those a
+// view lists. A kernel installed and not running is counted and none of its
+// vulnerabilities is listed, as the text of a match states one.
+type AssociatedUnit struct {
+	Unit   string
+	Count  int
+	Listed []Associated
+}
+
+// ByUnit is listed, the vulnerabilities a condition lists, by the unit each
+// is in, in their order.
+func ByUnit(listed []Associated) []AssociatedUnit {
+	var units []AssociatedUnit
+	for len(listed) > 0 {
+		unit := AssociatedUnit{Unit: listed[0].Unit()}
+		unit.Count = slices.IndexFunc(listed, func(a Associated) bool { return a.Unit() != unit.Unit })
+		if unit.Count < 0 {
+			unit.Count = len(listed)
+		}
+		if listed[0].Kernel != kernelNotRunning {
+			unit.Listed = listed[:unit.Count]
+		}
+		units = append(units, unit)
+		listed = listed[unit.Count:]
+	}
+	return units
+}
+
+// Text is the unit with how many of a condition's vulnerabilities are in it,
+// as every view heads them.
+func (u AssociatedUnit) Text() string {
+	return fmt.Sprintf("%s: %d", u.Unit, u.Count)
+}
+
+// AssociatedHeading heads the vulnerabilities a condition lists in every
+// view.
+const AssociatedHeading = "Vulnerabilities in what it rests on"
+
 // WriteAssociated writes listed, the vulnerabilities a condition lists, under
 // indent in a text report: how many there are, then each unit with how many
 // are in it and each of them on a line with what its sources state of a
-// mitigation or a workaround beneath. A kernel installed and not running is
-// counted and its vulnerabilities are not listed, as the text of a match
-// states one. It writes nothing for a condition that lists none.
+// mitigation or a workaround beneath. It writes nothing for a condition that
+// lists none.
 func WriteAssociated(ew *render.ErrWriter, indent string, listed []Associated) {
 	if len(listed) == 0 {
 		return
 	}
-	ew.Printf("%sVulnerabilities in what it rests on (%d):\n", indent, len(listed))
-	for len(listed) > 0 {
-		unit := listed[0].Unit()
-		in := slices.IndexFunc(listed, func(a Associated) bool { return a.Unit() != unit })
-		if in < 0 {
-			in = len(listed)
-		}
-		ew.Printf("%s  %s\n", indent, render.HostText(fmt.Sprintf("%s: %d", unit, in)))
-		for _, a := range listed[:in] {
-			if a.Kernel == kernelNotRunning {
-				break
-			}
+	ew.Printf("%s%s (%d):\n", indent, AssociatedHeading, len(listed))
+	for _, unit := range ByUnit(listed) {
+		ew.Printf("%s  %s\n", indent, render.HostText(unit.Text()))
+		for _, a := range unit.Listed {
 			ew.Printf("%s    %s\n", indent, render.HostText(a.Text()))
 			for _, line := range a.Stated() {
 				ew.Printf("%s      %s\n", indent, render.HostText(line))
 			}
 		}
-		listed = listed[in:]
 	}
 }
 

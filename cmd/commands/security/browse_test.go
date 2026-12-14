@@ -121,7 +121,7 @@ func TestFindingRecordCarriesWeaknessAndCVSS(t *testing.T) {
 				}},
 			CVSS: &finding.CVSSScore{Version: "4.0", Vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N", Score: 8.4, Severity: "HIGH",
 				Source: "registry", Nomenclature: "CVSS-B", Basis: "baseline for the condition, not measured on this host"}}}
-	item := conditionRecord(cond)
+	item := conditionRecord(cond, false)
 	weakness := field(item, "weakness")
 	for _, want := range []string{"CWE-732 Incorrect Permission Assignment", "Allowed-with-Review",
 		"\nCWE-284 Improper Access Control (Pillar)\n> CWE-285 Improper Authorization (Class)\n> CWE-732 Incorrect Permission Assignment for Critical Resource",
@@ -141,7 +141,7 @@ func TestFindingRecordCarriesWeaknessAndCVSS(t *testing.T) {
 		t.Errorf("a finding whose class has no count shows %q", got)
 	}
 	cond.Finding.KnownExploitedInClass = 3
-	if got := field(conditionRecord(cond), "known exploited in its class"); got != audit.ClassExploitedText(*cond.Finding) || !strings.Contains(got, "3 vulnerabilities known to be exploited are of CWE-732") {
+	if got := field(conditionRecord(cond, false), "known exploited in its class"); got != audit.ClassExploitedText(*cond.Finding) || !strings.Contains(got, "3 vulnerabilities known to be exploited are of CWE-732") {
 		t.Errorf("a finding whose class counts 3 shows %q", got)
 	}
 	cond.Finding.KnownExploitedInClass = 0
@@ -153,7 +153,7 @@ func TestFindingRecordCarriesWeaknessAndCVSS(t *testing.T) {
 			Because: "only root can reach the file", Carried: 2, Subjects: 2}},
 	}
 	cond.Finding.Severity = "MEDIUM"
-	item = conditionRecord(cond)
+	item = conditionRecord(cond, false)
 	for _, want := range []string{"6.9 MEDIUM  CVSS-BE v4.0", "MPR:H from reach root-only on 2 of 2 subjects: only root can reach the file"} {
 		if host := field(item, "CVSS on this host"); !strings.Contains(host, want) {
 			t.Errorf("host score %q lacks %q", host, want)
@@ -167,7 +167,7 @@ func TestFindingRecordCarriesWeaknessAndCVSS(t *testing.T) {
 
 	cond.Finding.Weakness = nil
 	cond.Finding.NoWeakness = "No entry describes this."
-	if got := field(conditionRecord(cond), "weakness"); got != "none\nNo entry describes this." {
+	if got := field(conditionRecord(cond, false), "weakness"); got != "none\nNo entry describes this." {
 		t.Errorf("a finding with no weakness shows %q", got)
 	}
 }
@@ -293,8 +293,8 @@ func TestVulnerabilityKeyNamesOneRecord(t *testing.T) {
 	unit := vulnmatch.PackageMatches{Package: "openssl", Installed: "3.0.2-1"}
 	named, version, system := unit, unit, unit
 	named.Package, version.Installed, system.System = "bash", "3.0.2-2", true
-	keys := []string{vulnerabilityKey(unit, "CVE-2026-1"), vulnerabilityKey(unit, "CVE-2026-2"), vulnerabilityKey(named, "CVE-2026-1"),
-		vulnerabilityKey(version, "CVE-2026-1"), vulnerabilityKey(system, "CVE-2026-1")}
+	keys := []string{vulnerabilityKey("CVE-2026-1", unit.Package, unit.Installed, unit.System), vulnerabilityKey("CVE-2026-2", unit.Package, unit.Installed, unit.System), vulnerabilityKey("CVE-2026-1", named.Package, named.Installed, named.System),
+		vulnerabilityKey("CVE-2026-1", version.Package, version.Installed, version.System), vulnerabilityKey("CVE-2026-1", system.Package, system.Installed, system.System)}
 	slices.Sort(keys)
 	if len(slices.Compact(keys)) != 5 {
 		t.Errorf("the keys are %q", keys)
@@ -673,7 +673,7 @@ func TestFindingRecordCarriesRestsOn(t *testing.T) {
 	item := conditionRecord(audit.ConditionView{Key: "firewall.ufw_inactive", Result: finding.ResultPass, RestsOn: []finding.RestsOn{
 		{Kind: finding.RestPackage, Name: "ufw", Manager: "dpkg", File: "/usr/sbin/ufw"},
 		{Kind: finding.RestComponent, Name: "netfilter", Title: "The Linux kernel's packet filter"},
-	}})
+	}}, false)
 	want := "package ufw (dpkg), which installs /usr/sbin/ufw\ncomponent netfilter: The Linux kernel's packet filter"
 	if got := field(item, "rests on"); got != want {
 		t.Errorf("rests on %q, want %q", got, want)
@@ -704,7 +704,7 @@ func rulesView() *audit.View {
 // it, and holds the evidence as lines of their own. A check with no
 // conditions is listed too.
 func TestFindingsTab(t *testing.T) {
-	tab, ok := findingsTab(rulesView())
+	tab, ok := findingsTab(rulesView(), false)
 	if !ok || tab.ID != tui.TabFindings || tab.Noun != "rules" || len(tab.Records) != 4 {
 		t.Fatalf("the tab is %+v, %v", tab, ok)
 	}
@@ -746,7 +746,7 @@ func TestFindingsTab(t *testing.T) {
 
 	shared := finding.Mitigation{ID: "M1026", Name: "Privileged Account Management"}
 	twice := conditionRecord(audit.ConditionView{Key: "users.two", Result: finding.ResultFail, Finding: &audit.FindingView{Title: "Two techniques", Severity: "low",
-		Attack: []finding.Technique{{ID: "T1078", Mitigations: []finding.Mitigation{shared}}, {ID: "T1098", Mitigations: []finding.Mitigation{shared}}}}})
+		Attack: []finding.Technique{{ID: "T1078", Mitigations: []finding.Mitigation{shared}}, {ID: "T1098", Mitigations: []finding.Mitigation{shared}}}}}, false)
 	if got := strings.Count(field(twice, "mitigations"), shared.ID); got != 1 {
 		t.Errorf("a mitigation two techniques name is listed %d times:\n%s", got, field(twice, "mitigations"))
 	}
@@ -759,13 +759,13 @@ func TestFindingsTab(t *testing.T) {
 // audit has the tab with why.
 func TestFindingsTabFilters(t *testing.T) {
 	view := rulesView()
-	tab, ok := findingsTab(view)
+	tab, ok := findingsTab(view, false)
 	if !ok || len(tab.Records) != 4 {
 		t.Fatalf("the tab is %+v, %v", tab, ok)
 	}
 	found, passed, errored, skipped := tab.Records[0], tab.Records[1], tab.Records[2], tab.Records[3]
 
-	unknown := conditionRecord(audit.ConditionView{Key: "users.unanswered", Result: finding.ResultUnknown})
+	unknown := conditionRecord(audit.ConditionView{Key: "users.unanswered", Result: finding.ResultUnknown}, false)
 	for name, c := range map[string]struct {
 		record tui.Record
 		want   [][]string
@@ -792,7 +792,7 @@ func TestFindingsTabFilters(t *testing.T) {
 		t.Errorf("the report is refused: %v", err)
 	}
 
-	if _, ok := findingsTab(&audit.View{}); ok {
+	if _, ok := findingsTab(&audit.View{}, false); ok {
 		t.Error("an audit that evaluated nothing has a Findings tab")
 	}
 	if tabs := BrowserReport(BrowserSource{}).Tabs; tabs[0].ID != tui.TabFindings || len(tabs[0].Records) != 0 || !strings.Contains(tabs[0].Note, "audit") {

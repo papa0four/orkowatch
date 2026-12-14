@@ -11,6 +11,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/tone"
 	"github.com/papa0four/orkowatch/internal/tui"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
 const (
@@ -39,16 +40,24 @@ const (
 	evidenceField = "evidence"
 )
 
+// associatedField labels the vulnerabilities a rule lists, as the text
+// report heads them.
+var associatedField = strings.ToLower(vulnmatch.AssociatedHeading)
+
 // rule is one evaluated rule as the Findings tab shows it, whichever of a
 // condition or a check with none it came from: its check's short name, its
-// key, its result and reason, and, for a finding, its severity and title.
+// key, its result and reason, for a finding, its severity and title, and how
+// many vulnerabilities it lists in what it rests on with the worst severity
+// among them.
 type rule struct {
-	check    string
-	key      string
-	result   finding.Result
-	reason   string
-	severity string
-	title    string
+	check           string
+	key             string
+	result          finding.Result
+	reason          string
+	severity        string
+	title           string
+	vulnerabilities int
+	worst           vulnmatch.Severity
 }
 
 // isFinding reports whether the rule failed with a finding to show for it.
@@ -57,12 +66,13 @@ func (r rule) isFinding() bool {
 }
 
 // needsAttention reports whether the operator has something to act on or to
-// know: a finding, or a rule that could not be evaluated. A rule that errored
-// says nothing about the host either way, so a view limited to findings would
-// hide that a check, say one that needs elevated privileges, never got an
-// answer.
+// know: a finding, a rule that could not be evaluated, or a rule that lists
+// vulnerabilities in what it rests on, whatever it concluded. A rule that
+// errored says nothing about the host either way, so a view limited to
+// findings would hide that a check, say one that needs elevated privileges,
+// never got an answer.
 func (r rule) needsAttention() bool {
-	return r.isFinding() || r.result == finding.ResultError || r.result == finding.ResultUnknown
+	return r.isFinding() || r.result == finding.ResultError || r.result == finding.ResultUnknown || r.vulnerabilities > 0
 }
 
 // word is what a row and a detail's heading state of the rule in one word,
@@ -78,9 +88,10 @@ func (r rule) word() (string, tone.Tone) {
 // detail's and keyed by key, empty for a rule no reference leads to. Its row
 // is the report's mark, the word padded to its column in its tone, and the
 // finding's title or the rule's key with its check and, for a rule that is no
-// finding, its reason. It falls under its severity when it is a finding,
-// under its check, and under every rule, and under what needs attention when
-// it does.
+// finding, its reason, ending with how many vulnerabilities it lists in the
+// tone of the worst. It falls under its severity when it is a finding, under
+// its check, and under every rule, and under what needs attention when it
+// does.
 func (r rule) record(key string, fields []tui.SummaryLine) tui.Record {
 	word, toned := r.word()
 	mark, rest := finding.ResultMark(r.result), r.key+"  ("+r.check+")"
@@ -97,9 +108,13 @@ func (r rule) record(key string, fields []tui.SummaryLine) tui.Record {
 	if r.needsAttention() {
 		show = append(show, showAttention)
 	}
+	row := tui.Line{{Text: mark + " "}, {Text: fmt.Sprintf("%-*s", resultColumn, strings.ToLower(word)), Tone: toned}, {Text: rest}}
+	if r.vulnerabilities > 0 {
+		row = append(row, tui.Span{Text: "  "}, tui.Span{Text: render.Count(r.vulnerabilities, "vulnerability", "vulnerabilities"), Tone: tone.ForSeverity(r.worst.Level)})
+	}
 	return tui.Record{
 		Title:   r.title,
-		Row:     tui.Line{{Text: mark + " "}, {Text: fmt.Sprintf("%-*s", resultColumn, strings.ToLower(word)), Tone: toned}, {Text: rest}},
+		Row:     row,
 		Heading: tui.Line{{Text: strings.ToUpper(word), Tone: toned}, {Text: "  " + r.check + "  " + r.key}},
 		Fields:  fields,
 		Filters: [][]string{severity, {r.check}, show},
@@ -109,9 +124,11 @@ func (r rule) record(key string, fields []tui.SummaryLine) tui.Record {
 
 // findingsTab lists every rule the audit evaluated, a check with no
 // conditions among them, narrowed by severity, by check, and to what needs
-// attention until the switch shows every rule. It reports false for an audit
-// that evaluated nothing, which has no tab to be empty.
-func findingsTab(view *audit.View) (tui.Tab, bool) {
+// attention until the switch shows every rule. Each vulnerability a rule
+// lists leads to its record of the Vulnerabilities tab when matched says the
+// report holds one. It reports false for an audit that evaluated nothing,
+// which has no tab to be empty.
+func findingsTab(view *audit.View, matched bool) (tui.Tab, bool) {
 	severity := tui.Filter{Name: severityFilter, Options: []string{tui.All}, Tones: map[string]tone.Tone{}}
 	levels := finding.Severities()
 	for i := len(levels) - 1; i >= 0; i-- {
@@ -134,7 +151,7 @@ func findingsTab(view *audit.View) (tui.Tab, bool) {
 			add(checkRecord(result))
 		}
 		for _, condition := range result.Conditions {
-			add(conditionRecord(condition))
+			add(conditionRecord(condition, matched))
 		}
 	}
 	if len(records) == 0 {
@@ -181,10 +198,19 @@ func checkRecord(check audit.CheckView) tui.Record {
 // has room for. Its detail states what the rule found, then, for a finding,
 // what raised it, its weakness and scores, the registry's text, the ATT&CK
 // techniques it makes available with their mitigations, what its control
-// rests on, and its evidence, each piece already one line.
-func conditionRecord(condition audit.ConditionView) tui.Record {
+// rests on, and its evidence, each piece already one line, and then the
+// vulnerabilities in what it rests on: references to their records of the
+// Vulnerabilities tab when matched says the report holds one, and a field
+// that states them otherwise.
+func conditionRecord(condition audit.ConditionView, matched bool) tui.Record {
 	check, _, _ := strings.Cut(condition.Key, ".")
-	r := rule{check: safeLines(check), key: safeLines(condition.Key), result: condition.Result, reason: safeLines(condition.Reason)}
+	r := rule{check: safeLines(check), key: safeLines(condition.Key), result: condition.Result, reason: safeLines(condition.Reason),
+		vulnerabilities: len(condition.Vulnerabilities), worst: vulnmatch.Severity{Level: vulnmatch.LevelNone}}
+	for _, a := range condition.Vulnerabilities {
+		if a.Severity.Worse(r.worst) {
+			r.worst = a.Severity
+		}
+	}
 
 	var restsOn, evidence []string
 	for _, on := range condition.RestsOn {
@@ -229,7 +255,48 @@ func conditionRecord(condition audit.ConditionView) tui.Record {
 	if len(evidence) > 0 {
 		fields = append(fields, tui.SummaryLine{Label: evidenceField, Lines: evidence})
 	}
-	return r.record(r.key, fields)
+	units := vulnmatch.ByUnit(condition.Vulnerabilities)
+	if !matched {
+		if lines := associatedLines(units); len(lines) > 0 {
+			fields = append(fields, tui.SummaryLine{Label: associatedField, Lines: lines})
+		}
+		return r.record(r.key, fields)
+	}
+	record := r.record(r.key, fields)
+	record.References = associatedReferences(units)
+	return record
+}
+
+// associatedReferences are the vulnerabilities a rule lists, a group for
+// each unit, each a reference to its record of the Vulnerabilities tab,
+// which states the rest of it.
+func associatedReferences(units []vulnmatch.AssociatedUnit) []tui.ReferenceGroup {
+	var groups []tui.ReferenceGroup
+	for _, unit := range units {
+		group := tui.ReferenceGroup{Label: safeLines(associatedField + ", " + unit.Text())}
+		for _, a := range unit.Listed {
+			group.References = append(group.References, tui.Reference{Text: safeLines(a.Text()), Tab: tui.TabVulnerabilities, Key: vulnerabilityKey(a.ID, a.Package, a.Installed, a.System)})
+		}
+		groups = append(groups, group)
+	}
+	return groups
+}
+
+// associatedLines are the vulnerabilities a rule lists as a report with no
+// Vulnerabilities tab states them: each unit, and under it each
+// vulnerability with what its sources state of a mitigation or a workaround.
+func associatedLines(units []vulnmatch.AssociatedUnit) []string {
+	var lines []string
+	for _, unit := range units {
+		lines = append(lines, safeLines(unit.Text()))
+		for _, a := range unit.Listed {
+			lines = append(lines, safeLines("  "+a.Text()))
+			for _, stated := range a.Stated() {
+				lines = append(lines, safeLines("    "+stated))
+			}
+		}
+	}
+	return lines
 }
 
 // attackText are the ATT&CK techniques a finding makes available as a detail
