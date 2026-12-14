@@ -22,6 +22,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/association"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -76,17 +77,23 @@ type (
 		// own.
 		installed matching.Inventory
 		matching  matching.Matching
+
+		// refresh is the results browser's refresh for this host, held
+		// here so a test gives its own.
+		refresh func() refresh.Browser
 	}
 
 	// auditReport adapts a finished audit result to delivery.Report. It pairs the
 	// result with the command whose min-severity governs its projection, with
-	// what the run installed from the operator's store, and with the match of
-	// the host its conditions are associated with.
+	// what the run installed from the operator's store, with the match of
+	// the host its conditions are associated with, and with the refresh its
+	// browser offers, nil when it offers none.
 	auditReport struct {
 		c        *auditCmd
 		result   *audit.Result
 		operator *dataset.Operator
 		matched  hostMatch
+		refresh  tui.Refresher
 	}
 
 	// hostMatch is the match of the host an audit command's run made: the
@@ -191,7 +198,7 @@ func NewCmd() *cobra.Command {
 
 // newAuditCmd returns the audit command with the state its flags write into.
 func newAuditCmd() (*auditCmd, *cobra.Command) {
-	c := &auditCmd{matching: matching.ForHost()}
+	c := &auditCmd{matching: matching.ForHost(), refresh: refresh.OnHost}
 
 	cmd := &cobra.Command{
 		Use:     "audit",
@@ -467,7 +474,7 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 		return fmt.Errorf("audit failed: %w", runErr)
 	}
 
-	if err := c.outputResults(result, data.Operator(), matched, mask); err != nil {
+	if err := c.outputResults(result, data, matched, mask); err != nil {
 		return err
 	}
 
@@ -496,8 +503,7 @@ func (c *auditCmd) reads(host *osfingerprint.OSInfo) []dataset.Dataset {
 // packages against what data holds, ahead of the checks, whose conditions are
 // then associated with what it found, and tells the display how it ended. The
 // host it gives is the one the audit is of, nil when it could not be
-// identified, which the audit then says itself. An inventory that could not
-// be read leaves the system matched alone, with why.
+// identified, which the audit then says itself.
 func (c *auditCmd) matchHost(ctx context.Context, data *held.Run, reporter tui.Reporter) (*osfingerprint.OSInfo, hostMatch) {
 	reporter.Start(matching.Name)
 	host, err := c.installed.System(ctx)
@@ -506,6 +512,16 @@ func (c *auditCmd) matchHost(ctx context.Context, data *held.Run, reporter tui.R
 		reporter.Finish(matching.Name, tui.Outcome{Result: finding.ResultError, Reason: reason})
 		return nil, hostMatch{view: matching.NotDone("", reason)}
 	}
+	matched := c.match(ctx, data, host)
+	reporter.Finish(matching.Name, tui.Outcome{Result: finding.ResultInformational, Reason: matched.view.Summary()})
+	return host, matched
+}
+
+// match is the match of host's system and the packages of the run's
+// inventory, which is read once however often it is matched, against what
+// data holds. An inventory that could not be read leaves the system matched
+// alone, with why.
+func (c *auditCmd) match(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) hostMatch {
 	what := matching.Judged{System: host}
 	var matched hostMatch
 	if packages, err := c.installed.Software(ctx); err != nil {
@@ -514,8 +530,7 @@ func (c *auditCmd) matchHost(ctx context.Context, data *held.Run, reporter tui.R
 		what.Packages, what.Inventoried = packages, true
 	}
 	matched.view = c.matching.Run(ctx, data, what)
-	reporter.Finish(matching.Name, tui.Outcome{Result: finding.ResultInformational, Reason: matched.view.Summary()})
-	return host, matched
+	return matched
 }
 
 // AuditReads is what the audit reads: the catalog, whose counts of
@@ -562,12 +577,56 @@ func (c *auditCmd) progressOptions(mask selection.CheckMask) tui.Options {
 	return opts
 }
 
-func (c *auditCmd) outputResults(result *audit.Result, operator *dataset.Operator, matched hostMatch, mask selection.CheckMask) error {
+// outputResults delivers the report of a run that read its datasets through
+// data, with the refresh its browser offers.
+func (c *auditCmd) outputResults(result *audit.Result, data *held.Run, matched hostMatch, mask selection.CheckMask) error {
 	if result == nil || len(result.Results) == 0 {
 		return errors.New("audit produced no results")
 	}
 
-	return c.out.Deliver(auditReport{c: c, result: result, operator: operator, matched: matched}, mask)
+	return c.out.Deliver(c.report(result, data, matched), mask)
+}
+
+// report is the report of a run that read its datasets through data and
+// matched the host as matched, with the refresh its browser offers.
+func (c *auditCmd) report(result *audit.Result, data *held.Run, matched hostMatch) auditReport {
+	r := auditReport{c: c, result: result, operator: data.Operator(), matched: matched}
+	r.refresh = r.refreshFor(data)
+	return r
+}
+
+// refreshFor is the refresh the browser of the report offers, for the host
+// the audit is of, or nil when its run's match was made against no dataset,
+// as on a host no dataset covers or one that could not be identified. data
+// is the run's own, which says what an elevated run is to do instead.
+func (r auditReport) refreshFor(data *held.Run) tui.Refresher {
+	if r.result.HostInfo == nil || r.matched.view == nil || r.matched.view.ID == "" {
+		return nil
+	}
+	offered := r.c.refresh()
+	offered.Run, offered.Rematch = data, r.rematch
+	offered.Host = func() (*osfingerprint.OSInfo, error) { return r.result.HostInfo, nil }
+	return &offered
+}
+
+// rematch is the run's report with the inventory the run read matched again
+// against what data reads, the support of the host's release stated again,
+// the counts of known-exploited vulnerabilities recounted from the catalog,
+// and the audit associated with the new match. No check runs again, and the
+// run's report is copied, not changed: every r matches it again whole.
+func (r auditReport) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
+	next := r
+	result, system := *r.result, *r.result.HostInfo
+	system.Support = data.Support(ctx, &system)
+	result.HostInfo = &system
+	result.MarkExploited(data.Exploited(ctx, host))
+	next.result = &result
+	next.matched = next.c.match(ctx, data, result.HostInfo)
+	payload, err := next.c.out.Payload(next)
+	if err != nil {
+		return tui.Report{}, err
+	}
+	return next.Browse(string(payload)), nil
 }
 
 // view is the severity-filtered audit projection with what the run installed
@@ -590,7 +649,9 @@ func (r auditReport) View() any { return r.view() }
 // Browse returns what the results browser shows for the audit, from the same
 // projection View returns.
 func (r auditReport) Browse(text string) tui.Report {
-	return BrowserReport(AuditSource("owatch audit", r.view(), text))
+	report := BrowserReport(AuditSource("owatch audit", r.view(), text))
+	report.Refresh = r.refresh
+	return report
 }
 
 // WriteText renders the audit as human-readable text from the same
