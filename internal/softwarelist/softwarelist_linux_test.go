@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -402,6 +403,256 @@ func TestOwnersByTheUnmergedPath(t *testing.T) {
 		t.Errorf("%s has no owner", su)
 	}
 }
+
+// What snap 2.78 printed on Ubuntu 22.04 with no environment: where it
+// mounts its snaps, and every revision installed, a line added for a snap
+// installed from a file, which has no version, channel, or publisher that a
+// broken one states, one for a starred publisher with a note of two words
+// after disabled, and one whose only note holds that word inside another.
+const (
+	snapPaths = "SNAPD_MOUNT=/snap\nSNAPD_BIN=/snap/bin\nSNAPD_LIBEXEC=/usr/lib/snapd\n"
+	snapList  = `Name                      Version          Rev    Tracking         Publisher    Notes
+bare                      1.0              5      latest/stable    canonical**  base
+core22                    20261022         3129   latest/stable    canonical**  base,disabled
+core22                    20261106         3177   latest/stable    canonical**  base
+gtk-common-themes         0.1-81-g442e511  1535   latest/stable/…  canonical**  -
+local                     -                x1     -                -            broken
+starred                   2                7      latest/edge      someone*     disabled,not okay,held
+typed                     3                8      latest/stable    someone      notdisabled
+`
+)
+
+// Every revision snap lists is an entry of the snap, mounted under the
+// directory snap states, the one whose notes say disabled marked so, with
+// its publisher's name without the mark of a verified or starred one; a
+// column that holds nothing states nothing.
+func TestParseSnaps(t *testing.T) {
+	entries, err := parseSnaps(snapPaths, snapList)
+	want := []SoftwareEntry{
+		{Name: "bare", Version: "1.0", Manager: ManagerSnap, Revision: "5", Publisher: "canonical", Path: "/snap/bare/5"},
+		{Name: "core22", Version: "20261022", Manager: ManagerSnap, Revision: "3129", Disabled: true, Publisher: "canonical", Path: "/snap/core22/3129"},
+		{Name: "core22", Version: "20261106", Manager: ManagerSnap, Revision: "3177", Publisher: "canonical", Path: "/snap/core22/3177"},
+		{Name: "gtk-common-themes", Version: "0.1-81-g442e511", Manager: ManagerSnap, Revision: "1535", Publisher: "canonical", Path: "/snap/gtk-common-themes/1535"},
+		{Name: "local", Manager: ManagerSnap, Revision: "x1", Path: "/snap/local/x1"},
+		{Name: "starred", Version: "2", Manager: ManagerSnap, Revision: "7", Disabled: true, Publisher: "someone", Path: "/snap/starred/7"},
+		{Name: "typed", Version: "3", Manager: ManagerSnap, Revision: "8", Publisher: "someone", Path: "/snap/typed/8"},
+	}
+	if err != nil || !slices.EqualFunc(entries, want, SoftwareEntry.Equal) {
+		t.Errorf("gave %+v, %v; want %+v", entries, err, want)
+	}
+	if entries, err := parseSnaps("SNAPD_MOUNT=/var/lib/snapd/snap\n", ""); entries != nil || err != nil {
+		t.Errorf("a host with no snaps gave %+v, %v; want none and no error", entries, err)
+	}
+}
+
+// What is not a list of snaps under a mount is refused, each for its own
+// reason.
+func TestParseSnapsRefuses(t *testing.T) {
+	header := "Name  Version  Rev  Tracking  Publisher  Notes\n"
+	for name, c := range map[string]struct{ paths, listed, want string }{
+		"a mount it could not tell": {"SNAPD_MOUNT=mount-dir-is-unset\n", snapList, `"mount-dir-is-unset", which is no absolute path`},
+		"no mount stated":           {"SNAPD_BIN=/snap/bin\n", snapList, `"", which is no absolute path`},
+		"other columns":             {snapPaths, "Name  Version  Rev  Publisher  Notes\ncore22  1  2  canonical**  -\n", `begins "Name  Version  Rev  Publisher  Notes", not with the columns`},
+		"no columns named":          {snapPaths, "core22  1  2  latest/stable  canonical**  base\n", `begins "core22  1  2  latest/stable  canonical**  base", not with the columns`},
+		"a line short of a column":  {snapPaths, header + "core22  1  2  latest/stable  canonical**\n", `unexpected line "core22  1  2  latest/stable  canonical**"`},
+		"an empty line":             {snapPaths, header + "\ncore22  1  2  latest/stable  canonical**  -\n", `unexpected line ""`},
+		"a name that is a path":     {snapPaths, header + "../etc  1  2  -  -  -\n", `revision "2" of "../etc" is not named as a directory is`},
+		"a name of one dot":         {snapPaths, header + ".  1  2  -  -  -\n", `revision "2" of "." is not named as a directory is`},
+		"a revision that is a path": {snapPaths, header + "core22  1  1/2  -  -  -\n", `revision "1/2" of "core22" is not named as a directory is`},
+		"a revision of two dots":    {snapPaths, header + "core22  1  ..  -  -  -\n", `revision ".." of "core22" is not named as a directory is`},
+	} {
+		entries, err := parseSnaps(c.paths, c.listed)
+		if entries != nil || err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: gave %d entries and %v; want none and an error holding %q", name, len(entries), err, c.want)
+		}
+	}
+}
+
+// A host with no socket of snapd's has no snapd, whether or not it has the
+// snap program, which is no failure.
+func TestSnapsAtNoSocket(t *testing.T) {
+	if entries, present, err := snapsAt(context.Background(), filepath.Join(t.TempDir(), "absent")); entries != nil || present || err != nil {
+		t.Errorf("gave %+v, %t, %v; want nothing, absent, and no error", entries, present, err)
+	}
+}
+
+// snapsHere is the snaps of this host, which a test of them needs some of.
+func snapsHere(t *testing.T) []SoftwareEntry {
+	t.Helper()
+	entries, present, err := readSnaps(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !present || len(entries) == 0 {
+		t.Skip("this host has no snaps")
+	}
+	return entries
+}
+
+// On a host with snaps, each one listed is mounted where its entry says,
+// holding the snap's own statement of itself, and one revision of each name
+// is in use.
+func TestSnapsOfThisHost(t *testing.T) {
+	inUse := map[string]int{}
+	for _, e := range snapsHere(t) {
+		if _, err := os.Stat(filepath.Join(e.Path, "meta", "snap.yaml")); err != nil {
+			t.Errorf("%s revision %s: %v", e.Name, e.Revision, err)
+		}
+		if !e.Disabled {
+			inUse[e.Name]++
+		}
+		if e.Manager != ManagerSnap || e.Revision == "" {
+			t.Errorf("an entry states %+v", e)
+		}
+	}
+	for name, n := range inUse {
+		if n != 1 {
+			t.Errorf("%d revisions of %s are in use, want 1", n, name)
+		}
+	}
+}
+
+// On a host with snaps, every revision mounted is an entry, in use or not,
+// and the inventory holds each entry.
+func TestEveryMountedRevisionIsListed(t *testing.T) {
+	entries := snapsHere(t)
+	mounted, err := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(entries[0].Path)), "*", "*", "meta", "snap.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range mounted {
+		at := filepath.Dir(filepath.Dir(statement))
+		if fi, err := os.Lstat(at); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if !slices.ContainsFunc(entries, func(e SoftwareEntry) bool { return e.Path == at }) {
+			t.Errorf("the revision mounted at %s is no entry", at)
+		}
+	}
+	inventory, err := GetInstalledSoftwareList(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !slices.ContainsFunc(inventory, e.Equal) {
+			t.Errorf("the inventory does not hold %s revision %s", e.Name, e.Revision)
+		}
+	}
+}
+
+// A file under a revision's mount is that revision's, and one that is not,
+// as a file under a mount whose name only begins as the revision's does, the
+// mount itself, and a file of no snap, is left for the other managers.
+func TestSnapOwners(t *testing.T) {
+	disabled := SoftwareEntry{Name: "core22", Manager: ManagerSnap, Revision: "3129", Disabled: true, Path: "/snap/core22/3129"}
+	inUse := SoftwareEntry{Name: "core22", Manager: ManagerSnap, Revision: "3177", Path: "/snap/core22/3177"}
+	files := []string{"/snap/core22/3177/usr/bin/sudo", "/usr/bin/sudo", "/snap/core22/3129/usr/bin/sudo", "/snap/core22/31770/usr/bin/sudo", "/snap/core22/3177"}
+	owners, rest := snapOwners([]SoftwareEntry{disabled, inUse}, files)
+	if want := []string{"/usr/bin/sudo", "/snap/core22/31770/usr/bin/sudo", "/snap/core22/3177"}; !slices.Equal(rest, want) {
+		t.Errorf("left for the other managers are %v, want %v", rest, want)
+	}
+	if len(owners) != 2 || !slices.EqualFunc(owners[files[0]], []SoftwareEntry{inUse}, SoftwareEntry.Equal) ||
+		!slices.EqualFunc(owners[files[2]], []SoftwareEntry{disabled}, SoftwareEntry.Equal) {
+		t.Errorf("the owners are %+v, want the revision in use for %s and the disabled one for %s", owners, files[0], files[2])
+	}
+	if owners, rest := snapOwners(nil, files); len(owners) != 0 || !slices.Equal(rest, files) {
+		t.Errorf("with no snaps, %d files have an owner and %v are left, want every file left", len(owners), rest)
+	}
+}
+
+// On a host with snaps, a snap's own statement of itself is that revision's,
+// asked for under its mount or by the link to the revision in use, and a
+// file of dpkg's still has its owner beside it.
+func TestOwnersOfASnapsFileOnThisHost(t *testing.T) {
+	entries := snapsHere(t)
+	at := slices.IndexFunc(entries, func(e SoftwareEntry) bool { return !e.Disabled })
+	if at < 0 {
+		t.Skip("no snap of this host is in use")
+	}
+	snap := entries[at]
+	asked := []string{filepath.Join(snap.Path, "meta", "snap.yaml"), filepath.Join(filepath.Dir(snap.Path), "current", "meta", "snap.yaml")}
+	dpkg, err := hostcmd.Find("dpkg-query")
+	if err == nil {
+		asked = append(asked, dpkg)
+	}
+	owners, err := Owners(context.Background(), asked...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range asked[:2] {
+		if !slices.EqualFunc(owners[path], []SoftwareEntry{snap}, SoftwareEntry.Equal) {
+			t.Errorf("%s is installed by %+v, want %+v", path, owners[path], snap)
+		}
+	}
+	if dpkg != "" && !slices.ContainsFunc(owners[dpkg], func(e SoftwareEntry) bool { return e.Name == "dpkg" }) {
+		t.Errorf("%s is installed by %+v, want dpkg among them", dpkg, owners[dpkg])
+	}
+}
+
+// Entries are listed by manager, name, architecture, version, and revision,
+// so two revisions of a snap that are of one version are in one order
+// whichever is read first.
+func TestListed(t *testing.T) {
+	older := SoftwareEntry{Name: "core22", Version: "20261106", Manager: ManagerSnap, Revision: "3176"}
+	newer := SoftwareEntry{Name: "core22", Version: "20261106", Manager: ManagerSnap, Revision: "3177"}
+	bash := SoftwareEntry{Name: "bash", Version: "5.1", Manager: ManagerDpkg, Architecture: "amd64"}
+	for _, read := range [][]SoftwareEntry{{older, newer, bash}, {newer, bash, older}} {
+		slices.SortFunc(read, listed)
+		if want := []SoftwareEntry{bash, older, newer}; !slices.EqualFunc(read, want, SoftwareEntry.Equal) {
+			t.Errorf("listed as %+v, want %+v", read, want)
+		}
+	}
+}
+
+// Arguments are asked in runs that each cost no more than the bound, in
+// order and none left out, an argument past the bound alone in its run.
+func TestBatches(t *testing.T) {
+	of := func(n int) string { return strings.Repeat("a", n-argOverhead) }
+	for name, c := range map[string]struct {
+		args []string
+		want []int
+	}{
+		"none":                 {nil, nil},
+		"all within the bound": {[]string{of(40), of(60)}, []int{2}},
+		"one more than fits":   {[]string{of(40), of(60), of(10)}, []int{2, 1}},
+		"some past the bound":  {[]string{of(101), of(10), of(101)}, []int{1, 1, 1}},
+		"a run after a run":    {[]string{of(60), of(60), of(30)}, []int{1, 2}},
+	} {
+		var got []int
+		var joined []string
+		for _, run := range batches(c.args, 100) {
+			got = append(got, len(run))
+			joined = append(joined, run...)
+		}
+		if !slices.Equal(got, c.want) || !slices.Equal(joined, c.args) {
+			t.Errorf("%s: runs of %v holding %d arguments, want %v holding %d", name, got, len(joined), c.want, len(c.args))
+		}
+	}
+}
+
+// On a host of dpkg, files that together are more than one command holds
+// are still answered: dpkg-query's own file has its owner among them.
+func TestDpkgOwnersOfMoreThanOneCommandHolds(t *testing.T) {
+	path, err := hostcmd.Find("dpkg-query")
+	if err != nil {
+		t.Skip("this host has no dpkg")
+	}
+	files := []string{path}
+	for size := 0; size < maxArguments; size += len(files[len(files)-1]) {
+		files = append(files, filepath.Join("/nonexistent", strings.Repeat("d", 200), strconv.Itoa(len(files))))
+	}
+	owners, err := dpkgOwners(context.Background(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owners) != 1 || len(owners[path]) == 0 {
+		t.Errorf("%d files of %d have an owner, and %s has %+v; want it alone, with one", len(owners), len(files), path, owners[path])
+	}
+}
+
+// maxArguments is more than Linux lets a command's arguments be: three
+// quarters of its 8 MiB of stack, as execve(2) states.
+const maxArguments = 6 << 20
 
 // A file under /usr that dpkg records by the path it had before /bin became
 // a link into /usr is asked for by that path too, where the path leads to

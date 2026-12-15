@@ -4,8 +4,10 @@ package softwarelist
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,6 +47,37 @@ func TestEntryWritesWhatItsManagerStates(t *testing.T) {
 	want := `{"name":"bash","version":"5.2.15-2+b13","manager":"dpkg","architecture":"amd64","source":"bash","source_version":"5.2.15-2"}`
 	if string(written) != want {
 		t.Errorf("wrote %s, want %s", written, want)
+	}
+}
+
+// A snap's revision writes its revision, that it is disabled, its publisher,
+// and where it is mounted, and the text list states the first two beside its
+// version; a package with neither is listed by its version alone.
+func TestSnapRevisionIsStated(t *testing.T) {
+	disabled := SoftwareEntry{Name: "core22", Version: "20261022", Manager: ManagerSnap, Revision: "3129", Disabled: true,
+		Publisher: "canonical", Path: "/snap/core22/3129"}
+	written, err := json.Marshal(disabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"name":"core22","version":"20261022","manager":"snap","publisher":"canonical","path":"/snap/core22/3129","revision":"3129","disabled":true}`
+	if string(written) != want {
+		t.Errorf("wrote %s, want %s", written, want)
+	}
+	active := disabled
+	active.Version, active.Revision, active.Disabled = "20261106", "3177", false
+	var text strings.Builder
+	if err := WriteText(&text, View([]SoftwareEntry{{Name: "bash", Version: "5.1-6ubuntu1.1", Manager: ManagerDpkg}, disabled, active})); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		fmt.Sprintf("%-60s %s\n", "bash", "5.1-6ubuntu1.1"),
+		fmt.Sprintf("%-60s %s\n", "core22", "20261022 (revision 3129), disabled"),
+		fmt.Sprintf("%-60s %s\n", "core22", "20261106 (revision 3177)"),
+	} {
+		if !strings.Contains(text.String(), line) {
+			t.Errorf("the list does not hold %q:\n%s", line, text.String())
+		}
 	}
 }
 

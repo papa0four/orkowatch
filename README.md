@@ -231,8 +231,12 @@ vendor's lifecycle page (`vendor_page`) follows the phases when any date is an e
 (`system_info.support`). On Debian and Ubuntu
 a kernel image's source is the kernel's source the image
 states it was built using, its `Built-Using` field, which is the name the records use,
-not the signing package dpkg names as its source. It reads dpkg, rpm, apk and pacman
-on Linux, every one the host has, and pkg on FreeBSD. A package dpkg has removed but
+not the signing package dpkg names as its source. It reads dpkg, rpm, apk, pacman, and snap
+on Linux, every one the host has, and pkg on FreeBSD. A snap is an entry for each revision
+snapd has installed, its manager `snap`, with its `revision`, the account that published
+it, and the `path` it is mounted at, and with `disabled` on a revision that is not the one
+in use: every revision stays mounted, its files there to be run. The snap program is asked,
+as each manager's is, on a host whose snapd answers it. A package dpkg has removed but
 still remembers, and the signing keys rpm keeps in its package database, are not
 software and are left out. On Windows and macOS an entry is an application's name and
 version, with what the host states of it beside them: on Windows the publisher and the
@@ -289,7 +293,9 @@ first dataset of a match is not held or cannot be used, the match is of the next
 dataset of another kind, on every system: the report names the one not read, and
 states the packages or applications it would have judged as not judged, with why
 (`packages_not_judged`). Datasets of one package manager, as Debian's records and
-Freexian's tracker, are read together or not at all.
+Freexian's tracker, are read together or not at all. The packages of a manager none
+of the host's datasets names, as a host's snaps, are stated as not judged in the same
+place: no vulnerability data names a snap.
 
 On Linux every kernel an installed package holds is a unit of the system: the package
 that holds the kernel's image, matched by the name and version the
@@ -1256,7 +1262,8 @@ failed, as `rests_on` in JSON and YAML and under "Rests on" in the text report a
 the browser. Each entry has a `kind`:
 
 - `package`: the package that installs a program the check judged, with the package
-  manager that names it (`manager`) and the program asked about (`file`).
+  manager that names it (`manager`) and the program asked about (`file`). A program
+  under a snap's mount is that snap's, its manager `snap`, the revision in its path.
 - `program`: a program the check judged that no package installs, by its path.
 - `component`: a part of the system no package of its own provides, such as the
   Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its
