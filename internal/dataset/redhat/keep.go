@@ -57,6 +57,14 @@ const (
 		"each statement is shown with the address of its original"
 )
 
+// bounds are the most an archive may expand to, the most files it may hold,
+// and the most one of them may hold.
+type bounds struct {
+	expanded int64
+	files    int
+	file     int64
+}
+
 // FetchMaxBytes is the most the archive may hold.
 func (Statements) FetchMaxBytes() int64 { return maxFetched }
 
@@ -169,7 +177,7 @@ func (Statements) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, w io.Wr
 		if got := hex.EncodeToString(sum.Sum(nil)); got != of.SHA256 {
 			return fmt.Errorf("the archive %s has the SHA-256 checksum %s, where Red Hat states %s", of.Archive, got, of.SHA256)
 		}
-		return keepArchive(archive(), of, w)
+		return keepArchive(archive(), of, w, bounds{expanded: maxArchive, files: maxFiles, file: maxFile})
 	}
 }
 
@@ -177,15 +185,15 @@ func (Statements) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, w io.Wr
 // zstd, states, under head: each CVE a file gives a statement of that can
 // be kept, in the order of the files. Whatever else the tar holds is passed
 // over, and nothing of it is written anywhere by its name. An archive that
-// expands past what one may, holds more files or a larger one than one may,
-// or names a CVE in two files is refused.
-func keepArchive(archive io.Reader, head header, w io.Writer) error {
+// expands past what most allows, holds more files or a larger one than it
+// allows, or names a CVE in two files is refused.
+func keepArchive(archive io.Reader, head header, w io.Writer, most bounds) error {
 	z, err := zstd.NewReader(archive, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxWindow(maxWindow))
 	if err != nil {
 		return err
 	}
 	defer z.Close()
-	expanded := dataset.Limited(z, maxArchive)
+	expanded := dataset.Limited(z, most.expanded)
 	files := tar.NewReader(expanded)
 	out, err := dataset.BeginKept(w, head)
 	if err != nil {
@@ -193,11 +201,12 @@ func keepArchive(archive io.Reader, head header, w io.Writer) error {
 	}
 	var n counts
 	named := map[string]bool{}
+	past := fmt.Errorf("the archive %s expands past %d bytes", head.Archive, most.expanded)
 	for {
 		file, err := files.Next()
 		switch {
 		case expanded.Past():
-			return fmt.Errorf("the archive %s expands past %d bytes", head.Archive, int64(maxArchive))
+			return past
 		case errors.Is(err, io.EOF):
 			if n.Records == 0 {
 				return fmt.Errorf("the archive %s states no mitigation of any CVE", head.Archive)
@@ -210,10 +219,10 @@ func keepArchive(archive io.Reader, head header, w io.Writer) error {
 			return fmt.Errorf("the archive %s: %w", head.Archive, err)
 		case file.Typeflag != tar.TypeReg || !strings.HasSuffix(file.Name, fileSuffix):
 			continue
-		case n.Files == maxFiles:
-			return fmt.Errorf("the archive %s holds more than %d files", head.Archive, maxFiles)
-		case file.Size > maxFile:
-			return fmt.Errorf("%s holds %d bytes, where a VEX file may hold %d", dataset.Printable(file.Name), file.Size, maxFile)
+		case n.Files == most.files:
+			return fmt.Errorf("the archive %s holds more than %d files", head.Archive, most.files)
+		case file.Size > most.file:
+			return fmt.Errorf("%s holds %d bytes, where a VEX file may hold %d", dataset.Printable(file.Name), file.Size, most.file)
 		}
 		n.Files++
 		err = readFile(files, func(v found) error {
@@ -230,7 +239,10 @@ func keepArchive(archive io.Reader, head header, w io.Writer) error {
 			n.Records++
 			return out.Add(kept{ID: v.cve, Statements: stated})
 		})
-		if err != nil {
+		switch {
+		case expanded.Past():
+			return past
+		case err != nil:
 			return fmt.Errorf("%s: %w", dataset.Printable(file.Name), err)
 		}
 	}

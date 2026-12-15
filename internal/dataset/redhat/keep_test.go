@@ -265,6 +265,33 @@ func TestKeepRefuses(t *testing.T) {
 	}
 }
 
+// An archive is kept within the bounds it is read under and refused past
+// each: the bytes it expands to, reached in a VEX file or in an entry that
+// is none, the files it holds, and the bytes one of them holds.
+func TestKeepArchiveWithinBounds(t *testing.T) {
+	archive := sound(t)
+	head := header{Format: keptFormat, Archive: newest, SHA256: sumOf(archive)}
+	within := bounds{expanded: 1 << 20, files: 6, file: 1 << 16}
+	if err := keepArchive(bytes.NewReader(archive), head, io.Discard, within); err != nil {
+		t.Fatalf("an archive within its bounds gave %v", err)
+	}
+	padded := archived(t, 0, file("README.txt", strings.Repeat("none ", 1<<10)), file("2026/cve-2026-1234.json", vex("CVE-2026-1234", remedy("workaround", "Unload the module.", "red_hat_enterprise_linux_9"))))
+	for name, tt := range map[string]struct {
+		archive []byte
+		most    bounds
+		what    string
+	}{
+		"more bytes expanded in a file":   {archive, bounds{expanded: 1 << 10, files: within.files, file: within.file}, "the archive " + newest + " expands past 1024 bytes"},
+		"more bytes expanded outside one": {padded, bounds{expanded: 1 << 10, files: within.files, file: within.file}, "the archive " + newest + " expands past 1024 bytes"},
+		"more files":                      {archive, bounds{expanded: within.expanded, files: 5, file: within.file}, "the archive " + newest + " holds more than 5 files"},
+		"a larger file":                   {archive, bounds{expanded: within.expanded, files: within.files, file: 1 << 10}, "where a VEX file may hold 1024"},
+	} {
+		if err := keepArchive(bytes.NewReader(tt.archive), head, io.Discard, tt.most); err == nil || !strings.Contains(err.Error(), tt.what) {
+			t.Errorf("%s gave %v, want it refused: %s", name, err, tt.what)
+		}
+	}
+}
+
 // The origin's listing names the checksum of the archive it names, and one
 // that names anything but an archive of Red Hat's, in Red Hat's directory,
 // is refused; the origin is the file that names the newest archive, read
