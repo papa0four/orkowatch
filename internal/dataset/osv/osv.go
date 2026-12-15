@@ -102,7 +102,7 @@ const (
 
 	// keptFormat is the version of the kept data this owatch writes and
 	// reads.
-	keptFormat = 4
+	keptFormat = 5
 )
 
 // The events a range may hold, as the OSV schema names them.
@@ -203,12 +203,13 @@ type Dump struct {
 
 	// details is what a record's details state of each CVE it names, for a
 	// distribution whose details are kept beside its records' titles: the
-	// Linux kernel's, each of one vulnerability, whole, and those of an
-	// advisory that fixes several by the items that name each. A
+	// Linux kernel's, each of one vulnerability, from after the opening that
+	// repeats title, and those of an advisory that fixes several by the
+	// items that name each. A
 	// distribution that sets none has no details kept beside a title, as
 	// openSUSE Tumbleweed, none of whose 7,790 kept records of 2026-12-14
 	// named a CVE in an item.
-	details func(details string, cves []string) map[string]string
+	details func(title, details string, cves []string) map[string]string
 }
 
 // Datasets returns the distributions whose OSV data owatch keeps, the Linux
@@ -236,7 +237,7 @@ func Datasets() []Dump {
 				}}},
 		{id: "osv-linux", directory: "Linux", kernel: true, manager: softwarelist.ManagerLinuxKernel, license: "CC-BY 4.0",
 			credit:   "Vulnerability data from OSV, https://osv.dev, as converted from the Linux kernel's own records in the CVE List",
-			fetchMax: linuxDump, keptMax: keptRelease, release: linuxKernel, details: whole},
+			fetchMax: linuxDump, keptMax: keptRelease, release: linuxKernel, details: afterTitle},
 		{id: "osv-opensuse-leap", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-leap", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: leap, binaries: true, untracked: suseUntracked, details: itemsNaming},
 		{id: "osv-opensuse-tumbleweed", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,

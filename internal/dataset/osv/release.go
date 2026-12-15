@@ -35,7 +35,7 @@ type release struct {
 	// details, when set, is what a record's details state of each of the
 	// CVEs it names, for a distribution whose details are kept beside its
 	// records' titles: every CVE they state something of, with that text.
-	details func(details string, cves []string) map[string]string
+	details func(title, details string, cves []string) map[string]string
 
 	// only, when set, is the one package of the release's records that is
 	// kept, and unit the unit of a host's system its records are given to

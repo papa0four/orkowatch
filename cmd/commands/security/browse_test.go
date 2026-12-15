@@ -170,6 +170,13 @@ func TestFindingRecordCarriesWeaknessAndCVSS(t *testing.T) {
 	if got := field(conditionRecord(cond, false), "weakness"); got != "none\nNo entry describes this." {
 		t.Errorf("a finding with no weakness shows %q", got)
 	}
+
+	cond.Finding.Attack = nil
+	cond.Finding.NoTechnique = "None describes this."
+	item = conditionRecord(cond, false)
+	if got := field(item, "MITRE ATT&CK, made available by this finding"); got != "none\nNone describes this." || field(item, "mitigations") != "" {
+		t.Errorf("a finding no technique applies to shows %q and the mitigations %q", got, field(item, "mitigations"))
+	}
 }
 
 // The summary says why the host was not identified and which rules the audit

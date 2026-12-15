@@ -42,6 +42,7 @@ firewall.ufw_inactive:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     Uncomplicated Firewall (UFW) is the default firewall management tool
     on Debian and Ubuntu systems. UFW is installed but reported as inactive,
@@ -62,6 +63,11 @@ firewall.ufw_inactive:
       benchmark: "CIS Ubuntu Linux 22.04 LTS Benchmark"
       version: "v1.0.0"
       id: "3.5.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -81,6 +87,7 @@ firewall.ufw_not_installed:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     Neither UFW nor any other recognized firewall manager (iptables,
     nftables, firewalld) was detected on this Debian-family system.
@@ -99,6 +106,11 @@ firewall.ufw_not_installed:
       benchmark: "CIS Ubuntu Linux 22.04 LTS Benchmark"
       version: "v1.0.0"
       id: "3.5.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST

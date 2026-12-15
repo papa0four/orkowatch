@@ -82,7 +82,10 @@ type (
 		// AttackTechniques lists the ATT&CK techniques an adversary can use
 		// because of the condition, each with what supports the link. Every
 		// identifier must be in the bundled dataset in data/attack.yaml.
+		// NoTechnique says why none applies. A definition that can fail
+		// states one of them.
 		AttackTechniques []AttackLink `yaml:"attack_techniques"`
+		NoTechnique      string       `yaml:"no_technique"`
 
 		// Records declares what the condition's evidence carries, and
 		// Environment the rules that derive Modified Base metrics from it.
@@ -312,6 +315,7 @@ func (d FindingDefinition) Finding() *finding.Finding {
 		CWE:         d.CWE,
 		Weakness:    d.weakness(),
 		NoWeakness:  strings.TrimSpace(d.NoWeakness),
+		NoTechnique: strings.TrimSpace(d.NoTechnique),
 		CVSS:        d.cvssScore(),
 		Categories:  d.ToCategories(),
 		Impact:      d.Impact,
@@ -323,7 +327,7 @@ func (d FindingDefinition) Finding() *finding.Finding {
 
 // ToTechniques returns the bundled ATT&CK technique for each link d lists, in
 // the order listed, each carrying the basis its link states. Every identifier has already passed
-// checkTechniques at registry load time, so a miss here would mean the data
+// validateTechniques at registry load time, so a miss here would mean the data
 // changed after loading, not that it was wrong.
 func (d FindingDefinition) ToTechniques() []finding.Technique {
 	if len(d.AttackTechniques) == 0 {
@@ -402,16 +406,13 @@ func mustLoad(name string, data []byte) map[FindingKey]FindingDefinition {
 // validated returns d with its defaults applied, or the reason it cannot be
 // used. A definition that can report fail names a weakness in the bundled CWE
 // dataset, because that identifier is the key a weakness class's count of
-// known-exploited CVEs is looked up by, or says in no_weakness why none fits;
-// one that cannot fail needs neither.
+// known-exploited CVEs is looked up by, or says in no_weakness why none fits,
+// and carries ATT&CK techniques or says in no_technique why none applies; one
+// that cannot fail needs none of them.
 func (d FindingDefinition) validated() (FindingDefinition, error) {
 	if err := d.validateReferences(); err != nil {
 		return d, err
 	}
-	if err := checkTechniques(d.AttackTechniques); err != nil {
-		return d, err
-	}
-
 	severity, ok := finding.NormalizeSeverity(d.Severity)
 	if !ok {
 		return d, fmt.Errorf("severity %q is not one of %s", d.Severity, finding.SeverityNames())
@@ -439,6 +440,9 @@ func (d FindingDefinition) validated() (FindingDefinition, error) {
 		return d, fmt.Errorf("result %q is not one a definition can declare", d.Result)
 	}
 
+	if err := d.validateTechniques(); err != nil {
+		return d, err
+	}
 	return d.validateWeakness()
 }
 

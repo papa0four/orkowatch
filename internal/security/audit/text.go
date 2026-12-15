@@ -178,6 +178,8 @@ func writeFinding(ew *render.ErrWriter, condition ConditionView) error {
 				ew.Printf("      Mitigations: %s\n", MitigationsText(technique.Mitigations))
 			}
 		}
+	} else if def.NoTechnique != "" {
+		ew.Printf("  MITRE ATT&CK: none. %s\n", def.NoTechnique)
 	}
 	writeRestsOn(ew, "  ", condition.RestsOn)
 	vulnmatch.WriteAssociated(ew, "  ", condition.Vulnerabilities)

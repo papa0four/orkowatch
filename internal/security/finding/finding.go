@@ -142,6 +142,7 @@ type (
 		CWE         CWE
 		Weakness    *Weakness
 		NoWeakness  string
+		NoTechnique string
 		CVSS        *CVSSScore
 		Host        *HostScore
 		Categories  []string

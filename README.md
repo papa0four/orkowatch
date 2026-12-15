@@ -741,9 +741,13 @@ Defense's published mapping of NIST SP 800-53 to ATT&CK links a control the find
 cites to the technique, the technique applies to the platform the finding is for,
 and the technique's ATT&CK description states the condition the finding reports.
 Each technique on a finding states its basis, so the association can be checked:
-the NIST control the finding cites that the mapping links to the technique, or the
-finding's weakness through a CAPEC attack pattern that CAPEC maps to it. A finding
-with no sound mapping carries none.
+the NIST control the finding cites that the mapping links to the technique, the
+CIS Controls safeguard it cites that the Center's mapping of CIS Controls to ATT&CK
+links to the technique, or the finding's weakness through a CAPEC attack pattern
+that CAPEC maps to it. A finding
+no technique applies to says so and gives the reason (`no_technique`) rather than
+carrying one that does not fit, and the registry refuses to load a definition that
+can fail and states neither.
 
 ## References
 
@@ -1202,8 +1206,9 @@ owatch carries MITRE ATT&CK® data, references the Common Weakness Enumeration
 Classification (CAPEC™). MITRE's terms for each grant a royalty-free license for
 commercial use on the condition that any copy reproduces MITRE's copyright
 designation and the license. owatch also names the Center for Threat-Informed
-Defense's mapping of NIST SP 800-53 to ATT&CK (Apache License 2.0, copyright
-MITRE) as the basis for technique links, bundles NIST SP 800-53 control titles
+Defense's mappings of NIST SP 800-53 and of CIS Controls to ATT&CK (Apache License
+2.0, copyright MITRE) as the basis for technique links, cites CIS Controls
+safeguards by number, bundles NIST SP 800-53 control titles
 (public domain), and carries a port of FIRST's CVSS v4.0 scoring code (BSD
 2-Clause, copyright FIRST.ORG, Inc., Red Hat, and contributors). `owatch notices` prints every notice and license; it is embedded
 in the binary, so a bare copy of owatch carries it, and it is kept in

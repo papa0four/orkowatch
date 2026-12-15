@@ -398,7 +398,7 @@ func (r record) stated(rel release, k Record, left *dataset.Undescribed) map[str
 		return nil
 	}
 	var stated map[string]vulnrecord.Text
-	for cve, of := range rel.details(r.Details, k.CVEs) {
+	for cve, of := range rel.details(r.Summary, r.Details, k.CVEs) {
 		text, cut := left.Keep(of)
 		if text == "" || text == k.Description.Text {
 			continue

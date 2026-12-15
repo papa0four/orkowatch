@@ -44,6 +44,29 @@ func findingText(t *testing.T, def *FindingView) string {
 	return out.String()
 }
 
+// The text report states a finding's techniques with their basis and
+// mitigations, or the reason none applies, and neither line where the
+// finding states neither.
+func TestTextStatesTheTechniquesOrWhyNone(t *testing.T) {
+	def := hostScored()
+	if text := findingText(t, def); strings.Contains(text, "MITRE ATT&CK") {
+		t.Errorf("a finding with no technique and no reason states one:\n%s", text)
+	}
+	def.NoTechnique = "None describes this."
+	if text := findingText(t, def); !strings.Contains(text, "  MITRE ATT&CK: none. None describes this.\n") {
+		t.Errorf("the reason no technique applies is not stated:\n%s", text)
+	}
+	def.NoTechnique = ""
+	def.Attack = []finding.Technique{{ID: "T1021.004", Name: "SSH", Tactics: []string{"Lateral Movement"}, Basis: []string{"NIST CM-6 maps to this technique"},
+		Mitigations: []finding.Mitigation{{ID: "M1042", Name: "Disable or Remove Feature or Program"}}}}
+	text := findingText(t, def)
+	for _, want := range []string{"  MITRE ATT&CK:\n    T1021.004", "      Basis: NIST CM-6 maps to this technique\n", "      Mitigations: M1042 Disable or Remove Feature or Program"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
+	}
+}
+
 // The text report shows the baseline and the score on this host, each
 // labeled, and traces the host score to the fact and passage behind it.
 func TestTextShowsBothScores(t *testing.T) {
