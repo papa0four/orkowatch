@@ -250,12 +250,12 @@ func TestWSLRecordsStateWhatTheGuideStates(t *testing.T) {
 // Keep keeps it, in either dataset.
 func TestRecordsRefuseStatements(t *testing.T) {
 	const (
-		head  = `{"format":2,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
+		head  = `{"format":3,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
 		page  = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1301"
 		other = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1302"
 		title = `"description":{"text":"A title","address":"` + page + `"}`
 	)
-	asWSL := strings.NewReplacer(`"format":2`, `"format":3`, `"release":"10.0.26300 x64 client","product":"Windows 11"`, `"release":"Windows Subsystem for Linux"`, `"left_builds"`, `"left_fixes"`)
+	asWSL := strings.NewReplacer(`"format":3`, `"format":4`, `"release":"10.0.26300 x64 client","product":"Windows 11"`, `"release":"Windows Subsystem for Linux"`, `"left_builds"`, `"left_fixes"`)
 	read := func(s string) string { return `{"text":"` + s + `","address":"` + page + `"}` }
 	checks := map[string]func(head, stated string) error{
 		"the guide": func(head, stated string) error {

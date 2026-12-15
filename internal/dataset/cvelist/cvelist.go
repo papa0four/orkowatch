@@ -25,7 +25,7 @@ const (
 	id = "cve-list"
 
 	// keptFormat is the form the list is kept in.
-	keptFormat = 1
+	keptFormat = 2
 
 	// maxKept is the most what is kept may hold, and maxExpanded the most
 	// it may expand to. In late 2026 the 256,061 CVEs kept held 3.6 MB and

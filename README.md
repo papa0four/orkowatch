@@ -395,7 +395,9 @@ read, why, and what to run, and no vulnerability is shown with a score.
 A matched CVE whose own record in the CVE list (`cve-list`) states any carries its
 detail: the files, components, and routines the record names, the weaknesses it is
 classed by, each with the name MITRE's CWE catalog gives it, the attack patterns
-(CAPEC) by identifier, and its workarounds and solutions, one that was cut to be kept
+(CAPEC) by identifier, the configurations it states the software is vulnerable in,
+what it states of exploits, and its workarounds and solutions, each with the line
+breaks its source wrote it with, and one that was cut to be kept, past 16,384 bytes,
 saying so and where the whole text is read. Only the detail of the CVEs matched on the
 host is kept. With the list not held, or not usable, the section says detail was not
 read, why, and what to run.
@@ -434,8 +436,9 @@ security advisories, where it refers to any),
 that publisher's own statement and never the catalog's,
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, and `detail` (`files`, `components`,
-`routines`, `cwe`, `capec`, and `mitigations`, `workarounds`, and `solutions`, each with its
-`text`, `cut` where the text was cut to be kept, and the `address` it is read
+`routines`, `cwe`, `capec`, and `configurations`, `exploits`, `mitigations`, `workarounds`,
+and `solutions`, each with its `text`, which holds its line breaks, `cut` where the text
+was cut to be kept, and the `address` it is read
 whole at, each key only where something is stated) where its own records or a dataset read for
 detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, beside `not_matched`, `counts` (with
 `known_exploited`, the catalog's count, `stated_exploited`, the count of those a publisher states are

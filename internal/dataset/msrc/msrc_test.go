@@ -725,7 +725,7 @@ func TestKeepTakesEveryRowOfTheProducts(t *testing.T) {
 // update with its own rating, the most severe the vulnerability's.
 func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
 	data := gzipped(t,
-		`{"format":2,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`,
+		`{"format":3,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`,
 		`{"id":"CVE-2026-1801","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","severity":"Important",`+
 			`"fixes":[{"kb":"5070001","build":"10.0.26300.10075"},{"kb":"5070002","build":"10.0.26300.10080","severity":"Critical"}]}`)
 	records, facts := recordsOf(t, data, client)
@@ -773,7 +773,7 @@ func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
 // product, counts more or fewer vulnerabilities than follow, holds a field or
 // a kind it does not write or a build off its base, or has anything after it.
 func TestRecordsRefuse(t *testing.T) {
-	const head = `{"format":2,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
+	const head = `{"format":3,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
 	const vuln = `{"id":"CVE-2026-1301","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","fixes":[{"kb":"5070001","build":"10.0.26300.10075"}]}`
 	if _, err := (Guide{}).Check(asRead(gzipped(t, head, vuln)), client); err != nil {
 		t.Fatalf("the kept data written by hand is refused: %v", err)
@@ -915,7 +915,7 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 		return `{"id":"` + id + `","published":"` + published + `T07:00:00Z","modified":"2028-12-12T08:00:00Z","severity":"Important","fixes":[` + fixes + `]}`
 	}
 	data10 := gzipped(t,
-		`{"format":2,"release":"10.0.19045 x64 client","product":"`+win10+`","records":7,"left_ids":0,"left_builds":0}`,
+		`{"format":3,"release":"10.0.19045 x64 client","product":"`+win10+`","records":7,"left_ids":0,"left_builds":0}`,
 		vuln("CVE-2025-0001", "2025-09-09", `{"kb":"5060001","build":"10.0.19045.6300"}`),
 		vuln("CVE-2025-0002", "2025-10-14", `{"kb":"5060002","build":"10.0.19045.6456"}`),
 		vuln("CVE-2025-0003", "2025-11-11", `{"kb":"5060003","build":"10.0.19045.6575"}`),
@@ -924,7 +924,7 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 		vuln("CVE-2026-0007", "2026-11-10", `{"kb":"5060007"}`),
 		vuln("CVE-2028-0005", "2028-11-14", `{"kb":"5060005","build":"10.0.19045.9000"}`))
 	data11 := gzipped(t,
-		`{"format":2,"release":"10.0.26300 x64 client","product":"`+product26300+`","records":2,"left_ids":0,"left_builds":0}`,
+		`{"format":3,"release":"10.0.26300 x64 client","product":"`+product26300+`","records":2,"left_ids":0,"left_builds":0}`,
 		vuln("CVE-2026-0011", "2026-10-13", `{"kb":"5070011","build":"10.0.26300.9000"}`),
 		vuln("CVE-2026-0012", "2026-11-10", `{"kb":"5070012","build":"10.0.26300.9500"}`))
 	support := func(phases ...osfingerprint.Phase) *osfingerprint.Support {
@@ -996,7 +996,7 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 // host's edition.
 func TestJudgedFixesAreMatchedByTheirStatus(t *testing.T) {
 	data := gzipped(t,
-		`{"format":2,"release":"10.0.19045 x64 client","product":"Windows 10 Version 22H2 for x64-based Systems","records":4,"left_ids":0,"left_builds":0}`,
+		`{"format":3,"release":"10.0.19045 x64 client","product":"Windows 10 Version 22H2 for x64-based Systems","records":4,"left_ids":0,"left_builds":0}`,
 		`{"id":"CVE-2025-0001","published":"2025-09-09T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060001","build":"10.0.19045.6300"}]}`,
 		`{"id":"CVE-2025-0003","published":"2025-11-11T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060003","build":"10.0.19045.6575"}]}`,
 		`{"id":"CVE-2026-0004","published":"2026-11-10T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060004","build":"10.0.19045.7000"}]}`,
@@ -1196,7 +1196,7 @@ func TestKeepRefusesPagesOfTitles(t *testing.T) {
 // a page that is not its vulnerability's, read nowhere, holding a character
 // a terminal would act on, or cut and holding nothing.
 func TestRecordsRefuseDescriptions(t *testing.T) {
-	const head = `{"format":2,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
+	const head = `{"format":3,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
 	vuln := func(description string) string {
 		return `{"id":"CVE-2026-1301","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","description":` + description + `,"fixes":[{"kb":"5070001","build":"10.0.26300.10075"}]}`
 	}
@@ -1205,8 +1205,8 @@ func TestRecordsRefuseDescriptions(t *testing.T) {
 		t.Fatalf("a description as Keep keeps one is refused: %v", err)
 	}
 	for name, tt := range map[string]struct{ head, description, says string }{
-		"no format":             {strings.Replace(head, `"format":2,`, "", 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 0, where this version of owatch reads 2"},
-		"a later format":        {strings.Replace(head, `"format":2`, `"format":3`, 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 3"},
+		"no format":             {strings.Replace(head, `"format":3,`, "", 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 0, where this version of owatch reads 3"},
+		"a later format":        {strings.Replace(head, `"format":3`, `"format":4`, 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 4"},
 		"undescribed below 0":   {strings.Replace(head, `"left_builds":0`, `"left_builds":0,"undescribed":-1`, 1), `{"text":"A title","address":"` + page + `"}`, "counts no vulnerability"},
 		"another's page":        {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1302"}`, "which is not its page"},
 		"an advisory's page":    {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/advisory/CVE-2026-1301"}`, "which is not its page"},

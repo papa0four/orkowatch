@@ -161,7 +161,7 @@ func TestKeepsTheOpenTrackingBugs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(text), `{"format":1,"release":"Fedora 44","active":true,"bugs":5}`+"\n") ||
+	if !strings.HasPrefix(string(text), `{"format":2,"release":"Fedora 44","active":true,"bugs":5}`+"\n") ||
 		!strings.Contains(string(text), `"cves":["CVE-2026-1001"],"description":{"text":"CVE-2026-1001 zstd: zstd: an overflow"}}`) {
 		t.Errorf("kept as\n%s", text)
 	}
@@ -220,7 +220,7 @@ func TestKeepsTrackingBugsDescribed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(text), `{"format":1,"release":"Fedora 44","active":true,"bugs":4,"undescribed":2}`+"\n") || strings.Contains(string(text), "2J") {
+	if !strings.HasPrefix(string(text), `{"format":2,"release":"Fedora 44","active":true,"bugs":4,"undescribed":2}`+"\n") || strings.Contains(string(text), "2J") {
 		t.Errorf("kept as\n%s", text)
 	}
 	got := map[string]vulnrecord.Text{}
@@ -320,16 +320,16 @@ func TestTrackingRecordsRefuse(t *testing.T) {
 	}{
 		"the pages as fetched":         {sample(t), "44", "not the tracking bugs kept"},
 		"another release":              {kept, "42", "kept for Fedora 44, not Fedora 42"},
-		"no format":                    {gzipped(`{"release":"Fedora 44","active":true,"bugs":1}`, one), "44", "kept tracking bugs of format 0, where this version of owatch reads 1"},
-		"another format":               {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, one), "44", "kept tracking bugs of format 2, where this version of owatch reads 1"},
-		"a description with a tab":     {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a\tflaw"}}`, 1)), "44", "bug 1: its description holds a control character"},
-		"a description cut to nothing": {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"","cut":true}}`, 1)), "44", "said to be cut and holds no text"},
-		"a description read elsewhere": {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a flaw","address":"https://bugs.example/1"}}`, 1)), "44", "bug 1: its description is said to be read somewhere but its record's page"},
-		"fewer than counted":           {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":2}`, one), "44", "bug 2 of 2 cannot be read"},
-		"more than counted":            {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, one, one), "44", "text follows the tracking bugs the header counts"},
-		"a field not written":          {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `"status"`, `"summary":"x","status"`, 1)), "44", "cannot be read"},
-		"no CVE":                       {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `["CVE-2026-1001"]`, `[]`, 1)), "44", "names no CVE"},
-		"none":                         {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":0}`), "44", "no open tracking bug of Fedora 44 is kept"},
+		"no format":                    {gzipped(`{"release":"Fedora 44","active":true,"bugs":1}`, one), "44", "kept tracking bugs of format 0, where this version of owatch reads 2"},
+		"another format":               {gzipped(`{"format":3,"release":"Fedora 44","active":true,"bugs":1}`, one), "44", "kept tracking bugs of format 3, where this version of owatch reads 2"},
+		"a description with a tab":     {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a\tflaw"}}`, 1)), "44", "bug 1: its description holds a control character"},
+		"a description cut to nothing": {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"","cut":true}}`, 1)), "44", "said to be cut and holds no text"},
+		"a description read elsewhere": {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a flaw","address":"https://bugs.example/1"}}`, 1)), "44", "bug 1: its description is said to be read somewhere but its record's page"},
+		"fewer than counted":           {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":2}`, one), "44", "bug 2 of 2 cannot be read"},
+		"more than counted":            {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, one, one), "44", "text follows the tracking bugs the header counts"},
+		"a field not written":          {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `"status"`, `"summary":"x","status"`, 1)), "44", "cannot be read"},
+		"no CVE":                       {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `["CVE-2026-1001"]`, `[]`, 1)), "44", "names no CVE"},
+		"none":                         {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":0}`), "44", "no open tracking bug of Fedora 44 is kept"},
 		"data after the gzip":          {append(slices.Clone(kept), "trailing"...), "44", "data follows the kept tracking bugs"},
 	} {
 		host := f44
@@ -414,8 +414,8 @@ func TestTrackingRecordsRefuseWhatContradictsActive(t *testing.T) {
 		data []byte
 		what string
 	}{
-		"not saying":          {gzipped(`{"format":1,"release":"Fedora 42","bugs":0}`), "do not say whether the release is an active version"},
-		"bugs of an inactive": {gzipped(`{"format":1,"release":"Fedora 42","active":false,"bugs":1}`, one), "1 tracking bugs are kept for Fedora 42, which is not an active version"},
+		"not saying":          {gzipped(`{"format":2,"release":"Fedora 42","bugs":0}`), "do not say whether the release is an active version"},
+		"bugs of an inactive": {gzipped(`{"format":2,"release":"Fedora 42","active":false,"bugs":1}`, one), "1 tracking bugs are kept for Fedora 42, which is not an active version"},
 	} {
 		if _, err := (TrackingBugs{}).Check(bytes.NewReader(tt.data), f42); err == nil || !strings.Contains(err.Error(), tt.what) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)

@@ -613,7 +613,7 @@ func TestNewestPublished(t *testing.T) {
 		return `{"id":"` + id + `","cves":["CVE-2026-1234"],` + published + `"modified":"` + modified +
 			`","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`
 	}
-	data := keptData(t, `{"format":3,"release":"Alpine:v3.20"}`,
+	data := keptData(t, `{"format":4,"release":"Alpine:v3.20"}`,
 		record("A-1", "2026-08-31T22:00:00Z", "2026-11-20T10:00:00Z"),
 		record("A-2", "2026-03-01T00:00:00Z", "2026-11-23T10:00:00Z"),
 		record("A-3", "", "2026-11-01T10:00:00Z"),
@@ -629,7 +629,7 @@ func TestNewestPublished(t *testing.T) {
 // a trailer that counts them, with nothing after it.
 func TestCheckRefuses(t *testing.T) {
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	head := `{"format":3,"release":"Alpine:v3.20"}`
+	head := `{"format":4,"release":"Alpine:v3.20"}`
 	line := `{"id":"A-1","cves":["CVE-2026-1234"],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
 	d := dump(t, "osv-alpine")
@@ -642,9 +642,9 @@ func TestCheckRefuses(t *testing.T) {
 		lines  []string
 		reason string
 	}{
-		"another format":                {[]string{`{"format":1,"release":"Alpine:v3.20"}`, line, tail}, "kept OSV records of format 1, where this version of owatch reads 3"},
+		"another format":                {[]string{`{"format":1,"release":"Alpine:v3.20"}`, line, tail}, "kept OSV records of format 1, where this version of owatch reads 4"},
 		"no header":                     {[]string{`{"format":`}, "not kept OSV records: "},
-		"another release":               {[]string{`{"format":3,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
+		"another release":               {[]string{`{"format":4,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
 		"no trailer":                    {[]string{head, line}, "end before their trailer"},
 		"a count too high":              {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "counts 2 records where 1"},
 		"a newer change":                {[]string{head, line, `{"records":1,"modified":"2026-11-24T10:00:00Z"}`}, "newest change"},
@@ -708,7 +708,7 @@ func TestRecords(t *testing.T) {
 	}
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	head := `{"format":3,"release":"Alpine:v3.20"}`
+	head := `{"format":4,"release":"Alpine:v3.20"}`
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
 	given := 0
 	if _, err := d.Records(bytes.NewReader(keptData(t, head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`)), alpine, func(vulnrecord.Record) error {
@@ -760,7 +760,7 @@ func TestRating(t *testing.T) {
 	}
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	head := `{"format":3,"release":"Alpine:v3.20"}`
+	head := `{"format":4,"release":"Alpine:v3.20"}`
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","rating":"Severe","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
 	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, head, line, tail)), alpine); err == nil || !strings.Contains(err.Error(), "not an advisory's rating") {
@@ -1049,7 +1049,7 @@ func TestKeepDescriptionAddress(t *testing.T) {
 // is not its record's page is refused.
 func TestUbuntuKeptRefuses(t *testing.T) {
 	host := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
-	head, tail := `{"format":3,"release":"Ubuntu:22.04"}`, `{"records":1,"modified":"2026-12-01T10:00:00Z"}`
+	head, tail := `{"format":4,"release":"Ubuntu:22.04"}`, `{"records":1,"modified":"2026-12-01T10:00:00Z"}`
 	const described = `{"id":"UBUNTU-CVE-2026-1001","cves":["CVE-2026-1001"],"modified":"2026-12-01T10:00:00Z","description":{"text":"A heap overflow","address":"https://ubuntu.com/security/CVE-2026-1001"},"affected":[{"package":"openssl","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"3.0.2-2"}]]}]}`
 	if _, err := dump(t, "osv-ubuntu").Check(bytes.NewReader(keptData(t, head, described, tail)), host); err != nil {
 		t.Fatalf("a description read at its record's page is refused: %v", err)
@@ -1208,7 +1208,7 @@ func TestLeapMatchByTerms(t *testing.T) {
 // names no tracker records, are not.
 func TestUntrackedReleaseIsNoted(t *testing.T) {
 	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
-	head := `{"format":3,"release":"Debian:11"}`
+	head := `{"format":4,"release":"Debian:11"}`
 	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"1.1.1w-0+deb11u2"}]]}]}`
 	tracker := `{"id":"DEBIAN-CVE-2026-0002","cves":["CVE-2026-0002"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Debian:11","ranges":[[{"introduced":"0"}]]}]}`
 	one := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
@@ -1239,7 +1239,7 @@ func TestUntrackedReleaseIsNoted(t *testing.T) {
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]]}]}`
 	tail := `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
-	if facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":3,"release":"Alpine:v3.20"}`, line, tail)), alpine); err != nil || facts.Note != "" {
+	if facts, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":4,"release":"Alpine:v3.20"}`, line, tail)), alpine); err != nil || facts.Note != "" {
 		t.Errorf("Alpine's records gave %+v, %v", facts, err)
 	}
 }
@@ -1293,7 +1293,7 @@ func TestDebianMarkingsKept(t *testing.T) {
 func TestKeptMarkingsChecked(t *testing.T) {
 	d := dump(t, "osv-debian")
 	debian11 := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11"}
-	head := `{"format":3,"release":"Debian:11"}`
+	head := `{"format":4,"release":"Debian:11"}`
 	dsa := `{"id":"DSA-5000-1","cves":["CVE-2026-0001"],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"firefox-esr","ecosystem":"Debian:11","ranges":[[{"introduced":"0"},{"fixed":"115.0-1"}]],"marked":"end-of-life"}]}`
 	tail := `{"records":1,"modified":"2026-11-20T10:00:00Z"}`
 	facts, err := d.Check(bytes.NewReader(keptData(t, head, dsa, tail)), debian11)
@@ -1308,7 +1308,7 @@ func TestKeptMarkingsChecked(t *testing.T) {
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
 	line := `{"id":"A-1","cves":[],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"}]],"marked":"unimportant"}]}`
-	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":3,"release":"Alpine:v3.20"}`, line, `{"records":1,"modified":"2026-11-23T10:00:00Z"}`)), alpine); err == nil {
+	if _, err := dump(t, "osv-alpine").Check(bytes.NewReader(keptData(t, `{"format":4,"release":"Alpine:v3.20"}`, line, `{"records":1,"modified":"2026-11-23T10:00:00Z"}`)), alpine); err == nil {
 		t.Error("an Alpine package kept marked was not refused")
 	}
 }
@@ -1640,7 +1640,7 @@ func TestNoBinaryKeptBySource(t *testing.T) {
 
 	debian := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}
 	line := `{"id":"DSA-1-1","cves":[],"modified":"2026-11-20T10:00:00Z","affected":[{"package":"bash","ecosystem":"Debian:12","ranges":[[{"introduced":"0"}]],"source":true}]}`
-	if _, err := dump(t, "osv-debian").Check(bytes.NewReader(keptData(t, `{"format":3,"release":"Debian:12"}`, line, `{"records":1,"modified":"2026-11-20T10:00:00Z"}`)), debian); err == nil ||
+	if _, err := dump(t, "osv-debian").Check(bytes.NewReader(keptData(t, `{"format":4,"release":"Debian:12"}`, line, `{"records":1,"modified":"2026-11-20T10:00:00Z"}`)), debian); err == nil ||
 		!strings.Contains(err.Error(), "kept as a source package") {
 		t.Errorf("a Debian package kept as a source gave %v, want it refused", err)
 	}

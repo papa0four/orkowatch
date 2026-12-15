@@ -239,7 +239,7 @@ func TestChoose(t *testing.T) {
 	}{
 		"no copy":                      {hourly, nil, whole, whyNone},
 		"a copy that is none":          {hourly, holding([]byte("not gzip")), whole, whyUnread},
-		"a copy of another form":       {hourly, holding(gzipped(t, strings.Replace(head, `"format":1`, `"format":0`, 1), xz, end(1))), whole, whyUnread},
+		"a copy of another form":       {hourly, holding(gzipped(t, strings.Replace(head, `"format":2`, `"format":0`, 1), xz, end(1))), whole, whyUnread},
 		"current":                      {hourly, holding(copyOf(t, hourly)), nil, ""},
 		"closed, the next day held":    {daily, holding(copyOf(t, "cve_2026-12-12_0000Z")), nil, ""},
 		"opened, the day before held":  {"cve_2026-12-12_0000Z", holding(copyOf(t, daily)), []string{base + "cve_2026-12-12_0000Z/2026-12-12_all_CVEs_at_midnight.zip.zip", base + "cve_2026-12-12_0000Z/2026-12-12_delta_CVEs_at_0000Z.zip"}, whyOlder},
@@ -352,7 +352,7 @@ func TestKeepTheReleaseBefore(t *testing.T) {
 	}
 
 	current := lines(t, keepOf(t, fetchedAs(beforeStanding, sameDay, part{earlierNotes, nil}, part{assets[1], changed})))
-	if want := `{"format":1,"release":"` + earlier + `","whole":{"release":"cve_2026-12-12_0100Z","why":"none"}}`; current[0] != want || len(current) != 4 {
+	if want := `{"format":2,"release":"` + earlier + `","whole":{"release":"cve_2026-12-12_0100Z","why":"none"}}`; current[0] != want || len(current) != 4 {
 		t.Errorf("kept current from the release before\n%s", strings.Join(current, "\n"))
 	}
 	held := copyOf(t, earlier)
@@ -411,7 +411,7 @@ func TestKeepCurrent(t *testing.T) {
 	}
 	kept := keepOf(t, fetchedAs("", holding(held), part{notes, nil}, part{chosen.assets[0], hour}))
 	got := lines(t, kept)
-	want := []string{`{"format":1,"release":"` + hourly + `","whole":{"release":"` + since + `","why":"none"}}`,
+	want := []string{`{"format":2,"release":"` + hourly + `","whole":{"release":"` + since + `","why":"none"}}`,
 		`{"id":"CVE-2026-0003","cwe":["CWE-1"]}`, `{"id":"CVE-2026-0001","cwe":["CWE-20"]}`, `{"id":"CVE-2026-0006","cwe":["CWE-6"]}`,
 		`{"id":"CVE-2026-0002","cwe":["CWE-22"]}`, `{"id":"CVE-2026-0009","cwe":["CWE-9"]}`, `{"id":"CVE-2026-0011","cwe":["CWE-11"]}`,
 		`{"end":{"records":6,"left_entries":0,"left_texts":0},"refresh":{"over":"` + since + `","given":9,"same":1,"replaced":1,"added":3,"removed":2,"not_kept":2,"untouched":1}}`}
@@ -435,7 +435,7 @@ func TestKeepCurrent(t *testing.T) {
 	}
 	laterNotes := base + later + "/release_notes.md"
 	again := lines(t, keepOf(t, fetchedAs("", holding(kept), part{laterNotes, nil}, part{next.assets[0], delta(t)})))
-	if want := `{"format":1,"release":"` + later + `","whole":{"release":"` + since + `","why":"none"}}`; again[0] != want || !slices.Equal(again[1:7], got[1:7]) ||
+	if want := `{"format":2,"release":"` + later + `","whole":{"release":"` + since + `","why":"none"}}`; again[0] != want || !slices.Equal(again[1:7], got[1:7]) ||
 		again[7] != `{"end":{"records":6,"left_entries":0,"left_texts":0},"refresh":{"over":"`+hourly+`","given":0,"same":0,"replaced":0,"added":0,"removed":0,"not_kept":0,"untouched":6}}` {
 		t.Errorf("kept current again\n%s", strings.Join(again, "\n"))
 	}
@@ -504,7 +504,7 @@ func TestKeepRefuses(t *testing.T) {
 // bear out.
 func TestCheckRefusesWhatKeepingCurrentDid(t *testing.T) {
 	const since = "cve_2026-12-12_0100Z"
-	current := `{"format":1,"release":"` + hourly + `","whole":{"release":"cve_2026-12-11_0100Z","why":"none"}}`
+	current := `{"format":2,"release":"` + hourly + `","whole":{"release":"cve_2026-12-11_0100Z","why":"none"}}`
 	did := func(over string, given, same, replaced, added, removed, notKept, untouched string) string {
 		return `{"end":{"records":1,"left_entries":0,"left_texts":0},"refresh":{"over":"` + over + `","given":` + given + `,"same":` + same + `,"replaced":` + replaced +
 			`,"added":` + added + `,"removed":` + removed + `,"not_kept":` + notKept + `,"untouched":` + untouched + `}}`

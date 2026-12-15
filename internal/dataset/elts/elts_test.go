@@ -243,7 +243,7 @@ func TestKeepsDescriptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(text), `{"format":2,"release":"Debian 11 (bullseye)","issues":3,"undescribed":2}`+"\n") || strings.Contains(string(text), "2J") {
+	if !strings.HasPrefix(string(text), `{"format":3,"release":"Debian 11 (bullseye)","issues":3,"undescribed":2}`+"\n") || strings.Contains(string(text), "2J") {
 		t.Errorf("kept as\n%s", text)
 	}
 	got, facts := recordsOf(t, data, bullseye)
@@ -425,7 +425,7 @@ func TestCheckRefuses(t *testing.T) {
 	for name, tt := range map[string]struct {
 		data, want string
 	}{
-		"another format":               {line(header{Format: 1, Release: "Debian 11 (bullseye)", Issues: 1}) + issue, "of format 1, where this version of owatch reads 2"},
+		"another format":               {line(header{Format: 1, Release: "Debian 11 (bullseye)", Issues: 1}) + issue, "of format 1, where this version of owatch reads 3"},
 		"a description with a tab":     {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Text: "a\tflaw"}}), "its description holds a control character"},
 		"a description cut to nothing": {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Cut: true}}), "said to be cut and holds no text"},
 		"a description read elsewhere": {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Text: "a flaw", Address: "https://issues.example/1"}}), "its description is said to be read somewhere but its record's page"},

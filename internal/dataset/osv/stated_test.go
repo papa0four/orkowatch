@@ -153,7 +153,7 @@ func TestKeptStatedRefuses(t *testing.T) {
 			`,"affected":[{"package":"openssl","ecosystem":"` + eco + `","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`
 	}
 	const tail = `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
-	head := func(release string) string { return `{"format":3,"release":"` + release + `"}` }
+	head := func(release string) string { return `{"format":4,"release":"` + release + `"}` }
 	d := dump(t, "osv-almalinux")
 	if _, err := d.Check(bytes.NewReader(keptData(t, head("AlmaLinux:9"), line("AlmaLinux:9", `{"CVE-2026-1234":{"text":"* a leak"}}`), tail)), alma); err != nil {
 		t.Fatalf("sound kept data is refused: %v", err)

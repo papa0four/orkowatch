@@ -143,7 +143,7 @@ func PutList(t *testing.T, root string, fetched time.Time, lines ...string) {
 	var data bytes.Buffer
 	z := gzip.NewWriter(&data)
 	const release = "cve_2026-11-21_0600Z"
-	if _, err := fmt.Fprintf(z, `{"format":1,"release":%q,"whole":{"release":%q,"why":"none"}}`+"\n", release, release); err != nil {
+	if _, err := fmt.Fprintf(z, `{"format":2,"release":%q,"whole":{"release":%q,"why":"none"}}`+"\n", release, release); err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range lines {

@@ -102,7 +102,7 @@ const (
 
 	// keptFormat is the version of the kept data this owatch writes and
 	// reads.
-	keptFormat = 3
+	keptFormat = 4
 )
 
 // The events a range may hold, as the OSV schema names them.
