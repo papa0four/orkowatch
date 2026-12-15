@@ -402,6 +402,19 @@ saying so and where the whole text is read. Only the detail of the CVEs matched 
 host is kept. With the list not held, or not usable, the section says detail was not
 read, why, and what to run.
 
+On a host of Red Hat Enterprise Linux, AlmaLinux, or Rocky Linux, a matched CVE also
+carries what Red Hat's VEX files (`redhat-vex`) state of a mitigation for it, where
+Red Hat states one for the host's major release of Red Hat Enterprise Linux, or the one
+an AlmaLinux or Rocky Linux host is built from. It is listed as a workaround, which is
+what Red Hat files each as, under a line that names it as Red Hat's statement of that
+release and gives Red Hat's page of the CVE, as `stated by Red Hat, of Red Hat Enterprise
+Linux 9; read at https://access.redhat.com/security/cve/CVE-2021-43267`. owatch does not
+vouch for a statement: it is Red Hat's, some say in their own words that no mitigation
+exists, and some carry guidance Red Hat adds with its own disclaimer. The sentence Red Hat
+sets before thousands of CVEs to say it gives no mitigation is left out, here and in the
+CVE list's workarounds, and a statement that says nothing more is not shown. Where the CVE
+list holds the same statement in the same words, it is shown once, as Red Hat's.
+
 The text report gives the counts, the EPSS scores file read and its attribution or
 why it was not read, each dataset read for detail and its attribution or why it was
 not read, each listed vulnerability's detail under it, every vulnerability known to be exploited in a block of its own
@@ -507,7 +520,8 @@ owatch all --skip-checks firewall,users,permissions
 
 Before `owatch osinfo`, `owatch software`, `owatch audit`, and `owatch all` collect
 anything, they check the datasets they would read: the dataset of the host's system,
-and then the KEV catalog, the EPSS scores, and the CVE list, for the osinfo module on a system whose
+and then the KEV catalog, the EPSS scores, Red Hat's statements of mitigations on a host
+they are shown on, and the CVE list, for the osinfo module on a system whose
 kernel, build, or release is matched and for the software module on a
 distribution it matches, and the KEV catalog for the audit. `owatch software` on
 Windows and macOS reads none and asks nothing. Each is judged from
@@ -866,6 +880,7 @@ gives for it:
 | `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | CC-BY 4.0 |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
+| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux hosts | CC BY 4.0 |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
 OSV publishes each distribution's data in one file holding every release, which

@@ -23,6 +23,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
+	"github.com/papa0four/orkowatch/internal/dataset/redhat"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
 	"github.com/papa0four/orkowatch/internal/duration"
@@ -108,6 +109,64 @@ func TestMatchingScoresFromEPSS(t *testing.T) {
 	}
 	if x, _ := readMatched(context.Background(), data, matchingtest.Debian, epss.Scores{}, epss.Scores{}.Read, matchedIDs(*v)); !has(x, "CVE-2026-0001") || has(x, "CVE-1999-0001") {
 		t.Error("the run kept the score of a CVE it did not match, or not of one it did")
+	}
+}
+
+// rocky is a Rocky Linux 9 host, and rockyRecords the test records as that
+// host's.
+var rocky = &osfingerprint.OSInfo{OS: "linux", Platform: "rocky", PlatformVersion: "9.4"}
+
+type rockyRecords struct{ matchingtest.Source }
+
+// AppliesTo is whether host is a Rocky Linux host.
+func (rockyRecords) AppliesTo(host *osfingerprint.OSInfo) bool { return host.Platform == "rocky" }
+
+// On a host Red Hat's statements of mitigations are shown on, a match is
+// detailed from them before the CVE list, so a statement both hold is shown
+// once, as Red Hat's of the host's release, read at Red Hat's page; with
+// none held it says why and what to run; a run names them among what it
+// reads; and a host of another family reads none.
+func TestMatchingDetailsFromRedHatsStatements(t *testing.T) {
+	records, data, s := matchingtest.Held(t)
+	m := Matching{Host: func() (*osfingerprint.OSInfo, error) { return rocky, nil }, Matched: []held.Source{rockyRecords{records}}, Coverage: "Rocky Linux"}
+	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
+
+	v := m.Run(context.Background(), data, collected(rocky, matchingtest.Installed("3.0.11-1")))
+	if len(v.Detail) != 2 || !strings.HasPrefix(v.Detail[0].NotDone, "redhat-vex is not held; fetch it with owatch data refresh") || !strings.HasPrefix(v.Detail[1].NotDone, "cve-list is not held") {
+		t.Fatalf("with neither held the match says %+v", v.Detail)
+	}
+
+	datasettest.PutStatements(t, s.Root(), matchingtest.Now.Add(-time.Hour),
+		`{"id":"CVE-1999-0001","statements":[{"text":"Stop it.","releases":[9]}]}`,
+		`{"id":"CVE-2026-0001","statements":[{"text":"Disable the heartbeat:\n\n    heartbeat = off","releases":[8,9]},{"text":"Only on 8.","releases":[8]}]}`)
+	datasettest.PutList(t, s.Root(), matchingtest.Now.Add(-time.Hour),
+		`{"id":"CVE-2026-0001","workarounds":[{"text":"Disable the heartbeat:\n  heartbeat = off"},{"text":"Filter it."}],"solutions":[{"text":"Update to 3.0.15."}]}`)
+	v = m.Run(context.Background(), data, collected(rocky, matchingtest.Installed("3.0.11-1")))
+	found := v.Packages[0].Vulnerabilities[0].Detail
+	want := []vulnrecord.Text{
+		{Text: "Disable the heartbeat:\n\n    heartbeat = off", By: "Red Hat, of Red Hat Enterprise Linux 9", Address: "https://access.redhat.com/security/cve/CVE-2026-0001"},
+		{Text: "Filter it.", Address: "https://github.com/CVEProject/cvelistV5/blob/main/cves/2026/0xxx/CVE-2026-0001.json"},
+	}
+	if found == nil || !slices.Equal(found.Workarounds, want) || len(found.Solutions) != 1 {
+		t.Errorf("CVE-2026-0001 is detailed %+v, want the workarounds %+v", found, want)
+	}
+	stated := redhat.Statements{}
+	if len(v.Detail) != 2 || v.Detail[0].ID != "redhat-vex" || v.Detail[0].Version != "csaf_vex_2026-12-13" || v.Detail[0].NotDone != "" ||
+		v.Detail[0].Attribution != stated.Origin(nil).Attribution || v.Detail[1].ID != "cve-list" || v.Detail[1].NotDone != "" {
+		t.Errorf("the match names what it is detailed from as %+v", v.Detail)
+	}
+	reads := m.PackageReads(rocky)
+	at := slices.IndexFunc(reads, func(d dataset.Dataset) bool { return d.ID() == "redhat-vex" })
+	if at < 0 || at+1 >= len(reads) || reads[at+1].ID() != "cve-list" {
+		t.Errorf("a run that matches a Rocky Linux host does not name Red Hat's statements before the CVE list among what it reads: %v", reads)
+	}
+
+	debian, onDebian, _ := matching(t)
+	if slices.ContainsFunc(debian.PackageReads(matchingtest.Debian), func(d dataset.Dataset) bool { return d.ID() == "redhat-vex" }) {
+		t.Error("a run on a Debian host names Red Hat's statements among what it reads")
+	}
+	if v := debian.Run(context.Background(), onDebian, collected(matchingtest.Debian, matchingtest.Installed("3.0.11-1"))); slices.ContainsFunc(v.Detail, func(u dataset.Use) bool { return u.ID == "redhat-vex" }) {
+		t.Errorf("a match on a Debian host names Red Hat's statements: %+v", v.Detail)
 	}
 }
 
@@ -436,6 +495,7 @@ func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
 		{"Debian", deb, "osv-debian kev epss cve-list", "osv-debian kev epss cve-list"},
 		{"Windows", matchingtest.Windows11, "msrc-windows kev epss cve-list", "nvd-applications kev epss cve-list"},
 		{"FreeBSD", freebsd, "", "vuxml kev epss cve-list"},
+		{"Rocky Linux", rocky, "osv-rocky kev epss redhat-vex cve-list", "osv-rocky kev epss redhat-vex cve-list"},
 		{"macOS", mac, "apple-macos kev epss cve-list", "nvd-applications kev epss cve-list"},
 		{"a Linux no dataset covers", arch, "", ""},
 		{"a host not identified", nil, "", ""},

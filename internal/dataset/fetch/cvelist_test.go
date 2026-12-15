@@ -72,9 +72,17 @@ func listServed(t *testing.T, newest string, files ...string) *origin {
 // listHeld is a copy of the CVE list held, current to the release tag.
 func listHeld(t *testing.T, tag string) dataset.Held {
 	t.Helper()
+	return heldOpening(t, `{"format":3,"release":"`+tag+`","whole":{"release":"`+tag+`","why":"none"}}`)
+}
+
+// heldOpening is a copy held, compressed with gzip, that holds the line
+// header and nothing after it, which is as much of one as naming what to
+// fetch over it reads.
+func heldOpening(t *testing.T, header string) dataset.Held {
+	t.Helper()
 	var kept bytes.Buffer
 	gz := gzip.NewWriter(&kept)
-	if _, err := gz.Write([]byte(`{"format":3,"release":"` + tag + `","whole":{"release":"` + tag + `","why":"none"}}` + "\n")); err != nil {
+	if _, err := gz.Write([]byte(header + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {

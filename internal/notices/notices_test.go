@@ -13,6 +13,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/dataset/osv"
+	"github.com/papa0four/orkowatch/internal/dataset/redhat"
 	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
@@ -51,6 +52,7 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		{of["osv-suse"], &osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}, ""},
 		{msrc.Guide{}, &osfingerprint.OSInfo{OS: "windows", Platform: "Microsoft Windows 11 Pro", PlatformVersion: "10.0.26300.9711", Architecture: "amd64"}, ""},
 		{apple.MacOS{}, &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}, ""},
+		{redhat.Statements{}, &osfingerprint.OSInfo{OS: "linux", Platform: "rocky", PlatformVersion: "9.4"}, ""},
 		{msrc.WSL{}, &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelCustom}}, ""},
 	} {
 		origin := tt.d.Origin(tt.host)

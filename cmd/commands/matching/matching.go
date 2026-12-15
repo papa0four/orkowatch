@@ -18,6 +18,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/cvelist"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
+	"github.com/papa0four/orkowatch/internal/dataset/redhat"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -227,6 +228,11 @@ func (m Matching) judge(ctx context.Context, data *held.Run, host *osfingerprint
 	v.MarkExploited(data.Exploited(ctx, host))
 	wanted := matchedIDs(v)
 	v.MarkPredicted(readMatched(ctx, data, host, epss.Scores{}, epss.Scores{}.Read, wanted))
+	if stated := (redhat.Statements{}); stated.AppliesTo(host) {
+		v.MarkDetailed(readMatched(ctx, data, host, stated, func(r io.Reader, wanted func(string) bool) (redhat.Index, dataset.Facts, error) {
+			return stated.Read(r, system, wanted)
+		}, wanted))
+	}
 	v.MarkDetailed(readMatched(ctx, data, host, cvelist.List{}, cvelist.List{}.Read, wanted))
 	return &v, use
 }
@@ -462,15 +468,20 @@ func (m Matching) PackageReads(host *osfingerprint.OSInfo) []dataset.Dataset {
 }
 
 // reads is what matching reads for what a run collects of host, of: the
-// datasets that judge it, and then the catalog, the scores, and the CVE
-// list, which mark, score, and detail what was matched. It reads none of
+// datasets that judge it, and then the catalog, the scores, Red Hat's
+// statements of mitigations on a host they are shown on, and the CVE list,
+// which mark, score, and detail what was matched. It reads none of
 // them for a host no dataset covers, since no match is made.
 func (m Matching) reads(host *osfingerprint.OSInfo, of Collects) []dataset.Dataset {
 	sources := m.sources(host, of)
 	if len(sources) == 0 {
 		return nil
 	}
-	return append(held.Datasets(sources), held.Catalog(), epss.Scores{}, cvelist.List{})
+	reads := append(held.Datasets(sources), held.Catalog(), epss.Scores{})
+	if stated := (redhat.Statements{}); stated.AppliesTo(host) {
+		reads = append(reads, stated)
+	}
+	return append(reads, cvelist.List{})
 }
 
 // matchedIDs reports, of an identifier, whether v matched a vulnerability

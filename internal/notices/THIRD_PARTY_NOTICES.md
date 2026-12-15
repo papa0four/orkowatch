@@ -486,6 +486,18 @@ What owatch reads: the META file of NVD's feed of the CVEs it lately published o
 
 Every report that reads data fetched from NVD states NVD's notice: "This product uses the NVD API but is not endorsed or certified by the NVD."
 
+## Red Hat VEX files
+
+What owatch reads: Red Hat's VEX files, one CSAF document for each CVE, published as a daily archive at https://security.access.redhat.com/data/csaf/v2/vex/. On a host of Red Hat Enterprise Linux, AlmaLinux, or Rocky Linux, `owatch data refresh` asks https://security.access.redhat.com/data/csaf/v2/vex/archive_latest.txt for the name of the newest archive, reads the file that states that archive's SHA-256 checksum, and fetches the archive, 473 MB on 2026-12-13, only where the copy held is not of it, at most four requests at a time. Nothing is read from an archive whose bytes are not those the checksum is of. owatch keeps, of each CVE whose file states a remediation of the category `workaround` for a product that is a stream of Red Hat Enterprise Linux: its CVE identifier, the statement's text with its line breaks, cut at a word past 16,384 bytes, and the major releases of Red Hat Enterprise Linux the statement names. This is a changed copy: a statement that opens with the sentence Red Hat states no mitigation by, "Mitigation for this issue is either not available or the currently available options" to its first period, is kept without that sentence; one that states nothing more, and one stated only of other products, is left out and counted. A report shows a statement only on a host of the release it names or built from it, named as Red Hat's of that release, with the address of the original, Red Hat's page of the CVE under https://access.redhat.com/security/cve/. owatch does not carry the files; its tests carry files written for them in Red Hat's form.
+
+Each file states its terms in its legal note:
+
+```text
+This content is licensed under the Creative Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/). If you distribute this content, or a modified version of it, you must provide attribution to Red Hat Inc. and provide a link to the original.
+```
+
+Every report that reads the statements states owatch's attribution of them: "Red Hat VEX data by Red Hat Inc., https://security.access.redhat.com/data/csaf/v2/vex/, under CC BY 4.0, changed by leaving out the sentence that states no mitigation; each statement is shown with the address of its original"
+
 ## OSV's data for Debian
 
 What owatch reads: OSV's records for Debian at https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip, which `owatch data refresh` fetches on a Debian host, or for one named with `--for`. OSV converts them from Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, and Debian's advisories, and owatch keeps the records of the host's release alone, as facts of each vulnerability.

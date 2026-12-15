@@ -28,6 +28,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/dataset/nvd"
 	"github.com/papa0four/orkowatch/internal/dataset/osv"
+	"github.com/papa0four/orkowatch/internal/dataset/redhat"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -83,12 +84,16 @@ type Run struct {
 
 // Known lists the datasets this version of owatch knows: the CVE list, the
 // catalog, the scores, the record of the releases of the host's product, its vendor's own
-// record of them, and those installed packages are matched against. A source is added
+// record of them, Red Hat's statements of mitigations, and those installed packages are matched against. A source is added
 // here, or to Matched, as a type that satisfies dataset.Dataset; the commands
 // and the store read every source through that interface and name none. They
-// are listed in name order, which is the order status shows them in.
+// are listed in name order, which is the order status shows them in. The two
+// that detail what was matched keep less than they fetch, and are listed as
+// keepers, so one whose Keep is not what dataset.Keeper states does not
+// build.
 func Known() []dataset.Dataset {
-	known := append([]dataset.Dataset{cvelist.List{}, epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{}}, Datasets(Matched())...)
+	known := append(keepers(cvelist.List{}, redhat.Statements{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
+	known = append(known, Datasets(Matched())...)
 	slices.SortFunc(known, func(a, b dataset.Dataset) int { return strings.Compare(a.ID(), b.ID()) })
 	return known
 }
@@ -132,6 +137,15 @@ type keeping interface {
 func kept(keepers ...keeping) []Source {
 	out := make([]Source, 0, len(keepers))
 	for _, k := range keepers {
+		out = append(out, k)
+	}
+	return out
+}
+
+// keepers is each of keeping as the dataset it is.
+func keepers(keeping ...dataset.Keeper) []dataset.Dataset {
+	out := make([]dataset.Dataset, 0, len(keeping))
+	for _, k := range keeping {
 		out = append(out, k)
 	}
 	return out
