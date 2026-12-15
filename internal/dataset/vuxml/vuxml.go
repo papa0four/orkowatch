@@ -327,8 +327,9 @@ func (r *reader) finish() (dataset.Facts, error) {
 // references that is not a CVE, such as the CAN- names of 2005, is left out;
 // an entry naming no CVE is matched by its identifier. It is described by
 // its topic and, a line apart, the text of what it states of itself, as its
-// project or advisory reports it; a description that cannot be kept is
-// counted in left.
+// project or advisory reports it. Where the two cannot be kept together it
+// is described by its topic alone, and an entry any of whose text cannot be
+// kept is counted in left, once.
 func (e entry) record(left *dataset.Undescribed) (*vulnrecord.Record, time.Time, error) {
 	if !vidPattern.MatchString(e.VID) {
 		return nil, time.Time{}, errors.New("its identifier is not a UUID")
@@ -344,7 +345,13 @@ func (e entry) record(left *dataset.Undescribed) (*vulnrecord.Record, time.Time,
 		return nil, time.Time{}, errors.New("it names no package")
 	}
 	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html"}
-	r.Description.Text, r.Description.Cut = left.Keep(e.Topic + "\n\n" + dataset.ProseOf(e.Stated.Markup))
+	var lost dataset.Undescribed
+	if r.Description.Text, r.Description.Cut = lost.Keep(e.Topic + "\n\n" + dataset.ProseOf(e.Stated.Markup)); r.Description.Text == "" {
+		r.Description.Text, r.Description.Cut = lost.Keep(e.Topic)
+	}
+	if lost > 0 {
+		*left++
+	}
 	for _, sa := range e.Advisories {
 		if err := dataset.CheckText("its security advisory", sa); err != nil {
 			return nil, time.Time{}, err

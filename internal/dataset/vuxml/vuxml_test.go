@@ -469,9 +469,10 @@ func TestEntriesReferToTheirAdvisories(t *testing.T) {
 // An entry is described by its topic, each run of white space one space,
 // and, a line apart, the text of its description's body, its markup read as
 // prose, alone where the entry has no topic; a description longer than a
-// kept text may be is cut at a word. A topic or a body holding a character
-// a terminal would act on costs its entry its description, never the
-// document its entries, and the data's note counts it; a cancelled entry,
+// kept text may be is cut at a word. A body holding a character a terminal
+// would act on costs its entry that body and not its topic, a topic holding
+// one costs the entry its description, never the document its entries, and
+// the data's note counts each such entry once; a cancelled entry,
 // which is not given, is not counted, nor is an entry with neither, which
 // states none. Every entry of the excerpt is described, whole, by more than
 // its topic, with no address of its own.
@@ -515,7 +516,7 @@ func TestEntriesAreDescribed(t *testing.T) {
 		"a4e4a74c-0000-4000-8000-000000000004": {},
 		"a4e4a74c-0000-4000-8000-000000000006": {Text: "curl -- heap overflow\n\nThe curl project reports:\nA crafted <URL> overflows the heap.\n- See the advisory (https://curl.se/docs/CVE-2026-1234.html)"},
 		"a4e4a74c-0000-4000-8000-000000000007": {Text: "A heap overflow."},
-		"a4e4a74c-0000-4000-8000-000000000008": {},
+		"a4e4a74c-0000-4000-8000-000000000008": {Text: "curl -- heap overflow"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("entries are described %+v, want %+v", got, want)
