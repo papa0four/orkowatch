@@ -1,7 +1,7 @@
 // internal/dataset/datasettest/datasettest.go
 
 // Package datasettest holds a dataset made for tests and writes it, a catalog
-// of known-exploited vulnerabilities, or an EPSS scores file, in the store's
+// of known-exploited vulnerabilities, an EPSS scores file, or the CVE list, in the store's
 // layout, so the store's tests and the commands' tests judge one dataset by
 // one set of files. Nothing outside a test imports it.
 package datasettest
@@ -22,8 +22,10 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/cvelist"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
+	"github.com/papa0four/orkowatch/internal/dataset/redhat"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
 
@@ -128,6 +130,66 @@ func PutScores(t *testing.T, root string, fetched time.Time, rows ...string) {
 	}
 	Put(t, root, scores, data.String(), fetched, func(m *dataset.Manifest) {
 		o := scores.Origin(nil)
+		m.Source, m.License, m.Attribution = o.URL, o.License, o.Attribution
+	})
+}
+
+// PutList writes the CVE list as it is kept, read whole from the release
+// cve_2026-11-21_0600Z, in the directory root, fetched at fetched, with the
+// manifest its source states. Each line is one CVE as the list keeps it, with
+// nothing left out of it.
+func PutList(t *testing.T, root string, fetched time.Time, lines ...string) {
+	t.Helper()
+	list := cvelist.List{}
+	var data bytes.Buffer
+	z := gzip.NewWriter(&data)
+	const release = "cve_2026-11-21_0600Z"
+	if _, err := fmt.Fprintf(z, `{"format":3,"release":%q,"whole":{"release":%q,"why":"none"}}`+"\n", release, release); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range lines {
+		if _, err := fmt.Fprintln(z, line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fmt.Fprintf(z, `{"end":{"records":%d,"left_entries":0,"left_texts":0,"no_mitigation":0}}`+"\n", len(lines)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	Put(t, root, list, data.String(), fetched, func(m *dataset.Manifest) {
+		o := list.Origin(nil)
+		m.Source, m.License, m.Attribution = o.URL, o.License, o.Attribution
+	})
+}
+
+// PutStatements writes Red Hat's statements of mitigations as they are
+// kept, from the archive csaf_vex_2026-12-13.tar.zst, in the directory root,
+// fetched at fetched, with the manifest their source states. Each line is
+// one CVE as the statements keep it, of a file of its own, with nothing left
+// out.
+func PutStatements(t *testing.T, root string, fetched time.Time, lines ...string) {
+	t.Helper()
+	stated := redhat.Statements{}
+	var data bytes.Buffer
+	z := gzip.NewWriter(&data)
+	if _, err := fmt.Fprintf(z, `{"format":1,"archive":"csaf_vex_2026-12-13.tar.zst","sha256":%q}`+"\n", strings.Repeat("0", sha256.Size*2)); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range lines {
+		if _, err := fmt.Fprintln(z, line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fmt.Fprintf(z, `{"end":{"records":%d,"files":%d,"no_mitigation":0,"other_products":0,"left_texts":0}}`+"\n", len(lines), len(lines)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	Put(t, root, stated, data.String(), fetched, func(m *dataset.Manifest) {
+		o := stated.Origin(nil)
 		m.Source, m.License, m.Attribution = o.URL, o.License, o.Attribution
 	})
 }

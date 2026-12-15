@@ -15,6 +15,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
 	"github.com/papa0four/orkowatch/internal/render"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
@@ -95,6 +96,11 @@ type View struct {
 	// why it was not, for a match that was made.
 	ExploitPrediction *dataset.Use `json:"exploit_prediction_data,omitempty" yaml:"exploit_prediction_data,omitempty"`
 
+	// Detail is each dataset the match's vulnerabilities were given detail
+	// from beside what their own records state, as the CVE list, or why
+	// nothing was read of one, for a match that was made.
+	Detail []dataset.Use `json:"detail_data,omitempty" yaml:"detail_data,omitempty"`
+
 	// Systems are the units of the host's system the match judged, whether
 	// or not any vulnerability was found in them, so a report says the
 	// system was judged when nothing was found in it.
@@ -169,7 +175,8 @@ func (p PackageMatches) MatchedAs() string {
 
 // Counts sums a match: the packages matched and those no record covers, the
 // vulnerabilities with a fix available and unfixed and the packages each is
-// in, those known to be exploited among them, and the pairs not matched.
+// in, those known to be exploited among them, those a publisher of their
+// records states are exploited, counted apart, and the pairs not matched.
 type Counts struct {
 	Packages            int `json:"packages" yaml:"packages"`
 	NotCovered          int `json:"packages_not_covered" yaml:"packages_not_covered"`
@@ -180,6 +187,7 @@ type Counts struct {
 	Tracked             int `json:"tracking_bugs_open,omitempty" yaml:"tracking_bugs_open,omitempty"`
 	PackagesWithTracked int `json:"packages_with_tracking_bugs_open,omitempty" yaml:"packages_with_tracking_bugs_open,omitempty"`
 	KnownExploited      int `json:"known_exploited" yaml:"known_exploited"`
+	StatedExploited     int `json:"stated_exploited,omitempty" yaml:"stated_exploited,omitempty"`
 	NotMatched          int `json:"not_matched" yaml:"not_matched"`
 
 	Unversioned             int `json:"no_fixed_version_stated,omitempty" yaml:"no_fixed_version_stated,omitempty"`
@@ -293,8 +301,11 @@ func (s System) Label() string {
 // on the other scales; its scores as the records give them; what
 // its records state of it, each text once; the records that name it, and
 // each with what it states of it; when CISA's catalog lists it as known to be
-// exploited, the catalog's entry; and when EPSS scores it, its score and
-// percentile.
+// exploited, the catalog's entry; each publisher of its records that states
+// it is exploited, which is that publisher's statement and not the
+// catalog's; when EPSS scores it, its score and
+// percentile; and its detail, what its records and each dataset read for
+// detail state of it together, each thing once, where any states something.
 type Vulnerability struct {
 	ID                string             `json:"id" yaml:"id"`
 	Status            string             `json:"status" yaml:"status"`
@@ -306,7 +317,13 @@ type Vulnerability struct {
 	Records           []string           `json:"records" yaml:"records"`
 	Advisories        []Advisory         `json:"advisories" yaml:"advisories"`
 	KnownExploited    *kev.Entry         `json:"known_exploited,omitempty" yaml:"known_exploited,omitempty"`
+	StatedExploitedBy []string           `json:"stated_exploited_by,omitempty" yaml:"stated_exploited_by,omitempty"`
 	ExploitPrediction *epss.Prediction   `json:"exploit_prediction,omitempty" yaml:"exploit_prediction,omitempty"`
+	Detail            *vulnrecord.Detail `json:"detail,omitempty" yaml:"detail,omitempty"`
+
+	// Conditions are the audit conditions the vulnerability bears on, when
+	// the match was associated with an audit.
+	Conditions []Condition `json:"conditions,omitempty" yaml:"conditions,omitempty"`
 }
 
 // Description is a text records state of a vulnerability, or of the advisory
@@ -330,14 +347,83 @@ type Description struct {
 // CutNote is what every view says of d when it was cut: that it was, and
 // where the whole text is read, so a cut text is never taken for the whole.
 // It is empty for a text that was not cut.
-func (d Description) CutNote() string {
+func (d Description) CutNote() string { return cutNote(d.Cut, d.Address) }
+
+// cutNote is what every view says of a text that was cut and is read whole
+// at address, where one is known; it is empty for a text that was not cut.
+func cutNote(cut bool, address string) string {
 	switch {
-	case !d.Cut:
+	case !cut:
 		return ""
-	case d.Address == "":
+	case address == "":
 		return "cut"
 	}
-	return "cut; full text at " + d.Address
+	return "cut; full text at " + address
+}
+
+// statedBy is the line every view leads t with where t names who states
+// it: who, and where it is read, where that is known. It is empty for a
+// text that names no one, which is its record's own.
+func statedBy(t vulnrecord.Text) string {
+	switch {
+	case t.By == "":
+		return ""
+	case t.Address == "":
+		return "stated by " + t.By + "\n"
+	}
+	return "stated by " + t.By + "; read at " + t.Address + "\n"
+}
+
+// DetailLine is one kind of detail of a vulnerability as every view states
+// it: what the view calls it and each thing stated. Apart says each is a
+// text of its own, as a workaround is, which a view sets apart from the
+// next, where the others are names it lists together.
+type DetailLine struct {
+	Label  string
+	Values []string
+	Apart  bool
+}
+
+// DetailLines is found's detail as every view states it, each kind only
+// where something is stated: the files, components, and routines named, the
+// weaknesses by identifier and the name MITRE's catalog gives each, the
+// attack patterns by identifier, and each configuration, exploit,
+// mitigation, workaround, and solution, one that was cut saying so and
+// where the whole text is, and one that names who states it led by a line
+// that says who and where it is read.
+func (found Vulnerability) DetailLines() []DetailLine {
+	d := found.Detail
+	if d == nil {
+		return nil
+	}
+	weaknesses := make([]string, 0, len(d.CWE))
+	for _, id := range d.CWE {
+		weaknesses = append(weaknesses, registry.WeaknessTitle(id))
+	}
+	texts := func(stated []vulnrecord.Text) []string {
+		out := make([]string, 0, len(stated))
+		for _, t := range stated {
+			line := t.Text
+			if note := cutNote(t.Cut, t.Address); note != "" {
+				line += " ... (" + note + ")"
+			}
+			out = append(out, statedBy(t)+line)
+		}
+		return out
+	}
+	lines := []DetailLine{
+		{Label: "files", Values: d.Files},
+		{Label: "components", Values: d.Components},
+		{Label: "routines", Values: d.Routines},
+		{Label: "weaknesses", Values: weaknesses},
+		{Label: "attack patterns", Values: d.CAPEC},
+		{Label: "configuration", Values: texts(d.Configurations), Apart: true},
+		{Label: "exploit", Values: texts(d.Exploits), Apart: true},
+		{Label: "mitigation", Values: texts(d.Mitigations), Apart: true},
+		{Label: "workaround", Values: texts(d.Workarounds), Apart: true},
+		{Label: "solution", Values: texts(d.Solutions), Apart: true},
+	}
+	return slices.DeleteFunc(lines, func(l DetailLine) bool { return len(l.Values) == 0 })
 }
 
 // StatedBy names the records that state d of found, as every view leads a
@@ -352,29 +438,78 @@ func (found Vulnerability) StatedBy(d Description) string {
 	return strings.Join(d.Records, ", ")
 }
 
-// descriptionLines is what found's records state of it, a line each, as the
-// text report writes them under it: one description alone, and several each
-// led by the records that state it; a text that was cut ends by saying so.
-func descriptionLines(found Vulnerability) []string {
-	lines := make([]string, 0, len(found.Descriptions))
-	for _, d := range found.Descriptions {
-		line := d.Text
-		if by := found.StatedBy(d); by != "" {
-			line = by + ": " + line
+// hung is text as the lines a text report writes it on: its first led by
+// lead, and each line after it set in under the first, so a text of several
+// lines reads as one text and none of its lines as the next thing stated.
+func hung(lead, text string) []string {
+	lines := strings.Split(text, "\n")
+	lines[0] = lead + lines[0]
+	for i := 1; i < len(lines); i++ {
+		if lines[i] != "" {
+			lines[i] = hangIndent + lines[i]
 		}
-		if note := d.CutNote(); note != "" {
-			line += " ... (" + note + ")"
-		}
-		lines = append(lines, line)
 	}
 	return lines
 }
 
-// writeDescribed writes what found's records state of it under its line of
-// a list of the text report.
+// hangIndent sets each line of a text after its first in under it.
+const hangIndent = "  "
+
+// descriptionLines is what found's records state of it as the text report
+// writes them under it, each as hung lays it out: one description alone, and
+// several each led by the records that state it; a text that was cut ends
+// by saying so.
+func descriptionLines(found Vulnerability) []string {
+	lines := make([]string, 0, len(found.Descriptions))
+	for _, d := range found.Descriptions {
+		lead, text := "", d.Text
+		if by := found.StatedBy(d); by != "" {
+			lead = by + ": "
+		}
+		if note := d.CutNote(); note != "" {
+			text += " ... (" + note + ")"
+		}
+		lines = append(lines, hung(lead, text)...)
+	}
+	return lines
+}
+
+// writeHostLine writes line, text of a source, under indent as one line of
+// a text report, and an empty one as an empty line.
+func writeHostLine(ew *render.ErrWriter, indent, line string) {
+	if line == "" {
+		ew.Printf("\n")
+		return
+	}
+	ew.Printf("%s%s\n", indent, render.HostText(line))
+}
+
+// writeDescribed writes what found's records state of it, then its detail,
+// and then the audit conditions it bears on, under its line of a list of the
+// text report: the names of a kind on one line, and each mitigation,
+// workaround, and solution on its own lines.
 func writeDescribed(ew *render.ErrWriter, found Vulnerability) {
+	const indent = "      "
 	for _, line := range descriptionLines(found) {
-		ew.Printf("      %s\n", render.HostText(line))
+		writeHostLine(ew, indent, line)
+	}
+	for _, l := range found.DetailLines() {
+		stated := []string{strings.Join(l.Values, "; ")}
+		if l.Apart {
+			stated = l.Values
+		}
+		for _, s := range stated {
+			for _, line := range hung(l.Label+": ", s) {
+				writeHostLine(ew, indent, line)
+			}
+		}
+	}
+	if len(found.Conditions) > 0 {
+		bears := make([]string, len(found.Conditions))
+		for i, c := range found.Conditions {
+			bears[i] = c.Text()
+		}
+		ew.Printf("      %s\n", render.HostText("bears on: "+strings.Join(bears, ", ")))
 	}
 }
 
@@ -576,6 +711,12 @@ type Predictions interface {
 	Prediction(id string) (epss.Prediction, bool)
 }
 
+// Details is a dataset that states detail of vulnerabilities, as a match is
+// given it: the detail of each vulnerability it states any of.
+type Details interface {
+	Detail(id string) (vulnrecord.Detail, bool)
+}
+
 // ReadFrom states the data v was matched against: use, the dataset the match
 // is of, and also, each further dataset it read records from or why it read
 // none from one. A description none of whose records gives an address is
@@ -602,14 +743,11 @@ func (v *View) ReadFrom(use dataset.Use, also []dataset.Use) {
 // nothing and the view says so.
 func (v *View) MarkExploited(catalog Exploited, use dataset.Use) {
 	v.KnownExploited = &use
-	for i := range v.Packages {
-		vulns := v.Packages[i].Vulnerabilities
-		for j := range vulns {
-			if entry, ok := catalog.Entry(vulns[j].ID); ok {
-				vulns[j].KnownExploited = &entry
-			}
+	v.each(func(found *Vulnerability) {
+		if entry, ok := catalog.Entry(found.ID); ok {
+			found.KnownExploited = &entry
 		}
-	}
+	})
 	v.arrange()
 }
 
@@ -618,15 +756,43 @@ func (v *View) MarkExploited(catalog Exploited, use dataset.Use) {
 // and the view says so.
 func (v *View) MarkPredicted(scores Predictions, use dataset.Use) {
 	v.ExploitPrediction = &use
+	v.each(func(found *Vulnerability) {
+		if p, ok := scores.Prediction(found.ID); ok {
+			found.ExploitPrediction = &p
+		}
+	})
+	v.arrange()
+}
+
+// MarkDetailed adds what details states of each vulnerability to the detail
+// it has, what its records and any dataset read before state, each thing
+// once. use is the dataset's data, or why it was not read, in which case
+// details states nothing and the view says so. Detail neither orders nor
+// counts a vulnerability, so the view is not arranged again.
+func (v *View) MarkDetailed(details Details, use dataset.Use) {
+	v.Detail = append(v.Detail, use)
+	v.each(func(found *Vulnerability) {
+		d, ok := details.Detail(found.ID)
+		if !ok || d.Empty() {
+			return
+		}
+		var all vulnrecord.Detail
+		if found.Detail != nil {
+			all.Add(*found.Detail)
+		}
+		all.Add(d)
+		found.Detail = &all
+	})
+}
+
+// each calls mark with every vulnerability of every package, to change.
+func (v *View) each(mark func(*Vulnerability)) {
 	for i := range v.Packages {
 		vulns := v.Packages[i].Vulnerabilities
 		for j := range vulns {
-			if p, ok := scores.Prediction(vulns[j].ID); ok {
-				vulns[j].ExploitPrediction = &p
-			}
+			mark(&vulns[j])
 		}
 	}
-	v.arrange()
 }
 
 // arrange puts each package's vulnerabilities in the order every view lists
@@ -665,6 +831,7 @@ func (v *View) count() {
 		v.Counts.Unversioned += c.Unversioned
 		v.Counts.NoVersion += c.NoVersion
 		v.Counts.KnownExploited += c.Known
+		v.Counts.StatedExploited += c.Stated
 		if pkg.System {
 			continue
 		}
@@ -693,10 +860,11 @@ func (v *View) count() {
 // fix that needs a subscription, a fix whose terms are not stated, a fix
 // published upstream, or a fix not released for the host's edition, are
 // unfixed, have a tracking bug open, or have a fix with no version stated,
-// and how many are known to be exploited. Every view that counts a package's
+// how many are known to be exploited, and how many a publisher of their
+// records states are exploited. Every view that counts a package's
 // vulnerabilities reads it, so a status is counted in one place.
 type Tally struct {
-	Fixable, Subscription, Unstated, Upstream, NotReleased, Unfixed, Tracked, Unversioned, NoVersion, Known int
+	Fixable, Subscription, Unstated, Upstream, NotReleased, Unfixed, Tracked, Unversioned, NoVersion, Known, Stated int
 }
 
 // Tally counts the package's vulnerabilities by their status.
@@ -705,6 +873,9 @@ func (p PackageMatches) Tally() Tally {
 	for _, found := range p.Vulnerabilities {
 		if found.KnownExploited != nil {
 			c.Known++
+		}
+		if len(found.StatedExploitedBy) > 0 {
+			c.Stated++
 		}
 		switch found.Status {
 		case StatusFixAvailable:
@@ -738,7 +909,8 @@ func (p PackageMatches) Tally() Tally {
 // counts, and how each application found affected was matched, left out when the match judged the system
 // alone; the EPSS scores file, or why
 // it was not read; every vulnerability known to be exploited, fixed or not, or
-// why that was not read; the rest of those with a fix available, one a line
+// why that was not read; apart from them, every vulnerability a publisher of
+// its records states is exploited, with who states it; the rest of those with a fix available, one a line
 // led by its severity and, when the scores were read, its EPSS score; under
 // each vulnerability it lists, what its records state of it; for
 // those whose fix needs a subscription, and those whose fix's terms are not
@@ -755,28 +927,17 @@ func WriteText(w io.Writer, v View) error {
 		return ew.Err()
 	}
 	ew.Printf("%s\n", render.HostText("Matched against "+v.About()))
-	for _, also := range v.Also {
-		if also.NotDone != "" {
-			ew.Printf("%s\n", render.HostText("Also not read: "+also.NotDone))
-			continue
-		}
-		ew.Printf("%s\n", render.HostText("Also matched against "+also.About()))
-		if also.Attribution != "" {
-			ew.Printf("  %s\n", render.HostText(also.Attribution))
-		}
+	for _, line := range alsoLines(v.Also) {
+		ew.Printf("%s\n", render.HostText(line))
 	}
 	for _, s := range v.Systems {
-		named := s.Label()
-		if state := s.KernelState(); state != "" {
-			named += ", kernel " + state
-		}
-		ew.Printf("%s\n", render.HostText("The system, "+named+": "+v.SystemFound(s)+v.knownBeside(s)))
+		ew.Printf("%s\n", render.HostText(s.said(v.SystemFound(s)+v.knownBeside(s))))
 		if newer := NewerFound(s); newer != "" {
 			ew.Printf("  %s\n", render.HostText(newer))
 		}
 	}
 	for _, n := range v.NotJudged {
-		ew.Printf("%s\n", render.HostText(fmt.Sprintf("The %s installed were not judged: %s", render.Count(n.Count, nounOf(n.Order), nounOf(n.Order)+"s"), n.Reason)))
+		ew.Printf("%s\n", render.HostText(n.said()))
 	}
 	if v.Counts.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
 		ew.Printf("%s\n", render.HostText(countsLine(v)))
@@ -785,8 +946,10 @@ func WriteText(w io.Writer, v View) error {
 	writeMarked(ew, v)
 
 	writePredicted(ew, v)
+	writeDetailed(ew, v)
 	lists := v.inLists()
 	writeKnownExploited(ew, lists)
+	writeStatedExploited(ew, lists)
 	writeFixAvailable(ew, lists)
 	writeByNeed(ew, lists, StatusFixSubscription, "Fix needs a subscription", lists.Counts.FixSubscription)
 	writeByNeed(ew, lists, StatusFixUnstated, "Fix whose terms are not stated", lists.Counts.FixUnstated)
@@ -939,16 +1102,29 @@ func (v View) foundIn(s System) (PackageMatches, bool) {
 }
 
 // knownBeside is how many vulnerabilities of s, a kernel installed and not
-// running, are known to be exploited, as its line of the text report ends
-// when there are any, since the text lists none of its vulnerabilities; it is
-// empty for any other unit, whose own are listed.
+// running, are known to be exploited, and how many a publisher states are,
+// as its line of the text report ends when there are any, since the text
+// lists none of its vulnerabilities; it is empty for any other unit, whose
+// own are listed.
 func (v View) knownBeside(s System) string {
+	beside := ""
 	if pkg, ok := v.foundIn(s); ok && s.KernelState() == kernelNotRunning {
-		if known := pkg.Tally().Known; known > 0 {
-			return ", " + render.Count(known, "known exploited", "known exploited")
+		c := pkg.Tally()
+		if c.Known > 0 {
+			beside += ", " + render.Count(c.Known, "known exploited", "known exploited")
+		}
+		if c.Stated > 0 {
+			beside += ", " + statedCount(c.Stated)
 		}
 	}
-	return ""
+	return beside
+}
+
+// statedCount is n vulnerabilities a publisher of their records states are
+// exploited, as every line that counts them says it, in words no line says
+// of those a catalog lists.
+func statedCount(n int) string {
+	return render.Count(n, "stated as exploited by its publisher", "stated as exploited by their publishers")
 }
 
 // inLists is v as the lists of the text report hold it: without the kernels
@@ -970,6 +1146,7 @@ func (v View) inLists() View {
 			lists.Counts.Unversioned -= c.Unversioned
 			lists.Counts.NoVersion -= c.NoVersion
 			lists.Counts.KnownExploited -= c.Known
+			lists.Counts.StatedExploited -= c.Stated
 			continue
 		}
 		lists.Packages = append(lists.Packages, pkg)
@@ -1067,7 +1244,8 @@ func (v View) UnitOf(e softwarelist.SoftwareEntry) (name, version string, system
 
 // Summary is the match on one line, as a run's account of its modules states
 // it: the dataset matched against and what was found, the known exploited
-// counted only when the catalog was read; or why no match was made.
+// counted only when the catalog was read, and those a publisher states are
+// exploited where there are any; or why no match was made.
 func (v View) Summary() string {
 	if v.NotDone != "" {
 		return "matching was not done: " + v.NotDone
@@ -1077,6 +1255,9 @@ func (v View) Summary() string {
 	found = append(append(found, render.Count(c.Unfixed, "unfixed", "unfixed")), claimedParts(c.Tracked, c.Unversioned, c.NoVersion)...)
 	if v.KnownExploited != nil && v.KnownExploited.NotDone == "" {
 		found = append(found, render.Count(c.KnownExploited, "known exploited", "known exploited"))
+	}
+	if c.StatedExploited > 0 {
+		found = append(found, statedCount(c.StatedExploited))
 	}
 	return "matched against " + v.ID + ": " + strings.Join(found, ", ")
 }
@@ -1367,6 +1548,31 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 	}
 }
 
+// writeStatedExploited writes the vulnerabilities of v a publisher of their
+// records states are exploited, fixed or not, one a line that ends with who
+// states it, under a heading of its own, so none is read as the catalog's:
+// the catalog lists what it lists whatever a publisher states, and one that
+// both name is in both lists.
+func writeStatedExploited(ew *render.ErrWriter, v View) {
+	if v.Counts.StatedExploited == 0 {
+		return
+	}
+	ew.Printf("\n%s\n", render.HostText(fmt.Sprintf("%s, which is the publisher's own statement and not a catalog's:",
+		render.Count(v.Counts.StatedExploited, "vulnerability stated as exploited by its publisher", "vulnerabilities stated as exploited by their publishers"))))
+	for _, l := range v.InOrder() {
+		found := l.Vulnerability
+		if len(found.StatedExploitedBy) == 0 {
+			continue
+		}
+		state := found.Status
+		if found.Fixed != "" {
+			state = found.FixText()
+		}
+		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s%s%-20s %s %s, %s; stated by %s",
+			severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, strings.Join(found.StatedExploitedBy, ", "))))
+	}
+}
+
 // writePredicted writes the EPSS scores file v was scored from, with the
 // attribution FIRST asks for, or why it was not read.
 func writePredicted(ew *render.ErrWriter, v View) {
@@ -1381,6 +1587,22 @@ func writePredicted(ew *render.ErrWriter, v View) {
 	ew.Printf("\n%s\n", render.HostText("Exploit prediction scored by "+scores.About()+"."))
 	if scores.Attribution != "" {
 		ew.Printf("  %s\n", render.HostText(scores.Attribution))
+	}
+}
+
+// writeDetailed writes each dataset v's vulnerabilities were given their
+// detail from, with the attribution its source asks for, or why it was not
+// read.
+func writeDetailed(ew *render.ErrWriter, v View) {
+	for _, from := range v.Detail {
+		if from.NotDone != "" {
+			ew.Printf("\n%s\n", render.HostText("Detail was not read: "+from.NotDone))
+			continue
+		}
+		ew.Printf("\n%s\n", render.HostText("Detail from "+from.About()+"."))
+		if from.Attribution != "" {
+			ew.Printf("  %s\n", render.HostText(from.Attribution))
+		}
 	}
 }
 

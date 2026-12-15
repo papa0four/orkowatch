@@ -3,6 +3,7 @@
 package security
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -14,8 +15,10 @@ import (
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/tone"
 	"github.com/papa0four/orkowatch/internal/tui"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // A run opens on the findings when the audit ran, and otherwise on the first
@@ -104,9 +107,9 @@ func TestAttackTabStatesTheBasis(t *testing.T) {
 	}
 }
 
-// The browser's finding detail carries the weakness with MITRE's description
-// and the labeled CVSS, or the reason no weakness applies.
-func TestBrowserItemCarriesWeaknessAndCVSS(t *testing.T) {
+// The Findings tab's detail of a finding carries the weakness with MITRE's
+// description and the labeled CVSS, or the reason no weakness applies.
+func TestFindingRecordCarriesWeaknessAndCVSS(t *testing.T) {
 	cond := audit.ConditionView{Key: "permissions.world_writable_file", Result: finding.ResultFail,
 		Finding: &audit.FindingView{Title: "World-writable file", Severity: "HIGH",
 			Weakness: &finding.Weakness{ID: "CWE-732", Name: "Incorrect Permission Assignment for Critical Resource",
@@ -118,28 +121,28 @@ func TestBrowserItemCarriesWeaknessAndCVSS(t *testing.T) {
 				}},
 			CVSS: &finding.CVSSScore{Version: "4.0", Vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N", Score: 8.4, Severity: "HIGH",
 				Source: "registry", Nomenclature: "CVSS-B", Basis: "baseline for the condition, not measured on this host"}}}
-	item := browserItem(cond)
+	item := conditionRecord(cond, false)
+	weakness := field(item, "weakness")
 	for _, want := range []string{"CWE-732 Incorrect Permission Assignment", "Allowed-with-Review",
-		"\nCWE-284 Improper Access Control (Pillar)\n> CWE-285 Improper Authorization (Class)\n> CWE-732 Incorrect Permission Assignment for Critical Resource"} {
-		if !strings.Contains(item.Weakness, want) {
-			t.Errorf("weakness %q lacks %q", item.Weakness, want)
+		"\nCWE-284 Improper Access Control (Pillar)\n> CWE-285 Improper Authorization (Class)\n> CWE-732 Incorrect Permission Assignment for Critical Resource",
+		"unintended actors", "cwe.mitre.org"} {
+		if !strings.Contains(weakness, want) {
+			t.Errorf("weakness %q lacks %q", weakness, want)
 		}
 	}
-	if !strings.Contains(item.WeaknessAbout, "unintended actors") || !strings.Contains(item.WeaknessAbout, "cwe.mitre.org") {
-		t.Errorf("weakness detail %q lacks MITRE's description or the link", item.WeaknessAbout)
+	if baseline := field(item, "CVSS baseline"); !strings.Contains(baseline, "8.4 HIGH") || !strings.Contains(baseline, "CVSS-B v4.0") || !strings.Contains(baseline, "not measured on this host") {
+		t.Errorf("CVSS %q is not shown with its label", baseline)
 	}
-	if !strings.Contains(item.CVSS, "8.4 HIGH") || !strings.Contains(item.CVSS, "CVSS-B v4.0") || !strings.Contains(item.CVSS, "not measured on this host") {
-		t.Errorf("CVSS %q is not shown with its label", item.CVSS)
+	if host, raised := field(item, "CVSS on this host"), field(item, "triggered by"); !strings.Contains(host, "no rule of this finding reads the host") ||
+		!strings.Contains(raised, "severity  HIGH, the registry's rating for this rule") {
+		t.Errorf("a finding with no rule shows host score %q and is raised by %q", host, raised)
 	}
-	if !strings.Contains(item.HostCVSS, "no rule of this finding reads the host") || item.SeverityBasis != "the registry's rating for this rule" {
-		t.Errorf("a finding with no rule shows host score %q and severity basis %q", item.HostCVSS, item.SeverityBasis)
-	}
-	if item.ClassExploited != "" {
-		t.Errorf("a finding whose class has no count shows %q", item.ClassExploited)
+	if got := field(item, "known exploited in its class"); got != "" {
+		t.Errorf("a finding whose class has no count shows %q", got)
 	}
 	cond.Finding.KnownExploitedInClass = 3
-	if item = browserItem(cond); item.ClassExploited != audit.ClassExploitedText(*cond.Finding) || !strings.Contains(item.ClassExploited, "3 vulnerabilities known to be exploited are of CWE-732") {
-		t.Errorf("a finding whose class counts 3 shows %q", item.ClassExploited)
+	if got := field(conditionRecord(cond, false), "known exploited in its class"); got != audit.ClassExploitedText(*cond.Finding) || !strings.Contains(got, "3 vulnerabilities known to be exploited are of CWE-732") {
+		t.Errorf("a finding whose class counts 3 shows %q", got)
 	}
 	cond.Finding.KnownExploitedInClass = 0
 
@@ -150,23 +153,29 @@ func TestBrowserItemCarriesWeaknessAndCVSS(t *testing.T) {
 			Because: "only root can reach the file", Carried: 2, Subjects: 2}},
 	}
 	cond.Finding.Severity = "MEDIUM"
-	item = browserItem(cond)
+	item = conditionRecord(cond, false)
 	for _, want := range []string{"6.9 MEDIUM  CVSS-BE v4.0", "MPR:H from reach root-only on 2 of 2 subjects: only root can reach the file"} {
-		if !strings.Contains(item.HostCVSS, want) {
-			t.Errorf("host score %q lacks %q", item.HostCVSS, want)
+		if host := field(item, "CVSS on this host"); !strings.Contains(host, want) {
+			t.Errorf("host score %q lacks %q", host, want)
 		}
 	}
-	if item.SeverityBasis != "the CVSS-BE severity on this host; the registry rates the rule HIGH" {
-		t.Errorf("a modified finding's severity basis: %q", item.SeverityBasis)
+	if raised := field(item, "triggered by"); !strings.Contains(raised, "severity  MEDIUM, the CVSS-BE severity on this host; the registry rates the rule HIGH") {
+		t.Errorf("a modified finding is raised by %q", raised)
 	}
 	cond.Finding.Host = nil
 	cond.Finding.Severity = "HIGH"
 
 	cond.Finding.Weakness = nil
 	cond.Finding.NoWeakness = "No entry describes this."
-	item = browserItem(cond)
-	if item.Weakness != "none" || item.WeaknessAbout != "No entry describes this." {
-		t.Errorf("a finding with no weakness shows %q / %q", item.Weakness, item.WeaknessAbout)
+	if got := field(conditionRecord(cond, false), "weakness"); got != "none\nNo entry describes this." {
+		t.Errorf("a finding with no weakness shows %q", got)
+	}
+
+	cond.Finding.Attack = nil
+	cond.Finding.NoTechnique = "None describes this."
+	item = conditionRecord(cond, false)
+	if got := field(item, "MITRE ATT&CK, made available by this finding"); got != "none\nNone describes this." || field(item, "mitigations") != "" {
+		t.Errorf("a finding no technique applies to shows %q and the mitigations %q", got, field(item, "mitigations"))
 	}
 }
 
@@ -223,16 +232,27 @@ func TestSummaryNamesTheCatalog(t *testing.T) {
 
 // The Software tab shows what a package's manager states of it, and for an
 // entry with a name and a version alone shows only those.
-// The System tab sends its reader to the Vulnerabilities tab when the match
-// found a vulnerability in the system, stating no count and no vulnerability
-// of its own, and says nothing of a match that found none there, was not
-// read, was not made, or judged no system.
+// The System tab lists what the match found in each unit of the system
+// under the unit's name and version, with the weaknesses the detail read
+// states, and lists nothing of a match that found none there, was not read,
+// was not made, or judged no system.
 func TestSystemTabStatesTheMatch(t *testing.T) {
 	system := osfingerprint.SystemView{OS: "windows", Hostname: "host", Platform: "Microsoft Windows 11 Home", PlatformVersion: "10.0.26300.10075"}
 	_, v := windowsMatch(true)
+	v.Packages[0].Vulnerabilities[0].Detail = &vulnrecord.Detail{CWE: []string{"CWE-416", "CWE-787"}}
 	tab := systemTab(system, &v)
-	if got := field(tab.Records[0], "vulnerabilities"); got != "found in this system; see the Vulnerabilities section" {
-		t.Errorf("the System tab states %q", got)
+	if got := listed(tab.Records[0], "vulnerabilities of Microsoft Windows 11 Home 10.0.26300.10075"); got != "CVE-2026-1  "+vulnmatch.StatusUnversioned+"  Important  CWE-416, CWE-787  KB5132043" || len(tab.Records[0].References) != 1 {
+		t.Errorf("the System tab lists %q in %+v", got, tab.Records[0].References)
+	}
+	// One weakness is listed as it is, and only a unit of the system that
+	// something was found in has a group.
+	v.Packages[0].Vulnerabilities[0].Detail.CWE = []string{"CWE-416"}
+	v.Packages = append(v.Packages,
+		vulnmatch.PackageMatches{Package: "An Application", Installed: "1.0", Vulnerabilities: v.Packages[0].Vulnerabilities},
+		vulnmatch.PackageMatches{Package: "Windows Subsystem for Linux", Installed: "2.6.3", System: true})
+	record := systemTab(system, &v).Records[0]
+	if got := listed(record, "vulnerabilities of Microsoft Windows 11 Home 10.0.26300.10075"); got != "CVE-2026-1  "+vulnmatch.StatusUnversioned+"  Important  CWE-416  KB5132043" || len(record.References) != 1 {
+		t.Errorf("the System tab lists %q in %+v", got, record.References)
 	}
 	_, clear := windowsMatch(false)
 	for name, vulns := range map[string]*vulnmatch.View{
@@ -241,10 +261,91 @@ func TestSystemTabStatesTheMatch(t *testing.T) {
 		"no match made": {Use: dataset.Use{NotDone: "msrc-windows is not held"}},
 		"no system":     {Use: dataset.Use{Provenance: dataset.Provenance{ID: "osv-ubuntu"}}},
 	} {
-		if got := field(systemTab(system, vulns).Records[0], "vulnerabilities"); got != "" {
-			t.Errorf("%s: the System tab states %q", name, got)
+		if got := systemTab(system, vulns).Records[0].References; got != nil {
+			t.Errorf("%s: the System tab lists %+v", name, got)
 		}
 	}
+}
+
+// Every reference of the System and Software tabs leads to the record of
+// the Vulnerabilities tab that is of its vulnerability in its unit, for a
+// match of packages and for one of the system, so the browser opens the
+// report and enter on a reference opens that record.
+func TestReferencesLeadToTheirVulnerability(t *testing.T) {
+	software, system := inventory(), osfingerprint.SystemView{OS: "windows", Hostname: "host"}
+	packages := matchedView()
+	packages.Order = "dpkg"
+	// The same vulnerability in two units is two records, each led to by
+	// its own unit's reference.
+	packages.Packages[0].Vulnerabilities = append(packages.Packages[0].Vulnerabilities, packages.Packages[1].Vulnerabilities[0])
+	apps, windows := windowsMatch(true)
+	for name, src := range map[string]BrowserSource{
+		"packages": {Software: &software, Vulns: &packages},
+		"system":   {System: &system, Software: &apps, Vulns: &windows},
+	} {
+		report := BrowserReport(src)
+		if err := report.Check(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if followed := followedReferences(t, report); followed < len(src.Vulns.InOrder()) {
+			t.Errorf("%s: %d references lead to a record, of a match of %d vulnerabilities", name, followed, len(src.Vulns.InOrder()))
+		}
+	}
+}
+
+// A vulnerability's record is named by the vulnerability, its unit's name
+// and version, and whether the unit is of the system, so records that differ
+// in any one of them have keys that differ.
+func TestVulnerabilityKeyNamesOneRecord(t *testing.T) {
+	unit := vulnmatch.PackageMatches{Package: "openssl", Installed: "3.0.2-1"}
+	named, version, system := unit, unit, unit
+	named.Package, version.Installed, system.System = "bash", "3.0.2-2", true
+	keys := []string{vulnerabilityKey("CVE-2026-1", unit.Package, unit.Installed, unit.System), vulnerabilityKey("CVE-2026-2", unit.Package, unit.Installed, unit.System), vulnerabilityKey("CVE-2026-1", named.Package, named.Installed, named.System),
+		vulnerabilityKey("CVE-2026-1", version.Package, version.Installed, version.System), vulnerabilityKey("CVE-2026-1", system.Package, system.Installed, system.System)}
+	slices.Sort(keys)
+	if len(slices.Compact(keys)) != 5 {
+		t.Errorf("the keys are %q", keys)
+	}
+}
+
+// followedReferences counts the references of report's System and Software
+// tabs, each of which must lead to the record of the Vulnerabilities tab
+// that names its vulnerability and the unit of the group it is listed in.
+func followedReferences(t *testing.T, report tui.Report) int {
+	t.Helper()
+	at := slices.IndexFunc(report.Tabs, func(tab tui.Tab) bool { return tab.ID == tui.TabVulnerabilities })
+	byKey := map[string]tui.Record{}
+	for _, r := range report.Tabs[at].Records {
+		byKey[r.Key] = r
+	}
+	followed := 0
+	for _, tab := range report.Tabs[:at] {
+		for _, r := range tab.Records {
+			for _, group := range r.References {
+				for _, reference := range group.References {
+					id, _, _ := strings.Cut(reference.Text, "  ")
+					target, held := byKey[reference.Key]
+					if unit := target.Fields; reference.Tab != tui.TabVulnerabilities || !held || !strings.HasPrefix(target.Title, id+"  ") || !unitNamed(r, group, unit[0].Value) {
+						t.Errorf("%q of %s, %q leads to %q", r.Title, tab.Name, reference.Text, target.Title)
+					}
+					followed++
+				}
+			}
+		}
+	}
+	return followed
+}
+
+// unitNamed reports whether unit, the unit a record of the Vulnerabilities
+// tab is of, is the one r's group lists: the unit a System group's label
+// names, or the source package of a Software record, which is the record's
+// own name where its manager states no source.
+func unitNamed(r tui.Record, group tui.ReferenceGroup, unit string) bool {
+	if strings.HasPrefix(group.Label, "vulnerabilities of ") {
+		return strings.HasPrefix(group.Label, "vulnerabilities of "+unit+" ")
+	}
+	source := field(r, "source package")
+	return unit == source || (source == "" && unit == r.Title)
 }
 
 // The System tab states the kernel installed above the running one as the
@@ -570,5 +671,138 @@ func TestSystemTabStatesTheContainer(t *testing.T) {
 		if got := field(systemTab(system, nil).Records[0], name); got != "" {
 			t.Errorf("with no container, the System tab states %q as %q", name, got)
 		}
+	}
+}
+
+// A condition's record carries what it rests on, worded as the text report
+// words it.
+func TestFindingRecordCarriesRestsOn(t *testing.T) {
+	item := conditionRecord(audit.ConditionView{Key: "firewall.ufw_inactive", Result: finding.ResultPass, RestsOn: []finding.RestsOn{
+		{Kind: finding.RestPackage, Name: "ufw", Manager: "dpkg", File: "/usr/sbin/ufw"},
+		{Kind: finding.RestComponent, Name: "netfilter", Title: "The Linux kernel's packet filter"},
+	}}, false)
+	want := "package ufw (dpkg), which installs /usr/sbin/ufw\ncomponent netfilter: The Linux kernel's packet filter"
+	if got := field(item, "rests on"); got != want {
+		t.Errorf("rests on %q, want %q", got, want)
+	}
+}
+
+// rulesView is an audit with a finding, a rule that passed, a rule that
+// could not be evaluated, and a check that was excluded.
+func rulesView() *audit.View {
+	return &audit.View{Results: []audit.CheckView{
+		{Key: "users", Name: "User accounts", Result: finding.ResultFail, Conditions: []audit.ConditionView{
+			{Key: "users.no_password_required", Result: finding.ResultFail, Reason: "blank password permitted",
+				Evidence: []finding.Evidence{{Subject: "alice"}},
+				Finding: &audit.FindingView{Title: "Account may have a blank password", Severity: "high",
+					Attack: []finding.Technique{{ID: "T1078.003", Name: "Local Accounts", Tactics: []string{"Persistence"}}}}},
+			{Key: "users.root_only_uid0", Result: finding.ResultPass, Finding: &audit.FindingView{Title: "Extra UID 0 account", Severity: "critical"}},
+			{Key: "users.shadow_readable", Result: finding.ResultError, Reason: "not readable"},
+		}},
+		{Key: "firewall", Name: "Firewall configuration", Result: finding.ResultNotSelected, Reason: "excluded by --skip-checks"},
+	}}
+}
+
+// The Findings tab lists every rule the audit evaluated as a record keyed by
+// its rule: a finding's row is its mark, its severity in its tone and column,
+// its title, and its check, and any other rule's its result, key, check, and
+// reason; the heading is the severity or the result with the check and the
+// key; the detail says what the rule found and, for a finding, what raised
+// it, and holds the evidence as lines of their own. A check with no
+// conditions is listed too.
+func TestFindingsTab(t *testing.T) {
+	tab, ok := findingsTab(rulesView(), false)
+	if !ok || tab.ID != tui.TabFindings || tab.Noun != "rules" || len(tab.Records) != 4 {
+		t.Fatalf("the tab is %+v, %v", tab, ok)
+	}
+	found, passed, errored, skipped := tab.Records[0], tab.Records[1], tab.Records[2], tab.Records[3]
+
+	symbol, _ := finding.SeverityFormat("HIGH")
+	if got, want := found.Row, (tui.Line{{Text: symbol + " "}, {Text: "high          ", Tone: tone.High}, {Text: "Account may have a blank password  (users)"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("a finding's row is %+v, want %+v", got, want)
+	}
+	if got, want := errored.Row, (tui.Line{{Text: finding.ResultMark(finding.ResultError) + " "}, {Text: "error         ", Tone: tone.Error}, {Text: "users.shadow_readable  (users)  not readable"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("an errored rule's row is %+v, want %+v", got, want)
+	}
+	if got, want := found.Heading, (tui.Line{{Text: "HIGH", Tone: tone.High}, {Text: "  users  users.no_password_required"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("a finding's heading is %+v, want %+v", got, want)
+	}
+	if passed.Heading[0].Text != "PASS" || passed.Title != "Extra UID 0 account" || !strings.HasPrefix(passed.Row[2].Text, "users.root_only_uid0  (users)") {
+		t.Errorf("a rule that passed is headed %+v, titled %q, in the row %+v", passed.Heading, passed.Title, passed.Row)
+	}
+	if found.Key != "users.no_password_required" || skipped.Key != "" || found.Title != "Account may have a blank password" {
+		t.Errorf("the records are keyed %q and %q", found.Key, skipped.Key)
+	}
+
+	if found.Fields[0].Label != "found" || found.Fields[0].Value != "blank password permitted" {
+		t.Errorf("a finding's first field is %+v", found.Fields[0])
+	}
+	raised := field(found, "triggered by")
+	for _, want := range []string{"rule      users.no_password_required  (users check failed)", "found     blank password permitted",
+		"evidence  1 entry, listed below", "severity  HIGH", "attack    T1078.003, because this rule failed"} {
+		if !strings.Contains(raised, want) {
+			t.Errorf("triggered by lacks %q:\n%s", want, raised)
+		}
+	}
+	if last := found.Fields[len(found.Fields)-1]; last.Label != "evidence" || len(last.Lines) != 1 || last.Value != "" {
+		t.Errorf("a finding's evidence is the field %+v", last)
+	}
+	if field(passed, "triggered by") != "" || field(errored, "found") != "not readable" || field(skipped, "found") != "excluded by --skip-checks" {
+		t.Errorf("the other rules' fields: %+v, %+v, %+v", passed.Fields, errored.Fields, skipped.Fields)
+	}
+
+	shared := finding.Mitigation{ID: "M1026", Name: "Privileged Account Management"}
+	twice := conditionRecord(audit.ConditionView{Key: "users.two", Result: finding.ResultFail, Finding: &audit.FindingView{Title: "Two techniques", Severity: "low",
+		Attack: []finding.Technique{{ID: "T1078", Mitigations: []finding.Mitigation{shared}}, {ID: "T1098", Mitigations: []finding.Mitigation{shared}}}}}, false)
+	if got := strings.Count(field(twice, "mitigations"), shared.ID); got != 1 {
+		t.Errorf("a mitigation two techniques name is listed %d times:\n%s", got, field(twice, "mitigations"))
+	}
+}
+
+// The Findings tab's filters: a finding falls under its severity, every rule
+// under its check, and what needs attention, a finding or a rule that could
+// not be evaluated, under that option, which the tab opens on and a switches
+// from. An audit that evaluated nothing has no tab, and a report with no
+// audit has the tab with why.
+func TestFindingsTabFilters(t *testing.T) {
+	view := rulesView()
+	tab, ok := findingsTab(view, false)
+	if !ok || len(tab.Records) != 4 {
+		t.Fatalf("the tab is %+v, %v", tab, ok)
+	}
+	found, passed, errored, skipped := tab.Records[0], tab.Records[1], tab.Records[2], tab.Records[3]
+
+	unknown := conditionRecord(audit.ConditionView{Key: "users.unanswered", Result: finding.ResultUnknown}, false)
+	for name, c := range map[string]struct {
+		record tui.Record
+		want   [][]string
+	}{
+		"a rule with no answer":      {unknown, [][]string{nil, {"users"}, {"every rule", "needs attention"}}},
+		"a finding":                  {found, [][]string{{"high"}, {"users"}, {"every rule", "needs attention"}}},
+		"a rule that passed":         {passed, [][]string{nil, {"users"}, {"every rule"}}},
+		"a rule that errored":        {errored, [][]string{nil, {"users"}, {"every rule", "needs attention"}}},
+		"a check with no conditions": {skipped, [][]string{nil, {"firewall"}, {"every rule"}}},
+	} {
+		if !reflect.DeepEqual(c.record.Filters, c.want) {
+			t.Errorf("%s falls under %q, want %q", name, c.record.Filters, c.want)
+		}
+	}
+	names := func(f tui.Filter) string { return f.Name + ": " + strings.Join(f.Options, ",") }
+	if got := []string{names(tab.Filters[0]), names(tab.Filters[1]), names(tab.Filters[2])}; !slices.Equal(got, []string{
+		"severity: all,critical,high,medium,low,none", "check: all,users,firewall", "show: needs attention,every rule"}) {
+		t.Errorf("the filters are %q", got)
+	}
+	if tab.Filters[2].Start != "needs attention" || tab.Switch != (tui.Switch{Key: "a", Filter: "show", A: "needs attention", B: "every rule", Hint: "all rules"}) || tab.Filters[0].Tones["high"] != tone.High {
+		t.Errorf("the tab opens on %q with the switch %+v", tab.Filters[2].Start, tab.Switch)
+	}
+	if err := BrowserReport(BrowserSource{Audit: view}).Check(); err != nil {
+		t.Errorf("the report is refused: %v", err)
+	}
+
+	if _, ok := findingsTab(&audit.View{}, false); ok {
+		t.Error("an audit that evaluated nothing has a Findings tab")
+	}
+	if tabs := BrowserReport(BrowserSource{}).Tabs; tabs[0].ID != tui.TabFindings || len(tabs[0].Records) != 0 || !strings.Contains(tabs[0].Note, "audit") {
+		t.Errorf("a report with no audit opens on %+v", tabs[0])
 	}
 }

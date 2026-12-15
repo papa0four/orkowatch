@@ -14,12 +14,16 @@ import (
 )
 
 // The status filter's option for a pair that could not be judged, beside
-// those a match states, and the options of the known exploitation filter,
-// which are also the bands the list is in when the catalog was read.
+// those a match states, the options of the known exploitation filter, which
+// are also the bands the list is in when the catalog was read, and the
+// options of the stated exploitation filter, in words the catalog's do not
+// use, so a publisher's statement is never read as the catalog's.
 const (
-	statusNotMatched  = "not matched"
-	knownExploited    = "known exploited"
-	notKnownExploited = "not in the catalog"
+	statusNotMatched   = "not matched"
+	knownExploited     = "known exploited"
+	notKnownExploited  = "not in the catalog"
+	statedExploited    = "stated by its publisher"
+	notStatedExploited = "not stated"
 )
 
 // vulnerabilitiesTab is the software's match against its dataset: one record
@@ -28,7 +32,8 @@ const (
 // known-exploited vulnerabilities was read, those it lists come first, under
 // their own heading and in the critical color, listed whichever status is
 // chosen, and the tab filters by it; the rest follow under theirs, then those
-// not judged. It opens on those with a
+// not judged. When a publisher of a vulnerability's records states it is
+// exploited, the tab filters by that as well. It opens on those with a
 // fix available, or on all when none has one, and filters by the severity
 // the match gives each. With no match made it says why.
 func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
@@ -39,7 +44,8 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	}
 	against := matchedAgainst(v)
 	banded := v.KnownExploited != nil && v.KnownExploited.NotDone == ""
-	data := matchData{view: v, against: against, also: alsoText(v), exploitation: useText(v.KnownExploited), prediction: useText(v.ExploitPrediction), banded: banded}
+	data := matchData{view: v, against: against, also: usesText(v.Also), exploitation: useText(v.KnownExploited), prediction: useText(v.ExploitPrediction), detail: usesText(v.Detail),
+		banded: banded, stated: v.Counts.StatedExploited > 0}
 
 	present := map[string]bool{}
 	for _, l := range v.InOrder() {
@@ -62,6 +68,9 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 		if banded {
 			record.Band = notKnownExploited
 			record.Filters = append(record.Filters, []string{notKnownExploited})
+		}
+		if data.stated {
+			record.Filters = append(record.Filters, []string{notStatedExploited})
 		}
 		tab.Records = append(tab.Records, record)
 	}
@@ -86,6 +95,9 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 		tab.Alert = knownExploited
 		tab.Filters[0].Spares = knownExploited
 		tab.Filters = append(tab.Filters, tui.Filter{Name: "known exploitation", Options: []string{tui.All, knownExploited, notKnownExploited}, Start: tui.All})
+	}
+	if data.stated {
+		tab.Filters = append(tab.Filters, tui.Filter{Name: "stated exploitation", Options: []string{tui.All, statedExploited, notStatedExploited}, Start: tui.All})
 	}
 	return tab
 }
@@ -137,13 +149,13 @@ func useText(use *dataset.Use) string {
 	return safeLines(strings.Join(use.Lines(), "\n"))
 }
 
-// alsoText names each further dataset a match read records from, with its
-// attribution, or why it read nothing from one; it is empty for a match of
-// one dataset.
-func alsoText(v vulnmatch.View) string {
+// usesText names each of uses, the further datasets a match read records
+// from or those it read detail from, with its attribution, or why nothing
+// was read from one; it is empty where there are none.
+func usesText(uses []dataset.Use) string {
 	var lines []string
-	for i := range v.Also {
-		lines = append(lines, v.Also[i].Lines()...)
+	for i := range uses {
+		lines = append(lines, uses[i].Lines()...)
 	}
 	return safeLines(strings.Join(lines, "\n"))
 }
@@ -205,22 +217,24 @@ func matchedAgainst(v vulnmatch.View) string {
 
 // matchData is what every record of the tab shows of the match as a whole:
 // the match, the dataset it was made against, the catalog of known-exploited
-// vulnerabilities and the EPSS scores file as their detail describes them,
-// and whether the records are banded by the catalog.
+// vulnerabilities, the EPSS scores file, and the datasets read for detail as
+// a record describes them, whether the records are banded by the catalog,
+// and whether any is stated as exploited by a publisher of its records.
 type matchData struct {
-	view                                    vulnmatch.View
-	against, also, exploitation, prediction string
-	banded                                  bool
+	view                                            vulnmatch.View
+	against, also, exploitation, prediction, detail string
+	banded, stated                                  bool
 }
 
 // fields are what a record of found shows of the match as a whole: what
 // found's records state of it, where they state anything, the records that
 // name found, each with what it states, the datasets it was matched against,
-// and the catalog and scores it was marked and scored from.
+// the catalog and scores it was marked and scored from, and the datasets its
+// detail is from.
 func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 	var fields []tui.SummaryLine
 	if text := descriptionText(found); text != "" {
-		fields = append(fields, tui.SummaryLine{Label: "description", Value: text})
+		fields = append(fields, tui.SummaryLine{Label: "description", Value: text, Folds: true})
 	}
 	fields = append(fields,
 		tui.SummaryLine{Label: "records", Value: advisoryLines(found)},
@@ -229,6 +243,7 @@ func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 		{Label: "also matched against", Value: data.also},
 		{Label: "known exploitation", Value: data.exploitation},
 		{Label: "exploit prediction data", Value: data.prediction},
+		{Label: "detail data", Value: data.detail},
 	} {
 		if f.Value != "" {
 			fields = append(fields, f)
@@ -243,7 +258,8 @@ func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 // exploitation, severity, the EPSS score, then the status, with the known
 // exploitation and the severity in their tones, and ends by saying so when
 // the vulnerability is of a kernel installed and not running, so the list
-// shows which of its rows are not of what the host runs.
+// shows which of its rows are not of what the host runs. Its detail ends
+// with the audit conditions it bears on.
 func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability, data matchData) tui.Record {
 	var parts []tui.Span
 	if found.KnownExploited != nil {
@@ -290,31 +306,130 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		}
 		fields = append(fields, tui.SummaryLine{Label: "scores, as the records give them", Value: safeLines(strings.Join(scores, "\n"))})
 	}
-	if e := found.KnownExploited; e != nil {
-		fields = append(fields, tui.SummaryLine{Label: "known to be exploited",
-			Value: safeLines(fmt.Sprintf("added to the catalog %s\ndue date %s\nransomware use %s", e.Added, e.Due, e.Ransomware))})
-	}
+	fields = append(fields, exploitationFields(found)...)
 	if p := found.ExploitPrediction; p != nil {
 		fields = append(fields, tui.SummaryLine{Label: "exploit prediction", Value: fmt.Sprintf(
 			"score %s, the probability that it will be exploited in the wild in the next 30 days\n"+
 				"percentile %s, the proportion of all scored vulnerabilities with the same score or lower",
 			epss.Percent(p.Score), epss.Percent(p.Percentile))})
 	}
-	fields = append(fields, data.fields(found)...)
-	record := tui.Record{
-		Title:    safeLines(found.ID + "  " + pkg.Package),
-		Subtitle: subtitle,
-		Fields:   fields,
-		Filters:  [][]string{{found.Status}, {found.Severity.Place()}},
+	fields = append(append(fields, detailFields(found)...), data.fields(found)...)
+	band, filters := data.placed(found)
+	return tui.Record{Title: safeLines(found.ID + "  " + pkg.Package), Subtitle: subtitle, Key: vulnerabilityKey(found.ID, pkg.Package, pkg.Installed, pkg.System), Fields: fields, Band: band, Filters: filters,
+		References: conditionReferences(found)}
+}
+
+// conditionReferences are the audit conditions found bears on, each a
+// reference to its rule's record of the Findings tab, worded as the text
+// report words it and ending with its ties. A vulnerability that bears on
+// none has no group.
+func conditionReferences(found vulnmatch.Vulnerability) []tui.ReferenceGroup {
+	if len(found.Conditions) == 0 {
+		return nil
 	}
-	if data.banded {
-		record.Band = notKnownExploited
-		if found.KnownExploited != nil {
-			record.Band = knownExploited
+	group := tui.ReferenceGroup{Label: "bears on"}
+	for _, c := range found.Conditions {
+		group.References = append(group.References, tui.Reference{Text: safeLines(c.Text() + "; " + c.Tied()), Tab: tui.TabFindings, Key: safeLines(c.Key)})
+	}
+	return []tui.ReferenceGroup{group}
+}
+
+// vulnerabilityKey names the record of the vulnerability id of the unit pkg
+// at installed within the tab: no two of a match share the vulnerability,
+// the unit's name and version, and whether the unit is of the host's system.
+func vulnerabilityKey(id, pkg, installed string, system bool) string {
+	return fmt.Sprintf("%q of %q at %q, of the system: %t", id, pkg, installed, system)
+}
+
+// vulnerabilityReferences lists a unit's vulnerabilities in the match's
+// order, those with a fix first, then by severity, each a reference to its
+// record of the tab that states its fix or status, its severity, its
+// weaknesses, and the records that name it.
+func vulnerabilityReferences(found vulnmatch.PackageMatches) []tui.Reference {
+	references := make([]tui.Reference, 0, len(found.Vulnerabilities))
+	for _, v := range found.Vulnerabilities {
+		line := v.ID + "  " + v.Status
+		if v.Fixed != "" {
+			line = v.ID + "  " + v.FixText()
 		}
-		record.Filters = append(record.Filters, []string{record.Band})
+		if word := v.Severity.Word(); word != "" {
+			line += "  " + word
+		}
+		if v.Detail != nil && len(v.Detail.CWE) > 0 {
+			line += "  " + strings.Join(v.Detail.CWE, ", ")
+		}
+		if len(v.Records) > 0 {
+			line += "  " + strings.Join(v.Records, ", ")
+		}
+		if marks := v.Marks(); len(marks) > 0 {
+			named := make([]string, len(marks))
+			for i, mark := range marks {
+				named[i] = mark.String()
+			}
+			line += "  marked " + strings.Join(named, ", ")
+		}
+		references = append(references, tui.Reference{Text: safeLines(line), Tab: tui.TabVulnerabilities, Key: vulnerabilityKey(v.ID, found.Package, found.Installed, found.System)})
 	}
-	return record
+	return references
+}
+
+// placed is the band found's record is in, the catalog's when the records
+// are banded, and what it falls under of each of the tab's filters, in their
+// order: its status, its severity, whether the catalog lists it when the
+// catalog was read, and whether a publisher states it is exploited when one
+// states that of any.
+func (data matchData) placed(found vulnmatch.Vulnerability) (band string, filters [][]string) {
+	filters = [][]string{{found.Status}, {found.Severity.Place()}}
+	if data.banded {
+		band = notKnownExploited
+		if found.KnownExploited != nil {
+			band = knownExploited
+		}
+		filters = append(filters, []string{band})
+	}
+	if data.stated {
+		stated := notStatedExploited
+		if len(found.StatedExploitedBy) > 0 {
+			stated = statedExploited
+		}
+		filters = append(filters, []string{stated})
+	}
+	return band, filters
+}
+
+// exploitationFields are what a record says of found's exploitation, each
+// under a label of its own so neither is read as the other's: the catalog's
+// entry where it lists found, and who states found is exploited where a
+// publisher of its records does.
+func exploitationFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
+	var fields []tui.SummaryLine
+	if e := found.KnownExploited; e != nil {
+		fields = append(fields, tui.SummaryLine{Label: "known to be exploited",
+			Value: safeLines(fmt.Sprintf("added to the catalog %s\ndue date %s\nransomware use %s", e.Added, e.Due, e.Ransomware))})
+	}
+	if by := found.StatedExploitedBy; len(by) > 0 {
+		fields = append(fields, tui.SummaryLine{Label: "stated as exploited by", Value: safeLines(strings.Join(by, "\n"))})
+	}
+	return fields
+}
+
+// detailFields is found's detail as its record shows it, a field of each
+// kind stated: names a line each, and mitigations, workarounds, and
+// solutions set apart by an empty line under a label that says whether there
+// is one or several, each such field one that folds.
+func detailFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
+	var fields []tui.SummaryLine
+	for _, l := range found.DetailLines() {
+		label, between := l.Label, "\n"
+		if l.Apart {
+			between = "\n\n"
+			if len(l.Values) > 1 {
+				label += "s"
+			}
+		}
+		fields = append(fields, tui.SummaryLine{Label: label, Value: safeLines(strings.Join(l.Values, between)), Folds: l.Apart})
+	}
+	return fields
 }
 
 // unitLabel is what a record of v calls the unit a vulnerability is of: the

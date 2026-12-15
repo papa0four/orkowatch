@@ -10,6 +10,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
 // Text is the rules as one line: the families, or the generic Linux rules
@@ -62,6 +63,11 @@ type (
 		// fact, so the audit command sets it on its own report and the View
 		// of a Result never does: under all, the run states it once.
 		Operator *dataset.Operator `json:"operator,omitempty" yaml:"operator,omitempty"`
+
+		// Associated is what the match each condition's vulnerabilities
+		// were associated from was made against and left out, or why none
+		// was made. It is nil for a view no match was associated with.
+		Associated *vulnmatch.Against `json:"vulnerability_data,omitempty" yaml:"vulnerability_data,omitempty"`
 	}
 
 	// Rules are the families whose rules the audit applied, most specific
@@ -89,13 +95,18 @@ type (
 
 	// ConditionView is the serializable projection of one evaluated rule.
 	// Evidence sits beside the finding it caused, so a consumer associates
-	// the two without parsing headings out of free text.
+	// the two without parsing headings out of free text. RestsOn is what
+	// the rule's control rests on, whatever it concluded, and
+	// Vulnerabilities the matched vulnerabilities in it.
 	ConditionView struct {
 		Key      string             `json:"key" yaml:"key"`
 		Result   finding.Result     `json:"result" yaml:"result"`
 		Reason   string             `json:"reason,omitempty" yaml:"reason,omitempty"`
 		Finding  *FindingView       `json:"finding,omitempty" yaml:"finding,omitempty"`
 		Evidence []finding.Evidence `json:"evidence,omitempty" yaml:"evidence,omitempty"`
+		RestsOn  []finding.RestsOn  `json:"rests_on,omitempty" yaml:"rests_on,omitempty"`
+
+		Vulnerabilities []vulnmatch.Associated `json:"vulnerabilities,omitempty" yaml:"vulnerabilities,omitempty"`
 	}
 
 	// FindingView is the serializable projection of a condition's registry
@@ -109,6 +120,10 @@ type (
 		Resolution  string              `json:"resolution,omitempty" yaml:"resolution,omitempty"`
 		References  []finding.Reference `json:"references,omitempty" yaml:"references,omitempty"`
 		Attack      []finding.Technique `json:"attack,omitempty" yaml:"attack,omitempty"`
+
+		// NoTechnique says why the finding carries no ATT&CK technique, when
+		// the registry records that none applies.
+		NoTechnique string `json:"no_technique,omitempty" yaml:"no_technique,omitempty"`
 
 		// Weakness is the CWE entry the finding maps to. NoWeakness says why
 		// none does, when the registry records that none fits. CVSS is the
@@ -193,6 +208,7 @@ func conditionView(condition finding.Condition, minSeverity string, counts Class
 		Result:   condition.Result,
 		Reason:   condition.Reason,
 		Evidence: condition.Evidence,
+		RestsOn:  condition.RestsOn,
 	}
 	if condition.Finding == nil {
 		return view, true
@@ -212,6 +228,7 @@ func conditionView(condition finding.Condition, minSeverity string, counts Class
 		Resolution:  condition.Finding.Resolution,
 		References:  condition.Finding.References,
 		Attack:      condition.Finding.Techniques,
+		NoTechnique: condition.Finding.NoTechnique,
 		Weakness:    condition.Finding.Weakness,
 		NoWeakness:  condition.Finding.NoWeakness,
 		CVSS:        condition.Finding.CVSS,

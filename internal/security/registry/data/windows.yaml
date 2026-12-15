@@ -20,9 +20,12 @@ ssh.server_not_running:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [openssh-for-windows]
   records:
     service: [status]
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes an installed service that is not running."
+  no_technique: "The server is stopped, so no technique reaches the host through it, and the mapping does not tie CM-7, the control this finding cites, to SSH (T1021.004)."
   description: >
     The OpenSSH Server (sshd) service is installed but currently stopped.
     An installed but inactive SSH daemon represents an unmanaged attack
@@ -50,9 +53,15 @@ ssh.config_not_found:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [openssh-for-windows]
   records:
     file: []
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes a missing configuration file."
+  attack_techniques:
+    - id: "T1021.004"
+      basis:
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     No sshd_config file was found at C:\ProgramData\ssh\sshd_config.
     Without an explicit configuration file, sshd falls back to compiled-in
@@ -84,6 +93,8 @@ ssh.root_login_permitted:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [openssh-for-windows]
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -135,6 +146,8 @@ ssh.password_auth_enabled:
   severity: "HIGH"
   cvss_score: 8.7
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [openssh-for-windows]
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -151,11 +164,11 @@ ssh.password_auth_enabled:
   attack_techniques:
     - id: "T1021.004"
       basis:
-        - "NIST IA-5(1) maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-555, which CAPEC 3.9 maps to its parent technique T1021"
     - id: "T1110.001"
       basis:
-        - "NIST IA-5(1) maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-49, which CAPEC 3.9 maps to this technique"
   description: >
     PasswordAuthentication is set to yes in the SSH configuration.
@@ -187,6 +200,8 @@ firewall.profile_inactive:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-firewall]
   records:
     firewall-profile: [state]
     listening: [listening, addresses]
@@ -204,6 +219,7 @@ firewall.profile_inactive:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     One or more Windows Firewall profiles (Domain, Private, or Public) are
     not active. A disabled firewall profile removes the host-based packet
@@ -224,6 +240,11 @@ firewall.profile_inactive:
       benchmark: "CIS Windows 11 Benchmark"
       version: "v3.0.0"
       id: "9.1.1, §9.2.1, §9.3.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -234,6 +255,8 @@ firewall.all_profiles_disabled:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-firewall]
   records:
     firewall-profile: [state]
     listening: [listening, addresses]
@@ -251,6 +274,7 @@ firewall.all_profiles_disabled:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     Windows Defender Firewall is disabled across all profiles — Domain,
     Private, and Public. The host has no active host-based packet filtering
@@ -271,6 +295,11 @@ firewall.all_profiles_disabled:
       benchmark: "CIS Windows 11 Benchmark"
       version: "v3.0.0"
       id: "9.1.1, §9.2.1, §9.3.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -285,6 +314,8 @@ users.no_password_required:
   severity: "HIGH"
   cvss_score: 8.6
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     account: [sid, password_required, internet_identity]
   cwe: "CWE-521"
@@ -324,6 +355,8 @@ users.password_min_length_zero:
   severity: "MEDIUM"
   cvss_score: 6.9
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     setting: [value]
   cwe: "CWE-521"
@@ -332,6 +365,7 @@ users.password_min_length_zero:
       basis:
         - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-49, which CAPEC 3.9 maps to this technique"
+        - "CIS Safeguard 5.2 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The local password policy has a minimum password length of zero, so
     Windows accepts a password of any length, including an empty one, when
@@ -346,12 +380,19 @@ users.password_min_length_zero:
   references:
     - source: NIST
       id: "IA-5"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "5.2"
+      verified: "2026-12-15"
 
 users.lockout_threshold_disabled:
   title: "Account lockout is disabled"
   severity: "MEDIUM"
   cvss_score: 6.9
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     setting: [value]
   cwe: "CWE-307"
@@ -378,9 +419,16 @@ users.administrator_account_active:
   severity: "HIGH"
   cvss_score: 8.4
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     account: [sid, password_required, internet_identity]
   cwe: "CWE-266"
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.7 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     One or more user accounts are members of the local Administrators group.
     Administrator-level accounts have unrestricted access to the local
@@ -401,6 +449,11 @@ users.administrator_account_active:
       benchmark: "CIS Windows 11 Benchmark"
       version: "v3.0.0"
       id: "2.2"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.7"
+      verified: "2026-12-15"
     - source: NIST
       id: "AC-6"
 
@@ -409,6 +462,7 @@ users.uac_disabled:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The control is turned off, so there is nothing of it in force for a vulnerability to be in."
   records:
     setting: [value]
   cwe: "CWE-250"
@@ -445,6 +499,8 @@ users.microsoft_account_no_local_password:
   result: "notapplicable"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records:
     account: [sid, password_required, internet_identity]
   description: >
@@ -486,6 +542,8 @@ users.azure_ad_account_no_local_password:
   result: "notapplicable"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records: {}
   description: >
     One or more accounts are joined via Azure Active Directory (Entra ID)
@@ -521,6 +579,8 @@ users.domain_account_no_local_password:
   result: "notapplicable"
   cvss_score: 0.0
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records: {}
   description: >
     One or more accounts are sourced from an Active Directory domain
@@ -559,8 +619,14 @@ users.unknown_principal_no_local_password:
   severity: "MEDIUM"
   cvss_score: 6.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-sam, windows-lsa, winlogon]
   records: {}
   no_weakness: "The principal's source could not be determined; no CWE entry describes that, and CWE-287 is discouraged by MITRE."
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST IA-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     One or more accounts report an Unknown PrincipalSource from
     Get-LocalUser and carry no local password hash. The authentication
@@ -596,6 +662,7 @@ permissions.everyone_full_control:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     acl-entry: [principal, sid, access, scope]
   cwe: "CWE-732"
@@ -632,6 +699,7 @@ permissions.users_full_control:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     acl-entry: [principal, sid, access, scope]
   cwe: "CWE-732"
@@ -669,6 +737,7 @@ permissions.broad_group_write_access:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:L/VA:L/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     acl-entry: [principal, sid, access, scope]
   cwe: "CWE-732"
@@ -711,9 +780,14 @@ permissions.unresolved_sid_grant:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     acl-entry: [sid, access, scope]
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1134.005"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     An access control entry grants write, modify or full control to a
     security identifier that resolves to no account. The entry outlived
@@ -736,6 +810,8 @@ permissions.admin_share_present:
   severity: "MEDIUM"
   cvss_score: 5.1
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:H/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-smb-server]
   records:
     share: [listing]
   no_weakness: "Administrative shares are a Windows default and no CWE entry describes them as a weakness; CWE-284 is discouraged by MITRE."

@@ -5,6 +5,7 @@ package cmd
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/security/audit"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/tui"
 )
 
 // hostScoredAudit is an audit run with one finding the host's evidence moved,
@@ -54,9 +56,13 @@ func TestHostScoreBrowseParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := security.BrowserReport(security.AuditSource("owatch audit", view, text.String()))
-	if len(live.Items) != 1 || !strings.Contains(live.Items[0].HostCVSS, "8.6 HIGH  CVSS-BE") ||
-		!strings.Contains(live.Items[0].SeverityBasis, "CVSS-BE severity on this host") {
-		t.Fatalf("the live item does not carry the host score: %+v", live.Items)
+	rules := live.Tabs[0].Records
+	if len(rules) != 1 || !slices.ContainsFunc(rules[0].Fields, func(f tui.SummaryLine) bool {
+		return f.Label == "CVSS on this host" && strings.Contains(f.Value, "8.6 HIGH  CVSS-BE")
+	}) || !slices.ContainsFunc(rules[0].Fields, func(f tui.SummaryLine) bool {
+		return f.Label == "triggered by" && strings.Contains(f.Value, "CVSS-BE severity on this host")
+	}) {
+		t.Fatalf("the live record does not carry the host score: %+v", rules)
 	}
 
 	for _, format := range []delivery.Format{delivery.FormatJSON, delivery.FormatYAML} {
@@ -65,8 +71,8 @@ func TestHostScoreBrowseParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}
-		if !reflect.DeepEqual(saved.Items, live.Items) {
-			t.Errorf("%s: the saved report's findings differ from the live run's\n got  %+v\n want %+v", format, saved.Items, live.Items)
+		if !reflect.DeepEqual(saved.Tabs[0], live.Tabs[0]) {
+			t.Errorf("%s: the saved report's findings differ from the live run's\n got  %+v\n want %+v", format, saved.Tabs[0], live.Tabs[0])
 		}
 		if saved.Text != live.Text {
 			t.Errorf("%s: the saved report's text differs from the live run's", format)

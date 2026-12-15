@@ -997,6 +997,157 @@ func TestMarkPredicted(t *testing.T) {
 	}
 }
 
+// details is a dataset stating the detail it is given.
+type details map[string]vulnrecord.Detail
+
+func (d details) Detail(id string) (vulnrecord.Detail, bool) {
+	found, ok := d[id]
+	return found, ok
+}
+
+// listData is the provenance of the CVE list read at its date.
+var listData = dataset.Use{Provenance: dataset.Provenance{ID: "cve-list", Version: "cve_2026-11-21_0600Z", DataDate: "2026-11-21", State: dataset.StateCurrent, Attribution: "Attributed as the CVE Program asks."}}
+
+// Detailing gives each vulnerability the dataset states something of its
+// detail and no other, leaves the order and the counts as they were, and the
+// view names each dataset read, or why one was not.
+func TestMarkDetailed(t *testing.T) {
+	v := exploitedView()
+	counts := v.Counts
+	want := vulnrecord.Detail{Files: []string{"ssl/t1_lib.c"}, CWE: []string{"CWE-125"},
+		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat.", Address: "https://records.example/CVE-2026-1"}}}
+	v.MarkDetailed(details{"CVE-2026-1": want, "CVE-2026-2": {}}, listData)
+	for _, pkg := range v.Packages {
+		for _, found := range pkg.Vulnerabilities {
+			switch d := found.Detail; {
+			case found.ID == "CVE-2026-1" && (d == nil || !reflect.DeepEqual(*d, want)):
+				t.Errorf("CVE-2026-1 is detailed %+v", d)
+			case found.ID != "CVE-2026-1" && d != nil:
+				t.Errorf("%s, which the dataset states nothing of, is detailed %+v", found.ID, d)
+			}
+		}
+	}
+	if len(v.Detail) != 1 || v.Detail[0] != listData {
+		t.Errorf("the view names the dataset as %+v", v.Detail)
+	}
+	if v.Counts != counts {
+		t.Errorf("detailing changed the counts to %+v", v.Counts)
+	}
+	var order []string
+	for _, found := range v.Packages[1].Vulnerabilities {
+		order = append(order, found.ID)
+	}
+	if got := strings.Join(order, ","); got != "CVE-2026-1,CVE-2026-2,CVE-2026-3" {
+		t.Errorf("detailing put openssl's vulnerabilities in the order %s", got)
+	}
+
+	v.MarkDetailed(details{}, dataset.Use{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"})
+	if len(v.Detail) != 2 || v.Detail[1].NotDone != "another is not held" || v.Packages[1].Vulnerabilities[0].Detail == nil {
+		t.Errorf("a second dataset, not read, left the view naming %+v", v.Detail)
+	}
+}
+
+// A vulnerability carries what its records state of its detail, the records
+// of one vulnerability together and each thing once, and none where they
+// state none; a dataset read for detail adds to it what the records do not
+// state, after it, and takes nothing from it; and a record's own detail is
+// left as it gave it.
+func TestRecordsDetail(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "curl", Version: "1.0-1", Manager: softwarelist.ManagerDpkg}}
+	page := "https://pages.example/CVE-2026-1"
+	first := said("KB1", "", "", false, "CVE-2026-1")
+	first.Detail = vulnrecord.Detail{Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416"},
+		Mitigations: []vulnrecord.Text{{Text: "Off by default.", Address: page}}}
+	second := said("KB2", "", "", false, "CVE-2026-1")
+	second.Detail = vulnrecord.Detail{Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416", "CWE-125"},
+		Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: page}}}
+	twice := second
+	twice.Affected = append(twice.Affected, twice.Affected[0])
+	plain := said("A-1", "", "", false, "CVE-2026-2")
+	v := matched(t, softwarelist.ManagerDpkg, entries, first, twice, plain)
+	stated := map[string]*vulnrecord.Detail{}
+	for _, m := range v.InOrder() {
+		stated[m.Vulnerability.ID] = m.Vulnerability.Detail
+	}
+	own := vulnrecord.Detail{Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416", "CWE-125"},
+		Mitigations: []vulnrecord.Text{{Text: "Off by default.", Address: page}}, Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: page}}}
+	if d := stated["CVE-2026-1"]; d == nil || !reflect.DeepEqual(*d, own) {
+		t.Errorf("CVE-2026-1 is detailed %+v, want %+v", d, own)
+	}
+	if d, ok := stated["CVE-2026-2"]; !ok || d != nil {
+		t.Errorf("CVE-2026-2, whose record states no detail, is detailed %+v, matched %t", d, ok)
+	}
+
+	v.MarkDetailed(details{
+		"CVE-2026-1": {Files: []string{"ntoskrnl.exe"}, CWE: []string{"CWE-125", "CWE-787"}, Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: "https://records.example/1"}}},
+		"CVE-2026-2": {CWE: []string{"CWE-79"}},
+	}, listData)
+	both := vulnrecord.Detail{Files: []string{"ntoskrnl.exe"}, Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416", "CWE-125", "CWE-787"},
+		Mitigations: []vulnrecord.Text{{Text: "Off by default.", Address: page}},
+		Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: page}}}
+	for _, m := range v.InOrder() {
+		switch d := m.Vulnerability.Detail; {
+		case m.Vulnerability.ID == "CVE-2026-1" && (d == nil || !reflect.DeepEqual(*d, both)):
+			t.Errorf("CVE-2026-1 is detailed %+v,\nwant %+v", d, both)
+		case m.Vulnerability.ID == "CVE-2026-2" && (d == nil || !reflect.DeepEqual(*d, vulnrecord.Detail{CWE: []string{"CWE-79"}})):
+			t.Errorf("CVE-2026-2 is detailed %+v", d)
+		}
+	}
+	if !reflect.DeepEqual(first.Detail.CWE, []string{"CWE-416"}) || len(second.Detail.Workarounds) != 1 || len(second.Detail.CWE) != 2 {
+		t.Errorf("the records' own detail was changed: %+v, %+v", first.Detail, second.Detail)
+	}
+
+	v.MarkDetailed(details{}, dataset.Use{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"})
+	for _, m := range v.InOrder() {
+		if d := m.Vulnerability.Detail; m.Vulnerability.ID == "CVE-2026-1" && (d == nil || !reflect.DeepEqual(*d, both)) {
+			t.Errorf("a dataset not read left CVE-2026-1 detailed %+v", d)
+		}
+	}
+}
+
+// A report writes a vulnerability's detail under detail with the keys the
+// dataset keeps it by, each only where something is stated, nothing of a
+// vulnerability with none, and the datasets read for it under detail_data.
+func TestDetailIsWritten(t *testing.T) {
+	v := exploitedView()
+	v.MarkDetailed(details{"CVE-2026-1": {Files: []string{"ssl/t1_lib.c"}, CWE: []string{"CWE-125"},
+		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat:\n  heartbeat = off", By: "Red Hat", Address: "https://records.example/CVE-2026-1"}}}}, listData)
+	const keys = `"detail":{"files":["ssl/t1_lib.c"],"cwe":["CWE-125"],"workarounds":[{"text":"Disable the heartbeat:\n  heartbeat = off","by":"Red Hat","address":"https://records.example/CVE-2026-1"}]}`
+	const yamlKeys = "detail:\n    files:\n        - ssl/t1_lib.c\n    cwe:\n        - CWE-125\n    workarounds:\n        - text: |-\n            Disable the heartbeat:\n              heartbeat = off\n          by: Red Hat\n          address: https://records.example/CVE-2026-1\n"
+	detailed, plain := v.Packages[1].Vulnerabilities[0], v.Packages[1].Vulnerabilities[1]
+	if data, err := json.Marshal(detailed); err != nil || !strings.Contains(string(data), keys) {
+		t.Errorf("JSON %s, %v, want %s", data, err, keys)
+	}
+	if data, err := yaml.Marshal(detailed); err != nil || !strings.Contains(string(data), yamlKeys) {
+		t.Errorf("YAML %s, %v, want %s", data, err, yamlKeys)
+	}
+	for want, one := range map[string]vulnrecord.Detail{
+		"files:\n    - a.c\n":                     {Files: []string{"a.c"}},
+		"components:\n    - tls\n":                {Components: []string{"tls"}},
+		"routines:\n    - read\n":                 {Routines: []string{"read"}},
+		"cwe:\n    - CWE-125\n":                   {CWE: []string{"CWE-125"}},
+		"capec:\n    - CAPEC-100\n":               {CAPEC: []string{"CAPEC-100"}},
+		"mitigations:\n    - text: Off.\n":        {Mitigations: []vulnrecord.Text{{Text: "Off."}}},
+		"workarounds:\n    - text: Disable it.\n": {Workarounds: []vulnrecord.Text{{Text: "Disable it."}}},
+		"solutions:\n    - text: Update.\n":       {Solutions: []vulnrecord.Text{{Text: "Update."}}},
+	} {
+		if data, err := yaml.Marshal(one); err != nil || string(data) != want {
+			t.Errorf("YAML writes %+v as %q, %v, want %q alone", one, data, err, want)
+		}
+	}
+	for _, marshal := range []func(any) ([]byte, error){json.Marshal, yaml.Marshal} {
+		if data, err := marshal(plain); err != nil || strings.Contains(string(data), "detail") {
+			t.Errorf("a vulnerability with no detail is written %s, %v", data, err)
+		}
+		if data, err := marshal(v); err != nil || !strings.Contains(string(data), "detail_data") || !strings.Contains(string(data), "Attributed as the CVE Program asks.") {
+			t.Errorf("the view does not name the dataset its detail is from: %s, %v", data, err)
+		}
+		if data, err := marshal(exploitedView()); err != nil || strings.Contains(string(data), "detail") {
+			t.Errorf("a view not detailed is written %s, %v", data, err)
+		}
+	}
+}
+
 // Every view orders vulnerabilities by one rule, the known exploited first,
 // then severity, then the EPSS score, the highest first and none last, then a
 // fix available ahead of the unfixed, then the identifier: each package's own
@@ -1050,6 +1201,108 @@ func TestOnePrecedence(t *testing.T) {
 	}
 	if got, want := strings.Join(listed, ","), "CVE-2026-32,CVE-2026-13,CVE-2026-31,CVE-2026-22,CVE-2026-21,CVE-2026-20"; got != want {
 		t.Errorf("the text lists %s, want %s:\n%s", got, want, b.String())
+	}
+}
+
+// A vulnerability carries each publisher of its records that states it is
+// exploited, once, and none where none does; such a statement is counted
+// apart from the catalog's, and neither marks, counts, nor orders a
+// vulnerability as the catalog does.
+func TestStatedExploited(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "curl", Version: "1.0-1", Manager: softwarelist.ManagerDpkg}}
+	stated := func(id, by string, cve string) vulnrecord.Record {
+		r := said(id, "", "", false, cve)
+		r.ExploitedPer = by
+		return r
+	}
+	twice := stated("KB3", "Microsoft", "CVE-2026-1")
+	twice.Affected = append(twice.Affected, twice.Affected[0])
+	v := matched(t, softwarelist.ManagerDpkg, entries,
+		stated("KB1", "Microsoft", "CVE-2026-1"), stated("KB2", "Another", "CVE-2026-1"), twice, stated("KB4", "", "CVE-2026-1"),
+		stated("A-1", "", "CVE-2026-0"), stated("B-1", "", "CVE-2026-2"))
+	var got []string
+	for _, m := range v.InOrder() {
+		got = append(got, m.Vulnerability.ID+" "+strings.Join(m.Vulnerability.StatedExploitedBy, ","))
+		if m.Vulnerability.KnownExploited != nil {
+			t.Errorf("%s is marked as the catalog lists one", m.Vulnerability.ID)
+		}
+		if m.Vulnerability.ID != "CVE-2026-1" && m.Vulnerability.StatedExploitedBy != nil {
+			t.Errorf("%s, which no publisher states is exploited, holds %#v", m.Vulnerability.ID, m.Vulnerability.StatedExploitedBy)
+		}
+	}
+	if want := []string{"CVE-2026-0 ", "CVE-2026-1 Microsoft,Another", "CVE-2026-2 "}; !slices.Equal(got, want) {
+		t.Errorf("stated %q, want %q in the order of a match no publisher's statement changes", got, want)
+	}
+	if v.Counts.StatedExploited != 1 || v.Counts.KnownExploited != 0 || v.Packages[0].Tally().Stated != 1 || v.Packages[0].Tally().Known != 0 {
+		t.Errorf("counts %+v, tally %+v; want 1 stated and none known", v.Counts, v.Packages[0].Tally())
+	}
+	v.MarkExploited(catalog{"CVE-2026-2": {Added: "2026-11-20"}}, kevData)
+	if v.Counts.StatedExploited != 1 || v.Counts.KnownExploited != 1 || v.InOrder()[0].Vulnerability.ID != "CVE-2026-2" {
+		t.Errorf("with the catalog read: counts %+v, first %s; want 1 stated, 1 known, and the catalog's first", v.Counts, v.InOrder()[0].Vulnerability.ID)
+	}
+}
+
+// The text lists the vulnerabilities a publisher states are exploited under
+// a heading of their own that says whose statement it is, after the
+// catalog's list, each on a line that ends with who states it, fixed or not;
+// one the catalog lists as well is in both lists; the catalog's list and
+// count hold only what the catalog lists; and with none stated there is no
+// such heading. A report writes who states it and the count under keys of
+// their own, and neither where none is stated.
+func TestWriteTextStatedExploited(t *testing.T) {
+	v := exploitedView()
+	openssl := v.Packages[1].Vulnerabilities
+	openssl[1].StatedExploitedBy, openssl[2].StatedExploitedBy = []string{"Microsoft"}, []string{"Microsoft", "Another"}
+	v.count()
+	v.MarkExploited(catalog{"CVE-2026-3": {Added: "2026-11-21", Ransomware: "Unknown"}, "CVE-2026-10": {Added: "2026-11-19", Ransomware: "Unknown"}}, kevData)
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	want := "\n2 vulnerabilities known to be exploited, by kev, 2026.11.23, data of 2026-11-23, current:\n" +
+		"  critical        CVE-2026-3           openssl 3.0.2-1, unfixed; added 2026-11-21, ransomware use Unknown\n" +
+		"  medium          CVE-2026-10          bash 5.1, fixed in 5.2; added 2026-11-19, ransomware use Unknown\n" +
+		"  Attributed as the catalog asks.\n" +
+		"\n2 vulnerabilities stated as exploited by their publishers, which is the publisher's own statement and not a catalog's:\n" +
+		"  critical        CVE-2026-3           openssl 3.0.2-1, unfixed; stated by Microsoft, Another\n" +
+		"  low             CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2; stated by Microsoft\n" +
+		"\nFix available:\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("the text lacks\n%s\nin\n%s", want, b.String())
+	}
+	if got, want := v.Summary(), "matched against osv-ubuntu: 3 vulnerabilities with a fix available, 1 unfixed, 2 known exploited, 2 stated as exploited by their publishers"; got != want {
+		t.Errorf("summary %q, want %q", got, want)
+	}
+	for name, marshal := range map[string]func(any) ([]byte, error){"JSON": json.Marshal, "YAML": yaml.Marshal} {
+		data, err := marshal(v)
+		text := strings.NewReplacer(`"`, "", " ", "", "\n", "").Replace(string(data))
+		if err != nil || !strings.Contains(text, "stated_exploited_by:[Microsoft,Another]") && !strings.Contains(text, "stated_exploited_by:-Microsoft-Another") ||
+			!strings.Contains(text, "known_exploited:2") || !strings.Contains(text, "stated_exploited:2") {
+			t.Errorf("%s does not write who states it and the count apart from the catalog's: %s, %v", name, data, err)
+		}
+	}
+
+	one := exploitedView()
+	one.Packages[0].Vulnerabilities[0].StatedExploitedBy = []string{"Microsoft"}
+	one.count()
+	b.Reset()
+	if err := WriteText(&b, one); err != nil || !strings.Contains(b.String(), "\n1 vulnerability stated as exploited by its publisher, which is the publisher's own statement and not a catalog's:\n"+
+		"  medium          CVE-2026-10          bash 5.1, fixed in 5.2; stated by Microsoft\n") {
+		t.Errorf("one stated, with no catalog read, wrote %q, %v", b.String(), err)
+	}
+	if got, want := one.Summary(), "matched against osv-ubuntu: 3 vulnerabilities with a fix available, 1 unfixed, 1 stated as exploited by its publisher"; got != want {
+		t.Errorf("summary %q, want %q", got, want)
+	}
+
+	none := exploitedView()
+	b.Reset()
+	if err := WriteText(&b, none); err != nil || strings.Contains(b.String(), "stated") {
+		t.Errorf("a match with none stated wrote %q, %v", b.String(), err)
+	}
+	for _, marshal := range []func(any) ([]byte, error){json.Marshal, yaml.Marshal} {
+		if data, err := marshal(none); err != nil || strings.Contains(string(data), "stated_exploited") {
+			t.Errorf("a match with none stated is written %s, %v", data, err)
+		}
 	}
 }
 
@@ -1129,6 +1382,69 @@ func TestWriteTextPredicted(t *testing.T) {
 	if err := WriteText(&b, v); err != nil || !strings.Contains(b.String(), "\nExploit prediction was not read: epss is not held\n") ||
 		strings.Contains(b.String(), "EPSS") || !strings.Contains(b.String(), "  high            CVE-2026-1") {
 		t.Errorf("the scores not read wrote %q, %v", b.String(), err)
+	}
+}
+
+// The text report names each dataset the detail is from with its
+// attribution, or says why one was not read, and writes a vulnerability's
+// detail under its line after what its records state of it: the names of a
+// kind on one line, a weakness with the name the catalog gives it and one it
+// does not hold by its identifier, each mitigation, workaround, and solution on a line of
+// its own, a cut text saying so and where it is read whole, and a text that
+// names who states it under a line that says who and where it is read. A
+// vulnerability with no detail has no such line.
+func TestWriteTextDetailed(t *testing.T) {
+	v := exploitedView()
+	v.Packages[1].Vulnerabilities[0].Descriptions = []Description{{Text: "a heap overflow\nin the heartbeat", Records: []string{"A-1"}}}
+	v.MarkDetailed(details{
+		"CVE-2026-1": {Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
+			CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
+			Configurations: []vulnrecord.Text{{Text: "Only with heartbeats on."}}, Exploits: []vulnrecord.Text{{Text: "Exploit code is public.", By: "Red Hat"}},
+			Mitigations: []vulnrecord.Text{{Text: "Heartbeats are off by default."}, {Text: "TLS 1.3 is not affected."}},
+			Workarounds: []vulnrecord.Text{{Text: "1. Disable the heartbeat:\n\n    heartbeat = off\n2. Restart.", Address: "https://records.example/1"},
+				{Text: "Or filter it\nat the edge", Cut: true, By: "Red Hat, of Red Hat Enterprise Linux 9", Address: "https://records.example/1"}},
+			Solutions: []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}},
+		"CVE-2026-10": {Solutions: []vulnrecord.Text{{Text: "Update bash", Cut: true}}},
+	}, listData)
+	v.MarkDetailed(details{}, dataset.Use{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"})
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"\nDetail from cve-list, cve_2026-11-21_0600Z, data of 2026-11-21, current.\n  Attributed as the CVE Program asks.\n\nDetail was not read: another is not held\n",
+		"openssl 3.0.2-1, fixed in 3.0.2-2\n" +
+			"      a heap overflow\n" +
+			"        in the heartbeat\n" +
+			"      files: ssl/t1_lib.c; ssl/d1_both.c\n" +
+			"      components: tls\n" +
+			"      routines: tls1_process_heartbeat\n" +
+			"      weaknesses: CWE-125 Out-of-bounds Read; CWE-264\n" +
+			"      attack patterns: CAPEC-540\n" +
+			"      configuration: Only with heartbeats on.\n" +
+			"      exploit: stated by Red Hat\n" +
+			"        Exploit code is public.\n" +
+			"      mitigation: Heartbeats are off by default.\n" +
+			"      mitigation: TLS 1.3 is not affected.\n" +
+			"      workaround: 1. Disable the heartbeat:\n" +
+			"\n" +
+			"            heartbeat = off\n" +
+			"        2. Restart.\n" +
+			"      workaround: stated by Red Hat, of Red Hat Enterprise Linux 9; read at https://records.example/1\n" +
+			"        Or filter it\n" +
+			"        at the edge ... (cut; full text at https://records.example/1)\n" +
+			"      solution: Update to 3.0.2-2.\n",
+		"bash 5.1, fixed in 5.2\n      solution: Update bash ... (cut)\n",
+		"CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2\n\nUnfixed",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, b.String())
+		}
+	}
+
+	b.Reset()
+	if err := WriteText(&b, exploitedView()); err != nil || strings.Contains(b.String(), "Detail") {
+		t.Errorf("a match not detailed wrote %q, %v", b.String(), err)
 	}
 }
 
@@ -1511,8 +1827,8 @@ func TestKernelStateText(t *testing.T) {
 }
 
 // The text states a kernel installed and not running on one line, its
-// vulnerabilities counted there, those known to be exploited among them, and
-// listed nowhere beneath; the running kernel's and the packages' are listed,
+// vulnerabilities counted there, those known to be exploited and those a
+// publisher states are among them, and listed nowhere beneath; the running kernel's and the packages' are listed,
 // under headings that count what they list. Every other view holds them all.
 func TestTextCountsAKernelNotRunning(t *testing.T) {
 	exploited := &kev.Entry{Added: "2026-11-20", Ransomware: "Unknown"}
@@ -1527,13 +1843,14 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 		},
 		Packages: []PackageMatches{
 			{Package: "linux", Installed: "7.0.0-43.43", System: true, Vulnerabilities: []Vulnerability{
-				fix("CVE-2026-21", exploited), fix("CVE-2026-27", nil), {ID: "CVE-2026-22", Status: StatusUnfixed, Severity: Severity{Level: LevelNone}},
+				fix("CVE-2026-21", exploited), fix("CVE-2026-27", nil), {ID: "CVE-2026-22", Status: StatusUnfixed, Severity: Severity{Level: LevelNone}, StatedExploitedBy: []string{"Microsoft"}},
 				{ID: "CVE-2026-23", Status: StatusTracked, Severity: Severity{Level: LevelNone}},
 				{ID: "CVE-2026-26", Status: StatusUnversioned, Severity: Severity{Level: LevelNone}},
 				{ID: "CVE-2026-28", Status: StatusNoVersion, Severity: Severity{Level: LevelNone}}}},
 			{Package: "linux", Installed: "7.0.0-44.44", System: true, Vulnerabilities: []Vulnerability{fix("CVE-2026-24", exploited)}},
 			{Package: "bash", Installed: "5.2-1", Vulnerabilities: []Vulnerability{fix("CVE-2026-25", nil)}},
 		}}
+	v.Packages[2].Vulnerabilities[0].StatedExploitedBy = []string{"Microsoft"}
 	v.count()
 	var b strings.Builder
 	if err := WriteText(&b, v); err != nil {
@@ -1541,9 +1858,12 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 	}
 	text := b.String()
 	for _, want := range []string{
-		"The system, linux 7.0.0-43.43, kernel installed, not running: 2 vulnerabilities with a fix available, 1 unfixed, 1 tracking bug open, 1 with no fixed version stated, 1 with no affected version stated, 1 known exploited\n",
+		"The system, linux 7.0.0-43.43, kernel installed, not running: 2 vulnerabilities with a fix available, 1 unfixed, 1 tracking bug open, 1 with no fixed version stated, 1 with no affected version stated, 1 known exploited, 1 stated as exploited by its publisher\n",
 		"The system, linux 7.0.0-44.44, kernel running: 1 vulnerability with a fix available, 0 unfixed\n",
 		"\n1 vulnerability known to be exploited, by kev",
+		"\n1 vulnerability stated as exploited by its publisher,",
+		"CVE-2026-25          bash 5.2-1, fixed in 9; named by R-CVE-2026-25\n",
+		"CVE-2026-25          bash 5.2-1, fixed in 9; stated by Microsoft\n",
 		"CVE-2026-24          linux 7.0.0-44.44, fixed in 9",
 		"CVE-2026-25          bash 5.2-1, fixed in 9",
 	} {
@@ -1556,8 +1876,8 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 			t.Errorf("the text lists %q of the kernel not running:\n%s", not, text)
 		}
 	}
-	if got := len(v.InOrder()); got != 8 || v.Counts.KnownExploited != 2 {
-		t.Errorf("the view holds %d vulnerabilities and counts %d known exploited, want all 8 and 2", got, v.Counts.KnownExploited)
+	if got := len(v.InOrder()); got != 8 || v.Counts.KnownExploited != 2 || v.Counts.StatedExploited != 2 {
+		t.Errorf("the view holds %d vulnerabilities and counts %d known exploited and %d stated, want all 8, 2, and 2", got, v.Counts.KnownExploited, v.Counts.StatedExploited)
 	}
 }
 
@@ -1711,7 +2031,8 @@ func TestNewerKernel(t *testing.T) {
 }
 
 // A record that refers to advisories beside its own is named in the text
-// with them and carries them in JSON; a record that refers to none is named,
+// with them and carries them in JSON and YAML, an address only where it has
+// one; a record that refers to none is named,
 // and encoded, as before.
 func TestRecordsNameTheAdvisoriesTheyReferTo(t *testing.T) {
 	referring := record("a4e4a74c-0000-4000-8000-000000000001", []string{"CVE-2026-61"}, "openssl", events("introduced", "0", "fixed", "1.2-1"))
@@ -1737,6 +2058,10 @@ func TestRecordsNameTheAdvisoriesTheyReferTo(t *testing.T) {
 	if !strings.Contains(string(data), `"references":[{"id":"SA-26:77.netlink","address":"https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc"},{"id":"SA-26:78.ktls"}]`) ||
 		strings.Count(string(data), `"references"`) != 1 {
 		t.Errorf("the JSON is %s", data)
+	}
+	const yamlKeys = "references:\n                - id: SA-26:77.netlink\n                  address: https://www.freebsd.org/security/advisories/FreeBSD-SA-26:77.netlink.asc\n                - id: SA-26:78.ktls\n        - id:"
+	if data, err := yaml.Marshal(v); err != nil || !strings.Contains(string(data), yamlKeys) || strings.Count(string(data), "references:") != 1 {
+		t.Errorf("the YAML is %s, %v, want %q", data, err, yamlKeys)
 	}
 }
 

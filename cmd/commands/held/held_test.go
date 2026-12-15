@@ -87,6 +87,8 @@ func TestKnownGive(t *testing.T) {
 	for _, d := range Known() {
 		want := "matching of the installed packages"
 		switch d.ID() {
+		case "cve-list":
+			want = "detail of each CVE from its own record"
 		case "kev":
 			want = "known exploitation"
 		case "epss":
@@ -105,6 +107,8 @@ func TestKnownGive(t *testing.T) {
 			want = "matching of the installed applications"
 		case "osv-linux", "osv-ubuntu-kernel":
 			want = "matching of the running kernel"
+		case "redhat-vex":
+			want = "what Red Hat states of a mitigation for each matched CVE"
 		case "lifecycle":
 			want = "the support dates of the host's release"
 		case "lifecycle-vendor":

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // The lines below are what each package manager printed on a host of it:
@@ -169,11 +171,11 @@ func TestParseDpkgOwners(t *testing.T) {
 		want         []SoftwareEntry
 	}{
 		{"linux-image-7.0.0-44-generic: /boot/vmlinuz-7.0.0-44-generic\n", "/boot/vmlinuz-7.0.0-44-generic",
-			[]SoftwareEntry{{Name: "linux-image-7.0.0-44-generic"}}},
+			[]SoftwareEntry{{Name: "linux-image-7.0.0-44-generic", Manager: ManagerDpkg}}},
 		{"libc6:amd64: /usr/lib/x86_64-linux-gnu/libc.so.6\n", "/usr/lib/x86_64-linux-gnu/libc.so.6",
-			[]SoftwareEntry{{Name: "libc6", Architecture: "amd64"}}},
+			[]SoftwareEntry{{Name: "libc6", Manager: ManagerDpkg, Architecture: "amd64"}}},
 		{"nginx-common, libc6-dbg:amd64: /usr/share/doc\n", "/usr/share/doc",
-			[]SoftwareEntry{{Name: "nginx-common"}, {Name: "libc6-dbg", Architecture: "amd64"}}},
+			[]SoftwareEntry{{Name: "nginx-common", Manager: ManagerDpkg}, {Name: "libc6-dbg", Manager: ManagerDpkg, Architecture: "amd64"}}},
 		{"diversion by libreadline8t64 from: /lib/x86_64-linux-gnu/libhistory.so.8.2\n" +
 			"diversion by libreadline8t64 to: /lib/x86_64-linux-gnu/libhistory.so.8.2.usr-is-merged\n",
 			"/lib/x86_64-linux-gnu/libhistory.so.8.2", nil},
@@ -209,9 +211,15 @@ func TestMarkKernels(t *testing.T) {
 		"vmlinuz-7.0.0-43-generic": alma,
 	}
 	var asked []string
-	owner := func(_ context.Context, path string) ([]SoftwareEntry, error) {
-		asked = append(asked, filepath.Base(path))
-		return owners[filepath.Base(path)], nil
+	owner := func(_ context.Context, paths []string) (map[string][]SoftwareEntry, error) {
+		found := make(map[string][]SoftwareEntry)
+		for _, path := range paths {
+			asked = append(asked, filepath.Base(path))
+			if packages, ok := owners[filepath.Base(path)]; ok {
+				found[path] = packages
+			}
+		}
+		return found, nil
 	}
 
 	entries := []SoftwareEntry{
@@ -238,7 +246,7 @@ func TestMarkKernels(t *testing.T) {
 		t.Errorf("a host with no boot directory: %v", err)
 	}
 	failed := errors.New("dpkg-query: database locked")
-	if err := markKernels(context.Background(), entries, dir, func(context.Context, string) ([]SoftwareEntry, error) { return nil, failed }); !errors.Is(err, failed) {
+	if err := markKernels(context.Background(), entries, dir, func(context.Context, []string) (map[string][]SoftwareEntry, error) { return nil, failed }); !errors.Is(err, failed) {
 		t.Errorf("an owner query that failed gave %v, want %v", err, failed)
 	}
 }
@@ -292,17 +300,132 @@ func TestKernelSources(t *testing.T) {
 	}
 }
 
-// An owner query's exit status of 1 is a file no package installs; any other
-// failure is an error.
+// An owner query's exit status of 1 is a file no package installs, and what
+// it printed is still its answer for the others; any other failure is an
+// error, and a manager that is not installed answers nothing.
 func TestOwned(t *testing.T) {
-	if output, err := owned(context.Background(), "sh", "-c", "echo 'file /tmp/x is not owned by any package'; exit 1"); output != nil || err != nil {
-		t.Errorf("exit status 1 gave %q, %v; want no answer and no error", output, err)
+	ctx := context.Background()
+	if printed, none, err := owned(ctx, "sh", "-c", "echo 'dpkg: /usr/bin/dpkg'; exit 1"); printed != "dpkg: /usr/bin/dpkg\n" || !none || err != nil {
+		t.Errorf("exit status 1 gave %q, %t, %v; want what was printed, none, and no error", printed, none, err)
 	}
-	if _, err := owned(context.Background(), "sh", "-c", "exit 2"); err == nil {
+	if _, _, err := owned(ctx, "sh", "-c", "exit 2"); err == nil {
 		t.Error("exit status 2 gave no error")
 	}
-	if output, err := owned(context.Background(), "sh", "-c", "echo owner"); string(output) != "owner\n" || err != nil {
-		t.Errorf("an answer gave %q, %v", output, err)
+	if printed, none, err := owned(ctx, "sh", "-c", "echo owner"); printed != "owner\n" || none || err != nil {
+		t.Errorf("an answer gave %q, %t, %v", printed, none, err)
+	}
+	if printed, none, err := owned(ctx, "no-such-package-manager", "-S", "/bin/sh"); printed != "" || !none || err != nil {
+		t.Errorf("a manager not installed gave %q, %t, %v; want nothing, none, and no error", printed, none, err)
+	}
+}
+
+// A manager that names the packages of a file by their names alone is read
+// as those packages of that manager, as apk prints busybox and pacman prints
+// pacman.
+func TestNamedOwners(t *testing.T) {
+	got, err := namedOwners(ManagerAPK)("busybox\n")
+	if want := []SoftwareEntry{{Name: "busybox", Manager: ManagerAPK}}; err != nil || !slices.EqualFunc(got, want, SoftwareEntry.Equal) {
+		t.Errorf("gave %+v, %v; want %+v", got, err, want)
+	}
+	if got, err := namedOwners(ManagerPacman)(""); got != nil || err != nil {
+		t.Errorf("no name gave %+v, %v", got, err)
+	}
+}
+
+// dpkg-query reads a path as a pattern, so one that holds a pattern's
+// characters is written to be read as itself, as /usr/bin/[ is.
+func TestDpkgLiteral(t *testing.T) {
+	for path, want := range map[string]string{"/usr/bin/[": `/usr/bin/\[`, "/usr/sbin/sshd": "/usr/sbin/sshd", `/tmp/a*b?c\d`: `/tmp/a\*b\?c\\d`} {
+		if got := dpkgLiteral.Replace(path); got != want {
+			t.Errorf("%q is asked for as %q, want %q", path, got, want)
+		}
+	}
+}
+
+// On this host the program of each package manager it has is installed by a
+// package, which Owners names, whether asked for by its path or by a link to
+// it; a file no package installs and a path that names no file have no
+// owner. dpkg-query is dpkg's, rpm is rpm's, apk is apk-tools', and pacman is
+// pacman's.
+func TestOwnersOnThisHost(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	unowned := filepath.Join(dir, "unowned")
+	if err := os.WriteFile(unowned, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	absent := filepath.Join(dir, "absent")
+	found := 0
+	for program, pkg := range map[string]string{"dpkg-query": "dpkg", "rpm": "rpm", "apk": "apk-tools", "pacman": "pacman"} {
+		path, err := hostcmd.Find(program)
+		if err != nil {
+			continue
+		}
+		found++
+		link := filepath.Join(dir, program)
+		if err := os.Symlink(path, link); err != nil {
+			t.Fatal(err)
+		}
+		owners, err := Owners(ctx, path, link, unowned, absent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, asked := range []string{path, link} {
+			if !slices.ContainsFunc(owners[asked], func(e SoftwareEntry) bool { return e.Name == pkg }) {
+				t.Errorf("%s is installed by %+v, want %s among them", asked, owners[asked], pkg)
+			}
+		}
+		if len(owners[unowned]) != 0 || len(owners[absent]) != 0 {
+			t.Errorf("a file no package installs has %+v and a path that names no file %+v, want none", owners[unowned], owners[absent])
+		}
+	}
+	if found == 0 {
+		t.Skip("no package manager's program is on this host")
+	}
+}
+
+// On a host of dpkg that has merged /bin into /usr, su under /usr/bin has an
+// owner whether dpkg records it there or, as Ubuntu 22.04's does, as /bin/su.
+func TestOwnersByTheUnmergedPath(t *testing.T) {
+	const su = "/usr/bin/su"
+	if _, err := hostcmd.Find("dpkg-query"); err != nil {
+		t.Skip("this host has no dpkg")
+	}
+	if file, err := filepath.EvalSymlinks(su); err != nil || file != su {
+		t.Skipf("%s leads to %q, %v", su, file, err)
+	}
+	owners, err := Owners(context.Background(), su)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owners[su]) == 0 {
+		t.Errorf("%s has no owner", su)
+	}
+}
+
+// A file under /usr that dpkg records by the path it had before /bin became
+// a link into /usr is asked for by that path too, where the path leads to
+// it; one that is not under /usr, or whose other path leads elsewhere, is
+// not.
+func TestUnmerged(t *testing.T) {
+	if alias, ok := unmerged("/etc/passwd"); ok {
+		t.Errorf("/etc/passwd has the unmerged path %q", alias)
+	}
+	if alias, ok := unmerged("/usr/no/such/file"); ok {
+		t.Errorf("a file that is not there has the unmerged path %q", alias)
+	}
+	sh, err := filepath.EvalSymlinks("/usr/bin/sh")
+	if err != nil {
+		t.Skip(err)
+	}
+	if to, err := filepath.EvalSymlinks("/bin"); err != nil || to != "/usr/bin" {
+		t.Skipf("/bin leads to %q, %v; this host has not merged it into /usr", to, err)
+	}
+	if !strings.HasPrefix(sh, "/usr/bin/") {
+		t.Skipf("/usr/bin/sh leads to %s", sh)
+	}
+	if alias, ok := unmerged(sh); !ok || alias != strings.TrimPrefix(sh, "/usr") {
+		t.Errorf("%s has the unmerged path %q, %t", sh, alias, ok)
 	}
 }
 

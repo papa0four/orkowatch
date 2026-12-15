@@ -376,7 +376,11 @@ exploited now outranks its score, so those known to be exploited come first,
 whether fixed or not, then the rest. Every report and the results browser list
 vulnerabilities by one rule: known exploited first, then the most severe, then the
 highest EPSS score, one with no score after those with one, then a fix available
-ahead of the unfixed, then the identifier. With the
+ahead of the unfixed, then the identifier. A vulnerability a publisher of
+its own records states is exploited is shown as that publisher's statement, apart from the
+catalog's: the text report lists those under a heading of their own with who states each, the
+results browser shows who states it and filters by it, and neither the order nor the catalog's
+count takes it into account, so one that both name is in both. With the
 catalog not held, or not usable, the section says known exploitation was not read,
 why, and what to run.
 
@@ -388,8 +392,32 @@ such as 94.3% or 0.043%. Only the scores of the CVEs matched on the host are kep
 With the scores not held, or not usable, the section says exploit prediction was not
 read, why, and what to run, and no vulnerability is shown with a score.
 
+A matched CVE whose own record in the CVE list (`cve-list`) states any carries its
+detail: the files, components, and routines the record names, the weaknesses it is
+classed by, each with the name MITRE's CWE catalog gives it, the attack patterns
+(CAPEC) by identifier, the configurations it states the software is vulnerable in,
+what it states of exploits, and its workarounds and solutions, each with the line
+breaks its source wrote it with, and one that was cut to be kept, past 16,384 bytes,
+saying so and where the whole text is read. Only the detail of the CVEs matched on the
+host is kept. With the list not held, or not usable, the section says detail was not
+read, why, and what to run.
+
+On a host of Red Hat Enterprise Linux, AlmaLinux, or Rocky Linux, a matched CVE also
+carries what Red Hat's VEX files (`redhat-vex`) state of a mitigation for it, where
+Red Hat states one for the host's major release of Red Hat Enterprise Linux, or the one
+an AlmaLinux or Rocky Linux host is built from. It is listed as a workaround, which is
+what Red Hat files each as, under a line that names it as Red Hat's statement of that
+release and gives Red Hat's page of the CVE, as `stated by Red Hat, of Red Hat Enterprise
+Linux 9; read at https://access.redhat.com/security/cve/CVE-2021-43267`. owatch does not
+vouch for a statement: it is Red Hat's, some say in their own words that no mitigation
+exists, and some carry guidance Red Hat adds with its own disclaimer. The sentence Red Hat
+sets before thousands of CVEs to say it gives no mitigation is left out, here and in the
+CVE list's workarounds, and a statement that says nothing more is not shown. Where the CVE
+list holds the same statement in the same words, it is shown once, as Red Hat's.
+
 The text report gives the counts, the EPSS scores file read and its attribution or
-why it was not read, every vulnerability known to be exploited in a block of its own
+why it was not read, each dataset read for detail and its attribution or why it was
+not read, each listed vulnerability's detail under it, every vulnerability known to be exploited in a block of its own
 under the catalog's data and attribution, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
 score or a dash where the file gives none, those whose fix needs a subscription,
@@ -416,19 +444,29 @@ source, where it marks it, and `references`, each advisory the record refers to
 beside its own with its `id` and `address`, as a VuXML entry refers to FreeBSD's
 security advisories, where it refers to any),
 `known_exploited` (`date_added`,
-`due_date`, `known_ransomware_use`) where the catalog lists them, and
+`due_date`, `known_ransomware_use`) where the catalog lists them,
+`stated_exploited_by`, each publisher of its records that states it is exploited, which is
+that publisher's own statement and never the catalog's,
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
-them) where the scores file scores them, beside `not_matched`, `counts` (with
-`known_exploited`, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
+them) where the scores file scores them, and `detail` (`files`, `components`,
+`routines`, `cwe`, `capec`, and `configurations`, `exploits`, `mitigations`, `workarounds`,
+and `solutions`, each with its `text`, which holds its line breaks, `cut` where the text
+was cut to be kept, `by` where a dataset names who states it and of what, and the `address` it is read
+whole at, each key only where something is stated) where its own records or a dataset read for
+detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, a text two of them state in the same words as the first read states it, beside `not_matched`, `counts` (with
+`known_exploited`, the catalog's count, `stated_exploited`, the count of those a publisher states are
+exploited, where there are any, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
-beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not, and
-`exploit_prediction_data`, the scores file read or why it was not. The section names the dataset it was matched
+beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not,
+`exploit_prediction_data`, the scores file read or why it was not, and `detail_data`, each dataset
+read for detail or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
 records are of), `source`, `data_date`, `newest_published` (when the newest of
 the release's records was first published, where its data states it), `fetched`,
 `state`, `license`, and `attribution`. With no dataset held, or one that cannot be used, the section says matching was not done,
 why, and what to run. Each product a fix is published for is given in each record's `products` with
-`needs`, what a fix there needs, where it needs anything. `owatch audit` does not match.
+`needs`, what a fix there needs, where it needs anything. `owatch audit` matches the host too, and its
+report holds no such section: it lists the vulnerabilities in what each condition rests on, under the condition.
 
 `owatch listeners` reads every socket the host reports, in every state, from the
 host's own tables, and connects to nothing. On Linux it lists TCP, UDP, raw,
@@ -482,7 +520,8 @@ owatch all --skip-checks firewall,users,permissions
 
 Before `owatch osinfo`, `owatch software`, `owatch audit`, and `owatch all` collect
 anything, they check the datasets they would read: the dataset of the host's system,
-and then the KEV catalog and the EPSS scores, for the osinfo module on a system whose
+and then the KEV catalog, the EPSS scores, Red Hat's statements of mitigations on a host
+they are shown on, and the CVE list, for the osinfo module on a system whose
 kernel, build, or release is matched and for the software module on a
 distribution it matches, and the KEV catalog for the audit. `owatch software` on
 Windows and macOS reads none and asks nothing. Each is judged from
@@ -550,16 +589,22 @@ whole-filesystem scan produces far more lines than a terminal keeps. Every
 command opens the same layout. The left pane lists the sources, each with the
 key that opens it, above the active source's filters and the run's summary; it
 scrolls when it is taller than the window, and a window too narrow for it shows
-the sources as a bar along the top. Findings and Vulnerabilities have filters,
+the sources as a bar along the top. The cursor stops on the sources and the
+filter options; where it has none left to go to, or a heading lies between it
+and the next, up and down scroll the pane a line, so every line of it, the
+summary's last included, can be brought into view, and the line the cursor is
+on stays in the row at that edge. `more above` and `more below` mark an edge
+with more beyond it. Findings and Vulnerabilities have filters,
 and a source with none reads n/a there; the summary belongs to findings. The
 browser has a source for each
 part of the run: Findings lists each finding with its severity and shows the selected one in
-full with what triggered it (the rule that failed, what it found, the severity the registry
-gives it, the techniques it is mapped to) and its evidence; System shows the host's fingerprint; Software lists the
+full with what the rule found, what triggered it (the rule that failed, the severity the registry
+gives it, the techniques it is mapped to) and its evidence, and its filters choose a severity, a check, and
+the rules that need attention or every rule, each option with how many fall under it; when the run matched the host's software, a rule whose control rests on something with CVEs ends its row with how many, in the color of the worst, needs attention whatever it concluded, and lists them by unit in its detail, each line a reference that enter opens in Vulnerabilities under `owatch all` and a line of the detail under `owatch audit`, whose summary names the data they were matched against; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
 installed packages and can be searched, and when the software was matched each
 package's row gives how many of its CVEs have a fix available, a fix that needs
 a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
-not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them, and its
+not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them with their weaknesses (CWE) where the detail data states them, each line a reference that enter opens in Vulnerabilities, and its
 filter chooses all, the affected packages, or those with a fix available;
 Vulnerabilities, when the software was
 matched, lists each CVE of each affected package in that order, those known to be
@@ -575,10 +620,10 @@ exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
 from it, the installed and fixed versions, the severity and its basis, the
 scores as the records give them, the catalog's entry for a CVE known to be
-exploited, the CVE's EPSS score and percentile, the records that name the CVE, each
+exploited, the CVE's EPSS score and percentile, its detail from its own record, the records that name the CVE, each
 on a line with its rating, fixed versions, and advisory's address, the
-dataset, the catalog's data or why it was not read, and the scores file's data or
-why it was not read; a finding's detail in
+dataset, the catalog's data or why it was not read, the scores file's data or
+why it was not read, and the data its detail is from or why it was not read, and, when the run also audited the host, the rules whose controls rest on what the CVE is in, each with what it concluded, a line that enter opens in Findings; a finding's detail in
 Findings gives how many vulnerabilities known to be exploited are of its
 weakness class, and the summary names the catalog's data; Sockets lists each socket with its state, ends,
 scope and the processes holding it, or why they could not be read; MITRE ATT&CK® groups the findings by the
@@ -623,12 +668,14 @@ full report under `t` are plain text, for the tools that read them.
 | `tab`, `shift+tab` | Move between the left, list and detail panes |
 | up/down, pgup/pgdn, home/end | Move through the focused pane |
 | left/right | Pan the detail pane or the full report sideways |
-| `enter` | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane |
+| `enter` | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record of another source, open that source on the record, with any filter or kept search there that would hide it set to show it |
+| up/down in a detail with references | Go to the next reference, shown reversed, or scroll a line where the next is not yet near; a reference scrolled out of view gives the cursor to the nearest one in view |
+| `backspace` | Go back to the record a reference was followed from, on that reference; each `backspace` goes back one more |
 | `esc` | In the list, clear a kept search, or with none kept go back to the left pane, to the filter last applied; in the detail pane, go back to the list |
 | `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
-| `a` | On Findings, show every evaluated rule, not only findings and rules that could not be evaluated; on Software, switch between every package and the affected ones |
-| `x` | On Findings, load all of a finding's evidence when only the first 500 lines are shown |
-| `r` | On `owatch osinfo`, `owatch software`, or `owatch all` whose system or packages were matched against a dataset, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release |
+| `a` | On Findings, switch the `show` filter between the rules that need attention (findings, rules that could not be evaluated, and rules that list CVEs in what they rest on) and every evaluated rule; on Software, switch between every package and the affected ones |
+| `x` | Show all of what the selected record shows in part, and the part again: a finding's evidence when only the first 500 lines are shown, and, on Vulnerabilities, a description, configuration, exploit statement, mitigation, workaround, or solution of more than 6 lines, which is shown by its first 6. A text that holds what a search is kept for is shown whole |
+| `r` | On `owatch osinfo`, `owatch software`, `owatch audit`, or `owatch all` whose system or packages were matched against a dataset, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. Under `owatch audit` no check is run again: each condition stands as the run found it and lists again the vulnerabilities in what it rests on. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release; a saved report of `owatch audit` holds no inventory to match again, so `r` is not offered on it, and a saved report of `owatch all` holds one |
 | `t` | Show the complete plain report; `t` or `esc` returns |
 | `esc` | Return from the detail pane to the list |
 | `q`, ctrl+c | Quit |
@@ -694,9 +741,13 @@ Defense's published mapping of NIST SP 800-53 to ATT&CK links a control the find
 cites to the technique, the technique applies to the platform the finding is for,
 and the technique's ATT&CK description states the condition the finding reports.
 Each technique on a finding states its basis, so the association can be checked:
-the NIST control the finding cites that the mapping links to the technique, or the
-finding's weakness through a CAPEC attack pattern that CAPEC maps to it. A finding
-with no sound mapping carries none.
+the NIST control the finding cites that the mapping links to the technique, the
+CIS Controls safeguard it cites that the Center's mapping of CIS Controls to ATT&CK
+links to the technique, or the finding's weakness through a CAPEC attack pattern
+that CAPEC maps to it. A finding
+no technique applies to says so and gives the reason (`no_technique`) rather than
+carrying one that does not fit, and the registry refuses to load a definition that
+can fail and states neither.
 
 ## References
 
@@ -787,7 +838,7 @@ system and its administrators can change:
 | Windows | `owatch\datasets` in the ProgramData folder |
 
 `owatch data refresh`, and `r` in the results browser of `owatch osinfo`,
-`owatch software`, and `owatch all`, which refreshes through it, are the only ways owatch opens a
+`owatch software`, `owatch audit`, and `owatch all`, which refreshes through it, are the only ways owatch opens a
 network connection, and neither runs elevated. An elevated run of a command that reads
 datasets (`owatch osinfo`, `owatch software`, `owatch audit`, `owatch all`, and
 `owatch data status`) first installs into the protected store what the account
@@ -811,6 +862,7 @@ gives for it:
 | Dataset | What it is | Fetched from | Applies to | License |
 |---|---|---|---|---|
 | `apple-macos` | Apple's security releases of macOS, each advisory read as CSAF or as its page, or, when Apple's releases page is gone, the CVEs Apple assigned as the National Vulnerability Database lists them | `support.apple.com`, `services.nvd.nist.gov` | macOS hosts | None stated |
+| `cve-list` | The CVE Program's list of CVE Records, of which owatch keeps what each published record states beyond what a match rests on: the files, components, and routines it names, its CWE and CAPEC identifiers, and its workarounds and solutions. Kept from the zip of every record, 700 MB, which one is asked about first, and then kept current from the zip of what changed since midnight UTC, under 11 MB, while the copy held is of a release made the same day; the list publishes no file of all that changed between two days, so a copy of an earlier day is read whole again. Where the newest release lacks a file it should hold, the list is read from the release before it, and the copy states that release and why | `github.com`, `release-assets.githubusercontent.com` | Every host | CVE Program Terms of Use |
 | `epss` | FIRST's daily Exploit Prediction Scoring System scores | `epss.empiricalsecurity.com` | Every host | None stated |
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
@@ -832,6 +884,7 @@ gives for it:
 | `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | CC-BY 4.0 |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
+| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux hosts | CC BY 4.0 |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
 OSV publishes each distribution's data in one file holding every release, which
@@ -1025,8 +1078,15 @@ CVE was released in (`system.esu_license.licensed`) and which need a license
 otherwise; after that phase, or where none follows, as on Windows 11 Home and Pro,
 its fix is not released for this edition. Where the support is not stated, fixes
 are not judged so, and the note says why. Microsoft states no license for the data;
-owatch keeps facts of each vulnerability and its title, which a report shows as the
-vulnerability's description, read at its page in the guide.
+owatch keeps facts of each vulnerability, its title, and what the guide's row of it
+states: each sentence Microsoft writes of what it is, the component it is in, the
+weaknesses it is classed by, its mitigations, its workarounds, and whether Microsoft
+states it is exploited. A report shows the title and each sentence as the
+vulnerability's description, read at its page in the guide and kept as Microsoft
+writes it, so a sentence that says Microsoft states no weakness for it is Microsoft's
+own; it shows each mitigation apart from each workaround, and names Microsoft as who
+states the exploitation, apart from the catalog's. The monthly CVRF documents give
+the title alone.
 
 When the guide's address answers that it is gone, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked
@@ -1042,6 +1102,11 @@ documents and credit them as their own source.
 EPSS scores are from FIRST, https://www.first.org/epss, and are generated by
 Empirical Security. FIRST publishes them free of charge, names no license, and
 asks for attribution where they are used.
+
+CVE Records are from the CVE Program, https://www.cve.org, used under the CVE Program
+Terms of Use, https://www.cve.org/Legal/TermsOfUse, which ask that MITRE's copyright
+designation and license be reproduced; `status` and every report that reads the list
+state them.
 
 CISA distributes the catalog under the Creative Commons 0 1.0 license. Use of it
 does not authorize use of the CISA Logo or DHS Seal and is not an endorsement by
@@ -1141,8 +1206,9 @@ owatch carries MITRE ATT&CK® data, references the Common Weakness Enumeration
 Classification (CAPEC™). MITRE's terms for each grant a royalty-free license for
 commercial use on the condition that any copy reproduces MITRE's copyright
 designation and the license. owatch also names the Center for Threat-Informed
-Defense's mapping of NIST SP 800-53 to ATT&CK (Apache License 2.0, copyright
-MITRE) as the basis for technique links, bundles NIST SP 800-53 control titles
+Defense's mappings of NIST SP 800-53 and of CIS Controls to ATT&CK (Apache License
+2.0, copyright MITRE) as the basis for technique links, cites CIS Controls
+safeguards by number, bundles NIST SP 800-53 control titles
 (public domain), and carries a port of FIRST's CVSS v4.0 scoring code (BSD
 2-Clause, copyright FIRST.ORG, Inc., Red Hat, and contributors). `owatch notices` prints every notice and license; it is embedded
 in the binary, so a bare copy of owatch carries it, and it is kept in
@@ -1184,6 +1250,54 @@ the rule failed on, each with the facts observed about it. In JSON and YAML the
 evidence sits inside its condition. A finding whose severity on this host is below
 `--min-severity` is left out together with its evidence; conditions that are not
 findings are always shown.
+
+A condition also states what its rule's control rests on, whether it passed or
+failed, as `rests_on` in JSON and YAML and under "Rests on" in the text report and
+the browser. Each entry has a `kind`:
+
+- `package`: the package that installs a program the check judged, with the package
+  manager that names it (`manager`) and the program asked about (`file`).
+- `program`: a program the check judged that no package installs, by its path.
+- `component`: a part of the system no package of its own provides, such as the
+  Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its
+  `title`.
+
+A rule that judges account data or a file's mode, or whose control is absent, rests
+on nothing and has no `rests_on`.
+
+`owatch all` and `owatch audit` associate the audit with a vulnerability match of the
+host. `owatch audit` reads the host's software inventory and matches the system and the
+packages itself, ahead of its checks, against the datasets `owatch osinfo` and `owatch
+software` match them against; its report lists the vulnerabilities in what a condition
+rests on and no other, which `owatch all` lists in its Vulnerabilities section. A
+condition lists the
+matched vulnerabilities in what it rests on, whatever it concluded, as `vulnerabilities`
+in JSON and YAML and under "Vulnerabilities in what it rests on" in the text report. A
+vulnerability is tied to a condition in one of three ways, stated as the `kind` of each
+entry of its `ties`, with what the condition rests on as `on`:
+
+- `package`: the vulnerability is in a package the condition rests on.
+- `source path`: the vulnerability is in a unit of the host's system, and its record names
+  source files of a component the condition rests on, listed as `by`.
+- `component name`: the vulnerability is in a unit of the host's system, and its record
+  names a component the condition rests on as its vendor names it, listed as `by`.
+
+Each entry gives the vulnerability's `id`, the unit it is in (`package`, `installed`, and
+`system` for a unit of the host's system), its `status`, `fixed` version, and `severity`,
+and what its sources state as `mitigations` and `workarounds`. Every installed kernel is
+covered, and `kernel_state` says whether one is running or installed and not running; the
+text report counts the vulnerabilities of a kernel that is not running and does not list
+them. In turn each vulnerability of the match lists the conditions it bears on as
+`conditions`, each with its `check`, `key`, `result`, the `title` and `severity` of its
+finding where it has one, and its `ties`, and the text report names them under "bears on".
+The audit names the data the match was made against as `vulnerability_data`, or why no
+match was made, in which case nothing is listed. Beside the dataset it states what the
+match left out: each further dataset read, or why it was not, as `also_matched_against`,
+the units of the system not judged as `systems_not_judged`, the packages not judged as
+`packages_not_judged`, and, where `owatch audit` could not read the inventory and so
+matched the system alone, why as `packages_not_read`. A vulnerability of FreeBSD's base system
+is matched against the system whole, so it is tied to no condition that rests on one of
+the base system's packages.
 
 The summary counts checks and conditions by result and findings by their severity
 on this host.

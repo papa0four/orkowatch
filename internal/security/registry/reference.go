@@ -126,13 +126,20 @@ func (d FindingDefinition) validateReferences() error {
 	return nil
 }
 
+// WeaknessTitle is a weakness as every view names it: its identifier and the
+// name MITRE's catalog gives it, or the identifier alone for one the bundled
+// catalog does not hold, as a category, which is not a weakness.
+func WeaknessTitle(id string) string {
+	return strings.TrimSpace(id + " " + weaknesses[finding.CWE(id)].name)
+}
+
 // ToReferences returns the citations a finding carries: the weakness the cwe
 // field names and each verified entry, grouped by type and in the order the data
 // lists them within a type.
 func (d FindingDefinition) ToReferences() []finding.Reference {
 	var out []finding.Reference
 	if d.CWE != "" {
-		out = append(out, finding.Reference{Title: string(d.CWE) + " " + weaknesses[d.CWE].name, URL: cweURL(string(d.CWE)), Type: RefTypeCWE})
+		out = append(out, finding.Reference{Title: WeaknessTitle(string(d.CWE)), URL: cweURL(string(d.CWE)), Type: RefTypeCWE})
 	}
 	for _, spec := range d.References {
 		if ref, ok := spec.report(); ok {

@@ -317,7 +317,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("scan root could not be resolved: %v", err),
 			ruleExcessMode, ruleNotRootOwned, ruleSetID, ruleWorldWritable, ruleUnowned)
-		return r.finish()
+		return r.finish(ctx)
 	}
 
 	r.note(finding.SymbolInfo, "Scanning %s", root)
@@ -326,7 +326,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	scan, err := p.scanFilesystem(ctx, root)
 	reportScan(r, scan, err)
 
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // effectiveRoot resolves the scan root to a real path: the operator's when one
@@ -763,8 +763,12 @@ func (e scanEntry) unresolved() string {
 // scan left out. A category with entries fails and carries them as evidence.
 // One with none passes only when the traversal saw everything it was meant
 // to: after an incomplete scan, finding nothing is not the same as there
-// being nothing to find.
+// being nothing to find. The setuid rule rests on each file it found.
 func reportScan(r *report, scan fsScan, scanErr error) {
+	for _, entry := range scan.suid {
+		r.restsOnProgram(ruleSetID, entry.path)
+	}
+
 	var gaps []string
 	switch {
 	case scanErr != nil:

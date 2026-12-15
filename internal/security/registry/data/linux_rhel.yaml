@@ -22,6 +22,9 @@ firewall.firewalld_not_running:
   severity: "HIGH"
   cvss_score: 8.8
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
   records:
     firewall-manager: [state]
     listening: [listening, addresses]
@@ -39,6 +42,7 @@ firewall.firewalld_not_running:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     firewalld is the default firewall management tool on RHEL-family systems.
     The service is installed but not in a running state, meaning no
@@ -60,6 +64,11 @@ firewall.firewalld_not_running:
       benchmark: "CIS Red Hat Enterprise Linux 9 Benchmark"
       version: "v1.0.0"
       id: "3.5.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -72,12 +81,14 @@ firewall.firewalld_not_installed:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The control is absent, so there is nothing of it for a vulnerability to be in."
   records: {}
   cwe: "CWE-923"
   attack_techniques:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     Neither firewalld nor any other recognized firewall manager (iptables,
     nftables) was detected on this RHEL-family system. The host has no
@@ -96,6 +107,11 @@ firewall.firewalld_not_installed:
       benchmark: "CIS Red Hat Enterprise Linux 9 Benchmark"
       version: "v1.0.0"
       id: "3.5.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -108,8 +124,16 @@ firewall.firewalld_default_zone_public:
   severity: "MEDIUM"
   cvss_score: 6.9
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
   records: {}
   no_weakness: "CWE 5.0 has no entry for a firewall zone choice of this kind."
+  attack_techniques:
+    - id: "T1133"
+      basis:
+        - "NIST SC-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The firewalld default zone is set to public, which is the least
     restrictive predefined zone and permits ssh and dhcpv6-client
@@ -131,6 +155,11 @@ firewall.firewalld_default_zone_public:
       benchmark: "CIS Red Hat Enterprise Linux 9 Benchmark"
       version: "v1.0.0"
       id: "3.5.1.4"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
 
@@ -143,6 +172,8 @@ users.sudo_nopasswd:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, grant]
   cwe: "CWE-306"
@@ -180,6 +211,7 @@ users.passwd_no_shadow:
   severity: "HIGH"
   cvss_score: 8.7
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records: {}
   cwe: "CWE-522"
   attack_techniques:
@@ -218,6 +250,7 @@ permissions.shadow_world_readable:
   severity: "HIGH"
   cvss_score: 8.4
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records: {}
   cwe: "CWE-732"
   attack_techniques:
@@ -255,6 +288,7 @@ permissions.sudoers_world_readable:
   severity: "HIGH"
   cvss_score: 8.4
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records: {}
   cwe: "CWE-732"
   attack_techniques:
@@ -292,6 +326,7 @@ permissions.ssh_dir_permissions:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records: {}
   cwe: "CWE-732"
   attack_techniques:
@@ -337,6 +372,7 @@ permissions.selinux_disabled:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The control is turned off, so there is nothing of it in force for a vulnerability to be in."
   records: {}
   no_weakness: "CWE 5.0 has no entry for a disabled mandatory access control mechanism; the nearest, CWE-693, is discouraged by MITRE."
   attack_techniques:

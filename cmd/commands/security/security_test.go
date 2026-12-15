@@ -21,12 +21,18 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/cliargs"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/audit"
+	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/selection"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/tui"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
 // The audit command's report states what its run installed from the
@@ -315,4 +321,121 @@ func TestAuditStatesTheSupportOfTheRelease(t *testing.T) {
 	}
 	StateSupport(context.Background(), data, &audit.Result{})
 	StateSupport(context.Background(), data, nil)
+}
+
+// told records what a run tells its display.
+type told struct{ calls []string }
+
+func (r *told) Start(id string)         { r.calls = append(r.calls, "start "+id) }
+func (r *told) Progress(string, string) {}
+func (r *told) Finish(id string, o tui.Outcome) {
+	r.calls = append(r.calls, "finish "+id+" "+string(o.Result))
+}
+
+// The audit command's report associates its audit with the match its run
+// made of the host: a condition lists the vulnerability in the package it
+// rests on, and the report names what the match was made against with why
+// the run read no inventory; the match itself is no part of the report, and
+// a report with no match states nothing of one.
+func TestAuditReportAssociatesItsMatch(t *testing.T) {
+	result := &audit.Result{Results: []finding.AuditResult{{Key: "ssh", Conditions: []finding.Condition{{
+		Key: "ssh.root_login_permitted", Result: finding.ResultPass,
+		RestsOn: []finding.RestsOn{{Kind: finding.RestPackage, Name: "libssl3", Manager: "dpkg", File: "/usr/lib/libssl.so.3"}},
+	}}}}}
+	matched := &vulnmatch.View{Order: "dpkg", Packages: []vulnmatch.PackageMatches{{
+		Package: "openssl", Installed: "3.0.11-1", Binaries: []string{"libssl3"},
+		Vulnerabilities: []vulnmatch.Vulnerability{{ID: "CVE-2026-0001", Status: vulnmatch.StatusUnfixed}},
+	}}}
+	matched.ID = "records"
+	c := &auditCmd{audit: &AuditFlags{}}
+
+	r := auditReport{c: c, result: result, matched: hostMatch{view: matched, packagesNotRead: "no package manager"}}
+	v := r.view()
+	listed := v.Results[0].Conditions[0].Vulnerabilities
+	if len(listed) != 1 || listed[0].ID != "CVE-2026-0001" || v.Associated == nil || v.Associated.ID != "records" || v.Associated.PackagesNotRead != "no package manager" {
+		t.Errorf("the condition lists %+v, associated with %+v", listed, v.Associated)
+	}
+	if matched.Packages[0].Vulnerabilities[0].Conditions != nil {
+		t.Error("the run's match was changed")
+	}
+	var text strings.Builder
+	if err := r.WriteText(&text); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Vulnerabilities in what conditions rest on: " + matched.About() + "\n  The installed software was not judged: its inventory was not read: no package manager\n"; !strings.Contains(text.String(), want) {
+		t.Errorf("the text lacks %q:\n%s", want, text.String())
+	}
+	if strings.Contains(text.String(), "Matched against") {
+		t.Errorf("the report holds the match's own section:\n%s", text.String())
+	}
+	if alone := (auditReport{c: c, result: result}).view(); alone.Associated != nil || alone.Results[0].Conditions[0].Vulnerabilities != nil {
+		t.Errorf("a report with no match states %+v", alone.Associated)
+	}
+}
+
+// The audit command matches the host ahead of its checks, from one read of
+// the inventory, on a row of its own that leads the progress; it asks about
+// what the audit reads and what the host is matched against; and an
+// inventory that cannot be read leaves a match with why no packages were
+// judged, and the host still given to the audit.
+func TestAuditCommandMatchesTheHost(t *testing.T) {
+	records, data, _ := matchingtest.Held(t)
+	reads := 0
+	c, _ := newAuditCmd()
+	c.matching = matching.Matching{
+		Host:     func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil },
+		Matched:  []held.Source{records},
+		Coverage: "Debian",
+	}
+	c.installed = matching.Inventory{Read: func(context.Context) ([]softwarelist.SoftwareEntry, error) {
+		reads++
+		return matchingtest.Installed("3.0.11-1"), nil
+	}}
+
+	var ids []string
+	for _, d := range c.reads(matchingtest.Debian) {
+		ids = append(ids, d.ID())
+	}
+	if !slices.Contains(ids, "kev") || !slices.Contains(ids, "records") {
+		t.Errorf("the command asks about %q, want the catalog and the records among them", ids)
+	}
+	if tasks := c.progressOptions(selection.CheckSSH).Tasks; len(tasks) < 2 || tasks[0].ID != matching.Name || tasks[0].Label != matching.Label {
+		t.Errorf("the progress shows %+v", tasks)
+	}
+
+	said := &told{}
+	host, matched := c.matchHost(context.Background(), data, said)
+	if host == nil || matched.view == nil || matched.packagesNotRead != "" || reads != 1 {
+		t.Fatalf("matched %+v on %+v after %d reads", matched, host, reads)
+	}
+	if want := []string{"start " + matching.Name, "finish " + matching.Name + " " + string(finding.ResultInformational)}; !slices.Equal(said.calls, want) {
+		t.Errorf("the display was told %q, want %q", said.calls, want)
+	}
+
+	c.installed = matching.Inventory{Read: func(context.Context) ([]softwarelist.SoftwareEntry, error) {
+		return nil, errors.New("no package manager")
+	}}
+	host, matched = c.matchHost(context.Background(), data, &told{})
+	if host == nil || matched.view == nil || matched.packagesNotRead != "no package manager" {
+		t.Errorf("with the inventory not read: %+v on %+v", matched, host)
+	}
+}
+
+// The help of owatch audit says the audit matches the host, what of the
+// match its report lists, and what r of its results browser does, in the
+// words the other commands say it, and that a saved audit offers none.
+func TestAuditHelpSaysItMatchesTheHost(t *testing.T) {
+	for _, want := range []string{
+		"Ahead of its checks the audit reads the host's software inventory and matches",
+		"lists the vulnerabilities found there, and no other: owatch all lists every",
+		refresh.Help,
+		tui.FoldHelp,
+		"under owatch audit and owatch all it also recounts the audit's",
+		"No check is run again: each condition stands as the run found it",
+		"holds no inventory to match again, so owatch browse offers no r on it",
+	} {
+		if long := NewCmd().Long; !strings.Contains(long, want) {
+			t.Errorf("the help lacks %q", want)
+		}
+	}
 }

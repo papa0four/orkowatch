@@ -3,11 +3,14 @@
 package audit
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
 // hostScored is a finding whose baseline is the Implementation Guide's 9.3 web
@@ -39,6 +42,29 @@ func findingText(t *testing.T, def *FindingView) string {
 		t.Fatal(err)
 	}
 	return out.String()
+}
+
+// The text report states a finding's techniques with their basis and
+// mitigations, or the reason none applies, and neither line where the
+// finding states neither.
+func TestTextStatesTheTechniquesOrWhyNone(t *testing.T) {
+	def := hostScored()
+	if text := findingText(t, def); strings.Contains(text, "MITRE ATT&CK") {
+		t.Errorf("a finding with no technique and no reason states one:\n%s", text)
+	}
+	def.NoTechnique = "None describes this."
+	if text := findingText(t, def); !strings.Contains(text, "  MITRE ATT&CK: none. None describes this.\n") {
+		t.Errorf("the reason no technique applies is not stated:\n%s", text)
+	}
+	def.NoTechnique = ""
+	def.Attack = []finding.Technique{{ID: "T1021.004", Name: "SSH", Tactics: []string{"Lateral Movement"}, Basis: []string{"NIST CM-6 maps to this technique"},
+		Mitigations: []finding.Mitigation{{ID: "M1042", Name: "Disable or Remove Feature or Program"}}}}
+	text := findingText(t, def)
+	for _, want := range []string{"  MITRE ATT&CK:\n    T1021.004", "      Basis: NIST CM-6 maps to this technique\n", "      Mitigations: M1042 Disable or Remove Feature or Program"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
+	}
 }
 
 // The text report shows the baseline and the score on this host, each
@@ -121,5 +147,81 @@ func TestSeverityBasis(t *testing.T) {
 	kept.Host.CVSS = nil
 	if got := SeverityBasis(kept); got != "the registry's rating for this rule" {
 		t.Errorf("an unmodified finding's basis: %q", got)
+	}
+}
+
+// The text report states what a condition rests on under the condition, for
+// a finding and for a condition that is not one: a package with its manager
+// and the file asked about, a program no package installs, and a component
+// with its title. A condition that rests on nothing has no such lines.
+func TestTextStatesWhatAConditionRestsOn(t *testing.T) {
+	on := []finding.RestsOn{
+		{Kind: finding.RestPackage, Name: "ufw", Manager: "dpkg", File: "/usr/sbin/ufw"},
+		{Kind: finding.RestProgram, Name: "/usr/local/sbin/sshd"},
+		{Kind: finding.RestComponent, Name: "netfilter", Title: "The Linux kernel's packet filter"},
+	}
+	write := func(write func(*render.ErrWriter, ConditionView) error, condition ConditionView) string {
+		var out strings.Builder
+		if err := write(render.NewErrWriter(&out), condition); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	found := write(writeFinding, ConditionView{Key: "firewall.ufw_inactive", Result: finding.ResultFail, Finding: hostScored(), RestsOn: on})
+	if want := "  Rests on:\n    package ufw (dpkg), which installs /usr/sbin/ufw\n    program /usr/local/sbin/sshd, which no package installs\n    component netfilter: The Linux kernel's packet filter\n"; !strings.Contains(found, want) {
+		t.Errorf("the finding lacks %q:\n%s", want, found)
+	}
+	passed := write(writeCondition, ConditionView{Key: "firewall.ufw_inactive", Result: finding.ResultPass, RestsOn: on[:1]})
+	if want := "firewall.ufw_inactive\n    Rests on:\n      package ufw (dpkg), which installs /usr/sbin/ufw\n"; !strings.Contains(passed, want) {
+		t.Errorf("the passing condition lacks %q:\n%s", want, passed)
+	}
+	if bare := write(writeCondition, ConditionView{Key: "users.empty_password_hash", Result: finding.ResultPass}); strings.Contains(bare, "Rests on") {
+		t.Errorf("a condition that rests on nothing says: %s", bare)
+	}
+}
+
+// The text report names the data the conditions' vulnerabilities were
+// matched against, or why no match was made, and nothing where no match was
+// associated; and lists a condition's vulnerabilities after what it rests
+// on, for a finding and for a condition that is not one.
+func TestTextListsVulnerabilitiesInWhatAConditionRestsOn(t *testing.T) {
+	listed := []vulnmatch.Associated{{
+		ID: "CVE-2026-0001", Package: "openssh", Installed: "9.6", Status: vulnmatch.StatusUnfixed,
+		Ties: []vulnmatch.ConditionTie{{Kind: vulnmatch.TiePackage, On: "openssh-server"}},
+	}}
+	on := []finding.RestsOn{{Kind: finding.RestPackage, Name: "openssh-server", Manager: "dpkg", File: "/usr/sbin/sshd"}}
+	v := View{Results: []CheckView{{Name: "SSH", Duration: "1s", Conditions: []ConditionView{
+		{Key: "ssh.a", Result: finding.ResultFail, Finding: hostScored(), RestsOn: on, Vulnerabilities: listed, Evidence: []finding.Evidence{{Subject: "sshd_config"}}},
+		{Key: "ssh.b", Result: finding.ResultPass, RestsOn: on, Vulnerabilities: listed},
+		{Key: "ssh.c", Result: finding.ResultPass, RestsOn: on},
+	}}}}
+	text := func(v View) string {
+		var out strings.Builder
+		if err := WriteViewText(&out, v); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if got := text(v); strings.Contains(got, "Vulnerabilities in what conditions rest on") {
+		t.Errorf("a view no match was associated with says:\n%s", got)
+	}
+	v.Associated = &vulnmatch.Against{Use: dataset.Use{Provenance: dataset.Provenance{ID: "debian-12"}}}
+	got := text(v)
+	block := "Vulnerabilities in what it rests on (1):\n%[1]s  openssh 9.6: 1\n%[1]s    " + listed[0].Text() + "\n"
+	for _, want := range []string{
+		"Vulnerabilities in what conditions rest on: " + v.Associated.Lines()[0] + "\n\nCheck: SSH",
+		"which installs /usr/sbin/sshd\n  " + fmt.Sprintf(block, "  ") + "  Evidence (1):",
+		"ssh.b\n    Rests on:\n      package openssh-server (dpkg), which installs /usr/sbin/sshd\n    " + fmt.Sprintf(block, "    "),
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the text lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "Vulnerabilities in what it rests on") != 2 {
+		t.Errorf("a condition that lists none says so:\n%s", got)
+	}
+	v.Associated = &vulnmatch.Against{Use: dataset.Use{NotDone: "no dataset is held"}}
+	if got := text(v); !strings.Contains(got, "Vulnerabilities in what conditions rest on: not read: no dataset is held\n") {
+		t.Errorf("with no match made the text says:\n%s", got)
 	}
 }

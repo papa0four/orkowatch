@@ -157,3 +157,35 @@ func TestReportScanSaysWhyRootsGroupWasNotRead(t *testing.T) {
 		t.Errorf("details %q lack %q", r.result.Details, want)
 	}
 }
+
+// The setuid rule rests on each file the scan found set, and the rules that
+// judge a file's mode and owner rest on nothing.
+func TestReportScanRestsOnTheSetIDFiles(t *testing.T) {
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	dir := t.TempDir()
+	var entries []scanEntry
+	var want []finding.RestsOn
+	for _, name := range []string{"first", "second"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, nil, permOwnerReadWrite); err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, scanEntry{path: path, mode: os.ModeSetuid | permStandardFile, userKnown: true, groupKnown: true})
+		want = append(want, finding.RestsOn{Kind: finding.RestProgram, Name: path})
+	}
+
+	r := newReport(checkIdentity{osCtx: linux})
+	reportScan(r, fsScan{suid: entries, worldWrite: entries, scanned: len(entries)}, nil)
+	for _, condition := range r.finish(context.Background()).Conditions {
+		switch registry.FindingKey(condition.Key) {
+		case ruleSetID:
+			if !slices.Equal(condition.RestsOn, want) {
+				t.Errorf("%s rests on %+v, want %+v", condition.Key, condition.RestsOn, want)
+			}
+		default:
+			if condition.RestsOn != nil {
+				t.Errorf("%s rests on %+v, want nothing", condition.Key, condition.RestsOn)
+			}
+		}
+	}
+}

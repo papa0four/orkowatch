@@ -71,24 +71,21 @@ func BrowserReport(src BrowserSource) tui.Report {
 	if view := src.Audit; view != nil {
 		report.When = safeLines(view.Timestamp)
 		report.Summary = summaryLines(view)
-		for _, check := range view.Results {
-			if len(check.Conditions) == 0 {
-				report.Items = append(report.Items, checkItem(check))
-			}
-			for _, condition := range check.Conditions {
-				report.Items = append(report.Items, browserItem(condition))
-			}
-		}
-	} else {
-		report.FindingsNote = notRun(src.Modules, selection.NameAudit)
 	}
 	report.Tabs = sourceTabs(src)
 	return report
 }
 
-// sourceTabs are the tabs beyond the findings, in the order they are offered.
+// sourceTabs are the tabs, in the order they are offered: the findings
+// first, with why there are none when the audit did not run, and not at all
+// for an audit that evaluated nothing.
 func sourceTabs(src BrowserSource) []tui.Tab {
 	var tabs []tui.Tab
+	if src.Audit == nil {
+		tabs = append(tabs, tui.Tab{ID: tui.TabFindings, Name: findingsName, Note: notRun(src.Modules, selection.NameAudit)})
+	} else if tab, ok := findingsTab(src.Audit, src.Vulns != nil && src.Vulns.NotDone == ""); ok {
+		tabs = append(tabs, tab)
+	}
 	if src.System != nil {
 		tabs = append(tabs, systemTab(*src.System, src.Vulns))
 	} else {
@@ -265,9 +262,9 @@ func moduleNote(modules []ModuleNote, name string) (string, bool) {
 // system is installed as, which lists each after their count.
 const basePackagesField = "base system packages"
 
-// systemTab is the host's fingerprint as one record, shown whole, with where
-// to find what the match vulns found in the system when it found anything
-// there. The tab states no finding of its own.
+// systemTab is the host's fingerprint as one record, shown whole, with what
+// the match vulns found in each unit of the system, each vulnerability a
+// reference to its record of the Vulnerabilities tab.
 func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	fields := []tui.SummaryLine{{Label: "os", Value: safeLines(system.OS)}}
 	add := func(label, value string) {
@@ -323,14 +320,28 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	for _, l := range system.Support.Lines("release", "release support", "vendor's lifecycle page") {
 		add(l.Label, l.Value)
 	}
-	if vulns != nil {
-		add("vulnerabilities", vulns.SystemPointer())
-	}
 	return tui.Tab{ID: tui.TabSystem, Name: "System", Records: []tui.Record{{
-		Title:    safeLines(system.Hostname),
-		Subtitle: tui.Plain(safeLines(system.OS + " " + system.PlatformVersion)),
-		Fields:   fields,
+		Title:      safeLines(system.Hostname),
+		Subtitle:   tui.Plain(safeLines(system.OS + " " + system.PlatformVersion)),
+		Fields:     fields,
+		References: systemReferences(vulns),
 	}}}
+}
+
+// systemReferences are the vulnerabilities vulns found in the host's
+// system, a group for each unit it found any in, and none when no match was
+// made or it found none there.
+func systemReferences(vulns *vulnmatch.View) []tui.ReferenceGroup {
+	if vulns == nil {
+		return nil
+	}
+	var groups []tui.ReferenceGroup
+	for _, unit := range vulns.Packages {
+		if unit.System && len(unit.Vulnerabilities) > 0 {
+			groups = append(groups, tui.ReferenceGroup{Label: safeLines("vulnerabilities of " + unit.Package + " " + unit.Installed), References: vulnerabilityReferences(unit)})
+		}
+	}
+	return groups
 }
 
 // datasetsTab is what the run did with the operator's datasets, when it did
@@ -436,24 +447,6 @@ func socketRecord(s sockets.Socket) tui.Record {
 	}
 }
 
-// checkItem is the row for a check that has no conditions to list, one that
-// was excluded or could not evaluate any rule, so it does not vanish from the
-// list. It carries the check's long name where the list has room for it and
-// its short key in the filter column. A report written before checks had a
-// key falls back to the long name there.
-func checkItem(check audit.CheckView) tui.Item {
-	short := check.Key
-	if short == "" {
-		short = check.Name
-	}
-	return tui.Item{
-		Check:  safeLines(short),
-		Key:    safeLines(check.Name),
-		Result: check.Result,
-		Reason: safeLines(check.Reason),
-	}
-}
-
 // mitigationLines lists mitigations one to a line, as the technique's page
 // lists them.
 func mitigationLines(mitigations []finding.Mitigation) string {
@@ -464,80 +457,11 @@ func mitigationLines(mitigations []finding.Mitigation) string {
 	return strings.Join(lines, "\n")
 }
 
-// browserItem converts one condition. Its check is named by the rule key's
-// prefix, the short form the browser's filter column has room for.
-func browserItem(condition audit.ConditionView) tui.Item {
-	check, _, _ := strings.Cut(condition.Key, ".")
-	item := tui.Item{
-		Check:  safeLines(check),
-		Key:    safeLines(condition.Key),
-		Result: condition.Result,
-		Reason: safeLines(condition.Reason),
-	}
-
-	if def := condition.Finding; def != nil {
-		item.Severity = strings.ToUpper(def.Severity)
-		item.Title = safeLines(def.Title)
-		for _, category := range def.Categories {
-			item.Categories = append(item.Categories, safeLines(category))
-		}
-		setWeaknessAndCVSS(&item, def)
-		item.Description = safeLines(def.Description)
-		item.Impact = safeLines(def.Impact)
-		item.Resolution = safeLines(def.Resolution)
-		for _, ref := range def.References {
-			item.References = append(item.References, safeLines(audit.ReferenceText(ref)))
-		}
-		seen := make(map[string]bool)
-		for _, technique := range def.Attack {
-			entry := audit.TechniqueText(technique)
-			for _, basis := range technique.Basis {
-				entry += "\n  basis: " + basis
-			}
-			item.Techniques = append(item.Techniques, safeLines(entry))
-			for _, m := range technique.Mitigations {
-				if !seen[m.ID] {
-					seen[m.ID] = true
-					item.Mitigations = append(item.Mitigations, safeLines(audit.MitigationText(m)))
-				}
-			}
-		}
-	}
-
-	for _, entry := range condition.Evidence {
-		item.Evidence = append(item.Evidence, render.EvidenceText(entry))
-	}
-	return item
-}
-
-// setWeaknessAndCVSS fills the parts of a finding's detail that state what kind
-// of weakness it is and how it is scored: the CWE entry with MITRE's
-// description, or the reason none fits, how many vulnerabilities known to be
-// exploited are of that class, the registry's baseline, the score on
-// this host with what it rests on, and which of them the severity is. The
-// scores are rendered as the text report renders them.
-func setWeaknessAndCVSS(item *tui.Item, def *audit.FindingView) {
-	switch {
-	case def.Weakness != nil:
-		item.Weakness = safeLines(strings.Join(audit.WeaknessLines(*def.Weakness), "\n"))
-		item.WeaknessAbout = safeLines(def.Weakness.Description + "\n" + def.Weakness.URL)
-	case def.NoWeakness != "":
-		item.Weakness = "none"
-		item.WeaknessAbout = safeLines(def.NoWeakness)
-	}
-	item.ClassExploited = safeLines(audit.ClassExploitedText(*def))
-	item.SeverityBasis = audit.SeverityBasis(def)
-	if def.CVSS != nil {
-		item.CVSS = safeLines(strings.Join(audit.ScoreLines(*def.CVSS), "\n"))
-		item.HostCVSS = safeLines(strings.Join(audit.HostScoreLines(def.Host), "\n"))
-	}
-}
-
 // summaryLines lists the run's figures as the audit already counted them:
 // why the host was not identified, where it was not, the rules applied,
 // checks by result, conditions, findings by severity, the data the counts of
-// known-exploited vulnerabilities by weakness class were read from, and
-// duration.
+// known-exploited vulnerabilities by weakness class were read from, the data
+// each condition's vulnerabilities were matched against, and duration.
 func summaryLines(view *audit.View) []tui.SummaryLine {
 	summary := view.Summary
 	var lines []tui.SummaryLine
@@ -569,6 +493,9 @@ func summaryLines(view *audit.View) []tui.SummaryLine {
 	}
 	if view.KnownExploited != nil {
 		lines = append(lines, tui.SummaryLine{Label: "known exploited", Value: safeLines(view.KnownExploited.Lines()[0])})
+	}
+	if view.Associated != nil {
+		lines = append(lines, tui.SummaryLine{Label: "vulnerability data", Value: safeLines(view.Associated.Lines()[0])})
 	}
 	return append(lines, tui.SummaryLine{Label: "duration", Value: shortDuration(view.Duration)})
 }

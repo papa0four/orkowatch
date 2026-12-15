@@ -70,6 +70,10 @@ type (
 	}
 )
 
+// componentSMBServer is the registry's name for the server that exports the
+// host's shares.
+const componentSMBServer = "windows-smb-server"
+
 // aclRules are the rules the traversal concludes.
 var aclRules = []registry.FindingKey{ruleEveryoneFull, ruleUsersFull, ruleBroadWrite, ruleUnresolvedSID}
 
@@ -111,7 +115,7 @@ func (p *WindowsPermissionChecker) Check(ctx context.Context) finding.AuditResul
 	// tree, so they are enumerated whether or not a path narrowed the run.
 	p.checkNetworkShares(ctx, r)
 
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // effectiveRoot returns the operator's scan root when one was supplied and
@@ -334,7 +338,8 @@ func isReparsePoint(d fs.DirEntry) bool {
 }
 
 // checkNetworkShares concludes the administrative share rule and narrates
-// the other shares the host exports.
+// the other shares the host exports. The rule rests on the server where it
+// answered: one that is not running exports nothing.
 func (p *WindowsPermissionChecker) checkNetworkShares(ctx context.Context, r *report) {
 	output, err := hostcmd.RunProgram(ctx, "net.exe", "share")
 	if err != nil {
@@ -343,6 +348,7 @@ func (p *WindowsPermissionChecker) checkNetworkShares(ctx context.Context, r *re
 		return
 	}
 
+	r.restsOnComponent(ruleAdminShare, componentSMBServer)
 	r.section("Network Shares:")
 	for _, share := range strings.Split(output, "\n") {
 		share = strings.TrimSpace(share)

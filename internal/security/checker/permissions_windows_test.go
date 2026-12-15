@@ -27,7 +27,7 @@ func scanOf(t *testing.T, root string) finding.AuditResult {
 	p := NewPermissionChecker(registry.OSContext{Platform: registry.PlatformWindows}, root, nil)
 	r := newReport(p.checkIdentity)
 	p.scanACLs(context.Background(), root, r)
-	return r.finish()
+	return r.finish(context.Background())
 }
 
 // A scan root is a directory walked with what lies under it, or a file judged
@@ -117,5 +117,25 @@ func TestScanRootThatIsGone(t *testing.T) {
 	}
 	if errored != len(aclRules) {
 		t.Errorf("%d rules report an error for a root that does not exist, want %d", errored, len(aclRules))
+	}
+}
+
+// The administrative share rule rests on the SMB server where the shares
+// were listed, whatever it concludes, and on nothing where they were not.
+func TestAdminShareRuleRestsOnTheSMBServer(t *testing.T) {
+	p := NewPermissionChecker(registry.OSContext{Platform: registry.PlatformWindows}, "", nil)
+	r := newReport(p.checkIdentity)
+	p.checkNetworkShares(context.Background(), r)
+	result := r.finish(context.Background())
+	if len(result.Conditions) != 1 {
+		t.Fatalf("conditions %+v, want the one rule", result.Conditions)
+	}
+	condition := result.Conditions[0]
+	var want []finding.RestsOn
+	if condition.Result != finding.ResultError {
+		want = []finding.RestsOn{{Kind: finding.RestComponent, Name: "windows-smb-server", Title: "The Windows SMB server"}}
+	}
+	if !slices.Equal(condition.RestsOn, want) {
+		t.Errorf("%s (%s) rests on %+v, want %+v", condition.Key, condition.Result, condition.RestsOn, want)
 	}
 }

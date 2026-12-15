@@ -201,7 +201,7 @@ func TestKeepAndRecords(t *testing.T) {
 	if r := got["CVE-2023-34969 dbus"]; !slices.Equal(r.Vulnerabilities, []string{"CVE-2023-34969"}) || r.Description != (vulnrecord.Text{}) {
 		t.Errorf("an issue named by its CVE, of which the tracker states nothing, names %v and is described %+v", r.Vulnerabilities, r.Description)
 	}
-	if r := got["CVE-2026-106023 apache2"]; r.Description != (vulnrecord.Text{Text: "Apache HTTP Server: a flaw in mod_proxy"}) || strings.Contains(facts.Note, "without") {
+	if r := got["CVE-2026-106023 apache2"]; r.Description != (vulnrecord.Text{Text: "Apache HTTP Server:\n a flaw in mod_proxy"}) || strings.Contains(facts.Note, "without") {
 		t.Errorf("an issue the tracker describes is described %+v, and the note is %s", r.Description, facts.Note)
 	}
 	if facts.Version != own || !facts.Undated || !facts.NoNewer {
@@ -225,7 +225,7 @@ func TestKeepAndRecords(t *testing.T) {
 // kept, and each issue left without one is counted in the header and the
 // note; an issue that never affected the release is not counted.
 func TestKeepsDescriptions(t *testing.T) {
-	long := strings.Repeat("word ", dataset.MaxText/5+2)
+	long := strings.Repeat("word ", dataset.MaxProse/5+2)
 	of := func(description, status string) string {
 		return `{"description": ` + strconv.Quote(description) + `, "releases": {"bullseye": {"status": "open", "urgency": "` + status + `"}}}`
 	}
@@ -243,12 +243,12 @@ func TestKeepsDescriptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(text), `{"format":2,"release":"Debian 11 (bullseye)","issues":3,"undescribed":2}`+"\n") || strings.Contains(string(text), "2J") {
+	if !strings.HasPrefix(string(text), `{"format":3,"release":"Debian 11 (bullseye)","issues":3,"undescribed":2}`+"\n") || strings.Contains(string(text), "2J") {
 		t.Errorf("kept as\n%s", text)
 	}
 	got, facts := recordsOf(t, data, bullseye)
 	want := map[string]vulnrecord.Text{
-		"CVE-2026-1001 dbus":    {Text: strings.TrimSuffix(strings.Repeat("word ", (dataset.MaxText+1)/5), " "), Cut: true},
+		"CVE-2026-1001 dbus":    {Text: strings.TrimSuffix(strings.Repeat("word ", (dataset.MaxProse+1)/5), " "), Cut: true},
 		"CVE-2026-1002 dbus":    {},
 		"CVE-2026-1002 apache2": {},
 	}
@@ -425,17 +425,17 @@ func TestCheckRefuses(t *testing.T) {
 	for name, tt := range map[string]struct {
 		data, want string
 	}{
-		"another format":                 {line(header{Format: 1, Release: "Debian 11 (bullseye)", Issues: 1}) + issue, "of format 1, where this version of owatch reads 2"},
-		"a description of several lines": {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Text: "a\nflaw"}}), "its description holds a control character"},
-		"a description cut to nothing":   {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Cut: true}}), "said to be cut and holds no text"},
-		"a description read elsewhere":   {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Text: "a flaw", Address: "https://issues.example/1"}}), "its description is said to be read somewhere but its record's page"},
-		"another release":                {line(header{Format: keptFormat, Release: "Debian 10 (buster)", Issues: 1}) + issue, "kept for Debian 10 (buster), not Debian 11 (bullseye)"},
-		"none counted":                   {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)"}), "count none"},
-		"fewer than counted":             {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue, "issue 2 of 2 cannot be read"},
-		"more than counted":              {head + issue + issue, "text follows"},
-		"another word":                   {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Marked: "low"}), `marked "low"`},
-		"Freexian's, no fix":             {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Freexian: true}), "Freexian's alone with no fix"},
-		"an unknown field":               {head + `{"package":"dbus","issue":"CVE-2026-128885","urgency":"low"}` + "\n", "cannot be read"},
+		"another format":               {line(header{Format: 1, Release: "Debian 11 (bullseye)", Issues: 1}) + issue, "of format 1, where this version of owatch reads 3"},
+		"a description with a tab":     {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Text: "a\tflaw"}}), "its description holds a control character"},
+		"a description cut to nothing": {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Cut: true}}), "said to be cut and holds no text"},
+		"a description read elsewhere": {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Text: "a flaw", Address: "https://issues.example/1"}}), "its description is said to be read somewhere but its record's page"},
+		"another release":              {line(header{Format: keptFormat, Release: "Debian 10 (buster)", Issues: 1}) + issue, "kept for Debian 10 (buster), not Debian 11 (bullseye)"},
+		"none counted":                 {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)"}), "count none"},
+		"fewer than counted":           {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue, "issue 2 of 2 cannot be read"},
+		"more than counted":            {head + issue + issue, "text follows"},
+		"another word":                 {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Marked: "low"}), `marked "low"`},
+		"Freexian's, no fix":           {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Freexian: true}), "Freexian's alone with no fix"},
+		"an unknown field":             {head + `{"package":"dbus","issue":"CVE-2026-128885","urgency":"low"}` + "\n", "cannot be read"},
 	} {
 		if _, err := (Tracker{}).Check(bytes.NewReader(gzipped(t, tt.data)), bullseye); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s gave %v, want %q", name, err, tt.want)

@@ -5,9 +5,13 @@
 package checker
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 // netshState is what netsh advfirewall show allprofiles state printed on
@@ -46,5 +50,21 @@ func TestParseWindowsFirewallStatus(t *testing.T) {
 	}
 	if got := parseWindowsFirewallStatus(strings.ReplaceAll(netshState, " Profile Settings", "")); len(got) != 0 {
 		t.Errorf("a localized netsh gave %+v, want no profiles", got)
+	}
+}
+
+// Both rules of the Windows firewall check rest on the Windows firewall,
+// whatever this host's profiles conclude them as.
+func TestWindowsFirewallRulesRestOnTheFirewall(t *testing.T) {
+	checker := NewFirewallChecker(registry.OSContext{Platform: registry.PlatformWindows}, func(context.Context) Listeners { return Listeners{} })
+	result := checker.Check(context.Background())
+	if len(result.Conditions) != 2 {
+		t.Fatalf("conditions %+v, want the two rules", result.Conditions)
+	}
+	want := []finding.RestsOn{{Kind: finding.RestComponent, Name: "windows-firewall", Title: "The Windows firewall, its service and its filtering platform"}}
+	for _, condition := range result.Conditions {
+		if !slices.Equal(condition.RestsOn, want) {
+			t.Errorf("%s (%s) rests on %+v, want %+v", condition.Key, condition.Result, condition.RestsOn, want)
+		}
 	}
 }

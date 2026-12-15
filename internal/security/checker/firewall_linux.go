@@ -20,6 +20,7 @@ func firewallTools() []firewallTool {
 	return []firewallTool{
 		{
 			name:        "iptables",
+			program:     "iptables",
 			backend:     backendNetfilter,
 			stateArgs:   []string{"iptables", "-S"},
 			parseState:  parseIptablesState,
@@ -28,6 +29,7 @@ func firewallTools() []firewallTool {
 		},
 		{
 			name:        "ufw",
+			program:     "ufw",
 			backend:     backendNetfilter,
 			stateArgs:   []string{"ufw", "status", "verbose"},
 			parseState:  parseUfwState,
@@ -36,6 +38,7 @@ func firewallTools() []firewallTool {
 		},
 		{
 			name:        "firewalld",
+			program:     "firewall-cmd",
 			backend:     backendNetfilter,
 			stateArgs:   []string{"firewall-cmd", "--state"},
 			parseState:  parseFirewalldState,

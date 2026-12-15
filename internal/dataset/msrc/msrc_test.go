@@ -725,7 +725,7 @@ func TestKeepTakesEveryRowOfTheProducts(t *testing.T) {
 // update with its own rating, the most severe the vulnerability's.
 func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
 	data := gzipped(t,
-		`{"format":1,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`,
+		`{"format":3,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`,
 		`{"id":"CVE-2026-1801","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","severity":"Important",`+
 			`"fixes":[{"kb":"5070001","build":"10.0.26300.10075"},{"kb":"5070002","build":"10.0.26300.10080","severity":"Critical"}]}`)
 	records, facts := recordsOf(t, data, client)
@@ -773,7 +773,7 @@ func TestAnUpdateStatesItsOwnSeverity(t *testing.T) {
 // product, counts more or fewer vulnerabilities than follow, holds a field or
 // a kind it does not write or a build off its base, or has anything after it.
 func TestRecordsRefuse(t *testing.T) {
-	const head = `{"format":1,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
+	const head = `{"format":3,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
 	const vuln = `{"id":"CVE-2026-1301","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","fixes":[{"kb":"5070001","build":"10.0.26300.10075"}]}`
 	if _, err := (Guide{}).Check(asRead(gzipped(t, head, vuln)), client); err != nil {
 		t.Fatalf("the kept data written by hand is refused: %v", err)
@@ -915,7 +915,7 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 		return `{"id":"` + id + `","published":"` + published + `T07:00:00Z","modified":"2028-12-12T08:00:00Z","severity":"Important","fixes":[` + fixes + `]}`
 	}
 	data10 := gzipped(t,
-		`{"format":1,"release":"10.0.19045 x64 client","product":"`+win10+`","records":7,"left_ids":0,"left_builds":0}`,
+		`{"format":3,"release":"10.0.19045 x64 client","product":"`+win10+`","records":7,"left_ids":0,"left_builds":0}`,
 		vuln("CVE-2025-0001", "2025-09-09", `{"kb":"5060001","build":"10.0.19045.6300"}`),
 		vuln("CVE-2025-0002", "2025-10-14", `{"kb":"5060002","build":"10.0.19045.6456"}`),
 		vuln("CVE-2025-0003", "2025-11-11", `{"kb":"5060003","build":"10.0.19045.6575"}`),
@@ -924,7 +924,7 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 		vuln("CVE-2026-0007", "2026-11-10", `{"kb":"5060007"}`),
 		vuln("CVE-2028-0005", "2028-11-14", `{"kb":"5060005","build":"10.0.19045.9000"}`))
 	data11 := gzipped(t,
-		`{"format":1,"release":"10.0.26300 x64 client","product":"`+product26300+`","records":2,"left_ids":0,"left_builds":0}`,
+		`{"format":3,"release":"10.0.26300 x64 client","product":"`+product26300+`","records":2,"left_ids":0,"left_builds":0}`,
 		vuln("CVE-2026-0011", "2026-10-13", `{"kb":"5070011","build":"10.0.26300.9000"}`),
 		vuln("CVE-2026-0012", "2026-11-10", `{"kb":"5070012","build":"10.0.26300.9500"}`))
 	support := func(phases ...osfingerprint.Phase) *osfingerprint.Support {
@@ -996,7 +996,7 @@ func TestFixesAreJudgedByTheEndOfServicing(t *testing.T) {
 // host's edition.
 func TestJudgedFixesAreMatchedByTheirStatus(t *testing.T) {
 	data := gzipped(t,
-		`{"format":1,"release":"10.0.19045 x64 client","product":"Windows 10 Version 22H2 for x64-based Systems","records":4,"left_ids":0,"left_builds":0}`,
+		`{"format":3,"release":"10.0.19045 x64 client","product":"Windows 10 Version 22H2 for x64-based Systems","records":4,"left_ids":0,"left_builds":0}`,
 		`{"id":"CVE-2025-0001","published":"2025-09-09T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060001","build":"10.0.19045.6300"}]}`,
 		`{"id":"CVE-2025-0003","published":"2025-11-11T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060003","build":"10.0.19045.6575"}]}`,
 		`{"id":"CVE-2026-0004","published":"2026-11-10T07:00:00Z","modified":"2028-12-12T08:00:00Z","fixes":[{"kb":"5060004","build":"10.0.19045.7000"}]}`,
@@ -1116,9 +1116,9 @@ func TestVulnerabilitiesAreDescribedByTheirTitles(t *testing.T) {
 	}
 	const word = "title "
 	kept, err := keepTitled(t, client, pagesOf(t, len(rows), rows),
-		titlesOf(t, titled{"CVE-2026-1001", "  Windows Kernel  Elevation of\nPrivilege Vulnerability "}, titled{"ADV260002", "Latest Servicing Stack Updates"}),
-		titlesOf(t, titled{"CVE-2026-1001", "A second title"}, titled{"CVE-2026-1003", "Windows\u009b2J"}, titled{"CVE-2026-1004", strings.Repeat(word, dataset.MaxText/len(word)+2)},
-			titled{"CVE-2026-1005", ""}, titled{"CVE-2026-9999", "Another product's"}))
+		titlesOf(t, titled{CVE: "CVE-2026-1001", Title: "  Windows Kernel  Elevation of\nPrivilege Vulnerability "}, titled{CVE: "ADV260002", Title: "Latest Servicing Stack Updates"}),
+		titlesOf(t, titled{CVE: "CVE-2026-1001", Title: "A second title"}, titled{CVE: "CVE-2026-1003", Title: "Windows\u009b2J"}, titled{CVE: "CVE-2026-1004", Title: strings.Repeat(word, dataset.MaxProse/len(word)+2)},
+			titled{CVE: "CVE-2026-1005", Title: ""}, titled{CVE: "CVE-2026-9999", Title: "Another product's"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1132,13 +1132,13 @@ func TestVulnerabilitiesAreDescribedByTheirTitles(t *testing.T) {
 		}
 	}
 	const guidePages = "https://msrc.microsoft.com/update-guide/"
-	kernel := vulnrecord.Text{Text: "Windows Kernel Elevation of Privilege Vulnerability", Address: guidePages + "vulnerability/CVE-2026-1001"}
+	kernel := vulnrecord.Text{Text: "Windows Kernel Elevation of\nPrivilege Vulnerability", Address: guidePages + "vulnerability/CVE-2026-1001"}
 	want := map[string]vulnrecord.Text{
 		"CVE-2026-1001 KB5070001": kernel,
 		"CVE-2026-1001 KB5070002": kernel,
 		"ADV260002 KB5070001":     {Text: "Latest Servicing Stack Updates", Address: guidePages + "advisory/ADV260002"},
 		"CVE-2026-1003 KB5070001": {},
-		"CVE-2026-1004 KB5070001": {Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxText+1)/len(word)), " "), Cut: true, Address: guidePages + "vulnerability/CVE-2026-1004"},
+		"CVE-2026-1004 KB5070001": {Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxProse+1)/len(word)), " "), Cut: true, Address: guidePages + "vulnerability/CVE-2026-1004"},
 		"CVE-2026-1005 KB5070001": {},
 	}
 	if !maps.Equal(got, want) {
@@ -1151,7 +1151,7 @@ func TestVulnerabilitiesAreDescribedByTheirTitles(t *testing.T) {
 	if err := vulnmatch.WriteText(&text, matchedWindows(t, kept, "10.0.26300.9711")); err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(text.String(), "\n      Windows Kernel Elevation of Privilege Vulnerability\n"); n != 1 {
+	if n := strings.Count(text.String(), "\n      Windows Kernel Elevation of\n        Privilege Vulnerability\n"); n != 1 {
 		t.Errorf("a match shows the title of a vulnerability two updates fix %d times:\n%s", n, text.String())
 	}
 	plain, err := keepTitled(t, client, pagesOf(t, 1, rows[:1]))
@@ -1196,7 +1196,7 @@ func TestKeepRefusesPagesOfTitles(t *testing.T) {
 // a page that is not its vulnerability's, read nowhere, holding a character
 // a terminal would act on, or cut and holding nothing.
 func TestRecordsRefuseDescriptions(t *testing.T) {
-	const head = `{"format":1,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
+	const head = `{"format":3,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
 	vuln := func(description string) string {
 		return `{"id":"CVE-2026-1301","published":"2026-10-14T07:00:00Z","modified":"2026-11-11T08:00:00Z","description":` + description + `,"fixes":[{"kb":"5070001","build":"10.0.26300.10075"}]}`
 	}
@@ -1205,8 +1205,8 @@ func TestRecordsRefuseDescriptions(t *testing.T) {
 		t.Fatalf("a description as Keep keeps one is refused: %v", err)
 	}
 	for name, tt := range map[string]struct{ head, description, says string }{
-		"no format":             {strings.Replace(head, `"format":1,`, "", 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 0, where this version of owatch reads 1"},
-		"a later format":        {strings.Replace(head, `"format":1`, `"format":2`, 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 2"},
+		"no format":             {strings.Replace(head, `"format":3,`, "", 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 0, where this version of owatch reads 3"},
+		"a later format":        {strings.Replace(head, `"format":3`, `"format":4`, 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 4"},
 		"undescribed below 0":   {strings.Replace(head, `"left_builds":0`, `"left_builds":0,"undescribed":-1`, 1), `{"text":"A title","address":"` + page + `"}`, "counts no vulnerability"},
 		"another's page":        {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1302"}`, "which is not its page"},
 		"an advisory's page":    {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/advisory/CVE-2026-1301"}`, "which is not its page"},
@@ -1216,7 +1216,7 @@ func TestRecordsRefuseDescriptions(t *testing.T) {
 		"a control character":   {head, `{"text":"A\u001b[2J title","address":"` + page + `"}`, "its description holds a control character"},
 		"cut, with no text":     {head, `{"text":"","cut":true}`, "is said to be cut and holds no text"},
 		"a field not written":   {head, `{"text":"A title","address":"` + page + `","source":"x"}`, "unknown field"},
-		"text longer than kept": {head, `{"text":"` + strings.Repeat("a", dataset.MaxText+1) + `","address":"` + page + `"}`, "its description is longer than"},
+		"text longer than kept": {head, `{"text":"` + strings.Repeat("a", dataset.MaxProse+1) + `","address":"` + page + `"}`, "its description is longer than"},
 	} {
 		if _, err := (Guide{}).Check(asRead(gzipped(t, tt.head, vuln(tt.description))), client); err == nil || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.says)

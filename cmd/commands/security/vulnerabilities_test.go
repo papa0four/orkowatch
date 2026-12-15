@@ -65,7 +65,7 @@ func TestFixShownWithProducts(t *testing.T) {
 	if got := field(vulnerabilitiesTab(matchedView()).Records[0], "fix published for"); got != "" {
 		t.Errorf("a fix no product is named for shows %q", got)
 	}
-	if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6  Important") {
+	if got := texts(vulnerabilityReferences(v.Packages[1])); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for SUSE:Server 15 SP6-LTSS, SUSE:Server for SAP Applications 15 SP6  Important") {
 		t.Errorf("the software tab lists %q", got)
 	}
 }
@@ -106,7 +106,7 @@ func TestFixNotCarriedShown(t *testing.T) {
 			if got := field(r, "records"); !strings.Contains(got, "fixed in 3.0.2-2 for "+named) {
 				t.Errorf("records %q", got)
 			}
-			if got := vulnerabilityLines(v.Packages[1]); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for "+named) {
+			if got := texts(vulnerabilityReferences(v.Packages[1])); !strings.HasPrefix(got, "CVE-2026-1  fixed in 3.0.2-2 for "+named) {
 				t.Errorf("the software tab lists %q", got)
 			}
 			if got := packageSummary(v.Packages[1]).String(); !strings.HasPrefix(got, tt.summary+", 1 unfixed") {
@@ -128,6 +128,25 @@ func notCarriedView(status, needs string, counts vulnmatch.Counts) vulnmatch.Vie
 }
 
 // field returns the value of the field labeled label in r.
+// listed is the text of the references r shows under label, one a line.
+func listed(r tui.Record, label string) string {
+	for _, group := range r.References {
+		if group.Label == label {
+			return texts(group.References)
+		}
+	}
+	return ""
+}
+
+// texts are the lines of references, in their order.
+func texts(references []tui.Reference) string {
+	lines := make([]string, len(references))
+	for i, reference := range references {
+		lines[i] = reference.Text
+	}
+	return strings.Join(lines, "\n")
+}
+
 func field(r tui.Record, label string) string {
 	for _, f := range r.Fields {
 		if f.Label == label {
@@ -255,6 +274,62 @@ func TestVulnerabilitiesTabKnownExploited(t *testing.T) {
 	}
 }
 
+// When a publisher of a vulnerability's records states it is exploited, its
+// record says who under a label of its own, the tab filters by it with
+// options the catalog's filter does not use, after the catalog's filter
+// where the catalog was read, and every record falls under one of them; the
+// row's mark, the bands, and the alert stay the catalog's. With none stated
+// there is no such filter or field.
+func TestVulnerabilitiesTabStatedExploited(t *testing.T) {
+	v := matchedView()
+	v.Packages[1].Vulnerabilities[1].StatedExploitedBy = []string{"Microsoft", "Another"}
+	v.Counts.StatedExploited = 1
+	tab := vulnerabilitiesTab(v)
+	var rows []string
+	for _, r := range tab.Records {
+		rows = append(rows, r.Band+" | "+r.Title+" | "+r.Subtitle.String()+" | "+r.Filters[len(r.Filters)-1][0]+" | "+field(r, "stated as exploited by"))
+	}
+	want := []string{
+		" | CVE-2026-1  openssl | Important  fix 3.0.2-2 | not stated | ",
+		" | CVE-2026-2  openssl | low  unfixed | stated by its publisher | Microsoft\nAnother",
+		" | CVE-2026-3  bash | unfixed | not stated | ",
+		" | CVE-2026-4  nodejs | not matched | not stated | ",
+	}
+	if !slices.Equal(rows, want) {
+		t.Errorf("rows\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
+	}
+	if len(tab.Filters) != 3 || tab.Filters[2].Name != "stated exploitation" || !slices.Equal(tab.Filters[2].Options, []string{tui.All, "stated by its publisher", "not stated"}) ||
+		tab.Filters[2].Start != tui.All || tab.Alert != "" {
+		t.Errorf("filters %+v, alert %q", tab.Filters, tab.Alert)
+	}
+	if field(tab.Records[1], "known to be exploited") != "" {
+		t.Errorf("a vulnerability a publisher states is exploited reads as the catalog's: %q", field(tab.Records[1], "known to be exploited"))
+	}
+
+	v.Packages[1].Vulnerabilities[0].KnownExploited = &kev.Entry{Added: "2026-11-20", Due: "2026-12-11", Ransomware: "Known"}
+	v.KnownExploited = &dataset.Use{Provenance: dataset.Provenance{ID: "kev"}}
+	tab = vulnerabilitiesTab(v)
+	if len(tab.Filters) != 4 || tab.Filters[2].Name != "known exploitation" || tab.Filters[3].Name != "stated exploitation" || tab.Alert != "known exploited" {
+		t.Fatalf("with the catalog read: filters %+v, alert %q", tab.Filters, tab.Alert)
+	}
+	for _, r := range tab.Records {
+		if len(r.Filters) != 4 {
+			t.Fatalf("%s falls under %d filters of 4: %q", r.Title, len(r.Filters), r.Filters)
+		}
+		known, stated := r.Filters[2][0], r.Filters[3][0]
+		switch {
+		case strings.HasPrefix(r.Title, "CVE-2026-1 ") && (known != "known exploited" || stated != "not stated" || r.Band != "known exploited" || !strings.HasPrefix(r.Subtitle.String(), "exploited")):
+			t.Errorf("the catalog's: %q, %q, band %q, %q", known, stated, r.Band, r.Subtitle.String())
+		case strings.HasPrefix(r.Title, "CVE-2026-2 ") && (known != "not in the catalog" || stated != "stated by its publisher" || r.Band != "not in the catalog" || strings.Contains(r.Subtitle.String(), "exploited")):
+			t.Errorf("the publisher's: %q, %q, band %q, %q", known, stated, r.Band, r.Subtitle.String())
+		}
+	}
+
+	if tab := vulnerabilitiesTab(matchedView()); len(tab.Filters) != 2 || len(tab.Records[0].Filters) != 2 || field(tab.Records[0], "stated as exploited by") != "" {
+		t.Errorf("with none stated: filters %+v", tab.Filters)
+	}
+}
+
 // With the scores read, each row carries its EPSS score after its severity,
 // or a dash where the file gives none, and the detail gives a scored
 // vulnerability's score and percentile as FIRST defines them, and every
@@ -292,6 +367,76 @@ func TestVulnerabilitiesTabPredicted(t *testing.T) {
 	tab = vulnerabilitiesTab(v)
 	if strings.Contains(tab.Records[0].Subtitle.String(), "EPSS") || field(tab.Records[0], "exploit prediction data") != "not read: epss is not held" {
 		t.Errorf("with the scores not read: subtitle %q, detail %q", tab.Records[0].Subtitle.String(), field(tab.Records[0], "exploit prediction data"))
+	}
+}
+
+// A record shows its vulnerability's detail after its prediction, each kind
+// under its own label and only where stated: names a line each, a weakness
+// with the catalog's name, mitigations, workarounds, and solutions set apart and labeled
+// by how many there are, a cut one saying so, and one that names who states
+// it under a line that says who and where it is read; and every record names the
+// datasets the detail is from, or why one was not read.
+func TestVulnerabilitiesTabDetailed(t *testing.T) {
+	v := matchedView()
+	v.Packages[1].Vulnerabilities[0].Detail = &vulnrecord.Detail{Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
+		CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
+		Configurations: []vulnrecord.Text{{Text: "Only with heartbeats on."}}, Exploits: []vulnrecord.Text{{Text: "Exploit code is public."}, {Text: "Seen in attacks."}},
+		Mitigations: []vulnrecord.Text{{Text: "Heartbeats are off by default."}, {Text: "TLS 1.3 is not affected."}},
+		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat:\n  heartbeat = off"}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
+		Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2.", By: "Red Hat, of Red Hat Enterprise Linux 9", Address: "https://access.example/CVE-2026-1"}}}
+	v.Detail = []dataset.Use{
+		{Provenance: dataset.Provenance{ID: "cve-list", Version: "cve_2026-11-21_0600Z", DataDate: "2026-11-21", State: dataset.StateCurrent, Attribution: "As the CVE Program asks."}},
+		{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"},
+	}
+	tab := vulnerabilitiesTab(v)
+	detailed, plain := tab.Records[0], tab.Records[1]
+	for label, want := range map[string]string{
+		"files":           "ssl/t1_lib.c\nssl/d1_both.c",
+		"components":      "tls",
+		"routines":        "tls1_process_heartbeat",
+		"weaknesses":      "CWE-125 Out-of-bounds Read\nCWE-264",
+		"attack patterns": "CAPEC-540",
+		"configuration":   "Only with heartbeats on.",
+		"exploits":        "Exploit code is public.\n\nSeen in attacks.",
+		"mitigations":     "Heartbeats are off by default.\n\nTLS 1.3 is not affected.",
+		"workarounds":     "Disable the heartbeat:\n  heartbeat = off\n\nOr filter it ... (cut; full text at https://records.example/1)",
+		"solution":        "stated by Red Hat, of Red Hat Enterprise Linux 9; read at https://access.example/CVE-2026-1\nUpdate to 3.0.2-2.",
+		"detail data":     "cve-list, cve_2026-11-21_0600Z, data of 2026-11-21, current\nAs the CVE Program asks.\nnot read: another is not held",
+	} {
+		if got := field(detailed, label); got != want {
+			t.Errorf("%s reads %q, want %q", label, got, want)
+		}
+	}
+	var labels []string
+	for _, f := range detailed.Fields {
+		labels = append(labels, f.Label)
+	}
+	if at, after := slices.Index(labels, "files"), slices.Index(labels, "description"); at < slices.Index(labels, "scores, as the records give them") || (after >= 0 && at > after) || at > slices.Index(labels, "records") {
+		t.Errorf("the detail is not between the scores and the records: %q", labels)
+	}
+	for _, label := range []string{"files", "components", "routines", "weaknesses", "attack patterns", "configuration", "configurations", "exploit", "exploits", "mitigation", "mitigations", "workaround", "workarounds", "solution", "solutions"} {
+		if got := field(plain, label); got != "" {
+			t.Errorf("a vulnerability with no detail shows %s: %q", label, got)
+		}
+	}
+	if at := slices.Index(labels, "mitigations"); at != slices.Index(labels, "attack patterns")+3 || at != slices.Index(labels, "exploits")+1 || at != slices.Index(labels, "workarounds")-1 {
+		t.Errorf("the mitigation is not after the attack patterns, the configuration, and the exploits, and before the workarounds: %q", labels)
+	}
+	var folding []string
+	for _, f := range detailed.Fields {
+		if f.Folds {
+			folding = append(folding, f.Label)
+		}
+	}
+	if want := []string{"configuration", "exploits", "mitigations", "workarounds", "solution"}; !slices.Equal(folding, want) {
+		t.Errorf("the fields that fold are %q, want the prose of the detail, %q", folding, want)
+	}
+	if field(detailed, "workaround") != "" || field(detailed, "solutions") != "" || field(plain, "detail data") == "" {
+		t.Errorf("the labels do not follow how many are stated, or a record does not name the detail's data: %q", labels)
+	}
+
+	if tab := vulnerabilitiesTab(matchedView()); field(tab.Records[0], "detail data") != "" {
+		t.Errorf("a match not detailed shows detail data %q", field(tab.Records[0], "detail data"))
 	}
 }
 
@@ -335,7 +480,7 @@ func TestVulnerabilitiesTabOffered(t *testing.T) {
 		return out
 	}
 	v := matchedView()
-	if got := ids(BrowserSource{Vulns: &v}); !slices.Equal(got[:3], []string{tui.TabSystem, tui.TabSoftware, tui.TabVulnerabilities}) {
+	if got := ids(BrowserSource{Vulns: &v}); !slices.Equal(got[:4], []string{tui.TabFindings, tui.TabSystem, tui.TabSoftware, tui.TabVulnerabilities}) {
 		t.Errorf("with a match the tabs are %q", got)
 	}
 	if got := ids(BrowserSource{}); slices.Contains(got, tui.TabVulnerabilities) {
@@ -453,7 +598,7 @@ func TestMarkedInTheBrowser(t *testing.T) {
 		t.Errorf("the Vulnerabilities tab lists the record as %q", got)
 	}
 	software := softwareTab(inventory(), &v)
-	if got := field(recordOf(t, software, "bash"), "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-3  unfixed  UBUNTU-CVE-2026-3  marked unimportant by Debian's security tracker" {
+	if got := listed(recordOf(t, software, "bash"), "matched against osv-ubuntu, Ubuntu:22.04, data of 2026-11-24, current"); got != "CVE-2026-3  unfixed  UBUNTU-CVE-2026-3  marked unimportant by Debian's security tracker" {
 		t.Errorf("the Software tab lists bash's match as %q", got)
 	}
 }
@@ -571,8 +716,8 @@ func TestDescriptionField(t *testing.T) {
 		switch {
 		case text == "" && at >= 0:
 			t.Errorf("%s has a description field with nothing stated of it", r.Title)
-		case text != "" && (at < 0 || at+1 >= len(r.Fields) || r.Fields[at+1].Label != "records"):
-			t.Errorf("%s does not show its description above its records: %+v", r.Title, r.Fields)
+		case text != "" && (at < 0 || at+1 >= len(r.Fields) || r.Fields[at+1].Label != "records" || !r.Fields[at].Folds):
+			t.Errorf("%s does not show its description above its records, as a text that folds: %+v", r.Title, r.Fields)
 		}
 	}
 	if seen != len(want) {
@@ -660,7 +805,7 @@ func TestSecondScaleIsShownApart(t *testing.T) {
 	if got := r.Subtitle.String(); got != "5.1-6ubuntu1  1 unfixed; worst CVSS 2.0 high" {
 		t.Errorf("the package's row is %q", got)
 	}
-	if got := field(r, "matched against "+matchedAgainst(v)); !strings.Contains(got, "CVE-2026-3  unfixed  CVSS 2.0 high") {
+	if got := listed(r, "matched against "+matchedAgainst(v)); !strings.Contains(got, "CVE-2026-3  unfixed  CVSS 2.0 high") {
 		t.Errorf("the package's vulnerabilities are %q", got)
 	}
 }

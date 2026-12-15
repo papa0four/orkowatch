@@ -3,6 +3,7 @@
 package checker
 
 import (
+	"context"
 	"io/fs"
 	"reflect"
 	"strings"
@@ -91,7 +92,7 @@ func TestRecordDirectoryClients(t *testing.T) {
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
 	recordDirectoryClients(r, fsys, clients, nss, stack)
 	r.pass("users.empty_password_hash")
-	result := r.finish()
+	result := r.finish(context.Background())
 	got := map[string]finding.Condition{}
 	for _, c := range result.Conditions {
 		got[c.Key] = c
@@ -136,7 +137,7 @@ func TestRecordDirectoryClientsUndetermined(t *testing.T) {
 	unknown := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 	r := &report{osCtx: unknown, index: make(map[registry.FindingKey]int)}
 	recordDirectoryClients(r, statFailure{fstest.MapFS{}}, directoryClients(unknown.Families), nssWiring{}, readPAMStack(fstest.MapFS{}, pamLayoutFor(nil), nil))
-	for _, c := range r.finish().Conditions {
+	for _, c := range r.finish(context.Background()).Conditions {
 		switch {
 		case c.Key == "users.ldap_configured" && (c.Result != finding.ResultNotChecked || !strings.Contains(c.Reason, "not established")):
 			t.Errorf("OpenLDAP client on an unrecognized distribution: %+v", c)

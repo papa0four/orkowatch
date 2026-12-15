@@ -14,10 +14,10 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/cliargs"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/progress"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
-	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/selection"
@@ -38,7 +38,7 @@ type dataCmd struct {
 	interactive func() bool
 	in          io.Reader
 	elevated    func() bool
-	fetcher     func() (fetcher, error)
+	fetcher     func() (refresh.Fetcher, error)
 	width       func() int
 }
 
@@ -52,18 +52,30 @@ func newDataCmd() *cobra.Command {
 // browser's refresh shares, so both refresh through one fetcher, one store,
 // and one check of elevation.
 func hostData() *dataCmd {
+	on := refresh.OnHost()
 	return &dataCmd{
-		known:       held.Known(),
-		open:        store.ForProcess,
-		run:         held.ForHost,
+		known:       on.Planner.Known,
+		open:        on.Open,
+		run:         on.NewRun,
 		host:        osfingerprint.GetOSFingerprint,
-		now:         time.Now,
+		now:         on.Planner.Now,
 		interactive: atTerminal,
 		in:          os.Stdin,
-		elevated:    elevation.Elevated,
-		fetcher:     newFetcher,
+		elevated:    on.Planner.Elevated,
+		fetcher:     on.Planner.Fetcher,
 		width:       progressWidth(),
 	}
+}
+
+// planner is what the data commands plan a refresh with.
+func (d *dataCmd) planner() refresh.Planner {
+	return refresh.Planner{Known: d.known, Now: d.now, Elevated: d.elevated, Fetcher: d.fetcher}
+}
+
+// browser is the results browser's refresh over the data commands' state,
+// for a report built by run, with nothing yet to match again.
+func (d *dataCmd) browser(run *held.Run) *refresh.Browser {
+	return &refresh.Browser{Planner: d.planner(), Open: d.open, NewRun: d.run, Run: run}
 }
 
 // progressWidth is how the data commands ask the width of the terminal their
@@ -86,11 +98,21 @@ with no network. Each account has its own store, at a fixed place under the
 account's home. A run as root or from an elevated terminal uses another, the
 protected store in the system's data directory, which only the system and its
 administrators can change. Only owatch data refresh, and r in the results
-browser of owatch osinfo, owatch software, and owatch all, which refreshes
-through it, open a network connection, and neither runs elevated.
+browser of owatch osinfo, owatch software, owatch audit, and owatch all, which
+refreshes through it, open a network connection, and neither runs elevated.
 
 The datasets are CISA's Known Exploited Vulnerabilities catalog (kev), FIRST's
-EPSS scores (epss), endoflife.date's record of the releases of the host's
+EPSS scores (epss), the CVE Program's list of CVE Records (cve-list), 700 MB,
+which one asks about first, of which owatch keeps the files, components, and
+routines each record names, its CWE and CAPEC identifiers, and its workarounds
+and solutions, and which it then keeps current from the zip of what changed
+since midnight UTC, while the copy held is of a release made the same day,
+on Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux what Red Hat's VEX
+files state of a mitigation for each CVE (redhat-vex), an archive of 473 MB,
+which one asks about first and which is fetched only when Red Hat has
+published a newer one than the copy held is of, of which owatch keeps each
+statement for the releases of Red Hat Enterprise Linux it names,
+endoflife.date's record of the releases of the host's
 product, with the dates each release's support ends (lifecycle), which status
 shows the host's release named in, the distribution's own record of its
 releases on Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu
@@ -102,7 +124,8 @@ its own distribution's, and, where it runs Microsoft's WSL 2 kernel, the Linux
 kernel's own CVE records (osv-linux), 61 MiB, of which owatch keeps those that
 state versions, and, under the Windows Subsystem for Linux, the rows of
 Microsoft's Security Update Guide that name it (msrc-wsl), with the version of
-the WSL package or of Microsoft's WSL 2 kernel that fixes each, or, when the
+the WSL package or of Microsoft's WSL 2 kernel that fixes each and what
+Microsoft states of each, or, when the
 guide's address is gone, the CVEs the National Vulnerability Database lists
 of it, which name no fix of the kernel, and, in a container whose host's
 kernel Ubuntu built, Ubuntu's records of that kernel's one source package
@@ -117,7 +140,7 @@ which one asks about first; on FreeBSD the FreeBSD project's VuXML
 Microsoft's Security Update Guide (msrc-windows), or its monthly CVRF documents
 when the guide's address is gone, of which owatch keeps the vulnerabilities of
 each product the host's build, architecture, and installation type name, with
-the updates that fix each; on macOS Apple's security releases of it
+the updates that fix each and what Microsoft states of each; on macOS Apple's security releases of it
 (apple-macos), each advisory Apple's security releases page links to read as
 CSAF, or as its page where Apple publishes no CSAF of it, or, when that page
 answers that it is gone, the CVEs Apple assigned as the National
@@ -263,7 +286,7 @@ func (d *dataCmd) runImport(ctx context.Context, out io.Writer, from string) err
 	if len(outcomes) == 0 {
 		return fmt.Errorf("no dataset found in %s", from)
 	}
-	refused, err := printOutcomes(out, outcomes)
+	refused, err := refresh.PrintOutcomes(out, outcomes)
 	if err != nil {
 		return err
 	}
@@ -271,27 +294,6 @@ func (d *dataCmd) runImport(ctx context.Context, out io.Writer, from string) err
 		return fmt.Errorf("%d of %s in %s not imported", refused, render.Count(len(outcomes), "dataset", "datasets"), from)
 	}
 	return nil
-}
-
-// printOutcomes writes one line per dataset an import or a refresh dealt
-// with, and returns how many need the operator.
-func printOutcomes(out io.Writer, outcomes []store.Outcome) (int, error) {
-	ew := render.NewErrWriter(out)
-	refused := 0
-	for _, o := range outcomes {
-		line := fmt.Sprintf("%s: %s", o.ID, o.Result)
-		if o.Attempts > 1 || o.Result == store.Failed {
-			line += " after " + render.Count(o.Attempts, "attempt", "attempts")
-		}
-		if o.Reason != "" {
-			line += ": " + o.Reason
-		}
-		ew.Printf("%s\n", render.HostText(line))
-		if o.NeedsAttention() {
-			refused++
-		}
-	}
-	return refused, ew.Err()
 }
 
 // removeCmd returns owatch data remove.

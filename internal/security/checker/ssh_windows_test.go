@@ -5,13 +5,18 @@
 package checker
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	winreg "golang.org/x/sys/windows/registry"
+
+	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 // A service the system always runs is registered in a state Windows names,
@@ -51,5 +56,31 @@ func TestSavedSessions(t *testing.T) {
 	}
 	if got, err := savedSessions(base + `\Absent`); err != nil || got != nil {
 		t.Errorf("a key that is not there: %q, %v", got, err)
+	}
+}
+
+// On a host with the OpenSSH server, each of its four rules rests on OpenSSH
+// for Windows; on one without it they do not apply and rest on nothing.
+func TestWindowsSSHRulesRestOnTheServer(t *testing.T) {
+	checker := NewSSHChecker(registry.OSContext{Platform: registry.PlatformWindows}, func(context.Context) Listeners { return Listeners{} })
+	result := checker.Check(context.Background())
+	want := []finding.RestsOn{{Kind: finding.RestComponent, Name: "openssh-for-windows", Title: "OpenSSH for Windows"}}
+	rules := 0
+	for _, condition := range result.Conditions {
+		if !strings.HasPrefix(condition.Key, "ssh.") {
+			continue
+		}
+		rules++
+		switch {
+		case condition.Result == finding.ResultNotApplicable && condition.Reason == "OpenSSH Server is not installed":
+			if condition.RestsOn != nil {
+				t.Errorf("%s does not apply and rests on %+v", condition.Key, condition.RestsOn)
+			}
+		case !slices.Equal(condition.RestsOn, want):
+			t.Errorf("%s (%s) rests on %+v, want %+v", condition.Key, condition.Result, condition.RestsOn, want)
+		}
+	}
+	if rules != 4 {
+		t.Errorf("%d ssh rules concluded, want 4: %+v", rules, result.Conditions)
 	}
 }

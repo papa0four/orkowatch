@@ -25,6 +25,11 @@ const (
 	ruleUACDisabled      registry.FindingKey = "users.uac_disabled"
 )
 
+// accountComponents are the registry's names for what holds the local
+// accounts and enforces sign-in on every Windows host, which each account
+// and policy rule rests on.
+var accountComponents = []string{"windows-sam", "windows-lsa", "winlogon"}
+
 // WindowsUserChecker implements UserChecker for Windows systems.
 type WindowsUserChecker struct {
 	checkIdentity
@@ -43,8 +48,13 @@ func NewUserChecker(osCtx registry.OSContext) *WindowsUserChecker {
 // group membership and policy are read through the Network Management API
 // rather than parsed from command output, so nothing here depends on the
 // display language or on a tool's formatting.
-func (u *WindowsUserChecker) Check(_ context.Context) finding.AuditResult {
+func (u *WindowsUserChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(u.checkIdentity)
+	for _, rule := range []registry.FindingKey{ruleAdminActive, ruleBlankPermitted, ruleMicrosoftAccount, ruleMinLengthZero, ruleLockoutDisabled} {
+		for _, component := range accountComponents {
+			r.restsOnComponent(rule, component)
+		}
+	}
 
 	accounts, err := localAccounts()
 	if err != nil {
@@ -57,7 +67,7 @@ func (u *WindowsUserChecker) Check(_ context.Context) finding.AuditResult {
 	checkPasswordPolicy(r)
 	checkUAC(r)
 
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // analyzeAccounts judges every enabled account, then concludes the rules no
