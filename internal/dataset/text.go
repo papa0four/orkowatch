@@ -474,7 +474,10 @@ func CheckDetail(d vulnrecord.Detail, pages ...string) error {
 	for _, list := range []struct {
 		what  string
 		texts []vulnrecord.Text
-	}{{"mitigation", d.Mitigations}, {"workaround", d.Workarounds}, {"solution", d.Solutions}} {
+	}{
+		{"configuration", d.Configurations}, {"exploit", d.Exploits},
+		{"mitigation", d.Mitigations}, {"workaround", d.Workarounds}, {"solution", d.Solutions},
+	} {
 		for i, text := range list.texts {
 			err := CheckOwnPage("its "+list.what, text)
 			if len(pages) > 0 {

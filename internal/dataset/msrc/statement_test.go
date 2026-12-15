@@ -290,6 +290,8 @@ func TestRecordsRefuseStatements(t *testing.T) {
 			"a routine":                        {head, title + `,"detail":{"routines":["NtOpenFile"]}`, "detail of a kind the guide states none of"},
 			"an attack pattern":                {head, title + `,"detail":{"capec":["CAPEC-100"]}`, "detail of a kind the guide states none of"},
 			"a solution":                       {head, title + `,"detail":{"solutions":[` + read("Update.") + `]}`, "detail of a kind the guide states none of"},
+			"a configuration":                  {head, title + `,"detail":{"configurations":[` + read("Only with the proxy.") + `]}`, "detail of a kind the guide states none of"},
+			"an exploit":                       {head, title + `,"detail":{"exploits":[` + read("Seen in attacks.") + `]}`, "detail of a kind the guide states none of"},
 			"a weakness with its name":         {head, title + `,"detail":{"cwe":["CWE-416: Use After Free"]}`, "is not one Keep keeps"},
 			"a weakness twice":                 {head, title + `,"detail":{"cwe":["CWE-416","CWE-416"]}`, "is kept twice"},
 			"a mitigation of another's page":   {head, title + `,"detail":{"mitigations":[{"text":"Off by default.","address":"` + other + `"}]}`, "its mitigation is said to be read at"},

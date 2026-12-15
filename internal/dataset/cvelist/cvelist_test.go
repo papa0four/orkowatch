@@ -54,6 +54,7 @@ func end(records int) string {
 func TestWhatIsKeptIsReadBack(t *testing.T) {
 	first := kept{ID: "CVE-2024-3094", Detail: vulnrecord.Detail{
 		Files: []string{"src/liblzma/check/crc64_fast.c"}, CWE: []string{"CWE-506"},
+		Configurations: []vulnrecord.Text{{Text: "Only with sshd linked to it."}}, Exploits: []vulnrecord.Text{{Text: "Seen in attacks."}},
 		Workarounds: []vulnrecord.Text{{Text: "Downgrade.", Cut: true}},
 		Solutions:   []vulnrecord.Text{{Text: "Update."}, {Text: "Rebuild."}},
 	}, LeftEntries: 2}
@@ -80,7 +81,7 @@ func TestWhatIsKeptIsReadBack(t *testing.T) {
 		t.Errorf("the facts are %+v, want the release %s and %s", facts, hourly, want)
 	}
 	for _, says := range []string{"what the records of 2 CVEs state of them", "kept from the whole list, the copy held being of an earlier day than the newest release, where no file states all that changed between two days",
-		"2 files, components, routines, weaknesses, and attack patterns left out", "1 workarounds and solutions left out"} {
+		"2 files, components, routines, weaknesses, and attack patterns left out", "1 configurations, exploit statements, workarounds, and solutions left out"} {
 		if !strings.Contains(facts.Note, says) {
 			t.Errorf("the note is %q, want it to say %q", facts.Note, says)
 		}
@@ -92,6 +93,8 @@ func TestWhatIsKeptIsReadBack(t *testing.T) {
 	}
 	page := "https://github.com/CVEProject/cvelistV5/blob/main/cves/2024/3xxx/CVE-2024-3094.json"
 	want := first.Detail
+	want.Configurations = []vulnrecord.Text{{Text: "Only with sshd linked to it.", Address: page}}
+	want.Exploits = []vulnrecord.Text{{Text: "Seen in attacks.", Address: page}}
 	want.Workarounds = []vulnrecord.Text{{Text: "Downgrade.", Cut: true, Address: page}}
 	want.Solutions = []vulnrecord.Text{{Text: "Update.", Address: page}, {Text: "Rebuild.", Address: page}}
 	if got, ok := x.Detail(first.ID); !ok || !reflect.DeepEqual(got, want) {

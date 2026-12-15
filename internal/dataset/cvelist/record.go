@@ -18,9 +18,11 @@ const (
 	statePublished = "PUBLISHED"
 	stateRejected  = "REJECTED"
 
-	// english is the language of a text owatch keeps, as a record writes
-	// it, alone or before a region.
-	english = "en"
+	// english and englishLong are the language of a text owatch keeps, as
+	// a record writes it by its two letters or its three, alone or before a
+	// region.
+	english     = "en"
+	englishLong = "eng"
 )
 
 type (
@@ -40,7 +42,8 @@ type (
 
 	// container is what one party states of a CVE: for each product it
 	// affects the files, modules, and routines it names, the weaknesses and
-	// attack patterns it classes the CVE by, and its workarounds and
+	// attack patterns it classes the CVE by, the configurations it is
+	// vulnerable in, what is known of its exploits, and its workarounds and
 	// solutions.
 	container struct {
 		Affected []struct {
@@ -58,8 +61,10 @@ type (
 		Impacts []struct {
 			CAPEC string `json:"capecId"`
 		} `json:"impacts"`
-		Workarounds []stated `json:"workarounds"`
-		Solutions   []stated `json:"solutions"`
+		Configurations []stated `json:"configurations"`
+		Exploits       []stated `json:"exploits"`
+		Workarounds    []stated `json:"workarounds"`
+		Solutions      []stated `json:"solutions"`
 	}
 
 	// stated is a text of a record and the language it is written in.
@@ -71,8 +76,8 @@ type (
 
 // lineOf reads raw, one record of the list, as the CVE owatch keeps of it,
 // and whether it keeps one, which it names either way: a published record that states a file, a
-// component, a routine, a weakness, an attack pattern, a workaround, or a
-// solution that can be kept. What its containers state is kept together,
+// component, a routine, a weakness, an attack pattern, a configuration, an
+// exploit, a workaround, or a solution that can be kept. What its containers state is kept together,
 // the assigning authority's first, each entry and each text once, in the
 // order stated, the texts those written in English. An entry or a text
 // that cannot be kept is left out and counted, and never costs the CVE the
@@ -120,6 +125,8 @@ func (k *kept) state(c container) {
 	for _, impact := range c.Impacts {
 		k.entry(&k.CAPEC, impact.CAPEC, dataset.ValidCAPEC)
 	}
+	k.texts(&k.Configurations, c.Configurations)
+	k.texts(&k.Exploits, c.Exploits)
 	k.texts(&k.Workarounds, c.Workarounds)
 	k.texts(&k.Solutions, c.Solutions)
 }
@@ -139,10 +146,16 @@ func (k *kept) entry(list *[]string, value string, valid func(string) bool) {
 	}
 }
 
-// inEnglish reports whether lang names English, alone or with a region.
+// inEnglish reports whether lang names English, by its two letters or its
+// three, alone or with a region.
 func inEnglish(lang string) bool {
 	lang = strings.ToLower(lang)
-	return lang == english || strings.HasPrefix(lang, english+"-") || strings.HasPrefix(lang, english+"_")
+	for _, name := range []string{english, englishLong} {
+		if lang == name || strings.HasPrefix(lang, name+"-") || strings.HasPrefix(lang, name+"_") {
+			return true
+		}
+	}
+	return false
 }
 
 // texts adds each of stated written in English to list, one of k's, as a

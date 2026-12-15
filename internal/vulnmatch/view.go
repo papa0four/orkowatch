@@ -374,8 +374,9 @@ type DetailLine struct {
 // DetailLines is found's detail as every view states it, each kind only
 // where something is stated: the files, components, and routines named, the
 // weaknesses by identifier and the name MITRE's catalog gives each, the
-// attack patterns by identifier, and each mitigation, workaround, and
-// solution, one that was cut saying so and where the whole text is.
+// attack patterns by identifier, and each configuration, exploit,
+// mitigation, workaround, and solution, one that was cut saying so and
+// where the whole text is.
 func (found Vulnerability) DetailLines() []DetailLine {
 	d := found.Detail
 	if d == nil {
@@ -402,6 +403,8 @@ func (found Vulnerability) DetailLines() []DetailLine {
 		{Label: "routines", Values: d.Routines},
 		{Label: "weaknesses", Values: weaknesses},
 		{Label: "attack patterns", Values: d.CAPEC},
+		{Label: "configuration", Values: texts(d.Configurations), Apart: true},
+		{Label: "exploit", Values: texts(d.Exploits), Apart: true},
 		{Label: "mitigation", Values: texts(d.Mitigations), Apart: true},
 		{Label: "workaround", Values: texts(d.Workarounds), Apart: true},
 		{Label: "solution", Values: texts(d.Solutions), Apart: true},

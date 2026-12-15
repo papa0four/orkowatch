@@ -30,9 +30,12 @@ func TestLineOfAPublishedRecord(t *testing.T) {
 			{"descriptions":[{"cweId":"CWE-89"},{"cweId":"CWE-79"}]}],
 		"impacts":[{"capecId":"CAPEC-63","descriptions":[{"lang":"en","value":"x"}]},{"descriptions":[]},{"capecId":"CAPEC-63"}],
 		"workarounds":[{"lang":"en","value":"Disable\n  the   feature."},{"lang":"fr","value":"Désactiver."},{"lang":"en-US","value":"Disable the feature."},{"lang":"en-US","value":"Restart the service."},{"lang":"EN_gb","value":"` + long + `"}],
-		"solutions":[{"lang":"en","value":"Update to 2.0."},{"lang":"eng","value":"Not a language owatch reads."},{"lang":"en","value":"   "}]`
+		"solutions":[{"lang":"en","value":"Update to 2.0."},{"lang":"eng","value":"Rebuild it."},{"lang":"ENG-us","value":"Restart it."},{"lang":"enx","value":"Not a language owatch reads."},{"lang":"en","value":"   "}],
+		"configurations":[{"lang":"en","value":"Only with the proxy\n  module loaded."},{"lang":"de","value":"Nur mit Proxy."}],
+		"exploits":[{"lang":"eng","value":"Exploit code is public."}]`
 	adp := `"affected":[{"programFiles":["src/d.c","src/a.c"]}],"problemTypes":[{"descriptions":[{"cweId":"CWE-20"}]}],"impacts":[{"capecId":"CAPEC-7"}],
-		"workarounds":[{"lang":"en","value":"Filter the input."}],"solutions":[{"lang":"en","value":"Update to 2.0."}]`
+		"workarounds":[{"lang":"en","value":"Filter the input."}],"solutions":[{"lang":"en","value":"Update to 2.0."}],
+		"configurations":[{"lang":"en","value":"Only on 64-bit hosts."}],"exploits":[{"lang":"en","value":"Exploit code is public."},{"lang":"en","value":"Seen in attacks."}]`
 	got, keep, err := lineOf(recorded("CVE-2026-0001", "PUBLISHED", cna, adp, `"title":"states nothing owatch keeps"`))
 	if err != nil || !keep {
 		t.Fatalf("read %+v, %v, %v", got, keep, err)
@@ -45,7 +48,10 @@ func TestLineOfAPublishedRecord(t *testing.T) {
 		CWE:         []string{"CWE-79", "CWE-89", "CWE-20"},
 		CAPEC:       []string{"CAPEC-63", "CAPEC-7"},
 		Workarounds: []vulnrecord.Text{{Text: "Disable\n  the feature."}, {Text: "Disable the feature."}, {Text: "Restart the service."}, {Text: cut, Cut: true}, {Text: "Filter the input."}},
-		Solutions:   []vulnrecord.Text{{Text: "Update to 2.0."}},
+		Solutions:   []vulnrecord.Text{{Text: "Update to 2.0."}, {Text: "Rebuild it."}, {Text: "Restart it."}},
+
+		Configurations: []vulnrecord.Text{{Text: "Only with the proxy\n  module loaded."}, {Text: "Only on 64-bit hosts."}},
+		Exploits:       []vulnrecord.Text{{Text: "Exploit code is public."}, {Text: "Seen in attacks."}},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read\n%+v, want\n%+v", got, want)

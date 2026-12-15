@@ -76,20 +76,23 @@ type (
 	// Detail is what a source states of a vulnerability beyond what a match
 	// rests on: the files, components, and routines of the affected
 	// software it names, the weaknesses and attack patterns it classes it
-	// by, and the mitigations, workarounds, and solutions it gives. A
-	// mitigation is a state the software is in that lessens the
+	// by, the configurations the software is vulnerable in, what is known
+	// of exploits of it, and the mitigations, workarounds, and solutions it
+	// gives. A mitigation is a state the software is in that lessens the
 	// vulnerability, and a workaround a change its user makes, as Microsoft
 	// tells them apart. Each is empty where the source states none. Its
 	// keys are those a dataset keeps it with.
 	Detail struct {
-		Files       []string `json:"files,omitempty" yaml:"files,omitempty"`
-		Components  []string `json:"components,omitempty" yaml:"components,omitempty"`
-		Routines    []string `json:"routines,omitempty" yaml:"routines,omitempty"`
-		CWE         []string `json:"cwe,omitempty" yaml:"cwe,omitempty"`
-		CAPEC       []string `json:"capec,omitempty" yaml:"capec,omitempty"`
-		Mitigations []Text   `json:"mitigations,omitempty" yaml:"mitigations,omitempty"`
-		Workarounds []Text   `json:"workarounds,omitempty" yaml:"workarounds,omitempty"`
-		Solutions   []Text   `json:"solutions,omitempty" yaml:"solutions,omitempty"`
+		Files          []string `json:"files,omitempty" yaml:"files,omitempty"`
+		Components     []string `json:"components,omitempty" yaml:"components,omitempty"`
+		Routines       []string `json:"routines,omitempty" yaml:"routines,omitempty"`
+		CWE            []string `json:"cwe,omitempty" yaml:"cwe,omitempty"`
+		CAPEC          []string `json:"capec,omitempty" yaml:"capec,omitempty"`
+		Configurations []Text   `json:"configurations,omitempty" yaml:"configurations,omitempty"`
+		Exploits       []Text   `json:"exploits,omitempty" yaml:"exploits,omitempty"`
+		Mitigations    []Text   `json:"mitigations,omitempty" yaml:"mitigations,omitempty"`
+		Workarounds    []Text   `json:"workarounds,omitempty" yaml:"workarounds,omitempty"`
+		Solutions      []Text   `json:"solutions,omitempty" yaml:"solutions,omitempty"`
 	}
 
 	// Reference is an advisory a record refers to: the name its publisher
@@ -161,7 +164,8 @@ type (
 
 // Empty reports whether d states nothing.
 func (d Detail) Empty() bool {
-	return len(d.Files)+len(d.Components)+len(d.Routines)+len(d.CWE)+len(d.CAPEC)+len(d.Mitigations)+len(d.Workarounds)+len(d.Solutions) == 0
+	return len(d.Files)+len(d.Components)+len(d.Routines)+len(d.CWE)+len(d.CAPEC)+
+		len(d.Configurations)+len(d.Exploits)+len(d.Mitigations)+len(d.Workarounds)+len(d.Solutions) == 0
 }
 
 // Add adds to d what other states that d does not hold, after what d holds,
@@ -173,6 +177,8 @@ func (d *Detail) Add(other Detail) {
 	d.Routines = withNew(d.Routines, other.Routines)
 	d.CWE = withNew(d.CWE, other.CWE)
 	d.CAPEC = withNew(d.CAPEC, other.CAPEC)
+	d.Configurations = withNew(d.Configurations, other.Configurations)
+	d.Exploits = withNew(d.Exploits, other.Exploits)
 	d.Mitigations = withNew(d.Mitigations, other.Mitigations)
 	d.Workarounds = withNew(d.Workarounds, other.Workarounds)
 	d.Solutions = withNew(d.Solutions, other.Solutions)

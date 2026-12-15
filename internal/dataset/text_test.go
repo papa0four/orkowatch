@@ -296,6 +296,8 @@ func TestCheckDetail(t *testing.T) {
 		"a mitigation cut to none":  {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Cut: true})}, nil, "its mitigation is said to be cut and holds no text"},
 		"a mitigation too long":     {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: long})}, nil, "its mitigation is longer than 16384 bytes"},
 		"a mitigation twice":        {vulnrecord.Detail{Mitigations: []vulnrecord.Text{{Text: "Off."}, {Text: "Off."}}}, nil, "its mitigation is kept twice"},
+		"a configuration's control": {vulnrecord.Detail{Configurations: text(vulnrecord.Text{Text: "a\x1bb"})}, nil, "its configuration holds a control character"},
+		"an exploit twice":          {vulnrecord.Detail{Exploits: []vulnrecord.Text{{Text: "Seen."}, {Text: "Seen."}}}, nil, "its exploit is kept twice"},
 		"a workaround's control":    {vulnrecord.Detail{Workarounds: text(vulnrecord.Text{Text: "a\x1bb"})}, nil, "its workaround holds a control character"},
 		"a solution twice":          {vulnrecord.Detail{Solutions: []vulnrecord.Text{{Text: "Update."}, {Text: "Update."}}}, nil, "its solution is kept twice"},
 		"an address with no pages":  {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: "Off.", Address: page})}, nil, "its mitigation is said to be read somewhere but its record's page"},

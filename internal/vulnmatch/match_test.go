@@ -1398,6 +1398,7 @@ func TestWriteTextDetailed(t *testing.T) {
 	v.MarkDetailed(details{
 		"CVE-2026-1": {Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
 			CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
+			Configurations: []vulnrecord.Text{{Text: "Only with heartbeats on."}}, Exploits: []vulnrecord.Text{{Text: "Exploit code is public."}},
 			Mitigations: []vulnrecord.Text{{Text: "Heartbeats are off by default."}, {Text: "TLS 1.3 is not affected."}},
 			Workarounds: []vulnrecord.Text{{Text: "1. Disable the heartbeat:\n\n    heartbeat = off\n2. Restart.", Address: "https://records.example/1"},
 				{Text: "Or filter it\nat the edge", Cut: true, Address: "https://records.example/1"}},
@@ -1419,6 +1420,8 @@ func TestWriteTextDetailed(t *testing.T) {
 			"      routines: tls1_process_heartbeat\n" +
 			"      weaknesses: CWE-125 Out-of-bounds Read; CWE-264\n" +
 			"      attack patterns: CAPEC-540\n" +
+			"      configuration: Only with heartbeats on.\n" +
+			"      exploit: Exploit code is public.\n" +
 			"      mitigation: Heartbeats are off by default.\n" +
 			"      mitigation: TLS 1.3 is not affected.\n" +
 			"      workaround: 1. Disable the heartbeat:\n" +
