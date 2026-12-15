@@ -234,6 +234,8 @@ again the vulnerabilities in what it rests on. A saved report of owatch audit
 holds no inventory to match again, so owatch browse offers no r on it; a saved
 report of owatch all holds one.
 
+` + tui.FoldHelp + `
+
 ` + held.AskHelp + `
 
 ` + held.ElevatedHelp,

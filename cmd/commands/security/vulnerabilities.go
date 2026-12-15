@@ -234,7 +234,7 @@ type matchData struct {
 func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 	var fields []tui.SummaryLine
 	if text := descriptionText(found); text != "" {
-		fields = append(fields, tui.SummaryLine{Label: "description", Value: text})
+		fields = append(fields, tui.SummaryLine{Label: "description", Value: text, Folds: true})
 	}
 	fields = append(fields,
 		tui.SummaryLine{Label: "records", Value: advisoryLines(found)},
@@ -416,7 +416,7 @@ func exploitationFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 // detailFields is found's detail as its record shows it, a field of each
 // kind stated: names a line each, and mitigations, workarounds, and
 // solutions set apart by an empty line under a label that says whether there
-// is one or several.
+// is one or several, each such field one that folds.
 func detailFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 	var fields []tui.SummaryLine
 	for _, l := range found.DetailLines() {
@@ -427,7 +427,7 @@ func detailFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 				label += "s"
 			}
 		}
-		fields = append(fields, tui.SummaryLine{Label: label, Value: safeLines(strings.Join(l.Values, between))})
+		fields = append(fields, tui.SummaryLine{Label: label, Value: safeLines(strings.Join(l.Values, between)), Folds: l.Apart})
 	}
 	return fields
 }
