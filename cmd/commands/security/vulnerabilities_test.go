@@ -380,7 +380,7 @@ func TestVulnerabilitiesTabDetailed(t *testing.T) {
 	v.Packages[1].Vulnerabilities[0].Detail = &vulnrecord.Detail{Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
 		CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
 		Mitigations: []vulnrecord.Text{{Text: "Heartbeats are off by default."}, {Text: "TLS 1.3 is not affected."}},
-		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat."}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
+		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat:\n  heartbeat = off"}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
 		Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}}
 	v.Detail = []dataset.Use{
 		{Provenance: dataset.Provenance{ID: "cve-list", Version: "cve_2026-11-21_0600Z", DataDate: "2026-11-21", State: dataset.StateCurrent, Attribution: "As the CVE Program asks."}},
@@ -395,7 +395,7 @@ func TestVulnerabilitiesTabDetailed(t *testing.T) {
 		"weaknesses":      "CWE-125 Out-of-bounds Read\nCWE-264",
 		"attack patterns": "CAPEC-540",
 		"mitigations":     "Heartbeats are off by default.\n\nTLS 1.3 is not affected.",
-		"workarounds":     "Disable the heartbeat.\n\nOr filter it ... (cut; full text at https://records.example/1)",
+		"workarounds":     "Disable the heartbeat:\n  heartbeat = off\n\nOr filter it ... (cut; full text at https://records.example/1)",
 		"solution":        "Update to 3.0.2-2.",
 		"detail data":     "cve-list, cve_2026-11-21_0600Z, data of 2026-11-21, current\nAs the CVE Program asks.\nnot read: another is not held",
 	} {

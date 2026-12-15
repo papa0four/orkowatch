@@ -601,7 +601,7 @@ func TestImpactsOfAPage(t *testing.T) {
 	}
 	const word = "impact "
 	body := fix("An app may be able to elevate privileges", "CVE-2026-0001") + fix("A user may be able to elevate privileges", "CVE-2026-0001") +
-		fix("", "CVE-2026-0002") + fix("An app may\u009b2J", "CVE-2026-0003") + fix(strings.Repeat(word, dataset.MaxText/len(word)+2), "CVE-2026-0004") +
+		fix("", "CVE-2026-0002") + fix("An app may\u009b2J", "CVE-2026-0003") + fix(strings.Repeat(word, dataset.MaxProse/len(word)+2), "CVE-2026-0004") +
 		fix("An app may be able to elevate privileges", "CVE-2026-0005") + `<p class="gb-paragraph">CVE-2026-0006: Another Researcher</p>`
 	served := func(version string) string {
 		return strings.Replace(pageOf("macOS Sequoia "+version, "November 9, 2026", ""), "</body>", body+"</body>", 1)
@@ -613,7 +613,7 @@ func TestImpactsOfAPage(t *testing.T) {
 		"CVE-2026-0001": {app, {Text: "A user may be able to elevate privileges"}},
 		"CVE-2026-0002": nil,
 		"CVE-2026-0003": nil,
-		"CVE-2026-0004": {{Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxText+1)/len(word)), " "), Cut: true}},
+		"CVE-2026-0004": {{Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxProse+1)/len(word)), " "), Cut: true}},
 		"CVE-2026-0005": {app},
 		"CVE-2026-0006": {app},
 	}
@@ -638,7 +638,7 @@ func TestNVDsCVEsAreDescribedByNVD(t *testing.T) {
 		nvdCVE("CVE-2026-0001", map[string][]string{"macOS": {"15.8.3", "26.7.3"}}), acts, other)}), macAt("15.0"))
 	for _, version := range []string{"15.0", "26.0"} {
 		got, _, note := describedFor(t, kept, macAt(version))
-		if want := []vulnrecord.Text{{Text: "NVD's words of CVE-2026-0001", Address: "https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}}; !reflect.DeepEqual(got["CVE-2026-0001"], want) {
+		if want := []vulnrecord.Text{{Text: "NVD's words\n of CVE-2026-0001", Address: "https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}}; !reflect.DeepEqual(got["CVE-2026-0001"], want) {
 			t.Errorf("macOS %s reads %+v, want %+v", version, got["CVE-2026-0001"], want)
 		}
 		if got["CVE-2026-0002"] != nil || !strings.HasSuffix(note, "; "+dataset.Undescribed(1).Note()) {
@@ -680,7 +680,7 @@ func TestCheckRefusesDescriptionsNotKept(t *testing.T) {
 		"an impact read at NVD":          {fromAdvisories, vulnrecord.Text{Text: "An impact", Address: page}, "is said to be read somewhere but its record's page"},
 		"an impact that acts":            {fromAdvisories, vulnrecord.Text{Text: "An\x1b[2J impact"}, "its description holds a control character"},
 		"an impact of no text":           {fromAdvisories, vulnrecord.Text{}, "its description holds no text"},
-		"an impact too long":             {fromAdvisories, vulnrecord.Text{Text: strings.Repeat("a", dataset.MaxText+1)}, "its description is longer than"},
+		"an impact too long":             {fromAdvisories, vulnrecord.Text{Text: strings.Repeat("a", dataset.MaxProse+1)}, "its description is longer than"},
 		"NVD's read nowhere":             {fromNVD, vulnrecord.Text{Text: "A description"}, "which is not its page"},
 		"NVD's read at another's page":   {fromNVD, vulnrecord.Text{Text: "A description", Address: "https://nvd.nist.gov/vuln/detail/CVE-2026-0002"}, "which is not its page"},
 		"NVD's of no text":               {fromNVD, vulnrecord.Text{Address: page}, "its description holds no text"},

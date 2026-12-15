@@ -421,31 +421,60 @@ func (found Vulnerability) StatedBy(d Description) string {
 	return strings.Join(d.Records, ", ")
 }
 
-// descriptionLines is what found's records state of it, a line each, as the
-// text report writes them under it: one description alone, and several each
-// led by the records that state it; a text that was cut ends by saying so.
+// hung is text as the lines a text report writes it on: its first led by
+// lead, and each line after it set in under the first, so a text of several
+// lines reads as one text and none of its lines as the next thing stated.
+func hung(lead, text string) []string {
+	lines := strings.Split(text, "\n")
+	lines[0] = lead + lines[0]
+	for i := 1; i < len(lines); i++ {
+		if lines[i] != "" {
+			lines[i] = hangIndent + lines[i]
+		}
+	}
+	return lines
+}
+
+// hangIndent sets each line of a text after its first in under it.
+const hangIndent = "  "
+
+// descriptionLines is what found's records state of it as the text report
+// writes them under it, each as hung lays it out: one description alone, and
+// several each led by the records that state it; a text that was cut ends
+// by saying so.
 func descriptionLines(found Vulnerability) []string {
 	lines := make([]string, 0, len(found.Descriptions))
 	for _, d := range found.Descriptions {
-		line := d.Text
+		lead, text := "", d.Text
 		if by := found.StatedBy(d); by != "" {
-			line = by + ": " + line
+			lead = by + ": "
 		}
 		if note := d.CutNote(); note != "" {
-			line += " ... (" + note + ")"
+			text += " ... (" + note + ")"
 		}
-		lines = append(lines, line)
+		lines = append(lines, hung(lead, text)...)
 	}
 	return lines
+}
+
+// writeHostLine writes line, text of a source, under indent as one line of
+// a text report, and an empty one as an empty line.
+func writeHostLine(ew *render.ErrWriter, indent, line string) {
+	if line == "" {
+		ew.Printf("\n")
+		return
+	}
+	ew.Printf("%s%s\n", indent, render.HostText(line))
 }
 
 // writeDescribed writes what found's records state of it, then its detail,
 // and then the audit conditions it bears on, under its line of a list of the
 // text report: the names of a kind on one line, and each mitigation,
-// workaround, and solution on its own.
+// workaround, and solution on its own lines.
 func writeDescribed(ew *render.ErrWriter, found Vulnerability) {
+	const indent = "      "
 	for _, line := range descriptionLines(found) {
-		ew.Printf("      %s\n", render.HostText(line))
+		writeHostLine(ew, indent, line)
 	}
 	for _, l := range found.DetailLines() {
 		stated := []string{strings.Join(l.Values, "; ")}
@@ -453,7 +482,9 @@ func writeDescribed(ew *render.ErrWriter, found Vulnerability) {
 			stated = l.Values
 		}
 		for _, s := range stated {
-			ew.Printf("      %s\n", render.HostText(l.Label+": "+s))
+			for _, line := range hung(l.Label+": ", s) {
+				writeHostLine(ew, indent, line)
+			}
 		}
 	}
 	if len(found.Conditions) > 0 {

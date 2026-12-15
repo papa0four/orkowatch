@@ -29,8 +29,8 @@ func at(text string) vulnrecord.Text { return vulnrecord.Text{Text: text, Addres
 // what cannot be kept is counted and costs the record nothing else.
 func TestStatementOf(t *testing.T) {
 	const word = "word "
-	long := strings.Repeat(word, dataset.MaxText/len(word)+2)
-	cut := vulnrecord.Text{Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxText+1)/len(word)), " "), Cut: true, Address: statedPage}
+	long := strings.Repeat(word, dataset.MaxProse/len(word)+2)
+	cut := vulnrecord.Text{Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxProse+1)/len(word)), " "), Cut: true, Address: statedPage}
 	for name, tt := range map[string]struct {
 		stated titled
 		want   statement
@@ -66,8 +66,8 @@ func TestStatementOf(t *testing.T) {
 		"mitigations and workarounds apart": {titled{Articles: []noted{
 			{articleMitigation, "<p>The service is <b>off</b> by default.</p><p>It listens on no port.</p>"}, {articleWorkaround, "<ul><li>Stop the service</li><li>Block port 445</li></ul>"},
 			{articleMitigation, "A second mitigation"}, {articleMitigation, "A  second mitigation"}}},
-			statement{Detail: vulnrecord.Detail{Mitigations: []vulnrecord.Text{at("The service is off by default. It listens on no port."), at("A second mitigation")},
-				Workarounds: []vulnrecord.Text{at("Stop the service Block port 445")}}}, left{}},
+			statement{Detail: vulnrecord.Detail{Mitigations: []vulnrecord.Text{at("The service is off by default.\nIt listens on no port."), at("A second mitigation")},
+				Workarounds: []vulnrecord.Text{at("- Stop the service\n- Block port 445")}}}, left{}},
 		"a mitigation that reads as the title": {titled{Title: "A title", Articles: []noted{{articleMitigation, "A title"}, {articleWorkaround, "A title"}}},
 			statement{Description: at("A title"), Detail: vulnrecord.Detail{Mitigations: []vulnrecord.Text{at("A title")}, Workarounds: []vulnrecord.Text{at("A title")}}}, left{}},
 		"an article of another type": {titled{Articles: []noted{{"FAQ", "A question"}, {"RevisionNote", "A note"}, {"VulnerabilityDescription", "A text"}, {"mitigation", "Another case"}, {"", "No type"}}}, statement{}, left{}},

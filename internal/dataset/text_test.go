@@ -53,26 +53,32 @@ func TestPrintable(t *testing.T) {
 // whole when it fits; a longer one is ended at the last word that fits, or at
 // the last character where it has no word that does, and is said to be cut.
 func TestAbridged(t *testing.T) {
-	words := strings.Repeat("word ", MaxText/5)
+	words := strings.Repeat("word ", MaxProse/5)
 	for name, c := range map[string]struct {
 		text, want string
 		cut        bool
 	}{
-		"white space folded":         {"  a heap\n\toverflow \r\n in  it ", "a heap overflow in it", false},
+		"white space folded":         {"  a  heap \t overflow ", "a heap overflow", false},
+		"lines kept":                 {"1. Stop  it\r\n2. Edit it\r3. Start it\n", "1. Stop it\n2. Edit it\n3. Start it", false},
+		"empty lines":                {"\n \none\n\n \t\n\ntwo\n\n", "one\n\ntwo", false},
+		"indentation kept":           {"  if x:\n\treturn  y\n  else:\n      pass", "if x:\n  return y\nelse:\n    pass", false},
+		"a first line set in":        {"    a:\n  b\n    c", "a:\nb\n  c", false},
+		"cut at a line's end":        {strings.Repeat("a", MaxProse-1) + "\nmore", strings.Repeat("a", MaxProse-1), true},
+		"cut at an empty line":       {"a\n    b\n\n" + strings.Repeat("c", MaxProse) + "\nd", "a\n    b", true},
 		"nothing":                    {" \n ", "", false},
-		"the most a text may hold":   {strings.Repeat("a", MaxText), strings.Repeat("a", MaxText), false},
-		"the most, after folding":    {strings.Repeat("a", MaxText-2) + " \n b ", strings.Repeat("a", MaxText-2) + " b", false},
+		"the most a text may hold":   {strings.Repeat("a", MaxProse), strings.Repeat("a", MaxProse), false},
+		"the most, after folding":    {strings.Repeat("a", MaxProse-2) + " \t b ", strings.Repeat("a", MaxProse-2) + " b", false},
 		"cut inside a word":          {words + "overflowing", strings.TrimSuffix(words, " "), true},
-		"cut where a word ends":      {"b " + strings.Repeat("a", MaxText-2) + " more", "b " + strings.Repeat("a", MaxText-2), true},
-		"cut before the space":       {strings.Repeat("a", MaxText-1) + " more", strings.Repeat("a", MaxText-1), true},
-		"no word that fits":          {strings.Repeat("a", MaxText+5), strings.Repeat("a", MaxText), true},
-		"a character over the limit": {strings.Repeat("a", MaxText-1) + "\u00e9b", strings.Repeat("a", MaxText-1), true},
+		"cut where a word ends":      {"b " + strings.Repeat("a", MaxProse-2) + " more", "b " + strings.Repeat("a", MaxProse-2), true},
+		"cut before the space":       {strings.Repeat("a", MaxProse-1) + " more", strings.Repeat("a", MaxProse-1), true},
+		"no word that fits":          {strings.Repeat("a", MaxProse+5), strings.Repeat("a", MaxProse), true},
+		"a character over the limit": {strings.Repeat("a", MaxProse-1) + "\u00e9b", strings.Repeat("a", MaxProse-1), true},
 	} {
 		got, cut := abridged(c.text)
 		if got != c.want || cut != c.cut {
 			t.Errorf("%s: kept %d bytes ending %q, cut %v; want %d bytes ending %q, cut %v", name, len(got), tail(got), cut, len(c.want), tail(c.want), c.cut)
 		}
-		if err := CheckText("a description", got); got != "" && err != nil {
+		if err := CheckAbridged("a description", got, cut); err != nil {
 			t.Errorf("%s: what was kept is refused: %v", name, err)
 		}
 	}
@@ -93,11 +99,18 @@ func TestCheckAbridged(t *testing.T) {
 		want string
 	}{
 		"prose":               {"a heap overflow", false, ""},
-		"prose that was cut":  {strings.Repeat("a", MaxText), true, ""},
+		"prose that was cut":  {strings.Repeat("a", MaxProse), true, ""},
 		"none":                {"", false, ""},
 		"cut to nothing":      {"", true, "a description is said to be cut and holds no text"},
-		"several lines":       {"a heap\noverflow", false, "a description holds a control character"},
-		"longer than is kept": {strings.Repeat("a", MaxText+1), true, "a description is longer than 1024 bytes"},
+		"several lines":       {"a heap\n\n  overflow", false, ""},
+		"a tab":               {"a heap\toverflow", false, "a description holds a control character"},
+		"a carriage return":   {"a heap\r\noverflow", false, "a description holds a control character"},
+		"an escape":           {"a heap\x1b[2J", false, "a description holds a control character"},
+		"spaces not folded":   {"a heap  overflow", false, "a description is not laid out as prose is kept"},
+		"a space at its end":  {"a heap overflow ", false, "a description is not laid out as prose is kept"},
+		"a first line set in": {"  a heap\noverflow", false, "a description is not laid out as prose is kept"},
+		"empty lines not one": {"a heap\n\n\noverflow", false, "a description is not laid out as prose is kept"},
+		"longer than is kept": {strings.Repeat("a", MaxProse+1), true, "a description is longer than 16384 bytes"},
 	} {
 		err := CheckAbridged("a description", c.kept, c.cut)
 		if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
@@ -117,7 +130,8 @@ func TestCheckOwnPage(t *testing.T) {
 		"a description":      {vulnrecord.Text{Text: "a heap overflow", Cut: true}, ""},
 		"none":               {vulnrecord.Text{}, ""},
 		"cut to nothing":     {vulnrecord.Text{Cut: true}, "a description is said to be cut and holds no text"},
-		"several lines":      {vulnrecord.Text{Text: "a heap\noverflow"}, "a description holds a control character"},
+		"several lines":      {vulnrecord.Text{Text: "a heap\noverflow"}, ""},
+		"a tab":              {vulnrecord.Text{Text: "a heap\toverflow"}, "a description holds a control character"},
 		"an address":         {vulnrecord.Text{Text: "a heap overflow", Address: "https://pages.example/1"}, "a description is said to be read somewhere but its record's page"},
 		"an address of none": {vulnrecord.Text{Address: "https://pages.example/1"}, "a description is said to be read somewhere but its record's page"},
 	} {
@@ -142,7 +156,8 @@ func TestCheckReadAt(t *testing.T) {
 		"at its second page":   {vulnrecord.Text{Text: "a heap overflow", Address: second}, ""},
 		"none":                 {vulnrecord.Text{}, ""},
 		"cut to nothing":       {vulnrecord.Text{Cut: true}, "a description is said to be cut and holds no text"},
-		"several lines":        {vulnrecord.Text{Text: "a heap\noverflow", Address: first}, "a description holds a control character"},
+		"several lines":        {vulnrecord.Text{Text: "a heap\noverflow", Address: first}, ""},
+		"a tab":                {vulnrecord.Text{Text: "a heap\toverflow", Address: first}, "a description holds a control character"},
 		"at another page":      {vulnrecord.Text{Text: "a heap overflow", Address: "https://pages.example/2"}, `a description is said to be read at "https://pages.example/2", which is not its page`},
 		"at no page":           {vulnrecord.Text{Text: "a heap overflow"}, `a description is said to be read at "", which is not its page`},
 		"a page of no text":    {vulnrecord.Text{Address: first}, `a description holds no text and is said to be read at "https://pages.example/1"`},
@@ -161,13 +176,13 @@ func TestCheckReadAt(t *testing.T) {
 // not; the note says how many were counted, and nothing of none.
 func TestUndescribed(t *testing.T) {
 	var left Undescribed
-	words := strings.Repeat("word ", MaxText/5)
+	words := strings.Repeat("word ", MaxProse/5)
 	for name, c := range map[string]struct {
 		text, want string
 		cut        bool
 		counted    Undescribed
 	}{
-		"prose":                       {" a heap\n overflow ", "a heap overflow", false, 0},
+		"prose":                       {" a heap\n overflow ", "a heap\noverflow", false, 0},
 		"none":                        {" \n", "", false, 0},
 		"an escape past where it cut": {words + "over\x1b[2Jflowing", strings.TrimSuffix(words, " "), true, 0},
 		"an escape":                   {"a heap\x1b[2J overflow", "", false, 1},
@@ -249,7 +264,7 @@ func TestValidCWEAndCAPEC(t *testing.T) {
 // does not.
 func TestCheckDetail(t *testing.T) {
 	const page = "https://pages.example/CVE-2026-1"
-	long := strings.Repeat("a", MaxText+1)
+	long := strings.Repeat("a", MaxProse+1)
 	whole := vulnrecord.Detail{Files: []string{"a.c"}, Components: []string{"Windows Kernel"}, Routines: []string{"read"}, CWE: []string{"CWE-79", "CWE-80"},
 		CAPEC: []string{"CAPEC-1"}, Mitigations: []vulnrecord.Text{{Text: "Off by default."}}, Workarounds: []vulnrecord.Text{{Text: "Stop it.", Cut: true}},
 		Solutions: []vulnrecord.Text{{Text: "Update."}}}
@@ -279,14 +294,14 @@ func TestCheckDetail(t *testing.T) {
 		"a weakness twice":          {vulnrecord.Detail{CWE: []string{"CWE-79", "CWE-79"}}, nil, `its weakness "CWE-79" is kept twice`},
 		"a mitigation with none":    {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{})}, nil, "its mitigation holds no text"},
 		"a mitigation cut to none":  {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Cut: true})}, nil, "its mitigation is said to be cut and holds no text"},
-		"a mitigation too long":     {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: long})}, nil, "its mitigation is longer than 1024 bytes"},
+		"a mitigation too long":     {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: long})}, nil, "its mitigation is longer than 16384 bytes"},
 		"a mitigation twice":        {vulnrecord.Detail{Mitigations: []vulnrecord.Text{{Text: "Off."}, {Text: "Off."}}}, nil, "its mitigation is kept twice"},
 		"a workaround's control":    {vulnrecord.Detail{Workarounds: text(vulnrecord.Text{Text: "a\x1bb"})}, nil, "its workaround holds a control character"},
 		"a solution twice":          {vulnrecord.Detail{Solutions: []vulnrecord.Text{{Text: "Update."}, {Text: "Update."}}}, nil, "its solution is kept twice"},
 		"an address with no pages":  {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: "Off.", Address: page})}, nil, "its mitigation is said to be read somewhere but its record's page"},
 		"no address with pages":     {vulnrecord.Detail{Mitigations: text(vulnrecord.Text{Text: "Off."})}, []string{page}, `its mitigation is said to be read at "", which is not its page`},
 		"another address":           {vulnrecord.Detail{Workarounds: text(vulnrecord.Text{Text: "Stop.", Address: "https://evil.example"})}, []string{page}, `its workaround is said to be read at "https://evil.example", which is not its page`},
-		"a paged solution too long": {vulnrecord.Detail{Solutions: text(vulnrecord.Text{Text: long, Address: page})}, []string{page}, "its solution is longer than 1024 bytes"},
+		"a paged solution too long": {vulnrecord.Detail{Solutions: text(vulnrecord.Text{Text: long, Address: page})}, []string{page}, "its solution is longer than 16384 bytes"},
 	} {
 		if err := CheckDetail(tt.d, tt.pages...); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
@@ -303,12 +318,16 @@ func TestProseOf(t *testing.T) {
 	for name, tt := range map[string]struct{ markup, want string }{
 		"nothing":                  {"", ""},
 		"plain text":               {"Disable  the\n service.", "Disable the service."},
-		"paragraphs":               {"<p>First.</p><p>Second.</p>", "First. Second."},
-		"a paragraph's newline":    {"<p>First.</p>\n<p>Second.</p>\n", "First. Second."},
-		"a break":                  {"one<br>two<br/>three", "one two three"},
-		"a list":                   {"<p>Steps:</p><ul><li>Stop it</li><li>Disable it</li></ul>", "Steps: Stop it Disable it"},
-		"a nested list":            {"<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>", "a b c d"},
-		"a heading and a table":    {"<h3>Impact</h3><table><tr><td>one</td><td>two</td></tr></table>", "Impact one two"},
+		"paragraphs":               {"<p>First.</p><p>Second.</p>", "First.\nSecond."},
+		"a paragraph's newline":    {"<p>First.</p>\n<p>Second.</p>\n", "First.\nSecond."},
+		"a line break in text":     {"<p>First\r\nsentence.</p>", "First sentence."},
+		"a break":                  {"one<br>two<br/>three", "one\ntwo\nthree"},
+		"a list":                   {"<p>Steps:</p><ul><li>Stop it</li><li>Disable it</li></ul>", "Steps:\n- Stop it\n- Disable it"},
+		"a list of paragraphs":     {"<ol><li><p>Stop it</p></li><li> <p>Disable it</p></li><li></li></ol>", "- Stop it\n- Disable it"},
+		"a nested list":            {"<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>", "- a\n- b\n- c\n- d"},
+		"a heading and a table":    {"<h3>Impact</h3><table><tr><td>one</td><td>two</td></tr><tr><td>three</td></tr></table>", "Impact\none two\nthree"},
+		"preformatted text":        {"<p>Run:</p><pre>if x:\n    stop  it\n</pre>", "Run:\nif x:\n    stop it"},
+		"preformatted, not closed": {"<pre>  a\n\n    b\n  c", "a\n\n  b\nc"},
 		"inline elements":          {"<p><strong>Impact of workaround:</strong> none, for <em>most</em>.</p>", "Impact of workaround: none, for most."},
 		"an inline in a word":      {"un<strong>believ</strong>able", "unbelievable"},
 		"a command":                {"<p>Run <code>Stop-Service -Name Spooler -Force</code></p>", "Run Stop-Service -Name Spooler -Force"},
@@ -332,9 +351,9 @@ func TestProseOf(t *testing.T) {
 		"a script":                 {"before<script>alert('x < y')</script>after", "beforeafter"},
 		"a style sheet":            {"<style>p { color: red }</style><p>text</p>", "text"},
 		"a comment":                {"one<!-- hidden -->two", "onetwo"},
-		"upper case":               {"<P>One</P><LI>Two</LI>", "One Two"},
-		"a tag not closed":         {"<p>One<p>Two", "One Two"},
-		"markup cut short":         {"<p>One</p><p>Tw", "One Tw"},
+		"upper case":               {"<P>One</P><LI>Two</LI>", "One\n- Two"},
+		"a tag not closed":         {"<p>One<p>Two", "One\nTwo"},
+		"markup cut short":         {"<p>One</p><p>Tw", "One\nTw"},
 		"a tag cut short":          {"<p>One</p><a href=\"https://a.exam", "One"},
 		"a lone less-than":         {"a < b and c > d", "a < b and c > d"},
 		"a control character":      {"<p>a\x07b</p>", "a\x07b"},
@@ -344,11 +363,15 @@ func TestProseOf(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, got, tt.want)
 		}
 	}
-	for _, block := range []string{"p", "br", "div", "li", "ul", "ol", "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "hr", "table", "tr", "td", "th"} {
-		if got := ProseOf("one<" + block + ">two"); got != "one two" {
+	for _, block := range []string{"p", "br", "div", "li", "ul", "ol", "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "hr", "table", "tr"} {
+		want := "one\ntwo"
+		if block == "li" {
+			want = "one\n- two"
+		}
+		if got := ProseOf("one<" + block + ">two"); got != want {
 			t.Errorf("words either side of a %s read %q", block, got)
 		}
-		if got := ProseOf("one</" + block + ">two"); got != "one two" {
+		if got := ProseOf("one</" + block + ">two"); got != "one\ntwo" {
 			t.Errorf("words either side of the end of a %s read %q", block, got)
 		}
 	}
@@ -364,8 +387,8 @@ func TestProseOf(t *testing.T) {
 // act on.
 func TestProseOfIsKeptAsProse(t *testing.T) {
 	var left Undescribed
-	long := "<p>" + strings.Repeat("word ", 300) + "</p>"
-	if kept, cut := left.Keep(ProseOf(long)); !cut || len(kept) > MaxText || !strings.HasSuffix(kept, "word") || left != 0 {
+	long := "<p>" + strings.Repeat("word ", MaxProse/5+2) + "</p>"
+	if kept, cut := left.Keep(ProseOf(long)); !cut || len(kept) > MaxProse || !strings.HasSuffix(kept, "word") || left != 0 {
 		t.Errorf("long markup is kept as %d bytes, cut %t, counted %d", len(kept), cut, left)
 	}
 	if kept, cut := left.Keep(ProseOf("<p>a&#27;[31mb</p>")); kept != "" || cut || left != 1 {

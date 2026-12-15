@@ -642,25 +642,25 @@ func TestCheckRefuses(t *testing.T) {
 		lines  []string
 		reason string
 	}{
-		"another format":                 {[]string{`{"format":1,"release":"Alpine:v3.20"}`, line, tail}, "kept OSV records of format 1, where this version of owatch reads 3"},
-		"no header":                      {[]string{`{"format":`}, "not kept OSV records: "},
-		"another release":                {[]string{`{"format":3,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
-		"no trailer":                     {[]string{head, line}, "end before their trailer"},
-		"a count too high":               {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "counts 2 records where 1"},
-		"a newer change":                 {[]string{head, line, `{"records":1,"modified":"2026-11-24T10:00:00Z"}`}, "newest change"},
-		"text after":                     {[]string{head, line, tail, `{"records":1}`}, "text follows"},
-		"a stray brace after":            {[]string{head, line, tail, `}`}, "text follows"},
-		"no records":                     {[]string{head, `{"records":0,"modified":""}`}, "no record of Alpine:v3.20"},
-		"an unknown field":               {[]string{head, strings.Replace(line, `"id"`, `"extra":1,"id"`, 1), tail}, "unknown field"},
-		"a record elsewhere":             {[]string{head, strings.Replace(line, `"Alpine:v3.20"`, `"Alpine:v3.19"`, 1), tail}, "not Alpine:v3.20"},
-		"a malformed CVE":                {[]string{head, strings.Replace(line, "CVE-2026-1234", "CVE-26-1", 1), tail}, "not a CVE"},
-		"CVEs out of order":              {[]string{head, strings.Replace(line, `["CVE-2026-1234"]`, `["CVE-2026-2","CVE-2026-1"]`, 1), tail}, "once each, in order"},
-		"no introduced event":            {[]string{head, strings.Replace(line, `{"introduced":"0"},`, "", 1), tail}, "no introduced event"},
-		"a description of several lines": {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"a heap\noverflow"},"affected"`, 1), tail}, "its description holds a control character"},
-		"a description too long":         {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"`+strings.Repeat("a", dataset.MaxText+1)+`"},"affected"`, 1), tail}, "its description is longer than 1024 bytes"},
-		"a description cut to nothing":   {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"","cut":true},"affected"`, 1), tail}, "said to be cut and holds no text"},
-		"a description of another form":  {[]string{head, strings.Replace(line, `"affected"`, `"description":"a heap overflow","affected"`, 1), tail}, "cannot unmarshal"},
-		"not gzip":                       {nil, "not kept OSV records"},
+		"another format":                {[]string{`{"format":1,"release":"Alpine:v3.20"}`, line, tail}, "kept OSV records of format 1, where this version of owatch reads 3"},
+		"no header":                     {[]string{`{"format":`}, "not kept OSV records: "},
+		"another release":               {[]string{`{"format":3,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
+		"no trailer":                    {[]string{head, line}, "end before their trailer"},
+		"a count too high":              {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "counts 2 records where 1"},
+		"a newer change":                {[]string{head, line, `{"records":1,"modified":"2026-11-24T10:00:00Z"}`}, "newest change"},
+		"text after":                    {[]string{head, line, tail, `{"records":1}`}, "text follows"},
+		"a stray brace after":           {[]string{head, line, tail, `}`}, "text follows"},
+		"no records":                    {[]string{head, `{"records":0,"modified":""}`}, "no record of Alpine:v3.20"},
+		"an unknown field":              {[]string{head, strings.Replace(line, `"id"`, `"extra":1,"id"`, 1), tail}, "unknown field"},
+		"a record elsewhere":            {[]string{head, strings.Replace(line, `"Alpine:v3.20"`, `"Alpine:v3.19"`, 1), tail}, "not Alpine:v3.20"},
+		"a malformed CVE":               {[]string{head, strings.Replace(line, "CVE-2026-1234", "CVE-26-1", 1), tail}, "not a CVE"},
+		"CVEs out of order":             {[]string{head, strings.Replace(line, `["CVE-2026-1234"]`, `["CVE-2026-2","CVE-2026-1"]`, 1), tail}, "once each, in order"},
+		"no introduced event":           {[]string{head, strings.Replace(line, `{"introduced":"0"},`, "", 1), tail}, "no introduced event"},
+		"a description with a tab":      {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"a heap\toverflow"},"affected"`, 1), tail}, "its description holds a control character"},
+		"a description too long":        {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"`+strings.Repeat("a", dataset.MaxProse+1)+`"},"affected"`, 1), tail}, "its description is longer than 16384 bytes"},
+		"a description cut to nothing":  {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"","cut":true},"affected"`, 1), tail}, "said to be cut and holds no text"},
+		"a description of another form": {[]string{head, strings.Replace(line, `"affected"`, `"description":"a heap overflow","affected"`, 1), tail}, "cannot unmarshal"},
+		"not gzip":                      {nil, "not kept OSV records"},
 	} {
 		data := []byte("plain text")
 		if tt.lines != nil {
@@ -1947,7 +1947,7 @@ func TestAdvisoryIsTheFirstAtAnHTTPSAddress(t *testing.T) {
 // with a description is sound.
 func TestKeepDescription(t *testing.T) {
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
-	words := strings.Repeat("word ", dataset.MaxText/5)
+	words := strings.Repeat("word ", dataset.MaxProse/5)
 	stating := func(summary, details string) func(map[string]any) {
 		return func(r map[string]any) { r["summary"], r["details"] = summary, details }
 	}
@@ -1959,7 +1959,7 @@ func TestKeepDescription(t *testing.T) {
 		note string
 	}{
 		"a title":                {stating("Important: openssl security update", "The details\nof it"), vulnrecord.Text{Text: "Important: openssl security update"}, `"description":{"text":"Important: openssl security update"}`, ""},
-		"details alone":          {stating("", "A heap\n overflow  in it. "), vulnrecord.Text{Text: "A heap overflow in it."}, `"description":{"text":"A heap overflow in it."}`, ""},
+		"details alone":          {stating("", "A heap\n overflow  in it. "), vulnrecord.Text{Text: "A heap\n overflow in it."}, `"description":{"text":"A heap\n overflow in it."}`, ""},
 		"a title of white space": {stating(" \n", "A heap overflow"), vulnrecord.Text{Text: "A heap overflow"}, `"description":{"text":"A heap overflow"}`, ""},
 		"details too long":       {stating("", words+"overflowing"), vulnrecord.Text{Text: strings.TrimSuffix(words, " "), Cut: true}, ` word","cut":true}`, ""},
 		"neither":                {nil, vulnrecord.Text{}, "", ""},

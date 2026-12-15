@@ -1117,7 +1117,7 @@ func TestVulnerabilitiesAreDescribedByTheirTitles(t *testing.T) {
 	const word = "title "
 	kept, err := keepTitled(t, client, pagesOf(t, len(rows), rows),
 		titlesOf(t, titled{CVE: "CVE-2026-1001", Title: "  Windows Kernel  Elevation of\nPrivilege Vulnerability "}, titled{CVE: "ADV260002", Title: "Latest Servicing Stack Updates"}),
-		titlesOf(t, titled{CVE: "CVE-2026-1001", Title: "A second title"}, titled{CVE: "CVE-2026-1003", Title: "Windows\u009b2J"}, titled{CVE: "CVE-2026-1004", Title: strings.Repeat(word, dataset.MaxText/len(word)+2)},
+		titlesOf(t, titled{CVE: "CVE-2026-1001", Title: "A second title"}, titled{CVE: "CVE-2026-1003", Title: "Windows\u009b2J"}, titled{CVE: "CVE-2026-1004", Title: strings.Repeat(word, dataset.MaxProse/len(word)+2)},
 			titled{CVE: "CVE-2026-1005", Title: ""}, titled{CVE: "CVE-2026-9999", Title: "Another product's"}))
 	if err != nil {
 		t.Fatal(err)
@@ -1132,13 +1132,13 @@ func TestVulnerabilitiesAreDescribedByTheirTitles(t *testing.T) {
 		}
 	}
 	const guidePages = "https://msrc.microsoft.com/update-guide/"
-	kernel := vulnrecord.Text{Text: "Windows Kernel Elevation of Privilege Vulnerability", Address: guidePages + "vulnerability/CVE-2026-1001"}
+	kernel := vulnrecord.Text{Text: "Windows Kernel Elevation of\nPrivilege Vulnerability", Address: guidePages + "vulnerability/CVE-2026-1001"}
 	want := map[string]vulnrecord.Text{
 		"CVE-2026-1001 KB5070001": kernel,
 		"CVE-2026-1001 KB5070002": kernel,
 		"ADV260002 KB5070001":     {Text: "Latest Servicing Stack Updates", Address: guidePages + "advisory/ADV260002"},
 		"CVE-2026-1003 KB5070001": {},
-		"CVE-2026-1004 KB5070001": {Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxText+1)/len(word)), " "), Cut: true, Address: guidePages + "vulnerability/CVE-2026-1004"},
+		"CVE-2026-1004 KB5070001": {Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxProse+1)/len(word)), " "), Cut: true, Address: guidePages + "vulnerability/CVE-2026-1004"},
 		"CVE-2026-1005 KB5070001": {},
 	}
 	if !maps.Equal(got, want) {
@@ -1151,7 +1151,7 @@ func TestVulnerabilitiesAreDescribedByTheirTitles(t *testing.T) {
 	if err := vulnmatch.WriteText(&text, matchedWindows(t, kept, "10.0.26300.9711")); err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(text.String(), "\n      Windows Kernel Elevation of Privilege Vulnerability\n"); n != 1 {
+	if n := strings.Count(text.String(), "\n      Windows Kernel Elevation of\n        Privilege Vulnerability\n"); n != 1 {
 		t.Errorf("a match shows the title of a vulnerability two updates fix %d times:\n%s", n, text.String())
 	}
 	plain, err := keepTitled(t, client, pagesOf(t, 1, rows[:1]))
@@ -1216,7 +1216,7 @@ func TestRecordsRefuseDescriptions(t *testing.T) {
 		"a control character":   {head, `{"text":"A\u001b[2J title","address":"` + page + `"}`, "its description holds a control character"},
 		"cut, with no text":     {head, `{"text":"","cut":true}`, "is said to be cut and holds no text"},
 		"a field not written":   {head, `{"text":"A title","address":"` + page + `","source":"x"}`, "unknown field"},
-		"text longer than kept": {head, `{"text":"` + strings.Repeat("a", dataset.MaxText+1) + `","address":"` + page + `"}`, "its description is longer than"},
+		"text longer than kept": {head, `{"text":"` + strings.Repeat("a", dataset.MaxProse+1) + `","address":"` + page + `"}`, "its description is longer than"},
 	} {
 		if _, err := (Guide{}).Check(asRead(gzipped(t, tt.head, vuln(tt.description))), client); err == nil || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.says)

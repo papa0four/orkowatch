@@ -484,7 +484,7 @@ func TestEntriesAreDescribedByTheirTopics(t *testing.T) {
 		return `<vuln vid="` + vid + `">` + topic + sound + `<dates><entry>2026-01-02</entry></dates></vuln>`
 	}
 	word := "word "
-	long := strings.Repeat(word, dataset.MaxText/len(word)+2)
+	long := strings.Repeat(word, dataset.MaxProse/len(word)+2)
 	doc := document(
 		entry("a4e4a74c-0000-4000-8000-000000000001", "<topic>curl --\n\t  heap overflow </topic>"),
 		entry("a4e4a74c-0000-4000-8000-000000000002", "<topic>"+long+"</topic>"),
@@ -500,8 +500,8 @@ func TestEntriesAreDescribedByTheirTopics(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]vulnrecord.Text{
-		"a4e4a74c-0000-4000-8000-000000000001": {Text: "curl -- heap overflow"},
-		"a4e4a74c-0000-4000-8000-000000000002": {Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxText+1)/len(word)), " "), Cut: true},
+		"a4e4a74c-0000-4000-8000-000000000001": {Text: "curl --\n      heap overflow"},
+		"a4e4a74c-0000-4000-8000-000000000002": {Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxProse+1)/len(word)), " "), Cut: true},
 		"a4e4a74c-0000-4000-8000-000000000003": {},
 		"a4e4a74c-0000-4000-8000-000000000004": {},
 	}

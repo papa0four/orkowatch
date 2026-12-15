@@ -200,10 +200,10 @@ func TestKeepsTheOpenTrackingBugs(t *testing.T) {
 // A bug whose summary holds a character a terminal would act on is kept
 // without it, once for each component, and each is counted in the header and
 // the data's note; a summary longer than a dataset keeps is kept cut and said
-// to be, and one of several lines is kept as one.
+// to be, and one of several lines is kept with its lines.
 func TestKeepsTrackingBugsDescribed(t *testing.T) {
 	const opening = "CVE-2026-1003 c: "
-	long := opening + strings.Repeat("word ", dataset.MaxText/5)
+	long := opening + strings.Repeat("word ", dataset.MaxProse/5)
 	kept, err := keptBugs(pagesOf(t, []bug{
 		testBug(101, "44", "CVE-2026-1001 a: an\u009b2J overflow [fedora-44]", "a", "b"),
 		testBug(102, "44", " CVE-2026-1002 b:\n a  flaw [fedora-44] ", "b"),
@@ -231,8 +231,8 @@ func TestKeepsTrackingBugsDescribed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]vulnrecord.Text{"rhbz#101 a": {}, "rhbz#101 b": {}, "rhbz#102 b": {Text: "CVE-2026-1002 b: a flaw"},
-		"rhbz#103 c": {Text: opening + strings.TrimSuffix(strings.Repeat("word ", (dataset.MaxText-len(opening)+1)/5), " "), Cut: true}}
+	want := map[string]vulnrecord.Text{"rhbz#101 a": {}, "rhbz#101 b": {}, "rhbz#102 b": {Text: "CVE-2026-1002 b:\n a flaw"},
+		"rhbz#103 c": {Text: opening + strings.TrimSuffix(strings.Repeat("word ", (dataset.MaxProse-len(opening)+1)/5), " "), Cut: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("described %+v, want %+v", got, want)
 	}
@@ -318,19 +318,19 @@ func TestTrackingRecordsRefuse(t *testing.T) {
 		host string
 		what string
 	}{
-		"the pages as fetched":           {sample(t), "44", "not the tracking bugs kept"},
-		"another release":                {kept, "42", "kept for Fedora 44, not Fedora 42"},
-		"no format":                      {gzipped(`{"release":"Fedora 44","active":true,"bugs":1}`, one), "44", "kept tracking bugs of format 0, where this version of owatch reads 1"},
-		"another format":                 {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, one), "44", "kept tracking bugs of format 2, where this version of owatch reads 1"},
-		"a description of several lines": {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a\nflaw"}}`, 1)), "44", "bug 1: its description holds a control character"},
-		"a description cut to nothing":   {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"","cut":true}}`, 1)), "44", "said to be cut and holds no text"},
-		"a description read elsewhere":   {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a flaw","address":"https://bugs.example/1"}}`, 1)), "44", "bug 1: its description is said to be read somewhere but its record's page"},
-		"fewer than counted":             {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":2}`, one), "44", "bug 2 of 2 cannot be read"},
-		"more than counted":              {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, one, one), "44", "text follows the tracking bugs the header counts"},
-		"a field not written":            {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `"status"`, `"summary":"x","status"`, 1)), "44", "cannot be read"},
-		"no CVE":                         {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `["CVE-2026-1001"]`, `[]`, 1)), "44", "names no CVE"},
-		"none":                           {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":0}`), "44", "no open tracking bug of Fedora 44 is kept"},
-		"data after the gzip":            {append(slices.Clone(kept), "trailing"...), "44", "data follows the kept tracking bugs"},
+		"the pages as fetched":         {sample(t), "44", "not the tracking bugs kept"},
+		"another release":              {kept, "42", "kept for Fedora 44, not Fedora 42"},
+		"no format":                    {gzipped(`{"release":"Fedora 44","active":true,"bugs":1}`, one), "44", "kept tracking bugs of format 0, where this version of owatch reads 1"},
+		"another format":               {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, one), "44", "kept tracking bugs of format 2, where this version of owatch reads 1"},
+		"a description with a tab":     {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a\tflaw"}}`, 1)), "44", "bug 1: its description holds a control character"},
+		"a description cut to nothing": {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"","cut":true}}`, 1)), "44", "said to be cut and holds no text"},
+		"a description read elsewhere": {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `]}`, `],"description":{"text":"a flaw","address":"https://bugs.example/1"}}`, 1)), "44", "bug 1: its description is said to be read somewhere but its record's page"},
+		"fewer than counted":           {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":2}`, one), "44", "bug 2 of 2 cannot be read"},
+		"more than counted":            {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, one, one), "44", "text follows the tracking bugs the header counts"},
+		"a field not written":          {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `"status"`, `"summary":"x","status"`, 1)), "44", "cannot be read"},
+		"no CVE":                       {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `["CVE-2026-1001"]`, `[]`, 1)), "44", "names no CVE"},
+		"none":                         {gzipped(`{"format":1,"release":"Fedora 44","active":true,"bugs":0}`), "44", "no open tracking bug of Fedora 44 is kept"},
+		"data after the gzip":          {append(slices.Clone(kept), "trailing"...), "44", "data follows the kept tracking bugs"},
 	} {
 		host := f44
 		if tt.host == "42" {

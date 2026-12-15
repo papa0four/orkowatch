@@ -151,7 +151,7 @@ func TestReadRelease(t *testing.T) {
 
 // Check refuses what is not the list as it is kept, each for what it is.
 func TestCheckRefuses(t *testing.T) {
-	long := strings.Repeat("x", dataset.MaxText+1)
+	long := strings.Repeat("x", dataset.MaxProse+1)
 	with := func(member string) string { return `{"id":"CVE-2024-3094",` + member + `}` }
 	for name, tt := range map[string]struct {
 		lines []string
@@ -199,7 +199,7 @@ func TestCheckRefuses(t *testing.T) {
 		"a workaround with none":    {[]string{head, with(`"workarounds":[{"text":""}]`), end(1)}, "its workaround holds no text"},
 		"a workaround cut to none":  {[]string{head, with(`"workarounds":[{"text":"","cut":true}]`), end(1)}, "its workaround is said to be cut and holds no text"},
 		"a workaround's address":    {[]string{head, with(`"workarounds":[{"text":"Stop it.","address":"https://example.com"}]`), end(1)}, "its workaround is said to be read somewhere but its record's page"},
-		"a workaround too long":     {[]string{head, with(`"workarounds":[{"text":"` + long + `"}]`), end(1)}, "its workaround is longer than 1024 bytes"},
+		"a workaround too long":     {[]string{head, with(`"workarounds":[{"text":"` + long + `"}]`), end(1)}, "its workaround is longer than 16384 bytes"},
 		"a workaround twice":        {[]string{head, with(`"workarounds":[{"text":"Stop it."},{"text":"Stop it."}]`), end(1)}, "its workaround is kept twice"},
 		"a mitigation":              {[]string{head, with(`"mitigations":[{"text":"Off by default."}]`), end(1)}, "it states a mitigation, which a record of the list states none of"},
 		"a solution with none":      {[]string{head, with(`"solutions":[{"text":""}]`), end(1)}, "its solution holds no text"},
