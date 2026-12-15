@@ -56,6 +56,8 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		fields := []tui.SummaryLine{{Label: "name", Value: safeLines(pkg.Name)}}
 		for _, field := range []tui.SummaryLine{
 			{Label: "version", Value: pkg.Version},
+			{Label: "revision", Value: pkg.Revision},
+			{Label: "disabled", Value: yes(pkg.Disabled)},
 			{Label: "architecture", Value: pkg.Architecture},
 			{Label: "package manager", Value: packageManager(pkg)},
 			{Label: "source package", Value: pkg.Source},
@@ -65,13 +67,13 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 			{Label: "addresses", Value: strings.Join(pkg.Addresses, "\n")},
 			{Label: "obtained from", Value: pkg.Origin},
 			{Label: "path", Value: pkg.Path},
-			{Label: "part of other software", Value: partOf(pkg)},
+			{Label: "part of other software", Value: yes(pkg.Component)},
 		} {
 			if field.Value != "" {
 				fields = append(fields, tui.SummaryLine{Label: field.Label, Value: safeLines(field.Value)})
 			}
 		}
-		record := tui.Record{Title: safeLines(pkg.Name), Subtitle: tui.Plain(safeLines(pkg.Version))}
+		record := tui.Record{Title: safeLines(pkg.Name), Subtitle: tui.Plain(safeLines(pkg.Versioned()))}
 		if filtered {
 			record.Filters = [][]string{nil}
 		}
@@ -98,10 +100,10 @@ func packageManager(pkg softwarelist.SoftwareEntry) string {
 	return pkg.Manager
 }
 
-// partOf is the word the tab shows for an entry that is a part of other
-// software, and none for one that is not.
-func partOf(pkg softwarelist.SoftwareEntry) string {
-	if pkg.Component {
+// yes is the word the tab shows for what an entry states is so, and none
+// for what it does not.
+func yes(stated bool) string {
+	if stated {
 		return "yes"
 	}
 	return ""

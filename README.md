@@ -231,8 +231,12 @@ vendor's lifecycle page (`vendor_page`) follows the phases when any date is an e
 (`system_info.support`). On Debian and Ubuntu
 a kernel image's source is the kernel's source the image
 states it was built using, its `Built-Using` field, which is the name the records use,
-not the signing package dpkg names as its source. It reads dpkg, rpm, apk and pacman
-on Linux, every one the host has, and pkg on FreeBSD. A package dpkg has removed but
+not the signing package dpkg names as its source. It reads dpkg, rpm, apk, pacman, and snap
+on Linux, every one the host has, and pkg on FreeBSD. A snap is an entry for each revision
+snapd has installed, its manager `snap`, with its `revision`, the account that published
+it, and the `path` it is mounted at, and with `disabled` on a revision that is not the one
+in use: every revision stays mounted, its files there to be run. The snap program is asked,
+as each manager's is, on a host whose snapd answers it. A package dpkg has removed but
 still remembers, and the signing keys rpm keeps in its package database, are not
 software and are left out. On Windows and macOS an entry is an application's name and
 version, with what the host states of it beside them: on Windows the publisher and the

@@ -378,9 +378,11 @@ func TestSoftwareTabShowsWhatTheManagerStates(t *testing.T) {
 		{Name: "Some Application", Version: "1.2"},
 		{Name: "Example Editor", Version: "4.2.1", Publisher: "Example Software Ltd", PublisherID: "AB12CD34EF", Addresses: []string{"https://editor.example/", "https://help.example/"},
 			Origin: "identified_developer", Path: "/Applications/Example Editor.app/Contents/Helper.app", Component: true},
+		{Name: "core22", Version: "20261022", Manager: softwarelist.ManagerSnap, Revision: "3129", Disabled: true, Publisher: "canonical", Path: "/snap/core22/3129"},
+		{Name: "core22", Version: "20261106", Manager: softwarelist.ManagerSnap, Revision: "3177", Publisher: "canonical", Path: "/snap/core22/3177"},
 	}}, nil)
-	if len(tab.Records) != 3 {
-		t.Fatalf("%d records, want 3", len(tab.Records))
+	if len(tab.Records) != 5 {
+		t.Fatalf("%d records, want 5", len(tab.Records))
 	}
 
 	labels := func(r tui.Record) string {
@@ -401,6 +403,14 @@ func TestSoftwareTabShowsWhatTheManagerStates(t *testing.T) {
 		"obtained from=identified_developer; path=/Applications/Example Editor.app/Contents/Helper.app; part of other software=yes"
 	if got := labels(tab.Records[2]); got != wantStated {
 		t.Errorf("an application's fields are %q, want %q", got, wantStated)
+	}
+	wantDisabled := "name=core22; version=20261022; revision=3129; disabled=yes; package manager=snap; publisher=canonical; path=/snap/core22/3129"
+	if got := labels(tab.Records[3]); got != wantDisabled || tab.Records[3].Subtitle.String() != "20261022 (revision 3129), disabled" {
+		t.Errorf("a disabled revision's fields are %q under %q, want %q", got, tab.Records[3].Subtitle.String(), wantDisabled)
+	}
+	wantInUse := "name=core22; version=20261106; revision=3177; package manager=snap; publisher=canonical; path=/snap/core22/3177"
+	if got := labels(tab.Records[4]); got != wantInUse || tab.Records[4].Subtitle.String() != "20261106 (revision 3177)" {
+		t.Errorf("the revision in use has fields %q under %q, want %q", got, tab.Records[4].Subtitle.String(), wantInUse)
 	}
 }
 
