@@ -361,6 +361,19 @@ func cutNote(cut bool, address string) string {
 	return "cut; full text at " + address
 }
 
+// statedBy is the line every view leads t with where t names who states
+// it: who, and where it is read, where that is known. It is empty for a
+// text that names no one, which is its record's own.
+func statedBy(t vulnrecord.Text) string {
+	switch {
+	case t.By == "":
+		return ""
+	case t.Address == "":
+		return "stated by " + t.By + "\n"
+	}
+	return "stated by " + t.By + "; read at " + t.Address + "\n"
+}
+
 // DetailLine is one kind of detail of a vulnerability as every view states
 // it: what the view calls it and each thing stated. Apart says each is a
 // text of its own, as a workaround is, which a view sets apart from the
@@ -376,7 +389,8 @@ type DetailLine struct {
 // weaknesses by identifier and the name MITRE's catalog gives each, the
 // attack patterns by identifier, and each configuration, exploit,
 // mitigation, workaround, and solution, one that was cut saying so and
-// where the whole text is.
+// where the whole text is, and one that names who states it led by a line
+// that says who and where it is read.
 func (found Vulnerability) DetailLines() []DetailLine {
 	d := found.Detail
 	if d == nil {
@@ -393,7 +407,7 @@ func (found Vulnerability) DetailLines() []DetailLine {
 			if note := cutNote(t.Cut, t.Address); note != "" {
 				line += " ... (" + note + ")"
 			}
-			out = append(out, line)
+			out = append(out, statedBy(t)+line)
 		}
 		return out
 	}

@@ -163,7 +163,8 @@ func TestKeptStatedRefuses(t *testing.T) {
 	}{
 		"a CVE it does not name": {`{"CVE-2026-1":{"text":"* a leak"}}`, `its details are said to state "CVE-2026-1", which it does not name`},
 		"no text":                {`{"CVE-2026-1234":{}}`, "holds no text"},
-		"an address":             {`{"CVE-2026-1234":{"text":"* a leak","address":"https://example.com/"}}`, "read at an address of its own"},
+		"an address":             {`{"CVE-2026-1234":{"text":"* a leak","address":"https://example.com/"}}`, "what its details state of CVE-2026-1234 is said to be read somewhere but its record's page"},
+		"who states it":          {`{"CVE-2026-1234":{"text":"* a leak","by":"Red Hat"}}`, `what its details state of CVE-2026-1234 is kept with who states it, "Red Hat", which no dataset keeps`},
 		"a tab":                  {`{"CVE-2026-1234":{"text":"* a\tleak"}}`, "what its details state of CVE-2026-1234 holds a control character"},
 		"too long":               {`{"CVE-2026-1234":{"text":"` + strings.Repeat("a", dataset.MaxProse+1) + `"}}`, "longer than 16384 bytes"},
 		"not laid out":           {`{"CVE-2026-1234":{"text":"  * a leak "}}`, "not laid out as prose is kept"},

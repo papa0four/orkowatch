@@ -134,6 +134,7 @@ func TestCheckOwnPage(t *testing.T) {
 		"a tab":              {vulnrecord.Text{Text: "a heap\toverflow"}, "a description holds a control character"},
 		"an address":         {vulnrecord.Text{Text: "a heap overflow", Address: "https://pages.example/1"}, "a description is said to be read somewhere but its record's page"},
 		"an address of none": {vulnrecord.Text{Address: "https://pages.example/1"}, "a description is said to be read somewhere but its record's page"},
+		"who states it":      {vulnrecord.Text{Text: "a heap overflow", By: "Red\x1b[2J Hat"}, `a description is kept with who states it, "Red?[2J Hat", which no dataset keeps`},
 	} {
 		err := CheckOwnPage("a description", c.kept)
 		if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
@@ -161,6 +162,7 @@ func TestCheckReadAt(t *testing.T) {
 		"at another page":      {vulnrecord.Text{Text: "a heap overflow", Address: "https://pages.example/2"}, `a description is said to be read at "https://pages.example/2", which is not its page`},
 		"at no page":           {vulnrecord.Text{Text: "a heap overflow"}, `a description is said to be read at "", which is not its page`},
 		"a page of no text":    {vulnrecord.Text{Address: first}, `a description holds no text and is said to be read at "https://pages.example/1"`},
+		"who states it":        {vulnrecord.Text{Text: "a heap overflow", By: "Red Hat", Address: first}, `a description is kept with who states it, "Red Hat", which no dataset keeps`},
 		"an address that acts": {vulnrecord.Text{Text: "a heap overflow", Address: "https://pages.example/\x1b[2J"}, `a description is said to be read at "https://pages.example/?[2J", which is not its page`},
 	} {
 		err := CheckReadAt("a description", c.kept, first, second)

@@ -431,12 +431,14 @@ func (r record) advisory() string {
 }
 
 // described refuses k unless its description is as description keeps one
-// for rel: text CheckAbridged does not refuse, read nowhere of its own or at
+// for rel: text CheckOwnPage does not refuse, read nowhere of its own or at
 // k's page; and unless what its details state is as stated keeps it for rel:
-// of a CVE k names, text CheckAbridged does not refuse, read nowhere of its
-// own, and none where rel's details are not kept.
+// of a CVE k names, text CheckOwnPage does not refuse, and none where rel's
+// details are not kept.
 func (k Record) described(rel release) error {
-	if err := dataset.CheckAbridged("its description", k.Description.Text, k.Description.Cut); err != nil {
+	own := k.Description
+	own.Address = ""
+	if err := dataset.CheckOwnPage("its description", own); err != nil {
 		return err
 	}
 	if at := k.Description.Address; at != "" && (k.Description.Text == "" || !rel.page(k.ID, at)) {
@@ -449,10 +451,10 @@ func (k Record) described(rel release) error {
 			return fmt.Errorf("it is kept with what its details state, which the records of %s are not kept with", rel.name)
 		case !slices.Contains(k.CVEs, cve):
 			return fmt.Errorf("its details are said to state %q, which it does not name", dataset.Printable(cve))
-		case text.Text == "" || text.Address != "":
-			return fmt.Errorf("what its details state of %s holds no text, or is said to be read at an address of its own", cve)
+		case text.Text == "":
+			return fmt.Errorf("what its details state of %s holds no text", cve)
 		}
-		if err := dataset.CheckAbridged("what its details state of "+cve, text.Text, text.Cut); err != nil {
+		if err := dataset.CheckOwnPage("what its details state of "+cve, text); err != nil {
 			return err
 		}
 	}

@@ -418,23 +418,29 @@ func CheckScores(kept []vulnrecord.Score) error {
 }
 
 // CheckOwnPage refuses a description a dataset kept, named as what, that
-// CheckAbridged refuses or that is said to be read at an address of its own.
-// A dataset whose records state what they state on their own page keeps no
-// such address, and judges each description it reads back by CheckOwnPage.
+// CheckAbridged refuses, that is said to be read at an address of its own,
+// or that names who states it, which a dataset sets as it reads a text and
+// never keeps. A dataset whose records state what they state on their own
+// page keeps no such address, and judges each description it reads back by
+// CheckOwnPage.
 func CheckOwnPage(what string, kept vulnrecord.Text) error {
-	if kept.Address != "" {
+	switch {
+	case kept.Address != "":
 		return fmt.Errorf("%s is said to be read somewhere but its record's page", what)
+	case kept.By != "":
+		return fmt.Errorf("%s is kept with who states it, %q, which no dataset keeps", what, Printable(kept.By))
 	}
 	return CheckAbridged(what, kept.Text, kept.Cut)
 }
 
 // CheckReadAt refuses a description a dataset kept, named as what, that
-// CheckAbridged refuses, or that is not said to be read at one of pages. A
+// CheckOwnPage refuses for more than its address, or that is not said to be
+// read at one of pages. A
 // dataset whose records are described on a page that is not their advisory
 // keeps that page's address, and judges each description it reads back by
 // CheckReadAt. One that holds nothing is read nowhere.
 func CheckReadAt(what string, kept vulnrecord.Text, pages ...string) error {
-	if err := CheckAbridged(what, kept.Text, kept.Cut); err != nil {
+	if err := CheckOwnPage(what, vulnrecord.Text{Text: kept.Text, Cut: kept.Cut, By: kept.By}); err != nil {
 		return err
 	}
 	switch {

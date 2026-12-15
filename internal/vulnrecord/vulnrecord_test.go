@@ -46,24 +46,27 @@ func TestDetailEmpty(t *testing.T) {
 }
 
 // Adding detail holds what both state together, what was held first, each
-// thing once, a text another states at another address as its own; adding
+// thing once, a text whose words are held, however their white space is
+// written, wherever it is read, and whoever states it, not again; adding
 // nothing to nothing holds no list; and what was added is not shared with
 // where it came from.
 func TestDetailAdd(t *testing.T) {
 	held := Detail{Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416"},
-		Configurations: []Text{{Text: "Only on 64-bit hosts."}}, Exploits: []Text{{Text: "Seen in attacks."}},
-		Mitigations: []Text{{Text: "Off by default.", Address: "https://a.example/1"}}}
+		Configurations: []Text{{Text: "Only on\n64-bit hosts."}}, Exploits: []Text{{Text: "Seen in attacks."}},
+		Mitigations: []Text{{Text: "Off by default.", By: "Red Hat", Address: "https://a.example/1"}}}
 	other := Detail{Files: []string{"a.c", "b.c"}, Components: []string{"Windows Kernel", "ntoskrnl"}, Routines: []string{"read"},
 		CWE: []string{"CWE-125", "CWE-416"}, CAPEC: []string{"CAPEC-1"},
-		Configurations: []Text{{Text: "Only with the proxy."}}, Exploits: []Text{{Text: "Seen in attacks."}, {Text: "Exploit code is public."}},
-		Mitigations: []Text{{Text: "Off by default.", Address: "https://a.example/1"}, {Text: "Off by default.", Address: "https://b.example/1"}},
-		Workarounds: []Text{{Text: "Stop it.", Cut: true}}, Solutions: []Text{{Text: "Update."}}}
+		Configurations: []Text{{Text: "Only on 64-bit hosts."}, {Text: "Only with the proxy."}}, Exploits: []Text{{Text: "Seen in attacks."}, {Text: "Exploit code is public."}},
+		Mitigations: []Text{{Text: "Off by default.", Address: "https://a.example/1"}, {Text: " Off  by\n\tdefault.\n", Address: "https://b.example/1"}, {Text: "Off by default", Cut: true}},
+		Workarounds: []Text{{Text: "Stop it.", Cut: true}, {Text: "Stop\nit.", By: "Red Hat"}}, Solutions: []Text{{Text: "Update."}}}
 	got := held
 	got.Add(other)
 	want := other
 	want.CWE = []string{"CWE-416", "CWE-125"}
-	want.Configurations = []Text{{Text: "Only on 64-bit hosts."}, {Text: "Only with the proxy."}}
+	want.Configurations = []Text{{Text: "Only on\n64-bit hosts."}, {Text: "Only with the proxy."}}
 	want.Exploits = []Text{{Text: "Seen in attacks."}, {Text: "Exploit code is public."}}
+	want.Mitigations = []Text{{Text: "Off by default.", By: "Red Hat", Address: "https://a.example/1"}, {Text: "Off by default", Cut: true}}
+	want.Workarounds = []Text{{Text: "Stop it.", Cut: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("added to %+v,\nwant   %+v", got, want)
 	}

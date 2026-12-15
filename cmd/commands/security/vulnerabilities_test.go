@@ -373,7 +373,8 @@ func TestVulnerabilitiesTabPredicted(t *testing.T) {
 // A record shows its vulnerability's detail after its prediction, each kind
 // under its own label and only where stated: names a line each, a weakness
 // with the catalog's name, mitigations, workarounds, and solutions set apart and labeled
-// by how many there are, a cut one saying so; and every record names the
+// by how many there are, a cut one saying so, and one that names who states
+// it under a line that says who and where it is read; and every record names the
 // datasets the detail is from, or why one was not read.
 func TestVulnerabilitiesTabDetailed(t *testing.T) {
 	v := matchedView()
@@ -382,7 +383,7 @@ func TestVulnerabilitiesTabDetailed(t *testing.T) {
 		Configurations: []vulnrecord.Text{{Text: "Only with heartbeats on."}}, Exploits: []vulnrecord.Text{{Text: "Exploit code is public."}, {Text: "Seen in attacks."}},
 		Mitigations: []vulnrecord.Text{{Text: "Heartbeats are off by default."}, {Text: "TLS 1.3 is not affected."}},
 		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat:\n  heartbeat = off"}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
-		Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}}
+		Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2.", By: "Red Hat, of Red Hat Enterprise Linux 9", Address: "https://access.example/CVE-2026-1"}}}
 	v.Detail = []dataset.Use{
 		{Provenance: dataset.Provenance{ID: "cve-list", Version: "cve_2026-11-21_0600Z", DataDate: "2026-11-21", State: dataset.StateCurrent, Attribution: "As the CVE Program asks."}},
 		{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"},
@@ -399,7 +400,7 @@ func TestVulnerabilitiesTabDetailed(t *testing.T) {
 		"exploits":        "Exploit code is public.\n\nSeen in attacks.",
 		"mitigations":     "Heartbeats are off by default.\n\nTLS 1.3 is not affected.",
 		"workarounds":     "Disable the heartbeat:\n  heartbeat = off\n\nOr filter it ... (cut; full text at https://records.example/1)",
-		"solution":        "Update to 3.0.2-2.",
+		"solution":        "stated by Red Hat, of Red Hat Enterprise Linux 9; read at https://access.example/CVE-2026-1\nUpdate to 3.0.2-2.",
 		"detail data":     "cve-list, cve_2026-11-21_0600Z, data of 2026-11-21, current\nAs the CVE Program asks.\nnot read: another is not held",
 	} {
 		if got := field(detailed, label); got != want {

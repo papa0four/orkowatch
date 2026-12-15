@@ -65,11 +65,15 @@ type (
 	// Text is what a source states of a vulnerability, or of the advisory
 	// that names it, as its dataset keeps it, whether it was cut to be
 	// kept, and where its record lists that it is read, empty where that
-	// is the record's advisory. Its keys are those a dataset keeps it
-	// with.
+	// is the record's advisory. By is who states it and of what, where a
+	// reader could take it for another's, as what Red Hat states of a
+	// release is shown on a host built from that release; a dataset sets
+	// it as it is read and keeps none. Its keys are those a dataset keeps
+	// it with.
 	Text struct {
 		Text    string `json:"text" yaml:"text"`
 		Cut     bool   `json:"cut,omitempty" yaml:"cut,omitempty"`
+		By      string `json:"by,omitempty" yaml:"by,omitempty"`
 		Address string `json:"address,omitempty" yaml:"address,omitempty"`
 	}
 
@@ -170,18 +174,21 @@ func (d Detail) Empty() bool {
 
 // Add adds to d what other states that d does not hold, after what d holds,
 // so what two sources state of one vulnerability is held together, each
-// thing once. It shares nothing with other.
+// thing once. A text is one d holds where d holds its words, however their
+// white space is written and wherever each is read, so a statement two
+// sources carry is shown once, as the first states it. It shares nothing
+// with other.
 func (d *Detail) Add(other Detail) {
 	d.Files = withNew(d.Files, other.Files)
 	d.Components = withNew(d.Components, other.Components)
 	d.Routines = withNew(d.Routines, other.Routines)
 	d.CWE = withNew(d.CWE, other.CWE)
 	d.CAPEC = withNew(d.CAPEC, other.CAPEC)
-	d.Configurations = withNew(d.Configurations, other.Configurations)
-	d.Exploits = withNew(d.Exploits, other.Exploits)
-	d.Mitigations = withNew(d.Mitigations, other.Mitigations)
-	d.Workarounds = withNew(d.Workarounds, other.Workarounds)
-	d.Solutions = withNew(d.Solutions, other.Solutions)
+	d.Configurations = withNewTexts(d.Configurations, other.Configurations)
+	d.Exploits = withNewTexts(d.Exploits, other.Exploits)
+	d.Mitigations = withNewTexts(d.Mitigations, other.Mitigations)
+	d.Workarounds = withNewTexts(d.Workarounds, other.Workarounds)
+	d.Solutions = withNewTexts(d.Solutions, other.Solutions)
 }
 
 // withNew is held and then each of more it does not hold, in a list of its
@@ -195,6 +202,26 @@ func withNew[T comparable](held, more []T) []T {
 	}
 	return out
 }
+
+// withNewTexts is held and then each of more whose words it does not hold,
+// in a list of its own.
+func withNewTexts(held, more []Text) []Text {
+	out := slices.Clone(held)
+	stated := make(map[string]bool, len(held)+len(more))
+	for _, t := range held {
+		stated[wordsOf(t.Text)] = true
+	}
+	for _, m := range more {
+		if words := wordsOf(m.Text); !stated[words] {
+			stated[words] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// wordsOf is the words of text a space apart.
+func wordsOf(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 // The types of a score that is a CVSS vector, as OSV names them. A v2.0
 // vector states no version of its own, so only its type says what it is.

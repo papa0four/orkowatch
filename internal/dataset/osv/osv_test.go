@@ -656,6 +656,7 @@ func TestCheckRefuses(t *testing.T) {
 		"a malformed CVE":               {[]string{head, strings.Replace(line, "CVE-2026-1234", "CVE-26-1", 1), tail}, "not a CVE"},
 		"CVEs out of order":             {[]string{head, strings.Replace(line, `["CVE-2026-1234"]`, `["CVE-2026-2","CVE-2026-1"]`, 1), tail}, "once each, in order"},
 		"no introduced event":           {[]string{head, strings.Replace(line, `{"introduced":"0"},`, "", 1), tail}, "no introduced event"},
+		"a description by someone":      {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"a heap overflow","by":"Red Hat"},"affected"`, 1), tail}, `its description is kept with who states it, "Red Hat", which no dataset keeps`},
 		"a description with a tab":      {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"a heap\toverflow"},"affected"`, 1), tail}, "its description holds a control character"},
 		"a description too long":        {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"`+strings.Repeat("a", dataset.MaxProse+1)+`"},"affected"`, 1), tail}, "its description is longer than 16384 bytes"},
 		"a description cut to nothing":  {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"","cut":true},"affected"`, 1), tail}, "said to be cut and holds no text"},

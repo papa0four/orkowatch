@@ -1084,7 +1084,7 @@ func TestRecordsDetail(t *testing.T) {
 	}, listData)
 	both := vulnrecord.Detail{Files: []string{"ntoskrnl.exe"}, Components: []string{"Windows Kernel"}, CWE: []string{"CWE-416", "CWE-125", "CWE-787"},
 		Mitigations: []vulnrecord.Text{{Text: "Off by default.", Address: page}},
-		Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: page}, {Text: "Stop the service.", Address: "https://records.example/1"}}}
+		Workarounds: []vulnrecord.Text{{Text: "Stop the service.", Address: page}}}
 	for _, m := range v.InOrder() {
 		switch d := m.Vulnerability.Detail; {
 		case m.Vulnerability.ID == "CVE-2026-1" && (d == nil || !reflect.DeepEqual(*d, both)):
@@ -1111,9 +1111,9 @@ func TestRecordsDetail(t *testing.T) {
 func TestDetailIsWritten(t *testing.T) {
 	v := exploitedView()
 	v.MarkDetailed(details{"CVE-2026-1": {Files: []string{"ssl/t1_lib.c"}, CWE: []string{"CWE-125"},
-		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat:\n  heartbeat = off", Address: "https://records.example/CVE-2026-1"}}}}, listData)
-	const keys = `"detail":{"files":["ssl/t1_lib.c"],"cwe":["CWE-125"],"workarounds":[{"text":"Disable the heartbeat:\n  heartbeat = off","address":"https://records.example/CVE-2026-1"}]}`
-	const yamlKeys = "detail:\n    files:\n        - ssl/t1_lib.c\n    cwe:\n        - CWE-125\n    workarounds:\n        - text: |-\n            Disable the heartbeat:\n              heartbeat = off\n          address: https://records.example/CVE-2026-1\n"
+		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat:\n  heartbeat = off", By: "Red Hat", Address: "https://records.example/CVE-2026-1"}}}}, listData)
+	const keys = `"detail":{"files":["ssl/t1_lib.c"],"cwe":["CWE-125"],"workarounds":[{"text":"Disable the heartbeat:\n  heartbeat = off","by":"Red Hat","address":"https://records.example/CVE-2026-1"}]}`
+	const yamlKeys = "detail:\n    files:\n        - ssl/t1_lib.c\n    cwe:\n        - CWE-125\n    workarounds:\n        - text: |-\n            Disable the heartbeat:\n              heartbeat = off\n          by: Red Hat\n          address: https://records.example/CVE-2026-1\n"
 	detailed, plain := v.Packages[1].Vulnerabilities[0], v.Packages[1].Vulnerabilities[1]
 	if data, err := json.Marshal(detailed); err != nil || !strings.Contains(string(data), keys) {
 		t.Errorf("JSON %s, %v, want %s", data, err, keys)
@@ -1390,7 +1390,8 @@ func TestWriteTextPredicted(t *testing.T) {
 // detail under its line after what its records state of it: the names of a
 // kind on one line, a weakness with the name the catalog gives it and one it
 // does not hold by its identifier, each mitigation, workaround, and solution on a line of
-// its own, and a cut text saying so and where it is read whole. A
+// its own, a cut text saying so and where it is read whole, and a text that
+// names who states it under a line that says who and where it is read. A
 // vulnerability with no detail has no such line.
 func TestWriteTextDetailed(t *testing.T) {
 	v := exploitedView()
@@ -1398,10 +1399,10 @@ func TestWriteTextDetailed(t *testing.T) {
 	v.MarkDetailed(details{
 		"CVE-2026-1": {Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
 			CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
-			Configurations: []vulnrecord.Text{{Text: "Only with heartbeats on."}}, Exploits: []vulnrecord.Text{{Text: "Exploit code is public."}},
+			Configurations: []vulnrecord.Text{{Text: "Only with heartbeats on."}}, Exploits: []vulnrecord.Text{{Text: "Exploit code is public.", By: "Red Hat"}},
 			Mitigations: []vulnrecord.Text{{Text: "Heartbeats are off by default."}, {Text: "TLS 1.3 is not affected."}},
 			Workarounds: []vulnrecord.Text{{Text: "1. Disable the heartbeat:\n\n    heartbeat = off\n2. Restart.", Address: "https://records.example/1"},
-				{Text: "Or filter it\nat the edge", Cut: true, Address: "https://records.example/1"}},
+				{Text: "Or filter it\nat the edge", Cut: true, By: "Red Hat, of Red Hat Enterprise Linux 9", Address: "https://records.example/1"}},
 			Solutions: []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}},
 		"CVE-2026-10": {Solutions: []vulnrecord.Text{{Text: "Update bash", Cut: true}}},
 	}, listData)
@@ -1421,14 +1422,16 @@ func TestWriteTextDetailed(t *testing.T) {
 			"      weaknesses: CWE-125 Out-of-bounds Read; CWE-264\n" +
 			"      attack patterns: CAPEC-540\n" +
 			"      configuration: Only with heartbeats on.\n" +
-			"      exploit: Exploit code is public.\n" +
+			"      exploit: stated by Red Hat\n" +
+			"        Exploit code is public.\n" +
 			"      mitigation: Heartbeats are off by default.\n" +
 			"      mitigation: TLS 1.3 is not affected.\n" +
 			"      workaround: 1. Disable the heartbeat:\n" +
 			"\n" +
 			"            heartbeat = off\n" +
 			"        2. Restart.\n" +
-			"      workaround: Or filter it\n" +
+			"      workaround: stated by Red Hat, of Red Hat Enterprise Linux 9; read at https://records.example/1\n" +
+			"        Or filter it\n" +
 			"        at the edge ... (cut; full text at https://records.example/1)\n" +
 			"      solution: Update to 3.0.2-2.\n",
 		"bash 5.1, fixed in 5.2\n      solution: Update bash ... (cut)\n",
