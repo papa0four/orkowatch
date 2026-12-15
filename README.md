@@ -438,9 +438,9 @@ that publisher's own statement and never the catalog's,
 them) where the scores file scores them, and `detail` (`files`, `components`,
 `routines`, `cwe`, `capec`, and `configurations`, `exploits`, `mitigations`, `workarounds`,
 and `solutions`, each with its `text`, which holds its line breaks, `cut` where the text
-was cut to be kept, and the `address` it is read
+was cut to be kept, `by` where a dataset names who states it and of what, and the `address` it is read
 whole at, each key only where something is stated) where its own records or a dataset read for
-detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, beside `not_matched`, `counts` (with
+detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, a text two of them state in the same words as the first read states it, beside `not_matched`, `counts` (with
 `known_exploited`, the catalog's count, `stated_exploited`, the count of those a publisher states are
 exploited, where there are any, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
