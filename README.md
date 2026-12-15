@@ -1260,7 +1260,8 @@ failed, as `rests_on` in JSON and YAML and under "Rests on" in the text report a
 the browser. Each entry has a `kind`:
 
 - `package`: the package that installs a program the check judged, with the package
-  manager that names it (`manager`) and the program asked about (`file`).
+  manager that names it (`manager`) and the program asked about (`file`). A program
+  under a snap's mount is that snap's, its manager `snap`, the revision in its path.
 - `program`: a program the check judged that no package installs, by its path.
 - `component`: a part of the system no package of its own provides, such as the
   Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its

@@ -540,6 +540,55 @@ func TestEveryMountedRevisionIsListed(t *testing.T) {
 	}
 }
 
+// A file under a revision's mount is that revision's, and one that is not,
+// as a file under a mount whose name only begins as the revision's does, the
+// mount itself, and a file of no snap, is left for the other managers.
+func TestSnapOwners(t *testing.T) {
+	disabled := SoftwareEntry{Name: "core22", Manager: ManagerSnap, Revision: "3129", Disabled: true, Path: "/snap/core22/3129"}
+	inUse := SoftwareEntry{Name: "core22", Manager: ManagerSnap, Revision: "3177", Path: "/snap/core22/3177"}
+	files := []string{"/snap/core22/3177/usr/bin/sudo", "/usr/bin/sudo", "/snap/core22/3129/usr/bin/sudo", "/snap/core22/31770/usr/bin/sudo", "/snap/core22/3177"}
+	owners, rest := snapOwners([]SoftwareEntry{disabled, inUse}, files)
+	if want := []string{"/usr/bin/sudo", "/snap/core22/31770/usr/bin/sudo", "/snap/core22/3177"}; !slices.Equal(rest, want) {
+		t.Errorf("left for the other managers are %v, want %v", rest, want)
+	}
+	if len(owners) != 2 || !slices.EqualFunc(owners[files[0]], []SoftwareEntry{inUse}, SoftwareEntry.Equal) ||
+		!slices.EqualFunc(owners[files[2]], []SoftwareEntry{disabled}, SoftwareEntry.Equal) {
+		t.Errorf("the owners are %+v, want the revision in use for %s and the disabled one for %s", owners, files[0], files[2])
+	}
+	if owners, rest := snapOwners(nil, files); len(owners) != 0 || !slices.Equal(rest, files) {
+		t.Errorf("with no snaps, %d files have an owner and %v are left, want every file left", len(owners), rest)
+	}
+}
+
+// On a host with snaps, a snap's own statement of itself is that revision's,
+// asked for under its mount or by the link to the revision in use, and a
+// file of dpkg's still has its owner beside it.
+func TestOwnersOfASnapsFileOnThisHost(t *testing.T) {
+	entries := snapsHere(t)
+	at := slices.IndexFunc(entries, func(e SoftwareEntry) bool { return !e.Disabled })
+	if at < 0 {
+		t.Skip("no snap of this host is in use")
+	}
+	snap := entries[at]
+	asked := []string{filepath.Join(snap.Path, "meta", "snap.yaml"), filepath.Join(filepath.Dir(snap.Path), "current", "meta", "snap.yaml")}
+	dpkg, err := hostcmd.Find("dpkg-query")
+	if err == nil {
+		asked = append(asked, dpkg)
+	}
+	owners, err := Owners(context.Background(), asked...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range asked[:2] {
+		if !slices.EqualFunc(owners[path], []SoftwareEntry{snap}, SoftwareEntry.Equal) {
+			t.Errorf("%s is installed by %+v, want %+v", path, owners[path], snap)
+		}
+	}
+	if dpkg != "" && !slices.ContainsFunc(owners[dpkg], func(e SoftwareEntry) bool { return e.Name == "dpkg" }) {
+		t.Errorf("%s is installed by %+v, want dpkg among them", dpkg, owners[dpkg])
+	}
+}
+
 // Entries are listed by manager, name, architecture, version, and revision,
 // so two revisions of a snap that are of one version are in one order
 // whichever is read first.

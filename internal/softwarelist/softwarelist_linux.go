@@ -339,9 +339,14 @@ func isOwner(owner, e SoftwareEntry) bool {
 var dpkgLiteral = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)
 
 // platformOwners asks every package manager the host has which packages
-// install each of files.
+// install each of files. A file under a snap's mount is that revision's,
+// which no other manager knows, so the others are not asked about it.
 func platformOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
-	owners := make(map[string][]SoftwareEntry)
+	snaps, _, err := readSnaps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owners, files := snapOwners(snaps, files)
 	for _, manager := range []func(context.Context, []string) (map[string][]SoftwareEntry, error){dpkgOwners, rpmOwners, apkOwners, pacmanOwners} {
 		found, err := manager(ctx, files)
 		if err != nil {
@@ -352,6 +357,23 @@ func platformOwners(ctx context.Context, files []string) (map[string][]SoftwareE
 		}
 	}
 	return owners, nil
+}
+
+// snapOwners is, for each of files that lies under the mount of one of
+// snaps, that revision, and the files that lie under none.
+func snapOwners(snaps []SoftwareEntry, files []string) (owners map[string][]SoftwareEntry, rest []string) {
+	owners = make(map[string][]SoftwareEntry)
+	for _, file := range files {
+		at := slices.IndexFunc(snaps, func(snap SoftwareEntry) bool {
+			return strings.HasPrefix(file, snap.Path+string(filepath.Separator))
+		})
+		if at < 0 {
+			rest = append(rest, file)
+			continue
+		}
+		owners[file] = []SoftwareEntry{snaps[at]}
+	}
+	return owners, rest
 }
 
 // owned asks a manager's program which packages install the files args
