@@ -140,6 +140,7 @@ users.regular_user_admin_privileges:
     - id: "T1548.003"
       basis:
         - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 5.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     sudo, asked as root, answers that a non-system account may run a shell
     as root on this host, on the account's own password or on none. The
@@ -164,6 +165,11 @@ users.regular_user_admin_privileges:
   references:
     - source: NIST
       id: "AC-6"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "5.4"
+      verified: "2026-12-15"
 
 users.sudo_nopasswd:
   title: "Sudoers entry permits privilege escalation without password"
@@ -784,6 +790,7 @@ firewall.no_active_manager:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     None of pf, ipfw and ipfilter is filtering. FreeBSD ships all three,
     loads none, and sets pf_enable, firewall_enable and ipfilter_enable to
@@ -819,3 +826,8 @@ firewall.no_active_manager:
       id: "SC-7"
     - source: NIST
       id: "CM-6"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"

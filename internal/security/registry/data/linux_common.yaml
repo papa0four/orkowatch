@@ -275,6 +275,7 @@ firewall.no_active_manager:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     None of the recognized firewall managers (iptables, ufw or firewalld)
     is active on this system. The host has no detected host-based
@@ -295,6 +296,11 @@ firewall.no_active_manager:
       benchmark: "CIS Distribution Independent Linux Benchmark"
       version: "v2.0.0"
       id: "3.5"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -325,6 +331,7 @@ firewall.ufw_inactive:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     Uncomplicated Firewall (UFW) is installed and reports its status as
     inactive, so no host-based packet filtering is enforced on any network
@@ -346,6 +353,11 @@ firewall.ufw_inactive:
       benchmark: "CIS Distribution Independent Linux Benchmark"
       version: "v2.0.0"
       id: "3.5"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -376,6 +388,7 @@ firewall.firewalld_not_running:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The firewalld daemon is installed but is not running, so the zone
     policy it manages is not being enforced. No host-based packet
@@ -397,6 +410,11 @@ firewall.firewalld_not_running:
       benchmark: "CIS Distribution Independent Linux Benchmark"
       version: "v2.0.0"
       id: "3.5"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -427,6 +445,7 @@ firewall.iptables_default_accept:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The iptables INPUT chain has a default policy of ACCEPT and holds no
     rules, so every packet arriving at the host is permitted. A secure
@@ -448,6 +467,11 @@ firewall.iptables_default_accept:
       benchmark: "CIS Distribution Independent Linux Benchmark"
       version: "v2.0.0"
       id: "3.5"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -545,6 +569,7 @@ users.root_account_unlocked:
     - id: "T1078.003"
       basis:
         - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.7 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
     - id: "T1110.001"
       basis:
         - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
@@ -567,6 +592,11 @@ users.root_account_unlocked:
       benchmark: "CIS Distribution Independent Linux Benchmark"
       version: "v2.0.0"
       id: "5.4.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.7"
+      verified: "2026-12-15"
     - source: NIST
       id: "AC-6"
 
@@ -614,6 +644,7 @@ users.ldap_cert_unchecked:
       basis:
         - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "NIST SC-23 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 3.10 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The OpenLDAP client library's configuration names a server with URI or
     HOST and sets TLS_REQCERT to never or allow. ldap.conf(5): never, "The
@@ -637,6 +668,11 @@ users.ldap_cert_unchecked:
       id: "SC-8"
     - source: NIST
       id: "SC-23"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "3.10"
+      verified: "2026-12-15"
 
 users.nslcd_configured:
   title: "nslcd configuration or wiring is present"
@@ -687,6 +723,7 @@ users.nslcd_lookups_unencrypted:
     - id: "T1040"
       basis:
         - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 3.10 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The name service switch sends account lookups to nslcd, and
     /etc/nslcd.conf names an ldap:// server off the host, or has nslcd find
@@ -710,6 +747,11 @@ users.nslcd_lookups_unencrypted:
       id: "SC-8"
     - source: NIST
       id: "SC-8(1)"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "3.10"
+      verified: "2026-12-15"
 
 users.nslcd_logins_unencrypted:
   title: "nslcd sends login passwords over an unencrypted LDAP connection"
@@ -726,6 +768,7 @@ users.nslcd_logins_unencrypted:
     - id: "T1040"
       basis:
         - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 3.10 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     A PAM rule names pam_ldap.so, which asks nslcd to authenticate the user,
     and /etc/nslcd.conf names an ldap:// server off the host, or has nslcd
@@ -749,6 +792,11 @@ users.nslcd_logins_unencrypted:
       id: "SC-8"
     - source: NIST
       id: "SC-8(1)"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "3.10"
+      verified: "2026-12-15"
 
 users.nslcd_cert_unchecked:
   title: "nslcd does not check the certificate of its LDAP server"
@@ -765,6 +813,7 @@ users.nslcd_cert_unchecked:
       basis:
         - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "NIST SC-23 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 3.10 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The host is wired to nslcd, /etc/nslcd.conf has it use TLS, by an
     ldaps:// server or an ssl line of on or start_tls, and the tls_reqcert in
@@ -790,6 +839,11 @@ users.nslcd_cert_unchecked:
       id: "SC-8"
     - source: NIST
       id: "SC-23"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "3.10"
+      verified: "2026-12-15"
 
 users.nslcd_password_readable:
   title: "nslcd.conf holds a password and can be read by accounts other than root"
@@ -907,9 +961,11 @@ users.krb5_weak_enctypes:
     - id: "T1040"
       basis:
         - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 3.10 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
     - id: "T1557"
       basis:
         - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 3.10 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The Kerberos configuration sets allow_weak_crypto to true and an
     encryption type list in force names a type kdc.conf(5) marks weak:
@@ -933,6 +989,11 @@ users.krb5_weak_enctypes:
       id: "SC-13"
     - source: NIST
       id: "SC-8"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "3.10"
+      verified: "2026-12-15"
 
 users.krb5_deprecated_enctypes:
   title: "Kerberos client uses a deprecated encryption type"
@@ -948,6 +1009,7 @@ users.krb5_deprecated_enctypes:
     - id: "T1040"
       basis:
         - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 3.10 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     An encryption type list in force for the Kerberos client contains
     des3-cbc-sha1 or arcfour-hmac, which kdc.conf(5) marks deprecated:
@@ -974,6 +1036,11 @@ users.krb5_deprecated_enctypes:
       id: "SC-13"
     - source: NIST
       id: "SC-8"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "3.10"
+      verified: "2026-12-15"
 
 users.sssd_configured:
   title: "SSSD configuration or wiring is present"
@@ -1099,6 +1166,7 @@ users.sssd_ldap_id_unencrypted:
     - id: "T1040"
       basis:
         - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 3.10 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     A domain SSSD serves takes its identities from an LDAP server off the
     host, named with an ldap:// URI, while ldap_id_use_start_tls is false. A
@@ -1123,6 +1191,11 @@ users.sssd_ldap_id_unencrypted:
       id: "SC-8"
     - source: NIST
       id: "SC-8(1)"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "3.10"
+      verified: "2026-12-15"
 
 users.sssd_ldap_cert_unchecked:
   title: "SSSD does not check the certificate of its LDAP server"
@@ -1139,6 +1212,7 @@ users.sssd_ldap_cert_unchecked:
       basis:
         - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "NIST SC-23 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 3.10 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     A domain SSSD serves sets ldap_tls_reqcert to never or allow. sssd-ldap(5):
     "never = The client will not request or check any server certificate" and
@@ -1161,6 +1235,11 @@ users.sssd_ldap_cert_unchecked:
       id: "SC-8"
     - source: NIST
       id: "SC-23"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "3.10"
+      verified: "2026-12-15"
 
 users.sssd_credentials_cached:
   title: "SSSD caches password hashes on the host"
@@ -1246,6 +1325,7 @@ users.regular_user_admin_privileges:
     - id: "T1548.003"
       basis:
         - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 5.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     sudo, asked as root, answers that a non-system account may run a shell
     as root on this host, on the account's own password or on none. The
@@ -1274,6 +1354,11 @@ users.regular_user_admin_privileges:
       benchmark: "CIS Distribution Independent Linux Benchmark"
       version: "v2.0.0"
       id: "5.4.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "5.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "AC-6"
 

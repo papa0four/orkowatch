@@ -42,6 +42,7 @@ firewall.firewalld_not_running:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     firewalld is the default firewall management tool on RHEL-family systems.
     The service is installed but not in a running state, meaning no
@@ -63,6 +64,11 @@ firewall.firewalld_not_running:
       benchmark: "CIS Red Hat Enterprise Linux 9 Benchmark"
       version: "v1.0.0"
       id: "3.5.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -82,6 +88,7 @@ firewall.firewalld_not_installed:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     Neither firewalld nor any other recognized firewall manager (iptables,
     nftables) was detected on this RHEL-family system. The host has no
@@ -100,6 +107,11 @@ firewall.firewalld_not_installed:
       benchmark: "CIS Red Hat Enterprise Linux 9 Benchmark"
       version: "v1.0.0"
       id: "3.5.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -121,6 +133,7 @@ firewall.firewalld_default_zone_public:
     - id: "T1133"
       basis:
         - "NIST SC-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The firewalld default zone is set to public, which is the least
     restrictive predefined zone and permits ssh and dhcpv6-client
@@ -142,6 +155,11 @@ firewall.firewalld_default_zone_public:
       benchmark: "CIS Red Hat Enterprise Linux 9 Benchmark"
       version: "v1.0.0"
       id: "3.5.1.4"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
 

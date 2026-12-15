@@ -33,7 +33,9 @@ func allDefinitions() map[string]FindingDefinition {
 	return out
 }
 
-// No reference a report can carry is one that was not verified.
+// No reference a report can carry is one that was not verified. No CIS
+// Benchmark recommendation has been, so the CIS references shown are CIS
+// Controls safeguards alone.
 func TestUnverifiedReferencesAreWithheld(t *testing.T) {
 	var withheld, shown int
 	for label, d := range allDefinitions() {
@@ -48,8 +50,8 @@ func TestUnverifiedReferencesAreWithheld(t *testing.T) {
 			}
 		}
 		for _, ref := range d.ToReferences() {
-			if ref.Type == RefTypeCIS {
-				t.Errorf("%s: a CIS reference is reported while none is verified: %s", label, ref.Title)
+			if ref.Type == RefTypeCIS && !strings.HasPrefix(ref.Title, cisControls+" ") {
+				t.Errorf("%s: a CIS Benchmark reference is reported while none is verified: %s", label, ref.Title)
 			}
 		}
 	}
@@ -255,11 +257,17 @@ func TestMappedTechniquesReachFindings(t *testing.T) {
 
 var (
 	nistBasis = regexp.MustCompile(`^NIST ([A-Z]{2}-\d+)(\(\d+\))? (?:maps to |enhances ([A-Z]{2}-\d+), which maps to )`)
+	cisBasis  = regexp.MustCompile(`^CIS Safeguard (\d+\.\d+) maps to `)
 	cweBasis  = regexp.MustCompile(`^(CWE-\d+) relates to CAPEC-`)
 )
 
+// cisControls is the name a reference gives CIS Controls, whose safeguards a
+// basis may rest on; a CIS Benchmark's recommendations are not safeguards.
+const cisControls = "CIS Controls"
+
 // checkBasis reports what is wrong with one line of a link's basis: it must name
-// a NIST control the definition cites, or the weakness its cwe field names.
+// a NIST control or a CIS Controls safeguard the definition cites, or the
+// weakness its cwe field names.
 // The mapping holds controls and no enhancement, so a basis that names an
 // enhancement says which control it enhances, and that control is the one
 // that maps.
@@ -273,12 +281,16 @@ func checkBasis(d FindingDefinition, cited map[string]bool, basis string) string
 		if (named[2] == "") != (named[3] == "") || (named[3] != "" && named[3] != named[1]) {
 			return "names an enhancement and the control it enhances that are not one control's: " + basis
 		}
+	case cisBasis.MatchString(basis):
+		if id := cisBasis.FindStringSubmatch(basis)[1]; !cited[cisControls+" "+id] {
+			return "rests on CIS Safeguard " + id + ", which the definition does not cite"
+		}
 	case cweBasis.MatchString(basis):
 		if id := cweBasis.FindStringSubmatch(basis)[1]; id != string(d.CWE) {
 			return "rests on " + id + ", but the definition's weakness is " + string(d.CWE)
 		}
 	default:
-		return "names neither a cited NIST control nor the weakness: " + basis
+		return "names no cited NIST control or CIS safeguard, nor the weakness: " + basis
 	}
 	return ""
 }
@@ -289,8 +301,11 @@ func TestAttackLinksStateTheirBasis(t *testing.T) {
 	for label, d := range allDefinitions() {
 		cited := map[string]bool{}
 		for _, spec := range d.References {
-			if spec.Source == RefTypeNIST {
+			switch {
+			case spec.Source == RefTypeNIST:
 				cited[spec.ID] = true
+			case spec.Source == RefTypeCIS && spec.Benchmark == cisControls:
+				cited[cisControls+" "+spec.ID] = true
 			}
 		}
 		for _, link := range d.AttackTechniques {
@@ -303,6 +318,32 @@ func TestAttackLinksStateTheirBasis(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A basis that names a CIS safeguard rests on one the definition cites under
+// CIS Controls, and the safeguard is shown among the finding's references.
+func TestSafeguardBasisRestsOnACitedSafeguard(t *testing.T) {
+	const basis = "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+	if problem := checkBasis(FindingDefinition{}, map[string]bool{cisControls + " 4.4": true}, basis); problem != "" {
+		t.Errorf("a cited safeguard: %s", problem)
+	}
+	if problem := checkBasis(FindingDefinition{}, map[string]bool{cisControls + " 4.5": true, "4.4": true}, basis); !strings.Contains(problem, "does not cite") {
+		t.Errorf("a safeguard that is not cited: %q", problem)
+	}
+	d, ok := Lookup(OSContext{Platform: PlatformWindows}, "firewall.profile_inactive")
+	if !ok {
+		t.Fatal("no definition")
+	}
+	var titles []string
+	for _, ref := range d.ToReferences() {
+		titles = append(titles, ref.Title)
+	}
+	if !slices.Contains(titles, "CIS Controls v8.1 4.4") {
+		t.Errorf("references of an inactive firewall profile: %v", titles)
+	}
+	if techs := d.Finding().Techniques; len(techs) != 1 || !slices.Contains(techs[0].Basis, basis) {
+		t.Errorf("techniques of an inactive firewall profile: %+v", techs)
 	}
 }
 

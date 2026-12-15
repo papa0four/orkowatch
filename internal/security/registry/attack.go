@@ -18,9 +18,10 @@ import (
 
 type (
 	// AttackLink ties a definition to an ATT&CK technique and says what in
-	// MITRE's published data supports the tie: a NIST control the finding cites
-	// that the Center for Threat-Informed Defense maps to the technique, or the
-	// finding's weakness through a CAPEC pattern that CAPEC maps to it. A link
+	// MITRE's published data supports the tie: a NIST control or a CIS Controls
+	// safeguard the finding cites that the Center for Threat-Informed Defense
+	// maps to the technique, or the finding's weakness through a CAPEC pattern
+	// that CAPEC maps to it. A link
 	// with no basis does not load, so no association is shown without the
 	// reason for it.
 	AttackLink struct {

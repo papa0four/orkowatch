@@ -219,6 +219,7 @@ firewall.profile_inactive:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     One or more Windows Firewall profiles (Domain, Private, or Public) are
     not active. A disabled firewall profile removes the host-based packet
@@ -239,6 +240,11 @@ firewall.profile_inactive:
       benchmark: "CIS Windows 11 Benchmark"
       version: "v3.0.0"
       id: "9.1.1, §9.2.1, §9.3.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -268,6 +274,7 @@ firewall.all_profiles_disabled:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     Windows Defender Firewall is disabled across all profiles — Domain,
     Private, and Public. The host has no active host-based packet filtering
@@ -288,6 +295,11 @@ firewall.all_profiles_disabled:
       benchmark: "CIS Windows 11 Benchmark"
       version: "v3.0.0"
       id: "9.1.1, §9.2.1, §9.3.1"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -353,6 +365,7 @@ users.password_min_length_zero:
       basis:
         - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-49, which CAPEC 3.9 maps to this technique"
+        - "CIS Safeguard 5.2 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The local password policy has a minimum password length of zero, so
     Windows accepts a password of any length, including an empty one, when
@@ -367,6 +380,11 @@ users.password_min_length_zero:
   references:
     - source: NIST
       id: "IA-5"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "5.2"
+      verified: "2026-12-15"
 
 users.lockout_threshold_disabled:
   title: "Account lockout is disabled"
@@ -410,6 +428,7 @@ users.administrator_account_active:
     - id: "T1078.003"
       basis:
         - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.7 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     One or more user accounts are members of the local Administrators group.
     Administrator-level accounts have unrestricted access to the local
@@ -430,6 +449,11 @@ users.administrator_account_active:
       benchmark: "CIS Windows 11 Benchmark"
       version: "v3.0.0"
       id: "2.2"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.7"
+      verified: "2026-12-15"
     - source: NIST
       id: "AC-6"
 
