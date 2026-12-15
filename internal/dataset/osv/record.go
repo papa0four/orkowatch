@@ -28,7 +28,8 @@ var boundOf = map[string]vulnrecord.Kind{
 }
 
 // matching is r as the matcher reads it, each event of its ranges the bound
-// it names, each package named as the unit rel's records judge where they
+// it names, what its details state of a CVE given beside what it states of
+// itself as what it states of that CVE, each package named as the unit rel's records judge where they
 // judge one, and each package's ecosystem what rel says it is: a product of
 // the release or not, and the terms its fixes are published under, with the
 // word it is marked with named with who marked it. A kept record's ranges
@@ -37,6 +38,12 @@ var boundOf = map[string]vulnrecord.Kind{
 func (r Record) matching(rel release) vulnrecord.Record {
 	m := vulnrecord.Record{ID: r.ID, Vulnerabilities: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating,
 		Description: r.Description}
+	for cve, text := range r.Stated {
+		if m.Described == nil {
+			m.Described = map[string][]vulnrecord.Text{}
+		}
+		m.Described[cve] = []vulnrecord.Text{r.Description, text}
+	}
 	for _, s := range r.Severity {
 		m.Scores = append(m.Scores, vulnrecord.Score{Type: s.Type, Score: s.Score})
 	}
@@ -116,18 +123,20 @@ type reference struct {
 // Record is a record as owatch keeps it: its identifier, the CVEs it names,
 // when it was published and last modified, its advisory's address, the
 // rating its title opens with where it has one, what it states of itself
-// where it states anything, its scores, and the packages of the release it
-// affects with their ranges.
+// where it states anything, what its details state of each CVE it names
+// where its release's are kept, its scores, and the packages of the release
+// it affects with their ranges.
 type Record struct {
-	ID          string          `json:"id"`
-	CVEs        []string        `json:"cves"`
-	Published   string          `json:"published,omitempty"`
-	Modified    string          `json:"modified"`
-	Advisory    string          `json:"advisory,omitempty"`
-	Rating      string          `json:"rating,omitempty"`
-	Description vulnrecord.Text `json:"description,omitzero"`
-	Severity    []Severity      `json:"severity,omitempty"`
-	Affected    []Affected      `json:"affected"`
+	ID          string                     `json:"id"`
+	CVEs        []string                   `json:"cves"`
+	Published   string                     `json:"published,omitempty"`
+	Modified    string                     `json:"modified"`
+	Advisory    string                     `json:"advisory,omitempty"`
+	Rating      string                     `json:"rating,omitempty"`
+	Description vulnrecord.Text            `json:"description,omitzero"`
+	Stated      map[string]vulnrecord.Text `json:"stated,omitempty"`
+	Severity    []Severity                 `json:"severity,omitempty"`
+	Affected    []Affected                 `json:"affected"`
 }
 
 // Affected is a package of the release a kept record affects, the ranges of
@@ -149,8 +158,8 @@ type Affected struct {
 // of rel. Every ecosystem r names is noted in seen, up to a bound. A score
 // with no type, or no score, is left out: it cannot be shown as its source's,
 // and one Ubuntu record of 2026-11-24 carried one beside a CVSS score. A
-// description that cannot be kept is left out and counted in left. What is
-// kept is held to the form valid judges.
+// text that cannot be kept is left out, and r counted in left once however
+// many of its texts are. What is kept is held to the form valid judges.
 func (r record) keptFor(rel release, seen map[string]bool, left *dataset.Undescribed) (*Record, error) {
 	if rel.leaves != "" && strings.HasPrefix(r.ID, rel.leaves) {
 		return nil, nil
@@ -159,8 +168,13 @@ func (r record) keptFor(rel release, seen map[string]bool, left *dataset.Undescr
 	if err != nil || len(affected) == 0 {
 		return nil, err
 	}
+	var lost dataset.Undescribed
 	k := Record{ID: r.ID, CVEs: r.cves(), Published: r.Published, Modified: r.Modified, Advisory: r.advisory(), Rating: r.rating(),
-		Description: r.description(rel, left), Affected: affected}
+		Description: r.description(rel, &lost), Affected: affected}
+	k.Stated = r.stated(rel, k, &lost)
+	if lost > 0 {
+		*left++
+	}
 	for _, s := range r.Severity {
 		if s.Type != "" && s.Score != "" {
 			k.Severity = append(k.Severity, s)
@@ -374,6 +388,29 @@ func (r record) description(rel release, left *dataset.Undescribed) vulnrecord.T
 	return kept
 }
 
+// stated is what r's details state of each CVE k, what is kept of r, names,
+// as rel's distribution has them kept, beside the title k is described by:
+// a record with no title is described by its details already, and a text
+// that says what its description does is not kept twice. One that cannot be
+// kept is left out and counted in left.
+func (r record) stated(rel release, k Record, left *dataset.Undescribed) map[string]vulnrecord.Text {
+	if rel.details == nil || strings.TrimSpace(r.Summary) == "" {
+		return nil
+	}
+	var stated map[string]vulnrecord.Text
+	for cve, of := range rel.details(r.Details, k.CVEs) {
+		text, cut := left.Keep(of)
+		if text == "" || text == k.Description.Text {
+			continue
+		}
+		if stated == nil {
+			stated = map[string]vulnrecord.Text{}
+		}
+		stated[cve] = vulnrecord.Text{Text: text, Cut: cut}
+	}
+	return stated
+}
+
 // advisory is the address of the first advisory r lists at an HTTPS address
 // of a host, which a report may state: a record may list one at another
 // address before it, as the Linux kernel's records list Xen's. A record that
@@ -395,13 +432,29 @@ func (r record) advisory() string {
 
 // described refuses k unless its description is as description keeps one
 // for rel: text CheckAbridged does not refuse, read nowhere of its own or at
-// k's page.
+// k's page; and unless what its details state is as stated keeps it for rel:
+// of a CVE k names, text CheckAbridged does not refuse, read nowhere of its
+// own, and none where rel's details are not kept.
 func (k Record) described(rel release) error {
 	if err := dataset.CheckAbridged("its description", k.Description.Text, k.Description.Cut); err != nil {
 		return err
 	}
 	if at := k.Description.Address; at != "" && (k.Description.Text == "" || !rel.page(k.ID, at)) {
 		return fmt.Errorf("its description is said to be read at %q, which is not its page", dataset.Printable(at))
+	}
+	for _, cve := range slices.Sorted(maps.Keys(k.Stated)) {
+		text := k.Stated[cve]
+		switch {
+		case rel.details == nil:
+			return fmt.Errorf("it is kept with what its details state, which the records of %s are not kept with", rel.name)
+		case !slices.Contains(k.CVEs, cve):
+			return fmt.Errorf("its details are said to state %q, which it does not name", dataset.Printable(cve))
+		case text.Text == "" || text.Address != "":
+			return fmt.Errorf("what its details state of %s holds no text, or is said to be read at an address of its own", cve)
+		}
+		if err := dataset.CheckAbridged("what its details state of "+cve, text.Text, text.Cut); err != nil {
+			return err
+		}
 	}
 	return nil
 }

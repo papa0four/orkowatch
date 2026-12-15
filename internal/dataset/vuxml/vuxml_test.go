@@ -125,7 +125,10 @@ func TestRecordsOfTheExcerpt(t *testing.T) {
 	psgi := got["a22c60b3-e987-11f1-97dc-40b034429ecf"]
 	if !slices.Equal(psgi.Vulnerabilities, []string{"CVE-2026-120637", "CVE-2026-120638", "CVE-2026-120639", "CVE-2026-120647"}) ||
 		psgi.Advisory != "https://vuxml.FreeBSD.org/freebsd/a22c60b3-e987-11f1-97dc-40b034429ecf.html" ||
-		psgi.Description != (vulnrecord.Text{Text: "p5-CGI-PSGI -- multiple vulnerabilities"}) || psgi.Described != nil ||
+		psgi.Description != (vulnrecord.Text{Text: "p5-CGI-PSGI -- multiple vulnerabilities\n\nCGI-PSGI project reports:\nMultiple vulnerabilities:\n" +
+			"- Never read the process's @ARGV as request parameters (CVE-2026-120637 on CGI.pm < 5.02, and envs with no REQUEST_METHOD)\n" +
+			"- header and redirect values are no longer HTML unescaped, which allowed header injection via (CVE-2026-120639) and open redirects via /&#47evil.example/ (CVE-2026-120638)\n" +
+			"- quotes and backslashes in the -attachment filename are escaped (CVE-2026-120647)"}) || psgi.Described != nil ||
 		!reflect.DeepEqual(ranges(psgi, "p5-CGI-PSGI"), [][]vulnrecord.Bound{{from("0"), before("0.16")}}) ||
 		psgi.Affected[0].Ecosystem != "FreeBSD ports" {
 		t.Errorf("an upper bound alone: %+v", psgi)
@@ -463,20 +466,22 @@ func TestEntriesReferToTheirAdvisories(t *testing.T) {
 	}
 }
 
-// An entry is described by its topic, each run of white space one space, and
-// one longer than a kept text may be is cut at a word. A topic holding a
-// character a terminal would act on costs its entry its description, never
-// the document its entries, and the data's note counts it; a cancelled
-// entry, which is not given, is not counted, nor is an entry with no topic,
-// which states none. Every entry of the excerpt is described, whole, with
-// no address of its own.
-func TestEntriesAreDescribedByTheirTopics(t *testing.T) {
+// An entry is described by its topic, each run of white space one space,
+// and, a line apart, the text of its description's body, its markup read as
+// prose, alone where the entry has no topic; a description longer than a
+// kept text may be is cut at a word. A topic or a body holding a character
+// a terminal would act on costs its entry its description, never the
+// document its entries, and the data's note counts it; a cancelled entry,
+// which is not given, is not counted, nor is an entry with neither, which
+// states none. Every entry of the excerpt is described, whole, by more than
+// its topic, with no address of its own.
+func TestEntriesAreDescribed(t *testing.T) {
 	recs, err := records(t, recorded(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for vid, r := range recs {
-		if r.Description.Text == "" || r.Description.Cut || r.Description.Address != "" {
+		if !strings.Contains(r.Description.Text, "\n\n") || r.Description.Cut || r.Description.Address != "" {
 			t.Errorf("%s is described %+v", vid, r.Description)
 		}
 	}
@@ -490,6 +495,10 @@ func TestEntriesAreDescribedByTheirTopics(t *testing.T) {
 		entry("a4e4a74c-0000-4000-8000-000000000002", "<topic>"+long+"</topic>"),
 		entry("a4e4a74c-0000-4000-8000-000000000003", "<topic>curl -- \u009b2J</topic>"),
 		entry("a4e4a74c-0000-4000-8000-000000000004", ""),
+		entry("a4e4a74c-0000-4000-8000-000000000006", "<topic>curl -- heap overflow</topic><description><body xmlns=\"http://www.w3.org/1999/xhtml\">\n\t<p>The curl project\n\t  reports:</p>\n"+
+			"\t<blockquote cite=\"https://curl.se/docs/\"><p>A crafted &lt;URL&gt; overflows the heap.</p><ul><li>See <a href=\"https://curl.se/docs/CVE-2026-1234.html\">the advisory</a></li></ul></blockquote></body></description>"),
+		entry("a4e4a74c-0000-4000-8000-000000000007", "<description><body xmlns=\"http://www.w3.org/1999/xhtml\"><p>A heap overflow.</p></body></description>"),
+		entry("a4e4a74c-0000-4000-8000-000000000008", "<topic>curl -- heap overflow</topic><description><body xmlns=\"http://www.w3.org/1999/xhtml\"><p>A heap \u009b2J overflow.</p></body></description>"),
 		`<vuln vid="a4e4a74c-0000-4000-8000-000000000005"><topic>curl -- \u009b2J</topic><cancelled/></vuln>`)
 	got := map[string]vulnrecord.Text{}
 	facts, err := read(strings.NewReader(doc), maxExpanded, func(r vulnrecord.Record) error {
@@ -504,11 +513,14 @@ func TestEntriesAreDescribedByTheirTopics(t *testing.T) {
 		"a4e4a74c-0000-4000-8000-000000000002": {Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxProse+1)/len(word)), " "), Cut: true},
 		"a4e4a74c-0000-4000-8000-000000000003": {},
 		"a4e4a74c-0000-4000-8000-000000000004": {},
+		"a4e4a74c-0000-4000-8000-000000000006": {Text: "curl -- heap overflow\n\nThe curl project reports:\nA crafted <URL> overflows the heap.\n- See the advisory (https://curl.se/docs/CVE-2026-1234.html)"},
+		"a4e4a74c-0000-4000-8000-000000000007": {Text: "A heap overflow."},
+		"a4e4a74c-0000-4000-8000-000000000008": {},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("entries are described %+v, want %+v", got, want)
 	}
-	if facts.Note != dataset.Undescribed(1).Note() {
+	if facts.Note != dataset.Undescribed(2).Note() {
 		t.Errorf("the note is %q", facts.Note)
 	}
 }
