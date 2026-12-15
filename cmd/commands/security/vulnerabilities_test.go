@@ -421,6 +421,15 @@ func TestVulnerabilitiesTabDetailed(t *testing.T) {
 	if at := slices.Index(labels, "mitigations"); at != slices.Index(labels, "attack patterns")+3 || at != slices.Index(labels, "exploits")+1 || at != slices.Index(labels, "workarounds")-1 {
 		t.Errorf("the mitigation is not after the attack patterns, the configuration, and the exploits, and before the workarounds: %q", labels)
 	}
+	var folding []string
+	for _, f := range detailed.Fields {
+		if f.Folds {
+			folding = append(folding, f.Label)
+		}
+	}
+	if want := []string{"configuration", "exploits", "mitigations", "workarounds", "solution"}; !slices.Equal(folding, want) {
+		t.Errorf("the fields that fold are %q, want the prose of the detail, %q", folding, want)
+	}
 	if field(detailed, "workaround") != "" || field(detailed, "solutions") != "" || field(plain, "detail data") == "" {
 		t.Errorf("the labels do not follow how many are stated, or a record does not name the detail's data: %q", labels)
 	}
@@ -706,8 +715,8 @@ func TestDescriptionField(t *testing.T) {
 		switch {
 		case text == "" && at >= 0:
 			t.Errorf("%s has a description field with nothing stated of it", r.Title)
-		case text != "" && (at < 0 || at+1 >= len(r.Fields) || r.Fields[at+1].Label != "records"):
-			t.Errorf("%s does not show its description above its records: %+v", r.Title, r.Fields)
+		case text != "" && (at < 0 || at+1 >= len(r.Fields) || r.Fields[at+1].Label != "records" || !r.Fields[at].Folds):
+			t.Errorf("%s does not show its description above its records, as a text that folds: %+v", r.Title, r.Fields)
 		}
 	}
 	if seen != len(want) {
