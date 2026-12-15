@@ -395,10 +395,25 @@ read, why, and what to run, and no vulnerability is shown with a score.
 A matched CVE whose own record in the CVE list (`cve-list`) states any carries its
 detail: the files, components, and routines the record names, the weaknesses it is
 classed by, each with the name MITRE's CWE catalog gives it, the attack patterns
-(CAPEC) by identifier, and its workarounds and solutions, one that was cut to be kept
+(CAPEC) by identifier, the configurations it states the software is vulnerable in,
+what it states of exploits, and its workarounds and solutions, each with the line
+breaks its source wrote it with, and one that was cut to be kept, past 16,384 bytes,
 saying so and where the whole text is read. Only the detail of the CVEs matched on the
 host is kept. With the list not held, or not usable, the section says detail was not
 read, why, and what to run.
+
+On a host of Red Hat Enterprise Linux, AlmaLinux, or Rocky Linux, a matched CVE also
+carries what Red Hat's VEX files (`redhat-vex`) state of a mitigation for it, where
+Red Hat states one for the host's major release of Red Hat Enterprise Linux, or the one
+an AlmaLinux or Rocky Linux host is built from. It is listed as a workaround, which is
+what Red Hat files each as, under a line that names it as Red Hat's statement of that
+release and gives Red Hat's page of the CVE, as `stated by Red Hat, of Red Hat Enterprise
+Linux 9; read at https://access.redhat.com/security/cve/CVE-2021-43267`. owatch does not
+vouch for a statement: it is Red Hat's, some say in their own words that no mitigation
+exists, and some carry guidance Red Hat adds with its own disclaimer. The sentence Red Hat
+sets before thousands of CVEs to say it gives no mitigation is left out, here and in the
+CVE list's workarounds, and a statement that says nothing more is not shown. Where the CVE
+list holds the same statement in the same words, it is shown once, as Red Hat's.
 
 The text report gives the counts, the EPSS scores file read and its attribution or
 why it was not read, each dataset read for detail and its attribution or why it was
@@ -434,10 +449,11 @@ security advisories, where it refers to any),
 that publisher's own statement and never the catalog's,
 `exploit_prediction` (`score`, `percentile`, each from 0 to 1 as the file writes
 them) where the scores file scores them, and `detail` (`files`, `components`,
-`routines`, `cwe`, `capec`, and `mitigations`, `workarounds`, and `solutions`, each with its
-`text`, `cut` where the text was cut to be kept, and the `address` it is read
+`routines`, `cwe`, `capec`, and `configurations`, `exploits`, `mitigations`, `workarounds`,
+and `solutions`, each with its `text`, which holds its line breaks, `cut` where the text
+was cut to be kept, `by` where a dataset names who states it and of what, and the `address` it is read
 whole at, each key only where something is stated) where its own records or a dataset read for
-detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, beside `not_matched`, `counts` (with
+detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, a text two of them state in the same words as the first read states it, beside `not_matched`, `counts` (with
 `known_exploited`, the catalog's count, `stated_exploited`, the count of those a publisher states are
 exploited, where there are any, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
@@ -504,7 +520,8 @@ owatch all --skip-checks firewall,users,permissions
 
 Before `owatch osinfo`, `owatch software`, `owatch audit`, and `owatch all` collect
 anything, they check the datasets they would read: the dataset of the host's system,
-and then the KEV catalog, the EPSS scores, and the CVE list, for the osinfo module on a system whose
+and then the KEV catalog, the EPSS scores, Red Hat's statements of mitigations on a host
+they are shown on, and the CVE list, for the osinfo module on a system whose
 kernel, build, or release is matched and for the software module on a
 distribution it matches, and the KEV catalog for the audit. `owatch software` on
 Windows and macOS reads none and asks nothing. Each is judged from
@@ -657,7 +674,7 @@ full report under `t` are plain text, for the tools that read them.
 | `esc` | In the list, clear a kept search, or with none kept go back to the left pane, to the filter last applied; in the detail pane, go back to the list |
 | `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
 | `a` | On Findings, switch the `show` filter between the rules that need attention (findings, rules that could not be evaluated, and rules that list CVEs in what they rest on) and every evaluated rule; on Software, switch between every package and the affected ones |
-| `x` | On Findings, show all of a finding's evidence when only the first 500 lines are shown, and the first 500 again |
+| `x` | Show all of what the selected record shows in part, and the part again: a finding's evidence when only the first 500 lines are shown, and, on Vulnerabilities, a description, configuration, exploit statement, mitigation, workaround, or solution of more than 6 lines, which is shown by its first 6. A text that holds what a search is kept for is shown whole |
 | `r` | On `owatch osinfo`, `owatch software`, `owatch audit`, or `owatch all` whose system or packages were matched against a dataset, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. Under `owatch audit` no check is run again: each condition stands as the run found it and lists again the vulnerabilities in what it rests on. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release; a saved report of `owatch audit` holds no inventory to match again, so `r` is not offered on it, and a saved report of `owatch all` holds one |
 | `t` | Show the complete plain report; `t` or `esc` returns |
 | `esc` | Return from the detail pane to the list |
@@ -863,6 +880,7 @@ gives for it:
 | `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | CC-BY 4.0 |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
+| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux hosts | CC BY 4.0 |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
 OSV publishes each distribution's data in one file holding every release, which

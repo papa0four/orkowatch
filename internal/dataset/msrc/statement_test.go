@@ -29,8 +29,8 @@ func at(text string) vulnrecord.Text { return vulnrecord.Text{Text: text, Addres
 // what cannot be kept is counted and costs the record nothing else.
 func TestStatementOf(t *testing.T) {
 	const word = "word "
-	long := strings.Repeat(word, dataset.MaxText/len(word)+2)
-	cut := vulnrecord.Text{Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxText+1)/len(word)), " "), Cut: true, Address: statedPage}
+	long := strings.Repeat(word, dataset.MaxProse/len(word)+2)
+	cut := vulnrecord.Text{Text: strings.TrimSuffix(strings.Repeat(word, (dataset.MaxProse+1)/len(word)), " "), Cut: true, Address: statedPage}
 	for name, tt := range map[string]struct {
 		stated titled
 		want   statement
@@ -66,8 +66,8 @@ func TestStatementOf(t *testing.T) {
 		"mitigations and workarounds apart": {titled{Articles: []noted{
 			{articleMitigation, "<p>The service is <b>off</b> by default.</p><p>It listens on no port.</p>"}, {articleWorkaround, "<ul><li>Stop the service</li><li>Block port 445</li></ul>"},
 			{articleMitigation, "A second mitigation"}, {articleMitigation, "A  second mitigation"}}},
-			statement{Detail: vulnrecord.Detail{Mitigations: []vulnrecord.Text{at("The service is off by default. It listens on no port."), at("A second mitigation")},
-				Workarounds: []vulnrecord.Text{at("Stop the service Block port 445")}}}, left{}},
+			statement{Detail: vulnrecord.Detail{Mitigations: []vulnrecord.Text{at("The service is off by default.\nIt listens on no port."), at("A second mitigation")},
+				Workarounds: []vulnrecord.Text{at("- Stop the service\n- Block port 445")}}}, left{}},
 		"a mitigation that reads as the title": {titled{Title: "A title", Articles: []noted{{articleMitigation, "A title"}, {articleWorkaround, "A title"}}},
 			statement{Description: at("A title"), Detail: vulnrecord.Detail{Mitigations: []vulnrecord.Text{at("A title")}, Workarounds: []vulnrecord.Text{at("A title")}}}, left{}},
 		"an article of another type": {titled{Articles: []noted{{"FAQ", "A question"}, {"RevisionNote", "A note"}, {"VulnerabilityDescription", "A text"}, {"mitigation", "Another case"}, {"", "No type"}}}, statement{}, left{}},
@@ -250,12 +250,12 @@ func TestWSLRecordsStateWhatTheGuideStates(t *testing.T) {
 // Keep keeps it, in either dataset.
 func TestRecordsRefuseStatements(t *testing.T) {
 	const (
-		head  = `{"format":2,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
+		head  = `{"format":3,"release":"10.0.26300 x64 client","product":"Windows 11","records":1,"left_ids":0,"left_builds":0}`
 		page  = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1301"
 		other = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1302"
 		title = `"description":{"text":"A title","address":"` + page + `"}`
 	)
-	asWSL := strings.NewReplacer(`"format":2`, `"format":3`, `"release":"10.0.26300 x64 client","product":"Windows 11"`, `"release":"Windows Subsystem for Linux"`, `"left_builds"`, `"left_fixes"`)
+	asWSL := strings.NewReplacer(`"format":3`, `"format":4`, `"release":"10.0.26300 x64 client","product":"Windows 11"`, `"release":"Windows Subsystem for Linux"`, `"left_builds"`, `"left_fixes"`)
 	read := func(s string) string { return `{"text":"` + s + `","address":"` + page + `"}` }
 	checks := map[string]func(head, stated string) error{
 		"the guide": func(head, stated string) error {
@@ -290,6 +290,8 @@ func TestRecordsRefuseStatements(t *testing.T) {
 			"a routine":                        {head, title + `,"detail":{"routines":["NtOpenFile"]}`, "detail of a kind the guide states none of"},
 			"an attack pattern":                {head, title + `,"detail":{"capec":["CAPEC-100"]}`, "detail of a kind the guide states none of"},
 			"a solution":                       {head, title + `,"detail":{"solutions":[` + read("Update.") + `]}`, "detail of a kind the guide states none of"},
+			"a configuration":                  {head, title + `,"detail":{"configurations":[` + read("Only with the proxy.") + `]}`, "detail of a kind the guide states none of"},
+			"an exploit":                       {head, title + `,"detail":{"exploits":[` + read("Seen in attacks.") + `]}`, "detail of a kind the guide states none of"},
 			"a weakness with its name":         {head, title + `,"detail":{"cwe":["CWE-416: Use After Free"]}`, "is not one Keep keeps"},
 			"a weakness twice":                 {head, title + `,"detail":{"cwe":["CWE-416","CWE-416"]}`, "is kept twice"},
 			"a mitigation of another's page":   {head, title + `,"detail":{"mitigations":[{"text":"Off by default.","address":"` + other + `"}]}`, "its mitigation is said to be read at"},

@@ -58,7 +58,7 @@ const (
 	// trackedFormat is the version of the kept bugs this owatch writes and
 	// reads, which their header states. Bugs kept before a header stated
 	// one, without their summaries, are refused until they are refreshed.
-	trackedFormat = 1
+	trackedFormat = 2
 
 	// allReleases is what a tracking bug filed on rawhide names in its
 	// summary when it applies to every current release.

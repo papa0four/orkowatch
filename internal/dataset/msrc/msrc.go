@@ -63,7 +63,7 @@ const (
 
 	// keptFormat is the form of what is kept, written in its header. Data
 	// kept in another is refused until it is refreshed.
-	keptFormat = 2
+	keptFormat = 3
 
 	// maxListing bounds the listing and each answer read on the way to it,
 	// one row and the count: about 2 KiB on 2026-11-28.

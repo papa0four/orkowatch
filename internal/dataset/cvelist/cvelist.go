@@ -25,7 +25,7 @@ const (
 	id = "cve-list"
 
 	// keptFormat is the form the list is kept in.
-	keptFormat = 1
+	keptFormat = 3
 
 	// maxKept is the most what is kept may hold, and maxExpanded the most
 	// it may expand to. In late 2026 the 256,061 CVEs kept held 3.6 MB and
@@ -97,21 +97,25 @@ type (
 
 	// kept is a CVE as owatch keeps it: what its record states, and what
 	// it adds to the counts that the rest of it does not show, how many
-	// entries of its lists and how many of its texts could not be kept.
+	// entries of its lists and how many of its texts could not be kept,
+	// and how many of its workarounds state only that Red Hat gives no
+	// mitigation.
 	kept struct {
 		ID string `json:"id"`
 		vulnrecord.Detail
-		LeftEntries int `json:"left_entries,omitempty"`
-		LeftTexts   int `json:"left_texts,omitempty"`
+		LeftEntries  int `json:"left_entries,omitempty"`
+		LeftTexts    int `json:"left_texts,omitempty"`
+		NoMitigation int `json:"no_mitigation,omitempty"`
 	}
 
 	// counts closes what is kept: how many CVEs are kept, and how many
-	// entries and texts of theirs were left out. Each is the count of the
-	// lines before it.
+	// entries, texts, and statements of no mitigation of theirs were left
+	// out. Each is the count of the lines before it.
 	counts struct {
-		Records     int `json:"records"`
-		LeftEntries int `json:"left_entries"`
-		LeftTexts   int `json:"left_texts"`
+		Records      int `json:"records"`
+		LeftEntries  int `json:"left_entries"`
+		LeftTexts    int `json:"left_texts"`
+		NoMitigation int `json:"no_mitigation"`
 	}
 
 	// closing is the last line of what is kept: its counts, and, in a copy
@@ -177,6 +181,7 @@ func (List) Read(data io.Reader, wanted func(cve string) bool) (Index, dataset.F
 	facts, err := scan(data, func(header) error { return nil }, func(k kept) error {
 		if wanted != nil && wanted(k.ID) {
 			page := recordPage(k.ID)
+			k.Configurations, k.Exploits = readAt(k.Configurations, page), readAt(k.Exploits, page)
 			k.Workarounds, k.Solutions = readAt(k.Workarounds, page), readAt(k.Solutions, page)
 			x.details[k.ID] = k.Detail
 		}
@@ -268,10 +273,12 @@ func (k kept) valid() error {
 		return errors.New("it is not a CVE identifier")
 	case k.Empty():
 		return errors.New("it states nothing")
-	case k.LeftEntries < 0 || k.LeftTexts < 0:
-		return fmt.Errorf("it counts %d entries and %d texts left out", k.LeftEntries, k.LeftTexts)
+	case min(k.LeftEntries, k.LeftTexts, k.NoMitigation) < 0:
+		return fmt.Errorf("it counts %d entries and %d texts left out, and %d statements of no mitigation", k.LeftEntries, k.LeftTexts, k.NoMitigation)
 	case len(k.Mitigations) > 0:
 		return errors.New("it states a mitigation, which a record of the list states none of")
+	case slices.ContainsFunc(k.Workarounds, func(w vulnrecord.Text) bool { _, opens := dataset.NoMitigation(w.Text); return opens }):
+		return errors.New("a workaround of it opens by stating that Red Hat gives no mitigation, which Keep leaves out")
 	}
 	return dataset.CheckDetail(k.Detail)
 }
@@ -281,6 +288,7 @@ func (n *counts) add(k kept) {
 	n.Records++
 	n.LeftEntries += k.LeftEntries
 	n.LeftTexts += k.LeftTexts
+	n.NoMitigation += k.NoMitigation
 }
 
 // check refuses counts that are not those of read, the lines before them,
@@ -297,7 +305,7 @@ func (n counts) check(read counts) error {
 
 // stated is n as a refusal states it.
 func (n counts) stated() string {
-	return fmt.Sprintf("%d CVEs with %d entries and %d texts left out", n.Records, n.LeftEntries, n.LeftTexts)
+	return fmt.Sprintf("%d CVEs with %d entries and %d texts left out, and %d statements of no mitigation", n.Records, n.LeftEntries, n.LeftTexts, n.NoMitigation)
 }
 
 // note is what the data's facts say of what is kept, did what keeping it
@@ -316,7 +324,10 @@ func (n counts) note(head header, did *tally) string {
 		note += fmt.Sprintf("; %d files, components, routines, weaknesses, and attack patterns left out, each text that cannot be kept or no identifier of its kind", n.LeftEntries)
 	}
 	if n.LeftTexts > 0 {
-		note += fmt.Sprintf("; %d workarounds and solutions left out, each holding a character a terminal would act on", n.LeftTexts)
+		note += fmt.Sprintf("; %d configurations, exploit statements, workarounds, and solutions left out, each holding a character a terminal would act on", n.LeftTexts)
+	}
+	if n.NoMitigation > 0 {
+		note += fmt.Sprintf("; %d workarounds of the CVEs kept left out, each stating only that Red Hat gives no mitigation", n.NoMitigation)
 	}
 	return note
 }
@@ -336,7 +347,7 @@ func readLine(raw []byte) (readOf, error) {
 	l.unread = dataset.DecodeLine(raw, &l.line)
 	switch {
 	case l.unread != nil:
-	case l.End != nil && (l.ID != "" || !l.Empty() || l.LeftEntries != 0 || l.LeftTexts != 0), l.Refresh != nil && l.End == nil:
+	case l.End != nil && (l.ID != "" || !l.Empty() || l.LeftEntries != 0 || l.LeftTexts != 0 || l.NoMitigation != 0), l.Refresh != nil && l.End == nil:
 		l.unread = errors.New("it is more than one kind of line")
 	case l.End == nil:
 		l.invalid = l.valid()

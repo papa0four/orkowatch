@@ -681,3 +681,102 @@ func TestStepReaches(t *testing.T) {
 		}
 	}
 }
+
+// textOf is count lines of prose, each its number, as one value.
+func textOf(count int) string {
+	lines := make([]string, count)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("Step %d of the workaround", i+1)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// A text that folds and is drawn on more lines than the preview shows its
+// first lines over how many more it holds and what x shows; asked for whole
+// it shows them all and says so under its label; and it is the record's
+// fold. One of no more lines than the preview, one that does not fold, and
+// one a kept search finds something in, are drawn whole with no notice, the
+// first two with no fold. A text is counted by the lines it wraps to.
+func TestTextFolds(t *testing.T) {
+	record := func(f SummaryLine) Record { return Record{Title: "CVE-2026-1234", Fields: []SummaryLine{f}} }
+	draw := func(f SummaryLine, width int, fold folding) (string, folded) {
+		lines, _, at := recordLines(record(f), width, fold)
+		for i, line := range lines {
+			lines[i] = strings.TrimRight(plain(line), " ")
+		}
+		return strings.Join(lines, "\n"), at
+	}
+	long := SummaryLine{Label: "workaround", Value: textOf(textPreview + 13), Folds: true}
+
+	content, at := draw(long, 80, folding{})
+	if !strings.Contains(content, fmt.Sprintf("Step %d of the workaround\n+13 lines; press x to show all", textPreview)) || strings.Contains(content, fmt.Sprintf("Step %d ", textPreview+1)) ||
+		at.top != 2 || at.label != "workaround" {
+		t.Errorf("folded: fold %+v, drawn\n%s", at, content)
+	}
+	content, at = draw(long, 80, folding{whole: true})
+	if !strings.Contains(content, fmt.Sprintf("workaround\nshowing all %d lines; press x to show the first %d\nStep 1 ", textPreview+13, textPreview)) ||
+		!strings.Contains(content, fmt.Sprintf("Step %d ", textPreview+13)) || at.top != 2 {
+		t.Errorf("whole: fold %+v, drawn\n%s", at, content)
+	}
+	content, at = draw(long, 80, folding{needle: "step 12 of"})
+	if strings.Contains(content, "press x") || !strings.Contains(content, fmt.Sprintf("Step %d ", textPreview+13)) || at.top != 2 {
+		t.Errorf("searched for what it holds: fold %+v, drawn\n%s", at, content)
+	}
+	if content, _ = draw(long, 80, folding{needle: "nowhere"}); !strings.Contains(content, "+13 lines; press x to show all") {
+		t.Errorf("searched for what it does not hold:\n%s", content)
+	}
+
+	for name, f := range map[string]SummaryLine{
+		"as many lines as the preview": {Label: "workaround", Value: textOf(textPreview), Folds: true},
+		"a text that does not fold":    {Label: "records", Value: textOf(textPreview + 13)},
+	} {
+		if content, at := draw(f, 80, folding{}); strings.Contains(content, "press x") || !strings.HasSuffix(strings.TrimSpace(content), "of the workaround") || at.top >= 0 {
+			t.Errorf("%s: fold %+v, drawn\n%s", name, at, content)
+		}
+	}
+
+	wrapped := SummaryLine{Label: "description", Value: strings.Repeat("a long sentence of the description. ", 40), Folds: true}
+	if content, at := draw(wrapped, 60, folding{}); !strings.Contains(content, " lines; press x to show all") || at.top != 2 {
+		t.Errorf("one line that wraps past the preview: fold %+v, drawn\n%s", at, content)
+	}
+}
+
+// x shows a record's long text whole and folds it again, with the footer
+// saying which it does, and a search kept for what the text holds shows it
+// whole.
+func TestTextFoldInTheBrowser(t *testing.T) {
+	r := sidebarReport(0)
+	r.Tabs[0] = findingsOf(
+		ruleRecord("permissions", "permissions.world_writable_file", "high", "a finding", SummaryLine{Label: "workaround", Value: textOf(textPreview + 13), Folds: true}),
+		ruleRecord("ssh", "ssh.other", "low", "another"),
+	)
+	last := fmt.Sprintf("Step %d of", textPreview+13)
+	b := sized(newBrowser(r), 240, 40)
+	drawn := func(b browser) string { return plain(strings.Join(b.activePane().drawn, "\n")) }
+	if content, footer := drawn(b), plain(b.helpView()); !strings.Contains(content, "+13 lines; press x to show all") || strings.Contains(content, last) || !strings.Contains(footer, "(x) all workaround") {
+		t.Fatalf("before x: footer %q, drawn\n%s", footer, content)
+	}
+	b = press(b, "x")
+	if content, footer := drawn(b), plain(b.helpView()); !strings.Contains(content, last) || !strings.Contains(footer, "(x) less workaround") {
+		t.Errorf("after x: footer %q, drawn\n%s", footer, content)
+	}
+	b = press(b, "x")
+	if content := drawn(b); strings.Contains(content, last) {
+		t.Errorf("after a second x:\n%s", content)
+	}
+	b.query = "Step 19 OF"
+	b.refilter()
+	b.showSelected()
+	if content := drawn(b); !strings.Contains(content, last) || strings.Contains(content, "press x") {
+		t.Errorf("searched for what the text holds:\n%s", content)
+	}
+}
+
+// The help of the fold key states the previews the browser folds at.
+func TestFoldHelpStatesThePreviews(t *testing.T) {
+	for _, want := range []string{foldKey + " shows all", fmt.Sprintf("first %d lines", linesPreview), fmt.Sprintf("past its first %d.", textPreview)} {
+		if !strings.Contains(FoldHelp, want) {
+			t.Errorf("the help lacks %q: %s", want, FoldHelp)
+		}
+	}
+}

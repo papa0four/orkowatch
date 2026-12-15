@@ -187,9 +187,9 @@ func TestKeepsNVDsCVEs(t *testing.T) {
 	}
 	const pkg, published, modified = "Windows Subsystem for Linux", "2026-10-13T19:21:15Z", "2026-10-29T15:03:57Z"
 	want := []given{
-		{"CVE-2026-0001", pkg, guidePage + "CVE-2026-0001", published, modified, "2.5.10", "A flaw of CVE-2026-0001 in WSL.", "https://nvd.nist.gov/vuln/detail/CVE-2026-0001"},
+		{"CVE-2026-0001", pkg, guidePage + "CVE-2026-0001", published, modified, "2.5.10", "A flaw of CVE-2026-0001\n in WSL.", "https://nvd.nist.gov/vuln/detail/CVE-2026-0001"},
 		{"CVE-2026-0002", pkg, guidePage + "CVE-2026-0002", published, modified, "2.7.10", "", ""},
-		{"CVE-2026-0005", pkg, guidePage + "CVE-2026-0005", published, modified, "3.0.1", "A flaw of CVE-2026-0005 in WSL.", "https://nvd.nist.gov/vuln/detail/CVE-2026-0005"},
+		{"CVE-2026-0005", pkg, guidePage + "CVE-2026-0005", published, modified, "3.0.1", "A flaw of CVE-2026-0005\n in WSL.", "https://nvd.nist.gov/vuln/detail/CVE-2026-0005"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the records are %+v, want %+v", got, want)

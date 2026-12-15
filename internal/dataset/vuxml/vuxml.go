@@ -85,12 +85,16 @@ type (
 	// Document is VuXML as a dataset.
 	Document struct{}
 
-	// entry is one vuln element: its identifier, its topic, which is its
-	// description, whether it was cancelled, the packages it affects, the
-	// CVEs and FreeBSD security advisories it names, and its dates.
+	// entry is one vuln element: its identifier, its topic and what it
+	// states of itself as the markup that is written in, which together are
+	// its description, whether it was cancelled, the packages it affects,
+	// the CVEs and FreeBSD security advisories it names, and its dates.
 	entry struct {
-		VID        string     `xml:"vid,attr"`
-		Topic      string     `xml:"topic"`
+		VID    string `xml:"vid,attr"`
+		Topic  string `xml:"topic"`
+		Stated struct {
+			Markup string `xml:",innerxml"`
+		} `xml:"description"`
 		Cancelled  *struct{}  `xml:"cancelled"`
 		Packages   []packages `xml:"affects>package"`
 		CVEs       []string   `xml:"references>cvename"`
@@ -321,8 +325,11 @@ func (r *reader) finish() (dataset.Facts, error) {
 // record is the entry as matching reads it, and the newest date it gives,
 // or nil for a cancelled entry, which affects nothing. A name in its
 // references that is not a CVE, such as the CAN- names of 2005, is left out;
-// an entry naming no CVE is matched by its identifier. A topic that cannot
-// be kept is counted in left.
+// an entry naming no CVE is matched by its identifier. It is described by
+// its topic and, a line apart, the text of what it states of itself, as its
+// project or advisory reports it. Where the two cannot be kept together it
+// is described by its topic alone, and an entry any of whose text cannot be
+// kept is counted in left, once.
 func (e entry) record(left *dataset.Undescribed) (*vulnrecord.Record, time.Time, error) {
 	if !vidPattern.MatchString(e.VID) {
 		return nil, time.Time{}, errors.New("its identifier is not a UUID")
@@ -338,7 +345,13 @@ func (e entry) record(left *dataset.Undescribed) (*vulnrecord.Record, time.Time,
 		return nil, time.Time{}, errors.New("it names no package")
 	}
 	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html"}
-	r.Description.Text, r.Description.Cut = left.Keep(e.Topic)
+	var lost dataset.Undescribed
+	if r.Description.Text, r.Description.Cut = lost.Keep(e.Topic + "\n\n" + dataset.ProseOf(e.Stated.Markup)); r.Description.Text == "" {
+		r.Description.Text, r.Description.Cut = lost.Keep(e.Topic)
+	}
+	if lost > 0 {
+		*left++
+	}
 	for _, sa := range e.Advisories {
 		if err := dataset.CheckText("its security advisory", sa); err != nil {
 			return nil, time.Time{}, err

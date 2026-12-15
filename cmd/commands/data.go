@@ -107,6 +107,11 @@ which one asks about first, of which owatch keeps the files, components, and
 routines each record names, its CWE and CAPEC identifiers, and its workarounds
 and solutions, and which it then keeps current from the zip of what changed
 since midnight UTC, while the copy held is of a release made the same day,
+on Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux what Red Hat's VEX
+files state of a mitigation for each CVE (redhat-vex), an archive of 473 MB,
+which one asks about first and which is fetched only when Red Hat has
+published a newer one than the copy held is of, of which owatch keeps each
+statement for the releases of Red Hat Enterprise Linux it names,
 endoflife.date's record of the releases of the host's
 product, with the dates each release's support ends (lifecycle), which status
 shows the host's release named in, the distribution's own record of its

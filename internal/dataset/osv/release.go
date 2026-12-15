@@ -5,7 +5,6 @@ package osv
 import (
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -32,6 +31,11 @@ type release struct {
 	leaves   string
 	pages    string
 	streamed string
+
+	// details, when set, is what a record's details state of each of the
+	// CVEs it names, for a distribution whose details are kept beside its
+	// records' titles: every CVE they state something of, with that text.
+	details func(details string, cves []string) map[string]string
 
 	// only, when set, is the one package of the release's records that is
 	// kept, and unit the unit of a host's system its records are given to
@@ -64,9 +68,6 @@ func (r release) productOf(ecosystem string) (bool, vulnrecord.Terms) {
 var (
 	// ubuntuVersion is an Ubuntu release as its hosts report it, 22.04.
 	ubuntuVersion = regexp.MustCompile(`^[0-9]{2}\.[0-9]{2}$`)
-
-	// dotted is a version of numbers parted by dots, as 3.20.10 or 9.9.
-	dotted = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,6}){0,3}$`)
 
 	// tumbleweedSnapshot is an openSUSE Tumbleweed snapshot as its hosts
 	// report it, the date it was built, 20261128.
@@ -162,7 +163,7 @@ func ubuntuTerms(ecosystem string) (bool, vulnrecord.Terms) {
 // name, and are not this release.
 func ubuntu(version string) (release, error) {
 	if !ubuntuVersion.MatchString(version) {
-		return release{}, notRelease("Ubuntu", version)
+		return release{}, dataset.NotRelease("Ubuntu", version)
 	}
 	name, pro := "Ubuntu:"+version, ubuntuPro+version
 	return release{name: name, products: ubuntuTerms, leaves: livepatchNotice, pages: ubuntuPages, streamed: ubuntuStreamed, accepts: func(eco string) bool {
@@ -173,7 +174,7 @@ func ubuntu(version string) (release, error) {
 // alpine is the Alpine release of a version, its major and minor numbers:
 // 3.20.10 is Alpine:v3.20.
 func alpine(version string) (release, error) {
-	major, minor, err := majorMinorOf("Alpine", version)
+	major, minor, err := dataset.MajorMinorOf("Alpine", version)
 	if err != nil {
 		return release{}, err
 	}
@@ -202,7 +203,7 @@ const leapStreamed = "the records of SUSE Linux Enterprise %s, the service pack 
 // by a SUSE Linux Enterprise subscription; a fix Leap's repositories carry
 // is published for Leap as well, and so is its own.
 func leap(version string) (release, error) {
-	major, minor, err := majorMinorOf("openSUSE Leap", version)
+	major, minor, err := dataset.MajorMinorOf("openSUSE Leap", version)
 	if err != nil {
 		return release{}, err
 	}
@@ -243,7 +244,7 @@ func leapTerms(ecosystem string) (bool, vulnrecord.Terms) {
 // the snapshot a host reports names no release of its own.
 func tumbleweed(version string) (release, error) {
 	if !tumbleweedSnapshot.MatchString(version) {
-		return release{}, notRelease("openSUSE Tumbleweed", version)
+		return release{}, dataset.NotRelease("openSUSE Tumbleweed", version)
 	}
 	return exact("openSUSE:Tumbleweed"), nil
 }
@@ -258,7 +259,7 @@ func tumbleweed(version string) (release, error) {
 // not installed matches nothing, so each fix is shown with the products it is
 // published for.
 func suseEnterprise(version string) (release, error) {
-	parts, err := numbers("SUSE Linux Enterprise", version)
+	parts, err := dataset.ReleaseNumbers("SUSE Linux Enterprise", version)
 	if err != nil {
 		return release{}, err
 	}
@@ -287,7 +288,7 @@ func suseEnterprise(version string) (release, error) {
 // distribution, its major number: 9.9 is AlmaLinux:9.
 func major(distribution string) func(string) (release, error) {
 	return func(version string) (release, error) {
-		n, err := majorOf(distribution, version)
+		n, err := dataset.MajorOf(distribution, version)
 		if err != nil {
 			return release{}, err
 		}
@@ -310,7 +311,7 @@ const redHatOwn = "Red Hat:enterprise_linux:"
 // 2026-12-03. The ELS streams of the extras repositories are not the
 // release's.
 func redHat(version string) (release, error) {
-	major, minor, err := majorMinorOf("Red Hat Enterprise Linux", version)
+	major, minor, err := dataset.MajorMinorOf("Red Hat Enterprise Linux", version)
 	if err != nil {
 		return release{}, err
 	}
@@ -373,48 +374,4 @@ func linuxKernel(string) (release, error) {
 // exact is the release named name and no other.
 func exact(name string) release {
 	return release{name: name, accepts: func(eco string) bool { return eco == name }}
-}
-
-// majorOf reads the major number of a dotted version of distribution.
-func majorOf(distribution, version string) (int, error) {
-	parts, err := numbers(distribution, version)
-	if err != nil {
-		return 0, err
-	}
-	return parts[0], nil
-}
-
-// majorMinorOf reads the major and minor numbers of a dotted version of
-// distribution, refusing one that states no minor.
-func majorMinorOf(distribution, version string) (major, minor int, err error) {
-	parts, err := numbers(distribution, version)
-	if err != nil {
-		return 0, 0, err
-	}
-	if len(parts) == 1 {
-		return 0, 0, notRelease(distribution, version)
-	}
-	return parts[0], parts[1], nil
-}
-
-// numbers reads the numbers of a dotted version of distribution.
-func numbers(distribution, version string) ([]int, error) {
-	if !dotted.MatchString(version) {
-		return nil, notRelease(distribution, version)
-	}
-	fields := strings.Split(version, ".")
-	parts := make([]int, len(fields))
-	for i, f := range fields {
-		n, err := strconv.Atoi(f)
-		if err != nil {
-			return nil, notRelease(distribution, version)
-		}
-		parts[i] = n
-	}
-	return parts, nil
-}
-
-// notRelease is the refusal of a version that names no release.
-func notRelease(distribution, version string) error {
-	return fmt.Errorf("the version %q names no release of %s", dataset.Printable(version), distribution)
 }

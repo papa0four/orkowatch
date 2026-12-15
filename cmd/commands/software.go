@@ -10,6 +10,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/selection"
+	"github.com/papa0four/orkowatch/internal/tui"
 )
 
 // newSoftwareCmd returns the command that lists installed software.
@@ -57,7 +58,9 @@ with no catalog held, that known exploitation was not read.
 
 The report opens in the results browser on a terminal, with the same layout as an audit.
 
-` + refresh.Help,
+` + refresh.Help + `
+
+` + tui.FoldHelp,
 		example: `  # Open the installed software in the results browser
   owatch software
 

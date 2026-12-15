@@ -49,7 +49,7 @@ const (
 
 	// wslFormat is the form of what is kept, written in its header. Data
 	// kept in another is refused until it is refreshed.
-	wslFormat = 3
+	wslFormat = 4
 
 	// wslNote is what the data's note says of how its fixes are read.
 	wslNote = "Microsoft's own CVEs of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of " +

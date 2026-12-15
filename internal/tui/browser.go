@@ -69,6 +69,20 @@ const (
 	linesPreview = 500
 	foldKey      = "x"
 
+	// textPreview is how many lines of a text that folds the detail pane
+	// draws until the operator asks for the rest with foldKey, so one
+	// source's steps of a hundred lines do not stand between a record's
+	// fields.
+	textPreview = 6
+
+	// FoldHelp is what the help of each command that opens the results
+	// browser on findings or vulnerabilities says of foldKey, so they say
+	// it alike.
+	FoldHelp = `In the results browser, x shows all of what the selected record shows in
+part, and the part again: a finding's evidence past its first 500 lines, and a
+description, configuration, exploit statement, mitigation, workaround, or
+solution of a vulnerability past its first 6.`
+
 	// sideScroll is how many columns one left or right key press moves a
 	// pane whose lines are wider than it is.
 	sideScroll = 8
@@ -116,12 +130,16 @@ type (
 	// any, is the field's value in place of Value: many lines shown as they
 	// are, not wrapped, the first linesPreview of them until foldKey asks
 	// for the rest, and only those a search matches while one is kept. Its
-	// label is followed by how many there are.
+	// label is followed by how many there are. Folds says Value is prose
+	// that may run long: drawn on more than textPreview lines, it is shown
+	// by the first of them until foldKey asks for the rest, and whole while
+	// it holds what a search is kept for.
 	SummaryLine struct {
 		Label string
 		Value string
 		Tone  tone.Tone
 		Lines []string
+		Folds bool
 	}
 
 	// browser is the results browser's state.

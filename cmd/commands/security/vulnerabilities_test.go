@@ -373,15 +373,17 @@ func TestVulnerabilitiesTabPredicted(t *testing.T) {
 // A record shows its vulnerability's detail after its prediction, each kind
 // under its own label and only where stated: names a line each, a weakness
 // with the catalog's name, mitigations, workarounds, and solutions set apart and labeled
-// by how many there are, a cut one saying so; and every record names the
+// by how many there are, a cut one saying so, and one that names who states
+// it under a line that says who and where it is read; and every record names the
 // datasets the detail is from, or why one was not read.
 func TestVulnerabilitiesTabDetailed(t *testing.T) {
 	v := matchedView()
 	v.Packages[1].Vulnerabilities[0].Detail = &vulnrecord.Detail{Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
 		CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
+		Configurations: []vulnrecord.Text{{Text: "Only with heartbeats on."}}, Exploits: []vulnrecord.Text{{Text: "Exploit code is public."}, {Text: "Seen in attacks."}},
 		Mitigations: []vulnrecord.Text{{Text: "Heartbeats are off by default."}, {Text: "TLS 1.3 is not affected."}},
-		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat."}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
-		Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}}
+		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat:\n  heartbeat = off"}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
+		Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2.", By: "Red Hat, of Red Hat Enterprise Linux 9", Address: "https://access.example/CVE-2026-1"}}}
 	v.Detail = []dataset.Use{
 		{Provenance: dataset.Provenance{ID: "cve-list", Version: "cve_2026-11-21_0600Z", DataDate: "2026-11-21", State: dataset.StateCurrent, Attribution: "As the CVE Program asks."}},
 		{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"},
@@ -394,9 +396,11 @@ func TestVulnerabilitiesTabDetailed(t *testing.T) {
 		"routines":        "tls1_process_heartbeat",
 		"weaknesses":      "CWE-125 Out-of-bounds Read\nCWE-264",
 		"attack patterns": "CAPEC-540",
+		"configuration":   "Only with heartbeats on.",
+		"exploits":        "Exploit code is public.\n\nSeen in attacks.",
 		"mitigations":     "Heartbeats are off by default.\n\nTLS 1.3 is not affected.",
-		"workarounds":     "Disable the heartbeat.\n\nOr filter it ... (cut; full text at https://records.example/1)",
-		"solution":        "Update to 3.0.2-2.",
+		"workarounds":     "Disable the heartbeat:\n  heartbeat = off\n\nOr filter it ... (cut; full text at https://records.example/1)",
+		"solution":        "stated by Red Hat, of Red Hat Enterprise Linux 9; read at https://access.example/CVE-2026-1\nUpdate to 3.0.2-2.",
 		"detail data":     "cve-list, cve_2026-11-21_0600Z, data of 2026-11-21, current\nAs the CVE Program asks.\nnot read: another is not held",
 	} {
 		if got := field(detailed, label); got != want {
@@ -410,13 +414,22 @@ func TestVulnerabilitiesTabDetailed(t *testing.T) {
 	if at, after := slices.Index(labels, "files"), slices.Index(labels, "description"); at < slices.Index(labels, "scores, as the records give them") || (after >= 0 && at > after) || at > slices.Index(labels, "records") {
 		t.Errorf("the detail is not between the scores and the records: %q", labels)
 	}
-	for _, label := range []string{"files", "components", "routines", "weaknesses", "attack patterns", "mitigation", "mitigations", "workaround", "workarounds", "solution", "solutions"} {
+	for _, label := range []string{"files", "components", "routines", "weaknesses", "attack patterns", "configuration", "configurations", "exploit", "exploits", "mitigation", "mitigations", "workaround", "workarounds", "solution", "solutions"} {
 		if got := field(plain, label); got != "" {
 			t.Errorf("a vulnerability with no detail shows %s: %q", label, got)
 		}
 	}
-	if at := slices.Index(labels, "mitigations"); at != slices.Index(labels, "attack patterns")+1 || at != slices.Index(labels, "workarounds")-1 {
-		t.Errorf("the mitigation is not between the attack patterns and the workarounds: %q", labels)
+	if at := slices.Index(labels, "mitigations"); at != slices.Index(labels, "attack patterns")+3 || at != slices.Index(labels, "exploits")+1 || at != slices.Index(labels, "workarounds")-1 {
+		t.Errorf("the mitigation is not after the attack patterns, the configuration, and the exploits, and before the workarounds: %q", labels)
+	}
+	var folding []string
+	for _, f := range detailed.Fields {
+		if f.Folds {
+			folding = append(folding, f.Label)
+		}
+	}
+	if want := []string{"configuration", "exploits", "mitigations", "workarounds", "solution"}; !slices.Equal(folding, want) {
+		t.Errorf("the fields that fold are %q, want the prose of the detail, %q", folding, want)
 	}
 	if field(detailed, "workaround") != "" || field(detailed, "solutions") != "" || field(plain, "detail data") == "" {
 		t.Errorf("the labels do not follow how many are stated, or a record does not name the detail's data: %q", labels)
@@ -703,8 +716,8 @@ func TestDescriptionField(t *testing.T) {
 		switch {
 		case text == "" && at >= 0:
 			t.Errorf("%s has a description field with nothing stated of it", r.Title)
-		case text != "" && (at < 0 || at+1 >= len(r.Fields) || r.Fields[at+1].Label != "records"):
-			t.Errorf("%s does not show its description above its records: %+v", r.Title, r.Fields)
+		case text != "" && (at < 0 || at+1 >= len(r.Fields) || r.Fields[at+1].Label != "records" || !r.Fields[at].Folds):
+			t.Errorf("%s does not show its description above its records, as a text that folds: %+v", r.Title, r.Fields)
 		}
 	}
 	if seen != len(want) {

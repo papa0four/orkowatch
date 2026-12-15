@@ -88,7 +88,9 @@ those this host runs now; a report with no system section, as one of owatch
 software, has its packages alone matched. A report
 matched against another release can be matched again only on a host of that
 release. A saved report of owatch audit holds no inventory to match again, so
-r is not offered on it; a saved report of owatch all holds one.`, delivery.LosslessNames()),
+r is not offered on it; a saved report of owatch all holds one.
+
+%s`, delivery.LosslessNames(), tui.FoldHelp),
 		Example: `  # Open the newest report in the current directory
   owatch browse
 

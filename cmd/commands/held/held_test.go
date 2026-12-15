@@ -107,6 +107,8 @@ func TestKnownGive(t *testing.T) {
 			want = "matching of the installed applications"
 		case "osv-linux", "osv-ubuntu-kernel":
 			want = "matching of the running kernel"
+		case "redhat-vex":
+			want = "what Red Hat states of a mitigation for each matched CVE"
 		case "lifecycle":
 			want = "the support dates of the host's release"
 		case "lifecycle-vendor":
