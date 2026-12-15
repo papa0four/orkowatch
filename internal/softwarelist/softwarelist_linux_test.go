@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -402,6 +403,56 @@ func TestOwnersByTheUnmergedPath(t *testing.T) {
 		t.Errorf("%s has no owner", su)
 	}
 }
+
+// Arguments are asked in runs that each cost no more than the bound, in
+// order and none left out, an argument past the bound alone in its run.
+func TestBatches(t *testing.T) {
+	of := func(n int) string { return strings.Repeat("a", n-argOverhead) }
+	for name, c := range map[string]struct {
+		args []string
+		want []int
+	}{
+		"none":                 {nil, nil},
+		"all within the bound": {[]string{of(40), of(60)}, []int{2}},
+		"one more than fits":   {[]string{of(40), of(60), of(10)}, []int{2, 1}},
+		"some past the bound":  {[]string{of(101), of(10), of(101)}, []int{1, 1, 1}},
+		"a run after a run":    {[]string{of(60), of(60), of(30)}, []int{1, 2}},
+	} {
+		var got []int
+		var joined []string
+		for _, run := range batches(c.args, 100) {
+			got = append(got, len(run))
+			joined = append(joined, run...)
+		}
+		if !slices.Equal(got, c.want) || !slices.Equal(joined, c.args) {
+			t.Errorf("%s: runs of %v holding %d arguments, want %v holding %d", name, got, len(joined), c.want, len(c.args))
+		}
+	}
+}
+
+// On a host of dpkg, files that together are more than one command holds
+// are still answered: dpkg-query's own file has its owner among them.
+func TestDpkgOwnersOfMoreThanOneCommandHolds(t *testing.T) {
+	path, err := hostcmd.Find("dpkg-query")
+	if err != nil {
+		t.Skip("this host has no dpkg")
+	}
+	files := []string{path}
+	for size := 0; size < maxArguments; size += len(files[len(files)-1]) {
+		files = append(files, filepath.Join("/nonexistent", strings.Repeat("d", 200), strconv.Itoa(len(files))))
+	}
+	owners, err := dpkgOwners(context.Background(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owners) != 1 || len(owners[path]) == 0 {
+		t.Errorf("%d files of %d have an owner, and %s has %+v; want it alone, with one", len(owners), len(files), path, owners[path])
+	}
+}
+
+// maxArguments is more than Linux lets a command's arguments be: three
+// quarters of its 8 MiB of stack, as execve(2) states.
+const maxArguments = 6 << 20
 
 // A file under /usr that dpkg records by the path it had before /bin became
 // a link into /usr is asked for by that path too, where the path leads to

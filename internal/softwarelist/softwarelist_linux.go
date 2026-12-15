@@ -77,6 +77,13 @@ const (
 	notOwned      = 1
 	dpkgDiversion = "diversion by "
 
+	// dpkgAsked bounds what one dpkg-query -S is asked: half the 32 pages
+	// of 4 KiB that execve(2) says a command's arguments and environment
+	// always have, each argument counted with the byte that ends it and the
+	// pointer to it.
+	dpkgAsked   = 64 << 10
+	argOverhead = 1 + 8
+
 	// usrDir is the directory /bin, /sbin, and /lib are links into on a
 	// host that has merged them.
 	usrDir = "/usr"
@@ -260,12 +267,13 @@ func owned(ctx context.Context, program string, args ...string) (printed string,
 	return printed, false, nil
 }
 
-// dpkgOwners asks dpkg-query, once, which packages install each of files.
-// Each line it prints names the path it answers, so a file with no owner
-// among those asked leaves the others their answers. A file is asked for by
-// its unmerged path too, and that path's owners are its own.
+// dpkgOwners asks dpkg-query which packages install each of files, as many
+// at a time as one command holds. Each line it prints names the path it
+// answers, so a file with no owner among those asked leaves the others their
+// answers. A file is asked for by its unmerged path too, and that path's
+// owners are its own.
 func dpkgOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
-	args := []string{"-S"}
+	var args []string
 	aliases := make(map[string]string)
 	for _, file := range files {
 		args = append(args, dpkgLiteral.Replace(file))
@@ -274,9 +282,13 @@ func dpkgOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry
 			args = append(args, dpkgLiteral.Replace(alias))
 		}
 	}
-	printed, _, err := owned(ctx, "dpkg-query", args...)
-	if err != nil {
-		return nil, err
+	var printed string
+	for _, asked := range batches(args, dpkgAsked) {
+		answer, _, err := owned(ctx, "dpkg-query", append([]string{"-S"}, asked...)...)
+		if err != nil {
+			return nil, err
+		}
+		printed += answer
 	}
 	owners := make(map[string][]SoftwareEntry)
 	for _, file := range files {
@@ -289,6 +301,25 @@ func dpkgOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry
 		}
 	}
 	return owners, nil
+}
+
+// batches is args in order, in runs that each cost no more than limit; an
+// argument that alone costs more is a run of its own.
+func batches(args []string, limit int) [][]string {
+	var runs [][]string
+	start, cost := 0, 0
+	for i, arg := range args {
+		c := len(arg) + argOverhead
+		if i > start && cost+c > limit {
+			runs = append(runs, args[start:i])
+			start, cost = i, 0
+		}
+		cost += c
+	}
+	if start < len(args) {
+		runs = append(runs, args[start:])
+	}
+	return runs
 }
 
 // unmerged is file as dpkg records it when its package installed it before
