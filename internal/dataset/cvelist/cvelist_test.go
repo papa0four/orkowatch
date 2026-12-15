@@ -19,7 +19,7 @@ const (
 	// of the whole list read from hourly.
 	hourly = "cve_2026-12-12_0300Z"
 	daily  = "cve_2026-12-11_at_end_of_day"
-	head   = `{"format":2,"release":"cve_2026-12-12_0300Z","whole":{"release":"cve_2026-12-12_0300Z","why":"none"}}`
+	head   = `{"format":3,"release":"cve_2026-12-12_0300Z","whole":{"release":"cve_2026-12-12_0300Z","why":"none"}}`
 
 	// xz is a CVE kept with one of each thing a record states.
 	xz = `{"id":"CVE-2024-3094","files":["src/liblzma/check/crc64_fast.c"],"components":["liblzma"],"routines":["_get_cpuid"],` +
@@ -44,7 +44,7 @@ func gzipped(t *testing.T, lines ...string) []byte {
 
 // end is the line that closes records CVEs.
 func end(records int) string {
-	return `{"end":{"records":` + string(rune('0'+records)) + `,"left_entries":0,"left_texts":0}}`
+	return `{"end":{"records":` + string(rune('0'+records)) + `,"left_entries":0,"left_texts":0,"no_mitigation":0}}`
 }
 
 // What the writer of the kept form writes is read back: the CVEs wanted,
@@ -160,51 +160,56 @@ func TestCheckRefuses(t *testing.T) {
 		lines []string
 		what  string
 	}{
-		"not gzip":                  {nil, "not the CVE list kept"},
-		"no header":                 {[]string{xz, end(1)}, "not the CVE list kept"},
-		"another form":              {[]string{strings.Replace(head, `"format":2`, `"format":3`, 1), xz, end(1)}, "was kept in form 3, where this version of owatch reads 2"},
-		"a header member":           {[]string{strings.Replace(head, `"format":2`, `"format":2,"more":1`, 1), xz, end(1)}, "unknown field"},
-		"a header and a CVE":        {[]string{head + xz, end(1)}, "not the CVE list kept: it holds more than one value"},
-		"no release":                {[]string{strings.Replace(head, hourly, "latest", 1), xz, end(1)}, `"latest" is not a release of the CVE list`},
-		"no whole release":          {[]string{strings.Replace(head, `{"release":"`+hourly, `{"release":"`, 1), xz, end(1)}, "read from a release that is none"},
-		"whole after current":       {[]string{strings.Replace(head, `{"release":"`+hourly, `{"release":"cve_2026-12-12_0400Z`, 1), xz, end(1)}, "read from cve_2026-12-12_0400Z, after cve_2026-12-12_0300Z"},
-		"no reason":                 {[]string{strings.Replace(head, `"why":"none"`, `"why":"often"`, 1), xz, end(1)}, `for the reason "often", which is none`},
-		"no closing":                {[]string{head, xz}, "ends without the counts that close it"},
-		"no CVE":                    {[]string{head, end(0)}, "counts no CVE"},
-		"counts of other lines":     {[]string{head, xz, end(2)}, "counts 2 CVEs with 0 entries and 0 texts left out, where its lines are 1 CVEs with 0 entries and 0 texts left out"},
-		"entries left not counted":  {[]string{head, with(`"cwe":["CWE-79"],"left_entries":1`), end(1)}, "where its lines are 1 CVEs with 1 entries and 0 texts left out"},
-		"texts left not counted":    {[]string{head, with(`"cwe":["CWE-79"],"left_texts":1`), end(1)}, "where its lines are 1 CVEs with 0 entries and 1 texts left out"},
-		"text after the counts":     {[]string{head, xz, end(1), xz}, "text follows the counts that close the CVE list"},
-		"a line that is no value":   {[]string{head, `{"id":`, end(1)}, "line 1 after the header cannot be read"},
-		"a member not written":      {[]string{head, with(`"cwe":["CWE-79"],"modified":"2026-12-12"`), end(1)}, "line 1 after the header cannot be read"},
-		"two CVEs on a line":        {[]string{head, xz + xz, end(1)}, "line 1 after the header cannot be read: it holds more than one value"},
-		"a CVE that closes":         {[]string{head, strings.Replace(xz, `{"id"`, `{"end":{"records":1,"left_entries":0,"left_texts":0},"id"`, 1)}, "line 1 after the header cannot be read: it is more than one kind of line"},
-		"counts that state":         {[]string{head, xz, `{"end":{"records":1,"left_entries":0,"left_texts":0},"cwe":["CWE-79"]}`}, "it is more than one kind of line"},
-		"counts that name a CVE":    {[]string{head, xz, `{"end":{"records":1,"left_entries":0,"left_texts":0},"id":"CVE-2024-3094"}`}, "line 2 after the header cannot be read: it is more than one kind of line"},
-		"counts that leave entries": {[]string{head, xz, `{"end":{"records":1,"left_entries":0,"left_texts":0},"left_entries":1}`}, "it is more than one kind of line"},
-		"counts that count a line":  {[]string{head, xz, `{"end":{"records":1,"left_entries":0,"left_texts":0},"left_texts":1}`}, "it is more than one kind of line"},
-		"a CVE twice":               {[]string{head, xz, xz, end(2)}, "CVE-2024-3094 is named twice"},
-		"no CVE identifier":         {[]string{head, strings.Replace(xz, "CVE-2024-3094", "GHSA-2024-3094", 1), end(1)}, "GHSA-2024-3094: it is not a CVE identifier"},
-		"a CVE stating nothing":     {[]string{head, `{"id":"CVE-2024-3094"}`, end(1)}, "CVE-2024-3094: it states nothing"},
-		"fewer left than none":      {[]string{head, with(`"cwe":["CWE-79"],"left_entries":-1`), end(1)}, "it counts -1 entries and 0 texts left out"},
-		"fewer texts than none":     {[]string{head, with(`"cwe":["CWE-79"],"left_texts":-1`), end(1)}, "it counts 0 entries and -1 texts left out"},
-		"a file past its length":    {[]string{head, with(`"files":["` + long + `"]`), end(1)}, "its file"},
-		"a file with a control":     {[]string{head, with(`"files":["a\u001bb"]`), end(1)}, `its file "a?b" is not one Keep keeps`},
-		"a component with spaces":   {[]string{head, with(`"components":[" liblzma"]`), end(1)}, `its component " liblzma" is not one Keep keeps`},
-		"an empty routine":          {[]string{head, with(`"routines":[""]`), end(1)}, `its routine "" is not one Keep keeps`},
-		"a file twice":              {[]string{head, with(`"files":["a.c","a.c"]`), end(1)}, `its file "a.c" is kept twice`},
-		"a component twice":         {[]string{head, with(`"components":["a","b","a"]`), end(1)}, `its component "a" is kept twice`},
-		"a routine twice":           {[]string{head, with(`"routines":["f","f"]`), end(1)}, `its routine "f" is kept twice`},
-		"no weakness":               {[]string{head, with(`"cwe":["79"]`), end(1)}, `its weakness "79" is not one Keep keeps`},
-		"a weakness twice":          {[]string{head, with(`"cwe":["CWE-79","CWE-79"]`), end(1)}, `its weakness "CWE-79" is kept twice`},
-		"no attack pattern":         {[]string{head, with(`"capec":["CWE-79"]`), end(1)}, `its attack pattern "CWE-79" is not one Keep keeps`},
-		"an attack pattern twice":   {[]string{head, with(`"capec":["CAPEC-1","CAPEC-1"]`), end(1)}, `its attack pattern "CAPEC-1" is kept twice`},
-		"a workaround with none":    {[]string{head, with(`"workarounds":[{"text":""}]`), end(1)}, "its workaround holds no text"},
-		"a workaround cut to none":  {[]string{head, with(`"workarounds":[{"text":"","cut":true}]`), end(1)}, "its workaround is said to be cut and holds no text"},
-		"a workaround's address":    {[]string{head, with(`"workarounds":[{"text":"Stop it.","address":"https://example.com"}]`), end(1)}, "its workaround is said to be read somewhere but its record's page"},
-		"a workaround too long":     {[]string{head, with(`"workarounds":[{"text":"` + long + `"}]`), end(1)}, "its workaround is longer than 16384 bytes"},
-		"a workaround twice":        {[]string{head, with(`"workarounds":[{"text":"Stop it."},{"text":"Stop it."}]`), end(1)}, "its workaround is kept twice"},
-		"a mitigation":              {[]string{head, with(`"mitigations":[{"text":"Off by default."}]`), end(1)}, "it states a mitigation, which a record of the list states none of"},
+		"not gzip":                      {nil, "not the CVE list kept"},
+		"no header":                     {[]string{xz, end(1)}, "not the CVE list kept"},
+		"another form":                  {[]string{strings.Replace(head, `"format":3`, `"format":2`, 1), xz, end(1)}, "was kept in form 2, where this version of owatch reads 3"},
+		"a header member":               {[]string{strings.Replace(head, `"format":3`, `"format":3,"more":1`, 1), xz, end(1)}, "unknown field"},
+		"a header and a CVE":            {[]string{head + xz, end(1)}, "not the CVE list kept: it holds more than one value"},
+		"no release":                    {[]string{strings.Replace(head, hourly, "latest", 1), xz, end(1)}, `"latest" is not a release of the CVE list`},
+		"no whole release":              {[]string{strings.Replace(head, `{"release":"`+hourly, `{"release":"`, 1), xz, end(1)}, "read from a release that is none"},
+		"whole after current":           {[]string{strings.Replace(head, `{"release":"`+hourly, `{"release":"cve_2026-12-12_0400Z`, 1), xz, end(1)}, "read from cve_2026-12-12_0400Z, after cve_2026-12-12_0300Z"},
+		"no reason":                     {[]string{strings.Replace(head, `"why":"none"`, `"why":"often"`, 1), xz, end(1)}, `for the reason "often", which is none`},
+		"no closing":                    {[]string{head, xz}, "ends without the counts that close it"},
+		"no CVE":                        {[]string{head, end(0)}, "counts no CVE"},
+		"counts of other lines":         {[]string{head, xz, end(2)}, "counts 2 CVEs with 0 entries and 0 texts left out, and 0 statements of no mitigation, where its lines are 1 CVEs with 0 entries and 0 texts left out, and 0 statements of no mitigation"},
+		"entries left not counted":      {[]string{head, with(`"cwe":["CWE-79"],"left_entries":1`), end(1)}, "where its lines are 1 CVEs with 1 entries and 0 texts left out"},
+		"texts left not counted":        {[]string{head, with(`"cwe":["CWE-79"],"left_texts":1`), end(1)}, "where its lines are 1 CVEs with 0 entries and 1 texts left out"},
+		"text after the counts":         {[]string{head, xz, end(1), xz}, "text follows the counts that close the CVE list"},
+		"a line that is no value":       {[]string{head, `{"id":`, end(1)}, "line 1 after the header cannot be read"},
+		"a member not written":          {[]string{head, with(`"cwe":["CWE-79"],"modified":"2026-12-12"`), end(1)}, "line 1 after the header cannot be read"},
+		"two CVEs on a line":            {[]string{head, xz + xz, end(1)}, "line 1 after the header cannot be read: it holds more than one value"},
+		"a CVE that closes":             {[]string{head, strings.Replace(xz, `{"id"`, `{"end":{"records":1,"left_entries":0,"left_texts":0,"no_mitigation":0},"id"`, 1)}, "line 1 after the header cannot be read: it is more than one kind of line"},
+		"counts that state":             {[]string{head, xz, `{"end":{"records":1,"left_entries":0,"left_texts":0,"no_mitigation":0},"cwe":["CWE-79"]}`}, "it is more than one kind of line"},
+		"counts that name a CVE":        {[]string{head, xz, `{"end":{"records":1,"left_entries":0,"left_texts":0,"no_mitigation":0},"id":"CVE-2024-3094"}`}, "line 2 after the header cannot be read: it is more than one kind of line"},
+		"counts that leave entries":     {[]string{head, xz, `{"end":{"records":1,"left_entries":0,"left_texts":0,"no_mitigation":0},"left_entries":1}`}, "it is more than one kind of line"},
+		"counts that count a line":      {[]string{head, xz, `{"end":{"records":1,"left_entries":0,"left_texts":0,"no_mitigation":0},"left_texts":1}`}, "it is more than one kind of line"},
+		"a CVE twice":                   {[]string{head, xz, xz, end(2)}, "CVE-2024-3094 is named twice"},
+		"no CVE identifier":             {[]string{head, strings.Replace(xz, "CVE-2024-3094", "GHSA-2024-3094", 1), end(1)}, "GHSA-2024-3094: it is not a CVE identifier"},
+		"a CVE stating nothing":         {[]string{head, `{"id":"CVE-2024-3094"}`, end(1)}, "CVE-2024-3094: it states nothing"},
+		"fewer left than none":          {[]string{head, with(`"cwe":["CWE-79"],"left_entries":-1`), end(1)}, "it counts -1 entries and 0 texts left out"},
+		"fewer texts than none":         {[]string{head, with(`"cwe":["CWE-79"],"left_texts":-1`), end(1)}, "it counts 0 entries and -1 texts left out"},
+		"a file past its length":        {[]string{head, with(`"files":["` + long + `"]`), end(1)}, "its file"},
+		"a file with a control":         {[]string{head, with(`"files":["a\u001bb"]`), end(1)}, `its file "a?b" is not one Keep keeps`},
+		"a component with spaces":       {[]string{head, with(`"components":[" liblzma"]`), end(1)}, `its component " liblzma" is not one Keep keeps`},
+		"an empty routine":              {[]string{head, with(`"routines":[""]`), end(1)}, `its routine "" is not one Keep keeps`},
+		"a file twice":                  {[]string{head, with(`"files":["a.c","a.c"]`), end(1)}, `its file "a.c" is kept twice`},
+		"a component twice":             {[]string{head, with(`"components":["a","b","a"]`), end(1)}, `its component "a" is kept twice`},
+		"a routine twice":               {[]string{head, with(`"routines":["f","f"]`), end(1)}, `its routine "f" is kept twice`},
+		"no weakness":                   {[]string{head, with(`"cwe":["79"]`), end(1)}, `its weakness "79" is not one Keep keeps`},
+		"a weakness twice":              {[]string{head, with(`"cwe":["CWE-79","CWE-79"]`), end(1)}, `its weakness "CWE-79" is kept twice`},
+		"no attack pattern":             {[]string{head, with(`"capec":["CWE-79"]`), end(1)}, `its attack pattern "CWE-79" is not one Keep keeps`},
+		"an attack pattern twice":       {[]string{head, with(`"capec":["CAPEC-1","CAPEC-1"]`), end(1)}, `its attack pattern "CAPEC-1" is kept twice`},
+		"a workaround with none":        {[]string{head, with(`"workarounds":[{"text":""}]`), end(1)}, "its workaround holds no text"},
+		"a workaround cut to none":      {[]string{head, with(`"workarounds":[{"text":"","cut":true}]`), end(1)}, "its workaround is said to be cut and holds no text"},
+		"a workaround's address":        {[]string{head, with(`"workarounds":[{"text":"Stop it.","address":"https://example.com"}]`), end(1)}, "its workaround is said to be read somewhere but its record's page"},
+		"a workaround too long":         {[]string{head, with(`"workarounds":[{"text":"` + long + `"}]`), end(1)}, "its workaround is longer than 16384 bytes"},
+		"a workaround twice":            {[]string{head, with(`"workarounds":[{"text":"Stop it."},{"text":"Stop it."}]`), end(1)}, "its workaround is kept twice"},
+		"a mitigation":                  {[]string{head, with(`"mitigations":[{"text":"Off by default."}]`), end(1)}, "it states a mitigation, which a record of the list states none of"},
+		"statements not counted":        {[]string{head, with(`"cwe":["CWE-79"],"no_mitigation":1`), end(1)}, "where its lines are 1 CVEs with 0 entries and 0 texts left out, and 1 statements of no mitigation"},
+		"fewer statements than none":    {[]string{head, with(`"cwe":["CWE-79"],"no_mitigation":-1`), end(1)}, "it counts 0 entries and 0 texts left out, and -1 statements of no mitigation"},
+		"counts that count a statement": {[]string{head, xz, `{"end":{"records":1,"left_entries":0,"left_texts":0,"no_mitigation":0},"no_mitigation":1}`}, "it is more than one kind of line"},
+		"a workaround of no mitigation": {[]string{head, with(`"workarounds":[{"text":"Mitigation for this issue is either not available or the currently available options do not meet the criteria. Update."}]`), end(1)},
+			"a workaround of it opens by stating that Red Hat gives no mitigation, which Keep leaves out"},
 		"a solution with none":      {[]string{head, with(`"solutions":[{"text":""}]`), end(1)}, "its solution holds no text"},
 		"a solution with a control": {[]string{head, with(`"solutions":[{"text":"a\u0007b"}]`), end(1)}, "its solution holds a control character"},
 		"a solution twice":          {[]string{head, with(`"solutions":[{"text":"Update."},{"text":"Update."}]`), end(1)}, "its solution is kept twice"},
@@ -239,6 +244,12 @@ func TestNoteOfAWholeCopy(t *testing.T) {
 		if want := "what the records of 1 CVEs state of them; kept from the whole list, " + says; err != nil || facts.Note != want {
 			t.Errorf("%s: the note is %q, %v, want %q", why, facts.Note, err, want)
 		}
+	}
+	stating := strings.Replace(xz, `{"id"`, `{"no_mitigation":2,"id"`, 1)
+	closed := strings.Replace(end(1), `"no_mitigation":0`, `"no_mitigation":2`, 1)
+	facts, err := List{}.Check(bytes.NewReader(gzipped(t, head, stating, closed)), nil)
+	if want := "; 2 workarounds of the CVEs kept left out, each stating only that Red Hat gives no mitigation"; err != nil || !strings.HasSuffix(facts.Note, want) {
+		t.Errorf("the note of a copy that left statements of no mitigation out is %q, %v, want it to end %q", facts.Note, err, want)
 	}
 	if len(wholeReasons) != 3 {
 		t.Errorf("%d reasons are stated, where a copy is read whole for 3", len(wholeReasons))

@@ -92,6 +92,37 @@ func TestLineOfLeavesOutWhatCannotBeKept(t *testing.T) {
 	}
 }
 
+// A workaround is kept past the sentence Red Hat opens one with where it
+// gives no mitigation, however the sentence is spelled and broken over
+// lines; one that states nothing more is left out and counted, where it is
+// in English; and a CVE that states nothing else is not kept.
+func TestLineOfLeavesOutNoMitigation(t *testing.T) {
+	const none = "Mitigation for this issue is either not available or the currently available options"
+	cna := `"problemTypes":[{"descriptions":[{"cweId":"CWE-79"}]}],"workarounds":[
+		{"lang":"en","value":"` + none + ` do not meet the Red Hat Product Security criteria comprising ease of use and deployment, applicability to widespread installation base or stability."},
+		{"lang":"en","value":"  Mitigation for this\nissue is  either not available or the currently\tavailable options don't meet the criteria"},
+		{"lang":"en","value":"` + none + ` do not meet the criteria.\n\nAvoid processing untrusted scripts. Restart it."},
+		{"lang":"en","value":"Updates alone resolve this. ` + none + ` do not meet the criteria."},
+		{"lang":"en","value":"` + none + ` do not meet the criteria. \n"},
+		{"lang":"de","value":"` + none + ` do not meet the criteria."},
+		{"lang":"en","value":""}]`
+	got, keep, err := lineOf(recorded("CVE-2026-0006", "PUBLISHED", cna))
+	want := kept{ID: "CVE-2026-0006", NoMitigation: 3, Detail: vulnrecord.Detail{CWE: []string{"CWE-79"}, Workarounds: []vulnrecord.Text{
+		{Text: "Avoid processing untrusted scripts. Restart it."},
+		{Text: "Updates alone resolve this. " + none + " do not meet the criteria."},
+	}}}
+	if err != nil || !keep || !reflect.DeepEqual(got, want) {
+		t.Errorf("read\n%+v, %v, %v, want\n%+v", got, keep, err, want)
+	}
+	if err := got.valid(); err != nil {
+		t.Errorf("what is kept of the record is not as Check reads one: %v", err)
+	}
+	alone := `"workarounds":[{"lang":"en","value":"` + none + ` do not meet the criteria."}]`
+	if got, keep, err := lineOf(recorded("CVE-2026-0007", "PUBLISHED", alone)); err != nil || keep {
+		t.Errorf("a record that states no mitigation alone read %+v, %v, %v, want no CVE kept", got, keep, err)
+	}
+}
+
 // A rejected record is not kept, whatever it states, and a record that
 // cannot be read, names no CVE, or is in another state is refused.
 func TestLineOfOtherRecords(t *testing.T) {

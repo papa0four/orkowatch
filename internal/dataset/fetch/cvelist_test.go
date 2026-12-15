@@ -74,7 +74,7 @@ func listHeld(t *testing.T, tag string) dataset.Held {
 	t.Helper()
 	var kept bytes.Buffer
 	gz := gzip.NewWriter(&kept)
-	if _, err := gz.Write([]byte(`{"format":2,"release":"` + tag + `","whole":{"release":"` + tag + `","why":"none"}}` + "\n")); err != nil {
+	if _, err := gz.Write([]byte(`{"format":3,"release":"` + tag + `","whole":{"release":"` + tag + `","why":"none"}}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {

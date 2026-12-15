@@ -81,7 +81,9 @@ type (
 // the assigning authority's first, each entry and each text once, in the
 // order stated, the texts those written in English. An entry or a text
 // that cannot be kept is left out and counted, and never costs the CVE the
-// rest. A record that cannot be read, that names no CVE, or whose state is
+// rest; a workaround is kept past the sentence Red Hat opens one with where
+// it gives no mitigation, and one that states nothing more is left out and
+// counted. A record that cannot be read, that names no CVE, or whose state is
 // neither published nor rejected is refused, since whether a CVE is kept
 // rests on them.
 func lineOf(raw []byte) (kept, bool, error) {
@@ -125,10 +127,10 @@ func (k *kept) state(c container) {
 	for _, impact := range c.Impacts {
 		k.entry(&k.CAPEC, impact.CAPEC, dataset.ValidCAPEC)
 	}
-	k.texts(&k.Configurations, c.Configurations)
-	k.texts(&k.Exploits, c.Exploits)
-	k.texts(&k.Workarounds, c.Workarounds)
-	k.texts(&k.Solutions, c.Solutions)
+	k.texts(&k.Configurations, englishOf(c.Configurations))
+	k.texts(&k.Exploits, englishOf(c.Exploits))
+	k.texts(&k.Workarounds, k.mitigating(englishOf(c.Workarounds)))
+	k.texts(&k.Solutions, englishOf(c.Solutions))
 }
 
 // entry adds value to list, one of k's, where it is one the list keeps,
@@ -158,16 +160,39 @@ func inEnglish(lang string) bool {
 	return false
 }
 
-// texts adds each of stated written in English to list, one of k's, as a
-// dataset keeps prose, where the list does not hold it. One that cannot
-// be kept is counted.
-func (k *kept) texts(list *[]vulnrecord.Text, stated []stated) {
+// englishOf is each text of stated written in English, in the order stated.
+func englishOf(stated []stated) []string {
+	var out []string
 	for _, s := range stated {
-		if !inEnglish(s.Lang) {
+		if inEnglish(s.Lang) {
+			out = append(out, s.Value)
+		}
+	}
+	return out
+}
+
+// mitigating is each of workarounds past the sentence Red Hat opens one
+// with where it gives no mitigation. One that states nothing more is left
+// out and counted.
+func (k *kept) mitigating(workarounds []string) []string {
+	var out []string
+	for _, w := range workarounds {
+		rest, opens := dataset.NoMitigation(w)
+		if opens && strings.TrimSpace(rest) == "" {
+			k.NoMitigation++
 			continue
 		}
+		out = append(out, rest)
+	}
+	return out
+}
+
+// texts adds each of stated to list, one of k's, as a dataset keeps prose,
+// where the list does not hold it. One that cannot be kept is counted.
+func (k *kept) texts(list *[]vulnrecord.Text, stated []string) {
+	for _, s := range stated {
 		var left dataset.Undescribed
-		text, cut := left.Keep(s.Value)
+		text, cut := left.Keep(s)
 		k.LeftTexts += int(left)
 		if kept := (vulnrecord.Text{Text: text, Cut: cut}); text != "" && !slices.Contains(*list, kept) {
 			*list = append(*list, kept)

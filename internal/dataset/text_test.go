@@ -207,6 +207,34 @@ func TestUndescribed(t *testing.T) {
 	}
 }
 
+// NoMitigation gives a text past the sentence Red Hat states no mitigation
+// by, where the text opens with it: to the sentence's first period, or the
+// whole text where it has none, whatever white space its words are a part
+// by. A text that holds the words anywhere else, or other words, is given
+// as it is.
+func TestNoMitigation(t *testing.T) {
+	const none = "Mitigation for this issue is either not available or the currently available options"
+	for name, tt := range map[string]struct {
+		text, rest string
+		opens      bool
+	}{
+		"the sentence alone":     {none + " do not meet the Red Hat Product Security criteria comprising ease of use and deployment, applicability to widespread installation base or stability.", "", true},
+		"another spelling":       {none + " don't meet the criteria", "", true},
+		"no more than its words": {none, "", true},
+		"broken over lines":      {"\n  Mitigation for\tthis issue\r\nis either  not available or the currently available\noptions do not\nmeet the criteria.\n", "\n", true},
+		"more after it":          {none + " do not meet the criteria. Disable Bluetooth. Then restart.", " Disable Bluetooth. Then restart.", true},
+		"guidance after it":      {none + " do not meet the criteria.\n\n--- CME Mitigation Guidance ---\nBind to localhost.", "\n\n--- CME Mitigation Guidance ---\nBind to localhost.", true},
+		"after other words":      {"Apply updates. " + none + " do not meet the criteria.", "Apply updates. " + none + " do not meet the criteria.", false},
+		"other words":            {"Mitigation is either unavailable or does not meet Red Hat Product Security standards.", "Mitigation is either unavailable or does not meet Red Hat Product Security standards.", false},
+		"another case":           {strings.ToLower(none) + ".", strings.ToLower(none) + ".", false},
+		"no text":                {"", "", false},
+	} {
+		if rest, opens := NoMitigation(tt.text); rest != tt.rest || opens != tt.opens {
+			t.Errorf("%s: gave %q, %v, want %q, %v", name, rest, opens, tt.rest, tt.opens)
+		}
+	}
+}
+
 // CheckScores takes the vectors a dataset keeps, each of the type it opens
 // as and a v2.0 one that opens as none, and refuses one of no CVSS type,
 // one typed as another version than it opens as, one kept twice, and one
