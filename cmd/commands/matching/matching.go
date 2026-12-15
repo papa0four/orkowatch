@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -145,7 +146,9 @@ func (m Matching) Run(ctx context.Context, data *held.Run, what Judged) *vulnmat
 // packages of its manager were not judged. Datasets of one manager are read
 // together or not at all, since a tracker read beside a distribution's
 // records says nothing alone. With none read, or nothing left for the others
-// to judge, no match is made, for the reason the first was not read.
+// to judge, no match is made, for the reason the first was not read. The
+// packages of a manager none of the host's datasets names, as a snap's, are
+// said not to be judged whatever is read.
 func (m Matching) Match(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, what Judged) *vulnmatch.View {
 	if !what.Inventoried && !m.judgesSystem(what.System) {
 		return NotDone("", noSystemData)
@@ -155,7 +158,7 @@ func (m Matching) Match(ctx context.Context, data *held.Run, host *osfingerprint
 		return failed
 	}
 	var unread []dataset.Use
-	var unjudged []vulnmatch.Unjudged
+	unjudged := unnamed(what.Packages, sources)
 	for {
 		v, use := m.judge(ctx, data, host, what, sources, unread)
 		if use.NotDone == "" {
@@ -174,6 +177,24 @@ func (m Matching) Match(ctx context.Context, data *held.Run, host *osfingerprint
 			return NotDone(unread[0].ID, unread[0].NotDone)
 		}
 	}
+}
+
+// unnamed is the packages of each manager that none of sources names
+// packages of, by manager: no record could say anything of them, which a
+// view that left them out would not say.
+func unnamed(packages []softwarelist.SoftwareEntry, sources []held.Source) []vulnmatch.Unjudged {
+	counts := map[string]int{}
+	for _, e := range packages {
+		if !slices.ContainsFunc(sources, func(s held.Source) bool { return s.Manager() == e.Manager }) {
+			counts[e.Manager]++
+		}
+	}
+	var unjudged []vulnmatch.Unjudged
+	for _, manager := range slices.Sorted(maps.Keys(counts)) {
+		unjudged = append(unjudged, vulnmatch.Unjudged{Order: manager, Count: counts[manager],
+			Reason: fmt.Sprintf("none of this host's datasets names what %s installs", manager)})
+	}
+	return unjudged
 }
 
 // judges reports whether sources name anything of what: a unit of its

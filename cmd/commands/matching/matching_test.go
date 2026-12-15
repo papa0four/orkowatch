@@ -585,6 +585,34 @@ func TestMatchingJudgesApplicationsBesideTheSystem(t *testing.T) {
 	}
 }
 
+// The packages of a manager none of the host's datasets names are said not
+// to be judged, by manager and in the managers' order, beside a match of the
+// others that says of its own what it did before; a host all of whose
+// packages a dataset names is said nothing of.
+func TestPackagesNoDatasetNamesAreNotJudged(t *testing.T) {
+	m, data, s := matching(t)
+	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
+	snaps := []softwarelist.SoftwareEntry{
+		{Name: "core22", Version: "20261022", Manager: softwarelist.ManagerSnap, Revision: "3129", Disabled: true},
+		{Name: "core22", Version: "20261106", Manager: softwarelist.ManagerSnap, Revision: "3177"},
+		{Name: "atlas", Version: "1.0", Manager: softwarelist.ManagerRPM},
+	}
+	const found = "found openssl system=false"
+	for name, c := range map[string]struct {
+		packages []softwarelist.SoftwareEntry
+		want     string
+	}{
+		"packages of its dataset alone": {matchingtest.Installed("3.0.11-1"), "records dpkg 1: " + found},
+		"snaps and an rpm beside them": {slices.Concat(snaps, matchingtest.Installed("3.0.11-1")), "records dpkg 1: " +
+			"not judged 1 rpm none of this host's datasets names what rpm installs; " +
+			"not judged 2 snap none of this host's datasets names what snap installs; " + found},
+	} {
+		if got := matchSaid(m.Run(context.Background(), data, collected(nil, c.packages))); got != c.want {
+			t.Errorf("%s: %s\n\twant %s", name, got, c.want)
+		}
+	}
+}
+
 // A first dataset not read is not passed over for one that names nothing of
 // what was collected, nor for another of its manager, which is read beside
 // it or not at all: no match is made, for the reason it was not read.

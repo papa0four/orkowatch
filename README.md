@@ -293,7 +293,9 @@ first dataset of a match is not held or cannot be used, the match is of the next
 dataset of another kind, on every system: the report names the one not read, and
 states the packages or applications it would have judged as not judged, with why
 (`packages_not_judged`). Datasets of one package manager, as Debian's records and
-Freexian's tracker, are read together or not at all.
+Freexian's tracker, are read together or not at all. The packages of a manager none
+of the host's datasets names, as a host's snaps, are stated as not judged in the same
+place: no vulnerability data names a snap.
 
 On Linux every kernel an installed package holds is a unit of the system: the package
 that holds the kernel's image, matched by the name and version the
