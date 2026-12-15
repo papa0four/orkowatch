@@ -771,3 +771,12 @@ func TestTextFoldInTheBrowser(t *testing.T) {
 		t.Errorf("searched for what the text holds:\n%s", content)
 	}
 }
+
+// The help of the fold key states the previews the browser folds at.
+func TestFoldHelpStatesThePreviews(t *testing.T) {
+	for _, want := range []string{foldKey + " shows all", fmt.Sprintf("first %d lines", linesPreview), fmt.Sprintf("past its first %d.", textPreview)} {
+		if !strings.Contains(FoldHelp, want) {
+			t.Errorf("the help lacks %q: %s", want, FoldHelp)
+		}
+	}
+}

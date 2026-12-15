@@ -75,6 +75,14 @@ const (
 	// fields.
 	textPreview = 6
 
+	// FoldHelp is what the help of each command that opens the results
+	// browser on findings or vulnerabilities says of foldKey, so they say
+	// it alike.
+	FoldHelp = `In the results browser, x shows all of what the selected record shows in
+part, and the part again: a finding's evidence past its first 500 lines, and a
+description, configuration, exploit statement, mitigation, workaround, or
+solution of a vulnerability past its first 6.`
+
 	// sideScroll is how many columns one left or right key press moves a
 	// pane whose lines are wider than it is.
 	sideScroll = 8

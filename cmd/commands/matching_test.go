@@ -557,3 +557,18 @@ func TestAllAssociatesTheAuditWithTheMatch(t *testing.T) {
 		t.Error("a match with no audit is not the run's own")
 	}
 }
+
+// The help of each command that opens the results browser on findings or
+// vulnerabilities says what x does there, in the browser's own words.
+func TestHelpSaysWhatTheFoldKeyDoes(t *testing.T) {
+	for name, long := range map[string]string{
+		"owatch all":      newAllCmd().Long,
+		"owatch osinfo":   newOsinfoCmd().Long,
+		"owatch software": newSoftwareCmd().Long,
+		"owatch browse":   newBrowseCmd().Long,
+	} {
+		if !strings.Contains(long, tui.FoldHelp) {
+			t.Errorf("the help of %s does not say what x does", name)
+		}
+	}
+}

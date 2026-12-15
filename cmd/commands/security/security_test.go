@@ -429,6 +429,7 @@ func TestAuditHelpSaysItMatchesTheHost(t *testing.T) {
 		"Ahead of its checks the audit reads the host's software inventory and matches",
 		"lists the vulnerabilities found there, and no other: owatch all lists every",
 		refresh.Help,
+		tui.FoldHelp,
 		"under owatch audit and owatch all it also recounts the audit's",
 		"No check is run again: each condition stands as the run found it",
 		"holds no inventory to match again, so owatch browse offers no r on it",
