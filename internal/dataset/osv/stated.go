@@ -18,12 +18,28 @@ var (
 	cveNamed = regexp.MustCompile(`CVE-[0-9]{4}-[0-9]+`)
 )
 
-// whole is details as what they state of each of cves, for a distribution
-// whose record is of one vulnerability, as each of the Linux kernel's is.
-func whole(details string, cves []string) map[string]string {
+// kernelOpening is the sentence a Linux kernel record's details open with,
+// ahead of the commit's subject, which is the record's title.
+const kernelOpening = "In the Linux kernel, the following vulnerability has been resolved:"
+
+// afterTitle is details from after the opening that repeats title, as what
+// they state of each of cves, for a distribution whose record is of one
+// vulnerability, as each of the Linux kernel's is: of 36,272 read on
+// 2026-12-15, the details of 20,357 opened with kernelOpening and then the
+// title, each a paragraph, those of 15,911 with the title alone, and those
+// of 4 with the sentence and another line. Details that open any other way
+// are whole.
+func afterTitle(title, details string, cves []string) map[string]string {
+	opening, rest, _ := strings.Cut(details, "\n\n")
+	if strings.TrimSpace(opening) == kernelOpening {
+		opening, rest, _ = strings.Cut(rest, "\n\n")
+	}
+	if strings.TrimSpace(opening) != strings.TrimSpace(title) {
+		rest = details
+	}
 	stated := map[string]string{}
 	for _, cve := range cves {
-		stated[cve] = details
+		stated[cve] = rest
 	}
 	return stated
 }
@@ -35,7 +51,7 @@ func whole(details string, cves []string) map[string]string {
 // one, as had 24,175 of Rocky Linux's 25,353 and 207,826 of SUSE's 410,945.
 // An item that holds no word beside the CVEs it names, as a list of every
 // CVE an update fixes, states nothing of any and is left out.
-func itemsNaming(details string, cves []string) map[string]string {
+func itemsNaming(_, details string, cves []string) map[string]string {
 	naming := map[string][]string{}
 	for _, item := range itemsOf(details) {
 		if !strings.ContainsFunc(cveNamed.ReplaceAllString(item, ""), unicode.IsLetter) {
