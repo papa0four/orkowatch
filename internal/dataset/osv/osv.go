@@ -91,7 +91,9 @@ const (
 	// Linux 8's 0.64 MiB, Rocky Linux 8's 0.23 MiB, openSUSE Tumbleweed's
 	// 0.62 MiB and SUSE Linux Enterprise 15 SP6's 0.50 MiB on 2026-12-01, and
 	// Ubuntu 22.04's 2.46 MiB. Kept with each record's description, Debian
-	// 13's were 10.80 MiB and Ubuntu 22.04's 12.23 MiB on 2026-12-09.
+	// 13's were 10.80 MiB and Ubuntu 22.04's 12.23 MiB on 2026-12-09. Kept
+	// with what their details state, the Linux kernel's were 9.37 MiB and
+	// openSUSE Leap 15.6's 1.53 MiB on 2026-12-14.
 	keptRelease       = 32 << 20
 	ubuntuKeptRelease = 64 << 20
 
@@ -100,7 +102,7 @@ const (
 
 	// keptFormat is the version of the kept data this owatch writes and
 	// reads.
-	keptFormat = 3
+	keptFormat = 4
 )
 
 // The events a range may hold, as the OSV schema names them.
@@ -198,6 +200,15 @@ type Dump struct {
 	// what it means as the distribution documents it; every other word is
 	// not kept. A distribution that marks nothing has none.
 	marking *dataset.Marking
+
+	// details is what a record's details state of each CVE it names, for a
+	// distribution whose details are kept beside its records' titles: the
+	// Linux kernel's, each of one vulnerability, whole, and those of an
+	// advisory that fixes several by the items that name each. A
+	// distribution that sets none has no details kept beside a title, as
+	// openSUSE Tumbleweed, none of whose 7,790 kept records of 2026-12-14
+	// named a CVE in an item.
+	details func(details string, cves []string) map[string]string
 }
 
 // Datasets returns the distributions whose OSV data owatch keeps, the Linux
@@ -206,7 +217,7 @@ type Dump struct {
 func Datasets() []Dump {
 	return []Dump{
 		{id: "osv-almalinux", directory: "AlmaLinux", platform: "almalinux", manager: softwarelist.ManagerRPM, license: "MIT",
-			fetchMax: almaLinuxDump, keptMax: keptRelease, release: major("AlmaLinux")},
+			fetchMax: almaLinuxDump, keptMax: keptRelease, release: major("AlmaLinux"), details: itemsNaming},
 		{id: "osv-alpine", directory: "Alpine", platform: "alpine", manager: softwarelist.ManagerAPK, license: "CC-BY-SA 4.0",
 			fetchMax: alpineDump, keptMax: keptRelease, release: alpine},
 		{id: "osv-debian", directory: "Debian", platform: "debian", manager: softwarelist.ManagerDpkg,
@@ -225,18 +236,18 @@ func Datasets() []Dump {
 				}}},
 		{id: "osv-linux", directory: "Linux", kernel: true, manager: softwarelist.ManagerLinuxKernel, license: "CC-BY 4.0",
 			credit:   "Vulnerability data from OSV, https://osv.dev, as converted from the Linux kernel's own records in the CVE List",
-			fetchMax: linuxDump, keptMax: keptRelease, release: linuxKernel},
+			fetchMax: linuxDump, keptMax: keptRelease, release: linuxKernel, details: whole},
 		{id: "osv-opensuse-leap", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-leap", manager: softwarelist.ManagerRPM,
-			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: leap, binaries: true, untracked: suseUntracked},
+			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: leap, binaries: true, untracked: suseUntracked, details: itemsNaming},
 		{id: "osv-opensuse-tumbleweed", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: tumbleweed, binaries: true, untracked: suseUntracked},
 		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
 			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
-			fetchMax: rockyDump, keptMax: keptRelease, release: major("Rocky Linux")},
+			fetchMax: rockyDump, keptMax: keptRelease, release: major("Rocky Linux"), details: itemsNaming},
 		{id: "osv-suse", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "sles", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: suseEnterprise, binaries: true,
-			untracked: suseUntracked + "; " + suseProducts},
+			untracked: suseUntracked + "; " + suseProducts, details: itemsNaming},
 		{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
 			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu},
 		{id: "osv-ubuntu-kernel", directory: "Ubuntu", built: osfingerprint.KernelUbuntu, manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
@@ -348,7 +359,7 @@ func (d Dump) releaseOf(host *osfingerprint.OSInfo) (release, error) {
 		return release{name: builtName(host.KernelBuild)}, nil
 	}
 	rel, err := d.release(host.PlatformVersion)
-	rel.marking, rel.binaries = d.marking, d.binaries
+	rel.marking, rel.binaries, rel.details = d.marking, d.binaries, d.details
 	return rel, err
 }
 

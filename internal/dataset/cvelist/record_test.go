@@ -22,7 +22,7 @@ func recorded(id, state, cna string, adp ...string) []byte {
 // assigning authority's first, each entry and text once in the order
 // stated, with texts in English alone, folded and cut as prose is kept.
 func TestLineOfAPublishedRecord(t *testing.T) {
-	long := strings.Repeat("word ", 300)
+	long := strings.Repeat("word ", dataset.MaxProse/len("word ")+2)
 	cna := `"affected":[
 		{"vendor":"a","product":"one","programFiles":["src/a.c"," src/b.c "],"modules":["core"],"programRoutines":[{"name":"parse"},{"name":"read"}]},
 		{"vendor":"a","product":"two","programFiles":["src/a.c","src/c.c"],"modules":["core","net"],"programRoutines":[{"name":"parse"}]}],
@@ -30,22 +30,28 @@ func TestLineOfAPublishedRecord(t *testing.T) {
 			{"descriptions":[{"cweId":"CWE-89"},{"cweId":"CWE-79"}]}],
 		"impacts":[{"capecId":"CAPEC-63","descriptions":[{"lang":"en","value":"x"}]},{"descriptions":[]},{"capecId":"CAPEC-63"}],
 		"workarounds":[{"lang":"en","value":"Disable\n  the   feature."},{"lang":"fr","value":"Désactiver."},{"lang":"en-US","value":"Disable the feature."},{"lang":"en-US","value":"Restart the service."},{"lang":"EN_gb","value":"` + long + `"}],
-		"solutions":[{"lang":"en","value":"Update to 2.0."},{"lang":"eng","value":"Not a language owatch reads."},{"lang":"en","value":"   "}]`
+		"solutions":[{"lang":"en","value":"Update to 2.0."},{"lang":"eng","value":"Rebuild it."},{"lang":"ENG-us","value":"Restart it."},{"lang":"enx","value":"Not a language owatch reads."},{"lang":"en","value":"   "}],
+		"configurations":[{"lang":"en","value":"Only with the proxy\n  module loaded."},{"lang":"de","value":"Nur mit Proxy."}],
+		"exploits":[{"lang":"eng","value":"Exploit code is public."}]`
 	adp := `"affected":[{"programFiles":["src/d.c","src/a.c"]}],"problemTypes":[{"descriptions":[{"cweId":"CWE-20"}]}],"impacts":[{"capecId":"CAPEC-7"}],
-		"workarounds":[{"lang":"en","value":"Filter the input."}],"solutions":[{"lang":"en","value":"Update to 2.0."}]`
+		"workarounds":[{"lang":"en","value":"Filter the input."}],"solutions":[{"lang":"en","value":"Update to 2.0."}],
+		"configurations":[{"lang":"en","value":"Only on 64-bit hosts."}],"exploits":[{"lang":"en","value":"Exploit code is public."},{"lang":"en","value":"Seen in attacks."}]`
 	got, keep, err := lineOf(recorded("CVE-2026-0001", "PUBLISHED", cna, adp, `"title":"states nothing owatch keeps"`))
 	if err != nil || !keep {
 		t.Fatalf("read %+v, %v, %v", got, keep, err)
 	}
-	cut := strings.Repeat("word ", dataset.MaxText/len("word ")) + "word"
+	cut := strings.Repeat("word ", dataset.MaxProse/len("word ")) + "word"
 	want := kept{ID: "CVE-2026-0001", Detail: vulnrecord.Detail{
 		Files:       []string{"src/a.c", "src/b.c", "src/c.c", "src/d.c"},
 		Components:  []string{"core", "net"},
 		Routines:    []string{"parse", "read"},
 		CWE:         []string{"CWE-79", "CWE-89", "CWE-20"},
 		CAPEC:       []string{"CAPEC-63", "CAPEC-7"},
-		Workarounds: []vulnrecord.Text{{Text: "Disable the feature."}, {Text: "Restart the service."}, {Text: cut, Cut: true}, {Text: "Filter the input."}},
-		Solutions:   []vulnrecord.Text{{Text: "Update to 2.0."}},
+		Workarounds: []vulnrecord.Text{{Text: "Disable\n  the feature."}, {Text: "Disable the feature."}, {Text: "Restart the service."}, {Text: cut, Cut: true}, {Text: "Filter the input."}},
+		Solutions:   []vulnrecord.Text{{Text: "Update to 2.0."}, {Text: "Rebuild it."}, {Text: "Restart it."}},
+
+		Configurations: []vulnrecord.Text{{Text: "Only with the proxy\n  module loaded."}, {Text: "Only on 64-bit hosts."}},
+		Exploits:       []vulnrecord.Text{{Text: "Exploit code is public."}, {Text: "Seen in attacks."}},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read\n%+v, want\n%+v", got, want)
@@ -58,7 +64,7 @@ func TestLineOfAPublishedRecord(t *testing.T) {
 // An entry or a text that cannot be kept is left out and counted, and the
 // CVE keeps the rest; one with nothing left that can be kept is not kept.
 func TestLineOfLeavesOutWhatCannotBeKept(t *testing.T) {
-	long := strings.Repeat("x", dataset.MaxText+1)
+	long := strings.Repeat("x", dataset.MaxProse+1)
 	cna := `"affected":[{"programFiles":["a\u001b.c","` + long + `","ok.c"],"modules":["m\u0000"],"programRoutines":[{"name":"r\n1"},{"name":""}]}],
 		"problemTypes":[{"descriptions":[{"cweId":"79"},{"cweId":"CWE-79"},{"cweId":"NVD-CWE-noinfo"}]}],
 		"impacts":[{"capecId":"capec-1"}],

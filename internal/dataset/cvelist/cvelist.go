@@ -25,7 +25,7 @@ const (
 	id = "cve-list"
 
 	// keptFormat is the form the list is kept in.
-	keptFormat = 1
+	keptFormat = 2
 
 	// maxKept is the most what is kept may hold, and maxExpanded the most
 	// it may expand to. In late 2026 the 256,061 CVEs kept held 3.6 MB and
@@ -177,6 +177,7 @@ func (List) Read(data io.Reader, wanted func(cve string) bool) (Index, dataset.F
 	facts, err := scan(data, func(header) error { return nil }, func(k kept) error {
 		if wanted != nil && wanted(k.ID) {
 			page := recordPage(k.ID)
+			k.Configurations, k.Exploits = readAt(k.Configurations, page), readAt(k.Exploits, page)
 			k.Workarounds, k.Solutions = readAt(k.Workarounds, page), readAt(k.Solutions, page)
 			x.details[k.ID] = k.Detail
 		}
@@ -316,7 +317,7 @@ func (n counts) note(head header, did *tally) string {
 		note += fmt.Sprintf("; %d files, components, routines, weaknesses, and attack patterns left out, each text that cannot be kept or no identifier of its kind", n.LeftEntries)
 	}
 	if n.LeftTexts > 0 {
-		note += fmt.Sprintf("; %d workarounds and solutions left out, each holding a character a terminal would act on", n.LeftTexts)
+		note += fmt.Sprintf("; %d configurations, exploit statements, workarounds, and solutions left out, each holding a character a terminal would act on", n.LeftTexts)
 	}
 	return note
 }

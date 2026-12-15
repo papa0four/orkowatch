@@ -19,7 +19,7 @@ const (
 	// of the whole list read from hourly.
 	hourly = "cve_2026-12-12_0300Z"
 	daily  = "cve_2026-12-11_at_end_of_day"
-	head   = `{"format":1,"release":"cve_2026-12-12_0300Z","whole":{"release":"cve_2026-12-12_0300Z","why":"none"}}`
+	head   = `{"format":2,"release":"cve_2026-12-12_0300Z","whole":{"release":"cve_2026-12-12_0300Z","why":"none"}}`
 
 	// xz is a CVE kept with one of each thing a record states.
 	xz = `{"id":"CVE-2024-3094","files":["src/liblzma/check/crc64_fast.c"],"components":["liblzma"],"routines":["_get_cpuid"],` +
@@ -54,6 +54,7 @@ func end(records int) string {
 func TestWhatIsKeptIsReadBack(t *testing.T) {
 	first := kept{ID: "CVE-2024-3094", Detail: vulnrecord.Detail{
 		Files: []string{"src/liblzma/check/crc64_fast.c"}, CWE: []string{"CWE-506"},
+		Configurations: []vulnrecord.Text{{Text: "Only with sshd linked to it."}}, Exploits: []vulnrecord.Text{{Text: "Seen in attacks."}},
 		Workarounds: []vulnrecord.Text{{Text: "Downgrade.", Cut: true}},
 		Solutions:   []vulnrecord.Text{{Text: "Update."}, {Text: "Rebuild."}},
 	}, LeftEntries: 2}
@@ -80,7 +81,7 @@ func TestWhatIsKeptIsReadBack(t *testing.T) {
 		t.Errorf("the facts are %+v, want the release %s and %s", facts, hourly, want)
 	}
 	for _, says := range []string{"what the records of 2 CVEs state of them", "kept from the whole list, the copy held being of an earlier day than the newest release, where no file states all that changed between two days",
-		"2 files, components, routines, weaknesses, and attack patterns left out", "1 workarounds and solutions left out"} {
+		"2 files, components, routines, weaknesses, and attack patterns left out", "1 configurations, exploit statements, workarounds, and solutions left out"} {
 		if !strings.Contains(facts.Note, says) {
 			t.Errorf("the note is %q, want it to say %q", facts.Note, says)
 		}
@@ -92,6 +93,8 @@ func TestWhatIsKeptIsReadBack(t *testing.T) {
 	}
 	page := "https://github.com/CVEProject/cvelistV5/blob/main/cves/2024/3xxx/CVE-2024-3094.json"
 	want := first.Detail
+	want.Configurations = []vulnrecord.Text{{Text: "Only with sshd linked to it.", Address: page}}
+	want.Exploits = []vulnrecord.Text{{Text: "Seen in attacks.", Address: page}}
 	want.Workarounds = []vulnrecord.Text{{Text: "Downgrade.", Cut: true, Address: page}}
 	want.Solutions = []vulnrecord.Text{{Text: "Update.", Address: page}, {Text: "Rebuild.", Address: page}}
 	if got, ok := x.Detail(first.ID); !ok || !reflect.DeepEqual(got, want) {
@@ -151,7 +154,7 @@ func TestReadRelease(t *testing.T) {
 
 // Check refuses what is not the list as it is kept, each for what it is.
 func TestCheckRefuses(t *testing.T) {
-	long := strings.Repeat("x", dataset.MaxText+1)
+	long := strings.Repeat("x", dataset.MaxProse+1)
 	with := func(member string) string { return `{"id":"CVE-2024-3094",` + member + `}` }
 	for name, tt := range map[string]struct {
 		lines []string
@@ -159,8 +162,8 @@ func TestCheckRefuses(t *testing.T) {
 	}{
 		"not gzip":                  {nil, "not the CVE list kept"},
 		"no header":                 {[]string{xz, end(1)}, "not the CVE list kept"},
-		"another form":              {[]string{strings.Replace(head, `"format":1`, `"format":2`, 1), xz, end(1)}, "was kept in form 2, where this version of owatch reads 1"},
-		"a header member":           {[]string{strings.Replace(head, `"format":1`, `"format":1,"more":1`, 1), xz, end(1)}, "unknown field"},
+		"another form":              {[]string{strings.Replace(head, `"format":2`, `"format":3`, 1), xz, end(1)}, "was kept in form 3, where this version of owatch reads 2"},
+		"a header member":           {[]string{strings.Replace(head, `"format":2`, `"format":2,"more":1`, 1), xz, end(1)}, "unknown field"},
 		"a header and a CVE":        {[]string{head + xz, end(1)}, "not the CVE list kept: it holds more than one value"},
 		"no release":                {[]string{strings.Replace(head, hourly, "latest", 1), xz, end(1)}, `"latest" is not a release of the CVE list`},
 		"no whole release":          {[]string{strings.Replace(head, `{"release":"`+hourly, `{"release":"`, 1), xz, end(1)}, "read from a release that is none"},
@@ -199,7 +202,7 @@ func TestCheckRefuses(t *testing.T) {
 		"a workaround with none":    {[]string{head, with(`"workarounds":[{"text":""}]`), end(1)}, "its workaround holds no text"},
 		"a workaround cut to none":  {[]string{head, with(`"workarounds":[{"text":"","cut":true}]`), end(1)}, "its workaround is said to be cut and holds no text"},
 		"a workaround's address":    {[]string{head, with(`"workarounds":[{"text":"Stop it.","address":"https://example.com"}]`), end(1)}, "its workaround is said to be read somewhere but its record's page"},
-		"a workaround too long":     {[]string{head, with(`"workarounds":[{"text":"` + long + `"}]`), end(1)}, "its workaround is longer than 1024 bytes"},
+		"a workaround too long":     {[]string{head, with(`"workarounds":[{"text":"` + long + `"}]`), end(1)}, "its workaround is longer than 16384 bytes"},
 		"a workaround twice":        {[]string{head, with(`"workarounds":[{"text":"Stop it."},{"text":"Stop it."}]`), end(1)}, "its workaround is kept twice"},
 		"a mitigation":              {[]string{head, with(`"mitigations":[{"text":"Off by default."}]`), end(1)}, "it states a mitigation, which a record of the list states none of"},
 		"a solution with none":      {[]string{head, with(`"solutions":[{"text":""}]`), end(1)}, "its solution holds no text"},

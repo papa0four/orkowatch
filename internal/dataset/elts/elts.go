@@ -63,9 +63,8 @@ const (
 	maxKeptExpanded = 128 << 20
 
 	// keptFormat is the form of what is kept, written in its header. Issues
-	// kept in format 1 hold no description, and are refused until they are
-	// refreshed.
-	keptFormat = 2
+	// kept in another are refused until they are refreshed.
+	keptFormat = 3
 
 	// The statuses the tracker gives a release's issue.
 	resolved     = "resolved"

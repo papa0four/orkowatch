@@ -217,17 +217,20 @@ type (
 		detail    viewport.Model
 	}
 
-	// folding is how a record's fields of many lines are drawn: kept is, for
-	// each field, the lines a search leaves of it, nil for a field with all
-	// of its own, and whole whether the lines past the preview are shown.
+	// folding is how a record's fields of many lines and its texts that
+	// fold are drawn: kept is, for each field, the lines a search leaves of
+	// it, nil for a field with all of its own, needle what the search is
+	// kept for, in lower case, and whole whether the lines past the preview
+	// are shown.
 	folding struct {
-		kept  [][]string
-		whole bool
+		kept   [][]string
+		needle string
+		whole  bool
 	}
 
-	// folded is the field of the detail drawn that has more lines than the
-	// preview: the line its heading is on, -1 when the detail has no such
-	// field, and its label.
+	// folded is the first field of the detail drawn that has more lines
+	// than its preview: the line its heading is on, -1 when the detail has
+	// no such field, and its label.
 	folded struct {
 		top   int
 		label string
@@ -499,7 +502,7 @@ func (p *recordPane) show(rows, width int) {
 		offset = p.detail.YOffset()
 	} else {
 		p.reference = -1
-		p.fold = folding{kept: p.kept(index)}
+		p.fold = folding{kept: p.kept(index), needle: p.needle}
 	}
 	p.draw(index, width)
 	p.detail.SetYOffset(offset)
@@ -715,14 +718,35 @@ func (f SummaryLine) listed(kept []string, whole bool) []string {
 	return append(lines, kept...)
 }
 
+// text renders a field of one value from drawn, the lines it wraps to: its
+// label and those lines. A text that folds and is drawn on more than the
+// preview shows the first of them over a line saying how many more there are
+// and what the fold key shows, unless fold asks for the whole or its search
+// is kept for something the text holds, which is then never folded away;
+// shown whole at the key's asking it says so under its label.
+func (f SummaryLine) text(drawn []string, fold folding) []string {
+	lines := []string{styleMuted.Render(f.Label)}
+	found := fold.needle != "" && strings.Contains(strings.ToLower(f.Value), fold.needle)
+	switch {
+	case !f.Folds || len(drawn) <= textPreview || found:
+	case fold.whole:
+		lines = append(lines, styleNotice.Render(fmt.Sprintf("showing all %d lines; press %s to show the first %d", len(drawn), foldKey, textPreview)))
+	default:
+		more := styleNotice.Render(fmt.Sprintf("+%d lines; press %s to show all", len(drawn)-textPreview, foldKey))
+		return append(append(lines, drawn[:textPreview]...), more)
+	}
+	return append(lines, drawn...)
+}
+
 // recordLines renders one record for the detail pane as its lines: its
 // heading, its title, its subtitle, each field under its label, and each
 // group of references under its label, a reference to a line or as many as it
 // wraps to. A field of many lines is drawn as fold has it: the lines the
 // search left, counted beside its label, not wrapped, and past the preview
 // only the first of them unless the whole is asked for, with a line saying
-// which and what the fold key shows instead. spans says which lines each
-// reference is drawn on, and at where the first field past the preview is.
+// which and what the fold key shows instead, and a text that folds as text
+// has it. spans says which lines each reference is drawn on, and at where
+// the first field past its preview is.
 func recordLines(r Record, width int, fold folding) (lines []string, spans []referenceSpan, at folded) {
 	at.top = -1
 	wrap := detailWrap(width)
@@ -739,8 +763,11 @@ func recordLines(r Record, width int, fold folding) (lines []string, spans []ref
 	for i, f := range r.Fields {
 		lines = append(lines, "")
 		if len(f.Lines) == 0 {
-			add(styleMuted.Render(f.Label))
-			add(wrap.Render(f.Tone.Render(f.Value)))
+			drawn := strings.Split(wrap.Render(f.Tone.Render(f.Value)), "\n")
+			if f.Folds && len(drawn) > textPreview && at.top < 0 {
+				at = folded{top: len(lines), label: f.Label}
+			}
+			lines = append(lines, f.text(drawn, fold)...)
 			continue
 		}
 		kept := f.Lines

@@ -1111,9 +1111,9 @@ func TestRecordsDetail(t *testing.T) {
 func TestDetailIsWritten(t *testing.T) {
 	v := exploitedView()
 	v.MarkDetailed(details{"CVE-2026-1": {Files: []string{"ssl/t1_lib.c"}, CWE: []string{"CWE-125"},
-		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat.", Address: "https://records.example/CVE-2026-1"}}}}, listData)
-	const keys = `"detail":{"files":["ssl/t1_lib.c"],"cwe":["CWE-125"],"workarounds":[{"text":"Disable the heartbeat.","address":"https://records.example/CVE-2026-1"}]}`
-	const yamlKeys = "detail:\n    files:\n        - ssl/t1_lib.c\n    cwe:\n        - CWE-125\n    workarounds:\n        - text: Disable the heartbeat.\n          address: https://records.example/CVE-2026-1\n"
+		Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat:\n  heartbeat = off", Address: "https://records.example/CVE-2026-1"}}}}, listData)
+	const keys = `"detail":{"files":["ssl/t1_lib.c"],"cwe":["CWE-125"],"workarounds":[{"text":"Disable the heartbeat:\n  heartbeat = off","address":"https://records.example/CVE-2026-1"}]}`
+	const yamlKeys = "detail:\n    files:\n        - ssl/t1_lib.c\n    cwe:\n        - CWE-125\n    workarounds:\n        - text: |-\n            Disable the heartbeat:\n              heartbeat = off\n          address: https://records.example/CVE-2026-1\n"
 	detailed, plain := v.Packages[1].Vulnerabilities[0], v.Packages[1].Vulnerabilities[1]
 	if data, err := json.Marshal(detailed); err != nil || !strings.Contains(string(data), keys) {
 		t.Errorf("JSON %s, %v, want %s", data, err, keys)
@@ -1394,13 +1394,15 @@ func TestWriteTextPredicted(t *testing.T) {
 // vulnerability with no detail has no such line.
 func TestWriteTextDetailed(t *testing.T) {
 	v := exploitedView()
-	v.Packages[1].Vulnerabilities[0].Descriptions = []Description{{Text: "a heap overflow", Records: []string{"A-1"}}}
+	v.Packages[1].Vulnerabilities[0].Descriptions = []Description{{Text: "a heap overflow\nin the heartbeat", Records: []string{"A-1"}}}
 	v.MarkDetailed(details{
 		"CVE-2026-1": {Files: []string{"ssl/t1_lib.c", "ssl/d1_both.c"}, Components: []string{"tls"}, Routines: []string{"tls1_process_heartbeat"},
 			CWE: []string{"CWE-125", "CWE-264"}, CAPEC: []string{"CAPEC-540"},
+			Configurations: []vulnrecord.Text{{Text: "Only with heartbeats on."}}, Exploits: []vulnrecord.Text{{Text: "Exploit code is public."}},
 			Mitigations: []vulnrecord.Text{{Text: "Heartbeats are off by default."}, {Text: "TLS 1.3 is not affected."}},
-			Workarounds: []vulnrecord.Text{{Text: "Disable the heartbeat.", Address: "https://records.example/1"}, {Text: "Or filter it", Cut: true, Address: "https://records.example/1"}},
-			Solutions:   []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}},
+			Workarounds: []vulnrecord.Text{{Text: "1. Disable the heartbeat:\n\n    heartbeat = off\n2. Restart.", Address: "https://records.example/1"},
+				{Text: "Or filter it\nat the edge", Cut: true, Address: "https://records.example/1"}},
+			Solutions: []vulnrecord.Text{{Text: "Update to 3.0.2-2."}}},
 		"CVE-2026-10": {Solutions: []vulnrecord.Text{{Text: "Update bash", Cut: true}}},
 	}, listData)
 	v.MarkDetailed(details{}, dataset.Use{Provenance: dataset.Provenance{ID: "another"}, NotDone: "another is not held"})
@@ -1412,15 +1414,22 @@ func TestWriteTextDetailed(t *testing.T) {
 		"\nDetail from cve-list, cve_2026-11-21_0600Z, data of 2026-11-21, current.\n  Attributed as the CVE Program asks.\n\nDetail was not read: another is not held\n",
 		"openssl 3.0.2-1, fixed in 3.0.2-2\n" +
 			"      a heap overflow\n" +
+			"        in the heartbeat\n" +
 			"      files: ssl/t1_lib.c; ssl/d1_both.c\n" +
 			"      components: tls\n" +
 			"      routines: tls1_process_heartbeat\n" +
 			"      weaknesses: CWE-125 Out-of-bounds Read; CWE-264\n" +
 			"      attack patterns: CAPEC-540\n" +
+			"      configuration: Only with heartbeats on.\n" +
+			"      exploit: Exploit code is public.\n" +
 			"      mitigation: Heartbeats are off by default.\n" +
 			"      mitigation: TLS 1.3 is not affected.\n" +
-			"      workaround: Disable the heartbeat.\n" +
-			"      workaround: Or filter it ... (cut; full text at https://records.example/1)\n" +
+			"      workaround: 1. Disable the heartbeat:\n" +
+			"\n" +
+			"            heartbeat = off\n" +
+			"        2. Restart.\n" +
+			"      workaround: Or filter it\n" +
+			"        at the edge ... (cut; full text at https://records.example/1)\n" +
 			"      solution: Update to 3.0.2-2.\n",
 		"bash 5.1, fixed in 5.2\n      solution: Update bash ... (cut)\n",
 		"CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2\n\nUnfixed",

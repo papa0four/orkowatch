@@ -68,7 +68,7 @@ const (
 
 	// keptFormat is the form Keep keeps the data in. Data kept in another
 	// is refused until it is refreshed.
-	keptFormat = 3
+	keptFormat = 4
 
 	// impactNote is the title of the note of a vulnerability, in an
 	// advisory as CSAF, that states its impact, which is its description.

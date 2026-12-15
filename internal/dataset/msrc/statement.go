@@ -135,7 +135,7 @@ func (s statement) valid(pages ...string) error {
 	switch {
 	case len(d.Components) > 1:
 		return fmt.Errorf("it is kept in %d components, where the guide states one", len(d.Components))
-	case len(d.Files)+len(d.Routines)+len(d.CAPEC)+len(d.Solutions) > 0:
+	case len(d.Files)+len(d.Routines)+len(d.CAPEC)+len(d.Configurations)+len(d.Exploits)+len(d.Solutions) > 0:
 		return fmt.Errorf("it is kept with detail of a kind the guide states none of")
 	}
 	return dataset.CheckDetail(d, pages...)

@@ -141,6 +141,8 @@ Results can be output in various formats and saved to a file.
 
 ` + refresh.Help + `
 
+` + tui.FoldHelp + `
+
 ` + held.AskHelp + `
 
 ` + held.ElevatedHelp,

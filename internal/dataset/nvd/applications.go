@@ -43,7 +43,7 @@ const (
 
 	// keptFormat is the form Keep keeps the data in. Data kept in another
 	// is refused until it is refreshed.
-	keptFormat = 3
+	keptFormat = 4
 
 	// whyUnnamed and whyUnstated are why a CVE is left out: its
 	// configurations name no application, or it has no configuration and no

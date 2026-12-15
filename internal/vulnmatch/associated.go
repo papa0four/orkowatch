@@ -148,14 +148,15 @@ func (a Associated) Text() string {
 	return fmt.Sprintf("%s%-20s %s; %s", severityColumn(a.Severity), a.ID, state, tiesText(a.Ties))
 }
 
-// Stated is what a's sources state of a mitigation and of a workaround, a
-// line each, as a vulnerability's detail states them.
+// Stated is what a's sources state of a mitigation and of a workaround, as
+// a vulnerability's detail states them, each on the lines hung lays it out
+// on.
 func (a Associated) Stated() []string {
 	var lines []string
 	detail := Vulnerability{Detail: &vulnrecord.Detail{Mitigations: a.Mitigations, Workarounds: a.Workarounds}}
 	for _, l := range detail.DetailLines() {
 		for _, text := range l.Values {
-			lines = append(lines, l.Label+": "+text)
+			lines = append(lines, hung(l.Label+": ", text)...)
 		}
 	}
 	return lines
@@ -232,7 +233,7 @@ func WriteAssociated(ew *render.ErrWriter, indent string, listed []Associated) {
 		for _, a := range unit.Listed {
 			ew.Printf("%s    %s\n", indent, render.HostText(a.Text()))
 			for _, line := range a.Stated() {
-				ew.Printf("%s      %s\n", indent, render.HostText(line))
+				writeHostLine(ew, indent+"      ", line)
 			}
 		}
 	}

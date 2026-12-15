@@ -24,7 +24,7 @@ func TestWriteAssociated(t *testing.T) {
 		{ID: "CVE-1", Package: "shadow", Installed: "4.13", Status: StatusFixAvailable, Fixed: "4.14", Severity: Severity{Label: "high", Level: LevelHigh},
 			Ties: []ConditionTie{{Kind: TiePackage, On: "passwd"}, {Kind: TiePackage, On: "uidmap"}}},
 		{ID: "CVE-2", Package: "linux", Installed: "7.0", System: true, Kernel: kernelRunning, Status: StatusUnfixed, Ties: path,
-			Mitigations: []vulnrecord.Text{{Text: "block the port"}}, Workarounds: []vulnrecord.Text{{Text: "unload the module", Cut: true, Address: "https://example.test/a"}}},
+			Mitigations: []vulnrecord.Text{{Text: "block the port\n\n  and the address"}}, Workarounds: []vulnrecord.Text{{Text: "unload the module", Cut: true, Address: "https://example.test/a"}}},
 		{ID: "CVE-3", Package: "linux", Installed: "7.0", System: true, Kernel: kernelRunning, Status: StatusFixUpstream, Fixed: "7.1",
 			Ties: []ConditionTie{{Kind: TieComponentName, On: "windows-firewall", By: []string{"Windows Filtering Platform (WFP)"}}}},
 		{ID: "CVE-2", Package: "linux", Installed: "6.8", System: true, Kernel: kernelNotRunning, Status: StatusUnfixed, Ties: path},
@@ -50,6 +50,8 @@ func TestWriteAssociated(t *testing.T) {
 		"    linux 7.0, kernel running: 2\n" +
 		"      " + none + "CVE-2                unfixed; source path net/netfilter/core.c, net/ipv6/netfilter.c (netfilter)\n" +
 		"        mitigation: block the port\n" +
+		"\n" +
+		"            and the address\n" +
 		"        workaround: unload the module ... (cut; full text at https://example.test/a)\n" +
 		"      " + none + "CVE-3                fixed upstream in 7.1; component name Windows Filtering Platform (WFP) (windows-firewall)\n" +
 		"    linux 6.8, kernel installed, not running: 2\n" +
