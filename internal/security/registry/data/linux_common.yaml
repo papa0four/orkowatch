@@ -26,6 +26,10 @@ ssh.config_not_found:
   records:
     file: []
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes a missing configuration file."
+  attack_techniques:
+    - id: "T1021.004"
+      basis:
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     No sshd_config file was found at any expected path. Without an explicit
     configuration file, sshd falls back to compiled-in defaults which vary
@@ -122,11 +126,11 @@ ssh.password_auth_enabled:
   attack_techniques:
     - id: "T1021.004"
       basis:
-        - "NIST IA-5(1) maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-555, which CAPEC 3.9 maps to its parent technique T1021"
     - id: "T1110.001"
       basis:
-        - "NIST IA-5(1) maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-49, which CAPEC 3.9 maps to this technique"
   description: >
     PasswordAuthentication is set to yes in sshd_config. Password-based
@@ -171,6 +175,10 @@ ssh.permit_root_login_not_set:
           guide: mav-exposed-on-localhost-only
           because: "sshd listens only on loopback addresses, so the server is reached only from the host itself"
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping. The directive is absent, so the daemon's default applies and the check does not read it; CWE-1188 would apply only if that default were shown to be insecure."
+  attack_techniques:
+    - id: "T1021.004"
+      basis:
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     The PermitRootLogin directive was not found in sshd_config. OpenSSH
     compiled defaults vary by distribution and version. On some systems
@@ -497,6 +505,10 @@ users.uid_zero_non_root:
   records:
     account: [uid, shell]
   cwe: "CWE-266"
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     A user account other than root has been assigned UID 0. On Linux and
     Unix systems, UID 0 confers full superuser privileges regardless of
@@ -529,6 +541,13 @@ users.root_account_unlocked:
   records:
     account: [uid, shell]
   no_weakness: "No CWE entry describes an unlocked root account; CWE-284, the nearest class, is discouraged by MITRE."
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1110.001"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     The root account is not in a locked state. On systems where
     administrative access is managed via sudo, the root account itself
@@ -883,6 +902,13 @@ users.krb5_weak_enctypes:
   records:
     setting: [value, state, line, version, description]
   cwe: "CWE-327"
+  attack_techniques:
+    - id: "T1040"
+      basis:
+        - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1557"
+      basis:
+        - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     The Kerberos configuration sets allow_weak_crypto to true and an
     encryption type list in force names a type kdc.conf(5) marks weak:
@@ -917,6 +943,10 @@ users.krb5_deprecated_enctypes:
   records:
     setting: [value, state, line, version, description]
   cwe: "CWE-327"
+  attack_techniques:
+    - id: "T1040"
+      basis:
+        - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     An encryption type list in force for the Kerberos client contains
     des3-cbc-sha1 or arcfour-hmac, which kdc.conf(5) marks deprecated:
@@ -995,6 +1025,10 @@ users.sssd_config_readable:
   records:
     file: [mode, uid, gid, expected, version]
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1552.001"
+      basis:
+        - "NIST AC-3 maps to its parent technique T1552 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     /etc/sssd/sssd.conf or a snippet in /etc/sssd/conf.d can be read by an
     account other than root or the one SSSD runs as. Before SSSD 2.10.0,
@@ -1025,6 +1059,10 @@ users.sssd_config_writable:
   records:
     file: [mode, uid, gid, expected, version]
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1556"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     /etc/sssd/sssd.conf or a snippet in /etc/sssd/conf.d can be written by an
     account other than root or the one SSSD runs as, or is owned by such an
@@ -1170,6 +1208,11 @@ users.sssd_krb5_tgt_unvalidated:
   records:
     setting: [value, state, line]
   cwe: "CWE-290"
+  attack_techniques:
+    - id: "T1557"
+      basis:
+        - "NIST SC-23 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CWE-290 relates to CAPEC-94, which CAPEC 3.9 maps to this technique"
   description: >
     A domain SSSD serves authenticates with the krb5 provider while
     krb5_validate is false, which it is unless set. sssd-krb5(5): "Verify
@@ -1278,6 +1321,10 @@ users.login_shell_present:
   records:
     account: [uid, shell]
   no_weakness: "CWE-272 concerns dropping an elevated privilege after an operation such as chroot(), which an account with a login shell is not."
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST AC-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     A user account has an interactive login shell assigned. For regular
     operator accounts this is expected. For accounts that should not
@@ -1357,6 +1404,13 @@ permissions.critical_path_not_root_owned:
   records:
     file: [description, uid, expected]
   cwe: "CWE-282"
+  attack_techniques:
+    - id: "T1222.002"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1556"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     A file or directory the system relies on for authentication, privilege
     assignment or service configuration is owned by an account other than
@@ -1392,6 +1446,14 @@ permissions.path_exceeds_expected_mode:
   records:
     file: [description, mode, expected]
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1003.008"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1548.003"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CWE-732 relates to CAPEC-122, which CAPEC 3.9 maps to its parent technique T1548"
   description: >
     A critical system file or directory has permissions that exceed the
     expected mode defined by CIS benchmarks. Overly permissive settings
@@ -1437,6 +1499,10 @@ permissions.world_writable_file:
           guide: mpr-restricting-access-to-administrative-users
           because: "no principal other than root can traverse the directories leading to the file, so only root can reach it to write it"
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1574"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     A file with world-writable permissions (mode includes 0002) was found
     during the filesystem scan. World-writable files can be modified by
@@ -1519,6 +1585,10 @@ permissions.unowned_file:
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1574"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     A file with no valid owning user or group was found. Unowned files
     typically result from user account deletion without cleaning up

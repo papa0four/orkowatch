@@ -229,6 +229,11 @@ users.aur_helper_installed:
     packages: true
   records: {}
   cwe: "CWE-829"
+  attack_techniques:
+    - id: "T1195.001"
+      basis:
+        - "NIST CM-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CWE-829 relates to CAPEC-538, which CAPEC 3.9 maps to this technique"
   description: >
     An AUR (Arch User Repository) helper such as yay, paru, or trizen
     is installed. AUR packages are community-maintained PKGBUILDs that
@@ -311,6 +316,10 @@ permissions.pacman_cache_world_writable:
   rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records: {}
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1554"
+      basis:
+        - "CWE-732 relates to CAPEC-642, which CAPEC 3.9 maps to this technique"
   description: >
     The pacman package cache directory (/var/cache/pacman/pkg) is
     world-writable. Package files in this directory are used by pacman

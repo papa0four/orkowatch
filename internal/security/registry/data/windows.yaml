@@ -57,6 +57,10 @@ ssh.config_not_found:
   records:
     file: []
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes a missing configuration file."
+  attack_techniques:
+    - id: "T1021.004"
+      basis:
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     No sshd_config file was found at C:\ProgramData\ssh\sshd_config.
     Without an explicit configuration file, sshd falls back to compiled-in
@@ -159,11 +163,11 @@ ssh.password_auth_enabled:
   attack_techniques:
     - id: "T1021.004"
       basis:
-        - "NIST IA-5(1) maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-555, which CAPEC 3.9 maps to its parent technique T1021"
     - id: "T1110.001"
       basis:
-        - "NIST IA-5(1) maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-49, which CAPEC 3.9 maps to this technique"
   description: >
     PasswordAuthentication is set to yes in the SSH configuration.
@@ -401,6 +405,10 @@ users.administrator_account_active:
   records:
     account: [sid, password_required, internet_identity]
   cwe: "CWE-266"
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     One or more user accounts are members of the local Administrators group.
     Administrator-level accounts have unrestricted access to the local
@@ -590,6 +598,10 @@ users.unknown_principal_no_local_password:
     components: [windows-sam, windows-lsa, winlogon]
   records: {}
   no_weakness: "The principal's source could not be determined; no CWE entry describes that, and CWE-287 is discouraged by MITRE."
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST IA-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     One or more accounts report an Unknown PrincipalSource from
     Get-LocalUser and carry no local password hash. The authentication
@@ -747,6 +759,10 @@ permissions.unresolved_sid_grant:
   records:
     acl-entry: [sid, access, scope]
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1134.005"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     An access control entry grants write, modify or full control to a
     security identifier that resolves to no account. The entry outlived

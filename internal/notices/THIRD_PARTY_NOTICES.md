@@ -6,7 +6,7 @@ The text inside each fenced block below is the publisher's, reproduced as publis
 
 ## MITRE ATT&CK®
 
-What owatch carries: for each ATT&CK technique that a finding definition cites, its identifier, name and tactics, and the mitigations the technique's page lists, in `internal/security/registry/data/attack.yaml`. They were read from attack.mitre.org on 2026-11-15, where the current release is ATT&CK v20.1.
+What owatch carries: for each ATT&CK technique that a finding definition cites, its identifier, name and tactics, and the mitigations the technique's page lists, in `internal/security/registry/data/attack.yaml`. They were read from attack.mitre.org on 2026-11-15, where the current release is ATT&CK v20.1, and on 2026-12-15 from that release's STIX data at https://github.com/mitre-attack/attack-stix-data, which every entry was checked against.
 
 Terms of use, from https://attack.mitre.org/resources/legal-and-branding/terms-of-use/
 

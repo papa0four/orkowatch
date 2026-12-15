@@ -117,6 +117,10 @@ firewall.firewalld_default_zone_public:
     components: [netfilter]
   records: {}
   no_weakness: "CWE 5.0 has no entry for a firewall zone choice of this kind."
+  attack_techniques:
+    - id: "T1133"
+      basis:
+        - "NIST SC-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     The firewalld default zone is set to public, which is the least
     restrictive predefined zone and permits ssh and dhcpv6-client

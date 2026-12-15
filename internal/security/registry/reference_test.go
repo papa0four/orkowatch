@@ -206,7 +206,8 @@ func TestReferencesAreOrderedByType(t *testing.T) {
 }
 
 // A technique attached by the NIST to ATT&CK mapping pass reaches the finding a
-// checker builds for the host it ran on.
+// checker builds for the host it ran on, each technique the bundled data
+// holds for those definitions among them.
 func TestMappedTechniquesReachFindings(t *testing.T) {
 	linux := func(family Distro) OSContext {
 		return OSContext{Platform: PlatformLinux, Families: []Distro{family}}
@@ -227,6 +228,14 @@ func TestMappedTechniquesReachFindings(t *testing.T) {
 		{linux(DistroDebian), "users.ldap_cert_unchecked", "T1557"},
 		{linux(DistroRHEL), "users.sssd_ldap_cert_unchecked", "T1557"},
 		{linux(DistroDebian), "users.nslcd_password_readable", "T1552.001"},
+		{linux(DistroRHEL), "firewall.firewalld_default_zone_public", "T1133"},
+		{OSContext{Platform: PlatformWindows}, "permissions.unresolved_sid_grant", "T1134.005"},
+		{linux(DistroArch), "users.aur_helper_installed", "T1195.001"},
+		{linux(DistroDebian), "permissions.critical_path_not_root_owned", "T1222.002"},
+		{OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}, "users.su_unrestricted", "T1548"},
+		{linux(DistroArch), "permissions.pacman_cache_world_writable", "T1554"},
+		{linux(DistroDebian), "users.sssd_config_writable", "T1556"},
+		{linux(DistroDebian), "permissions.world_writable_file", "T1574"},
 	}
 	for _, c := range cases {
 		d, ok := Lookup(c.host, c.key)
@@ -245,17 +254,24 @@ func TestMappedTechniquesReachFindings(t *testing.T) {
 }
 
 var (
-	nistBasis = regexp.MustCompile(`^NIST ([A-Z]{2}-\d+(?:\(\d+\))?) maps to `)
+	nistBasis = regexp.MustCompile(`^NIST ([A-Z]{2}-\d+)(\(\d+\))? (?:maps to |enhances ([A-Z]{2}-\d+), which maps to )`)
 	cweBasis  = regexp.MustCompile(`^(CWE-\d+) relates to CAPEC-`)
 )
 
 // checkBasis reports what is wrong with one line of a link's basis: it must name
 // a NIST control the definition cites, or the weakness its cwe field names.
+// The mapping holds controls and no enhancement, so a basis that names an
+// enhancement says which control it enhances, and that control is the one
+// that maps.
 func checkBasis(d FindingDefinition, cited map[string]bool, basis string) string {
 	switch {
 	case nistBasis.MatchString(basis):
-		if id := nistBasis.FindStringSubmatch(basis)[1]; !cited[id] {
+		named := nistBasis.FindStringSubmatch(basis)
+		if id := named[1] + named[2]; !cited[id] {
 			return "rests on NIST " + id + ", which the definition does not cite"
+		}
+		if (named[2] == "") != (named[3] == "") || (named[3] != "" && named[3] != named[1]) {
+			return "names an enhancement and the control it enhances that are not one control's: " + basis
 		}
 	case cweBasis.MatchString(basis):
 		if id := cweBasis.FindStringSubmatch(basis)[1]; id != string(d.CWE) {
