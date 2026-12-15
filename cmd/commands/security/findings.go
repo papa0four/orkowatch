@@ -233,6 +233,9 @@ func conditionRecord(condition audit.ConditionView, matched bool) tui.Record {
 			references = append(references, safeLines(audit.ReferenceText(ref)))
 		}
 		techniques, ids, mitigations := attackText(def.Attack)
+		if def.NoTechnique != "" {
+			techniques = []string{safeLines("none\n" + def.NoTechnique)}
+		}
 		weakness, exploited, baseline, host := weaknessAndCVSS(def)
 		if r.isFinding() {
 			pairs = append(pairs, "triggered by", triggerText(r, audit.SeverityBasis(def), ids, len(evidence)))

@@ -25,6 +25,7 @@ ssh.server_not_running:
   records:
     service: [status]
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes an installed service that is not running."
+  no_technique: "The server is stopped, so no technique reaches the host through it, and the mapping does not tie CM-7, the control this finding cites, to SSH (T1021.004)."
   description: >
     The OpenSSH Server (sshd) service is installed but currently stopped.
     An installed but inactive SSH daemon represents an unmanaged attack

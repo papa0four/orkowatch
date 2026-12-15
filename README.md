@@ -743,7 +743,9 @@ and the technique's ATT&CK description states the condition the finding reports.
 Each technique on a finding states its basis, so the association can be checked:
 the NIST control the finding cites that the mapping links to the technique, or the
 finding's weakness through a CAPEC attack pattern that CAPEC maps to it. A finding
-with no sound mapping carries none.
+no technique applies to says so and gives the reason (`no_technique`) rather than
+carrying one that does not fit, and the registry refuses to load a definition that
+can fail and states neither.
 
 ## References
 

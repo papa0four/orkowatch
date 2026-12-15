@@ -121,6 +121,10 @@ type (
 		References  []finding.Reference `json:"references,omitempty" yaml:"references,omitempty"`
 		Attack      []finding.Technique `json:"attack,omitempty" yaml:"attack,omitempty"`
 
+		// NoTechnique says why the finding carries no ATT&CK technique, when
+		// the registry records that none applies.
+		NoTechnique string `json:"no_technique,omitempty" yaml:"no_technique,omitempty"`
+
 		// Weakness is the CWE entry the finding maps to. NoWeakness says why
 		// none does, when the registry records that none fits. CVSS is the
 		// registry's baseline for the condition, labeled as such, and Host
@@ -224,6 +228,7 @@ func conditionView(condition finding.Condition, minSeverity string, counts Class
 		Resolution:  condition.Finding.Resolution,
 		References:  condition.Finding.References,
 		Attack:      condition.Finding.Techniques,
+		NoTechnique: condition.Finding.NoTechnique,
 		Weakness:    condition.Finding.Weakness,
 		NoWeakness:  condition.Finding.NoWeakness,
 		CVSS:        condition.Finding.CVSS,

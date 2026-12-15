@@ -838,6 +838,7 @@ users.nslcd_ignorecase:
   records:
     setting: [value, line]
   cwe: "CWE-178"
+  no_technique: "No ATT&CK technique describes matching account names without regard to case."
   description: >
     The host is wired to nslcd and /etc/nslcd.conf sets ignorecase to yes.
     nslcd.conf(5) says the option makes searches of the group, netgroup,

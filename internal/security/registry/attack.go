@@ -5,6 +5,7 @@ package registry
 import (
 	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -128,11 +129,22 @@ func techniqueURL(id string) string {
 	return "https://attack.mitre.org/techniques/" + strings.ReplaceAll(id, ".", "/") + "/"
 }
 
-// checkTechniques returns the first identifier the bundled dataset does not
-// hold, or a repeated one, as the reason a definition cannot be used.
-func checkTechniques(links []AttackLink) error {
-	seen := make(map[string]bool, len(links))
-	for _, link := range links {
+// validateTechniques checks how d states its techniques. A definition that
+// can fail carries techniques or says in no_technique why none applies, so a
+// finding with no technique is a decision recorded in the data and not an
+// omission. One that cannot fail needs neither. Stating both is refused, as
+// is an identifier the bundled dataset does not hold, a repeated one, and a
+// link with no basis.
+func (d FindingDefinition) validateTechniques() error {
+	reason := strings.TrimSpace(d.NoTechnique)
+	switch {
+	case len(d.AttackTechniques) > 0 && reason != "":
+		return errors.New("carries attack techniques and also says none applies")
+	case len(d.AttackTechniques) == 0 && reason == "" && d.Result == finding.ResultFail:
+		return errors.New("carries no attack technique and does not say why none applies (attack_techniques or no_technique)")
+	}
+	seen := make(map[string]bool, len(d.AttackTechniques))
+	for _, link := range d.AttackTechniques {
 		if _, ok := techniques[link.ID]; !ok {
 			return fmt.Errorf("attack technique %q is not in the bundled dataset", link.ID)
 		}
