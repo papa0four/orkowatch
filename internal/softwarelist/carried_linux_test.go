@@ -184,3 +184,17 @@ func TestCarriedOfThisHost(t *testing.T) {
 		}
 	}
 }
+
+// On a host with snaps, the releases its snaps list packages of are those
+// the inventory's snaps name.
+func TestCarriedReleasesOfThisHost(t *testing.T) {
+	snapsHere(t)
+	inventory, err := GetInstalledSoftwareList(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, present, err := CarriedReleases(context.Background())
+	if want := releasesOf(inventory); err != nil || !present || len(want) == 0 || !slices.Equal(got, want) {
+		t.Errorf("gave %+v, %t, %v; want %+v", got, present, err, want)
+	}
+}

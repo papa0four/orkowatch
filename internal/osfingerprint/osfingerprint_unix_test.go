@@ -5,6 +5,7 @@
 package osfingerprint
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // Each machine uname reports is named as Go names its architecture, and one
@@ -97,6 +100,34 @@ func TestFingerprintAsksAPT(t *testing.T) {
 	}
 	if managed && host.Repositories.NotRead == "" && len(host.Repositories.Listed) == 0 {
 		t.Log("APT states no repository on this host")
+	}
+}
+
+// The fingerprint states the releases the host's snaps list packages of as
+// the snaps themselves give them, and its target names each: the fingerprint
+// reads the snaps itself.
+func TestFingerprintReadsTheSnaps(t *testing.T) {
+	host, err := GetOSFingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, _, err := softwarelist.CarriedReleases(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) == 0 {
+		if host.Snaps != nil {
+			t.Errorf("no snap of this host names a release, and the fingerprint states %+v", host.Snaps)
+		}
+		t.Skip("no snap of this host names a release")
+	}
+	if host.Snaps == nil || !slices.Equal(host.Snaps.Listed, listed) {
+		t.Fatalf("the fingerprint states %+v, want %+v", host.Snaps, listed)
+	}
+	for _, r := range listed {
+		if named := r.Distribution + ":" + r.Release; !strings.Contains(host.Target(), named) {
+			t.Errorf("the target %q does not name %s", host.Target(), named)
+		}
 	}
 }
 

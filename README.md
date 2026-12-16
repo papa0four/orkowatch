@@ -186,7 +186,10 @@ whose data `apt-get update` has fetched, as `apt-get indextargets` states it
 holds the data of none, or why APT could not be asked (`not_read`). An address whose
 configuration writes a login in it is stated without the login, with that it holds a
 password or a user name alone (`login`) and the file and line that configure it
-(`configured_at`). On Windows 10
+(`configured_at`). On a Linux host with snaps they state each release the snaps list
+packages of (`system.snap_package_releases.listed[]`: `distribution`, `release`), every
+revision counted whether or not it is in use, or why the snaps could not be read
+(`not_read`); the `Target` line names those releases. On Windows 10
 version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
 is, or why it could not be read (`not_read`). On a Linux host that is a container Docker
@@ -1189,9 +1192,11 @@ as it begins and as it ends. `import` names its check and install the same way.
 `--for` names another
 host by the `Target` line `owatch osinfo` prints there, `os/platform/version/architecture`
 and on Windows the installation type, on Linux under WSL the kernel's release, or in a
-container the build its kernel states, copied as printed and quoted when it holds a
+container the build its kernel states, and then on Linux the releases its snaps list
+packages of, as `ubuntu:20.04,ubuntu:22.04`, copied as printed and quoted when it holds a
 space, as on Windows and in a container. A target an
-earlier owatch printed, without the architecture, the installation type, or the kernel's release, still reads. It needs
+earlier owatch printed, without the architecture, the installation type, the kernel's
+release, or the snaps' releases, still reads. It needs
 `--to`. `refresh` never runs as root or from an elevated terminal, and no flag
 changes that: a host whose only account is root imports datasets fetched
 elsewhere.

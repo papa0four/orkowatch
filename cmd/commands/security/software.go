@@ -114,7 +114,7 @@ func carriedFields(c *softwarelist.Carried) []tui.SummaryLine {
 	}
 	of := carriedUnnamed
 	if c.Release != "" {
-		of = strings.TrimSpace(c.Distribution + " " + c.Release)
+		of = softwarelist.Release{Distribution: c.Distribution, Release: c.Release}.String()
 	}
 	lines := make([]string, 0, len(c.Packages))
 	for _, pkg := range c.Packages {

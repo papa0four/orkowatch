@@ -52,10 +52,10 @@ const (
 	carriedVersion
 )
 
-// readSnapsCarrying is readSnaps with what each revision records of the
+// carryingSnaps is readSnaps with what each revision records of the
 // packages it was built from. A revision whose records cannot be read says
 // so on its entry and is still listed: it is installed either way.
-func readSnapsCarrying(ctx context.Context) ([]SoftwareEntry, bool, error) {
+func carryingSnaps(ctx context.Context) ([]SoftwareEntry, bool, error) {
 	entries, present, err := readSnaps(ctx)
 	if err != nil {
 		return nil, present, err

@@ -45,6 +45,13 @@ func TestTargetReadsBack(t *testing.T) {
 			KernelVersion: "4.4.0-19041-Microsoft", WSL: &WSL{Kernel: WSLKernelNone}},
 		"linux/ubuntu/22.04/amd64/6.12.9-mykernel": {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "amd64",
 			KernelVersion: "6.12.9-mykernel", WSL: &WSL{Kernel: WSLKernelCustom}},
+		"linux/ubuntu/24.04/amd64//ubuntu:20.04,ubuntu:22.04": {OS: "linux", Platform: "ubuntu", PlatformVersion: "24.04", Architecture: "amd64",
+			Snaps: &SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "20.04"}, {Distribution: "ubuntu", Release: "22.04"}}}},
+		"linux/fedora/44///ubuntu:22.04": {OS: "linux", Platform: "fedora", PlatformVersion: "44",
+			Snaps: &SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}},
+		"linux/ubuntu/22.04/amd64/6.18.58.1-microsoft-standard-WSL2/ubuntu:22.04": {OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "amd64",
+			KernelVersion: "6.18.58.1-microsoft-standard-WSL2", WSL: &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58", Release: "6.18.58.1"},
+			Snaps: &SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}},
 	} {
 		got := host.Target()
 		if got != want {
@@ -65,6 +72,23 @@ func TestTargetReadsBack(t *testing.T) {
 		if back.KernelVersion != kernel || !reflect.DeepEqual(back.WSL, host.WSL) {
 			t.Errorf("ParseTarget(%q) reads the kernel %q under the WSL %+v, want %q under %+v", got, back.KernelVersion, back.WSL, kernel, host.WSL)
 		}
+		if !reflect.DeepEqual(back.Snaps, host.Snaps) {
+			t.Errorf("ParseTarget(%q) reads the snaps' releases %+v, want %+v", got, back.Snaps, host.Snaps)
+		}
+	}
+}
+
+// A host whose snaps could not be read, and one that is not Linux, names no
+// release of them in its target.
+func TestTargetNamesNoReleaseNotRead(t *testing.T) {
+	listed := []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}
+	for want, host := range map[string]OSInfo{
+		"linux/ubuntu/24.04/amd64":     {OS: "linux", Platform: "ubuntu", PlatformVersion: "24.04", Architecture: "amd64", Snaps: &SnapReleases{NotRead: "snap: exit status 1"}},
+		"freebsd/freebsd/15.1-release": {OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", Snaps: &SnapReleases{Listed: listed}},
+	} {
+		if got := host.Target(); got != want {
+			t.Errorf("Target of %+v = %q, want %q", host, got, want)
+		}
 	}
 }
 
@@ -78,6 +102,10 @@ func TestTargetRefusesWhatCannotReadBack(t *testing.T) {
 		{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04/1"},
 		{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "sparc64"},
 		{OS: "windows", Platform: "Microsoft Windows 11 Home", PlatformVersion: "10.0.26300.10075", Architecture: "amd64", AdditionalInfo: map[string]string{InstallationType: "Client/Server"}},
+		{OS: "linux", Platform: "ubuntu", PlatformVersion: "24.04", Snaps: &SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04,1"}}}},
+		{OS: "linux", Platform: "ubuntu", PlatformVersion: "24.04", Snaps: &SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu:pro", Release: "22.04"}}}},
+		{OS: "linux", Platform: "ubuntu", PlatformVersion: "24.04", Snaps: &SnapReleases{Listed: []softwarelist.Release{{Distribution: "Ubuntu", Release: "22.04"}}}},
+		{OS: "linux", Platform: "ubuntu", PlatformVersion: "24.04", Snaps: &SnapReleases{Listed: []softwarelist.Release{{Release: "22.04"}}}},
 	} {
 		if got := host.Target(); got != "" {
 			t.Errorf("Target of %+v = %q, want none", host, got)
@@ -97,7 +125,9 @@ func TestParseTarget(t *testing.T) {
 	if err != nil || got.PlatformVersion != "10.0.26300.10075" || got.Architecture != "amd64" {
 		t.Errorf("ParseTarget gave %+v, %v", got, err)
 	}
-	for _, value := range []string{"", "plan9", "/ubuntu", "linux/ubuntu/22.04/1", "linux/ubuntu/22.04/sparc", "linux/ubuntu/22.04/amd64/1/2", "freebsd/freebsd/14.1-release/amd64/Client", "darwin/darwin/14.5/arm64/24.1.0", "windows/Microsoft Windows 11 Home/10.0.26300.10075/amd64/Client/1"} {
+	for _, value := range []string{"", "plan9", "/ubuntu", "linux/ubuntu/22.04/1", "linux/ubuntu/22.04/sparc", "linux/ubuntu/22.04/amd64/1/2", "freebsd/freebsd/14.1-release/amd64/Client", "darwin/darwin/14.5/arm64/24.1.0", "windows/Microsoft Windows 11 Home/10.0.26300.10075/amd64/Client/1",
+		"freebsd/freebsd/15.1/amd64//ubuntu:22.04", "windows/Microsoft Windows 11 Home/10.0.26300.10075/amd64/Client/ubuntu:22.04", "linux/ubuntu/24.04/amd64//ubuntu",
+		"linux/ubuntu/24.04/amd64//Ubuntu:22.04", "linux/ubuntu/24.04/amd64//ubuntu:22.04,", "linux/ubuntu/24.04/amd64//ubuntu:22.04:1", "linux/ubuntu/24.04/amd64//ubuntu:22.04/ubuntu:20.04"} {
 		if got, err := ParseTarget(value); err == nil {
 			t.Errorf("ParseTarget(%q) = %+v, want a refusal", value, got)
 		}
@@ -408,6 +438,59 @@ func TestSystemStatesItsPackageRepositories(t *testing.T) {
 	} {
 		if got := tt.repos.Lines("Package repository", "Package repositories"); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: lines %+v, want %+v", name, got, tt.want)
+		}
+	}
+}
+
+// The releases a host's snaps list packages of follow its repositories, one
+// a line, and are carried as snap_package_releases and read back from a
+// saved report; a host whose snaps could not be read says why, and one whose
+// snaps name no release states nothing.
+func TestSystemStatesItsSnapReleases(t *testing.T) {
+	listed := []softwarelist.Release{{Distribution: "ubuntu", Release: "20.04"}, {Distribution: "ubuntu", Release: "22.04"}}
+	host := &OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "24.04", KernelVersion: "6.8.0-90-generic", Hostname: "host", Architecture: "amd64",
+		Repositories: &Repositories{}, Snaps: &SnapReleases{Listed: listed}}
+	var b strings.Builder
+	if err := WriteText(&b, host); err != nil {
+		t.Fatal(err)
+	}
+	want := "Package repositories: none whose data APT holds; apt-get update fetches it\nSnap packages of: ubuntu 20.04\nSnap packages of: ubuntu 22.04\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("the text holds no\n%s\nin\n%s", want, b.String())
+	}
+	encoded, err := json.Marshal(host.View())
+	if err != nil || !strings.Contains(string(encoded), `"snap_package_releases":{"listed":[{"distribution":"ubuntu","release":"20.04"},{"distribution":"ubuntu","release":"22.04"}]}`) {
+		t.Errorf("JSON %s, %v", encoded, err)
+	}
+	var saved SystemView
+	if err := json.Unmarshal(encoded, &saved); err != nil || !reflect.DeepEqual(saved.Host().Snaps, host.Snaps) {
+		t.Errorf("read back %+v, %v", saved.Host().Snaps, err)
+	}
+	if got, want := (&SnapReleases{NotRead: "snap: exit status 1"}).Lines("Snap packages of"), []Line{{"Snap packages of", "not read: snap: exit status 1"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("not read: lines %+v, want %+v", got, want)
+	}
+	if got := (*SnapReleases)(nil).Lines("Snap packages of"); got != nil {
+		t.Errorf("no release: lines %+v", got)
+	}
+}
+
+// What the snaps' answer gives is held as the releases they list packages
+// of: why where they could not be read, without failing, and none where
+// snapd is absent or no snap names a release.
+func TestSnapReleasesOf(t *testing.T) {
+	listed := []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}
+	answer := func(releases []softwarelist.Release, present bool, err error) func(context.Context) ([]softwarelist.Release, bool, error) {
+		return func(context.Context) ([]softwarelist.Release, bool, error) { return releases, present, err }
+	}
+	if got := SnapReleasesOf(context.Background(), answer(listed, true, nil)); got == nil || !reflect.DeepEqual(got.Listed, listed) || got.NotRead != "" {
+		t.Errorf("listed gave %+v", got)
+	}
+	if got := SnapReleasesOf(context.Background(), answer(nil, true, errors.New("snap: exit status 1"))); got == nil || got.NotRead != "snap: exit status 1" || got.Listed != nil {
+		t.Errorf("a failed answer gave %+v", got)
+	}
+	for name, ask := range map[string]func(context.Context) ([]softwarelist.Release, bool, error){"no snapd": answer(nil, false, nil), "no release": answer(nil, true, nil)} {
+		if got := SnapReleasesOf(context.Background(), ask); got != nil {
+			t.Errorf("%s gave %+v", name, got)
 		}
 	}
 }

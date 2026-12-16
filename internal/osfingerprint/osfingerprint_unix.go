@@ -63,7 +63,7 @@ func platformInformation() (platform, family, version string, err error) {
 // the host is, where it is told as one, the WSL the host
 // runs under and its package's version, where it runs under one, the
 // repositories APT installs from,
-// where APT manages the host, and on a SUSE host the end of its product's
+// where APT manages the host, the releases its snaps list packages of, and on a SUSE host the end of its product's
 // life, and on FreeBSD what its base system states of its release and patch
 // level.
 func platformDetails(o *OSInfo, family string) error {
@@ -90,6 +90,7 @@ func platformDetails(o *OSInfo, family string) error {
 		o.WSL = WSLOf(o.KernelVersion, exists)
 		o.WSL.ReadPackage(context.Background(), hostcmd.Run, o.Container)
 		o.Repositories = RepositoriesOf(context.Background(), softwarelist.Repositories)
+		o.Snaps = SnapReleasesOf(context.Background(), softwarelist.CarriedReleases)
 		if slices.Contains(productPlatforms, o.Platform) {
 			if end := productEndAt(baseProduct); end != "" {
 				o.AdditionalInfo[ProductEndOfLife] = end

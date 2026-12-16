@@ -624,6 +624,25 @@ func TestSystemTabStatesThePackageRepositories(t *testing.T) {
 	}
 }
 
+// The System tab states the releases the host's snaps list packages of in
+// one field, one a line, or why the snaps could not be read, and nothing on
+// a host whose snaps name none.
+func TestSystemTabStatesTheSnapReleases(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "ubuntu", PlatformVersion: "24.04",
+		Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "20.04"}, {Distribution: "ubuntu", Release: "22.04"}}}}
+	if got := field(systemTab(system, nil).Records[0], "snap packages of"); got != "ubuntu 20.04\nubuntu 22.04" {
+		t.Errorf("the System tab states %q", got)
+	}
+	system.Snaps = &osfingerprint.SnapReleases{NotRead: "snap: exit status 1"}
+	if got := field(systemTab(system, nil).Records[0], "snap packages of"); got != "not read: snap: exit status 1" {
+		t.Errorf("with the snaps not read, the System tab states %q", got)
+	}
+	system.Snaps = nil
+	if got := field(systemTab(system, nil).Records[0], "snap packages of"); got != "" {
+		t.Errorf("with no release named, the System tab states %q", got)
+	}
+}
+
 // The System tab states the host's ESU license as the text does, and nothing
 // on a host the program does not cover.
 func TestSystemTabStatesTheESULicense(t *testing.T) {

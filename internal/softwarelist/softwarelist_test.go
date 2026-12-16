@@ -187,3 +187,32 @@ func TestEqual(t *testing.T) {
 		t.Error("entries that carry packages that differ are equal")
 	}
 }
+
+// The releases snaps list packages of are each named once and in order,
+// whichever revision names one and whether or not it is in use; a snap that
+// lists no package, or names no release or no distribution, names none, and
+// neither does a package that is no snap.
+func TestReleasesOf(t *testing.T) {
+	snap := func(disabled bool, c *Carried) SoftwareEntry {
+		return SoftwareEntry{Name: "a-snap", Manager: ManagerSnap, Disabled: disabled, Carries: c}
+	}
+	packages := []SoftwareEntry{{Name: "adduser", Version: "3.118ubuntu5", Manager: ManagerDpkg}}
+	got := releasesOf([]SoftwareEntry{
+		snap(false, &Carried{Distribution: "ubuntu", Release: "22.04", Packages: packages}),
+		snap(true, &Carried{Distribution: "ubuntu", Release: "20.04", Packages: packages}),
+		snap(true, &Carried{Distribution: "ubuntu", Release: "22.04", Packages: packages}),
+		snap(false, &Carried{Distribution: "debian", Release: "13", Packages: packages}),
+		snap(false, &Carried{Distribution: "ubuntu", Release: "18.04"}),
+		snap(false, &Carried{Release: "16.04", Packages: packages}),
+		snap(false, &Carried{Distribution: "ubuntu", Packages: packages}),
+		snap(false, &Carried{NotListed: "it records no packages"}),
+		{Name: "bash", Manager: ManagerDpkg},
+	})
+	want := []Release{{"debian", "13"}, {"ubuntu", "20.04"}, {"ubuntu", "22.04"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("gave %+v, want %+v", got, want)
+	}
+	if got := (Release{"ubuntu", "22.04"}).String(); got != "ubuntu 22.04" {
+		t.Errorf("a release is stated as %q", got)
+	}
+}
