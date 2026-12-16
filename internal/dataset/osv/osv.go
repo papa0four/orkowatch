@@ -452,6 +452,24 @@ func (d Dump) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.
 // fromZip gives each the records of a zip of them, one an entry, as OSV
 // publishes a distribution's dump.
 func fromZip(fetched io.ReaderAt, size int64, each func(record) error) error {
+	return zipRecords(fetched, size, maxExpanded, each)
+}
+
+// entryRead is a record as an entry of a zip gave it, and the bytes the entry
+// expanded to.
+type entryRead struct {
+	rec      record
+	expanded int64
+}
+
+// zipRecords is fromZip of a dump that may expand to limit bytes. The
+// entries are expanded and decoded on several goroutines and given in the
+// zip's order, so what is kept of a dump is the same on every run, and an
+// entry that fails refuses the dump as the first that does in that order.
+// What the entries expand to is counted as each is given, so entries past
+// the limit are read, no more than are worked at once, before the dump is
+// refused.
+func zipRecords(fetched io.ReaderAt, size, limit int64, each func(record) error) error {
 	archive, err := zip.NewReader(fetched, size)
 	if err != nil {
 		return fmt.Errorf("not a zip of OSV records: %w", err)
@@ -459,18 +477,25 @@ func fromZip(fetched io.ReaderAt, size int64, each func(record) error) error {
 	if len(archive.File) > maxEntries {
 		return fmt.Errorf("the dump holds %d entries, more than the %d it may", len(archive.File), maxEntries)
 	}
-	var expanded int64
-	for _, f := range archive.File {
-		rec, n, err := readEntry(f, maxExpanded-expanded)
-		expanded += n
-		if err != nil {
-			return err
-		}
-		if err := each(rec); err != nil {
-			return err
+	entries := func(yield func(*zip.File, error) bool) {
+		for _, f := range archive.File {
+			if !yield(f, nil) {
+				return
+			}
 		}
 	}
-	return nil
+	var expanded int64
+	return dataset.InOrder(entries,
+		func(f *zip.File) (entryRead, error) {
+			rec, n, err := readEntry(f, min(limit, maxRecord))
+			return entryRead{rec, n}, err
+		},
+		func(r entryRead) error {
+			if expanded += r.expanded; expanded > limit {
+				return fmt.Errorf("the dump expands past the %d bytes it may", limit)
+			}
+			return each(r.rec)
+		})
 }
 
 // fromTar gives each the records of a bzip2 tar of them, one a file, that the

@@ -15,8 +15,10 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -581,6 +583,92 @@ func TestReadEntryBounds(t *testing.T) {
 	}
 	if _, n, err := readEntry(archive.File[0], 1<<20); err != nil || n != int64(len(big)) {
 		t.Errorf("an entry within the room gave %d bytes, %v", n, err)
+	}
+}
+
+// overlapping is a zip's bytes that counts the most reads of them under way
+// at once.
+type overlapping struct {
+	data         *bytes.Reader
+	inside, most atomic.Int64
+	afterOpening atomic.Bool
+}
+
+func (o *overlapping) ReadAt(p []byte, off int64) (int, error) {
+	now := o.inside.Add(1)
+	defer o.inside.Add(-1)
+	for most := o.most.Load(); now > most && !o.most.CompareAndSwap(most, now); most = o.most.Load() {
+	}
+	if o.afterOpening.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	return o.data.ReadAt(p, off)
+}
+
+// The records of a zip are given in the zip's order, each once, with its
+// entries read several at a time where the host has more than one
+// processor.
+func TestZipRecordsInOrder(t *testing.T) {
+	const count = 300
+	entries := make([][2][]byte, count)
+	for i := range entries {
+		entries[i] = entry(fmt.Sprintf("%d.json", count-i), rec(fmt.Sprintf("A-%d", i), nil))
+	}
+	data := zipped(t, entries...)
+	source := &overlapping{data: bytes.NewReader(data)}
+	var got int
+	err := zipRecords(source, int64(len(data)), maxExpanded, func(r record) error {
+		source.afterOpening.Store(true)
+		if r.ID != fmt.Sprintf("A-%d", got) {
+			return fmt.Errorf("record %d was given as %s", got, r.ID)
+		}
+		got++
+		return nil
+	})
+	if err != nil || got != count {
+		t.Errorf("%v after %d records, want all %d", err, got, count)
+	}
+	if most := source.most.Load(); runtime.GOMAXPROCS(0) > 1 && most < 2 {
+		t.Errorf("no more than %d of the zip's entries was read at once", most)
+	}
+}
+
+// An entry that is no record refuses the dump as the first that is none in
+// the zip's order, on every run, after the records before it and none after
+// it; and a dump that expands past what it may is refused after the records
+// within it.
+func TestZipRecordsRefuse(t *testing.T) {
+	const count, early, late = 200, 61, 150
+	entries := make([][2][]byte, count)
+	sizes := make([]int64, count)
+	for i := range entries {
+		content := rec(fmt.Sprintf("A-%d", i), nil)
+		switch i {
+		case early:
+			content = []byte(`{"id": 1}`)
+		case late:
+			content = []byte("not a record")
+		}
+		entries[i], sizes[i] = entry(fmt.Sprintf("%d.json", i), content), int64(len(content))
+	}
+	data := zipped(t, entries...)
+	for range 20 {
+		var got int
+		err := zipRecords(bytes.NewReader(data), int64(len(data)), maxExpanded, func(record) error { got++; return nil })
+		if err == nil || !strings.Contains(err.Error(), "cannot unmarshal number") || got != early {
+			t.Fatalf("%v after %d records, want the refusal of entry %d after %d", err, got, early, early)
+		}
+	}
+
+	var within int64
+	const kept = 40
+	for _, size := range sizes[:kept] {
+		within += size
+	}
+	var got int
+	err := zipRecords(bytes.NewReader(data), int64(len(data)), within, func(record) error { got++; return nil })
+	if want := fmt.Sprintf("the dump expands past the %d bytes it may", within); err == nil || err.Error() != want || got != kept {
+		t.Errorf("%v after %d records, want %q after %d", err, got, want, kept)
 	}
 }
 
