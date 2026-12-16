@@ -282,13 +282,13 @@ func TestMatchingCoversItsSystems(t *testing.T) {
 
 // A host no dataset covers has no release to match, for the reason a match
 // not made of it gives, which names what matching covers: the systems whose
-// installed software is matched, and those whose kernel, build, or release
-// is.
+// installed software is matched, what is matched of a snap, and those whose
+// kernel, build, or release is.
 func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	m := ForHost()
 	openbsd := &osfingerprint.OSInfo{OS: "openbsd", Platform: "openbsd", PlatformVersion: "7.8"}
 	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
-		"the installed applications of macOS and Windows, and the kernel, build, or release of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, macOS, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
+		"the installed applications of macOS and Windows, the packages of an Ubuntu release inside a snap on any Linux host, and the kernel, build, or release of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, macOS, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
 	if got := coverage(); got != covered {
 		t.Errorf("matching covers %q, want %q", got, covered)
 	}

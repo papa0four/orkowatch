@@ -52,7 +52,9 @@ and open an issue against this doc.
   custom kernel under WSL, WSL 1, which runs no Linux kernel, a FreeBSD version
   that names no release and patch level, as `-STABLE`, and a jail's kernel are
   stated as not judged. Applications installed on Windows and macOS are matched against the
-  National Vulnerability Database's CVEs of applications. Windows states no hotpatch
+  National Vulnerability Database's CVEs of applications. The packages of an Ubuntu
+  release inside a snap are matched on any Linux host, against Ubuntu's records of
+  that release. Windows states no hotpatch
   enrollment a program running unelevated can read, so a hotpatched host can
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
@@ -648,7 +650,9 @@ installed packages and can be searched, and when the software was matched each
 package's row gives how many of its CVEs have a fix available, a fix that needs
 a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
 not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them with their weaknesses (CWE) where the detail data states them, each line a reference that enter opens in Vulnerabilities, and its
-filter chooses all, the affected packages, or those with a fix available;
+filter chooses all, the affected packages, or those with a fix available; a snap's
+row gives those counts across the packages inside it, and its detail lists each
+affected one, a reference that enter opens at that package's first vulnerability;
 Vulnerabilities, when the software was
 matched, lists each CVE of each affected package in that order, those known to be
 exploited first, in crimson with each severity in its own color, under a crimson rule that counts them and marked on their rows,
@@ -658,7 +662,8 @@ severity, the EPSS score when the scores were read, and the fixed version, with
 fix the host's repositories do not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
 available, fix needs a subscription, fix whose terms are not stated, fixed upstream, and
 fix not released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
-the catalog, or all, each option with how many fall under it, and the known
+the catalog, or all, and, where the packages inside snaps were matched, what carries
+the package, the host or a snap, each option with how many fall under it, and the known
 exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
 from it, the installed and fixed versions, the severity and its basis, the

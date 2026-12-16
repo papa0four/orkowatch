@@ -65,16 +65,20 @@ var (
 	coveredOwn      = []string{"Windows Subsystem for Linux"}
 
 	coveredApplications = []string{"macOS", "Windows"}
+
+	// coveredSnaps is what matching covers of a snap, on a host of any
+	// distribution.
+	coveredSnaps = "the packages of an Ubuntu release inside a snap on any Linux host"
 )
 
 // coverage is what matching covers, as a match not made of a host no dataset
 // covers states it: the systems whose installed software is matched, those
-// whose installed applications are, and those whose kernel, build, or
-// release is, in the order of their names.
+// whose installed applications are, what is matched of a snap, and those
+// whose kernel, build, or release is, in the order of their names.
 func coverage() string {
 	systems := slices.Concat(CoveredKernels, CoveredBases, CoveredBuilds, CoveredReleases, coveredUpstream, coveredOwn)
 	slices.SortFunc(systems, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	return "the installed software of " + render.List(CoveredSoftware) + ", the installed applications of " + render.List(coveredApplications) + ", and the kernel, build, or release of " + render.List(systems)
+	return "the installed software of " + render.List(CoveredSoftware) + ", the installed applications of " + render.List(coveredApplications) + ", " + coveredSnaps + ", and the kernel, build, or release of " + render.List(systems)
 }
 
 // Name and Label name the match's row, in a report's modules and in the
