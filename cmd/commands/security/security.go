@@ -97,10 +97,11 @@ type (
 	}
 
 	// hostMatch is the match of the host an audit command's run made: the
-	// view of it, nil when none was made, and why the run read no inventory
-	// for it to judge, when it read none.
+	// view of it, nil when none was made, what it judged, and why the run
+	// read no inventory for it to judge, when it read none.
 	hostMatch struct {
 		view            *vulnmatch.View
+		what            matching.Judged
 		packagesNotRead string
 	}
 )
@@ -453,7 +454,8 @@ func (c *auditCmd) logVerboseConfig(mask selection.CheckMask) {
 // that says the run was cut short, and whether it was is settled when the
 // audit returns: the time the results browser then stays open is not the
 // audit's. The host is matched first, and the checks run on the host that
-// was matched. The audit reads its datasets through data, and the report
+// was matched; the match then names the packages inside snaps that install
+// what the checks' conditions rest on. The audit reads its datasets through data, and the report
 // states what opening the store installed.
 func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckMask, data *held.Run) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), c.timeout)
@@ -476,6 +478,7 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 		var err error
 		result, err = auditor.RunAudit(ctx)
 		StateSupport(ctx, data, result)
+		c.nameSnapFiles(ctx, data, result, matched)
 		return err
 	})
 	if runErr != nil {
@@ -501,10 +504,11 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 	return fmt.Errorf("%s; results shown are incomplete", cause)
 }
 
-// reads is what the audit command reads: what the audit does, and what the
-// host's system and packages are matched against.
+// reads is what the audit command reads: what the audit does, what the
+// host's system and packages are matched against, and what the files inside
+// its snaps are named from.
 func (c *auditCmd) reads(host *osfingerprint.OSInfo) []dataset.Dataset {
-	return slices.Concat(AuditReads(host), c.matching.SystemReads(host), c.matching.PackageReads(host))
+	return slices.Concat(AuditReads(host), c.matching.SystemReads(host), c.matching.PackageReads(host), c.matching.FileReads(host))
 }
 
 // matchHost reads the host's inventory, once, and matches its system and its
@@ -530,15 +534,25 @@ func (c *auditCmd) matchHost(ctx context.Context, data *held.Run, reporter tui.R
 // data holds. An inventory that could not be read leaves the system matched
 // alone, with why.
 func (c *auditCmd) match(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) hostMatch {
-	what := matching.Judged{System: host}
-	var matched hostMatch
+	matched := hostMatch{what: matching.Judged{System: host}}
 	if packages, err := c.installed.Software(ctx); err != nil {
 		matched.packagesNotRead = err.Error()
 	} else {
-		what.Packages, what.Inventoried = packages, true
+		matched.what.Packages, matched.what.Inventoried = packages, true
 	}
-	matched.view = c.matching.Run(ctx, data, what)
+	matched.view = c.matching.Run(ctx, data, matched.what)
 	return matched
+}
+
+// nameSnapFiles states on matched's view, for each file inside a snap that
+// a condition of result rests on, the package inside the snap that installs
+// it or why it is not known, as data's file lists name it for the host the
+// audit is of. The checks run after the match, so it follows them.
+func (c *auditCmd) nameSnapFiles(ctx context.Context, data *held.Run, result *audit.Result, matched hostMatch) {
+	if result == nil || matched.view == nil {
+		return
+	}
+	c.matching.SnapFiles(ctx, data, result.HostInfo, matched.what, result.SnapFiles(), matched.view)
 }
 
 // AuditReads is what the audit reads: the catalog, whose counts of
@@ -620,7 +634,8 @@ func (r auditReport) refreshFor(data *held.Run) tui.Refresher {
 // rematch is the run's report with the inventory the run read matched again
 // against what data reads, the support of the host's release stated again,
 // the counts of known-exploited vulnerabilities recounted from the catalog,
-// and the audit associated with the new match. No check runs again, and the
+// the packages inside snaps that install what conditions rest on named
+// again, and the audit associated with the new match. No check runs again, and the
 // run's report is copied, not changed: every r matches it again whole.
 func (r auditReport) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
 	next := r
@@ -630,6 +645,7 @@ func (r auditReport) rematch(ctx context.Context, data *held.Run, host *osfinger
 	result.MarkExploited(data.Exploited(ctx, host))
 	next.result = &result
 	next.matched = next.c.match(ctx, data, result.HostInfo)
+	next.c.nameSnapFiles(ctx, data, &result, next.matched)
 	payload, err := next.c.out.Payload(next)
 	if err != nil {
 		return tui.Report{}, err

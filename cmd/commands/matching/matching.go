@@ -30,11 +30,13 @@ import (
 // Matching is what matching reads from the host, held apart so a
 // test can give each its own: the host's identity when the run did not read
 // it, the datasets its system and inventory are matched against, with what
-// they cover, and those the packages inside its snaps are.
+// they cover, those the packages inside its snaps are, and the one the files
+// inside its snaps are named from, nil for none.
 type Matching struct {
 	Host     func() (*osfingerprint.OSInfo, error)
 	Matched  []held.Source
 	Snaps    []held.SnapSource
+	Files    held.SnapFiles
 	Coverage string
 }
 
@@ -119,6 +121,7 @@ func ForHost() Matching {
 		Host:     osfingerprint.GetOSFingerprint,
 		Matched:  held.Matched(),
 		Snaps:    held.SnapSources(),
+		Files:    held.SnapFileSource(),
 		Coverage: coverage(),
 	}
 }

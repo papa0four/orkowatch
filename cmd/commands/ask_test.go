@@ -22,6 +22,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/selection"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // A module that reads a dataset its store does not hold is asked about
@@ -104,8 +105,10 @@ func TestNoModuleCommandHasYes(t *testing.T) {
 // question before a run names once; on Windows and macOS the system's
 // dataset for the OS fingerprint module and that of applications for the
 // software module, which alone is read for a Windows no dataset covers the
-// build of; and nothing, so it asks nothing, when the OS
-// fingerprint, software, and the audit are all skipped.
+// build of; on a host whose snaps list packages of an Ubuntu release, the
+// file lists the packages inside them are named from, unless the audit or
+// the software module is skipped; and nothing, so it asks nothing, when the
+// OS fingerprint, software, and the audit are all skipped.
 func TestAllReads(t *testing.T) {
 	ids := func(skip []string, host *osfingerprint.OSInfo) []string {
 		reads := (&allCmd{audit: &security.AuditFlags{}, skipModules: skip}).reads()
@@ -119,6 +122,8 @@ func TestAllReads(t *testing.T) {
 		return got
 	}
 	ubuntu := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
+	snaps := &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", Architecture: "amd64",
+		Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}}
 	windows := &osfingerprint.OSInfo{OS: "windows"}
 	mac := &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}
 	for name, c := range map[string]struct {
@@ -137,6 +142,9 @@ func TestAllReads(t *testing.T) {
 		"osinfo and software skipped":    {[]string{selection.NameOS, selection.NameSoftware}, ubuntu, []string{"kev", "lifecycle", "lifecycle-vendor"}},
 		"software and the audit skipped": {[]string{selection.NameSoftware, selection.NameAudit}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list"}},
 		"all three skipped":              {[]string{selection.NameOS, selection.NameSoftware, selection.NameAudit}, ubuntu, nil},
+		"everything, with snaps":         {nil, snaps, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "osv-ubuntu", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor", "ubuntu-contents"}},
+		"snaps, software skipped":        {[]string{selection.NameSoftware}, snaps, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
+		"snaps, the audit skipped":       {[]string{selection.NameAudit}, snaps, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "osv-ubuntu", "kev", "epss", "cve-list"}},
 	} {
 		if got := ids(c.skip, c.host); !slices.Equal(got, c.want) {
 			t.Errorf("%s: reads %v, want %v", name, got, c.want)

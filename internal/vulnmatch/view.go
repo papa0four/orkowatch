@@ -126,6 +126,15 @@ type View struct {
 	Snaps   []SnapJudged   `json:"snaps,omitempty" yaml:"snaps,omitempty"`
 	Carried []CarriedMatch `json:"snap_packages,omitempty" yaml:"snap_packages,omitempty"`
 
+	// SnapFiles is each file inside a snap that an audit condition rests on,
+	// with the package inside the snap that installs it or why that is not
+	// known, and SnapFileData the file lists they were named from, or why
+	// those were not read; it is nil where no condition rests on such a
+	// file. Neither is serialized: each condition states its own package,
+	// and the audit associated with the match states the data.
+	SnapFiles    []SnapFile   `json:"-" yaml:"-"`
+	SnapFileData *dataset.Use `json:"-" yaml:"-"`
+
 	// Installed is how many packages, as the records name them, were
 	// matched, NotCovered how many of those no record names, and OfSystem
 	// how many applications inventoried are the system's own, which is

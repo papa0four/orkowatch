@@ -125,13 +125,26 @@ type (
 	// Manager names it, with the File of it the check judged; a program is
 	// the path of one no package installs; a component is a part of the
 	// system no package of its own provides, as the registry names it, with
-	// the registry's Title for it.
+	// the registry's Title for it. A snap is a package whose File a
+	// distribution package inside it installs, which Inside names once a
+	// match has read what does.
 	RestsOn struct {
 		Kind    RestKind `json:"kind" yaml:"kind"`
 		Name    string   `json:"name" yaml:"name"`
 		Title   string   `json:"title,omitempty" yaml:"title,omitempty"`
 		Manager string   `json:"manager,omitempty" yaml:"manager,omitempty"`
 		File    string   `json:"file,omitempty" yaml:"file,omitempty"`
+		Inside  *Inside  `json:"inside,omitempty" yaml:"inside,omitempty"`
+	}
+
+	// Inside is the distribution package inside a snap that installs a file:
+	// its name and version as the snap lists it, and the release it is of,
+	// or why it is not known.
+	Inside struct {
+		Package  string `json:"package,omitempty" yaml:"package,omitempty"`
+		Version  string `json:"version,omitempty" yaml:"version,omitempty"`
+		Release  string `json:"release,omitempty" yaml:"release,omitempty"`
+		NotKnown string `json:"not_known,omitempty" yaml:"not_known,omitempty"`
 	}
 
 	// Finding is the registry's description of a condition.

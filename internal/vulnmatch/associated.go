@@ -251,6 +251,10 @@ type Against struct {
 	Systems   []System      `json:"systems_not_judged,omitempty" yaml:"systems_not_judged,omitempty"`
 	NotJudged []Unjudged    `json:"packages_not_judged,omitempty" yaml:"packages_not_judged,omitempty"`
 
+	// SnapFileData is the file lists the packages inside snaps that install
+	// what conditions rest on were named from, or why they were not read.
+	SnapFileData *dataset.Use `json:"snap_file_data,omitempty" yaml:"snap_file_data,omitempty"`
+
 	// PackagesNotRead is why the run read no inventory for the match to
 	// judge. It is the run's fact, so the command that read the inventory
 	// sets it and a view of a match never does: under all, the software
@@ -260,7 +264,7 @@ type Against struct {
 
 // Against is what v was matched against and what it left out.
 func (v View) Against() Against {
-	against := Against{Use: v.Use, Also: slices.Clone(v.Also), NotJudged: slices.Clone(v.NotJudged)}
+	against := Against{Use: v.Use, Also: slices.Clone(v.Also), NotJudged: slices.Clone(v.NotJudged), SnapFileData: v.SnapFileData}
 	for _, s := range v.Systems {
 		if s.NotJudged != "" {
 			against.Systems = append(against.Systems, s)
@@ -272,7 +276,8 @@ func (v View) Against() Against {
 // Lines are what a report says of a: the dataset on the first line, as
 // dataset.Use states it, then each further dataset, each unit not judged,
 // and the packages not judged, worded as the text of a match words them,
-// then why no inventory was read.
+// then the file lists the packages inside snaps were named from, and why no
+// inventory was read.
 func (a Against) Lines() []string {
 	lines := append(a.Use.Lines(), alsoLines(a.Also)...)
 	for _, s := range a.Systems {
@@ -281,6 +286,7 @@ func (a Against) Lines() []string {
 	for _, n := range a.NotJudged {
 		lines = append(lines, n.said())
 	}
+	lines = append(lines, snapFileLines(a.SnapFileData)...)
 	if a.PackagesNotRead != "" {
 		lines = append(lines, "The installed software was not judged: its inventory was not read: "+a.PackagesNotRead)
 	}

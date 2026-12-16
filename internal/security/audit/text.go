@@ -199,17 +199,32 @@ func writeRestsOn(ew *render.ErrWriter, indent string, rests []finding.RestsOn) 
 
 // RestsOnText renders one thing a control rests on: a package with its
 // manager and the file of it the check judged, a program no package
-// installs, or a component with the registry's title for it. It is shared so
-// every view states it the same way.
+// installs, or a component with the registry's title for it. A file inside
+// a snap is stated with the package inside the snap that installs it, or
+// why that is not known, where a match named it. It is shared so every view
+// states it the same way.
 func RestsOnText(on finding.RestsOn) string {
 	switch on.Kind {
 	case finding.RestPackage:
-		return fmt.Sprintf("package %s (%s), which installs %s", on.Name, on.Manager, on.File)
+		return fmt.Sprintf("package %s (%s), which installs %s", on.Name, on.Manager, on.File) + insideText(on.Inside)
 	case finding.RestProgram:
 		return fmt.Sprintf("program %s, which no package installs", on.Name)
 	default:
 		return fmt.Sprintf("%s %s: %s", on.Kind, on.Name, on.Title)
 	}
+}
+
+// insideText is what a rest on a file inside a snap ends with: the package
+// inside the snap that installs the file, with its version and release, or
+// why it is not known, and nothing where no match named it.
+func insideText(inside *finding.Inside) string {
+	switch {
+	case inside == nil:
+		return ""
+	case inside.NotKnown != "":
+		return ", whose package inside the snap is not known: " + inside.NotKnown
+	}
+	return fmt.Sprintf(", from its package %s %s (%s)", inside.Package, inside.Version, inside.Release)
 }
 
 // writeWeaknessAndCVSS writes the lines that say what kind of weakness a

@@ -226,3 +226,45 @@ func TestAssociateAgain(t *testing.T) {
 		t.Errorf("with no match made: %+v, listing %q and %q", none.Associated, listedBy(none), conditionsOf(cleared, "7.0", "CVE-1"))
 	}
 }
+
+// A condition that rests on a file inside a snap states the package inside
+// the snap as the match names it, known or not, whether or not the host's
+// own match was made, and a later match's answer replaces an earlier one's.
+// A rest the match names nothing of is left as it was, as a saved report's
+// is, and the views given are not changed.
+func TestAssociateStatesThePackageInsideASnap(t *testing.T) {
+	in := func(file string) finding.RestsOn {
+		return finding.RestsOn{Kind: finding.RestPackage, Name: "core22", Manager: softwarelist.ManagerSnap, File: file}
+	}
+	saved := in("/snap/core22/3177/usr/bin/su")
+	saved.Inside = &finding.Inside{Package: "util-linux", Version: "2.37.2", Release: "ubuntu 22.04"}
+	a := audited(resting("permissions.suid", finding.ResultPass, in("/snap/core22/3177/usr/bin/sudo"), in("/snap/core22/3177/usr/bin/passwd"), saved,
+		finding.RestsOn{Kind: finding.RestPackage, Name: "sudo", Manager: softwarelist.ManagerDpkg, File: "/snap/core22/3177/usr/bin/sudo"}))
+	sudo := finding.Inside{Package: "sudo", Version: "1.9.9-1ubuntu2.5", Release: "ubuntu 22.04"}
+	m := vulnmatch.View{Use: dataset.Use{NotDone: "no dataset covers this host"}, SnapFiles: []vulnmatch.SnapFile{
+		{File: "/snap/core22/3177/usr/bin/sudo", Inside: sudo},
+		{File: "/snap/core22/3177/usr/bin/passwd", Inside: finding.Inside{NotKnown: "the file list of ubuntu 22.04 is not held"}},
+	}}
+
+	once, _ := Associate(a, m)
+	rests := once.Results[0].Conditions[0].RestsOn
+	if rests[0].Inside == nil || *rests[0].Inside != sudo || rests[1].Inside == nil || rests[1].Inside.NotKnown != "the file list of ubuntu 22.04 is not held" {
+		t.Errorf("the rests state %+v and %+v", rests[0].Inside, rests[1].Inside)
+	}
+	if rests[2].Inside != saved.Inside || rests[3].Inside != nil {
+		t.Errorf("a rest the match names nothing of states %+v, and a package of dpkg %+v", rests[2].Inside, rests[3].Inside)
+	}
+	if given := a.Results[0].Conditions[0].RestsOn; given[0].Inside != nil || given[1].Inside != nil {
+		t.Error("the view given was changed")
+	}
+
+	m.SnapFiles = []vulnmatch.SnapFile{{File: "/snap/core22/3177/usr/bin/passwd", Inside: finding.Inside{Package: "passwd", Version: "1:4.8.1", Release: "ubuntu 22.04"}}}
+	later, _ := Associate(once, m)
+	rests = later.Results[0].Conditions[0].RestsOn
+	if rests[1].Inside == nil || rests[1].Inside.Package != "passwd" || rests[0].Inside == nil || *rests[0].Inside != sudo {
+		t.Errorf("associated with a later match, the rests state %+v and %+v", rests[0].Inside, rests[1].Inside)
+	}
+	if once.Results[0].Conditions[0].RestsOn[1].Inside.Package != "" {
+		t.Error("the view associated before was changed")
+	}
+}

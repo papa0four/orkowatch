@@ -144,6 +144,26 @@ func (Ubuntu) AppliesTo(host *osfingerprint.OSInfo) bool {
 	return len(of) > 0
 }
 
+// Lists reports whether the lists name the files of the release of for
+// host: an Ubuntu release snaps are built on, for an architecture the
+// archive publishes an index for.
+func (Ubuntu) Lists(host *osfingerprint.OSInfo, of softwarelist.Release) bool {
+	if host == nil || host.OS != osfingerprint.OSLinux || of.Distribution != distribution {
+		return false
+	}
+	_, published := architectures[host.Architecture]
+	return published && slices.ContainsFunc(suites, func(s suite) bool { return s.version == of.Release })
+}
+
+// NotKept is why the lists hold no file at path, written beneath the root,
+// or nothing for a path whose file they would hold.
+func (Ubuntu) NotKept(path string) string {
+	if isLeft([]byte(path)) {
+		return "the file lists are " + leftNote
+	}
+	return ""
+}
+
 // Gives is what the file lists give a run.
 func (Ubuntu) Gives() string {
 	return "the package inside a snap that installs a file an audit condition rests on"

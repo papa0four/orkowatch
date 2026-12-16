@@ -20,7 +20,10 @@ import (
 // condition, whatever the condition concluded. a states what m was matched
 // against and left out, or why no match was made, in which case nothing is
 // listed. Neither view given is changed, and what an earlier association
-// listed is replaced, so a view is associated again with a later match.
+// listed is replaced, so a view is associated again with a later match. A
+// condition that rests on a file inside a snap states the package inside
+// the snap that installs it, or why it is not known, as m states it,
+// whether or not m's own match was made.
 func Associate(a audit.View, m vulnmatch.View) (audit.View, vulnmatch.View) {
 	against := m.Against()
 	a.Associated = &against
@@ -31,6 +34,7 @@ func Associate(a audit.View, m vulnmatch.View) (audit.View, vulnmatch.View) {
 		check.Conditions = slices.Clone(check.Conditions)
 		for j := range check.Conditions {
 			condition := &check.Conditions[j]
+			condition.RestsOn = inside(condition.RestsOn, m)
 			condition.Vulnerabilities = nil
 			if m.NotDone == "" {
 				condition.Vulnerabilities = list(check.Key, *condition, m)
@@ -40,6 +44,25 @@ func Associate(a audit.View, m vulnmatch.View) (audit.View, vulnmatch.View) {
 	}
 	a.Results = results
 	return a, m
+}
+
+// inside is rests with each file inside a snap stating what m states of the
+// package inside the snap that installs it. A rest m states nothing of is
+// left as it is, as a saved report's is until it is matched again, and
+// rests itself is not changed.
+func inside(rests []finding.RestsOn, m vulnmatch.View) []finding.RestsOn {
+	copied := false
+	for i, on := range rests {
+		named, ok := m.PackageInside(on)
+		if !ok {
+			continue
+		}
+		if !copied {
+			rests, copied = slices.Clone(rests), true
+		}
+		rests[i].Inside = &named
+	}
+	return rests
 }
 
 // unlisted is a copy of packages whose vulnerabilities list no condition.

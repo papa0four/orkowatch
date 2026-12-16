@@ -306,3 +306,40 @@ func TestPlaces(t *testing.T) {
 		}
 	}
 }
+
+// The lists name the files of an Ubuntu release snaps are built on, for a
+// Linux host of an architecture the archive publishes an index for, whether
+// or not the host's snaps list packages of it, and of no other release,
+// distribution, or host. They say why they hold no file under a directory
+// that is not kept, and nothing of a path they would hold.
+func TestListsAndNotKept(t *testing.T) {
+	amd64 := snapHost("amd64")
+	for name, c := range map[string]struct {
+		host *osfingerprint.OSInfo
+		of   softwarelist.Release
+		want bool
+	}{
+		"a release snaps are built on": {amd64, ubuntu("22.04"), true},
+		"the oldest":                   {snapHost("arm"), ubuntu("16.04"), true},
+		"a release between":            {amd64, ubuntu("23.10"), false},
+		"another distribution":         {amd64, softwarelist.Release{Distribution: "debian", Release: "22.04"}, false},
+		"an architecture not served":   {snapHost("riscv64"), ubuntu("22.04"), false},
+		"a host of another system":     {&osfingerprint.OSInfo{OS: "freebsd", Architecture: "amd64"}, ubuntu("22.04"), false},
+		"no host":                      {nil, ubuntu("22.04"), false},
+	} {
+		if got := (Ubuntu{}).Lists(c.host, c.of); got != c.want {
+			t.Errorf("%s: lists %t, want %t", name, got, c.want)
+		}
+	}
+	for path, want := range map[string]string{
+		"usr/bin/sudo":                 "",
+		"usr/shared/tool":              "",
+		"usr/share/doc/sudo/copyright": "the file lists are kept without the files under usr/include, usr/share, and usr/src",
+		"usr/include/zlib.h":           "the file lists are kept without the files under usr/include, usr/share, and usr/src",
+		"usr/src/linux/Makefile":       "the file lists are kept without the files under usr/include, usr/share, and usr/src",
+	} {
+		if got := (Ubuntu{}).NotKept(path); got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
+}

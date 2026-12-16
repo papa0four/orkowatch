@@ -76,6 +76,23 @@ type SnapSource interface {
 // build.
 func SnapSources() []SnapSource { return []SnapSource{osv.Ubuntu(), osv.Snaps{}} }
 
+// SnapFiles is a dataset that names the packages of a release that install
+// a file, by which the package inside a snap that installs one is known:
+// whether it lists the files of a release for host, why it holds no file at
+// a path, where it holds none there, and the packages that install each of
+// the paths wanted of each release, with the releases its data holds.
+type SnapFiles interface {
+	dataset.Dataset
+	Lists(host *osfingerprint.OSInfo, of softwarelist.Release) bool
+	NotKept(path string) string
+	Files(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error)
+}
+
+// SnapFileSource is the dataset the files inside snaps are named from, the
+// file lists of Ubuntu's archive. It is a SnapFiles, so one that does not
+// give what that naming reads does not build.
+func SnapFileSource() SnapFiles { return contents.Ubuntu{} }
+
 // Opener opens the store a process reads, made ready to read for host at now,
 // with known the datasets it may install from the operator's store.
 type Opener func(ctx context.Context, known []dataset.Dataset, host *osfingerprint.OSInfo, now time.Time) (store.Store, store.Adoption, error)

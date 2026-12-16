@@ -7,6 +7,8 @@
 package matchingtest
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"io"
 	"maps"
@@ -18,9 +20,11 @@ import (
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/dataset/contents"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
@@ -174,4 +178,79 @@ func HeldIn(s store.Store, known ...dataset.Dataset) *held.Run {
 // Installed is a host with openssl at version installed.
 func Installed(version string) []softwarelist.SoftwareEntry {
 	return []softwarelist.SoftwareEntry{{Name: "libssl3", Version: version, Manager: "dpkg", Source: "openssl", SourceVersion: version}}
+}
+
+// Files is the test dataset as the file lists of Ubuntu's releases, on any
+// host: its data checked as the test dataset's, and usr/bin/sudo of each
+// release wanted installed by sudo, all of them held. It keeps no file
+// under usr/share.
+type Files struct{ datasettest.Dataset }
+
+// Lists is whether of is an Ubuntu release.
+func (Files) Lists(_ *osfingerprint.OSInfo, of softwarelist.Release) bool {
+	return of.Distribution == "ubuntu"
+}
+
+// NotKept is why the lists hold no file under usr/share.
+func (Files) NotKept(path string) string {
+	if strings.HasPrefix(path, "usr/share/") {
+		return "the test lists keep no file under usr/share"
+	}
+	return ""
+}
+
+// Files checks data as the test dataset's and gives sudo for usr/bin/sudo
+// of each release wanted.
+func (r Files) Files(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
+	facts, err := r.Check(data, host)
+	if err != nil {
+		return facts, nil, nil, err
+	}
+	found := map[softwarelist.Release]map[string][]string{}
+	for release, paths := range wanted {
+		found[release] = map[string][]string{}
+		if slices.Contains(paths, "usr/bin/sudo") {
+			found[release]["usr/bin/sudo"] = []string{"sudo"}
+		}
+	}
+	return facts, found, slices.Collect(maps.Keys(wanted)), nil
+}
+
+// SudoInSnap is the file of sudo inside Core22, as the host names it.
+const SudoInSnap = "/snap/core22/3177/usr/bin/sudo"
+
+// Core22 is a revision of core22, mounted as snapd mounts one, that lists
+// sudo of Ubuntu 22.04.
+var Core22 = softwarelist.SoftwareEntry{Name: "core22", Version: "20260101", Manager: softwarelist.ManagerSnap, Revision: "3177", Path: "/snap/core22/3177",
+	Carries: &softwarelist.Carried{Distribution: "ubuntu", Release: "22.04", Packages: []softwarelist.SoftwareEntry{{Name: "sudo", Version: "1.9.9-1ubuntu2.5", Manager: softwarelist.ManagerDpkg}}}}
+
+// SudoRest is what a condition that rests on SudoInSnap states before a
+// match names the file's package.
+var SudoRest = finding.RestsOn{Kind: finding.RestPackage, Name: "core22", Manager: softwarelist.ManagerSnap, File: SudoInSnap}
+
+// PutFileLists writes in root, a directory in the store's layout, what the
+// file lists of Ubuntu's archive keep for host of indexes, the text of the
+// index of each release host's snaps list packages of, in the releases'
+// order.
+func PutFileLists(t *testing.T, root string, host *osfingerprint.OSInfo, indexes ...string) {
+	t.Helper()
+	var served bytes.Buffer
+	var parts []dataset.Part
+	for _, text := range indexes {
+		at := int64(served.Len())
+		z := gzip.NewWriter(&served)
+		if _, err := z.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		parts = append(parts, dataset.Part{Offset: at, Size: int64(served.Len()) - at})
+	}
+	lists := contents.Ubuntu{}
+	var kept bytes.Buffer
+	if err := lists.Keep(dataset.Fetched{Data: bytes.NewReader(served.Bytes()), Size: int64(served.Len()), Parts: parts}, host, &kept); err != nil {
+		t.Fatal(err)
+	}
+	datasettest.Put(t, root, lists, kept.String(), Now.Add(-time.Hour), nil)
 }
