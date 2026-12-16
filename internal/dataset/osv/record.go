@@ -144,14 +144,17 @@ type Record struct {
 // where it is one kept, whether it names a source package, each installed
 // package built from it affected, where a record that lists binaries lists
 // none, and, in an ecosystem whose fixes the release's repositories do not
-// carry, what its record states a fix there needs.
+// carry, what its record states a fix there needs. Binaries are, of a source
+// package kept with the binaries it builds, those whose version at the fix
+// is not the fix's, each with that version.
 type Affected struct {
-	Package      string    `json:"package"`
-	Ecosystem    string    `json:"ecosystem"`
-	Ranges       [][]Event `json:"ranges"`
-	Marked       string    `json:"marked,omitempty"`
-	Source       bool      `json:"source,omitempty"`
-	Availability string    `json:"availability,omitempty"`
+	Package      string            `json:"package"`
+	Ecosystem    string            `json:"ecosystem"`
+	Ranges       [][]Event         `json:"ranges"`
+	Marked       string            `json:"marked,omitempty"`
+	Source       bool              `json:"source,omitempty"`
+	Availability string            `json:"availability,omitempty"`
+	Binaries     map[string]string `json:"binaries,omitempty"`
 }
 
 // keptFor returns what is kept of r for rel, and nil when r affects nothing
@@ -159,12 +162,15 @@ type Affected struct {
 // with no type, or no score, is left out: it cannot be shown as its source's,
 // and one Ubuntu record of 2026-11-24 carried one beside a CVSS score. A
 // text that cannot be kept is left out, and r counted in left once however
-// many of its texts are. What is kept is held to the form valid judges.
-func (r record) keptFor(rel release, seen map[string]bool, left *dataset.Undescribed) (*Record, error) {
+// many of its texts are. What is kept is held to the form valid judges, and
+// the binaries a kept record lists as built from each source are noted in
+// built, where rel's records are kept with them.
+func (r record) keptFor(rel release, seen map[string]bool, left *dataset.Undescribed, built sources) (*Record, error) {
 	if rel.leaves != "" && strings.HasPrefix(r.ID, rel.leaves) {
 		return nil, nil
 	}
-	affected, err := r.affectedIn(rel, seen)
+	var lists []listed
+	affected, err := r.affectedIn(rel, seen, &lists)
 	if err != nil || len(affected) == 0 {
 		return nil, err
 	}
@@ -183,14 +189,20 @@ func (r record) keptFor(rel release, seen map[string]bool, left *dataset.Undescr
 	if err := k.valid(rel); err != nil {
 		return nil, err
 	}
+	for _, l := range lists {
+		if err := built.note(l); err != nil {
+			return nil, fmt.Errorf("%s: %w", dataset.Printable(l.source), err)
+		}
+	}
 	return &k, nil
 }
 
 // affectedIn returns the packages r affects in rel, the one package rel
 // keeps alone where it keeps one, noting in seen, up to a bound, every
-// ecosystem r names. A range of rel's that is not in the
+// ecosystem r names, and in lists the binaries each lists as built from it,
+// where rel's records are kept with them. A range of rel's that is not in the
 // distribution's own order refuses r.
-func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error) {
+func (r record) affectedIn(rel release, seen map[string]bool, lists *[]listed) ([]Affected, error) {
 	var affected []Affected
 	for _, a := range r.Affected {
 		eco := a.Package.Ecosystem
@@ -211,6 +223,9 @@ func (r record) affectedIn(rel release, seen map[string]bool) ([]Affected, error
 			continue
 		}
 		ka, err := keptAs(a, rel, eco)
+		if err == nil && rel.builds {
+			ka, err = withListed(a, ka, lists)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -520,8 +535,9 @@ func (k Record) valid(rel release) error {
 // package rel keeps alone, is marked with a
 // word rel's records are not kept with, is kept as a source package where
 // rel's records list no binaries, states what a fix needs in an ecosystem
-// whose fixes rel carries or as anything but text, or has a range that is not
-// in the schema's form.
+// whose fixes rel carries or as anything but text, has a range that is not
+// in the schema's form, or holds versions of its binaries as ownVersions does
+// not keep them.
 func (a Affected) valid(rel release) error {
 	if err := dataset.CheckText("a package's name", a.Package); err != nil {
 		return err
@@ -552,6 +568,35 @@ func (a Affected) valid(rel release) error {
 	for _, events := range a.Ranges {
 		if err := validRange(events); err != nil {
 			return fmt.Errorf("%s: %w", dataset.Printable(a.Package), err)
+		}
+	}
+	return a.validBinaries(rel)
+}
+
+// validBinaries refuses versions of a's binaries that ownVersions does not
+// keep: of a release whose records are not kept with their sources'
+// binaries, beside ranges that state no one fix, of a binary or at a version
+// that is not text, or at the fix itself.
+func (a Affected) validBinaries(rel release) error {
+	if len(a.Binaries) == 0 {
+		return nil
+	}
+	fixed, _ := fixOf(a.Ranges)
+	switch {
+	case !rel.builds:
+		return fmt.Errorf("%s is kept with versions of its binaries, which the records of %s are not kept with", dataset.Printable(a.Package), rel.name)
+	case fixed == "":
+		return fmt.Errorf("%s is kept with versions of its binaries where its ranges state no one fix", dataset.Printable(a.Package))
+	}
+	for _, name := range slices.Sorted(maps.Keys(a.Binaries)) {
+		if err := dataset.CheckText("a binary package's name", name); err != nil {
+			return err
+		}
+		if err := dataset.CheckText("a binary package's version", a.Binaries[name]); err != nil {
+			return err
+		}
+		if a.Binaries[name] == fixed {
+			return fmt.Errorf("%s, of %s, is kept at the fix's own version", dataset.Printable(name), dataset.Printable(a.Package))
 		}
 	}
 	return nil
