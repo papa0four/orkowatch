@@ -259,16 +259,16 @@ func Datasets() []Dump {
 		{id: "osv-suse", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "sles", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: suseEnterprise, binaries: true,
 			untracked: suseUntracked + "; " + suseProducts, details: itemsNaming},
-		ubuntuRecords(),
+		Ubuntu(),
 		{id: "osv-ubuntu-kernel", directory: "Ubuntu", built: osfingerprint.KernelUbuntu, manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
 			fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu},
 	}
 }
 
-// ubuntuRecords is Ubuntu's dump as the dataset of an Ubuntu host's own
-// release, whose records are also what is kept of the releases a host's
-// snaps list packages of.
-func ubuntuRecords() Dump {
+// Ubuntu is Ubuntu's dump as the dataset of an Ubuntu host's own release,
+// whose records are also what is kept of the releases a host's snaps list
+// packages of, and judge the packages inside a snap of that release.
+func Ubuntu() Dump {
 	return Dump{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
 		fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu, builds: true}
 }

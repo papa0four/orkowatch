@@ -14,6 +14,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -337,9 +338,33 @@ func (d Dump) BinaryRecords(data io.Reader, host *osfingerprint.OSInfo, names []
 	if !d.builds {
 		return dataset.Facts{}, fmt.Errorf("%s's records are not kept with the binaries of each source package", d.id)
 	}
+	return d.read(data, host, byBinaries(names, each))
+}
+
+// Carries reports whether d's records judge the packages inside a snap of
+// host that are of the release of: those of the release host itself runs,
+// where its records are kept with the binaries of each source.
+func (d Dump) Carries(host *osfingerprint.OSInfo, of softwarelist.Release) bool {
+	return d.builds && d.AppliesTo(host) && of.Distribution == d.platform && of.Release == host.PlatformVersion
+}
+
+// CarriedRecords is BinaryRecords of the release host runs, in the form the
+// records of the packages inside snaps are read in whichever dataset holds
+// their release: wanted names the binary packages of each release, of which
+// d holds host's own alone, and each record is given with that release.
+func (d Dump) CarriedRecords(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string, each func(softwarelist.Release, vulnrecord.Record) error) (dataset.Facts, []softwarelist.Release, error) {
+	own := softwarelist.Release{Distribution: d.platform, Release: host.PlatformVersion}
+	facts, err := d.BinaryRecords(data, host, wanted[own], func(r vulnrecord.Record) error { return each(own, r) })
+	return facts, []softwarelist.Release{own}, err
+}
+
+// byBinaries is the reading of one release's kept lines that BinaryRecords
+// states, for names: each source's list is noted for those of names it
+// builds, and each record after is given as its binaries'.
+func byBinaries(names []string, each func(vulnrecord.Record) error) func(line keptLine, rel release) error {
 	names = slices.Compact(slices.Sorted(slices.Values(names)))
 	wanted := map[string][]wantedBinary{}
-	return d.read(data, host, func(line keptLine, rel release) error {
+	return func(line keptLine, rel release) error {
 		if line.Source != "" {
 			if of := line.wanted(names); len(of) > 0 {
 				wanted[line.Source] = of
@@ -352,7 +377,7 @@ func (d Dump) BinaryRecords(data io.Reader, host *osfingerprint.OSInfo, names []
 			}
 		}
 		return nil
-	})
+	}
 }
 
 // wantedBinary is a binary package a reading by binary names, of one source

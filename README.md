@@ -307,8 +307,25 @@ dataset of another kind, on every system: the report names the one not read, and
 states the packages or applications it would have judged as not judged, with why
 (`packages_not_judged`). Datasets of one package manager, as Debian's records and
 Freexian's tracker, are read together or not at all. The packages of a manager none
-of the host's datasets names, as a host's snaps, are stated as not judged in the same
-place: no vulnerability data names a snap.
+of the host's datasets names are stated as not judged in the same place.
+
+No vulnerability data names a snap, so a snap is judged through the distribution
+packages it records inside it. Each installed revision is stated (`snaps[]`: `name`,
+`revision`, `disabled`) with the release its packages are of (`packages_of`) and how
+many were matched (`packages`), or why none was (`not_judged`): it lists no package,
+it names no release, no dataset judges the release, or the release's records are not
+held, with what to run. The packages of each release are a match of their own
+(`snap_packages[]`: `release`, then what a match holds), apart from the host's own
+counts and lists, and are stated on a host whose own match was not made. Those of the
+release an Ubuntu host runs are matched against `osv-ubuntu`, and those of any other
+Ubuntu release, on a host of any distribution, against `osv-ubuntu-snaps`. A package
+names each revision that carries it (`carried_by[]`: `snap`, `revision`, `disabled`).
+Its fix is stated as fixed upstream, with the release or the product that publishes it,
+as `Ubuntu:22.04:LTS` or `Ubuntu:Pro:22.04:LTS`: it reaches the host once the snap's
+publisher ships a revision built on it, and the host's own updates do not install it.
+The text report lists each snap after the host's match, then each release's match as
+the host's is written, each line that counts a package's vulnerabilities ending with
+the revisions that carry it.
 
 On Linux every kernel an installed package holds is a unit of the system: the package
 that holds the kernel's image, matched by the name and version the

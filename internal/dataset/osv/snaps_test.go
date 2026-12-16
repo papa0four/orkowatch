@@ -11,6 +11,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // snapHost is a Linux host of platform at version whose snaps list packages
@@ -242,5 +243,59 @@ func TestSnapsOrigin(t *testing.T) {
 	}
 	if (Snaps{}).FetchMaxBytes() != own.FetchMaxBytes() || (Snaps{}).MaxBytes() <= own.MaxBytes() {
 		t.Errorf("may fetch %d and hold %d, where osv-ubuntu may %d and %d", Snaps{}.FetchMaxBytes(), Snaps{}.MaxBytes(), own.FetchMaxBytes(), own.MaxBytes())
+	}
+}
+
+// The packages inside a snap are judged by the dataset that holds their
+// release: the one an Ubuntu host runs by its own, and any other Ubuntu
+// release, on a host of any distribution, by the records kept for its snaps.
+// Those records are given release by release, each of the binaries wanted
+// of that release alone, with the releases the data holds.
+func TestCarriedRecords(t *testing.T) {
+	own := dump(t, "osv-ubuntu")
+	ubuntu := func(release string) softwarelist.Release {
+		return softwarelist.Release{Distribution: "ubuntu", Release: release}
+	}
+	for name, tt := range map[string]struct {
+		host           *osfingerprint.OSInfo
+		of             softwarelist.Release
+		byOwn, bySnaps bool
+	}{
+		"an Ubuntu host's own release": {snapHost("ubuntu", "24.04"), ubuntu("24.04"), true, false},
+		"another release on Ubuntu":    {snapHost("ubuntu", "24.04"), ubuntu("22.04"), false, true},
+		"an Ubuntu release on Fedora":  {snapHost("fedora", "44"), ubuntu("24.04"), false, true},
+		"another distribution's":       {snapHost("ubuntu", "24.04"), softwarelist.Release{Distribution: "debian", Release: "12"}, false, false},
+		"no Ubuntu number":             {snapHost("fedora", "44"), ubuntu("core22"), false, false},
+		"a Debian host's own release":  {snapHost("debian", "12"), softwarelist.Release{Distribution: "debian", Release: "12"}, false, false},
+	} {
+		if got := own.Carries(tt.host, tt.of); got != tt.byOwn {
+			t.Errorf("%s: osv-ubuntu judges it %t", name, got)
+		}
+		if got := (Snaps{}).Carries(tt.host, tt.of); got != tt.bySnaps {
+			t.Errorf("%s: osv-ubuntu-snaps judges it %t", name, got)
+		}
+		if dump(t, "osv-ubuntu-kernel").Carries(tt.host, tt.of) || dump(t, "osv-debian").Carries(tt.host, tt.of) {
+			t.Errorf("%s: a dataset kept without each source's binaries judges it", name)
+		}
+	}
+
+	host := snapHost("fedora", "44", "ubuntu 20.04", "ubuntu 22.04")
+	kept, err := keepSnaps(t, snapsDump(t), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var given []string
+	wanted := map[softwarelist.Release][]string{ubuntu("20.04"): {"openssl", "zlib"}, ubuntu("22.04"): {"swish-e"}, ubuntu("24.04"): {"curl"}}
+	facts, held, err := Snaps{}.CarriedRecords(bytes.NewReader(kept), host, wanted, func(of softwarelist.Release, r vulnrecord.Record) error {
+		for _, a := range r.Affected {
+			given = append(given, of.String()+" "+r.ID+" "+a.Package)
+		}
+		return nil
+	})
+	if err != nil || !slices.Equal(held, []softwarelist.Release{ubuntu("20.04"), ubuntu("22.04")}) || facts.Version != "Ubuntu:20.04, Ubuntu:22.04" {
+		t.Fatalf("the data holds %v as %q, %v", held, facts.Version, err)
+	}
+	if want := []string{"ubuntu 20.04 UBUNTU-CVE-2026-2001 zlib", "ubuntu 22.04 UBUNTU-CVE-2026-2003 swish-e"}; !slices.Equal(given, want) {
+		t.Errorf("given %q, want %q", given, want)
 	}
 }

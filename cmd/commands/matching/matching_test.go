@@ -107,7 +107,7 @@ func TestMatchingScoresFromEPSS(t *testing.T) {
 	if v.ExploitPrediction == nil || v.ExploitPrediction.ID != "epss" || v.ExploitPrediction.Version != "v2026.06.15" || v.ExploitPrediction.NotDone != "" {
 		t.Errorf("the match names the scores as %+v", v.ExploitPrediction)
 	}
-	if x, _ := readMatched(context.Background(), data, matchingtest.Debian, epss.Scores{}, epss.Scores{}.Read, matchedIDs(*v)); !has(x, "CVE-2026-0001") || has(x, "CVE-1999-0001") {
+	if x, _ := readMatched(context.Background(), data, matchingtest.Debian, epss.Scores{}, epss.Scores{}.Read, matchedIn([]*vulnmatch.View{v})); !has(x, "CVE-2026-0001") || has(x, "CVE-1999-0001") {
 		t.Error("the run kept the score of a CVE it did not match, or not of one it did")
 	}
 }
@@ -194,7 +194,7 @@ func TestMatchingDetailsFromTheCVEList(t *testing.T) {
 	if len(v.Detail) != 1 || v.Detail[0].ID != "cve-list" || v.Detail[0].Version != "cve_2026-11-21_0600Z" || v.Detail[0].NotDone != "" || v.Detail[0].Attribution != list.Origin(nil).Attribution {
 		t.Errorf("the match names the list as %+v", v.Detail)
 	}
-	x, _ := readMatched(context.Background(), data, matchingtest.Debian, list, list.Read, matchedIDs(*v))
+	x, _ := readMatched(context.Background(), data, matchingtest.Debian, list, list.Read, matchedIn([]*vulnmatch.View{v}))
 	if _, kept := x.Detail("CVE-1999-0001"); kept {
 		t.Error("the run kept the detail of a CVE it did not match")
 	}
@@ -588,7 +588,8 @@ func TestMatchingJudgesApplicationsBesideTheSystem(t *testing.T) {
 // The packages of a manager none of the host's datasets names are said not
 // to be judged, by manager and in the managers' order, beside a match of the
 // others that says of its own what it did before; a host all of whose
-// packages a dataset names is said nothing of.
+// packages a dataset names is said nothing of. A snap is not counted among
+// them: each is stated with what was judged of the packages inside it.
 func TestPackagesNoDatasetNamesAreNotJudged(t *testing.T) {
 	m, data, s := matching(t)
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
@@ -604,8 +605,7 @@ func TestPackagesNoDatasetNamesAreNotJudged(t *testing.T) {
 	}{
 		"packages of its dataset alone": {matchingtest.Installed("3.0.11-1"), "records dpkg 1: " + found},
 		"snaps and an rpm beside them": {slices.Concat(snaps, matchingtest.Installed("3.0.11-1")), "records dpkg 1: " +
-			"not judged 1 rpm none of this host's datasets names what rpm installs; " +
-			"not judged 2 snap none of this host's datasets names what snap installs; " + found},
+			"not judged 1 rpm none of this host's datasets names what rpm installs; " + found},
 	} {
 		if got := matchSaid(m.Run(context.Background(), data, collected(nil, c.packages))); got != c.want {
 			t.Errorf("%s: %s\n\twant %s", name, got, c.want)

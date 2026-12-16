@@ -12,6 +12,8 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 const (
@@ -70,7 +72,7 @@ func (Snaps) FetchMaxBytes() int64 { return ubuntuDump }
 
 // Origin is Ubuntu's dump, the file an Ubuntu host's own records are kept
 // from, so a refresh of both fetches it once.
-func (Snaps) Origin(host *osfingerprint.OSInfo) dataset.Origin { return ubuntuRecords().Origin(host) }
+func (Snaps) Origin(host *osfingerprint.OSInfo) dataset.Origin { return Ubuntu().Origin(host) }
 
 // snapVersions are the Ubuntu releases host's snaps list packages of, as
 // Ubuntu numbers them, once each and in order, without the release an
@@ -80,16 +82,31 @@ func snapVersions(host *osfingerprint.OSInfo) []string {
 	if host == nil || host.OS != osfingerprint.OSLinux || host.Snaps == nil {
 		return nil
 	}
-	own := ubuntuRecords().platform
 	var versions []string
 	for _, r := range host.Snaps.Listed {
-		if r.Distribution == own && ubuntuVersion.MatchString(r.Release) && (host.Platform != own || r.Release != host.PlatformVersion) {
+		if (Snaps{}).Carries(host, r) {
 			versions = append(versions, r.Release)
 		}
 	}
 	slices.Sort(versions)
 	return slices.Compact(versions)
 }
+
+// Carries reports whether the records judge the packages inside a snap of
+// host that are of the release of: an Ubuntu release, numbered as Ubuntu
+// numbers them, that is not the one an Ubuntu host runs, whose own dataset
+// holds it.
+func (Snaps) Carries(host *osfingerprint.OSInfo, of softwarelist.Release) bool {
+	own := Ubuntu().platform
+	return host != nil && host.OS == osfingerprint.OSLinux && of.Distribution == own && ubuntuVersion.MatchString(of.Release) &&
+		(host.Platform != own || of.Release != host.PlatformVersion)
+}
+
+// Manager is dpkg, whose packages Ubuntu's records name.
+func (Snaps) Manager() string { return Ubuntu().Manager() }
+
+// Combining is how Ubuntu's records of one vulnerability combine.
+func (Snaps) Combining() vulnrecord.Combining { return Ubuntu().Combining() }
 
 // Keep reads Ubuntu's dump once and writes the records of each release
 // host's snaps list packages of, each as Ubuntu's own are kept and held to
@@ -103,7 +120,7 @@ func (Snaps) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.W
 	if len(versions) == 0 {
 		return fmt.Errorf("%s is for %s", snapsID, snapsHosts)
 	}
-	d := ubuntuRecords()
+	d := Ubuntu()
 	keepings := make(snapKeepings, len(versions))
 	for i, version := range versions {
 		rel, err := d.releaseNamed(version)
@@ -178,29 +195,52 @@ func (ks snapKeepings) hold(of []taken) error {
 // refresh keeps it. The data's date is the newest of its releases', and its
 // version the releases it holds.
 func (s Snaps) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
-	return s.walk(data, host, func(release) func(keptLine, release) error {
+	facts, _, err := s.walk(data, host, func(string) func(keptLine, release) error {
 		return func(keptLine, release) error { return nil }
 	})
+	return facts, err
+}
+
+// CarriedRecords is Check that gives each, with the release it is of, each
+// record of the binary packages wanted names of that release, as
+// Dump.BinaryRecords gives a release's, and returns the releases the data
+// holds, so one wanted that it does not hold is told from one it holds no
+// record for. The records are sound only when it returns no error.
+func (s Snaps) CarriedRecords(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string, each func(softwarelist.Release, vulnrecord.Record) error) (dataset.Facts, []softwarelist.Release, error) {
+	own := Ubuntu().platform
+	facts, versions, err := s.walk(data, host, func(version string) func(keptLine, release) error {
+		of := softwarelist.Release{Distribution: own, Release: version}
+		return byBinaries(wanted[of], func(r vulnrecord.Record) error { return each(of, r) })
+	})
+	if err != nil {
+		return dataset.Facts{}, nil, err
+	}
+	held := make([]softwarelist.Release, 0, len(versions))
+	for _, version := range versions {
+		held = append(held, softwarelist.Release{Distribution: own, Release: version})
+	}
+	return facts, held, nil
 }
 
 // walk is the reading of the kept records Check states: of each release in
-// turn it asks visit what to give that release's lines to, each given once
-// judged, a source's binaries or a record.
-func (Snaps) walk(data io.Reader, host *osfingerprint.OSInfo, visit func(rel release) func(line keptLine, rel release) error) (dataset.Facts, error) {
+// turn, named as Ubuntu numbers it, it asks visit what to give that
+// release's lines to, each given once judged, a source's binaries or a
+// record, and it returns the releases the data holds.
+func (Snaps) walk(data io.Reader, host *osfingerprint.OSInfo, visit func(version string) func(line keptLine, rel release) error) (dataset.Facts, []string, error) {
 	wanted := snapVersions(host)
 	if len(wanted) == 0 {
-		return dataset.Facts{}, fmt.Errorf("%s is for %s", snapsID, snapsHosts)
+		return dataset.Facts{}, nil, fmt.Errorf("%s is for %s", snapsID, snapsHosts)
 	}
 	stored, err := dataset.OpenGzipped(data, snapsLeadLimit, snapsLeadWhat)
 	if err != nil {
-		return dataset.Facts{}, fmt.Errorf("not kept OSV records: %w", err)
+		return dataset.Facts{}, nil, fmt.Errorf("not kept OSV records: %w", err)
 	}
 	lead, err := readLead(stored)
 	if err != nil {
-		return dataset.Facts{}, stored.Err(fmt.Errorf("not kept OSV records: %w", err))
+		return dataset.Facts{}, nil, stored.Err(fmt.Errorf("not kept OSV records: %w", err))
 	}
 
-	d := ubuntuRecords()
+	d := Ubuntu()
 	var facts dataset.Facts
 	var names, notes []string
 	for _, version := range wanted {
@@ -214,21 +254,21 @@ func (Snaps) walk(data io.Reader, host *osfingerprint.OSInfo, visit func(rel rel
 	for _, version := range lead.Releases {
 		rel, err := d.releaseNamed(version)
 		if err != nil {
-			return dataset.Facts{}, err
+			return dataset.Facts{}, nil, err
 		}
 		if stored, err = stored.Next(maxKeptExpanded, keptWhat); err != nil {
-			return dataset.Facts{}, err
+			return dataset.Facts{}, nil, err
 		}
 		if stored == nil {
-			return dataset.Facts{}, fmt.Errorf("the records of %s, which the data lists, do not follow", rel.name)
+			return dataset.Facts{}, nil, fmt.Errorf("the records of %s, which the data lists, do not follow", rel.name)
 		}
-		of, err := d.readMember(stored, rel, host, visit(rel))
+		of, err := d.readMember(stored, rel, host, visit(version))
 		var other otherRelease
 		switch {
 		case errors.As(err, &other):
-			return dataset.Facts{}, fmt.Errorf("the records of %s follow where the data lists those of %s", other.held, other.read)
+			return dataset.Facts{}, nil, fmt.Errorf("the records of %s follow where the data lists those of %s", other.held, other.read)
 		case err != nil:
-			return dataset.Facts{}, fmt.Errorf("%s: %w", rel.name, err)
+			return dataset.Facts{}, nil, fmt.Errorf("%s: %w", rel.name, err)
 		}
 		facts.Date, facts.NewestPublished = dataset.Later(facts.Date, of.Date), dataset.Later(facts.NewestPublished, of.NewestPublished)
 		names = append(names, rel.name)
@@ -237,10 +277,10 @@ func (Snaps) walk(data io.Reader, host *osfingerprint.OSInfo, visit func(rel rel
 		}
 	}
 	if err := stored.End(); err != nil {
-		return dataset.Facts{}, err
+		return dataset.Facts{}, nil, err
 	}
 	facts.Version, facts.Note = strings.Join(names, ", "), strings.Join(notes, "; ")
-	return facts, nil
+	return facts, lead.Releases, nil
 }
 
 // readLead reads the member that opens the kept data, one line and no
