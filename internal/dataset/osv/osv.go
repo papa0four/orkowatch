@@ -19,6 +19,8 @@ package osv
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
+	"bytes"
 	"cmp"
 	"compress/bzip2"
 	"encoding/json"
@@ -674,7 +676,10 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 // read is the reading of kept records Records and BinaryRecords share: it
 // holds them to what Check states, and gives each line after the header and
 // before the trailer to each once it is judged, a source's binaries or a
-// record, with the release it is of.
+// record, with the release it is of. The lines are decoded and each record
+// checked on several goroutines, and counted, told from one another, and
+// closed in their order, so what is refused, and at which line, is the same
+// on every run.
 func (d Dump) read(data io.Reader, host *osfingerprint.OSInfo, each func(line keptLine, rel release) error) (dataset.Facts, error) {
 	rel, err := d.releaseOf(host)
 	if err != nil {
@@ -684,12 +689,14 @@ func (d Dump) read(data io.Reader, host *osfingerprint.OSInfo, each func(line ke
 	if err != nil {
 		return dataset.Facts{}, fmt.Errorf("not kept OSV records: %w", err)
 	}
-	dec := json.NewDecoder(stored)
-	dec.DisallowUnknownFields()
-
+	in := bufio.NewReader(stored)
 	var head header
-	if err := dec.Decode(&head); err != nil {
-		return dataset.Facts{}, fmt.Errorf("not kept OSV records: %w", err)
+	first, err := in.ReadBytes('\n')
+	if err == nil || errors.Is(err, io.EOF) {
+		err = dataset.DecodeLine(first, &head)
+	}
+	if err != nil {
+		return dataset.Facts{}, stored.Err(fmt.Errorf("not kept OSV records: %w", err))
 	}
 	if head.Format != keptFormat {
 		return dataset.Facts{}, fmt.Errorf("kept OSV records of format %d, where this version of owatch reads %d", head.Format, keptFormat)
@@ -702,21 +709,62 @@ func (d Dump) read(data io.Reader, host *osfingerprint.OSInfo, each func(line ke
 	}
 
 	got, read := trailer{}, reading{marked: map[string]bool{}, listed: marks{}, given: marks{}}
-	for {
-		var line keptLine
-		if err := dec.Decode(&line); err != nil {
-			return dataset.Facts{}, stored.Err(fmt.Errorf("the records end before their trailer: %w", err))
+	var end *keptLine
+	lines := 0
+	err = dataset.Lines(in, rel.readLine, func(l lineRead) error {
+		lines++
+		switch {
+		case end != nil && l.blank:
+			return nil
+		case end != nil:
+			return errors.New("text follows the records' trailer")
+		case l.unread != nil:
+			return fmt.Errorf("line %d after the header cannot be read: %w", lines, l.unread)
+		case l.line.Records != nil:
+			end = &l.line
+			return nil
+		case l.invalid != nil:
+			return fmt.Errorf("record %s: %w", dataset.Printable(l.line.ID), l.invalid)
 		}
-		if line.Records != nil {
-			return d.finish(dec, stored, got, line, rel, head.Of, read)
+		if err := read.line(&got, l.line, d.tracked, rel); err != nil {
+			return err
 		}
-		if err := read.line(&got, line, d.tracked, rel); err != nil {
-			return dataset.Facts{}, err
-		}
-		if err := each(line, rel); err != nil {
-			return dataset.Facts{}, err
-		}
+		return each(l.line, rel)
+	})
+	switch {
+	case err != nil:
+		return dataset.Facts{}, stored.Err(err)
+	case end == nil:
+		return dataset.Facts{}, stored.Err(errors.New("the records end before their trailer"))
 	}
+	if err := stored.End(); err != nil {
+		return dataset.Facts{}, err
+	}
+	return d.finish(got, *end, rel, head.Of, read)
+}
+
+// lineRead is a line after the header as a worker read it: the line, or why
+// it could not be read, whether it holds nothing but white space, and, for
+// a record, why it is not one Keep writes.
+type lineRead struct {
+	line            keptLine
+	blank           bool
+	unread, invalid error
+}
+
+// readLine reads one line after the header of rel's records, and checks it
+// where it is a record. A source's binaries are judged in their order,
+// which a line alone does not show.
+func (rel release) readLine(raw []byte) (lineRead, error) {
+	var l lineRead
+	if l.blank = len(bytes.TrimSpace(raw)) == 0; l.blank {
+		l.unread = errors.New("it is empty")
+		return l, nil
+	}
+	if l.unread = dataset.DecodeLine(raw, &l.line); l.unread == nil && l.line.Source == "" && l.line.Records == nil {
+		l.invalid = l.line.valid(rel)
+	}
+	return l, nil
 }
 
 // keptRelease is the release kept records opened by head are read as, for
@@ -756,9 +804,9 @@ type reading struct {
 }
 
 // line notes line, a source's binaries, which alone names a source, or a
-// record of rel, counting it in got. A list among the records, or one that
-// is a record too, is refused, as is a list or a record not in the form Keep
-// writes.
+// record of rel already held to the form Keep writes, counting it in got. A
+// list among the records, or one that is a record too, is refused, as is a
+// list not in the form Keep writes.
 func (r *reading) line(got *trailer, line keptLine, tracked string, rel release) error {
 	if line.Source != "" {
 		if got.Records > 0 || line.ID != "" {
@@ -770,9 +818,6 @@ func (r *reading) line(got *trailer, line keptLine, tracked string, rel release)
 		r.listed.note(line.Source, line.Versioned...)
 		got.Sources, r.last = got.Sources+1, line.Source
 		return nil
-	}
-	if err := line.valid(rel); err != nil {
-		return fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
 	}
 	for _, a := range line.Affected {
 		r.given.note(a.Package, slices.Collect(maps.Keys(a.Binaries))...)
@@ -852,24 +897,14 @@ func (d Dump) noteOf(read reading, rel release, of *keptOf) string {
 }
 
 // finish judges the trailer, line, against got, what came before it, and
-// read, what was noted of it, and what follows the trailer, and gives the
-// facts of rel's records, with their note, those of of where they are of one
-// source package, and the latest time a record was first published.
-func (d Dump) finish(dec *json.Decoder, stored *dataset.Gzipped, got trailer, line keptLine, rel release, of *keptOf, read reading) (dataset.Facts, error) {
+// read, what was noted of it, and gives the facts of rel's records, with
+// their note, those of of where they are of one source package, and the
+// latest time a record was first published.
+func (d Dump) finish(got trailer, line keptLine, rel release, of *keptOf, read reading) (dataset.Facts, error) {
 	if err := read.listed.given(read.given); err != nil {
 		return dataset.Facts{}, err
 	}
 	read.misnamed, read.undescribed = line.Misnamed, line.Undescribed
-	var rest onlySpace
-	if _, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), stored)); err != nil {
-		return dataset.Facts{}, fmt.Errorf("the records are damaged: %w", err)
-	}
-	if rest.other {
-		return dataset.Facts{}, stored.Err(errors.New("text follows the records' trailer"))
-	}
-	if err := stored.End(); err != nil {
-		return dataset.Facts{}, err
-	}
 	switch {
 	case *line.Records != got.Records:
 		return dataset.Facts{}, fmt.Errorf("the trailer counts %d records where %d came before it", *line.Records, got.Records)

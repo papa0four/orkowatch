@@ -749,6 +749,11 @@ func TestCheckRefuses(t *testing.T) {
 		"a description too long":        {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"`+strings.Repeat("a", dataset.MaxProse+1)+`"},"affected"`, 1), tail}, "its description is longer than 16384 bytes"},
 		"a description cut to nothing":  {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"","cut":true},"affected"`, 1), tail}, "said to be cut and holds no text"},
 		"a description of another form": {[]string{head, strings.Replace(line, `"affected"`, `"description":"a heap overflow","affected"`, 1), tail}, "cannot unmarshal"},
+		"an empty line":                 {[]string{head, "", line, tail}, "line 1 after the header cannot be read: it is empty"},
+		"two records on a line":         {[]string{head, line + line, tail}, "line 1 after the header cannot be read: it holds more than one value"},
+		"a record over two lines":       {[]string{head, strings.Replace(line, `,"modified"`, ",\n"+`"modified"`, 1), tail}, "line 1 after the header cannot be read"},
+		"a header over two lines":       {[]string{`{"format":6,`, `"release":"Alpine:v3.20"}`, line, tail}, "not kept OSV records: "},
+		"a second trailer":              {[]string{head, line, tail, tail}, "text follows"},
 		"not gzip":                      {nil, "not kept OSV records"},
 	} {
 		data := []byte("plain text")
@@ -760,6 +765,10 @@ func TestCheckRefuses(t *testing.T) {
 		}
 	}
 
+	if _, err := d.Check(bytes.NewReader(keptData(t, head, line, tail, "", " \t")), alpine); err != nil {
+		t.Errorf("white space after the trailer gave %v", err)
+	}
+
 	whole := keptData(t, head, line, tail)
 	for name, data := range map[string][]byte{
 		"data after the gzip": append(slices.Clone(whole), "trailing"...),
@@ -767,6 +776,34 @@ func TestCheckRefuses(t *testing.T) {
 	} {
 		if _, err := d.Check(bytes.NewReader(data), alpine); err == nil || !strings.Contains(err.Error(), "data follows the kept OSV data") {
 			t.Errorf("%s: gave %v, want it refused as data following the records", name, err)
+		}
+	}
+}
+
+// Of kept records with more than one line that refuses them, the refusal is
+// that of the first such line, on every run, and the records before it were
+// given and none after it, though the lines are read several at a time.
+func TestRecordsRefuseAtTheFirstLine(t *testing.T) {
+	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
+	const count, early, late = 2000, 700, 1500
+	lines := []string{`{"format":6,"release":"Alpine:v3.20"}`}
+	for i := range count {
+		line := fmt.Sprintf(`{"id":"A-%d","cves":["CVE-2026-1234"],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`, i)
+		switch i {
+		case early:
+			line = strings.Replace(line, "CVE-2026-1234", "CVE-26-1", 1)
+		case late:
+			line = "not a record"
+		}
+		lines = append(lines, line)
+	}
+	data := keptData(t, append(lines, fmt.Sprintf(`{"records":%d,"modified":"2026-11-23T10:00:00Z"}`, count))...)
+	d := dump(t, "osv-alpine")
+	for range 20 {
+		given := 0
+		_, err := d.Records(bytes.NewReader(data), alpine, func(vulnrecord.Record) error { given++; return nil })
+		if want := fmt.Sprintf("record A-%d: ", early); err == nil || !strings.HasPrefix(err.Error(), want) || !strings.Contains(err.Error(), "not a CVE") || given != early {
+			t.Fatalf("%v after %d records, want %q after %d", err, given, want, early)
 		}
 	}
 }
