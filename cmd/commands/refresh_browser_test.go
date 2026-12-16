@@ -21,6 +21,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
 	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/cmd/commands/refresh/refreshtest"
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/lifecycle"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
@@ -88,6 +89,74 @@ func TestLiveRefreshOffered(t *testing.T) {
 		if liveRefreshFor(d, m, data, result, "owatch all", "", textOut(t)) != nil {
 			t.Errorf("%s: a refresh is offered", name)
 		}
+	}
+}
+
+// snapsAlone is a run on a host no dataset covers whose inventory is one
+// snap that lists a package of a release of distribution, matched against a store that
+// holds nothing, with the matching, the data command, and the origins a
+// refresh of it reads: the test records of the packages inside snaps.
+func snapsAlone(t *testing.T, distribution string) (*ScanResult, matching.Matching, *dataCmd, store.Store, *refreshtest.Served) {
+	t.Helper()
+	d, s, origins := refreshing(t, false, "")
+	records := matchingtest.Snaps{Dataset: datasettest.Dataset{Name: "snap-records", From: refreshtest.At("snap-records")}}
+	origins.Sizes["snap-records"] = int64(len(datasettest.Content))
+	of := softwarelist.Release{Distribution: distribution, Release: "22.04"}
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "arch", Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{of}}}
+	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return host, nil }, Snaps: []held.SnapSource{records}, Coverage: "Debian"}
+	d.known = []dataset.Dataset{records}
+	d.host = m.Host
+	d.run = func() *held.Run { return matchingtest.HeldIn(s, records) }
+	result := &ScanResult{
+		Timestamp: dataNow,
+		Software: []softwarelist.SoftwareEntry{{Name: "core22", Version: "1", Manager: softwarelist.ManagerSnap, Revision: "3177", Carries: &softwarelist.Carried{
+			Distribution: of.Distribution, Release: of.Release, Packages: []softwarelist.SoftwareEntry{{Name: "libssl3", Version: "3.0.11-1", Manager: softwarelist.ManagerDpkg}}}}},
+		Modules: []moduleRun{inventoryModule(selection.NameSoftware)},
+	}
+	matchWith(context.Background(), m, d.run(), result)
+	return result, m, d, s, origins
+}
+
+// A run on a host no dataset covers whose snaps' packages a dataset judges
+// offers the refresh, which fetches that dataset and matches the snaps'
+// packages again, the host's own match still saying why it was not made. A
+// run there that inventoried nothing, and one whose snaps no dataset judges,
+// offer none.
+func TestLiveRefreshOfSnapsAlone(t *testing.T) {
+	result, m, d, s, origins := snapsAlone(t, "ubuntu")
+	if v := result.Vulns; v.ID != "" || v.NotDone == "" || len(v.Snaps) != 1 || !strings.Contains(v.Snaps[0].NotJudged, "snap-records is not held") || len(v.Carried) != 0 {
+		t.Fatalf("before the refresh the match is %+v", v)
+	}
+	offered, live := newLiveRefresh(d, m, matchingtest.HeldIn(s, d.known...), result, "owatch software", "", textOut(t))
+	if offered == nil {
+		t.Fatal("a run whose snaps' packages a dataset judges offers no refresh")
+	}
+	if lines, err := offered.Plan(context.Background()); err != nil || len(lines) != 1 || !strings.HasPrefix(lines[0], "snap-records: ") {
+		t.Fatalf("plan %q, %v", lines, err)
+	}
+	report, err := offered.Fetch(context.Background(), func(string) {})
+	if err != nil || report.Refresh == nil || !refreshtest.FetchedOnly(origins.Fetched, "snap-records") {
+		t.Fatalf("fetch: %v, refresh %v, fetched %q", err, report.Refresh != nil, origins.Fetched)
+	}
+	v := live.result.Vulns
+	if v.NotDone == "" || len(v.Carried) != 1 || len(v.Carried[0].Packages) != 1 || v.Carried[0].Packages[0].Vulnerabilities[0].ID != "CVE-2026-0002" || v.Snaps[0].NotJudged != "" {
+		t.Errorf("matched again: %+v", v)
+	}
+	if !strings.Contains(report.Text, "core22 3177: 1 package of ubuntu 22.04 judged") {
+		t.Errorf("the report matched again does not state the snap judged:\n%s", report.Text)
+	}
+
+	fingerprinted := *result
+	fingerprinted.Vulns = matching.NotDone("", "no dataset owatch knows covers this host")
+	if liveRefreshFor(d, m, matchingtest.HeldIn(s, d.known...), &fingerprinted, "owatch osinfo", "", textOut(t)) != nil {
+		t.Error("a run that inventoried no snap offers a refresh")
+	}
+	other, m, d, s, _ := snapsAlone(t, "debian")
+	if v := other.Vulns; len(v.Snaps) != 1 || !strings.Contains(v.Snaps[0].NotJudged, "no dataset owatch knows judges") {
+		t.Fatalf("a snap of another distribution: %+v", v.Snaps)
+	}
+	if liveRefreshFor(d, m, matchingtest.HeldIn(s, d.known...), other, "owatch software", "", textOut(t)) != nil {
+		t.Error("a run whose snaps no dataset judges offers a refresh")
 	}
 }
 

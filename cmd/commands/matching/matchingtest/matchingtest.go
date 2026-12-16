@@ -9,7 +9,10 @@ package matchingtest
 import (
 	"context"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +113,46 @@ func (r Vendor) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vu
 	}
 	return facts, each(vulnrecord.Record{ID: "CVE-2026-0101", Affected: []vulnrecord.Affected{{Package: "atlas", Vendor: "kite", Ecosystem: "every release",
 		Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "1.5"}}}}}})
+}
+
+// Snaps is the test dataset as a source of records for the packages inside
+// snaps that are of an Ubuntu release, on any host: its data checked as the
+// test dataset's, and one record of libssl3 given for each release wanted.
+type Snaps struct{ datasettest.Dataset }
+
+// AppliesTo is whether host's snaps list packages of an Ubuntu release.
+func (r Snaps) AppliesTo(host *osfingerprint.OSInfo) bool {
+	return host.Snaps != nil && slices.ContainsFunc(host.Snaps.Listed, func(of softwarelist.Release) bool { return r.Carries(host, of) })
+}
+
+// Manager is dpkg, whose packages the test records name.
+func (Snaps) Manager() string { return softwarelist.ManagerDpkg }
+
+// Combining is how the test records combine, as a distribution's do.
+func (Snaps) Combining() vulnrecord.Combining { return vulnrecord.FixClears }
+
+// Carries is whether of is an Ubuntu release.
+func (Snaps) Carries(_ *osfingerprint.OSInfo, of softwarelist.Release) bool {
+	return of.Distribution == "ubuntu"
+}
+
+// CarriedRecords checks data as the test dataset's and gives the one record
+// for each release wanted, in the releases' order, all of them held.
+func (r Snaps) CarriedRecords(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string,
+	each func(softwarelist.Release, vulnrecord.Record) error) (dataset.Facts, []softwarelist.Release, error) {
+	facts, err := r.Check(data, host)
+	if err != nil {
+		return facts, nil, err
+	}
+	releases := slices.SortedFunc(maps.Keys(wanted), func(a, b softwarelist.Release) int { return strings.Compare(a.String(), b.String()) })
+	for _, release := range releases {
+		err := each(release, vulnrecord.Record{ID: "USN-1", Vulnerabilities: []string{"CVE-2026-0002"}, Modified: "2026-11-20T00:00:00Z",
+			Affected: []vulnrecord.Affected{{Package: "libssl3", Ecosystem: release.String(), Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "3.0.15-1"}}}}}})
+		if err != nil {
+			return facts, nil, err
+		}
+	}
+	return facts, releases, nil
 }
 
 // Held is the test records named "records" with a run's data that knows
