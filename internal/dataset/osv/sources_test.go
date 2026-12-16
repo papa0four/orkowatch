@@ -6,12 +6,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -39,9 +43,10 @@ func builtRecord(id, source, fixed string, binaries ...[2]string) [2][]byte {
 	})
 }
 
-// builtEntry is a record of one affected package, as a dump's entry.
+// builtEntry is a record of one affected package and of the CVE its
+// identifier ends with, as a dump's entry.
 func builtEntry(id string, affected map[string]any) [2][]byte {
-	data, err := json.Marshal(map[string]any{"id": id, "modified": "2026-12-01T10:00:00Z", "upstream": []string{"CVE-2026-1001"},
+	data, err := json.Marshal(map[string]any{"id": id, "modified": "2026-12-01T10:00:00Z", "upstream": []string{id[strings.Index(id, "CVE-"):]},
 		"affected": []map[string]any{affected}})
 	if err != nil {
 		panic(err)
@@ -87,9 +92,9 @@ func TestKeepsEachSourcesBinaries(t *testing.T) {
 		`{"format":6,"release":"Ubuntu:22.04"}`,
 		`{"source":"libreoffice","binaries":["fonts-opensymbol","libreoffice-calc","libreoffice-writer"],"versioned":["fonts-opensymbol"]}`,
 		`{"source":"openssl","binaries":["libssl3","openssl"]}`,
-		`{"id":"UBUNTU-CVE-2026-1003","cves":["CVE-2026-1001"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"3.0.2-2"}]]}]}`,
+		`{"id":"UBUNTU-CVE-2026-1003","cves":["CVE-2026-1003"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"3.0.2-2"}]]}]}`,
 		`{"id":"UBUNTU-CVE-2026-1001","cves":["CVE-2026-1001"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"libreoffice","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"},{"fixed":"` + officeFix + `"}]],"binaries":{"fonts-opensymbol":"` + fontsFix + `"}}]}`,
-		`{"id":"UBUNTU-CVE-2026-1002","cves":["CVE-2026-1001"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"libreoffice","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"}]]}]}`,
+		`{"id":"UBUNTU-CVE-2026-1002","cves":["CVE-2026-1002"],"modified":"2026-12-01T10:00:00Z","affected":[{"package":"libreoffice","ecosystem":"Ubuntu:22.04:LTS","ranges":[[{"introduced":"0"}]]}]}`,
 		`{"records":3,"sources":2,"modified":"2026-12-01T10:00:00Z"}`,
 	}
 	if got := keptLines(t, kept); !slices.Equal(got, want) {
@@ -344,5 +349,173 @@ func TestFixOf(t *testing.T) {
 		if fixed, plain := fixOf(tt.ranges); fixed != tt.fixed || plain != tt.plain {
 			t.Errorf("%s: gave %q, %t, want %q, %t", name, fixed, plain, tt.fixed, tt.plain)
 		}
+	}
+}
+
+// officeDump is a dump of Ubuntu 22.04 whose records name libreoffice,
+// fixed with fonts-opensymbol at a version of its own, fixed again in an
+// entry that does not list it, and unfixed; openssl and openssl1.0, which
+// both build libssl1.0.0; and swish-e, fixed in the release's Ubuntu Pro
+// stream.
+func officeDump(t *testing.T) []byte {
+	t.Helper()
+	const pro = "Available with Ubuntu Pro: https://ubuntu.com/pro"
+	esm := builtEntry("UBUNTU-CVE-2026-1007", map[string]any{
+		"package":            map[string]string{"name": "swish-e", "ecosystem": "Ubuntu:Pro:22.04:LTS"},
+		"ranges":             []map[string]any{{"type": "ECOSYSTEM", "events": []map[string]string{{"introduced": "0"}, {"fixed": "2.4.7-7~esm1"}}}},
+		"ecosystem_specific": map[string]any{"availability": pro, "binaries": []map[string]string{{"binary_name": "swish-e", "binary_version": "2.4.7-7~esm1"}}},
+	})
+	return zipped(t,
+		builtRecord("UBUNTU-CVE-2026-1001", "libreoffice", officeFix, [2]string{"libreoffice-calc", officeFix}, [2]string{"fonts-opensymbol", fontsFix}),
+		builtRecord("UBUNTU-CVE-2026-1002", "libreoffice", "", [2]string{"libreoffice-calc", "1:7.3.2-0ubuntu1"}),
+		builtRecord("UBUNTU-CVE-2026-1003", "libreoffice", "1:7.3.5-0ubuntu1", [2]string{"libreoffice-calc", "1:7.3.5-0ubuntu1"}),
+		builtRecord("UBUNTU-CVE-2026-1004", "openssl", "3.0.2-2", [2]string{"openssl", "3.0.2-2"}, [2]string{"libssl1.0.0", "3.0.2-2"}),
+		builtRecord("UBUNTU-CVE-2026-1005", "openssl1.0", "1.0.2n-1ubuntu5", [2]string{"libssl1.0.0", "1.0.2n-1ubuntu5"}),
+		builtRecord("UBUNTU-CVE-2026-1006", "nginx", "1.18.0-6", [2]string{"nginx-core", "1.18.0-6"}),
+		esm)
+}
+
+// byBinary is what a match of entries, each a binary package's name and
+// version with no source, finds in kept, by package and installed version:
+// each vulnerability's record with its status, and its fix where it has one,
+// in order. It reports
+// the records given and how many packages no record names.
+func byBinary(t *testing.T, kept []byte, entries ...[2]string) (found map[string][]string, given []string, notCovered int) {
+	t.Helper()
+	d := dump(t, "osv-ubuntu")
+	var installed []softwarelist.SoftwareEntry
+	var names []string
+	for _, e := range entries {
+		installed = append(installed, softwarelist.SoftwareEntry{Name: e[0], Version: e[1], Manager: softwarelist.ManagerDpkg})
+		names = append(names, e[0])
+	}
+	m, err := vulnmatch.New(softwarelist.ManagerDpkg, d.Combining(), installed, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.BinaryRecords(bytes.NewReader(kept), jammy(), names, func(r vulnrecord.Record) error {
+		if len(r.Affected) == 0 {
+			t.Errorf("%s is given and names no binary wanted", r.ID)
+		}
+		for _, a := range r.Affected {
+			given = append(given, r.ID+" "+a.Package)
+		}
+		return m.Add(r)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v := m.Result()
+	found = map[string][]string{}
+	for _, pkg := range v.Packages {
+		for _, f := range pkg.Vulnerabilities {
+			text := strings.Join(f.Records, ",") + ": " + f.Status
+			if f.Fixed != "" {
+				text += ", " + f.FixText()
+			}
+			found[pkg.Package+" "+pkg.Installed] = append(found[pkg.Package+" "+pkg.Installed], text)
+		}
+		slices.Sort(found[pkg.Package+" "+pkg.Installed])
+	}
+	return found, given, v.NotCovered
+}
+
+// A package named by its binary name alone is judged by the records of the
+// source that builds it: as its source is where its version is its
+// source's, by its own version at the fix where the record gives one, and
+// as one no record names where no list holds it.
+func TestBinaryRecordsJudgeABinaryByItsSource(t *testing.T) {
+	kept, err := keep(t, dump(t, "osv-ubuntu"), officeDump(t), jammy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		unfixed  = "UBUNTU-CVE-2026-1002: unfixed"
+		calcOld  = "UBUNTU-CVE-2026-1003: fix available, fixed in 1:7.3.5-0ubuntu1"
+		calcNew  = "UBUNTU-CVE-2026-1001: fix available, fixed in " + officeFix
+		fontsNew = "UBUNTU-CVE-2026-1001: fix available, fixed in " + fontsFix
+	)
+	found, given, notCovered := byBinary(t, kept,
+		[2]string{"libreoffice-calc", "1:7.3.4-0ubuntu1"},
+		[2]string{"libreoffice-calc", officeFix},
+		[2]string{"fonts-opensymbol", "2:102.11+LibO7.3.4-0ubuntu1"},
+		[2]string{"fonts-opensymbol", fontsFix},
+		[2]string{"libfoo1", "1.0-1"})
+	want := map[string][]string{
+		"libreoffice-calc 1:7.3.4-0ubuntu1":            {calcNew, unfixed, calcOld},
+		"libreoffice-calc " + officeFix:                {unfixed},
+		"fonts-opensymbol 2:102.11+LibO7.3.4-0ubuntu1": {fontsNew, unfixed, "UBUNTU-CVE-2026-1003: no affected version stated"},
+		"fonts-opensymbol " + fontsFix:                 {unfixed, "UBUNTU-CVE-2026-1003: no affected version stated"},
+	}
+	for unit, w := range want {
+		slices.Sort(w)
+		if !slices.Equal(found[unit], w) {
+			t.Errorf("%s: found %q, want %q", unit, found[unit], w)
+		}
+	}
+	if len(found) != len(want) || notCovered != 1 {
+		t.Errorf("found %d units with %d packages no record names, want %d and libfoo1 alone: %v", len(found), notCovered, len(want), slices.Sorted(maps.Keys(found)))
+	}
+	wantGiven := []string{
+		"UBUNTU-CVE-2026-1001 fonts-opensymbol", "UBUNTU-CVE-2026-1001 libreoffice-calc",
+		"UBUNTU-CVE-2026-1002 fonts-opensymbol", "UBUNTU-CVE-2026-1002 libreoffice-calc",
+		"UBUNTU-CVE-2026-1003 libreoffice-calc", "UBUNTU-CVE-2026-1003 fonts-opensymbol",
+	}
+	if !slices.Equal(given, wantGiven) {
+		t.Errorf("given %q, want %q: each record of libreoffice once for each binary, and no other source's", given, wantGiven)
+	}
+}
+
+// A binary two sources build is judged by the records of each, a fix only
+// Ubuntu Pro gives is given as Pro's with what Canonical states it needs, a
+// name wanted twice is given once, and a dataset whose records are not kept
+// with their sources' binaries cannot be read by binary.
+func TestBinaryRecordsOfEachSource(t *testing.T) {
+	kept, err := keep(t, dump(t, "osv-ubuntu"), officeDump(t), jammy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, given, _ := byBinary(t, kept, [2]string{"libssl1.0.0", "1.0.2n-1ubuntu4"}, [2]string{"swish-e", "2.4.7-6"}, [2]string{"swish-e", "2.4.7-6"})
+	want := map[string][]string{
+		"libssl1.0.0 1.0.2n-1ubuntu4": {"UBUNTU-CVE-2026-1004: fix available, fixed in 3.0.2-2", "UBUNTU-CVE-2026-1005: fix available, fixed in 1.0.2n-1ubuntu5"},
+		"swish-e 2.4.7-6":             {"UBUNTU-CVE-2026-1007: fix needs a subscription, fixed in 2.4.7-7~esm1 for Ubuntu:Pro:22.04:LTS (Available with Ubuntu Pro: https://ubuntu.com/pro)"},
+	}
+	if !maps.EqualFunc(found, want, slices.Equal[[]string]) {
+		t.Errorf("found %q, want %q", found, want)
+	}
+	if want := []string{"UBUNTU-CVE-2026-1004 libssl1.0.0", "UBUNTU-CVE-2026-1005 libssl1.0.0", "UBUNTU-CVE-2026-1007 swish-e"}; !slices.Equal(given, want) {
+		t.Errorf("given %q, want %q", given, want)
+	}
+
+	debian := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12"}
+	_, err = dump(t, "osv-debian").BinaryRecords(bytes.NewReader(kept), debian, []string{"openssl"}, func(vulnrecord.Record) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "osv-debian's records are not kept with the binaries of each source package") {
+		t.Errorf("Debian's records read by binary gave %v", err)
+	}
+	failed := fmt.Errorf("stop")
+	if _, err := dump(t, "osv-ubuntu").BinaryRecords(bytes.NewReader(kept), jammy(), []string{"swish-e"}, func(vulnrecord.Record) error { return failed }); err != failed {
+		t.Errorf("an error of each gave %v, want it to end the read", err)
+	}
+	if _, err := dump(t, "osv-ubuntu").BinaryRecords(bytes.NewReader(kept[:len(kept)-4]), jammy(), []string{"swish-e"}, func(vulnrecord.Record) error { return nil }); err == nil {
+		t.Error("kept records cut short are read by binary with no error")
+	}
+}
+
+// A binary a record states no version of is cleared by a fix another record
+// of the same vulnerability gives it, once that fix is installed, and is
+// fixed at it below it.
+func TestBinaryWithNoVersionStatedIsClearedByAFix(t *testing.T) {
+	kept, err := keep(t, dump(t, "osv-ubuntu"), zipped(t,
+		builtRecord("UBUNTU-CVE-2026-1003", "libreoffice", "1:7.3.5-0ubuntu1", [2]string{"libreoffice-calc", "1:7.3.5-0ubuntu1"}),
+		builtRecord("USN-7001-1-CVE-2026-1003", "libreoffice", officeFix, [2]string{"fonts-opensymbol", fontsFix}),
+	), jammy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, _, notCovered := byBinary(t, kept, [2]string{"fonts-opensymbol", "2:102.11+LibO7.3.4-0ubuntu1"}, [2]string{"fonts-opensymbol", fontsFix})
+	want := map[string][]string{
+		"fonts-opensymbol 2:102.11+LibO7.3.4-0ubuntu1": {"UBUNTU-CVE-2026-1003,USN-7001-1-CVE-2026-1003: fix available, fixed in " + fontsFix},
+	}
+	if !maps.EqualFunc(found, want, slices.Equal[[]string]) || notCovered != 0 {
+		t.Errorf("found %q with %d packages no record names, want %q and the binary at its fix clear", found, notCovered, want)
 	}
 }

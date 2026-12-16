@@ -638,6 +638,19 @@ func (d Dump) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, 
 // advisories alone, judged from what was kept, so a release the tracker
 // stops covering is noted with no change here.
 func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
+	return d.read(data, host, func(line keptLine, rel release) error {
+		if each == nil || line.Source != "" {
+			return nil
+		}
+		return each(line.matching(rel))
+	})
+}
+
+// read is the reading of kept records Records and BinaryRecords share: it
+// holds them to what Check states, and gives each line after the header and
+// before the trailer to each once it is judged, a source's binaries or a
+// record, with the release it is of.
+func (d Dump) read(data io.Reader, host *osfingerprint.OSInfo, each func(line keptLine, rel release) error) (dataset.Facts, error) {
 	rel, err := d.releaseOf(host)
 	if err != nil {
 		return dataset.Facts{}, err
@@ -672,14 +685,11 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		if line.Records != nil {
 			return d.finish(dec, stored, got, line, rel, head.Of, read)
 		}
-		record, err := read.line(&got, line, d.tracked, rel)
-		if err != nil {
+		if err := read.line(&got, line, d.tracked, rel); err != nil {
 			return dataset.Facts{}, err
 		}
-		if record && each != nil {
-			if err := each(line.matching(rel)); err != nil {
-				return dataset.Facts{}, err
-			}
+		if err := each(line, rel); err != nil {
+			return dataset.Facts{}, err
 		}
 	}
 }
@@ -720,33 +730,33 @@ type reading struct {
 	last        string
 }
 
-// line notes line, a source's binaries or a record of rel, counting it in
-// got, and reports whether it is a record. A list among the records, or one
-// that is a record too, is refused, as is a list or a record not in the
-// form Keep writes.
-func (r *reading) line(got *trailer, line keptLine, tracked string, rel release) (bool, error) {
+// line notes line, a source's binaries, which alone names a source, or a
+// record of rel, counting it in got. A list among the records, or one that
+// is a record too, is refused, as is a list or a record not in the form Keep
+// writes.
+func (r *reading) line(got *trailer, line keptLine, tracked string, rel release) error {
 	if line.Source != "" {
 		if got.Records > 0 || line.ID != "" {
-			return false, fmt.Errorf("the binaries of %s are listed among the records, not ahead of them", dataset.Printable(line.Source))
+			return fmt.Errorf("the binaries of %s are listed among the records, not ahead of them", dataset.Printable(line.Source))
 		}
 		if err := line.check(rel, r.last); err != nil {
-			return false, err
+			return err
 		}
 		r.listed.note(line.Source, line.Versioned...)
 		got.Sources, r.last = got.Sources+1, line.Source
-		return false, nil
+		return nil
 	}
 	if err := line.valid(rel); err != nil {
-		return false, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
+		return fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
 	}
 	for _, a := range line.Affected {
 		r.given.note(a.Package, slices.Collect(maps.Keys(a.Binaries))...)
 	}
 	got.add(line.Record)
 	if err := r.take(line.Record, tracked, rel); err != nil {
-		return false, fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
+		return fmt.Errorf("record %s: %w", dataset.Printable(line.ID), err)
 	}
-	return true, nil
+	return nil
 }
 
 // take notes k, of rel, the tracker's when its identifier begins with

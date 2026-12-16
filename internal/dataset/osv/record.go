@@ -36,6 +36,16 @@ var boundOf = map[string]vulnrecord.Kind{
 // hold those four events alone, each naming one version, as validRange holds
 // them.
 func (r Record) matching(rel release) vulnrecord.Record {
+	m := r.bare()
+	for _, a := range r.Affected {
+		m.Affected = append(m.Affected, a.matching(rel))
+	}
+	return m
+}
+
+// bare is r as the matcher reads it, with no package it affects: what it
+// states of itself and of each CVE it names, and its scores.
+func (r Record) bare() vulnrecord.Record {
 	m := vulnrecord.Record{ID: r.ID, Vulnerabilities: r.CVEs, Published: r.Published, Modified: r.Modified, Advisory: r.Advisory, Rating: r.Rating,
 		Description: r.Description}
 	for cve, text := range r.Stated {
@@ -47,25 +57,27 @@ func (r Record) matching(rel release) vulnrecord.Record {
 	for _, s := range r.Severity {
 		m.Scores = append(m.Scores, vulnrecord.Score{Type: s.Type, Score: s.Score})
 	}
-	for _, a := range r.Affected {
-		byProduct, terms := rel.productOf(a.Ecosystem)
-		affected := vulnrecord.Affected{Package: cmp.Or(rel.unit, a.Package), Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source,
-			ByProduct: byProduct, Terms: terms, Needs: a.Availability}
-		if a.Marked != "" {
-			affected.MarkedBy = rel.marking.By
-		}
-		for _, events := range a.Ranges {
-			var bounds []vulnrecord.Bound
-			for _, e := range events {
-				for kind, version := range e {
-					bounds = append(bounds, vulnrecord.Bound{Kind: boundOf[kind], Version: version})
-				}
-			}
-			affected.Ranges = append(affected.Ranges, bounds)
-		}
-		m.Affected = append(m.Affected, affected)
-	}
 	return m
+}
+
+// matching is a, a package of a record of rel, as the matcher reads it.
+func (a Affected) matching(rel release) vulnrecord.Affected {
+	byProduct, terms := rel.productOf(a.Ecosystem)
+	affected := vulnrecord.Affected{Package: cmp.Or(rel.unit, a.Package), Ecosystem: a.Ecosystem, Marked: a.Marked, Source: a.Source,
+		ByProduct: byProduct, Terms: terms, Needs: a.Availability}
+	if a.Marked != "" {
+		affected.MarkedBy = rel.marking.By
+	}
+	for _, events := range a.Ranges {
+		var bounds []vulnrecord.Bound
+		for _, e := range events {
+			for kind, version := range e {
+				bounds = append(bounds, vulnrecord.Bound{Kind: boundOf[kind], Version: version})
+			}
+		}
+		affected.Ranges = append(affected.Ranges, bounds)
+	}
+	return affected
 }
 
 // maxEcosystemsSeen bounds how many of a dump's ecosystems are remembered to

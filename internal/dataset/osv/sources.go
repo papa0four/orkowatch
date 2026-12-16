@@ -13,6 +13,8 @@ import (
 	"slices"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // Ubuntu's records name a source package and list, in each entry, the binary
@@ -315,4 +317,93 @@ func (h *heldLines) writeTo(add func(line any) error) error {
 			return err
 		}
 	}
+}
+
+// BinaryRecords is Records for packages named by their binary names alone,
+// names, as a snap's lists name the packages it was built from, which the
+// reading of those packages will give: each record of a source that builds
+// one of names is given with that binary as its package, so a match of
+// entries that state no source is judged by it. A binary is of every source
+// whose list holds it, and is given each record of each. Where a record's
+// entry holds the binary's own version at its fix, the binary is fixed at
+// that version, and otherwise as its source is; a binary its source's list
+// marks as having versions of its own, in an entry with a fix that holds
+// none for it, is given in a second record of the same identifier that
+// states no version of it, since the source's fix is not in the binary's
+// versions. A record of no source that builds one of names is not given,
+// and a name no list holds is in no record. Only records kept with their
+// sources' binaries can be read so.
+func (d Dump) BinaryRecords(data io.Reader, host *osfingerprint.OSInfo, names []string, each func(vulnrecord.Record) error) (dataset.Facts, error) {
+	if !d.builds {
+		return dataset.Facts{}, fmt.Errorf("%s's records are not kept with the binaries of each source package", d.id)
+	}
+	names = slices.Compact(slices.Sorted(slices.Values(names)))
+	wanted := map[string][]wantedBinary{}
+	return d.read(data, host, func(line keptLine, rel release) error {
+		if line.Source != "" {
+			if of := line.wanted(names); len(of) > 0 {
+				wanted[line.Source] = of
+			}
+			return nil
+		}
+		for _, r := range line.byBinary(rel, wanted) {
+			if err := each(r); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// wantedBinary is a binary package a reading by binary names, of one source
+// that builds it, and whether that source's list marks it as having versions
+// of its own.
+type wantedBinary struct {
+	name      string
+	versioned bool
+}
+
+// wanted are those of names l lists.
+func (l sourceList) wanted(names []string) []wantedBinary {
+	var of []wantedBinary
+	for _, name := range names {
+		if _, built := slices.BinarySearch(l.Binaries, name); built {
+			_, versioned := slices.BinarySearch(l.Versioned, name)
+			of = append(of, wantedBinary{name: name, versioned: versioned})
+		}
+	}
+	return of
+}
+
+// byBinary is r, a record of rel, as BinaryRecords gives it for wanted, the
+// binaries wanted of each source: a record of the binaries it gives ranges
+// of, where it gives any, and one that states no version of the others,
+// where there are any.
+func (r Record) byBinary(rel release, wanted map[string][]wantedBinary) []vulnrecord.Record {
+	ranged, unversioned := r.bare(), r.bare()
+	unversioned.Claim = vulnrecord.NoVersion
+	for _, a := range r.Affected {
+		fixed, _ := fixOf(a.Ranges)
+		for _, b := range wanted[a.Package] {
+			as := a
+			as.Package, as.Binaries = b.name, nil
+			own, held := a.Binaries[b.name]
+			switch {
+			case held:
+				as.Ranges = [][]Event{{a.Ranges[0][0], {eventFixed: own}}}
+			case fixed != "" && b.versioned:
+				as.Ranges = [][]Event{{a.Ranges[0][0]}}
+				unversioned.Affected = append(unversioned.Affected, as.matching(rel))
+				continue
+			}
+			ranged.Affected = append(ranged.Affected, as.matching(rel))
+		}
+	}
+	var given []vulnrecord.Record
+	for _, m := range []vulnrecord.Record{ranged, unversioned} {
+		if len(m.Affected) > 0 {
+			given = append(given, m)
+		}
+	}
+	return given
 }
