@@ -513,7 +513,7 @@ func TestSnapsOfThisHost(t *testing.T) {
 }
 
 // On a host with snaps, every revision mounted is an entry, in use or not,
-// and the inventory holds each entry.
+// and the inventory holds each entry with what it carries.
 func TestEveryMountedRevisionIsListed(t *testing.T) {
 	entries := snapsHere(t)
 	mounted, err := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(entries[0].Path)), "*", "*", "meta", "snap.yaml"))
@@ -534,7 +534,11 @@ func TestEveryMountedRevisionIsListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if !slices.ContainsFunc(inventory, e.Equal) {
+		if !slices.ContainsFunc(inventory, func(held SoftwareEntry) bool {
+			carries := held.Carries
+			held.Carries = nil
+			return carries != nil && held.Equal(e)
+		}) {
 			t.Errorf("the inventory does not hold %s revision %s", e.Name, e.Revision)
 		}
 	}

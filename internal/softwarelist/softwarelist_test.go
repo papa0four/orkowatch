@@ -142,8 +142,8 @@ func TestOfFreeBSDBase(t *testing.T) {
 	}
 }
 
-// Entries are equal when every field is, the addresses each in its place,
-// and unequal when any one field differs, whichever it is: a field added to
+// Entries are equal when every field is, the addresses each in its place
+// and what a snap carries package by package, and unequal when any one field differs, whichever it is: a field added to
 // an entry is compared without this test naming it.
 func TestEqual(t *testing.T) {
 	full := func() SoftwareEntry {
@@ -157,6 +157,8 @@ func TestEqual(t *testing.T) {
 				f.SetBool(true)
 			case reflect.Slice:
 				f.Set(reflect.ValueOf([]string{"https://one.example/", "https://two.example/"}))
+			case reflect.Pointer:
+				f.Set(reflect.ValueOf(&Carried{Release: "stated", Packages: []SoftwareEntry{{Name: "stated"}}}))
 			default:
 				t.Fatalf("the test sets no field of kind %s, as %s is", f.Kind(), v.Type().Field(i).Name)
 			}
@@ -178,5 +180,10 @@ func TestEqual(t *testing.T) {
 	slices.Reverse(swapped.Addresses)
 	if shorter := full(); full().Equal(swapped) || full().Equal(func() SoftwareEntry { shorter.Addresses = shorter.Addresses[:1]; return shorter }()) {
 		t.Error("entries whose addresses differ in order or number are equal")
+	}
+	inside := full()
+	inside.Carries.Packages[0].Version = "another"
+	if full().Equal(inside) {
+		t.Error("entries that carry packages that differ are equal")
 	}
 }

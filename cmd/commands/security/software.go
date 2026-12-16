@@ -30,7 +30,8 @@ const (
 // and the affected. A package is joined to its match by the name and version
 // the records use, so the binaries of one source share its vulnerabilities,
 // and a package that is part of a unit of the host's system shows that
-// unit's. A unit of the system has no record here: the System tab states it
+// unit's. A snap shows the distribution packages it records it was built
+// from. A unit of the system has no record here: the System tab states it
 // and the Vulnerabilities tab what was found in it. An application is joined
 // by its name and the version it was compared by, and shows how it was
 // matched. A package the match holds no match of says why: its dataset was
@@ -73,6 +74,7 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 				fields = append(fields, tui.SummaryLine{Label: field.Label, Value: safeLines(field.Value)})
 			}
 		}
+		fields = append(fields, carriedFields(pkg.Carries)...)
 		record := tui.Record{Title: safeLines(pkg.Name), Subtitle: tui.Plain(safeLines(pkg.Versioned()))}
 		if filtered {
 			record.Filters = [][]string{nil}
@@ -89,6 +91,40 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		tab.Records = append(tab.Records, record)
 	}
 	return tab
+}
+
+// The labels of what a snap records of the packages it was built from, and
+// what stands for a release it does not name.
+const (
+	carriedLabel   = "packages inside"
+	carriedOfLabel = "packages inside are of"
+	carriedUnnamed = "a release it does not name"
+)
+
+// carriedFields are the fields of what a snap records of the distribution
+// packages it was built from: the release they are of and each of them, with
+// its architecture where the snap states it, or why none is listed. An
+// entry that is no snap has none.
+func carriedFields(c *softwarelist.Carried) []tui.SummaryLine {
+	switch {
+	case c == nil:
+		return nil
+	case c.NotListed != "":
+		return []tui.SummaryLine{{Label: carriedLabel, Value: safeLines("none listed: " + c.NotListed)}}
+	}
+	of := carriedUnnamed
+	if c.Release != "" {
+		of = strings.TrimSpace(c.Distribution + " " + c.Release)
+	}
+	lines := make([]string, 0, len(c.Packages))
+	for _, pkg := range c.Packages {
+		name := pkg.Name
+		if pkg.Architecture != "" {
+			name += ":" + pkg.Architecture
+		}
+		lines = append(lines, safeLines(name+" "+pkg.Version))
+	}
+	return []tui.SummaryLine{{Label: carriedOfLabel, Value: safeLines(of)}, {Label: carriedLabel, Lines: lines}}
 }
 
 // packageManager is the package manager that installed pkg, and none for an

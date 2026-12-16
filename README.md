@@ -235,7 +235,17 @@ not the signing package dpkg names as its source. It reads dpkg, rpm, apk, pacma
 on Linux, every one the host has, and pkg on FreeBSD. A snap is an entry for each revision
 snapd has installed, its manager `snap`, with its `revision`, the account that published
 it, and the `path` it is mounted at, and with `disabled` on a revision that is not the one
-in use: every revision stays mounted, its files there to be run. The snap program is asked,
+in use: every revision stays mounted, its files there to be run. A snap also states what it
+records of the distribution packages it was built from (`carries`): the `distribution` and
+`release` they are of, as the snap's `snap/manifest.yaml` names them, and each of the
+`packages`, by name, version, and the architecture where the snap states one, or why none
+is listed (`not_listed`). The packages are those of `usr/share/snappy/dpkg.yaml`, where a
+base lists every package of its file system, and otherwise those the manifest says are in
+the snap (`primed-stage-packages`). A snap that holds neither file records no packages, and
+one whose record is not in that form, is larger than 4 MiB, or is reached by a link out of
+its mount lists none and says so; nothing outside the snap's mount is read. The text list
+keeps a snap to its one line, and the results browser shows the packages in the snap's
+record. The snap program is asked,
 as each manager's is, on a host whose snapd answers it. A package dpkg has removed but
 still remembers, and the signing keys rpm keeps in its package database, are not
 software and are left out. On Windows and macOS an entry is an application's name and

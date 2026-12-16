@@ -152,7 +152,7 @@ const (
 // manager that is there and cannot be read fails the inventory, because a
 // list missing a manager's packages would read as a host without them.
 func getPlatformSoftwareList(ctx context.Context) ([]SoftwareEntry, error) {
-	readers := []func(context.Context) ([]SoftwareEntry, bool, error){readDpkg, readRPM, readAPK, readPacman, readSnaps}
+	readers := []func(context.Context) ([]SoftwareEntry, bool, error){readDpkg, readRPM, readAPK, readPacman, readSnapsCarrying}
 
 	var entries []SoftwareEntry
 	var found bool
