@@ -93,7 +93,8 @@ func named(v vulnmatch.View) []string {
 // lists two of them, the lists keep no file there or hold no list of the
 // release, the snap lists no package, was not read, names no release, or is
 // of a release no dataset lists the files of, or no snap of the inventory
-// is mounted above the file. The lists are read once, and stated.
+// is mounted above the file. The lists are read once, and stated, and a file
+// whose package is known names the revision that holds it.
 func TestSnapFilesNameThePackageInside(t *testing.T) {
 	m, data, _ := filesHeld(t)
 	host := filesHost("amd64", "20.04", "22.04", "24.04")
@@ -139,6 +140,16 @@ func TestSnapFilesNameThePackageInside(t *testing.T) {
 	}
 	if use := v.SnapFileData; use == nil || use.NotDone != "" || use.ID != "ubuntu-contents" || use.Version != "Ubuntu 20.04, 22.04, amd64" {
 		t.Errorf("the lists read are stated as %+v", use)
+	}
+	for i, f := range v.SnapFiles {
+		snap, revision := "", ""
+		if f.Inside.Package != "" {
+			rest := strings.Split(f.File, "/")
+			snap, revision = rest[2], rest[3]
+		}
+		if f.Snap != snap || f.Revision != revision {
+			t.Errorf("%s is held by the revision %q %q, want %q %q", files[i], f.Snap, f.Revision, snap, revision)
+		}
 	}
 }
 

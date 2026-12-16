@@ -136,3 +136,50 @@ func TestAgainstStatesWhatAMatchLeftOut(t *testing.T) {
 		t.Errorf("a match not made states %q", got)
 	}
 }
+
+// A vulnerability of a package inside snaps is listed with the release the
+// package is of and each revision that carries it, which its unit names, so
+// it is a unit apart from the host's own package of that name and version.
+// What the match was made against names the dataset of each release's
+// packages inside snaps, with its attribution, after the packages not
+// judged and before the file lists.
+func TestAssociatedOfAPackageInsideSnaps(t *testing.T) {
+	carriers := []Carrier{{Snap: "core22", Revision: "3129", Disabled: true}, {Snap: "core22", Revision: "3177"}}
+	sudo := PackageMatches{Package: "sudo", Installed: "1.9.9", Binaries: []string{"sudo"}, CarriedBy: carriers}
+	found := Vulnerability{ID: "CVE-1", Status: StatusFixUpstream, Fixed: "1.9.10"}
+	ties := []ConditionTie{{Kind: TiePackage, On: "sudo"}}
+	jammy := CarriedMatch{Release: "ubuntu 22.04", View: View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "snap-records", Version: "Ubuntu:22.04", Attribution: "Ubuntu's records"}}}}
+
+	inside := jammy.Associated(sudo, found, ties)
+	if inside.Release != "ubuntu 22.04" || !slices.Equal(inside.CarriedBy, carriers) || inside.ID != "CVE-1" || inside.Fixed != "1.9.10" {
+		t.Fatalf("listed as %+v", inside)
+	}
+	if got, want := inside.Unit(), "sudo 1.9.9, of ubuntu 22.04; in core22 3129 (disabled), core22 3177"; got != want {
+		t.Errorf("the unit is %q, want %q", got, want)
+	}
+	sudo.CarriedBy = nil
+	own := View{}.Associated(sudo, found, ties)
+	if own.Release != "" || own.CarriedBy != nil || own.Unit() != "sudo 1.9.9" {
+		t.Errorf("the host's own is listed as %+v, of the unit %q", own, own.Unit())
+	}
+	if units := ByUnit([]Associated{own, inside}); len(units) != 2 || units[1].Text() != inside.Unit()+": 1" {
+		t.Errorf("the units are %+v", units)
+	}
+
+	v := View{NotJudged: []Unjudged{{Order: "rpm", Count: 2, Reason: "no dataset"}}, Carried: []CarriedMatch{jammy, {Release: "ubuntu 24.04", View: View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "snap-records", Version: "Ubuntu:24.04"}}}}},
+		SnapFileData: &dataset.Use{NotDone: "ubuntu-contents is not held"}}
+	against := v.Against()
+	if len(against.Carried) != 2 || against.Carried[0].Release != "ubuntu 22.04" || against.Carried[0].ID != "snap-records" {
+		t.Fatalf("matched against %+v", against.Carried)
+	}
+	want := []string{
+		"The 2 packages installed were not judged: no dataset",
+		"Packages inside snaps, of ubuntu 22.04, matched against " + jammy.About(),
+		"  Ubuntu's records",
+		"Packages inside snaps, of ubuntu 24.04, matched against " + v.Carried[1].About(),
+		"The packages inside snaps were not named: ubuntu-contents is not held",
+	}
+	if got := against.Lines()[1:]; !slices.Equal(got, want) {
+		t.Errorf("the lines are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

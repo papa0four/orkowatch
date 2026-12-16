@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
@@ -32,6 +33,35 @@ type SnapJudged struct {
 type CarriedMatch struct {
 	Release string `json:"release" yaml:"release"`
 	View    `yaml:",inline"`
+}
+
+// CarriedUse is the dataset the packages inside snaps of one release were
+// matched against.
+type CarriedUse struct {
+	Release     string `json:"release" yaml:"release"`
+	dataset.Use `yaml:",inline"`
+}
+
+// carriedLines are what a text says of each of carried, with its attribution
+// under it.
+func carriedLines(carried []CarriedUse) []string {
+	var lines []string
+	for _, c := range carried {
+		lines = append(lines, "Packages inside snaps, of "+c.Release+", matched against "+c.About())
+		if c.Attribution != "" {
+			lines = append(lines, "  "+c.Attribution)
+		}
+	}
+	return lines
+}
+
+// Associated is found, a vulnerability of pkg, a package inside snaps, as a
+// condition it bears on by ties lists it: as one of the host's own is
+// listed, with the release pkg is of.
+func (c CarriedMatch) Associated(pkg PackageMatches, found Vulnerability, ties []ConditionTie) Associated {
+	a := c.View.Associated(pkg, found, ties)
+	a.Release = c.Release
+	return a
 }
 
 // Carrier is a revision of a snap that carries a package.

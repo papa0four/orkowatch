@@ -121,7 +121,8 @@ func (r Vendor) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vu
 
 // Snaps is the test dataset as a source of records for the packages inside
 // snaps that are of an Ubuntu release, on any host: its data checked as the
-// test dataset's, and one record of libssl3 given for each release wanted.
+// test dataset's, and one record of libssl3 and one of sudo given for each
+// release wanted.
 type Snaps struct{ datasettest.Dataset }
 
 // AppliesTo is whether host's snaps list packages of an Ubuntu release.
@@ -140,7 +141,7 @@ func (Snaps) Carries(_ *osfingerprint.OSInfo, of softwarelist.Release) bool {
 	return of.Distribution == "ubuntu"
 }
 
-// CarriedRecords checks data as the test dataset's and gives the one record
+// CarriedRecords checks data as the test dataset's and gives the two records
 // for each release wanted, in the releases' order, all of them held.
 func (r Snaps) CarriedRecords(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string,
 	each func(softwarelist.Release, vulnrecord.Record) error) (dataset.Facts, []softwarelist.Release, error) {
@@ -150,10 +151,15 @@ func (r Snaps) CarriedRecords(data io.Reader, host *osfingerprint.OSInfo, wanted
 	}
 	releases := slices.SortedFunc(maps.Keys(wanted), func(a, b softwarelist.Release) int { return strings.Compare(a.String(), b.String()) })
 	for _, release := range releases {
-		err := each(release, vulnrecord.Record{ID: "USN-1", Vulnerabilities: []string{"CVE-2026-0002"}, Modified: "2026-11-20T00:00:00Z",
-			Affected: []vulnrecord.Affected{{Package: "libssl3", Ecosystem: release.String(), Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: "3.0.15-1"}}}}}})
-		if err != nil {
-			return facts, nil, err
+		for _, r := range []struct{ id, names, pkg, fixed string }{
+			{"USN-1", "CVE-2026-0002", "libssl3", "3.0.15-1"},
+			{"USN-2", "CVE-2026-0003", "sudo", "1.9.9-1ubuntu2.6"},
+		} {
+			err := each(release, vulnrecord.Record{ID: r.id, Vulnerabilities: []string{r.names}, Modified: "2026-11-20T00:00:00Z",
+				Affected: []vulnrecord.Affected{{Package: r.pkg, Ecosystem: release.String(), Ranges: [][]vulnrecord.Bound{{{Kind: vulnrecord.From, Version: vulnrecord.First}, {Kind: vulnrecord.Before, Version: r.fixed}}}}}})
+			if err != nil {
+				return facts, nil, err
+			}
 		}
 	}
 	return facts, releases, nil

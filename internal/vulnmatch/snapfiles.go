@@ -12,10 +12,13 @@ import (
 
 // SnapFile is a file inside a snap that an audit condition rests on, as its
 // path on the host, with the package inside the snap that installs it or why
-// that is not known.
+// that is not known, and the revision of the snap that holds the file where
+// the package is known.
 type SnapFile struct {
-	File   string
-	Inside finding.Inside
+	File     string
+	Inside   finding.Inside
+	Snap     string
+	Revision string
 }
 
 // RestsInSnap reports whether on is a file inside a snap: a package of the
@@ -25,14 +28,23 @@ func RestsInSnap(on finding.RestsOn) bool {
 	return on.Kind == finding.RestPackage && on.Manager == softwarelist.ManagerSnap
 }
 
-// PackageInside is what v states of the package inside a snap that installs
-// the file on names, and false where v states nothing of it.
-func (v View) PackageInside(on finding.RestsOn) (finding.Inside, bool) {
+// SnapFileOf is what v states of the file inside a snap on names, and false
+// where v states nothing of it.
+func (v View) SnapFileOf(on finding.RestsOn) (SnapFile, bool) {
 	at := slices.IndexFunc(v.SnapFiles, func(f SnapFile) bool { return f.File == on.File })
 	if !RestsInSnap(on) || at < 0 {
-		return finding.Inside{}, false
+		return SnapFile{}, false
 	}
-	return v.SnapFiles[at].Inside, true
+	return v.SnapFiles[at], true
+}
+
+// InstalledBy reports whether pkg, an affected package of c, is the package
+// that installs f: of f's release, built into the package f names, and
+// carried by the revision that holds f. A package of that name in another
+// revision, in another release, or on the host itself is another copy.
+func (f SnapFile) InstalledBy(c CarriedMatch, pkg PackageMatches) bool {
+	return f.Inside.Package != "" && c.Release == f.Inside.Release && slices.Contains(pkg.Binaries, f.Inside.Package) &&
+		slices.ContainsFunc(pkg.CarriedBy, func(by Carrier) bool { return by.Snap == f.Snap && by.Revision == f.Revision })
 }
 
 // snapFileLines are what a text says of use, the file lists the packages

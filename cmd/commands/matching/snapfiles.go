@@ -30,12 +30,12 @@ type snapFile struct {
 
 // SnapFiles states on v, the match of what, the package inside a snap that
 // installs each of files, the files inside snaps an audit's conditions rest
-// on as the host names them, or why it is not known, with what was read of
-// the file lists. A snap holds no package manager's record of its files, so
-// the package is the one the lists of its release say installs a file at
-// that path which the snap itself lists. The lists are read once, and not
-// at all when no file is one they could name. host picks the dataset. With
-// no files v is left as it is.
+// on as the host names them, with the revision that holds the file, or why
+// the package is not known, with what was read of the file lists. A snap holds no
+// package manager's record of its files, so the package is the one the
+// lists of its release say installs a file at that path which the snap
+// itself lists. The lists are read once, and not at all when no file is one
+// they could name. host picks the dataset. With no files v is left as it is.
 func (m Matching) SnapFiles(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, what Judged, files []string, v *vulnmatch.View) {
 	if len(files) == 0 {
 		return
@@ -68,7 +68,9 @@ func (m Matching) SnapFiles(ctx context.Context, data *held.Run, host *osfingerp
 		case !slices.Contains(holds, f.release):
 			named[i].Inside.NotKnown = fmt.Sprintf("the file list of %s is not held; fetch it with owatch data refresh", f.release)
 		default:
-			named[i].Inside = f.installedBy(found[f.release][f.path])
+			if named[i].Inside = f.installedBy(found[f.release][f.path]); named[i].Inside.Package != "" {
+				named[i].Snap, named[i].Revision = f.snap.Name, f.snap.Revision
+			}
 		}
 	}
 }

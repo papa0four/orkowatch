@@ -310,14 +310,19 @@ func (data matchData) carriers(by []vulnmatch.Carrier) []string {
 	return options
 }
 
-// key names the record of the vulnerability id of pkg within the tab, with
-// the release for a package inside snaps, which may have the name and version
-// of one of the host's own.
+// key names the record of the vulnerability id of pkg within the tab.
 func (data matchData) key(id string, pkg vulnmatch.PackageMatches) string {
-	if data.release == "" {
-		return vulnerabilityKey(id, pkg.Package, pkg.Installed, pkg.System)
+	return recordKey(data.release, id, pkg.Package, pkg.Installed, pkg.System)
+}
+
+// recordKey names the record of the vulnerability id of the unit pkg at
+// installed within the tab, with release for a package inside snaps, which
+// may have the name and version of one of the host's own.
+func recordKey(release, id, pkg, installed string, system bool) string {
+	if release == "" {
+		return vulnerabilityKey(id, pkg, installed, system)
 	}
-	return carriedKey(data.release, id, pkg.Package, pkg.Installed)
+	return carriedKey(release, id, pkg, installed)
 }
 
 // fields are what a record of found shows of the match as a whole: what

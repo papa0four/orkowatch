@@ -11,15 +11,15 @@ import (
 )
 
 // A match states the package inside a snap of a rest that is a file inside
-// a snap it named, and nothing of a file it did not name, of a package of
-// another manager, though it installs a file of that path, or of a program
-// or a component.
-func TestPackageInside(t *testing.T) {
+// a snap it named, with the revision that holds it, and nothing of a file
+// it did not name, of a package of another manager, though it installs a
+// file of that path, or of a program or a component.
+func TestSnapFileOf(t *testing.T) {
 	const file = "/snap/core22/3177/usr/bin/sudo"
-	sudo := finding.Inside{Package: "sudo", Version: "1.9.9-1ubuntu2.5", Release: "ubuntu 22.04"}
-	v := View{SnapFiles: []SnapFile{{File: "/snap/core22/3177/usr/bin/passwd", Inside: finding.Inside{NotKnown: "not held"}}, {File: file, Inside: sudo}}}
+	sudo := SnapFile{File: file, Inside: finding.Inside{Package: "sudo", Version: "1.9.9-1ubuntu2.5", Release: "ubuntu 22.04"}, Snap: "core22", Revision: "3177"}
+	v := View{SnapFiles: []SnapFile{{File: "/snap/core22/3177/usr/bin/passwd", Inside: finding.Inside{NotKnown: "not held"}}, sudo}}
 
-	if got, ok := v.PackageInside(finding.RestsOn{Kind: finding.RestPackage, Name: "core22", Manager: "snap", File: file}); !ok || got != sudo {
+	if got, ok := v.SnapFileOf(finding.RestsOn{Kind: finding.RestPackage, Name: "core22", Manager: "snap", File: file}); !ok || got != sudo {
 		t.Errorf("the file inside the snap is stated as %+v, %t", got, ok)
 	}
 	for name, on := range map[string]finding.RestsOn{
@@ -28,7 +28,7 @@ func TestPackageInside(t *testing.T) {
 		"a program":                  {Kind: finding.RestProgram, Name: file, Manager: "snap", File: file},
 		"a component of that manner": {Kind: finding.RestComponent, Name: "netfilter", Manager: "snap", File: file},
 	} {
-		if got, ok := v.PackageInside(on); ok {
+		if got, ok := v.SnapFileOf(on); ok {
 			t.Errorf("%s is stated as %+v", name, got)
 		}
 	}
@@ -63,5 +63,41 @@ func TestAgainstStatesTheFileLists(t *testing.T) {
 	v.SnapFileData = &dataset.Use{NotDone: "ubuntu-contents is not held"}
 	if got := v.Against().Lines(); !slices.Equal(got[2:], []string{"The packages inside snaps were not named: ubuntu-contents is not held"}) {
 		t.Errorf("with the lists not read, the lines end %q", got[2:])
+	}
+}
+
+// A file inside a snap is installed by the affected package of the match of
+// its release that is built into the package it names and carried by the
+// revision that holds it, and by none of another name, another release, or
+// another revision or snap, nor by any where its package is not known.
+func TestInstalledBy(t *testing.T) {
+	jammy := CarriedMatch{Release: "ubuntu 22.04"}
+	core := Carrier{Snap: "core22", Revision: "3177"}
+	sudo := PackageMatches{Package: "sudo", Installed: "1.9.9-1ubuntu2.5", Binaries: []string{"sudo"}, CarriedBy: []Carrier{{Snap: "core22", Revision: "3129", Disabled: true}, core}}
+	f := SnapFile{File: "/snap/core22/3177/usr/bin/sudo", Inside: finding.Inside{Package: "sudo", Version: "1.9.9-1ubuntu2.5", Release: "ubuntu 22.04"}, Snap: "core22", Revision: "3177"}
+	if !f.InstalledBy(jammy, sudo) {
+		t.Error("the package of the file's release, name, and revision does not install it")
+	}
+	in := func(change func(*SnapFile)) SnapFile {
+		other := f
+		change(&other)
+		return other
+	}
+	for name, c := range map[string]struct {
+		f   SnapFile
+		of  CarriedMatch
+		pkg PackageMatches
+	}{
+		"a package of another name":       {f, jammy, PackageMatches{Package: "sudo-ldap", Binaries: []string{"sudo-ldap"}, CarriedBy: []Carrier{core}}},
+		"the match of another release":    {f, CarriedMatch{Release: "ubuntu 20.04"}, sudo},
+		"the host's own match":            {f, CarriedMatch{}, sudo},
+		"a file of another revision":      {in(func(o *SnapFile) { o.Revision = "3200" }), jammy, sudo},
+		"a file of another snap":          {in(func(o *SnapFile) { o.Snap = "gnome" }), jammy, sudo},
+		"a package no revision carries":   {f, jammy, PackageMatches{Package: "sudo", Binaries: []string{"sudo"}}},
+		"a file whose package is unknown": {in(func(o *SnapFile) { o.Inside = finding.Inside{NotKnown: "not held"} }), CarriedMatch{}, PackageMatches{Binaries: []string{""}, CarriedBy: []Carrier{core}}},
+	} {
+		if c.f.InstalledBy(c.of, c.pkg) {
+			t.Errorf("%s installs the file", name)
+		}
 	}
 }

@@ -58,14 +58,18 @@ type (
 	// Associated is a vulnerability as an audit condition it bears on lists
 	// it: the unit it is in, with whether a kernel runs, each tie, and what
 	// an operator acts on, its status, fix, severity, and what its sources
-	// state of a mitigation or a workaround. The match holds the rest of it
-	// under the same identifier and unit.
+	// state of a mitigation or a workaround. A package inside snaps states
+	// the release it is of and each revision that carries it, which tell it
+	// from one of the host's own name and version. The match holds the rest
+	// of it under the same identifier and unit.
 	Associated struct {
 		ID          string            `json:"id" yaml:"id"`
 		Package     string            `json:"package" yaml:"package"`
 		Installed   string            `json:"installed" yaml:"installed"`
 		System      bool              `json:"system,omitempty" yaml:"system,omitempty"`
 		Kernel      string            `json:"kernel_state,omitempty" yaml:"kernel_state,omitempty"`
+		Release     string            `json:"release,omitempty" yaml:"release,omitempty"`
+		CarriedBy   []Carrier         `json:"carried_by,omitempty" yaml:"carried_by,omitempty"`
 		Ties        []ConditionTie    `json:"ties" yaml:"ties"`
 		Status      string            `json:"status" yaml:"status"`
 		Fixed       string            `json:"fixed,omitempty" yaml:"fixed,omitempty"`
@@ -93,6 +97,7 @@ func (v View) Associated(pkg PackageMatches, found Vulnerability, ties []Conditi
 		Installed: pkg.Installed,
 		System:    pkg.System,
 		Kernel:    system.KernelState(),
+		CarriedBy: pkg.CarriedBy,
 		Ties:      ties,
 		Status:    found.Status,
 		Fixed:     found.Fixed,
@@ -123,11 +128,15 @@ func tiesText(ties []ConditionTie) string {
 }
 
 // Unit is the unit a is in as every view names it, a kernel with whether it
-// runs.
+// runs, and a package inside snaps with its release and the revisions that
+// carry it.
 func (a Associated) Unit() string {
 	unit := a.Package + " " + a.Installed
 	if a.Kernel != "" {
 		unit += ", kernel " + a.Kernel
+	}
+	if a.Release != "" {
+		unit += ", of " + a.Release + inSnaps(a.CarriedBy)
 	}
 	return unit
 }
@@ -242,14 +251,16 @@ func WriteAssociated(ew *render.ErrWriter, indent string, listed []Associated) {
 // Against is what a match was made against and what it left out, as an audit
 // associated with it states it where no view of the match is beside it: the
 // dataset, or why no match was made; each further dataset read, or why it
-// was not; the units of the host's system that were not judged; and the
-// packages that were not.
+// was not; the units of the host's system that were not judged; the
+// packages that were not; and the dataset the packages inside snaps of each
+// release were matched against.
 type Against struct {
 	dataset.Use `yaml:",inline"`
 
 	Also      []dataset.Use `json:"also_matched_against,omitempty" yaml:"also_matched_against,omitempty"`
 	Systems   []System      `json:"systems_not_judged,omitempty" yaml:"systems_not_judged,omitempty"`
 	NotJudged []Unjudged    `json:"packages_not_judged,omitempty" yaml:"packages_not_judged,omitempty"`
+	Carried   []CarriedUse  `json:"snap_packages_matched_against,omitempty" yaml:"snap_packages_matched_against,omitempty"`
 
 	// SnapFileData is the file lists the packages inside snaps that install
 	// what conditions rest on were named from, or why they were not read.
@@ -270,13 +281,17 @@ func (v View) Against() Against {
 			against.Systems = append(against.Systems, s)
 		}
 	}
+	for _, c := range v.Carried {
+		against.Carried = append(against.Carried, CarriedUse{Release: c.Release, Use: c.Use})
+	}
 	return against
 }
 
 // Lines are what a report says of a: the dataset on the first line, as
 // dataset.Use states it, then each further dataset, each unit not judged,
 // and the packages not judged, worded as the text of a match words them,
-// then the file lists the packages inside snaps were named from, and why no
+// then the dataset the packages inside snaps of each release were matched
+// against, the file lists those packages were named from, and why no
 // inventory was read.
 func (a Against) Lines() []string {
 	lines := append(a.Use.Lines(), alsoLines(a.Also)...)
@@ -286,7 +301,7 @@ func (a Against) Lines() []string {
 	for _, n := range a.NotJudged {
 		lines = append(lines, n.said())
 	}
-	lines = append(lines, snapFileLines(a.SnapFileData)...)
+	lines = append(append(lines, carriedLines(a.Carried)...), snapFileLines(a.SnapFileData)...)
 	if a.PackagesNotRead != "" {
 		lines = append(lines, "The installed software was not judged: its inventory was not read: "+a.PackagesNotRead)
 	}
