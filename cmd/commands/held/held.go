@@ -92,7 +92,7 @@ type Run struct {
 // keepers, so one whose Keep is not what dataset.Keeper states does not
 // build.
 func Known() []dataset.Dataset {
-	known := append(keepers(cvelist.List{}, redhat.Statements{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
+	known := append(keepers(cvelist.List{}, osv.Snaps{}, redhat.Statements{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
 	known = append(known, Datasets(Matched())...)
 	slices.SortFunc(known, func(a, b dataset.Dataset) int { return strings.Compare(a.ID(), b.ID()) })
 	return known

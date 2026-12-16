@@ -73,6 +73,65 @@ func TestGzipped(t *testing.T) {
 	}
 }
 
+// Data kept as several members is read a member at a time: Next holds each
+// to its length, checksum, and limit, read whole or in part, opens what
+// follows as the next, each within its own limit and under its own name, and
+// gives none after the last. A member that is damaged, one that expands past
+// its limit, and what follows that is no member are refused, and End still
+// refuses data after a member.
+func TestGzippedNext(t *testing.T) {
+	first, second := gzipOf(t, "the first"), gzipOf(t, "the second member")
+	open := func(data ...[]byte) *Gzipped {
+		t.Helper()
+		g, err := OpenGzipped(struct{ io.Reader }{bytes.NewReader(slices.Concat(data...))}, int64(len("the first")), "the first member")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+
+	g := open(first, second)
+	if _, err := io.ReadFull(g, make([]byte, 3)); err != nil {
+		t.Fatal(err)
+	}
+	next, err := g.Next(int64(len("the second member")), "the second member")
+	if err != nil || next == nil {
+		t.Fatalf("the member after the first: %v, %v", next, err)
+	}
+	if text, err := io.ReadAll(next); err != nil || string(text) != "the second member" {
+		t.Errorf("the second member read as %q, %v", text, err)
+	}
+	if last, err := next.Next(1, "a third member"); err != nil || last != nil {
+		t.Errorf("after the last member: %v, %v", last, err)
+	}
+	if err := next.End(); err != nil {
+		t.Errorf("the last member ends with %v", err)
+	}
+
+	changed := slices.Clone(first)
+	changed[len(changed)-5] ^= 0xff
+	for name, tt := range map[string]struct {
+		g     *Gzipped
+		limit int64
+		want  string
+	}{
+		"the member damaged":       {open(changed, second), 17, "the first member is damaged or cut short"},
+		"the member past its own":  {open(second, first), 17, "the first member expands past 9 bytes"},
+		"no member follows":        {open(first, []byte("x")), 17, "what follows the first member is not the next member"},
+		"the next past its limit":  {open(first, second), 16, "the next member expands past 16 bytes"},
+		"the next damaged":         {open(first, second[:len(second)-4]), 17, "the next member is damaged or cut short"},
+		"data after the last, End": {open(first, second, first), 17, "data follows the next member"},
+	} {
+		next, err := tt.g.Next(tt.limit, "the next member")
+		if err == nil && next != nil {
+			err = next.End()
+		}
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: gave %v, want %q", name, err, tt.want)
+		}
+	}
+}
+
 // Err names a read that failed past the limit as that, and leaves any other
 // error as it was.
 func TestGzippedErr(t *testing.T) {

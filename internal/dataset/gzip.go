@@ -108,14 +108,39 @@ func (g *Gzipped) Err(err error) error {
 // checksum, and refuses a member that is damaged or cut short, expands past
 // the limit, or is followed by more data.
 func (g *Gzipped) End() error {
-	if _, err := io.Copy(io.Discard, g.expanded); err != nil {
-		return fmt.Errorf("%s is damaged or cut short: %w", g.what, err)
-	}
-	if err := g.Err(nil); err != nil {
+	if err := g.whole(); err != nil {
 		return err
 	}
 	if _, err := g.compressed.ReadByte(); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("data follows %s", g.what)
 	}
 	return nil
+}
+
+// Next is End for data kept as several members: it holds the member to
+// what End does but for what follows it, which it opens as the next member,
+// what naming it and limit bounding what it expands to. With nothing after
+// the member it gives none.
+func (g *Gzipped) Next(limit int64, what string) (*Gzipped, error) {
+	if err := g.whole(); err != nil {
+		return nil, err
+	}
+	if _, err := g.compressed.Peek(1); errors.Is(err, io.EOF) {
+		return nil, nil
+	}
+	gz, err := gzip.NewReader(g.compressed)
+	if err != nil {
+		return nil, fmt.Errorf("what follows %s is not %s: %w", g.what, what, err)
+	}
+	gz.Multistream(false)
+	return &Gzipped{what: what, limit: limit, compressed: g.compressed, expanded: Limited(gz, limit)}, nil
+}
+
+// whole reads what is left of the member and refuses one that is damaged
+// or cut short, or expands past the limit.
+func (g *Gzipped) whole() error {
+	if _, err := io.Copy(io.Discard, g.expanded); err != nil {
+		return fmt.Errorf("%s is damaged or cut short: %w", g.what, err)
+	}
+	return g.Err(nil)
 }
