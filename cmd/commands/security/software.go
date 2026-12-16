@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/tone"
 	"github.com/papa0four/orkowatch/internal/tui"
@@ -31,7 +32,10 @@ const (
 // the records use, so the binaries of one source share its vulnerabilities,
 // and a package that is part of a unit of the host's system shows that
 // unit's. A snap shows the distribution packages it records it was built
-// from. A unit of the system has no record here: the System tab states it
+// from, and, where a match states it, how many were judged and what was
+// found in them, each affected package a reference to its first
+// vulnerability, or why they were not judged, whether or not the host's own
+// match was made. A unit of the system has no record here: the System tab states it
 // and the Vulnerabilities tab what was found in it. An application is joined
 // by its name and the version it was compared by, and shows how it was
 // matched. A package the match holds no match of says why: its dataset was
@@ -46,7 +50,8 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 			matches[unitKey{pkg.Package, pkg.Installed, pkg.System}] = pkg
 		}
 	}
-	filtered := matched && vulns.Counts.Packages > 0
+	own := matched && vulns.Counts.Packages > 0
+	filtered := own || (vulns != nil && len(vulns.Carried) > 0)
 	if filtered {
 		tab.Filters = []tui.Filter{{Name: matchedFilter, Options: []string{tui.All, optionAffected, optionFixable}, Start: tui.All}}
 		tab.Switch = tui.Switch{Key: affectedSwitchKey, Filter: matchedFilter, A: tui.All, B: optionAffected, Hint: "affected or all"}
@@ -54,35 +59,17 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 
 	tab.Records = make([]tui.Record, 0, len(software.Packages))
 	for _, pkg := range software.Packages {
-		fields := []tui.SummaryLine{{Label: "name", Value: safeLines(pkg.Name)}}
-		for _, field := range []tui.SummaryLine{
-			{Label: "version", Value: pkg.Version},
-			{Label: "revision", Value: pkg.Revision},
-			{Label: "disabled", Value: yes(pkg.Disabled)},
-			{Label: "architecture", Value: pkg.Architecture},
-			{Label: "package manager", Value: packageManager(pkg)},
-			{Label: "source package", Value: pkg.Source},
-			{Label: "source version", Value: pkg.SourceVersion},
-			{Label: "publisher", Value: pkg.Publisher},
-			{Label: "publisher identifier", Value: pkg.PublisherID},
-			{Label: "addresses", Value: strings.Join(pkg.Addresses, "\n")},
-			{Label: "obtained from", Value: pkg.Origin},
-			{Label: "path", Value: pkg.Path},
-			{Label: "part of other software", Value: yes(pkg.Component)},
-		} {
-			if field.Value != "" {
-				fields = append(fields, tui.SummaryLine{Label: field.Label, Value: safeLines(field.Value)})
-			}
-		}
-		fields = append(fields, carriedFields(pkg.Carries)...)
+		fields := statedFields(pkg)
 		record := tui.Record{Title: safeLines(pkg.Name), Subtitle: tui.Plain(safeLines(pkg.Versioned()))}
 		if filtered {
 			record.Filters = [][]string{nil}
 		}
 		switch {
+		case vulns != nil && pkg.Manager == softwarelist.ManagerSnap && len(vulns.Snaps) > 0:
+			fields = snapMatch(&record, fields, pkg, *vulns)
 		case matched && vulns.Unmatched(pkg) != "":
 			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.Unmatched(pkg))})
-		case filtered && pkg.Manager == vulns.Order:
+		case own && pkg.Manager == vulns.Order:
 			fields = packageMatch(&record, fields, pkg, matches, *vulns)
 		case vulns != nil && !matched:
 			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines("Matching was not done: " + vulns.NotDone)})
@@ -91,6 +78,33 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		tab.Records = append(tab.Records, record)
 	}
 	return tab
+}
+
+// statedFields are the fields of what the inventory states of pkg, each
+// where it states one, ending with what a snap records of the packages it
+// was built from.
+func statedFields(pkg softwarelist.SoftwareEntry) []tui.SummaryLine {
+	fields := []tui.SummaryLine{{Label: "name", Value: safeLines(pkg.Name)}}
+	for _, field := range []tui.SummaryLine{
+		{Label: "version", Value: pkg.Version},
+		{Label: "revision", Value: pkg.Revision},
+		{Label: "disabled", Value: yes(pkg.Disabled)},
+		{Label: "architecture", Value: pkg.Architecture},
+		{Label: "package manager", Value: packageManager(pkg)},
+		{Label: "source package", Value: pkg.Source},
+		{Label: "source version", Value: pkg.SourceVersion},
+		{Label: "publisher", Value: pkg.Publisher},
+		{Label: "publisher identifier", Value: pkg.PublisherID},
+		{Label: "addresses", Value: strings.Join(pkg.Addresses, "\n")},
+		{Label: "obtained from", Value: pkg.Origin},
+		{Label: "path", Value: pkg.Path},
+		{Label: "part of other software", Value: yes(pkg.Component)},
+	} {
+		if field.Value != "" {
+			fields = append(fields, tui.SummaryLine{Label: field.Label, Value: safeLines(field.Value)})
+		}
+	}
+	return append(fields, carriedFields(pkg.Carries)...)
 }
 
 // The labels of what a snap records of the packages it was built from, and
@@ -169,6 +183,42 @@ func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, fou
 	record.Subtitle = append(tui.Plain(safeLines(version+"  ")), summary...)
 	record.References = []tui.ReferenceGroup{{Label: "matched against " + matchedAgainst(vulns), References: vulnerabilityReferences(found)}}
 	return append(append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()}), matchedAsFields(found)...)
+}
+
+// snapMatch is fields with what vulns judged of pkg, a snap, through the
+// packages it records inside it: how many of which release were judged, the
+// tally and worst severity across those found affected, which record's
+// subtitle also states, and each affected package as a reference to the
+// first of its vulnerabilities in the Vulnerabilities tab, whose filter by
+// what carries a package lists them all; or why the snap was not judged. It
+// puts record under the filter's options the snap falls under.
+func snapMatch(record *tui.Record, fields []tui.SummaryLine, pkg softwarelist.SoftwareEntry, vulns vulnmatch.View) []tui.SummaryLine {
+	snap, _ := vulns.SnapOf(pkg)
+	match, affected, judged := vulns.Inside(snap)
+	if !judged {
+		if why := vulns.Unmatched(pkg); why != "" {
+			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(why)})
+		}
+		return fields
+	}
+	said := fmt.Sprintf("%s of %s judged: ", render.Count(snap.Packages, "package", "packages"), snap.Release)
+	if len(affected) == 0 {
+		return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(said + "none matched; this does not say the snap has none")})
+	}
+	var all vulnmatch.PackageMatches
+	group := tui.ReferenceGroup{Label: "affected packages inside, matched against " + matchedAgainst(match.View)}
+	for _, inside := range affected {
+		all.Vulnerabilities = append(all.Vulnerabilities, inside.Vulnerabilities...)
+		group.References = append(group.References, tui.Reference{
+			Text: safeLines(inside.Package + " " + inside.Installed + ": " + packageSummary(inside).String()),
+			Tab:  tui.TabVulnerabilities, Key: carriedKey(match.Release, inside.Vulnerabilities[0].ID, inside.Package, inside.Installed),
+		})
+	}
+	summary := packageSummary(all)
+	record.Filters = [][]string{matchedOptions(all, true)}
+	record.Subtitle = append(tui.Plain(safeLines(pkg.Versioned()+"  ")), summary...)
+	record.References = []tui.ReferenceGroup{group}
+	return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(said + summary.String())})
 }
 
 // packageMatch is fields with what vulns found in the unit pkg is part of,

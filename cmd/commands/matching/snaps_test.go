@@ -337,3 +337,28 @@ func TestSnapsOfAHostNoDatasetCovers(t *testing.T) {
 		t.Errorf("with the records not held the snaps are %+v, %+v", v.Snaps, v.Carried)
 	}
 }
+
+// A vulnerability of a package inside snaps that could not be judged names
+// the revisions that carry the package, in the view and in the text.
+func TestAPairNotJudgedNamesItsSnaps(t *testing.T) {
+	host := snapsHost("ubuntu", "24.04", "22.04")
+	m, data, _ := snapsHeld(t, host, "22.04")
+	old := snap("core22", "3129", "22.04", "libssl3 ")
+	old.Disabled = true
+	v := m.Match(context.Background(), data, host, collected(host, []softwarelist.SoftwareEntry{old, snap("core22", "3177", "22.04", "libssl3 ")}))
+	if len(v.Carried) != 1 || len(v.Carried[0].NotMatched) != 1 {
+		t.Fatalf("the snaps' match is %+v", v.Carried)
+	}
+	for _, n := range v.Carried[0].NotMatched {
+		if len(n.CarriedBy) != 2 || n.CarriedBy[0].String() != "core22 3129 (disabled)" || n.CarriedBy[1].String() != "core22 3177" {
+			t.Errorf("%s of %s is carried by %v", n.ID, n.Package, n.CarriedBy)
+		}
+	}
+	var out bytes.Buffer
+	if err := vulnmatch.WriteText(&out, *v); err != nil {
+		t.Fatal(err)
+	}
+	if text := out.String(); !strings.Contains(text, "it is empty; in core22 3129 (disabled), core22 3177\n") || !strings.Contains(text, "\nNot matched:\n") {
+		t.Errorf("the text does not name the revisions of each pair:\n%s", text)
+	}
+}

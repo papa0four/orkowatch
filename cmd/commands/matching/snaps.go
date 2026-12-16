@@ -203,7 +203,8 @@ func readCarried(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo
 }
 
 // match is the match of c's packages against records, source's of their
-// release, each package found affected naming the revisions that carry it.
+// release, each package found affected, and each that could not be judged,
+// naming the revisions that carry it.
 func (c carrying) match(source held.SnapSource, records []vulnrecord.Record) (vulnmatch.View, error) {
 	matcher, err := vulnmatch.New(source.Manager(), source.Combining(), c.packages(), nil, "")
 	if err != nil {
@@ -217,6 +218,9 @@ func (c carrying) match(source held.SnapSource, records []vulnrecord.Record) (vu
 	v := matcher.Result()
 	for i := range v.Packages {
 		v.Packages[i].CarriedBy = c.carriers(v.Packages[i].Package, v.Packages[i].Installed)
+	}
+	for i := range v.NotMatched {
+		v.NotMatched[i].CarriedBy = c.carriers(v.NotMatched[i].Package, v.NotMatched[i].Installed)
 	}
 	return v, nil
 }

@@ -822,13 +822,15 @@ func (v *View) arrange() {
 
 // NotMatched is a vulnerability of an installed package that could not be
 // judged, and why. System is set for a unit of the host's system, such as
-// Windows at its build, which is not an installed package.
+// Windows at its build, which is not an installed package, and CarriedBy
+// each revision of a snap that carries the package, for one inside snaps.
 type NotMatched struct {
-	ID        string `json:"id" yaml:"id"`
-	Package   string `json:"package" yaml:"package"`
-	Installed string `json:"installed" yaml:"installed"`
-	System    bool   `json:"system,omitempty" yaml:"system,omitempty"`
-	Reason    string `json:"reason" yaml:"reason"`
+	ID        string    `json:"id" yaml:"id"`
+	Package   string    `json:"package" yaml:"package"`
+	Installed string    `json:"installed" yaml:"installed"`
+	System    bool      `json:"system,omitempty" yaml:"system,omitempty"`
+	CarriedBy []Carrier `json:"carried_by,omitempty" yaml:"carried_by,omitempty"`
+	Reason    string    `json:"reason" yaml:"reason"`
 }
 
 // count fills the counts from what the view holds. The vulnerability totals
@@ -997,7 +999,7 @@ func writeMatch(ew *render.ErrWriter, v View, data bool) {
 	if len(v.NotMatched) > 0 {
 		ew.Printf("\nNot matched:\n")
 		for _, n := range v.NotMatched {
-			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s: %s", n.ID, n.Package, n.Installed, n.Reason)))
+			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s: %s", n.ID, n.Package, n.Installed, n.Reason)+inSnaps(n.CarriedBy)))
 		}
 	}
 }
@@ -1082,7 +1084,7 @@ func writeByNeed(ew *render.ErrWriter, v View, status, title string, count int) 
 			if need != "" {
 				line += ", " + need
 			}
-			ew.Printf("  %s\n", render.HostText(line+inSnaps(pkg)))
+			ew.Printf("  %s\n", render.HostText(line+inSnaps(pkg.CarriedBy)))
 		}
 	}
 }
@@ -1372,22 +1374,36 @@ func unitsOf(v View, status string) string {
 	return v.units(packages)
 }
 
-// Listed is one vulnerability of an affected package.
+// Listed is one vulnerability of an affected package. Release is the release
+// the package is of when it is one inside the host's snaps, and empty for
+// one of the host's own match.
 type Listed struct {
 	Package       PackageMatches
 	Vulnerability Vulnerability
+	Release       string
 }
 
 // InOrder is every vulnerability of v's affected packages across packages,
 // in the order a package lists its own; one named in several packages keeps
 // the order of its packages.
 func (v View) InOrder() []Listed {
+	return inOrder(v.listed(""))
+}
+
+// listed is every vulnerability of v's affected packages, as of release.
+func (v View) listed(release string) []Listed {
 	var all []Listed
 	for _, pkg := range v.Packages {
 		for _, found := range pkg.Vulnerabilities {
-			all = append(all, Listed{pkg, found})
+			all = append(all, Listed{pkg, found, release})
 		}
 	}
+	return all
+}
+
+// inOrder is all in the order every view lists vulnerabilities, those that
+// order alike left as they were given.
+func inOrder(all []Listed) []Listed {
 	slices.SortStableFunc(all, func(a, b Listed) int { return vulnerabilityOrder(a.Vulnerability, b.Vulnerability) })
 	return all
 }
@@ -1509,7 +1525,7 @@ func writeUnfixed(ew *render.ErrWriter, v View) {
 		if len(marked) > 0 {
 			line += ", of them " + strings.Join(marked, ", ")
 		}
-		ew.Printf("  %s\n", render.HostText(line+inSnaps(pkg)))
+		ew.Printf("  %s\n", render.HostText(line+inSnaps(pkg.CarriedBy)))
 	}
 }
 
@@ -1517,7 +1533,7 @@ func writeUnfixed(ew *render.ErrWriter, v View) {
 func listedOf(pkg PackageMatches) []Listed {
 	listed := make([]Listed, 0, len(pkg.Vulnerabilities))
 	for _, found := range pkg.Vulnerabilities {
-		listed = append(listed, Listed{pkg, found})
+		listed = append(listed, Listed{Package: pkg, Vulnerability: found})
 	}
 	return listed
 }

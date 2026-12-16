@@ -318,14 +318,21 @@ held, with what to run. The packages of each release are a match of their own
 (`snap_packages[]`: `release`, then what a match holds), apart from the host's own
 counts and lists, and are stated on a host whose own match was not made. Those of the
 release an Ubuntu host runs are matched against `osv-ubuntu`, and those of any other
-Ubuntu release, on a host of any distribution, against `osv-ubuntu-snaps`. A package
-names each revision that carries it (`carried_by[]`: `snap`, `revision`, `disabled`).
+Ubuntu release, on a host of any distribution, against `osv-ubuntu-snaps`. A package,
+and a pair of one that could not be judged, names each revision that carries it
+(`carried_by[]`: `snap`, `revision`, `disabled`).
 Its fix is stated as fixed upstream, with the release or the product that publishes it,
 as `Ubuntu:22.04:LTS` or `Ubuntu:Pro:22.04:LTS`: it reaches the host once the snap's
 publisher ships a revision built on it, and the host's own updates do not install it.
 The text report lists each snap after the host's match, then each release's match as
 the host's is written, each line that counts a package's vulnerabilities ending with
-the revisions that carry it.
+the revisions that carry it. In the results browser, the Vulnerabilities tab lists the
+snaps' packages' vulnerabilities beside the host's own, each record naming the revisions
+that carry its package and the release it is of, and filters by what carries the
+package: the host, or each snap. On a host whose own match was not made, its first
+record says why. A snap's record of the Software tab states how many packages of which
+release were judged and what was found in them, or why it was not judged, and lists
+each affected package inside it, which leads to that package's first vulnerability.
 
 On Linux every kernel an installed package holds is a unit of the system: the package
 that holds the kernel's image, matched by the name and version the

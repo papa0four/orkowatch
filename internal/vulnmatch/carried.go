@@ -4,6 +4,7 @@ package vulnmatch
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/render"
@@ -75,14 +76,43 @@ func (v View) SnapOf(e softwarelist.SoftwareEntry) (SnapJudged, bool) {
 	return SnapJudged{}, false
 }
 
-// inSnaps is what a line of the text that counts a package's vulnerabilities
-// ends with where snaps carry the package: each revision that does.
-func inSnaps(pkg PackageMatches) string {
-	if len(pkg.CarriedBy) == 0 {
+// Everywhere is every vulnerability v holds, of the host's own match and of
+// the packages inside its snaps, each of the latter with its release, in the
+// order InOrder gives those of one match.
+func (v View) Everywhere() []Listed {
+	all := v.listed("")
+	for _, c := range v.Carried {
+		all = append(all, c.listed(c.Release)...)
+	}
+	return inOrder(all)
+}
+
+// Inside is what v found in the packages s carries: the match of the release
+// they are of, and each affected package of it that s carries. It is false
+// for a snap that was not judged, which is of no release a match is of.
+func (v View) Inside(s SnapJudged) (CarriedMatch, []PackageMatches, bool) {
+	at := slices.IndexFunc(v.Carried, func(c CarriedMatch) bool { return c.Release == s.Release })
+	if at < 0 {
+		return CarriedMatch{}, nil, false
+	}
+	var affected []PackageMatches
+	for _, pkg := range v.Carried[at].Packages {
+		carries := slices.ContainsFunc(pkg.CarriedBy, func(c Carrier) bool { return c.Snap == s.Name && c.Revision == s.Revision })
+		if carries && len(pkg.Vulnerabilities) > 0 {
+			affected = append(affected, pkg)
+		}
+	}
+	return v.Carried[at], affected, true
+}
+
+// inSnaps is what a line of the text of a package ends with where snaps
+// carry the package: each revision that does, by.
+func inSnaps(by []Carrier) string {
+	if len(by) == 0 {
 		return ""
 	}
-	named := make([]string, 0, len(pkg.CarriedBy))
-	for _, c := range pkg.CarriedBy {
+	named := make([]string, 0, len(by))
+	for _, c := range by {
 		named = append(named, c.String())
 	}
 	return "; in " + strings.Join(named, ", ")
