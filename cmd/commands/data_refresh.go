@@ -78,8 +78,9 @@ step gets a line as it begins and as it ends.
 data import installs them. --for names that host by the Target line owatch
 osinfo prints there, os/platform/version/architecture and on Windows the
 installation type, on Linux under WSL the kernel's release, or in a container
-the build its kernel states, copied as it is printed. Quote it when it holds a
-space, as Windows and a container's do.
+the build its kernel states, and then on Linux the releases its snaps list
+packages of, copied as it is printed. Quote it when it holds a space, as
+Windows and a container's do.
 
 refresh never runs as root or from an elevated terminal, and no flag changes
 that. An elevated owatch data status installs what an ordinary account

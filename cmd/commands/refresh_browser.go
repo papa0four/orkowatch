@@ -31,9 +31,9 @@ type liveRun struct {
 
 // liveRefreshFor is the refresh the browser of result offers, or nil when
 // what result's modules collected was matched against no dataset, as on a
-// host no dataset covers or a run that collected neither a system nor an
-// inventory. run is the run's own data, which says what an elevated run is to
-// do instead.
+// host no dataset covers whose snaps none judges, or a run that collected
+// neither a system nor an inventory. run is the run's own data, which says
+// what an elevated run is to do instead.
 func liveRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
 	if offered, _ := newLiveRefresh(data, m, run, result, title, minSeverity, out); offered != nil {
 		return offered
@@ -43,9 +43,6 @@ func liveRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, result *S
 
 // newLiveRefresh is liveRefreshFor's refresh with the run it matches again.
 func newLiveRefresh(data *dataCmd, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) (*refresh.Browser, *liveRun) {
-	if result.Vulns == nil || result.Vulns.ID == "" {
-		return nil, nil
-	}
 	live := &liveRun{matching: m, result: result, title: title, severity: minSeverity, out: out}
 	host := func() (*osfingerprint.OSInfo, error) {
 		if live.result.OSInfo != nil {
@@ -53,9 +50,30 @@ func newLiveRefresh(data *dataCmd, m matching.Matching, run *held.Run, result *S
 		}
 		return data.host()
 	}
+	if !live.matched(host) {
+		return nil, nil
+	}
 	offered := data.browser(run)
 	offered.Host, offered.Rematch = host, live.rematch
 	return offered, live
+}
+
+// matched reports whether the run's match is of a dataset a refresh fetches:
+// the host's own, which the match names whether or not it was read, or, on a
+// host no dataset covers whose inventory lists snaps, one that judges the
+// packages inside them.
+func (l *liveRun) matched(host func() (*osfingerprint.OSInfo, error)) bool {
+	v := l.result.Vulns
+	switch {
+	case v == nil:
+		return false
+	case v.ID != "":
+		return true
+	case len(v.Snaps) == 0:
+		return false
+	}
+	of, err := host()
+	return err == nil && len(l.matching.PackageReads(of)) > 0
 }
 
 // rematch is the report of the run matched again against what data reads,

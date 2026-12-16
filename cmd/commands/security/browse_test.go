@@ -414,6 +414,42 @@ func TestSoftwareTabShowsWhatTheManagerStates(t *testing.T) {
 	}
 }
 
+// A snap's record states the release of the packages it was built from and
+// each of them, with its architecture where the snap states one, or that
+// they are of no release it names, or why it lists none.
+func TestSoftwareTabShowsWhatASnapCarries(t *testing.T) {
+	snap := func(c softwarelist.Carried) softwarelist.SoftwareEntry {
+		return softwarelist.SoftwareEntry{Name: "core22", Version: "20261106", Manager: softwarelist.ManagerSnap, Revision: "3177", Carries: &c}
+	}
+	packages := []softwarelist.SoftwareEntry{
+		{Name: "adduser", Version: "3.118ubuntu5", Manager: softwarelist.ManagerDpkg},
+		{Name: "libaom3", Version: "3.13.1-2ubuntu0.1", Manager: softwarelist.ManagerDpkg, Architecture: "i386"},
+	}
+	tab := softwareTab(softwarelist.SoftwareView{Packages: []softwarelist.SoftwareEntry{
+		snap(softwarelist.Carried{Distribution: "ubuntu", Release: "22.04", Packages: packages}),
+		snap(softwarelist.Carried{Packages: packages[:1]}),
+		snap(softwarelist.Carried{NotListed: "its manifest lists no package"}),
+	}}, nil)
+	inside := func(r tui.Record) string {
+		var out []string
+		for _, f := range r.Fields {
+			if strings.HasPrefix(f.Label, "packages inside") {
+				out = append(out, f.Label+"="+f.Value+strings.Join(f.Lines, ","))
+			}
+		}
+		return strings.Join(out, "; ")
+	}
+	for i, want := range []string{
+		"packages inside are of=ubuntu 22.04; packages inside=adduser 3.118ubuntu5,libaom3:i386 3.13.1-2ubuntu0.1",
+		"packages inside are of=a release it does not name; packages inside=adduser 3.118ubuntu5",
+		"packages inside=none listed: its manifest lists no package",
+	} {
+		if got := inside(tab.Records[i]); got != want {
+			t.Errorf("record %d states %q, want %q", i, got, want)
+		}
+	}
+}
+
 // A report that holds no datasets offers no Datasets tab, so every report but
 // owatch data status's opens as it did; one that does offers it, and a run
 // of that module alone opens on it.
@@ -585,6 +621,25 @@ func TestSystemTabStatesThePackageRepositories(t *testing.T) {
 	system.Repositories = nil
 	if got := field(systemTab(system, nil).Records[0], "package repositories"); got != "" {
 		t.Errorf("with no APT, the System tab states %q", got)
+	}
+}
+
+// The System tab states the releases the host's snaps list packages of in
+// one field, one a line, or why the snaps could not be read, and nothing on
+// a host whose snaps name none.
+func TestSystemTabStatesTheSnapReleases(t *testing.T) {
+	system := osfingerprint.SystemView{OS: "linux", Hostname: "host", Platform: "ubuntu", PlatformVersion: "24.04",
+		Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "20.04"}, {Distribution: "ubuntu", Release: "22.04"}}}}
+	if got := field(systemTab(system, nil).Records[0], "snap packages of"); got != "ubuntu 20.04\nubuntu 22.04" {
+		t.Errorf("the System tab states %q", got)
+	}
+	system.Snaps = &osfingerprint.SnapReleases{NotRead: "snap: exit status 1"}
+	if got := field(systemTab(system, nil).Records[0], "snap packages of"); got != "not read: snap: exit status 1" {
+		t.Errorf("with the snaps not read, the System tab states %q", got)
+	}
+	system.Snaps = nil
+	if got := field(systemTab(system, nil).Records[0], "snap packages of"); got != "" {
+		t.Errorf("with no release named, the System tab states %q", got)
 	}
 }
 

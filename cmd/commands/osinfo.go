@@ -23,6 +23,11 @@ func newOsinfoCmd() *cobra.Command {
 The Target line names this host as owatch data refresh --for takes it, to fetch
 on another host the datasets this one needs.
 
+On a Linux host with snaps, a Snap packages of line names each release the
+snaps list packages of, every revision counted, or says why the snaps could
+not be read. The Target line ends with those releases, since they decide
+which records are fetched for the packages inside the snaps.
+
 On a host APT manages, a Package repository line names each repository APT
 can install binary packages from, as apt-get indextargets states it: its
 address, its suite, and its components. A repository is listed once apt-get

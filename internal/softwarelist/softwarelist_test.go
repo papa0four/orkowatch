@@ -142,8 +142,8 @@ func TestOfFreeBSDBase(t *testing.T) {
 	}
 }
 
-// Entries are equal when every field is, the addresses each in its place,
-// and unequal when any one field differs, whichever it is: a field added to
+// Entries are equal when every field is, the addresses each in its place
+// and what a snap carries package by package, and unequal when any one field differs, whichever it is: a field added to
 // an entry is compared without this test naming it.
 func TestEqual(t *testing.T) {
 	full := func() SoftwareEntry {
@@ -157,6 +157,8 @@ func TestEqual(t *testing.T) {
 				f.SetBool(true)
 			case reflect.Slice:
 				f.Set(reflect.ValueOf([]string{"https://one.example/", "https://two.example/"}))
+			case reflect.Pointer:
+				f.Set(reflect.ValueOf(&Carried{Release: "stated", Packages: []SoftwareEntry{{Name: "stated"}}}))
 			default:
 				t.Fatalf("the test sets no field of kind %s, as %s is", f.Kind(), v.Type().Field(i).Name)
 			}
@@ -178,5 +180,39 @@ func TestEqual(t *testing.T) {
 	slices.Reverse(swapped.Addresses)
 	if shorter := full(); full().Equal(swapped) || full().Equal(func() SoftwareEntry { shorter.Addresses = shorter.Addresses[:1]; return shorter }()) {
 		t.Error("entries whose addresses differ in order or number are equal")
+	}
+	inside := full()
+	inside.Carries.Packages[0].Version = "another"
+	if full().Equal(inside) {
+		t.Error("entries that carry packages that differ are equal")
+	}
+}
+
+// The releases snaps list packages of are each named once and in order,
+// whichever revision names one and whether or not it is in use; a snap that
+// lists no package, or names no release or no distribution, names none, and
+// neither does a package that is no snap.
+func TestReleasesOf(t *testing.T) {
+	snap := func(disabled bool, c *Carried) SoftwareEntry {
+		return SoftwareEntry{Name: "a-snap", Manager: ManagerSnap, Disabled: disabled, Carries: c}
+	}
+	packages := []SoftwareEntry{{Name: "adduser", Version: "3.118ubuntu5", Manager: ManagerDpkg}}
+	got := releasesOf([]SoftwareEntry{
+		snap(false, &Carried{Distribution: "ubuntu", Release: "22.04", Packages: packages}),
+		snap(true, &Carried{Distribution: "ubuntu", Release: "20.04", Packages: packages}),
+		snap(true, &Carried{Distribution: "ubuntu", Release: "22.04", Packages: packages}),
+		snap(false, &Carried{Distribution: "debian", Release: "13", Packages: packages}),
+		snap(false, &Carried{Distribution: "ubuntu", Release: "18.04"}),
+		snap(false, &Carried{Release: "16.04", Packages: packages}),
+		snap(false, &Carried{Distribution: "ubuntu", Packages: packages}),
+		snap(false, &Carried{NotListed: "it records no packages"}),
+		{Name: "bash", Manager: ManagerDpkg},
+	})
+	want := []Release{{"debian", "13"}, {"ubuntu", "20.04"}, {"ubuntu", "22.04"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("gave %+v, want %+v", got, want)
+	}
+	if got := (Release{"ubuntu", "22.04"}).String(); got != "ubuntu 22.04" {
+		t.Errorf("a release is stated as %q", got)
 	}
 }

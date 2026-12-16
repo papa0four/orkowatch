@@ -54,6 +54,27 @@ type Source interface {
 	Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System)
 }
 
+// SnapSource is a dataset whose records judge the packages inside a host's
+// snaps: whether it judges those of a release on host, the manager whose
+// packages it names and how its records combine, and its records of the
+// binary packages wanted of each release, each given with the release it is
+// of, with the releases its data holds.
+type SnapSource interface {
+	dataset.Dataset
+	Manager() string
+	Combining() vulnrecord.Combining
+	Carries(host *osfingerprint.OSInfo, of softwarelist.Release) bool
+	CarriedRecords(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string,
+		each func(softwarelist.Release, vulnrecord.Record) error) (dataset.Facts, []softwarelist.Release, error)
+}
+
+// SnapSources lists the datasets the packages inside snaps are matched
+// against: Ubuntu's own, which holds the release an Ubuntu host runs, and
+// its records kept for the other releases a host's snaps name. Each is a
+// SnapSource, so one that does not give what that matching reads does not
+// build.
+func SnapSources() []SnapSource { return []SnapSource{osv.Ubuntu(), osv.Snaps{}} }
+
 // Opener opens the store a process reads, made ready to read for host at now,
 // with known the datasets it may install from the operator's store.
 type Opener func(ctx context.Context, known []dataset.Dataset, host *osfingerprint.OSInfo, now time.Time) (store.Store, store.Adoption, error)
@@ -92,7 +113,7 @@ type Run struct {
 // keepers, so one whose Keep is not what dataset.Keeper states does not
 // build.
 func Known() []dataset.Dataset {
-	known := append(keepers(cvelist.List{}, redhat.Statements{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
+	known := append(keepers(cvelist.List{}, osv.Snaps{}, redhat.Statements{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
 	known = append(known, Datasets(Matched())...)
 	slices.SortFunc(known, func(a, b dataset.Dataset) int { return strings.Compare(a.ID(), b.ID()) })
 	return known

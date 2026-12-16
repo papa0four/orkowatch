@@ -55,7 +55,8 @@ const (
 // is an entry for each revision snapd has installed, each mounted and its
 // files there to be run: Revision is snapd's number for it, Disabled says it
 // is not the revision in use, Publisher is the account that published it,
-// and Path is where it is mounted. An entry
+// and Path is where it is mounted, and Carries is what it records of the
+// distribution packages it was built from. An entry
 // read from no package manager, an application on Windows or macOS, carries
 // its name and version with what the host states of it beside them:
 // Publisher is who the Windows registry says published it, or the developer
@@ -89,6 +90,19 @@ type SoftwareEntry struct {
 	Disabled      bool   `json:"disabled,omitempty" yaml:"disabled,omitempty"`
 
 	Addresses []string `json:"addresses,omitempty" yaml:"addresses,omitempty"`
+
+	Carries *Carried `json:"carries,omitempty" yaml:"carries,omitempty"`
+}
+
+// Carried is what a snap records of the distribution packages it was built
+// from: the distribution and release they are of, as os-release names them,
+// and each package, or why none is listed. A snap states the release where
+// the record of how it was built names one.
+type Carried struct {
+	Distribution string          `json:"distribution,omitempty" yaml:"distribution,omitempty"`
+	Release      string          `json:"release,omitempty" yaml:"release,omitempty"`
+	Packages     []SoftwareEntry `json:"packages,omitempty" yaml:"packages,omitempty"`
+	NotListed    string          `json:"not_listed,omitempty" yaml:"not_listed,omitempty"`
 }
 
 // Equal reports whether e and other state the same of one entry. An entry

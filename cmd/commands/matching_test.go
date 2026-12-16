@@ -355,6 +355,8 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 		"owatch software": {newSoftwareCmd().Long, []string{
 			"On " + render.List(matching.CoveredSoftware) + ", the packages are then matched against the host's dataset",
 			"The packages alone are judged. A package that installs a kernel is the system's: owatch osinfo and owatch all list and judge it, as they do the Windows build",
+			"A snap is judged through the distribution packages it records inside it, those of an Ubuntu release on any Linux host, as a match of their own listed after the host's",
+			"A fix of one is stated as fixed upstream, since the snap's publisher ships it and the host's updates do not",
 			"On Windows and macOS the entries are applications, matched against the National Vulnerability Database's CVEs of applications (nvd-applications)",
 			"judged by the version its vendor releases, an upstream version match. An application tied to no product is counted as not mapped, and one that is the system's own is judged as the system.",
 			"In the results browser, r refreshes the datasets the system and the packages were matched against",
@@ -366,6 +368,8 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 			"On " + render.List(matching.CoveredBases) + " it is the base system, against VuXML's FreeBSD and FreeBSD-kernel entries as pkg's base audit reads them",
 			"On " + render.List(matching.CoveredReleases) + " it is the release, at its version, as 26.1, against Apple's security releases of macOS (apple-macos)",
 			"A CVE Apple fixed only in a later major release is counted in the dataset's note and not listed",
+			"On a Linux host with snaps, a Snap packages of line names each release the snaps list packages of, every revision counted, or says why the snaps could not be read",
+			"The Target line ends with those releases, since they decide which records are fetched for the packages inside the snaps",
 			"Before it collects anything, the command checks the datasets it reads",
 			"In the results browser, r refreshes the datasets the system and the packages were matched against",
 		}, "On Windows and macOS the entries are applications"},

@@ -258,6 +258,16 @@ func moduleNote(modules []ModuleNote, name string) (string, bool) {
 	return "", false
 }
 
+// valuesOf is the values of lines, one a line, as one field of the System
+// tab states what the text states on a line each.
+func valuesOf(lines []osfingerprint.Line) string {
+	values := make([]string, len(lines))
+	for i, l := range lines {
+		values[i] = l.Value
+	}
+	return strings.Join(values, "\n")
+}
+
 // basePackagesField is the System tab's field of the packages FreeBSD's base
 // system is installed as, which lists each after their count.
 const basePackagesField = "base system packages"
@@ -307,13 +317,8 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	for _, l := range system.WSL.Lines("wsl", "wsl package") {
 		add(l.Label, l.Value)
 	}
-	if lines := system.Repositories.Lines("package repository", "package repositories"); len(lines) > 0 {
-		values := make([]string, len(lines))
-		for i, l := range lines {
-			values[i] = l.Value
-		}
-		add("package repositories", strings.Join(values, "\n"))
-	}
+	add("package repositories", valuesOf(system.Repositories.Lines("package repository", "package repositories")))
+	add("snap packages of", valuesOf(system.Snaps.Lines("snap packages of")))
 	for _, l := range system.ESU.Lines("extended security updates") {
 		add(l.Label, l.Value)
 	}
