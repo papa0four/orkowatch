@@ -82,8 +82,10 @@ func TestApplicationsAreMatchedAheadOfTheSystem(t *testing.T) {
 // guide and of the macOS release for Apple's security releases, known exploitation for the catalog, exploit prediction for the
 // scores, the support dates of the host's release for the record of its
 // product's releases, the vendor's own for the vendor's record, matching
-// of the installed applications for NVD's CVEs of them, and matching of the
-// packages inside snaps for Ubuntu's records kept for them.
+// of the installed applications for NVD's CVEs of them, matching of the
+// packages inside snaps for Ubuntu's records kept for them, and the package
+// inside a snap that installs a file for the file lists of Ubuntu's
+// archive.
 func TestKnownGive(t *testing.T) {
 	for _, d := range Known() {
 		want := "matching of the installed packages"
@@ -110,6 +112,8 @@ func TestKnownGive(t *testing.T) {
 			want = "matching of the running kernel"
 		case "osv-ubuntu-snaps":
 			want = "matching of the packages inside snaps"
+		case "ubuntu-contents":
+			want = "the package inside a snap that installs a file an audit condition rests on"
 		case "redhat-vex":
 			want = "what Red Hat states of a mitigation for each matched CVE"
 		case "lifecycle":

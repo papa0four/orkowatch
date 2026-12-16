@@ -521,3 +521,11 @@ What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archiv
 OSV's list of its data sources, https://google.github.io/osv.dev/data/, read on 2026-12-11, states the license of SUSE's records, linked to SUSE's directory of them: "SUSE / openSUSE (CC-BY 4.0)". None is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/. SUSE states the same license with the CSAF form of the same advisories, in each: "CSAF 2.0 data is provided by SUSE under the Creative Commons License 4.0 with Attribution (CC-BY-4.0)." The license is at https://creativecommons.org/licenses/by/4.0/. What owatch keeps of each record is the part stated above, not the record as SUSE published it.
 
 Every report that reads the records states owatch's own attribution of them: "Vulnerability data from SUSE, https://ftp.suse.com/pub/projects/security/osv/, its update advisories as OSV records".
+
+## Ubuntu's archive indexes
+
+What owatch reads: the Contents index of an Ubuntu release, the list of every file the release's packages install with the packages that install it, at https://archive.ubuntu.com/ubuntu/dists/<release>/Contents-amd64.gz, with i386 in place of amd64 on a 32-bit x86 host, and at https://ports.ubuntu.com/ubuntu-ports/dists/<release>/Contents-arm64.gz, or armhf, on an ARM host, where <release> is the name of the release's directory, as jammy for 22.04. `owatch data refresh` fetches the index of each Ubuntu release the host's snaps list packages of, on a Linux host of any distribution, or for one named with `--for`. owatch keeps of each index the path of each file outside usr/include, usr/share, and usr/src, with the names of the packages that install it, as facts of the release. owatch does not carry the indexes; its tests carry lines written for them in the index's form.
+
+Ubuntu states no license with the indexes: none is stated in an index or in the Release file of its directory, read on 2026-12-16.
+
+Every report that reads the indexes states owatch's own attribution of them: "Ubuntu's archive, https://archive.ubuntu.com/ubuntu/, the Contents index of each release".

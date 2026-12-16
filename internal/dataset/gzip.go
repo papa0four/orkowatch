@@ -75,6 +75,16 @@ func DecodeLine(raw []byte, v any) error {
 	return nil
 }
 
+// FirstLine reads the first line of in, the line that opens a member, into
+// head, as DecodeLine reads a line.
+func FirstLine(in *bufio.Reader, head any) error {
+	first, err := in.ReadBytes('\n')
+	if err == nil || errors.Is(err, io.EOF) {
+		err = DecodeLine(first, head)
+	}
+	return err
+}
+
 // WriteKept writes head, then each of records, as Kept writes them.
 func WriteKept[H, R any](w io.Writer, head H, records []R) error {
 	k, err := BeginKept(w, head)

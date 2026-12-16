@@ -19,6 +19,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/apple"
+	"github.com/papa0four/orkowatch/internal/dataset/contents"
 	"github.com/papa0four/orkowatch/internal/dataset/cvelist"
 	"github.com/papa0four/orkowatch/internal/dataset/elts"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
@@ -105,15 +106,15 @@ type Run struct {
 
 // Known lists the datasets this version of owatch knows: the CVE list, the
 // catalog, the scores, the record of the releases of the host's product, its vendor's own
-// record of them, Red Hat's statements of mitigations, and those installed packages are matched against. A source is added
+// record of them, Red Hat's statements of mitigations, the file lists of
+// Ubuntu's archive, and those installed packages are matched against. A source is added
 // here, or to Matched, as a type that satisfies dataset.Dataset; the commands
 // and the store read every source through that interface and name none. They
-// are listed in name order, which is the order status shows them in. The two
-// that detail what was matched keep less than they fetch, and are listed as
-// keepers, so one whose Keep is not what dataset.Keeper states does not
-// build.
+// are listed in name order, which is the order status shows them in. Those
+// that keep less than they fetch are listed as keepers, so one whose Keep
+// is not what dataset.Keeper states does not build.
 func Known() []dataset.Dataset {
-	known := append(keepers(cvelist.List{}, osv.Snaps{}, redhat.Statements{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
+	known := append(keepers(cvelist.List{}, osv.Snaps{}, redhat.Statements{}, contents.Ubuntu{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
 	known = append(known, Datasets(Matched())...)
 	slices.SortFunc(known, func(a, b dataset.Dataset) int { return strings.Compare(a.ID(), b.ID()) })
 	return known

@@ -290,7 +290,7 @@ func (Snaps) walk(data io.Reader, host *osfingerprint.OSInfo, visit func(version
 func readLead(stored io.Reader) (snapsLead, error) {
 	in := bufio.NewReader(stored)
 	var lead snapsLead
-	if err := firstLine(in, &lead); err != nil {
+	if err := dataset.FirstLine(in, &lead); err != nil {
 		return snapsLead{}, err
 	}
 	var rest onlySpace

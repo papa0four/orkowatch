@@ -3,10 +3,12 @@
 package dataset
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -200,6 +202,30 @@ func TestDecodeLine(t *testing.T) {
 	} {
 		if err := DecodeLine([]byte(line), &record{}); err == nil || !strings.Contains(err.Error(), what) {
 			t.Errorf("%q gave %v, want it refused: %s", line, err, what)
+		}
+	}
+}
+
+// The line that opens a member is read as any line is, with or without the
+// lines after it, and one that is not what the header names is refused.
+func TestFirstLine(t *testing.T) {
+	type head struct {
+		Format int `json:"format"`
+	}
+	for text, want := range map[string]int{"{\"format\":3}\n{\"format\":9}\n": 3, "{\"format\":4}": 4} {
+		var h head
+		in := bufio.NewReader(strings.NewReader(text))
+		if err := FirstLine(in, &h); err != nil || h.Format != want {
+			t.Errorf("FirstLine(%q) = %d, %v, want %d", text, h.Format, err, want)
+		}
+		if rest, err := io.ReadAll(in); err != nil || strings.Contains(string(rest), "format\":"+strconv.Itoa(want)) {
+			t.Errorf("FirstLine(%q) left its own line unread: %q, %v", text, rest, err)
+		}
+	}
+	for _, text := range []string{"", "\n{\"format\":3}\n", "{\"format\":3,\"other\":1}\n", "{\"format\":3}{\"format\":4}\n"} {
+		var h head
+		if err := FirstLine(bufio.NewReader(strings.NewReader(text)), &h); err == nil {
+			t.Errorf("FirstLine(%q) read a header", text)
 		}
 	}
 }
