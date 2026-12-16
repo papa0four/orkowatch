@@ -38,6 +38,12 @@ func (v View) SnapFileOf(on finding.RestsOn) (SnapFile, bool) {
 	return v.SnapFiles[at], true
 }
 
+// heldBy reports whether s is the revision that holds f, a file whose
+// package is known.
+func (f SnapFile) heldBy(s SnapJudged) bool {
+	return f.Inside.Package != "" && f.Snap == s.Name && f.Revision == s.Revision
+}
+
 // InstalledBy reports whether pkg, an affected package of c, is the package
 // that installs f: of f's release, built into the package f names, and
 // carried by the revision that holds f. A package of that name in another

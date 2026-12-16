@@ -252,8 +252,10 @@ func WriteAssociated(ew *render.ErrWriter, indent string, listed []Associated) {
 // associated with it states it where no view of the match is beside it: the
 // dataset, or why no match was made; each further dataset read, or why it
 // was not; the units of the host's system that were not judged; the
-// packages that were not; and the dataset the packages inside snaps of each
-// release were matched against.
+// packages that were not; the dataset the packages inside snaps of each
+// release were matched against; and each snap a condition rests on a known
+// package of whose packages were not judged, so a condition that lists none
+// there is not read as resting on a package that has none.
 type Against struct {
 	dataset.Use `yaml:",inline"`
 
@@ -261,6 +263,7 @@ type Against struct {
 	Systems   []System      `json:"systems_not_judged,omitempty" yaml:"systems_not_judged,omitempty"`
 	NotJudged []Unjudged    `json:"packages_not_judged,omitempty" yaml:"packages_not_judged,omitempty"`
 	Carried   []CarriedUse  `json:"snap_packages_matched_against,omitempty" yaml:"snap_packages_matched_against,omitempty"`
+	Snaps     []SnapJudged  `json:"snaps_not_judged,omitempty" yaml:"snaps_not_judged,omitempty"`
 
 	// SnapFileData is the file lists the packages inside snaps that install
 	// what conditions rest on were named from, or why they were not read.
@@ -284,6 +287,11 @@ func (v View) Against() Against {
 	for _, c := range v.Carried {
 		against.Carried = append(against.Carried, CarriedUse{Release: c.Release, Use: c.Use})
 	}
+	for _, s := range v.Snaps {
+		if s.NotJudged != "" && slices.ContainsFunc(v.SnapFiles, func(f SnapFile) bool { return f.heldBy(s) }) {
+			against.Snaps = append(against.Snaps, s)
+		}
+	}
 	return against
 }
 
@@ -291,8 +299,8 @@ func (v View) Against() Against {
 // dataset.Use states it, then each further dataset, each unit not judged,
 // and the packages not judged, worded as the text of a match words them,
 // then the dataset the packages inside snaps of each release were matched
-// against, the file lists those packages were named from, and why no
-// inventory was read.
+// against, each snap whose packages were not judged, the file lists those
+// packages were named from, and why no inventory was read.
 func (a Against) Lines() []string {
 	lines := append(a.Use.Lines(), alsoLines(a.Also)...)
 	for _, s := range a.Systems {
@@ -301,7 +309,11 @@ func (a Against) Lines() []string {
 	for _, n := range a.NotJudged {
 		lines = append(lines, n.said())
 	}
-	lines = append(append(lines, carriedLines(a.Carried)...), snapFileLines(a.SnapFileData)...)
+	lines = append(lines, carriedLines(a.Carried)...)
+	for _, s := range a.Snaps {
+		lines = append(lines, "The packages inside the snap "+s.said())
+	}
+	lines = append(lines, snapFileLines(a.SnapFileData)...)
 	if a.PackagesNotRead != "" {
 		lines = append(lines, "The installed software was not judged: its inventory was not read: "+a.PackagesNotRead)
 	}

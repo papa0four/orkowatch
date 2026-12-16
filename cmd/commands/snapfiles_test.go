@@ -256,3 +256,35 @@ func TestAllListsTheVulnerabilitiesOfThePackageInsideASnap(t *testing.T) {
 		t.Errorf("matched again without the lists, the report is:\n%s", again.Text)
 	}
 }
+
+// Where the file lists name the package inside a snap and the records of
+// the snap's packages are not held, the condition lists no vulnerability
+// and the audit's section says the snap's packages were not judged and why,
+// in the text and as snaps_not_judged in JSON and YAML, so a condition that
+// lists none is not read as resting on a package that has none.
+func TestAllSaysASnapAConditionRestsOnWasNotJudged(t *testing.T) {
+	lists := matchingtest.Files{Dataset: datasettest.Dataset{Name: "lists", Applies: true}}
+	records := matchingtest.Snaps{Dataset: datasettest.Dataset{Name: "snap-records", Applies: true}}
+	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Snaps: []held.SnapSource{records}, Coverage: "nothing"}
+	s := store.At(filepath.Join(t.TempDir(), "lists"))
+	datasettest.Put(t, s.Root(), lists, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
+	data := matchingtest.HeldIn(s, lists, records)
+
+	host := *matchingtest.Debian
+	result := &ScanResult{OSInfo: &host, Software: []softwarelist.SoftwareEntry{matchingtest.Core22},
+		Modules: []moduleRun{inventoryModule(selection.NameOS), inventoryModule(selection.NameSoftware)}}
+	matchWith(context.Background(), m, data, result)
+	result.SecurityAudit = restingInSnap(&host)
+	nameSnapFiles(context.Background(), m, data, result)
+
+	view := toAllResult(result, "")
+	if condition := view.Security.Results[0].Conditions[0]; condition.Vulnerabilities != nil || condition.RestsOn[0].Inside == nil || condition.RestsOn[0].Inside.Package != "sudo" {
+		t.Fatalf("the condition lists %+v and rests on %+v", condition.Vulnerabilities, condition.RestsOn[0].Inside)
+	}
+	const why = "snap-records is not held; fetch it with owatch data refresh"
+	wantEncoded(t, view, map[delivery.Format][]string{
+		delivery.FormatJSON: {`"snaps_not_judged": \[\s+\{\s+"name": "core22",\s+"revision": "3177",\s+"not_judged": "` + why},
+		delivery.FormatYAML: {`snaps_not_judged:\n\s+- name: core22\n\s+revision: "3177"\n\s+not_judged: '?` + why},
+		delivery.FormatText: {`\n  The packages inside the snap core22 3177: not judged: ` + why},
+	})
+}

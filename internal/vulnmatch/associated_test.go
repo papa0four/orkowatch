@@ -183,3 +183,39 @@ func TestAssociatedOfAPackageInsideSnaps(t *testing.T) {
 		t.Errorf("the lines are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// What a match was made against states each snap whose packages were not
+// judged that holds a file whose package is known, with why, after the
+// datasets of the snaps' packages and before the file lists, and no snap
+// that was judged, that holds no file a condition rests on, or whose file's
+// package is not known, which the condition itself says.
+func TestAgainstStatesTheSnapsNotJudged(t *testing.T) {
+	known := finding.Inside{Package: "sudo", Version: "1.9.9", Release: "ubuntu 22.04"}
+	v := View{
+		Snaps: []SnapJudged{
+			{Name: "core22", Revision: "3129", Disabled: true, NotJudged: "the records of ubuntu 22.04 are not held"},
+			{Name: "core22", Revision: "3177", NotJudged: "the records of ubuntu 22.04 are not held"},
+			{Name: "core20", Revision: "2599", Release: "ubuntu 20.04", Packages: 3},
+			{Name: "firefox", Revision: "7", NotJudged: "its manifest lists no package"},
+			{Name: "gnome", Revision: "3177", NotJudged: "the records of ubuntu 22.04 are not held"},
+		},
+		SnapFiles: []SnapFile{
+			{File: "/snap/core22/3177/usr/bin/sudo", Inside: known, Snap: "core22", Revision: "3177"},
+			{File: "/snap/core22/3177/usr/bin/sudoedit", Inside: known, Snap: "core22", Revision: "3177"},
+			{File: "/snap/core20/2599/usr/bin/sudo", Inside: known, Snap: "core20", Revision: "2599"},
+			{File: "/snap/firefox/7/usr/lib/helper", Inside: finding.Inside{NotKnown: "its manifest lists no package"}, Snap: "firefox", Revision: "7"},
+		},
+		SnapFileData: &dataset.Use{NotDone: "ubuntu-contents is not held"},
+	}
+	against := v.Against()
+	if len(against.Snaps) != 1 || against.Snaps[0] != v.Snaps[1] {
+		t.Fatalf("the snaps not judged are %+v", against.Snaps)
+	}
+	want := []string{
+		"The packages inside the snap core22 3177: not judged: the records of ubuntu 22.04 are not held",
+		"The packages inside snaps were not named: ubuntu-contents is not held",
+	}
+	if got := against.Lines()[1:]; !slices.Equal(got, want) {
+		t.Errorf("the lines are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
