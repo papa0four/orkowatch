@@ -358,6 +358,81 @@ func TestMatchModuleBuild(t *testing.T) {
 	}
 }
 
+// A record that states a module stream judges a package built for that
+// stream and says nothing of one built for another or for none, which is
+// then a package no record covers; two fixes whose records both state the
+// build's stream are judged, where two that state none are not matched,
+// unless a fix of terms that decide ahead of theirs states its stream.
+func TestMatchModuleStream(t *testing.T) {
+	built := func(module string) softwarelist.SoftwareEntry {
+		return softwarelist.SoftwareEntry{Name: "nodejs", Version: "1:20.20.2-1.module+el8.10.0+90600+aaaa", Manager: "rpm", Module: module}
+	}
+	of := func(id, module, fixed string) vulnrecord.Record {
+		r := record(id, []string{"CVE-2025-1"}, "nodejs", events("introduced", "0", "fixed", fixed))
+		r.Affected[0].Module = module
+		return r
+	}
+	twenty := of("ELSA-2025-1", "nodejs:20", "1:20.20.9-1.module+el8.10.0+90700+bbbb")
+	later := of("ELSA-2025-2", "nodejs:20", "1:20.21.0-1.module+el8.10.0+90800+cccc")
+	for _, tt := range []struct {
+		name       string
+		module     string
+		records    []vulnrecord.Record
+		fixed      string
+		notCovered int
+	}{
+		{"its own stream", "nodejs:20", []vulnrecord.Record{twenty}, "1:20.20.9-1.module+el8.10.0+90700+bbbb", 0},
+		{"another stream", "nodejs:18", []vulnrecord.Record{twenty}, "", 1},
+		{"no module", "", []vulnrecord.Record{twenty}, "", 1},
+		{"two fixes of its own stream", "nodejs:20", []vulnrecord.Record{twenty, later}, "1:20.20.9-1.module+el8.10.0+90700+bbbb", 0},
+		{"its own stream beside another's", "nodejs:20", []vulnrecord.Record{twenty, of("ELSA-2025-3", "nodejs:18", "1:18.20.9-1.module+el8.10.0+90700+dddd")}, "1:20.20.9-1.module+el8.10.0+90700+bbbb", 0},
+	} {
+		v := matched(t, "rpm", []softwarelist.SoftwareEntry{built(tt.module)}, tt.records...)
+		found := flatten(v)
+		switch {
+		case len(v.NotMatched) != 0 || v.Counts.NotCovered != tt.notCovered:
+			t.Errorf("%s: not matched %+v, %d not covered, want none and %d", tt.name, v.NotMatched, v.Counts.NotCovered, tt.notCovered)
+		case tt.fixed == "" && len(found) != 0:
+			t.Errorf("%s: %+v, want nothing said of it", tt.name, found)
+		case tt.fixed != "" && (len(found) != 1 || found[0].Status != StatusFixAvailable || found[0].Fixed != tt.fixed):
+			t.Errorf("%s: %+v, want a fix at %s", tt.name, found, tt.fixed)
+		}
+	}
+	unstated := []vulnrecord.Record{of("ALSA-2025:1", "", "1:20.20.8-1.module+el8.9.0+1+aaaa"), of("ALSA-2025:2", "", "1:20.20.9-1.module+el8.10.0+1+aaaa")}
+	if v := matched(t, "rpm", []softwarelist.SoftwareEntry{built("nodejs:20")}, unstated...); len(flatten(v)) != 0 || len(v.NotMatched) != 1 {
+		t.Errorf("two fixes that state no stream: %+v, %+v, want it not matched", flatten(v), v.NotMatched)
+	}
+	for i := range unstated {
+		unstated[i].Affected[0].Terms, unstated[i].Affected[0].ByProduct = vulnrecord.Subscription, true
+	}
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{built("nodejs:20")}, append(unstated, twenty)...)
+	if found := flatten(v); len(found) != 1 || found[0].Status != StatusFixAvailable || len(v.NotMatched) != 0 {
+		t.Errorf("its own stream's fix beside two a subscription carries that state no stream: %+v, %+v, want it judged by its own", found, v.NotMatched)
+	}
+}
+
+// A record that states text the release of the installed version holds
+// judges a package whose release holds it and says nothing of one whose
+// release does not, though its version does.
+func TestMatchReleaseHolds(t *testing.T) {
+	r := record("ELSA-2025-1", []string{"CVE-2025-1"}, "glibc", events("introduced", "0", "fixed", "2:2.34-200.0.1.ksplice1.el9"))
+	r.Affected[0].ReleaseHolds = "ksplice"
+	for _, tt := range []struct {
+		name    string
+		version string
+		matches int
+	}{
+		{"a release that holds it", "2:2.34-100.0.1.ksplice1.el9", 1},
+		{"a release that does not", "2:2.34-100.0.1.el9", 0},
+		{"a version that holds it before its release", "2:2.34ksplice-100.0.1.el9", 0},
+	} {
+		v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "glibc", Version: tt.version, Manager: "rpm"}}, r)
+		if len(flatten(v)) != tt.matches || v.Counts.NotCovered != 1-tt.matches {
+			t.Errorf("%s: %+v, %d not covered, want %d matched", tt.name, flatten(v), v.Counts.NotCovered, tt.matches)
+		}
+	}
+}
+
 // A fix the release's own stream publishes is named with that stream only
 // where a product of the release publishes the same version, beside the
 // product, so a fix the release carries is never named with a subscription

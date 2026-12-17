@@ -22,7 +22,8 @@ import (
 // moduleMarks are what the release of a package built for a module stream
 // holds: .module_el on AlmaLinux and .module+el on Rocky Linux and Red Hat,
 // as in 1:20.20.2-1.module_el9.7.0+226+88d36870. The records of several
-// streams name one package, and do not say which stream each fix is for.
+// streams name one package, and those of a source that states no stream do
+// not say which stream each fix is for.
 var moduleMarks = []string{".module_el", ".module+el"}
 
 // Matcher matches one manager's installed packages, and the units of the
@@ -58,12 +59,14 @@ const noRecord = "no record names it"
 // package on rpm, whose records name binaries. A unit of the host's system is
 // held apart from a package of the same name and version. A unit is of the
 // manager whose records name it, and its versions are ordered as that manager
-// orders them.
+// orders them. module is the module and stream its package is built for,
+// where its manager states one.
 type unit struct {
 	manager  string
 	compare  pkgversion.Compare
 	name     string
 	version  string
+	module   string
 	binaries []string
 	covered  bool
 	system   bool
@@ -105,7 +108,8 @@ type pairKey struct {
 }
 
 // pair is what every record naming one vulnerability and one unit said, its
-// fixed versions held by the terms each is published under, combined as the
+// fixed versions held by the terms each is published under, those of them
+// its records give without stating a module stream, combined as the
 // source of its records states, each text its records state of the
 // vulnerability once, the detail they state of it together, and each
 // publisher that states it is exploited.
@@ -113,6 +117,7 @@ type pair struct {
 	combining    vulnrecord.Combining
 	judgments    []judgment
 	fixes        map[vulnrecord.Terms][]string
+	unstreamed   map[vulnrecord.Terms][]string
 	records      []string
 	advisories   []Advisory
 	descriptions []Description
@@ -211,7 +216,7 @@ func (m *Matcher) include(e softwarelist.SoftwareEntry, system bool, compare pkg
 		return u.manager == e.Manager && u.version == version && (u.system || !system)
 	})
 	if at < 0 {
-		m.installed[name] = append(m.installed[name], &unit{manager: e.Manager, compare: compare, name: name, version: version, system: system})
+		m.installed[name] = append(m.installed[name], &unit{manager: e.Manager, compare: compare, name: name, version: version, module: e.Module, system: system})
 		at = len(m.installed[name]) - 1
 	}
 	u := m.installed[name][at]
@@ -283,10 +288,17 @@ func (m *Matcher) named(a vulnrecord.Affected) []*unit {
 }
 
 // is reports whether u is what a names, which a unit a names by its package
-// is, and an application is where its names confirm a's vendor; the vendor
-// and product are then noted as tied to it, once.
+// is unless a states a module stream u is not built for or text the release
+// of u's version does not hold, and an application is where its names
+// confirm a's vendor; the vendor and product are then noted as tied to it,
+// once.
 func (u *unit) is(a vulnrecord.Affected) bool {
-	if a.Vendor == "" {
+	switch {
+	case a.Module != "" && a.Module != u.module:
+		return false
+	case a.ReleaseHolds != "" && !strings.Contains(u.version[strings.LastIndexByte(u.version, '-')+1:], a.ReleaseHolds):
+		return false
+	case a.Vendor == "":
 		return true
 	}
 	by, tied := u.names.Tied(a.Vendor, a.Package)
@@ -338,6 +350,12 @@ func (p *pair) note(of, id string, r vulnrecord.Record, a vulnrecord.Affected, j
 		p.fixes = map[vulnrecord.Terms][]string{}
 	}
 	p.fixes[a.Terms] = appendNew(p.fixes[a.Terms], fixes...)
+	if a.Module == "" {
+		if p.unstreamed == nil {
+			p.unstreamed = map[vulnrecord.Terms][]string{}
+		}
+		p.unstreamed[a.Terms] = appendNew(p.unstreamed[a.Terms], fixes...)
+	}
 	if r.Rating != "" {
 		p.ratings = appendNew(p.ratings, r.Rating)
 	}
@@ -454,15 +472,17 @@ func ratingOf(r vulnrecord.Record) []string {
 	return []string{r.Rating}
 }
 
-// decidingFixes are p's fixed versions of the first terms fixStatuses names
-// that any record gives one under, those decide fixes a version at: a module
-// build is judged by them alone, since a fix published for another product,
-// as a support stream, says which product it is for, where several of one
-// terms do not say which module stream each is for.
-func (p *pair) decidingFixes() []string {
+// unstreamedFixes are p's fixed versions of the first terms fixStatuses
+// names that any record gives one under, those decide fixes a version at,
+// that its records give without stating a module stream: a module build is
+// judged by them alone, since a fix published for another product, as a
+// support stream, says which product it is for, and one a record states the
+// build's own stream of is that stream's, where several of one terms that
+// state none do not say which module stream each is for.
+func (p *pair) unstreamedFixes() []string {
 	for _, f := range fixStatuses {
-		if fixes := p.fixes[f.terms]; len(fixes) > 0 {
-			return fixes
+		if len(p.fixes[f.terms]) > 0 {
+			return p.unstreamed[f.terms]
 		}
 	}
 	return nil
@@ -485,7 +505,7 @@ func (m *Matcher) pair(key pairKey, combining vulnrecord.Combining) *pair {
 // affected. Otherwise one in a range of a record is affected, with the lowest
 // fixed version above it, or unfixed when no record gives one. A version that
 // cannot be ordered, and a module build whose records give more than one
-// fixed version, are not matched, with the reason. The host's system is listed
+// fixed version without stating its stream, are not matched, with the reason. The host's system is listed
 // ahead of the packages and is not counted as one. An application no record
 // was tied to is named as not mapped.
 func (m *Matcher) Result() View {
@@ -495,9 +515,9 @@ func (m *Matcher) Result() View {
 		switch {
 		case p.err != "":
 			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system, Reason: "the versions cannot be compared: " + p.err})
-		case isModuleBuild(key.version) && len(p.decidingFixes()) > 1:
+		case isModuleBuild(key.version) && len(p.unstreamedFixes()) > 1:
 			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system,
-				Reason: fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(p.decidingFixes()))})
+				Reason: fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(p.unstreamedFixes()))})
 		default:
 			found, ok, err := m.decide(key, p)
 			switch {

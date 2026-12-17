@@ -126,17 +126,25 @@ type (
 	// by their vendor and not packages, as NVD does: an installed
 	// application is such a product where what its host states of it
 	// confirms the vendor.
+	// Module and ReleaseHolds are what the source states of the installed
+	// package beyond its version, each empty where it states none: the
+	// module and stream the package is built for, as nodejs:20, and text the
+	// release of its version holds, what follows the version's last hyphen,
+	// as Oracle marks a build Ksplice updates in place. The entry says
+	// nothing of an installed package that is not so.
 	Affected struct {
-		Package   string
-		Vendor    string
-		Ecosystem string
-		Ranges    [][]Bound
-		Source    bool
-		Marked    string
-		MarkedBy  string
-		ByProduct bool
-		Terms     Terms
-		Needs     string
+		Package      string
+		Vendor       string
+		Ecosystem    string
+		Ranges       [][]Bound
+		Source       bool
+		Marked       string
+		MarkedBy     string
+		ByProduct    bool
+		Terms        Terms
+		Needs        string
+		Module       string
+		ReleaseHolds string
 	}
 
 	// Terms is what a fix published in an ecosystem takes, as its vendor
