@@ -257,7 +257,7 @@ func TestBlocksIndexIsHeldToTheData(t *testing.T) {
 		"a lead about something":  {whole(func(x *blocksIndex) { x.Frames[0].About = x.Frames[1].About }), "is not one", "states another block 0"},
 		"a block about nothing":   {whole(func(x *blocksIndex) { x.Frames[1].About = nil }), "does not say what block 1 is about", "states another block 1"},
 		"a block about a member":  {whole(func(x *blocksIndex) { x.Frames[1].About = json.RawMessage(`{"First":"a","Last":"a","More":1}`) }), `does not say what block 1 is about: json: unknown field "More"`, "states another block 1"},
-		"another lead":            {whole(func(x *blocksIndex) { x.Frames[0].Sum = x.Frames[1].Sum }), "the lead of the blocks is not what the index states", "states another block 0"},
+		"another lead":            {whole(func(x *blocksIndex) { x.Frames[0].Sum = x.Frames[1].Sum }), "the lead of the blocks: it does not match the checksum the index states", "states another block 0"},
 		"another block":           {whole(func(x *blocksIndex) { x.Frames[2].Sum = x.Frames[1].Sum }), "", "states another block 2"},
 		"an index of two lines":   {framed(lead, one, gzipOf(t, "{}\n{}\n")), "is not one", "not that of the blocks read"},
 		"an index of a member":    {framed(lead, one, gzipOf(t, `{"head":{},"frames":[],"more":1}`+"\n")), "is not one", "not that of the blocks read"},
@@ -268,11 +268,11 @@ func TestBlocksIndexIsHeldToTheData(t *testing.T) {
 		"cut short":               {whole(nil)[:len(whole(nil))-3], "", "not where the data says it is"},
 		"a frame of another kind": {bytes.Replace(whole(nil), append([]byte{frameBlock}, 0, 0, 0, 0, 0, 0, 0, byte(len(two))), append([]byte{'x'}, 0, 0, 0, 0, 0, 0, 0, byte(len(two))), 1), "", "neither a block nor the index"},
 		"no lead":                 {framed(one, two, indexOf(t, nil, one, two))[frameHead+len(one):], "", "does not open as data kept in blocks"},
-		"a lead of two lines":     {framed(gzipOf(t, "{}\n{}\n"), one, indexOf(t, nil, gzipOf(t, "{}\n{}\n"), one)), "the lead of the blocks is not what the index states", "the lead of the blocks is not one line"},
+		"a lead of two lines":     {framed(gzipOf(t, "{}\n{}\n"), one, indexOf(t, nil, gzipOf(t, "{}\n{}\n"), one)), "the lead of the blocks is not one line", "the lead of the blocks is not one line"},
 		"a frame of no size":      {append([]byte{frameLead, 0, 0, 0, 0, 0, 0, 0, 0}, whole(nil)...), "", "a frame states a size of 0 bytes"},
 		"a frame past its bound":  {append([]byte{frameLead, 0, 0, 0, 0, 0, 0, 0xff, 0xff}, whole(nil)...), "", "a frame states a size of 65535 bytes"},
 	} {
-		if _, _, _, err := walk(c.kept); err == nil || !strings.Contains(err.Error(), c.walks) {
+		if _, _, _, err := walk(c.kept); err == nil || !strings.Contains(err.Error(), c.walks) || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%s: walked with %v, want %q", name, err, c.walks)
 		}
 		if c.opened == "" {
@@ -329,7 +329,7 @@ func TestBlocksAreHeldToTheIndex(t *testing.T) {
 		if err != nil || !slices.Equal(keys, []string{"a", "b"}) {
 			t.Errorf("%s: the other blocks read as %q, %v", name, keys, err)
 		}
-		if _, _, _, err := walk(c.kept); err == nil || !strings.Contains(err.Error(), c.walks) {
+		if _, _, _, err := walk(c.kept); err == nil || !strings.Contains(err.Error(), c.walks) || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%s: walked with %v, want %q", name, err, c.walks)
 		}
 	}

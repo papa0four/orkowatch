@@ -223,8 +223,11 @@ func OpenBlocks[A any](data io.ReaderAt, at int64, tail []byte, expanded int64) 
 		return nil, errors.New("the index of the blocks does not cover the data ahead of it")
 	}
 	lead, err := b.member(frameHead, index.Frames[0])
-	if err != nil || len(lead) != 1 {
-		return nil, errors.Join(errors.New("the lead of the blocks is not what the index states"), err)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("the lead of the blocks: %w", err)
+	case len(lead) != 1:
+		return nil, errors.New("the lead of the blocks is not one line")
 	}
 	b.lead = lead[0]
 	return b, nil
@@ -295,14 +298,20 @@ type walked[T any] struct {
 // refused.
 func WalkBlocks[A, T any](data io.Reader, expanded int64, lead func(raw []byte) error, work func(about A, lines [][]byte) (T, error), each func(T) error) ([]byte, error) {
 	in := &frameReader{in: bufio.NewReader(data), expanded: expanded}
-	kind, member, err := in.next()
-	if err != nil || kind != frameLead {
-		return nil, errors.Join(errors.New("the data does not open as data kept in blocks"), err)
+	if kind, err := in.in.Peek(1); err != nil || kind[0] != frameLead {
+		return nil, errors.New("the data does not open as data kept in blocks")
+	}
+	_, member, err := in.next()
+	if err != nil {
+		return nil, fmt.Errorf("the lead of the blocks: %w", err)
 	}
 	read := []blockFrame{frameOf(member, nil)}
 	first, err := expandMember(member, expanded)
-	if err != nil || len(first) != 1 {
-		return nil, errors.Join(errors.New("the lead of the blocks is not one line"), err)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("the lead of the blocks: %w", err)
+	case len(first) != 1:
+		return nil, errors.New("the lead of the blocks is not one line")
 	}
 	if err := lead(first[0]); err != nil {
 		return nil, err
