@@ -237,7 +237,8 @@ vendor's lifecycle page (`vendor_page`) follows the phases when any date is an e
 a kernel image's source is the kernel's source the image
 states it was built using, its `Built-Using` field, which is the name the records use,
 not the signing package dpkg names as its source. It reads dpkg, rpm, apk, pacman, and snap
-on Linux, every one the host has, and pkg on FreeBSD. A snap is an entry for each revision
+on Linux, every one the host has, and pkg on FreeBSD. An rpm package built for a module
+stream states it (`module`, as `nodejs:20`), where the host's rpm records one. A snap is an entry for each revision
 snapd has installed, its manager `snap`, with its `revision`, the account that published
 it, and the `path` it is mounted at, and with `disabled` on a revision that is not the one
 in use: every revision stays mounted, its files there to be run. A snap also states what it

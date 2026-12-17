@@ -79,6 +79,65 @@ func TestParseRPM(t *testing.T) {
 	}
 }
 
+// TestParseRPMReadsModules holds that a package's module label, where rpm
+// was asked for it, gives the module and stream it was built for, as Oracle
+// Linux 8's rpm printed nodejs 20's on 2026-12-17, that a package of no
+// module has none, and that a label of another form or a field past it
+// fails the read.
+func TestParseRPMReadsModules(t *testing.T) {
+	const built = "1.module+el8.10.0+90878+0d41f8c0"
+	got, err := parseRPM("nodejs\t1\t20.20.2\t" + built + "\tx86_64\tnodejs-20.20.2-" + built + ".src.rpm\tnodejs:20:8100020260414073138:e155f54d\n" +
+		"python39\t(none)\t3.9.25\t2.module+el8.10.0+90700+1b1c3f1a\tx86_64\tpython39-3.9.25-2.module+el8.10.0+90700+1b1c3f1a.src.rpm\tpython39:3.9:8100020260301:d47b87a4\n" +
+		"bash\t(none)\t4.4.20\t6.el8_10\tx86_64\tbash-4.4.20-6.el8_10.src.rpm\t(none)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SoftwareEntry{
+		{Name: "nodejs", Version: "1:20.20.2-" + built, Manager: ManagerRPM, Architecture: "x86_64", Source: "nodejs", Module: "nodejs:20"},
+		{Name: "python39", Version: "3.9.25-2.module+el8.10.0+90700+1b1c3f1a", Manager: ManagerRPM, Architecture: "x86_64", Source: "python39", Module: "python39:3.9"},
+		{Name: "bash", Version: "4.4.20-6.el8_10", Manager: ManagerRPM, Architecture: "x86_64", Source: "bash"},
+	}
+	if !slices.EqualFunc(got, want, SoftwareEntry.Equal) {
+		t.Errorf("parseRPM() =\n  %+v\nwant\n  %+v", got, want)
+	}
+
+	const line = "bash\t(none)\t4.4.20\t6.el8_10\tx86_64\tbash-4.4.20-6.el8_10.src.rpm\t"
+	for name, label := range map[string]string{
+		"no version or context": "nodejs:20",
+		"no context":            "nodejs:20:8100020260414073138",
+		"a part too many":       "nodejs:20:8100020260414073138:e155f54d:x86_64",
+		"an empty stream":       "nodejs::8100020260414073138:e155f54d",
+		"an empty module":       ":20:8100020260414073138:e155f54d",
+		"empty":                 "",
+	} {
+		if _, err := parseRPM(line + label + "\n"); err == nil {
+			t.Errorf("a module label with %s was read", name)
+		}
+	}
+	if _, err := parseRPM(line + "(none)\t(none)\n"); err == nil {
+		t.Error("a line with a field past the module label was read as a package")
+	}
+}
+
+// TestRPMInventoryFormatAsksForKnownTags holds that the inventory asks rpm
+// for a package's module only where rpm lists that tag, since an rpm that
+// does not know it refuses the whole format, as Oracle Linux 7's rpm 4.11.3
+// did on 2026-12-17, and that a tag whose name only holds the module tag's
+// is not taken for it.
+func TestRPMInventoryFormatAsksForKnownTags(t *testing.T) {
+	const plain = "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n"
+	for name, c := range map[string]struct{ tags, want string }{
+		"the tag listed":      {"ARCH\nMODULARITYLABEL\nNAME\n", "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\t%{MODULARITYLABEL}\n"},
+		"the tag not listed":  {"ARCH\nNAME\nSOURCERPM\n", plain},
+		"a longer tag listed": {"ARCH\nMODULARITYLABELS\nXMODULARITYLABEL\n", plain},
+		"nothing listed":      {"", plain},
+	} {
+		if got := rpmInventoryFormat(c.tags); got != c.want {
+			t.Errorf("%s: the format is %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 func TestRPMSourceName(t *testing.T) {
 	for file, want := range map[string]string{
 		"gdbm-1.23-1.el9.src.rpm":                     "gdbm",

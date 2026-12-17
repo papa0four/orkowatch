@@ -32,10 +32,22 @@ const (
 	// database under another word, and is not software on the host.
 	dpkgInstalled = "installed"
 
-	// rpmFormat asks rpm for the tags rpm --querytags lists. A tag with no
-	// value prints as rpmNone.
-	rpmFormat = "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n"
-	rpmNone   = "(none)"
+	// rpmFormat asks rpm for rpmTags, tags every rpm knows, one line a
+	// package. rpmModuleFormat asks for rpmModuleTag after them, the module
+	// a package was built for, which rpm before 4.14 does not know: it
+	// refuses a format that names a tag it does not know, so the tag is
+	// asked for only where rpm --querytags lists it. A tag with no value
+	// prints as rpmNone.
+	rpmTags         = "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}"
+	rpmFormat       = rpmTags + "\n"
+	rpmModuleTag    = "MODULARITYLABEL"
+	rpmModuleFormat = rpmTags + "\t%{" + rpmModuleTag + "}\n"
+	rpmNone         = "(none)"
+
+	// rpmLabelParts are the parts of a module label, module, stream,
+	// version, and context, each set off by a colon, of which the first two
+	// name the stream.
+	rpmLabelParts = 4
 
 	// rpmPublicKey is the name rpm gives an imported signing key, which it
 	// keeps in the package database with no architecture and no source. It
@@ -145,6 +157,9 @@ const (
 	rpmArch
 	rpmSourceRPM
 	rpmFields
+
+	// rpmModule is the field that follows where the module tag is asked for.
+	rpmModule = rpmFields
 )
 
 // getPlatformSoftwareList reads every package manager the host has, since a
@@ -273,11 +288,16 @@ func parseSnaps(paths, listed string) ([]SoftwareEntry, error) {
 	return entries, nil
 }
 
-// readRPM asks rpm for every package in its database.
+// readRPM asks rpm for every package in its database, with the module each
+// was built for where rpm knows that tag.
 func readRPM(ctx context.Context) ([]SoftwareEntry, bool, error) {
-	output, present, err := ask(ctx, "rpm", "-qa", "--queryformat", rpmFormat)
+	tags, present, err := ask(ctx, "rpm", "--querytags")
 	if err != nil || !present {
 		return nil, present, err
+	}
+	output, _, err := ask(ctx, "rpm", "-qa", "--queryformat", rpmInventoryFormat(string(tags)))
+	if err != nil {
+		return nil, true, err
 	}
 	entries, err := parseRPM(string(output))
 	if err != nil {
@@ -649,9 +669,35 @@ func parseDpkg(output string) ([]SoftwareEntry, error) {
 	return entries, nil
 }
 
-// parseRPM reads rpm's answer. The version is written the way rpm writes a
-// package's, the epoch and a colon ahead of the version when there is one and
-// the release after a hyphen, which is the form a fixed version is given in.
+// rpmInventoryFormat is the format the inventory asks rpm for, given tags,
+// what rpm --querytags printed: rpmModuleFormat where tags lists the module
+// tag, and rpmFormat otherwise.
+func rpmInventoryFormat(tags string) string {
+	if slices.Contains(strings.Fields(tags), rpmModuleTag) {
+		return rpmModuleFormat
+	}
+	return rpmFormat
+}
+
+// rpmModuleOf is the module and stream label names, as module:stream, from
+// a label of module:stream:version:context, and nothing for a package built
+// for no module.
+func rpmModuleOf(label string) (string, error) {
+	if label == rpmNone {
+		return "", nil
+	}
+	parts := strings.Split(label, ":")
+	if len(parts) != rpmLabelParts || slices.Contains(parts, "") {
+		return "", fmt.Errorf("rpm: unexpected module label %q", label)
+	}
+	return parts[0] + ":" + parts[1], nil
+}
+
+// parseRPM reads rpm's answer, each line the fields of rpmFormat, with a
+// package's module label after them where it was asked for. The version is
+// written the way rpm writes a package's, the epoch and a colon ahead of the
+// version when there is one and the release after a hyphen, which is the
+// form a fixed version is given in.
 // The source is the name in the source package's file name; its version is
 // not kept, since the file name does not carry the epoch.
 func parseRPM(output string) ([]SoftwareEntry, error) {
@@ -661,7 +707,7 @@ func parseRPM(output string) ([]SoftwareEntry, error) {
 			continue
 		}
 		fields := strings.Split(line, fieldSeparator)
-		if len(fields) != rpmFields || fields[rpmName] == "" {
+		if (len(fields) != rpmFields && len(fields) != rpmModule+1) || fields[rpmName] == "" {
 			return nil, fmt.Errorf("rpm: unexpected line %q", line)
 		}
 		if fields[rpmName] == rpmPublicKey {
@@ -680,6 +726,13 @@ func parseRPM(output string) ([]SoftwareEntry, error) {
 		}
 		if arch := fields[rpmArch]; arch != rpmNone {
 			entry.Architecture = arch
+		}
+		if len(fields) > rpmModule {
+			module, err := rpmModuleOf(fields[rpmModule])
+			if err != nil {
+				return nil, err
+			}
+			entry.Module = module
 		}
 		entries = append(entries, entry)
 	}
