@@ -129,7 +129,14 @@ Microsoft states of each, or, when the
 guide's address is gone, the CVEs the National Vulnerability Database lists
 of it, which name no fix of the kernel, and, in a container whose host's
 kernel Ubuntu built, Ubuntu's records of that kernel's one source package
-(osv-ubuntu-kernel), kept from the file Ubuntu's own are; on Debian 9, 10, and 11, past Debian's LTS,
+(osv-ubuntu-kernel), kept from the file Ubuntu's own are, and, where its
+snaps list packages of an Ubuntu release, Ubuntu's records of each such
+release (osv-ubuntu-snaps), kept from that file too, and the Contents index of
+each such release for the host's architecture, from Ubuntu's archive
+(ubuntu-contents), 33 to 57 MB a release, of which owatch keeps each file
+outside usr/include, usr/share, and usr/src with the packages that install
+it, which names the package inside a snap that installs a file; on
+Debian 9, 10, and 11, past Debian's LTS,
 Freexian's Extended LTS security tracker (freexian-elts), 147 MB, which one
 asks about first, read with Debian's last source indexes of the release and
 its security suite, of which owatch keeps the release's issues alone; on Fedora the updateinfo of the host's release

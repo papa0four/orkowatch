@@ -32,7 +32,11 @@ pkg audit reads. The packages alone are judged. A package that installs a
 kernel is the system's: owatch osinfo and owatch all list and judge it, as they
 do the Windows build, and it is no package of this list. On FreeBSD, a package
 of the base system, installed as packages, is the system's as well, which owatch
-osinfo and owatch all list, and is no package of this list. On Windows and macOS
+osinfo and owatch all list, and is no package of this list. A snap is judged
+through the distribution packages it records inside it, those of an Ubuntu
+release on any Linux host, as a match of their own listed after the host's. A
+fix of one is stated as fixed upstream, since the snap's publisher ships it
+and the host's updates do not. On Windows and macOS
 the entries are applications, matched against the National Vulnerability
 Database's CVEs of applications (nvd-applications): each is tied to a vendor and
 product of the records by its name and by what on the host states its vendor,

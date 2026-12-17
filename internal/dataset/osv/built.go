@@ -166,16 +166,12 @@ func imageFlavours(specific json.RawMessage) ([]string, error) {
 	if !bytes.Contains(specific, imageNamed) {
 		return nil, nil
 	}
-	var part struct {
-		Binaries []struct {
-			Name string `json:"binary_name"`
-		} `json:"binaries"`
-	}
-	if err := json.Unmarshal(specific, &part); err != nil {
-		return nil, fmt.Errorf("its binary packages are not listed by name: %w", err)
+	listings, err := listingsOf(specific)
+	if err != nil {
+		return nil, err
 	}
 	var flavours []string
-	for _, b := range part.Binaries {
+	for _, b := range listings {
 		if m := kernelImage.FindStringSubmatch(b.Name); m != nil {
 			flavours = append(flavours, m[1])
 		}

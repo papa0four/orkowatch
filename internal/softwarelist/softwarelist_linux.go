@@ -77,6 +77,13 @@ const (
 	notOwned      = 1
 	dpkgDiversion = "diversion by "
 
+	// dpkgAsked bounds what one dpkg-query -S is asked: half the 32 pages
+	// of 4 KiB that execve(2) says a command's arguments and environment
+	// always have, each argument counted with the byte that ends it and the
+	// pointer to it.
+	dpkgAsked   = 64 << 10
+	argOverhead = 1 + 8
+
 	// usrDir is the directory /bin, /sbin, and /lib are links into on a
 	// host that has merged them.
 	usrDir = "/usr"
@@ -88,9 +95,38 @@ const (
 	dpkgBuiltUsing = "-f=${Built-Using}"
 
 	fieldSeparator = "\t"
+
+	// snapdSocket is where snapd answers the snap program, which a host
+	// whose snapd does not run does not have: such a host has no snap
+	// mounted. snapMount begins the line of snap debug paths that states
+	// where snapd mounts its snaps, a directory of each snap's name holding
+	// one of each revision.
+	snapdSocket = "/run/snapd.socket"
+	snapMount   = "SNAPD_MOUNT="
+
+	// snapHeader is the first line of snap list, which names its columns,
+	// and snapDisabled the one of a revision's notes, which are apart by
+	// commas, that says it is not in use; a note of more than a word comes
+	// after it. snapNone is what
+	// a column with nothing to state holds, and snapBadge what snap ends
+	// the name of a verified or a starred publisher with.
+	snapHeader   = "Name Version Rev Tracking Publisher Notes"
+	snapDisabled = "disabled"
+	snapNone     = "-"
+	snapBadge    = "*"
 )
 
 // The fields of one line of each manager's answer.
+const (
+	snapName = iota
+	snapVersion
+	snapRevision
+	snapTracking
+	snapPublisher
+	snapNotes
+	snapFields
+)
+
 const (
 	dpkgName = iota
 	dpkgVersion
@@ -116,7 +152,7 @@ const (
 // manager that is there and cannot be read fails the inventory, because a
 // list missing a manager's packages would read as a host without them.
 func getPlatformSoftwareList(ctx context.Context) ([]SoftwareEntry, error) {
-	readers := []func(context.Context) ([]SoftwareEntry, bool, error){readDpkg, readRPM, readAPK, readPacman}
+	readers := []func(context.Context) ([]SoftwareEntry, bool, error){readDpkg, readRPM, readAPK, readPacman, carryingSnaps}
 
 	var entries []SoftwareEntry
 	var found bool
@@ -129,16 +165,21 @@ func getPlatformSoftwareList(ctx context.Context) ([]SoftwareEntry, error) {
 		entries = append(entries, list...)
 	}
 	if !found {
-		return nil, errors.New("no supported package manager found: dpkg, rpm, apk and pacman are read")
+		return nil, errors.New("no supported package manager found: dpkg, rpm, apk, pacman, and snap are read")
 	}
 
-	// rpm lists packages in no order of its own, and a report must not
-	// change from run to run.
-	slices.SortFunc(entries, func(a, b SoftwareEntry) int {
-		return cmp.Or(strings.Compare(a.Manager, b.Manager), strings.Compare(a.Name, b.Name),
-			strings.Compare(a.Architecture, b.Architecture), strings.Compare(a.Version, b.Version))
-	})
+	slices.SortFunc(entries, listed)
 	return entries, nil
+}
+
+// listed is the order a list holds its entries in. rpm lists packages in no
+// order of its own, and a report must not change from run to run, so no two
+// entries a host can hold are left in no order: two revisions of a snap can
+// be of one version.
+func listed(a, b SoftwareEntry) int {
+	return cmp.Or(strings.Compare(a.Manager, b.Manager), strings.Compare(a.Name, b.Name),
+		strings.Compare(a.Architecture, b.Architecture), strings.Compare(a.Version, b.Version),
+		strings.Compare(a.Revision, b.Revision))
 }
 
 // readDpkg asks dpkg-query for every package it knows.
@@ -155,6 +196,81 @@ func readDpkg(ctx context.Context) ([]SoftwareEntry, bool, error) {
 		return nil, true, err
 	}
 	return entries, true, kernelSources(ctx, entries, dpkgBuiltUsingOf)
+}
+
+// readSnaps asks snap for every revision of every snap snapd has installed.
+func readSnaps(ctx context.Context) ([]SoftwareEntry, bool, error) {
+	return snapsAt(ctx, snapdSocket)
+}
+
+// snapsAt is readSnaps of a snapd that answers at socket. snap is asked with
+// no words or marks of a terminal's, and with no environment it answers in
+// English.
+func snapsAt(ctx context.Context, socket string) ([]SoftwareEntry, bool, error) {
+	if _, err := os.Stat(socket); errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	paths, present, err := ask(ctx, "snap", "debug", "paths")
+	if err != nil || !present {
+		return nil, present, err
+	}
+	listed, _, err := ask(ctx, "snap", "list", "--all", "--unicode=never", "--color=never")
+	if err != nil {
+		return nil, true, err
+	}
+	entries, err := parseSnaps(string(paths), string(listed))
+	return entries, true, err
+}
+
+// parseSnaps reads snap list's answer, a line of columns for each revision,
+// as entries mounted where paths, snap debug paths' answer, states, in the
+// directory of the snap's name and then of its revision. A host with no
+// snaps is answered with nothing. A mount that is no absolute path, as the placeholder snap states
+// when it could not tell, a first line that does not name the columns read,
+// and a name or revision that is not one directory's name are refused: what
+// was read would not be the snap's.
+func parseSnaps(paths, listed string) ([]SoftwareEntry, error) {
+	var mount string
+	for _, line := range strings.Split(paths, "\n") {
+		if at, ok := strings.CutPrefix(line, snapMount); ok {
+			mount = at
+		}
+	}
+	if !filepath.IsAbs(mount) {
+		return nil, fmt.Errorf("snap: it mounts its snaps at %q, which is no absolute path", mount)
+	}
+	var entries []SoftwareEntry
+	for i, line := range strings.Split(strings.TrimSuffix(listed, "\n"), "\n") {
+		fields := strings.Fields(line)
+		switch {
+		case i == 0 && line == "":
+			return nil, nil
+		case i == 0 && strings.Join(fields, " ") != snapHeader:
+			return nil, fmt.Errorf("snap: its list begins %q, not with the columns %s", line, snapHeader)
+		case i == 0:
+			continue
+		case len(fields) < snapFields:
+			return nil, fmt.Errorf("snap: unexpected line %q", line)
+		}
+		for _, part := range []string{fields[snapName], fields[snapRevision]} {
+			if part == "." || part == ".." || filepath.Base(part) != part {
+				return nil, fmt.Errorf("snap: revision %q of %q is not named as a directory is", fields[snapRevision], fields[snapName])
+			}
+		}
+		stated := func(field string) string {
+			if field == snapNone {
+				return ""
+			}
+			return field
+		}
+		entries = append(entries, SoftwareEntry{
+			Name: fields[snapName], Version: stated(fields[snapVersion]), Manager: ManagerSnap, Revision: fields[snapRevision],
+			Disabled:  slices.Contains(strings.Split(fields[snapNotes], ","), snapDisabled),
+			Publisher: strings.TrimRight(stated(fields[snapPublisher]), snapBadge),
+			Path:      filepath.Join(mount, fields[snapName], fields[snapRevision]),
+		})
+	}
+	return entries, nil
 }
 
 // readRPM asks rpm for every package in its database.
@@ -223,9 +339,14 @@ func isOwner(owner, e SoftwareEntry) bool {
 var dpkgLiteral = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)
 
 // platformOwners asks every package manager the host has which packages
-// install each of files.
+// install each of files. A file under a snap's mount is that revision's,
+// which no other manager knows, so the others are not asked about it.
 func platformOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
-	owners := make(map[string][]SoftwareEntry)
+	snaps, _, err := readSnaps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owners, files := snapOwners(snaps, files)
 	for _, manager := range []func(context.Context, []string) (map[string][]SoftwareEntry, error){dpkgOwners, rpmOwners, apkOwners, pacmanOwners} {
 		found, err := manager(ctx, files)
 		if err != nil {
@@ -236,6 +357,23 @@ func platformOwners(ctx context.Context, files []string) (map[string][]SoftwareE
 		}
 	}
 	return owners, nil
+}
+
+// snapOwners is, for each of files that lies under the mount of one of
+// snaps, that revision, and the files that lie under none.
+func snapOwners(snaps []SoftwareEntry, files []string) (owners map[string][]SoftwareEntry, rest []string) {
+	owners = make(map[string][]SoftwareEntry)
+	for _, file := range files {
+		at := slices.IndexFunc(snaps, func(snap SoftwareEntry) bool {
+			return strings.HasPrefix(file, snap.Path+string(filepath.Separator))
+		})
+		if at < 0 {
+			rest = append(rest, file)
+			continue
+		}
+		owners[file] = []SoftwareEntry{snaps[at]}
+	}
+	return owners, rest
 }
 
 // owned asks a manager's program which packages install the files args
@@ -260,12 +398,13 @@ func owned(ctx context.Context, program string, args ...string) (printed string,
 	return printed, false, nil
 }
 
-// dpkgOwners asks dpkg-query, once, which packages install each of files.
-// Each line it prints names the path it answers, so a file with no owner
-// among those asked leaves the others their answers. A file is asked for by
-// its unmerged path too, and that path's owners are its own.
+// dpkgOwners asks dpkg-query which packages install each of files, as many
+// at a time as one command holds. Each line it prints names the path it
+// answers, so a file with no owner among those asked leaves the others their
+// answers. A file is asked for by its unmerged path too, and that path's
+// owners are its own.
 func dpkgOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
-	args := []string{"-S"}
+	var args []string
 	aliases := make(map[string]string)
 	for _, file := range files {
 		args = append(args, dpkgLiteral.Replace(file))
@@ -274,9 +413,13 @@ func dpkgOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry
 			args = append(args, dpkgLiteral.Replace(alias))
 		}
 	}
-	printed, _, err := owned(ctx, "dpkg-query", args...)
-	if err != nil {
-		return nil, err
+	var printed string
+	for _, asked := range batches(args, dpkgAsked) {
+		answer, _, err := owned(ctx, "dpkg-query", append([]string{"-S"}, asked...)...)
+		if err != nil {
+			return nil, err
+		}
+		printed += answer
 	}
 	owners := make(map[string][]SoftwareEntry)
 	for _, file := range files {
@@ -289,6 +432,25 @@ func dpkgOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry
 		}
 	}
 	return owners, nil
+}
+
+// batches is args in order, in runs that each cost no more than limit; an
+// argument that alone costs more is a run of its own.
+func batches(args []string, limit int) [][]string {
+	var runs [][]string
+	start, cost := 0, 0
+	for i, arg := range args {
+		c := len(arg) + argOverhead
+		if i > start && cost+c > limit {
+			runs = append(runs, args[start:i])
+			start, cost = i, 0
+		}
+		cost += c
+	}
+	if start < len(args) {
+		runs = append(runs, args[start:])
+	}
+	return runs
 }
 
 // unmerged is file as dpkg records it when its package installed it before

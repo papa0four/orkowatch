@@ -118,6 +118,23 @@ type View struct {
 	Packages   []PackageMatches `json:"packages" yaml:"packages"`
 	NotMatched []NotMatched     `json:"not_matched,omitempty" yaml:"not_matched,omitempty"`
 
+	// Snaps is each installed revision of a snap with what was judged of
+	// the packages inside it, or why nothing was, and Carried the match of
+	// those packages, one for each release they are of. Neither is counted
+	// in Counts or listed in Packages, which are the host's own, and both
+	// are stated of a host whose own match was not made.
+	Snaps   []SnapJudged   `json:"snaps,omitempty" yaml:"snaps,omitempty"`
+	Carried []CarriedMatch `json:"snap_packages,omitempty" yaml:"snap_packages,omitempty"`
+
+	// SnapFiles is each file inside a snap that an audit condition rests on,
+	// with the package inside the snap that installs it or why that is not
+	// known, and SnapFileData the file lists they were named from, or why
+	// those were not read; it is nil where no condition rests on such a
+	// file. Neither is serialized: each condition states its own package,
+	// and the audit associated with the match states the data.
+	SnapFiles    []SnapFile   `json:"-" yaml:"-"`
+	SnapFileData *dataset.Use `json:"-" yaml:"-"`
+
 	// Installed is how many packages, as the records name them, were
 	// matched, NotCovered how many of those no record names, and OfSystem
 	// how many applications inventoried are the system's own, which is
@@ -217,8 +234,9 @@ type Counts struct {
 // was compared by, and Stated its entry's own where that is another, as the
 // version an application's name states is compared where its entry's is of
 // another numbering. Order is the version order it was compared in where
-// that is not the match's, and Tied each vendor and product of the records
-// it is, with what confirmed the vendor.
+// that is not the match's, Tied each vendor and product of the records
+// it is, with what confirmed the vendor, and CarriedBy each revision of a
+// snap that carries it, for a package inside snaps.
 type PackageMatches struct {
 	Package         string          `json:"package" yaml:"package"`
 	Installed       string          `json:"installed" yaml:"installed"`
@@ -227,6 +245,7 @@ type PackageMatches struct {
 	System          bool            `json:"system,omitempty" yaml:"system,omitempty"`
 	Binaries        []string        `json:"binaries,omitempty" yaml:"binaries,omitempty"`
 	Tied            []Tie           `json:"tied,omitempty" yaml:"tied,omitempty"`
+	CarriedBy       []Carrier       `json:"carried_by,omitempty" yaml:"carried_by,omitempty"`
 	Vulnerabilities []Vulnerability `json:"vulnerabilities" yaml:"vulnerabilities"`
 }
 
@@ -642,8 +661,10 @@ func (found Vulnerability) FixText() string {
 // and otherwise the products the fix is published for, after "a subscription
 // to" for one a subscription gives, with any product publishing it whose
 // terms are not stated named apart, so it is never read as a subscription.
+// A fix published upstream names the products that publish it, where its
+// records name any, which is where upstream is.
 func needText(found Vulnerability) string {
-	var words, subscribed, unstated []string
+	var words, subscribed, unstated, upstream []string
 	for _, a := range found.Advisories {
 		for _, p := range a.Products {
 			if !slices.Contains(p.Fixed, found.Fixed) {
@@ -654,7 +675,9 @@ func needText(found Vulnerability) string {
 				subscribed = appendNew(subscribed, p.Product)
 			case needsUnstated:
 				unstated = appendNew(unstated, p.Product)
-			case needsUpstream, needsNotReleased:
+			case needsUpstream:
+				upstream = appendNew(upstream, p.Product)
+			case needsNotReleased:
 			default:
 				words = appendNew(words, p.Needs)
 			}
@@ -665,6 +688,8 @@ func needText(found Vulnerability) string {
 		return strings.Join(words, "; ")
 	case found.Status == StatusFixUnstated:
 		return strings.Join(unstated, ", ")
+	case found.Status == StatusFixUpstream && len(upstream) > 0:
+		return "fixed in " + strings.Join(upstream, ", ")
 	case found.Status == StatusFixUpstream, found.Status == StatusFixNotReleased:
 		return ""
 	}
@@ -806,13 +831,15 @@ func (v *View) arrange() {
 
 // NotMatched is a vulnerability of an installed package that could not be
 // judged, and why. System is set for a unit of the host's system, such as
-// Windows at its build, which is not an installed package.
+// Windows at its build, which is not an installed package, and CarriedBy
+// each revision of a snap that carries the package, for one inside snaps.
 type NotMatched struct {
-	ID        string `json:"id" yaml:"id"`
-	Package   string `json:"package" yaml:"package"`
-	Installed string `json:"installed" yaml:"installed"`
-	System    bool   `json:"system,omitempty" yaml:"system,omitempty"`
-	Reason    string `json:"reason" yaml:"reason"`
+	ID        string    `json:"id" yaml:"id"`
+	Package   string    `json:"package" yaml:"package"`
+	Installed string    `json:"installed" yaml:"installed"`
+	System    bool      `json:"system,omitempty" yaml:"system,omitempty"`
+	CarriedBy []Carrier `json:"carried_by,omitempty" yaml:"carried_by,omitempty"`
+	Reason    string    `json:"reason" yaml:"reason"`
 }
 
 // count fills the counts from what the view holds. The vulnerability totals
@@ -918,14 +945,31 @@ func (p PackageMatches) Tally() Tally {
 // unfixed, a count for each package. Both lists are in the order every view
 // lists vulnerabilities.
 // Every match is in the JSON and YAML reports and the results browser; the
-// counted are counted here, since a release can carry thousands. This is the
-// one text renderer of a match.
+// counted are counted here, since a release can carry thousands. After the
+// host's match, or the reason none was made, come the host's snaps, each
+// with what was judged of the packages inside it or why nothing was, and the
+// match of those packages for each release they are of, written as the
+// host's is, each line that counts a package's vulnerabilities ending with
+// the snaps that carry it. This is the one text renderer of a match.
 func WriteText(w io.Writer, v View) error {
 	ew := render.NewErrWriter(w)
 	if v.NotDone != "" {
 		ew.Printf("%s\n", render.HostText("Matching was not done: "+v.NotDone))
-		return ew.Err()
+	} else {
+		writeMatch(ew, v, true)
 	}
+	writeCarried(ew, v)
+	if v.NotDone == "" || len(v.Carried) > 0 {
+		ew.Printf("\nEvery match, the unfixed included, is in the JSON and YAML reports and the results browser.\n")
+	}
+	return ew.Err()
+}
+
+// writeMatch writes a match that was made, the host's own or that of the
+// packages inside its snaps of one release, as WriteText states. The scores
+// file and the datasets of detail are stated where data is set, so a report
+// of several matches marked from the same data states each once.
+func writeMatch(ew *render.ErrWriter, v View, data bool) {
 	ew.Printf("%s\n", render.HostText("Matched against "+v.About()))
 	for _, line := range alsoLines(v.Also) {
 		ew.Printf("%s\n", render.HostText(line))
@@ -945,8 +989,10 @@ func WriteText(w io.Writer, v View) error {
 	writeMatchedAs(ew, v)
 	writeMarked(ew, v)
 
-	writePredicted(ew, v)
-	writeDetailed(ew, v)
+	if data {
+		writePredicted(ew, v)
+		writeDetailed(ew, v)
+	}
 	lists := v.inLists()
 	writeKnownExploited(ew, lists)
 	writeStatedExploited(ew, lists)
@@ -962,11 +1008,9 @@ func WriteText(w io.Writer, v View) error {
 	if len(v.NotMatched) > 0 {
 		ew.Printf("\nNot matched:\n")
 		for _, n := range v.NotMatched {
-			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s: %s", n.ID, n.Package, n.Installed, n.Reason)))
+			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s: %s", n.ID, n.Package, n.Installed, n.Reason)+inSnaps(n.CarriedBy)))
 		}
 	}
-	ew.Printf("\nEvery match, the unfixed included, is in the JSON and YAML reports and the results browser.\n")
-	return ew.Err()
 }
 
 // writeMatchedAs writes how each application of v found affected was
@@ -1049,7 +1093,7 @@ func writeByNeed(ew *render.ErrWriter, v View, status, title string, count int) 
 			if need != "" {
 				line += ", " + need
 			}
-			ew.Printf("  %s\n", render.HostText(line))
+			ew.Printf("  %s\n", render.HostText(line+inSnaps(pkg.CarriedBy)))
 		}
 	}
 }
@@ -1159,6 +1203,9 @@ func (v View) inLists() View {
 // was not read, e is an application that is the system's own, or no record's
 // vendor and product was tied to it.
 func (v View) Unmatched(e softwarelist.SoftwareEntry) string {
+	if s, ok := v.SnapOf(e); ok && s.NotJudged != "" {
+		return "not judged: " + s.NotJudged
+	}
 	for _, n := range v.NotJudged {
 		if n.Order == e.Manager {
 			return "not judged: " + n.Reason
@@ -1336,22 +1383,36 @@ func unitsOf(v View, status string) string {
 	return v.units(packages)
 }
 
-// Listed is one vulnerability of an affected package.
+// Listed is one vulnerability of an affected package. Release is the release
+// the package is of when it is one inside the host's snaps, and empty for
+// one of the host's own match.
 type Listed struct {
 	Package       PackageMatches
 	Vulnerability Vulnerability
+	Release       string
 }
 
 // InOrder is every vulnerability of v's affected packages across packages,
 // in the order a package lists its own; one named in several packages keeps
 // the order of its packages.
 func (v View) InOrder() []Listed {
+	return inOrder(v.listed(""))
+}
+
+// listed is every vulnerability of v's affected packages, as of release.
+func (v View) listed(release string) []Listed {
 	var all []Listed
 	for _, pkg := range v.Packages {
 		for _, found := range pkg.Vulnerabilities {
-			all = append(all, Listed{pkg, found})
+			all = append(all, Listed{pkg, found, release})
 		}
 	}
+	return all
+}
+
+// inOrder is all in the order every view lists vulnerabilities, those that
+// order alike left as they were given.
+func inOrder(all []Listed) []Listed {
 	slices.SortStableFunc(all, func(a, b Listed) int { return vulnerabilityOrder(a.Vulnerability, b.Vulnerability) })
 	return all
 }
@@ -1473,7 +1534,7 @@ func writeUnfixed(ew *render.ErrWriter, v View) {
 		if len(marked) > 0 {
 			line += ", of them " + strings.Join(marked, ", ")
 		}
-		ew.Printf("  %s\n", render.HostText(line))
+		ew.Printf("  %s\n", render.HostText(line+inSnaps(pkg.CarriedBy)))
 	}
 }
 
@@ -1481,7 +1542,7 @@ func writeUnfixed(ew *render.ErrWriter, v View) {
 func listedOf(pkg PackageMatches) []Listed {
 	listed := make([]Listed, 0, len(pkg.Vulnerabilities))
 	for _, found := range pkg.Vulnerabilities {
-		listed = append(listed, Listed{pkg, found})
+		listed = append(listed, Listed{Package: pkg, Vulnerability: found})
 	}
 	return listed
 }

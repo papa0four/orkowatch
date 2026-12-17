@@ -19,6 +19,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/apple"
+	"github.com/papa0four/orkowatch/internal/dataset/contents"
 	"github.com/papa0four/orkowatch/internal/dataset/cvelist"
 	"github.com/papa0four/orkowatch/internal/dataset/elts"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
@@ -54,6 +55,46 @@ type Source interface {
 	Systems(host *osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []vulnmatch.System)
 }
 
+// SnapSource is a dataset whose records judge the packages inside a host's
+// snaps: whether it judges those of a release on host, the manager whose
+// packages it names and how its records combine, and its records of the
+// binary packages wanted of each release, each given with the release it is
+// of, with the releases its data holds, read in part from data a store gave
+// whole with the place of its index and the index.
+type SnapSource interface {
+	dataset.Dataset
+	Manager() string
+	Combining() vulnrecord.Combining
+	Carries(host *osfingerprint.OSInfo, of softwarelist.Release) bool
+	CarriedRecords(data io.ReaderAt, at int64, index []byte, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string,
+		each func(softwarelist.Release, vulnrecord.Record) error) (dataset.Facts, []softwarelist.Release, error)
+}
+
+// SnapSources lists the datasets the packages inside snaps are matched
+// against: Ubuntu's records of each release a host's snaps name. Each is a
+// SnapSource, so one that does not give what that matching reads does not
+// build.
+func SnapSources() []SnapSource { return []SnapSource{osv.Snaps{}} }
+
+// SnapFiles is a dataset that names the packages of a release that install
+// a file, by which the package inside a snap that installs one is known:
+// whether it lists the files of a release for host, why it holds no file at
+// a path, where it holds none there, and the packages that install each of
+// the paths wanted of each release, with the releases its data holds, read
+// in part from data a store gave whole with the place of its index and the
+// index.
+type SnapFiles interface {
+	dataset.Dataset
+	Lists(host *osfingerprint.OSInfo, of softwarelist.Release) bool
+	NotKept(path string) string
+	Files(data io.ReaderAt, at int64, index []byte, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error)
+}
+
+// SnapFileSource is the dataset the files inside snaps are named from, the
+// file lists of Ubuntu's archive. It is a SnapFiles, so one that does not
+// give what that naming reads does not build.
+func SnapFileSource() SnapFiles { return contents.Ubuntu{} }
+
 // Opener opens the store a process reads, made ready to read for host at now,
 // with known the datasets it may install from the operator's store.
 type Opener func(ctx context.Context, known []dataset.Dataset, host *osfingerprint.OSInfo, now time.Time) (store.Store, store.Adoption, error)
@@ -84,15 +125,15 @@ type Run struct {
 
 // Known lists the datasets this version of owatch knows: the CVE list, the
 // catalog, the scores, the record of the releases of the host's product, its vendor's own
-// record of them, Red Hat's statements of mitigations, and those installed packages are matched against. A source is added
+// record of them, Red Hat's statements of mitigations, the file lists of
+// Ubuntu's archive, and those installed packages are matched against. A source is added
 // here, or to Matched, as a type that satisfies dataset.Dataset; the commands
 // and the store read every source through that interface and name none. They
-// are listed in name order, which is the order status shows them in. The two
-// that detail what was matched keep less than they fetch, and are listed as
-// keepers, so one whose Keep is not what dataset.Keeper states does not
-// build.
+// are listed in name order, which is the order status shows them in. Those
+// that keep less than they fetch are listed as keepers, so one whose Keep
+// is not what dataset.Keeper states does not build.
 func Known() []dataset.Dataset {
-	known := append(keepers(cvelist.List{}, redhat.Statements{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
+	known := append(keepers(cvelist.List{}, osv.Snaps{}, redhat.Statements{}, contents.Ubuntu{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
 	known = append(known, Datasets(Matched())...)
 	slices.SortFunc(known, func(a, b dataset.Dataset) int { return strings.Compare(a.ID(), b.ID()) })
 	return known
@@ -259,26 +300,45 @@ func operatorOf(a store.Adoption) *dataset.Operator {
 // consume refuses are each a reason with what to run, never an error of the
 // module reading it.
 func (r *Run) Read(ctx context.Context, d dataset.Dataset, host *osfingerprint.OSInfo, consume func(io.Reader) (dataset.Facts, error)) dataset.Use {
+	var facts dataset.Facts
+	return r.used(ctx, d, host, &facts, func() (dataset.Manifest, error) {
+		return r.store.Read(d, r.now, func(data io.Reader) (err error) {
+			facts, err = consume(data)
+			return err
+		})
+	})
+}
+
+// ReadPart is Read for a dataset kept in blocks, of which consume reads
+// some: it is given the data, the place of its index, and the index, as the
+// store's ReadPart gives them.
+func (r *Run) ReadPart(ctx context.Context, d dataset.Dataset, host *osfingerprint.OSInfo, consume func(data io.ReaderAt, at int64, index []byte) (dataset.Facts, error)) dataset.Use {
+	var facts dataset.Facts
+	return r.used(ctx, d, host, &facts, func() (dataset.Manifest, error) {
+		return r.store.ReadPart(d, r.now, func(data io.ReaderAt, at int64, index []byte) (err error) {
+			facts, err = consume(data, at, index)
+			return err
+		})
+	})
+}
+
+// used is what read read of d for host, which gives the manifest of the
+// data and sets facts, or why nothing was read, as Read states it.
+func (r *Run) used(ctx context.Context, d dataset.Dataset, host *osfingerprint.OSInfo, facts *dataset.Facts, read func() (dataset.Manifest, error)) dataset.Use {
 	notDone := func(reason string) dataset.Use {
 		return dataset.Use{Provenance: dataset.Provenance{ID: d.ID()}, NotDone: reason}
 	}
 	if _, err := r.Open(ctx, host); err != nil {
 		return notDone("the dataset store could not be read: " + err.Error())
 	}
-
-	var facts dataset.Facts
-	manifest, err := r.store.Read(d, r.now, func(data io.Reader) error {
-		var readErr error
-		facts, readErr = consume(data)
-		return readErr
-	})
+	manifest, err := read()
 	switch {
 	case errors.Is(err, store.ErrNotHeld):
 		return notDone(fmt.Sprintf("%s is not held; fetch it with owatch data refresh, or install it with owatch data import", d.ID()))
 	case err != nil:
 		return notDone(fmt.Sprintf("%s cannot be used: %s; fetch it again with owatch data refresh", d.ID(), strings.TrimSpace(err.Error())))
 	}
-	return dataset.Use{Provenance: dataset.ProvenanceOf(d.ID(), manifest, facts, r.now)}
+	return dataset.Use{Provenance: dataset.ProvenanceOf(d.ID(), manifest, *facts, r.now)}
 }
 
 // Exploited is CISA's catalog of known-exploited vulnerabilities as the run

@@ -31,9 +31,9 @@ type liveRun struct {
 
 // liveRefreshFor is the refresh the browser of result offers, or nil when
 // what result's modules collected was matched against no dataset, as on a
-// host no dataset covers or a run that collected neither a system nor an
-// inventory. run is the run's own data, which says what an elevated run is to
-// do instead.
+// host no dataset covers whose snaps none judges, or a run that collected
+// neither a system nor an inventory. run is the run's own data, which says
+// what an elevated run is to do instead.
 func liveRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
 	if offered, _ := newLiveRefresh(data, m, run, result, title, minSeverity, out); offered != nil {
 		return offered
@@ -43,9 +43,6 @@ func liveRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, result *S
 
 // newLiveRefresh is liveRefreshFor's refresh with the run it matches again.
 func newLiveRefresh(data *dataCmd, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) (*refresh.Browser, *liveRun) {
-	if result.Vulns == nil || result.Vulns.ID == "" {
-		return nil, nil
-	}
 	live := &liveRun{matching: m, result: result, title: title, severity: minSeverity, out: out}
 	host := func() (*osfingerprint.OSInfo, error) {
 		if live.result.OSInfo != nil {
@@ -53,9 +50,30 @@ func newLiveRefresh(data *dataCmd, m matching.Matching, run *held.Run, result *S
 		}
 		return data.host()
 	}
+	if !live.matched(host) {
+		return nil, nil
+	}
 	offered := data.browser(run)
 	offered.Host, offered.Rematch = host, live.rematch
 	return offered, live
+}
+
+// matched reports whether the run's match is of a dataset a refresh fetches:
+// the host's own, which the match names whether or not it was read, or, on a
+// host no dataset covers whose inventory lists snaps, one that judges the
+// packages inside them.
+func (l *liveRun) matched(host func() (*osfingerprint.OSInfo, error)) bool {
+	v := l.result.Vulns
+	switch {
+	case v == nil:
+		return false
+	case v.ID != "":
+		return true
+	case len(v.Snaps) == 0:
+		return false
+	}
+	of, err := host()
+	return err == nil && len(l.matching.PackageReads(of)) > 0
 }
 
 // rematch is the report of the run matched again against what data reads,
@@ -148,8 +166,9 @@ func (s *savedRun) system() *osfingerprint.OSInfo {
 // rematch is what the report holds, the system it names and its saved
 // inventory, each where it holds one, matched again against what data reads,
 // with the support of the system's release stated again and the audit
-// recounted from the catalog and associated with the match when the report
-// holds one,
+// recounted from the catalog, the packages inside snaps that install what
+// its conditions rest on named again, and the audit associated with the
+// match when the report holds one,
 // titled to say the screen was matched again and the file is unchanged. The
 // report as read is copied, not changed; the copy is what a later r matches
 // again.
@@ -170,6 +189,7 @@ func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerpr
 	if s.all.Security != nil {
 		recounted := s.all.Security.Recounted(data.Exploited(ctx, host))
 		all.Security = &recounted
+		s.matching.SnapFiles(ctx, data, host, what, recounted.SnapFiles(), all.Vulns)
 	}
 	all = all.associated()
 	title := fmt.Sprintf("owatch browse  %s, matched again %s; the file is unchanged",

@@ -78,12 +78,14 @@ func BrowserReport(src BrowserSource) tui.Report {
 
 // sourceTabs are the tabs, in the order they are offered: the findings
 // first, with why there are none when the audit did not run, and not at all
-// for an audit that evaluated nothing.
+// for an audit that evaluated nothing. A rule's vulnerabilities lead to
+// their records where the report holds a match, the host's own or that of
+// the packages inside its snaps.
 func sourceTabs(src BrowserSource) []tui.Tab {
 	var tabs []tui.Tab
 	if src.Audit == nil {
 		tabs = append(tabs, tui.Tab{ID: tui.TabFindings, Name: findingsName, Note: notRun(src.Modules, selection.NameAudit)})
-	} else if tab, ok := findingsTab(src.Audit, src.Vulns != nil && src.Vulns.NotDone == ""); ok {
+	} else if tab, ok := findingsTab(src.Audit, src.Vulns != nil && (src.Vulns.NotDone == "" || len(src.Vulns.Carried) > 0)); ok {
 		tabs = append(tabs, tab)
 	}
 	if src.System != nil {
@@ -258,6 +260,16 @@ func moduleNote(modules []ModuleNote, name string) (string, bool) {
 	return "", false
 }
 
+// valuesOf is the values of lines, one a line, as one field of the System
+// tab states what the text states on a line each.
+func valuesOf(lines []osfingerprint.Line) string {
+	values := make([]string, len(lines))
+	for i, l := range lines {
+		values[i] = l.Value
+	}
+	return strings.Join(values, "\n")
+}
+
 // basePackagesField is the System tab's field of the packages FreeBSD's base
 // system is installed as, which lists each after their count.
 const basePackagesField = "base system packages"
@@ -307,13 +319,8 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	for _, l := range system.WSL.Lines("wsl", "wsl package") {
 		add(l.Label, l.Value)
 	}
-	if lines := system.Repositories.Lines("package repository", "package repositories"); len(lines) > 0 {
-		values := make([]string, len(lines))
-		for i, l := range lines {
-			values[i] = l.Value
-		}
-		add("package repositories", strings.Join(values, "\n"))
-	}
+	add("package repositories", valuesOf(system.Repositories.Lines("package repository", "package repositories")))
+	add("snap packages of", valuesOf(system.Snaps.Lines("snap packages of")))
 	for _, l := range system.ESU.Lines("extended security updates") {
 		add(l.Label, l.Value)
 	}

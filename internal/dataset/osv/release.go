@@ -14,7 +14,8 @@ import (
 // release is a release of a distribution as OSV's records name it: the name
 // kept data is labeled with, which of a record's ecosystems are this
 // release's, the words its distribution marks a package with that are kept,
-// whether its records list the binary packages they affect, where any of its
+// whether its records list the binary packages they affect, or are kept by
+// source with the binaries each source builds, where any of its
 // ecosystems are products a host may not have, each fix published for its
 // own, what each is, the identifiers that begin the records of its data that
 // are not kept, where the pages of its records of one CVE are, and the note
@@ -27,6 +28,7 @@ type release struct {
 	accepts  func(ecosystem string) bool
 	marking  *dataset.Marking
 	binaries bool
+	builds   bool
 	products func(ecosystem string) (bool, vulnrecord.Terms)
 	leaves   string
 	pages    string

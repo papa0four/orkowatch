@@ -24,6 +24,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/notices"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/tui"
 )
 
@@ -409,6 +410,8 @@ var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"},
 	{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2",
 		WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58"}},
+	{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64",
+		Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}},
 	{OS: "linux", Platform: "arch", PlatformVersion: "rolling", KernelVersion: "7.0.0-44-generic",
 		KernelBuild: &osfingerprint.KernelBuild{Distribution: osfingerprint.KernelUbuntu, Version: "7.0.0-44.44", Flavour: "generic", Upstream: "7.0.14"}},
 	{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"},
@@ -440,7 +443,7 @@ func fetchable(t *testing.T, k dataset.Dataset) {
 // applies to, an origin a fetch for that host can start from, a limit on what
 // it may hold, and a license its manifest records. They are listed in name
 // order. CISA's catalog, FIRST's scores, OSV's data for nine releases of distributions and for the Linux kernel,
-// Freexian's Extended LTS tracker, Fedora's updates and tracking bugs, Microsoft's Security Update Guide, NVD's CVEs of applications, and VuXML are among them, and a store without them lists
+// Freexian's Extended LTS tracker, Fedora's updates and tracking bugs, Microsoft's Security Update Guide, NVD's CVEs of applications, Ubuntu's records for the packages inside snaps, the file lists of Ubuntu's archive, and VuXML are among them, and a store without them lists
 // each that applies to the host as not held.
 func TestKnownDatasets(t *testing.T) {
 	seen := map[string]bool{}
@@ -454,7 +457,7 @@ func TestKnownDatasets(t *testing.T) {
 		ids = append(ids, id)
 		fetchable(t, k)
 	}
-	for _, id := range []string{"apple-macos", "epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "msrc-wsl", "nvd-applications", "osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel", "vuxml"} {
+	for _, id := range []string{"apple-macos", "epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "msrc-wsl", "nvd-applications", "osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel", "osv-ubuntu-snaps", "ubuntu-contents", "vuxml"} {
 		if !seen[id] {
 			t.Errorf("the known datasets are %v, want %s among them", ids, id)
 		}

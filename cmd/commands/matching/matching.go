@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -28,11 +29,14 @@ import (
 
 // Matching is what matching reads from the host, held apart so a
 // test can give each its own: the host's identity when the run did not read
-// it, and the datasets its system and inventory are matched against, with
-// what they cover.
+// it, the datasets its system and inventory are matched against, with what
+// they cover, those the packages inside its snaps are, and the one the files
+// inside its snaps are named from, nil for none.
 type Matching struct {
 	Host     func() (*osfingerprint.OSInfo, error)
 	Matched  []held.Source
+	Snaps    []held.SnapSource
+	Files    held.SnapFiles
 	Coverage string
 }
 
@@ -63,16 +67,20 @@ var (
 	coveredOwn      = []string{"Windows Subsystem for Linux"}
 
 	coveredApplications = []string{"macOS", "Windows"}
+
+	// coveredSnaps is what matching covers of a snap, on a host of any
+	// distribution.
+	coveredSnaps = "the packages of an Ubuntu release inside a snap on any Linux host"
 )
 
 // coverage is what matching covers, as a match not made of a host no dataset
 // covers states it: the systems whose installed software is matched, those
-// whose installed applications are, and those whose kernel, build, or
-// release is, in the order of their names.
+// whose installed applications are, what is matched of a snap, and those
+// whose kernel, build, or release is, in the order of their names.
 func coverage() string {
 	systems := slices.Concat(CoveredKernels, CoveredBases, CoveredBuilds, CoveredReleases, coveredUpstream, coveredOwn)
 	slices.SortFunc(systems, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	return "the installed software of " + render.List(CoveredSoftware) + ", the installed applications of " + render.List(coveredApplications) + ", and the kernel, build, or release of " + render.List(systems)
+	return "the installed software of " + render.List(CoveredSoftware) + ", the installed applications of " + render.List(coveredApplications) + ", " + coveredSnaps + ", and the kernel, build, or release of " + render.List(systems)
 }
 
 // Name and Label name the match's row, in a report's modules and in the
@@ -112,6 +120,8 @@ func ForHost() Matching {
 	return Matching{
 		Host:     osfingerprint.GetOSFingerprint,
 		Matched:  held.Matched(),
+		Snaps:    held.SnapSources(),
+		Files:    held.SnapFileSource(),
 		Coverage: coverage(),
 	}
 }
@@ -145,8 +155,23 @@ func (m Matching) Run(ctx context.Context, data *held.Run, what Judged) *vulnmat
 // packages of its manager were not judged. Datasets of one manager are read
 // together or not at all, since a tracker read beside a distribution's
 // records says nothing alone. With none read, or nothing left for the others
-// to judge, no match is made, for the reason the first was not read.
+// to judge, no match is made, for the reason the first was not read. The
+// packages of a manager none of the host's datasets names are said not to be
+// judged whatever is read. A snap is judged through the packages inside it,
+// each release's as a match of its own that the view carries beside the
+// host's, whether or not the host's own match is made; every match made is
+// then marked from the catalog, scored, and detailed, from one reading of
+// each.
 func (m Matching) Match(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, what Judged) *vulnmatch.View {
+	v := m.own(ctx, data, host, what)
+	v.Snaps, v.Carried = m.carried(ctx, data, host, what.Packages)
+	m.mark(ctx, data, host, cmp.Or(what.System, host), marked(v))
+	return v
+}
+
+// own is the match of what against host's own datasets, as Match states,
+// before it is marked.
+func (m Matching) own(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, what Judged) *vulnmatch.View {
 	if !what.Inventoried && !m.judgesSystem(what.System) {
 		return NotDone("", noSystemData)
 	}
@@ -155,7 +180,7 @@ func (m Matching) Match(ctx context.Context, data *held.Run, host *osfingerprint
 		return failed
 	}
 	var unread []dataset.Use
-	var unjudged []vulnmatch.Unjudged
+	unjudged := unnamed(what.Packages, sources)
 	for {
 		v, use := m.judge(ctx, data, host, what, sources, unread)
 		if use.NotDone == "" {
@@ -174,6 +199,25 @@ func (m Matching) Match(ctx context.Context, data *held.Run, host *osfingerprint
 			return NotDone(unread[0].ID, unread[0].NotDone)
 		}
 	}
+}
+
+// unnamed is the packages of each manager that none of sources names
+// packages of, by manager: no record could say anything of them, which a
+// view that left them out would not say. A snap is none of them: a view
+// states each with what was judged of the packages inside it.
+func unnamed(packages []softwarelist.SoftwareEntry, sources []held.Source) []vulnmatch.Unjudged {
+	counts := map[string]int{}
+	for _, e := range packages {
+		if e.Manager != softwarelist.ManagerSnap && !slices.ContainsFunc(sources, func(s held.Source) bool { return s.Manager() == e.Manager }) {
+			counts[e.Manager]++
+		}
+	}
+	var unjudged []vulnmatch.Unjudged
+	for _, manager := range slices.Sorted(maps.Keys(counts)) {
+		unjudged = append(unjudged, vulnmatch.Unjudged{Order: manager, Count: counts[manager],
+			Reason: fmt.Sprintf("none of this host's datasets names what %s installs", manager)})
+	}
+	return unjudged
 }
 
 // judges reports whether sources name anything of what: a unit of its
@@ -225,16 +269,38 @@ func (m Matching) judge(ctx context.Context, data *held.Run, host *osfingerprint
 	}
 	v.Systems = append(v.Systems, unjudged...)
 	v.ReadFrom(use, slices.Concat(unread, also))
-	v.MarkExploited(data.Exploited(ctx, host))
-	wanted := matchedIDs(v)
-	v.MarkPredicted(readMatched(ctx, data, host, epss.Scores{}, epss.Scores{}.Read, wanted))
-	if stated := (redhat.Statements{}); stated.AppliesTo(host) {
-		v.MarkDetailed(readMatched(ctx, data, host, stated, func(r io.Reader, wanted func(string) bool) (redhat.Index, dataset.Facts, error) {
-			return stated.Read(r, system, wanted)
-		}, wanted))
-	}
-	v.MarkDetailed(readMatched(ctx, data, host, cvelist.List{}, cvelist.List{}.Read, wanted))
 	return &v, use
+}
+
+// mark marks views, the matches made of one host, from the catalog of
+// known-exploited vulnerabilities, scores them from EPSS, and details them
+// from Red Hat's statements, on a host they are shown on, and the CVE list,
+// each read once for what all of them matched. host picks the datasets, and
+// what one reads of the system is system's. With no match made nothing is
+// read.
+func (m Matching) mark(ctx context.Context, data *held.Run, host, system *osfingerprint.OSInfo, views []*vulnmatch.View) {
+	if len(views) == 0 {
+		return
+	}
+	wanted := matchedIn(views)
+	catalog, exploited := data.Exploited(ctx, host)
+	scores, scored := readMatched(ctx, data, host, epss.Scores{}, epss.Scores{}.Read, wanted)
+	for _, v := range views {
+		v.MarkExploited(catalog, exploited)
+		v.MarkPredicted(scores, scored)
+	}
+	if stated := (redhat.Statements{}); stated.AppliesTo(host) {
+		statements, read := readMatched(ctx, data, host, stated, func(r io.Reader, wanted func(string) bool) (redhat.Index, dataset.Facts, error) {
+			return stated.Read(r, system, wanted)
+		}, wanted)
+		for _, v := range views {
+			v.MarkDetailed(statements, read)
+		}
+	}
+	details, read := readMatched(ctx, data, host, cvelist.List{}, cvelist.List{}.Read, wanted)
+	for _, v := range views {
+		v.MarkDetailed(details, read)
+	}
 }
 
 // notRead states, of each of systems a dataset that was not read names as a
@@ -470,30 +536,23 @@ func (m Matching) PackageReads(host *osfingerprint.OSInfo) []dataset.Dataset {
 // reads is what matching reads for what a run collects of host, of: the
 // datasets that judge it, and then the catalog, the scores, Red Hat's
 // statements of mitigations on a host they are shown on, and the CVE list,
-// which mark, score, and detail what was matched. It reads none of
-// them for a host no dataset covers, since no match is made.
+// which mark, score, and detail what was matched. A run that inventories
+// host also reads the datasets that judge the packages inside its snaps. It
+// reads none of them for a host none of those covers, since no match is
+// made.
 func (m Matching) reads(host *osfingerprint.OSInfo, of Collects) []dataset.Dataset {
-	sources := m.sources(host, of)
-	if len(sources) == 0 {
+	reads := held.Datasets(m.sources(host, of))
+	if of.Packages {
+		reads = append(reads, m.snapReads(host, reads)...)
+	}
+	if len(reads) == 0 {
 		return nil
 	}
-	reads := append(held.Datasets(sources), held.Catalog(), epss.Scores{})
+	reads = append(reads, held.Catalog(), epss.Scores{})
 	if stated := (redhat.Statements{}); stated.AppliesTo(host) {
 		reads = append(reads, stated)
 	}
 	return append(reads, cvelist.List{})
-}
-
-// matchedIDs reports, of an identifier, whether v matched a vulnerability
-// it names, so a dataset read for what was matched keeps that and no more.
-func matchedIDs(v vulnmatch.View) func(id string) bool {
-	matched := make(map[string]bool)
-	for _, pkg := range v.Packages {
-		for _, found := range pkg.Vulnerabilities {
-			matched[found.ID] = true
-		}
-	}
-	return func(id string) bool { return matched[id] }
 }
 
 // readMatched reads d through data with read, which keeps what d gives of

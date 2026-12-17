@@ -388,8 +388,10 @@ func (c *allCmd) auditMask(mask selection.CheckMask) selection.CheckMask {
 	return mask
 }
 
-// reads is what the run reads: what each module not skipped reads, and the
-// catalog the audit consults unless it is skipped. It is nil when no part of
+// reads is what the run reads: what each module not skipped reads, the
+// catalog the audit consults unless it is skipped, and, with neither the
+// audit nor the software inventory skipped, what the files inside the
+// host's snaps are named from. It is nil when no part of
 // the run reads a dataset, so such a run is asked nothing.
 func (c *allCmd) reads() held.Reads {
 	var parts []held.Reads
@@ -400,6 +402,9 @@ func (c *allCmd) reads() held.Reads {
 	}
 	if !c.isModuleSkipped(selection.NameAudit) {
 		parts = append(parts, security.AuditReads)
+		if !c.isModuleSkipped(selection.NameSoftware) {
+			parts = append(parts, matching.ForHost().FileReads)
+		}
 	}
 	if len(parts) == 0 {
 		return nil
@@ -455,6 +460,7 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 	}
 	result.SecurityAudit = securityResult
 	result.Modules = append(result.Modules, auditModule(securityResult))
+	nameSnapFiles(ctx, matching.ForHost(), data, result)
 }
 
 // collectOSInfo runs the OS fingerprint module and records how it ended in
@@ -514,14 +520,35 @@ func matchCollected(ctx context.Context, data *held.Run, result *ScanResult) boo
 // system when the run fingerprinted it and the packages when it inventoried
 // them, and records the match's row, replacing the row an earlier match
 // recorded, so a run matched again after its datasets are refreshed says what
-// the later match found.
+// the later match found, and names again the packages inside snaps that
+// install what the conditions of an audit it holds rest on.
 func matchWith(ctx context.Context, m matching.Matching, data *held.Run, result *ScanResult) {
-	result.Vulns = m.Run(ctx, data, matching.Judged{
+	result.Vulns = m.Run(ctx, data, judged(result))
+	result.Modules = withMatchRow(result.Modules, result.Vulns)
+	nameSnapFiles(ctx, m, data, result)
+}
+
+// judged is what a match judges of result: the system when the run
+// fingerprinted it and the packages when it inventoried them.
+func judged(result *ScanResult) matching.Judged {
+	return matching.Judged{
 		System:      result.OSInfo,
 		Packages:    result.Software,
 		Inventoried: ranToEnd(result.Modules, selection.NameSoftware),
-	})
-	result.Modules = withMatchRow(result.Modules, result.Vulns)
+	}
+}
+
+// nameSnapFiles states on result's match, for each file inside a snap that
+// a condition of its audit rests on, the package inside the snap that
+// installs it or why it is not known, as data's file lists name it for the
+// host the audit is of. A run matches before it audits, so the audit calls
+// it once it ends, and a match made again after an audit calls it itself.
+// A result without both states nothing.
+func nameSnapFiles(ctx context.Context, m matching.Matching, data *held.Run, result *ScanResult) {
+	if result.Vulns == nil || result.SecurityAudit == nil {
+		return
+	}
+	m.SnapFiles(ctx, data, result.SecurityAudit.HostInfo, judged(result), result.SecurityAudit.SnapFiles(), result.Vulns)
 }
 
 // withMatchRow is modules with the match's row saying what v found: in place

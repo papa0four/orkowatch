@@ -272,13 +272,14 @@ func conditionRecord(condition audit.ConditionView, matched bool) tui.Record {
 
 // associatedReferences are the vulnerabilities a rule lists, a group for
 // each unit, each a reference to its record of the Vulnerabilities tab,
-// which states the rest of it.
+// which states the rest of it. One of a package inside snaps leads to that
+// package's record, which is keyed with its release.
 func associatedReferences(units []vulnmatch.AssociatedUnit) []tui.ReferenceGroup {
 	var groups []tui.ReferenceGroup
 	for _, unit := range units {
 		group := tui.ReferenceGroup{Label: safeLines(associatedField + ", " + unit.Text())}
 		for _, a := range unit.Listed {
-			group.References = append(group.References, tui.Reference{Text: safeLines(a.Text()), Tab: tui.TabVulnerabilities, Key: vulnerabilityKey(a.ID, a.Package, a.Installed, a.System)})
+			group.References = append(group.References, tui.Reference{Text: safeLines(a.Text()), Tab: tui.TabVulnerabilities, Key: recordKey(a.Release, a.ID, a.Package, a.Installed, a.System)})
 		}
 		groups = append(groups, group)
 	}

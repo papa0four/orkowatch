@@ -225,3 +225,32 @@ func TestTextListsVulnerabilitiesInWhatAConditionRestsOn(t *testing.T) {
 		t.Errorf("with no match made the text says:\n%s", got)
 	}
 }
+
+// A rest on a file inside a snap ends with the package inside the snap that
+// installs the file, at its version and of its release, or with why that is
+// not known, and as any package's does where no match named it.
+func TestTextStatesThePackageInsideASnap(t *testing.T) {
+	on := finding.RestsOn{Kind: finding.RestPackage, Name: "core22", Manager: "snap", File: "/snap/core22/3177/usr/bin/sudo"}
+	const stated = "package core22 (snap), which installs /snap/core22/3177/usr/bin/sudo"
+	for name, c := range map[string]struct {
+		inside *finding.Inside
+		want   string
+	}{
+		"named":     {&finding.Inside{Package: "sudo", Version: "1.9.9-1ubuntu2.5", Release: "ubuntu 22.04"}, stated + ", from its package sudo 1.9.9-1ubuntu2.5 (ubuntu 22.04)"},
+		"not known": {&finding.Inside{NotKnown: "ubuntu-contents is not held"}, stated + ", whose package inside the snap is not known: ubuntu-contents is not held"},
+		"not asked": {nil, stated},
+	} {
+		on.Inside = c.inside
+		if got := RestsOnText(on); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	var out strings.Builder
+	on.Inside = &finding.Inside{Package: "sudo", Version: "1.9.9-1ubuntu2.5", Release: "ubuntu 22.04"}
+	if err := writeCondition(render.NewErrWriter(&out), ConditionView{Key: "permissions.suid", Result: finding.ResultPass, RestsOn: []finding.RestsOn{on}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "    Rests on:\n      " + stated + ", from its package sudo 1.9.9-1ubuntu2.5 (ubuntu 22.04)\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("the condition lacks %q:\n%s", want, out.String())
+	}
+}

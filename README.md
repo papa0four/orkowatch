@@ -52,7 +52,9 @@ and open an issue against this doc.
   custom kernel under WSL, WSL 1, which runs no Linux kernel, a FreeBSD version
   that names no release and patch level, as `-STABLE`, and a jail's kernel are
   stated as not judged. Applications installed on Windows and macOS are matched against the
-  National Vulnerability Database's CVEs of applications. Windows states no hotpatch
+  National Vulnerability Database's CVEs of applications. The packages of an Ubuntu
+  release inside a snap are matched on any Linux host, against Ubuntu's records of
+  that release. Windows states no hotpatch
   enrollment a program running unelevated can read, so a hotpatched host can
   be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
   it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
@@ -186,7 +188,10 @@ whose data `apt-get update` has fetched, as `apt-get indextargets` states it
 holds the data of none, or why APT could not be asked (`not_read`). An address whose
 configuration writes a login in it is stated without the login, with that it holds a
 password or a user name alone (`login`) and the file and line that configure it
-(`configured_at`). On Windows 10
+(`configured_at`). On a Linux host with snaps they state each release the snaps list
+packages of (`system.snap_package_releases.listed[]`: `distribution`, `release`), every
+revision counted whether or not it is in use, or why the snaps could not be read
+(`not_read`); the `Target` line names those releases. On Windows 10
 version 22H2 they state which years of the Windows 10 ESU program the host's licenses are
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
 is, or why it could not be read (`not_read`). On a Linux host that is a container Docker
@@ -231,8 +236,22 @@ vendor's lifecycle page (`vendor_page`) follows the phases when any date is an e
 (`system_info.support`). On Debian and Ubuntu
 a kernel image's source is the kernel's source the image
 states it was built using, its `Built-Using` field, which is the name the records use,
-not the signing package dpkg names as its source. It reads dpkg, rpm, apk and pacman
-on Linux, every one the host has, and pkg on FreeBSD. A package dpkg has removed but
+not the signing package dpkg names as its source. It reads dpkg, rpm, apk, pacman, and snap
+on Linux, every one the host has, and pkg on FreeBSD. A snap is an entry for each revision
+snapd has installed, its manager `snap`, with its `revision`, the account that published
+it, and the `path` it is mounted at, and with `disabled` on a revision that is not the one
+in use: every revision stays mounted, its files there to be run. A snap also states what it
+records of the distribution packages it was built from (`carries`): the `distribution` and
+`release` they are of, as the snap's `snap/manifest.yaml` names them, and each of the
+`packages`, by name, version, and the architecture where the snap states one, or why none
+is listed (`not_listed`). The packages are those of `usr/share/snappy/dpkg.yaml`, where a
+base lists every package of its file system, and otherwise those the manifest says are in
+the snap (`primed-stage-packages`). A snap that holds neither file records no packages, and
+one whose record is not in that form, is larger than 4 MiB, or is reached by a link out of
+its mount lists none and says so; nothing outside the snap's mount is read. The text list
+keeps a snap to its one line, and the results browser shows the packages in the snap's
+record. The snap program is asked,
+as each manager's is, on a host whose snapd answers it. A package dpkg has removed but
 still remembers, and the signing keys rpm keeps in its package database, are not
 software and are left out. On Windows and macOS an entry is an application's name and
 version, with what the host states of it beside them: on Windows the publisher and the
@@ -289,7 +308,33 @@ first dataset of a match is not held or cannot be used, the match is of the next
 dataset of another kind, on every system: the report names the one not read, and
 states the packages or applications it would have judged as not judged, with why
 (`packages_not_judged`). Datasets of one package manager, as Debian's records and
-Freexian's tracker, are read together or not at all.
+Freexian's tracker, are read together or not at all. The packages of a manager none
+of the host's datasets names are stated as not judged in the same place.
+
+No vulnerability data names a snap, so a snap is judged through the distribution
+packages it records inside it. Each installed revision is stated (`snaps[]`: `name`,
+`revision`, `disabled`) with the release its packages are of (`packages_of`) and how
+many were matched (`packages`), or why none was (`not_judged`): it lists no package,
+it names no release, no dataset judges the release, or the release's records are not
+held, with what to run. The packages of each release are a match of their own
+(`snap_packages[]`: `release`, then what a match holds), apart from the host's own
+counts and lists, and are stated on a host whose own match was not made. Those of an
+Ubuntu release, the one an Ubuntu host runs among them, are matched against
+`osv-ubuntu-snaps`, on a host of any distribution. A package,
+and a pair of one that could not be judged, names each revision that carries it
+(`carried_by[]`: `snap`, `revision`, `disabled`).
+Its fix is stated as fixed upstream, with the release or the product that publishes it,
+as `Ubuntu:22.04:LTS` or `Ubuntu:Pro:22.04:LTS`: it reaches the host once the snap's
+publisher ships a revision built on it, and the host's own updates do not install it.
+The text report lists each snap after the host's match, then each release's match as
+the host's is written, each line that counts a package's vulnerabilities ending with
+the revisions that carry it. In the results browser, the Vulnerabilities tab lists the
+snaps' packages' vulnerabilities beside the host's own, each record naming the revisions
+that carry its package and the release it is of, and filters by what carries the
+package: the host, or each snap. On a host whose own match was not made, its first
+record says why. A snap's record of the Software tab states how many packages of which
+release were judged and what was found in them, or why it was not judged, and lists
+each affected package inside it, which leads to that package's first vulnerability.
 
 On Linux every kernel an installed package holds is a unit of the system: the package
 that holds the kernel's image, matched by the name and version the
@@ -600,12 +645,14 @@ browser has a source for each
 part of the run: Findings lists each finding with its severity and shows the selected one in
 full with what the rule found, what triggered it (the rule that failed, the severity the registry
 gives it, the techniques it is mapped to) and its evidence, and its filters choose a severity, a check, and
-the rules that need attention or every rule, each option with how many fall under it; when the run matched the host's software, a rule whose control rests on something with CVEs ends its row with how many, in the color of the worst, needs attention whatever it concluded, and lists them by unit in its detail, each line a reference that enter opens in Vulnerabilities under `owatch all` and a line of the detail under `owatch audit`, whose summary names the data they were matched against; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
+the rules that need attention or every rule, each option with how many fall under it; when the run matched the host's software, a rule whose control rests on something with CVEs ends its row with how many, in the color of the worst, needs attention whatever it concluded, and lists them by unit in its detail, each line a reference that enter opens in Vulnerabilities under `owatch all` and a line of the detail under `owatch audit`, whose summary names the data they were matched against; a rule that rests on a file inside a snap states the package inside the snap after the file and lists that package's CVEs, each opening the record of the snap's package, also on a host whose own match was not made; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
 installed packages and can be searched, and when the software was matched each
 package's row gives how many of its CVEs have a fix available, a fix that needs
 a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
 not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them with their weaknesses (CWE) where the detail data states them, each line a reference that enter opens in Vulnerabilities, and its
-filter chooses all, the affected packages, or those with a fix available;
+filter chooses all, the affected packages, or those with a fix available; a snap's
+row gives those counts across the packages inside it, and its detail lists each
+affected one, a reference that enter opens at that package's first vulnerability;
 Vulnerabilities, when the software was
 matched, lists each CVE of each affected package in that order, those known to be
 exploited first, in crimson with each severity in its own color, under a crimson rule that counts them and marked on their rows,
@@ -615,7 +662,8 @@ severity, the EPSS score when the scores were read, and the fixed version, with
 fix the host's repositories do not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
 available, fix needs a subscription, fix whose terms are not stated, fixed upstream, and
 fix not released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
-the catalog, or all, each option with how many fall under it, and the known
+the catalog, or all, and, where the packages inside snaps were matched, what carries
+the package, the host or a snap, each option with how many fall under it, and the known
 exploited stay listed whichever status is chosen,
 and `/` searches within them; the detail gives the package and what was built
 from it, the installed and fixed versions, the severity and its basis, the
@@ -675,7 +723,7 @@ full report under `t` are plain text, for the tools that read them.
 | `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
 | `a` | On Findings, switch the `show` filter between the rules that need attention (findings, rules that could not be evaluated, and rules that list CVEs in what they rest on) and every evaluated rule; on Software, switch between every package and the affected ones |
 | `x` | Show all of what the selected record shows in part, and the part again: a finding's evidence when only the first 500 lines are shown, and, on Vulnerabilities, a description, configuration, exploit statement, mitigation, workaround, or solution of more than 6 lines, which is shown by its first 6. A text that holds what a search is kept for is shown whole |
-| `r` | On `owatch osinfo`, `owatch software`, `owatch audit`, or `owatch all` whose system or packages were matched against a dataset, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. Under `owatch audit` no check is run again: each condition stands as the run found it and lists again the vulnerabilities in what it rests on. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release; a saved report of `owatch audit` holds no inventory to match again, so `r` is not offered on it, and a saved report of `owatch all` holds one |
+| `r` | On `owatch osinfo`, `owatch software`, `owatch audit`, or `owatch all` whose system or packages were matched against a dataset, or, on a host no dataset covers, whose snaps' packages are judged by one, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. Under `owatch audit` no check is run again: each condition stands as the run found it and lists again the vulnerabilities in what it rests on. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release; a saved report of `owatch audit` holds no inventory to match again, so `r` is not offered on it, and a saved report of `owatch all` holds one |
 | `t` | Show the complete plain report; `t` or `esc` returns |
 | `esc` | Return from the detail pane to the list |
 | `q`, ctrl+c | Quit |
@@ -884,7 +932,9 @@ gives for it:
 | `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | CC-BY 4.0 |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
+| `osv-ubuntu-snaps` | OSV's data for Ubuntu, of each Ubuntu release the host's snaps list packages of, the one an Ubuntu host runs among them; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Linux hosts whose snaps list packages of an Ubuntu release | CC-BY-SA 4.0 |
 | `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux hosts | CC BY 4.0 |
+| `ubuntu-contents` | The `Contents` index of each Ubuntu release the host's snaps list packages of, for the host's architecture, 33 to 57 MB a release, of which owatch keeps each file outside `usr/include`, `usr/share`, and `usr/src` with the packages that install it. It names the package inside a snap that installs a file | `archive.ubuntu.com`, or `ports.ubuntu.com` on ARM | Linux hosts whose snaps list packages of an Ubuntu release | None stated |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
 OSV publishes each distribution's data in one file holding every release, which
@@ -1173,9 +1223,11 @@ as it begins and as it ends. `import` names its check and install the same way.
 `--for` names another
 host by the `Target` line `owatch osinfo` prints there, `os/platform/version/architecture`
 and on Windows the installation type, on Linux under WSL the kernel's release, or in a
-container the build its kernel states, copied as printed and quoted when it holds a
+container the build its kernel states, and then on Linux the releases its snaps list
+packages of, as `ubuntu:20.04,ubuntu:22.04`, copied as printed and quoted when it holds a
 space, as on Windows and in a container. A target an
-earlier owatch printed, without the architecture, the installation type, or the kernel's release, still reads. It needs
+earlier owatch printed, without the architecture, the installation type, the kernel's
+release, or the snaps' releases, still reads. It needs
 `--to`. `refresh` never runs as root or from an elevated terminal, and no flag
 changes that: a host whose only account is root imports datasets fetched
 elsewhere.
@@ -1256,7 +1308,18 @@ failed, as `rests_on` in JSON and YAML and under "Rests on" in the text report a
 the browser. Each entry has a `kind`:
 
 - `package`: the package that installs a program the check judged, with the package
-  manager that names it (`manager`) and the program asked about (`file`).
+  manager that names it (`manager`) and the program asked about (`file`). A program
+  under a snap's mount is that snap's, its manager `snap`, the revision in its path.
+  `owatch audit` and `owatch all` name the package inside the snap that installs it, as
+  `inside` (`package`, `version`, and `release`, the Ubuntu release it is of) and after
+  the file in the text report and the browser. The package is the one the file lists of
+  that release (`ubuntu-contents`) say installs a file at that path which the snap itself
+  lists, found at either place a merged `/usr` states the file. Where it is not known,
+  `inside` holds `not_known`, which says why: the lists, or the list of the release, are
+  not held, with what to run; the lists keep no file under `usr/include`, `usr/share`, or
+  `usr/src`; no package of the release installs a file there; the snap lists none, or more
+  than one, of the packages that do; the snap lists no package or names no release; no
+  dataset lists the files of its release for the host; or the inventory was not read or lists no snap mounted above the file.
 - `program`: a program the check judged that no package installs, by its path.
 - `component`: a part of the system no package of its own provides, such as the
   Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its
@@ -1276,7 +1339,11 @@ in JSON and YAML and under "Vulnerabilities in what it rests on" in the text rep
 vulnerability is tied to a condition in one of three ways, stated as the `kind` of each
 entry of its `ties`, with what the condition rests on as `on`:
 
-- `package`: the vulnerability is in a package the condition rests on.
+- `package`: the vulnerability is in a package the condition rests on. For a file inside a
+  snap that is the package `inside` names, of the match of the packages inside the host's
+  snaps: the one of the file's release that the revision holding the file carries. The
+  host's own package of that name and version, the package in another revision, and another
+  package of the snap are not tied, and a file whose package is not known lists none.
 - `source path`: the vulnerability is in a unit of the host's system, and its record names
   source files of a component the condition rests on, listed as `by`.
 - `component name`: the vulnerability is in a unit of the host's system, and its record
@@ -1284,7 +1351,10 @@ entry of its `ties`, with what the condition rests on as `on`:
 
 Each entry gives the vulnerability's `id`, the unit it is in (`package`, `installed`, and
 `system` for a unit of the host's system), its `status`, `fixed` version, and `severity`,
-and what its sources state as `mitigations` and `workarounds`. Every installed kernel is
+and what its sources state as `mitigations` and `workarounds`. One of a package inside snaps
+also gives the `release` the package is of and each revision that carries it (`carried_by[]`:
+`snap`, `revision`, `disabled`), which the text report and the browser name with the unit,
+as `sudo 1.9.9-1ubuntu2.5, of ubuntu 22.04; in core22 3177`. Every installed kernel is
 covered, and `kernel_state` says whether one is running or installed and not running; the
 text report counts the vulnerabilities of a kernel that is not running and does not list
 them. In turn each vulnerability of the match lists the conditions it bears on as
@@ -1295,7 +1365,14 @@ match was made, in which case nothing is listed. Beside the dataset it states wh
 match left out: each further dataset read, or why it was not, as `also_matched_against`,
 the units of the system not judged as `systems_not_judged`, the packages not judged as
 `packages_not_judged`, and, where `owatch audit` could not read the inventory and so
-matched the system alone, why as `packages_not_read`. A vulnerability of FreeBSD's base system
+matched the system alone, why as `packages_not_read`. For the packages inside snaps it
+states the dataset those of each release were matched against as
+`snap_packages_matched_against` (`release`, then the dataset's keys), each snap holding a
+file a condition rests on whose packages were not judged, with why, as `snaps_not_judged`,
+so a condition that lists none there is not read as resting on a package that has none,
+and the file lists the packages were named from, or why they were not read, as
+`snap_file_data`. These are stated where the host's own match was not made as well, since
+the packages inside snaps are matched on any Linux host. A vulnerability of FreeBSD's base system
 is matched against the system whole, so it is tied to no condition that rests on one of
 the base system's packages.
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/papa0four/orkowatch/internal/cvss"
 	v2 "github.com/papa0four/orkowatch/internal/cvss/v2"
@@ -115,12 +116,19 @@ func (s Severity) Word() string {
 // Worse reports whether s is placed ahead of other.
 func (s Severity) Worse(other Severity) bool { return s.rank() < other.rank() }
 
+// placed holds Places from when a place is first asked for. A sort asks at
+// each comparison, and Places builds its answer anew.
+var placed struct {
+	once   sync.Once
+	places []Severity
+}
+
 // rank is where s is placed among Places.
 func (s Severity) rank() int {
-	places := Places()
-	at := slices.IndexFunc(places, func(p Severity) bool { return p.Place() == s.Place() })
+	placed.once.Do(func() { placed.places = Places() })
+	at := slices.IndexFunc(placed.places, func(p Severity) bool { return p.Place() == s.Place() })
 	if at < 0 {
-		return len(places)
+		return len(placed.places)
 	}
 	return at
 }

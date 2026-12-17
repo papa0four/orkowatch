@@ -4,6 +4,7 @@ package audit
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,5 +52,63 @@ func TestConditionViewCarriesRestsOn(t *testing.T) {
 	view, _ := conditionView(finding.Condition{Key: "users.empty_password_hash", Result: finding.ResultPass}, "", nil)
 	if encoded, err := json.Marshal(view); err != nil || strings.Contains(string(encoded), "rests_on") {
 		t.Errorf("a rule that states nothing has the key: %s (%v)", encoded, err)
+	}
+}
+
+// A rest on a file inside a snap carries the package inside the snap under
+// inside, in JSON and YAML, with why it is not known where it is not, and no
+// such key where no match named it.
+func TestRestCarriesThePackageInsideASnap(t *testing.T) {
+	on := finding.RestsOn{Kind: finding.RestPackage, Name: "core22", Manager: "snap", File: "/snap/core22/3177/usr/bin/sudo"}
+	bare, err := json.Marshal(on)
+	if err != nil || strings.Contains(string(bare), "inside") {
+		t.Errorf("a rest no match named: %s (%v)", bare, err)
+	}
+	on.Inside = &finding.Inside{Package: "sudo", Version: "1.9.9-1ubuntu2.5", Release: "ubuntu 22.04"}
+	if got, err := json.Marshal(on); err != nil || !strings.HasSuffix(string(got), `"inside":{"package":"sudo","version":"1.9.9-1ubuntu2.5","release":"ubuntu 22.04"}}`) {
+		t.Errorf("a named rest: %s (%v)", got, err)
+	}
+	if got, err := yaml.Marshal(on); err != nil || !strings.HasSuffix(string(got), "inside:\n    package: sudo\n    version: 1.9.9-1ubuntu2.5\n    release: ubuntu 22.04\n") {
+		t.Errorf("a named rest: %s (%v)", got, err)
+	}
+	on.Inside = &finding.Inside{NotKnown: "ubuntu-contents is not held"}
+	if got, err := json.Marshal(on); err != nil || !strings.HasSuffix(string(got), `"inside":{"not_known":"ubuntu-contents is not held"}}`) {
+		t.Errorf("a rest not known: %s (%v)", got, err)
+	}
+	var read finding.RestsOn
+	if err := json.Unmarshal([]byte(`{"kind":"package","name":"core22","manager":"snap","inside":{"package":"sudo"}}`), &read); err != nil || read.Inside == nil || read.Inside.Package != "sudo" {
+		t.Errorf("a saved rest reads as %+v (%v)", read, err)
+	}
+}
+
+// The files inside snaps an audit's conditions rest on are each given once,
+// in order, by the result and by its view alike, without what a package of
+// another manager installs, a program, or a component.
+func TestSnapFilesOfAnAudit(t *testing.T) {
+	in := func(file string) finding.RestsOn {
+		return finding.RestsOn{Kind: finding.RestPackage, Name: "core22", Manager: "snap", File: file}
+	}
+	result := &Result{Results: []finding.AuditResult{
+		{Key: "permissions", Conditions: []finding.Condition{
+			{Key: "permissions.suid", Result: finding.ResultPass, RestsOn: []finding.RestsOn{
+				in("/snap/core22/3177/usr/bin/sudo"), in("/snap/core22/3177/usr/bin/passwd"),
+				{Kind: finding.RestPackage, Name: "sudo", Manager: "dpkg", File: "/usr/bin/sudo"},
+				{Kind: finding.RestProgram, Name: "/usr/local/bin/tool"},
+			}},
+			{Key: "permissions.sgid", Result: finding.ResultPass, RestsOn: []finding.RestsOn{in("/snap/core22/3177/usr/bin/passwd"), in("/snap/core20/2599/usr/bin/chage")}},
+		}},
+		{Key: "firewall", Conditions: []finding.Condition{{Key: "firewall.ufw_inactive", Result: finding.ResultPass, RestsOn: []finding.RestsOn{
+			{Kind: finding.RestComponent, Name: "netfilter"}, in("/snap/core22/3177/usr/sbin/ufw"),
+		}}}},
+	}}
+	want := []string{"/snap/core20/2599/usr/bin/chage", "/snap/core22/3177/usr/bin/passwd", "/snap/core22/3177/usr/bin/sudo", "/snap/core22/3177/usr/sbin/ufw"}
+	if got := result.SnapFiles(); !slices.Equal(got, want) {
+		t.Errorf("the result rests on %q, want %q", got, want)
+	}
+	if got := result.View("").SnapFiles(); !slices.Equal(got, want) {
+		t.Errorf("the view rests on %q, want %q", got, want)
+	}
+	if got := (&Result{}).SnapFiles(); got != nil {
+		t.Errorf("an audit that rests on no snap gives %q", got)
 	}
 }

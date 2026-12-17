@@ -18,6 +18,7 @@ import (
 )
 
 // The package managers an entry can come from, as an entry names its own,
+// snapd, whose snaps no vulnerability data names,
 // Windows, whose own servicing updates the system its builds name, the
 // Linux kernel as kernel.org releases it, which names a kernel no package
 // installs by the upstream version it is built on, the Windows Subsystem for
@@ -35,6 +36,7 @@ const (
 	ManagerAPK     = "apk"
 	ManagerPacman  = "pacman"
 	ManagerPkg     = "pkg"
+	ManagerSnap    = "snap"
 	ManagerWindows = "windows"
 
 	ManagerLinuxKernel = "linux-kernel"
@@ -49,7 +51,12 @@ const (
 // the release where the manager has them. Source is the package the entry was
 // built from, which is what a distribution's security data names, and
 // SourceVersion is that package's version where the manager states one apart
-// from the entry's own. A field a manager does not have is empty. An entry
+// from the entry's own. A field a manager does not have is empty. A snap
+// is an entry for each revision snapd has installed, each mounted and its
+// files there to be run: Revision is snapd's number for it, Disabled says it
+// is not the revision in use, Publisher is the account that published it,
+// and Path is where it is mounted, and Carries is what it records of the
+// distribution packages it was built from. An entry
 // read from no package manager, an application on Windows or macOS, carries
 // its name and version with what the host states of it beside them:
 // Publisher is who the Windows registry says published it, or the developer
@@ -79,8 +86,23 @@ type SoftwareEntry struct {
 	Origin        string `json:"origin,omitempty" yaml:"origin,omitempty"`
 	Path          string `json:"path,omitempty" yaml:"path,omitempty"`
 	Component     bool   `json:"component,omitempty" yaml:"component,omitempty"`
+	Revision      string `json:"revision,omitempty" yaml:"revision,omitempty"`
+	Disabled      bool   `json:"disabled,omitempty" yaml:"disabled,omitempty"`
 
 	Addresses []string `json:"addresses,omitempty" yaml:"addresses,omitempty"`
+
+	Carries *Carried `json:"carries,omitempty" yaml:"carries,omitempty"`
+}
+
+// Carried is what a snap records of the distribution packages it was built
+// from: the distribution and release they are of, as os-release names them,
+// and each package, or why none is listed. A snap states the release where
+// the record of how it was built names one.
+type Carried struct {
+	Distribution string          `json:"distribution,omitempty" yaml:"distribution,omitempty"`
+	Release      string          `json:"release,omitempty" yaml:"release,omitempty"`
+	Packages     []SoftwareEntry `json:"packages,omitempty" yaml:"packages,omitempty"`
+	NotListed    string          `json:"not_listed,omitempty" yaml:"not_listed,omitempty"`
 }
 
 // Equal reports whether e and other state the same of one entry. An entry
@@ -160,6 +182,19 @@ func GetInstalledSoftwareList(ctx context.Context) ([]SoftwareEntry, error) {
 	return entries, nil
 }
 
+// Versioned is e's version as a list states it: with its revision, and that
+// it is disabled, where its manager states them.
+func (e SoftwareEntry) Versioned() string {
+	stated := e.Version
+	if e.Revision != "" {
+		stated += " (revision " + e.Revision + ")"
+	}
+	if e.Disabled {
+		stated += ", disabled"
+	}
+	return stated
+}
+
 // WriteText writes v to w as fixed-width name and version columns, one
 // package per line, with a leading column header row. This is the single
 // software-section text renderer, called by both the standalone software
@@ -169,7 +204,7 @@ func WriteText(w io.Writer, v SoftwareView) error {
 		return fmt.Errorf("softwarelist: write failed: %w", err)
 	}
 	for _, e := range v.Packages {
-		if _, err := fmt.Fprintf(w, "%-60s %s\n", e.Name, e.Version); err != nil {
+		if _, err := fmt.Fprintf(w, "%-60s %s\n", e.Name, e.Versioned()); err != nil {
 			return fmt.Errorf("software: write failed: %w", err)
 		}
 	}
