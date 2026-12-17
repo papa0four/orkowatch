@@ -345,7 +345,8 @@ each affected package inside it, which leads to that package's first vulnerabili
 On Linux every kernel an installed package holds is a unit of the system: the package
 that holds the kernel's image, matched by the name and version the
 distribution's records give the kernel, as `linux` on Debian and Ubuntu and
-`kernel-core` on AlmaLinux, Rocky Linux, Red Hat, and Fedora. A package built from the
+`kernel-core` on AlmaLinux, Rocky Linux, Red Hat, and Fedora, and `kernel-uek-core` for
+Oracle Linux's Unbreakable Enterprise Kernel. A package built from the
 same source at the same version, as Ubuntu's kernel modules, is part of that unit under
 `owatch all` and is not matched again as a package; under `owatch software` alone,
 which judges no system, it is matched as a package. The report states each kernel on
