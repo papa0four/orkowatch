@@ -358,6 +358,7 @@ func TestBlocksIndexAt(t *testing.T) {
 		"too short for a frame": {end(0), frameHead + blocksEnd - 1, "too short"},
 		"past the data":         {end(100 - frameHead - blocksEnd + 1), 100, "lie outside the data"},
 		"before the data":       {end(1 << 63), 100, "lie outside the data"},
+		"too large an index":    {end(0), maxBlocksIndex + frameSlack + frameHead + blocksEnd + 1, "larger than one may be"},
 	} {
 		if _, err := BlocksIndexAt(c.last, c.size); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)

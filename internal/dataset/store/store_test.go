@@ -314,6 +314,53 @@ func TestRead(t *testing.T) {
 	}
 }
 
+// ReadPart gives a run the data of a dataset kept in blocks once the whole
+// is held to its manifest, with the place of its index and the index as it
+// was checked: a dataset not held is ErrNotHeld, and data changed anywhere,
+// or that does not end with the place of an index, is ErrUnusable with
+// consume given none of it.
+func TestReadPart(t *testing.T) {
+	const part = datasettest.PartContent
+	s := Store{root: t.TempDir()}
+	d := testDataset{Name: "test-data", Applies: true}
+	var given string
+	consume := func(data io.ReaderAt, at int64, index []byte) error {
+		ahead := make([]byte, at)
+		if _, err := data.ReadAt(ahead, 0); err != nil {
+			return err
+		}
+		given = string(ahead) + string(index)
+		return nil
+	}
+
+	if _, err := s.ReadPart(d, now, consume); !errors.Is(err, ErrNotHeld) {
+		t.Errorf("a dataset not held gave %v, want ErrNotHeld", err)
+	}
+	put(t, s, d, part, now.Add(-time.Hour), nil)
+	if m, err := s.ReadPart(d, now, consume); err != nil || given != part || m.ID != d.Name {
+		t.Errorf("a held dataset gave %q, %+v, %v", given, m, err)
+	}
+	for name, changed := range map[string]string{
+		"ahead of the index":       strings.Replace(part, "entries", "ENTRIES", 1),
+		"in the index":             strings.Replace(part, "an index", "AN INDEX", 1),
+		"the place of the index":   part[:len(part)-1] + "\x00",
+		"a place outside the data": part[:len(part)-8] + "\x7f\x00\x00\x00\x00\x00\x00\x00",
+	} {
+		given = ""
+		if err := os.WriteFile(dataFile(s, d, part), []byte(changed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ReadPart(d, now, consume); !errors.Is(err, ErrUnusable) || given != "" {
+			t.Errorf("data changed %s gave %v, with consume given %q, want ErrUnusable and nothing given", name, err, given)
+		}
+	}
+	plain := Store{root: t.TempDir()}
+	put(t, plain, d, content, now.Add(-time.Hour), nil)
+	if _, err := plain.ReadPart(d, now, consume); !errors.Is(err, ErrUnusable) {
+		t.Errorf("data that ends with no place of an index gave %v, want ErrUnusable", err)
+	}
+}
+
 // Usable judges a dataset as Read does before it reads the data: one not held
 // is ErrNotHeld; a manifest refused, a data file missing or of another size,
 // and a manifest that is not a file are ErrUnusable with the reason; and data

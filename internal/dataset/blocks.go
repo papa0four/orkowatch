@@ -163,7 +163,8 @@ type Blocks[A any] struct {
 
 // BlocksIndexAt is where the index begins in data of size bytes that ends
 // with last, its final bytes, so a store can hold the index to the checksum
-// it holds the whole to.
+// it holds the whole to. A place that leaves the index more bytes than one
+// may hold is refused, so what a store holds of it is bounded.
 func BlocksIndexAt(last []byte, size int64) (int64, error) {
 	if len(last) < blocksEnd || size < frameHead+blocksEnd {
 		return 0, errors.New("the data is too short to be kept in blocks")
@@ -171,6 +172,9 @@ func BlocksIndexAt(last []byte, size int64) (int64, error) {
 	at := int64(binary.BigEndian.Uint64(last[len(last)-blocksEnd:])) // #nosec G115 -- judged on the next line
 	if at < 0 || at > size-frameHead-blocksEnd {
 		return 0, errors.New("the index of the blocks is said to lie outside the data")
+	}
+	if size-at > frameHead+maxBlocksIndex+frameSlack+blocksEnd {
+		return 0, errors.New("the index of the blocks is said to be larger than one may be")
 	}
 	return at, nil
 }

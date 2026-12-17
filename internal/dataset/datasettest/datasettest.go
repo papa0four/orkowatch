@@ -37,6 +37,11 @@ const (
 	// Content is a sound file of the test dataset, with data of 2026-11-20.
 	Content = Header + "2026-11-20\nentries\n"
 
+	// PartContent is Content that ends as data kept in blocks does, with
+	// the place an index of them begins, so a store reads it in part: the
+	// test dataset is the bytes ahead of that place.
+	PartContent = Content + "an index\n" + "\x00\x00\x00\x00\x00\x00\x00" + string(rune(len(Content)))
+
 	// MaxBytes is the most a file of the test dataset may hold.
 	MaxBytes = 1 << 10
 
