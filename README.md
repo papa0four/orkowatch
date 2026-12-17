@@ -645,7 +645,7 @@ browser has a source for each
 part of the run: Findings lists each finding with its severity and shows the selected one in
 full with what the rule found, what triggered it (the rule that failed, the severity the registry
 gives it, the techniques it is mapped to) and its evidence, and its filters choose a severity, a check, and
-the rules that need attention or every rule, each option with how many fall under it; when the run matched the host's software, a rule whose control rests on something with CVEs ends its row with how many, in the color of the worst, needs attention whatever it concluded, and lists them by unit in its detail, each line a reference that enter opens in Vulnerabilities under `owatch all` and a line of the detail under `owatch audit`, whose summary names the data they were matched against; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
+the rules that need attention or every rule, each option with how many fall under it; when the run matched the host's software, a rule whose control rests on something with CVEs ends its row with how many, in the color of the worst, needs attention whatever it concluded, and lists them by unit in its detail, each line a reference that enter opens in Vulnerabilities under `owatch all` and a line of the detail under `owatch audit`, whose summary names the data they were matched against; a rule that rests on a file inside a snap states the package inside the snap after the file and lists that package's CVEs, each opening the record of the snap's package, also on a host whose own match was not made; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
 installed packages and can be searched, and when the software was matched each
 package's row gives how many of its CVEs have a fix available, a fix that needs
 a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
@@ -1310,6 +1310,16 @@ the browser. Each entry has a `kind`:
 - `package`: the package that installs a program the check judged, with the package
   manager that names it (`manager`) and the program asked about (`file`). A program
   under a snap's mount is that snap's, its manager `snap`, the revision in its path.
+  `owatch audit` and `owatch all` name the package inside the snap that installs it, as
+  `inside` (`package`, `version`, and `release`, the Ubuntu release it is of) and after
+  the file in the text report and the browser. The package is the one the file lists of
+  that release (`ubuntu-contents`) say installs a file at that path which the snap itself
+  lists, found at either place a merged `/usr` states the file. Where it is not known,
+  `inside` holds `not_known`, which says why: the lists, or the list of the release, are
+  not held, with what to run; the lists keep no file under `usr/include`, `usr/share`, or
+  `usr/src`; no package of the release installs a file there; the snap lists none, or more
+  than one, of the packages that do; the snap lists no package or names no release; no
+  dataset lists the files of its release for the host; or the inventory was not read or lists no snap mounted above the file.
 - `program`: a program the check judged that no package installs, by its path.
 - `component`: a part of the system no package of its own provides, such as the
   Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its
@@ -1329,7 +1339,11 @@ in JSON and YAML and under "Vulnerabilities in what it rests on" in the text rep
 vulnerability is tied to a condition in one of three ways, stated as the `kind` of each
 entry of its `ties`, with what the condition rests on as `on`:
 
-- `package`: the vulnerability is in a package the condition rests on.
+- `package`: the vulnerability is in a package the condition rests on. For a file inside a
+  snap that is the package `inside` names, of the match of the packages inside the host's
+  snaps: the one of the file's release that the revision holding the file carries. The
+  host's own package of that name and version, the package in another revision, and another
+  package of the snap are not tied, and a file whose package is not known lists none.
 - `source path`: the vulnerability is in a unit of the host's system, and its record names
   source files of a component the condition rests on, listed as `by`.
 - `component name`: the vulnerability is in a unit of the host's system, and its record
@@ -1337,7 +1351,10 @@ entry of its `ties`, with what the condition rests on as `on`:
 
 Each entry gives the vulnerability's `id`, the unit it is in (`package`, `installed`, and
 `system` for a unit of the host's system), its `status`, `fixed` version, and `severity`,
-and what its sources state as `mitigations` and `workarounds`. Every installed kernel is
+and what its sources state as `mitigations` and `workarounds`. One of a package inside snaps
+also gives the `release` the package is of and each revision that carries it (`carried_by[]`:
+`snap`, `revision`, `disabled`), which the text report and the browser name with the unit,
+as `sudo 1.9.9-1ubuntu2.5, of ubuntu 22.04; in core22 3177`. Every installed kernel is
 covered, and `kernel_state` says whether one is running or installed and not running; the
 text report counts the vulnerabilities of a kernel that is not running and does not list
 them. In turn each vulnerability of the match lists the conditions it bears on as
@@ -1348,7 +1365,14 @@ match was made, in which case nothing is listed. Beside the dataset it states wh
 match left out: each further dataset read, or why it was not, as `also_matched_against`,
 the units of the system not judged as `systems_not_judged`, the packages not judged as
 `packages_not_judged`, and, where `owatch audit` could not read the inventory and so
-matched the system alone, why as `packages_not_read`. A vulnerability of FreeBSD's base system
+matched the system alone, why as `packages_not_read`. For the packages inside snaps it
+states the dataset those of each release were matched against as
+`snap_packages_matched_against` (`release`, then the dataset's keys), each snap holding a
+file a condition rests on whose packages were not judged, with why, as `snaps_not_judged`,
+so a condition that lists none there is not read as resting on a package that has none,
+and the file lists the packages were named from, or why they were not read, as
+`snap_file_data`. These are stated where the host's own match was not made as well, since
+the packages inside snaps are matched on any Linux host. A vulnerability of FreeBSD's base system
 is matched against the system whole, so it is tied to no condition that rests on one of
 the base system's packages.
 

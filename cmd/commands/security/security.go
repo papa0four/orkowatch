@@ -229,9 +229,19 @@ lists the vulnerabilities found there, and no other: owatch all lists every
 one. The report names the data matched against with what the match left out,
 or why no match was made.
 
+A condition that rests on a file inside a snap states the package inside the
+snap that installs the file, with its version and the Ubuntu release it is of,
+or why it is not known. The package is named from the file lists of that
+release (ubuntu-contents), as the one package the lists say installs a file at
+that path which the snap itself lists. The condition lists that package's
+vulnerabilities, from the match of the packages inside the host's snaps, and
+no other's; where the snap's packages were not judged, the report says so and
+why beside the data matched against.
+
 ` + refresh.Help + `
-No check is run again: each condition stands as the run found it, and lists
-again the vulnerabilities in what it rests on. A saved report of owatch audit
+No check is run again: each condition stands as the run found it, names again
+the package inside a snap from the file lists then held, and lists again the
+vulnerabilities in what it rests on. A saved report of owatch audit
 holds no inventory to match again, so owatch browse offers no r on it; a saved
 report of owatch all holds one.
 
