@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -71,7 +72,7 @@ func (r *reads) ReadAt(p []byte, off int64) (int, error) {
 
 // opened opens kept as a store would: the index from the bytes at the end.
 func opened(kept []byte) (*Blocks[testAbout], *reads, error) {
-	at, err := BlocksIndexAt(kept, int64(len(kept)))
+	at, err := BlocksIndexAt(bytes.NewReader(kept), int64(len(kept)))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -345,7 +346,7 @@ func TestBlocksAreHeldToTheIndex(t *testing.T) {
 // where the data is too short to hold blocks or the place lies outside it.
 func TestBlocksIndexAt(t *testing.T) {
 	kept := blocksOf(t, threeBlocks...)
-	if at, err := BlocksIndexAt(kept[len(kept)-blocksEnd:], int64(len(kept))); err != nil || kept[at] != frameIndex {
+	if at, err := BlocksIndexAt(bytes.NewReader(kept), int64(len(kept))); err != nil || kept[at] != frameIndex {
 		t.Errorf("the index of data kept in blocks is at %d, %v", at, err)
 	}
 	end := func(at uint64) []byte { return binary.BigEndian.AppendUint64(nil, at) }
@@ -360,11 +361,19 @@ func TestBlocksIndexAt(t *testing.T) {
 		"before the data":       {end(1 << 63), 100, "lie outside the data"},
 		"too large an index":    {end(0), maxBlocksIndex + frameSlack + frameHead + blocksEnd + 1, "larger than one may be"},
 	} {
-		if _, err := BlocksIndexAt(c.last, c.size); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := indexPlace(c.last, c.size); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
-	at, err := BlocksIndexAt(kept, int64(len(kept)))
+	// Data that is not kept in blocks is refused as a walk of it refuses
+	// it, whatever its last bytes say: a gzip stream, as a dataset kept in
+	// one member is, ends with a checksum and a size.
+	other := gzipOf(t, strings.Repeat("a line of a dataset kept in one member\n", 8))
+	_, walked := WalkBlocks(bytes.NewReader(other), testExpanded, func([]byte) error { return nil }, keysOf, func([]string) error { return nil })
+	if _, err := BlocksIndexAt(bytes.NewReader(other), int64(len(other))); err == nil || walked == nil || err.Error() != walked.Error() {
+		t.Errorf("data kept in one member: its index is at %v, and a walk of it gives %v, want one refusal", err, walked)
+	}
+	at, err := BlocksIndexAt(bytes.NewReader(kept), int64(len(kept)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +394,73 @@ func TestBlocksIndexAt(t *testing.T) {
 	if _, _, err := opened(framed(lead, large, indexOf(t, func(x *blocksIndex) { x.Frames[1].About = json.RawMessage(`{}`) }, lead, large))); err == nil || !strings.Contains(err.Error(), "states a size no block 1 has") {
 		t.Errorf("a block past what one may hold: %v", err)
 	}
-	if at, err := BlocksIndexAt(end(100-frameHead-blocksEnd), 100); err != nil || at != 100-frameHead-blocksEnd {
+	if at, err := indexPlace(end(100-frameHead-blocksEnd), 100); err != nil || at != 100-frameHead-blocksEnd {
 		t.Errorf("the last place an index can begin: %d, %v", at, err)
+	}
+}
+
+// A walk holds no block's lines once each has taken what work made of
+// them: of 96 blocks that each expand to a mebibyte, far fewer than all are
+// held when the last is given.
+func TestWalkHoldsNoBlockItHasGiven(t *testing.T) {
+	const blocks, expanded = 96, 1 << 20
+	var kept bytes.Buffer
+	w, err := BeginBlocks(&kept, testLead{Format: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range blocks {
+		if err := w.Add(testLine{strings.Repeat("a", expanded-64)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(testAbout{"a", "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.End(testHead{blocks}); err != nil {
+		t.Fatal(err)
+	}
+
+	var before, at runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	given := 0
+	_, err = WalkBlocks(bytes.NewReader(kept.Bytes()), expanded, func([]byte) error { return nil },
+		func(testAbout, [][]byte) (int, error) { return 1, nil },
+		func(n int) error {
+			if given += n; given == blocks {
+				runtime.GC()
+				runtime.ReadMemStats(&at)
+			}
+			return nil
+		})
+	if err != nil || given != blocks {
+		t.Fatalf("walked %d blocks, %v", given, err)
+	}
+	if held := int64(at.HeapAlloc) - int64(before.HeapAlloc); held > blocks*expanded/3 {
+		t.Errorf("%d bytes are held when the last of %d blocks of %d bytes is given", held, blocks, expanded)
+	}
+}
+
+// A writer says what the lines of the block being written expand to, as
+// they are kept and not as they were given, and of that block alone.
+func TestBlockWriterSaysWhatABlockExpandsTo(t *testing.T) {
+	var kept bytes.Buffer
+	w, err := BeginBlocks(&kept, testLead{Format: 2})
+	if err != nil || w.Expanded() != 0 {
+		t.Fatalf("a block with no line expands to %d bytes, %v", w.Expanded(), err)
+	}
+	if err := w.Add(testLine{"&"}); err != nil {
+		t.Fatal(err)
+	}
+	line, err := json.Marshal(testLine{"&"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int64(len(line) + 1); w.Expanded() != want || !strings.Contains(string(line), `\u0026`) {
+		t.Errorf("a block of the line %s expands to %d bytes, want %d", line, w.Expanded(), want)
+	}
+	if err := w.Close(testAbout{"&", "&"}); err != nil || w.Expanded() != 0 {
+		t.Errorf("the block after one closed expands to %d bytes, %v", w.Expanded(), err)
 	}
 }

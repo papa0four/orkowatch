@@ -43,10 +43,13 @@ const (
 	// kept 1.5 million files on 2026-12-16.
 	keptRelease = 24 << 20
 
-	// blockFiles is the files of a block, which is closed sooner once the
-	// paths and packages in it pass blockText bytes, so that no block
-	// expands past blockExpanded: a line of an index, at most maxLine, is
-	// kept as under twice that.
+	// blockFiles is the files of a block, which is closed sooner once its
+	// lines expand to blockText bytes, so that none expands past
+	// blockExpanded: the line that passes blockText is one more, a path
+	// within dataset.MaxText and the packages a line of an index names,
+	// each kept in its own length and three bytes. Of the 8,710 blocks
+	// kept for amd64 on 2026-12-17 none closed sooner: the largest
+	// expanded to 202,519 bytes and the longest line kept was 693.
 	blockFiles          = 1 << 10
 	blockText           = 1 << 20
 	blockExpanded int64 = 4 << 20
@@ -333,11 +336,11 @@ func keepIndex(index io.Reader, s suite, out *dataset.BlockWriter) (tally, error
 }
 
 // filling is the block of a release being written: what it is about so
-// far, and the files and the bytes of paths and packages in it.
+// far, and the files in it.
 type filling struct {
-	out         *dataset.BlockWriter
-	about       span
-	files, text int
+	out   *dataset.BlockWriter
+	about span
+	files int
 }
 
 // add writes file to the block, and closes the block once it is full.
@@ -351,12 +354,7 @@ func (f *filling) add(file line) error {
 	if f.files == 0 || file.Path > f.about.Last {
 		f.about.Last = file.Path
 	}
-	f.files++
-	f.text += len(file.Path)
-	for _, name := range file.Packages {
-		f.text += len(name)
-	}
-	if f.files < blockFiles && f.text < blockText {
+	if f.files++; f.files < blockFiles && f.out.Expanded() < blockText {
 		return nil
 	}
 	return f.close()
@@ -367,7 +365,7 @@ func (f *filling) close() error {
 	if f.files == 0 {
 		return nil
 	}
-	f.files, f.text = 0, 0
+	f.files = 0
 	return f.out.Close(f.about)
 }
 

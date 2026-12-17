@@ -250,10 +250,6 @@ func readData(path string, m dataset.Manifest, consume func(io.Reader) error) (e
 	return nil
 }
 
-// lastBytes is how many of a data file's final bytes are read to learn
-// where its index of blocks begins.
-const lastBytes = 8
-
 // readPart holds the data file at path to the size and checksum m records,
 // and then gives consume the file, the place of its index of blocks, and
 // the index as it was checked.
@@ -264,11 +260,7 @@ func readPart(path string, m dataset.Manifest, consume func(data io.ReaderAt, at
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
 
-	last := make([]byte, min(m.Size, lastBytes))
-	if _, err := f.ReadAt(last, m.Size-int64(len(last))); err != nil {
-		return err
-	}
-	at, err := dataset.BlocksIndexAt(last, m.Size)
+	at, err := dataset.BlocksIndexAt(f, m.Size)
 	if err != nil {
 		return err
 	}

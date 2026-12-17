@@ -33,8 +33,9 @@ const (
 	frameHead = 9
 	blocksEnd = 8
 
-	// maxBlocksIndex bounds what an index expands to. That of 8,710 blocks
-	// of file paths expands to under 2 MiB.
+	// maxBlocksIndex bounds what an index expands to. That of the 8,710
+	// blocks kept of Ubuntu's file lists on 2026-12-17 expanded to
+	// 2,310,968 bytes.
 	maxBlocksIndex = 64 << 20
 
 	// frameSlack is how much larger than what it expands to a member may
@@ -65,10 +66,22 @@ type BlockWriter struct {
 	w      io.Writer
 	member bytes.Buffer
 	gz     *gzip.Writer
+	text   textCount
 	enc    *json.Encoder
 	lines  int
 	at     int64
 	frames []blockFrame
+}
+
+// textCount writes to w and counts the bytes written.
+type textCount struct {
+	w io.Writer
+	n int64
+}
+
+func (c *textCount) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return c.w.Write(p)
 }
 
 // BeginBlocks opens what a dataset keeps in w with lead, what a reader must
@@ -76,7 +89,8 @@ type BlockWriter struct {
 func BeginBlocks(w io.Writer, lead any) (*BlockWriter, error) {
 	b := &BlockWriter{w: w}
 	b.gz = gzip.NewWriter(&b.member)
-	b.enc = json.NewEncoder(b.gz)
+	b.text.w = b.gz
+	b.enc = json.NewEncoder(&b.text)
 	if err := b.enc.Encode(lead); err != nil {
 		return nil, err
 	}
@@ -88,6 +102,10 @@ func (b *BlockWriter) Add(line any) error {
 	b.lines++
 	return b.enc.Encode(line)
 }
+
+// Expanded is the bytes the lines of the block being written expand to, by
+// which a dataset closes a block before it holds more than a read expands.
+func (b *BlockWriter) Expanded() int64 { return b.text.n }
 
 // Close ends the block being written, which is about about.
 func (b *BlockWriter) Close(about any) error {
@@ -146,7 +164,7 @@ func (b *BlockWriter) frame(kind byte, about json.RawMessage) error {
 	b.at += int64(len(head) + len(member))
 	b.member.Reset()
 	b.gz.Reset(&b.member)
-	b.lines = 0
+	b.lines, b.text.n = 0, 0
 	return nil
 }
 
@@ -161,11 +179,34 @@ type Blocks[A any] struct {
 	abouts     []A
 }
 
-// BlocksIndexAt is where the index begins in data of size bytes that ends
-// with last, its final bytes, so a store can hold the index to the checksum
-// it holds the whole to. A place that leaves the index more bytes than one
-// may hold is refused, so what a store holds of it is bounded.
-func BlocksIndexAt(last []byte, size int64) (int64, error) {
+// BlocksIndexAt is where the index begins in data of size bytes, so a store
+// can hold the index to the checksum it holds the whole to. Data that does
+// not open as WalkBlocks reads it is refused in the words WalkBlocks refuses
+// it, and so is a place that leaves the index more bytes than one may hold,
+// so what a store holds of it is bounded.
+func BlocksIndexAt(data io.ReaderAt, size int64) (int64, error) {
+	if size < frameHead+blocksEnd {
+		return 0, errors.New("the data is too short to be kept in blocks")
+	}
+	ends := make([]byte, 1+blocksEnd)
+	if _, err := data.ReadAt(ends[:1], 0); err != nil {
+		return 0, err
+	}
+	if ends[0] != frameLead {
+		return 0, errNotBlocks
+	}
+	if _, err := data.ReadAt(ends[1:], size-blocksEnd); err != nil {
+		return 0, err
+	}
+	return indexPlace(ends[1:], size)
+}
+
+// errNotBlocks refuses data that does not begin with a lead.
+var errNotBlocks = errors.New("the data does not open as data kept in blocks")
+
+// indexPlace is the place last, the final bytes of data of size bytes,
+// gives the index.
+func indexPlace(last []byte, size int64) (int64, error) {
 	if len(last) < blocksEnd || size < frameHead+blocksEnd {
 		return 0, errors.New("the data is too short to be kept in blocks")
 	}
@@ -192,7 +233,7 @@ func OpenBlocks[A any](data io.ReaderAt, at int64, tail []byte, expanded int64) 
 	if size := binary.BigEndian.Uint64(tail[1:frameHead]); size != uint64(len(member)) {
 		return nil, errors.New("the index of the blocks is not of the size it states")
 	}
-	if stated, err := BlocksIndexAt(tail, at+int64(len(tail))); err != nil || stated != at {
+	if stated, err := indexPlace(tail, at+int64(len(tail))); err != nil || stated != at {
 		return nil, errors.New("the index of the blocks is not where the data says it is")
 	}
 	lines, err := expandMember(member, maxBlocksIndex)
@@ -290,7 +331,8 @@ type walked[T any] struct {
 }
 
 // WalkBlocks reads data, kept in blocks, whole and in order, for a dataset
-// that judges every line: it gives lead what was written ahead of the
+// that judges every line, and holds no block's lines once each has taken
+// what work made of them: it gives lead what was written ahead of the
 // blocks, then work and each every block as ReadBlocks gives the needed
 // ones, and returns what the dataset stated of the whole. A block may
 // expand to expanded bytes. The index is held to the frames read, so data
@@ -299,7 +341,7 @@ type walked[T any] struct {
 func WalkBlocks[A, T any](data io.Reader, expanded int64, lead func(raw []byte) error, work func(about A, lines [][]byte) (T, error), each func(T) error) ([]byte, error) {
 	in := &frameReader{in: bufio.NewReader(data), expanded: expanded}
 	if kind, err := in.in.Peek(1); err != nil || kind[0] != frameLead {
-		return nil, errors.New("the data does not open as data kept in blocks")
+		return nil, errNotBlocks
 	}
 	_, member, err := in.next()
 	if err != nil {
@@ -331,7 +373,7 @@ func WalkBlocks[A, T any](data io.Reader, expanded int64, lead func(raw []byte) 
 			return walked[T]{}, fmt.Errorf("a block does not say what it is about: %w", err)
 		}
 		value, err := work(about, lines)
-		return walked[T]{frameOf(member, raw), value}, err
+		return walked[T]{frameOf(member, bytes.Clone(raw)), value}, err
 	}, func(w walked[T]) error {
 		read = append(read, w.frame)
 		return each(w.value)

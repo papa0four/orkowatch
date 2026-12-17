@@ -37,10 +37,11 @@ const (
 	// Content is a sound file of the test dataset, with data of 2026-11-20.
 	Content = Header + "2026-11-20\nentries\n"
 
-	// PartContent is Content that ends as data kept in blocks does, with
-	// the place an index of them begins, so a store reads it in part: the
-	// test dataset is the bytes ahead of that place.
-	PartContent = Content + "an index\n" + "\x00\x00\x00\x00\x00\x00\x00" + string(rune(len(Content)))
+	// PartContent is Content as a store reads in part: it opens with the
+	// kind of a lead and ends with the place an index begins, as data kept
+	// in blocks does, and the test dataset lies between the two, where
+	// Part reads it.
+	PartContent = "l" + Content + "an index\n" + "\x00\x00\x00\x00\x00\x00\x00" + string(rune(len("l"+Content)))
 
 	// MaxBytes is the most a file of the test dataset may hold.
 	MaxBytes = 1 << 10
@@ -97,6 +98,10 @@ func (d Dataset) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Fact
 	}
 	return dataset.Facts{Date: date, Version: Version}, nil
 }
+
+// Part is the test dataset in data a store read in part, PartContent, whose
+// index begins at at.
+func Part(data io.ReaderAt, at int64) io.Reader { return io.NewSectionReader(data, 1, at-1) }
 
 // DataName is the name the store gives the file holding data.
 func DataName(data string) string {

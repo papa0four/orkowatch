@@ -138,11 +138,7 @@ func (r *reads) ReadAt(p []byte, off int64) (int, error) {
 // files asks the lists in data, read as a store gives them, for wanted.
 func files(t *testing.T, data io.ReaderAt, size int64, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
 	t.Helper()
-	last := make([]byte, 8)
-	if _, err := data.ReadAt(last, size-int64(len(last))); err != nil {
-		t.Fatal(err)
-	}
-	at, err := dataset.BlocksIndexAt(last, size)
+	at, err := dataset.BlocksIndexAt(data, size)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,12 +414,12 @@ func TestFilesReadsTheBlocksAPathCanLieIn(t *testing.T) {
 	if len(found) != len(want) || !maps.EqualFunc(found, want, func(a, b map[string][]string) bool { return maps.EqualFunc(a, b, slices.Equal[[]string]) }) {
 		t.Errorf("files = %v, want %v", found, want)
 	}
-	// The place of the index, the index, the lead, and the second block of
-	// 20.04 and the one of 22.04: five blocks are kept.
-	if len(from.at) != 5 {
-		t.Fatalf("the data was read at %v, want five reads", from.at)
+	// How the data opens, the place of the index, the index, the lead, and
+	// the second block of 20.04 and the one of 22.04: five blocks are kept.
+	if len(from.at) != 6 {
+		t.Fatalf("the data was read at %v, want six reads", from.at)
 	}
-	lead, needed := from.at[2], min(from.at[3], from.at[4])
+	lead, needed := from.at[3], min(from.at[4], from.at[5])
 
 	for name, tt := range map[string]struct {
 		at    int64
@@ -444,21 +440,28 @@ func TestFilesReadsTheBlocksAPathCanLieIn(t *testing.T) {
 	}
 }
 
-// Keep closes a block sooner than at its fill of files once the paths and
-// packages in it pass what a block may hold of them, so no block it writes
-// expands past what Check reads of one.
+// Keep closes a block sooner than at its fill of files once its lines
+// expand to what a block may hold of them, so no block it writes expands
+// past what Check reads of one. No index read on 2026-12-17 holds such
+// lines; these are made to: lines near the longest an index may hold, and
+// paths of a character kept as six bytes.
 func TestKeepClosesABlockOfLongLines(t *testing.T) {
 	host := snapHost("amd64", "ubuntu 22.04")
-	var index strings.Builder
+	var long, escaped strings.Builder
 	for i := range 8 {
-		fmt.Fprintf(&index, "usr/bin/f%d\t    misc/%s,misc/%s\n", i, strings.Repeat("a", maxLine/3), strings.Repeat("b", maxLine/3))
+		fmt.Fprintf(&long, "usr/bin/f%d\t    misc/%s,misc/%s\n", i, strings.Repeat("a", maxLine/3), strings.Repeat("b", maxLine/3))
 	}
-	data, err := keep(t, host, index.String())
-	if err != nil {
-		t.Fatal(err)
+	for i := range blockFiles {
+		fmt.Fprintf(&escaped, "usr/bin/%04d%s\t    misc/escaped\n", i, strings.Repeat("&", dataset.MaxText-len("usr/bin/0000")))
 	}
-	if _, err := (Ubuntu{}).Check(bytes.NewReader(data), host); err != nil {
-		t.Errorf("what Keep wrote of long lines is refused: %v", err)
+	for name, index := range map[string]string{"lines near the longest": long.String(), "paths kept as six times their bytes": escaped.String()} {
+		data, err := keep(t, host, index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (Ubuntu{}).Check(bytes.NewReader(data), host); err != nil {
+			t.Errorf("%s: what Keep wrote is refused: %v", name, err)
+		}
 	}
 }
 

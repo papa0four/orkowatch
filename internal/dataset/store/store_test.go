@@ -330,7 +330,8 @@ func TestReadPart(t *testing.T) {
 			return err
 		}
 		given = string(ahead) + string(index)
-		return nil
+		_, err := d.Check(datasettest.Part(data, at), nil)
+		return err
 	}
 
 	if _, err := s.ReadPart(d, now, consume); !errors.Is(err, ErrNotHeld) {
@@ -356,8 +357,8 @@ func TestReadPart(t *testing.T) {
 	}
 	plain := Store{root: t.TempDir()}
 	put(t, plain, d, content, now.Add(-time.Hour), nil)
-	if _, err := plain.ReadPart(d, now, consume); !errors.Is(err, ErrUnusable) {
-		t.Errorf("data that ends with no place of an index gave %v, want ErrUnusable", err)
+	if _, err := plain.ReadPart(d, now, consume); !errors.Is(err, ErrUnusable) || !strings.Contains(err.Error(), "the data does not open as data kept in blocks") {
+		t.Errorf("data not kept in blocks gave %v, want ErrUnusable for data that does not open as data kept in blocks", err)
 	}
 }
 

@@ -209,7 +209,7 @@ func (Files) NotKept(path string) string {
 // Files checks the data ahead of its index as the test dataset's and gives
 // sudo for usr/bin/sudo of each release wanted.
 func (r Files) Files(data io.ReaderAt, at int64, _ []byte, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
-	facts, err := r.Check(io.NewSectionReader(data, 0, at), host)
+	facts, err := r.Check(datasettest.Part(data, at), host)
 	if err != nil {
 		return facts, nil, nil, err
 	}
