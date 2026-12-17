@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -103,8 +102,24 @@ const leftNote = "kept without the files under usr/include, usr/share, and usr/s
 // to those of their name under usr, so a file of one is stated at either.
 var merged = []string{"bin", "sbin", "lib", "lib32", "lib64", "libx32"}
 
-// packageName is a package's name as Debian's policy writes one.
-var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
+// isPackageName reports whether name is a package's name as Debian's policy
+// writes one: two or more of a lower case letter, a digit, a plus, a full
+// stop, and a hyphen, the first a letter or a digit. Every package of every
+// file kept is asked, so it is told without a regular expression.
+func isPackageName(name string) bool {
+	if len(name) < 2 {
+		return false
+	}
+	for i := range len(name) {
+		switch c := name[i]; {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case i > 0 && (c == '+' || c == '.' || c == '-'):
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // Ubuntu is the Contents index of each Ubuntu release a host's snaps list
 // packages of, for the host's architecture: every file a package of the
@@ -350,7 +365,7 @@ func packagesOf(location []byte) []string {
 	var packages []string
 	for _, named := range strings.Split(string(location), ",") {
 		name := named[strings.LastIndexByte(named, '/')+1:]
-		if !packageName.MatchString(name) {
+		if !isPackageName(name) {
 			return nil
 		}
 		if !slices.Contains(packages, name) {
@@ -569,7 +584,7 @@ func readLine(raw []byte) (line, error) {
 		return line{}, fmt.Errorf("%s is kept with no package that installs it", l.Path)
 	}
 	for i, name := range l.Packages {
-		if !packageName.MatchString(name) || slices.Contains(l.Packages[:i], name) {
+		if !isPackageName(name) || slices.Contains(l.Packages[:i], name) {
 			return line{}, fmt.Errorf("%s is kept with %s, which is no package named once", l.Path, dataset.Printable(name))
 		}
 	}

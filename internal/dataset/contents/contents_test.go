@@ -290,6 +290,20 @@ func TestCheck(t *testing.T) {
 }
 
 // A path's file is looked for where it is stated and at the other name a
+// A package's name is two or more of a lower case letter, a digit, a plus, a
+// full stop, and a hyphen, and begins with a letter or a digit.
+func TestIsPackageName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"libc6": true, "g++": true, "0ad": true, "libstdc++6": true, "python3.12-minimal": true, "xx": true,
+		"": false, "x": false, "+x": false, ".xx": false, "-xx": false, "Libc6": false, "libC6": false,
+		"admin/x": false, "lib c6": false, "libc6\n": false, "libc6:amd64": false, "lib_c6": false, "libé": false,
+	} {
+		if got := isPackageName(name); got != want {
+			t.Errorf("%q a package's name: %t, want %t", name, got, want)
+		}
+	}
+}
+
 // merged /usr gives its first directory, and nowhere else.
 func TestPlaces(t *testing.T) {
 	for path, want := range map[string][]string{
