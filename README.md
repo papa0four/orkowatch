@@ -453,10 +453,12 @@ saying so and where the whole text is read. Only the detail of the CVEs matched 
 host is kept. With the list not held, or not usable, the section says detail was not
 read, why, and what to run.
 
-On a host of Red Hat Enterprise Linux, AlmaLinux, or Rocky Linux, a matched CVE also
-carries what Red Hat's VEX files (`redhat-vex`) state of a mitigation for it, where
-Red Hat states one for the host's major release of Red Hat Enterprise Linux, or the one
-an AlmaLinux or Rocky Linux host is built from. It is listed as a workaround, which is
+On a host of Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, or Oracle Linux, a
+matched CVE also carries what Red Hat's VEX files (`redhat-vex`) state of a mitigation
+for it, where Red Hat states one for the host's major release of Red Hat Enterprise
+Linux, or the one an AlmaLinux, Rocky Linux, or Oracle Linux host is built from. On
+Oracle Linux a statement of a kernel CVE is Red Hat's of its own kernel, which the
+Unbreakable Enterprise Kernel is not. It is listed as a workaround, which is
 what Red Hat files each as, under a line that names it as Red Hat's statement of that
 release and gives Red Hat's page of the CVE, as `stated by Red Hat, of Red Hat Enterprise
 Linux 9; read at https://access.redhat.com/security/cve/CVE-2021-43267`. owatch does not
@@ -922,7 +924,7 @@ gives for it:
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
 | `freexian-elts` | Freexian's Extended LTS security tracker, read with Debian's last source indexes of the host's release and its security suite | `deb.freexian.com`, `archive.debian.org` | Debian 9, 10, and 11 hosts | None stated |
 | `kev` | CISA's Known Exploited Vulnerabilities catalog | `www.cisa.gov` | Every host | CC0 1.0 |
-| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
+| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
 | `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, or, when the guide's address is gone, the CVEs the National Vulnerability Database lists of it | `api.msrc.microsoft.com`, `services.nvd.nist.gov` | Linux hosts under WSL | None stated |
@@ -940,7 +942,7 @@ gives for it:
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
 | `osv-ubuntu-snaps` | OSV's data for Ubuntu, of each Ubuntu release the host's snaps list packages of, the one an Ubuntu host runs among them; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Linux hosts whose snaps list packages of an Ubuntu release | CC-BY-SA 4.0 |
-| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux hosts | CC BY 4.0 |
+| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, and Oracle Linux hosts | CC BY 4.0 |
 | `ubuntu-contents` | The `Contents` index of each Ubuntu release the host's snaps list packages of, for the host's architecture, 33 to 57 MB a release, of which owatch keeps each file outside `usr/include`, `usr/share`, and `usr/src` with the packages that install it. It names the package inside a snap that installs a file | `archive.ubuntu.com`, or `ports.ubuntu.com` on ARM | Linux hosts whose snaps list packages of an Ubuntu release | None stated |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 

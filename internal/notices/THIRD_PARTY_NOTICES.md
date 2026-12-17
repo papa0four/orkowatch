@@ -362,7 +362,7 @@ Every report that reads the catalog states owatch's own attribution of it: "CISA
 
 ## endoflife.date
 
-What owatch reads: the record of the releases of the host's product that endoflife.date publishes at https://endoflife.date/api/v1/products/, one file a product, as https://endoflife.date/api/v1/products/debian/ for a Debian host, which `owatch data refresh` fetches into the dataset store and keeps as it was fetched. owatch does not carry the records; its tests carry the twelve it reads, as published on 2026-12-02. The description of the API, https://endoflife.date/docs/api/v1/openapi.yml, states its license as the MIT License and names https://github.com/endoflife-date/endoflife.date/blob/master/LICENSE, reproduced here in full.
+What owatch reads: the record of the releases of the host's product that endoflife.date publishes at https://endoflife.date/api/v1/products/, one file a product, as https://endoflife.date/api/v1/products/debian/ for a Debian host, which `owatch data refresh` fetches into the dataset store and keeps as it was fetched. owatch does not carry the records; its tests carry the thirteen it reads, Oracle Linux's as published on 2026-12-17 and each other as published on 2026-12-02. The description of the API, https://endoflife.date/docs/api/v1/openapi.yml, states its license as the MIT License and names https://github.com/endoflife-date/endoflife.date/blob/master/LICENSE, reproduced here in full.
 
 ```text
 Copyright 2020 endoflife.date contributors

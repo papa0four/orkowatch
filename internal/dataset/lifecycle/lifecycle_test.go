@@ -12,7 +12,8 @@ import (
 )
 
 // published is the record of the product named name as endoflife.date
-// published it on 2026-12-02, kept whole in testdata.
+// published it, kept whole in testdata: Oracle Linux's on 2026-12-17, each
+// other on 2026-12-02.
 func published(t *testing.T, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", name+".json"))
@@ -45,6 +46,7 @@ func TestAHostsReleaseIsNamedAsTheDataNamesIt(t *testing.T) {
 		{linuxHost("debian", "12.15"), "debian", "Debian: 12 (Bookworm)"},
 		{linuxHost("fedora", "44"), "fedora", "Fedora Linux: 44"},
 		{linuxHost("opensuse-leap", "15.6"), "opensuse", "openSUSE: Leap 15.6"},
+		{linuxHost("oracle", "9.7"), "oracle-linux", "Oracle Linux: 9"},
 		{linuxHost("redhat", "9.7"), "rhel", "Red Hat Enterprise Linux: 9 (Upcoming ELS)"},
 		{linuxHost("rocky", "8.10"), "rocky-linux", "Rocky Linux: 8"},
 		{linuxHost("sles", "15.6"), "sles", "SUSE Linux Enterprise Server: 15.6"},

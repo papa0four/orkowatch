@@ -85,6 +85,12 @@ func TestTheSupportOfAReleaseIsStatedFromBothRecords(t *testing.T) {
 			"Security Support: ends 2032-05-31 (estimate)",
 			"Vendor's lifecycle page: https://wiki.almalinux.org/release-notes/",
 		}},
+		"Oracle Linux, whose vendor publishes no record": {linuxHost("oracle", "9.7"), "oracle-linux", "", []string{
+			"Release: Oracle Linux 9",
+			"Basic/Premier Support: ends 2032-06-30 (estimate)",
+			"Extended Support: ends 2035-06-30 (estimate)",
+			"Vendor's lifecycle page: https://www.oracle.com/a/ocom/docs/elsp-lifetime-069338.pdf",
+		}},
 		"Alpine": {linuxHost("alpine", "3.20.10"), "alpine-linux", "alpine.json", []string{
 			"Release: Alpine Linux 3.20",
 			"Security Support: ended 2026-04-01 (from Alpine)",

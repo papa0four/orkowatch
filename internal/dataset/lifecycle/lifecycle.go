@@ -83,6 +83,7 @@ var linux = map[string]product{
 	"debian":        {"debian", major},
 	"fedora":        {"fedora", major},
 	"opensuse-leap": {"opensuse", majorMinor},
+	"oracle":        {"oracle-linux", major},
 	"redhat":        {"rhel", major},
 	"rocky":         {"rocky-linux", major},
 	"sles":          {"sles", majorMinor},
