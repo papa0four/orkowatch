@@ -34,7 +34,7 @@ type snapFile struct {
 // the package is not known, with what was read of the file lists. A snap holds no
 // package manager's record of its files, so the package is the one the
 // lists of its release say installs a file at that path which the snap
-// itself lists. The lists are read once, and not at all when no file is one
+// itself lists. The lists are read once, in part, and not at all when no file is one
 // they could name. host picks the dataset. With no files v is left as it is.
 func (m Matching) SnapFiles(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, what Judged, files []string, v *vulnmatch.View) {
 	if len(files) == 0 {
@@ -55,8 +55,8 @@ func (m Matching) SnapFiles(ctx context.Context, data *held.Run, host *osfingerp
 
 	var found map[softwarelist.Release]map[string][]string
 	var holds []softwarelist.Release
-	use := data.Read(ctx, m.Files, host, func(r io.Reader) (facts dataset.Facts, err error) {
-		facts, found, holds, err = m.Files.Files(r, host, wanted)
+	use := data.ReadPart(ctx, m.Files, host, func(data io.ReaderAt, at int64, index []byte) (facts dataset.Facts, err error) {
+		facts, found, holds, err = m.Files.Files(data, at, index, host, wanted)
 		return facts, err
 	})
 	v.SnapFileData = &use

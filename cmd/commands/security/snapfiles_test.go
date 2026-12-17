@@ -30,7 +30,7 @@ import (
 func TestAuditNamesThePackageInsideASnap(t *testing.T) {
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	lists := matchingtest.Files{Dataset: datasettest.Dataset{Name: "lists", Applies: true}}
-	datasettest.Put(t, s.Root(), lists, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
+	datasettest.Put(t, s.Root(), lists, datasettest.PartContent, matchingtest.Now.Add(-time.Hour), nil)
 	data := matchingtest.HeldIn(s, lists)
 
 	c, cmd := newAuditCmd()

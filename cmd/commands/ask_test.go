@@ -142,9 +142,9 @@ func TestAllReads(t *testing.T) {
 		"osinfo and software skipped":    {[]string{selection.NameOS, selection.NameSoftware}, ubuntu, []string{"kev", "lifecycle", "lifecycle-vendor"}},
 		"software and the audit skipped": {[]string{selection.NameSoftware, selection.NameAudit}, ubuntu, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list"}},
 		"all three skipped":              {[]string{selection.NameOS, selection.NameSoftware, selection.NameAudit}, ubuntu, nil},
-		"everything, with snaps":         {nil, snaps, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "osv-ubuntu", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor", "ubuntu-contents"}},
+		"everything, with snaps":         {nil, snaps, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "osv-ubuntu", "osv-ubuntu-snaps", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor", "ubuntu-contents"}},
 		"snaps, software skipped":        {[]string{selection.NameSoftware}, snaps, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "kev", "lifecycle", "lifecycle-vendor"}},
-		"snaps, the audit skipped":       {[]string{selection.NameAudit}, snaps, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "osv-ubuntu", "kev", "epss", "cve-list"}},
+		"snaps, the audit skipped":       {[]string{selection.NameAudit}, snaps, []string{"lifecycle", "lifecycle-vendor", "osv-ubuntu", "kev", "epss", "cve-list", "osv-ubuntu", "osv-ubuntu-snaps", "kev", "epss", "cve-list"}},
 	} {
 		if got := ids(c.skip, c.host); !slices.Equal(got, c.want) {
 			t.Errorf("%s: reads %v, want %v", name, got, c.want)

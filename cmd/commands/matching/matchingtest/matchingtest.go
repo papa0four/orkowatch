@@ -122,12 +122,22 @@ func (r Vendor) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vu
 // Snaps is the test dataset as a source of records for the packages inside
 // snaps that are of an Ubuntu release, on any host: its data checked as the
 // test dataset's, and one record of libssl3 and one of sudo given for each
-// release wanted.
+// release wanted. A store reads it in part, so what is put for it is
+// datasettest.PartContent.
 type Snaps struct{ datasettest.Dataset }
 
 // AppliesTo is whether host's snaps list packages of an Ubuntu release.
 func (r Snaps) AppliesTo(host *osfingerprint.OSInfo) bool {
 	return host.Snaps != nil && slices.ContainsFunc(host.Snaps.Listed, func(of softwarelist.Release) bool { return r.Carries(host, of) })
+}
+
+// Check is the test dataset's check of data kept as a store reads in part.
+func (r Snaps) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
+	whole, err := datasettest.Whole(data)
+	if err != nil {
+		return dataset.Facts{}, err
+	}
+	return r.Dataset.Check(whole, host)
 }
 
 // Manager is dpkg, whose packages the test records name.
@@ -141,11 +151,12 @@ func (Snaps) Carries(_ *osfingerprint.OSInfo, of softwarelist.Release) bool {
 	return of.Distribution == "ubuntu"
 }
 
-// CarriedRecords checks data as the test dataset's and gives the two records
-// for each release wanted, in the releases' order, all of them held.
-func (r Snaps) CarriedRecords(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string,
+// CarriedRecords checks the data ahead of its index as the test dataset's
+// and gives the two records for each release wanted, in the releases' order,
+// all of them held.
+func (r Snaps) CarriedRecords(data io.ReaderAt, at int64, _ []byte, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string,
 	each func(softwarelist.Release, vulnrecord.Record) error) (dataset.Facts, []softwarelist.Release, error) {
-	facts, err := r.Check(data, host)
+	facts, err := r.Dataset.Check(datasettest.Part(data, at), host)
 	if err != nil {
 		return facts, nil, err
 	}
@@ -189,7 +200,8 @@ func Installed(version string) []softwarelist.SoftwareEntry {
 // Files is the test dataset as the file lists of Ubuntu's releases, on any
 // host: its data checked as the test dataset's, and usr/bin/sudo of each
 // release wanted installed by sudo, all of them held. It keeps no file
-// under usr/share.
+// under usr/share. A store reads it in part, so what is put for it is
+// datasettest.PartContent.
 type Files struct{ datasettest.Dataset }
 
 // Lists is whether of is an Ubuntu release.
@@ -205,10 +217,10 @@ func (Files) NotKept(path string) string {
 	return ""
 }
 
-// Files checks data as the test dataset's and gives sudo for usr/bin/sudo
-// of each release wanted.
-func (r Files) Files(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
-	facts, err := r.Check(data, host)
+// Files checks the data ahead of its index as the test dataset's and gives
+// sudo for usr/bin/sudo of each release wanted.
+func (r Files) Files(data io.ReaderAt, at int64, _ []byte, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
+	facts, err := r.Check(datasettest.Part(data, at), host)
 	if err != nil {
 		return facts, nil, nil, err
 	}

@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -60,19 +62,36 @@ func (k *Kept) Add(line any) error { return k.enc.Encode(line) }
 func (k *Kept) End() error { return k.gz.Close() }
 
 // DecodeLine reads raw, one line of what Kept wrote, into v, and refuses a
-// member v does not name and a line that holds more than one value, so a
-// dataset that reads its lines apart, as Lines gives them, reads each as
-// strictly as a decoder of the whole reads them.
+// member v does not name, a member named twice or in another case, and a
+// line that holds more than one value, so a dataset that reads its lines
+// apart, as Lines gives them, reads each as strictly as a decoder of the
+// whole reads them. No decoder is built for a line, which is most of what
+// reading one costs.
 func DecodeLine(raw []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
+	err := jsonv2.Unmarshal(raw, v, jsonv2.RejectUnknownMembers(true))
+	if err == nil {
+		return nil
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+	return lineRefused(raw, err)
+}
+
+// lineRefused is err, why Unmarshal refused raw, in owatch's own words where
+// it names the refusal, since the decoder's wording may change: a member v
+// does not name, and more after the line's value.
+func lineRefused(raw []byte, err error) error {
+	if sem, ok := errors.AsType[*jsonv2.SemanticError](err); ok && errors.Is(sem.Err, jsonv2.ErrUnknownName) {
+		return fmt.Errorf("json: unknown field %q", sem.JSONPointer.LastToken())
+	}
+	if _, ok := errors.AsType[*jsontext.SyntacticError](err); ok && startsWithValue(raw) {
 		return errors.New("it holds more than one value")
 	}
-	return nil
+	return err
+}
+
+// startsWithValue reports whether raw begins with a whole JSON value.
+func startsWithValue(raw []byte) bool {
+	_, err := jsontext.NewDecoder(bytes.NewReader(raw)).ReadValue()
+	return err == nil
 }
 
 // FirstLine reads the first line of in, the line that opens a member, into
@@ -118,39 +137,14 @@ func (g *Gzipped) Err(err error) error {
 // checksum, and refuses a member that is damaged or cut short, expands past
 // the limit, or is followed by more data.
 func (g *Gzipped) End() error {
-	if err := g.whole(); err != nil {
+	if _, err := io.Copy(io.Discard, g.expanded); err != nil {
+		return fmt.Errorf("%s is damaged or cut short: %w", g.what, err)
+	}
+	if err := g.Err(nil); err != nil {
 		return err
 	}
 	if _, err := g.compressed.ReadByte(); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("data follows %s", g.what)
 	}
 	return nil
-}
-
-// Next is End for data kept as several members: it holds the member to
-// what End does but for what follows it, which it opens as the next member,
-// what naming it and limit bounding what it expands to. With nothing after
-// the member it gives none.
-func (g *Gzipped) Next(limit int64, what string) (*Gzipped, error) {
-	if err := g.whole(); err != nil {
-		return nil, err
-	}
-	if _, err := g.compressed.Peek(1); errors.Is(err, io.EOF) {
-		return nil, nil
-	}
-	gz, err := gzip.NewReader(g.compressed)
-	if err != nil {
-		return nil, fmt.Errorf("what follows %s is not %s: %w", g.what, what, err)
-	}
-	gz.Multistream(false)
-	return &Gzipped{what: what, limit: limit, compressed: g.compressed, expanded: Limited(gz, limit)}, nil
-}
-
-// whole reads what is left of the member and refuses one that is damaged
-// or cut short, or expands past the limit.
-func (g *Gzipped) whole() error {
-	if _, err := io.Copy(io.Discard, g.expanded); err != nil {
-		return fmt.Errorf("%s is damaged or cut short: %w", g.what, err)
-	}
-	return g.Err(nil)
 }

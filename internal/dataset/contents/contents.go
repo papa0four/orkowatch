@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -28,7 +27,7 @@ const (
 	id = "ubuntu-contents"
 
 	// keptFormat is the version of what Keep writes.
-	keptFormat = 1
+	keptFormat = 2
 
 	// distribution is Ubuntu as a snap's records and os-release name it.
 	distribution = "ubuntu"
@@ -40,19 +39,27 @@ const (
 	fetchedIndex        = 96 << 20
 	indexExpanded int64 = 2 << 30
 
-	// keptRelease bounds what is kept of one release, and keptExpanded
-	// what that may expand to: 22.04's for amd64 kept 1.5 million files on
-	// 2026-12-16.
-	keptRelease        = 24 << 20
-	keptExpanded int64 = 512 << 20
+	// keptRelease bounds what is kept of one release: 22.04's for amd64
+	// kept 1.5 million files on 2026-12-16.
+	keptRelease = 24 << 20
+
+	// blockFiles is the files of a block, which is closed sooner once its
+	// lines expand to blockText bytes, so that none expands past
+	// blockExpanded: the line that passes blockText is one more, a path
+	// within dataset.MaxText and the packages a line of an index names,
+	// each kept in its own length and three bytes. Of the 8,710 blocks
+	// kept for amd64 on 2026-12-17 none closed sooner: the largest
+	// expanded to 202,519 bytes and the longest line kept was 693.
+	blockFiles          = 1 << 10
+	blockText           = 1 << 20
+	blockExpanded int64 = 4 << 20
 
 	// maxLine bounds a line of an index, and maxPreamble the lines of text
 	// an index may open with.
 	maxLine     = 1 << 20
 	maxPreamble = 64
 
-	keptWhat = "the file list kept"
-	hosts    = "Linux hosts whose snaps list packages of an Ubuntu release"
+	hosts = "Linux hosts whose snaps list packages of an Ubuntu release"
 
 	// Ubuntu states no terms with its archive's indexes. Its intellectual
 	// property policy, read on 2026-12-16, speaks of Ubuntu as a work of
@@ -103,8 +110,24 @@ const leftNote = "kept without the files under usr/include, usr/share, and usr/s
 // to those of their name under usr, so a file of one is stated at either.
 var merged = []string{"bin", "sbin", "lib", "lib32", "lib64", "libx32"}
 
-// packageName is a package's name as Debian's policy writes one.
-var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
+// isPackageName reports whether name is a package's name as Debian's policy
+// writes one: two or more of a lower case letter, a digit, a plus, a full
+// stop, and a hyphen, the first a letter or a digit. Every package of every
+// file kept is asked, so it is told without a regular expression.
+func isPackageName(name string) bool {
+	if len(name) < 2 {
+		return false
+	}
+	for i := range len(name) {
+		switch c := name[i]; {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case i > 0 && (c == '+' || c == '.' || c == '-'):
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // Ubuntu is the Contents index of each Ubuntu release a host's snaps list
 // packages of, for the host's architecture: every file a package of the
@@ -112,25 +135,44 @@ var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
 type Ubuntu struct{}
 
 type (
-	// header opens what is kept of one release.
-	header struct {
+	// lead opens what is kept.
+	lead struct {
 		Format       int    `json:"format"`
 		Architecture string `json:"architecture"`
-		Release      string `json:"release"`
 	}
 
-	// line is a line after the header: a file with the packages that
-	// install it, or, last, the count of the files before it and of those
-	// of the index left out for a path that cannot be kept.
+	// line is a file with the packages that install it.
 	line struct {
-		Path     string   `json:"path,omitempty"`
-		Packages []string `json:"packages,omitempty"`
-		End      *tally   `json:"end,omitempty"`
+		Path     string   `json:"path"`
+		Packages []string `json:"packages"`
 	}
 
+	// span is what a block is about: the release its files are of, and the
+	// first and the last of their paths as bytes order them, so a read
+	// expands only the blocks a path asked for can lie in.
+	span struct {
+		Release string `json:"release"`
+		First   string `json:"first"`
+		Last    string `json:"last"`
+	}
+
+	// tally is the files kept of a release, and those of its index left
+	// out for a path that cannot be kept.
 	tally struct {
-		Files int `json:"files"`
-		Left  int `json:"left,omitempty"`
+		Release string `json:"release"`
+		Files   int    `json:"files"`
+		Left    int    `json:"left,omitempty"`
+	}
+
+	// counts is what is stated of the whole: each release kept, in order.
+	counts struct {
+		Releases []tally `json:"releases"`
+	}
+
+	// block is a block as it was read: its release and its files.
+	block struct {
+		release string
+		files   []line
 	}
 )
 
@@ -217,9 +259,10 @@ func indexesFor(host *osfingerprint.OSInfo) ([]suite, architecture) {
 
 // Keep reads the fetched indexes, one a release in the order Origin names
 // them, and writes of each the files outside the directories left, each
-// with the packages that install it named without their sections. A file
-// whose path cannot be kept is left out and counted. An index in any other
-// form, or one that gives no file, refuses what was fetched.
+// with the packages that install it named without their sections, in blocks
+// a read expands some of. A file whose path cannot be kept is left out and
+// counted. An index in any other form, or one that gives no file, refuses
+// what was fetched.
 func (Ubuntu) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
 	of, arch := indexesFor(host)
 	if len(of) == 0 {
@@ -228,29 +271,32 @@ func (Ubuntu) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.
 	if len(fetched.Parts) != len(of) {
 		return fmt.Errorf("%d files were fetched, where the indexes of %d releases are read", len(fetched.Parts), len(of))
 	}
-	for i, s := range of {
-		part := fetched.Parts[i]
-		if err := keepIndex(io.NewSectionReader(fetched.Data, part.Offset, part.Size), s, arch, kept); err != nil {
-			return fmt.Errorf("the index of Ubuntu %s: %w", s.version, err)
-		}
-	}
-	return nil
-}
-
-// keepIndex writes what Keep keeps of the index of s for arch.
-func keepIndex(index io.Reader, s suite, arch architecture, kept io.Writer) error {
-	gz, err := gzip.NewReader(index)
+	out, err := dataset.BeginBlocks(kept, lead{Format: keptFormat, Architecture: arch.name})
 	if err != nil {
 		return err
+	}
+	var all counts
+	for i, s := range of {
+		part := fetched.Parts[i]
+		count, err := keepIndex(io.NewSectionReader(fetched.Data, part.Offset, part.Size), s, out)
+		if err != nil {
+			return fmt.Errorf("the index of Ubuntu %s: %w", s.version, err)
+		}
+		all.Releases = append(all.Releases, count)
+	}
+	return out.End(all)
+}
+
+// keepIndex writes to out what Keep keeps of the index of s, and counts it.
+func keepIndex(index io.Reader, s suite, out *dataset.BlockWriter) (tally, error) {
+	gz, err := gzip.NewReader(index)
+	if err != nil {
+		return tally{}, err
 	}
 	expanded := dataset.Limited(gz, indexExpanded)
 	lines := bufio.NewScanner(expanded)
 	lines.Buffer(make([]byte, 0, bufio.MaxScanTokenSize), maxLine)
 
-	out, err := dataset.BeginKept(kept, header{Format: keptFormat, Architecture: arch.name, Release: s.version})
-	if err != nil {
-		return err
-	}
 	// A line that is not one of an index is the last an index cut short
 	// gives, which is refused as cut short and not for its line.
 	refuse := func(format string, args ...any) error {
@@ -259,37 +305,68 @@ func keepIndex(index io.Reader, s suite, arch architecture, kept io.Writer) erro
 		}
 		return fmt.Errorf(format, args...)
 	}
-	var count tally
+	count, into := tally{Release: s.version}, filling{out: out, about: span{Release: s.version}}
 	for n := 1; lines.Scan(); n++ {
 		file, unkept, why := fileOf(lines.Bytes())
 		switch {
 		case n == 1 && why != "":
 			if n = pastPreamble(lines); n == 0 {
-				return refuse("it opens with neither a file nor the text that ends at the line FILE LOCATION")
+				return tally{}, refuse("it opens with neither a file nor the text that ends at the line FILE LOCATION")
 			}
 		case why != "":
-			return refuse("line %d %s", n, why)
+			return tally{}, refuse("line %d %s", n, why)
 		case unkept:
 			count.Left++
 		case file.Path != "":
-			if err := out.Add(file); err != nil {
-				return err
+			if err := into.add(file); err != nil {
+				return tally{}, err
 			}
 			count.Files++
 		}
 	}
 	switch err := lines.Err(); {
 	case expanded.Past():
-		return fmt.Errorf("it expands past %d bytes", indexExpanded)
+		return tally{}, fmt.Errorf("it expands past %d bytes", indexExpanded)
 	case err != nil:
-		return fmt.Errorf("it is damaged or cut short: %w", err)
+		return tally{}, fmt.Errorf("it is damaged or cut short: %w", err)
 	case count.Files == 0:
-		return errors.New("it gives no file that is kept")
+		return tally{}, errors.New("it gives no file that is kept")
 	}
-	if err := out.Add(line{End: &count}); err != nil {
+	return count, into.close()
+}
+
+// filling is the block of a release being written: what it is about so
+// far, and the files in it.
+type filling struct {
+	out   *dataset.BlockWriter
+	about span
+	files int
+}
+
+// add writes file to the block, and closes the block once it is full.
+func (f *filling) add(file line) error {
+	if err := f.out.Add(file); err != nil {
 		return err
 	}
-	return out.End()
+	if f.files == 0 || file.Path < f.about.First {
+		f.about.First = file.Path
+	}
+	if f.files == 0 || file.Path > f.about.Last {
+		f.about.Last = file.Path
+	}
+	if f.files++; f.files < blockFiles && f.out.Expanded() < blockText {
+		return nil
+	}
+	return f.close()
+}
+
+// close ends the block, where it holds a file.
+func (f *filling) close() error {
+	if f.files == 0 {
+		return nil
+	}
+	f.files = 0
+	return f.out.Close(f.about)
 }
 
 // Why a line is none of an index.
@@ -350,7 +427,7 @@ func packagesOf(location []byte) []string {
 	var packages []string
 	for _, named := range strings.Split(string(location), ",") {
 		name := named[strings.LastIndexByte(named, '/')+1:]
-		if !packageName.MatchString(name) {
+		if !isPackageName(name) {
 			return nil
 		}
 		if !slices.Contains(packages, name) {
@@ -382,63 +459,136 @@ func checkPath(path string) error {
 	return dataset.CheckText("a path", path)
 }
 
-// Check reads the kept lists whole and refuses them unless each release's
-// follows the one before in the releases' order, in the form Keep writes,
-// for host's architecture, with nothing after the last. Lists kept for
-// other snaps than host's are not refused for it: the note says which
-// release host's snaps name that the data does not hold, and a refresh
-// keeps it. The data's version is the releases it holds and the
+// Check reads the kept lists whole and refuses them unless they are in the
+// form Keep writes, for host's architecture: every file judged, each
+// block's files those it is said to hold, and the files of each release
+// those counted, where the releases counted are each once and in their
+// order. Lists
+// kept for other snaps than host's are not refused for it: the note says
+// which release host's snaps name that the data does not hold, and a
+// refresh keeps it. The data's version is the releases it holds and the
 // architecture.
-func (u Ubuntu) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
-	facts, _, err := u.walk(data, host, func(string) func(line) { return nil })
-	return facts, err
-}
-
-// Files is Check that gives, for each release the data holds, the packages
-// that install each of the paths wanted of it, a path written beneath the
-// root as the index writes it, usr/bin/sudo. A file a release with a merged
-// /usr states at the other of its two places is found there. A path no
-// package installs has no entry. It returns the releases the data holds,
-// so a release that is not held is told from one that lists no such file.
-// What it gives is sound only when it returns no error.
-func (u Ubuntu) Files(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
-	found := map[softwarelist.Release]map[string][]string{}
-	facts, versions, err := u.walk(data, host, func(version string) func(line) {
-		of := softwarelist.Release{Distribution: distribution, Release: version}
-		if len(wanted[of]) == 0 {
+func (Ubuntu) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
+	wanted, arch := indexesFor(host)
+	if len(wanted) == 0 {
+		return dataset.Facts{}, fmt.Errorf("%s is for %s", id, hosts)
+	}
+	var read []tally
+	whole, err := dataset.WalkBlocks(data, blockExpanded, func(raw []byte) error {
+		return checkLead(func(v any) error { return dataset.DecodeLine(raw, v) }, arch)
+	}, readBlock, func(b block) error {
+		if last := len(read) - 1; last >= 0 && read[last].Release == b.release {
+			read[last].Files += len(b.files)
 			return nil
 		}
-		found[of] = map[string][]string{}
-		return giving(wanted[of], found[of])
+		read = append(read, tally{Release: b.release, Files: len(b.files)})
+		return nil
 	})
+	if err != nil {
+		return dataset.Facts{}, err
+	}
+	counted, err := countsOf(func(v any) error { return dataset.DecodeLine(whole, v) })
+	if err != nil {
+		return dataset.Facts{}, err
+	}
+	if len(counted) != len(read) {
+		return dataset.Facts{}, fmt.Errorf("the files of %d releases are kept, where %d are counted", len(read), len(counted))
+	}
+	for i, c := range counted {
+		if c.Release != read[i].Release || c.Files != read[i].Files {
+			return dataset.Facts{}, fmt.Errorf("%d files of Ubuntu %s are kept, where the count is of %d of Ubuntu %s", read[i].Files, dataset.Printable(read[i].Release), c.Files, c.Release)
+		}
+	}
+	return factsOf(arch, counted, wanted), nil
+}
+
+// Files gives, for each release the data holds, the packages that install
+// each of the paths wanted of it, a path written beneath the root as the
+// index writes it, usr/bin/sudo. A file a release with a merged /usr states
+// at the other of its two places is found there. A path no package installs
+// has no entry. It returns the releases the data holds, so a release that
+// is not held is told from one that lists no such file. The data is that
+// from which a store read index, the bytes from at to its end, and held
+// whole to its checksum: of it Files expands the blocks a path wanted can
+// lie in, each held to the index and its every file judged as Check judges
+// it, and no other. What it gives is sound only when it returns no error.
+func (Ubuntu) Files(data io.ReaderAt, at int64, index []byte, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
+	snaps, arch := indexesFor(host)
+	if len(snaps) == 0 {
+		return dataset.Facts{}, nil, nil, fmt.Errorf("%s is for %s", id, hosts)
+	}
+	blocks, err := dataset.OpenBlocks[span](data, at, index, blockExpanded)
+	if err != nil {
+		return dataset.Facts{}, nil, nil, fmt.Errorf("not a file list kept: %w", err)
+	}
+	if err := checkLead(blocks.Lead, arch); err != nil {
+		return dataset.Facts{}, nil, nil, err
+	}
+	counted, err := countsOf(blocks.Head)
 	if err != nil {
 		return dataset.Facts{}, nil, nil, err
 	}
-	held := make([]softwarelist.Release, 0, len(versions))
-	for _, version := range versions {
-		held = append(held, softwarelist.Release{Distribution: distribution, Release: version})
+
+	held, of := asked(counted, wanted)
+	if err := dataset.ReadBlocks(blocks, of.needs, readBlock, of.give); err != nil {
+		return dataset.Facts{}, nil, nil, err
 	}
-	return facts, found, held, nil
+	return factsOf(arch, counted, snaps), of.found, held, nil
 }
 
-// giving gives what adds to found, for each file it is given that one of
-// the paths wanted is stated at, the packages that install it, each once.
-func giving(wanted []string, found map[string][]string) func(line) {
-	asked := map[string][]string{}
-	for _, path := range wanted {
-		for _, at := range places(path) {
-			asked[at] = append(asked[at], path)
+// asking is what is asked of the lists: for each release held that a path
+// is wanted of, the paths wanted at each place an index may state one, and
+// the packages found to install each.
+type asking struct {
+	at    map[string]map[string][]string
+	found map[softwarelist.Release]map[string][]string
+}
+
+// asked is the releases counted, as held, and wanted as it is asked of
+// them.
+func asked(counted []tally, wanted map[softwarelist.Release][]string) ([]softwarelist.Release, asking) {
+	held := make([]softwarelist.Release, len(counted))
+	of := asking{at: map[string]map[string][]string{}, found: map[softwarelist.Release]map[string][]string{}}
+	for i, c := range counted {
+		held[i] = softwarelist.Release{Distribution: distribution, Release: c.Release}
+		if len(wanted[held[i]]) == 0 {
+			continue
+		}
+		at := map[string][]string{}
+		for _, path := range wanted[held[i]] {
+			for _, place := range places(path) {
+				at[place] = append(at[place], path)
+			}
+		}
+		of.at[c.Release], of.found[held[i]] = at, map[string][]string{}
+	}
+	return held, of
+}
+
+// needs reports whether a path asked can lie in the block about about.
+func (a asking) needs(about span) bool {
+	for place := range a.at[about.Release] {
+		if about.First <= place && place <= about.Last {
+			return true
 		}
 	}
-	return func(l line) {
-		for _, path := range asked[l.Path] {
-			for _, pkg := range l.Packages {
+	return false
+}
+
+// give adds, for each file of b that a path asked is stated at, the
+// packages that install it, each once.
+func (a asking) give(b block) error {
+	found := a.found[softwarelist.Release{Distribution: distribution, Release: b.release}]
+	for _, file := range b.files {
+		for _, path := range a.at[b.release][file.Path] {
+			for _, pkg := range file.Packages {
 				if !slices.Contains(found[path], pkg) {
 					found[path] = append(found[path], pkg)
 				}
 			}
 		}
 	}
+	return nil
 }
 
 // places is the paths an index may state path's file at: path, and where a
@@ -455,32 +605,52 @@ func places(path string) []string {
 	return []string{path}
 }
 
-// walk is the reading of the kept lists Check states: of each release in
-// turn, as Ubuntu numbers it, it asks visit what to give that release's
-// files to, each given once judged, and it returns the releases the data
-// holds. A release visit gives nothing for is read and judged all the
-// same.
-func (Ubuntu) walk(data io.Reader, host *osfingerprint.OSInfo, visit func(version string) func(line)) (dataset.Facts, []string, error) {
-	wanted, arch := indexesFor(host)
-	if len(wanted) == 0 {
-		return dataset.Facts{}, nil, fmt.Errorf("%s is for %s", id, hosts)
+// checkLead refuses what read gives of the lead unless the lists are in
+// the form this version of owatch reads and were kept for arch.
+func checkLead(read func(v any) error, arch architecture) error {
+	var l lead
+	switch err := read(&l); {
+	case err != nil:
+		return fmt.Errorf("not a file list kept: %w", err)
+	case l.Format != keptFormat:
+		return fmt.Errorf("a file list kept in form %d, where this version of owatch reads %d", l.Format, keptFormat)
+	case l.Architecture != arch.name:
+		return fmt.Errorf("the file lists were kept for %s, not this host's architecture, %s", dataset.Printable(l.Architecture), arch.name)
 	}
-	stored, err := dataset.OpenGzipped(data, keptExpanded, keptWhat)
-	if err != nil {
-		return dataset.Facts{}, nil, fmt.Errorf("not a file list kept: %w", err)
+	return nil
+}
+
+// countsOf is the releases read gives as those the lists hold, refused
+// unless each is one snaps are built on, follows the one before in the
+// releases' order, and is counted as Keep counts one.
+func countsOf(read func(v any) error) ([]tally, error) {
+	var all counts
+	if err := read(&all); err != nil {
+		return nil, fmt.Errorf("the count of the files cannot be read: %w", err)
 	}
-	var held, notes []string
-	for stored != nil {
-		version, count, err := readRelease(stored, arch, held, visit)
-		if err != nil {
-			return dataset.Facts{}, nil, stored.Err(err)
+	if len(all.Releases) == 0 {
+		return nil, errors.New("the file list of no release is kept")
+	}
+	for i, c := range all.Releases {
+		switch {
+		case !slices.ContainsFunc(suites, func(s suite) bool { return s.version == c.Release }):
+			return nil, fmt.Errorf("a file list of %s is kept, which is no release of Ubuntu's that snaps are built on", dataset.Printable(c.Release))
+		case i > 0 && all.Releases[i-1].Release >= c.Release:
+			return nil, fmt.Errorf("the file list of Ubuntu %s follows that of Ubuntu %s, where each release is kept once and in order", c.Release, all.Releases[i-1].Release)
+		case c.Files <= 0 || c.Left < 0:
+			return nil, fmt.Errorf("Ubuntu %s: %d files are counted, with %d left out", c.Release, c.Files, c.Left)
 		}
-		held = append(held, version)
-		if count.Left > 0 {
-			notes = append(notes, fmt.Sprintf("Ubuntu %s: %d files left out, each for a path that cannot be kept", version, count.Left))
-		}
-		if stored, err = stored.Next(keptExpanded, keptWhat); err != nil {
-			return dataset.Facts{}, nil, err
+	}
+	return all.Releases, nil
+}
+
+// factsOf is what lists kept for arch that hold counted say of themselves
+// to a host whose snaps name wanted.
+func factsOf(arch architecture, counted []tally, wanted []suite) dataset.Facts {
+	held, notes := make([]string, len(counted)), []string{leftNote}
+	for i, c := range counted {
+		if held[i] = c.Release; c.Left > 0 {
+			notes = append(notes, fmt.Sprintf("Ubuntu %s: %d files left out, each for a path that cannot be kept", c.Release, c.Left))
 		}
 	}
 	for _, s := range wanted {
@@ -488,76 +658,40 @@ func (Ubuntu) walk(data io.Reader, host *osfingerprint.OSInfo, visit func(versio
 			notes = append(notes, fmt.Sprintf("the file list of Ubuntu %s, which a snap of this host lists packages of, is not held; fetch it with owatch data refresh", s.version))
 		}
 	}
-	return dataset.Facts{
-		Version: fmt.Sprintf("Ubuntu %s, %s", strings.Join(held, ", "), arch.name),
-		Note:    strings.Join(append([]string{leftNote}, notes...), "; "),
-	}, held, nil
+	return dataset.Facts{Version: fmt.Sprintf("Ubuntu %s, %s", strings.Join(held, ", "), arch.name), Note: strings.Join(notes, "; ")}
 }
 
-// readRelease reads what is kept of one release from stored, which follows
-// those of held, and gives each file to what visit names for the release.
-// It refuses a list of another form or architecture than arch, of a release
-// that is not the next in order, and one whose files are not those its last
-// line counts.
-func readRelease(stored io.Reader, arch architecture, held []string, visit func(version string) func(line)) (string, tally, error) {
-	in := bufio.NewReader(stored)
-	var head header
-	if err := dataset.FirstLine(in, &head); err != nil {
-		return "", tally{}, fmt.Errorf("not a file list kept: %w", err)
-	}
-	at := slices.IndexFunc(suites, func(s suite) bool { return s.version == head.Release })
-	switch {
-	case head.Format != keptFormat:
-		return "", tally{}, fmt.Errorf("a file list kept in form %d, where this version of owatch reads %d", head.Format, keptFormat)
-	case head.Architecture != arch.name:
-		return "", tally{}, fmt.Errorf("the file lists were kept for %s, not this host's architecture, %s", dataset.Printable(head.Architecture), arch.name)
-	case at < 0:
-		return "", tally{}, fmt.Errorf("a file list of %s is kept, which is no release of Ubuntu's that snaps are built on", dataset.Printable(head.Release))
-	case len(held) > 0 && held[len(held)-1] >= head.Release:
-		return "", tally{}, fmt.Errorf("the file list of Ubuntu %s follows that of Ubuntu %s, where each release is kept once and in order", head.Release, held[len(held)-1])
-	}
-
-	give := visit(head.Release)
-	var files int
-	var end *tally
-	err := dataset.Lines(in, readLine, func(l line) error {
-		switch {
-		case end != nil:
-			return errors.New("a line follows the count of the files")
-		case l.End != nil:
-			end = l.End
-			return nil
+// readBlock reads the lines of a block about about and refuses it unless
+// each is a file as Keep writes one and the first and last of their paths
+// are those the block is said to hold.
+func readBlock(about span, raw [][]byte) (block, error) {
+	files := make([]line, len(raw))
+	first, last := "", ""
+	for i, r := range raw {
+		file, err := readLine(r)
+		if err != nil {
+			return block{}, fmt.Errorf("Ubuntu %s: %w", dataset.Printable(about.Release), err)
 		}
-		files++
-		if give != nil {
-			give(l)
+		if files[i] = file; i == 0 || file.Path < first {
+			first = file.Path
 		}
-		return nil
-	})
-	switch {
-	case err != nil:
-		return "", tally{}, fmt.Errorf("Ubuntu %s: %w", head.Release, err)
-	case end == nil:
-		return "", tally{}, fmt.Errorf("Ubuntu %s: the files are not followed by their count", head.Release)
-	case end.Files != files || files == 0 || end.Left < 0:
-		return "", tally{}, fmt.Errorf("Ubuntu %s: %d files are kept, where their count says %d, with %d left out", head.Release, files, end.Files, end.Left)
+		if i == 0 || file.Path > last {
+			last = file.Path
+		}
 	}
-	return head.Release, *end, nil
+	if first != about.First || last != about.Last {
+		return block{}, fmt.Errorf("Ubuntu %s: the files of a block are not within the paths it is said to hold", dataset.Printable(about.Release))
+	}
+	return block{release: about.Release, files: files}, nil
 }
 
-// readLine reads one line after the header and refuses one Keep does not
-// write: a file with a path it would not keep or with no package of a
-// package's name, the count with a file beside it, or neither.
+// readLine reads one line of a block and refuses one Keep does not write: a
+// file with a path it would not keep or with no package of a package's
+// name.
 func readLine(raw []byte) (line, error) {
 	var l line
 	if err := dataset.DecodeLine(raw, &l); err != nil {
 		return line{}, fmt.Errorf("a line cannot be read: %w", err)
-	}
-	if l.End != nil {
-		if l.Path != "" || len(l.Packages) > 0 {
-			return line{}, errors.New("the count of the files names a file")
-		}
-		return l, nil
 	}
 	if err := checkPath(l.Path); err != nil {
 		return line{}, err
@@ -569,7 +703,7 @@ func readLine(raw []byte) (line, error) {
 		return line{}, fmt.Errorf("%s is kept with no package that installs it", l.Path)
 	}
 	for i, name := range l.Packages {
-		if !packageName.MatchString(name) || slices.Contains(l.Packages[:i], name) {
+		if !isPackageName(name) || slices.Contains(l.Packages[:i], name) {
 			return line{}, fmt.Errorf("%s is kept with %s, which is no package named once", l.Path, dataset.Printable(name))
 		}
 	}

@@ -103,6 +103,25 @@ func (s Store) Read(d dataset.Dataset, now time.Time, consume func(io.Reader) er
 	return s.read(d, now, consume)
 }
 
+// ReadPart is Read for a dataset kept in blocks, of which a run reads some:
+// the data is held to its manifest whole before consume is given any of it,
+// and consume is given the data to read from where it will, the place of its
+// index of blocks, and the index, from the bytes that were checked. What
+// consume reads of the data it holds to that index.
+func (s Store) ReadPart(d dataset.Dataset, now time.Time, consume func(data io.ReaderAt, at int64, index []byte) error) (dataset.Manifest, error) {
+	if err := s.holds(d); err != nil {
+		return dataset.Manifest{}, err
+	}
+	m, err := s.manifest(d, now)
+	if err != nil {
+		return dataset.Manifest{}, err
+	}
+	if err := readPart(s.dataPath(d, m), m, consume); err != nil {
+		return dataset.Manifest{}, unusable(err)
+	}
+	return m, nil
+}
+
 // Usable reports whether the dataset d can be read at now, as Read would
 // judge it before reading its data: ErrNotHeld when the store does not hold
 // it, and ErrUnusable with the reason when its directory, its manifest, or
@@ -229,6 +248,37 @@ func readData(path string, m dataset.Manifest, consume func(io.Reader) error) (e
 		return consumeErr
 	}
 	return nil
+}
+
+// readPart holds the data file at path to the size and checksum m records,
+// and then gives consume the file, the place of its index of blocks, and
+// the index as it was checked.
+func readPart(path string, m dataset.Manifest, consume func(data io.ReaderAt, at int64, index []byte) error) (err error) {
+	f, err := openData(path, m)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+
+	at, err := dataset.BlocksIndexAt(f, m.Size)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, io.NewSectionReader(f, 0, at)); err != nil {
+		return err
+	}
+	index := make([]byte, m.Size-at)
+	if _, err := io.ReadFull(io.TeeReader(io.NewSectionReader(f, at, m.Size-at), hash), index); err != nil {
+		return err
+	}
+	if _, err := f.ReadAt(make([]byte, 1), m.Size); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("the data holds more than the %d bytes the manifest says", m.Size)
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != m.SHA256 {
+		return errors.New("the data does not match the checksum in its manifest")
+	}
+	return consume(f, at, index)
 }
 
 // unusable states err as the reason a dataset is not used.
