@@ -748,7 +748,7 @@ func TestCheckRefuses(t *testing.T) {
 		"a description with a tab":      {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"a heap\toverflow"},"affected"`, 1), tail}, "its description holds a control character"},
 		"a description too long":        {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"`+strings.Repeat("a", dataset.MaxProse+1)+`"},"affected"`, 1), tail}, "its description is longer than 16384 bytes"},
 		"a description cut to nothing":  {[]string{head, strings.Replace(line, `"affected"`, `"description":{"text":"","cut":true},"affected"`, 1), tail}, "said to be cut and holds no text"},
-		"a description of another form": {[]string{head, strings.Replace(line, `"affected"`, `"description":"a heap overflow","affected"`, 1), tail}, "cannot unmarshal"},
+		"a description of another form": {[]string{head, strings.Replace(line, `"affected"`, `"description":"a heap overflow","affected"`, 1), tail}, "unmarshal JSON string into Go vulnrecord.Text"},
 		"an empty line":                 {[]string{head, "", line, tail}, "line 1 after the header cannot be read: it is empty"},
 		"two records on a line":         {[]string{head, line + line, tail}, "line 1 after the header cannot be read: it holds more than one value"},
 		"a record over two lines":       {[]string{head, strings.Replace(line, `,"modified"`, ",\n"+`"modified"`, 1), tail}, "line 1 after the header cannot be read"},

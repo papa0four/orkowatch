@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -60,19 +62,36 @@ func (k *Kept) Add(line any) error { return k.enc.Encode(line) }
 func (k *Kept) End() error { return k.gz.Close() }
 
 // DecodeLine reads raw, one line of what Kept wrote, into v, and refuses a
-// member v does not name and a line that holds more than one value, so a
-// dataset that reads its lines apart, as Lines gives them, reads each as
-// strictly as a decoder of the whole reads them.
+// member v does not name, a member named twice or in another case, and a
+// line that holds more than one value, so a dataset that reads its lines
+// apart, as Lines gives them, reads each as strictly as a decoder of the
+// whole reads them. No decoder is built for a line, which is most of what
+// reading one costs.
 func DecodeLine(raw []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
+	err := jsonv2.Unmarshal(raw, v, jsonv2.RejectUnknownMembers(true))
+	if err == nil {
+		return nil
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+	return lineRefused(raw, err)
+}
+
+// lineRefused is err, why Unmarshal refused raw, in owatch's own words where
+// it names the refusal, since the decoder's wording may change: a member v
+// does not name, and more after the line's value.
+func lineRefused(raw []byte, err error) error {
+	if sem, ok := errors.AsType[*jsonv2.SemanticError](err); ok && errors.Is(sem.Err, jsonv2.ErrUnknownName) {
+		return fmt.Errorf("json: unknown field %q", sem.JSONPointer.LastToken())
+	}
+	if _, ok := errors.AsType[*jsontext.SyntacticError](err); ok && startsWithValue(raw) {
 		return errors.New("it holds more than one value")
 	}
-	return nil
+	return err
+}
+
+// startsWithValue reports whether raw begins with a whole JSON value.
+func startsWithValue(raw []byte) bool {
+	_, err := jsontext.NewDecoder(bytes.NewReader(raw)).ReadValue()
+	return err == nil
 }
 
 // FirstLine reads the first line of in, the line that opens a member, into
