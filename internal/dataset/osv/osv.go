@@ -770,7 +770,7 @@ const keptWhat = "the kept OSV data"
 func (d Dump) readMember(stored *dataset.Gzipped, rel release, host *osfingerprint.OSInfo, each func(line keptLine, rel release) error) (dataset.Facts, error) {
 	in := bufio.NewReader(stored)
 	var head header
-	if err := firstLine(in, &head); err != nil {
+	if err := dataset.FirstLine(in, &head); err != nil {
 		return dataset.Facts{}, stored.Err(fmt.Errorf("not kept OSV records: %w", err))
 	}
 	if head.Format != keptFormat {
@@ -823,16 +823,6 @@ type otherRelease struct{ held, read string }
 // Error says so of a host's own records, which are read as its release's.
 func (o otherRelease) Error() string {
 	return fmt.Sprintf("the records are for %s, not this host's release, %s", o.held, o.read)
-}
-
-// firstLine reads the first line of in, the line that opens a member, into
-// head.
-func firstLine(in *bufio.Reader, head any) error {
-	first, err := in.ReadBytes('\n')
-	if err == nil || errors.Is(err, io.EOF) {
-		err = dataset.DecodeLine(first, head)
-	}
-	return err
 }
 
 // lineRead is a line after the header as a worker read it: the line, or why

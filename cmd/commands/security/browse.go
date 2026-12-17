@@ -78,12 +78,14 @@ func BrowserReport(src BrowserSource) tui.Report {
 
 // sourceTabs are the tabs, in the order they are offered: the findings
 // first, with why there are none when the audit did not run, and not at all
-// for an audit that evaluated nothing.
+// for an audit that evaluated nothing. A rule's vulnerabilities lead to
+// their records where the report holds a match, the host's own or that of
+// the packages inside its snaps.
 func sourceTabs(src BrowserSource) []tui.Tab {
 	var tabs []tui.Tab
 	if src.Audit == nil {
 		tabs = append(tabs, tui.Tab{ID: tui.TabFindings, Name: findingsName, Note: notRun(src.Modules, selection.NameAudit)})
-	} else if tab, ok := findingsTab(src.Audit, src.Vulns != nil && src.Vulns.NotDone == ""); ok {
+	} else if tab, ok := findingsTab(src.Audit, src.Vulns != nil && (src.Vulns.NotDone == "" || len(src.Vulns.Carried) > 0)); ok {
 		tabs = append(tabs, tab)
 	}
 	if src.System != nil {

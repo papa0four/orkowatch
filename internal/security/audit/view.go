@@ -3,6 +3,7 @@
 package audit
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -246,6 +247,44 @@ func classCount(counts ClassCounts, w *finding.Weakness) int {
 		return 0
 	}
 	return counts.ClassCount(string(w.ID))
+}
+
+// SnapFiles is each file inside a snap that a condition of r rests on, once
+// and in order, for a match to name the package inside the snap that
+// installs it.
+func (r *Result) SnapFiles() []string {
+	var files []string
+	for _, check := range r.Results {
+		for _, condition := range check.Conditions {
+			files = snapFiles(files, condition.RestsOn)
+		}
+	}
+	slices.Sort(files)
+	return files
+}
+
+// SnapFiles is each file inside a snap that a condition of v rests on, as a
+// result's are given.
+func (v View) SnapFiles() []string {
+	var files []string
+	for _, check := range v.Results {
+		for _, condition := range check.Conditions {
+			files = snapFiles(files, condition.RestsOn)
+		}
+	}
+	slices.Sort(files)
+	return files
+}
+
+// snapFiles is files with each file inside a snap that rests names and
+// files does not hold.
+func snapFiles(files []string, rests []finding.RestsOn) []string {
+	for _, on := range rests {
+		if vulnmatch.RestsInSnap(on) && !slices.Contains(files, on.File) {
+			files = append(files, on.File)
+		}
+	}
+	return files
 }
 
 // Recounted is the view with each finding's count of known-exploited

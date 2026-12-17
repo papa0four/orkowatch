@@ -135,6 +135,17 @@ func (m Matching) carryings(host *osfingerprint.OSInfo, packages []softwarelist.
 // reason where it lists none, that it names no release, or that no dataset
 // judges the release it names.
 func (m Matching) carriedRelease(host *osfingerprint.OSInfo, snap softwarelist.SoftwareEntry) (softwarelist.Release, string) {
+	release, why := listedRelease(snap)
+	if why == "" && m.snapSource(host, release) == nil {
+		return softwarelist.Release{}, fmt.Sprintf("no dataset owatch knows judges the packages of %s", release)
+	}
+	return release, why
+}
+
+// listedRelease is the release the packages snap lists are of, or why none
+// is known: the snap's own reason where it lists no package, or that it
+// names no release.
+func listedRelease(snap softwarelist.SoftwareEntry) (softwarelist.Release, string) {
 	c := snap.Carries
 	switch {
 	case c == nil:
@@ -144,11 +155,7 @@ func (m Matching) carriedRelease(host *osfingerprint.OSInfo, snap softwarelist.S
 	case c.Distribution == "" || c.Release == "":
 		return softwarelist.Release{}, snapNoRelease
 	}
-	release := softwarelist.Release{Distribution: c.Distribution, Release: c.Release}
-	if m.snapSource(host, release) == nil {
-		return softwarelist.Release{}, fmt.Sprintf("no dataset owatch knows judges the packages of %s", release)
-	}
-	return release, ""
+	return softwarelist.Release{Distribution: c.Distribution, Release: c.Release}, ""
 }
 
 // snapSource is the dataset that judges the packages of release inside a

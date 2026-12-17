@@ -12,6 +12,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/security/audit"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/tone"
 	"github.com/papa0four/orkowatch/internal/tui"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
@@ -203,5 +204,73 @@ func TestVulnerabilityOfARuleNotHeldIsRefused(t *testing.T) {
 	matched.Packages[0].Vulnerabilities[0].Conditions[0].Key = "ssh.not_held"
 	if err := BrowserReport(BrowserSource{Audit: &audited, Vulns: &matched}).Check(); err == nil || !strings.Contains(err.Error(), "ssh.not_held") {
 		t.Errorf("the report is checked as %v", err)
+	}
+}
+
+// snapRuleViews are an audit whose one rule rests on a file of bash inside
+// the enabled core22 and the match of snapsView naming that file's package,
+// not yet associated.
+func snapRuleViews() (audit.View, vulnmatch.View) {
+	const file = "/snap/core22/3177/usr/bin/bash"
+	audited := audit.View{Results: []audit.CheckView{{Key: "permissions", Name: "Permissions", Result: finding.ResultPass, Conditions: []audit.ConditionView{
+		{Key: "permissions.suid", Result: finding.ResultPass, RestsOn: []finding.RestsOn{{Kind: finding.RestPackage, Name: "core22", Manager: softwarelist.ManagerSnap, File: file}}},
+	}}}}
+	matched := snapsView()
+	jammy := &matched.Carried[1]
+	jammy.Packages[0].Binaries = []string{"bash"}
+	matched.SnapFiles = []vulnmatch.SnapFile{{File: file, Inside: finding.Inside{Package: "bash", Version: "5.1-6ubuntu1", Release: snapRelease}, Snap: "core22", Revision: "3177"}}
+	return audited, matched
+}
+
+// A rule that rests on a file inside a snap leads to the records of the
+// package inside the snap, which are keyed with their release, and not to
+// those of the host's own package of that name and version; each of those
+// records leads back to the rule. It does so in a report whose host's own
+// match was not made, which holds the match of the snaps' packages alone.
+func TestRuleLeadsToASnapPackagesVulnerabilities(t *testing.T) {
+	audited, matched := snapRuleViews()
+	for name, notDone := range map[string]string{"the host matched": "", "the host not matched": "no dataset covers this host"} {
+		m := matched
+		m.NotDone = notDone
+		a, m := association.Associate(audited, m)
+		report := BrowserReport(BrowserSource{Audit: &a, Vulns: &m})
+		if err := report.Check(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		records := map[string]tui.Record{}
+		for _, r := range report.Tabs[slices.IndexFunc(report.Tabs, func(tab tui.Tab) bool { return tab.ID == tui.TabVulnerabilities })].Records {
+			records[r.Key] = r
+		}
+		rule := report.Tabs[0].Records[0]
+		unit := "bash 5.1-6ubuntu1, of " + snapRelease + "; in core22 3129 (disabled), core22 3177, gnome 10: 2"
+		if len(rule.References) != 1 || rule.References[0].Label != associatedField+", "+unit || len(rule.References[0].References) != 2 {
+			t.Fatalf("%s: the rule's references are %+v", name, rule.References)
+		}
+		for _, ref := range rule.References[0].References {
+			led := records[ref.Key]
+			if field(led, "packages of") != snapRelease || !strings.HasSuffix(led.Title, "  bash") || !strings.HasSuffix(ref.Text, "package bash") {
+				t.Errorf("%s: the reference %+v leads to %+v", name, ref, led.Title)
+			}
+			if len(led.References) != 1 || led.References[0].References[0].Key != "permissions.suid" || led.References[0].References[0].Text != "permissions.suid (PASS); package bash" {
+				t.Errorf("%s: the record of %s leads back by %+v", name, led.Title, led.References)
+			}
+		}
+		if slices.ContainsFunc(rule.Fields, func(f tui.SummaryLine) bool { return f.Label == associatedField }) {
+			t.Errorf("%s: the rule states its vulnerabilities again", name)
+		}
+	}
+}
+
+// A report that holds no match, as a file may say of an audit that lists
+// vulnerabilities, states them in a field and leads nowhere.
+func TestRuleOfAReportWithNoMatchStatesItsVulnerabilities(t *testing.T) {
+	a, _ := association.Associate(snapRuleViews())
+	none := vulnmatch.View{Use: dataset.Use{NotDone: "no dataset covers this host"}}
+	report := BrowserReport(BrowserSource{Audit: &a, Vulns: &none})
+	if err := report.Check(); err != nil {
+		t.Fatalf("a report that holds no match is refused: %v", err)
+	}
+	if rule := report.Tabs[0].Records[0]; rule.References != nil || len(rule.Fields[len(rule.Fields)-1].Lines) != 3 {
+		t.Errorf("with no match held, the rule has the references %+v and the fields %+v", rule.References, rule.Fields)
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/apple"
+	"github.com/papa0four/orkowatch/internal/dataset/contents"
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
@@ -16,6 +17,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/redhat"
 	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
 // The notices state each place a dataset owatch reads but does not carry is
@@ -27,6 +29,7 @@ import (
 // that release must be; one asked by a query is stated without the query.
 func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 	fedora44 := &osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}
+	jammySnap := &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}
 	of := map[string]dataset.Dataset{}
 	for _, d := range osv.Datasets() {
 		of[d.ID()] = d
@@ -54,6 +57,8 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		{apple.MacOS{}, &osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}, ""},
 		{redhat.Statements{}, &osfingerprint.OSInfo{OS: "linux", Platform: "rocky", PlatformVersion: "9.4"}, ""},
 		{msrc.WSL{}, &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelCustom}}, ""},
+		{contents.Ubuntu{}, &osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44", Architecture: "amd64", Snaps: jammySnap}, "jammy"},
+		{contents.Ubuntu{}, &osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44", Architecture: "arm64", Snaps: jammySnap}, "jammy"},
 	} {
 		origin := tt.d.Origin(tt.host)
 		for _, place := range origin.Places() {
