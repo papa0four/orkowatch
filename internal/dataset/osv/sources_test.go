@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
-	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -205,8 +204,8 @@ func TestHeldLinesAreWithinTheirLimit(t *testing.T) {
 			}
 		}
 		var out []string
-		err := h.writeTo(func(line any) error {
-			out = append(out, string(line.(json.RawMessage)))
+		err := h.writeTo(func(line json.RawMessage) error {
+			out = append(out, string(line))
 			return nil
 		})
 		return strings.Join(out, " "), err
@@ -293,8 +292,8 @@ func TestCheckRefusesLists(t *testing.T) {
 		"a version of no list":      {[]string{head, ssl, fixed, plain, one}, "a record gives fonts-opensymbol, of libreoffice, a version of its own, which the source's list does not mark"},
 		"a mark no record gives":    {[]string{head, edited(office, `"versioned":["fonts-opensymbol"]`, `"versioned":["fonts-opensymbol","libreoffice-calc"]`), ssl, fixed, plain, tail}, "the list of libreoffice marks binaries"},
 		"a mark and no version":     {[]string{head, office, ssl, plain, `{"records":1,"sources":2,"modified":"2026-12-01T10:00:00Z"}`}, "the list of libreoffice marks binaries"},
-		"sources miscounted":        {[]string{head, office, ssl, fixed, plain, edited(tail, `"sources":2`, `"sources":1`)}, "counts the binaries of 1 sources where those of 2 came before it"},
-		"sources not counted":       {[]string{head, office, ssl, fixed, plain, edited(tail, `"sources":2,`, ``)}, "counts the binaries of 0 sources where those of 2 came before it"},
+		"sources miscounted":        {[]string{head, office, ssl, fixed, plain, edited(tail, `"sources":2`, `"sources":1`)}, "the binaries of 1 sources are counted where those of 2 are kept"},
+		"sources not counted":       {[]string{head, office, ssl, fixed, plain, edited(tail, `"sources":2,`, ``)}, "the binaries of 0 sources are counted where those of 2 are kept"},
 		"a version that is the fix": {[]string{head, office, ssl, edited(fixed, fontsFix, officeFix), plain, tail}, "fonts-opensymbol, of libreoffice, is kept at the fix's own version"},
 		"a version beside no fix":   {[]string{head, office, ssl, edited(fixed, `,{"fixed":"`+officeFix+`"}`, ``), plain, tail}, "where its ranges state no one fix"},
 		"a version beside two ranges": {[]string{head, office, ssl, edited(fixed, `]],"binaries"`, `],[{"introduced":"1:8"}]],"binaries"`), plain, tail},
@@ -375,14 +374,21 @@ func officeDump(t *testing.T) []byte {
 		esm)
 }
 
+// jammySnaps is a host whose snaps list packages of Ubuntu 22.04.
+func jammySnaps() *osfingerprint.OSInfo { return snapHost("fedora", "44", "ubuntu 22.04") }
+
 // byBinary is what a match of entries, each a binary package's name and
-// version with no source, finds in kept, by package and installed version:
-// each vulnerability's record with its status, and its fix where it has one,
-// in order. It reports
+// version with no source, finds in what the snaps' records keep of dumped
+// for Ubuntu 22.04, by package and installed version: each vulnerability's
+// record with its status, and its fix where it has one, in order. It reports
 // the records given and how many packages no record names.
-func byBinary(t *testing.T, kept []byte, entries ...[2]string) (found map[string][]string, given []string, notCovered int) {
+func byBinary(t *testing.T, dumped []byte, entries ...[2]string) (found map[string][]string, given []string, notCovered int) {
 	t.Helper()
-	d := dump(t, "osv-ubuntu")
+	d := Snaps{}
+	kept, err := keepSnaps(t, dumped, jammySnaps())
+	if err != nil {
+		t.Fatal(err)
+	}
 	var installed []softwarelist.SoftwareEntry
 	var names []string
 	for _, e := range entries {
@@ -393,7 +399,8 @@ func byBinary(t *testing.T, kept []byte, entries ...[2]string) (found map[string
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.BinaryRecords(bytes.NewReader(kept), jammy(), names, func(r vulnrecord.Record) error {
+	wanted := map[softwarelist.Release][]string{ubuntuRelease("22.04"): names}
+	if _, _, err := carried(t, bytes.NewReader(kept), int64(len(kept)), jammySnaps(), wanted, func(_ softwarelist.Release, r vulnrecord.Record) error {
 		if len(r.Affected) == 0 {
 			t.Errorf("%s is given and names no binary wanted", r.ID)
 		}
@@ -423,18 +430,14 @@ func byBinary(t *testing.T, kept []byte, entries ...[2]string) (found map[string
 // source that builds it: as its source is where its version is its
 // source's, by its own version at the fix where the record gives one, and
 // as one no record names where no list holds it.
-func TestBinaryRecordsJudgeABinaryByItsSource(t *testing.T) {
-	kept, err := keep(t, dump(t, "osv-ubuntu"), officeDump(t), jammy())
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestCarriedRecordsJudgeABinaryByItsSource(t *testing.T) {
 	const (
 		unfixed  = "UBUNTU-CVE-2026-1002: unfixed"
 		calcOld  = "UBUNTU-CVE-2026-1003: fix available, fixed in 1:7.3.5-0ubuntu1"
 		calcNew  = "UBUNTU-CVE-2026-1001: fix available, fixed in " + officeFix
 		fontsNew = "UBUNTU-CVE-2026-1001: fix available, fixed in " + fontsFix
 	)
-	found, given, notCovered := byBinary(t, kept,
+	found, given, notCovered := byBinary(t, officeDump(t),
 		[2]string{"libreoffice-calc", "1:7.3.4-0ubuntu1"},
 		[2]string{"libreoffice-calc", officeFix},
 		[2]string{"fonts-opensymbol", "2:102.11+LibO7.3.4-0ubuntu1"},
@@ -466,15 +469,10 @@ func TestBinaryRecordsJudgeABinaryByItsSource(t *testing.T) {
 }
 
 // A binary two sources build is judged by the records of each, a fix only
-// Ubuntu Pro gives is given as Pro's with what Canonical states it needs, a
-// name wanted twice is given once, and a dataset whose records are not kept
-// with their sources' binaries cannot be read by binary.
-func TestBinaryRecordsOfEachSource(t *testing.T) {
-	kept, err := keep(t, dump(t, "osv-ubuntu"), officeDump(t), jammy())
-	if err != nil {
-		t.Fatal(err)
-	}
-	found, given, _ := byBinary(t, kept, [2]string{"libssl1.0.0", "1.0.2n-1ubuntu4"}, [2]string{"swish-e", "2.4.7-6"}, [2]string{"swish-e", "2.4.7-6"})
+// Ubuntu Pro gives is given as Pro's with what Canonical states it needs,
+// and a name wanted twice is given once.
+func TestCarriedRecordsOfEachSource(t *testing.T) {
+	found, given, _ := byBinary(t, officeDump(t), [2]string{"libssl1.0.0", "1.0.2n-1ubuntu4"}, [2]string{"swish-e", "2.4.7-6"}, [2]string{"swish-e", "2.4.7-6"})
 	want := map[string][]string{
 		"libssl1.0.0 1.0.2n-1ubuntu4": {"UBUNTU-CVE-2026-1004: fix available, fixed in 3.0.2-2", "UBUNTU-CVE-2026-1005: fix available, fixed in 1.0.2n-1ubuntu5"},
 		"swish-e 2.4.7-6":             {"UBUNTU-CVE-2026-1007: fix needs a subscription, fixed in 2.4.7-7~esm1 for Ubuntu:Pro:22.04:LTS (Available with Ubuntu Pro: https://ubuntu.com/pro)"},
@@ -485,33 +483,17 @@ func TestBinaryRecordsOfEachSource(t *testing.T) {
 	if want := []string{"UBUNTU-CVE-2026-1004 libssl1.0.0", "UBUNTU-CVE-2026-1005 libssl1.0.0", "UBUNTU-CVE-2026-1007 swish-e"}; !slices.Equal(given, want) {
 		t.Errorf("given %q, want %q", given, want)
 	}
-
-	debian := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12"}
-	_, err = dump(t, "osv-debian").BinaryRecords(bytes.NewReader(kept), debian, []string{"openssl"}, func(vulnrecord.Record) error { return nil })
-	if err == nil || !strings.Contains(err.Error(), "osv-debian's records are not kept with the binaries of each source package") {
-		t.Errorf("Debian's records read by binary gave %v", err)
-	}
-	failed := fmt.Errorf("stop")
-	if _, err := dump(t, "osv-ubuntu").BinaryRecords(bytes.NewReader(kept), jammy(), []string{"swish-e"}, func(vulnrecord.Record) error { return failed }); err != failed {
-		t.Errorf("an error of each gave %v, want it to end the read", err)
-	}
-	if _, err := dump(t, "osv-ubuntu").BinaryRecords(bytes.NewReader(kept[:len(kept)-4]), jammy(), []string{"swish-e"}, func(vulnrecord.Record) error { return nil }); err == nil {
-		t.Error("kept records cut short are read by binary with no error")
-	}
 }
 
 // A binary a record states no version of is cleared by a fix another record
 // of the same vulnerability gives it, once that fix is installed, and is
 // fixed at it below it.
 func TestBinaryWithNoVersionStatedIsClearedByAFix(t *testing.T) {
-	kept, err := keep(t, dump(t, "osv-ubuntu"), zipped(t,
+	dumped := zipped(t,
 		builtRecord("UBUNTU-CVE-2026-1003", "libreoffice", "1:7.3.5-0ubuntu1", [2]string{"libreoffice-calc", "1:7.3.5-0ubuntu1"}),
 		builtRecord("USN-7001-1-CVE-2026-1003", "libreoffice", officeFix, [2]string{"fonts-opensymbol", fontsFix}),
-	), jammy())
-	if err != nil {
-		t.Fatal(err)
-	}
-	found, _, notCovered := byBinary(t, kept, [2]string{"fonts-opensymbol", "2:102.11+LibO7.3.4-0ubuntu1"}, [2]string{"fonts-opensymbol", fontsFix})
+	)
+	found, _, notCovered := byBinary(t, dumped, [2]string{"fonts-opensymbol", "2:102.11+LibO7.3.4-0ubuntu1"}, [2]string{"fonts-opensymbol", fontsFix})
 	want := map[string][]string{
 		"fonts-opensymbol 2:102.11+LibO7.3.4-0ubuntu1": {"UBUNTU-CVE-2026-1003,USN-7001-1-CVE-2026-1003: fix available, fixed in " + fontsFix},
 	}

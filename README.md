@@ -318,9 +318,9 @@ many were matched (`packages`), or why none was (`not_judged`): it lists no pack
 it names no release, no dataset judges the release, or the release's records are not
 held, with what to run. The packages of each release are a match of their own
 (`snap_packages[]`: `release`, then what a match holds), apart from the host's own
-counts and lists, and are stated on a host whose own match was not made. Those of the
-release an Ubuntu host runs are matched against `osv-ubuntu`, and those of any other
-Ubuntu release, on a host of any distribution, against `osv-ubuntu-snaps`. A package,
+counts and lists, and are stated on a host whose own match was not made. Those of an
+Ubuntu release, the one an Ubuntu host runs among them, are matched against
+`osv-ubuntu-snaps`, on a host of any distribution. A package,
 and a pair of one that could not be judged, names each revision that carries it
 (`carried_by[]`: `snap`, `revision`, `disabled`).
 Its fix is stated as fixed upstream, with the release or the product that publishes it,
@@ -932,7 +932,7 @@ gives for it:
 | `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | CC-BY 4.0 |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
-| `osv-ubuntu-snaps` | OSV's data for Ubuntu, of each Ubuntu release the host's snaps list packages of that is not the host's own; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Linux hosts whose snaps list packages of an Ubuntu release that is not the host's own | CC-BY-SA 4.0 |
+| `osv-ubuntu-snaps` | OSV's data for Ubuntu, of each Ubuntu release the host's snaps list packages of, the one an Ubuntu host runs among them; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Linux hosts whose snaps list packages of an Ubuntu release | CC-BY-SA 4.0 |
 | `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux hosts | CC BY 4.0 |
 | `ubuntu-contents` | The `Contents` index of each Ubuntu release the host's snaps list packages of, for the host's architecture, 33 to 57 MB a release, of which owatch keeps each file outside `usr/include`, `usr/share`, and `usr/src` with the packages that install it. It names the package inside a snap that installs a file | `archive.ubuntu.com`, or `ports.ubuntu.com` on ARM | Linux hosts whose snaps list packages of an Ubuntu release | None stated |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |

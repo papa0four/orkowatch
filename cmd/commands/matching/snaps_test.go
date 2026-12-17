@@ -188,8 +188,8 @@ func found(v vulnmatch.View) []string {
 }
 
 // On an Ubuntu host, the packages inside its snaps are judged release by
-// release: those of the release it runs by its own dataset, and those of
-// another by the records kept for its snaps. A package in two revisions is
+// release by the records kept for its snaps, those of the release it runs
+// among them. A package in two revisions is
 // one unit that names both, a fix is one published upstream of the snap,
 // named with the release or the product that publishes it, and the host's
 // own match counts and lists what it did without the snaps. A snap that
@@ -198,7 +198,7 @@ func found(v vulnmatch.View) []string {
 // the others are judged.
 func TestSnapsAreJudgedByTheirPackages(t *testing.T) {
 	host := snapsHost("ubuntu", "24.04", "18.04", "20.04", "22.04", "24.04")
-	m, data, _ := snapsHeld(t, host, "20.04", "22.04")
+	m, data, _ := snapsHeld(t, host, "20.04", "22.04", "24.04")
 	own := []softwarelist.SoftwareEntry{{Name: "libcurl4", Version: "8.5.0-2", Manager: softwarelist.ManagerDpkg, Source: "curl", SourceVersion: "8.5.0-2"}}
 
 	alone := m.Match(context.Background(), data, host, collected(host, own))
@@ -245,7 +245,7 @@ func TestSnapsAreJudgedByTheirPackages(t *testing.T) {
 			"CVE-2026-3001 libssl3 3.0.2-1: fixed upstream, fixed in 3.0.2-2 for Ubuntu:22.04:LTS (upstream); in core22 3129 (disabled), core22 3177",
 			"CVE-2026-3004 libssl3 3.0.2-1: unfixed, ; in core22 3129 (disabled), core22 3177",
 			"CVE-2026-3003 zlib1g 1.2.11-8: fixed upstream, fixed in 1.2.11-9 for Ubuntu:Pro:22.04:LTS (upstream); in core22 3177"}},
-		"ubuntu 24.04": {"osv-ubuntu", 1, []string{"CVE-2026-3005 libcurl4 8.5.0-2: fixed upstream, fixed in 8.5.0-3 for Ubuntu:24.04:LTS (upstream); in core24 1100"}},
+		"ubuntu 24.04": {"osv-ubuntu-snaps", 1, []string{"CVE-2026-3005 libcurl4 8.5.0-2: fixed upstream, fixed in 8.5.0-3 for Ubuntu:24.04:LTS (upstream); in core24 1100"}},
 	}
 	if len(v.Carried) != len(want) {
 		t.Fatalf("%d releases are matched, want %d: %+v", len(v.Carried), len(want), v.Carried)
@@ -268,7 +268,7 @@ func TestSnapsAreJudgedByTheirPackages(t *testing.T) {
 // revisions that carry it, with the scores and detail stated once.
 func TestSnapsInTheText(t *testing.T) {
 	host := snapsHost("ubuntu", "24.04", "20.04", "22.04", "24.04")
-	m, data, s := snapsHeld(t, host, "20.04", "22.04")
+	m, data, s := snapsHeld(t, host, "20.04", "22.04", "24.04")
 	datasettest.PutCatalog(t, s.Root(), matchingtest.Now.Add(-time.Hour), `{"cveID": "CVE-2026-3002", "dateAdded": "2026-11-20", "knownRansomwareCampaignUse": "Known"}`)
 	v := m.Match(context.Background(), data, host, collected(host, desktopSnaps()))
 
@@ -282,8 +282,8 @@ func TestSnapsInTheText(t *testing.T) {
 		"  core22 3129 (disabled): 1 package of ubuntu 22.04 judged\n",
 		"  core22 3177: 3 packages of ubuntu 22.04 judged\n",
 		"  firefox 5187: not judged: its manifest lists no package\n",
-		"\nPackages inside snaps, of ubuntu 20.04:\nMatched against osv-ubuntu-snaps, Ubuntu:20.04, Ubuntu:22.04,",
-		"\nPackages inside snaps, of ubuntu 24.04:\nMatched against osv-ubuntu, Ubuntu:24.04,",
+		"\nPackages inside snaps, of ubuntu 20.04:\nMatched against osv-ubuntu-snaps, Ubuntu:20.04, Ubuntu:22.04, Ubuntu:24.04,",
+		"\nPackages inside snaps, of ubuntu 24.04:\nMatched against osv-ubuntu-snaps, Ubuntu:20.04, Ubuntu:22.04, Ubuntu:24.04,",
 		"  libssl3 3.0.2-1: 1, fixed in Ubuntu:22.04:LTS; in core22 3129 (disabled), core22 3177\n",
 		"  zlib1g 1.2.11-8: 1, fixed in Ubuntu:Pro:22.04:LTS; in core22 3177\n",
 		"  libssl3 3.0.2-1: 1 unfixed; in core22 3129 (disabled), core22 3177\n",

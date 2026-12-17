@@ -734,7 +734,7 @@ func TestCheckRefuses(t *testing.T) {
 		"no header":                     {[]string{`{"format":`}, "not kept OSV records: "},
 		"another release":               {[]string{`{"format":6,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
 		"no trailer":                    {[]string{head, line}, "end before their trailer"},
-		"a count too high":              {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "counts 2 records where 1"},
+		"a count too high":              {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "2 records are counted where 1 are kept"},
 		"a newer change":                {[]string{head, line, `{"records":1,"modified":"2026-11-24T10:00:00Z"}`}, "newest change"},
 		"text after":                    {[]string{head, line, tail, `{"records":1}`}, "text follows"},
 		"a stray brace after":           {[]string{head, line, tail, `}`}, "text follows"},

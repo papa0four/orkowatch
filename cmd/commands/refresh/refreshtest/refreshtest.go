@@ -22,9 +22,9 @@ import (
 // Served stands in for the datasets' origins: the size each states, the most
 // its place may serve when that is less than its dataset's limit, the
 // address each is found at when it is not its origin's own, or the error
-// locating it gives; what each sends; which had their pages read as they
-// were located; and a record of which were located, over a copy held or
-// none, and which fetched, and from where.
+// locating it gives; what each sends when that is not the test content;
+// which had their pages read as they were located; and a record of which
+// were located, over a copy held or none, and which fetched, and from where.
 type Served struct {
 	Sizes        map[string]int64
 	Limits       map[string]int64
@@ -37,6 +37,7 @@ type Served struct {
 	Standings    map[string]string
 	LocateErrs   map[string]error
 	Fails        map[string]error
+	Sends        map[string]string
 	Located      []string
 	Fetched      []string
 	From         []string
@@ -87,14 +88,19 @@ func (s *Served) Locate(_ context.Context, d dataset.Dataset, host *osfingerprin
 // TimeLimit allows every download ten minutes.
 func (*Served) TimeLimit(int64) time.Duration { return 10 * time.Minute }
 
-// Fetch sends the test content as d's data, or fails as the origins say.
+// Fetch sends what the origins send as d's data, the test content when they
+// name nothing else, or fails as the origins say.
 func (s *Served) Fetch(_ context.Context, d dataset.Dataset, src fetch.Source, _ string, w dataset.Sink) error {
 	s.Fetched = append(s.Fetched, d.ID())
 	s.From = append(s.From, src.URL)
 	if err := s.Fails[d.ID()]; err != nil {
 		return err
 	}
-	return datasettest.Write(w, src.URL, datasettest.Content)
+	data, ok := s.Sends[d.ID()]
+	if !ok {
+		data = datasettest.Content
+	}
+	return datasettest.Write(w, src.URL, data)
 }
 
 // ForDebian is a test dataset that applies to Debian hosts alone.

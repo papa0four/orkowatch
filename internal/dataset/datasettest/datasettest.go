@@ -103,6 +103,13 @@ func (d Dataset) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Fact
 // index begins at at.
 func Part(data io.ReaderAt, at int64) io.Reader { return io.NewSectionReader(data, 1, at-1) }
 
+// Whole is the test dataset in PartContent read from its start, as a check
+// of the whole file reads it: what follows the kind of a lead.
+func Whole(data io.Reader) (io.Reader, error) {
+	_, err := io.CopyN(io.Discard, data, 1)
+	return data, err
+}
+
 // DataName is the name the store gives the file holding data.
 func DataName(data string) string {
 	sum := sha256.Sum256([]byte(data))

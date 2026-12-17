@@ -13,8 +13,6 @@ import (
 	"slices"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
-	"github.com/papa0four/orkowatch/internal/osfingerprint"
-	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
@@ -293,15 +291,16 @@ func (h *heldLines) within() error {
 	return nil
 }
 
-// writeTo gives each line held to add, in the order they were held.
-func (h *heldLines) writeTo(add func(line any) error) error {
+// writeTo gives each line held to add, in the order they were held, as
+// often as it is asked; no line is held after the first time.
+func (h *heldLines) writeTo(add func(line json.RawMessage) error) error {
 	if err := h.gz.Close(); err != nil {
 		return err
 	}
 	if err := h.within(); err != nil {
 		return err
 	}
-	gz, err := gzip.NewReader(&h.held)
+	gz, err := gzip.NewReader(bytes.NewReader(h.held.Bytes()))
 	if err != nil {
 		return err
 	}
@@ -317,66 +316,6 @@ func (h *heldLines) writeTo(add func(line any) error) error {
 		if err := add(line); err != nil {
 			return err
 		}
-	}
-}
-
-// BinaryRecords is Records for packages named by their binary names alone,
-// names, as a snap's lists name the packages it was built from, which the
-// reading of those packages will give: each record of a source that builds
-// one of names is given with that binary as its package, so a match of
-// entries that state no source is judged by it. A binary is of every source
-// whose list holds it, and is given each record of each. Where a record's
-// entry holds the binary's own version at its fix, the binary is fixed at
-// that version, and otherwise as its source is; a binary its source's list
-// marks as having versions of its own, in an entry with a fix that holds
-// none for it, is given in a second record of the same identifier that
-// states no version of it, since the source's fix is not in the binary's
-// versions. A record of no source that builds one of names is not given,
-// and a name no list holds is in no record. Only records kept with their
-// sources' binaries can be read so.
-func (d Dump) BinaryRecords(data io.Reader, host *osfingerprint.OSInfo, names []string, each func(vulnrecord.Record) error) (dataset.Facts, error) {
-	if !d.builds {
-		return dataset.Facts{}, fmt.Errorf("%s's records are not kept with the binaries of each source package", d.id)
-	}
-	return d.read(data, host, byBinaries(names, each))
-}
-
-// Carries reports whether d's records judge the packages inside a snap of
-// host that are of the release of: those of the release host itself runs,
-// where its records are kept with the binaries of each source.
-func (d Dump) Carries(host *osfingerprint.OSInfo, of softwarelist.Release) bool {
-	return d.builds && d.AppliesTo(host) && of.Distribution == d.platform && of.Release == host.PlatformVersion
-}
-
-// CarriedRecords is BinaryRecords of the release host runs, in the form the
-// records of the packages inside snaps are read in whichever dataset holds
-// their release: wanted names the binary packages of each release, of which
-// d holds host's own alone, and each record is given with that release.
-func (d Dump) CarriedRecords(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string, each func(softwarelist.Release, vulnrecord.Record) error) (dataset.Facts, []softwarelist.Release, error) {
-	own := softwarelist.Release{Distribution: d.platform, Release: host.PlatformVersion}
-	facts, err := d.BinaryRecords(data, host, wanted[own], func(r vulnrecord.Record) error { return each(own, r) })
-	return facts, []softwarelist.Release{own}, err
-}
-
-// byBinaries is the reading of one release's kept lines that BinaryRecords
-// states, for names: each source's list is noted for those of names it
-// builds, and each record after is given as its binaries'.
-func byBinaries(names []string, each func(vulnrecord.Record) error) func(line keptLine, rel release) error {
-	names = slices.Compact(slices.Sorted(slices.Values(names)))
-	wanted := map[string][]wantedBinary{}
-	return func(line keptLine, rel release) error {
-		if line.Source != "" {
-			if of := line.wanted(names); len(of) > 0 {
-				wanted[line.Source] = of
-			}
-			return nil
-		}
-		for _, r := range line.byBinary(rel, wanted) {
-			if err := each(r); err != nil {
-				return err
-			}
-		}
-		return nil
 	}
 }
 
@@ -400,10 +339,10 @@ func (l sourceList) wanted(names []string) []wantedBinary {
 	return of
 }
 
-// byBinary is r, a record of rel, as BinaryRecords gives it for wanted, the
-// binaries wanted of each source: a record of the binaries it gives ranges
-// of, where it gives any, and one that states no version of the others,
-// where there are any.
+// byBinary is r, a record of rel, as a reading by binary names gives it
+// for wanted, the binaries wanted of each source: a record of the binaries
+// it gives ranges of, where it gives any, and one that states no version of
+// the others, where there are any.
 func (r Record) byBinary(rel release, wanted map[string][]wantedBinary) []vulnrecord.Record {
 	ranged, unversioned := r.bare(), r.bare()
 	unversioned.Claim = vulnrecord.NoVersion

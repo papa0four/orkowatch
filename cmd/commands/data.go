@@ -130,9 +130,8 @@ guide's address is gone, the CVEs the National Vulnerability Database lists
 of it, which name no fix of the kernel, and, in a container whose host's
 kernel Ubuntu built, Ubuntu's records of that kernel's one source package
 (osv-ubuntu-kernel), kept from the file Ubuntu's own are, and, where its
-snaps list packages of an Ubuntu release that is not the host's own, Ubuntu's
-records of each such release (osv-ubuntu-snaps), kept from that file too, and,
-where its snaps list packages of any Ubuntu release, the Contents index of
+snaps list packages of an Ubuntu release, Ubuntu's records of each such
+release (osv-ubuntu-snaps), kept from that file too, and the Contents index of
 each such release for the host's architecture, from Ubuntu's archive
 (ubuntu-contents), 33 to 57 MB a release, of which owatch keeps each file
 outside usr/include, usr/share, and usr/src with the packages that install

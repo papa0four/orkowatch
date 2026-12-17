@@ -297,7 +297,8 @@ func (b *Blocks[A]) member(offset int64, f blockFrame) ([][]byte, error) {
 // block of b that need says is needed, with what the block is about, and
 // gives what work returns to each in the blocks' order, as InOrder does. A
 // block that is not what the index states is refused, and no other block is
-// read.
+// read. A block refused, by the index, by work, or by each, is named by its
+// place among the blocks, as WalkBlocks names it.
 func ReadBlocks[A, T any](b *Blocks[A], need func(A) bool, work func(about A, lines [][]byte) (T, error), each func(T) error) error {
 	needed := func(yield func(int, error) bool) {
 		for i, about := range b.abouts {
@@ -306,21 +307,42 @@ func ReadBlocks[A, T any](b *Blocks[A], need func(A) bool, work func(about A, li
 			}
 		}
 	}
-	return InOrder(needed, func(i int) (T, error) {
-		var none T
-		member, err := b.member(b.offsets[i], b.frames[i])
+	return InOrder(needed, func(i int) (placed[T], error) {
+		value, err := readBlock(b, i, work)
 		if err != nil {
-			return none, fmt.Errorf("block %d: %w", i+1, err)
+			return placed[T]{}, fmt.Errorf("block %d: %w", i+1, err)
 		}
-		lines, about, err := blockLines(member)
-		if err == nil && !bytes.Equal(about, b.frames[i].About) {
-			err = errors.New("it is not about what the index states")
+		return placed[T]{i, value}, nil
+	}, func(p placed[T]) error {
+		if err := each(p.value); err != nil {
+			return fmt.Errorf("block %d: %w", p.at+1, err)
 		}
-		if err != nil {
-			return none, fmt.Errorf("block %d: %w", i+1, err)
-		}
-		return work(b.abouts[i], lines)
-	}, each)
+		return nil
+	})
+}
+
+// placed is what work made of the block at a place among the blocks.
+type placed[T any] struct {
+	at    int
+	value T
+}
+
+// readBlock is what work makes of the lines of block i of b, held to what
+// the index states of it.
+func readBlock[A, T any](b *Blocks[A], i int, work func(about A, lines [][]byte) (T, error)) (T, error) {
+	var none T
+	member, err := b.member(b.offsets[i], b.frames[i])
+	if err != nil {
+		return none, err
+	}
+	lines, about, err := blockLines(member)
+	switch {
+	case err != nil:
+		return none, err
+	case !bytes.Equal(about, b.frames[i].About):
+		return none, errors.New("it is not about what the index states")
+	}
+	return work(b.abouts[i], lines)
 }
 
 // walked is a block as WalkBlocks read it: the frame an index must state
@@ -375,8 +397,11 @@ func WalkBlocks[A, T any](data io.Reader, expanded int64, lead func(raw []byte) 
 		value, err := work(about, lines)
 		return walked[T]{frameOf(member, bytes.Clone(raw)), value}, err
 	}, func(w walked[T]) error {
+		if err := each(w.value); err != nil {
+			return err
+		}
 		read = append(read, w.frame)
-		return each(w.value)
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("block %d: %w", len(read), err)

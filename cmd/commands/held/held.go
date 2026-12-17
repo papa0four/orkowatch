@@ -59,22 +59,22 @@ type Source interface {
 // snaps: whether it judges those of a release on host, the manager whose
 // packages it names and how its records combine, and its records of the
 // binary packages wanted of each release, each given with the release it is
-// of, with the releases its data holds.
+// of, with the releases its data holds, read in part from data a store gave
+// whole with the place of its index and the index.
 type SnapSource interface {
 	dataset.Dataset
 	Manager() string
 	Combining() vulnrecord.Combining
 	Carries(host *osfingerprint.OSInfo, of softwarelist.Release) bool
-	CarriedRecords(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string,
+	CarriedRecords(data io.ReaderAt, at int64, index []byte, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string,
 		each func(softwarelist.Release, vulnrecord.Record) error) (dataset.Facts, []softwarelist.Release, error)
 }
 
 // SnapSources lists the datasets the packages inside snaps are matched
-// against: Ubuntu's own, which holds the release an Ubuntu host runs, and
-// its records kept for the other releases a host's snaps name. Each is a
+// against: Ubuntu's records of each release a host's snaps name. Each is a
 // SnapSource, so one that does not give what that matching reads does not
 // build.
-func SnapSources() []SnapSource { return []SnapSource{osv.Ubuntu(), osv.Snaps{}} }
+func SnapSources() []SnapSource { return []SnapSource{osv.Snaps{}} }
 
 // SnapFiles is a dataset that names the packages of a release that install
 // a file, by which the package inside a snap that installs one is known:

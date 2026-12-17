@@ -219,6 +219,48 @@ func TestBlocksAreReadInPart(t *testing.T) {
 	}
 }
 
+// A block whose lines work refuses, and one whose value each refuses, is
+// named by its place among the blocks, alike by a walk and by a read of
+// some, and the error of each is given as it was.
+func TestARefusedBlockIsNamed(t *testing.T) {
+	kept := blocksOf(t, threeBlocks...)
+	b, _, err := opened(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("no further")
+	work := func(about testAbout, lines [][]byte) ([]string, error) {
+		if about.First == "c <&> é" {
+			return nil, errors.New("not these lines")
+		}
+		return keysOf(about, lines)
+	}
+	each := func(keys []string) error {
+		if keys[0] == "e" {
+			return stop
+		}
+		return nil
+	}
+	pass := func([]string) error { return nil }
+	for name, tt := range map[string]struct {
+		work func(testAbout, [][]byte) ([]string, error)
+		each func([]string) error
+		want string
+	}{
+		"the lines of the second": {work, pass, "block 2: not these lines"},
+		"the value of the third":  {keysOf, each, "block 3: no further"},
+	} {
+		_, walked := WalkBlocks(bytes.NewReader(kept), testExpanded, func([]byte) error { return nil }, tt.work, tt.each)
+		read := ReadBlocks(b, func(testAbout) bool { return true }, tt.work, tt.each)
+		if walked == nil || walked.Error() != tt.want || read == nil || read.Error() != tt.want {
+			t.Errorf("%s: a walk gave %v and a read %v, want %q of both", name, walked, read, tt.want)
+		}
+	}
+	if err := ReadBlocks(b, func(testAbout) bool { return true }, keysOf, each); !errors.Is(err, stop) {
+		t.Errorf("the error of each is given as %v", err)
+	}
+}
+
 // A writer refuses a block with no line and lines left in no block.
 func TestBlockWriterRefuses(t *testing.T) {
 	w, err := BeginBlocks(&bytes.Buffer{}, testLead{})

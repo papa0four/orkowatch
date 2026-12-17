@@ -100,7 +100,8 @@ func snapsAlone(t *testing.T, distribution string) (*ScanResult, matching.Matchi
 	t.Helper()
 	d, s, origins := refreshing(t, false, "")
 	records := matchingtest.Snaps{Dataset: datasettest.Dataset{Name: "snap-records", From: refreshtest.At("snap-records")}}
-	origins.Sizes["snap-records"] = int64(len(datasettest.Content))
+	origins.Sizes["snap-records"] = int64(len(datasettest.PartContent))
+	origins.Sends = map[string]string{"snap-records": datasettest.PartContent}
 	of := softwarelist.Release{Distribution: distribution, Release: "22.04"}
 	host := &osfingerprint.OSInfo{OS: "linux", Platform: "arch", Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{of}}}
 	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return host, nil }, Snaps: []held.SnapSource{records}, Coverage: "Debian"}

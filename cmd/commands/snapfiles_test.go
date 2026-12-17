@@ -191,7 +191,7 @@ func snapAudited(t *testing.T) (matching.Matching, *held.Run, *ScanResult) {
 	both, alone := store.At(filepath.Join(t.TempDir(), "both")), store.At(filepath.Join(t.TempDir(), "records"))
 	datasettest.Put(t, both.Root(), lists, datasettest.PartContent, matchingtest.Now.Add(-time.Hour), nil)
 	for _, s := range []store.Store{both, alone} {
-		datasettest.Put(t, s.Root(), records, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
+		datasettest.Put(t, s.Root(), records, datasettest.PartContent, matchingtest.Now.Add(-time.Hour), nil)
 	}
 	data := matchingtest.HeldIn(both, lists, records)
 

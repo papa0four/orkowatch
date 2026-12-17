@@ -169,11 +169,11 @@ func (m Matching) snapSource(host *osfingerprint.OSInfo, release softwarelist.Re
 	return nil
 }
 
-// readCarried reads source once for the releases of read and matches each
-// release's packages against its records, given only once the data was read
-// whole: it notes in views the view of each release matched, and in why,
-// for each that was not, that the dataset was not read or that its data
-// does not hold the release.
+// readCarried reads source once for the releases of read, in part, and
+// matches each release's packages against its records, given only once the
+// read ended with no error: it notes in views the view of each release
+// matched, and in why, for each that was not, that the dataset was not read
+// or that its data does not hold the release.
 func readCarried(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo, source held.SnapSource, read []*carrying, views map[softwarelist.Release]vulnmatch.View, why map[softwarelist.Release]string) {
 	wanted := map[softwarelist.Release][]string{}
 	for _, c := range read {
@@ -181,9 +181,9 @@ func readCarried(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo
 	}
 	var records map[softwarelist.Release][]vulnrecord.Record
 	var holds []softwarelist.Release
-	use := data.Read(ctx, source, host, func(r io.Reader) (facts dataset.Facts, err error) {
+	use := data.ReadPart(ctx, source, host, func(r io.ReaderAt, at int64, index []byte) (facts dataset.Facts, err error) {
 		records = map[softwarelist.Release][]vulnrecord.Record{}
-		facts, holds, err = source.CarriedRecords(r, host, wanted, func(of softwarelist.Release, rec vulnrecord.Record) error {
+		facts, holds, err = source.CarriedRecords(r, at, index, host, wanted, func(of softwarelist.Release, rec vulnrecord.Record) error {
 			records[of] = append(records[of], rec)
 			return nil
 		})

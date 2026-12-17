@@ -201,8 +201,7 @@ type Dump struct {
 	// Ubuntu's do, and are kept by source, as dpkg states the source of an
 	// installed package, with each source's binaries listed once ahead of
 	// them: a package named by its binary name alone, as a snap's lists name
-	// the packages it was built from, is found there, which the reading of
-	// those packages will do.
+	// the packages it was built from, is found there, as Snaps reads them.
 	builds bool
 
 	// marking is the words the distribution marks a package of a release
@@ -265,9 +264,9 @@ func Datasets() []Dump {
 	}
 }
 
-// Ubuntu is Ubuntu's dump as the dataset of an Ubuntu host's own release,
-// whose records are also what is kept of the releases a host's snaps list
-// packages of, and judge the packages inside a snap of that release.
+// Ubuntu is Ubuntu's dump as the dataset of an Ubuntu host's own release.
+// The records of the releases a host's snaps list packages of are kept from
+// it too, as Snaps keeps them.
 func Ubuntu() Dump {
 	return Dump{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
 		fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu, builds: true}
@@ -498,7 +497,7 @@ func (k *keeping) write(kept io.Writer) error {
 		}
 		k.tally.Sources++
 	}
-	if err := k.records.writeTo(out.Add); err != nil {
+	if err := k.records.writeTo(func(line json.RawMessage) error { return out.Add(line) }); err != nil {
 		return err
 	}
 	if err := out.Add(k.tally); err != nil {
@@ -728,46 +727,19 @@ func (d Dump) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, 
 // each returns ends the read. Records of a release that hold none of the
 // distribution's tracker records, where it names them, are noted as its
 // advisories alone, judged from what was kept, so a release the tracker
-// stops covering is noted with no change here.
+// stops covering is noted with no change here. The lines are decoded and
+// each record checked on several goroutines, and counted, told from one
+// another, and closed in their order, so what is refused, and at which
+// line, is the same on every run.
 func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
-	return d.read(data, host, func(line keptLine, rel release) error {
-		if each == nil || line.Source != "" {
-			return nil
-		}
-		return each(line.matching(rel))
-	})
-}
-
-// read is the reading of kept records Records and BinaryRecords share: it
-// holds them to what Check states, and gives each line after the header and
-// before the trailer to each once it is judged, a source's binaries or a
-// record, with the release it is of. The lines are decoded and each record
-// checked on several goroutines, and counted, told from one another, and
-// closed in their order, so what is refused, and at which line, is the same
-// on every run.
-func (d Dump) read(data io.Reader, host *osfingerprint.OSInfo, each func(line keptLine, rel release) error) (dataset.Facts, error) {
 	rel, err := d.releaseOf(host)
 	if err != nil {
 		return dataset.Facts{}, err
 	}
-	stored, err := dataset.OpenGzipped(data, maxKeptExpanded, keptWhat)
+	stored, err := dataset.OpenGzipped(data, maxKeptExpanded, "the kept OSV data")
 	if err != nil {
 		return dataset.Facts{}, fmt.Errorf("not kept OSV records: %w", err)
 	}
-	facts, err := d.readMember(stored, rel, host, each)
-	if err != nil {
-		return dataset.Facts{}, err
-	}
-	return facts, stored.End()
-}
-
-// keptWhat names kept records in a refusal of the gzip member they are.
-const keptWhat = "the kept OSV data"
-
-// readMember is read of one gzip member, stored, the records of rel as host
-// states it, read to the member's end. What follows the member is its
-// caller's to judge.
-func (d Dump) readMember(stored *dataset.Gzipped, rel release, host *osfingerprint.OSInfo, each func(line keptLine, rel release) error) (dataset.Facts, error) {
 	in := bufio.NewReader(stored)
 	var head header
 	if err := dataset.FirstLine(in, &head); err != nil {
@@ -777,10 +749,9 @@ func (d Dump) readMember(stored *dataset.Gzipped, rel release, host *osfingerpri
 		return dataset.Facts{}, fmt.Errorf("kept OSV records of format %d, where this version of owatch reads %d", head.Format, keptFormat)
 	}
 	if head.Release != rel.name {
-		return dataset.Facts{}, otherRelease{held: dataset.Printable(head.Release), read: rel.name}
+		return dataset.Facts{}, fmt.Errorf("the records are for %s, not this host's release, %s", dataset.Printable(head.Release), rel.name)
 	}
-	rel, err := d.keptRelease(head, rel, host)
-	if err != nil {
+	if rel, err = d.keptRelease(head, rel, host); err != nil {
 		return dataset.Facts{}, err
 	}
 
@@ -802,10 +773,10 @@ func (d Dump) readMember(stored *dataset.Gzipped, rel release, host *osfingerpri
 		case l.invalid != nil:
 			return fmt.Errorf("record %s: %w", dataset.Printable(l.line.ID), l.invalid)
 		}
-		if err := read.line(&got, l.line, d.tracked, rel); err != nil {
+		if err := read.line(&got, l.line, d.tracked, rel); err != nil || each == nil || l.line.Source != "" {
 			return err
 		}
-		return each(l.line, rel)
+		return each(l.line.matching(rel))
 	})
 	switch {
 	case err != nil:
@@ -813,16 +784,12 @@ func (d Dump) readMember(stored *dataset.Gzipped, rel release, host *osfingerpri
 	case end == nil:
 		return dataset.Facts{}, stored.Err(errors.New("the records end before their trailer"))
 	}
-	return d.finish(got, *end, rel, head.Of, read)
-}
-
-// otherRelease refuses kept records that say they are for one release, held,
-// where those of another, read, are being read.
-type otherRelease struct{ held, read string }
-
-// Error says so of a host's own records, which are read as its release's.
-func (o otherRelease) Error() string {
-	return fmt.Sprintf("the records are for %s, not this host's release, %s", o.held, o.read)
+	counted := trailer{Records: *end.Records, Sources: end.Sources, Modified: end.Modified, Misnamed: end.Misnamed, Undescribed: end.Undescribed}
+	facts, err := d.finish(got, counted, rel, head.Of, read)
+	if err != nil {
+		return dataset.Facts{}, err
+	}
+	return facts, stored.End()
 }
 
 // lineRead is a line after the header as a worker read it: the line, or why
@@ -978,29 +945,35 @@ func (d Dump) noteOf(read reading, rel release, of *keptOf) string {
 	return strings.Join(parts, "; ")
 }
 
-// finish judges the trailer, line, against got, what came before it, and
-// read, what was noted of it, and gives the facts of rel's records, with
-// their note, those of of where they are of one source package, and the
-// latest time a record was first published.
-func (d Dump) finish(got trailer, line keptLine, rel release, of *keptOf, read reading) (dataset.Facts, error) {
+// finish judges counted, what is stated of rel's records, against got, what
+// was read of them, and read, what was noted of it, and gives their facts.
+func (d Dump) finish(got, counted trailer, rel release, of *keptOf, read reading) (dataset.Facts, error) {
 	if err := read.listed.given(read.given); err != nil {
 		return dataset.Facts{}, err
 	}
-	read.misnamed, read.undescribed = line.Misnamed, line.Undescribed
 	switch {
-	case *line.Records != got.Records:
-		return dataset.Facts{}, fmt.Errorf("the trailer counts %d records where %d came before it", *line.Records, got.Records)
-	case line.Sources != got.Sources:
-		return dataset.Facts{}, fmt.Errorf("the trailer counts the binaries of %d sources where those of %d came before it", line.Sources, got.Sources)
-	case line.Modified != got.Modified:
-		return dataset.Facts{}, fmt.Errorf("the trailer gives the newest change as %s where the records give %s", dataset.Printable(line.Modified), got.Modified)
+	case counted.Records != got.Records:
+		return dataset.Facts{}, fmt.Errorf("%d records are counted where %d are kept", counted.Records, got.Records)
+	case counted.Sources != got.Sources:
+		return dataset.Facts{}, fmt.Errorf("the binaries of %d sources are counted where those of %d are kept", counted.Sources, got.Sources)
+	case counted.Modified != got.Modified:
+		return dataset.Facts{}, fmt.Errorf("the newest change is given as %s where the records give %s", dataset.Printable(counted.Modified), got.Modified)
 	case got.Records == 0:
 		return dataset.Facts{}, fmt.Errorf("no record of %s is kept", rel.name)
 	}
-	date, err := time.Parse(time.RFC3339Nano, got.Modified)
+	return d.facts(counted, rel, of, read)
+}
+
+// facts are the facts of rel's records as counted states them and read
+// noted them: the newest time one was modified as their date, the newest
+// time one was first published, the release as their version, and their
+// note, with what they are of where they are of one source package.
+func (d Dump) facts(counted trailer, rel release, of *keptOf, read reading) (dataset.Facts, error) {
+	date, err := time.Parse(time.RFC3339Nano, counted.Modified)
 	if err != nil {
 		return dataset.Facts{}, err
 	}
+	read.misnamed, read.undescribed = counted.Misnamed, counted.Undescribed
 	return dataset.Facts{Date: date, NewestPublished: read.published, Version: rel.name, Note: d.noteOf(read, rel, of)}, nil
 }
 
