@@ -260,14 +260,18 @@ func ReadBlocks[A, T any](b *Blocks[A], need func(A) bool, work func(about A, li
 	}
 	return InOrder(needed, func(i int) (T, error) {
 		var none T
-		lines, err := b.member(b.offsets[i], b.frames[i])
-		if err == nil && !bytes.Equal(lines[len(lines)-1], b.frames[i].About) {
+		member, err := b.member(b.offsets[i], b.frames[i])
+		if err != nil {
+			return none, fmt.Errorf("block %d: %w", i+1, err)
+		}
+		lines, about, err := blockLines(member)
+		if err == nil && !bytes.Equal(about, b.frames[i].About) {
 			err = errors.New("it is not about what the index states")
 		}
 		if err != nil {
 			return none, fmt.Errorf("block %d: %w", i+1, err)
 		}
-		return work(b.abouts[i], lines[:len(lines)-1])
+		return work(b.abouts[i], lines)
 	}, each)
 }
 
@@ -301,16 +305,19 @@ func WalkBlocks[A, T any](data io.Reader, expanded int64, lead func(raw []byte) 
 	}
 
 	err = InOrder(in.blocks(), func(member []byte) (walked[T], error) {
-		lines, err := expandMember(member, expanded)
+		all, err := expandMember(member, expanded)
+		if err != nil {
+			return walked[T]{}, err
+		}
+		lines, raw, err := blockLines(all)
 		if err != nil {
 			return walked[T]{}, err
 		}
 		var about A
-		raw := lines[len(lines)-1]
 		if err := DecodeLine(raw, &about); err != nil {
 			return walked[T]{}, fmt.Errorf("a block does not say what it is about: %w", err)
 		}
-		value, err := work(about, lines[:len(lines)-1])
+		value, err := work(about, lines)
 		return walked[T]{frameOf(member, raw), value}, err
 	}, func(w walked[T]) error {
 		read = append(read, w.frame)
@@ -320,6 +327,17 @@ func WalkBlocks[A, T any](data io.Reader, expanded int64, lead func(raw []byte) 
 		return nil, fmt.Errorf("block %d: %w", len(read), err)
 	}
 	return in.end(read)
+}
+
+// blockLines is the lines of a block, as its member expanded to them, and
+// the last of them, which says what the block is about. A block of that
+// line alone is refused: a writer closes none, and a dataset is given no
+// block with nothing in it.
+func blockLines(expanded [][]byte) (lines [][]byte, about []byte, err error) {
+	if len(expanded) < 2 {
+		return nil, nil, errors.New("it holds no line ahead of what it is about")
+	}
+	return expanded[:len(expanded)-1], expanded[len(expanded)-1], nil
 }
 
 // frameOf is the frame an index states for member, a block about about.

@@ -306,6 +306,7 @@ func TestBlocksAreHeldToTheIndex(t *testing.T) {
 		"about something else":    {second(`{"Key":"x"}` + "\n" + `{"Key":"y"}` + "\n" + `{"First":"x","Last":"y"}` + "\n"), "block 2: it is not about what the index states", "states another block 2"},
 		"past its bound":          {second(strings.Repeat(`{"Key":"x"}`+"\n", testExpanded/12+1) + `{"First":"x","Last":"x"}` + "\n"), "block 2: it expands past 1024 bytes", "block 2: it expands past 1024 bytes"},
 		"no end of a line":        {second(`{"Key":"x"}` + "\n" + `{"First":"x","Last":"x"}`), "block 2: it does not end with the end of a line", "block 2: it does not end with the end of a line"},
+		"no line of its own":      {second(`{"First":"x","Last":"x"}` + "\n"), "block 2: it holds no line ahead of what it is about", "block 2: it holds no line ahead of what it is about"},
 		"nothing":                 {second(""), "block 2: it does not end with the end of a line", "block 2: it does not end with the end of a line"},
 		"lines its dataset turns": {second(`{"Key":"w"}` + "\n" + `{"First":"x","Last":"x"}` + "\n"), "are not those of a block about {x x}", "block 2: lines"},
 		"a line that is no line":  {second(`{"Key":"x","More":1}` + "\n" + `{"First":"x","Last":"x"}` + "\n"), `json: unknown field "More"`, `block 2: json: unknown field "More"`},
