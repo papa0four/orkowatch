@@ -80,12 +80,14 @@ func SnapSources() []SnapSource { return []SnapSource{osv.Ubuntu(), osv.Snaps{}}
 // a file, by which the package inside a snap that installs one is known:
 // whether it lists the files of a release for host, why it holds no file at
 // a path, where it holds none there, and the packages that install each of
-// the paths wanted of each release, with the releases its data holds.
+// the paths wanted of each release, with the releases its data holds, read
+// in part from data a store gave whole with the place of its index and the
+// index.
 type SnapFiles interface {
 	dataset.Dataset
 	Lists(host *osfingerprint.OSInfo, of softwarelist.Release) bool
 	NotKept(path string) string
-	Files(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error)
+	Files(data io.ReaderAt, at int64, index []byte, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error)
 }
 
 // SnapFileSource is the dataset the files inside snaps are named from, the

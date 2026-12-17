@@ -32,7 +32,7 @@ func listed(t *testing.T) (matching.Matching, *held.Run, *held.Run) {
 	t.Helper()
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	lists := matchingtest.Files{Dataset: datasettest.Dataset{Name: "lists", Applies: true}}
-	datasettest.Put(t, s.Root(), lists, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
+	datasettest.Put(t, s.Root(), lists, datasettest.PartContent, matchingtest.Now.Add(-time.Hour), nil)
 	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Coverage: "nothing"}
 	return m, matchingtest.HeldIn(s, lists), matchingtest.HeldIn(store.At(filepath.Join(t.TempDir(), "empty")), lists)
 }
@@ -189,7 +189,7 @@ func snapAudited(t *testing.T) (matching.Matching, *held.Run, *ScanResult) {
 	records := matchingtest.Snaps{Dataset: datasettest.Dataset{Name: "snap-records", Applies: true}}
 	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Snaps: []held.SnapSource{records}, Coverage: "nothing"}
 	both, alone := store.At(filepath.Join(t.TempDir(), "both")), store.At(filepath.Join(t.TempDir(), "records"))
-	datasettest.Put(t, both.Root(), lists, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
+	datasettest.Put(t, both.Root(), lists, datasettest.PartContent, matchingtest.Now.Add(-time.Hour), nil)
 	for _, s := range []store.Store{both, alone} {
 		datasettest.Put(t, s.Root(), records, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
 	}
@@ -267,7 +267,7 @@ func TestAllSaysASnapAConditionRestsOnWasNotJudged(t *testing.T) {
 	records := matchingtest.Snaps{Dataset: datasettest.Dataset{Name: "snap-records", Applies: true}}
 	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Snaps: []held.SnapSource{records}, Coverage: "nothing"}
 	s := store.At(filepath.Join(t.TempDir(), "lists"))
-	datasettest.Put(t, s.Root(), lists, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
+	datasettest.Put(t, s.Root(), lists, datasettest.PartContent, matchingtest.Now.Add(-time.Hour), nil)
 	data := matchingtest.HeldIn(s, lists, records)
 
 	host := *matchingtest.Debian

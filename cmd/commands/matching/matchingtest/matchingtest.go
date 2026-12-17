@@ -189,7 +189,8 @@ func Installed(version string) []softwarelist.SoftwareEntry {
 // Files is the test dataset as the file lists of Ubuntu's releases, on any
 // host: its data checked as the test dataset's, and usr/bin/sudo of each
 // release wanted installed by sudo, all of them held. It keeps no file
-// under usr/share.
+// under usr/share. A store reads it in part, so what is put for it is
+// datasettest.PartContent.
 type Files struct{ datasettest.Dataset }
 
 // Lists is whether of is an Ubuntu release.
@@ -205,10 +206,10 @@ func (Files) NotKept(path string) string {
 	return ""
 }
 
-// Files checks data as the test dataset's and gives sudo for usr/bin/sudo
-// of each release wanted.
-func (r Files) Files(data io.Reader, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
-	facts, err := r.Check(data, host)
+// Files checks the data ahead of its index as the test dataset's and gives
+// sudo for usr/bin/sudo of each release wanted.
+func (r Files) Files(data io.ReaderAt, at int64, _ []byte, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
+	facts, err := r.Check(io.NewSectionReader(data, 0, at), host)
 	if err != nil {
 		return facts, nil, nil, err
 	}

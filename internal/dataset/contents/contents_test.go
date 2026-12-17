@@ -5,9 +5,12 @@ package contents
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -63,17 +66,91 @@ func keep(t *testing.T, host *osfingerprint.OSInfo, texts ...string) ([]byte, er
 	return out.Bytes(), err
 }
 
-// kept is what Keep writes of members, each a header and the lines after
-// it, written as given.
-func kept(t *testing.T, members ...[]any) []byte {
+// keptBlock is a block as a test writes one: what it is said to be about,
+// and its lines.
+type keptBlock struct {
+	about span
+	lines []any
+}
+
+// blockOf is a block of release that holds files and says so.
+func blockOf(release string, files ...line) keptBlock {
+	b := keptBlock{about: span{Release: release, First: files[0].Path, Last: files[0].Path}}
+	for _, f := range files {
+		b.about.First, b.about.Last = min(b.about.First, f.Path), max(b.about.Last, f.Path)
+		b.lines = append(b.lines, f)
+	}
+	return b
+}
+
+// kept is lists that open with l, hold blocks, and count all, written as
+// given.
+func kept(t *testing.T, l lead, all []tally, blocks ...keptBlock) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	for _, m := range members {
-		if err := dataset.WriteKept(&out, m[0], m[1:]); err != nil {
+	w, err := dataset.BeginBlocks(&out, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range blocks {
+		for _, l := range b.lines {
+			if err := w.Add(l); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(b.about); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := w.End(counts{Releases: all}); err != nil {
+		t.Fatal(err)
+	}
 	return out.Bytes()
+}
+
+// lists is blocks kept for amd64 and counted as they are.
+func lists(t *testing.T, blocks ...keptBlock) []byte {
+	t.Helper()
+	var all []tally
+	for _, b := range blocks {
+		if len(all) == 0 || all[len(all)-1].Release != b.about.Release {
+			all = append(all, tally{Release: b.about.Release})
+		}
+		all[len(all)-1].Files += len(b.lines)
+	}
+	return kept(t, lead{Format: keptFormat, Architecture: "amd64"}, all, blocks...)
+}
+
+// reads is data that notes where it is read from, by any goroutine.
+type reads struct {
+	data  []byte
+	noted sync.Mutex
+	at    []int64
+}
+
+func (r *reads) ReadAt(p []byte, off int64) (int, error) {
+	r.noted.Lock()
+	r.at = append(r.at, off)
+	r.noted.Unlock()
+	return bytes.NewReader(r.data).ReadAt(p, off)
+}
+
+// files asks the lists in data, read as a store gives them, for wanted.
+func files(t *testing.T, data io.ReaderAt, size int64, host *osfingerprint.OSInfo, wanted map[softwarelist.Release][]string) (dataset.Facts, map[softwarelist.Release]map[string][]string, []softwarelist.Release, error) {
+	t.Helper()
+	last := make([]byte, 8)
+	if _, err := data.ReadAt(last, size-int64(len(last))); err != nil {
+		t.Fatal(err)
+	}
+	at, err := dataset.BlocksIndexAt(last, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := make([]byte, size-at)
+	if _, err := data.ReadAt(index, at); err != nil {
+		t.Fatal(err)
+	}
+	return Ubuntu{}.Files(data, at, index, host, wanted)
 }
 
 func ubuntu(version string) softwarelist.Release {
@@ -165,7 +242,7 @@ func TestKeepAndFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts, found, held, err := Ubuntu{}.Files(bytes.NewReader(data), host, map[softwarelist.Release][]string{
+	facts, found, held, err := files(t, bytes.NewReader(data), int64(len(data)), host, map[softwarelist.Release][]string{
 		ubuntu("16.04"): {"usr/bin/su"},
 		ubuntu("20.04"): {"usr/bin/mount", "bin/sudo", "usr/bin/sudo", "usr/lib/my program", "usr/share/doc/sudo/copyright", "usr/include/zlib.h", "usr/src/linux/Makefile", "usr/bin/absent", "usr/bin/both", "usr/bin/twice"},
 		ubuntu("24.04"): {"usr/bin/passwd"},
@@ -238,54 +315,150 @@ func TestKeepRefuses(t *testing.T) {
 // with a note of what is missing.
 func TestCheck(t *testing.T) {
 	host := snapHost("amd64", "ubuntu 20.04", "ubuntu 22.04")
-	head := func(release string) header {
-		return header{Format: keptFormat, Architecture: "amd64", Release: release}
-	}
+	amd64 := lead{Format: keptFormat, Architecture: "amd64"}
 	file := line{Path: "usr/bin/sudo", Packages: []string{"sudo"}}
-	end := func(files int) line { return line{End: &tally{Files: files}} }
-	good := []any{head("20.04"), file, end(1)}
-	next := []any{head("22.04"), file, end(1)}
+	good, next := blockOf("20.04", file), blockOf("22.04", file)
+	one := func(release string) []tally { return []tally{{Release: release, Files: 1}} }
+	said := func(first, last string, files ...line) keptBlock {
+		b := blockOf("20.04", files...)
+		b.about.First, b.about.Last = first, last
+		return b
+	}
+	with := func(l any) []byte {
+		return lists(t, keptBlock{about: span{Release: "20.04", First: "usr/bin/x", Last: "usr/bin/x"}, lines: []any{l}})
+	}
 
 	for name, tt := range map[string]struct {
 		data []byte
 		want string
 	}{
-		"another form":           {kept(t, []any{header{Format: 2, Architecture: "amd64", Release: "20.04"}, file, end(1)}), "kept in form 2, where this version of owatch reads 1"},
-		"another architecture":   {kept(t, []any{header{Format: keptFormat, Architecture: "arm64", Release: "20.04"}, file, end(1)}), "kept for arm64, not this host's architecture, amd64"},
-		"no release of Ubuntu's": {kept(t, []any{head("23.10"), file, end(1)}), "a file list of 23.10 is kept"},
-		"releases out of order":  {kept(t, next, good), "the file list of Ubuntu 20.04 follows that of Ubuntu 22.04"},
-		"a release twice":        {kept(t, good, good), "the file list of Ubuntu 20.04 follows that of Ubuntu 20.04"},
-		"no count":               {kept(t, []any{head("20.04"), file}), "the files are not followed by their count"},
-		"a wrong count":          {kept(t, []any{head("20.04"), file, end(2)}), "1 files are kept, where their count says 2"},
-		"no file":                {kept(t, []any{head("20.04"), end(0)}), "0 files are kept"},
-		"a line after the count": {kept(t, []any{head("20.04"), file, end(1), file}), "a line follows the count of the files"},
-		"a count with a file":    {kept(t, []any{head("20.04"), file, line{Path: "usr/bin/x", End: &tally{Files: 1}}}), "the count of the files names a file"},
-		"a file of a left directory": {kept(t, []any{head("20.04"), line{Path: "usr/share/doc/x", Packages: []string{"x"}}, end(1)}),
+		"another form":            {kept(t, lead{Format: 1, Architecture: "amd64"}, one("20.04"), good), "kept in form 1, where this version of owatch reads 2"},
+		"another architecture":    {kept(t, lead{Format: keptFormat, Architecture: "arm64"}, one("20.04"), good), "kept for arm64, not this host's architecture, amd64"},
+		"a lead the form lacks":   {kept(t, lead{}, one("20.04"), good), "kept in form 0"},
+		"no release of Ubuntu's":  {lists(t, blockOf("23.10", file)), "a file list of 23.10 is kept"},
+		"releases out of order":   {lists(t, next, good), "the file list of Ubuntu 20.04 follows that of Ubuntu 22.04"},
+		"a release counted twice": {kept(t, amd64, []tally{{Release: "20.04", Files: 1}, {Release: "20.04", Files: 1}}, good, good), "the file list of Ubuntu 20.04 follows that of Ubuntu 20.04"},
+		"a wrong count":           {kept(t, amd64, []tally{{Release: "20.04", Files: 2}}, good), "1 files of Ubuntu 20.04 are kept, where the count is of 2 of Ubuntu 20.04"},
+		"the count of another":    {kept(t, amd64, one("22.04"), good), "1 files of Ubuntu 20.04 are kept, where the count is of 1 of Ubuntu 22.04"},
+		"a release in two runs":   {kept(t, amd64, []tally{{Release: "20.04", Files: 1}, {Release: "22.04", Files: 1}}, good, next, good), "the files of 3 releases are kept, where 2 are counted"},
+		"a release not kept":      {kept(t, amd64, append(one("20.04"), one("22.04")...), good), "the files of 1 releases are kept, where 2 are counted"},
+		"a release not counted":   {kept(t, amd64, one("20.04"), good, next), "the files of 2 releases are kept, where 1 are counted"},
+		"no release":              {kept(t, amd64, nil), "the file list of no release is kept"},
+		"no file counted":         {kept(t, amd64, []tally{{Release: "20.04"}}, good), "Ubuntu 20.04: 0 files are counted"},
+		"fewer than none left":    {kept(t, amd64, []tally{{Release: "20.04", Files: 1, Left: -1}}, good), "Ubuntu 20.04: 1 files are counted, with -1 left out"},
+		"a file before the first": {lists(t, said("usr/bin/b", "usr/bin/c", line{Path: "usr/bin/a", Packages: []string{"aa"}}, line{Path: "usr/bin/c", Packages: []string{"cc"}})), "Ubuntu 20.04: the files of a block are not within the paths it is said to hold"},
+		"a file after the last":   {lists(t, said("usr/bin/a", "usr/bin/b", line{Path: "usr/bin/a", Packages: []string{"aa"}}, line{Path: "usr/bin/c", Packages: []string{"cc"}})), "not within the paths it is said to hold"},
+		"a first that no file is": {lists(t, said("usr/bin/a", "usr/bin/c", line{Path: "usr/bin/b", Packages: []string{"bb"}}, line{Path: "usr/bin/c", Packages: []string{"cc"}})), "not within the paths it is said to hold"},
+		"a last that no file is":  {lists(t, said("usr/bin/a", "usr/bin/c", line{Path: "usr/bin/a", Packages: []string{"aa"}}, line{Path: "usr/bin/b", Packages: []string{"bb"}})), "not within the paths it is said to hold"},
+		"a file of a left directory": {lists(t, blockOf("20.04", line{Path: "usr/share/doc/x", Packages: []string{"x"}})),
 			"usr/share/doc/x is kept, which lies in a directory that is not"},
-		"a path from the root":    {kept(t, []any{head("20.04"), line{Path: "/usr/bin/x", Packages: []string{"x"}}, end(1)}), "a path begins at the root"},
-		"no path":                 {kept(t, []any{head("20.04"), line{Packages: []string{"x"}}, end(1)}), "a path is empty"},
-		"no package":              {kept(t, []any{head("20.04"), line{Path: "usr/bin/x"}, end(1)}), "usr/bin/x is kept with no package that installs it"},
-		"a package twice":         {kept(t, []any{head("20.04"), line{Path: "usr/bin/x", Packages: []string{"xx", "xx"}}, end(1)}), "usr/bin/x is kept with xx, which is no package named once"},
-		"no package's name":       {kept(t, []any{head("20.04"), line{Path: "usr/bin/x", Packages: []string{"admin/x"}}, end(1)}), "which is no package named once"},
-		"a member the form lacks": {kept(t, []any{head("20.04"), map[string]any{"path": "usr/bin/x", "packages": []string{"x"}, "mode": "4755"}, end(1)}), "a line cannot be read"},
-		"data after the lists":    {append(kept(t, good), "more"...), "what follows the file list kept is not the file list kept"},
-		"not gzip":                {[]byte("text"), "not a file list kept"},
+		"a path from the root":     {lists(t, blockOf("20.04", line{Path: "/usr/bin/x", Packages: []string{"x"}})), "a path begins at the root"},
+		"no path":                  {lists(t, blockOf("20.04", line{Packages: []string{"x"}})), "a path is empty"},
+		"no package":               {lists(t, blockOf("20.04", line{Path: "usr/bin/x"})), "usr/bin/x is kept with no package that installs it"},
+		"a package twice":          {lists(t, blockOf("20.04", line{Path: "usr/bin/x", Packages: []string{"xx", "xx"}})), "usr/bin/x is kept with xx, which is no package named once"},
+		"no package's name":        {lists(t, blockOf("20.04", line{Path: "usr/bin/x", Packages: []string{"admin/x"}})), "which is no package named once"},
+		"a member the form lacks":  {with(map[string]any{"path": "usr/bin/x", "packages": []string{"x"}, "mode": "4755"}), "Ubuntu 20.04: a line cannot be read"},
+		"a count among the files":  {with(map[string]any{"end": map[string]int{"files": 1}}), "a line cannot be read"},
+		"data after the lists":     {append(lists(t, good), "more"...), "data follows the blocks"},
+		"lists of the form before": {gzipped(t, `{"format":1,"architecture":"amd64","release":"20.04"}`+"\n"), "does not open as data kept in blocks"},
 	} {
 		if _, err := (Ubuntu{}).Check(bytes.NewReader(tt.data), host); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tt.want)
 		}
 	}
 
-	if _, err := (Ubuntu{}).Check(bytes.NewReader(kept(t, good)), snapHost("amd64")); err == nil || !strings.Contains(err.Error(), "ubuntu-contents is for Linux hosts") {
+	if _, err := (Ubuntu{}).Check(bytes.NewReader(lists(t, good)), snapHost("amd64")); err == nil || !strings.Contains(err.Error(), "ubuntu-contents is for Linux hosts") {
 		t.Errorf("a host it is not for: err = %v", err)
 	}
-	facts, err := Ubuntu{}.Check(bytes.NewReader(kept(t, good)), host)
+	facts, err := Ubuntu{}.Check(bytes.NewReader(lists(t, good)), host)
 	want := leftNote + "; the file list of Ubuntu 22.04, which a snap of this host lists packages of, is not held; fetch it with owatch data refresh"
 	if err != nil || facts.Version != "Ubuntu 20.04, amd64" || facts.Note != want {
 		t.Errorf("facts = %q, %q, %v, want the note %q", facts.Version, facts.Note, err, want)
 	}
-	if _, err := (Ubuntu{}).Check(bytes.NewReader(kept(t, good, next)), snapHost("amd64", "ubuntu 22.04")); err != nil {
+	if _, err := (Ubuntu{}).Check(bytes.NewReader(lists(t, good, next)), snapHost("amd64", "ubuntu 22.04")); err != nil {
 		t.Errorf("lists kept for more snaps than the host's are refused: %v", err)
+	}
+}
+
+// manyFiles is an index of n files, usr/bin/f0000 on, each installed by the
+// package of its number.
+func manyFiles(n int) string {
+	var index strings.Builder
+	for i := range n {
+		fmt.Fprintf(&index, "usr/bin/f%04d\t    misc/pkg%04d\n", i, i)
+	}
+	return index.String()
+}
+
+// Keep closes a block at its fill of files, and Files expands the blocks a
+// path wanted can lie in and no other: it says what Check says of the
+// whole, gives what those blocks hold, and reads none of the rest, so a
+// block it does not need that was changed is refused by Check alone, and
+// one it needs is refused by both.
+func TestFilesReadsTheBlocksAPathCanLieIn(t *testing.T) {
+	host := snapHost("amd64", "ubuntu 20.04", "ubuntu 22.04")
+	data, err := keep(t, host, manyFiles(3*blockFiles+1), jammy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := Ubuntu{}.Check(bytes.NewReader(data), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted := map[softwarelist.Release][]string{ubuntu("20.04"): {fmt.Sprintf("bin/f%04d", blockFiles+5), "usr/bin/absent"}, ubuntu("22.04"): {"usr/bin/passwd"}}
+	want := map[softwarelist.Release]map[string][]string{
+		ubuntu("20.04"): {fmt.Sprintf("bin/f%04d", blockFiles+5): {fmt.Sprintf("pkg%04d", blockFiles+5)}},
+		ubuntu("22.04"): {"usr/bin/passwd": {"passwd"}},
+	}
+	from := &reads{data: data}
+	facts, found, held, err := files(t, from, int64(len(data)), host, wanted)
+	if err != nil || facts != checked || !slices.Equal(held, []softwarelist.Release{ubuntu("20.04"), ubuntu("22.04")}) {
+		t.Fatalf("facts = %+v, held = %v, %v, want what Check says, %+v", facts, held, err, checked)
+	}
+	if len(found) != len(want) || !maps.EqualFunc(found, want, func(a, b map[string][]string) bool { return maps.EqualFunc(a, b, slices.Equal[[]string]) }) {
+		t.Errorf("files = %v, want %v", found, want)
+	}
+	// The place of the index, the index, the lead, and the second block of
+	// 20.04 and the one of 22.04: five blocks are kept.
+	if len(from.at) != 5 {
+		t.Fatalf("the data was read at %v, want five reads", from.at)
+	}
+	lead, needed := from.at[2], min(from.at[3], from.at[4])
+
+	for name, tt := range map[string]struct {
+		at    int64
+		files bool
+	}{
+		"a block no path can lie in": {at: lead + (needed-lead)/2},
+		"a block a path can lie in":  {at: needed + 20, files: true},
+	} {
+		changed := slices.Clone(data)
+		changed[tt.at] ^= 0xff
+		if _, err := (Ubuntu{}).Check(bytes.NewReader(changed), host); err == nil {
+			t.Errorf("%s, changed: Check passed", name)
+		}
+		_, _, _, err := files(t, bytes.NewReader(changed), int64(len(changed)), host, wanted)
+		if refused := err != nil; refused != tt.files {
+			t.Errorf("%s, changed: Files gave %v", name, err)
+		}
+	}
+}
+
+// Keep closes a block sooner than at its fill of files once the paths and
+// packages in it pass what a block may hold of them, so no block it writes
+// expands past what Check reads of one.
+func TestKeepClosesABlockOfLongLines(t *testing.T) {
+	host := snapHost("amd64", "ubuntu 22.04")
+	var index strings.Builder
+	for i := range 8 {
+		fmt.Fprintf(&index, "usr/bin/f%d\t    misc/%s,misc/%s\n", i, strings.Repeat("a", maxLine/3), strings.Repeat("b", maxLine/3))
+	}
+	data, err := keep(t, host, index.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Ubuntu{}).Check(bytes.NewReader(data), host); err != nil {
+		t.Errorf("what Keep wrote of long lines is refused: %v", err)
 	}
 }
 
