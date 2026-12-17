@@ -350,12 +350,7 @@ func (p *pair) note(of, id string, r vulnrecord.Record, a vulnrecord.Affected, j
 		p.fixes = map[vulnrecord.Terms][]string{}
 	}
 	p.fixes[a.Terms] = appendNew(p.fixes[a.Terms], fixes...)
-	if a.Module == "" {
-		if p.unstreamed == nil {
-			p.unstreamed = map[vulnrecord.Terms][]string{}
-		}
-		p.unstreamed[a.Terms] = appendNew(p.unstreamed[a.Terms], fixes...)
-	}
+	p.noteUnstreamed(a, fixes)
 	if r.Rating != "" {
 		p.ratings = appendNew(p.ratings, r.Rating)
 	}
@@ -472,13 +467,32 @@ func ratingOf(r vulnrecord.Record) []string {
 	return []string{r.Rating}
 }
 
+// noteUnstreamed holds, of the fixes a gives, those that state no module
+// stream, under a's terms. Where any range holding a version affects it, a
+// fix that is no module build is not held: its range judges a module build
+// as it does any version.
+func (p *pair) noteUnstreamed(a vulnrecord.Affected, fixes []string) {
+	if a.Module != "" {
+		return
+	}
+	if p.combining == vulnrecord.AnyRange {
+		fixes = slices.DeleteFunc(slices.Clone(fixes), func(fix string) bool { return !isModuleBuild(fix) })
+	}
+	if p.unstreamed == nil {
+		p.unstreamed = map[vulnrecord.Terms][]string{}
+	}
+	p.unstreamed[a.Terms] = appendNew(p.unstreamed[a.Terms], fixes...)
+}
+
 // unstreamedFixes are p's fixed versions of the first terms fixStatuses
 // names that any record gives one under, those decide fixes a version at,
 // that its records give without stating a module stream: a module build is
 // judged by them alone, since a fix published for another product, as a
 // support stream, says which product it is for, and one a record states the
 // build's own stream of is that stream's, where several of one terms that
-// state none do not say which module stream each is for.
+// state none do not say which module stream each is for. Where the lowest
+// fix clearing a version settles it, a fix that is no module build is held
+// too, since it would clear a build of another stream.
 func (p *pair) unstreamedFixes() []string {
 	for _, f := range fixStatuses {
 		if len(p.fixes[f.terms]) > 0 {
@@ -505,9 +519,10 @@ func (m *Matcher) pair(key pairKey, combining vulnrecord.Combining) *pair {
 // affected. Otherwise one in a range of a record is affected, with the lowest
 // fixed version above it, or unfixed when no record gives one. A version that
 // cannot be ordered, and a module build whose records give more than one
-// fixed version without stating its stream, are not matched, with the reason. The host's system is listed
-// ahead of the packages and is not counted as one. An application no record
-// was tied to is named as not mapped.
+// fixed version without stating its stream, are not matched, with the
+// reason. The host's system is listed ahead of the packages and is not
+// counted as one. An application no record was tied to is named as not
+// mapped.
 func (m *Matcher) Result() View {
 	v := m.held()
 	affected := map[unitKey]*PackageMatches{}

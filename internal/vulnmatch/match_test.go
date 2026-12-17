@@ -411,6 +411,49 @@ func TestMatchModuleStream(t *testing.T) {
 	}
 }
 
+// Where any range holding a version affects it, fixes that state no stream
+// and are no module build judge a module build by their ranges, as Oracle's
+// criteria state them, where the lowest fix clearing a version still leaves
+// such a build not matched; two module builds that state no stream leave it
+// not matched under both.
+func TestMatchModuleBuildBesidePlainFixes(t *testing.T) {
+	plain := []vulnrecord.Record{
+		record("ELSA-2023-0321", []string{"CVE-2022-35256"}, "nodejs", events("introduced", "0", "fixed", "1:16.18.1-3.el9_1")),
+		record("ELSA-2022-6963", []string{"CVE-2022-35256"}, "nodejs", events("introduced", "0", "fixed", "1:16.17.1-1.el9_0")),
+	}
+	modules := []vulnrecord.Record{
+		record("ELSA-2023-0001", []string{"CVE-2022-35256"}, "nodejs", events("introduced", "0", "fixed", "1:16.18.1-3.module+el9.1.0+1+aaaa")),
+		record("ELSA-2023-0002", []string{"CVE-2022-35256"}, "nodejs", events("introduced", "0", "fixed", "1:18.12.1-1.module+el9.1.0+1+bbbb")),
+	}
+	build := func(version string) []softwarelist.SoftwareEntry {
+		return []softwarelist.SoftwareEntry{{Name: "nodejs", Version: version, Manager: "rpm", Module: "nodejs:" + version[2:4]}}
+	}
+	for _, tt := range []struct {
+		name      string
+		combining vulnrecord.Combining
+		installed string
+		records   []vulnrecord.Record
+		fixed     string
+		refused   bool
+	}{
+		{"a later stream's build, any range", vulnrecord.AnyRange, "1:22.23.2-2.0.1.module+el9.8.0+1+cccc", plain, "", false},
+		{"an earlier stream's build, any range", vulnrecord.AnyRange, "1:14.21.3-1.module+el9.1.0+1+dddd", plain, "1:16.17.1-1.el9_0", false},
+		{"a later stream's build, fix clears", vulnrecord.FixClears, "1:22.23.2-2.0.1.module+el9.8.0+1+cccc", plain, "", true},
+		{"two module builds, any range", vulnrecord.AnyRange, "1:14.21.3-1.module+el9.1.0+1+dddd", modules, "", true},
+	} {
+		v := combined(t, tt.combining, build(tt.installed), tt.records...)
+		found := flatten(v)
+		switch {
+		case tt.refused != (len(v.NotMatched) == 1):
+			t.Errorf("%s: not matched %+v, want refused %v", tt.name, v.NotMatched, tt.refused)
+		case tt.fixed == "" && len(found) != 0:
+			t.Errorf("%s: %+v, want nothing said of it", tt.name, found)
+		case tt.fixed != "" && (len(found) != 1 || found[0].Fixed != tt.fixed):
+			t.Errorf("%s: %+v, want a fix at %s", tt.name, found, tt.fixed)
+		}
+	}
+}
+
 // A record that states text the release of the installed version holds
 // judges a package whose release holds it and says nothing of one whose
 // release does not, though its version does.
