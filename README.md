@@ -31,10 +31,11 @@ and open an issue against this doc.
   audit checks are not affected.
 - **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, FreeBSD's base system and kernel, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
-  Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Red Hat
-  Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu
-  against the dataset held for the host, OSV's for a distribution, the
-  release's updateinfo on Fedora, and VuXML on FreeBSD. `owatch osinfo` and
+  Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle
+  Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server,
+  and Ubuntu against the dataset held for the host, OSV's for a distribution,
+  the release's updateinfo on Fedora, Oracle's advisories on Oracle Linux, and
+  VuXML on FreeBSD. `owatch osinfo` and
   `owatch all` match the system: on those Linux distributions every kernel an
   installed package holds, the running one and those installed beside it, on
   FreeBSD the userland, the running kernel, and the installed kernel where it
@@ -267,11 +268,15 @@ packages against the vulnerability dataset of the host's distribution (see
 Vulnerability Datasets below) and add a Vulnerabilities section to the report. A
 package is found by the name the distribution's records use: the source package and
 its version on Ubuntu and Alpine, the binary package and its version, with its epoch,
-on AlmaLinux, Rocky Linux, Red Hat, and Fedora, and on FreeBSD the package's name and
+on AlmaLinux, Rocky Linux, Red Hat, Fedora, and Oracle Linux, and on FreeBSD the package's name and
 version, not its port's origin. Each record's ranges are evaluated as the OSV schema
 states, in the distribution's own version order; a Fedora update affects each binary
 package it ships before the build it ships, in RPM's order, as dnf judges its
-advisories; and VuXML's ranges are evaluated as `pkg audit` evaluates them, in pkg's
+advisories; an Oracle advisory affects each binary package it fixes before its fix, in
+RPM's order, where the package is what its criteria state: of the module stream it
+names, as `nodejs:20`, a build whose release holds `ksplice` or `fips` where it names
+one, and of the series of versions it names, as a kernel of one release of Oracle's
+own; and VuXML's ranges are evaluated as `pkg audit` evaluates them, in pkg's
 version order. `owatch software` judges the packages alone, not the kernel or the
 build.
 
@@ -922,6 +927,7 @@ gives for it:
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, or, when the guide's address is gone, the CVEs the National Vulnerability Database lists of it | `api.msrc.microsoft.com`, `services.nvd.nist.gov` | Linux hosts under WSL | None stated |
 | `nvd-applications` | The National Vulnerability Database's CVEs of applications, kept from its yearly feeds of every CVE, 250 MB, and then kept current from its feed of modified CVEs, about 5 MB a refresh, while the copy held is of a feed written within 7 days | `nvd.nist.gov` | Windows and macOS hosts | No copyright in the United States, as NIST states |
+| `oracle-oval` | Oracle's OVAL definitions of the host's Oracle Linux release, of which owatch keeps the advisories of the host's release and architecture | `linux.oracle.com` | Oracle Linux hosts on x86_64 and aarch64 | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | CC-BY 4.0 for Debian's advisories; none stated for the records converted from Debian's security tracker |
@@ -1087,6 +1093,23 @@ archived one, keeps no tracking bug, since a `[fedora-all]` bug is filed for the
 current when it is filed, and `status` and every report say no tracking bugs are filed
 for it. No license states the terms of Bugzilla's bug data; owatch keeps facts of each
 bug and its summary.
+
+Oracle publishes the advisories of each Oracle Linux release as one OVAL file for every
+architecture, 1.6 to 6.3 MB compressed with bzip2 on 2026-12-17, which expand to 36 to
+116 MB with the changelog of every build. `refresh` fetches the file of the host's
+release and keeps the advisories of its release and architecture alone, one a line,
+without their changelogs, 0.1 to 0.5 MB, and `status` shows them as `Oracle Linux 9
+x86_64`. Every condition an advisory's criteria state is read, and a file whose criteria
+state one owatch does not read is refused whole. A package is affected where the
+criteria say it is: below the fix, of the module stream they name, which `owatch
+software` states as the package's `module`, of a build whose release holds `ksplice` or
+`fips` where they name one, and of the series of versions they name, as one release of
+Oracle's own kernel. Each CVE an advisory names carries the CVSS vectors Oracle states
+of it, and the advisory's rating; an advisory that names no CVE is matched by its own
+identifier, such as `ELBA-2026-12345`. Oracle publishes an advisory of each update it
+ships, so a vulnerability no update fixed is not listed, and every report says so.
+Oracle's signing key, which the criteria also name, is not checked. Each advisory states
+Oracle's copyright; the file names no license.
 
 VuXML is the FreeBSD project's own document of the vulnerabilities of the Ports
 Collection, one file for every FreeBSD release, so `status` shows its version as

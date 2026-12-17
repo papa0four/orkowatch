@@ -259,6 +259,7 @@ func TestMatchingCoversItsSystems(t *testing.T) {
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, "osv-opensuse-tumbleweed", "openSUSE:Tumbleweed", "openSUSE Tumbleweed"},
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "sles", PlatformVersion: "15.6"}, "osv-suse", "SUSE:Linux Enterprise 15 SP6", "SUSE Linux Enterprise Server"},
 		{&osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}, "fedora-updates", "Fedora 44", "Fedora"},
+		{&osfingerprint.OSInfo{OS: "linux", Platform: "oracle", PlatformVersion: "9.7", Architecture: "arm64"}, "oracle-oval", "Oracle Linux 9 aarch64", "Oracle Linux"},
 		{&osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}, "vuxml", "FreeBSD ports", "FreeBSD"},
 		{matchingtest.Windows11, "msrc-windows", "10.0.26300 x64 client", "Windows"},
 		{&osfingerprint.OSInfo{OS: "darwin", Platform: "darwin", PlatformVersion: "26.1"}, "apple-macos", "macOS 26", "macOS"},
@@ -287,8 +288,8 @@ func TestMatchingCoversItsSystems(t *testing.T) {
 func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	m := ForHost()
 	openbsd := &osfingerprint.OSInfo{OS: "openbsd", Platform: "openbsd", PlatformVersion: "7.8"}
-	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
-		"the installed applications of macOS and Windows, the packages of an Ubuntu release inside a snap on any Linux host, and the kernel, build, or release of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, macOS, openSUSE Leap, openSUSE Tumbleweed, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
+	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
+		"the installed applications of macOS and Windows, the packages of an Ubuntu release inside a snap on any Linux host, and the kernel, build, or release of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, macOS, openSUSE Leap, openSUSE Tumbleweed, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
 	if got := coverage(); got != covered {
 		t.Errorf("matching covers %q, want %q", got, covered)
 	}
@@ -1087,6 +1088,12 @@ func builtSystem(platform, version string) *osfingerprint.OSInfo {
 		KernelBuild: &osfingerprint.KernelBuild{Distribution: osfingerprint.KernelUbuntu, Version: "7.0.0-44.44", Flavour: "generic", Upstream: "7.0.14"}}
 }
 
+// builtOn is host on arch.
+func builtOn(host *osfingerprint.OSInfo, arch string) *osfingerprint.OSInfo {
+	host.Architecture = arch
+	return host
+}
+
 // In a container whose host's kernel Ubuntu built, Ubuntu's records of that
 // kernel are read after the datasets of the container's own packages, of
 // whatever manager, which stay what the match is of, and alone where none
@@ -1103,6 +1110,7 @@ func TestTheBuiltKernelsDatasetFollowsTheContainersOwn(t *testing.T) {
 		"Alpine": {builtSystem("alpine", "3.20.10"), []string{"osv-alpine", "osv-ubuntu-kernel"}},
 		"Ubuntu": {builtSystem("ubuntu", "22.04"), []string{"osv-ubuntu", "osv-ubuntu-kernel"}},
 		"Fedora": {builtSystem("fedora", "44"), []string{"fedora-updates", "fedora-tracking-bugs", "osv-ubuntu-kernel"}},
+		"Oracle": {builtOn(builtSystem("oracle", "9.7"), "amd64"), []string{"oracle-oval", "osv-ubuntu-kernel"}},
 		"Arch":   {builtSystem("arch", "rolling"), []string{"osv-ubuntu-kernel"}},
 	} {
 		var got []string

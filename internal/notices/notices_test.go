@@ -13,6 +13,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/fedora"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
+	"github.com/papa0four/orkowatch/internal/dataset/oracle"
 	"github.com/papa0four/orkowatch/internal/dataset/osv"
 	"github.com/papa0four/orkowatch/internal/dataset/redhat"
 	"github.com/papa0four/orkowatch/internal/dataset/vuxml"
@@ -25,8 +26,9 @@ import (
 // place states, as the dataset itself gives them, so the two cannot drift
 // apart; of OSV's, those whose data OSV states no license for. A dataset
 // fetched from an address of the host's release is stated by that address
-// with <release> in place of the release, which the address for a host of
-// that release must be; one asked by a query is stated without the query.
+// with <release> in place of the first place the release is named in it,
+// which the address for a host of that release must be; one asked by a query
+// is stated without the query.
 func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 	fedora44 := &osfingerprint.OSInfo{OS: "linux", Platform: "fedora", PlatformVersion: "44"}
 	jammySnap := &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}
@@ -49,6 +51,7 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		{vuxml.Document{}, nil, ""},
 		{fedora.Updates{}, fedora44, "44"},
 		{fedora.TrackingBugs{}, fedora44, ""},
+		{oracle.OVAL{}, &osfingerprint.OSInfo{OS: "linux", Platform: "oracle", PlatformVersion: "9.7", Architecture: "amd64"}, "9"},
 		{of["osv-debian"], &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}, ""},
 		{of["osv-opensuse-leap"], &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"}, ""},
 		{of["osv-opensuse-tumbleweed"], &osfingerprint.OSInfo{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"}, ""},
@@ -64,7 +67,7 @@ func TestNoticesStateWhatReportsAttribute(t *testing.T) {
 		for _, place := range origin.Places() {
 			stated, _, _ := strings.Cut(place.URL, "?")
 			if tt.release != "" {
-				stated = strings.Replace(stated, "/"+tt.release+"/", "/<release>/", 1)
+				stated = strings.Replace(stated, tt.release, "<release>", 1)
 			}
 			_, attribution := origin.TermsAt(place)
 			if !strings.Contains(Text(), stated) || !strings.Contains(Text(), attribution) {

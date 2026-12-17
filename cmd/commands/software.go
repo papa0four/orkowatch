@@ -27,7 +27,9 @@ Extended LTS security tracker beside it on Debian 9, 10, and 11, past Debian's
 LTS, a fix only Freexian's archive gives needing a subscription unless the
 host's package repositories name that archive, on Fedora the
 updateinfo of the host's release, the file dnf reads, with the release's open
-security tracking bugs, or on FreeBSD the FreeBSD project's VuXML, the document
+security tracking bugs, on Oracle Linux Oracle's advisories of the host's
+release and architecture, each package judged as their criteria state, a
+module build by its own stream, or on FreeBSD the FreeBSD project's VuXML, the document
 pkg audit reads. The packages alone are judged. A package that installs a
 kernel is the system's: owatch osinfo and owatch all list and judge it, as they
 do the Windows build, and it is no package of this list. On FreeBSD, a package

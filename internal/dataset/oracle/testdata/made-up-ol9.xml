@@ -1,0 +1,1094 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A made-up document in the form of Oracle's OVAL definitions of an Oracle Linux release. Every advisory, CVE, and version in it is invented. -->
+<oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5" xmlns:oval="http://oval.mitre.org/XMLSchema/oval-common-5" xmlns:oval-def="http://oval.mitre.org/XMLSchema/oval-definitions-5" xmlns:unix-def="http://oval.mitre.org/XMLSchema/oval-definitions-5#unix" xmlns:red-def="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" xmlns:ind-def="http://oval.mitre.org/XMLSchema/oval-definitions-5#independent" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://oval.mitre.org/XMLSchema/oval-common-5 oval-common-schema.xsd http://oval.mitre.org/XMLSchema/oval-definitions-5 oval-definitions-schema.xsd http://oval.mitre.org/XMLSchema/oval-definitions-5#unix unix-definitions-schema.xsd http://oval.mitre.org/XMLSchema/oval-definitions-5#linux linux-definitions-schema.xsd">
+<generator>
+<oval:product_name>Oracle Errata System</oval:product_name>
+<oval:product_version>Oracle Linux</oval:product_version>
+<oval:schema_version>5.11</oval:schema_version>
+<oval:timestamp>2026-12-17T16:43:19</oval:timestamp>
+</generator>
+<definitions>
+<definition id="oval:com.oracle.elsa:def:20261001" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1001: openssl security update (IMPORTANT)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 8</platform>
+<platform>Oracle Linux 9</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1001" ref_url="https://linux.oracle.com/errata/ELSA-2026-1001.html"/>
+<reference source="CVE" ref_id="CVE-2026-1111" ref_url="https://linux.oracle.com/cve/CVE-2026-1111.html"/>
+<reference source="CVE" ref_id="CVE-2026-1112" ref_url="https://linux.oracle.com/cve/CVE-2026-1112.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>IMPORTANT</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-10"/>
+<cve cvss3="7.8/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" href="https://linux.oracle.com/cve/CVE-2026-1111.html" public="20261201">CVE-2026-1111</cve>
+<cve cvss3="5.5/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H" href="https://linux.oracle.com/cve/CVE-2026-1112.html" public="20261201">CVE-2026-1112</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/o:oracle:linux:9::baseos_latest</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100001" comment="Oracle Linux 8 is installed"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100004" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100006" comment="openssl is earlier than 1:1.1.1k-15.el8_10"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100009" comment="openssl is signed with the Oracle Linux 8 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100011" comment="Oracle Linux 9 is installed"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100013" comment="Oracle Linux arch is aarch64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100015" comment="openssl is earlier than 1:3.5.1-7.el9_7"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100017" comment="openssl is signed with the Oracle Linux 9 key"/>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100019" comment="openssl-libs is earlier than 1:3.5.1-7.el9_7"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100022" comment="openssl-libs is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100024" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100026" comment="openssl is earlier than 1:3.5.1-7.el9_7"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100028" comment="openssl is signed with the Oracle Linux 9 key"/>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100030" comment="openssl-libs is earlier than 1:3.5.1-7.el9_7"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100032" comment="openssl-libs is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+<definition id="oval:com.oracle.elsa:def:20261002" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1002: nodejs:20 security update (MODERATE)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 9</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1002" ref_url="https://linux.oracle.com/errata/ELSA-2026-1002.html"/>
+<reference source="CVE" ref_id="CVE-2026-2221" ref_url="https://linux.oracle.com/cve/CVE-2026-2221.html"/>
+<reference source="CVE" ref_id="CVE-2026-2222" ref_url="https://linux.oracle.com/cve/CVE-2026-2222.html"/>
+<reference source="CVE" ref_id="CVE-2026-2223" ref_url="https://linux.oracle.com/cve/CVE-2026-2223.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>MODERATE</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-11"/>
+<cve cvss2="6.8/CVSS:2/AV:N/AC:M/Au:N/C:P/I:P/A:P" href="https://linux.oracle.com/cve/CVE-2026-2221.html" public="20261201">CVE-2026-2221</cve>
+<cve cvss3="7.5/AV:N/AC:L" href="https://linux.oracle.com/cve/CVE-2026-2222.html" public="20261201">CVE-2026-2222</cve>
+<cve cvss3="5.5/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H" cvss2="5.0/AV:N/AC:L/Au:N/C:N/I:N/A:P" href="https://linux.oracle.com/cve/CVE-2026-2223.html" public="20261201">CVE-2026-2223</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/o:oracle:linux:9::baseos_latest</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100034" comment="Oracle Linux 9 is installed"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100036" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100038" comment="Module nodejs:20 is enabled"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100041" comment="nodejs is earlier than 1:20.20.2-1.module+el9.7.0+90700+aaaa1111"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100044" comment="nodejs is signed with the Oracle Linux 9 key"/>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100046" comment="npm is earlier than 1:10.8.2-1.20.20.2.1.module+el9.7.0+90700+aaaa1111"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100049" comment="npm is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100051" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100053" comment="Module nodejs:22 is enabled"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100056" comment="nodejs is earlier than 1:22.21.1-1.module+el9.7.0+90701+bbbb2222"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100058" comment="nodejs is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+<definition id="oval:com.oracle.elsa:def:20261003" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1003: openssl security update (IMPORTANT)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 9</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1003" ref_url="https://linux.oracle.com/errata/ELSA-2026-1003.html"/>
+<reference source="CVE" ref_id="CVE-2026-1111" ref_url="https://linux.oracle.com/cve/CVE-2026-1111.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>IMPORTANT</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-12"/>
+<cve cvss3="7.8/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" href="https://linux.oracle.com/cve/CVE-2026-1111.html" public="20261201">CVE-2026-1111</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/o:oracle:linux:9::baseos_latest</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100060" comment="Oracle Linux 9 is installed"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100062" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100064" comment="openssl is earlier than 2:3.5.1-7.ksplice1.el9_7"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100066" comment="openssl is signed with the Oracle Linux 9 key"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100068" comment="openssl is ksplice-based"/>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100070" comment="libgcrypt is earlier than 10:1.10.0-11.el9_fips"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100073" comment="libgcrypt is signed with the Oracle Linux 9 key"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100075" comment="libgcrypt is fips patched"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+<definition id="oval:com.oracle.elsa:def:20261004" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1004: Unbreakable Enterprise kernel security update (IMPORTANT)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 8</platform>
+<platform>Oracle Linux 9</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1004" ref_url="https://linux.oracle.com/errata/ELSA-2026-1004.html"/>
+<reference source="CVE" ref_id="CVE-2026-4441" ref_url="https://linux.oracle.com/cve/CVE-2026-4441.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>IMPORTANT</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-13"/>
+<cve cvss3="7.8/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" href="https://linux.oracle.com/cve/CVE-2026-4441.html" public="20261201">CVE-2026-4441</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/o:oracle:linux:9::baseos_latest</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100077" comment="Oracle Linux 8 is installed"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100079" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100081" comment="kernel-uek is earlier than 0:5.15.0-327.226.5.el8uek"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100084" comment="kernel-uek is signed with the Oracle Linux 8 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100086" comment="Oracle Linux 9 is installed"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100088" comment="Oracle Linux arch is aarch64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100090" comment="kernel-uek is earlier than 0:5.15.0-327.226.5.el9uek"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100092" comment="kernel-uek is signed with the Oracle Linux 9 key"/>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100094" comment="kernel-uek-core is earlier than 0:5.15.0-327.226.5.el9uek"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100097" comment="kernel-uek-core is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100099" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100101" comment="kernel-uek is earlier than 0:5.15.0-327.226.5.el9uek"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100103" comment="kernel-uek is signed with the Oracle Linux 9 key"/>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100105" comment="kernel-uek-core is earlier than 0:5.15.0-327.226.5.el9uek"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100107" comment="kernel-uek-core is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+<definition id="oval:com.oracle.elsa:def:20261005" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1005: Unbreakable Enterprise kernel security update (IMPORTANT)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 9</platform>
+<platform>Oracle Linux 10</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1005" ref_url="https://linux.oracle.com/errata/ELSA-2026-1005.html"/>
+<reference source="CVE" ref_id="CVE-2026-4441" ref_url="https://linux.oracle.com/cve/CVE-2026-4441.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>IMPORTANT</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-14"/>
+<cve cvss3="7.8/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" href="https://linux.oracle.com/cve/CVE-2026-4441.html" public="20261201">CVE-2026-4441</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/o:oracle:linux:9::baseos_latest</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100109" comment="Oracle Linux 9 is installed"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100111" comment="Oracle Linux arch is aarch64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100113" comment="kernel-uek is earlier than 0:6.12.0-110.5.1.el9uek"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100115" comment="kernel-uek is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100117" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100119" comment="kernel-uek is earlier than 0:6.12.0-110.5.1.el9uek"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100121" comment="kernel-uek is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100123" comment="Oracle Linux 10 is installed"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100125" comment="Oracle Linux arch is aarch64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100127" comment="kernel-uek is earlier than 0:6.12.0-110.5.1.el10uek"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100129" comment="kernel-uek is signed with the Oracle Linux 10 key"/>
+</criteria>
+</criteria>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100131" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100133" comment="kernel-uek is earlier than 0:6.12.0-110.5.1.el10uek"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100135" comment="kernel-uek is signed with the Oracle Linux 10 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+<definition id="oval:com.oracle.elba:def:20261006" version="501" class="patch">
+<metadata>
+<title>
+ELBA-2026-1006: oci-utils bug fix update (N/A)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 9</platform>
+</affected>
+<reference source="elba" ref_id="ELBA-2026-1006" ref_url="https://linux.oracle.com/errata/ELBA-2026-1006.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>N/A</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-09"/>
+
+<affected_cpe_list>
+<cpe>cpe:/o:oracle:linux:9::baseos_latest</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100137" comment="Oracle Linux 9 is installed"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100139" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100141" comment="oci-utils is earlier than 0:0.14.0-9.el9"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100144" comment="oci-utils is signed with the Oracle Linux 9 key"/>
+</criteria>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100146" comment="cri-o is earlier than 0:1.26.4-2.el9"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100149" comment="cri-o is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+<definition id="oval:com.oracle.elsa:def:202610070" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1007-0: grub2 security update (LOW)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 9</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1007-0" ref_url="https://linux.oracle.com/errata/ELSA-2026-1007-0.html"/>
+<reference source="CVE" ref_id="CVE-2026-7771" ref_url="https://linux.oracle.com/cve/CVE-2026-7771.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>LOW</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-15"/>
+<cve cvss3="5.5/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H" href="https://linux.oracle.com/cve/CVE-2026-7771.html" public="20261201">CVE-2026-7771</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/o:oracle:linux:9::baseos_latest</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100151" comment="Oracle Linux 9 is installed"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100153" comment="Oracle Linux arch is aarch64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100155" comment="grub2-efi-aa64 is earlier than 1:2.06-104.0.1.el9_7"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100158" comment="grub2-efi-aa64 is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+<definition id="oval:com.oracle.elsa:def:20261008" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1008: curl security update (CRITICAL)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 10</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1008" ref_url="https://linux.oracle.com/errata/ELSA-2026-1008.html"/>
+<reference source="CVE" ref_id="CVE-2026-8881" ref_url="https://linux.oracle.com/cve/CVE-2026-8881.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>CRITICAL</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-16"/>
+<cve cvss3="7.8/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" href="https://linux.oracle.com/cve/CVE-2026-8881.html" public="20261201">CVE-2026-8881</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/o:oracle:linux:9::baseos_latest</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100160" comment="Oracle Linux 10 is installed"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100162" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100164" comment="curl is earlier than 0:8.12.1-3.el10_1"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100167" comment="curl is signed with the Oracle Linux 10 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+</definitions>
+<tests>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100001"  version="501" comment="Oracle Linux 8 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100002" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100004"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100005" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100006"  version="501" comment="openssl is earlier than 1:1.1.1k-15.el8_10" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100008" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100007" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100009"  version="501" comment="openssl is signed with the Oracle Linux 8 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100008" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100010" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100011"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100012" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100013"  version="501" comment="Oracle Linux arch is aarch64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100014" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100015"  version="501" comment="openssl is earlier than 1:3.5.1-7.el9_7" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100008" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100016" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100017"  version="501" comment="openssl is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100008" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100018" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100019"  version="501" comment="openssl-libs is earlier than 1:3.5.1-7.el9_7" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100021" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100020" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100022"  version="501" comment="openssl-libs is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100021" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100023" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100024"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100025" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100026"  version="501" comment="openssl is earlier than 1:3.5.1-7.el9_7" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100008" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100027" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100028"  version="501" comment="openssl is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100008" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100029" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100030"  version="501" comment="openssl-libs is earlier than 1:3.5.1-7.el9_7" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100021" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100031" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100032"  version="501" comment="openssl-libs is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100021" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100033" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100034"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100035" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100036"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100037" />
+</rpminfo_test>
+<ind-def:textfilecontent54_test id="oval:com.oracle.elsa:tst:2026100038"  version="501" comment="Module nodejs:20 is enabled" check="all" >
+<ind-def:object object_ref="oval:com.oracle.elsa:obj:2026100039" />
+<ind-def:state state_ref="oval:com.oracle.elsa:ste:2026100040" />
+</ind-def:textfilecontent54_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100041"  version="501" comment="nodejs is earlier than 1:20.20.2-1.module+el9.7.0+90700+aaaa1111" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100043" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100042" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100044"  version="501" comment="nodejs is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100043" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100045" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100046"  version="501" comment="npm is earlier than 1:10.8.2-1.20.20.2.1.module+el9.7.0+90700+aaaa1111" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100048" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100047" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100049"  version="501" comment="npm is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100048" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100050" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100051"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100052" />
+</rpminfo_test>
+<ind-def:textfilecontent54_test id="oval:com.oracle.elsa:tst:2026100053"  version="501" comment="Module nodejs:22 is enabled" check="all" >
+<ind-def:object object_ref="oval:com.oracle.elsa:obj:2026100054" />
+<ind-def:state state_ref="oval:com.oracle.elsa:ste:2026100055" />
+</ind-def:textfilecontent54_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100056"  version="501" comment="nodejs is earlier than 1:22.21.1-1.module+el9.7.0+90701+bbbb2222" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100043" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100057" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100058"  version="501" comment="nodejs is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100043" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100059" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100060"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100061" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100062"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100063" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100064"  version="501" comment="openssl is earlier than 2:3.5.1-7.ksplice1.el9_7" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100008" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100065" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100066"  version="501" comment="openssl is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100008" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100067" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100068"  version="501" comment="openssl is ksplice-based" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100008" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100069" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100070"  version="501" comment="libgcrypt is earlier than 10:1.10.0-11.el9_fips" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100072" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100071" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100073"  version="501" comment="libgcrypt is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100072" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100074" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100075"  version="501" comment="libgcrypt is fips patched" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100072" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100076" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100077"  version="501" comment="Oracle Linux 8 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100078" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100079"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100080" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100081"  version="501" comment="kernel-uek is earlier than 0:5.15.0-327.226.5.el8uek" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100082" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100084"  version="501" comment="kernel-uek is signed with the Oracle Linux 8 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100085" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100086"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100087" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100088"  version="501" comment="Oracle Linux arch is aarch64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100089" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100090"  version="501" comment="kernel-uek is earlier than 0:5.15.0-327.226.5.el9uek" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100091" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100092"  version="501" comment="kernel-uek is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100093" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100094"  version="501" comment="kernel-uek-core is earlier than 0:5.15.0-327.226.5.el9uek" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100096" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100095" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100097"  version="501" comment="kernel-uek-core is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100096" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100098" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100099"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100100" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100101"  version="501" comment="kernel-uek is earlier than 0:5.15.0-327.226.5.el9uek" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100102" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100103"  version="501" comment="kernel-uek is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100104" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100105"  version="501" comment="kernel-uek-core is earlier than 0:5.15.0-327.226.5.el9uek" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100096" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100106" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100107"  version="501" comment="kernel-uek-core is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100096" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100108" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100109"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100110" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100111"  version="501" comment="Oracle Linux arch is aarch64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100112" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100113"  version="501" comment="kernel-uek is earlier than 0:6.12.0-110.5.1.el9uek" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100114" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100115"  version="501" comment="kernel-uek is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100116" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100117"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100118" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100119"  version="501" comment="kernel-uek is earlier than 0:6.12.0-110.5.1.el9uek" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100120" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100121"  version="501" comment="kernel-uek is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100122" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100123"  version="501" comment="Oracle Linux 10 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100124" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100125"  version="501" comment="Oracle Linux arch is aarch64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100126" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100127"  version="501" comment="kernel-uek is earlier than 0:6.12.0-110.5.1.el10uek" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100128" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100129"  version="501" comment="kernel-uek is signed with the Oracle Linux 10 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100130" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100131"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100132" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100133"  version="501" comment="kernel-uek is earlier than 0:6.12.0-110.5.1.el10uek" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100134" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100135"  version="501" comment="kernel-uek is signed with the Oracle Linux 10 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100083" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100136" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100137"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100138" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100139"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100140" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100141"  version="501" comment="oci-utils is earlier than 0:0.14.0-9.el9" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100143" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100142" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100144"  version="501" comment="oci-utils is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100143" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100145" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100146"  version="501" comment="cri-o is earlier than 0:1.26.4-2.el9" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100148" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100147" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100149"  version="501" comment="cri-o is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100148" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100150" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100151"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100152" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100153"  version="501" comment="Oracle Linux arch is aarch64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100154" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100155"  version="501" comment="grub2-efi-aa64 is earlier than 1:2.06-104.0.1.el9_7" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100157" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100156" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100158"  version="501" comment="grub2-efi-aa64 is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100157" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100159" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100160"  version="501" comment="Oracle Linux 10 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100161" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100162"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100163" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100164"  version="501" comment="curl is earlier than 0:8.12.1-3.el10_1" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100166" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100165" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100167"  version="501" comment="curl is signed with the Oracle Linux 10 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100166" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100168" />
+</rpminfo_test>
+</tests>
+<objects>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100003" version="501">
+<name>oraclelinux-release</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100008" version="501">
+<name>openssl</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100021" version="501">
+<name>openssl-libs</name>
+</rpminfo_object>
+<ind-def:textfilecontent54_object id="oval:com.oracle.elsa:obj:2026100039" version="641">
+ <ind-def:filepath datatype="string">/etc/dnf/modules.d/nodejs.module</ind-def:filepath>
+ <ind-def:pattern operation="pattern match">\[nodejs\][\w\W]*</ind-def:pattern>
+ <ind-def:instance datatype="int">1</ind-def:instance>
+</ind-def:textfilecontent54_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100043" version="501">
+<name>nodejs</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100048" version="501">
+<name>npm</name>
+</rpminfo_object>
+<ind-def:textfilecontent54_object id="oval:com.oracle.elsa:obj:2026100054" version="641">
+ <ind-def:filepath datatype="string">/etc/dnf/modules.d/nodejs.module</ind-def:filepath>
+ <ind-def:pattern operation="pattern match">\[nodejs\][\w\W]*</ind-def:pattern>
+ <ind-def:instance datatype="int">1</ind-def:instance>
+</ind-def:textfilecontent54_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100072" version="501">
+<name>libgcrypt</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100083" version="501">
+<name>kernel-uek</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100096" version="501">
+<name>kernel-uek-core</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100143" version="501">
+<name>oci-utils</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100148" version="501">
+<name>cri-o</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100157" version="501">
+<name>grub2-efi-aa64</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100166" version="501">
+<name>curl</name>
+</rpminfo_object>
+</objects>
+<states>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   rpminfo states   ~~~~~~~~~~~~~~~~~~~~~ 
+-->
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100002" version="501">
+<version operation="pattern match">^8</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100005" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100007" version="501">
+<evr datatype="evr_string" operation="less than">1:1.1.1k-15.el8_10</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100010" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100012" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100014" version="501">
+<arch operation="pattern match">aarch64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100016" version="501">
+<evr datatype="evr_string" operation="less than">1:3.5.1-7.el9_7</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100018" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100020" version="501">
+<evr datatype="evr_string" operation="less than">1:3.5.1-7.el9_7</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100023" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100025" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100027" version="501">
+<evr datatype="evr_string" operation="less than">1:3.5.1-7.el9_7</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100029" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100031" version="501">
+<evr datatype="evr_string" operation="less than">1:3.5.1-7.el9_7</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100033" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100035" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100037" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<ind-def:textfilecontent54_state id="oval:com.oracle.elsa:ste:2026100040" version="641">
+ <ind-def:text operation="pattern match">\nstream\s*=\s*20\b[\w\W]*\nstate\s*=\s*(enabled|1|true)|\nstate\s*=\s*(enabled|1|true)[\w\W]*\nstream\s*=\s*20\b</ind-def:text>
+</ind-def:textfilecontent54_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100042" version="501">
+<evr datatype="evr_string" operation="less than">1:20.20.2-1.module+el9.7.0+90700+aaaa1111</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100045" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100047" version="501">
+<evr datatype="evr_string" operation="less than">1:10.8.2-1.20.20.2.1.module+el9.7.0+90700+aaaa1111</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100050" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100052" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<ind-def:textfilecontent54_state id="oval:com.oracle.elsa:ste:2026100055" version="641">
+ <ind-def:text operation="pattern match">\nstream\s*=\s*22\b[\w\W]*\nstate\s*=\s*(enabled|1|true)|\nstate\s*=\s*(enabled|1|true)[\w\W]*\nstream\s*=\s*22\b</ind-def:text>
+</ind-def:textfilecontent54_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100057" version="501">
+<evr datatype="evr_string" operation="less than">1:22.21.1-1.module+el9.7.0+90701+bbbb2222</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100059" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100061" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100063" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100065" version="501">
+<evr datatype="evr_string" operation="less than">2:3.5.1-7.ksplice1.el9_7</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100067" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100069" version="501">
+<release operation="pattern match">ksplice</release>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100071" version="501">
+<evr datatype="evr_string" operation="less than">10:1.10.0-11.el9_fips</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100074" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100076" version="501">
+<release operation="pattern match">fips</release>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100078" version="501">
+<version operation="pattern match">^8</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100080" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100082" version="501">
+<version operation="pattern match">5.15.0</version>
+<evr datatype="evr_string" operation="less than">0:5.15.0-327.226.5.el8uek</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100085" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100087" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100089" version="501">
+<arch operation="pattern match">aarch64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100091" version="501">
+<version operation="pattern match">5.15.0</version>
+<evr datatype="evr_string" operation="less than">0:5.15.0-327.226.5.el9uek</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100093" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100095" version="501">
+<version operation="pattern match">5.15.0</version>
+<evr datatype="evr_string" operation="less than">0:5.15.0-327.226.5.el9uek</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100098" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100100" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100102" version="501">
+<version operation="pattern match">5.15.0</version>
+<evr datatype="evr_string" operation="less than">0:5.15.0-327.226.5.el9uek</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100104" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100106" version="501">
+<version operation="pattern match">5.15.0</version>
+<evr datatype="evr_string" operation="less than">0:5.15.0-327.226.5.el9uek</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100108" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100110" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100112" version="501">
+<arch operation="pattern match">aarch64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100114" version="501">
+<version operation="pattern match">6.12.0</version>
+<evr datatype="evr_string" operation="less than">0:6.12.0-110.5.1.el9uek</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100116" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100118" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100120" version="501">
+<version operation="pattern match">6.12.0</version>
+<evr datatype="evr_string" operation="less than">0:6.12.0-110.5.1.el9uek</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100122" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100124" version="501">
+<version operation="pattern match">^10</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100126" version="501">
+<arch operation="pattern match">aarch64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100128" version="501">
+<version operation="pattern match">6.12.0</version>
+<evr datatype="evr_string" operation="less than">0:6.12.0-110.5.1.el10uek</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100130" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100132" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100134" version="501">
+<version operation="pattern match">6.12.0</version>
+<evr datatype="evr_string" operation="less than">0:6.12.0-110.5.1.el10uek</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100136" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100138" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100140" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100142" version="501">
+<evr datatype="evr_string" operation="less than">0:0.14.0-9.el9</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100145" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100147" version="501">
+<version operation="pattern match">^1\.26\.</version>
+<evr datatype="evr_string" operation="less than">0:1.26.4-2.el9</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100150" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100152" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100154" version="501">
+<arch operation="pattern match">aarch64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100156" version="501">
+<evr datatype="evr_string" operation="less than">1:2.06-104.0.1.el9_7</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100159" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100161" version="501">
+<version operation="pattern match">^10</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100163" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100165" version="501">
+<evr datatype="evr_string" operation="less than">0:8.12.1-3.el10_1</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100168" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+</states>
+</oval_definitions>

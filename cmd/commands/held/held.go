@@ -28,6 +28,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/lifecycle"
 	"github.com/papa0four/orkowatch/internal/dataset/msrc"
 	"github.com/papa0four/orkowatch/internal/dataset/nvd"
+	"github.com/papa0four/orkowatch/internal/dataset/oracle"
 	"github.com/papa0four/orkowatch/internal/dataset/osv"
 	"github.com/papa0four/orkowatch/internal/dataset/redhat"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
@@ -143,7 +144,8 @@ func Known() []dataset.Dataset {
 // which a host reads those that apply to it, the first the one its match is
 // of: OSV's for each distribution it covers, then Freexian's Extended LTS
 // tracker beside Debian's for a release past Debian's LTS, Fedora's updates
-// and then its tracking bugs, the National Vulnerability Database's CVEs of
+// and then its tracking bugs, Oracle's advisories of Oracle Linux, the
+// National Vulnerability Database's CVEs of
 // applications, which are the packages of Windows and macOS, Microsoft's
 // Security Update Guide on Windows, Apple's security releases on macOS, and VuXML on FreeBSD, and last those that judge a kernel alone, the Linux
 // kernel's own and Ubuntu's as read for the kernel of a container's host,
@@ -162,7 +164,7 @@ func Matched() []Source {
 		}
 		sources = append(sources, kept(d)...)
 	}
-	sources = append(append(sources, kept(elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, nvd.Applications{}, msrc.Guide{}, apple.MacOS{})...), vuxml.Document{})
+	sources = append(append(sources, kept(elts.Tracker{}, fedora.Updates{}, fedora.TrackingBugs{}, oracle.OVAL{}, nvd.Applications{}, msrc.Guide{}, apple.MacOS{})...), vuxml.Document{})
 	return append(append(sources, kernels...), kept(msrc.WSL{})...)
 }
 

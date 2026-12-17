@@ -142,7 +142,10 @@ asks about first, read with Debian's last source indexes of the release and
 its security suite, of which owatch keeps the release's issues alone; on Fedora the updateinfo of the host's release
 (fedora-updates), the file dnf reads, and the release's open security tracking
 bugs in Red Hat Bugzilla (fedora-tracking-bugs), about 320 requests a refresh,
-which one asks about first; on FreeBSD the FreeBSD project's VuXML
+which one asks about first; on Oracle Linux, on x86_64 and aarch64, Oracle's
+OVAL definitions of the host's release (oracle-oval), 1.6 to 6.3 MB, of which
+owatch keeps the advisories of the host's release and architecture alone,
+without their changelogs; on FreeBSD the FreeBSD project's VuXML
 (vuxml), the document pkg audit reads, kept as it is fetched; on Windows
 Microsoft's Security Update Guide (msrc-windows), or its monthly CVRF documents
 when the guide's address is gone, of which owatch keeps the vulnerabilities of
