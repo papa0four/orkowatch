@@ -196,12 +196,13 @@ type Dump struct {
 	// installed packages.
 	binaries bool
 
-	// builds says the distribution's records name a source package and list
-	// the binary packages built from it by name, each at its own version, as
-	// Ubuntu's do, and are kept by source, as dpkg states the source of an
-	// installed package, with each source's binaries listed once ahead of
-	// them: a package named by its binary name alone, as a snap's lists name
-	// the packages it was built from, is found there, as Snaps reads them.
+	// builds says the records, which name a source package and list the
+	// binary packages built from it by name, each at its own version, as
+	// Ubuntu's do, are kept with each source's binaries listed once ahead
+	// of them: a package named by its binary name alone, as a snap's lists
+	// name the packages it was built from, is found there. The snaps'
+	// records are kept so, and no distribution's own are, since dpkg states
+	// the source of an installed package.
 	builds bool
 
 	// marking is the words the distribution marks a package of a release
@@ -264,12 +265,13 @@ func Datasets() []Dump {
 	}
 }
 
-// Ubuntu is Ubuntu's dump as the dataset of an Ubuntu host's own release.
-// The records of the releases a host's snaps list packages of are kept from
-// it too, as Snaps keeps them.
+// Ubuntu is Ubuntu's dump as the dataset of an Ubuntu host's own release,
+// whose records are kept by source alone, as dpkg states the source of an
+// installed package. The records of the releases a host's snaps list
+// packages of are kept from it too, as Snaps keeps them.
 func Ubuntu() Dump {
 	return Dump{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
-		fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu, builds: true}
+		fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu}
 }
 
 // KernelAlone reports whether the dataset judges a kernel and none of a
@@ -484,18 +486,12 @@ func (k *keeping) hold(t taken) error {
 	return nil
 }
 
-// write writes what was held to kept, as one gzip member: the header, each
-// source's binaries, the records, and the trailer that counts them.
+// write writes what was held to kept, as one gzip member: the header, the
+// records, and the trailer that counts them.
 func (k *keeping) write(kept io.Writer) error {
 	out, err := dataset.BeginKept(kept, header{Format: keptFormat, Release: k.rel.name, Of: k.of})
 	if err != nil {
 		return err
-	}
-	for _, list := range k.built.lists() {
-		if err := out.Add(list); err != nil {
-			return err
-		}
-		k.tally.Sources++
 	}
 	if err := k.records.writeTo(func(line json.RawMessage) error { return out.Add(line) }); err != nil {
 		return err
@@ -773,7 +769,7 @@ func (d Dump) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vuln
 		case l.invalid != nil:
 			return fmt.Errorf("record %s: %w", dataset.Printable(l.line.ID), l.invalid)
 		}
-		if err := read.line(&got, l.line, d.tracked, rel); err != nil || each == nil || l.line.Source != "" {
+		if err := read.line(&got, l.line, d.tracked, rel); err != nil || each == nil {
 			return err
 		}
 		return each(l.line.matching(rel))

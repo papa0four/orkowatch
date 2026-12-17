@@ -117,6 +117,15 @@ func (Snaps) FetchMaxBytes() int64 { return ubuntuDump }
 // from, so a refresh of both fetches it once.
 func (Snaps) Origin(host *osfingerprint.OSInfo) dataset.Origin { return Ubuntu().Origin(host) }
 
+// ubuntuBuilt is Ubuntu's dump as the snaps' records are kept from it: by
+// source, with the binaries each source builds, since a snap names a
+// package by its binary alone.
+func ubuntuBuilt() Dump {
+	d := Ubuntu()
+	d.builds = true
+	return d
+}
+
 // snapVersions are the Ubuntu releases host's snaps list packages of, as
 // Ubuntu numbers them, once each and in order. A release of another
 // distribution, and one not named as Ubuntu numbers its releases, is none
@@ -149,9 +158,9 @@ func (Snaps) Manager() string { return Ubuntu().Manager() }
 func (Snaps) Combining() vulnrecord.Combining { return Ubuntu().Combining() }
 
 // Keep reads Ubuntu's dump once and writes the records of each release
-// host's snaps list packages of, each held to the form Ubuntu's own are: a
-// release's sources with their binaries, then its records, those that name
-// one source first beside one another. What each record gives each release
+// host's snaps list packages of, each record held to the form one of an
+// Ubuntu host's own release is: a release's sources with their binaries,
+// then its records, those that name one source first beside one another. What each record gives each release
 // is read on the goroutines that decode the dump's entries. A release the
 // dump holds no record of is stated as without any, and does not cost the
 // others theirs; a dump with no record of any is refused.
@@ -166,7 +175,7 @@ func keepForSnaps(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.W
 	if len(versions) == 0 {
 		return fmt.Errorf("%s is for %s", snapsID, snapsHosts)
 	}
-	d := Ubuntu()
+	d := ubuntuBuilt()
 	keepings := make(snapKeepings, len(versions))
 	for i, version := range versions {
 		rel, err := d.releaseNamed(version)
@@ -397,8 +406,8 @@ func (f *snapsFilling) close() error {
 }
 
 // Check reads the kept records whole and refuses them unless they are in
-// the form Keep writes: every line judged as a line of Ubuntu's own kept
-// records is, each block's lines those it is said to hold, each release's
+// the form Keep writes: every record judged as one of an Ubuntu host's own
+// release is, each block's lines those it is said to hold, each release's
 // sources listed ahead of its records, and what is stated of each release
 // what its records give, the releases each once and in their order.
 // Records kept for other snaps than host's are not refused for it: the note
@@ -410,7 +419,7 @@ func (Snaps) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, e
 	if len(wanted) == 0 {
 		return dataset.Facts{}, fmt.Errorf("%s is for %s", snapsID, snapsHosts)
 	}
-	d := Ubuntu()
+	d := ubuntuBuilt()
 	var walked []*snapsWalked
 	whole, err := dataset.WalkBlocks(data, snapsBlockExpanded, func(raw []byte) error {
 		return checkSnapsLead(func(v any) error { return dataset.DecodeLine(raw, v) })
@@ -513,7 +522,7 @@ func (Snaps) CarriedRecords(data io.ReaderAt, at int64, index []byte, host *osfi
 	if err != nil {
 		return dataset.Facts{}, nil, err
 	}
-	d := Ubuntu()
+	d := ubuntuBuilt()
 	facts, err := head.facts(d, versions)
 	if err != nil {
 		return dataset.Facts{}, nil, err
@@ -635,10 +644,10 @@ func (a snapsAsking) give(each func(softwarelist.Release, vulnrecord.Record) err
 }
 
 // readSnapsBlock reads the lines of a block about about and refuses it
-// unless each is a line Keep writes in such a block, judged alone as a line
-// of d's own kept records is: the binaries of a source in a block that lists
-// them, and otherwise a record of the release, the records naming the
-// sources the block is said to hold and no other.
+// unless each is a line Keep writes in such a block, judged alone: the
+// binaries of a source in a block that lists them, and otherwise a record of
+// the release, held to the form d's kept records are, the records naming
+// the sources the block is said to hold and no other.
 func (d Dump) readSnapsBlock(about snapsAbout, raw [][]byte) (snapsBlock, error) {
 	if !ubuntuVersion.MatchString(about.Release) {
 		return snapsBlock{}, fmt.Errorf("a block is of %s, which is no release of Ubuntu's", dataset.Printable(about.Release))
