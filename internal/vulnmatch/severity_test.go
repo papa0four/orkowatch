@@ -173,6 +173,19 @@ func TestSeveritiesOf(t *testing.T) {
 	}
 }
 
+// A severity's place is found without building the places again, since a
+// sort asks at each comparison.
+func TestWorseBuildsNoPlaces(t *testing.T) {
+	places := Places()
+	for _, a := range places {
+		for _, b := range places {
+			if n := testing.AllocsPerRun(10, func() { _ = a.Worse(b) }); n != 0 {
+				t.Fatalf("%s worse than %s allocates %v times", a.Place(), b.Place(), n)
+			}
+		}
+	}
+}
+
 // The places run from the general scale's critical through the v2.0 scale's
 // low to none stated, each named with its scale where it is not the general
 // one, and a severity is worse than one placed after it and no other.
