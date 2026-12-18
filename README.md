@@ -31,10 +31,10 @@ and open an issue against this doc.
   audit checks are not affected.
 - **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, FreeBSD's base system and kernel, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
-  Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle
+  Alpine, CentOS Stream, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle
   Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server,
   and Ubuntu against the dataset held for the host, OSV's for a distribution,
-  the release's updateinfo on Fedora, Oracle's advisories on Oracle Linux, and
+  Red Hat's in OSV on CentOS Stream, the release's updateinfo on Fedora, Oracle's advisories on Oracle Linux, and
   VuXML on FreeBSD. `owatch osinfo` and
   `owatch all` match the system: on those Linux distributions every kernel an
   installed package holds, the running one and those installed beside it, on
@@ -268,7 +268,7 @@ packages against the vulnerability dataset of the host's distribution (see
 Vulnerability Datasets below) and add a Vulnerabilities section to the report. A
 package is found by the name the distribution's records use: the source package and
 its version on Ubuntu and Alpine, the binary package and its version, with its epoch,
-on AlmaLinux, Rocky Linux, Red Hat, Fedora, and Oracle Linux, and on FreeBSD the package's name and
+on AlmaLinux, Rocky Linux, Red Hat, CentOS Stream, Fedora, and Oracle Linux, and on FreeBSD the package's name and
 version, not its port's origin. Each record's ranges are evaluated as the OSV schema
 states, in the distribution's own version order; a Fedora update affects each binary
 package it ships before the build it ships, in RPM's order, as dnf judges its
@@ -346,7 +346,7 @@ each affected package inside it, which leads to that package's first vulnerabili
 On Linux every kernel an installed package holds is a unit of the system: the package
 that holds the kernel's image, matched by the name and version the
 distribution's records give the kernel, as `linux` on Debian and Ubuntu and
-`kernel-core` on AlmaLinux, Rocky Linux, Red Hat, and Fedora, and `kernel-uek-core` for
+`kernel-core` on AlmaLinux, Rocky Linux, Red Hat, CentOS Stream, and Fedora, and `kernel-uek-core` for
 Oracle Linux's Unbreakable Enterprise Kernel. A package built from the
 same source at the same version, as Ubuntu's kernel modules, is part of that unit under
 `owatch all` and is not matched again as a package; under `owatch software` alone,
@@ -458,10 +458,11 @@ saying so and where the whole text is read. Only the detail of the CVEs matched 
 host is kept. With the list not held, or not usable, the section says detail was not
 read, why, and what to run.
 
-On a host of Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, or Oracle Linux, a
-matched CVE also carries what Red Hat's VEX files (`redhat-vex`) state of a mitigation
-for it, where Red Hat states one for the host's major release of Red Hat Enterprise
-Linux, or the one an AlmaLinux, Rocky Linux, or Oracle Linux host is built from. On
+On a host of Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, Oracle Linux, or CentOS
+Stream, a matched CVE also carries what Red Hat's VEX files (`redhat-vex`) state of a
+mitigation for it, where Red Hat states one for the host's major release of Red Hat
+Enterprise Linux, the one an AlmaLinux, Rocky Linux, or Oracle Linux host is built from,
+or the one a CentOS Stream host is built ahead of. On
 Oracle Linux a statement of a kernel CVE is Red Hat's of its own kernel, which the
 Unbreakable Enterprise Kernel is not. It is listed as a workaround, which is
 what Red Hat files each as, under a line that names it as Red Hat's statement of that
@@ -929,7 +930,7 @@ gives for it:
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
 | `freexian-elts` | Freexian's Extended LTS security tracker, read with Debian's last source indexes of the host's release and its security suite | `deb.freexian.com`, `archive.debian.org` | Debian 9, 10, and 11 hosts | None stated |
 | `kev` | CISA's Known Exploited Vulnerabilities catalog | `www.cisa.gov` | Every host | CC0 1.0 |
-| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
+| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, CentOS Linux, CentOS Stream, Debian, Fedora, FreeBSD, openSUSE Leap, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
 | `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, or, when the guide's address is gone, the CVEs the National Vulnerability Database lists of it | `api.msrc.microsoft.com`, `services.nvd.nist.gov` | Linux hosts under WSL | None stated |
@@ -937,6 +938,7 @@ gives for it:
 | `oracle-oval` | Oracle's OVAL definitions of the host's Oracle Linux release, of which owatch keeps the advisories of the host's release and architecture | `linux.oracle.com` | Oracle Linux hosts on x86_64 and aarch64 | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
+| `osv-centos-stream` | OSV's data for Red Hat Enterprise Linux, of the release CentOS Stream is built ahead of; the same file as `osv-redhat` | `storage.googleapis.com` | CentOS Stream hosts | CC-BY 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | CC-BY 4.0 for Debian's advisories; none stated for the records converted from Debian's security tracker |
 | `osv-linux` | OSV's data for the Linux kernel, its own CVE records | `storage.googleapis.com` | Linux hosts that run Microsoft's WSL 2 kernel | CC-BY 4.0 |
 | `osv-opensuse-leap` | SUSE's update advisories for openSUSE Leap, as OSV records | `ftp.suse.com` | openSUSE Leap hosts | CC-BY 4.0 |
@@ -958,7 +960,9 @@ reads the whole file and keeps the records of the host's release alone, and
 `status` shows that release as the dataset's version: `Ubuntu:22.04`,
 `Alpine:v3.20`, `Debian:12`, `openSUSE:Leap 15.6`, `AlmaLinux:9`, `Rocky Linux:9`, or for Red Hat
 Enterprise Linux 9 every repository's stream of the
-release, and for 10 and later the minor release, `Red Hat:enterprise_linux:10.3`.
+release, `Red Hat:enterprise_linux:9`, and for 10 and later the minor release and
+each before it, `Red Hat:enterprise_linux:10.0-10.3`, since a package no later
+minor release rebuilt keeps an earlier one's fix.
 An Ubuntu release's Ubuntu Pro records, as `Ubuntu:Pro:22.04:LTS`, are kept
 beside its own, each fix Ubuntu Pro alone gives needing a subscription, with
 Canonical's statement of what it needs; its Livepatch notices are left out,
@@ -966,9 +970,23 @@ since they fix a running kernel and not a package's version, and its FIPS,
 Realtime, and BlueField streams are not kept. A Red Hat Enterprise Linux
 release's extended support streams are kept beside its own: ELS by major
 release, as `Red Hat:rhel_els:7`, and EUS, EUS Long Life, AUS, E4S, TUS, and
-Mission Critical by minor release, as `Red Hat:rhel_eus:9.4`, each fix only one
-of them gives needing a subscription; the extras streams are not kept.
-AlmaLinux and Rocky Linux are matched against their own records alone. A host's
+Mission Critical by minor release, as `Red Hat:rhel_eus:9.4`, and from 10 on
+EUS as `Red Hat:enterprise_linux_eus:10.2`, each fix only one of them gives
+needing a subscription; the extras streams are not kept, nor is RHEL for
+NVIDIA, another product whose builds of the same packages are its own.
+AlmaLinux and Rocky Linux are matched against their own records alone. CentOS
+Stream has no data of its own, so a CentOS Stream host is matched against Red
+Hat's records of the release it is built ahead of, every repository's stream
+and every minor release's and no extended support stream, as
+`Red Hat:enterprise_linux:9 for CentOS Stream`. A fix Red Hat builds for a minor
+release, as `570.el9_6`, is the source the stream builds as `570.el9`, so it is
+kept as the stream's build; a later rebuild for that minor release alone, as
+`570.el9_6.1`, is kept as Red Hat states it. A stream package can hold a fix
+before or after Red Hat's release does, so one built past Red Hat's fix is
+judged to hold it, which it may not where the stream took the fix later, and
+one built before it is listed, which it may already hold, as `status` and every
+report say. CentOS Linux, whose releases have all ended, is matched against
+nothing, and states the end of its release's support. A host's
 version does not show whether it has a subscription, so a fix that needs one is
 counted apart from those its repositories carry, and `status` and every report
 say which streams are kept. Ubuntu's file was 845 MB on

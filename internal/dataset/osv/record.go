@@ -261,7 +261,7 @@ func (r record) affectedIn(rel release, seen *[]string, lists *[]listed) ([]Affe
 // keptAs is a, a package of a record of rel in eco whose record names it
 // alone, as it is kept: with the word its distribution marks it with, what
 // its record states a fix there needs, and its ranges, each of which must be
-// in the distribution's own order.
+// in the distribution's own order, at the versions of rel's own builds.
 func keptAs(a affected, rel release, eco string) (Affected, error) {
 	marked, err := markedOf(a.Specific, rel.marking)
 	if err != nil {
@@ -276,7 +276,7 @@ func keptAs(a affected, rel release, eco string) (Affected, error) {
 		if rg.Type != rangeEcosystem {
 			return Affected{}, fmt.Errorf("a range of %s is of type %q, not %s", dataset.Printable(a.Package.Name), dataset.Printable(rg.Type), rangeEcosystem)
 		}
-		ka.Ranges = append(ka.Ranges, rg.Events)
+		ka.Ranges = append(ka.Ranges, rel.built(rg.Events))
 	}
 	return ka, nil
 }

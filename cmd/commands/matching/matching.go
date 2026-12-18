@@ -42,7 +42,8 @@ type Matching struct {
 
 // CoveredSoftware, CoveredKernels, CoveredBases, CoveredBuilds, and
 // CoveredReleases name what matching covers: the systems whose installed
-// software a dataset covers, OSV's distributions, Fedora, whose updates repository covers its packages,
+// software a dataset covers, OSV's distributions, CentOS Stream, whose
+// packages Red Hat's records in OSV cover, Fedora, whose updates repository covers its packages,
 // Oracle Linux, whose packages Oracle's advisories cover,
 // and FreeBSD, whose packages VuXML covers; those whose kernels one covers, as
 // their packages; those whose base system and kernel one covers by release
@@ -59,8 +60,8 @@ type Matching struct {
 // the list of what a dataset newly covers of it, and every text that states
 // what is covered reads the lists, so none is reworded.
 var (
-	CoveredSoftware = []string{"AlmaLinux", "Alpine", "Debian", "Fedora", "FreeBSD", "openSUSE Leap", "openSUSE Tumbleweed", "Oracle Linux", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
-	CoveredKernels  = []string{"AlmaLinux", "Alpine", "Debian", "Fedora", "openSUSE Leap", "openSUSE Tumbleweed", "Oracle Linux", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
+	CoveredSoftware = []string{"AlmaLinux", "Alpine", "CentOS Stream", "Debian", "Fedora", "FreeBSD", "openSUSE Leap", "openSUSE Tumbleweed", "Oracle Linux", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
+	CoveredKernels  = []string{"AlmaLinux", "Alpine", "CentOS Stream", "Debian", "Fedora", "openSUSE Leap", "openSUSE Tumbleweed", "Oracle Linux", "Red Hat Enterprise Linux", "Rocky Linux", "SUSE Linux Enterprise Server", "Ubuntu"}
 	CoveredBases    = []string{"FreeBSD"}
 	CoveredBuilds   = []string{"Windows"}
 	CoveredReleases = []string{"macOS"}

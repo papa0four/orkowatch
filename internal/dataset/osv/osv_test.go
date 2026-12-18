@@ -15,6 +15,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -88,6 +89,9 @@ var recordings = []recordedDump{
 		"dd5b6e6ba3af9996ebaaf73529db3a77fad18bc40f8f7403274b9622bcf2d3e6",
 		osfingerprint.OSInfo{OS: "linux", Platform: "redhat", PlatformVersion: "9.9"}, "Red Hat:enterprise_linux:9", 25,
 		[]string{"RHSA-2026:100482", "RHSA-2026:100486", "RHSA-2026:100547"}},
+	{"osv-centos-stream", "testdata/redhat-2026-11-24-excerpt.zip",
+		"dd5b6e6ba3af9996ebaaf73529db3a77fad18bc40f8f7403274b9622bcf2d3e6",
+		osfingerprint.OSInfo{OS: "linux", Platform: "centos-stream", PlatformVersion: "9"}, "Red Hat:enterprise_linux:9 for CentOS Stream", 25, nil},
 	{"osv-linux", "testdata/linux-2026-12-05-excerpt.zip",
 		"185ffc1650ff68eff415d6e0c7e5a1ef082df53be21a03714d5133516b43ca12",
 		osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2",
@@ -148,11 +152,21 @@ func keep(t *testing.T, d Dump, dumped []byte, host *osfingerprint.OSInfo) ([]by
 // keptIDs lists the identifiers of the records kept data holds.
 func keptIDs(t *testing.T, kept []byte) []string {
 	t.Helper()
+	var ids []string
+	for _, line := range keptRecords(t, kept) {
+		ids = append(ids, line.ID)
+	}
+	return ids
+}
+
+// keptRecords lists the records kept data holds, without its other lines.
+func keptRecords(t *testing.T, kept []byte) []keptLine {
+	t.Helper()
 	gz, err := gzip.NewReader(bytes.NewReader(kept))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []string
+	var records []keptLine
 	dec := json.NewDecoder(gz)
 	for dec.More() {
 		var line keptLine
@@ -160,10 +174,27 @@ func keptIDs(t *testing.T, kept []byte) []string {
 			t.Fatal(err)
 		}
 		if line.ID != "" {
-			ids = append(ids, line.ID)
+			records = append(records, line)
 		}
 	}
-	return ids
+	return records
+}
+
+// fixesOf lists every fixed version the ranges of records state.
+func fixesOf(records []keptLine) []string {
+	var fixes []string
+	for _, line := range records {
+		for _, a := range line.Affected {
+			for _, events := range a.Ranges {
+				for _, e := range events {
+					if fixed := e[eventFixed]; fixed != "" {
+						fixes = append(fixes, fixed)
+					}
+				}
+			}
+		}
+	}
+	return fixes
 }
 
 // The distributions are named in order, each fetched from its own directory
@@ -172,7 +203,7 @@ func keptIDs(t *testing.T, kept []byte) []string {
 // with room for its dump as measured.
 func TestDatasets(t *testing.T) {
 	measured := map[string]int64{
-		"osv-almalinux": 7_510_140, "osv-alpine": 9_358_767, "osv-debian": 87_473_623, "osv-redhat": 29_832_553,
+		"osv-almalinux": 7_510_140, "osv-alpine": 9_358_767, "osv-debian": 87_473_623, "osv-redhat": 29_832_553, "osv-centos-stream": 29_832_553,
 		"osv-opensuse-leap": 29_027_485, "osv-opensuse-tumbleweed": 29_027_485, "osv-suse": 29_027_485,
 		"osv-rocky": 6_138_920, "osv-ubuntu": 845_016_925, "osv-ubuntu-kernel": 845_016_925, "osv-linux": 63_573_834,
 	}
@@ -190,13 +221,13 @@ func TestDatasets(t *testing.T) {
 			t.Errorf("%s: hosts %q, %v", d.ID(), hosts, err)
 		}
 	}
-	if want := []string{"osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel"}; !slices.Equal(ids, want) {
+	if want := []string{"osv-almalinux", "osv-alpine", "osv-centos-stream", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel"}; !slices.Equal(ids, want) {
 		t.Errorf("datasets %q, want %q", ids, want)
 	}
 	// Each names the packages of its distribution's manager, as read on a
 	// host of each.
 	for id, want := range map[string]string{
-		"osv-almalinux": "rpm", "osv-alpine": "apk", "osv-debian": "dpkg", "osv-redhat": "rpm", "osv-rocky": "rpm", "osv-ubuntu": "dpkg",
+		"osv-almalinux": "rpm", "osv-alpine": "apk", "osv-debian": "dpkg", "osv-redhat": "rpm", "osv-centos-stream": "rpm", "osv-rocky": "rpm", "osv-ubuntu": "dpkg",
 		"osv-opensuse-leap": "rpm", "osv-opensuse-tumbleweed": "rpm", "osv-suse": "rpm", "osv-linux": "linux-kernel",
 	} {
 		if got := dump(t, id).Manager(); got != want {
@@ -214,9 +245,10 @@ func TestDatasets(t *testing.T) {
 			"CC-BY 4.0, as OSV's list of its data sources states; SUSE's archive states none"},
 		"osv-suse": {"https://ftp.suse.com/pub/projects/security/osv.tar.bz2",
 			"CC-BY 4.0, as OSV's list of its data sources states; SUSE's archive states none"},
-		"osv-redhat": {"https://storage.googleapis.com/osv-vulnerabilities/Red%20Hat/all.zip", "CC-BY 4.0"},
-		"osv-rocky":  {"https://storage.googleapis.com/osv-vulnerabilities/Rocky%20Linux/all.zip", "BSD"},
-		"osv-ubuntu": {"https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip", "CC-BY-SA 4.0"},
+		"osv-redhat":        {"https://storage.googleapis.com/osv-vulnerabilities/Red%20Hat/all.zip", "CC-BY 4.0"},
+		"osv-centos-stream": {"https://storage.googleapis.com/osv-vulnerabilities/Red%20Hat/all.zip", "CC-BY 4.0"},
+		"osv-rocky":         {"https://storage.googleapis.com/osv-vulnerabilities/Rocky%20Linux/all.zip", "BSD"},
+		"osv-ubuntu":        {"https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip", "CC-BY-SA 4.0"},
 	} {
 		if o := dump(t, id).Origin(nil); o.URL != want[0] || o.License != want[1] || o.Attribution == "" ||
 			strings.Contains(o.Attribution, "SUSE") != strings.Contains(id, "suse") {
@@ -286,9 +318,26 @@ func TestRelease(t *testing.T) {
 		{redHat, "7.9", "Red Hat:enterprise_linux:7",
 			[]string{"Red Hat:enterprise_linux:7::server", "Red Hat:rhel_els:7"},
 			[]string{"Red Hat:rhel_els:6", "Red Hat:rhel_eus:7.7::server", "Red Hat:rhel_extras_rt_els:7"}},
-		{redHat, "10.3", "Red Hat:enterprise_linux:10.3",
-			[]string{"Red Hat:enterprise_linux:10.3", "Red Hat:enterprise_linux:10::fastdatapath"},
-			[]string{"Red Hat:enterprise_linux:10.2", "Red Hat:enterprise_linux_eus:10.2", "Red Hat:enterprise_linux:10.30"}},
+		{redHat, "10.3", "Red Hat:enterprise_linux:10.0-10.3",
+			[]string{"Red Hat:enterprise_linux:10.3", "Red Hat:enterprise_linux:10.2", "Red Hat:enterprise_linux:10.0", "Red Hat:enterprise_linux:10::fastdatapath"},
+			[]string{"Red Hat:enterprise_linux:10.4", "Red Hat:enterprise_linux:10.30", "Red Hat:enterprise_linux:10.03", "Red Hat:enterprise_linux:10.+3",
+				"Red Hat:enterprise_linux:10.-1", "Red Hat:enterprise_linux:10.", "Red Hat:enterprise_linux:1.3", "Red Hat:enterprise_linux:100.3"}},
+		{redHat, "10.2", "Red Hat:enterprise_linux:10.0-10.2",
+			[]string{"Red Hat:enterprise_linux:10.0", "Red Hat:enterprise_linux:10.1", "Red Hat:enterprise_linux:10.2",
+				"Red Hat:enterprise_linux_eus:10.2", "Red Hat:enterprise_linux_eus:10.2::baseos", "Red Hat:rhel_els:10"},
+			[]string{"Red Hat:enterprise_linux:10.3", "Red Hat:enterprise_linux_eus:10.0", "Red Hat:enterprise_linux_eus:10.20",
+				"Red Hat:enterprise_linux_eus:10.2::baseos::x", "Red Hat:enterprise_linux_nvidia:10::el10", "Red Hat:enterprise_linux_eus:9.2"}},
+		{redHat, "10.0", "Red Hat:enterprise_linux:10.0-10.0",
+			[]string{"Red Hat:enterprise_linux:10.0", "Red Hat:enterprise_linux_eus:10.0"},
+			[]string{"Red Hat:enterprise_linux:10.1", "Red Hat:enterprise_linux_eus:10.2"}},
+		{centOSStream, "9", "Red Hat:enterprise_linux:9 for CentOS Stream",
+			[]string{"Red Hat:enterprise_linux:9::appstream", "Red Hat:enterprise_linux:9::baseos", "Red Hat:enterprise_linux:9::crb"},
+			[]string{"Red Hat:rhel_eus:9.4::appstream", "Red Hat:rhel_els:9", "Red Hat:enterprise_linux:8::appstream", "Red Hat:enterprise_linux:90::baseos",
+				"Red Hat:enterprise_linux:10.0", "Red Hat:enterprise_linux:9", ""}},
+		{centOSStream, "10", "Red Hat:enterprise_linux:10 for CentOS Stream",
+			[]string{"Red Hat:enterprise_linux:10.0", "Red Hat:enterprise_linux:10.3", "Red Hat:enterprise_linux:10.9", "Red Hat:enterprise_linux:10::fastdatapath"},
+			[]string{"Red Hat:enterprise_linux_eus:10.2", "Red Hat:enterprise_linux_nvidia:10::appstream", "Red Hat:enterprise_linux:10.03",
+				"Red Hat:enterprise_linux:9::appstream", "Red Hat:enterprise_linux:1.0"}},
 		{suseEnterprise, "15.6", "SUSE:Linux Enterprise 15 SP6",
 			[]string{"SUSE:Linux Enterprise Module for Basesystem 15 SP6", "SUSE:Linux Enterprise Server 15 SP6-LTSS",
 				"SUSE:Linux Enterprise Server for SAP Applications 15 SP6", "SUSE:Package Hub 15 SP6",
@@ -334,6 +383,7 @@ func TestRelease(t *testing.T) {
 		"Alpine with no minor":        func() (release, error) { return alpine("3") },
 		"Alpine edge":                 func() (release, error) { return alpine("edge") },
 		"Red Hat with no minor":       func() (release, error) { return redHat("9") },
+		"CentOS Stream by name":       func() (release, error) { return centOSStream("stream") },
 		"an empty version":            func() (release, error) { return major("AlmaLinux")("") },
 		"a version with a slash":      func() (release, error) { return major("AlmaLinux")("9/9") },
 		"Debian by name":              func() (release, error) { return major("Debian")("trixie/sid") },
@@ -345,6 +395,19 @@ func TestRelease(t *testing.T) {
 	} {
 		if _, err := try(); err == nil || !strings.Contains(err.Error(), "names no release") {
 			t.Errorf("%s: gave %v, want it refused", name, err)
+		}
+	}
+}
+
+// Red Hat's own streams carry their fixes, and an extended support stream's
+// need a subscription, whichever way Red Hat names it.
+func TestRedHatTerms(t *testing.T) {
+	for eco, want := range map[string]vulnrecord.Terms{
+		"Red Hat:enterprise_linux:10.2": vulnrecord.Carried, "Red Hat:enterprise_linux:9::baseos": vulnrecord.Carried,
+		"Red Hat:enterprise_linux_eus:10.2": vulnrecord.Subscription, "Red Hat:rhel_eus:9.4::baseos": vulnrecord.Subscription,
+	} {
+		if _, terms := redHatTerms(eco); terms != want {
+			t.Errorf("%s: terms %v, want %v", eco, terms, want)
 		}
 	}
 }
@@ -423,6 +486,83 @@ func TestKeepRedHatByMinorRelease(t *testing.T) {
 	}
 }
 
+// CentOS Stream keeps Red Hat's fixes as the stream's own builds where the
+// two differ only by the minor release Red Hat built for, keeps a rebuild for
+// that minor release alone as Red Hat states it, and says whose records they
+// are.
+func TestKeepCentOSStream(t *testing.T) {
+	r := recording(t, "osv-redhat")
+	d := dump(t, "osv-centos-stream")
+	for _, tt := range []struct {
+		version string
+		kept    int
+		rebuilt bool
+	}{
+		{"9", 25, false},
+		{"10", 3, true},
+	} {
+		host := osfingerprint.OSInfo{OS: "linux", Platform: "centos-stream", PlatformVersion: tt.version}
+		ofMinor := regexp.MustCompile(`\.el` + tt.version + `_[0-9]+$`)
+		ofRebuild := regexp.MustCompile(`\.el` + tt.version + `_[0-9]+\.[0-9]+$`)
+		kept, err := keep(t, d, recorded(t, r.file, r.sum), &host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records := keptRecords(t, kept)
+		own, minor, rebuilt := 0, 0, 0
+		for _, fixed := range fixesOf(records) {
+			switch {
+			case strings.HasSuffix(fixed, ".el"+tt.version):
+				own++
+			case ofMinor.MatchString(fixed):
+				minor++
+			case ofRebuild.MatchString(fixed):
+				rebuilt++
+			}
+		}
+		if len(records) != tt.kept || own == 0 || minor != 0 || tt.rebuilt != (rebuilt > 0) {
+			t.Errorf("%s: kept %d records, %d fixes of the stream's builds, %d of a minor release's, %d rebuilds", tt.version, len(records), own, minor, rebuilt)
+		}
+		facts, err := d.Check(bytes.NewReader(kept), &host)
+		if err != nil || !strings.Contains(facts.Note, "the records are Red Hat's of Red Hat Enterprise Linux "+tt.version+",") ||
+			!strings.Contains(facts.Note, "one built past Red Hat's fix is judged to hold it, which it may not") {
+			t.Errorf("%s: check gave note %q, %v", tt.version, facts.Note, err)
+		}
+	}
+}
+
+// A store of CentOS Stream's records is refused on a Red Hat Enterprise Linux
+// host of the same major release, and the reverse, and neither dataset
+// applies to CentOS Linux, which has no data of its own.
+func TestCentOSStreamApart(t *testing.T) {
+	r := recording(t, "osv-redhat")
+	stream := osfingerprint.OSInfo{OS: "linux", Platform: "centos-stream", PlatformVersion: "9"}
+	rhel := osfingerprint.OSInfo{OS: "linux", Platform: "redhat", PlatformVersion: "9.9"}
+	for _, tt := range []struct {
+		id          string
+		keptFor, on osfingerprint.OSInfo
+	}{
+		{"osv-centos-stream", stream, rhel},
+		{"osv-redhat", rhel, stream},
+	} {
+		d := dump(t, tt.id)
+		kept, err := keep(t, d, recorded(t, r.file, r.sum), &tt.keptFor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Check(bytes.NewReader(kept), &tt.on); err == nil || !strings.Contains(err.Error(), tt.id+" is for "+tt.keptFor.Platform+" hosts") {
+			t.Errorf("%s kept for %s and checked on %s gave %v", tt.id, tt.keptFor.Platform, tt.on.Platform, err)
+		}
+	}
+	for _, d := range Datasets() {
+		for _, version := range []string{"7.9.2009", "8.4.2105"} {
+			if d.AppliesTo(&osfingerprint.OSInfo{OS: "linux", Platform: "centos", PlatformVersion: version}) {
+				t.Errorf("%s applies to CentOS Linux %s", d.ID(), version)
+			}
+		}
+	}
+}
+
 // A withdrawn record is left out, and a score with no type is left out of a
 // record that is kept, with the record's other scores.
 func TestKeepLeavesOut(t *testing.T) {
@@ -432,17 +572,8 @@ func TestKeepLeavesOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gz, err := gzip.NewReader(bytes.NewReader(kept))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dec := json.NewDecoder(gz)
 	found := false
-	for dec.More() {
-		var line keptLine
-		if err := dec.Decode(&line); err != nil {
-			t.Fatal(err)
-		}
+	for _, line := range keptRecords(t, kept) {
 		if line.ID != "UBUNTU-CVE-2025-46336" {
 			continue
 		}

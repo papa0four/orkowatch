@@ -77,7 +77,7 @@ var linuxFamilies = map[string]string{
 	"openkylin": FamilyDebian, "pop": FamilyDebian, "kali": FamilyDebian, "parrot": FamilyDebian,
 	"elementary": FamilyDebian, "zorin": FamilyDebian,
 	"fedora": FamilyFedora,
-	"rhel":   FamilyRHEL, "oracle": FamilyRHEL, "ol": FamilyRHEL, "centos": FamilyRHEL, "redhat": FamilyRHEL,
+	"rhel":   FamilyRHEL, "oracle": FamilyRHEL, "ol": FamilyRHEL, "centos": FamilyRHEL, "centos-stream": FamilyRHEL, "redhat": FamilyRHEL,
 	"scientific": FamilyRHEL, "enterpriseenterprise": FamilyRHEL, "amazon": FamilyRHEL, "amzn": FamilyRHEL,
 	"xenserver": FamilyRHEL, "cloudlinux": FamilyRHEL, "ibm_powerkvm": FamilyRHEL, "rocky": FamilyRHEL,
 	"almalinux": FamilyRHEL,
@@ -382,11 +382,16 @@ func redhatishVersion(text string) string {
 }
 
 // redhatishPlatform is the distribution a Red Hat style release file names:
-// Red Hat by its name anywhere in it, and any other by its first word.
+// Red Hat by its name anywhere in it, CentOS Stream by its two words, since
+// CentOS Linux's first word is the same and its data is not, and any other
+// by its first word.
 func redhatishPlatform(text string) string {
 	line := joined(text)
-	if strings.Contains(line, "red hat") {
+	switch {
+	case strings.Contains(line, "red hat"):
 		return "redhat"
+	case strings.HasPrefix(line, "centos stream"):
+		return "centos-stream"
 	}
 	word, _, _ := strings.Cut(line, " ")
 	return word

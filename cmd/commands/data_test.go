@@ -399,6 +399,7 @@ func TestTextsStateThePagesAtATime(t *testing.T) {
 var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "almalinux", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.3"},
+	{OS: "linux", Platform: "centos-stream", PlatformVersion: "9"},
 	{OS: "linux", Platform: "debian", PlatformVersion: "12.15"},
 	{OS: "linux", Platform: "debian", PlatformVersion: "11.11"},
 	{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"},
@@ -458,7 +459,7 @@ func TestKnownDatasets(t *testing.T) {
 		ids = append(ids, id)
 		fetchable(t, k)
 	}
-	for _, id := range []string{"apple-macos", "epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "msrc-wsl", "nvd-applications", "oracle-oval", "osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel", "osv-ubuntu-snaps", "ubuntu-contents", "vuxml"} {
+	for _, id := range []string{"apple-macos", "epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "msrc-wsl", "nvd-applications", "oracle-oval", "osv-almalinux", "osv-alpine", "osv-centos-stream", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel", "osv-ubuntu-snaps", "ubuntu-contents", "vuxml"} {
 		if !seen[id] {
 			t.Errorf("the known datasets are %v, want %s among them", ids, id)
 		}

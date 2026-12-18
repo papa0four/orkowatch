@@ -231,6 +231,7 @@ func Datasets() []Dump {
 			fetchMax: almaLinuxDump, keptMax: keptRelease, release: major("AlmaLinux"), details: itemsNaming},
 		{id: "osv-alpine", directory: "Alpine", platform: "alpine", manager: softwarelist.ManagerAPK, license: "CC-BY-SA 4.0",
 			fetchMax: alpineDump, keptMax: keptRelease, release: alpine},
+		redHatRecords("osv-centos-stream", "centos-stream", centOSStream),
 		{id: "osv-debian", directory: "Debian", platform: "debian", manager: softwarelist.ManagerDpkg,
 			license: "CC-BY 4.0 for Debian's advisories, as OSV's list of its data sources states; " +
 				"none stated for the records converted from Debian's security tracker",
@@ -252,8 +253,7 @@ func Datasets() []Dump {
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: leap, binaries: true, untracked: suseUntracked, details: itemsNaming},
 		{id: "osv-opensuse-tumbleweed", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "opensuse-tumbleweed", manager: softwarelist.ManagerRPM,
 			license: suseLicense, fetchMax: suseArchive, keptMax: keptRelease, release: tumbleweed, binaries: true, untracked: suseUntracked},
-		{id: "osv-redhat", directory: "Red Hat", platform: "redhat", manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
-			fetchMax: redHatDump, keptMax: keptRelease, release: redHat},
+		redHatRecords("osv-redhat", "redhat", redHat),
 		{id: "osv-rocky", directory: "Rocky Linux", platform: "rocky", manager: softwarelist.ManagerRPM, license: "BSD",
 			fetchMax: rockyDump, keptMax: keptRelease, release: major("Rocky Linux"), details: itemsNaming},
 		{id: "osv-suse", from: suseFeed, credit: suseAttribution, archive: fromTar, platform: "sles", manager: softwarelist.ManagerRPM,
@@ -272,6 +272,14 @@ func Datasets() []Dump {
 func Ubuntu() Dump {
 	return Dump{id: "osv-ubuntu", directory: "Ubuntu", platform: "ubuntu", manager: softwarelist.ManagerDpkg, license: "CC-BY-SA 4.0",
 		fetchMax: ubuntuDump, keptMax: ubuntuKeptRelease, release: ubuntu}
+}
+
+// redHatRecords is Red Hat's dump as the dataset id of the hosts of platform,
+// whose releases rel names: Red Hat Enterprise Linux's own, and CentOS
+// Stream's, which has no data of its own and is built ahead of it.
+func redHatRecords(id, platform string, rel func(string) (release, error)) Dump {
+	return Dump{id: id, directory: "Red Hat", platform: platform, manager: softwarelist.ManagerRPM, license: "CC-BY 4.0",
+		fetchMax: redHatDump, keptMax: keptRelease, release: rel}
 }
 
 // KernelAlone reports whether the dataset judges a kernel and none of a
@@ -906,7 +914,7 @@ func (r *reading) take(k Record, tracked string, rel release) error {
 
 // noteOf is the note of a release's kept records, as read: that they are
 // the advisories alone, when none is the tracker's or the distribution names
-// no tracker, how many list no binary and are matched by their source
+// no tracker, rel's own note, how many list no binary and are matched by their source
 // package, what each word a package is marked with means, where any is, and
 // that a stream is kept beside rel's own, where one is, after the release and
 // source package the records are of, where they are those of a kernel a
@@ -918,6 +926,9 @@ func (d Dump) noteOf(read reading, rel release, of *keptOf) string {
 	}
 	if d.untracked != "" && (d.tracked == "" || read.tracked == 0) {
 		parts = append(parts, d.untracked)
+	}
+	if rel.note != "" {
+		parts = append(parts, rel.note)
 	}
 	if rel.streamed != "" && read.streamed {
 		parts = append(parts, rel.streamed)

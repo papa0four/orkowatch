@@ -49,9 +49,9 @@ const (
 var (
 	// platforms are the hosts the statements are shown on, each built from
 	// the release of Red Hat Enterprise Linux its own major release names,
-	// so what Red Hat states of that release is stated of what the host
-	// runs. A distribution is added here once its packages are matched.
-	platforms = map[string]bool{"redhat": true, "almalinux": true, "rocky": true, "oracle": true}
+	// or, as CentOS Stream is, ahead of it, so what Red Hat states of that
+	// release is stated of what the host runs. A distribution is added here once its packages are matched.
+	platforms = map[string]bool{"redhat": true, "almalinux": true, "rocky": true, "oracle": true, "centos-stream": true}
 
 	// archiveName is the name of an archive of the VEX files, after its
 	// day.
@@ -138,8 +138,9 @@ func (Statements) Gives() string {
 // MaxBytes is the most what is kept may hold.
 func (Statements) MaxBytes() int64 { return maxKept }
 
-// majorOf is the major release of Red Hat Enterprise Linux host is of or
-// built from, refusing a host the statements are not shown on.
+// majorOf is the major release of Red Hat Enterprise Linux host is of,
+// built from, or built ahead of, refusing a host the statements are not
+// shown on.
 func majorOf(host *osfingerprint.OSInfo) (int, error) {
 	if host == nil || host.OS != osfingerprint.OSLinux || !platforms[host.Platform] {
 		return 0, errors.New("the host is not one Red Hat's statements are shown on")
@@ -172,10 +173,10 @@ func (Statements) Check(data io.Reader, _ *osfingerprint.OSInfo) (dataset.Facts,
 }
 
 // Read is Check, keeping what Red Hat states, for the release of Red Hat
-// Enterprise Linux system is of or built from, of each CVE wanted reports
-// true for, and none when wanted is nil. Each statement is given as a
-// workaround, which is what Red Hat files every one as, named as Red Hat's
-// of that release and read at Red Hat's page of the CVE.
+// Enterprise Linux system is of, built from, or built ahead of, of each CVE
+// wanted reports true for, and none when wanted is nil. Each statement is
+// given as a workaround, which is what Red Hat files every one as, named as
+// Red Hat's of that release and read at Red Hat's page of the CVE.
 func (Statements) Read(data io.Reader, system *osfingerprint.OSInfo, wanted func(cve string) bool) (Index, dataset.Facts, error) {
 	major, err := majorOf(system)
 	if err != nil {

@@ -288,8 +288,8 @@ func TestMatchingCoversItsSystems(t *testing.T) {
 func TestAHostNotCoveredIsToldWhatIs(t *testing.T) {
 	m := ForHost()
 	openbsd := &osfingerprint.OSInfo{OS: "openbsd", Platform: "openbsd", PlatformVersion: "7.8"}
-	const covered = "the installed software of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
-		"the installed applications of macOS and Windows, the packages of an Ubuntu release inside a snap on any Linux host, and the kernel, build, or release of AlmaLinux, Alpine, Debian, Fedora, FreeBSD, macOS, openSUSE Leap, openSUSE Tumbleweed, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
+	const covered = "the installed software of AlmaLinux, Alpine, CentOS Stream, Debian, Fedora, FreeBSD, openSUSE Leap, openSUSE Tumbleweed, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu, " +
+		"the installed applications of macOS and Windows, the packages of an Ubuntu release inside a snap on any Linux host, and the kernel, build, or release of AlmaLinux, Alpine, CentOS Stream, Debian, Fedora, FreeBSD, macOS, openSUSE Leap, openSUSE Tumbleweed, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, Windows Subsystem for Linux, and WSL 2 with Microsoft's kernel"
 	if got := coverage(); got != covered {
 		t.Errorf("matching covers %q, want %q", got, covered)
 	}
@@ -472,6 +472,8 @@ func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
 	freebsd := &osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"}
 	arch := &osfingerprint.OSInfo{OS: "linux", Platform: "arch"}
 	deb := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}
+	stream := &osfingerprint.OSInfo{OS: "linux", Platform: "centos-stream", PlatformVersion: "9"}
+	centOS := &osfingerprint.OSInfo{OS: "linux", Platform: "centos", PlatformVersion: "7.9.2009"}
 	for name, host := range map[string]*osfingerprint.OSInfo{"FreeBSD's system": freebsd, "a Linux no dataset covers, its system": arch} {
 		m := ForHost()
 		v := m.Run(context.Background(), matchingtest.HeldIn(store.At(filepath.Join(t.TempDir(), "store"))), Judged{System: host})
@@ -497,6 +499,8 @@ func TestNothingToJudgeIsSaidAndNotRead(t *testing.T) {
 		{"Windows", matchingtest.Windows11, "msrc-windows kev epss cve-list", "nvd-applications kev epss cve-list"},
 		{"FreeBSD", freebsd, "", "vuxml kev epss cve-list"},
 		{"Rocky Linux", rocky, "osv-rocky kev epss redhat-vex cve-list", "osv-rocky kev epss redhat-vex cve-list"},
+		{"CentOS Stream", stream, "osv-centos-stream kev epss redhat-vex cve-list", "osv-centos-stream kev epss redhat-vex cve-list"},
+		{"CentOS Linux, which no dataset covers", centOS, "", ""},
 		{"macOS", mac, "apple-macos kev epss cve-list", "nvd-applications kev epss cve-list"},
 		{"a Linux no dataset covers", arch, "", ""},
 		{"a host not identified", nil, "", ""},

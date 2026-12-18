@@ -5,6 +5,7 @@ package osv
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
@@ -18,9 +19,10 @@ import (
 // source with the binaries each source builds, where any of its
 // ecosystems are products a host may not have, each fix published for its
 // own, what each is, the identifiers that begin the records of its data that
-// are not kept, where the pages of its records of one CVE are, and the note
-// of its kept records when they hold any of a stream kept beside its own,
-// whose fixes its repositories do not carry.
+// are not kept, where the pages of its records of one CVE are, the note of
+// its kept records when they hold any of a stream kept beside its own, whose
+// fixes its repositories do not carry, and the note of them however they are
+// read.
 // Each distribution's release is named from the platform version its hosts
 // report, as read on a host of each on 2026-11-24.
 type release struct {
@@ -33,6 +35,12 @@ type release struct {
 	leaves   string
 	pages    string
 	streamed string
+	note     string
+
+	// build, when set, is the version of the release's own build of a
+	// version its records state, for a release whose records are another
+	// distribution's, whose builds of one source can name it apart.
+	build func(version string) string
 
 	// details, when set, is what a record's details state of each of the
 	// CVEs it names, for a distribution whose details are kept beside its
@@ -54,6 +62,22 @@ type release struct {
 func (r release) page(id, address string) bool {
 	cve, under := strings.CutPrefix(address, r.pages)
 	return r.pages != "" && under && dataset.ValidCVE(cve) && strings.HasSuffix(id, cve)
+}
+
+// built is events with each version as r's own build names it, where r's
+// records are another distribution's.
+func (r release) built(events []Event) []Event {
+	if r.build == nil {
+		return events
+	}
+	own := make([]Event, len(events))
+	for i, e := range events {
+		own[i] = make(Event, len(e))
+		for k, v := range e {
+			own[i][k] = r.build(v)
+		}
+	}
+	return own
 }
 
 // productOf is what ecosystem is of r: whether it is a product a host may
@@ -304,31 +328,78 @@ const redHatOwn = "Red Hat:enterprise_linux:"
 
 // redHat is the release of a version of Red Hat Enterprise Linux: every
 // repository's stream of its major release, enterprise_linux:9::appstream and
-// the others, and from release 10 on, the stream of its minor release,
-// enterprise_linux:10.3, with any repository stream of its major release;
-// and beside them the extended support streams of the release, products
-// whose fixes only a subscription gives: ELS of its major release,
-// rhel_els:7, and EUS, EUS Long Life, AUS, E4S, TUS, and Mission Critical of
-// its minor release, rhel_eus:9.4::baseos, as Red Hat's data named them on
-// 2026-12-03. The ELS streams of the extras repositories are not the
-// release's.
+// the others, and from release 10 on, the streams of its minor release and
+// each before it, enterprise_linux:10.0 to enterprise_linux:10.3, since a
+// package no later minor release rebuilt keeps an earlier one's fix, with any
+// repository stream of its major release; and beside them the extended
+// support streams of the release, products whose fixes only a subscription
+// gives: ELS of its major release, rhel_els:7, and EUS, EUS Long Life, AUS,
+// E4S, TUS, and Mission Critical of its minor release, rhel_eus:9.4::baseos,
+// as Red Hat's data named them on 2026-12-03, and from release 10 on EUS
+// named enterprise_linux_eus:10.2, as it named it on 2026-12-17. The ELS
+// streams of the extras repositories are not the release's, nor is RHEL for
+// NVIDIA, enterprise_linux_nvidia:10::el10, another product whose builds of
+// the same packages are its own, 10.el10nv.
 func redHat(version string) (release, error) {
 	major, minor, err := dataset.MajorMinorOf("Red Hat Enterprise Linux", version)
 	if err != nil {
 		return release{}, err
 	}
 	streams := fmt.Sprintf("%s%d::", redHatOwn, major)
-	extended := regexp.MustCompile(fmt.Sprintf(`^Red Hat:(rhel_els:%d|rhel_(eus|eus_long_life|aus|e4s|tus|mission_critical):%d\.%d)(::[a-z0-9_]+)?$`,
-		major, major, minor))
-	name, own := strings.TrimSuffix(streams, "::"), ""
+	extended := regexp.MustCompile(fmt.Sprintf(
+		`^Red Hat:(rhel_els:%d|rhel_(eus|eus_long_life|aus|e4s|tus|mission_critical):%d\.%d|enterprise_linux_eus:%d\.%d)(::[a-z0-9_]+)?$`,
+		major, major, minor, major, minor))
+	minors := fmt.Sprintf("%s%d.", redHatOwn, major)
+	name, through := strings.TrimSuffix(streams, "::"), -1
 	if major >= firstOwnReleaseNamed {
-		name = fmt.Sprintf("%s%d.%d", redHatOwn, major, minor)
-		own = name
+		name, through = fmt.Sprintf("%s%d.0-%d.%d", redHatOwn, major, major, minor), minor
 	}
 	return release{name: name, products: redHatTerms, streamed: redHatStreamed, accepts: func(eco string) bool {
-		return (own != "" && eco == own) || strings.HasPrefix(eco, streams) || extended.MatchString(eco)
+		n, own := redHatMinor(eco, minors)
+		return (own && n <= through) || strings.HasPrefix(eco, streams) || extended.MatchString(eco)
 	}}, nil
 }
+
+// redHatMinor is the minor release whose stream ecosystem is, of the major
+// release whose minor releases' streams begin minors, enterprise_linux:10.3
+// being 3 where minors is enterprise_linux:10., and whether it is one.
+func redHatMinor(ecosystem, minors string) (int, bool) {
+	rest, ok := strings.CutPrefix(ecosystem, minors)
+	n, err := strconv.Atoi(rest)
+	return n, ok && err == nil && n >= 0 && strconv.Itoa(n) == rest
+}
+
+// centOSStream is the release of a version of CentOS Stream, its major
+// number, read from Red Hat's records of the Red Hat Enterprise Linux major
+// release the stream is built ahead of: every repository's stream of it, and
+// every minor release's, since the stream carries the updates of each; no
+// extended support stream, whose fixes the stream's repositories do not
+// carry. Red Hat builds a minor release's fix of a source as 570.el9_6 where
+// the stream builds it as 570.el9, so the fix is kept as the stream's build;
+// a later rebuild for the minor release alone, 570.el9_6.1, is kept as Red
+// Hat states it.
+func centOSStream(version string) (release, error) {
+	major, err := dataset.MajorOf("CentOS Stream", version)
+	if err != nil {
+		return release{}, err
+	}
+	streams := fmt.Sprintf("%s%d::", redHatOwn, major)
+	minors := fmt.Sprintf("%s%d.", redHatOwn, major)
+	minorBuild, own := regexp.MustCompile(fmt.Sprintf(`\.el%d_[0-9]+$`, major)), fmt.Sprintf(".el%d", major)
+	return release{name: fmt.Sprintf("%s%d for CentOS Stream", redHatOwn, major), note: fmt.Sprintf(centOSStreamNote, major, major),
+		build: func(v string) string { return minorBuild.ReplaceAllLiteralString(v, own) },
+		accepts: func(eco string) bool {
+			_, minor := redHatMinor(eco, minors)
+			return minor || strings.HasPrefix(eco, streams)
+		}}, nil
+}
+
+// centOSStreamNote is the note of a CentOS Stream release's records, with
+// the major release they are of.
+const centOSStreamNote = "the records are Red Hat's of Red Hat Enterprise Linux %d, which CentOS Stream %d is built ahead of: " +
+	"a stream package can hold a fix before or after Red Hat's release does, so one built past Red Hat's fix is judged to hold it, " +
+	"which it may not where the stream took the fix later, and one built before it is listed, which it may already hold; " +
+	"a fixed version named is Red Hat's build, or the stream's own where the two differ only by the minor release Red Hat built it for"
 
 // redHatStreamed is the note of a Red Hat Enterprise Linux release whose
 // extended support streams' records are kept.
@@ -359,8 +430,8 @@ const (
 	kernelHosts    = "Microsoft's WSL 2 kernel's"
 )
 
-// linuxStreamed is the note of the kernel's kept records.
-const linuxStreamed = "the Linux kernel's own CVE records, matched by the upstream version the kernel is built on: " +
+// linuxNote is the note of the kernel's kept records.
+const linuxNote = "the Linux kernel's own CVE records, matched by the upstream version the kernel is built on: " +
 	"they state versions and not build options, so a CVE in a driver this kernel does not build is listed with the rest; " +
 	"a fix is the kernel version that holds it, which wsl --update installs once Microsoft ships a WSL kernel built on that version or later"
 
@@ -368,7 +439,7 @@ const linuxStreamed = "the Linux kernel's own CVE records, matched by the upstre
 // kernel, whatever the host's distribution: its fixes are kernel.org's, which
 // a host has once the builder of its kernel ships one built on them.
 func linuxKernel(string) (release, error) {
-	return release{name: linuxEcosystem, leaves: unversioned, streamed: linuxStreamed,
+	return release{name: linuxEcosystem, leaves: unversioned, note: linuxNote,
 		accepts:  func(eco string) bool { return eco == linuxEcosystem },
 		products: func(string) (bool, vulnrecord.Terms) { return false, vulnrecord.Upstream }}, nil
 }
