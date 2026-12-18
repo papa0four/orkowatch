@@ -1225,9 +1225,9 @@ products have, and then every row of them alone, 1,000 a request, whatever build
 row states, since Microsoft states some of a product's rows with no build, with
 10.0.0, or with a release that shares its updates. It then asks for the title of
 each vulnerability those rows name, 300 a request, of which it states before it begins
-up to four for each page of rows: for Windows Server 2019 on 2026-12-09 it fetched 8
-requests for rows and 27 for titles, 30.6 MiB, kept as 154 KiB, and for Windows 11
-26H2 3 and 8, 10.5 MiB, kept as 47 KiB. A build that names more than eight products is
+up to four for each page of rows: for Windows Server 2019 on 2026-12-18 it fetched 8
+requests for rows and 27 for titles, 30.6 MiB, kept as 314 KiB, and for Windows 11
+26H2 3 and 9, 10.5 MiB, kept as 103 KiB. A build that names more than eight products is
 refused rather than kept in part. `status` shows its version as the build,
 architecture, and installation type, as `10.0.26300 x64 client`, and its note names
 each product as Microsoft does. Each update is a record named by its KB. A vulnerability's hotpatch and servicing stack updates are kept, and not
