@@ -603,19 +603,23 @@ whose content is damaged is found only when the run reads it, and the report say
 ## Progress Display
 
 When standard output is a terminal, `owatch audit` and `owatch all` show their
-progress while they run: one row per check or module with its state, an overall
-bar counting completed tasks, and the time elapsed. Each row ends with the task's
-result and finding count; the permissions row also shows how many entries the scan
-has read. `-v` adds a feed of findings as they arrive. When the display finishes,
-the results open in the results browser (see below).
+progress while they run: one row per module, check, and the vulnerability match with
+its state, an overall bar counting completed tasks, and the time elapsed. A finished
+row ends with its finding count, or with its result where it found nothing; the
+permissions row also shows how many entries the scan has read. `-v` adds a feed of
+the most recent findings as they arrive. When the display finishes, the results open
+in the results browser (see below) where input is a terminal too and neither
+`--plain` nor `--report-file` is given. `owatch osinfo`, `owatch software`, and
+`owatch listeners` show no progress display.
 
-Press ctrl+c to stop a run. Checks still running are asked to stop, whatever
+Press ctrl+c to stop a run. Whatever is still running is asked to stop, whatever
 finished is reported, and the command exits with an error naming what did not
-complete.
+complete. A run that reaches its `--timeout` ends the same way.
 
 Each program a check or the inventory runs, as a firewall's own tool, `getent`,
 `sudo`, or a package manager, is run from the system's own directories, by its path
-there, with no environment, so neither `PATH` nor a variable set where owatch runs
+there, with no environment but `LC_ALL=C` for `sudo`, which it needs to run and be
+read, so neither `PATH` nor a variable set where owatch runs
 chooses the program or steers what it reports: on Linux `/usr/sbin`, `/usr/bin`,
 `/sbin`, and `/bin`; on FreeBSD the base system's directories and then `/usr/local`'s,
 where packages install; on macOS, OpenBSD, and NetBSD the base system's alone; on
@@ -630,14 +634,19 @@ to skip the question, or narrow the scan with `--fperms <path>`.
 On Linux and FreeBSD the scan covers the scan root's filesystem and every local
 filesystem mounted beneath it, memory filesystems included, each walked once.
 Pseudo-filesystems, network mounts and FUSE mounts are not walked. The report
-names every mount left out, grouped under the reason it was left out. A mount
-whose filesystem type cannot be judged is named as a warning, and the scan
-rules that found nothing report `error` rather than `pass`. On macOS, OpenBSD
+names every mount left out, grouped under the reason it was left out. On Linux,
+overlay and ZFS mounts are walked, while 9p and virtiofs are left out as network
+filesystems. A mount whose filesystem type has no judgment, a mount not in the mount
+table when the scan began, and a mount table that cannot be read are named as
+warnings, and the scan rules that found nothing then report `error` rather than
+`pass`. A mount of a filesystem already walked through another path, and one hidden
+beneath another mount, are named as left out. On macOS, OpenBSD
 and NetBSD the scan keeps to the scan root's filesystem and names each directory
 where another filesystem begins.
 
 When output is piped or redirected there is no display and no question, and the
-run proceeds as it would from a script.
+run proceeds as it would from a script, except that `owatch audit -v` prints a line
+as it starts each task and one for each it skips, unless the report goes to a file.
 
 ## Results Browser
 
