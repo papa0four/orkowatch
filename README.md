@@ -960,16 +960,17 @@ system and its administrators can change:
 | Windows | `owatch\datasets` in the ProgramData folder |
 
 `owatch data refresh`, and `r` in the results browser of `owatch osinfo`,
-`owatch software`, `owatch audit`, and `owatch all`, which refreshes through it, are the only ways owatch opens a
-network connection, and neither runs elevated. An elevated run of a command that reads
+`owatch software`, `owatch audit`, and `owatch all`, and of a saved report of `owatch osinfo`, `owatch software`, or `owatch all` in
+`owatch browse`, which refresh through it, are the only ways owatch opens a
+network connection, and none runs elevated. An elevated run of a command that reads
 datasets (`owatch osinfo`, `owatch software`, `owatch audit`, `owatch all`, and
 `owatch data status`) first installs into the protected store what the account
 behind the run holds newer: the user who ran `sudo` or `doas`, or on Windows
 the account the terminal is elevated for. Each file is read as untrusted and
 must be a regular file that account owns, not a link, and within its size
 limit. One that is not is left alone and reported with the reason, and
-`owatch data import` installs it deliberately. A root login with no account
-behind it installs with `owatch data import`.
+`owatch data import` installs it deliberately. A root login, `su`, or any other route with no account `sudo` or `doas` names
+installs with `owatch data import`.
 
 The run does this once, and its report says once what was installed and what
 was left alone and why: at the head of the text report, under the top-level
@@ -983,17 +984,17 @@ gives for it:
 
 | Dataset | What it is | Fetched from | Applies to | License |
 |---|---|---|---|---|
-| `apple-macos` | Apple's security releases of macOS, each advisory read as CSAF or as its page, or, when Apple's releases page is gone, the CVEs Apple assigned as the National Vulnerability Database lists them | `support.apple.com`, `services.nvd.nist.gov` | macOS hosts | None stated |
-| `cve-list` | The CVE Program's list of CVE Records, of which owatch keeps what each published record states beyond what a match rests on: the files, components, and routines it names, its CWE and CAPEC identifiers, and its workarounds and solutions. Kept from the zip of every record, 700 MB, which one is asked about first, and then kept current from the zip of what changed since midnight UTC, under 11 MB, while the copy held is of a release made the same day; the list publishes no file of all that changed between two days, so a copy of an earlier day is read whole again. Where the newest release lacks a file it should hold, the list is read from the release before it, and the copy states that release and why | `github.com`, `release-assets.githubusercontent.com` | Every host | CVE Program Terms of Use |
+| `apple-macos` | Apple's security releases of macOS, each advisory read as CSAF or as its page, or, when Apple's releases page is gone, the CVEs Apple assigned as the National Vulnerability Database lists them | `support.apple.com`, `services.nvd.nist.gov` | macOS hosts | None stated; NVD's public-domain terms for data fetched from NVD in its place |
+| `cve-list` | The CVE Program's list of CVE Records, of which owatch keeps what each published record states beyond what a match rests on: the files, components, and routines it names, its CWE and CAPEC identifiers, the configurations it states the software is vulnerable in, what it states of exploits, and its workarounds and solutions. Kept from the zip of every record, 700 MB, which one is asked about first, and then kept current from the zip of what changed since midnight UTC, under 11 MB, while the copy held is of a release made the same day; the list publishes no file of all that changed between two days, so a copy of an earlier day is read whole again. Where the newest release lacks a file it should hold, the list is read from the release before it, and the copy states that release and why | `github.com`, `release-assets.githubusercontent.com` | Every host | CVE Program Terms of Use |
 | `epss` | FIRST's daily Exploit Prediction Scoring System scores | `epss.empiricalsecurity.com` | Every host | None stated |
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
 | `freexian-elts` | Freexian's Extended LTS security tracker, read with Debian's last source indexes of the host's release and its security suite | `deb.freexian.com`, `archive.debian.org` | Debian 9, 10, and 11 hosts | None stated |
 | `kev` | CISA's Known Exploited Vulnerabilities catalog | `www.cisa.gov` | Every host | CC0 1.0 |
-| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, CentOS Linux, CentOS Stream, Debian, Fedora, FreeBSD, openSUSE Leap, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
-| `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
+| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo`, `owatch audit`, and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, CentOS Linux, CentOS Stream, Debian, Fedora, FreeBSD, openSUSE Leap, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
+| `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo`, `owatch audit`, and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
-| `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, or, when the guide's address is gone, the CVEs the National Vulnerability Database lists of it | `api.msrc.microsoft.com`, `services.nvd.nist.gov` | Linux hosts under WSL | None stated |
+| `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, or, when the guide's address is gone, the CVEs the National Vulnerability Database lists of it | `api.msrc.microsoft.com`, `services.nvd.nist.gov` | Linux hosts under WSL | None stated; NVD's public-domain terms for data fetched from NVD in its place |
 | `nvd-applications` | The National Vulnerability Database's CVEs of applications, kept from its yearly feeds of every CVE, 250 MB, and then kept current from its feed of modified CVEs, about 5 MB a refresh, while the copy held is of a feed written within 7 days | `nvd.nist.gov` | Windows and macOS hosts | No copyright in the United States, as NIST states |
 | `oracle-oval` | Oracle's OVAL definitions of the host's Oracle Linux release, of which owatch keeps the advisories of the host's release and architecture | `linux.oracle.com` | Oracle Linux hosts on x86_64 and aarch64 | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
@@ -1001,21 +1002,22 @@ gives for it:
 | `osv-centos-stream` | OSV's data for Red Hat Enterprise Linux, of the release CentOS Stream is built ahead of; the same file as `osv-redhat` | `storage.googleapis.com` | CentOS Stream hosts | CC-BY 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | CC-BY 4.0 for Debian's advisories; none stated for the records converted from Debian's security tracker |
 | `osv-linux` | OSV's data for the Linux kernel, its own CVE records | `storage.googleapis.com` | Linux hosts that run Microsoft's WSL 2 kernel | CC-BY 4.0 |
-| `osv-opensuse-leap` | SUSE's update advisories for openSUSE Leap, as OSV records | `ftp.suse.com` | openSUSE Leap hosts | CC-BY 4.0 |
-| `osv-opensuse-tumbleweed` | SUSE's update advisories for openSUSE Tumbleweed, as OSV records | `ftp.suse.com` | openSUSE Tumbleweed hosts | CC-BY 4.0 |
+| `osv-opensuse-leap` | SUSE's update advisories for openSUSE Leap, as OSV records | `ftp.suse.com` | openSUSE Leap hosts | CC-BY 4.0, as OSV's list of its data sources states; SUSE's archive states none |
+| `osv-opensuse-tumbleweed` | SUSE's update advisories for openSUSE Tumbleweed, as OSV records | `ftp.suse.com` | openSUSE Tumbleweed hosts | CC-BY 4.0, as OSV's list of its data sources states; SUSE's archive states none |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
 | `osv-rocky` | OSV's data for Rocky Linux | `storage.googleapis.com` | Rocky Linux hosts | BSD |
-| `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | CC-BY 4.0 |
+| `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | CC-BY 4.0, as OSV's list of its data sources states; SUSE's archive states none |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
 | `osv-ubuntu-snaps` | OSV's data for Ubuntu, of each Ubuntu release the host's snaps list packages of, the one an Ubuntu host runs among them; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Linux hosts whose snaps list packages of an Ubuntu release | CC-BY-SA 4.0 |
-| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, and Oracle Linux hosts | CC BY 4.0 |
-| `ubuntu-contents` | The `Contents` index of each Ubuntu release the host's snaps list packages of, for the host's architecture, 33 to 57 MB a release, of which owatch keeps each file outside `usr/include`, `usr/share`, and `usr/src` with the packages that install it. It names the package inside a snap that installs a file | `archive.ubuntu.com`, or `ports.ubuntu.com` on ARM | Linux hosts whose snaps list packages of an Ubuntu release | None stated |
+| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, Oracle Linux, and CentOS Stream hosts | CC BY 4.0 |
+| `ubuntu-contents` | The `Contents` index of each Ubuntu release the host's snaps list packages of, for the host's architecture, 33 to 57 MB a release, of which owatch keeps each file outside `usr/include`, `usr/share`, and `usr/src` with the packages that install it. It names the package inside a snap that installs a file | `archive.ubuntu.com`, or `ports.ubuntu.com` on ARM | Linux hosts on amd64, i386, arm64, or armhf whose snaps list packages of Ubuntu 16.04, 18.04, 20.04, 22.04, 24.04, or 26.04 | None stated |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
-OSV publishes each distribution's data in one file holding every release, which
-OSV converts from the distribution's own security data, and the license of each
-is the one OSV states for that distribution, and none for Debian's. `refresh`
+OSV publishes each distribution's data in one file holding every release, converted
+from the distribution's own security data, and the Linux kernel's converted from its
+own records in the CVE List; SUSE's are read from SUSE's own archive instead, as
+below. The license of each is the one its row above states. `refresh`
 reads the whole file and keeps the records of the host's release alone, and
 `status` shows that release as the dataset's version: `Ubuntu:22.04`,
 `Alpine:v3.20`, `Debian:12`, `openSUSE:Leap 15.6`, `AlmaLinux:9`, `Rocky Linux:9`, or for Red Hat
@@ -1059,7 +1061,7 @@ every other. openSUSE Leap Micro is not
 matched: its hosts have not been read. Debian's security tracker covers its supported releases alone,
 and OSV converts its record of each vulnerability from the tracker: a release
 the tracker no longer covers, as Debian 11 since it left Debian LTS on
-2026-08-31, has the advisories alone, its DSAs and DLAs, each with its fix, so
+2026-08-31, has the advisories alone, its DSAs, DLAs, and DTSAs, each with its fix, so
 a vulnerability no advisory fixed is not listed, and `status` and every report
 say so.
 
@@ -1088,9 +1090,11 @@ and not from OSV's copies, which lacked 2,327 of the 38,754 records SUSE's
 index listed that day. The archive holds files its index does not list, and
 owatch keeps the records the index lists alone. Each record
 names a source package and lists the binary packages built from it, each at its
-own fixed version: owatch keeps each binary of the host's release in the source
-package's place, as rpm names the installed packages, and refuses a record whose
-binaries are not listed so. A Leap release, `openSUSE:Leap 15.6`, takes the
+own fixed version: owatch keeps each binary of the host's release in the source package's place, as
+rpm names the installed packages; a record that lists no binary is kept as its
+source package at its fix, each installed package built from it affected, and a
+record whose binaries are listed in any other form than one range from introduction
+to fix is refused. A Leap release, `openSUSE:Leap 15.6`, takes the
 records of its NonFree repository too, since a host's version does not show
 whether that repository is enabled and a package not installed matches nothing;
 a Leap 15 release takes the records of the SUSE Linux Enterprise service pack
@@ -1166,9 +1170,9 @@ every release when its summary says `[fedora-all]`. `refresh` asks Bugzilla,
 anonymously, for the identifiers of the open tracking bugs of the host's release and
 of rawhide, then for the bugs 20 at a time, the most Bugzilla gives an anonymous
 request: 328 requests, four at a time, fetched in under a minute, for Fedora 44 on 2026-11-29, so a
-refresh asks first, and `--yes` skips the question. It keeps each public bug's number,
-component, status, last change, and the CVEs its summary opens with, and not its
-summary; a bug naming no CVE is left out. A tracking bug is matched to each installed
+refresh asks first, and `--yes` skips the question. It keeps each bug's number,
+component, status, last change, its summary, and the CVEs its summary opens with; a
+bug naming no CVE is left out, and a bug that is not public fails the refresh. A tracking bug is matched to each installed
 package built from its component, and shown as an open tracking bug with its number:
 Red Hat Product Security files these bugs on a best-effort basis, and whether a
 package is affected is its maintainer's to establish. A CVE an update has fixed at or
@@ -1191,7 +1195,8 @@ software` states as the package's `module`, of a build whose release holds `kspl
 `fips` where they name one, and of the series of versions they name, as one release of
 Oracle's own kernel. Where one repository's builds of a package take epochs no other
 repository's builds of it take, as the KVM utilities' qemu builds at epochs 30 and 31
-beside the base builds at 17, its advisories affect only builds at those epochs. A fix
+beside the base builds at 17, its advisories judge only builds from the lowest of those epochs up to the fix, and
+not the base builds. A fix
 of a module build that names no module stream does not judge a module build its range
 holds; the pair is listed as not matched, with the reason. Each CVE an advisory names carries the CVSS vectors Oracle states
 of it, and the advisory's rating; an advisory that names no CVE is matched by its own
@@ -1204,10 +1209,11 @@ VuXML is the FreeBSD project's own document of the vulnerabilities of the Ports
 Collection, one file for every FreeBSD release, so `status` shows its version as
 `FreeBSD ports`. `refresh` fetches `vuln.xml.bz2`, 1.4 MiB on 2026-11-26, and keeps
 it as fetched, the same document `pkg audit` reads; each run reads it as a stream of
-entries. A cancelled entry is left out, as is a reference to an old `CAN-` name, and
+entries. A canceled entry is left out, as is a reference to an old `CAN-` name, and
 an entry that names no CVE is matched by its VuXML identifier. A version of `*`
 alone is the first version, as pkg reads it, and a version with a `*` component,
-such as `3.5.*,1`, is ordered as pkg orders it. VuXML states no severity, so none is
+such as `3.5.*,1`, is ordered as pkg orders it. Its `FreeBSD` and `FreeBSD-kernel` entries judge the base system's userland and kernels, at
+the release and patch level `freebsd-version` gives each. VuXML states no severity, so none is
 stated for its matches. Its license, which owatch's notices reproduce, asks that any
 copy keep its copyright notice and conditions.
 
@@ -1218,15 +1224,15 @@ or Server Core) name, one request for each and one more, then how many rows thos
 products have, and then every row of them alone, 1,000 a request, whatever build each
 row states, since Microsoft states some of a product's rows with no build, with
 10.0.0, or with a release that shares its updates. It then asks for the title of
-each vulnerability those rows name, 300 a request, which it states before it begins
-as requests for pages named by what is fetched: 8 requests for rows and 27 for
-titles, 30.6 MiB, for Windows Server 2019 on 2026-12-09, kept as 154 KiB, and 3 and
-8, 10.5 MiB, for Windows 11 26H2, kept as 47 KiB. A build that names more than eight products is
+each vulnerability those rows name, 300 a request, of which it states before it begins
+up to four for each page of rows: for Windows Server 2019 on 2026-12-09 it fetched 8
+requests for rows and 27 for titles, 30.6 MiB, kept as 154 KiB, and for Windows 11
+26H2 3 and 8, 10.5 MiB, kept as 47 KiB. A build that names more than eight products is
 refused rather than kept in part. `status` shows its version as the build,
 architecture, and installation type, as `10.0.26300 x64 client`, and its note names
-each product as Microsoft does. Each update is a record named by its KB. A hotpatch's
-build and a servicing stack update's are kept and not compared, since the build
-Windows reports moves only with ordinary updates; a CVE or advisory Microsoft names
+each product as Microsoft does. Each update is a record named by its KB. A vulnerability's hotpatch and servicing stack updates are kept, and not
+compared, only where it has no ordinary update with a build, since the build Windows
+reports moves only with ordinary updates; a CVE or advisory Microsoft names
 no update for is counted in the note and not matched. An ordinary update Microsoft
 states no build for is installed on a build at or above the lowest ordinary build
 published after it and above every one published by then, since each update holds
@@ -1251,11 +1257,12 @@ own; it shows each mitigation apart from each workaround, and names Microsoft as
 states the exploitation, apart from the catalog's. The monthly CVRF documents give
 the title alone.
 
-When the guide's address answers that it is gone, `refresh` reads Microsoft's
+When the guide's address answers that it holds nothing there, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked
 for as JSON, 218 requests in 36 seconds for Windows 11 26H2 on 2026-11-29, so a
-refresh asks first. The host's product is the one most of whose fixed builds are
-on its base build, of the architecture and installation type its name states. A
+refresh asks first. The host's products are those most of whose ordinary fixed builds
+are on its base build, of the architecture and installation type its name states; one
+whose builds are split evenly between two bases is not picked. A
 vulnerability is kept from the newest document that names it, with every update
 that document names for it, and an update the document rates apart from the
 vulnerability keeps its own rating. The data is kept in the same form as the
@@ -1276,8 +1283,8 @@ does not authorize use of the CISA Logo or DHS Seal and is not an endorsement by
 CISA or DHS.
 
 owatch holds those that apply to the host and reports their state, with the date
-and version of each. `owatch osinfo` and `owatch all` match the system, and
-`owatch software` and `owatch all` the installed packages,
+and version of each. `owatch osinfo`, `owatch audit`, and `owatch all` match the system, and
+`owatch software`, `owatch audit`, and `owatch all` the installed packages,
 against the host's dataset, mark the matches the KEV catalog lists, and score them
 from the EPSS file, and the audit counts the catalog's entries by weakness class.
 
@@ -1321,10 +1328,12 @@ across the window, six seconds apart for NVD; a dataset kept current from less t
 source serves whole, as `nvd-applications` is from NVD's feed of modified CVEs, is planned
 over the copy held, so its line states what this refresh will fetch, or that nothing is
 fetched where the copy held is current; and it asks before one larger than 100 MiB or that may take more than 100 requests; `--yes` skips the
-question. What is fetched is checked as any
+question, and with no one at the terminal such a dataset is fetched only with `--yes`.
+What is fetched is checked as any
 dataset is before it replaces the copy held, a download that fails because a
-server is briefly unable to answer, or that stalls, is tried three times, and a
-dataset that could not be refreshed keeps the copy held. A refresh that can make
+server is briefly unable to answer, or that stalls, is tried up to seven times, its waits growing to 32 seconds, one that reaches no
+server three times, and one that fails for another reason once, and a dataset that
+could not be refreshed keeps the copy held. A refresh that can make
 no connection at all, as on a host with no network, stops there, fetches nothing
 after it, and names the way to bring datasets to such a host: `--to` and `--for`
 on a host with a network, then `owatch data import` here. While it runs, each
@@ -1347,17 +1356,21 @@ elsewhere.
 
 `owatch data status` lists each dataset that applies to the host, held or not,
 with the date of its data, when it was fetched, its size, and its state: current,
-out of sync more than 7 days after it was fetched, or stale more than 14 days
-after. A dataset whose last import failed, or whose install did not finish, says
-what needs attention. Datasets held that no longer apply to the host, or that this
+out of sync more than 7 days after it was fetched, stale more than 14 days
+after, or unusable, with why. A dataset whose last refresh or import failed, or whose
+install did not finish, says what needs attention and what to run. Datasets held that no longer apply to the host, or that this
 version does not know, are listed with their size. Its report is delivered as the
-other reports are, and `owatch browse` opens a saved one on its Datasets tab.
+other reports are, and `owatch browse` opens a saved one on its Datasets tab. Run
+elevated, it first installs into the protected store what the account behind it holds
+newer.
 
 Every dataset is checked whenever it is read, wherever it came from: its
 manifest is validated, its data is opened only as a regular file and never
 through a link, held to the size its manifest gives, and hashed against the
 checksum the manifest records, and its content must be what its source
-publishes. `import` refuses a dataset that fails any of these with the reason,
+publishes. `import` refuses a dataset that fails any of these with the reason, and an entry this
+version does not know, one that is not a directory, or one whose name names no
+dataset,
 skips one that does not apply to the host, and leaves the held copy when it was
 fetched no earlier. An install that fails because a file is in use is tried
 three times; one that fails for another reason is recorded and shown until the

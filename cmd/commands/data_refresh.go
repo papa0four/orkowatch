@@ -61,7 +61,8 @@ the terminal. Two datasets kept from the same file fetch it once, and the
 second is not asked about again. What is fetched is
 checked as any dataset is before it replaces the copy held. A download that
 fails because a server is briefly unable to answer, or that stalls, is tried
-three times; one that fails for another reason once. A dataset that could not
+up to seven times, its waits growing to 32 seconds; one that reaches no server
+three times; and one that fails for another reason once. A dataset that could not
 be refreshed keeps the copy held, and owatch data status shows the failure
 until it is refreshed. A refresh that can make no connection at all, as on a
 host with no network, stops there, fetches nothing after it, and names the way

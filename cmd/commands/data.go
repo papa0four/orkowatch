@@ -98,8 +98,10 @@ with no network. Each account has its own store, at a fixed place under the
 account's home. A run as root or from an elevated terminal uses another, the
 protected store in the system's data directory, which only the system and its
 administrators can change. Only owatch data refresh, and r in the results
-browser of owatch osinfo, owatch software, owatch audit, and owatch all, which
-refreshes through it, open a network connection, and neither runs elevated.
+browser of owatch osinfo, owatch software, owatch audit, and owatch all, and of
+a saved report of owatch osinfo, owatch software, or owatch all in owatch
+browse, which refresh through it, open a network connection, and none runs
+elevated.
 
 The datasets are CISA's Known Exploited Vulnerabilities catalog (kev), FIRST's
 EPSS scores (epss), the CVE Program's list of CVE Records (cve-list), 700 MB,
