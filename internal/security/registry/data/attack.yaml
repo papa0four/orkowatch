@@ -11,7 +11,13 @@
 # the site's current release is ATT&CK v20.1 (13 October 2026). The id, name
 # and tactics of a technique, and the mitigations its page lists, are as the
 # page gives them; the name of each mitigation was cross-checked against the
-# site's mitigations index. A technique with no definition referencing it, a
+# site's mitigations index. T1133, T1134.005, T1195.001, T1222.002, T1548,
+# T1554, T1556 and T1574, with the mitigations only they list, were read on
+# 2026-12-15 from the release's STIX data, enterprise-attack-20.1.json of
+# https://github.com/mitre-attack/attack-stix-data, and every entry here was
+# checked against that data the same day: each name, each tactic, and the
+# mitigations of each technique's mitigates relationships agree with it.
+# A technique with no definition referencing it, a
 # mitigation no technique lists, or a definition naming an id absent here,
 # stops the registry from loading.
 #
@@ -22,28 +28,36 @@
 #
 # T1685 and T1686 are the current techniques for disabling security tools and
 # system firewalls. The D3FEND knowledge base, which MITRE publishes, marks
-# the earlier T1562.001 and T1562.004 as revoked in their favour.
+# the earlier T1562.001 and T1562.004 as revoked in their favor.
 
 version: "v20.1"
 
 mitigations:
+  M1013: "Application Developer Guidance"
   M1015: "Active Directory Configuration"
+  M1016: "Vulnerability Scanning"
   M1017: "User Training"
   M1018: "User Account Management"
+  M1021: "Restrict Web-Based Content"
   M1022: "Restrict File and Directory Permissions"
   M1024: "Restrict Registry Permissions"
+  M1025: "Privileged Process Integrity"
   M1026: "Privileged Account Management"
   M1027: "Password Policies"
   M1028: "Operating System Configuration"
   M1030: "Network Segmentation"
   M1031: "Network Intrusion Prevention"
   M1032: "Multi-factor Authentication"
+  M1033: "Limit Software Installation"
   M1035: "Limit Access to Resource Over Network"
   M1036: "Account Use Policies"
   M1037: "Filter Network Traffic"
   M1038: "Execution Prevention"
+  M1040: "Behavior Prevention on Endpoint"
   M1041: "Encrypt Sensitive Information"
   M1042: "Disable or Remove Feature or Program"
+  M1044: "Restrict Library Loading"
+  M1045: "Code Signing"
   M1047: "Audit"
   M1051: "Update Software"
   M1052: "User Account Control"
@@ -82,6 +96,26 @@ techniques:
     name: "Password Guessing"
     tactics: ["Credential Access"]
     mitigations: ["M1036", "M1032", "M1027", "M1051"]
+  T1133:
+    name: "External Remote Services"
+    tactics: ["Persistence", "Initial Access"]
+    mitigations: ["M1021", "M1030", "M1032", "M1035", "M1042"]
+  T1134.005:
+    name: "SID-History Injection"
+    tactics: ["Stealth", "Privilege Escalation"]
+    mitigations: ["M1015"]
+  T1195.001:
+    name: "Compromise Software Dependencies and Development Tools"
+    tactics: ["Initial Access"]
+    mitigations: ["M1013", "M1016", "M1033", "M1051"]
+  T1222.002:
+    name: "Linux and Mac Permissions"
+    tactics: ["Defense Impairment"]
+    mitigations: ["M1022", "M1026"]
+  T1548:
+    name: "Abuse Elevation Control Mechanism"
+    tactics: ["Privilege Escalation"]
+    mitigations: ["M1018", "M1022", "M1026", "M1028", "M1038", "M1047", "M1051", "M1052"]
   T1548.001:
     name: "Setuid and Setgid"
     tactics: ["Privilege Escalation"]
@@ -102,10 +136,22 @@ techniques:
     name: "Private Keys"
     tactics: ["Credential Access"]
     mitigations: ["M1047", "M1041", "M1027", "M1022"]
+  T1554:
+    name: "Compromise Host Software Binary"
+    tactics: ["Persistence"]
+    mitigations: ["M1045"]
+  T1556:
+    name: "Modify Authentication Process"
+    tactics: ["Defense Impairment", "Persistence", "Credential Access"]
+    mitigations: ["M1018", "M1022", "M1024", "M1025", "M1026", "M1027", "M1028", "M1032", "M1047"]
   T1557:
     name: "Adversary-in-the-Middle"
     tactics: ["Credential Access", "Collection"]
     mitigations: ["M1042", "M1041", "M1037", "M1035", "M1031", "M1030", "M1017"]
+  T1574:
+    name: "Hijack Execution Flow"
+    tactics: ["Stealth", "Execution"]
+    mitigations: ["M1013", "M1018", "M1022", "M1024", "M1038", "M1040", "M1044", "M1047", "M1051", "M1052"]
   T1574.005:
     name: "Executable Installer File Permissions Weakness"
     tactics: ["Stealth", "Execution"]

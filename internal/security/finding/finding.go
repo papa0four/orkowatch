@@ -70,6 +70,13 @@ const (
 	ResultInformational Result = "informational"
 )
 
+// The kinds of thing a control rests on.
+const (
+	RestPackage   RestKind = "package"
+	RestProgram   RestKind = "program"
+	RestComponent RestKind = "component"
+)
+
 type (
 	// Result is the outcome of evaluating a condition, or the aggregate
 	// outcome of a check's conditions.
@@ -99,13 +106,45 @@ type (
 	// why Result is anything other than pass or fail. Finding is the
 	// registry's description of the condition, present when the rule did
 	// not hold or does not apply; Evidence names the subjects that caused
-	// the result.
+	// the result. RestsOn is what the rule's control rests on, stated
+	// whatever the result.
 	Condition struct {
 		Key      string
 		Result   Result
 		Reason   string
 		Finding  *Finding
 		Evidence []Evidence
+		RestsOn  []RestsOn
+	}
+
+	// RestKind is the sort of thing a control rests on.
+	RestKind string
+
+	// RestsOn is one thing a rule's control rests on, so a vulnerability in
+	// it is known to bear on the rule. A package is named as the host's
+	// Manager names it, with the File of it the check judged; a program is
+	// the path of one no package installs; a component is a part of the
+	// system no package of its own provides, as the registry names it, with
+	// the registry's Title for it. A snap is a package whose File a
+	// distribution package inside it installs, which Inside names once a
+	// match has read what does.
+	RestsOn struct {
+		Kind    RestKind `json:"kind" yaml:"kind"`
+		Name    string   `json:"name" yaml:"name"`
+		Title   string   `json:"title,omitempty" yaml:"title,omitempty"`
+		Manager string   `json:"manager,omitempty" yaml:"manager,omitempty"`
+		File    string   `json:"file,omitempty" yaml:"file,omitempty"`
+		Inside  *Inside  `json:"inside,omitempty" yaml:"inside,omitempty"`
+	}
+
+	// Inside is the distribution package inside a snap that installs a file:
+	// its name and version as the snap lists it, and the release it is of,
+	// or why it is not known.
+	Inside struct {
+		Package  string `json:"package,omitempty" yaml:"package,omitempty"`
+		Version  string `json:"version,omitempty" yaml:"version,omitempty"`
+		Release  string `json:"release,omitempty" yaml:"release,omitempty"`
+		NotKnown string `json:"not_known,omitempty" yaml:"not_known,omitempty"`
 	}
 
 	// Finding is the registry's description of a condition.
@@ -116,6 +155,7 @@ type (
 		CWE         CWE
 		Weakness    *Weakness
 		NoWeakness  string
+		NoTechnique string
 		CVSS        *CVSSScore
 		Host        *HostScore
 		Categories  []string
@@ -126,13 +166,25 @@ type (
 	}
 
 	// Weakness is the CWE entry a finding maps to, as MITRE's catalog states
-	// it. Usage is MITRE's own guidance on mapping to the entry.
+	// it. Usage is MITRE's own guidance on mapping to the entry. Lineage is the
+	// path down to it through the parents MITRE marks primary in the Research
+	// Concepts view, broadest first and ending at its parent, so a reader sees
+	// the class a specific weakness belongs to.
 	Weakness struct {
+		ID          CWE                `json:"id" yaml:"id"`
+		Name        string             `json:"name" yaml:"name"`
+		Description string             `json:"description" yaml:"description"`
+		Usage       string             `json:"mapping_usage" yaml:"mapping_usage"`
+		URL         string             `json:"url" yaml:"url"`
+		Lineage     []WeaknessAncestor `json:"lineage,omitempty" yaml:"lineage,omitempty"`
+	}
+
+	// WeaknessAncestor is one entry above a finding's weakness, with MITRE's
+	// abstraction for it, from Pillar to Variant.
+	WeaknessAncestor struct {
 		ID          CWE    `json:"id" yaml:"id"`
 		Name        string `json:"name" yaml:"name"`
-		Description string `json:"description" yaml:"description"`
-		Usage       string `json:"mapping_usage" yaml:"mapping_usage"`
-		URL         string `json:"url" yaml:"url"`
+		Abstraction string `json:"abstraction" yaml:"abstraction"`
 	}
 
 	// CVSSScore is one CVSS score with what it states about itself: the
@@ -159,7 +211,7 @@ type (
 	// rule of its definition is accounted for: Modified holds the metrics the
 	// evidence set, and Unmodified each metric it left at the baseline's
 	// value, with why. CVSS is the CVSS-BE score, nil when no rule set a
-	// metric, because a score is labelled with E only when an Environmental
+	// metric, because a score is labeled with E only when an Environmental
 	// metric was used to compute it; the baseline then stands.
 	HostScore struct {
 		CVSS       *CVSSScore         `json:"cvss,omitempty" yaml:"cvss,omitempty"`
@@ -356,6 +408,21 @@ func EffectiveSeverity(f Finding) string {
 		return f.Host.CVSS.Severity
 	}
 	return f.Severity
+}
+
+// ResultMark returns the report symbol for a result, so every view of one
+// carries the mark the text report uses.
+func ResultMark(result Result) string {
+	switch result {
+	case ResultPass:
+		return SymbolOK
+	case ResultFail:
+		return SymbolWarning
+	case ResultError, ResultUnknown:
+		return SymbolError
+	default:
+		return SymbolInfo
+	}
 }
 
 // SeverityFormat returns the display symbol and fixed-width padded severity label

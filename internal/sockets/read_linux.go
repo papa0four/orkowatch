@@ -13,11 +13,14 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/elevation"
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 const (
@@ -62,12 +65,10 @@ const (
 	// called listen, __SO_ACCEPTCON in include/uapi/linux/net.h.
 	soAcceptConn = 1 << 16
 
-	// The bases the kernel prints these tables in, and the widths of what it
-	// prints: states, flags, types and address words fit 32 bits, ports 16.
-	hexBase     = 16
-	decimalBase = 10
-	fieldBits   = 32
-	portBits    = 16
+	// The widths of what the kernel prints in these tables: states, flags,
+	// types and address words fit 32 bits, ports 16.
+	fieldBits = 32
+	portBits  = 16
 
 	// statusEffectiveUID is the position of the effective uid among the four
 	// on the Uid line of /proc/<pid>/status.
@@ -128,7 +129,7 @@ type (
 // the right to read their descriptors, so a run that is not root states a gap
 // for the sockets it could not attribute.
 func Read(ctx context.Context) (View, error) {
-	r := reader{proc: procRoot, privileged: os.Geteuid() == 0, userName: cachedAccountName()}
+	r := reader{proc: procRoot, privileged: elevation.Elevated(), userName: cachedAccountName()}
 	sockets, err := r.read(ctx)
 	if err != nil {
 		return View{}, err
@@ -209,7 +210,7 @@ func (r reader) parseInet(protocol, line string) (Socket, bool) {
 	if err != nil {
 		return Socket{}, false
 	}
-	state, err := strconv.ParseUint(fields[inetStateField], hexBase, fieldBits)
+	state, err := strconv.ParseUint(fields[inetStateField], radix.Hex, fieldBits)
 	if err != nil {
 		return Socket{}, false
 	}
@@ -242,7 +243,7 @@ func stateName(names map[uint64]string, state uint64) string {
 	if name, ok := names[state]; ok {
 		return name
 	}
-	return strconv.FormatUint(state, decimalBase)
+	return strconv.FormatUint(state, radix.Decimal)
 }
 
 // parseAddress reads the address and port the kernel prints as hex: the
@@ -255,13 +256,13 @@ func parseAddress(field string) (net.IP, uint16, error) {
 	}
 	ip := make(net.IP, len(host)/wordHex*wordBytes)
 	for i := 0; i < len(host); i += wordHex {
-		word, err := strconv.ParseUint(host[i:i+wordHex], hexBase, fieldBits)
+		word, err := strconv.ParseUint(host[i:i+wordHex], radix.Hex, fieldBits)
 		if err != nil {
 			return nil, 0, fmt.Errorf("sockets: malformed address %q: %w", field, err)
 		}
 		binary.NativeEndian.PutUint32(ip[i/wordHex*wordBytes:], uint32(word))
 	}
-	n, err := strconv.ParseUint(port, hexBase, portBits)
+	n, err := strconv.ParseUint(port, radix.Hex, portBits)
 	if err != nil {
 		return nil, 0, fmt.Errorf("sockets: malformed port in %q: %w", field, err)
 	}
@@ -279,15 +280,15 @@ func (r reader) parseUnix(lines []string) []Socket {
 		if len(fields) < unixFields {
 			continue
 		}
-		flags, err := strconv.ParseUint(fields[unixFlagsField], hexBase, fieldBits)
+		flags, err := strconv.ParseUint(fields[unixFlagsField], radix.Hex, fieldBits)
 		if err != nil {
 			continue
 		}
-		typ, err := strconv.ParseUint(fields[unixTypeField], hexBase, fieldBits)
+		typ, err := strconv.ParseUint(fields[unixTypeField], radix.Hex, fieldBits)
 		if err != nil {
 			continue
 		}
-		state, err := strconv.ParseUint(fields[unixStateField], hexBase, fieldBits)
+		state, err := strconv.ParseUint(fields[unixStateField], radix.Hex, fieldBits)
 		if err != nil {
 			continue
 		}
@@ -313,7 +314,7 @@ func (r reader) parsePacket(lines []string) []Socket {
 		if len(fields) < packetFields {
 			continue
 		}
-		typ, err := strconv.ParseUint(fields[packetTypeField], decimalBase, fieldBits)
+		typ, err := strconv.ParseUint(fields[packetTypeField], radix.Decimal, fieldBits)
 		if err != nil {
 			continue
 		}
@@ -492,8 +493,10 @@ func cachedAccountName() func(uid string) string {
 			return name
 		}
 		name := uid
-		if u, err := user.LookupId(uid); err == nil {
-			name = u.Username
+		if id, ok := account.ParseID(uid); ok {
+			if a, err := account.ByID(context.Background(), id); err == nil {
+				name = a.Name
+			}
 		}
 		names[uid] = name
 		return name

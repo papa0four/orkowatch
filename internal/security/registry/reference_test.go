@@ -33,7 +33,9 @@ func allDefinitions() map[string]FindingDefinition {
 	return out
 }
 
-// No reference a report can carry is one that was not verified.
+// No reference a report can carry is one that was not verified. No CIS
+// Benchmark recommendation has been, so the CIS references shown are CIS
+// Controls safeguards alone.
 func TestUnverifiedReferencesAreWithheld(t *testing.T) {
 	var withheld, shown int
 	for label, d := range allDefinitions() {
@@ -48,8 +50,8 @@ func TestUnverifiedReferencesAreWithheld(t *testing.T) {
 			}
 		}
 		for _, ref := range d.ToReferences() {
-			if ref.Type == RefTypeCIS {
-				t.Errorf("%s: a CIS reference is reported while none is verified: %s", label, ref.Title)
+			if ref.Type == RefTypeCIS && !strings.HasPrefix(ref.Title, cisControls+" ") {
+				t.Errorf("%s: a CIS Benchmark reference is reported while none is verified: %s", label, ref.Title)
 			}
 		}
 	}
@@ -186,8 +188,28 @@ func TestReferenceSpecRules(t *testing.T) {
 	}
 }
 
+// A finding's citations come as the weakness, the controls, the benchmarks,
+// then the documents, whatever order the data lists them in, and two of one
+// type keep the data's order.
+func TestReferencesAreOrderedByType(t *testing.T) {
+	page := func(title string) ReferenceSpec {
+		return ReferenceSpec{Source: RefTypeURL, Title: title, URL: "https://example.com/" + title, Version: "v", Verified: "2026-11-15"}
+	}
+	cis := ReferenceSpec{Source: RefTypeCIS, Benchmark: "A benchmark", Version: "v1.0.0", ID: "1.1", Verified: "2026-11-15"}
+	d := FindingDefinition{CWE: finding.CWE("CWE-284"), References: []ReferenceSpec{page("first"), cis, page("second"), {Source: RefTypeNIST, ID: "AC-6"}}}
+	var got []string
+	for _, ref := range d.ToReferences() {
+		got = append(got, ref.Type+" "+ref.Title)
+	}
+	want := []string{"CWE CWE-284 " + weaknesses["CWE-284"].name, "NIST NIST SP 800-53 Rev 5.2.0 AC-6 (Least Privilege)", "CIS A benchmark v1.0.0 1.1", "URL first", "URL second"}
+	if !slices.Equal(got, want) {
+		t.Errorf("references\n%q\nwant\n%q", got, want)
+	}
+}
+
 // A technique attached by the NIST to ATT&CK mapping pass reaches the finding a
-// checker builds for the host it ran on.
+// checker builds for the host it ran on, each technique the bundled data
+// holds for those definitions among them.
 func TestMappedTechniquesReachFindings(t *testing.T) {
 	linux := func(family Distro) OSContext {
 		return OSContext{Platform: PlatformLinux, Families: []Distro{family}}
@@ -208,6 +230,14 @@ func TestMappedTechniquesReachFindings(t *testing.T) {
 		{linux(DistroDebian), "users.ldap_cert_unchecked", "T1557"},
 		{linux(DistroRHEL), "users.sssd_ldap_cert_unchecked", "T1557"},
 		{linux(DistroDebian), "users.nslcd_password_readable", "T1552.001"},
+		{linux(DistroRHEL), "firewall.firewalld_default_zone_public", "T1133"},
+		{OSContext{Platform: PlatformWindows}, "permissions.unresolved_sid_grant", "T1134.005"},
+		{linux(DistroArch), "users.aur_helper_installed", "T1195.001"},
+		{linux(DistroDebian), "permissions.critical_path_not_root_owned", "T1222.002"},
+		{OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}, "users.su_unrestricted", "T1548"},
+		{linux(DistroArch), "permissions.pacman_cache_world_writable", "T1554"},
+		{linux(DistroDebian), "users.sssd_config_writable", "T1556"},
+		{linux(DistroDebian), "permissions.world_writable_file", "T1574"},
 	}
 	for _, c := range cases {
 		d, ok := Lookup(c.host, c.key)
@@ -226,24 +256,41 @@ func TestMappedTechniquesReachFindings(t *testing.T) {
 }
 
 var (
-	nistBasis = regexp.MustCompile(`^NIST ([A-Z]{2}-\d+(?:\(\d+\))?) maps to `)
+	nistBasis = regexp.MustCompile(`^NIST ([A-Z]{2}-\d+)(\(\d+\))? (?:maps to |enhances ([A-Z]{2}-\d+), which maps to )`)
+	cisBasis  = regexp.MustCompile(`^CIS Safeguard (\d+\.\d+) maps to `)
 	cweBasis  = regexp.MustCompile(`^(CWE-\d+) relates to CAPEC-`)
 )
 
+// cisControls is the name a reference gives CIS Controls, whose safeguards a
+// basis may rest on; a CIS Benchmark's recommendations are not safeguards.
+const cisControls = "CIS Controls"
+
 // checkBasis reports what is wrong with one line of a link's basis: it must name
-// a NIST control the definition cites, or the weakness its cwe field names.
+// a NIST control or a CIS Controls safeguard the definition cites, or the
+// weakness its cwe field names.
+// The mapping holds controls and no enhancement, so a basis that names an
+// enhancement says which control it enhances, and that control is the one
+// that maps.
 func checkBasis(d FindingDefinition, cited map[string]bool, basis string) string {
 	switch {
 	case nistBasis.MatchString(basis):
-		if id := nistBasis.FindStringSubmatch(basis)[1]; !cited[id] {
+		named := nistBasis.FindStringSubmatch(basis)
+		if id := named[1] + named[2]; !cited[id] {
 			return "rests on NIST " + id + ", which the definition does not cite"
+		}
+		if (named[2] == "") != (named[3] == "") || (named[3] != "" && named[3] != named[1]) {
+			return "names an enhancement and the control it enhances that are not one control's: " + basis
+		}
+	case cisBasis.MatchString(basis):
+		if id := cisBasis.FindStringSubmatch(basis)[1]; !cited[cisControls+" "+id] {
+			return "rests on CIS Safeguard " + id + ", which the definition does not cite"
 		}
 	case cweBasis.MatchString(basis):
 		if id := cweBasis.FindStringSubmatch(basis)[1]; id != string(d.CWE) {
 			return "rests on " + id + ", but the definition's weakness is " + string(d.CWE)
 		}
 	default:
-		return "names neither a cited NIST control nor the weakness: " + basis
+		return "names no cited NIST control or CIS safeguard, nor the weakness: " + basis
 	}
 	return ""
 }
@@ -254,8 +301,11 @@ func TestAttackLinksStateTheirBasis(t *testing.T) {
 	for label, d := range allDefinitions() {
 		cited := map[string]bool{}
 		for _, spec := range d.References {
-			if spec.Source == RefTypeNIST {
+			switch {
+			case spec.Source == RefTypeNIST:
 				cited[spec.ID] = true
+			case spec.Source == RefTypeCIS && spec.Benchmark == cisControls:
+				cited[cisControls+" "+spec.ID] = true
 			}
 		}
 		for _, link := range d.AttackTechniques {
@@ -268,6 +318,32 @@ func TestAttackLinksStateTheirBasis(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A basis that names a CIS safeguard rests on one the definition cites under
+// CIS Controls, and the safeguard is shown among the finding's references.
+func TestSafeguardBasisRestsOnACitedSafeguard(t *testing.T) {
+	const basis = "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+	if problem := checkBasis(FindingDefinition{}, map[string]bool{cisControls + " 4.4": true}, basis); problem != "" {
+		t.Errorf("a cited safeguard: %s", problem)
+	}
+	if problem := checkBasis(FindingDefinition{}, map[string]bool{cisControls + " 4.5": true, "4.4": true}, basis); !strings.Contains(problem, "does not cite") {
+		t.Errorf("a safeguard that is not cited: %q", problem)
+	}
+	d, ok := Lookup(OSContext{Platform: PlatformWindows}, "firewall.profile_inactive")
+	if !ok {
+		t.Fatal("no definition")
+	}
+	var titles []string
+	for _, ref := range d.ToReferences() {
+		titles = append(titles, ref.Title)
+	}
+	if !slices.Contains(titles, "CIS Controls v8.1 4.4") {
+		t.Errorf("references of an inactive firewall profile: %v", titles)
+	}
+	if techs := d.Finding().Techniques; len(techs) != 1 || !slices.Contains(techs[0].Basis, basis) {
+		t.Errorf("techniques of an inactive firewall profile: %+v", techs)
 	}
 }
 

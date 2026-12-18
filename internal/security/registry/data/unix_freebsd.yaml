@@ -24,6 +24,7 @@ users.empty_password_hash:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   cwe: "CWE-258"
@@ -63,6 +64,7 @@ users.no_password_login_shell:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   cwe: "CWE-1390"
@@ -97,9 +99,14 @@ users.uid_zero_non_root:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   cwe: "CWE-266"
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     An account other than root has UID 0. UID 0 confers full superuser
     privileges whatever the account is named. FreeBSD ships toor as a
@@ -124,6 +131,8 @@ users.regular_user_admin_privileges:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, grant, group]
   cwe: "CWE-266"
@@ -131,6 +140,7 @@ users.regular_user_admin_privileges:
     - id: "T1548.003"
       basis:
         - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 5.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     sudo, asked as root, answers that a non-system account may run a shell
     as root on this host, on the account's own password or on none. The
@@ -155,12 +165,19 @@ users.regular_user_admin_privileges:
   references:
     - source: NIST
       id: "AC-6"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "5.4"
+      verified: "2026-12-15"
 
 users.sudo_nopasswd:
   title: "Sudoers entry permits privilege escalation without password"
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, grant]
   cwe: "CWE-306"
@@ -195,9 +212,15 @@ users.su_group_member:
   severity: "HIGH"
   cvss_score: 7.3
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, group]
   cwe: "CWE-266"
+  attack_techniques:
+    - id: "T1548"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     A non-system account belongs to the group the su service requires of an
     account that asks for root, by being listed in it or by holding it as
@@ -226,9 +249,16 @@ users.su_unrestricted:
   severity: "HIGH"
   cvss_score: 7.3
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: []
   no_weakness: "No CWE entry describes a su service that asks no group of its applicant; CWE-284, the nearest class, is discouraged by MITRE."
+  attack_techniques:
+    - id: "T1548"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     The auth chain of /etc/pam.d/su has no pam_group rule, so the su service
     requires no group of an account that asks for root. pam_group(8): "The
@@ -255,9 +285,14 @@ users.login_shell_present:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   no_weakness: "CWE-272 concerns dropping an elevated privilege after an operation such as chroot(), which an account with a login shell is not."
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST AC-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     A regular account has an interactive login shell. For the accounts of
     people who use the host this is expected. For an account that needs no
@@ -279,9 +314,14 @@ users.system_account_login_shell:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   no_weakness: "CWE-272 concerns dropping an elevated privilege after an operation such as chroot(), which an account with a login shell is not."
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST AC-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     An account outside the range pw(8) assigns to regular accounts has a
     shell that starts a session. FreeBSD ships its system accounts with
@@ -302,9 +342,14 @@ users.nologin_account_password_set:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
     account: [uid, shell]
   no_weakness: "No CWE entry describes an account kept from a session by its shell alone while its password stays usable."
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST AC-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     An account whose shell is nologin has a password field in
     /etc/master.passwd that a password can match, or an empty one. The
@@ -336,9 +381,15 @@ ssh.config_not_found:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: []
   no_weakness: "CWE-16 is an obsolete grouping that MITRE prohibits for mapping, and no entry describes a missing configuration file."
+  attack_techniques:
+    - id: "T1021.004"
+      basis:
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     /etc/ssh/sshd_config is not present. sshd_config(5): "sshd(8) reads
     configuration data from /etc/ssh/sshd_config (or the file specified with
@@ -363,6 +414,8 @@ ssh.root_login_permitted:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -405,6 +458,8 @@ ssh.password_auth_enabled:
   severity: "HIGH"
   cvss_score: 8.7
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -421,11 +476,11 @@ ssh.password_auth_enabled:
   attack_techniques:
     - id: "T1021.004"
       basis:
-        - "NIST IA-5(1) maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-555, which CAPEC 3.9 maps to its parent technique T1021"
     - id: "T1110.001"
       basis:
-        - "NIST IA-5(1) maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-49, which CAPEC 3.9 maps to this technique"
   description: >
     The SSH server accepts a password, by one of two ways. PasswordAuthentication
@@ -458,6 +513,8 @@ ssh.empty_passwords_permitted:
   severity: "CRITICAL"
   cvss_score: 9.2
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     sshd-directive: [value, state, match]
     listening: [listening, addresses]
@@ -474,7 +531,7 @@ ssh.empty_passwords_permitted:
   attack_techniques:
     - id: "T1021.004"
       basis:
-        - "NIST IA-5(1) maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-521 relates to CAPEC-555, which CAPEC 3.9 maps to its parent technique T1021"
   description: >
     PermitEmptyPasswords is yes. sshd_config(5): "When password
@@ -510,9 +567,17 @@ permissions.critical_path_not_root_owned:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [description, uid, expected]
   cwe: "CWE-282"
+  attack_techniques:
+    - id: "T1222.002"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1556"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     A path the system relies on for accounts, privilege or service
     configuration is owned by an account other than root. FreeBSD installs
@@ -539,9 +604,18 @@ permissions.path_exceeds_expected_mode:
   severity: "MEDIUM"
   cvss_score: 6.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [description, mode, expected]
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1003.008"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1548.003"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CWE-732 relates to CAPEC-122, which CAPEC 3.9 maps to its parent technique T1548"
   description: >
     A critical path sets a mode bit that the mode FreeBSD installs it with
     does not. The password hashes are in /etc/master.passwd and
@@ -570,6 +644,7 @@ permissions.world_writable_file:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   environment:
@@ -582,6 +657,10 @@ permissions.world_writable_file:
           guide: mpr-restricting-access-to-administrative-users
           because: "no principal other than root can traverse the directories leading to the file, so only root can reach it to write it"
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1574"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     A regular file grants write to other, the bit chmod(2) defines as
     "S_IWOTH 0000002 /* W for other */", so every local account can change
@@ -605,6 +684,8 @@ permissions.suid_sgid_binary:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   environment:
@@ -652,15 +733,20 @@ permissions.unowned_file:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
     file: [mode, uid, gid, unresolved, reach, location]
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1574"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
     An entry's owner or group is a number no account or group has, which
     find(1) describes as "the file belongs to an unknown user" or "an
     unknown group". On FreeBSD 15.1 a file an account owned outside its
     home directory keeps the account's numbers after pw userdel, and
-    neither resolves afterwards: pw(8) removes only "the user's home
+    neither resolves afterward: pw(8) removes only "the user's home
     directory and all of its contents", and with -r alone.
   impact: >
     The next account or group created with the same number owns the entry.
@@ -685,6 +771,9 @@ firewall.no_active_manager:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [pf, ipfw, ipfilter]
   records:
     listening: [listening, addresses]
   environment:
@@ -701,6 +790,7 @@ firewall.no_active_manager:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     None of pf, ipfw and ipfilter is filtering. FreeBSD ships all three,
     loads none, and sets pf_enable, firewall_enable and ipfilter_enable to
@@ -736,3 +826,8 @@ firewall.no_active_manager:
       id: "SC-7"
     - source: NIST
       id: "CM-6"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"

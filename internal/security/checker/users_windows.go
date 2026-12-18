@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/papa0four/orkowatch/internal/duration"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -23,6 +24,11 @@ const (
 	ruleLockoutDisabled  registry.FindingKey = "users.lockout_threshold_disabled"
 	ruleUACDisabled      registry.FindingKey = "users.uac_disabled"
 )
+
+// accountComponents are the registry's names for what holds the local
+// accounts and enforces sign-in on every Windows host, which each account
+// and policy rule rests on.
+var accountComponents = []string{"windows-sam", "windows-lsa", "winlogon"}
 
 // WindowsUserChecker implements UserChecker for Windows systems.
 type WindowsUserChecker struct {
@@ -42,8 +48,13 @@ func NewUserChecker(osCtx registry.OSContext) *WindowsUserChecker {
 // group membership and policy are read through the Network Management API
 // rather than parsed from command output, so nothing here depends on the
 // display language or on a tool's formatting.
-func (u *WindowsUserChecker) Check(_ context.Context) finding.AuditResult {
+func (u *WindowsUserChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(u.checkIdentity)
+	for _, rule := range []registry.FindingKey{ruleAdminActive, ruleBlankPermitted, ruleMicrosoftAccount, ruleMinLengthZero, ruleLockoutDisabled} {
+		for _, component := range accountComponents {
+			r.restsOnComponent(rule, component)
+		}
+	}
 
 	accounts, err := localAccounts()
 	if err != nil {
@@ -56,7 +67,7 @@ func (u *WindowsUserChecker) Check(_ context.Context) finding.AuditResult {
 	checkPasswordPolicy(r)
 	checkUAC(r)
 
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // analyzeAccounts judges every enabled account, then concludes the rules no
@@ -153,12 +164,11 @@ func checkPasswordPolicy(r *report) {
 // policyAge renders a policy duration, naming the case where no limit is set.
 // Password ages are whole days, and are shown as such.
 func policyAge(d time.Duration) string {
-	const day = 24 * time.Hour
 	switch {
 	case d == 0:
 		return "not set"
-	case d%day == 0:
-		return fmt.Sprintf("%d days", d/day)
+	case d%duration.Day == 0:
+		return fmt.Sprintf("%d days", d/duration.Day)
 	default:
 		return d.String()
 	}

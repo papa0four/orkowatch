@@ -9,6 +9,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/radix"
 )
 
 // Where the kernel lists the mounts of this process's namespace and the
@@ -28,7 +31,6 @@ const (
 	mountInfoEnd      = "-"
 
 	octalEscape = 3
-	octalBase   = 8
 	byteBits    = 8
 	deviceBits  = 32
 )
@@ -179,8 +181,8 @@ func parseMountInfoLine(text string, backed map[string]bool) (mountInfoLine, err
 		return malformed("no parent identifier")
 	}
 	major, minor, ok := strings.Cut(fields[mountInfoDevice], ":")
-	high, errHigh := strconv.ParseUint(major, decimalBase, deviceBits)
-	low, errLow := strconv.ParseUint(minor, decimalBase, deviceBits)
+	high, errHigh := strconv.ParseUint(major, radix.Decimal, deviceBits)
+	low, errLow := strconv.ParseUint(minor, radix.Decimal, deviceBits)
 	if !ok || errHigh != nil || errLow != nil {
 		return malformed("no device")
 	}
@@ -208,7 +210,7 @@ func unescapeMountInfo(field string) string {
 	var path strings.Builder
 	for i := 0; i < len(field); i++ {
 		if field[i] == '\\' && i+octalEscape < len(field) {
-			if code, err := strconv.ParseUint(field[i+1:i+1+octalEscape], octalBase, byteBits); err == nil {
+			if code, err := strconv.ParseUint(field[i+1:i+1+octalEscape], radix.Octal, byteBits); err == nil {
 				path.WriteByte(byte(code))
 				i += octalEscape
 				continue
@@ -243,7 +245,7 @@ func coveredMount(line mountInfoLine, lines []mountInfoLine, depth int) bool {
 	for _, other := range lines {
 		switch {
 		case other.id == line.id:
-		case other.parent == line.parent && other.point != line.point && pathWithin(line.point, other.point):
+		case other.parent == line.parent && other.point != line.point && fspath.Within(line.point, other.point):
 			return true
 		case other.id == line.parent && other.id != other.parent:
 			if coveredMount(other, lines, depth-1) {

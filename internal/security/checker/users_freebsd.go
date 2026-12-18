@@ -9,6 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 const (
@@ -31,6 +34,10 @@ const (
 // privilegeRules are the rules on administrative access the FreeBSD reader
 // judges: what sudo answers, and what su requires.
 var privilegeRules = slices.Concat(sudoRules, suRules())
+
+// privilegePrograms are the programs that enforce those rules, which each
+// rests on.
+var privilegePrograms = map[string][]registry.FindingKey{"sudo": sudoRules, "su": suRules()}
 
 // platformRules are the rules of platformRuleSet FreeBSD defines. root's
 // password is what su asks for, so no rule asks for it to be locked. root and
@@ -67,7 +74,7 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 		return os.ReadFile(filepath.Join(pamPolicyDir, service)) // #nosec G304 -- service is a name readSUGate has refused path separators in
 	}
 	lookup := func(ctx context.Context, group string) ([]byte, error) {
-		return lookupGroup(ctx, getentProgram, group)
+		return lookupGroup(ctx, account.GetentProgram, group)
 	}
 	host.applySUGate(ctx, suPolicyFile, readSUGate(policy), lookup)
 	return host, nil

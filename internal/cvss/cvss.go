@@ -1,11 +1,11 @@
 // internal/cvss/cvss.go
 
-// Package cvss computes a CVSS v3.1 base score from a vector string and maps
+// Package cvss computes a CVSS v3.1 or v3.0 base score from a vector string and maps
 // a score to its qualitative severity band, following the equations in the
 // FIRST CVSS v3.1 specification. The registry's baselines are CVSS v4.0 and are
 // scored by internal/cvss/v4; this package remains for the v3.x scores NVD
-// publishes for a CVE, which the NVD enrichment adapter is to cross-check
-// against their vectors, and for the severity bands both versions share.
+// publishes for a CVE, which the matching of software to NVD's CVEs is to
+// check against their vectors, and for the severity bands both versions share.
 //
 // Only the base metrics are supported. A vector that carries temporal or
 // environmental metrics is refused rather than scored as though it did not.
@@ -22,7 +22,8 @@ import (
 // The constants of the base score equations, as the specification defines
 // them in section 7.1.
 const (
-	version = "CVSS:3.1"
+	version    = "CVSS:3.1"
+	versionOld = "CVSS:3.0"
 
 	unchangedImpactScale = 6.42
 	changedImpactScale   = 7.52
@@ -32,29 +33,37 @@ const (
 	changedPenaltyPower  = 15
 	exploitabilityScale  = 8.22
 	changedScopeFactor   = 1.08
-	maxScore             = 10.0
 
 	// roundScale and roundStep are the integer arithmetic of the
 	// specification's Roundup function, which avoids the floating point
-	// error that rounding a decimal up directly would introduce. tenths turns
-	// the result back into a score with one decimal.
+	// error that rounding a decimal up directly would introduce.
 	roundScale = 100000
 	roundStep  = 10000
-	tenths     = 10.0
+
+	scopeChanged = 'C'
+)
+
+// The bounds, precision, and severity bands of a score, which CVSS v3.1 and
+// v4.0 share.
+const (
+	// MaxScore is the highest score a vector can have.
+	MaxScore = 10.0
+
+	// Tenths scales a score to its one decimal place and back.
+	Tenths = 10.0
 
 	// The score at which each severity band starts, from the specification's
 	// qualitative severity rating scale.
 	mediumFloor   = 4.0
 	highFloor     = 7.0
 	criticalFloor = 9.0
-
-	scopeChanged = 'C'
 )
 
 type (
-	// Vector is a parsed CVSS v3.1 base vector, each metric held as the
-	// letter it is written with.
+	// Vector is a parsed CVSS v3.1 or v3.0 base vector, each metric held as
+	// the letter it is written with, and the version it states.
 	Vector struct {
+		version                                                                                            string
 		attackVector, complexity, privileges, interaction, scope, confidentiality, integrity, availability byte
 	}
 
@@ -93,15 +102,24 @@ var (
 )
 
 // Parse reads a CVSS v3.1 base vector such as
-// "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N". It refuses a vector of
-// another version, one that omits or repeats a metric, one with a value the
-// metric does not allow, and one carrying a metric outside the base set.
+// "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N", or a v3.0 one, which has
+// the same metrics and values. It refuses a vector of another version, one
+// that omits or repeats a metric, one with a value the metric does not
+// allow, and one carrying a metric outside the base set.
+//
+// A v3.0 vector is scored with the v3.1 base equations. FIRST's v3.1 user
+// guide says v3.1 was made "without introducing new metrics or metric
+// values, and without making major changes to existing formulas", that its
+// restructuring of the formulas is "purely clarifications and do not alter
+// the scoring", and that the rounding function "is now defined more
+// precisely"; the scores it names as changed are Temporal and Environmental.
 func Parse(vector string) (Vector, error) {
 	var v Vector
 	parts := strings.Split(vector, "/")
-	if parts[0] != version {
-		return v, fmt.Errorf("%q does not begin with %s", vector, version)
+	if parts[0] != version && parts[0] != versionOld {
+		return v, fmt.Errorf("%q does not begin with %s or %s", vector, version, versionOld)
 	}
+	v.version = strings.TrimPrefix(parts[0], "CVSS:")
 
 	seen := make(map[string]bool, len(metrics))
 	for _, part := range parts[1:] {
@@ -129,6 +147,9 @@ func Parse(vector string) (Vector, error) {
 	}
 	return v, nil
 }
+
+// Version is the version the vector states, 3.1 or 3.0.
+func (v Vector) Version() string { return v.version }
 
 func lookup(key string) (metric, bool) {
 	for _, m := range metrics {
@@ -167,7 +188,7 @@ func (v Vector) BaseScore() float64 {
 	if changed {
 		total *= changedScopeFactor
 	}
-	return roundUp(math.Min(total, maxScore))
+	return roundUp(math.Min(total, MaxScore))
 }
 
 // roundUp is the specification's Roundup: the smallest number with one decimal
@@ -177,7 +198,7 @@ func roundUp(x float64) float64 {
 	if n%roundStep == 0 {
 		return float64(n) / roundScale
 	}
-	return float64(n/roundStep+1) / tenths
+	return float64(n/roundStep+1) / Tenths
 }
 
 // Band returns the severity a score falls in: NONE for 0.0, LOW below 4.0,

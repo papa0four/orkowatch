@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/audit"
@@ -17,19 +18,23 @@ import (
 	"github.com/papa0four/orkowatch/internal/sockets"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/tui"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
 // BrowserSource is what a finished run holds for the browser to show. Audit,
-// System, Software and Sockets are the projections a saved report carries, so a live
-// run and a saved file are shown from the same data. Modules says how each
-// module of an all run ended, which is what a tab with no data explains
-// itself with; the audit command has none.
+// System, Software, Vulns, Sockets, and Datasets are the projections a saved
+// report carries, so a live run and a saved file are shown from the same data.
+// Modules says how each module of an all run ended, which is what a tab with
+// no data explains itself with; the audit command has none.
 type BrowserSource struct {
 	Title    string
 	Audit    *audit.View
 	System   *osfingerprint.SystemView
 	Software *softwarelist.SoftwareView
+	Vulns    *vulnmatch.View
 	Sockets  *sockets.View
+	Datasets *dataset.View
+	Operator *dataset.Operator
 	Modules  []ModuleNote
 	Text     string
 }
@@ -39,7 +44,7 @@ type BrowserSource struct {
 // report both build their source here, so the two cannot differ in what they
 // take from the projection.
 func AuditSource(title string, view audit.View, text string) BrowserSource {
-	return BrowserSource{Title: title, Audit: &view, System: view.SystemInfo, Text: text}
+	return BrowserSource{Title: title, Audit: &view, System: view.SystemInfo, Operator: view.Operator, Text: text}
 }
 
 // ModuleNote is how one module of an all run ended.
@@ -66,42 +71,61 @@ func BrowserReport(src BrowserSource) tui.Report {
 	if view := src.Audit; view != nil {
 		report.When = safeLines(view.Timestamp)
 		report.Summary = summaryLines(view)
-		for _, check := range view.Results {
-			if len(check.Conditions) == 0 {
-				report.Items = append(report.Items, checkItem(check))
-			}
-			for _, condition := range check.Conditions {
-				report.Items = append(report.Items, browserItem(condition))
-			}
-		}
-	} else {
-		report.FindingsNote = notRun(src.Modules, selection.NameAudit)
 	}
+	report.Tabs = sourceTabs(src)
+	return report
+}
 
+// sourceTabs are the tabs, in the order they are offered: the findings
+// first, with why there are none when the audit did not run, and not at all
+// for an audit that evaluated nothing. A rule's vulnerabilities lead to
+// their records where the report holds a match, the host's own or that of
+// the packages inside its snaps.
+func sourceTabs(src BrowserSource) []tui.Tab {
+	var tabs []tui.Tab
+	if src.Audit == nil {
+		tabs = append(tabs, tui.Tab{ID: tui.TabFindings, Name: findingsName, Note: notRun(src.Modules, selection.NameAudit)})
+	} else if tab, ok := findingsTab(src.Audit, src.Vulns != nil && (src.Vulns.NotDone == "" || len(src.Vulns.Carried) > 0)); ok {
+		tabs = append(tabs, tab)
+	}
 	if src.System != nil {
-		report.Tabs = append(report.Tabs, systemTab(*src.System))
+		tabs = append(tabs, systemTab(*src.System, src.Vulns))
 	} else {
-		report.Tabs = append(report.Tabs, tui.Tab{ID: tui.TabSystem, Name: "System", Note: notRun(src.Modules, selection.NameOS)})
+		tabs = append(tabs, tui.Tab{ID: tui.TabSystem, Name: "System", Note: notRun(src.Modules, selection.NameOS)})
 	}
 
 	if src.Software != nil {
-		report.Tabs = append(report.Tabs, softwareTab(*src.Software))
+		tabs = append(tabs, softwareTab(*src.Software, src.Vulns))
 	} else {
-		report.Tabs = append(report.Tabs, tui.Tab{ID: tui.TabSoftware, Name: "Software", Note: notRun(src.Modules, selection.NameSoftware)})
+		tabs = append(tabs, tui.Tab{ID: tui.TabSoftware, Name: "Software", Note: notRun(src.Modules, selection.NameSoftware)})
+	}
+
+	// The vulnerabilities are offered by a report whose system or software
+	// was matched, which says why when no match was made.
+	if src.Vulns != nil {
+		tabs = append(tabs, vulnerabilitiesTab(*src.Vulns))
 	}
 
 	if src.Sockets != nil {
-		report.Tabs = append(report.Tabs, socketsTab(*src.Sockets))
+		tabs = append(tabs, socketsTab(*src.Sockets))
 	} else {
-		report.Tabs = append(report.Tabs, tui.Tab{ID: tui.TabSockets, Name: "Sockets", Note: notRun(src.Modules, selection.NameListeners)})
+		tabs = append(tabs, tui.Tab{ID: tui.TabSockets, Name: "Sockets", Note: notRun(src.Modules, selection.NameListeners)})
+	}
+
+	// Only owatch data status reports the datasets, and only an elevated run
+	// that did something with the operator's has that to say, so their tab
+	// is offered only by a report that holds one or the other and every
+	// other report opens as it did.
+	if src.Datasets != nil || src.Operator != nil {
+		tabs = append(tabs, datasetsTab(src.Datasets, src.Operator))
 	}
 
 	if src.Audit != nil {
 		if tab, ok := attackTab(src.Audit); ok {
-			report.Tabs = append(report.Tabs, tab)
+			tabs = append(tabs, tab)
 		}
 	}
-	return report
+	return tabs
 }
 
 // attackTab groups the run's findings by the ATT&CK technique each makes
@@ -146,7 +170,7 @@ func attackTab(view *audit.View) (tui.Tab, bool) {
 		tactics := strings.Join(g.technique.Tactics, ", ")
 		records = append(records, tui.Record{
 			Title:    safeLines(id + "  " + g.technique.Name),
-			Subtitle: safeLines(tactics),
+			Subtitle: tui.Plain(safeLines(tactics)),
 			Fields: []tui.SummaryLine{
 				{Label: "tactics", Value: safeLines(tactics)},
 				{Label: "page", Value: safeLines(g.technique.URL)},
@@ -169,6 +193,7 @@ func landingTab(modules []ModuleNote) string {
 		selection.NameOS:        tui.TabSystem,
 		selection.NameSoftware:  tui.TabSoftware,
 		selection.NameListeners: tui.TabSockets,
+		selection.NameDatasets:  tui.TabDatasets,
 	}
 	first := tui.TabFindings
 	for _, m := range modules {
@@ -235,8 +260,24 @@ func moduleNote(modules []ModuleNote, name string) (string, bool) {
 	return "", false
 }
 
-// systemTab is the host's fingerprint as one record, shown whole.
-func systemTab(system osfingerprint.SystemView) tui.Tab {
+// valuesOf is the values of lines, one a line, as one field of the System
+// tab states what the text states on a line each.
+func valuesOf(lines []osfingerprint.Line) string {
+	values := make([]string, len(lines))
+	for i, l := range lines {
+		values[i] = l.Value
+	}
+	return strings.Join(values, "\n")
+}
+
+// basePackagesField is the System tab's field of the packages FreeBSD's base
+// system is installed as, which lists each after their count.
+const basePackagesField = "base system packages"
+
+// systemTab is the host's fingerprint as one record, shown whole, with what
+// the match vulns found in each unit of the system, each vulnerability a
+// reference to its record of the Vulnerabilities tab.
+func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 	fields := []tui.SummaryLine{{Label: "os", Value: safeLines(system.OS)}}
 	add := func(label, value string) {
 		if value != "" {
@@ -247,7 +288,14 @@ func systemTab(system osfingerprint.SystemView) tui.Tab {
 	add("platform", system.Platform)
 	add("version", system.PlatformVersion)
 	add("kernel", system.KernelVersion)
+	add("kernel package", system.KernelPackage())
+	if system.Kernels != nil && system.Kernels.NotRead == "" {
+		kernels := system.KernelsNotRunning()
+		add("kernels installed, not running", strings.Join(append([]string{strconv.Itoa(len(kernels))}, kernels...), "\n"))
+	}
+	add("kernel awaiting a restart", system.KernelAwaitingRestart())
 	add("architecture", system.Architecture)
+	add("target", system.Target)
 	extra := make([]string, 0, len(system.AdditionalInfo))
 	for name := range system.AdditionalInfo {
 		extra = append(extra, name)
@@ -256,11 +304,100 @@ func systemTab(system osfingerprint.SystemView) tui.Tab {
 	for _, name := range extra {
 		add(name, system.AdditionalInfo[name])
 	}
+	for _, l := range system.FreeBSD.Lines("userland", "kernel running", "kernel installed", basePackagesField, "freebsd base system") {
+		if l.Label == basePackagesField && system.FreeBSD.PackagesNotRead == "" {
+			l.Value = strings.Join(append([]string{l.Value}, system.FreeBSD.PackageLines()...), "\n")
+		}
+		add(l.Label, l.Value)
+	}
+	for _, l := range system.Container.Lines("container") {
+		add(l.Label, l.Value)
+	}
+	for _, l := range system.KernelBuild.Lines("kernel build") {
+		add(l.Label, l.Value)
+	}
+	for _, l := range system.WSL.Lines("wsl", "wsl package") {
+		add(l.Label, l.Value)
+	}
+	add("package repositories", valuesOf(system.Repositories.Lines("package repository", "package repositories")))
+	add("snap packages of", valuesOf(system.Snaps.Lines("snap packages of")))
+	for _, l := range system.ESU.Lines("extended security updates") {
+		add(l.Label, l.Value)
+	}
+	for _, l := range system.Support.Lines("release", "release support", "vendor's lifecycle page") {
+		add(l.Label, l.Value)
+	}
 	return tui.Tab{ID: tui.TabSystem, Name: "System", Records: []tui.Record{{
-		Title:    safeLines(system.Hostname),
-		Subtitle: safeLines(system.OS + " " + system.PlatformVersion),
-		Fields:   fields,
+		Title:      safeLines(system.Hostname),
+		Subtitle:   tui.Plain(safeLines(system.OS + " " + system.PlatformVersion)),
+		Fields:     fields,
+		References: systemReferences(vulns),
 	}}}
+}
+
+// systemReferences are the vulnerabilities vulns found in the host's
+// system, a group for each unit it found any in, and none when no match was
+// made or it found none there.
+func systemReferences(vulns *vulnmatch.View) []tui.ReferenceGroup {
+	if vulns == nil {
+		return nil
+	}
+	var groups []tui.ReferenceGroup
+	for _, unit := range vulns.Packages {
+		if unit.System && len(unit.Vulnerabilities) > 0 {
+			groups = append(groups, tui.ReferenceGroup{Label: safeLines("vulnerabilities of " + unit.Package + " " + unit.Installed), References: vulnerabilityReferences(unit)})
+		}
+	}
+	return groups
+}
+
+// datasetsTab is what the run did with the operator's datasets, when it did
+// anything, as the first record, then the store's datasets when the report
+// holds them, one record each in the order status lists them. The tab needs
+// attention when the operator has something to do. A store that holds
+// nothing and has nothing that applies says so in place of the list.
+func datasetsTab(v *dataset.View, operator *dataset.Operator) tui.Tab {
+	tab := tui.Tab{ID: tui.TabDatasets, Name: "Datasets"}
+	if operator != nil {
+		var fields []tui.SummaryLine
+		for _, line := range operator.Lines() {
+			fields = append(fields, tui.SummaryLine{Value: safeLines(line)})
+		}
+		tab.Records = append(tab.Records, tui.Record{Title: "from the operator", Subtitle: tui.Plain("what this elevated run installed"), Fields: fields})
+		tab.Attention = operator.NeedsAction()
+	}
+	if v == nil {
+		return tab
+	}
+	for _, r := range v.Datasets {
+		var fields []tui.SummaryLine
+		add := func(label, value string) {
+			if value != "" {
+				fields = append(fields, tui.SummaryLine{Label: label, Value: safeLines(value)})
+			}
+		}
+		add("state", string(r.State))
+		add("needs attention", r.Attention)
+		add("reason", r.Reason)
+		add("date of the data", r.DataDated())
+		add("newest record published", r.NewestPublished)
+		add("version", r.Version)
+		add("fetched", r.Fetched)
+		if r.Size > 0 {
+			add("size", dataset.Size(r.Size))
+		}
+		add("source", r.Source)
+		add("standing", r.Standing)
+		add("note", r.Note)
+		add("license", r.License)
+		add("attribution", r.Attribution)
+		add("store", v.Store)
+		tab.Records = append(tab.Records, tui.Record{Title: safeLines(r.ID), Subtitle: tui.Plain(safeLines(string(r.State))), Fields: fields})
+	}
+	if len(tab.Records) == 0 {
+		tab.Note = safeLines("No dataset applies to this host, and the store at " + v.Store + " holds none.")
+	}
+	return tab
 }
 
 // socketsTab is the host's sockets, one record each, in the categories and
@@ -312,43 +449,8 @@ func socketRecord(s sockets.Socket) tui.Record {
 	}
 	return tui.Record{
 		Title:    safeLines(title),
-		Subtitle: safeLines(strings.TrimSpace(s.Protocol + " " + s.State)),
+		Subtitle: tui.Plain(safeLines(strings.TrimSpace(s.Protocol + " " + s.State))),
 		Fields:   fields,
-	}
-}
-
-// softwareTab is the installed packages, one record each.
-func softwareTab(software softwarelist.SoftwareView) tui.Tab {
-	records := make([]tui.Record, 0, len(software.Packages))
-	for _, pkg := range software.Packages {
-		fields := []tui.SummaryLine{{Label: "name", Value: safeLines(pkg.Name)}}
-		if pkg.Version != "" {
-			fields = append(fields, tui.SummaryLine{Label: "version", Value: safeLines(pkg.Version)})
-		}
-		records = append(records, tui.Record{
-			Title:    safeLines(pkg.Name),
-			Subtitle: safeLines(pkg.Version),
-			Fields:   fields,
-		})
-	}
-	return tui.Tab{ID: tui.TabSoftware, Name: "Software", Records: records}
-}
-
-// checkItem is the row for a check that has no conditions to list, one that
-// was excluded or could not evaluate any rule, so it does not vanish from the
-// list. It carries the check's long name where the list has room for it and
-// its short key in the filter column. A report written before checks had a
-// key falls back to the long name there.
-func checkItem(check audit.CheckView) tui.Item {
-	short := check.Key
-	if short == "" {
-		short = check.Name
-	}
-	return tui.Item{
-		Check:  safeLines(short),
-		Key:    safeLines(check.Name),
-		Result: check.Result,
-		Reason: safeLines(check.Reason),
 	}
 }
 
@@ -362,78 +464,21 @@ func mitigationLines(mitigations []finding.Mitigation) string {
 	return strings.Join(lines, "\n")
 }
 
-// browserItem converts one condition. Its check is named by the rule key's
-// prefix, the short form the browser's filter column has room for.
-func browserItem(condition audit.ConditionView) tui.Item {
-	check, _, _ := strings.Cut(condition.Key, ".")
-	item := tui.Item{
-		Check:  safeLines(check),
-		Key:    safeLines(condition.Key),
-		Result: condition.Result,
-		Reason: safeLines(condition.Reason),
-	}
-
-	if def := condition.Finding; def != nil {
-		item.Severity = strings.ToUpper(def.Severity)
-		item.Title = safeLines(def.Title)
-		for _, category := range def.Categories {
-			item.Categories = append(item.Categories, safeLines(category))
-		}
-		setWeaknessAndCVSS(&item, def)
-		item.Description = safeLines(def.Description)
-		item.Impact = safeLines(def.Impact)
-		item.Resolution = safeLines(def.Resolution)
-		for _, ref := range def.References {
-			item.References = append(item.References, safeLines(audit.ReferenceText(ref)))
-		}
-		seen := make(map[string]bool)
-		for _, technique := range def.Attack {
-			entry := audit.TechniqueText(technique)
-			for _, basis := range technique.Basis {
-				entry += "\n  basis: " + basis
-			}
-			item.Techniques = append(item.Techniques, safeLines(entry))
-			for _, m := range technique.Mitigations {
-				if !seen[m.ID] {
-					seen[m.ID] = true
-					item.Mitigations = append(item.Mitigations, safeLines(audit.MitigationText(m)))
-				}
-			}
-		}
-	}
-
-	for _, entry := range condition.Evidence {
-		item.Evidence = append(item.Evidence, render.EvidenceText(entry))
-	}
-	return item
-}
-
-// setWeaknessAndCVSS fills the parts of a finding's detail that state what kind
-// of weakness it is and how it is scored: the CWE entry with MITRE's
-// description, or the reason none fits, the registry's baseline, the score on
-// this host with what it rests on, and which of them the severity is. The
-// scores are rendered as the text report renders them.
-func setWeaknessAndCVSS(item *tui.Item, def *audit.FindingView) {
-	switch {
-	case def.Weakness != nil:
-		item.Weakness = safeLines(audit.WeaknessText(*def.Weakness))
-		item.WeaknessAbout = safeLines(def.Weakness.Description + "\n" + def.Weakness.URL)
-	case def.NoWeakness != "":
-		item.Weakness = "none"
-		item.WeaknessAbout = safeLines(def.NoWeakness)
-	}
-	item.SeverityBasis = audit.SeverityBasis(def)
-	if def.CVSS != nil {
-		item.CVSS = safeLines(strings.Join(audit.ScoreLines(*def.CVSS), "\n"))
-		item.HostCVSS = safeLines(strings.Join(audit.HostScoreLines(def.Host), "\n"))
-	}
-}
-
 // summaryLines lists the run's figures as the audit already counted them:
-// checks by result, conditions, findings by severity, and duration.
+// why the host was not identified, where it was not, the rules applied,
+// checks by result, conditions, findings by severity, the data the counts of
+// known-exploited vulnerabilities by weakness class were read from, the data
+// each condition's vulnerabilities were matched against, and duration.
 func summaryLines(view *audit.View) []tui.SummaryLine {
 	summary := view.Summary
-	lines := []tui.SummaryLine{{Label: "checks", Value: strconv.Itoa(summary.TotalChecks)}}
+	var lines []tui.SummaryLine
+	if view.SystemInfoError != "" {
+		lines = append(lines, tui.SummaryLine{Label: "system", Value: safeLines("not identified: " + view.SystemInfoError)})
+	}
+	if view.Rules != nil {
+		lines = append(lines, tui.SummaryLine{Label: "rules", Value: safeLines(view.Rules.Text())})
+	}
+	lines = append(lines, tui.SummaryLine{Label: "checks", Value: strconv.Itoa(summary.TotalChecks)})
 	for _, result := range finding.Results() {
 		if count := summary.Checks[result]; count > 0 {
 			lines = append(lines, tui.SummaryLine{Label: "  " + string(result), Value: strconv.Itoa(count)})
@@ -452,6 +497,12 @@ func summaryLines(view *audit.View) []tui.SummaryLine {
 	}
 	if view.FindingsSuppressed > 0 {
 		lines = append(lines, tui.SummaryLine{Label: "suppressed", Value: fmt.Sprintf("%d below %s", view.FindingsSuppressed, view.MinSeverityApplied)})
+	}
+	if view.KnownExploited != nil {
+		lines = append(lines, tui.SummaryLine{Label: "known exploited", Value: safeLines(view.KnownExploited.Lines()[0])})
+	}
+	if view.Associated != nil {
+		lines = append(lines, tui.SummaryLine{Label: "vulnerability data", Value: safeLines(view.Associated.Lines()[0])})
 	}
 	return append(lines, tui.SummaryLine{Label: "duration", Value: shortDuration(view.Duration)})
 }

@@ -7,13 +7,17 @@ import (
 	"io"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/render"
-	"github.com/papa0four/orkowatch/internal/security/enrichment"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
-// WriteViewText renders a completed audit as text: each check with its
-// findings, the enrichment block, suppression notice, and summary. It renders
+// WriteViewText renders a completed audit as text: why the host was not
+// identified, where it was not, what its run installed from the operator's
+// store, the rules it applied, the data its counts of known exploitation
+// came from, the data its conditions' vulnerabilities were matched against,
+// each check with its findings, the suppression notice, and the summary. It renders
 // from the projection a saved report carries, so a live run and a saved report
 // show the same text. It does not render the system block; callers write that
 // separately via osfingerprint.WriteViewText. The first write error, if any, is
@@ -31,20 +35,39 @@ func WriteViewText(w io.Writer, v View) error {
 		minSeverity = finding.SeverityNone
 	}
 
+	if v.SystemInfoError != "" {
+		ew.Printf("%s\n\n", render.HostText("System: not identified: "+v.SystemInfoError))
+	}
+	if err := ew.Err(); err != nil {
+		return err
+	}
+	if err := dataset.WriteOperatorText(w, v.Operator); err != nil {
+		return err
+	}
+	if v.Rules != nil {
+		ew.Printf("%s\n\n", render.HostText("Rules: "+v.Rules.Text()))
+	}
+	if v.KnownExploited != nil {
+		lines := v.KnownExploited.Lines()
+		ew.Printf("%s\n", render.HostText("Known exploited, counted by weakness class: "+lines[0]))
+		for _, line := range lines[1:] {
+			ew.Printf("  %s\n", render.HostText(line))
+		}
+		ew.Printf("\n")
+	}
+	if v.Associated != nil {
+		lines := v.Associated.Lines()
+		ew.Printf("%s\n", render.HostText("Vulnerabilities in what conditions rest on: "+lines[0]))
+		for _, line := range lines[1:] {
+			ew.Printf("  %s\n", render.HostText(line))
+		}
+		ew.Printf("\n")
+	}
+
 	for _, check := range v.Results {
 		if err := writeCheck(ew, check, minSeverity); err != nil {
 			return err
 		}
-	}
-
-	if err := enrichment.Block(w, enrichment.Data{
-		Requested: v.EnrichmentRequested,
-		Err:       v.EnrichmentError,
-		CWEs:      v.ReferenceCWEs,
-		Entries:   v.Entries,
-		Failures:  v.Failures,
-	}); err != nil {
-		return err
 	}
 
 	if err := render.SuppressionNotice(w, v.FindingsSuppressed,
@@ -117,7 +140,8 @@ func writeCheck(ew *render.ErrWriter, check CheckView, minSeverity string) error
 
 // writeFinding renders a failed condition as its severity line followed by
 // the rule it failed, each populated field of the finding, and the evidence
-// that caused it, indented beneath.
+// that caused it, indented beneath, with the vulnerabilities in what it rests
+// on after what it rests on.
 func writeFinding(ew *render.ErrWriter, condition ConditionView) error {
 	def := condition.Finding
 	if err := render.FindingLine(ew, "", def.Severity, def.Title); err != nil {
@@ -154,8 +178,53 @@ func writeFinding(ew *render.ErrWriter, condition ConditionView) error {
 				ew.Printf("      Mitigations: %s\n", MitigationsText(technique.Mitigations))
 			}
 		}
+	} else if def.NoTechnique != "" {
+		ew.Printf("  MITRE ATT&CK: none. %s\n", def.NoTechnique)
 	}
+	writeRestsOn(ew, "  ", condition.RestsOn)
+	vulnmatch.WriteAssociated(ew, "  ", condition.Vulnerabilities)
 	return writeEvidence(ew, "  ", condition.Evidence)
+}
+
+// writeRestsOn renders what a condition's control rests on, one to a line.
+func writeRestsOn(ew *render.ErrWriter, indent string, rests []finding.RestsOn) {
+	if len(rests) == 0 {
+		return
+	}
+	ew.Printf("%sRests on:\n", indent)
+	for _, on := range rests {
+		ew.Printf("%s  %s\n", indent, render.HostText(RestsOnText(on)))
+	}
+}
+
+// RestsOnText renders one thing a control rests on: a package with its
+// manager and the file of it the check judged, a program no package
+// installs, or a component with the registry's title for it. A file inside
+// a snap is stated with the package inside the snap that installs it, or
+// why that is not known, where a match named it. It is shared so every view
+// states it the same way.
+func RestsOnText(on finding.RestsOn) string {
+	switch on.Kind {
+	case finding.RestPackage:
+		return fmt.Sprintf("package %s (%s), which installs %s", on.Name, on.Manager, on.File) + insideText(on.Inside)
+	case finding.RestProgram:
+		return fmt.Sprintf("program %s, which no package installs", on.Name)
+	default:
+		return fmt.Sprintf("%s %s: %s", on.Kind, on.Name, on.Title)
+	}
+}
+
+// insideText is what a rest on a file inside a snap ends with: the package
+// inside the snap that installs the file, with its version and release, or
+// why it is not known, and nothing where no match named it.
+func insideText(inside *finding.Inside) string {
+	switch {
+	case inside == nil:
+		return ""
+	case inside.NotKnown != "":
+		return ", whose package inside the snap is not known: " + inside.NotKnown
+	}
+	return fmt.Sprintf(", from its package %s %s (%s)", inside.Package, inside.Version, inside.Release)
 }
 
 // writeWeaknessAndCVSS writes the lines that say what kind of weakness a
@@ -163,20 +232,23 @@ func writeFinding(ew *render.ErrWriter, condition ConditionView) error {
 // registry's baseline, and the score on this host with what it rests on.
 func writeWeaknessAndCVSS(ew *render.ErrWriter, def *FindingView) {
 	if def.Weakness != nil {
-		ew.Printf("  Weakness: %s\n", WeaknessText(*def.Weakness))
+		writeLabeled(ew, "Weakness", WeaknessLines(*def.Weakness))
 	} else if def.NoWeakness != "" {
 		ew.Printf("  Weakness: none. %s\n", def.NoWeakness)
+	}
+	if text := ClassExploitedText(*def); text != "" {
+		ew.Printf("  Known exploited in its class: %s\n", text)
 	}
 	if def.CVSS == nil {
 		return
 	}
-	writeScore(ew, "CVSS baseline", ScoreLines(*def.CVSS))
-	writeScore(ew, "CVSS on this host", HostScoreLines(def.Host))
+	writeLabeled(ew, "CVSS baseline", ScoreLines(*def.CVSS))
+	writeLabeled(ew, "CVSS on this host", HostScoreLines(def.Host))
 }
 
-// writeScore writes a score's first line after its label and the lines that
+// writeLabeled writes a block's first line after its label and the lines that
 // trace it indented beneath.
-func writeScore(ew *render.ErrWriter, label string, lines []string) {
+func writeLabeled(ew *render.ErrWriter, label string, lines []string) {
 	ew.Printf("  %s: %s\n", label, lines[0])
 	for _, line := range lines[1:] {
 		ew.Printf("    %s\n", line)
@@ -184,9 +256,9 @@ func writeScore(ew *render.ErrWriter, label string, lines []string) {
 }
 
 // writeCondition renders a condition that is not a finding as one line: its
-// result, its rule, and the reason when the result needs one. Evidence
-// follows for a condition that recorded any, as one that does not apply to
-// the subjects it names.
+// result, its rule, and the reason when the result needs one. What it rests
+// on and the vulnerabilities in it follow, and evidence for a condition that recorded any, as one that
+// does not apply to the subjects it names.
 func writeCondition(ew *render.ErrWriter, condition ConditionView) error {
 	symbol := finding.SymbolInfo
 	if condition.Result == finding.ResultPass {
@@ -198,6 +270,8 @@ func writeCondition(ew *render.ErrWriter, condition ConditionView) error {
 		ew.Printf(": %s", render.HostText(condition.Reason))
 	}
 	ew.Printf("\n")
+	writeRestsOn(ew, "    ", condition.RestsOn)
+	vulnmatch.WriteAssociated(ew, "    ", condition.Vulnerabilities)
 	return writeEvidence(ew, "    ", condition.Evidence)
 }
 
@@ -229,11 +303,35 @@ func writeDetails(ew *render.ErrWriter, details []string) {
 	}
 }
 
-// WeaknessText renders the CWE entry a finding maps to as its identifier and
-// name, with MITRE's guidance on mapping to it. It is shared so every view of a
-// finding names its weakness the same way.
-func WeaknessText(w finding.Weakness) string {
-	return fmt.Sprintf("%s %s (MITRE mapping usage: %s)", w.ID, w.Name, w.Usage)
+// ClassExploitedText says how many vulnerabilities known to be exploited are
+// of a finding's weakness class, as every view of a finding words it: a count
+// of the class, never a statement about this host. It is empty where there
+// are none, or they were not read.
+func ClassExploitedText(def FindingView) string {
+	if def.Weakness == nil || def.KnownExploitedInClass == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s of %s, this finding's weakness class. This counts the class, not this host's exposure.",
+		render.Count(def.KnownExploitedInClass, "vulnerability known to be exploited is", "vulnerabilities known to be exploited are"), def.Weakness.ID)
+}
+
+// WeaknessLines renders the CWE entry a finding maps to as its identifier and
+// name, with MITRE's guidance on mapping to it, then its lineage from the
+// broadest entry down to its own. It is shared so every view of a finding names
+// its weakness the same way.
+func WeaknessLines(w finding.Weakness) []string {
+	lines := []string{fmt.Sprintf("%s %s (MITRE mapping usage: %s)", w.ID, w.Name, w.Usage)}
+	if len(w.Lineage) == 0 {
+		return lines
+	}
+	for i, a := range w.Lineage {
+		step := fmt.Sprintf("%s %s (%s)", a.ID, a.Name, a.Abstraction)
+		if i > 0 {
+			step = "> " + step
+		}
+		lines = append(lines, step)
+	}
+	return append(lines, fmt.Sprintf("> %s %s", w.ID, w.Name))
 }
 
 // CVSSText renders a CVSS score with the label FIRST requires on a displayed
@@ -242,7 +340,7 @@ func CVSSText(s finding.CVSSScore) string {
 	return fmt.Sprintf("%.1f %s  %s v%s, %s  %s", s.Score, s.Severity, s.Nomenclature, s.Version, s.Basis, s.Vector)
 }
 
-// ScoreLines renders a CVSS score as every view shows it: the labelled score,
+// ScoreLines renders a CVSS score as every view shows it: the labeled score,
 // then the link that opens FIRST's calculator on its vector.
 func ScoreLines(s finding.CVSSScore) []string {
 	lines := []string{CVSSText(s)}
@@ -268,8 +366,8 @@ func HostScoreLines(h *finding.HostScore) []string {
 	}
 	for _, m := range h.Modified {
 		lines = append(lines,
-			fmt.Sprintf("%s:%s from %s %s on %d of %d subjects: %s",
-				m.Metric, m.Value, m.Fact.Name, render.HostText(m.Fact.Value), m.Carried, m.Subjects, m.Because),
+			fmt.Sprintf("%s:%s from %s %s on %d of %s: %s",
+				m.Metric, m.Value, m.Fact.Name, render.HostText(m.Fact.Value), m.Carried, render.Count(m.Subjects, "subject", "subjects"), m.Because),
 			fmt.Sprintf("  Implementation Guide, %s: \"%s\"", m.Section, m.Quote))
 	}
 	for _, u := range h.Unmodified {

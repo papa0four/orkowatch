@@ -3,7 +3,7 @@
 // internal/security/checker/reach_judge.go
 
 // What a directory confers when its mode bits deny traversal, on the
-// platforms whose access control lists are read: the POSIX.1e judgement and
+// platforms whose access control lists are read: the POSIX.1e judgment and
 // who holds root's group. Each platform supplies the read of the list, of
 // supplementary membership and of which account sources it can list in full.
 
@@ -12,10 +12,13 @@ package checker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
-	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // POSIX.1e entry tags and the execute permission. linux/posix_acl.h and
@@ -38,11 +41,13 @@ var errNoACL = errors.New("directory carries no access control list")
 type (
 	// deniedJudge decides what a directory confers when its mode bits deny
 	// traversal. Whether root's group has another member is the same answer
-	// for every directory, so it is asked once and kept; once makes that
-	// true when several workers reach the question together.
+	// for every directory, so it is asked once and kept, with why it could
+	// not be read where it could not; once makes that true when several
+	// workers reach the question together.
 	deniedJudge struct {
-		once      sync.Once
-		rootGroup reachability
+		once         sync.Once
+		rootGroup    reachability
+		rootGroupErr error
 	}
 
 	// aclEntry is one entry of a POSIX.1e access ACL.
@@ -122,8 +127,14 @@ func (j *deniedJudge) aclReach(ctx context.Context, entries []aclEntry) reachabi
 }
 
 func (j *deniedJudge) rootGroupReach(ctx context.Context) reachability {
-	j.once.Do(func() { j.rootGroup = rootGroupReach(ctx) })
+	j.once.Do(func() { j.rootGroup, j.rootGroupErr = rootGroupReach(ctx) })
 	return j.rootGroup
+}
+
+// failure is why who holds root's group could not be read, where it was
+// asked and could not be; it is read once the traversal is done.
+func (j *deniedJudge) failure() error {
+	return j.rootGroupErr
 }
 
 // rootGroupReach reports what group-execute held by root's group confers.
@@ -131,34 +142,35 @@ func (j *deniedJudge) rootGroupReach(ctx context.Context) reachability {
 // its supplementary groups, makes the directory reachable. Finding none
 // proves root-only just when every configured account source can be
 // enumerated; otherwise an account this host cannot list might hold the
-// group, and the answer is undetermined.
-func rootGroupReach(ctx context.Context) reachability {
-	output, err := exec.CommandContext(ctx, getentProgram, "passwd").Output()
+// group, and the answer is undetermined. An account database that could not
+// be read leaves the answer undetermined too, and the error says why.
+func rootGroupReach(ctx context.Context) (reachability, error) {
+	output, err := hostcmd.Run(ctx, account.GetentProgram, "passwd")
 	if err != nil {
-		return reachUndetermined
+		return reachUndetermined, fmt.Errorf("getent passwd: %w", err)
 	}
 
 	var names []string
-	for _, account := range parseAccounts(output) {
+	for _, a := range account.ParseAll([]byte(output)) {
 		switch {
-		case account.uid == rootUID:
-		case account.gid == rootGID:
-			return reachNonRoot
+		case a.UID == rootUID:
+		case a.GID == rootGID:
+			return reachNonRoot, nil
 		default:
-			names = append(names, account.username)
+			names = append(names, a.Name)
 		}
 	}
 
 	member, err := anyInRootGroup(ctx, names)
 	switch {
 	case err != nil:
-		return reachUndetermined
+		return reachUndetermined, err
 	case member:
-		return reachNonRoot
+		return reachNonRoot, nil
 	case !accountSourcesEnumerable():
-		return reachUndetermined
+		return reachUndetermined, nil
 	default:
-		return reachRootOnly
+		return reachRootOnly, nil
 	}
 }
 

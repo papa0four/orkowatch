@@ -22,9 +22,9 @@ const (
 	RefTypeURL  = "URL"
 )
 
-// referenceRank orders the citations on a finding: the weakness, the controls,
-// the benchmarks, then vendor and distribution documents.
-var referenceRank = map[string]int{RefTypeCWE: 0, RefTypeNIST: 1, RefTypeCIS: 2, RefTypeURL: 3}
+// referenceOrder is the order of the citations on a finding: the weakness,
+// the controls, the benchmarks, then vendor and distribution documents.
+var referenceOrder = []string{RefTypeCWE, RefTypeNIST, RefTypeCIS, RefTypeURL}
 
 // verifiedLayout is the date format of a reference's verified field.
 const verifiedLayout = "2006-01-02"
@@ -126,13 +126,20 @@ func (d FindingDefinition) validateReferences() error {
 	return nil
 }
 
+// WeaknessTitle is a weakness as every view names it: its identifier and the
+// name MITRE's catalog gives it, or the identifier alone for one the bundled
+// catalog does not hold, as a category, which is not a weakness.
+func WeaknessTitle(id string) string {
+	return strings.TrimSpace(id + " " + weaknesses[finding.CWE(id)].name)
+}
+
 // ToReferences returns the citations a finding carries: the weakness the cwe
 // field names and each verified entry, grouped by type and in the order the data
 // lists them within a type.
 func (d FindingDefinition) ToReferences() []finding.Reference {
 	var out []finding.Reference
 	if d.CWE != "" {
-		out = append(out, finding.Reference{Title: string(d.CWE) + " " + weaknesses[d.CWE].name, URL: cweURL(string(d.CWE)), Type: RefTypeCWE})
+		out = append(out, finding.Reference{Title: WeaknessTitle(string(d.CWE)), URL: cweURL(string(d.CWE)), Type: RefTypeCWE})
 	}
 	for _, spec := range d.References {
 		if ref, ok := spec.report(); ok {
@@ -140,7 +147,7 @@ func (d FindingDefinition) ToReferences() []finding.Reference {
 		}
 	}
 	slices.SortStableFunc(out, func(a, b finding.Reference) int {
-		return referenceRank[a.Type] - referenceRank[b.Type]
+		return slices.Index(referenceOrder, a.Type) - slices.Index(referenceOrder, b.Type)
 	})
 	return out
 }

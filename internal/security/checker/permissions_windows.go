@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +16,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/treewalk"
@@ -69,6 +70,10 @@ type (
 	}
 )
 
+// componentSMBServer is the registry's name for the server that exports the
+// host's shares.
+const componentSMBServer = "windows-smb-server"
+
 // aclRules are the rules the traversal concludes.
 var aclRules = []registry.FindingKey{ruleEveryoneFull, ruleUsersFull, ruleBroadWrite, ruleUnresolvedSID}
 
@@ -110,15 +115,22 @@ func (p *WindowsPermissionChecker) Check(ctx context.Context) finding.AuditResul
 	// tree, so they are enumerated whether or not a path narrowed the run.
 	p.checkNetworkShares(ctx, r)
 
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // effectiveRoot returns the operator's scan root when one was supplied and
 // otherwise the root of the volume Windows is installed on, which is the
-// Windows counterpart of scanning from / on Unix.
+// Windows counterpart of scanning from / on Unix. A supplied root is resolved
+// to the path Windows records for it: the system folders are recognized by
+// their paths, so a root reached through a link, a short name or another
+// spelling would otherwise be judged as an ordinary folder.
 func (p *WindowsPermissionChecker) effectiveRoot() (string, error) {
 	if p.scanRoot != "" {
-		return filepath.Clean(p.scanRoot), nil
+		root, err := fspath.Real(p.scanRoot)
+		if err != nil {
+			return "", fmt.Errorf("resolve scan root %s: %w", p.scanRoot, err)
+		}
+		return root, nil
 	}
 	windowsDir, err := winfolder.Windows.Path()
 	if err != nil {
@@ -326,17 +338,19 @@ func isReparsePoint(d fs.DirEntry) bool {
 }
 
 // checkNetworkShares concludes the administrative share rule and narrates
-// the other shares the host exports.
+// the other shares the host exports. The rule rests on the server where it
+// answered: one that is not running exports nothing.
 func (p *WindowsPermissionChecker) checkNetworkShares(ctx context.Context, r *report) {
-	output, err := exec.CommandContext(ctx, "net", "share").Output()
+	output, err := hostcmd.RunProgram(ctx, "net.exe", "share")
 	if err != nil {
 		r.inconclusive(finding.ResultError,
-			fmt.Sprintf("network shares could not be listed: %v", execError(err)), ruleAdminShare)
+			fmt.Sprintf("network shares could not be listed: %v", err), ruleAdminShare)
 		return
 	}
 
+	r.restsOnComponent(ruleAdminShare, componentSMBServer)
 	r.section("Network Shares:")
-	for _, share := range strings.Split(string(output), "\n") {
+	for _, share := range strings.Split(output, "\n") {
 		share = strings.TrimSpace(share)
 		if share == "" || strings.HasPrefix(share, "Share name") ||
 			strings.HasPrefix(share, "---") {

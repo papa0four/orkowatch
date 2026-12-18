@@ -19,8 +19,20 @@ linters:
     - gocognit
     - nestif
     - dupl
+    - depguard
 
   settings:
+    depguard:
+      rules:
+        host-programs:
+          files:
+            - $all
+            - "!$test"
+            - "!**/internal/hostcmd/*.go"
+          deny:
+            - pkg: os/exec
+              desc: "run a host's program through internal/hostcmd, by its fixed path with no environment"
+
     dupl:
       threshold: 80
       

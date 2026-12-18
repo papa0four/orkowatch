@@ -60,6 +60,18 @@ func TestReportToolEnabledAndNotLoaded(t *testing.T) {
 			wantLine:  "block",
 		},
 		{
+			name:      "not installed",
+			tool:      firewallTool{name: "x", stateArgs: []string{"owatch-no-such-program"}, parseState: enabled},
+			wantState: firewallAbsent,
+			wantLine:  finding.SymbolInfo + " x is not installed",
+		},
+		{
+			name:      "state not read",
+			tool:      firewallTool{name: "x", stateArgs: []string{"sh", "-c", "echo the reason >&2; exit 3"}, parseState: enabled},
+			wantState: firewallUnknown,
+			wantLine:  finding.SymbolInfo + " x is installed but its state could not be determined: exit status 3: the reason",
+		},
+		{
 			name:      "enabled, rules not listed",
 			tool:      firewallTool{name: "x", stateArgs: []string{"printf", "on"}, parseState: enabled, rulesArgs: []string{"false"}, parseRules: lines},
 			wantState: firewallUnknown,

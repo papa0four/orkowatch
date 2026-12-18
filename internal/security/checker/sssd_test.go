@@ -3,6 +3,7 @@
 package checker
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"reflect"
@@ -38,7 +39,7 @@ func runSSSD(fsys fs.FS, release string) map[registry.FindingKey]finding.Conditi
 		owner: ownerOf,
 	}, config, err)
 	got := map[registry.FindingKey]finding.Condition{}
-	for _, c := range r.finish().Conditions {
+	for _, c := range r.finish(context.Background()).Conditions {
 		got[registry.FindingKey(c.Key)] = c
 	}
 	return got
@@ -300,7 +301,7 @@ func TestSSSDSnippetIsPresence(t *testing.T) {
 	fsys := fstest.MapFS{"etc/sssd/conf.d/corp.conf": sssdFile("[sssd]\ndomains = corp\n")}
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
 	recordDirectoryClients(r, fsys, directoryClients(linux.Families), nssWiring{}, readPAMStack(fsys, pamLayoutFor(nil), nil))
-	for _, c := range r.finish().Conditions {
+	for _, c := range r.finish(context.Background()).Conditions {
 		if c.Key != "users.sssd_configured" {
 			continue
 		}

@@ -3,6 +3,7 @@
 package checker
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"reflect"
@@ -31,7 +32,7 @@ func runKerberos(fsys fs.FS, family registry.Distro, release string) map[registr
 		return parseKrb5Release("Kerberos 5 version " + release)
 	}}, sssd, sssdErr)
 	got := map[registry.FindingKey]finding.Condition{}
-	for _, c := range r.finish().Conditions {
+	for _, c := range r.finish(context.Background()).Conditions {
 		got[registry.FindingKey(c.Key)] = c
 	}
 	return got
@@ -274,7 +275,7 @@ func TestKerberosVendorConfigIsPresence(t *testing.T) {
 		linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{family, registry.DistroGeneric}}
 		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
 		recordDirectoryClients(r, fsys, directoryClients(linux.Families), nssWiring{}, readPAMStack(fsys, pamLayoutFor(nil), nil))
-		for _, c := range r.finish().Conditions {
+		for _, c := range r.finish(context.Background()).Conditions {
 			if c.Key == string(ruleKrb5Present) && (len(c.Evidence) == 1) != want {
 				t.Errorf("%s: %+v", family, c)
 			}

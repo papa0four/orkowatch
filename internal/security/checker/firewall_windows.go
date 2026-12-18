@@ -7,9 +7,9 @@ package checker
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -46,6 +46,10 @@ func NewFirewallChecker(osCtx registry.OSContext, listeners ListenersFunc) *Wind
 	}
 }
 
+// componentWindowsFirewall is the registry's name for the Windows firewall,
+// which is part of every Windows host and which both rules rest on.
+const componentWindowsFirewall = "windows-firewall"
+
 // Check implements FirewallChecker interface for Windows systems. Output in
 // which no profile state is recognized is concluded as unknown: netsh prints
 // localized headings, and reading none of them is not the same as reading
@@ -57,19 +61,22 @@ func (f *WindowsFirewallChecker) Check(ctx context.Context) finding.AuditResult 
 	)
 
 	r := newReport(f.checkIdentity)
-
-	output, err := exec.CommandContext(ctx, "netsh", "advfirewall", "show", "allprofiles", "state").Output()
-	if err != nil {
-		r.inconclusive(finding.ResultError,
-			fmt.Sprintf("Windows Firewall status could not be read: %v", execError(err)), partialRule, totalRule)
-		return r.finish()
+	for _, rule := range []registry.FindingKey{partialRule, totalRule} {
+		r.restsOnComponent(rule, componentWindowsFirewall)
 	}
 
-	profiles := parseWindowsFirewallStatus(string(output))
+	output, err := hostcmd.RunProgram(ctx, "netsh.exe", "advfirewall", "show", "allprofiles", "state")
+	if err != nil {
+		r.inconclusive(finding.ResultError,
+			fmt.Sprintf("Windows Firewall status could not be read: %v", err), partialRule, totalRule)
+		return r.finish(ctx)
+	}
+
+	profiles := parseWindowsFirewallStatus(output)
 	if len(profiles) == 0 {
 		r.inconclusive(finding.ResultUnknown,
 			"no profile state was recognized in the netsh output", partialRule, totalRule)
-		return r.finish()
+		return r.finish(ctx)
 	}
 
 	var inactive []finding.Evidence
@@ -87,27 +94,27 @@ func (f *WindowsFirewallChecker) Check(ctx context.Context) finding.AuditResult 
 	case len(inactive) == len(profiles):
 		r.observed(totalRule, append(inactive, hostListening(r, f.listeners(ctx)))...)
 		r.inconclusive(finding.ResultNotChecked, "superseded by "+string(totalRule), partialRule)
-		return r.finish()
+		return r.finish(ctx)
 	default:
 		r.observed(partialRule, append(inactive, hostListening(r, f.listeners(ctx)))...)
 		r.pass(totalRule)
 	}
 
 	f.reportRules(ctx, r)
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // reportRules lists the rules the firewall holds, which is worth doing only
 // when at least one profile is enforcing them.
 func (f *WindowsFirewallChecker) reportRules(ctx context.Context, r *report) {
-	output, err := exec.CommandContext(ctx, "netsh", "advfirewall", "firewall", "show", "rule", "name=all", "verbose").Output()
+	output, err := hostcmd.RunProgram(ctx, "netsh.exe", "advfirewall", "firewall", "show", "rule", "name=all", "verbose")
 	if err != nil {
-		r.note(finding.SymbolError, "Error enumerating firewall rules: %v", execError(err))
+		r.note(finding.SymbolError, "Error enumerating firewall rules: %v", err)
 		return
 	}
 
 	r.section("Active Firewall Rules:")
-	for _, rule := range parseWindowsFirewallRules(output) {
+	for _, rule := range parseWindowsFirewallRules([]byte(output)) {
 		r.lines(" " + rule)
 	}
 }
@@ -131,10 +138,9 @@ func parseWindowsFirewallStatus(output string) []firewallProfile {
 			}
 		}
 
-		fields := strings.Fields(line)
-		if current != "" && len(fields) == 2 && fields[0] == "State" {
+		if state, ok := after(line, "State"); current != "" && ok && len(state) == 1 {
 			seen[current] = true
-			active[current] = strings.EqualFold(fields[1], "ON")
+			active[current] = strings.EqualFold(state[0], "ON")
 		}
 	}
 

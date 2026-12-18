@@ -2,8 +2,8 @@
 
 // Package audit orchestrates the security checks: it selects the enabled set,
 // runs them concurrently under a caller-supplied deadline, aggregates their
-// findings and CWE references, and optionally enriches those references. It
-// owns the serializable projection of a completed run and its text rendering.
+// findings and CWE references. It owns the serializable projection of a
+// completed run and its text rendering.
 package audit
 
 import (
@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/checker"
-	"github.com/papa0four/orkowatch/internal/security/enrichment"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/sockets"
@@ -41,7 +41,7 @@ type (
 
 	// Options configures the audit process. The run's deadline is not part of
 	// Options: it arrives as the context passed to RunAudit, owned by the
-	// command layer, and bounds checks and enrichment together as one budget.
+	// command layer, and bounds the whole run.
 	Options struct {
 		// Observer is told when each check starts and finishes. Nil means
 		// nobody is watching.
@@ -56,13 +56,25 @@ type (
 
 		FilePermsPath string
 		MinSeverity   string
-		Enrich        bool
 		HostInfo      *osfingerprint.OSInfo
 
 		// Sockets are the host's sockets, from which the SSH and firewall
 		// checks record how far a service can be reached. Nil means the
 		// audit reads them itself, once, when a check first needs them.
 		Sockets *sockets.View
+
+		// KnownExploited reads, for the host the audit ran on, how many
+		// vulnerabilities known to be exploited are of each weakness class,
+		// with the data that says so or why it was not read. Each finding
+		// is given the count of its own class. Nil means the audit does not
+		// consult it.
+		KnownExploited func(ctx context.Context, host *osfingerprint.OSInfo) (ClassCounts, dataset.Use)
+	}
+
+	// ClassCounts is how many vulnerabilities known to be exploited are of
+	// each weakness class, by its CWE identifier.
+	ClassCounts interface {
+		ClassCount(cwe string) int
 	}
 
 	// listenerSource reads the host's sockets for the checks once, unless the
@@ -79,21 +91,29 @@ type (
 	//
 	// FingerprintError is set when no host identity was supplied and reading
 	// one failed. The audit does not depend on it and runs regardless; the
-	// report then carries no system block, and the caller decides whether to
-	// say why.
+	// report then carries no system block and says why in its place.
+	//
+	// Rules are the families whose rules the audit applied, and why only the
+	// generic Linux rules were, where that is so.
+	//
+	// KnownExploited is the data the counts of known-exploited
+	// vulnerabilities by weakness class were read from, or why they were
+	// not, when the audit was given them to consult; classCounts are the
+	// counts.
 	Result struct {
-		FingerprintError    error
-		StartTime           time.Time
-		EndTime             time.Time
-		Duration            time.Duration
-		Results             []finding.AuditResult
-		IncompleteChecks    []string
-		HostInfo            *osfingerprint.OSInfo
-		Summary             Summary
-		EnrichmentRequested bool
-		EnrichmentError     error
-		Enrichment          *enrichment.Result
-		CWEs                []string
+		FingerprintError error
+		StartTime        time.Time
+		EndTime          time.Time
+		Duration         time.Duration
+		Results          []finding.AuditResult
+		IncompleteChecks []string
+		HostInfo         *osfingerprint.OSInfo
+		Rules            *Rules
+		Summary          Summary
+		CWEs             []string
+		KnownExploited   *dataset.Use
+
+		classCounts ClassCounts
 	}
 
 	// Summary counts a completed audit at three levels: checks by their
@@ -212,8 +232,8 @@ func maxConcurrentChecks() int {
 // its check's canonical index so output order is independent of completion
 // order. A skipped check occupies its index with a notselected result, and
 // one the platform defines no finding for with notchecked.
-// ctx bounds the entire run -- checks and enrichment share its deadline --
-// and cancellation propagates into checker exec and filesystem work.
+// ctx bounds the entire run, and cancellation propagates into checker exec
+// and filesystem work.
 func (sa *SecurityAuditor) RunAudit(ctx context.Context) (*Result, error) {
 	if !registry.HasDefinitions(sa.osContext) {
 		return nil, fmt.Errorf("no finding definitions for %s; the audit cannot report findings on this platform",
@@ -232,11 +252,11 @@ func (sa *SecurityAuditor) RunAudit(ctx context.Context) (*Result, error) {
 	}
 
 	result := &Result{
-		FingerprintError:    fingerprintErr,
-		StartTime:           time.Now(),
-		HostInfo:            fingerprint,
-		Results:             make([]finding.AuditResult, len(runners)),
-		EnrichmentRequested: sa.options.Enrich,
+		FingerprintError: fingerprintErr,
+		StartTime:        time.Now(),
+		HostInfo:         fingerprint,
+		Rules:            rulesOf(sa.osContext),
+		Results:          make([]finding.AuditResult, len(runners)),
 	}
 
 	sem := make(chan struct{}, maxConcurrentChecks())
@@ -283,8 +303,19 @@ func (sa *SecurityAuditor) RunAudit(ctx context.Context) (*Result, error) {
 		}
 	}
 
-	sa.finalize(ctx, result)
+	finalize(result)
+	if read := sa.options.KnownExploited; read != nil {
+		result.MarkExploited(read(ctx, fingerprint))
+	}
 	return result, nil
+}
+
+// MarkExploited gives the result the counts of known-exploited
+// vulnerabilities by weakness class and the data they were read from, or why
+// none was. A result marked again, as when the catalog is refreshed after the
+// audit ran, takes the later counts, with no check run again.
+func (r *Result) MarkExploited(counts ClassCounts, use dataset.Use) {
+	r.KnownExploited, r.classCounts = &use, counts
 }
 
 // checkRunners returns the canonical ordered check set. Slice position is
@@ -361,41 +392,12 @@ func unrunResult(r checkRunner, result finding.Result, reason string) finding.Au
 	}
 }
 
-// finalize computes duration, summary, and reference aggregation, then runs
-// enrichment when requested. Enrichment shares the caller's ctx rather than
-// opening a fresh deadline: --timeout is one budget for the whole run, not
-// a separate window per phase.
-func (sa *SecurityAuditor) finalize(ctx context.Context, result *Result) {
+// finalize computes duration, summary, and reference aggregation.
+func finalize(result *Result) {
 	result.EndTime = time.Now()
 	result.Duration = result.EndTime.Sub(result.StartTime)
 	result.Summary = summarize(result.Results)
 	result.CWEs = failedCWEs(result.Results)
-
-	if !sa.options.Enrich {
-		return
-	}
-
-	enricher, err := enrichment.NewEnricher()
-	if err != nil {
-		result.EnrichmentError = err
-		return
-	}
-
-	if len(result.CWEs) == 0 {
-		return
-	}
-
-	req := enrichment.EnrichRequest{
-		CWEs:        result.CWEs,
-		MinSeverity: sa.options.MinSeverity,
-	}
-
-	enrichResult, err := enricher.Enrich(ctx, req)
-	if err != nil {
-		result.EnrichmentError = err
-		return
-	}
-	result.Enrichment = &enrichResult
 }
 
 // failedCWEs returns the weaknesses the failed conditions map to,

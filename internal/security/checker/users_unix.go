@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -104,6 +105,13 @@ type (
 	accountState uint8
 )
 
+// fromAccount holds the identity every POSIX platform records for an account
+// as the checks hold it. What the identity means, and whether it is
+// privileged, is the platform reader's judgment.
+func fromAccount(a account.Account) userAccount {
+	return userAccount{username: a.Name, uid: a.UID, gid: a.GID, homeDir: a.Home, shell: a.Shell}
+}
+
 const (
 	// passwordUnknown is the zero value: the credential store was not
 	// readable or has no entry for the account. It never produces a finding.
@@ -188,17 +196,20 @@ func (u *UnixUserChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(u.checkIdentity)
 
 	u.checkDirectoryClients(ctx, r)
+	for program, rules := range privilegePrograms {
+		r.restsOnInstalled(program, rules...)
+	}
 
 	host, err := readHostAccounts(ctx)
 	if err != nil {
 		reason := fmt.Sprintf("user accounts could not be read: %v", err)
 		r.inconclusive(finding.ResultError, reason, accountRules...)
 		r.inconclusive(finding.ResultError, reason, privilegeRules...)
-		return r.finish()
+		return r.finish(ctx)
 	}
 
 	analyzeUsers(host, r)
-	return r.finish()
+	return r.finish(ctx)
 }
 
 // analyzeUsers judges every account, then concludes the rules no account
@@ -332,7 +343,7 @@ func judgeAccount(user userAccount, r *report) {
 // then what else was observed of it.
 func accountEvidence(user userAccount, facts ...finding.Fact) finding.Evidence {
 	return evidence(finding.KindAccount, user.username, append([]finding.Fact{
-		fact(finding.FactUID, formatUnixID(user.uid)),
+		fact(finding.FactUID, account.FormatID(user.uid)),
 		fact(finding.FactShell, user.shell),
 	}, facts...)...)
 }

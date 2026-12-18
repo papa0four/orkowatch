@@ -12,7 +12,7 @@
 # Contributor Onboarding
 # ----------------------
 # Prerequisites:
-#   - Go 1.26+         https://go.dev/dl/
+#   - Go 1.27+         https://go.dev/dl/
 #   - golangci-lint    https://golangci-lint.run/usage/install/
 #   - gosec            go install github.com/securego/gosec/v2/cmd/gosec@latest
 #   - govulncheck      go install golang.org/x/vuln/cmd/govulncheck@latest
@@ -84,12 +84,21 @@ RELEASE_TARGETS := \
 # here must build, but it ships only once its modules are implemented
 SUPPORTED_TARGETS := \
 	linux/amd64 \
+	linux/386 \
+	linux/arm \
 	darwin/amd64 \
 	darwin/arm64 \
 	windows/amd64 \
+	windows/386 \
 	freebsd/amd64 \
+	freebsd/386 \
+	freebsd/arm \
 	openbsd/amd64 \
-	netbsd/amd64
+	openbsd/386 \
+	openbsd/arm \
+	netbsd/amd64 \
+	netbsd/386 \
+	netbsd/arm
 
 # The distinct operating systems in SUPPORTED_TARGETS. Build constraints in this
 # tree split on GOOS alone, so linting once per GOOS reaches every build-tagged

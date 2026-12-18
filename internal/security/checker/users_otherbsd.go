@@ -11,9 +11,10 @@ package checker
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // minRegularUID is the first UID adduser assigns to a regular account.
@@ -58,10 +59,10 @@ func inWheel(ctx context.Context, username string) (bool, error) {
 		return false, fmt.Errorf("account %q: name is not safe to pass to id", username)
 	}
 
-	output, err := exec.CommandContext(ctx, "id", "-Gn", username).Output() // #nosec G204 -- username validated by isSafeUsername above
+	output, err := hostcmd.RunProgram(ctx, "id", "-Gn", username)
 	if err != nil {
-		return false, execError(err)
+		return false, err
 	}
 
-	return slices.Contains(strings.Fields(string(output)), "wheel"), nil
+	return slices.Contains(strings.Fields(output), "wheel"), nil
 }

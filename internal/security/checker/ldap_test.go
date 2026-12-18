@@ -3,6 +3,7 @@
 package checker
 
 import (
+	"context"
 	"io/fs"
 	"reflect"
 	"strings"
@@ -42,7 +43,7 @@ func nslcdHost(nss, pam bool, lines ...string) fstest.MapFS {
 // conditions returns what r recorded, by rule.
 func conditions(r *report) map[registry.FindingKey]finding.Condition {
 	got := map[registry.FindingKey]finding.Condition{}
-	for _, c := range r.finish().Conditions {
+	for _, c := range r.finish(context.Background()).Conditions {
 		got[registry.FindingKey(c.Key)] = c
 	}
 	return got
@@ -156,9 +157,9 @@ func TestLDAPReach(t *testing.T) {
 		"ldap://[2001:db8::1]/":         ldapInClear,
 		"ldap://localhost.example.com/": ldapInClear,
 		"ldap://dir.example.com?base":   ldapInClear,
-		"http://dir.example.com/":       ldapUnrecognised,
-		"dir.example.com":               ldapUnrecognised,
-		`"ldaps://dir.example.com/"`:    ldapUnrecognised,
+		"http://dir.example.com/":       ldapUnrecognized,
+		"dir.example.com":               ldapUnrecognized,
+		`"ldaps://dir.example.com/"`:    ldapUnrecognized,
 	}
 	for uri, want := range cases {
 		if got := ldapReachOf(uri); got != want {
@@ -173,7 +174,7 @@ func TestLDAPReach(t *testing.T) {
 		"DNSLDAPS:example.com":   ldapOverTLS,
 		"ldap://127.0.0.1/":      ldapOnHost,
 		"ldap://dns.example.com": ldapInClear,
-		"DNSX":                   ldapUnrecognised,
+		"DNSX":                   ldapUnrecognized,
 	}
 	for server, want := range lookups {
 		if got := nslcdReach(server); got != want {
@@ -442,7 +443,7 @@ func TestRecordNslcdOrder(t *testing.T) {
 		lookups := []finding.Evidence{evidence(finding.KindNSSEntry, "passwd", fact(finding.FactLine, "/etc/nsswitch.conf:1"))}
 		recordNslcd(r, fsys, ownerOf, lookups, nil)
 		var got []string
-		for _, c := range r.finish().Conditions {
+		for _, c := range r.finish(context.Background()).Conditions {
 			got = append(got, c.Key)
 		}
 		if !reflect.DeepEqual(got, want) {

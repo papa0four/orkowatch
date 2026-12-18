@@ -26,12 +26,14 @@ firewall.no_firewall_installed:
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The control is absent, so there is nothing of it for a vulnerability to be in."
   records: {}
   cwe: "CWE-923"
   attack_techniques:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     Arch Linux does not install a firewall manager by default. Neither
     iptables, nftables, ufw, nor firewalld was detected as active on
@@ -60,6 +62,11 @@ firewall.no_firewall_installed:
       benchmark: "CIS Distribution Independent Linux Benchmark"
       version: "v2.0.0"
       id: "3.5"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -73,12 +80,16 @@ firewall.nftables_no_rules:
   severity: "HIGH"
   cvss_score: 8.8
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
   records: {}
   cwe: "CWE-923"
   attack_techniques:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     nftables is the active firewall manager but no rules are loaded.
     An nftables instance with no ruleset provides no packet filtering —
@@ -104,12 +115,20 @@ firewall.nftables_no_rules:
       id: "SC-7"
     - source: NIST
       id: "CM-6"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
 
 firewall.iptables_default_accept:
   title: "iptables default policy is ACCEPT on INPUT chain"
   severity: "HIGH"
   cvss_score: 8.8
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
   records:
     firewall-manager: [state]
     listening: [listening, addresses]
@@ -127,6 +146,7 @@ firewall.iptables_default_accept:
     - id: "T1686"
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The iptables INPUT chain has a default policy of ACCEPT, meaning
     any traffic not matched by an explicit rule is permitted through.
@@ -153,6 +173,11 @@ firewall.iptables_default_accept:
       benchmark: "CIS Distribution Independent Linux Benchmark"
       version: "v2.0.0"
       id: "3.5.3"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
     - source: NIST
       id: "SC-7"
     - source: NIST
@@ -167,6 +192,8 @@ users.sudo_nopasswd:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records:
     account: [uid, shell, grant]
   cwe: "CWE-306"
@@ -216,8 +243,15 @@ users.aur_helper_installed:
   severity: "MEDIUM"
   cvss_score: 4.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
   records: {}
   cwe: "CWE-829"
+  attack_techniques:
+    - id: "T1195.001"
+      basis:
+        - "NIST CM-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CWE-829 relates to CAPEC-538, which CAPEC 3.9 maps to this technique"
   description: >
     An AUR (Arch User Repository) helper such as yay, paru, or trizen
     is installed. AUR packages are community-maintained PKGBUILDs that
@@ -255,6 +289,7 @@ permissions.shadow_world_readable:
   severity: "HIGH"
   cvss_score: 8.4
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records: {}
   cwe: "CWE-732"
   attack_techniques:
@@ -296,8 +331,13 @@ permissions.pacman_cache_world_writable:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records: {}
   cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1554"
+      basis:
+        - "CWE-732 relates to CAPEC-642, which CAPEC 3.9 maps to this technique"
   description: >
     The pacman package cache directory (/var/cache/pacman/pkg) is
     world-writable. Package files in this directory are used by pacman
@@ -331,6 +371,7 @@ permissions.ssh_dir_permissions:
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records: {}
   cwe: "CWE-732"
   attack_techniques:

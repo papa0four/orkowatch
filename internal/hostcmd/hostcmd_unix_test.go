@@ -1,0 +1,37 @@
+//go:build !windows
+
+// internal/hostcmd/hostcmd_unix_test.go
+
+package hostcmd
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"testing"
+)
+
+// A program a signal killed gave no status, so it is no answer: its end is
+// an error naming the signal, and that it ran with no environment, where a
+// program that cannot run without one dies. One given a variable is not
+// said to have run with none.
+func TestAKilledProgramIsNoStatus(t *testing.T) {
+	_, err := Run(context.Background(), helper(t), helperArg, "kill")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Exited() {
+		t.Fatalf("the killed program ended with %v", err)
+	}
+	if code, exited := ExitCode(err); exited {
+		t.Errorf("a killed program exited with status %d", code)
+	}
+	if want := "signal: killed, run with no environment"; err.Error() != want {
+		t.Errorf("the killed program failed with %q, want %q", err, want)
+	}
+
+	cmd := helperCommand(t, "kill")
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
+	_, err = cmd.Output()
+	if got := failure(err, len(cmd.Env) == 0); got.Error() != "signal: killed" {
+		t.Errorf("a program given a variable failed with %q", got)
+	}
+}
