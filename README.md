@@ -1635,137 +1635,37 @@ owatch completion powershell | Out-String | Invoke-Expression
 
 ---
 
-## Downloads
-
-### Windows
-- [`install.ps1`][win-install]
-- [`update.ps1`][win-update]
-- [`uninstall.ps1`][win-uninstall]
-
-[win-install]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/install.ps1
-[win-update]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/update.ps1
-[win-uninstall]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/uninstall.ps1
-
-### Linux
-- [`install.sh`][linux-install]
-- [`update.sh`][linux-update]
-- [`uninstall.sh`][linux-uninstall]
-
-[linux-install]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/install.sh
-[linux-update]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/update.sh
-[linux-uninstall]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/uninstall.sh
-
-### macOS
-- [`install.sh`][macos-install]
-- [`update.sh`][macos-update]
-- [`uninstall.sh`][macos-uninstall]
-
-> macOS scripts are not yet fully implemented. See [scripts/macos/](scripts/macos/) for current status.
-
-[macos-install]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/macos/install.sh
-[macos-update]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/macos/update.sh
-[macos-uninstall]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/macos/uninstall.sh
-
----
-
-## System Requirements
-
-### Windows
-- PowerShell 5.1 or higher
-- Administrator privileges
-
-### Linux
-- Bash 4.0+
-- sudo privileges
-
-### macOS
-- Bash 4.0+
-- sudo privileges
-- Full installation support coming in a future release
-
-> **Note:** Go is not required for end users. The install scripts
-> download pre-built binaries directly from GitHub Releases.
-> Go 1.23+ is only required if building from source.
-
----
-
 ## Installation
 
-### Windows
-```powershell
-# Download and run as Administrator
-curl -o install.ps1 https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/install.ps1
-Set-ExecutionPolicy RemoteSigned -Scope Process
-.\install.ps1
-```
+No release of owatch has been published yet, so there is no prebuilt binary to
+download. The scripts in `scripts/linux` and `scripts/windows` install from a release
+and have none to install, and those in `scripts/macos` are placeholders that exit
+with an error. Until the first release, build owatch from source. Building needs Git
+and Go 1.27.5 or newer, as `go.mod` requires.
 
-### Linux
-```bash
-curl -O https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/install.sh
-chmod +x install.sh
-./install.sh
-```
+On Linux, macOS, or WSL, `make install` also needs make, and sudo unless run as
+root. It builds `bin/owatch` and copies it to `/usr/local/bin/owatch`:
 
-### Build from Source
 ```bash
 git clone https://github.com/papa0four/orkowatch.git
 cd orkowatch
 make install
 ```
 
----
+To update, run `git pull` and `make install` again. `make uninstall` removes
+`/usr/local/bin/owatch`.
 
-## Updating
+On Windows, `make install` refuses to run outside WSL. Build the binary instead, and
+put the folder that holds it on PATH:
 
-### Windows
 ```powershell
-curl -o update.ps1 https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/update.ps1
-.\update.ps1
+git clone https://github.com/papa0four/orkowatch.git
+cd orkowatch
+go build -o owatch.exe .\cmd\owatch
 ```
 
-### Linux
-```bash
-curl -O https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/update.sh
-chmod +x update.sh
-./update.sh
-```
-
----
-
-## Uninstalling
-
-### Windows
-```powershell
-curl -o uninstall.ps1 https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/uninstall.ps1
-.\uninstall.ps1
-```
-
-### Linux
-```bash
-curl -O https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/uninstall.sh
-chmod +x uninstall.sh
-./uninstall.sh
-```
-
----
-
-## Troubleshooting
-
-### Windows
-- Unblock scripts after download:
-```powershell
-  Unblock-File .\install.ps1
-```
-- Run PowerShell as Administrator
-- If `owatch` is not found after install, open a new terminal to
-  reload PATH
-
-### Linux / macOS
-- Ensure script is executable: `chmod +x install.sh`
-- Verify sudo access: `sudo -v`
-- If `owatch` is not found after install: `source /etc/profile`
-  or open a new terminal
-- Check PATH includes `/usr/local/bin`: `echo $PATH`
+Removing owatch leaves its dataset stores in place, at the paths listed under
+[Vulnerability Datasets](#vulnerability-datasets).
 
 ---
 
@@ -1779,8 +1679,8 @@ For issues or questions, please open a [GitHub Issue][issues].
 ## License
 This project is licensed under the Apache License 2.0 with Commons Clause.
 
-You are free to use, modify, and distribute this software for
-non-commercial purposes. Commercial use, resale, or offering this
-software as a paid service requires explicit written permission.
+It grants the rights of the Apache License 2.0 except the right to sell the
+software: to provide it, or a modified version of it, to third parties for a fee or
+other consideration, including fees for hosting, support, or consulting services.
 
 See [LICENSE](LICENSE) for full terms.
