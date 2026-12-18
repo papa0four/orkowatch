@@ -127,6 +127,8 @@ func Known() []dataset.Dataset {
 // package reports one on a host with no network.
 type Unreachable struct{}
 
+// Error states that no connection could be made, as the fetch package's
+// failure on a host with no network does.
 func (Unreachable) Error() string { return "no connection could be made" }
 
 // Unreachable reports that no connection could be made.

@@ -19,6 +19,8 @@ func Limited(r io.Reader, limit int64) *Counted {
 	return &Counted{r: io.LimitReader(r, limit+1), limit: limit}
 }
 
+// Read reads from the source within its limit and one byte past it, and
+// counts what it read, so Past can tell a source that ran past the limit.
 func (c *Counted) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(n)

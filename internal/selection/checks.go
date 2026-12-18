@@ -59,13 +59,14 @@ const (
 	// ModuleLogs identifies the system and application log capture module.
 	// Reserved until log capture module lands.
 	ModuleLogs CheckMask = 1 << 2
-	// ModuleListeners identifies the local socket, port, and connection
-	// state enumeration module. Reserved until listeners module lands.
+	// ModuleListeners identifies the module that lists the host's sockets
+	// and the processes holding them, which owatch listeners and owatch all
+	// run.
 	ModuleListeners CheckMask = 1 << 3
 	// ModuleOS identifies the OS fingerprint module.
 	ModuleOS CheckMask = 1 << 4
 	// ModuleRemote identifies the remote network scanning module.
-	// Reserved until remote scan lands and custom parser package is available.
+	// Reserved until remote scan lands.
 	ModuleRemote CheckMask = 1 << 5
 	// ModuleSoftware identifies the software inventory module.
 	ModuleSoftware CheckMask = 1 << 6

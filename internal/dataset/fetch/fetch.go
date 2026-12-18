@@ -110,7 +110,11 @@ type Error struct {
 	after       time.Duration
 }
 
+// Error is the failure's own message.
 func (e *Error) Error() string { return e.err.Error() }
+
+// Unwrap returns the failure, so errors.Is and errors.As reach what the
+// fetch met beneath how it was judged.
 func (e *Error) Unwrap() error { return e.err }
 
 // Unreachable reports whether no connection could be made: the server's name
