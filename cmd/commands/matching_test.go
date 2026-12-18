@@ -373,8 +373,8 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 			"Before it collects anything, the command checks the datasets it reads",
 			"In the results browser, r refreshes the datasets the system and the packages were matched against",
 		}, "On Windows and macOS the entries are applications"},
-		"owatch data":         {newDataCmd().Long, []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, which refreshes through it"}, "owatch software, and owatch all"},
-		"owatch data refresh": {refreshCmdLong(t), []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, which runs its steps"}, "owatch software, and owatch all"},
+		"owatch data":         {newDataCmd().Long, []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, and of a saved report of owatch osinfo, owatch software, or owatch all in owatch browse, which refresh through it"}, "owatch software, and owatch all"},
+		"owatch data refresh": {refreshCmdLong(t), []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, and of a saved report of owatch osinfo, owatch software, or owatch all in owatch browse, which runs its steps"}, "owatch software, and owatch all"},
 		"owatch browse": {newBrowseCmd().Long, []string{
 			"On a saved report of owatch osinfo, owatch software, or owatch all that was matched against this host's own dataset and release",
 			"matches again what it holds, the system it names and its saved packages",

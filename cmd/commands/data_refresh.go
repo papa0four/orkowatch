@@ -34,8 +34,9 @@ func (d *dataCmd) refreshCmd() *cobra.Command {
 		Short: "Fetch the datasets this host needs, over HTTPS",
 		Long: `Fetch the datasets that apply to this host into the account's store, each
 from the address its source publishes it at. It, and r in the results browser
-of owatch osinfo, owatch software, owatch audit, and owatch all, which runs its
-steps, are the only ways owatch opens a network connection. It connects over HTTPS to the hosts the
+of owatch osinfo, owatch software, owatch audit, and owatch all, and of a saved
+report of owatch osinfo, owatch software, or owatch all in owatch browse, which
+runs its steps, are the only ways owatch opens a network connection. It connects over HTTPS to the hosts the
 datasets themselves name and to no other, sends nothing about this host, reads
 no more than a dataset's origin may serve, and gives up on a download that runs
 past the time its size allows or that receives nothing for a minute. A proxy
@@ -61,7 +62,8 @@ the terminal. Two datasets kept from the same file fetch it once, and the
 second is not asked about again. What is fetched is
 checked as any dataset is before it replaces the copy held. A download that
 fails because a server is briefly unable to answer, or that stalls, is tried
-three times; one that fails for another reason once. A dataset that could not
+up to seven times, its waits growing to 32 seconds; one that reaches no server
+three times; and one that fails for another reason once. A dataset that could not
 be refreshed keeps the copy held, and owatch data status shows the failure
 until it is refreshed. A refresh that can make no connection at all, as on a
 host with no network, stops there, fetches nothing after it, and names the way

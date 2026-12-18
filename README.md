@@ -1,5 +1,4 @@
-# Orko Watch (owatch) [README SUBJECT TO CHANGE]
-## Updated as of August 29, 2026
+# Orko Watch (owatch)
 
 ![Orko Watch][logo]
 
@@ -13,67 +12,34 @@ enumeration and security auditing across Linux, Unix, macOS, and Windows.
 
 ## Current Status
 
-`owatch` is currently pre-MVP. Every command below runs and produces real
-results, but the following gaps exist today and will close as development
-continues. This section will be trimmed as each item is resolved; if something
-below isn't true anymore, treat the code's actual behavior as authoritative
-and open an issue against this doc.
+`owatch` is pre-MVP. Every command below runs and produces real results.
 
-- **Windows audit findings may be incomplete or inaccurate.** Permissions
-  checking doesn't yet default to `C:\` with full recursive traversal, the
-  users check has known false negatives on Microsoft accounts, some scans
-  return zero findings when findings are expected, and some failures fail
-  silently instead of surfacing an error. Identity resolution is local-only:
-  user enumeration reads the local SAM, so accounts supplied by Active
-  Directory are never seen; ACL checks match the English literal `Everyone`
-  and find nothing on a localized Windows; and files owned by a SID that no
-  longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
-  audit checks are not affected.
-- **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, FreeBSD's base system and kernel, and the Windows build.**
-  `owatch software` and `owatch all` match installed packages on AlmaLinux,
-  Alpine, CentOS Stream, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle
-  Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server,
-  and Ubuntu against the dataset held for the host, OSV's for a distribution,
-  Red Hat's in OSV on CentOS Stream, the release's updateinfo on Fedora, Oracle's advisories on Oracle Linux, and
-  VuXML on FreeBSD. `owatch osinfo` and
-  `owatch all` match the system: on those Linux distributions every kernel an
-  installed package holds, the running one and those installed beside it, on
-  FreeBSD the userland, the running kernel, and the installed kernel where it
-  differs, at the release and patch level `freebsd-version` gives each, against
-  VuXML's `FreeBSD` and `FreeBSD-kernel` entries as pkg's base audit reads them,
-  and on Windows the build against Microsoft's Security Update Guide, or its
-  monthly CVRF documents when the guide's address is gone, and on macOS the
-  release against Apple's security releases of it. Both are
-  shown in the results browser's Vulnerabilities tab. Under WSL 2, Microsoft's
-  kernel, which no package installs, is matched by the upstream version it is
-  built on against the Linux kernel's own CVE records, each fix stated as fixed
-  upstream, and the WSL package and Microsoft's own release of that kernel are
-  matched against the rows of Microsoft's Security Update Guide that name the
-  Windows Subsystem for Linux. A running kernel no installed package holds, as a container's, a
-  custom kernel under WSL, WSL 1, which runs no Linux kernel, a FreeBSD version
-  that names no release and patch level, as `-STABLE`, and a jail's kernel are
-  stated as not judged. Applications installed on Windows and macOS are matched against the
-  National Vulnerability Database's CVEs of applications. The packages of an Ubuntu
-  release inside a snap are matched on any Linux host, against Ubuntu's records of
-  that release. Windows states no hotpatch
-  enrollment a program running unelevated can read, so a hotpatched host can
-  be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
-  it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
-  catalog are of its weakness class.
-- **macOS and BSD are implemented but not yet fully verified.** The Unix
-  checkers carry macOS, FreeBSD, and OpenBSD code paths, and the registry
-  ships finding definitions for each, but no result has been confirmed against
-  real hardware on those platforms. Dedicated runners are tracked in #97 through
-  #100; treat output there as unproven rather than trusted.
-- **Filename and report structure may still change.** The naming convention
-  and JSON/YAML report shape are considered stable for the fields that exist
-  today, but fields will be added as features land.
-- **No log capture or history modules yet.** OS fingerprinting, software
-  inventory, the host's sockets (Linux and Windows), and the four audit
-  checks (SSH, firewall, users, permissions) exist today.
-- **No automated test suite yet.** Every package reports no test files;
-  verification is manual against a Linux and a Windows host. Test
-  infrastructure design is tracked in #94 through #98.
+- **Where it is run.** Every change runs the test suite on Windows 11, 64-bit
+  and 32-bit, on Ubuntu 26.04.1, and on Ubuntu 22.04 under WSL 2, and its
+  output is compared case by case with the version before it on those three
+  and on FreeBSD 15.1. Matching is checked live in the official images of the
+  distributions it covers. macOS, OpenBSD, and NetBSD builds are compiled and
+  linted for every change and have not been run on a host, so their output is
+  unproven.
+- **What is matched.** Installed packages on AlmaLinux, Alpine, CentOS Stream,
+  Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle Linux, Red Hat
+  Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu; the
+  kernels of those distributions, FreeBSD's base system, the Windows build, and
+  the macOS release; applications on Windows and macOS; and the packages inside
+  Ubuntu snaps on any Linux host. Each source is in Vulnerability Datasets
+  below. Arch Linux packages are inventoried and matched against no dataset.
+- **Known limits.**
+  - The Windows users check reads the local account database, so accounts a
+    domain supplies are not judged.
+  - Windows states no hotpatch enrollment a program can read, and a hotpatch is
+    not compared by build, so a hotpatched host can be shown missing a CVE its
+    hotpatch fixed.
+  - A running kernel no installed package holds, as a container's whose host
+    kernel is not Ubuntu's, a custom kernel under WSL, and WSL 1, which runs no
+    Linux kernel, is stated as not judged, as are a FreeBSD version that names
+    no release and patch level, such as `-STABLE`, and a jail's kernel.
+  - macOS, OpenBSD, and NetBSD have no audit rules, so `owatch audit` fails there
+    and `owatch all` reports its audit module as `error`; the other commands run.
 
 ---
 
@@ -81,8 +47,8 @@ and open an issue against this doc.
 
 | Command | Description |
 |---|---|
-| `owatch osinfo` | Gather OS fingerprint information |
-| `owatch software` | List installed software packages |
+| `owatch osinfo` | Gather OS fingerprint information, the release's support, and the vulnerabilities of the system, its kernels, or its build |
+| `owatch software` | List installed software packages and the vulnerabilities each is affected by |
 | `owatch listeners` | List the host's sockets and the processes holding them |
 | `owatch audit` | Run security audit checks |
 | `owatch all` | Run all available scans |
@@ -93,10 +59,11 @@ and open an issue against this doc.
 | `owatch data status` | Show the datasets held, how old they are, and what needs attention |
 | `owatch completion` | Generate shell completion scripts (see Shell Completion below) |
 | `owatch help` | Show the full command menu (equivalent to `-h`/`--help`) |
-| `owatch notices` | Print the third-party notices for the MITRE data owatch carries |
+| `owatch notices` | Print the third-party notices for the data owatch carries and the datasets it reads |
 | `owatch version` | Display current version |
 
-> `-V`/`--version` on any invocation is equivalent to running `owatch version`.
+> `owatch -V` and `owatch --version` are equivalent to `owatch version`; the flag
+> belongs to `owatch` alone, and a command given it refuses it as unknown.
 > `owatch help` alone is equivalent to `owatch --help`/`-h`. `owatch help
 > <command>` (e.g. `owatch help audit`) is equivalent to `owatch <command>
 > --help`.
@@ -115,6 +82,10 @@ owatch osinfo
 
 # List installed software
 owatch software
+
+# Fetch the vulnerability datasets this host needs; osinfo, software, and all
+# match the system and its packages against them
+owatch data refresh
 
 # List the host's sockets; elevate to attribute every one to its process
 sudo owatch listeners --plain
@@ -144,6 +115,9 @@ owatch all --skip-checks permissions
 
 # Report findings whose severity on this host is HIGH or above
 owatch all --min-severity HIGH
+
+# Open the newest owatch report in the current directory in the results browser
+owatch browse
 ```
 
 ## Audit Flags (`owatch audit`, alias `owatch security_audit`)
@@ -157,17 +131,17 @@ With no check flags given, all checks run by default.
 | `--fwall` | Run firewall configuration check | false |
 | `--users` | Run user accounts check | false |
 | `--fperms [path]` | Run file permissions check: over the whole system with no path, over a directory and everything beneath it, or on one file. `--fperms=path` is the same | false |
-| `--skip-checks` | Comma-separated checks to skip (ssh, firewall, users, permissions) | — |
+| `--skip-checks` | Comma-separated checks to skip (firewall, permissions, ssh, users) | none |
 | `-o, --output` | Format of the full report, wherever it goes (`--plain`, `--report-file`, or `t` in the browser): text, json, yaml. Unspecified, a report file is JSON and anything else is text | text |
-| `--report-file` | Save report to directory; filename is generated automatically | — |
+| `--report-file` | Save report to directory; filename is generated automatically | none |
 | `--min-severity` | Minimum severity to report, judged on the severity on this host: NONE, LOW, MEDIUM, HIGH, CRITICAL | NONE |
 | `--timeout` | Maximum audit duration | 10m |
 | `--allow-elevated-write` | Permit an elevated write outside the allowlisted directories or into a directory other users control | false |
-| `-v, --verbose` | Add the live findings feed to the progress display, or print progress lines when output is not a terminal; does not change report content | false |
+| `-v, --verbose` | On a terminal, add the live findings feed to the progress display; also print the audit's configuration first and, when output is not a terminal, a line as each task starts, neither when the report goes to a file; does not change report content | false |
 | `-y, --yes` | Do not ask before a permissions check that scans the entire filesystem; a run whose datasets are not held still asks | false |
 | `--plain` | Print the report to the terminal instead of opening the results browser; the format is text unless `-o` names another | false |
 
-## `osinfo`, `software` and `listeners` Flags
+## `osinfo`, `software`, and `listeners`
 
 `owatch osinfo`, `owatch software` and `owatch listeners` each run one module and
 deliver it as `all` does: the results browser on a terminal, with the System,
@@ -177,8 +151,9 @@ the Vulnerabilities tab and a Vulnerabilities section of the text.
 
 `owatch software` lists each installed package as its package manager states it: the
 name, the whole version with its epoch and release, the architecture, the package
-manager, and the source package it was built from. A package that installs a Linux
-kernel's image is the system's and is not listed here: `owatch osinfo` and `owatch all`
+manager, and the source package it was built from. A dpkg, rpm, or apk package that
+installs a Linux kernel's image is the system's and is not listed here, while one of
+pacman is listed as any other package: `owatch osinfo` and `owatch all`
 state it in System, with the kernel's release as `uname -r` names it
 (`system.kernels.installed[].kernel` in JSON and YAML), the package of the running
 kernel, how many packages install another (`system.kernels_not_running`) with each of
@@ -197,12 +172,12 @@ version 22H2 they state which years of the Windows 10 ESU program the host's lic
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
 is, or why it could not be read (`not_read`). On a Linux host that is a container Docker
 started, told by the `/.dockerenv` file at its root, they state the container
-(`system.container.runtime`: `docker`), whose running kernel is its host's and is stated
-as not judged, and, where that kernel is Ubuntu's, the build it states of itself in
+(`system.container.runtime`: `docker`), whose running kernel is its host's: where that
+kernel is Ubuntu's, the build it states of itself in
 `/proc/version_signature` (`system.kernel_build`: `distribution`, the package's
 `version`, its `flavour`, and the `upstream` version it is built on), by which it is
 matched, as the unit `Ubuntu kernel`, against Ubuntu's own records of that kernel
-(`osv-ubuntu-kernel`). On a Linux host that runs under the
+(`osv-ubuntu-kernel`), and otherwise it is stated as not judged. On a Linux host that runs under the
 Windows Subsystem for Linux they state its version and the kernel the host runs there
 (`system.wsl.kernel`: `microsoft`, Microsoft's own WSL 2 kernel, with the upstream Linux
 version it is built on as `upstream` and Microsoft's own release of it as `release`;
@@ -252,8 +227,8 @@ the snap (`primed-stage-packages`). A snap that holds neither file records no pa
 one whose record is not in that form, is larger than 4 MiB, or is reached by a link out of
 its mount lists none and says so; nothing outside the snap's mount is read. The text list
 keeps a snap to its one line, and the results browser shows the packages in the snap's
-record. The snap program is asked,
-as each manager's is, on a host whose snapd answers it. A package dpkg has removed but
+record. The snap program is asked
+on a host where snapd's socket, `/run/snapd.socket`, exists. A package dpkg has removed but
 still remembers, and the signing keys rpm keeps in its package database, are not
 software and are left out. On Windows and macOS an entry is an application's name and
 version, with what the host states of it beside them: on Windows the publisher and the
@@ -267,8 +242,9 @@ manager installed it.
 packages against the vulnerability dataset of the host's distribution (see
 Vulnerability Datasets below) and add a Vulnerabilities section to the report. A
 package is found by the name the distribution's records use: the source package and
-its version on Ubuntu and Alpine, the binary package and its version, with its epoch,
-on AlmaLinux, Rocky Linux, Red Hat, CentOS Stream, Fedora, and Oracle Linux, and on FreeBSD the package's name and
+its version on Debian, Ubuntu, and Alpine, the binary package and its version, with its epoch,
+on AlmaLinux, Rocky Linux, Red Hat, CentOS Stream, Fedora, Oracle Linux, SUSE Linux
+Enterprise, and openSUSE, and on FreeBSD the package's name and
 version, not its port's origin. Each record's ranges are evaluated as the OSV schema
 states, in the distribution's own version order; a Fedora update affects each binary
 package it ships before the build it ships, in RPM's order, as dnf judges its
@@ -296,8 +272,9 @@ vendor: its publisher, its signer, or an address it gives (`packages[].tied`). I
 then judged by the version its vendor releases, an upstream version match, in an
 order that reads a version piece by piece: numbers as numbers, words by their
 letters, a pre-release such as `rc1` or `3.13.0b1` before its release. Where an
-application's name states a version and its entry another, the name's is compared
-and both are shown (`packages[].version_stated`). The reports call these units
+application's name states a version and its entry another that does not extend it, the
+name's is compared and both are shown (`packages[].version_stated`); an entry's version
+that extends the name's, as `3.13.2` does `3.13`, is compared as it stands. The reports call these units
 applications, not packages; the JSON and YAML keys are the same on every system.
 
 - An application tied to no product of a record is counted as not mapped and named
@@ -321,9 +298,11 @@ of the host's datasets names are stated as not judged in the same place.
 No vulnerability data names a snap, so a snap is judged through the distribution
 packages it records inside it. Each installed revision is stated (`snaps[]`: `name`,
 `revision`, `disabled`) with the release its packages are of (`packages_of`) and how
-many were matched (`packages`), or why none was (`not_judged`): it lists no package,
-it names no release, no dataset judges the release, or the release's records are not
-held, with what to run. The packages of each release are a match of their own
+many of its packages were judged (`packages`), or why none was (`not_judged`): what it
+records of its packages was not read, it lists none and says why, it names no release,
+no dataset judges the release, the dataset was not read or cannot be used, the
+release's records are not held, with what to run, or matching them failed, with the
+error. The packages of each release are a match of their own
 (`snap_packages[]`: `release`, then what a match holds), apart from the host's own
 counts and lists, and are stated on a host whose own match was not made. Those of an
 Ubuntu release, the one an Ubuntu host runs among them, are matched against
@@ -347,8 +326,9 @@ On Linux every kernel an installed package holds is a unit of the system: the pa
 that holds the kernel's image, matched by the name and version the
 distribution's records give the kernel, as `linux` on Debian and Ubuntu and
 `kernel-core` on AlmaLinux, Rocky Linux, Red Hat, CentOS Stream, and Fedora, and `kernel-uek-core` for
-Oracle Linux's Unbreakable Enterprise Kernel. A package built from the
-same source at the same version, as Ubuntu's kernel modules, is part of that unit under
+Oracle Linux's Unbreakable Enterprise Kernel. Where the records name source packages,
+as Debian's, Ubuntu's, and Alpine's do, a package built from the same source at the
+same version, as Ubuntu's kernel modules, is part of that unit under
 `owatch all` and is not matched again as a package; under `owatch software` alone,
 which judges no system, it is matched as a package. The report states each kernel on
 its own line, as Windows' build is, with its release (`systems[].kernel`) and whether
@@ -361,8 +341,10 @@ newer than the running one, the report says so under the system line and lists t
 running kernel's vulnerabilities the newer one does not have, which a restart into it
 clears (`systems[].newer_installed`). A unit of the system is stated as not judged,
 with the reason (`systems[].not_judged`), when no record names it, as Alpine's
-`linux-lts`, when no installed package of the matched manager holds the running
-kernel, as in a container, or, under WSL, when the kernel is a custom one, whose release
+`linux-lts`, when the kernel packages were not collected or the installed packages were
+not read, when a package of another manager installs it, whose versions the match does
+not order, when no installed package installs it, or in a container whose host's
+kernel no record names, or, under WSL, when the kernel is a custom one, whose release
 does not state the source it was built from, when WSL 1 runs none, when the dataset
 that names Microsoft's kernel was not read, or when the version of the WSL package was
 not read. A unit compared in another order than the
@@ -377,26 +359,29 @@ For each CVE and package:
 | Fix available | The installed version is below the lowest version a record gives as fixing it in the release's own repositories or a product they carry |
 | Fix needs a subscription | The installed version is below a version that fixes it only in a product or support stream that needs a subscription, as Ubuntu Pro, a Red Hat Enterprise Linux extended support stream, or SUSE Linux Enterprise's LTSS |
 | Fix whose terms are not stated | The installed version is below a version that fixes it only in a product whose vendor does not state its terms, as SUSE Linux Enterprise Live Patching |
+| Fixed upstream | The installed version is below a version of the software's own project that fixes it, which the host has once whoever builds its copy ships one built on it |
+| Fix not released for this edition | The installed version is below a version that fixes it only in editions or products the host is not, so its own updates never give it |
 | Unfixed | The installed version is in an affected range and no record gives a fixed version |
 | Tracking bug open | A tracking bug tracks the vulnerability against the package's source, and no record gives a fix the installed version is below or has reached; the bug does not say the package is affected |
 | No fixed version stated | The source names an update that fixes the vulnerability and no build the host's can be compared with, as a hotpatch or a servicing stack update; this does not say whether it is installed |
-| Not matched | The versions cannot be compared, or the package is a module build and the records give fixes of module builds without saying which module stream each is for: on Oracle Linux one such fix whose range holds the build, elsewhere two or more |
+| No affected version stated | A record names the package or application for the vulnerability at no version; this does not say the installed version is affected |
+| Not matched | The versions cannot be compared, or the package is a module build and its records give fixes without saying which module stream each is for: one such fix whose range holds the build where a source's records each state a range, as Oracle Linux's, Fedora's, VuXML's, and NVD's of applications do, elsewhere two or more |
 | Not covered | No record names the package; this is not a statement that it is clean |
 
-A package at or above any record's fixed version is not affected: a host on an
-earlier minor release's update is not told it lacks a later release's build of the
-same fix. A vulnerability with fixes under more than one of the first three results
-is given the first: a fix the host's repositories carry, then one that needs a
-subscription, then one whose terms are not stated. Neither of the latter two is
-stated as a fix the host can install.
+Where a source's records each state a range, as above, a package any record's range
+holds is affected. Elsewhere a package at or above any record's fixed version is not
+affected: a host on an earlier minor release's update is not told it lacks a later
+release's build of the same fix. A vulnerability with fixes under more than one of the
+first five results is given the first of them in the table's order, and only Fix
+available is stated as a fix the host can install.
 
 Each vulnerability has a severity, and says what it rests on:
 
 | Basis | Where | Severity |
 |---|---|---|
 | Ubuntu priority | Ubuntu | The priority its records state: critical, high, medium, low, or negligible |
-| Advisory rating | AlmaLinux, Rocky Linux, Windows | The rating the advisory's title opens with: Critical, Important, Moderate, or Low, or, on Windows, the severity Microsoft states. It is the advisory's, so every CVE the advisory names carries it |
-| CVSS base score | Where the records state neither, as on Red Hat and Alpine | The CVSS band (critical, high, medium, low) of the highest base score among the v3.0, v3.1, and v4.0 vectors the records give, computed from the vector and shown with its version and score |
+| Advisory rating | AlmaLinux, Rocky Linux, Oracle Linux, Fedora, Windows, and WSL | The rating the advisory states: on AlmaLinux and Rocky Linux the one its title opens with, Critical, Important, Moderate, or Low; on Oracle Linux and Fedora the one the advisory gives; on Windows and WSL the severity Microsoft states. It is the advisory's, so every CVE the advisory names carries it |
+| CVSS base score | Where the records state neither, as on Alpine | The CVSS band (critical, high, medium, low, or none for 0.0) of the highest base score among the v3.0, v3.1, and v4.0 vectors the records give, computed from the vector and shown with its version and score |
 
 The label shown is the source's own word. For filtering and ordering, Important is
 placed with high and Moderate with medium. A CVSS v3.0 vector has the metrics of a
@@ -427,7 +412,9 @@ the severity.
 A matched vulnerability that CISA's Known Exploited Vulnerabilities catalog lists
 is known to be exploited, and is marked with the date CISA added it, the date by
 which CISA directs US federal agencies to act on it, and whether its use in
-ransomware campaigns is known, each as the catalog writes it. A vulnerability
+ransomware campaigns is known, each as the catalog writes it. The text report gives
+the date added and the ransomware use; the results browser and the JSON and YAML
+reports give the due date as well. A vulnerability
 exploited now outranks its score, so those known to be exploited come first,
 whether fixed or not, then the rest. Every report and the results browser list
 vulnerabilities by one rule: known exploited first, then the most severe, then the
@@ -477,7 +464,8 @@ list holds the same statement in the same words, it is shown once, as Red Hat's.
 The text report gives the counts, the EPSS scores file read and its attribution or
 why it was not read, each dataset read for detail and its attribution or why it was
 not read, each listed vulnerability's detail under it, every vulnerability known to be exploited in a block of its own
-under the catalog's data and attribution, every other vulnerability with a fix
+under the catalog's data and attribution, those a publisher states are exploited
+under a heading of their own with who states each, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
 score or a dash where the file gives none, those whose fix needs a subscription,
 those whose fix's terms are not stated, those fixed upstream, in a version of the
@@ -485,18 +473,22 @@ software's own project that the host has once whoever builds its copy ships one 
 on it, and those whose fix is not released for the
 host's edition counted by package under `Fix needs a subscription, by package:`,
 `Fix whose terms are not stated, by package:`, `Fixed upstream, by package:`, and
-`Fix not released for this edition, by package:`, each line giving the package, its installed version, the
+`Fix not released for this edition, by package:`, by application where the units
+are applications, each line giving the package, its installed version, the
 count, and what the fix needs where it needs anything,
 in the source's own words where its records give them, as Ubuntu's do, and
 otherwise the products it is published for, and the unfixed counted by package,
-since a release can carry thousands; the
+since a release can carry thousands, then the tracking bugs open, those with no fixed
+version stated, those with no affected version stated, and what was not matched; the
 JSON and YAML reports hold every match under `vulnerabilities.packages`, each affected
 package once with its installed version and the binaries built from it, and its
 vulnerabilities under it, those known to be exploited first, with their status,
 fixed version, `severity` (its label, level, and basis, and its `scale` where that
 is not the general one), `other_severities` (its severity on each other scale its
 records give one on), `scores` as the records
-give them, the records that name them, `advisories` (each record's `id`,
+give them, `descriptions` (each text its records state of it, with `cut`, the
+`records` that state it, and the `address` it is read at), the records that name
+them, `advisories` (each record's `id`,
 `address`, `severity`, `fixed`, and `scores`, as that record states them, and
 `marked` with `marked_by`, the word a source marks the package with and the
 source, where it marks it, and `references`, each advisory the record refers to
@@ -512,7 +504,7 @@ them) where the scores file scores them, and `detail` (`files`, `components`,
 and `solutions`, each with its `text`, which holds its line breaks, `cut` where the text
 was cut to be kept, `by` where a dataset names who states it and of what, and the `address` it is read
 whole at, each key only where something is stated) where its own records or a dataset read for
-detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, a text two of them state in the same words as the first read states it, beside `not_matched`, `counts` (with
+detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, a text two of them state in the same words as the first read states it, and `conditions`, the audit conditions it bears on, where the match was associated with an audit, beside `not_matched`, `version_order`, the order the packages were compared in, `counts` (with
 `known_exploited`, the catalog's count, `stated_exploited`, the count of those a publisher states are
 exploited, where there are any, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
@@ -522,24 +514,28 @@ read for detail or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
 records are of), `source`, `data_date`, `newest_published` (when the newest of
 the release's records was first published, where its data states it), `fetched`,
-`state`, `license`, and `attribution`. With no dataset held, or one that cannot be used, the section says matching was not done,
-why, and what to run. Each product a fix is published for is given in each record's `products` with
+`state`, `standing`, where the data was fetched from somewhere other than its usual
+place, as Fedora's archive, `note`, what the dataset's check notes of its data,
+`license`, and `attribution`. With no dataset held, or one that cannot be used, the
+section says matching was not done (`not_done`), why, and what to run. Each product a fix is published for is given in each record's `products` with
 `needs`, what a fix there needs, where it needs anything. `owatch audit` matches the host too, and its
 report holds no such section: it lists the vulnerabilities in what each condition rests on, under the condition.
 
 `owatch listeners` reads every socket the host reports, in every state, from the
 host's own tables, and connects to nothing. On Linux it lists TCP, UDP, raw,
 unix-domain and packet sockets; on Windows, TCP and UDP, and it says the others are
-not read there. Naming the process that holds another user's socket needs privilege:
+not read there. On macOS and the BSDs it reads none, and says so. Naming the process that holds another user's socket needs privilege:
 a run without it states, for each socket it could not attribute, that the owner was
 not determined or that reading it was not permitted, with the advice to rerun with
-sudo or from an administrator terminal. A saved report records the remote end of
+sudo or from an administrator terminal, that the process ended before it could be
+read, or that it is not readable even from an elevated run. A socket no process
+holds, as one in TIME_WAIT, says it has no owning process. A saved report records the remote end of
 every connection, and so who the host was talking to.
 
 | Flag | Description | Default |
 |---|---|---|
 | `-o, --output` | Format of the full report, wherever it goes (`--plain`, `--report-file`, or `t` in the browser): text, json, yaml. Unspecified, a report file is JSON and anything else is text | text |
-| `--report-file` | Save report to directory; filename is generated automatically | — |
+| `--report-file` | Save report to directory; filename is generated automatically | none |
 | `--allow-elevated-write` | Permit an elevated write outside the allowlisted directories or into a directory other users control | false |
 | `--plain` | Print the report to the terminal instead of opening the results browser; the format is text unless `-o` names another | false |
 
@@ -548,18 +544,18 @@ opens it.
 
 ## `all` Flags (`owatch all`)
 
-`all` runs every module (osinfo, software, listeners, audit) in one consolidated report.
-There's no way to invoke multiple modules explicitly and select others — the
-underlying CLI framework doesn't support that yet — so composition happens by
-skipping what you don't want, in either direction: skip whole modules, or skip
-individual audit checks within the audit module, or both together.
+`all` runs the osinfo, software, listeners, and audit modules, in that order, in one
+report. It selects by exclusion: `--skip-modules` leaves out whole modules,
+`--skip-checks` leaves out audit checks, and the two compose. A skipped module is still
+reported, as excluded by `--skip-modules`. Skipping every audit check while the audit
+module runs is refused, with the advice to skip the audit module instead.
 
 | Flag | Description | Default |
 |---|---|---|
-| `--skip-modules` | Comma-separated modules to skip (osinfo, software, listeners, audit) | — |
-| `--skip-checks` | Comma-separated audit checks to skip (ssh, firewall, users, permissions); composes with `--skip-modules` | — |
+| `--skip-modules` | Comma-separated modules to skip (audit, datasets, history, logs, listeners, osinfo, remote, software); `all` runs audit, listeners, osinfo, and software, and the other names are accepted and skip nothing | none |
+| `--skip-checks` | Comma-separated audit checks to skip (firewall, permissions, ssh, users); composes with `--skip-modules` | none |
 | `-o, --output` | Format of the full report, wherever it goes (`--plain`, `--report-file`, or `t` in the browser): text, json, yaml. Unspecified, a report file is JSON and anything else is text | text |
-| `--report-file` | Save report to directory; filename is generated automatically | — |
+| `--report-file` | Save report to directory; filename is generated automatically | none |
 | `--min-severity` | Minimum severity to report, judged on the severity on this host: NONE, LOW, MEDIUM, HIGH, CRITICAL | NONE |
 | `--timeout` | Maximum time to run all scans | 30m |
 | `--allow-elevated-write` | Permit an elevated write outside the allowlisted directories or into a directory other users control | false |
@@ -567,8 +563,8 @@ individual audit checks within the audit module, or both together.
 | `-y, --yes` | Do not ask before a permissions check that scans the entire filesystem; a run whose datasets are not held still asks | false |
 | `--plain` | Print the report to the terminal instead of opening the results browser; the format is text unless `-o` names another | false |
 
-There is no individual audit check flag (`--ssh`, `--fwall`, etc.) on `all` —
-to run only specific checks as part of a full scan, skip the others instead:
+`all` has none of the audit command's check flags (`--fwall`, `--fperms`, `--ssh`,
+`--users`). To run only some checks as part of a full scan, skip the others:
 
 ```bash
 # Equivalent to running only the SSH check, but as part of the all pipeline
@@ -578,45 +574,55 @@ owatch all --skip-checks firewall,users,permissions
 ## Datasets Not Held
 
 Before `owatch osinfo`, `owatch software`, `owatch audit`, and `owatch all` collect
-anything, they check the datasets they would read: the dataset of the host's system,
-and then the KEV catalog, the EPSS scores, Red Hat's statements of mitigations on a host
-they are shown on, and the CVE list, for the osinfo module on a system whose
-kernel, build, or release is matched and for the software module on a
-distribution it matches, and the KEV catalog for the audit. `owatch software` on
-Windows and macOS reads none and asks nothing. Each is judged from
-its manifest and the size of its data, without reading the data, so no dataset
-is read twice. On a terminal, a run names each dataset that applies to the host
-and is not held, or is held and cannot be used, with what the run would lack
-without it, and asks `Continue without them? [y/N]`, before the question about a
-scan of the whole filesystem when that is asked. Answer `y` to run without them.
-Anything else ends the command with an error, before any module runs, that says
-what to run: `owatch data refresh` as an ordinary account; in an elevated run,
-`owatch data refresh` as the account behind it and then `owatch data status`
-elevated, which installs what it fetched; and for a host with no network,
-`owatch data refresh --to <directory> --for "<target>"` on a host with one and
-`owatch data import <directory>` here. No flag answers it; `--yes` on
-`owatch audit` and `owatch all` answers only the question about a scan of the
-whole filesystem. With no terminal there is no question: the run writes one
-line to standard error naming what it goes without, and goes on, and its report
-says what was not read, as it always has. Data whose content is damaged is
-found only when the run reads it, and the report says so.
+anything, they check the datasets they would read that apply to the host. `owatch
+osinfo` reads `lifecycle` and `lifecycle-vendor` for the support of the host's
+release, and the datasets that judge its system where any judges it. `owatch
+software` reads the datasets that judge its packages or applications, and those that
+judge the packages inside its snaps. Wherever either reads a dataset that judges, it
+also reads the KEV catalog, the EPSS scores, Red Hat's statements of mitigations on a
+host they are shown on, and the CVE list. `owatch audit` reads the KEV catalog and all
+that `owatch osinfo` and `owatch software` read, and `ubuntu-contents` where the host's
+snaps list packages of an Ubuntu release. `owatch all` reads what each module it runs
+reads, and `ubuntu-contents` only when it runs both the audit and the software module.
+`owatch listeners` reads none and asks nothing. Each dataset is judged from its
+manifest and the size of its data, without reading the data. With its input and
+output on a terminal, a run names each that is not held, or is held and cannot be
+used, with what the run would lack without it, and asks `Continue without them?
+[y/N]` before any other question. Answer `y` to run without them. Anything else ends
+the command with an error, before any module runs, that says what to run: `owatch
+data refresh` as an ordinary account; in an elevated run, `owatch data refresh` as the
+account whose store it names, not elevated, then `owatch data status` elevated, which
+installs what it fetched; in an elevated run with no account behind it, `owatch data
+refresh --to <directory>` as an ordinary account and `owatch data import <directory>`
+here; and for a host with no network, `owatch data refresh --to <directory> --for
+"<target>"` on a host with one, the target being this host's Target line, and `owatch
+data import <directory>` here. No flag answers it; `--yes` on `owatch audit` and
+`owatch all` answers only the question about a scan of the whole filesystem. A host
+that cannot be identified is checked only for the datasets that apply to every host.
+With no terminal there is no question: the run writes one line to standard error
+naming what it goes without, goes on, and its report says what was not read. Data
+whose content is damaged is found only when the run reads it, and the report says so.
 
 ## Progress Display
 
 When standard output is a terminal, `owatch audit` and `owatch all` show their
-progress while they run: one row per check or module with its state, an overall
-bar counting completed tasks, and the time elapsed. Each row ends with the task's
-result and finding count; the permissions row also shows how many entries the scan
-has read. `-v` adds a feed of findings as they arrive. When the display finishes,
-the results open in the results browser (see below).
+progress while they run: one row per module, check, and the vulnerability match with
+its state, an overall bar counting completed tasks, and the time elapsed. A finished
+row ends with its finding count, or with its result where it found nothing; the
+permissions row also shows how many entries the scan has read. `-v` adds a feed of
+the most recent findings as they arrive. When the display finishes, the results open
+in the results browser (see below) where input is a terminal too and neither
+`--plain` nor `--report-file` is given. `owatch osinfo`, `owatch software`, and
+`owatch listeners` show no progress display.
 
-Press ctrl+c to stop a run. Checks still running are asked to stop, whatever
+Press ctrl+c to stop a run. Whatever is still running is asked to stop, whatever
 finished is reported, and the command exits with an error naming what did not
-complete.
+complete. A run that reaches its `--timeout` ends the same way.
 
 Each program a check or the inventory runs, as a firewall's own tool, `getent`,
 `sudo`, or a package manager, is run from the system's own directories, by its path
-there, with no environment, so neither `PATH` nor a variable set where owatch runs
+there, with no environment but `LC_ALL=C` for `sudo`, which it needs to run and be
+read, so neither `PATH` nor a variable set where owatch runs
 chooses the program or steers what it reports: on Linux `/usr/sbin`, `/usr/bin`,
 `/sbin`, and `/bin`; on FreeBSD the base system's directories and then `/usr/local`'s,
 where packages install; on macOS, OpenBSD, and NetBSD the base system's alone; on
@@ -631,68 +637,110 @@ to skip the question, or narrow the scan with `--fperms <path>`.
 On Linux and FreeBSD the scan covers the scan root's filesystem and every local
 filesystem mounted beneath it, memory filesystems included, each walked once.
 Pseudo-filesystems, network mounts and FUSE mounts are not walked. The report
-names every mount left out, grouped under the reason it was left out. A mount
-whose filesystem type cannot be judged is named as a warning, and the scan
-rules that found nothing report `error` rather than `pass`. On macOS, OpenBSD
+names every mount left out, grouped under the reason it was left out. On Linux,
+overlay and ZFS mounts are walked, while 9p and virtiofs are left out as network
+filesystems. A mount whose filesystem type has no judgment, a mount not in the mount
+table when the scan began, and a mount table that cannot be read are named as
+warnings, and the scan rules that found nothing then report `error` rather than
+`pass`. A mount of a filesystem already walked through another path, and one hidden
+beneath another mount, are named as left out. On macOS, OpenBSD
 and NetBSD the scan keeps to the scan root's filesystem and names each directory
 where another filesystem begins.
 
 When output is piped or redirected there is no display and no question, and the
-run proceeds as it would from a script.
+run proceeds as it would from a script, except that `owatch audit -v` prints a line
+as it starts each task and one for each it skips, unless the report goes to a file.
 
 ## Results Browser
 
-On a terminal, `owatch audit`, `owatch osinfo`, `owatch software`, `owatch listeners` and `owatch all`
-end in an interactive results browser instead of printing the report, because a
+When input and output are a terminal and neither `--plain` nor `--report-file` is
+given, `owatch audit`, `owatch osinfo`, `owatch software`, `owatch listeners`,
+`owatch all`, and `owatch data status` end in an interactive results browser instead
+of printing the report, as `owatch browse` opens a saved one, because a
 whole-filesystem scan produces far more lines than a terminal keeps. Every
 command opens the same layout. The left pane lists the sources, each with the
 key that opens it, above the active source's filters and the run's summary; it
 scrolls when it is taller than the window, and a window too narrow for it shows
 the sources as a bar along the top. The cursor stops on the sources and the
-filter options; where it has none left to go to, or a heading lies between it
-and the next, up and down scroll the pane a line, so every line of it, the
-summary's last included, can be brought into view, and the line the cursor is
-on stays in the row at that edge. `more above` and `more below` mark an edge
-with more beyond it. Findings and Vulnerabilities have filters,
-and a source with none reads n/a there; the summary belongs to findings. The
-browser has a source for each
-part of the run: Findings lists each finding with its severity and shows the selected one in
-full with what the rule found, what triggered it (the rule that failed, the severity the registry
-gives it, the techniques it is mapped to) and its evidence, and its filters choose a severity, a check, and
-the rules that need attention or every rule, each option with how many fall under it; when the run matched the host's software, a rule whose control rests on something with CVEs ends its row with how many, in the color of the worst, needs attention whatever it concluded, and lists them by unit in its detail, each line a reference that enter opens in Vulnerabilities under `owatch all` and a line of the detail under `owatch audit`, whose summary names the data they were matched against; a rule that rests on a file inside a snap states the package inside the snap after the file and lists that package's CVEs, each opening the record of the snap's package, also on a host whose own match was not made; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
-installed packages and can be searched, and when the software was matched each
-package's row gives how many of its CVEs have a fix available, a fix that needs
-a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
-not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them with their weaknesses (CWE) where the detail data states them, each line a reference that enter opens in Vulnerabilities, and its
-filter chooses all, the affected packages, or those with a fix available; a snap's
-row gives those counts across the packages inside it, and its detail lists each
-affected one, a reference that enter opens at that package's first vulnerability;
-Vulnerabilities, when the software was
-matched, lists each CVE of each affected package in that order, those known to be
-exploited first, in crimson with each severity in its own color, under a crimson rule that counts them and marked on their rows,
-then the rest under a rule of their own, each row giving, in that order, the
-severity, the EPSS score when the scores were read, and the fixed version, with
-`needs a subscription`, `terms not stated`, `upstream`, or `not released for this edition` after a
-fix the host's repositories do not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
-available, fix needs a subscription, fix whose terms are not stated, fixed upstream, and
-fix not released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
-the catalog, or all, and, where the packages inside snaps were matched, what carries
-the package, the host or a snap, each option with how many fall under it, and the known
-exploited stay listed whichever status is chosen,
-and `/` searches within them; the detail gives the package and what was built
-from it, the installed and fixed versions, the severity and its basis, the
-scores as the records give them, the catalog's entry for a CVE known to be
-exploited, the CVE's EPSS score and percentile, its detail from its own record, the records that name the CVE, each
-on a line with its rating, fixed versions, and advisory's address, the
-dataset, the catalog's data or why it was not read, the scores file's data or
-why it was not read, and the data its detail is from or why it was not read, and, when the run also audited the host, the rules whose controls rest on what the CVE is in, each with what it concluded, a line that enter opens in Findings; a finding's detail in
-Findings gives how many vulnerabilities known to be exploited are of its
-weakness class, and the summary names the catalog's data; Sockets lists each socket with its state, ends,
-scope and the processes holding it, or why they could not be read; MITRE ATT&CK® groups the findings by the
-technique each makes available, with the finding, rule and evidence behind each. A source a command did not run, or a module
-that was skipped or failed, is still listed and says so. A run opens on
-Findings when the audit ran, and otherwise on the first module that did, so
-`owatch osinfo`, or `owatch all --skip-modules audit`, opens on System. The complete plain report is one key away.
+filter options; up and down go to the next stop when it is on the next line or in
+view, and otherwise scroll the pane a line, so every line of it, the summary's last
+included, can be brought into view, and the line the cursor is on stays in the row
+at that edge. `more above` and `more below` mark an edge with more beyond it.
+Findings, Software where its packages were matched, and Vulnerabilities have
+filters, each option counting what falls under it in the whole source, whatever
+else is chosen or searched, and a source with none reads n/a there; the summary
+belongs to findings. The browser has a source for each part of the run: Findings
+lists the rules, a finding with its severity and any other rule with its result,
+opening on those that need attention, and shows the selected one in full with what
+the rule found, what triggered it (the rule that failed, what its severity rests
+on, the CVSS-BE severity on this host with the registry's rating beside it or else
+the registry's rating, the techniques it is mapped to) and its evidence, and its
+filters choose a severity, a check, and the rules that need attention or every
+rule, each option with how many fall under it; when the run matched the host's
+software, a rule whose control rests on something with CVEs ends its row with how
+many, in the color of the worst, needs attention whatever it concluded, and lists
+them by unit in its detail, each line a reference that enter opens in
+Vulnerabilities under `owatch all` and a line of the detail under `owatch audit`,
+whose summary names the data they were matched against; a rule that rests on a
+file inside a snap states the package inside the snap after the file and lists
+that package's CVEs, each opening the record of the snap's package, also on a host
+whose own match was not made; System shows the host's fingerprint and, when the
+system was matched, under any command but `owatch audit`, lists the CVEs found in
+each unit of it, each line a reference that enter opens in Vulnerabilities;
+Software lists the installed packages and can be searched, and when the software
+was matched each package's row gives how many of its CVEs have a fix available, a
+fix that needs a subscription, a fix whose terms are not stated, a fix published
+upstream, or a fix not released for this edition, how many are unfixed, and how
+many have a tracking bug open, no fixed version stated, or no affected version
+stated, with the worst severity among them, its detail lists them with their
+weaknesses (CWE) where the detail data states them, each line a reference that
+enter opens in Vulnerabilities, and its filter chooses all, the affected packages,
+or those with a fix available; a snap's row gives those counts across the packages
+inside it, and its detail lists each affected one, a reference that enter opens at
+that package's first vulnerability; Vulnerabilities, when the system or the
+software was matched, or why no match was made, lists each CVE of each affected
+package in that order, those known to be exploited first, where the catalog was
+read, in crimson with each severity in its own color, under a crimson rule that
+counts them and marked on their rows, then the rest under a rule of their own, each
+row giving, in that order, the severity, the EPSS score when the scores were read,
+and the fixed version, with `needs a subscription`, `terms not stated`, `upstream`,
+or `not released for this edition` after a fix the host's repositories do not
+carry, or that none is available, and `kernel` with its state for a kernel
+installed and not running and `in a snap` for a package inside a snap, and opens
+filtered to those with a fix available where the host has any: its filters choose
+fix available, fix needs a subscription, fix whose terms are not stated, fixed
+upstream, and fix not released for this edition where the match holds them,
+unfixed, tracking bug open, no fixed version stated, and no affected version stated
+where the match holds them, not matched, or all, a severity, and, where the catalog
+was read, known exploited, not in the catalog, or all, and, where a publisher
+states any is exploited, stated by its publisher, not stated, or all, and, where
+the packages inside snaps were matched, what carries the package, the host or a
+snap, each option with how many fall under it, and the known exploited stay listed
+whichever status is chosen, and `/` searches within them; the detail gives the
+package and what was built from it, the installed and fixed versions, the severity
+and its basis, the scores as the records give them, the catalog's entry for a CVE
+known to be exploited, the CVE's EPSS score and percentile, its detail from its own
+record, the records that name the CVE, each on a line with its rating, fixed
+versions, and advisory's address, the dataset, the catalog's data or why it was not
+read, the scores file's data or why it was not read, and the data its detail is
+from or why it was not read, and, when the run also audited the host, the rules
+whose controls rest on what the CVE is in, each with what it concluded, a line that
+enter opens in Findings; a finding's detail in Findings gives how many
+vulnerabilities known to be exploited are of its weakness class, and the summary
+names the catalog's data; Sockets lists each socket with its state, ends, scope and
+the processes holding it, or why they could not be read; Datasets, under `owatch
+data status` and in a run that reports what an elevated run did with the operator's
+datasets, lists each dataset with its state, dates, version, size, and source, and
+what the elevated run installed, its name drawn in orange when something needs
+doing; MITRE ATT&CK® groups the findings by the technique each makes available,
+with the technique's tactics, page, and mitigations, and the finding, rule, and
+first three evidence entries behind each. Findings, System, Software, and Sockets
+are always listed, and one a command did not run, or a module that was skipped or
+failed, says so; Findings is left out of an audit that evaluated nothing, and MITRE
+ATT&CK is listed where a failed finding maps to a technique. A run opens on
+Findings when the audit ran, on Datasets under `owatch data status`, and otherwise
+on the first module that did, so `owatch osinfo`, or `owatch all --skip-modules
+audit`, opens on System. The complete plain report is one key away.
 
 The browser and the progress display while a run is under way color what a
 finding or a vulnerability means, each meaning in one color and no color for
@@ -712,40 +760,48 @@ colored each by its own meaning.
 | Error: a check or a step that could not run | magenta, bold |
 
 Only the word that carries a meaning is colored: the severity or result on a
-finding's row, the severity and `exploited` in a vulnerability's row, the level
-after `worst` on a software package's row, the options of the severity filters,
-and the severity in a detail. A known-exploited row is crimson but for its
-severity, which keeps its own color. A severity
-the records do not state, a status of a match, and everything else keep the
-terminal's own color. A pane's headings, and the line above a list, are lit
-while the pane has the keyboard and gray while another pane has it. On a
-terminal, a step of `owatch data refresh` or `import` that fails ends in
-magenta. Reports are never colored: a report file, a pipe, `--plain`, and the
-full report under `t` are plain text, for the tools that read them.
+finding's row, and its count of vulnerabilities in the color of the worst; the
+severity and `exploited` in a vulnerability's row; the level after `worst` on a
+software package's row; the options of the severity filters; the severity in a
+detail, bold in a record's heading; and, in the progress display, a finished row's
+count or result and the severity in the feed. A known-exploited row is crimson and
+bold, under a crimson rule, but for its severity, which keeps its own color. A
+severity the records do not state, a status of a match, and the rows outside the
+known-exploited band keep the terminal's own color. The row the cursor is on is
+shown reversed, without color. The frame, the banner, headings, labels, the
+spinner, the progress bar, and notices of what to do, as a failed refresh in the
+browser, is drawn in colors of its own that no meaning uses. A pane's headings are
+lit while the pane has the keyboard and gray while another pane has it, as is the
+line above a list while no search is under way. On a terminal, a step of `owatch
+data refresh` or `import` that fails ends in magenta. Reports are never colored: a
+report file, a pipe, `--plain`, and the full report under `t` are plain text, for
+the tools that read them.
 
 | Key | Action |
 |---|---|
-| the key in the left pane's `key` column (`f`, `o`, `s`, `v`, `l`, `m`, `d`) | Switch to that source from any pane; the left pane lists each source under the headings `key` and `source`, so a new source adds a row |
+| the key in the left pane's `key` column (`f`, `o`, `s`, `v`, `l`, `d`, `m`) | Switch to that source from any pane; the left pane lists each source under the headings `key` and `source`, so a new source adds a row |
 | `[`, `]`, `1` to `9` | Step to the previous or next source, or go to a source by its number |
 | `tab`, `shift+tab` | Move between the left, list and detail panes |
 | up/down, pgup/pgdn, home/end | Move through the focused pane |
 | left/right | Pan the detail pane or the full report sideways |
-| `enter` | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record, open the source that holds it on that record, with any filter or kept search there that would hide it set to show it, and the keyboard in its detail, where up/down move through it and `esc` goes to its list |
+| `enter`, and `space` in the left pane | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record, open the source that holds it on that record, with any filter or kept search there that would hide it set to show it, and the keyboard in its detail, where up/down move through it and `esc` goes to its list |
 | up/down in a detail with references | Go to the next reference, shown reversed, or scroll a line where the next is not yet near; a reference scrolled out of view gives the cursor to the nearest one in view |
 | `backspace` | Go back to the record a reference was followed from, on that reference; each `backspace` goes back one more |
-| `esc` | In the list, clear a kept search, or with none kept go back to the left pane, to the filter last applied; in the detail pane, go back to the list |
-| `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
-| `a` | On Findings, switch the `show` filter between the rules that need attention (findings, rules that could not be evaluated, and rules that list CVEs in what they rest on) and every evaluated rule; on Software, switch between every package and the affected ones |
-| `x` | Show all of what the selected record shows in part, and the part again: a finding's evidence when only the first 500 lines are shown, and, on Vulnerabilities, a description, configuration, exploit statement, mitigation, workaround, or solution of more than 6 lines, which is shown by its first 6. A text that holds what a search is kept for is shown whole |
-| `r` | On `owatch osinfo`, `owatch software`, `owatch audit`, or `owatch all` whose system or packages were matched against a dataset, or, on a host no dataset covers, whose snaps' packages are judged by one, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. Under `owatch audit` no check is run again: each condition stands as the run found it and lists again the vulnerabilities in what it rests on. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release; a saved report of `owatch audit` holds no inventory to match again, so `r` is not offered on it, and a saved report of `owatch all` holds one |
-| `t` | Show the complete plain report; `t` or `esc` returns |
-| `q`, ctrl+c | Quit |
+| `esc` | In the left pane or the list, clear a kept search; with none kept, go from the list back to the left pane, to the filter last applied or to the source last switched to; in the detail pane, go back to the list |
+| `/` | Search the active source, where it lists more than one record: each record's heading, title, fields, and references; the detail then shows, of each field of many lines, as a finding's evidence, only the lines that match. The keyboard moves to the list, and every key types into the search but `enter`, which keeps it, `esc`, which clears it, `backspace`, and ctrl+c. Each source keeps its own |
+| `a` | On Findings, switch the `show` filter between the rules that need attention (findings, rules that could not be evaluated, and rules that list CVEs in what they rest on) and every rule, the checks that list none among them; on Software, where its packages were matched, switch between every package and the affected ones |
+| `x` | Show whole every field of the selected record that is shown in part, and move the detail to the first, and the part again: a field of many lines, as a finding's evidence, past its first 500 lines, and, on Vulnerabilities, a description, configuration, exploit statement, mitigation, workaround, or solution of more than 6 lines, which is shown by its first 6. A text that holds what a search is kept for is shown whole |
+| `r` | On `owatch osinfo`, `owatch software`, `owatch audit`, or `owatch all` whose system or packages were matched against a dataset, or, under `owatch osinfo`, `owatch software`, or `owatch all` on a host no dataset covers, whose snaps' packages are judged by one, refresh the datasets and match again: each dataset is named with its size and you are asked first, and `y` fetches while any other key fetches nothing; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. Under `owatch audit` no check is run again: each condition stands as the run found it and lists again the vulnerabilities in what it rests on. `esc` cancels and keeps the results shown, and a refresh that fails shows why until the next key, then the results as they were. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release; a saved report of `owatch audit` holds no inventory to match again, so `r` is not offered on it, and a saved report of `owatch all` holds one |
+| `t` | Show the complete plain report, where only scrolling, `t` or `esc` to return, and quitting act |
+| `q`, ctrl+c | Quit; while a search is typed only ctrl+c quits, and at a refresh's question `q` declines it |
 
 ## Output Formats
 
-`-o` chooses the format of the full report, wherever the report goes. Where it goes
-is chosen separately: the results browser by default on a terminal, the terminal
-with `--plain`, or a file with `--report-file`.
+`-o` chooses the format of the full report, wherever the report goes, under `owatch
+audit`, `owatch all`, `owatch osinfo`, `owatch software`, `owatch listeners`, and
+`owatch data status` alike. Where it goes is chosen separately: the results browser
+by default when input and output are a terminal, the terminal with `--plain`, or a
+file with `--report-file`.
 
 | Command | Result |
 |---|---|
@@ -764,13 +820,18 @@ in a report file, which is JSON when `-o` is omitted and text with `-o text`.
 Scripts and pipelines are not a terminal, so they always get the report in the
 format asked for.
 
-JSON and YAML are lossless: they hold the whole report, including the system block,
-the software inventory, the module results and every check, whether or not it had
-findings. Text is a rendering of a report and holds less. `owatch browse` reads the
+JSON and YAML are lossless: they hold everything the report holds, the system block,
+and the software inventory and module results where the command collected them, and
+every check, whether or not it had findings; findings below `--min-severity` are left
+out of every format and counted as suppressed. Text is a rendering of a report and
+holds less. `owatch browse` reads the
 lossless formats, takes the format from the file's extension, and shows exactly
 what the run that wrote the report showed; `-o` there picks the format of the full
 report under `t`, as it does for a live run. It refuses any other input format and
-says why.
+says why. It needs input and output on a terminal; with no file named it opens the
+newest `owatch-*.json` or `owatch-*.yaml` in the current directory, by modification
+time; only `.json` and `.yaml` name a format, so another extension, `.yml` among
+them, needs `--input-format`; and it refuses a file over 512 MiB.
 
 A report saved as JSON or YAML can be reopened in the browser later:
 
@@ -779,13 +840,13 @@ A report saved as JSON or YAML can be reopened in the browser later:
 owatch browse
 
 # Open a specific report
-owatch browse /path/to/reports/owatch-host-SFUP-20261114T120000Z.json
+owatch browse /path/to/reports/owatch-host-c.fpsu-20261114T120000Z.json
 
 # Open a report whose extension does not name its format
 owatch browse --input-format yaml /path/to/reports/last-scan.out
 
 # Show the full report under t as JSON
-owatch browse -o json /path/to/reports/owatch-host-SFUP-20261114T120000Z.json
+owatch browse -o json /path/to/reports/owatch-host-c.fpsu-20261114T120000Z.json
 ```
 
 ## MITRE ATT&CK
@@ -794,18 +855,19 @@ Findings that make a known MITRE ATT&CK® technique available carry it: the tech
 identifier, name and tactics, and the mitigations the ATT&CK site lists for it,
 appear under the finding in the text report, in the finding's detail in the
 browser, as an `attack` list on the finding in JSON and YAML, and as the MITRE
-ATT&CK tab. The mapping is static data bundled in the binary, read
-from the ATT&CK site, so it needs no flag and no network. It says what an adversary
-can do because of the condition, not that anyone has done it. A technique is
-attached to a finding only when three things hold: the Center for Threat-Informed
-Defense's published mapping of NIST SP 800-53 to ATT&CK links a control the finding
-cites to the technique, the technique applies to the platform the finding is for,
-and the technique's ATT&CK description states the condition the finding reports.
-Each technique on a finding states its basis, so the association can be checked:
-the NIST control the finding cites that the mapping links to the technique, the
-CIS Controls safeguard it cites that the Center's mapping of CIS Controls to ATT&CK
-links to the technique, or the finding's weakness through a CAPEC attack pattern
-that CAPEC maps to it. A finding
+ATT&CK tab. The mapping is static data bundled in the binary, read from the ATT&CK
+site and from MITRE's STIX data of ATT&CK v20.1, against which every entry was
+checked, so it needs no flag and no network. It says what an adversary can do
+because of the condition, not that anyone has done it. A technique is attached to a
+finding where its ATT&CK page, or the finding's own impact text, names the host
+condition the finding reports. Each technique on a finding states its basis, so the
+association can be checked: the NIST control the finding cites that the Center for
+Threat-Informed Defense's mapping of SP 800-53 Rev 5 to ATT&CK 16.1 links to the
+technique, directly, through the control an enhancement enhances, or through the
+technique's parent; the CIS Controls safeguard it cites that the Center's mapping of
+CIS Controls 8.1.2 to ATT&CK 19.1 links to it; or the finding's weakness through a
+CAPEC attack pattern that CAPEC maps to it. The registry refuses to load a technique
+that is not in the bundled data or has no basis. A finding
 no technique applies to says so and gives the reason (`no_technique`) rather than
 carrying one that does not fit, and the registry refuses to load a definition that
 can fail and states neither.
@@ -813,25 +875,27 @@ can fail and states neither.
 ## References
 
 Each finding cites its sources: the weakness it maps to (CWE), the NIST SP 800-53
-controls it bears on, and, where one applies, a vendor or distribution document.
+controls it bears on, the CIS Controls v8.1 safeguards, and, where one applies, a CIS
+Benchmark recommendation or a vendor or distribution document.
 A citation is shown only after it has been checked against its source. NIST
 controls are checked when owatch starts against the bundled SP 800-53 Rev 5.2.0
 catalog, which supplies the title shown, so a citation cannot name a control that
-does not exist. Pages record the edition they were checked against and the date. A
-citation that has not been checked is kept in the data and withheld from every
-report, JSON and YAML output and the results browser. The CIS Benchmark
+does not exist. Every other citation records in the data the date it was checked;
+one with none is kept in the data and withheld from every report, JSON and YAML
+output and the results browser. The CIS Benchmark
 citations are withheld in this way until each is checked against the benchmark.
 
 A finding also states its weakness and its CVSS score. The weakness is a CWE entry
-from the bundled MITRE catalog, shown with its name, MITRE's description and MITRE's
-own guidance on mapping to it (`weakness` in JSON and YAML). Beneath it is the entry's
+from the bundled MITRE catalog, shown with its name and MITRE's guidance on mapping
+to it, its mapping usage, and in the results browser with MITRE's description
+(`weakness` in JSON and YAML). Beneath it is the entry's
 lineage, the path from its Pillar down to it through the parent MITRE marks primary
 in the Research Concepts view, so CWE-521 Weak Password Requirements is shown under
 CWE-284 Improper Access Control, CWE-287 Improper Authentication, CWE-1390 Weak
 Authentication and CWE-1391 Use of Weak Credentials (`weakness.lineage`, broadest
 first). The registry refuses to load a definition that maps to an entry MITRE marks
 Discouraged or Prohibited; the entries above it in its lineage may be either. Where
-no entry describes a finding, which is the case for a disabled SELinux, the finding
+no entry describes a finding, the finding
 says so and gives the reason (`no_weakness`) rather than naming a weakness that does
 not fit.
 
@@ -899,16 +963,17 @@ system and its administrators can change:
 | Windows | `owatch\datasets` in the ProgramData folder |
 
 `owatch data refresh`, and `r` in the results browser of `owatch osinfo`,
-`owatch software`, `owatch audit`, and `owatch all`, which refreshes through it, are the only ways owatch opens a
-network connection, and neither runs elevated. An elevated run of a command that reads
+`owatch software`, `owatch audit`, and `owatch all`, and of a saved report of `owatch osinfo`, `owatch software`, or `owatch all` in
+`owatch browse`, which refresh through it, are the only ways owatch opens a
+network connection, and none runs elevated. An elevated run of a command that reads
 datasets (`owatch osinfo`, `owatch software`, `owatch audit`, `owatch all`, and
 `owatch data status`) first installs into the protected store what the account
 behind the run holds newer: the user who ran `sudo` or `doas`, or on Windows
 the account the terminal is elevated for. Each file is read as untrusted and
 must be a regular file that account owns, not a link, and within its size
 limit. One that is not is left alone and reported with the reason, and
-`owatch data import` installs it deliberately. A root login with no account
-behind it installs with `owatch data import`.
+`owatch data import` installs it deliberately. A root login, `su`, or any other route with no account `sudo` or `doas` names
+installs with `owatch data import`.
 
 The run does this once, and its report says once what was installed and what
 was left alone and why: at the head of the text report, under the top-level
@@ -922,17 +987,17 @@ gives for it:
 
 | Dataset | What it is | Fetched from | Applies to | License |
 |---|---|---|---|---|
-| `apple-macos` | Apple's security releases of macOS, each advisory read as CSAF or as its page, or, when Apple's releases page is gone, the CVEs Apple assigned as the National Vulnerability Database lists them | `support.apple.com`, `services.nvd.nist.gov` | macOS hosts | None stated |
-| `cve-list` | The CVE Program's list of CVE Records, of which owatch keeps what each published record states beyond what a match rests on: the files, components, and routines it names, its CWE and CAPEC identifiers, and its workarounds and solutions. Kept from the zip of every record, 700 MB, which one is asked about first, and then kept current from the zip of what changed since midnight UTC, under 11 MB, while the copy held is of a release made the same day; the list publishes no file of all that changed between two days, so a copy of an earlier day is read whole again. Where the newest release lacks a file it should hold, the list is read from the release before it, and the copy states that release and why | `github.com`, `release-assets.githubusercontent.com` | Every host | CVE Program Terms of Use |
+| `apple-macos` | Apple's security releases of macOS, each advisory read as CSAF or as its page, or, when Apple's releases page is gone, the CVEs Apple assigned as the National Vulnerability Database lists them | `support.apple.com`, `services.nvd.nist.gov` | macOS hosts | None stated; NVD's public-domain terms for data fetched from NVD in its place |
+| `cve-list` | The CVE Program's list of CVE Records, of which owatch keeps what each published record states beyond what a match rests on: the files, components, and routines it names, its CWE and CAPEC identifiers, the configurations it states the software is vulnerable in, what it states of exploits, and its workarounds and solutions. Kept from the zip of every record, 700 MB, which one is asked about first, and then kept current from the zip of what changed since midnight UTC, under 11 MB, while the copy held is of a release made the same day; the list publishes no file of all that changed between two days, so a copy of an earlier day is read whole again. Where the newest release lacks a file it should hold, the list is read from the release before it, and the copy states that release and why | `github.com`, `release-assets.githubusercontent.com` | Every host | CVE Program Terms of Use |
 | `epss` | FIRST's daily Exploit Prediction Scoring System scores | `epss.empiricalsecurity.com` | Every host | None stated |
 | `fedora-tracking-bugs` | The open security tracking bugs of the host's Fedora release | `bugzilla.redhat.com` | Fedora hosts | None stated |
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
 | `freexian-elts` | Freexian's Extended LTS security tracker, read with Debian's last source indexes of the host's release and its security suite | `deb.freexian.com`, `archive.debian.org` | Debian 9, 10, and 11 hosts | None stated |
 | `kev` | CISA's Known Exploited Vulnerabilities catalog | `www.cisa.gov` | Every host | CC0 1.0 |
-| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, CentOS Linux, CentOS Stream, Debian, Fedora, FreeBSD, openSUSE Leap, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
-| `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
+| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo`, `owatch audit`, and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, CentOS Linux, CentOS Stream, Debian, Fedora, FreeBSD, openSUSE Leap, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
+| `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo`, `owatch audit`, and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
-| `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, or, when the guide's address is gone, the CVEs the National Vulnerability Database lists of it | `api.msrc.microsoft.com`, `services.nvd.nist.gov` | Linux hosts under WSL | None stated |
+| `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, or, when the guide's address is gone, the CVEs the National Vulnerability Database lists of it | `api.msrc.microsoft.com`, `services.nvd.nist.gov` | Linux hosts under WSL | None stated; NVD's public-domain terms for data fetched from NVD in its place |
 | `nvd-applications` | The National Vulnerability Database's CVEs of applications, kept from its yearly feeds of every CVE, 250 MB, and then kept current from its feed of modified CVEs, about 5 MB a refresh, while the copy held is of a feed written within 7 days | `nvd.nist.gov` | Windows and macOS hosts | No copyright in the United States, as NIST states |
 | `oracle-oval` | Oracle's OVAL definitions of the host's Oracle Linux release, of which owatch keeps the advisories of the host's release and architecture | `linux.oracle.com` | Oracle Linux hosts on x86_64 and aarch64 | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
@@ -940,21 +1005,22 @@ gives for it:
 | `osv-centos-stream` | OSV's data for Red Hat Enterprise Linux, of the release CentOS Stream is built ahead of; the same file as `osv-redhat` | `storage.googleapis.com` | CentOS Stream hosts | CC-BY 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | CC-BY 4.0 for Debian's advisories; none stated for the records converted from Debian's security tracker |
 | `osv-linux` | OSV's data for the Linux kernel, its own CVE records | `storage.googleapis.com` | Linux hosts that run Microsoft's WSL 2 kernel | CC-BY 4.0 |
-| `osv-opensuse-leap` | SUSE's update advisories for openSUSE Leap, as OSV records | `ftp.suse.com` | openSUSE Leap hosts | CC-BY 4.0 |
-| `osv-opensuse-tumbleweed` | SUSE's update advisories for openSUSE Tumbleweed, as OSV records | `ftp.suse.com` | openSUSE Tumbleweed hosts | CC-BY 4.0 |
+| `osv-opensuse-leap` | SUSE's update advisories for openSUSE Leap, as OSV records | `ftp.suse.com` | openSUSE Leap hosts | CC-BY 4.0, as OSV's list of its data sources states; SUSE's archive states none |
+| `osv-opensuse-tumbleweed` | SUSE's update advisories for openSUSE Tumbleweed, as OSV records | `ftp.suse.com` | openSUSE Tumbleweed hosts | CC-BY 4.0, as OSV's list of its data sources states; SUSE's archive states none |
 | `osv-redhat` | OSV's data for Red Hat Enterprise Linux | `storage.googleapis.com` | Red Hat hosts | CC-BY 4.0 |
 | `osv-rocky` | OSV's data for Rocky Linux | `storage.googleapis.com` | Rocky Linux hosts | BSD |
-| `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | CC-BY 4.0 |
+| `osv-suse` | SUSE's update advisories for SUSE Linux Enterprise, as OSV records | `ftp.suse.com` | SUSE Linux Enterprise Server hosts | CC-BY 4.0, as OSV's list of its data sources states; SUSE's archive states none |
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
 | `osv-ubuntu-snaps` | OSV's data for Ubuntu, of each Ubuntu release the host's snaps list packages of, the one an Ubuntu host runs among them; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Linux hosts whose snaps list packages of an Ubuntu release | CC-BY-SA 4.0 |
-| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, and Oracle Linux hosts | CC BY 4.0 |
-| `ubuntu-contents` | The `Contents` index of each Ubuntu release the host's snaps list packages of, for the host's architecture, 33 to 57 MB a release, of which owatch keeps each file outside `usr/include`, `usr/share`, and `usr/src` with the packages that install it. It names the package inside a snap that installs a file | `archive.ubuntu.com`, or `ports.ubuntu.com` on ARM | Linux hosts whose snaps list packages of an Ubuntu release | None stated |
+| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, Oracle Linux, and CentOS Stream hosts | CC BY 4.0 |
+| `ubuntu-contents` | The `Contents` index of each Ubuntu release the host's snaps list packages of, for the host's architecture, 33 to 57 MB a release, of which owatch keeps each file outside `usr/include`, `usr/share`, and `usr/src` with the packages that install it. It names the package inside a snap that installs a file | `archive.ubuntu.com`, or `ports.ubuntu.com` on ARM | Linux hosts on amd64, i386, arm64, or armhf whose snaps list packages of Ubuntu 16.04, 18.04, 20.04, 22.04, 24.04, or 26.04 | None stated |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
-OSV publishes each distribution's data in one file holding every release, which
-OSV converts from the distribution's own security data, and the license of each
-is the one OSV states for that distribution, and none for Debian's. `refresh`
+OSV publishes each distribution's data in one file holding every release, converted
+from the distribution's own security data, and the Linux kernel's converted from its
+own records in the CVE List; SUSE's are read from SUSE's own archive instead, as
+below. The license of each is the one its row above states. `refresh`
 reads the whole file and keeps the records of the host's release alone, and
 `status` shows that release as the dataset's version: `Ubuntu:22.04`,
 `Alpine:v3.20`, `Debian:12`, `openSUSE:Leap 15.6`, `AlmaLinux:9`, `Rocky Linux:9`, or for Red Hat
@@ -998,7 +1064,7 @@ every other. openSUSE Leap Micro is not
 matched: its hosts have not been read. Debian's security tracker covers its supported releases alone,
 and OSV converts its record of each vulnerability from the tracker: a release
 the tracker no longer covers, as Debian 11 since it left Debian LTS on
-2026-08-31, has the advisories alone, its DSAs and DLAs, each with its fix, so
+2026-08-31, has the advisories alone, its DSAs, DLAs, and DTSAs, each with its fix, so
 a vulnerability no advisory fixed is not listed, and `status` and every report
 say so.
 
@@ -1027,9 +1093,11 @@ and not from OSV's copies, which lacked 2,327 of the 38,754 records SUSE's
 index listed that day. The archive holds files its index does not list, and
 owatch keeps the records the index lists alone. Each record
 names a source package and lists the binary packages built from it, each at its
-own fixed version: owatch keeps each binary of the host's release in the source
-package's place, as rpm names the installed packages, and refuses a record whose
-binaries are not listed so. A Leap release, `openSUSE:Leap 15.6`, takes the
+own fixed version: owatch keeps each binary of the host's release in the source package's place, as
+rpm names the installed packages; a record that lists no binary is kept as its
+source package at its fix, each installed package built from it affected, and a
+record whose binaries are listed in any other form than one range from introduction
+to fix is refused. A Leap release, `openSUSE:Leap 15.6`, takes the
 records of its NonFree repository too, since a host's version does not show
 whether that repository is enabled and a package not installed matches nothing;
 a Leap 15 release takes the records of the SUSE Linux Enterprise service pack
@@ -1105,9 +1173,9 @@ every release when its summary says `[fedora-all]`. `refresh` asks Bugzilla,
 anonymously, for the identifiers of the open tracking bugs of the host's release and
 of rawhide, then for the bugs 20 at a time, the most Bugzilla gives an anonymous
 request: 328 requests, four at a time, fetched in under a minute, for Fedora 44 on 2026-11-29, so a
-refresh asks first, and `--yes` skips the question. It keeps each public bug's number,
-component, status, last change, and the CVEs its summary opens with, and not its
-summary; a bug naming no CVE is left out. A tracking bug is matched to each installed
+refresh asks first, and `--yes` skips the question. It keeps each bug's number,
+component, status, last change, its summary, and the CVEs its summary opens with; a
+bug naming no CVE is left out, and a bug that is not public fails the refresh. A tracking bug is matched to each installed
 package built from its component, and shown as an open tracking bug with its number:
 Red Hat Product Security files these bugs on a best-effort basis, and whether a
 package is affected is its maintainer's to establish. A CVE an update has fixed at or
@@ -1130,7 +1198,8 @@ software` states as the package's `module`, of a build whose release holds `kspl
 `fips` where they name one, and of the series of versions they name, as one release of
 Oracle's own kernel. Where one repository's builds of a package take epochs no other
 repository's builds of it take, as the KVM utilities' qemu builds at epochs 30 and 31
-beside the base builds at 17, its advisories affect only builds at those epochs. A fix
+beside the base builds at 17, its advisories judge only builds from the lowest of those epochs up to the fix, and
+not the base builds. A fix
 of a module build that names no module stream does not judge a module build its range
 holds; the pair is listed as not matched, with the reason. Each CVE an advisory names carries the CVSS vectors Oracle states
 of it, and the advisory's rating; an advisory that names no CVE is matched by its own
@@ -1143,10 +1212,11 @@ VuXML is the FreeBSD project's own document of the vulnerabilities of the Ports
 Collection, one file for every FreeBSD release, so `status` shows its version as
 `FreeBSD ports`. `refresh` fetches `vuln.xml.bz2`, 1.4 MiB on 2026-11-26, and keeps
 it as fetched, the same document `pkg audit` reads; each run reads it as a stream of
-entries. A cancelled entry is left out, as is a reference to an old `CAN-` name, and
+entries. A canceled entry is left out, as is a reference to an old `CAN-` name, and
 an entry that names no CVE is matched by its VuXML identifier. A version of `*`
 alone is the first version, as pkg reads it, and a version with a `*` component,
-such as `3.5.*,1`, is ordered as pkg orders it. VuXML states no severity, so none is
+such as `3.5.*,1`, is ordered as pkg orders it. Its `FreeBSD` and `FreeBSD-kernel` entries judge the base system's userland and kernels, at
+the release and patch level `freebsd-version` gives each. VuXML states no severity, so none is
 stated for its matches. Its license, which owatch's notices reproduce, asks that any
 copy keep its copyright notice and conditions.
 
@@ -1157,15 +1227,15 @@ or Server Core) name, one request for each and one more, then how many rows thos
 products have, and then every row of them alone, 1,000 a request, whatever build each
 row states, since Microsoft states some of a product's rows with no build, with
 10.0.0, or with a release that shares its updates. It then asks for the title of
-each vulnerability those rows name, 300 a request, which it states before it begins
-as requests for pages named by what is fetched: 8 requests for rows and 27 for
-titles, 30.6 MiB, for Windows Server 2019 on 2026-12-09, kept as 154 KiB, and 3 and
-8, 10.5 MiB, for Windows 11 26H2, kept as 47 KiB. A build that names more than eight products is
+each vulnerability those rows name, 300 a request, of which it states before it begins
+up to four for each page of rows: for Windows Server 2019 on 2026-12-18 it fetched 8
+requests for rows and 27 for titles, 30.6 MiB, kept as 314 KiB, and for Windows 11
+26H2 3 and 9, 10.5 MiB, kept as 103 KiB. A build that names more than eight products is
 refused rather than kept in part. `status` shows its version as the build,
 architecture, and installation type, as `10.0.26300 x64 client`, and its note names
-each product as Microsoft does. Each update is a record named by its KB. A hotpatch's
-build and a servicing stack update's are kept and not compared, since the build
-Windows reports moves only with ordinary updates; a CVE or advisory Microsoft names
+each product as Microsoft does. Each update is a record named by its KB. A vulnerability's hotpatch and servicing stack updates are kept, and not
+compared, only where it has no ordinary update with a build, since the build Windows
+reports moves only with ordinary updates; a CVE or advisory Microsoft names
 no update for is counted in the note and not matched. An ordinary update Microsoft
 states no build for is installed on a build at or above the lowest ordinary build
 published after it and above every one published by then, since each update holds
@@ -1190,11 +1260,12 @@ own; it shows each mitigation apart from each workaround, and names Microsoft as
 states the exploitation, apart from the catalog's. The monthly CVRF documents give
 the title alone.
 
-When the guide's address answers that it is gone, `refresh` reads Microsoft's
+When the guide's address answers that it holds nothing there, `refresh` reads Microsoft's
 monthly CVRF documents in its place: every document their listing names, asked
 for as JSON, 218 requests in 36 seconds for Windows 11 26H2 on 2026-11-29, so a
-refresh asks first. The host's product is the one most of whose fixed builds are
-on its base build, of the architecture and installation type its name states. A
+refresh asks first. The host's products are those most of whose ordinary fixed builds
+are on its base build, of the architecture and installation type its name states; one
+whose builds are split evenly between two bases is not picked. A
 vulnerability is kept from the newest document that names it, with every update
 that document names for it, and an update the document rates apart from the
 vulnerability keeps its own rating. The data is kept in the same form as the
@@ -1215,8 +1286,8 @@ does not authorize use of the CISA Logo or DHS Seal and is not an endorsement by
 CISA or DHS.
 
 owatch holds those that apply to the host and reports their state, with the date
-and version of each. `owatch osinfo` and `owatch all` match the system, and
-`owatch software` and `owatch all` the installed packages,
+and version of each. `owatch osinfo`, `owatch audit`, and `owatch all` match the system, and
+`owatch software`, `owatch audit`, and `owatch all` the installed packages,
 against the host's dataset, mark the matches the KEV catalog lists, and score them
 from the EPSS file, and the audit counts the catalog's entries by weakness class.
 
@@ -1260,10 +1331,12 @@ across the window, six seconds apart for NVD; a dataset kept current from less t
 source serves whole, as `nvd-applications` is from NVD's feed of modified CVEs, is planned
 over the copy held, so its line states what this refresh will fetch, or that nothing is
 fetched where the copy held is current; and it asks before one larger than 100 MiB or that may take more than 100 requests; `--yes` skips the
-question. What is fetched is checked as any
+question, and with no one at the terminal such a dataset is fetched only with `--yes`.
+What is fetched is checked as any
 dataset is before it replaces the copy held, a download that fails because a
-server is briefly unable to answer, or that stalls, is tried three times, and a
-dataset that could not be refreshed keeps the copy held. A refresh that can make
+server is briefly unable to answer, or that stalls, is tried up to seven times, its waits growing to 32 seconds, one that reaches no
+server three times, and one that fails for another reason once, and a dataset that
+could not be refreshed keeps the copy held. A refresh that can make
 no connection at all, as on a host with no network, stops there, fetches nothing
 after it, and names the way to bring datasets to such a host: `--to` and `--for`
 on a host with a network, then `owatch data import` here. While it runs, each
@@ -1286,17 +1359,21 @@ elsewhere.
 
 `owatch data status` lists each dataset that applies to the host, held or not,
 with the date of its data, when it was fetched, its size, and its state: current,
-out of sync more than 7 days after it was fetched, or stale more than 14 days
-after. A dataset whose last import failed, or whose install did not finish, says
-what needs attention. Datasets held that no longer apply to the host, or that this
+out of sync more than 7 days after it was fetched, stale more than 14 days
+after, or unusable, with why. A dataset whose last refresh or import failed, or whose
+install did not finish, says what needs attention and what to run. Datasets held that no longer apply to the host, or that this
 version does not know, are listed with their size. Its report is delivered as the
-other reports are, and `owatch browse` opens a saved one on its Datasets tab.
+other reports are, and `owatch browse` opens a saved one on its Datasets tab. Run
+elevated, it first installs into the protected store what the account behind it holds
+newer.
 
 Every dataset is checked whenever it is read, wherever it came from: its
 manifest is validated, its data is opened only as a regular file and never
 through a link, held to the size its manifest gives, and hashed against the
 checksum the manifest records, and its content must be what its source
-publishes. `import` refuses a dataset that fails any of these with the reason,
+publishes. `import` refuses a dataset that fails any of these with the reason, and an entry this
+version does not know, one that is not a directory, or one whose name names no
+dataset,
 skips one that does not apply to the host, and leaves the held copy when it was
 fetched no earlier. An install that fails because a file is in use is tried
 three times; one that fails for another reason is recorded and shown until the
@@ -1314,28 +1391,40 @@ Defense's mappings of NIST SP 800-53 and of CIS Controls to ATT&CK (Apache Licen
 2.0, copyright MITRE) as the basis for technique links, cites CIS Controls
 safeguards by number, bundles NIST SP 800-53 control titles
 (public domain), and carries a port of FIRST's CVSS v4.0 scoring code (BSD
-2-Clause, copyright FIRST.ORG, Inc., Red Hat, and contributors). `owatch notices` prints every notice and license; it is embedded
-in the binary, so a bare copy of owatch carries it, and it is kept in
+2-Clause, copyright FIRST.ORG, Inc., Red Hat, and contributors). `owatch notices` prints every notice and license, and the terms of each dataset `owatch data refresh` fetches, which owatch does not carry; the text is embedded in the binary, so a bare copy of owatch carries it, and it is kept in
 [`internal/notices/THIRD_PARTY_NOTICES.md`](internal/notices/THIRD_PARTY_NOTICES.md).
 MITRE ATT&CK and ATT&CK are registered trademarks, and CWE and CAPEC are trademarks,
 of The MITRE Corporation.
 
 ## Skips and Partial Runs
 
-Skipping is recorded, not hidden. A check excluded with `--skip-checks`, or left
-out because the run selected others with `--ssh`, `--fwall`, `--users` or
-`--fperms`, appears in the report with result `notselected` and the reason, and
-is counted under that result in the summary, so a report always accounts for
-every check in the canonical set. Under
-`owatch all`, a module excluded with `--skip-modules` is likewise reported in the
-`Modules` block as `notselected` rather than being silently absent.
+Skipping is recorded, not hidden. `owatch audit` selects checks with `--ssh`,
+`--fwall`, `--users`, and `--fperms`, and with none of them selects every check;
+`owatch all` always selects every check. `--skip-checks` excludes checks from the
+selection, and is refused if it names a check the selection left out. A check not
+run appears in the report with result `notselected` and the reason, and a check with
+no rules for the host's platform appears as `notchecked`; each is counted under its
+result in the summary, so a report always accounts for every check in the canonical
+set.
 
-Skipping every check, or every module, is rejected rather than producing an empty
-report. Use `--skip-modules audit` to omit the audit module entirely.
+Under `owatch all`, a module excluded with `--skip-modules` (`osinfo`, `software`,
+`listeners`, or `audit`) appears in the `Modules` block as `notselected`, with the
+reason "excluded by --skip-modules". The flag also accepts `datasets`, `history`,
+`logs`, and `remote`, modules `owatch all` does not run, so naming them changes
+nothing and writes no row.
 
-A run that exceeds `--timeout` prints the results collected so far, marks the checks
-that did not finish as `error`, and then reports the timeout naming which checks to
-exclude or allow more time for. A rule that could not be evaluated in full, such as
+Skipping every check or every module is refused rather than producing an empty
+report. `owatch audit` says "all available checks were skipped; at least one must
+run". `owatch all` says "all audit checks were skipped; use --skip-modules audit to
+skip the audit module", or, when every module is skipped, "all modules have been
+skipped, at least one module must be run".
+
+A run that exceeds `--timeout`, or is stopped with Ctrl-C, prints the results
+collected so far and marks each check that did not finish as `error`, with the
+reason "check did not complete". It then exits with an error: "audit timeout after
+<duration>" or "audit interrupted" under `owatch audit`, and "scan timed out after
+<duration>" or "scan interrupted" under `owatch all`, followed by "results shown are
+incomplete" and which checks or modules to skip or allow more time for. A rule that could not be evaluated in full, such as
 a filesystem scan that could not read some paths, reports `error` with the reason
 rather than `pass` on partial coverage.
 
@@ -1346,18 +1435,27 @@ XCCDF 1.2 result values: `pass`, `fail`, `error`, `unknown`, `notapplicable`,
 `notchecked`, `notselected` or `informational`. A result other than `pass` or
 `fail` always carries a reason. `error` means the evaluation could not complete,
 typically for want of privilege; `unknown` means a tool's output was not
-recognized. A check's own result is the aggregate of its conditions.
+recognized. A check's own result is the aggregate of its conditions, except that a check that
+did not finish is `error`, one not selected is `notselected`, and one with no rules
+for the host's platform is `notchecked`.
 
-A finding is a condition that failed. It carries the rule key, the registry
-description, and the evidence that caused it: the files, accounts or settings
-the rule failed on, each with the facts observed about it. In JSON and YAML the
-evidence sits inside its condition. A finding whose severity on this host is below
-`--min-severity` is left out together with its evidence; conditions that are not
-findings are always shown.
+A condition whose rule defines a finding states it (title, severity, description,
+and the rest) in JSON and YAML whatever the result; it is a finding, counted and
+listed under "Findings:" in the text report, only where the condition failed. A
+finding carries the rule key, the registry description, and the evidence that caused
+it: the files, accounts, or settings the rule failed on, each with the facts observed
+about it. In JSON and YAML the evidence sits inside its condition. A finding whose
+severity on this host is below `--min-severity` is left out together with its
+evidence, but the summary still counts it: the text report gives the total as
+"N (x present, y suppressed)", and JSON and YAML state `findings_suppressed` and
+`min_severity_applied`. A finding left out is not associated with the vulnerability
+match, so no vulnerability names it. Conditions that are not findings are always
+shown.
 
-A condition also states what its rule's control rests on, whether it passed or
-failed, as `rests_on` in JSON and YAML and under "Rests on" in the text report and
-the browser. Each entry has a `kind`:
+A condition also states what its rule's control rests on, whatever it concluded, as `rests_on` in JSON and YAML and under "Rests on"
+in the text report and the browser. Where the package managers could not be asked
+which packages install the programs a check judged, those programs are left out of
+`rests_on` and the check's details say why. Each entry has a `kind`:
 
 - `package`: the package that installs a program the check judged, with the package
   manager that names it (`manager`) and the program asked about (`file`). A program
@@ -1371,14 +1469,15 @@ the browser. Each entry has a `kind`:
   not held, with what to run; the lists keep no file under `usr/include`, `usr/share`, or
   `usr/src`; no package of the release installs a file there; the snap lists none, or more
   than one, of the packages that do; the snap lists no package or names no release; no
-  dataset lists the files of its release for the host; or the inventory was not read or lists no snap mounted above the file.
+  dataset lists the files of its release for the host; the inventory was not read or lists no snap mounted above the file;
+  or what the snap records of the packages inside it was not read.
 - `program`: a program the check judged that no package installs, by its path.
 - `component`: a part of the system no package of its own provides, such as the
   Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its
   `title`.
 
-A rule that judges account data or a file's mode, or whose control is absent, rests
-on nothing and has no `rests_on`.
+A rule that judges account data or a file's owner, mode, or access control list, or
+whose control is absent or turned off, rests on nothing and has no `rests_on`.
 
 `owatch all` and `owatch audit` associate the audit with a vulnerability match of the
 host. `owatch audit` reads the host's software inventory and matches the system and the
@@ -1428,28 +1527,47 @@ the packages inside snaps are matched on any Linux host. A vulnerability of Free
 is matched against the system whole, so it is tied to no condition that rests on one of
 the base system's packages.
 
-The summary counts checks and conditions by result and findings by their severity
-on this host.
+The summary counts checks and conditions by result, and findings by their severity
+on this host, including those `--min-severity` leaves out.
 
 ## Report Output
 
-`--report-file` accepts a destination **directory**, not a file path. `owatch`
-generates the filename automatically:
+`--report-file` takes a destination directory, not a file path. The directory must
+exist, or the run is refused before it starts with `--report-file: directory is not
+accessible: ...` or `--report-file: <path> is not a directory`. `owatch` names the
+file itself:
 
 ```text
 owatch-<hostname>-m.<module_codes>-c.<check_codes>-<timestamp>.<ext>
 ```
 
-- Segments are omitted entirely when empty — there are never double hyphens.
-- Format resolution: an explicit `-o/--output` value always wins; if
-  `--report-file` is given without `-o`, JSON is used; if neither is given,
-  the full report is text, which on a terminal is shown under `t` in the results
-  browser.
+- `<hostname>` is the host's name, with each character other than a letter, digit,
+  hyphen, or period replaced by a hyphen, cut to 63 characters. If the name can't be
+  read, it is `unknown-<mac>`, using the hardware address of the first interface that
+  is not loopback, or `unknown`.
+- Each code segment is its section's prefix, `m.` for modules and `c.` for audit
+  checks, followed by one letter for each module or check that ran, in the order of
+  the tables below. A segment that is empty is left out along with its hyphen.
+- `<timestamp>` is the time of writing in UTC, as `20261114T120000Z`.
+- `<ext>` is `txt`, `json`, or `yaml`, matching the format. An explicit
+  `-o/--output` value always wins; with `--report-file` and no `-o`, JSON is used;
+  with neither, the report is text, which on a terminal is shown under `t` in the
+  results browser.
 
-### `m.` — Modules
+The file is always created new, never written over an existing one, and on Unix only
+its owner can read it (mode 0600). A destination in a protected location is refused
+with `failed to write report file: destination is a protected location: <reason>`.
+An elevated run writes only under the working directory or the operator's home, and
+not into a directory other users can write to; each of these refusals ends with
+`; pass --allow-elevated-write to permit it`. With `--report-file`, the results
+browser does not open, and the only output on stdout is
+`[+] Report saved to: <path>`.
+
+### `m.`: Modules
 
 | Letter | Module | Status |
 |---|---|---|
+| `d` | Dataset store status (`owatch data status`) | implemented |
 | `h` | Shell/terminal history | reserved, not yet implemented |
 | `l` | Log capture (syslog, Event Log, unified logging) | reserved, not yet implemented |
 | `n` | Local listener enumeration (`owatch listeners`) | implemented |
@@ -1457,12 +1575,11 @@ owatch-<hostname>-m.<module_codes>-c.<check_codes>-<timestamp>.<ext>
 | `r` | Remote network scanning | reserved, not yet implemented |
 | `s` | Software inventory | implemented |
 
-The audit module itself has a reserved letter (`a`) used only to validate
-`--skip-modules audit`; it never appears in a filename. Whether the audit
-module ran is shown entirely through the presence or absence of the `c.`
-segment below — a module code would be redundant with that.
+The audit module itself has a reserved letter (`a`), used only to validate
+`--skip-modules audit`; it never appears in a filename. Whether the audit ran shows
+in the presence or absence of the `c.` segment, so a module code would repeat it.
 
-### `c.` — Audit checks
+### `c.`: Audit checks
 
 | Letter | Check | Status |
 |---|---|---|
@@ -1471,22 +1588,36 @@ segment below — a module code would be redundant with that.
 | `s` | SSH configuration | implemented |
 | `u` | User accounts | implemented |
 
-Note: c.s (SSH check) and m.s (software module) share the same letter — that's intentional and safe, since each category is its own namespace (the registry only enforces uniqueness within a category, not across both). This distinction is worth stating explicitly so it doesn't read as a typo when someone's staring at `m.os-c.fpsu` for the first time.
+`c.s` (SSH check) and `m.s` (software module) share a letter. Each category is its
+own namespace, and the registry requires a letter to be unique only within its
+category. `owatch all` with nothing skipped writes `m.nos-c.fpsu`: the modules `n`
+(listeners), `o` (OS fingerprint), and `s` (software inventory), then the checks `f`
+(firewall), `p` (file permissions), `s` (SSH), and `u` (user accounts). `owatch audit`
+alone writes `c.fpsu`, and `owatch software` writes `m.s`.
 
 ## Shell Completion
 
-`owatch` can generate shell completion scripts via the `completion` subcommand.
-Completion scripts are sourced into the shell session, not executed directly.
+`owatch completion <shell>` prints a completion script for bash, zsh, fish, or
+PowerShell. The script is loaded into the shell, not executed, and completes
+owatch's commands and flags. It does not complete flag values such as the names
+`--skip-checks` takes; there the shell offers file names. Each command below loads it
+into the current session. `owatch completion <shell> --help` gives the steps that
+load it in every new session.
 
 ### bash
 ```bash
 source <(owatch completion bash)
 ```
 
+The script depends on the `bash-completion` package.
+
 ### zsh
 ```zsh
 source <(owatch completion zsh)
 ```
+
+If completion is not already turned on, add `autoload -U compinit; compinit` to
+`~/.zshrc` first.
 
 ### fish
 ```fish
@@ -1498,146 +1629,46 @@ owatch completion fish | source
 owatch completion powershell | Out-String | Invoke-Expression
 ```
 
-> **Note:** Shell completion requires `owatch` to be installed and available
-> in PATH. It does not work with `go run` during development.
+> **Note:** The script runs `owatch` to find each completion, so it needs `owatch`
+> installed and on PATH. It does not work with `go run`.
 
 ## Demo
 
-> Coming soon — a recorded demo will be added after the first release tag.
-
----
-
-## Downloads
-
-### Windows
-- [`install.ps1`][win-install]
-- [`update.ps1`][win-update]
-- [`uninstall.ps1`][win-uninstall]
-
-[win-install]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/install.ps1
-[win-update]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/update.ps1
-[win-uninstall]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/uninstall.ps1
-
-### Linux
-- [`install.sh`][linux-install]
-- [`update.sh`][linux-update]
-- [`uninstall.sh`][linux-uninstall]
-
-[linux-install]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/install.sh
-[linux-update]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/update.sh
-[linux-uninstall]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/uninstall.sh
-
-### macOS
-- [`install.sh`][macos-install]
-- [`update.sh`][macos-update]
-- [`uninstall.sh`][macos-uninstall]
-
-> macOS scripts are not yet fully implemented. See [scripts/macos/](scripts/macos/) for current status.
-
-[macos-install]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/macos/install.sh
-[macos-update]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/macos/update.sh
-[macos-uninstall]: https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/macos/uninstall.sh
-
----
-
-## System Requirements
-
-### Windows
-- PowerShell 5.1 or higher
-- Administrator privileges
-
-### Linux
-- Bash 4.0+
-- sudo privileges
-
-### macOS
-- Bash 4.0+
-- sudo privileges
-- Full installation support coming in a future release
-
-> **Note:** Go is not required for end users. The install scripts
-> download pre-built binaries directly from GitHub Releases.
-> Go 1.23+ is only required if building from source.
+> Coming soon: a recorded demo will be added after the first release tag.
 
 ---
 
 ## Installation
 
-### Windows
-```powershell
-# Download and run as Administrator
-curl -o install.ps1 https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/install.ps1
-Set-ExecutionPolicy RemoteSigned -Scope Process
-.\install.ps1
-```
+No release of owatch has been published yet, so there is no prebuilt binary to
+download. The scripts in `scripts/linux` and `scripts/windows` install from a release
+and have none to install, and those in `scripts/macos` are placeholders that exit
+with an error. Until the first release, build owatch from source. Building needs Git
+and Go 1.27.5 or newer, as `go.mod` requires.
 
-### Linux
-```bash
-curl -O https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/install.sh
-chmod +x install.sh
-./install.sh
-```
+On Linux, macOS, or WSL, `make install` also needs make, and sudo unless run as
+root. It builds `bin/owatch` and copies it to `/usr/local/bin/owatch`:
 
-### Build from Source
 ```bash
 git clone https://github.com/papa0four/orkowatch.git
 cd orkowatch
 make install
 ```
 
----
+To update, run `git pull` and `make install` again. `make uninstall` removes
+`/usr/local/bin/owatch`.
 
-## Updating
+On Windows, `make install` refuses to run outside WSL. Build the binary instead, and
+put the folder that holds it on PATH:
 
-### Windows
 ```powershell
-curl -o update.ps1 https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/update.ps1
-.\update.ps1
+git clone https://github.com/papa0four/orkowatch.git
+cd orkowatch
+go build -o owatch.exe .\cmd\owatch
 ```
 
-### Linux
-```bash
-curl -O https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/update.sh
-chmod +x update.sh
-./update.sh
-```
-
----
-
-## Uninstalling
-
-### Windows
-```powershell
-curl -o uninstall.ps1 https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/windows/uninstall.ps1
-.\uninstall.ps1
-```
-
-### Linux
-```bash
-curl -O https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/linux/uninstall.sh
-chmod +x uninstall.sh
-./uninstall.sh
-```
-
----
-
-## Troubleshooting
-
-### Windows
-- Unblock scripts after download:
-```powershell
-  Unblock-File .\install.ps1
-```
-- Run PowerShell as Administrator
-- If `owatch` is not found after install, open a new terminal to
-  reload PATH
-
-### Linux / macOS
-- Ensure script is executable: `chmod +x install.sh`
-- Verify sudo access: `sudo -v`
-- If `owatch` is not found after install: `source /etc/profile`
-  or open a new terminal
-- Check PATH includes `/usr/local/bin`: `echo $PATH`
+Removing owatch leaves its dataset stores in place, at the paths listed under
+[Vulnerability Datasets](#vulnerability-datasets).
 
 ---
 
@@ -1651,8 +1682,8 @@ For issues or questions, please open a [GitHub Issue][issues].
 ## License
 This project is licensed under the Apache License 2.0 with Commons Clause.
 
-You are free to use, modify, and distribute this software for
-non-commercial purposes. Commercial use, resale, or offering this
-software as a paid service requires explicit written permission.
+It grants the rights of the Apache License 2.0 except the right to sell the
+software: to provide it, or a modified version of it, to third parties for a fee or
+other consideration, including fees for hosting, support, or consulting services.
 
 See [LICENSE](LICENSE) for full terms.

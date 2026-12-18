@@ -95,13 +95,13 @@ r is not offered on it; a saved report of owatch all holds one.
   owatch browse
 
   # Open a specific report
-  owatch browse /path/to/reports/owatch-host-SFUP-20261114T120000Z.json
+  owatch browse /path/to/reports/owatch-host-c.fpsu-20261114T120000Z.json
 
   # Open a report whose extension does not name its format
   owatch browse --input-format yaml /path/to/reports/last-scan.out
 
   # Show the full report under t as JSON
-  owatch browse -o json /path/to/reports/owatch-host-SFUP-20261114T120000Z.json`,
+  owatch browse -o json /path/to/reports/owatch-host-c.fpsu-20261114T120000Z.json`,
 		RunE: c.runE,
 	}
 	cmd.Flags().StringVar(&c.inputFormat, "input-format", "",

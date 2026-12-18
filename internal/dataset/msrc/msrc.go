@@ -91,8 +91,9 @@ const (
 	maxFetched     = maxProducts * productFetched
 
 	// maxKept bounds what is kept, compressed, and maxExpanded what it may
-	// expand to: under 100 KB compressed for every product read, from the
-	// guide or the documents.
+	// expand to: Windows Server 2019's was kept as 314 KiB compressed and
+	// Windows 11 26H2's as 103 KiB on 2026-12-18, each with every
+	// vulnerability's description.
 	maxKept     = 4 << 20
 	maxExpanded = 64 << 20
 
