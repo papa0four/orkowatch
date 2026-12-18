@@ -80,6 +80,10 @@ owatch osinfo
 # List installed software
 owatch software
 
+# Fetch the vulnerability datasets this host needs; osinfo, software, and all
+# match the system and its packages against them
+owatch data refresh
+
 # List the host's sockets; elevate to attribute every one to its process
 sudo owatch listeners --plain
 
@@ -108,6 +112,9 @@ owatch all --skip-checks permissions
 
 # Report findings whose severity on this host is HIGH or above
 owatch all --min-severity HIGH
+
+# Open the newest owatch report in the current directory in the results browser
+owatch browse
 ```
 
 ## Audit Flags (`owatch audit`, alias `owatch security_audit`)
