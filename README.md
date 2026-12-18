@@ -45,8 +45,8 @@ enumeration and security auditing across Linux, Unix, macOS, and Windows.
 
 | Command | Description |
 |---|---|
-| `owatch osinfo` | Gather OS fingerprint information |
-| `owatch software` | List installed software packages |
+| `owatch osinfo` | Gather OS fingerprint information, the release's support, and the vulnerabilities of the system, its kernels, or its build |
+| `owatch software` | List installed software packages and the vulnerabilities each is affected by |
 | `owatch listeners` | List the host's sockets and the processes holding them |
 | `owatch audit` | Run security audit checks |
 | `owatch all` | Run all available scans |
@@ -57,7 +57,7 @@ enumeration and security auditing across Linux, Unix, macOS, and Windows.
 | `owatch data status` | Show the datasets held, how old they are, and what needs attention |
 | `owatch completion` | Generate shell completion scripts (see Shell Completion below) |
 | `owatch help` | Show the full command menu (equivalent to `-h`/`--help`) |
-| `owatch notices` | Print the third-party notices for the MITRE data owatch carries |
+| `owatch notices` | Print the third-party notices for the data owatch carries and the datasets it reads |
 | `owatch version` | Display current version |
 
 > `-V`/`--version` on any invocation is equivalent to running `owatch version`.
