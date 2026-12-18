@@ -1388,28 +1388,40 @@ Defense's mappings of NIST SP 800-53 and of CIS Controls to ATT&CK (Apache Licen
 2.0, copyright MITRE) as the basis for technique links, cites CIS Controls
 safeguards by number, bundles NIST SP 800-53 control titles
 (public domain), and carries a port of FIRST's CVSS v4.0 scoring code (BSD
-2-Clause, copyright FIRST.ORG, Inc., Red Hat, and contributors). `owatch notices` prints every notice and license; it is embedded
-in the binary, so a bare copy of owatch carries it, and it is kept in
+2-Clause, copyright FIRST.ORG, Inc., Red Hat, and contributors). `owatch notices` prints every notice and license, and the terms of each dataset `owatch data refresh` fetches, which owatch does not carry; the text is embedded in the binary, so a bare copy of owatch carries it, and it is kept in
 [`internal/notices/THIRD_PARTY_NOTICES.md`](internal/notices/THIRD_PARTY_NOTICES.md).
 MITRE ATT&CK and ATT&CK are registered trademarks, and CWE and CAPEC are trademarks,
 of The MITRE Corporation.
 
 ## Skips and Partial Runs
 
-Skipping is recorded, not hidden. A check excluded with `--skip-checks`, or left
-out because the run selected others with `--ssh`, `--fwall`, `--users` or
-`--fperms`, appears in the report with result `notselected` and the reason, and
-is counted under that result in the summary, so a report always accounts for
-every check in the canonical set. Under
-`owatch all`, a module excluded with `--skip-modules` is likewise reported in the
-`Modules` block as `notselected` rather than being silently absent.
+Skipping is recorded, not hidden. `owatch audit` selects checks with `--ssh`,
+`--fwall`, `--users`, and `--fperms`, and with none of them selects every check;
+`owatch all` always selects every check. `--skip-checks` excludes checks from the
+selection, and is refused if it names a check the selection left out. A check not
+run appears in the report with result `notselected` and the reason, and a check with
+no rules for the host's platform appears as `notchecked`; each is counted under its
+result in the summary, so a report always accounts for every check in the canonical
+set.
 
-Skipping every check, or every module, is rejected rather than producing an empty
-report. Use `--skip-modules audit` to omit the audit module entirely.
+Under `owatch all`, a module excluded with `--skip-modules` (`osinfo`, `software`,
+`listeners`, or `audit`) appears in the `Modules` block as `notselected`, with the
+reason "excluded by --skip-modules". The flag also accepts `datasets`, `history`,
+`logs`, and `remote`, modules `owatch all` does not run, so naming them changes
+nothing and writes no row.
 
-A run that exceeds `--timeout` prints the results collected so far, marks the checks
-that did not finish as `error`, and then reports the timeout naming which checks to
-exclude or allow more time for. A rule that could not be evaluated in full, such as
+Skipping every check or every module is refused rather than producing an empty
+report. `owatch audit` says "all available checks were skipped; at least one must
+run". `owatch all` says "all audit checks were skipped; use --skip-modules audit to
+skip the audit module", or, when every module is skipped, "all modules have been
+skipped, at least one module must be run".
+
+A run that exceeds `--timeout`, or is stopped with Ctrl-C, prints the results
+collected so far and marks each check that did not finish as `error`, with the
+reason "check did not complete". It then exits with an error: "audit timeout after
+<duration>" or "audit interrupted" under `owatch audit`, and "scan timed out after
+<duration>" or "scan interrupted" under `owatch all`, followed by "results shown are
+incomplete" and which checks or modules to skip or allow more time for. A rule that could not be evaluated in full, such as
 a filesystem scan that could not read some paths, reports `error` with the reason
 rather than `pass` on partial coverage.
 
@@ -1420,18 +1432,27 @@ XCCDF 1.2 result values: `pass`, `fail`, `error`, `unknown`, `notapplicable`,
 `notchecked`, `notselected` or `informational`. A result other than `pass` or
 `fail` always carries a reason. `error` means the evaluation could not complete,
 typically for want of privilege; `unknown` means a tool's output was not
-recognized. A check's own result is the aggregate of its conditions.
+recognized. A check's own result is the aggregate of its conditions, except that a check that
+did not finish is `error`, one not selected is `notselected`, and one with no rules
+for the host's platform is `notchecked`.
 
-A finding is a condition that failed. It carries the rule key, the registry
-description, and the evidence that caused it: the files, accounts or settings
-the rule failed on, each with the facts observed about it. In JSON and YAML the
-evidence sits inside its condition. A finding whose severity on this host is below
-`--min-severity` is left out together with its evidence; conditions that are not
-findings are always shown.
+A condition whose rule defines a finding states it (title, severity, description,
+and the rest) in JSON and YAML whatever the result; it is a finding, counted and
+listed under "Findings:" in the text report, only where the condition failed. A
+finding carries the rule key, the registry description, and the evidence that caused
+it: the files, accounts, or settings the rule failed on, each with the facts observed
+about it. In JSON and YAML the evidence sits inside its condition. A finding whose
+severity on this host is below `--min-severity` is left out together with its
+evidence, but the summary still counts it: the text report gives the total as
+"N (x present, y suppressed)", and JSON and YAML state `findings_suppressed` and
+`min_severity_applied`. A finding left out is not associated with the vulnerability
+match, so no vulnerability names it. Conditions that are not findings are always
+shown.
 
-A condition also states what its rule's control rests on, whether it passed or
-failed, as `rests_on` in JSON and YAML and under "Rests on" in the text report and
-the browser. Each entry has a `kind`:
+A condition also states what its rule's control rests on, whatever it concluded, as `rests_on` in JSON and YAML and under "Rests on"
+in the text report and the browser. Where the package managers could not be asked
+which packages install the programs a check judged, those programs are left out of
+`rests_on` and the check's details say why. Each entry has a `kind`:
 
 - `package`: the package that installs a program the check judged, with the package
   manager that names it (`manager`) and the program asked about (`file`). A program
@@ -1445,14 +1466,15 @@ the browser. Each entry has a `kind`:
   not held, with what to run; the lists keep no file under `usr/include`, `usr/share`, or
   `usr/src`; no package of the release installs a file there; the snap lists none, or more
   than one, of the packages that do; the snap lists no package or names no release; no
-  dataset lists the files of its release for the host; or the inventory was not read or lists no snap mounted above the file.
+  dataset lists the files of its release for the host; the inventory was not read or lists no snap mounted above the file;
+  or what the snap records of the packages inside it was not read.
 - `program`: a program the check judged that no package installs, by its path.
 - `component`: a part of the system no package of its own provides, such as the
   Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its
   `title`.
 
-A rule that judges account data or a file's mode, or whose control is absent, rests
-on nothing and has no `rests_on`.
+A rule that judges account data or a file's owner, mode, or access control list, or
+whose control is absent or turned off, rests on nothing and has no `rests_on`.
 
 `owatch all` and `owatch audit` associate the audit with a vulnerability match of the
 host. `owatch audit` reads the host's software inventory and matches the system and the
@@ -1502,28 +1524,47 @@ the packages inside snaps are matched on any Linux host. A vulnerability of Free
 is matched against the system whole, so it is tied to no condition that rests on one of
 the base system's packages.
 
-The summary counts checks and conditions by result and findings by their severity
-on this host.
+The summary counts checks and conditions by result, and findings by their severity
+on this host, including those `--min-severity` leaves out.
 
 ## Report Output
 
-`--report-file` accepts a destination **directory**, not a file path. `owatch`
-generates the filename automatically:
+`--report-file` takes a destination directory, not a file path. The directory must
+exist, or the run is refused before it starts with `--report-file: directory is not
+accessible: ...` or `--report-file: <path> is not a directory`. `owatch` names the
+file itself:
 
 ```text
 owatch-<hostname>-m.<module_codes>-c.<check_codes>-<timestamp>.<ext>
 ```
 
-- Segments are omitted entirely when empty — there are never double hyphens.
-- Format resolution: an explicit `-o/--output` value always wins; if
-  `--report-file` is given without `-o`, JSON is used; if neither is given,
-  the full report is text, which on a terminal is shown under `t` in the results
-  browser.
+- `<hostname>` is the host's name, with each character other than a letter, digit,
+  hyphen, or period replaced by a hyphen, cut to 63 characters. If the name can't be
+  read, it is `unknown-<mac>`, using the hardware address of the first interface that
+  is not loopback, or `unknown`.
+- Each code segment is its section's prefix, `m.` for modules and `c.` for audit
+  checks, followed by one letter for each module or check that ran, in the order of
+  the tables below. A segment that is empty is left out along with its hyphen.
+- `<timestamp>` is the time of writing in UTC, as `20261114T120000Z`.
+- `<ext>` is `txt`, `json`, or `yaml`, matching the format. An explicit
+  `-o/--output` value always wins; with `--report-file` and no `-o`, JSON is used;
+  with neither, the report is text, which on a terminal is shown under `t` in the
+  results browser.
 
-### `m.` — Modules
+The file is always created new, never written over an existing one, and on Unix only
+its owner can read it (mode 0600). A destination in a protected location is refused
+with `failed to write report file: destination is a protected location: <reason>`.
+An elevated run writes only under the working directory or the operator's home, and
+not into a directory other users can write to; each of these refusals ends with
+`; pass --allow-elevated-write to permit it`. With `--report-file`, the results
+browser does not open, and the only output on stdout is
+`[+] Report saved to: <path>`.
+
+### `m.`: Modules
 
 | Letter | Module | Status |
 |---|---|---|
+| `d` | Dataset store status (`owatch data status`) | implemented |
 | `h` | Shell/terminal history | reserved, not yet implemented |
 | `l` | Log capture (syslog, Event Log, unified logging) | reserved, not yet implemented |
 | `n` | Local listener enumeration (`owatch listeners`) | implemented |
@@ -1531,12 +1572,11 @@ owatch-<hostname>-m.<module_codes>-c.<check_codes>-<timestamp>.<ext>
 | `r` | Remote network scanning | reserved, not yet implemented |
 | `s` | Software inventory | implemented |
 
-The audit module itself has a reserved letter (`a`) used only to validate
-`--skip-modules audit`; it never appears in a filename. Whether the audit
-module ran is shown entirely through the presence or absence of the `c.`
-segment below — a module code would be redundant with that.
+The audit module itself has a reserved letter (`a`), used only to validate
+`--skip-modules audit`; it never appears in a filename. Whether the audit ran shows
+in the presence or absence of the `c.` segment, so a module code would repeat it.
 
-### `c.` — Audit checks
+### `c.`: Audit checks
 
 | Letter | Check | Status |
 |---|---|---|
@@ -1545,7 +1585,12 @@ segment below — a module code would be redundant with that.
 | `s` | SSH configuration | implemented |
 | `u` | User accounts | implemented |
 
-Note: c.s (SSH check) and m.s (software module) share the same letter — that's intentional and safe, since each category is its own namespace (the registry only enforces uniqueness within a category, not across both). This distinction is worth stating explicitly so it doesn't read as a typo when someone's staring at `m.os-c.fpsu` for the first time.
+`c.s` (SSH check) and `m.s` (software module) share a letter. Each category is its
+own namespace, and the registry requires a letter to be unique only within its
+category. `owatch all` with nothing skipped writes `m.nos-c.fpsu`: the modules `n`
+(listeners), `o` (OS fingerprint), and `s` (software inventory), then the checks `f`
+(firewall), `p` (file permissions), `s` (SSH), and `u` (user accounts). `owatch audit`
+alone writes `c.fpsu`, and `owatch software` writes `m.s`.
 
 ## Shell Completion
 
