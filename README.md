@@ -128,9 +128,9 @@ With no check flags given, all checks run by default.
 | `--fwall` | Run firewall configuration check | false |
 | `--users` | Run user accounts check | false |
 | `--fperms [path]` | Run file permissions check: over the whole system with no path, over a directory and everything beneath it, or on one file. `--fperms=path` is the same | false |
-| `--skip-checks` | Comma-separated checks to skip (ssh, firewall, users, permissions) | — |
+| `--skip-checks` | Comma-separated checks to skip (firewall, permissions, ssh, users) | none |
 | `-o, --output` | Format of the full report, wherever it goes (`--plain`, `--report-file`, or `t` in the browser): text, json, yaml. Unspecified, a report file is JSON and anything else is text | text |
-| `--report-file` | Save report to directory; filename is generated automatically | — |
+| `--report-file` | Save report to directory; filename is generated automatically | none |
 | `--min-severity` | Minimum severity to report, judged on the severity on this host: NONE, LOW, MEDIUM, HIGH, CRITICAL | NONE |
 | `--timeout` | Maximum audit duration | 10m |
 | `--allow-elevated-write` | Permit an elevated write outside the allowlisted directories or into a directory other users control | false |
