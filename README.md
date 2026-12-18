@@ -148,8 +148,9 @@ the Vulnerabilities tab and a Vulnerabilities section of the text.
 
 `owatch software` lists each installed package as its package manager states it: the
 name, the whole version with its epoch and release, the architecture, the package
-manager, and the source package it was built from. A package that installs a Linux
-kernel's image is the system's and is not listed here: `owatch osinfo` and `owatch all`
+manager, and the source package it was built from. A dpkg, rpm, or apk package that
+installs a Linux kernel's image is the system's and is not listed here, while one of
+pacman is listed as any other package: `owatch osinfo` and `owatch all`
 state it in System, with the kernel's release as `uname -r` names it
 (`system.kernels.installed[].kernel` in JSON and YAML), the package of the running
 kernel, how many packages install another (`system.kernels_not_running`) with each of
@@ -168,12 +169,12 @@ version 22H2 they state which years of the Windows 10 ESU program the host's lic
 licensed for, as Windows' licensing states them (`system.esu_license.licensed`), that none
 is, or why it could not be read (`not_read`). On a Linux host that is a container Docker
 started, told by the `/.dockerenv` file at its root, they state the container
-(`system.container.runtime`: `docker`), whose running kernel is its host's and is stated
-as not judged, and, where that kernel is Ubuntu's, the build it states of itself in
+(`system.container.runtime`: `docker`), whose running kernel is its host's: where that
+kernel is Ubuntu's, the build it states of itself in
 `/proc/version_signature` (`system.kernel_build`: `distribution`, the package's
 `version`, its `flavour`, and the `upstream` version it is built on), by which it is
 matched, as the unit `Ubuntu kernel`, against Ubuntu's own records of that kernel
-(`osv-ubuntu-kernel`). On a Linux host that runs under the
+(`osv-ubuntu-kernel`), and otherwise it is stated as not judged. On a Linux host that runs under the
 Windows Subsystem for Linux they state its version and the kernel the host runs there
 (`system.wsl.kernel`: `microsoft`, Microsoft's own WSL 2 kernel, with the upstream Linux
 version it is built on as `upstream` and Microsoft's own release of it as `release`;
@@ -223,8 +224,8 @@ the snap (`primed-stage-packages`). A snap that holds neither file records no pa
 one whose record is not in that form, is larger than 4 MiB, or is reached by a link out of
 its mount lists none and says so; nothing outside the snap's mount is read. The text list
 keeps a snap to its one line, and the results browser shows the packages in the snap's
-record. The snap program is asked,
-as each manager's is, on a host whose snapd answers it. A package dpkg has removed but
+record. The snap program is asked
+on a host where snapd's socket, `/run/snapd.socket`, exists. A package dpkg has removed but
 still remembers, and the signing keys rpm keeps in its package database, are not
 software and are left out. On Windows and macOS an entry is an application's name and
 version, with what the host states of it beside them: on Windows the publisher and the
@@ -238,8 +239,9 @@ manager installed it.
 packages against the vulnerability dataset of the host's distribution (see
 Vulnerability Datasets below) and add a Vulnerabilities section to the report. A
 package is found by the name the distribution's records use: the source package and
-its version on Ubuntu and Alpine, the binary package and its version, with its epoch,
-on AlmaLinux, Rocky Linux, Red Hat, CentOS Stream, Fedora, and Oracle Linux, and on FreeBSD the package's name and
+its version on Debian, Ubuntu, and Alpine, the binary package and its version, with its epoch,
+on AlmaLinux, Rocky Linux, Red Hat, CentOS Stream, Fedora, Oracle Linux, SUSE Linux
+Enterprise, and openSUSE, and on FreeBSD the package's name and
 version, not its port's origin. Each record's ranges are evaluated as the OSV schema
 states, in the distribution's own version order; a Fedora update affects each binary
 package it ships before the build it ships, in RPM's order, as dnf judges its
@@ -267,8 +269,9 @@ vendor: its publisher, its signer, or an address it gives (`packages[].tied`). I
 then judged by the version its vendor releases, an upstream version match, in an
 order that reads a version piece by piece: numbers as numbers, words by their
 letters, a pre-release such as `rc1` or `3.13.0b1` before its release. Where an
-application's name states a version and its entry another, the name's is compared
-and both are shown (`packages[].version_stated`). The reports call these units
+application's name states a version and its entry another that does not extend it, the
+name's is compared and both are shown (`packages[].version_stated`); an entry's version
+that extends the name's, as `3.13.2` does `3.13`, is compared as it stands. The reports call these units
 applications, not packages; the JSON and YAML keys are the same on every system.
 
 - An application tied to no product of a record is counted as not mapped and named
@@ -292,9 +295,11 @@ of the host's datasets names are stated as not judged in the same place.
 No vulnerability data names a snap, so a snap is judged through the distribution
 packages it records inside it. Each installed revision is stated (`snaps[]`: `name`,
 `revision`, `disabled`) with the release its packages are of (`packages_of`) and how
-many were matched (`packages`), or why none was (`not_judged`): it lists no package,
-it names no release, no dataset judges the release, or the release's records are not
-held, with what to run. The packages of each release are a match of their own
+many of its packages were judged (`packages`), or why none was (`not_judged`): what it
+records of its packages was not read, it lists none and says why, it names no release,
+no dataset judges the release, the dataset was not read or cannot be used, the
+release's records are not held, with what to run, or matching them failed, with the
+error. The packages of each release are a match of their own
 (`snap_packages[]`: `release`, then what a match holds), apart from the host's own
 counts and lists, and are stated on a host whose own match was not made. Those of an
 Ubuntu release, the one an Ubuntu host runs among them, are matched against
@@ -318,8 +323,9 @@ On Linux every kernel an installed package holds is a unit of the system: the pa
 that holds the kernel's image, matched by the name and version the
 distribution's records give the kernel, as `linux` on Debian and Ubuntu and
 `kernel-core` on AlmaLinux, Rocky Linux, Red Hat, CentOS Stream, and Fedora, and `kernel-uek-core` for
-Oracle Linux's Unbreakable Enterprise Kernel. A package built from the
-same source at the same version, as Ubuntu's kernel modules, is part of that unit under
+Oracle Linux's Unbreakable Enterprise Kernel. Where the records name source packages,
+as Debian's, Ubuntu's, and Alpine's do, a package built from the same source at the
+same version, as Ubuntu's kernel modules, is part of that unit under
 `owatch all` and is not matched again as a package; under `owatch software` alone,
 which judges no system, it is matched as a package. The report states each kernel on
 its own line, as Windows' build is, with its release (`systems[].kernel`) and whether
@@ -332,8 +338,10 @@ newer than the running one, the report says so under the system line and lists t
 running kernel's vulnerabilities the newer one does not have, which a restart into it
 clears (`systems[].newer_installed`). A unit of the system is stated as not judged,
 with the reason (`systems[].not_judged`), when no record names it, as Alpine's
-`linux-lts`, when no installed package of the matched manager holds the running
-kernel, as in a container, or, under WSL, when the kernel is a custom one, whose release
+`linux-lts`, when the kernel packages were not collected or the installed packages were
+not read, when a package of another manager installs it, whose versions the match does
+not order, when no installed package installs it, or in a container whose host's
+kernel no record names, or, under WSL, when the kernel is a custom one, whose release
 does not state the source it was built from, when WSL 1 runs none, when the dataset
 that names Microsoft's kernel was not read, or when the version of the WSL package was
 not read. A unit compared in another order than the
@@ -348,26 +356,29 @@ For each CVE and package:
 | Fix available | The installed version is below the lowest version a record gives as fixing it in the release's own repositories or a product they carry |
 | Fix needs a subscription | The installed version is below a version that fixes it only in a product or support stream that needs a subscription, as Ubuntu Pro, a Red Hat Enterprise Linux extended support stream, or SUSE Linux Enterprise's LTSS |
 | Fix whose terms are not stated | The installed version is below a version that fixes it only in a product whose vendor does not state its terms, as SUSE Linux Enterprise Live Patching |
+| Fixed upstream | The installed version is below a version of the software's own project that fixes it, which the host has once whoever builds its copy ships one built on it |
+| Fix not released for this edition | The installed version is below a version that fixes it only in editions or products the host is not, so its own updates never give it |
 | Unfixed | The installed version is in an affected range and no record gives a fixed version |
 | Tracking bug open | A tracking bug tracks the vulnerability against the package's source, and no record gives a fix the installed version is below or has reached; the bug does not say the package is affected |
 | No fixed version stated | The source names an update that fixes the vulnerability and no build the host's can be compared with, as a hotpatch or a servicing stack update; this does not say whether it is installed |
-| Not matched | The versions cannot be compared, or the package is a module build and the records give fixes of module builds without saying which module stream each is for: on Oracle Linux one such fix whose range holds the build, elsewhere two or more |
+| No affected version stated | A record names the package or application for the vulnerability at no version; this does not say the installed version is affected |
+| Not matched | The versions cannot be compared, or the package is a module build and its records give fixes without saying which module stream each is for: one such fix whose range holds the build where a source's records each state a range, as Oracle Linux's, Fedora's, VuXML's, and NVD's of applications do, elsewhere two or more |
 | Not covered | No record names the package; this is not a statement that it is clean |
 
-A package at or above any record's fixed version is not affected: a host on an
-earlier minor release's update is not told it lacks a later release's build of the
-same fix. A vulnerability with fixes under more than one of the first three results
-is given the first: a fix the host's repositories carry, then one that needs a
-subscription, then one whose terms are not stated. Neither of the latter two is
-stated as a fix the host can install.
+Where a source's records each state a range, as above, a package any record's range
+holds is affected. Elsewhere a package at or above any record's fixed version is not
+affected: a host on an earlier minor release's update is not told it lacks a later
+release's build of the same fix. A vulnerability with fixes under more than one of the
+first five results is given the first of them in the table's order, and only Fix
+available is stated as a fix the host can install.
 
 Each vulnerability has a severity, and says what it rests on:
 
 | Basis | Where | Severity |
 |---|---|---|
 | Ubuntu priority | Ubuntu | The priority its records state: critical, high, medium, low, or negligible |
-| Advisory rating | AlmaLinux, Rocky Linux, Windows | The rating the advisory's title opens with: Critical, Important, Moderate, or Low, or, on Windows, the severity Microsoft states. It is the advisory's, so every CVE the advisory names carries it |
-| CVSS base score | Where the records state neither, as on Red Hat and Alpine | The CVSS band (critical, high, medium, low) of the highest base score among the v3.0, v3.1, and v4.0 vectors the records give, computed from the vector and shown with its version and score |
+| Advisory rating | AlmaLinux, Rocky Linux, Oracle Linux, Fedora, Windows, and WSL | The rating the advisory states: on AlmaLinux and Rocky Linux the one its title opens with, Critical, Important, Moderate, or Low; on Oracle Linux and Fedora the one the advisory gives; on Windows and WSL the severity Microsoft states. It is the advisory's, so every CVE the advisory names carries it |
+| CVSS base score | Where the records state neither, as on Alpine | The CVSS band (critical, high, medium, low, or none for 0.0) of the highest base score among the v3.0, v3.1, and v4.0 vectors the records give, computed from the vector and shown with its version and score |
 
 The label shown is the source's own word. For filtering and ordering, Important is
 placed with high and Moderate with medium. A CVSS v3.0 vector has the metrics of a
@@ -398,7 +409,9 @@ the severity.
 A matched vulnerability that CISA's Known Exploited Vulnerabilities catalog lists
 is known to be exploited, and is marked with the date CISA added it, the date by
 which CISA directs US federal agencies to act on it, and whether its use in
-ransomware campaigns is known, each as the catalog writes it. A vulnerability
+ransomware campaigns is known, each as the catalog writes it. The text report gives
+the date added and the ransomware use; the results browser and the JSON and YAML
+reports give the due date as well. A vulnerability
 exploited now outranks its score, so those known to be exploited come first,
 whether fixed or not, then the rest. Every report and the results browser list
 vulnerabilities by one rule: known exploited first, then the most severe, then the
@@ -448,7 +461,8 @@ list holds the same statement in the same words, it is shown once, as Red Hat's.
 The text report gives the counts, the EPSS scores file read and its attribution or
 why it was not read, each dataset read for detail and its attribution or why it was
 not read, each listed vulnerability's detail under it, every vulnerability known to be exploited in a block of its own
-under the catalog's data and attribution, every other vulnerability with a fix
+under the catalog's data and attribution, those a publisher states are exploited
+under a heading of their own with who states each, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
 score or a dash where the file gives none, those whose fix needs a subscription,
 those whose fix's terms are not stated, those fixed upstream, in a version of the
@@ -456,18 +470,22 @@ software's own project that the host has once whoever builds its copy ships one 
 on it, and those whose fix is not released for the
 host's edition counted by package under `Fix needs a subscription, by package:`,
 `Fix whose terms are not stated, by package:`, `Fixed upstream, by package:`, and
-`Fix not released for this edition, by package:`, each line giving the package, its installed version, the
+`Fix not released for this edition, by package:`, by application where the units
+are applications, each line giving the package, its installed version, the
 count, and what the fix needs where it needs anything,
 in the source's own words where its records give them, as Ubuntu's do, and
 otherwise the products it is published for, and the unfixed counted by package,
-since a release can carry thousands; the
+since a release can carry thousands, then the tracking bugs open, those with no fixed
+version stated, those with no affected version stated, and what was not matched; the
 JSON and YAML reports hold every match under `vulnerabilities.packages`, each affected
 package once with its installed version and the binaries built from it, and its
 vulnerabilities under it, those known to be exploited first, with their status,
 fixed version, `severity` (its label, level, and basis, and its `scale` where that
 is not the general one), `other_severities` (its severity on each other scale its
 records give one on), `scores` as the records
-give them, the records that name them, `advisories` (each record's `id`,
+give them, `descriptions` (each text its records state of it, with `cut`, the
+`records` that state it, and the `address` it is read at), the records that name
+them, `advisories` (each record's `id`,
 `address`, `severity`, `fixed`, and `scores`, as that record states them, and
 `marked` with `marked_by`, the word a source marks the package with and the
 source, where it marks it, and `references`, each advisory the record refers to
@@ -483,7 +501,7 @@ them) where the scores file scores them, and `detail` (`files`, `components`,
 and `solutions`, each with its `text`, which holds its line breaks, `cut` where the text
 was cut to be kept, `by` where a dataset names who states it and of what, and the `address` it is read
 whole at, each key only where something is stated) where its own records or a dataset read for
-detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, a text two of them state in the same words as the first read states it, beside `not_matched`, `counts` (with
+detail, as the CVE list (`cve-list`), state any, what they state held together and each thing once, a text two of them state in the same words as the first read states it, and `conditions`, the audit conditions it bears on, where the match was associated with an audit, beside `not_matched`, `version_order`, the order the packages were compared in, `counts` (with
 `known_exploited`, the catalog's count, `stated_exploited`, the count of those a publisher states are
 exploited, where there are any, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
@@ -493,8 +511,10 @@ read for detail or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its
 records are of), `source`, `data_date`, `newest_published` (when the newest of
 the release's records was first published, where its data states it), `fetched`,
-`state`, `license`, and `attribution`. With no dataset held, or one that cannot be used, the section says matching was not done,
-why, and what to run. Each product a fix is published for is given in each record's `products` with
+`state`, `standing`, where the data was fetched from somewhere other than its usual
+place, as Fedora's archive, `note`, what the dataset's check notes of its data,
+`license`, and `attribution`. With no dataset held, or one that cannot be used, the
+section says matching was not done (`not_done`), why, and what to run. Each product a fix is published for is given in each record's `products` with
 `needs`, what a fix there needs, where it needs anything. `owatch audit` matches the host too, and its
 report holds no such section: it lists the vulnerabilities in what each condition rests on, under the condition.
 
@@ -504,7 +524,9 @@ unix-domain and packet sockets; on Windows, TCP and UDP, and it says the others 
 not read there. On macOS and the BSDs it reads none, and says so. Naming the process that holds another user's socket needs privilege:
 a run without it states, for each socket it could not attribute, that the owner was
 not determined or that reading it was not permitted, with the advice to rerun with
-sudo or from an administrator terminal. A saved report records the remote end of
+sudo or from an administrator terminal, that the process ended before it could be
+read, or that it is not readable even from an elevated run. A socket no process
+holds, as one in TIME_WAIT, says it has no owning process. A saved report records the remote end of
 every connection, and so who the host was talking to.
 
 | Flag | Description | Default |
