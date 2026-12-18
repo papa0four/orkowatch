@@ -1594,18 +1594,27 @@ alone writes `c.fpsu`, and `owatch software` writes `m.s`.
 
 ## Shell Completion
 
-`owatch` can generate shell completion scripts via the `completion` subcommand.
-Completion scripts are sourced into the shell session, not executed directly.
+`owatch completion <shell>` prints a completion script for bash, zsh, fish, or
+PowerShell. The script is loaded into the shell, not executed, and completes
+owatch's commands and flags. It does not complete flag values such as the names
+`--skip-checks` takes; there the shell offers file names. Each command below loads it
+into the current session. `owatch completion <shell> --help` gives the steps that
+load it in every new session.
 
 ### bash
 ```bash
 source <(owatch completion bash)
 ```
 
+The script depends on the `bash-completion` package.
+
 ### zsh
 ```zsh
 source <(owatch completion zsh)
 ```
+
+If completion is not already turned on, add `autoload -U compinit; compinit` to
+`~/.zshrc` first.
 
 ### fish
 ```fish
@@ -1617,12 +1626,12 @@ owatch completion fish | source
 owatch completion powershell | Out-String | Invoke-Expression
 ```
 
-> **Note:** Shell completion requires `owatch` to be installed and available
-> in PATH. It does not work with `go run` during development.
+> **Note:** The script runs `owatch` to find each completion, so it needs `owatch`
+> installed and on PATH. It does not work with `go run`.
 
 ## Demo
 
-> Coming soon — a recorded demo will be added after the first release tag.
+> Coming soon: a recorded demo will be added after the first release tag.
 
 ---
 
