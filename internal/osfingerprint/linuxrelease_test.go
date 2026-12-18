@@ -67,6 +67,15 @@ func TestLinuxPlatform(t *testing.T) {
 			"etc/os-release", "ID=\"ol\"\nVERSION_ID=\"9.9\"\n",
 			"etc/oracle-release", "Oracle Linux Server release 9.9\n",
 			"etc/redhat-release", "Red Hat Enterprise Linux release 9.9 (Plow)\n"), "oracle", "rhel", "9.9"},
+		{"CentOS Stream 9", releaseFS(
+			"etc/os-release", "NAME=\"CentOS Stream\"\nVERSION=\"9\"\nID=\"centos\"\nID_LIKE=\"rhel fedora\"\nVERSION_ID=\"9\"\n",
+			"etc/redhat-release", "CentOS Stream release 9\n"), "centos-stream", "rhel", "9"},
+		{"CentOS Stream 10", releaseFS(
+			"etc/os-release", "NAME=\"CentOS Stream\"\nVERSION=\"10 (Coughlan)\"\nID=\"centos\"\nID_LIKE=\"rhel fedora\"\nVERSION_ID=\"10\"\n",
+			"etc/redhat-release", "CentOS Stream release 10 (Coughlan)\n"), "centos-stream", "rhel", "10"},
+		{"CentOS Linux 7", releaseFS(
+			"etc/os-release", "NAME=\"CentOS Linux\"\nVERSION=\"7 (Core)\"\nID=\"centos\"\nID_LIKE=\"rhel fedora\"\nVERSION_ID=\"7\"\n",
+			"etc/redhat-release", "CentOS Linux release 7.9.2009 (Core)\n"), "centos", "rhel", "7.9.2009"},
 		{"Oracle Linux 5", releaseFS("etc/enterprise-release", "Enterprise Linux Enterprise Linux Server release 5.11 (Carthage)\n"), "oracle", "rhel", "5.11"},
 		{"Amazon Linux 2023", releaseFS("etc/os-release", "ID=\"amzn\"\nVERSION_ID=\"2023\"\n", "etc/system-release", "Amazon Linux release 2023.12.20261127 (Amazon Linux)\n"), "amazon", "rhel", "2023.12.20261127"},
 		{"Amazon Linux by os-release", releaseFS("etc/os-release", "ID=\"amzn\"\nVERSION_ID=\"2023\"\n"), "amazon", "rhel", "2023"},
