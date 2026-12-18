@@ -45,8 +45,8 @@ func linux(platform, version string) *osfingerprint.OSInfo {
 }
 
 // The statements are shown on a host of Red Hat Enterprise Linux,
-// AlmaLinux, Rocky Linux, or Oracle Linux whose version states a major
-// release, and on no other.
+// AlmaLinux, Rocky Linux, Oracle Linux, or CentOS Stream whose version states
+// a major release, and on no other.
 func TestAppliesTo(t *testing.T) {
 	for name, tt := range map[string]struct {
 		host *osfingerprint.OSInfo
@@ -57,7 +57,8 @@ func TestAppliesTo(t *testing.T) {
 		"Rocky Linux":              {linux("rocky", "10.0"), true},
 		"a major alone":            {linux("rocky", "9"), true},
 		"Oracle Linux":             {linux("oracle", "9.4"), true},
-		"CentOS":                   {linux("centos", "9"), false},
+		"CentOS Stream":            {linux("centos-stream", "9"), true},
+		"CentOS Linux":             {linux("centos", "7.9.2009"), false},
 		"Fedora":                   {linux("fedora", "44"), false},
 		"Debian":                   {linux("debian", "12.15"), false},
 		"no version":               {linux("redhat", ""), false},

@@ -91,6 +91,18 @@ func TestTheSupportOfAReleaseIsStatedFromBothRecords(t *testing.T) {
 			"Extended Support: ends 2035-06-30 (estimate)",
 			"Vendor's lifecycle page: https://www.oracle.com/a/ocom/docs/elsp-lifetime-069338.pdf",
 		}},
+		"CentOS Stream, whose vendor publishes no record": {linuxHost("centos-stream", "9"), "centos-stream", "", []string{
+			"Release: CentOS Stream 9",
+			"Active Support: ends 2027-05-31 (estimate)",
+			"Security Support: ends 2027-05-31 (estimate)",
+			"Vendor's lifecycle page: https://centos.org/stream9/",
+		}},
+		"CentOS Linux, past its support": {linuxHost("centos", "7.9.2009"), "centos", "", []string{
+			"Release: CentOS 7",
+			"Active Support: ended 2020-08-06 (estimate)",
+			"Security Support: ended 2024-06-30 (estimate)",
+			"Vendor's lifecycle page: https://wiki.centos.org/About(2f)Product.html",
+		}},
 		"Alpine": {linuxHost("alpine", "3.20.10"), "alpine-linux", "alpine.json", []string{
 			"Release: Alpine Linux 3.20",
 			"Security Support: ended 2026-04-01 (from Alpine)",

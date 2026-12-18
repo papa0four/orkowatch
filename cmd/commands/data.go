@@ -107,9 +107,9 @@ which one asks about first, of which owatch keeps the files, components, and
 routines each record names, its CWE and CAPEC identifiers, and its workarounds
 and solutions, and which it then keeps current from the zip of what changed
 since midnight UTC, while the copy held is of a release made the same day,
-on Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, and Oracle Linux what
-Red Hat's VEX files state of a mitigation for each CVE (redhat-vex), an
-archive of 473 MB,
+on Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, Oracle Linux, and CentOS
+Stream what Red Hat's VEX files state of a mitigation for each CVE
+(redhat-vex), an archive of 473 MB,
 which one asks about first and which is fetched only when Red Hat has
 published a newer one than the copy held is of, of which owatch keeps each
 statement for the releases of Red Hat Enterprise Linux it names,
@@ -118,10 +118,12 @@ product, with the dates each release's support ends (lifecycle), which status
 shows the host's release named in, the distribution's own record of its
 releases on Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu
 (lifecycle-vendor), OSV's data for AlmaLinux, Alpine, Debian, Red Hat
-Enterprise Linux, Rocky Linux, and Ubuntu, and SUSE's own for openSUSE Leap
-and Tumbleweed and SUSE Linux Enterprise Server, its update advisories as OSV
-records (osv-almalinux and the others), of which a host holds
-its own distribution's, and, where it runs Microsoft's WSL 2 kernel, the Linux
+Enterprise Linux, Rocky Linux, and Ubuntu, Red Hat's for CentOS Stream
+(osv-centos-stream), of the release of Red Hat Enterprise Linux the stream is
+built ahead of, and SUSE's own for openSUSE Leap and Tumbleweed and SUSE Linux
+Enterprise Server, its update advisories as OSV records
+(osv-almalinux and the others), of which a host holds its own distribution's,
+and, where it runs Microsoft's WSL 2 kernel, the Linux
 kernel's own CVE records (osv-linux), 61 MiB, of which owatch keeps those that
 state versions, and, under the Windows Subsystem for Linux, the rows of
 Microsoft's Security Update Guide that name it (msrc-wsl), with the version of

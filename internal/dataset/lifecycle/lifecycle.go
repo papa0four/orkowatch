@@ -80,6 +80,8 @@ const (
 var linux = map[string]product{
 	"almalinux":     {"almalinux", major},
 	"alpine":        {"alpine-linux", majorMinor},
+	"centos":        {"centos", major},
+	"centos-stream": {"centos-stream", major},
 	"debian":        {"debian", major},
 	"fedora":        {"fedora", major},
 	"opensuse-leap": {"opensuse", majorMinor},
