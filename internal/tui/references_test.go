@@ -307,9 +307,9 @@ func spanLines(p *recordPane, n int) []int {
 }
 
 // Enter on a reference opens the tab it leads to on that record, its detail
-// shown and the keyboard in its list, between two tabs the browser has no
-// name for; the list, the search, and the filters there then work as they do
-// when the tab is opened by its own key.
+// shown and the keyboard in that detail, between two tabs the browser has no
+// name for; from the list esc goes to, the list, the search, and the filters
+// work as they do when the tab is opened by its own key.
 func TestFollowOpensTheRecord(t *testing.T) {
 	b := librarian(t, 12, 40)
 	b = pressCode(b, tea.KeyEnter)
@@ -320,7 +320,7 @@ func TestFollowOpensTheRecord(t *testing.T) {
 	b = pressCode(pressCode(b, tea.KeyDown), tea.KeyDown)
 	b = pressCode(b, tea.KeyEnter)
 	books := b.activePane()
-	if b.tabs[b.active].id != tabBooks || b.focus != focusList || len(b.trail) != 1 {
+	if b.tabs[b.active].id != tabBooks || b.focus != focusDetail || len(b.trail) != 1 {
 		t.Fatalf("enter opened %q with focus %v and %d places kept", b.tabs[b.active].id, b.focus, len(b.trail))
 	}
 	if got := books.tab.Records[books.visible[books.cursor]].Key; got != "book02" || books.shown != books.visible[books.cursor] {
@@ -333,8 +333,8 @@ func TestFollowOpensTheRecord(t *testing.T) {
 		t.Errorf("a record the list already showed moved the filter to %q", books.groups[0].option())
 	}
 
-	// The tab is as if it had been reached from its own list.
-	b = pressCode(b, tea.KeyDown)
+	// From its list the tab is as if it had been reached there.
+	b = pressCode(pressCode(b, tea.KeyEscape), tea.KeyDown)
 	if got := books.tab.Records[books.visible[books.cursor]].Key; got != "book04" {
 		t.Errorf("down in the list went to %q", got)
 	}
@@ -348,6 +348,37 @@ func TestFollowOpensTheRecord(t *testing.T) {
 	b = pressCode(b, tea.KeyEnter)
 	if books.groups[0].option() != "cloth" || len(books.visible) != 6 {
 		t.Errorf("the filter chose %q and shows %d books", books.groups[0].option(), len(books.visible))
+	}
+}
+
+// After a reference is followed, the keys go to the detail of the record it
+// opened: down moves from its first reference to its next and the list stays
+// on the record, the footer names the list and the way back, and esc goes to
+// the list on the record.
+func TestFollowKeysTheDetail(t *testing.T) {
+	b := librarian(t, 12, 40)
+	b = pressCode(pressCode(b, tea.KeyEnter), tea.KeyEnter)
+	books := b.activePane()
+	opened := books.visible[books.cursor]
+	if ref, ok := books.selected(); !ok || ref.Key != "south" {
+		t.Fatalf("the record opened has the cursor on %+v (%t), want its first reference", ref, ok)
+	}
+	if hints := plain(b.helpView()); !strings.Contains(hints, "(esc) list") || !strings.Contains(hints, "(backspace) back") {
+		t.Errorf("the detail's hints name no way to the list or back:\n%s", hints)
+	}
+	b = pressCode(b, tea.KeyDown)
+	if ref, ok := books.selected(); !ok || ref.Key != "book01" {
+		t.Errorf("down in the record opened left the cursor on %+v (%t), want its next reference", ref, ok)
+	}
+	for range 2 {
+		b = pressCode(b, tea.KeyDown)
+	}
+	if books.visible[books.cursor] != opened || books.shown != opened || b.focus != focusDetail {
+		t.Fatalf("down after the reference left the list on record %d and the detail on %d, focus %v, want both on %d", books.visible[books.cursor], books.shown, b.focus, opened)
+	}
+	b = pressCode(b, tea.KeyEscape)
+	if b.focus != focusList || books.visible[books.cursor] != opened || books.shown != opened {
+		t.Errorf("esc left focus %v with the list on record %d, want the list on %d", b.focus, books.visible[books.cursor], opened)
 	}
 }
 
@@ -374,7 +405,7 @@ func TestFollowOpensAFinding(t *testing.T) {
 	b = pressCode(press(b, "2"), tea.KeyEnter)
 	b = pressCode(b, tea.KeyEnter)
 	rules := b.activePane()
-	if b.tabs[b.active].id != TabFindings || b.focus != focusList || len(b.trail) != 1 || len(rules.visible) != 3 {
+	if b.tabs[b.active].id != TabFindings || b.focus != focusDetail || len(b.trail) != 1 || len(rules.visible) != 3 {
 		t.Fatalf("enter opened %q with focus %v, %d places kept, and %d rules listed", b.tabs[b.active].id, b.focus, len(b.trail), len(rules.visible))
 	}
 	if got := rules.tab.Records[rules.visible[rules.cursor]].Key; got != "check1.rule" || rules.shown != rules.visible[rules.cursor] {
@@ -414,9 +445,10 @@ func TestFollowAdmitsAHiddenRecord(t *testing.T) {
 		t.Errorf("a filter that showed the record went to %q when the search was cleared", books.groups[0].option())
 	}
 
-	// A reference to a record of the same tab opens on it in the list too.
-	b = pressCode(pressCode(pressCode(b, tea.KeyEnter), tea.KeyDown), tea.KeyEnter)
-	if got := books.tab.Records[books.visible[books.cursor]].Key; got != "book01" || b.focus != focusList || len(b.trail) != 2 {
+	// A reference to a record of the same tab opens on it too, from the
+	// detail the last reference left the keyboard in.
+	b = pressCode(pressCode(b, tea.KeyDown), tea.KeyEnter)
+	if got := books.tab.Records[books.visible[books.cursor]].Key; got != "book01" || b.focus != focusDetail || len(b.trail) != 2 {
 		t.Fatalf("a reference within the tab opened %q with focus %v and %d places kept", got, b.focus, len(b.trail))
 	}
 
@@ -482,8 +514,9 @@ func TestBackReturnsToThePlace(t *testing.T) {
 		t.Errorf("the hints name no way back:\n%s", hints)
 	}
 
-	// From the book reached, on to the first book, and from it to its shelf.
-	b = pressCode(b, tea.KeyHome)
+	// From the book reached, by its list to the first book, and from it to
+	// its shelf.
+	b = pressCode(pressCode(b, tea.KeyEscape), tea.KeyHome)
 	b = pressCode(pressCode(b, tea.KeyEnter), tea.KeyEnter)
 	if got := b.activePane().tab.Records[b.activePane().shown].Key; got != "south" || len(b.trail) != 2 {
 		t.Fatalf("the second reference opened %q with %d places kept", got, len(b.trail))
