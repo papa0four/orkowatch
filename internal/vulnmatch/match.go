@@ -313,8 +313,14 @@ func (u *unit) is(a vulnrecord.Affected) bool {
 // it as its own, the word it marks a with among them, and the product of a
 // fix where a's ecosystem is one, the text it states of the vulnerability,
 // and its judgment, fixed versions, and scores, or that the versions could
-// not be compared.
+// not be compared. A record whose ranges the version is outside says nothing
+// of it, as an advisory of another repository's builds or another kernel
+// series, so it is not noted: it neither names the vulnerability of the
+// pair nor rates it.
 func (p *pair) note(of, id string, r vulnrecord.Record, a vulnrecord.Affected, j judgment, err error) {
+	if err == nil && j.verdict == outside {
+		return
+	}
 	if !slices.Contains(p.records, r.ID) {
 		p.records = append(p.records, r.ID)
 		p.advisories = append(p.advisories, Advisory{ID: r.ID, Address: r.Advisory, Severity: placedBy(r.Scores, ratingOf(r)), References: r.References})

@@ -211,7 +211,7 @@ func TestMatchJudgesAsTheCriteriaState(t *testing.T) {
 	slices.Sort(got)
 	want := []string{
 		"cri-o 1.26.1-1.el9: ELBA-2026-1006 fix available at 1.26.4-2.el9 by [ELBA-2026-1006]",
-		"kernel-uek 5.15.0-300.1.el9uek: CVE-2026-4441 fix available at 5.15.0-327.226.5.el9uek by [ELSA-2026-1004 ELSA-2026-1005]",
+		"kernel-uek 5.15.0-300.1.el9uek: CVE-2026-4441 fix available at 5.15.0-327.226.5.el9uek by [ELSA-2026-1004]",
 		"nodejs 1:20.19.0-1.module+el9.6.0+90600+cccc3333: CVE-2026-2221 fix available at 1:20.20.2-1.module+el9.7.0+90700+aaaa1111 by [ELSA-2026-1002]",
 		"nodejs 1:20.19.0-1.module+el9.6.0+90600+cccc3333: CVE-2026-2222 fix available at 1:20.20.2-1.module+el9.7.0+90700+aaaa1111 by [ELSA-2026-1002]",
 		"nodejs 1:20.19.0-1.module+el9.6.0+90600+cccc3333: CVE-2026-2223 fix available at 1:20.20.2-1.module+el9.7.0+90700+aaaa1111 by [ELSA-2026-1002]",

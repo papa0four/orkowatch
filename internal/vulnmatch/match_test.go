@@ -909,6 +909,24 @@ func TestRecordsThatDisagreeAreNamedWithTheirRatings(t *testing.T) {
 	}
 }
 
+// A record whose ranges the version is outside, as one of another series,
+// neither names the vulnerability nor rates it, beside one that holds it.
+func TestRecordOutsideTheVersionIsNotNoted(t *testing.T) {
+	holds := record("ALSA-1", []string{"CVE-2026-54"}, "openssl", events("introduced", "0", "fixed", "1.2-1"))
+	holds.Rating = "Moderate"
+	other := record("ALSA-2", []string{"CVE-2026-54"}, "openssl", events("introduced", "2.0-1", "fixed", "2.1-1"))
+	other.Rating, other.Description = "Critical", vulnrecord.Text{Text: "of the other series"}
+	v := matched(t, "dpkg", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "dpkg"}}, holds, other)
+	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	found := v.Packages[0].Vulnerabilities[0]
+	if !slices.Equal(found.Records, []string{"ALSA-1"}) || len(found.Advisories) != 1 || found.Severity.Label != "Moderate" || len(found.OtherSeverities) != 0 ||
+		slices.ContainsFunc(found.Descriptions, func(d Description) bool { return d.Text == "of the other series" }) {
+		t.Errorf("the vulnerability is %+v", found)
+	}
+}
+
 // A version that cannot be ordered is not matched, with the reason, and is
 // never called affected or clean; a manager with no known order is refused.
 func TestMatchCannotCompare(t *testing.T) {

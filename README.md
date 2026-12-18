@@ -419,7 +419,10 @@ record states of it: its advisory's address, its own rating, the fixed versions 
 gives, and its scores. Records of one CVE can disagree, as two advisories of one CVE
 rate it Important and Moderate; the vulnerability's severity is then the most
 severe, and the text report names each record with its rating beside it, as
-`named by ALSA-2022:5799 (Important), ALSA-2022:8098 (Moderate)`.
+`named by ALSA-2022:5799 (Important), ALSA-2022:8098 (Moderate)`. A record whose
+ranges the installed version is outside, as an advisory of another repository's builds
+or of another kernel series, says nothing of it and is neither named nor counted in
+the severity.
 
 A matched vulnerability that CISA's Known Exploited Vulnerabilities catalog lists
 is known to be exploited, and is marked with the date CISA added it, the date by
