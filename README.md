@@ -794,9 +794,11 @@ the tools that read them.
 
 ## Output Formats
 
-`-o` chooses the format of the full report, wherever the report goes. Where it goes
-is chosen separately: the results browser by default on a terminal, the terminal
-with `--plain`, or a file with `--report-file`.
+`-o` chooses the format of the full report, wherever the report goes, under `owatch
+audit`, `owatch all`, `owatch osinfo`, `owatch software`, `owatch listeners`, and
+`owatch data status` alike. Where it goes is chosen separately: the results browser
+by default when input and output are a terminal, the terminal with `--plain`, or a
+file with `--report-file`.
 
 | Command | Result |
 |---|---|
@@ -815,13 +817,18 @@ in a report file, which is JSON when `-o` is omitted and text with `-o text`.
 Scripts and pipelines are not a terminal, so they always get the report in the
 format asked for.
 
-JSON and YAML are lossless: they hold the whole report, including the system block,
-the software inventory, the module results and every check, whether or not it had
-findings. Text is a rendering of a report and holds less. `owatch browse` reads the
+JSON and YAML are lossless: they hold everything the report holds, the system block,
+and the software inventory and module results where the command collected them, and
+every check, whether or not it had findings; findings below `--min-severity` are left
+out of every format and counted as suppressed. Text is a rendering of a report and
+holds less. `owatch browse` reads the
 lossless formats, takes the format from the file's extension, and shows exactly
 what the run that wrote the report showed; `-o` there picks the format of the full
 report under `t`, as it does for a live run. It refuses any other input format and
-says why.
+says why. It needs input and output on a terminal; with no file named it opens the
+newest `owatch-*.json` or `owatch-*.yaml` in the current directory, by modification
+time; only `.json` and `.yaml` name a format, so another extension, `.yml` among
+them, needs `--input-format`; and it refuses a file over 512 MiB.
 
 A report saved as JSON or YAML can be reopened in the browser later:
 
@@ -830,13 +837,13 @@ A report saved as JSON or YAML can be reopened in the browser later:
 owatch browse
 
 # Open a specific report
-owatch browse /path/to/reports/owatch-host-SFUP-20261114T120000Z.json
+owatch browse /path/to/reports/owatch-host-c.fpsu-20261114T120000Z.json
 
 # Open a report whose extension does not name its format
 owatch browse --input-format yaml /path/to/reports/last-scan.out
 
 # Show the full report under t as JSON
-owatch browse -o json /path/to/reports/owatch-host-SFUP-20261114T120000Z.json
+owatch browse -o json /path/to/reports/owatch-host-c.fpsu-20261114T120000Z.json
 ```
 
 ## MITRE ATT&CK
@@ -845,18 +852,19 @@ Findings that make a known MITRE ATT&CK® technique available carry it: the tech
 identifier, name and tactics, and the mitigations the ATT&CK site lists for it,
 appear under the finding in the text report, in the finding's detail in the
 browser, as an `attack` list on the finding in JSON and YAML, and as the MITRE
-ATT&CK tab. The mapping is static data bundled in the binary, read
-from the ATT&CK site, so it needs no flag and no network. It says what an adversary
-can do because of the condition, not that anyone has done it. A technique is
-attached to a finding only when three things hold: the Center for Threat-Informed
-Defense's published mapping of NIST SP 800-53 to ATT&CK links a control the finding
-cites to the technique, the technique applies to the platform the finding is for,
-and the technique's ATT&CK description states the condition the finding reports.
-Each technique on a finding states its basis, so the association can be checked:
-the NIST control the finding cites that the mapping links to the technique, the
-CIS Controls safeguard it cites that the Center's mapping of CIS Controls to ATT&CK
-links to the technique, or the finding's weakness through a CAPEC attack pattern
-that CAPEC maps to it. A finding
+ATT&CK tab. The mapping is static data bundled in the binary, read from the ATT&CK
+site and from MITRE's STIX data of ATT&CK v20.1, against which every entry was
+checked, so it needs no flag and no network. It says what an adversary can do
+because of the condition, not that anyone has done it. A technique is attached to a
+finding where its ATT&CK page, or the finding's own impact text, names the host
+condition the finding reports. Each technique on a finding states its basis, so the
+association can be checked: the NIST control the finding cites that the Center for
+Threat-Informed Defense's mapping of SP 800-53 Rev 5 to ATT&CK 16.1 links to the
+technique, directly, through the control an enhancement enhances, or through the
+technique's parent; the CIS Controls safeguard it cites that the Center's mapping of
+CIS Controls 8.1.2 to ATT&CK 19.1 links to it; or the finding's weakness through a
+CAPEC attack pattern that CAPEC maps to it. The registry refuses to load a technique
+that is not in the bundled data or has no basis. A finding
 no technique applies to says so and gives the reason (`no_technique`) rather than
 carrying one that does not fit, and the registry refuses to load a definition that
 can fail and states neither.
@@ -864,25 +872,27 @@ can fail and states neither.
 ## References
 
 Each finding cites its sources: the weakness it maps to (CWE), the NIST SP 800-53
-controls it bears on, and, where one applies, a vendor or distribution document.
+controls it bears on, the CIS Controls v8.1 safeguards, and, where one applies, a CIS
+Benchmark recommendation or a vendor or distribution document.
 A citation is shown only after it has been checked against its source. NIST
 controls are checked when owatch starts against the bundled SP 800-53 Rev 5.2.0
 catalog, which supplies the title shown, so a citation cannot name a control that
-does not exist. Pages record the edition they were checked against and the date. A
-citation that has not been checked is kept in the data and withheld from every
-report, JSON and YAML output and the results browser. The CIS Benchmark
+does not exist. Every other citation records in the data the date it was checked;
+one with none is kept in the data and withheld from every report, JSON and YAML
+output and the results browser. The CIS Benchmark
 citations are withheld in this way until each is checked against the benchmark.
 
 A finding also states its weakness and its CVSS score. The weakness is a CWE entry
-from the bundled MITRE catalog, shown with its name, MITRE's description and MITRE's
-own guidance on mapping to it (`weakness` in JSON and YAML). Beneath it is the entry's
+from the bundled MITRE catalog, shown with its name and MITRE's guidance on mapping
+to it, its mapping usage, and in the results browser with MITRE's description
+(`weakness` in JSON and YAML). Beneath it is the entry's
 lineage, the path from its Pillar down to it through the parent MITRE marks primary
 in the Research Concepts view, so CWE-521 Weak Password Requirements is shown under
 CWE-284 Improper Access Control, CWE-287 Improper Authentication, CWE-1390 Weak
 Authentication and CWE-1391 Use of Weak Credentials (`weakness.lineage`, broadest
 first). The registry refuses to load a definition that maps to an entry MITRE marks
 Discouraged or Prohibited; the entries above it in its lineage may be either. Where
-no entry describes a finding, which is the case for a disabled SELinux, the finding
+no entry describes a finding, the finding
 says so and gives the reason (`no_weakness`) rather than naming a weakness that does
 not fit.
 
