@@ -541,18 +541,18 @@ opens it.
 
 ## `all` Flags (`owatch all`)
 
-`all` runs every module (osinfo, software, listeners, audit) in one consolidated report.
-There's no way to invoke multiple modules explicitly and select others — the
-underlying CLI framework doesn't support that yet — so composition happens by
-skipping what you don't want, in either direction: skip whole modules, or skip
-individual audit checks within the audit module, or both together.
+`all` runs the osinfo, software, listeners, and audit modules, in that order, in one
+report. It selects by exclusion: `--skip-modules` leaves out whole modules,
+`--skip-checks` leaves out audit checks, and the two compose. A skipped module is still
+reported, as excluded by `--skip-modules`. Skipping every audit check while the audit
+module runs is refused, with the advice to skip the audit module instead.
 
 | Flag | Description | Default |
 |---|---|---|
-| `--skip-modules` | Comma-separated modules to skip (osinfo, software, listeners, audit) | — |
-| `--skip-checks` | Comma-separated audit checks to skip (ssh, firewall, users, permissions); composes with `--skip-modules` | — |
+| `--skip-modules` | Comma-separated modules to skip (audit, datasets, history, logs, listeners, osinfo, remote, software); `all` runs audit, listeners, osinfo, and software, and the other names are accepted and skip nothing | none |
+| `--skip-checks` | Comma-separated audit checks to skip (firewall, permissions, ssh, users); composes with `--skip-modules` | none |
 | `-o, --output` | Format of the full report, wherever it goes (`--plain`, `--report-file`, or `t` in the browser): text, json, yaml. Unspecified, a report file is JSON and anything else is text | text |
-| `--report-file` | Save report to directory; filename is generated automatically | — |
+| `--report-file` | Save report to directory; filename is generated automatically | none |
 | `--min-severity` | Minimum severity to report, judged on the severity on this host: NONE, LOW, MEDIUM, HIGH, CRITICAL | NONE |
 | `--timeout` | Maximum time to run all scans | 30m |
 | `--allow-elevated-write` | Permit an elevated write outside the allowlisted directories or into a directory other users control | false |
@@ -560,8 +560,8 @@ individual audit checks within the audit module, or both together.
 | `-y, --yes` | Do not ask before a permissions check that scans the entire filesystem; a run whose datasets are not held still asks | false |
 | `--plain` | Print the report to the terminal instead of opening the results browser; the format is text unless `-o` names another | false |
 
-There is no individual audit check flag (`--ssh`, `--fwall`, etc.) on `all` —
-to run only specific checks as part of a full scan, skip the others instead:
+`all` has none of the audit command's check flags (`--fwall`, `--fperms`, `--ssh`,
+`--users`). To run only some checks as part of a full scan, skip the others:
 
 ```bash
 # Equivalent to running only the SSH check, but as part of the all pipeline
