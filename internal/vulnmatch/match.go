@@ -350,7 +350,7 @@ func (p *pair) note(of, id string, r vulnrecord.Record, a vulnrecord.Affected, j
 		p.fixes = map[vulnrecord.Terms][]string{}
 	}
 	p.fixes[a.Terms] = appendNew(p.fixes[a.Terms], fixes...)
-	p.noteUnstreamed(a, fixes)
+	p.noteUnstreamed(a, j, fixes)
 	if r.Rating != "" {
 		p.ratings = appendNew(p.ratings, r.Rating)
 	}
@@ -468,15 +468,17 @@ func ratingOf(r vulnrecord.Record) []string {
 }
 
 // noteUnstreamed holds, of the fixes a gives, those that state no module
-// stream, under a's terms. Where any range holding a version affects it, a
-// fix that is no module build is not held: its range judges a module build
-// as it does any version.
-func (p *pair) noteUnstreamed(a vulnrecord.Affected, fixes []string) {
+// stream, under a's terms. Where any range holding a version affects it,
+// only a module build whose range holds the version, as j judged it, is
+// held: a fix that is no module build judges a module build by its range
+// as it does any version, and a version past a fix's range is not affected
+// by it whatever stream the fix is of.
+func (p *pair) noteUnstreamed(a vulnrecord.Affected, j judgment, fixes []string) {
 	if a.Module != "" {
 		return
 	}
 	if p.combining == vulnrecord.AnyRange {
-		fixes = slices.DeleteFunc(slices.Clone(fixes), func(fix string) bool { return !isModuleBuild(fix) })
+		fixes = slices.DeleteFunc(slices.Clone(fixes), func(fix string) bool { return j.verdict != inside || !isModuleBuild(fix) })
 	}
 	if p.unstreamed == nil {
 		p.unstreamed = map[vulnrecord.Terms][]string{}
@@ -500,6 +502,28 @@ func (p *pair) unstreamedFixes() []string {
 		}
 	}
 	return nil
+}
+
+// streamUnknown is why version, a module build, is not judged by p's fixes
+// that state no module stream, or nothing where it is judged. Where any
+// range holding a version affects it, one such fix whose range holds the
+// version is enough, since its range would judge a build of any stream.
+// Where the lowest fix clearing a
+// version settles it, a source that states no stream gives one fix of a
+// release's module, and more than one does not say which is the build's.
+func (p *pair) streamUnknown(version string) string {
+	fixes := p.unstreamedFixes()
+	allowed := 1
+	if p.combining == vulnrecord.AnyRange {
+		allowed = 0
+	}
+	switch {
+	case !isModuleBuild(version) || len(fixes) <= allowed:
+		return ""
+	case len(fixes) == 1:
+		return "a module build, and a record gives a fixed version without saying which module stream it is for"
+	}
+	return fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(fixes))
 }
 
 // pair returns the pair of key, made when it is new, its records combining
@@ -530,9 +554,8 @@ func (m *Matcher) Result() View {
 		switch {
 		case p.err != "":
 			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system, Reason: "the versions cannot be compared: " + p.err})
-		case isModuleBuild(key.version) && len(p.unstreamedFixes()) > 1:
-			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system,
-				Reason: fmt.Sprintf("a module build, and the records give %d fixed versions without saying which module stream each is for", len(p.unstreamedFixes()))})
+		case p.streamUnknown(key.version) != "":
+			v.NotMatched = append(v.NotMatched, NotMatched{ID: key.id, Package: key.name, Installed: key.version, System: key.system, Reason: p.streamUnknown(key.version)})
 		default:
 			found, ok, err := m.decide(key, p)
 			switch {

@@ -17,6 +17,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +32,11 @@ const (
 	id = "oracle-oval"
 
 	// keptFormat is the form the advisories are kept in.
-	keptFormat = 1
+	keptFormat = 2
+
+	// epochStart follows an epoch to name the lowest version in it, since
+	// a tilde sorts before every version.
+	epochStart = ":~"
 
 	// feed is where Oracle publishes the definitions of a major release,
 	// and errata where it publishes each advisory, by its identifier.
@@ -91,9 +96,10 @@ var (
 	evrPattern = regexp.MustCompile(`^([1-9][0-9]{0,9}:)?[^-:\s]+-[^-:\s]+$`)
 
 	// fromPattern is the version an advisory's range begins at, where it
-	// states one; modulePattern a module and its stream; and holdsPattern
-	// text a release holds.
+	// states one; epochPattern the epoch a fix's line begins at; modulePattern
+	// a module and its stream; and holdsPattern text a release holds.
 	fromPattern   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+	epochPattern  = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
 	modulePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+._-]*:[A-Za-z0-9][A-Za-z0-9+._-]*$`)
 	holdsPattern  = regexp.MustCompile(`^[a-z0-9]+$`)
 )
@@ -129,25 +135,32 @@ type (
 	// fix is a package an advisory fixes: the version that fixes it, and
 	// what the advisory states of the installed package beside it, each
 	// empty where it states none: the version its range begins at, as an
-	// advisory of one kernel series says nothing of another, the module
-	// stream it is built for, and text its release holds.
+	// advisory of one kernel series says nothing of another, the epoch it
+	// begins at where its repository's line of the package has epochs of
+	// its own, as Oracle's KVM utilities have beside the release's own
+	// builds, the module stream it is built for, and text its release holds.
 	fix struct {
 		Package      string `json:"package"`
 		Fixed        string `json:"fixed"`
 		From         string `json:"from,omitempty"`
+		FromEpoch    string `json:"from_epoch,omitempty"`
 		Module       string `json:"module,omitempty"`
 		ReleaseHolds string `json:"release_holds,omitempty"`
 	}
 
 	// advisory is an advisory as owatch keeps it: its identifier, the day
 	// it was issued, its severity as Oracle words it, the CVEs it names, and
-	// its fixes for the release and architecture kept.
+	// its fixes for the release and architecture kept. repositories are
+	// the repositories Oracle publishes it in, which Keep reads to tell the
+	// lines of a package apart and does not keep.
 	advisory struct {
 		ID       string   `json:"id"`
 		Issued   string   `json:"issued"`
 		Severity string   `json:"severity,omitempty"`
 		CVEs     []scored `json:"cves,omitempty"`
 		Fixes    []fix    `json:"fixes"`
+
+		repositories []string
 	}
 
 	// counts closes what is kept: how many advisories are kept, which is
@@ -298,8 +311,11 @@ func (a advisory) records(ecosystem string, issued time.Time) []vulnrecord.Recor
 	}
 	for _, f := range a.Fixes {
 		from := vulnrecord.First
-		if f.From != "" {
+		switch {
+		case f.From != "":
 			from = f.epoch() + f.From
+		case f.FromEpoch != "":
+			from = f.FromEpoch + epochStart
 		}
 		r.Affected = append(r.Affected, vulnrecord.Affected{
 			Package:      f.Package,
@@ -335,6 +351,21 @@ func ratingOf(severity string) string {
 // nothing where it is 0.
 func (f fix) epoch() string {
 	return f.Fixed[:strings.IndexByte(f.Fixed, ':')+1]
+}
+
+// epochNumber is the epoch the fix's version opens with, 0 where it
+// states none.
+func (f fix) epochNumber() uint64 {
+	return epochOf(strings.TrimSuffix(f.epoch(), ":"))
+}
+
+// epochOf is the epoch written as its digits, 0 where it is none.
+func epochOf(written string) uint64 {
+	n, err := strconv.ParseUint(written, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // version is the fix's version without its epoch and its release.
@@ -427,6 +458,8 @@ func (f fix) valid() error {
 		return fmt.Errorf("%s is fixed at %q, which is not a version with its release", f.Package, f.Fixed)
 	case f.From != "" && (!fromPattern.MatchString(f.From) || !strings.HasPrefix(f.version(), f.From)):
 		return fmt.Errorf("%s is affected from %q, which its fix at %s does not open with", f.Package, dataset.Printable(f.From), f.Fixed)
+	case f.FromEpoch != "" && (!epochPattern.MatchString(f.FromEpoch) || epochOf(f.FromEpoch) > f.epochNumber()):
+		return fmt.Errorf("%s is affected from the epoch %q, which is not one at or below its fix at %s", f.Package, dataset.Printable(f.FromEpoch), f.Fixed)
 	case f.Module != "" && (!modulePattern.MatchString(f.Module) || dataset.CheckText("a module", f.Module) != nil):
 		return fmt.Errorf("%s is fixed for %q, which is not a module and its stream", f.Package, dataset.Printable(f.Module))
 	case f.ReleaseHolds != "" && (!holdsPattern.MatchString(f.ReleaseHolds) || dataset.CheckText("text of a release", f.ReleaseHolds) != nil):

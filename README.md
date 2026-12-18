@@ -275,8 +275,9 @@ package it ships before the build it ships, in RPM's order, as dnf judges its
 advisories; an Oracle advisory affects each binary package it fixes before its fix, in
 RPM's order, where the package is what its criteria state: of the module stream it
 names, as `nodejs:20`, a build whose release holds `ksplice` or `fips` where it names
-one, and of the series of versions it names, as a kernel of one release of Oracle's
-own; and VuXML's ranges are evaluated as `pkg audit` evaluates them, in pkg's
+one, of the series of versions it names, as a kernel of one release of Oracle's
+own, and of the epochs of its repository where that repository's builds take epochs
+no other repository's builds of the package take, as the KVM utilities'; and VuXML's ranges are evaluated as `pkg audit` evaluates them, in pkg's
 version order. `owatch software` judges the packages alone, not the kernel or the
 build.
 
@@ -379,7 +380,7 @@ For each CVE and package:
 | Unfixed | The installed version is in an affected range and no record gives a fixed version |
 | Tracking bug open | A tracking bug tracks the vulnerability against the package's source, and no record gives a fix the installed version is below or has reached; the bug does not say the package is affected |
 | No fixed version stated | The source names an update that fixes the vulnerability and no build the host's can be compared with, as a hotpatch or a servicing stack update; this does not say whether it is installed |
-| Not matched | The versions cannot be compared, or the package is a module build and the records give fixes for several module streams without saying which is its |
+| Not matched | The versions cannot be compared, or the package is a module build and the records give fixes of module builds without saying which module stream each is for: on Oracle Linux one such fix whose range holds the build, elsewhere two or more |
 | Not covered | No record names the package; this is not a statement that it is clean |
 
 A package at or above any record's fixed version is not affected: a host on an
@@ -1107,7 +1108,11 @@ state one owatch does not read is refused whole. A package is affected where the
 criteria say it is: below the fix, of the module stream they name, which `owatch
 software` states as the package's `module`, of a build whose release holds `ksplice` or
 `fips` where they name one, and of the series of versions they name, as one release of
-Oracle's own kernel. Each CVE an advisory names carries the CVSS vectors Oracle states
+Oracle's own kernel. Where one repository's builds of a package take epochs no other
+repository's builds of it take, as the KVM utilities' qemu builds at epochs 30 and 31
+beside the base builds at 17, its advisories affect only builds at those epochs. A fix
+of a module build that names no module stream does not judge a module build its range
+holds; the pair is listed as not matched, with the reason. Each CVE an advisory names carries the CVSS vectors Oracle states
 of it, and the advisory's rating; an advisory that names no CVE is matched by its own
 identifier, such as `ELBA-2026-12345`. Oracle publishes an advisory of each update it
 ships, so a vulnerability no update fixed is not listed, and every report says so.

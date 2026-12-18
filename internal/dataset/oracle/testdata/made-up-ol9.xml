@@ -486,6 +486,132 @@ ELSA-2026-1008: curl security update (CRITICAL)
 </criteria>
 </criteria>
 </definition>
+<definition id="oval:com.oracle.elsa:def:20261009" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1009: qemu-kvm security update (IMPORTANT)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 9</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1009" ref_url="https://linux.oracle.com/errata/ELSA-2026-1009.html"/>
+<reference source="CVE" ref_id="CVE-2026-9991" ref_url="https://linux.oracle.com/cve/CVE-2026-9991.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>IMPORTANT</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-16"/>
+<cve cvss3="7.8/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" href="https://linux.oracle.com/cve/CVE-2026-9991.html" public="20261201">CVE-2026-9991</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/a:oracle:linux:9::kvm_utils</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100169" comment="Oracle Linux 9 is installed"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100171" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100173" comment="qemu-guest-agent is earlier than 30:7.2.0-15.el9"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100176" comment="qemu-guest-agent is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+<definition id="oval:com.oracle.elsa:def:20261010" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1010: qemu-kvm security update (IMPORTANT)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 9</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1010" ref_url="https://linux.oracle.com/errata/ELSA-2026-1010.html"/>
+<reference source="CVE" ref_id="CVE-2026-9992" ref_url="https://linux.oracle.com/cve/CVE-2026-9992.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>IMPORTANT</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-17"/>
+<cve cvss3="7.8/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" href="https://linux.oracle.com/cve/CVE-2026-9992.html" public="20261201">CVE-2026-9992</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/a:oracle:linux:9::kvm_utils</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100178" comment="Oracle Linux 9 is installed"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100180" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100182" comment="qemu-guest-agent is earlier than 31:7.2.0-44.el9"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100184" comment="qemu-guest-agent is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
+<definition id="oval:com.oracle.elsa:def:20261011" version="501" class="patch">
+<metadata>
+<title>
+ELSA-2026-1011: qemu-kvm security update (IMPORTANT)
+</title>
+<affected family="unix">
+<platform>Oracle Linux 9</platform>
+</affected>
+<reference source="elsa" ref_id="ELSA-2026-1011" ref_url="https://linux.oracle.com/errata/ELSA-2026-1011.html"/>
+<reference source="CVE" ref_id="CVE-2026-9992" ref_url="https://linux.oracle.com/cve/CVE-2026-9992.html"/>
+
+<description>
+[1.0-1]
+- A made-up change, which owatch does not keep (A. Person)  [Orabug: 1]  {CVE-2026-0000}
+</description>
+<!--
+ ~~~~~~~~~~~~~~~~~~~~   advisory details   ~~~~~~~~~~~~~~~~~~~ 
+-->
+<advisory>
+<severity>IMPORTANT</severity>
+<rights>Copyright 2026 Oracle, Inc.</rights>
+<issued date="2026-12-17"/>
+<cve cvss3="7.8/CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" href="https://linux.oracle.com/cve/CVE-2026-9992.html" public="20261201">CVE-2026-9992</cve>
+
+<affected_cpe_list>
+<cpe>cpe:/a:oracle:linux:9::appstream</cpe>
+</affected_cpe_list>
+</advisory>
+</metadata>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100186" comment="Oracle Linux 9 is installed"/>
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100188" comment="Oracle Linux arch is x86_64"/>
+<criteria operator="OR">
+<criteria operator="AND">
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100190" comment="qemu-guest-agent is earlier than 17:10.1.0-17.el9_8.9"/>
+<criterion test_ref="oval:com.oracle.elsa:tst:2026100192" comment="qemu-guest-agent is signed with the Oracle Linux 9 key"/>
+</criteria>
+</criteria>
+</criteria>
+</criteria>
+</definition>
 </definitions>
 <tests>
 <rpminfo_test id="oval:com.oracle.elsa:tst:2026100001"  version="501" comment="Oracle Linux 8 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
@@ -796,6 +922,54 @@ ELSA-2026-1008: curl security update (CRITICAL)
 <object object_ref="oval:com.oracle.elsa:obj:2026100166" />
 <state state_ref="oval:com.oracle.elsa:ste:2026100168" />
 </rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100169"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100170" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100171"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100172" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100173"  version="501" comment="qemu-guest-agent is earlier than 30:7.2.0-15.el9" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100175" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100174" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100176"  version="501" comment="qemu-guest-agent is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100175" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100177" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100178"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100179" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100180"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100181" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100182"  version="501" comment="qemu-guest-agent is earlier than 31:7.2.0-44.el9" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100175" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100183" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100184"  version="501" comment="qemu-guest-agent is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100175" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100185" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100186"  version="501" comment="Oracle Linux 9 is installed" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100187" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100188"  version="501" comment="Oracle Linux arch is x86_64" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100003" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100189" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100190"  version="501" comment="qemu-guest-agent is earlier than 17:10.1.0-17.el9_8.9" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100175" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100191" />
+</rpminfo_test>
+<rpminfo_test id="oval:com.oracle.elsa:tst:2026100192"  version="501" comment="qemu-guest-agent is signed with the Oracle Linux 9 key" check="at least one" xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+<object object_ref="oval:com.oracle.elsa:obj:2026100175" />
+<state state_ref="oval:com.oracle.elsa:ste:2026100193" />
+</rpminfo_test>
 </tests>
 <objects>
 <rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100003" version="501">
@@ -843,6 +1017,9 @@ ELSA-2026-1008: curl security update (CRITICAL)
 </rpminfo_object>
 <rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100166" version="501">
 <name>curl</name>
+</rpminfo_object>
+<rpminfo_object xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:obj:2026100175" version="501">
+<name>qemu-guest-agent</name>
 </rpminfo_object>
 </objects>
 <states>
@@ -1088,6 +1265,42 @@ ELSA-2026-1008: curl security update (CRITICAL)
 <evr datatype="evr_string" operation="less than">0:8.12.1-3.el10_1</evr>
 </rpminfo_state>
 <rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100168" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100170" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100172" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100174" version="501">
+<evr datatype="evr_string" operation="less than">30:7.2.0-15.el9</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100177" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100179" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100181" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100183" version="501">
+<evr datatype="evr_string" operation="less than">31:7.2.0-44.el9</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100185" version="501">
+<signature_keyid operation="equals">8d8b756f</signature_keyid>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100187" version="501">
+<version operation="pattern match">^9</version>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100189" version="501">
+<arch operation="pattern match">x86_64</arch>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100191" version="501">
+<evr datatype="evr_string" operation="less than">17:10.1.0-17.el9_8.9</evr>
+</rpminfo_state>
+<rpminfo_state xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="oval:com.oracle.elsa:ste:2026100193" version="501">
 <signature_keyid operation="equals">8d8b756f</signature_keyid>
 </rpminfo_state>
 </states>

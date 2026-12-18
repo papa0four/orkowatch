@@ -108,7 +108,9 @@ func TestServedIsTheDocument(t *testing.T) {
 // each CVE it names, with that CVE's scores, or once by its own identifier:
 // a fix of another release or architecture is left out, and an advisory
 // with none for the host with it; a fix states the module stream, the text
-// of the release, and the series of versions its criteria test; a zero
+// of the release, and the series of versions its criteria test, and begins
+// at the lowest epoch of its repository's line where no other line of the
+// package takes that line's epochs, as the KVM utilities' do; a zero
 // epoch is not written; a severity of N/A is none; and a score that is no
 // vector is left out and counted.
 func TestKeepReadsAdvisories(t *testing.T) {
@@ -124,7 +126,7 @@ func TestKeepReadsAdvisories(t *testing.T) {
 		newest  string
 		want    []string
 	}{
-		{ol9, "Oracle Linux 9 x86_64", "2026-12-14", []string{
+		{ol9, "Oracle Linux 9 x86_64", "2026-12-17", []string{
 			`ELSA-2026-1001 [CVE-2026-1111] "Important" 2026-12-10T00:00:00Z ` + page + `ELSA-2026-1001.html [` + v3(high) + `] |` + openssl,
 			`ELSA-2026-1001 [CVE-2026-1112] "Important" 2026-12-10T00:00:00Z ` + page + `ELSA-2026-1001.html [` + v3(medium) + `] |` + openssl,
 			`ELSA-2026-1002 [CVE-2026-2221] "Moderate" 2026-12-11T00:00:00Z ` + page + `ELSA-2026-1002.html [{CVSS_V2 AV:N/AC:M/Au:N/C:P/I:P/A:P}] |` + node,
@@ -136,6 +138,9 @@ func TestKeepReadsAdvisories(t *testing.T) {
 			`ELSA-2026-1005 [CVE-2026-4441] "Important" 2026-12-14T00:00:00Z ` + page + `ELSA-2026-1005.html [` + v3(high) + `] |` +
 				" kernel-uek 6.12.0..6.12.0-110.5.1.el9uek [] []",
 			`ELBA-2026-1006 [] "" 2026-12-09T00:00:00Z ` + page + `ELBA-2026-1006.html [] | oci-utils 0..0.14.0-9.el9 [] [] cri-o 1.26..1.26.4-2.el9 [] []`,
+			`ELSA-2026-1009 [CVE-2026-9991] "Important" 2026-12-16T00:00:00Z ` + page + `ELSA-2026-1009.html [` + v3(high) + `] | qemu-guest-agent 30:~..30:7.2.0-15.el9 [] []`,
+			`ELSA-2026-1010 [CVE-2026-9992] "Important" 2026-12-17T00:00:00Z ` + page + `ELSA-2026-1010.html [` + v3(high) + `] | qemu-guest-agent 30:~..31:7.2.0-44.el9 [] []`,
+			`ELSA-2026-1011 [CVE-2026-9992] "Important" 2026-12-17T00:00:00Z ` + page + `ELSA-2026-1011.html [` + v3(high) + `] | qemu-guest-agent 17:~..17:10.1.0-17.el9_8.9 [] []`,
 		}},
 		{ol9arm, "Oracle Linux 9 aarch64", "2026-12-15", []string{
 			`ELSA-2026-1001 [CVE-2026-1111] "Important" 2026-12-10T00:00:00Z ` + page + `ELSA-2026-1001.html [` + v3(high) + `] |` + openssl,
@@ -175,9 +180,10 @@ func TestKeepReadsAdvisories(t *testing.T) {
 // A match of an Oracle Linux host judges each package as Oracle's criteria
 // state it: a module build by the advisory of its own stream, a build
 // Ksplice updates by the advisory of such builds and no other, a kernel by
-// the advisory of its own series, and a package an advisory names by no
-// CVE under the advisory's identifier. A package of a stream, a build, or a
-// series no advisory is of has nothing said of it.
+// the advisory of its own series, a build of the release's own repositories
+// or of the KVM utilities by the advisories of its own line, and a package an
+// advisory names by no CVE under the advisory's identifier. A package of a
+// stream, a build, or a series no advisory is of has nothing said of it.
 func TestMatchJudgesAsTheCriteriaState(t *testing.T) {
 	kept, err := keptOf(read(t, served), ol9)
 	if err != nil {
@@ -229,6 +235,9 @@ func TestMatchJudgesAsTheCriteriaState(t *testing.T) {
 		{"a build of a stream no advisory is of", rpm("nodejs", "1:18.20.8-1.module+el9.6.0+90600+eeee5555", "nodejs:18"), ""},
 		{"a kernel of the later series", rpm("kernel-uek", "6.12.0-100.1.el9uek", ""), "6.12.0-110.5.1.el9uek"},
 		{"a container runtime of an earlier series", rpm("cri-o", "1.25.9-1.el9", ""), ""},
+		{"the release's own build of a package the KVM utilities also publish", rpm("qemu-guest-agent", "17:10.1.0-17.el9_8.3", ""), "17:10.1.0-17.el9_8.9"},
+		{"a build of the KVM utilities", rpm("qemu-guest-agent", "30:7.2.0-10.el9", ""), "30:7.2.0-15.el9 31:7.2.0-44.el9"},
+		{"a build of the KVM utilities' later epoch", rpm("qemu-guest-agent", "31:7.2.0-40.el9", ""), "31:7.2.0-44.el9"},
 	} {
 		var fixed []string
 		for _, pkg := range matched(t, kept, []softwarelist.SoftwareEntry{tt.entry}) {
@@ -389,7 +398,7 @@ func TestRecordsRefusesWhatKeepWouldNotWrite(t *testing.T) {
 	sound := func() advisory {
 		return advisory{ID: "ELSA-2026-1001", Issued: "2026-12-10", Severity: "IMPORTANT",
 			CVEs:  []scored{{ID: "CVE-2026-1111", Scores: []vulnrecord.Score{{Type: vulnrecord.ScoreCVSS3, Score: high}}}},
-			Fixes: []fix{{Package: "kernel-uek", Fixed: "5.15.0-327.226.5.el9uek", From: "5.15.0"}, {Package: "nodejs", Fixed: "1:20.20.2-1.module+el9", Module: "nodejs:20"}, {Package: "openssl", Fixed: "2:3.5.1-7.ksplice1.el9_7", ReleaseHolds: "ksplice"}}}
+			Fixes: []fix{{Package: "kernel-uek", Fixed: "5.15.0-327.226.5.el9uek", From: "5.15.0"}, {Package: "nodejs", Fixed: "1:20.20.2-1.module+el9", Module: "nodejs:20"}, {Package: "openssl", Fixed: "2:3.5.1-7.ksplice1.el9_7", FromEpoch: "1", ReleaseHolds: "ksplice"}}}
 	}
 	one := closing{End: counts{Records: 1}}
 	if _, _, err := given(t, keptLines(t, head, sound(), one), ol9); err != nil {
@@ -412,7 +421,7 @@ func TestRecordsRefusesWhatKeepWouldNotWrite(t *testing.T) {
 		host *osfingerprint.OSInfo
 		want string
 	}{
-		{"another form", headed(func(h *header) { h.Format = 2 }), ol9, "is in form 2"},
+		{"another form", headed(func(h *header) { h.Format = 1 }), ol9, "is in form 1"},
 		{"another release", headed(func(h *header) { h.Release = 8 }), ol9, "kept for Oracle Linux 8 x86_64, not Oracle Linux 9 x86_64"},
 		{"another architecture", whole, ol9arm, "kept for Oracle Linux 9 x86_64, not Oracle Linux 9 aarch64"},
 		{"an architecture Oracle names none by", headed(func(h *header) { h.Arch = "sparc64" }), ol9, "which name no host"},
@@ -433,6 +442,10 @@ func TestRecordsRefusesWhatKeepWouldNotWrite(t *testing.T) {
 		{"a range its fix does not open with", with(func(a *advisory) { a.Fixes[0].From = "5.4.17" }), ol9, `affected from "5.4.17", which its fix at 5.15.0-327.226.5.el9uek does not open with`},
 		{"a range that begins at no version", with(func(a *advisory) { a.Fixes[0].From = "5.15.0-327" }), ol9, "does not open with"},
 		{"a range its fix holds but does not open with", with(func(a *advisory) { a.Fixes[0].From = "15.0" }), ol9, "does not open with"},
+		{"a line that begins past its fix", with(func(a *advisory) { a.Fixes[2].FromEpoch = "3" }), ol9, `affected from the epoch "3", which is not one at or below`},
+		{"a line that begins at no epoch", with(func(a *advisory) { a.Fixes[2].FromEpoch = "0" }), ol9, `affected from the epoch "0"`},
+		{"a line that begins at no number", with(func(a *advisory) { a.Fixes[2].FromEpoch = "2:" }), ol9, `affected from the epoch "2:"`},
+		{"a line of a fix of no epoch", with(func(a *advisory) { a.Fixes[0].FromEpoch = "1" }), ol9, `affected from the epoch "1"`},
 		{"a module with no stream", with(func(a *advisory) { a.Fixes[1].Module = "nodejs" }), ol9, "which is not a module and its stream"},
 		{"text no release holds", with(func(a *advisory) { a.Fixes[2].ReleaseHolds = "ksplice.*" }), ol9, "which is not text a release holds"},
 		{"a fix kept twice", with(func(a *advisory) { a.Fixes = append(a.Fixes, a.Fixes[0]) }), ol9, "its fix of kernel-uek at 5.15.0-327.226.5.el9uek is kept twice"},
@@ -447,7 +460,7 @@ func TestRecordsRefusesWhatKeepWouldNotWrite(t *testing.T) {
 		{"no header", keptLines(t, sound(), one), ol9, "not Oracle's advisories kept"},
 		{"a copy cut short", whole[:len(whole)-9], ol9, "unexpected EOF"},
 		{"a copy with more after it", append(slices.Clone(whole), whole...), ol9, "data follows Oracle's advisories kept"},
-		{"a copy that is not compressed", []byte(`{"format":1}`), ol9, "not Oracle's advisories kept"},
+		{"a copy that is not compressed", []byte(`{"format":2}`), ol9, "not Oracle's advisories kept"},
 		{"a host that is not Oracle Linux", whole, &osfingerprint.OSInfo{OS: "linux", Platform: "rocky", PlatformVersion: "9.7", Architecture: "amd64"}, "is for Oracle Linux hosts"},
 	} {
 		got, _, err := given(t, tt.kept, tt.host)
@@ -456,6 +469,49 @@ func TestRecordsRefusesWhatKeepWouldNotWrite(t *testing.T) {
 		}
 		if err != nil && strings.ContainsFunc(err.Error(), func(r rune) bool { return r == '\n' || r == '\x1b' }) {
 			t.Errorf("%s: the refusal is more than one line, or carries what a terminal would act on: %q", tt.name, err)
+		}
+	}
+}
+
+// A repository's line of a package begins at its lowest epoch only where it
+// names a repository, the package has another line, no other line takes one
+// of its epochs, and that epoch is above 0; advisories that share a
+// repository are of one line.
+func TestConfineBeginsALineAtItsOwnEpochs(t *testing.T) {
+	of := func(id, pkg, fixed string, repositories ...string) advisory {
+		return advisory{ID: id, Fixes: []fix{{Package: pkg, Fixed: fixed}}, repositories: repositories}
+	}
+	for _, tt := range []struct {
+		name string
+		held []advisory
+		want []string
+	}{
+		{"a line of epochs no other takes", []advisory{
+			of("A", "qemu", "17:10.1.0-1.el9", "appstream"), of("B", "qemu", "30:7.2.0-15.el9", "kvm_utils"), of("C", "qemu", "31:7.2.0-44.el9", "kvm_utils"),
+		}, []string{"17", "30", "30"}},
+		{"lines that share an epoch", []advisory{
+			of("A", "libvirt", "1:10.0.0-1.el9", "appstream"), of("B", "libvirt", "30:9.0.0-1.el9", "kvm_utils"), of("C", "libvirt", "1:10.2.0-1.el9", "kvm_utils"),
+		}, []string{"", "", ""}},
+		{"a line of epoch 0", []advisory{
+			of("A", "glibc", "2.34-100.el9", "baseos"), of("B", "glibc", "2:2.34-100.ksplice1.el9", "userspace_ksplice"),
+		}, []string{"", "2"}},
+		{"repositories one advisory joins", []advisory{
+			of("A", "conmon", "2:2.1.10-1.el9", "appstream"), of("B", "conmon", "3:2.1.12-1.el9", "appstream", "olcne18"), of("C", "conmon", "3:2.1.13-1.el9", "olcne18"),
+		}, []string{"", "", ""}},
+		{"a fix whose advisory names no repository", []advisory{
+			of("A", "podman", "2:4.9.4-1.el9", "appstream"), of("B", "podman", "6:5.4.0-1.el9"),
+		}, []string{"2", ""}},
+		{"a package of one line", []advisory{
+			of("A", "openssl", "1:3.5.1-7.el9_7", "baseos"), of("B", "openssl", "1:3.5.1-9.el9_7", "baseos"),
+		}, []string{"", ""}},
+	} {
+		confine(tt.held)
+		var got []string
+		for _, a := range tt.held {
+			got = append(got, a.Fixes[0].FromEpoch)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: the lines begin at %q, want %q", tt.name, got, tt.want)
 		}
 	}
 }

@@ -414,8 +414,9 @@ func TestMatchModuleStream(t *testing.T) {
 // Where any range holding a version affects it, fixes that state no stream
 // and are no module build judge a module build by their ranges, as Oracle's
 // criteria state them, where the lowest fix clearing a version still leaves
-// such a build not matched; two module builds that state no stream leave it
-// not matched under both.
+// such a build not matched; one module build that states no stream and whose
+// range holds the build leaves it not matched where any range affects it,
+// and two under both, and one whose range the build is past says nothing.
 func TestMatchModuleBuildBesidePlainFixes(t *testing.T) {
 	plain := []vulnrecord.Record{
 		record("ELSA-2023-0321", []string{"CVE-2022-35256"}, "nodejs", events("introduced", "0", "fixed", "1:16.18.1-3.el9_1")),
@@ -440,6 +441,9 @@ func TestMatchModuleBuildBesidePlainFixes(t *testing.T) {
 		{"an earlier stream's build, any range", vulnrecord.AnyRange, "1:14.21.3-1.module+el9.1.0+1+dddd", plain, "1:16.17.1-1.el9_0", false},
 		{"a later stream's build, fix clears", vulnrecord.FixClears, "1:22.23.2-2.0.1.module+el9.8.0+1+cccc", plain, "", true},
 		{"two module builds, any range", vulnrecord.AnyRange, "1:14.21.3-1.module+el9.1.0+1+dddd", modules, "", true},
+		{"one module build, any range", vulnrecord.AnyRange, "1:14.21.3-1.module+el9.1.0+1+dddd", modules[:1], "", true},
+		{"a build past module builds, any range", vulnrecord.AnyRange, "1:20.19.5-1.module+el9.6.0+1+eeee", modules, "", false},
+		{"one module build, fix clears", vulnrecord.FixClears, "1:14.21.3-1.module+el9.1.0+1+dddd", modules[:1], "1:16.18.1-3.module+el9.1.0+1+aaaa", false},
 	} {
 		v := combined(t, tt.combining, build(tt.installed), tt.records...)
 		found := flatten(v)
@@ -450,6 +454,15 @@ func TestMatchModuleBuildBesidePlainFixes(t *testing.T) {
 			t.Errorf("%s: %+v, want nothing said of it", tt.name, found)
 		case tt.fixed != "" && (len(found) != 1 || found[0].Fixed != tt.fixed):
 			t.Errorf("%s: %+v, want a fix at %s", tt.name, found, tt.fixed)
+		}
+	}
+	for n, want := range map[int]string{
+		1: "a module build, and a record gives a fixed version without saying which module stream it is for",
+		2: "a module build, and the records give 2 fixed versions without saying which module stream each is for",
+	} {
+		v := combined(t, vulnrecord.AnyRange, build("1:14.21.3-1.module+el9.1.0+1+dddd"), modules[:n]...)
+		if len(v.NotMatched) != 1 || v.NotMatched[0].Reason != want {
+			t.Errorf("%d module builds that state no stream: %+v, want %q", n, v.NotMatched, want)
 		}
 	}
 }

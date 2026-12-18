@@ -85,8 +85,9 @@ var (
 type (
 	// definition is one definition element: its class, its references, of
 	// which one names the advisory, the advisory's severity, the day it was
-	// issued, and its CVEs, and its criteria. Its description, the
-	// changelog of every build, is not read.
+	// issued, its CVEs, and the repositories it is published in, as CPE
+	// names, and its criteria. Its description, the changelog of every
+	// build, is not read.
 	definition struct {
 		Class      string `xml:"class,attr"`
 		References []struct {
@@ -102,7 +103,8 @@ type (
 			CVSS3 string `xml:"cvss3,attr"`
 			CVSS2 string `xml:"cvss2,attr"`
 		} `xml:"metadata>advisory>cve"`
-		Criteria *criteria `xml:"criteria"`
+		Repositories []string  `xml:"metadata>advisory>affected_cpe_list>cpe"`
+		Criteria     *criteria `xml:"criteria"`
 	}
 
 	// criteria is a group of criteria: how it joins what it holds, the
@@ -370,30 +372,26 @@ func put[T any](held map[string]T, id string, value T, what string) error {
 }
 
 // write writes what is kept of the definitions read: the header, each
-// advisory that fixes a package for the host, in the file's order, and the
-// counts.
+// advisory that fixes a package for the host, in the file's order, its
+// fixes confined to their repository's line, and the counts.
 func (k *keeper) write(kept io.Writer) error {
 	if _, err := time.Parse(generatedLayout, k.generated); err != nil {
 		return fmt.Errorf("%s state %q as when they were generated, which is no time", document, dataset.Printable(k.generated))
 	}
+	var n counts
+	held, err := k.advisories(&n)
+	if err != nil {
+		return err
+	}
+	if len(held) == 0 {
+		return fmt.Errorf("%s hold no advisory for %s", document, k.of)
+	}
+	confine(held)
 	out, err := dataset.BeginKept(kept, header{Format: keptFormat, Release: k.of.major, Arch: k.of.arch, Generated: k.generated})
 	if err != nil {
 		return err
 	}
-	var n counts
-	named := map[string]bool{}
-	for _, d := range k.definitions {
-		a, err := k.advisory(d, &n)
-		switch {
-		case err != nil:
-			return err
-		case named[a.ID]:
-			return fmt.Errorf("advisory %s is defined twice", a.ID)
-		}
-		named[a.ID] = true
-		if len(a.Fixes) == 0 {
-			continue
-		}
+	for _, a := range held {
 		if _, err := a.valid(); err != nil {
 			return fmt.Errorf("advisory %s: %w", a.ID, err)
 		}
@@ -402,13 +400,32 @@ func (k *keeper) write(kept io.Writer) error {
 			return err
 		}
 	}
-	if n.Records == 0 {
-		return fmt.Errorf("%s hold no advisory for %s", document, k.of)
-	}
 	if err := out.Add(closing{End: n}); err != nil {
 		return err
 	}
 	return out.End()
+}
+
+// advisories are the advisories read that fix a package for the host, in
+// the file's order, refusing an advisory defined twice. The scores of their
+// CVEs that are no vector of CVSS are counted in n.
+func (k *keeper) advisories(n *counts) ([]advisory, error) {
+	var held []advisory
+	named := map[string]bool{}
+	for _, d := range k.definitions {
+		a, err := k.advisory(d, n)
+		switch {
+		case err != nil:
+			return nil, err
+		case named[a.ID]:
+			return nil, fmt.Errorf("advisory %s is defined twice", a.ID)
+		}
+		named[a.ID] = true
+		if len(a.Fixes) > 0 {
+			held = append(held, a)
+		}
+	}
+	return held, nil
 }
 
 // advisory is d as owatch keeps it for the host: with its fixes for the
@@ -416,6 +433,11 @@ func (k *keeper) write(kept io.Writer) error {
 // scores of its CVEs that are no vector of CVSS are counted in n.
 func (k *keeper) advisory(d definition, n *counts) (advisory, error) {
 	a := advisory{Issued: d.Issued.Date, Severity: strings.TrimSpace(d.Severity)}
+	for _, r := range d.Repositories {
+		if r = strings.TrimSpace(r); r != "" {
+			a.repositories = append(a.repositories, r)
+		}
+	}
 	for _, ref := range d.References {
 		if ref.Source == cveSource {
 			continue
