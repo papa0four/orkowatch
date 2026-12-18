@@ -650,57 +650,94 @@ as it starts each task and one for each it skips, unless the report goes to a fi
 
 ## Results Browser
 
-On a terminal, `owatch audit`, `owatch osinfo`, `owatch software`, `owatch listeners` and `owatch all`
-end in an interactive results browser instead of printing the report, because a
+When input and output are a terminal and neither `--plain` nor `--report-file` is
+given, `owatch audit`, `owatch osinfo`, `owatch software`, `owatch listeners`,
+`owatch all`, and `owatch data status` end in an interactive results browser instead
+of printing the report, as `owatch browse` opens a saved one, because a
 whole-filesystem scan produces far more lines than a terminal keeps. Every
 command opens the same layout. The left pane lists the sources, each with the
 key that opens it, above the active source's filters and the run's summary; it
 scrolls when it is taller than the window, and a window too narrow for it shows
 the sources as a bar along the top. The cursor stops on the sources and the
-filter options; where it has none left to go to, or a heading lies between it
-and the next, up and down scroll the pane a line, so every line of it, the
-summary's last included, can be brought into view, and the line the cursor is
-on stays in the row at that edge. `more above` and `more below` mark an edge
-with more beyond it. Findings and Vulnerabilities have filters,
-and a source with none reads n/a there; the summary belongs to findings. The
-browser has a source for each
-part of the run: Findings lists each finding with its severity and shows the selected one in
-full with what the rule found, what triggered it (the rule that failed, the severity the registry
-gives it, the techniques it is mapped to) and its evidence, and its filters choose a severity, a check, and
-the rules that need attention or every rule, each option with how many fall under it; when the run matched the host's software, a rule whose control rests on something with CVEs ends its row with how many, in the color of the worst, needs attention whatever it concluded, and lists them by unit in its detail, each line a reference that enter opens in Vulnerabilities under `owatch all` and a line of the detail under `owatch audit`, whose summary names the data they were matched against; a rule that rests on a file inside a snap states the package inside the snap after the file and lists that package's CVEs, each opening the record of the snap's package, also on a host whose own match was not made; System shows the host's fingerprint and, when the system was matched, lists the CVEs found in each unit of it, each line a reference that enter opens in Vulnerabilities; Software lists the
-installed packages and can be searched, and when the software was matched each
-package's row gives how many of its CVEs have a fix available, a fix that needs
-a subscription, a fix whose terms are not stated, a fix published upstream, or a fix
-not released for this edition, and how many are unfixed, with the worst severity among them, its detail lists them with their weaknesses (CWE) where the detail data states them, each line a reference that enter opens in Vulnerabilities, and its
-filter chooses all, the affected packages, or those with a fix available; a snap's
-row gives those counts across the packages inside it, and its detail lists each
-affected one, a reference that enter opens at that package's first vulnerability;
-Vulnerabilities, when the software was
-matched, lists each CVE of each affected package in that order, those known to be
-exploited first, in crimson with each severity in its own color, under a crimson rule that counts them and marked on their rows,
-then the rest under a rule of their own, each row giving, in that order, the
-severity, the EPSS score when the scores were read, and the fixed version, with
-`needs a subscription`, `terms not stated`, `upstream`, or `not released for this edition` after a
-fix the host's repositories do not carry, or that none is available, and opens filtered to those with a fix available: its filters choose fix
-available, fix needs a subscription, fix whose terms are not stated, fixed upstream, and
-fix not released for this edition where the match holds them, unfixed, not matched, or all, a severity, and known exploited, not in
-the catalog, or all, and, where the packages inside snaps were matched, what carries
-the package, the host or a snap, each option with how many fall under it, and the known
-exploited stay listed whichever status is chosen,
-and `/` searches within them; the detail gives the package and what was built
-from it, the installed and fixed versions, the severity and its basis, the
-scores as the records give them, the catalog's entry for a CVE known to be
-exploited, the CVE's EPSS score and percentile, its detail from its own record, the records that name the CVE, each
-on a line with its rating, fixed versions, and advisory's address, the
-dataset, the catalog's data or why it was not read, the scores file's data or
-why it was not read, and the data its detail is from or why it was not read, and, when the run also audited the host, the rules whose controls rest on what the CVE is in, each with what it concluded, a line that enter opens in Findings; a finding's detail in
-Findings gives how many vulnerabilities known to be exploited are of its
-weakness class, and the summary names the catalog's data; Sockets lists each socket with its state, ends,
-scope and the processes holding it, or why they could not be read; MITRE ATT&CK® groups the findings by the
-technique each makes available, with the finding, rule and evidence behind each. A source a command did not run, or a module
-that was skipped or failed, is still listed and says so. A run opens on
-Findings when the audit ran, and otherwise on the first module that did, so
-`owatch osinfo`, or `owatch all --skip-modules audit`, opens on System. The complete plain report is one key away.
+filter options; up and down go to the next stop when it is on the next line or in
+view, and otherwise scroll the pane a line, so every line of it, the summary's last
+included, can be brought into view, and the line the cursor is on stays in the row
+at that edge. `more above` and `more below` mark an edge with more beyond it.
+Findings, Software where its packages were matched, and Vulnerabilities have
+filters, each option counting what falls under it in the whole source, whatever
+else is chosen or searched, and a source with none reads n/a there; the summary
+belongs to findings. The browser has a source for each part of the run: Findings
+lists the rules, a finding with its severity and any other rule with its result,
+opening on those that need attention, and shows the selected one in full with what
+the rule found, what triggered it (the rule that failed, what its severity rests
+on, the CVSS-BE severity on this host with the registry's rating beside it or else
+the registry's rating, the techniques it is mapped to) and its evidence, and its
+filters choose a severity, a check, and the rules that need attention or every
+rule, each option with how many fall under it; when the run matched the host's
+software, a rule whose control rests on something with CVEs ends its row with how
+many, in the color of the worst, needs attention whatever it concluded, and lists
+them by unit in its detail, each line a reference that enter opens in
+Vulnerabilities under `owatch all` and a line of the detail under `owatch audit`,
+whose summary names the data they were matched against; a rule that rests on a
+file inside a snap states the package inside the snap after the file and lists
+that package's CVEs, each opening the record of the snap's package, also on a host
+whose own match was not made; System shows the host's fingerprint and, when the
+system was matched, under any command but `owatch audit`, lists the CVEs found in
+each unit of it, each line a reference that enter opens in Vulnerabilities;
+Software lists the installed packages and can be searched, and when the software
+was matched each package's row gives how many of its CVEs have a fix available, a
+fix that needs a subscription, a fix whose terms are not stated, a fix published
+upstream, or a fix not released for this edition, how many are unfixed, and how
+many have a tracking bug open, no fixed version stated, or no affected version
+stated, with the worst severity among them, its detail lists them with their
+weaknesses (CWE) where the detail data states them, each line a reference that
+enter opens in Vulnerabilities, and its filter chooses all, the affected packages,
+or those with a fix available; a snap's row gives those counts across the packages
+inside it, and its detail lists each affected one, a reference that enter opens at
+that package's first vulnerability; Vulnerabilities, when the system or the
+software was matched, or why no match was made, lists each CVE of each affected
+package in that order, those known to be exploited first, where the catalog was
+read, in crimson with each severity in its own color, under a crimson rule that
+counts them and marked on their rows, then the rest under a rule of their own, each
+row giving, in that order, the severity, the EPSS score when the scores were read,
+and the fixed version, with `needs a subscription`, `terms not stated`, `upstream`,
+or `not released for this edition` after a fix the host's repositories do not
+carry, or that none is available, and `kernel` with its state for a kernel
+installed and not running and `in a snap` for a package inside a snap, and opens
+filtered to those with a fix available where the host has any: its filters choose
+fix available, fix needs a subscription, fix whose terms are not stated, fixed
+upstream, and fix not released for this edition where the match holds them,
+unfixed, tracking bug open, no fixed version stated, and no affected version stated
+where the match holds them, not matched, or all, a severity, and, where the catalog
+was read, known exploited, not in the catalog, or all, and, where a publisher
+states any is exploited, stated by its publisher, not stated, or all, and, where
+the packages inside snaps were matched, what carries the package, the host or a
+snap, each option with how many fall under it, and the known exploited stay listed
+whichever status is chosen, and `/` searches within them; the detail gives the
+package and what was built from it, the installed and fixed versions, the severity
+and its basis, the scores as the records give them, the catalog's entry for a CVE
+known to be exploited, the CVE's EPSS score and percentile, its detail from its own
+record, the records that name the CVE, each on a line with its rating, fixed
+versions, and advisory's address, the dataset, the catalog's data or why it was not
+read, the scores file's data or why it was not read, and the data its detail is
+from or why it was not read, and, when the run also audited the host, the rules
+whose controls rest on what the CVE is in, each with what it concluded, a line that
+enter opens in Findings; a finding's detail in Findings gives how many
+vulnerabilities known to be exploited are of its weakness class, and the summary
+names the catalog's data; Sockets lists each socket with its state, ends, scope and
+the processes holding it, or why they could not be read; Datasets, under `owatch
+data status` and in a run that reports what an elevated run did with the operator's
+datasets, lists each dataset with its state, dates, version, size, and source, and
+what the elevated run installed, its name drawn in orange when something needs
+doing; MITRE ATT&CK® groups the findings by the technique each makes available,
+with the technique's tactics, page, and mitigations, and the finding, rule, and
+first three evidence entries behind each. Findings, System, Software, and Sockets
+are always listed, and one a command did not run, or a module that was skipped or
+failed, says so; Findings is left out of an audit that evaluated nothing, and MITRE
+ATT&CK is listed where a failed finding maps to a technique. A run opens on
+Findings when the audit ran, on Datasets under `owatch data status`, and otherwise
+on the first module that did, so `owatch osinfo`, or `owatch all --skip-modules
+audit`, opens on System. The complete plain report is one key away.
 
 The browser and the progress display while a run is under way color what a
 finding or a vulnerability means, each meaning in one color and no color for
@@ -720,34 +757,40 @@ colored each by its own meaning.
 | Error: a check or a step that could not run | magenta, bold |
 
 Only the word that carries a meaning is colored: the severity or result on a
-finding's row, the severity and `exploited` in a vulnerability's row, the level
-after `worst` on a software package's row, the options of the severity filters,
-and the severity in a detail. A known-exploited row is crimson but for its
-severity, which keeps its own color. A severity
-the records do not state, a status of a match, and everything else keep the
-terminal's own color. A pane's headings, and the line above a list, are lit
-while the pane has the keyboard and gray while another pane has it. On a
-terminal, a step of `owatch data refresh` or `import` that fails ends in
-magenta. Reports are never colored: a report file, a pipe, `--plain`, and the
-full report under `t` are plain text, for the tools that read them.
+finding's row, and its count of vulnerabilities in the color of the worst; the
+severity and `exploited` in a vulnerability's row; the level after `worst` on a
+software package's row; the options of the severity filters; the severity in a
+detail, bold in a record's heading; and, in the progress display, a finished row's
+count or result and the severity in the feed. A known-exploited row is crimson and
+bold, under a crimson rule, but for its severity, which keeps its own color. A
+severity the records do not state, a status of a match, and the rows outside the
+known-exploited band keep the terminal's own color. The row the cursor is on is
+shown reversed, without color. The frame, the banner, headings, labels, the
+spinner, the progress bar, and notices of what to do, as a failed refresh in the
+browser, is drawn in colors of its own that no meaning uses. A pane's headings are
+lit while the pane has the keyboard and gray while another pane has it, as is the
+line above a list while no search is under way. On a terminal, a step of `owatch
+data refresh` or `import` that fails ends in magenta. Reports are never colored: a
+report file, a pipe, `--plain`, and the full report under `t` are plain text, for
+the tools that read them.
 
 | Key | Action |
 |---|---|
-| the key in the left pane's `key` column (`f`, `o`, `s`, `v`, `l`, `m`, `d`) | Switch to that source from any pane; the left pane lists each source under the headings `key` and `source`, so a new source adds a row |
+| the key in the left pane's `key` column (`f`, `o`, `s`, `v`, `l`, `d`, `m`) | Switch to that source from any pane; the left pane lists each source under the headings `key` and `source`, so a new source adds a row |
 | `[`, `]`, `1` to `9` | Step to the previous or next source, or go to a source by its number |
 | `tab`, `shift+tab` | Move between the left, list and detail panes |
 | up/down, pgup/pgdn, home/end | Move through the focused pane |
 | left/right | Pan the detail pane or the full report sideways |
-| `enter` | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record, open the source that holds it on that record, with any filter or kept search there that would hide it set to show it, and the keyboard in its detail, where up/down move through it and `esc` goes to its list |
+| `enter`, and `space` in the left pane | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record, open the source that holds it on that record, with any filter or kept search there that would hide it set to show it, and the keyboard in its detail, where up/down move through it and `esc` goes to its list |
 | up/down in a detail with references | Go to the next reference, shown reversed, or scroll a line where the next is not yet near; a reference scrolled out of view gives the cursor to the nearest one in view |
 | `backspace` | Go back to the record a reference was followed from, on that reference; each `backspace` goes back one more |
-| `esc` | In the list, clear a kept search, or with none kept go back to the left pane, to the filter last applied; in the detail pane, go back to the list |
-| `/` | Search the active tab: on Findings, titles, rule keys, descriptions, references and evidence, and the detail pane then shows only the matching evidence lines; on Software, package names and versions. `enter` keeps the search, `esc` clears it, and each tab keeps its own |
-| `a` | On Findings, switch the `show` filter between the rules that need attention (findings, rules that could not be evaluated, and rules that list CVEs in what they rest on) and every evaluated rule; on Software, switch between every package and the affected ones |
-| `x` | Show all of what the selected record shows in part, and the part again: a finding's evidence when only the first 500 lines are shown, and, on Vulnerabilities, a description, configuration, exploit statement, mitigation, workaround, or solution of more than 6 lines, which is shown by its first 6. A text that holds what a search is kept for is shown whole |
-| `r` | On `owatch osinfo`, `owatch software`, `owatch audit`, or `owatch all` whose system or packages were matched against a dataset, or, on a host no dataset covers, whose snaps' packages are judged by one, refresh the datasets and match again: each dataset is named with its size and you are asked first; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. Under `owatch audit` no check is run again: each condition stands as the run found it and lists again the vulnerabilities in what it rests on. `esc` cancels and keeps the results shown, and a refresh that fails keeps them with the reason. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release; a saved report of `owatch audit` holds no inventory to match again, so `r` is not offered on it, and a saved report of `owatch all` holds one |
-| `t` | Show the complete plain report; `t` or `esc` returns |
-| `q`, ctrl+c | Quit |
+| `esc` | In the left pane or the list, clear a kept search; with none kept, go from the list back to the left pane, to the filter last applied or to the source last switched to; in the detail pane, go back to the list |
+| `/` | Search the active source, where it lists more than one record: each record's heading, title, fields, and references; the detail then shows, of each field of many lines, as a finding's evidence, only the lines that match. The keyboard moves to the list, and every key types into the search but `enter`, which keeps it, `esc`, which clears it, `backspace`, and ctrl+c. Each source keeps its own |
+| `a` | On Findings, switch the `show` filter between the rules that need attention (findings, rules that could not be evaluated, and rules that list CVEs in what they rest on) and every rule, the checks that list none among them; on Software, where its packages were matched, switch between every package and the affected ones |
+| `x` | Show whole every field of the selected record that is shown in part, and move the detail to the first, and the part again: a field of many lines, as a finding's evidence, past its first 500 lines, and, on Vulnerabilities, a description, configuration, exploit statement, mitigation, workaround, or solution of more than 6 lines, which is shown by its first 6. A text that holds what a search is kept for is shown whole |
+| `r` | On `owatch osinfo`, `owatch software`, `owatch audit`, or `owatch all` whose system or packages were matched against a dataset, or, under `owatch osinfo`, `owatch software`, or `owatch all` on a host no dataset covers, whose snaps' packages are judged by one, refresh the datasets and match again: each dataset is named with its size and you are asked first, and `y` fetches while any other key fetches nothing; the results are faded under a line of progress while the datasets are fetched, then replaced by the report matched again, with the audit's known-exploited counts recounted. Under `owatch audit` no check is run again: each condition stands as the run found it and lists again the vulnerabilities in what it rests on. `esc` cancels and keeps the results shown, and a refresh that fails shows why until the next key, then the results as they were. Elevated, it fetches nothing: the browser closes and prints what to run. In `owatch browse`, a saved report matched against this host's own dataset and release is matched again the same way from the system it names and its saved packages, the banner says so, and the file is never written; the system judged is the one the report names, its kernels and Windows build as they were when it was saved, and a report with no system section, as one of `owatch software`, has its packages alone matched; a report of another release can be matched again only on a host of that release; a saved report of `owatch audit` holds no inventory to match again, so `r` is not offered on it, and a saved report of `owatch all` holds one |
+| `t` | Show the complete plain report, where only scrolling, `t` or `esc` to return, and quitting act |
+| `q`, ctrl+c | Quit; while a search is typed only ctrl+c quits, and at a refresh's question `q` declines it |
 
 ## Output Formats
 
