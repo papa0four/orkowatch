@@ -352,18 +352,25 @@ func TestFollowOpensTheRecord(t *testing.T) {
 }
 
 // After a reference is followed, the keys go to the detail of the record it
-// opened: down moves through that detail and the list stays on the record,
-// the footer names the list and the way back, and esc goes to the list on the
-// record.
+// opened: down moves from its first reference to its next and the list stays
+// on the record, the footer names the list and the way back, and esc goes to
+// the list on the record.
 func TestFollowKeysTheDetail(t *testing.T) {
 	b := librarian(t, 12, 40)
-	b = pressCode(pressCode(pressCode(pressCode(b, tea.KeyEnter), tea.KeyDown), tea.KeyDown), tea.KeyEnter)
+	b = pressCode(pressCode(b, tea.KeyEnter), tea.KeyEnter)
 	books := b.activePane()
 	opened := books.visible[books.cursor]
+	if ref, ok := books.selected(); !ok || ref.Key != "south" {
+		t.Fatalf("the record opened has the cursor on %+v (%t), want its first reference", ref, ok)
+	}
 	if hints := plain(b.helpView()); !strings.Contains(hints, "(esc) list") || !strings.Contains(hints, "(backspace) back") {
 		t.Errorf("the detail's hints name no way to the list or back:\n%s", hints)
 	}
-	for range 3 {
+	b = pressCode(b, tea.KeyDown)
+	if ref, ok := books.selected(); !ok || ref.Key != "book01" {
+		t.Errorf("down in the record opened left the cursor on %+v (%t), want its next reference", ref, ok)
+	}
+	for range 2 {
 		b = pressCode(b, tea.KeyDown)
 	}
 	if books.visible[books.cursor] != opened || books.shown != opened || b.focus != focusDetail {
