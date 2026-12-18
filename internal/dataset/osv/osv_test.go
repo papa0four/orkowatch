@@ -524,7 +524,8 @@ func TestKeepCentOSStream(t *testing.T) {
 			t.Errorf("%s: kept %d records, %d fixes of the stream's builds, %d of a minor release's, %d rebuilds", tt.version, len(records), own, minor, rebuilt)
 		}
 		facts, err := d.Check(bytes.NewReader(kept), &host)
-		if err != nil || !strings.Contains(facts.Note, "the records are Red Hat's of Red Hat Enterprise Linux "+tt.version+",") {
+		if err != nil || !strings.Contains(facts.Note, "the records are Red Hat's of Red Hat Enterprise Linux "+tt.version+",") ||
+			!strings.Contains(facts.Note, "one built past Red Hat's fix is judged to hold it, which it may not") {
 			t.Errorf("%s: check gave note %q, %v", tt.version, facts.Note, err)
 		}
 	}

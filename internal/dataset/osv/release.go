@@ -336,7 +336,7 @@ const redHatOwn = "Red Hat:enterprise_linux:"
 // gives: ELS of its major release, rhel_els:7, and EUS, EUS Long Life, AUS,
 // E4S, TUS, and Mission Critical of its minor release, rhel_eus:9.4::baseos,
 // as Red Hat's data named them on 2026-12-03, and from release 10 on EUS
-// named enterprise_linux_eus:10.2, as it named it on 2026-12-18. The ELS
+// named enterprise_linux_eus:10.2, as it named it on 2026-12-17. The ELS
 // streams of the extras repositories are not the release's, nor is RHEL for
 // NVIDIA, enterprise_linux_nvidia:10::el10, another product whose builds of
 // the same packages are its own, 10.el10nv.
@@ -349,20 +349,22 @@ func redHat(version string) (release, error) {
 	extended := regexp.MustCompile(fmt.Sprintf(
 		`^Red Hat:(rhel_els:%d|rhel_(eus|eus_long_life|aus|e4s|tus|mission_critical):%d\.%d|enterprise_linux_eus:%d\.%d)(::[a-z0-9_]+)?$`,
 		major, major, minor, major, minor))
-	name, minors := strings.TrimSuffix(streams, "::"), -1
+	minors := fmt.Sprintf("%s%d.", redHatOwn, major)
+	name, through := strings.TrimSuffix(streams, "::"), -1
 	if major >= firstOwnReleaseNamed {
-		name, minors = fmt.Sprintf("%s%d.0-%d.%d", redHatOwn, major, major, minor), minor
+		name, through = fmt.Sprintf("%s%d.0-%d.%d", redHatOwn, major, major, minor), minor
 	}
 	return release{name: name, products: redHatTerms, streamed: redHatStreamed, accepts: func(eco string) bool {
-		n, own := redHatMinor(eco, major)
-		return (own && n <= minors) || strings.HasPrefix(eco, streams) || extended.MatchString(eco)
+		n, own := redHatMinor(eco, minors)
+		return (own && n <= through) || strings.HasPrefix(eco, streams) || extended.MatchString(eco)
 	}}, nil
 }
 
-// redHatMinor is the minor release of major whose stream ecosystem is,
-// enterprise_linux:10.3 being 3 of 10, and whether it is one.
-func redHatMinor(ecosystem string, major int) (int, bool) {
-	rest, ok := strings.CutPrefix(ecosystem, fmt.Sprintf("%s%d.", redHatOwn, major))
+// redHatMinor is the minor release whose stream ecosystem is, of the major
+// release whose minor releases' streams begin minors, enterprise_linux:10.3
+// being 3 where minors is enterprise_linux:10., and whether it is one.
+func redHatMinor(ecosystem, minors string) (int, bool) {
+	rest, ok := strings.CutPrefix(ecosystem, minors)
 	n, err := strconv.Atoi(rest)
 	return n, ok && err == nil && n >= 0 && strconv.Itoa(n) == rest
 }
@@ -382,11 +384,12 @@ func centOSStream(version string) (release, error) {
 		return release{}, err
 	}
 	streams := fmt.Sprintf("%s%d::", redHatOwn, major)
+	minors := fmt.Sprintf("%s%d.", redHatOwn, major)
 	minorBuild, own := regexp.MustCompile(fmt.Sprintf(`\.el%d_[0-9]+$`, major)), fmt.Sprintf(".el%d", major)
 	return release{name: fmt.Sprintf("%s%d for CentOS Stream", redHatOwn, major), note: fmt.Sprintf(centOSStreamNote, major, major),
 		build: func(v string) string { return minorBuild.ReplaceAllLiteralString(v, own) },
 		accepts: func(eco string) bool {
-			_, minor := redHatMinor(eco, major)
+			_, minor := redHatMinor(eco, minors)
 			return minor || strings.HasPrefix(eco, streams)
 		}}, nil
 }
@@ -394,8 +397,9 @@ func centOSStream(version string) (release, error) {
 // centOSStreamNote is the note of a CentOS Stream release's records, with
 // the major release they are of.
 const centOSStreamNote = "the records are Red Hat's of Red Hat Enterprise Linux %d, which CentOS Stream %d is built ahead of: " +
-	"a stream package can hold a fix before or after Red Hat's release does, and a fixed version named is Red Hat's build, " +
-	"or the stream's own where the two differ only by the minor release Red Hat built it for"
+	"a stream package can hold a fix before or after Red Hat's release does, so one built past Red Hat's fix is judged to hold it, " +
+	"which it may not where the stream took the fix later, and one built before it is listed, which it may already hold; " +
+	"a fixed version named is Red Hat's build, or the stream's own where the two differ only by the minor release Red Hat built it for"
 
 // redHatStreamed is the note of a Red Hat Enterprise Linux release whose
 // extended support streams' records are kept.
