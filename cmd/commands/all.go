@@ -134,8 +134,8 @@ func newAllCmd() *cobra.Command {
 - OS fingerprinting
 - Software inventory
 - The host's sockets and the processes holding them
+- Matching of the system and its packages against the datasets held
 - Security audit
-- System configuration analysis
 
 Results can be output in various formats and saved to a file.
 
