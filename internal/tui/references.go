@@ -238,9 +238,11 @@ func (b *browser) open(tab, record int) {
 	p.show(b.listHeight(), b.mainWidth())
 }
 
-// follow opens the record ref leads to, in its tab's list as if it had been
-// reached there, and keeps the place it was followed from. The report was
-// checked when it was shown, so the tab and the record are held.
+// follow opens the record ref leads to, selected in its tab's list as if it
+// had been reached there, with the keyboard in its detail, so the next key
+// reads the record asked for rather than moving to another; esc goes to the
+// list. It keeps the place it was followed from. The report was checked when
+// it was shown, so the tab and the record are held.
 func (b *browser) follow(ref Reference) {
 	from := b.activePane()
 	tab := slices.IndexFunc(b.tabs, func(t tabDef) bool { return t.id == ref.Tab })
@@ -253,7 +255,7 @@ func (b *browser) follow(ref Reference) {
 	}
 	b.trail = append(b.trail, place{tab: b.active, record: from.shown, reference: from.reference, offset: from.detail.YOffset()})
 	b.open(tab, record)
-	b.focus = focusList
+	b.focus = focusDetail
 }
 
 // back returns to the place the last reference was followed from: its
