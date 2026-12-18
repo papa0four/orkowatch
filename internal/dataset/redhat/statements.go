@@ -51,7 +51,7 @@ var (
 	// the release of Red Hat Enterprise Linux its own major release names,
 	// so what Red Hat states of that release is stated of what the host
 	// runs. A distribution is added here once its packages are matched.
-	platforms = map[string]bool{"redhat": true, "almalinux": true, "rocky": true}
+	platforms = map[string]bool{"redhat": true, "almalinux": true, "rocky": true, "oracle": true}
 
 	// archiveName is the name of an archive of the VEX files, after its
 	// day.

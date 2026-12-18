@@ -362,7 +362,7 @@ Every report that reads the catalog states owatch's own attribution of it: "CISA
 
 ## endoflife.date
 
-What owatch reads: the record of the releases of the host's product that endoflife.date publishes at https://endoflife.date/api/v1/products/, one file a product, as https://endoflife.date/api/v1/products/debian/ for a Debian host, which `owatch data refresh` fetches into the dataset store and keeps as it was fetched. owatch does not carry the records; its tests carry the twelve it reads, as published on 2026-12-02. The description of the API, https://endoflife.date/docs/api/v1/openapi.yml, states its license as the MIT License and names https://github.com/endoflife-date/endoflife.date/blob/master/LICENSE, reproduced here in full.
+What owatch reads: the record of the releases of the host's product that endoflife.date publishes at https://endoflife.date/api/v1/products/, one file a product, as https://endoflife.date/api/v1/products/debian/ for a Debian host, which `owatch data refresh` fetches into the dataset store and keeps as it was fetched. owatch does not carry the records; its tests carry the thirteen it reads, Oracle Linux's as published on 2026-12-17 and each other as published on 2026-12-02. The description of the API, https://endoflife.date/docs/api/v1/openapi.yml, states its license as the MIT License and names https://github.com/endoflife-date/endoflife.date/blob/master/LICENSE, reproduced here in full.
 
 ```text
 Copyright 2020 endoflife.date contributors
@@ -453,6 +453,14 @@ What owatch reads: the open security tracking bugs of a Fedora release, and thos
 Red Hat Bugzilla's software is licensed under the Mozilla Public License 2.0 and its documentation under CC BY-SA 4.0; neither license covers the bugs filed in it, and no license states the terms of the bug data. Red Hat Product Security files the tracking bugs, which, as each bug states, are "created by Red Hat Product Security team on a best effort basis", and "Package maintainers are required to ascertain if the flaw indeed affects their package". Fedora Legal, asked about this use in November 2026, stated no terms for it and named no one who could.
 
 Every report that reads the bugs states owatch's own attribution of them: "Fedora's security tracking bugs, Red Hat Bugzilla, https://bugzilla.redhat.com".
+
+## Oracle Linux security advisories
+
+What owatch reads: Oracle's OVAL definitions of an Oracle Linux release, https://linux.oracle.com/security/oval/com.oracle.elsa-ol<release>.xml.bz2, which `owatch data refresh` fetches on an Oracle Linux host. owatch keeps from them, in the dataset store, the advisories of the host's release and architecture: each advisory's identifier, the day it was issued, its severity, its CVEs with the CVSS vectors Oracle states of each, and the packages it fixes with what its criteria state of each; it does not keep an advisory's changelog. owatch does not carry the definitions; its tests carry a document written in their form, and no copy of a real advisory.
+
+Each definition states "Copyright 2026 Oracle, Inc." and the file names no license.
+
+Every report that reads the advisories states owatch's own attribution of them: "Oracle Linux security advisories, https://linux.oracle.com/security/, copyright Oracle".
 
 ## Microsoft Security Update Guide
 

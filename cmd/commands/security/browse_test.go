@@ -871,3 +871,26 @@ func TestFindingsTabFilters(t *testing.T) {
 		t.Errorf("a report with no audit opens on %+v", tabs[0])
 	}
 }
+
+// TestSoftwareRecordStatesItsModule holds that a package built for a module
+// stream states it in its record, after its source, and that a package of no
+// module states none.
+func TestSoftwareRecordStatesItsModule(t *testing.T) {
+	labels := func(pkg softwarelist.SoftwareEntry) string {
+		var out []string
+		for _, f := range statedFields(pkg) {
+			out = append(out, f.Label+"="+f.Value)
+		}
+		return strings.Join(out, "; ")
+	}
+	built := softwarelist.SoftwareEntry{Name: "nodejs", Version: "1:20.20.2-1.module+el8.10.0+90878+0d41f8c0", Manager: softwarelist.ManagerRPM,
+		Architecture: "x86_64", Source: "nodejs", Module: "nodejs:20"}
+	want := "name=nodejs; version=1:20.20.2-1.module+el8.10.0+90878+0d41f8c0; architecture=x86_64; package manager=rpm; source package=nodejs; module=nodejs:20"
+	if got := labels(built); got != want {
+		t.Errorf("a module's package states %q, want %q", got, want)
+	}
+	built.Module = ""
+	if got := labels(built); strings.Contains(got, "module=") {
+		t.Errorf("a package of no module states %q", got)
+	}
+}

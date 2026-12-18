@@ -31,10 +31,11 @@ and open an issue against this doc.
   audit checks are not affected.
 - **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, FreeBSD's base system and kernel, and the Windows build.**
   `owatch software` and `owatch all` match installed packages on AlmaLinux,
-  Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Red Hat
-  Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu
-  against the dataset held for the host, OSV's for a distribution, the
-  release's updateinfo on Fedora, and VuXML on FreeBSD. `owatch osinfo` and
+  Alpine, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle
+  Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server,
+  and Ubuntu against the dataset held for the host, OSV's for a distribution,
+  the release's updateinfo on Fedora, Oracle's advisories on Oracle Linux, and
+  VuXML on FreeBSD. `owatch osinfo` and
   `owatch all` match the system: on those Linux distributions every kernel an
   installed package holds, the running one and those installed beside it, on
   FreeBSD the userland, the running kernel, and the installed kernel where it
@@ -237,7 +238,8 @@ vendor's lifecycle page (`vendor_page`) follows the phases when any date is an e
 a kernel image's source is the kernel's source the image
 states it was built using, its `Built-Using` field, which is the name the records use,
 not the signing package dpkg names as its source. It reads dpkg, rpm, apk, pacman, and snap
-on Linux, every one the host has, and pkg on FreeBSD. A snap is an entry for each revision
+on Linux, every one the host has, and pkg on FreeBSD. An rpm package built for a module
+stream states it (`module`, as `nodejs:20`), where the host's rpm records one. A snap is an entry for each revision
 snapd has installed, its manager `snap`, with its `revision`, the account that published
 it, and the `path` it is mounted at, and with `disabled` on a revision that is not the one
 in use: every revision stays mounted, its files there to be run. A snap also states what it
@@ -266,11 +268,16 @@ packages against the vulnerability dataset of the host's distribution (see
 Vulnerability Datasets below) and add a Vulnerabilities section to the report. A
 package is found by the name the distribution's records use: the source package and
 its version on Ubuntu and Alpine, the binary package and its version, with its epoch,
-on AlmaLinux, Rocky Linux, Red Hat, and Fedora, and on FreeBSD the package's name and
+on AlmaLinux, Rocky Linux, Red Hat, Fedora, and Oracle Linux, and on FreeBSD the package's name and
 version, not its port's origin. Each record's ranges are evaluated as the OSV schema
 states, in the distribution's own version order; a Fedora update affects each binary
 package it ships before the build it ships, in RPM's order, as dnf judges its
-advisories; and VuXML's ranges are evaluated as `pkg audit` evaluates them, in pkg's
+advisories; an Oracle advisory affects each binary package it fixes before its fix, in
+RPM's order, where the package is what its criteria state: of the module stream it
+names, as `nodejs:20`, a build whose release holds `ksplice` or `fips` where it names
+one, of the series of versions it names, as a kernel of one release of Oracle's
+own, and of the epochs of its repository where that repository's builds take epochs
+no other repository's builds of the package take, as the KVM utilities'; and VuXML's ranges are evaluated as `pkg audit` evaluates them, in pkg's
 version order. `owatch software` judges the packages alone, not the kernel or the
 build.
 
@@ -339,7 +346,8 @@ each affected package inside it, which leads to that package's first vulnerabili
 On Linux every kernel an installed package holds is a unit of the system: the package
 that holds the kernel's image, matched by the name and version the
 distribution's records give the kernel, as `linux` on Debian and Ubuntu and
-`kernel-core` on AlmaLinux, Rocky Linux, Red Hat, and Fedora. A package built from the
+`kernel-core` on AlmaLinux, Rocky Linux, Red Hat, and Fedora, and `kernel-uek-core` for
+Oracle Linux's Unbreakable Enterprise Kernel. A package built from the
 same source at the same version, as Ubuntu's kernel modules, is part of that unit under
 `owatch all` and is not matched again as a package; under `owatch software` alone,
 which judges no system, it is matched as a package. The report states each kernel on
@@ -372,7 +380,7 @@ For each CVE and package:
 | Unfixed | The installed version is in an affected range and no record gives a fixed version |
 | Tracking bug open | A tracking bug tracks the vulnerability against the package's source, and no record gives a fix the installed version is below or has reached; the bug does not say the package is affected |
 | No fixed version stated | The source names an update that fixes the vulnerability and no build the host's can be compared with, as a hotpatch or a servicing stack update; this does not say whether it is installed |
-| Not matched | The versions cannot be compared, or the package is a module build and the records give fixes for several module streams without saying which is its |
+| Not matched | The versions cannot be compared, or the package is a module build and the records give fixes of module builds without saying which module stream each is for: on Oracle Linux one such fix whose range holds the build, elsewhere two or more |
 | Not covered | No record names the package; this is not a statement that it is clean |
 
 A package at or above any record's fixed version is not affected: a host on an
@@ -411,7 +419,10 @@ record states of it: its advisory's address, its own rating, the fixed versions 
 gives, and its scores. Records of one CVE can disagree, as two advisories of one CVE
 rate it Important and Moderate; the vulnerability's severity is then the most
 severe, and the text report names each record with its rating beside it, as
-`named by ALSA-2022:5799 (Important), ALSA-2022:8098 (Moderate)`.
+`named by ALSA-2022:5799 (Important), ALSA-2022:8098 (Moderate)`. A record whose
+ranges the installed version is outside, as an advisory of another repository's builds
+or of another kernel series, says nothing of it and is neither named nor counted in
+the severity.
 
 A matched vulnerability that CISA's Known Exploited Vulnerabilities catalog lists
 is known to be exploited, and is marked with the date CISA added it, the date by
@@ -447,10 +458,12 @@ saying so and where the whole text is read. Only the detail of the CVEs matched 
 host is kept. With the list not held, or not usable, the section says detail was not
 read, why, and what to run.
 
-On a host of Red Hat Enterprise Linux, AlmaLinux, or Rocky Linux, a matched CVE also
-carries what Red Hat's VEX files (`redhat-vex`) state of a mitigation for it, where
-Red Hat states one for the host's major release of Red Hat Enterprise Linux, or the one
-an AlmaLinux or Rocky Linux host is built from. It is listed as a workaround, which is
+On a host of Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, or Oracle Linux, a
+matched CVE also carries what Red Hat's VEX files (`redhat-vex`) state of a mitigation
+for it, where Red Hat states one for the host's major release of Red Hat Enterprise
+Linux, or the one an AlmaLinux, Rocky Linux, or Oracle Linux host is built from. On
+Oracle Linux a statement of a kernel CVE is Red Hat's of its own kernel, which the
+Unbreakable Enterprise Kernel is not. It is listed as a workaround, which is
 what Red Hat files each as, under a line that names it as Red Hat's statement of that
 release and gives Red Hat's page of the CVE, as `stated by Red Hat, of Red Hat Enterprise
 Linux 9; read at https://access.redhat.com/security/cve/CVE-2021-43267`. owatch does not
@@ -916,11 +929,12 @@ gives for it:
 | `fedora-updates` | The updateinfo of the host's Fedora release, the file dnf reads | `dl.fedoraproject.org` | Fedora hosts | CC BY-SA 4.0 |
 | `freexian-elts` | Freexian's Extended LTS security tracker, read with Debian's last source indexes of the host's release and its security suite | `deb.freexian.com`, `archive.debian.org` | Debian 9, 10, and 11 hosts | None stated |
 | `kev` | CISA's Known Exploited Vulnerabilities catalog | `www.cisa.gov` | Every host | CC0 1.0 |
-| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
+| `lifecycle` | endoflife.date's record of the releases of the host's product, with the dates each release's support ends; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state the support of the host's release from it | `endoflife.date` | AlmaLinux, Alpine, Debian, Fedora, FreeBSD, openSUSE Leap, Oracle Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, Ubuntu, Windows, and Windows Server hosts | MIT |
 | `lifecycle-vendor` | The distribution's own record of its releases, with the dates each release's support ends: Debian's and Ubuntu's lists in `distro-info-data`, Alpine's list of releases, Bodhi's record of the host's Fedora release, and Red Hat's product life cycle data; `owatch data status` shows the host's release as the record names it, or that it names none. `owatch osinfo` and `owatch all` state its dates in place of endoflife.date's where it gives them | `salsa.debian.org`, `alpinelinux.org`, `bodhi.fedoraproject.org`, `access.redhat.com` | Alpine, Debian, Fedora, Red Hat Enterprise Linux, and Ubuntu hosts | ISC for Debian's and Ubuntu's; none stated for the others |
 | `msrc-windows` | Microsoft's Security Update Guide, or its monthly CVRF documents, for the host's Windows product | `api.msrc.microsoft.com` | Windows hosts | None stated |
 | `msrc-wsl` | Microsoft's Security Update Guide's rows of the Windows Subsystem for Linux, each fixed in a version of the WSL package or a release of Microsoft's WSL 2 kernel, or, when the guide's address is gone, the CVEs the National Vulnerability Database lists of it | `api.msrc.microsoft.com`, `services.nvd.nist.gov` | Linux hosts under WSL | None stated |
 | `nvd-applications` | The National Vulnerability Database's CVEs of applications, kept from its yearly feeds of every CVE, 250 MB, and then kept current from its feed of modified CVEs, about 5 MB a refresh, while the copy held is of a feed written within 7 days | `nvd.nist.gov` | Windows and macOS hosts | No copyright in the United States, as NIST states |
+| `oracle-oval` | Oracle's OVAL definitions of the host's Oracle Linux release, of which owatch keeps the advisories of the host's release and architecture | `linux.oracle.com` | Oracle Linux hosts on x86_64 and aarch64 | None stated |
 | `osv-almalinux` | OSV's data for AlmaLinux | `storage.googleapis.com` | AlmaLinux hosts | MIT |
 | `osv-alpine` | OSV's data for Alpine Linux | `storage.googleapis.com` | Alpine hosts | CC-BY-SA 4.0 |
 | `osv-debian` | OSV's data for Debian | `storage.googleapis.com` | Debian hosts | CC-BY 4.0 for Debian's advisories; none stated for the records converted from Debian's security tracker |
@@ -933,7 +947,7 @@ gives for it:
 | `osv-ubuntu` | OSV's data for Ubuntu | `storage.googleapis.com` | Ubuntu hosts | CC-BY-SA 4.0 |
 | `osv-ubuntu-kernel` | OSV's data for Ubuntu, of the one kernel source package, in the one Ubuntu release, that the kernel of a container's host states it is built as; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Containers whose host's kernel Ubuntu built | CC-BY-SA 4.0 |
 | `osv-ubuntu-snaps` | OSV's data for Ubuntu, of each Ubuntu release the host's snaps list packages of, the one an Ubuntu host runs among them; the same file as `osv-ubuntu`, fetched once where a host reads both | `storage.googleapis.com` | Linux hosts whose snaps list packages of an Ubuntu release | CC-BY-SA 4.0 |
-| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux hosts | CC BY 4.0 |
+| `redhat-vex` | What Red Hat's VEX files state of a mitigation for each CVE, of which owatch keeps each statement, without the sentence that states none, for the major releases of Red Hat Enterprise Linux it names. Kept from Red Hat's daily archive of every file, 473 MB, which one is asked about first and which is fetched only when Red Hat has published a newer one than the copy held is of; its bytes are checked against the SHA-256 checksum Red Hat publishes before anything is read from it | `security.access.redhat.com` | Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, and Oracle Linux hosts | CC BY 4.0 |
 | `ubuntu-contents` | The `Contents` index of each Ubuntu release the host's snaps list packages of, for the host's architecture, 33 to 57 MB a release, of which owatch keeps each file outside `usr/include`, `usr/share`, and `usr/src` with the packages that install it. It names the package inside a snap that installs a file | `archive.ubuntu.com`, or `ports.ubuntu.com` on ARM | Linux hosts whose snaps list packages of an Ubuntu release | None stated |
 | `vuxml` | The FreeBSD project's VuXML, the document `pkg audit` reads | `vuxml.freebsd.org` | FreeBSD hosts | BSD 2-clause |
 
@@ -1086,6 +1100,27 @@ archived one, keeps no tracking bug, since a `[fedora-all]` bug is filed for the
 current when it is filed, and `status` and every report say no tracking bugs are filed
 for it. No license states the terms of Bugzilla's bug data; owatch keeps facts of each
 bug and its summary.
+
+Oracle publishes the advisories of each Oracle Linux release as one OVAL file for every
+architecture, 1.6 to 6.3 MB compressed with bzip2 on 2026-12-17, which expand to 36 to
+116 MB with the changelog of every build. `refresh` fetches the file of the host's
+release and keeps the advisories of its release and architecture alone, one a line,
+without their changelogs, 0.1 to 0.5 MB, and `status` shows them as `Oracle Linux 9
+x86_64`. Every condition an advisory's criteria state is read, and a file whose criteria
+state one owatch does not read is refused whole. A package is affected where the
+criteria say it is: below the fix, of the module stream they name, which `owatch
+software` states as the package's `module`, of a build whose release holds `ksplice` or
+`fips` where they name one, and of the series of versions they name, as one release of
+Oracle's own kernel. Where one repository's builds of a package take epochs no other
+repository's builds of it take, as the KVM utilities' qemu builds at epochs 30 and 31
+beside the base builds at 17, its advisories affect only builds at those epochs. A fix
+of a module build that names no module stream does not judge a module build its range
+holds; the pair is listed as not matched, with the reason. Each CVE an advisory names carries the CVSS vectors Oracle states
+of it, and the advisory's rating; an advisory that names no CVE is matched by its own
+identifier, such as `ELBA-2026-12345`. Oracle publishes an advisory of each update it
+ships, so a vulnerability no update fixed is not listed, and every report says so.
+Oracle's signing key, which the criteria also name, is not checked. Each advisory states
+Oracle's copyright; the file names no license.
 
 VuXML is the FreeBSD project's own document of the vulnerabilities of the Ports
 Collection, one file for every FreeBSD release, so `status` shows its version as

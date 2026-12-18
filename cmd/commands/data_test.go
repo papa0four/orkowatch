@@ -404,6 +404,7 @@ var matchedHosts = []*osfingerprint.OSInfo{
 	{OS: "linux", Platform: "opensuse-leap", PlatformVersion: "15.6"},
 	{OS: "linux", Platform: "opensuse-tumbleweed", PlatformVersion: "20261128"},
 	{OS: "linux", Platform: "fedora", PlatformVersion: "44"},
+	{OS: "linux", Platform: "oracle", PlatformVersion: "9.7", Architecture: "amd64"},
 	{OS: "linux", Platform: "redhat", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "rocky", PlatformVersion: "9.4"},
 	{OS: "linux", Platform: "sles", PlatformVersion: "15.6"},
@@ -443,7 +444,7 @@ func fetchable(t *testing.T, k dataset.Dataset) {
 // applies to, an origin a fetch for that host can start from, a limit on what
 // it may hold, and a license its manifest records. They are listed in name
 // order. CISA's catalog, FIRST's scores, OSV's data for nine releases of distributions and for the Linux kernel,
-// Freexian's Extended LTS tracker, Fedora's updates and tracking bugs, Microsoft's Security Update Guide, NVD's CVEs of applications, Ubuntu's records for the packages inside snaps, the file lists of Ubuntu's archive, and VuXML are among them, and a store without them lists
+// Freexian's Extended LTS tracker, Fedora's updates and tracking bugs, Oracle's advisories, Microsoft's Security Update Guide, NVD's CVEs of applications, Ubuntu's records for the packages inside snaps, the file lists of Ubuntu's archive, and VuXML are among them, and a store without them lists
 // each that applies to the host as not held.
 func TestKnownDatasets(t *testing.T) {
 	seen := map[string]bool{}
@@ -457,7 +458,7 @@ func TestKnownDatasets(t *testing.T) {
 		ids = append(ids, id)
 		fetchable(t, k)
 	}
-	for _, id := range []string{"apple-macos", "epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "msrc-wsl", "nvd-applications", "osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel", "osv-ubuntu-snaps", "ubuntu-contents", "vuxml"} {
+	for _, id := range []string{"apple-macos", "epss", "fedora-tracking-bugs", "fedora-updates", "freexian-elts", "kev", "msrc-windows", "msrc-wsl", "nvd-applications", "oracle-oval", "osv-almalinux", "osv-alpine", "osv-debian", "osv-linux", "osv-opensuse-leap", "osv-opensuse-tumbleweed", "osv-redhat", "osv-rocky", "osv-suse", "osv-ubuntu", "osv-ubuntu-kernel", "osv-ubuntu-snaps", "ubuntu-contents", "vuxml"} {
 		if !seen[id] {
 			t.Errorf("the known datasets are %v, want %s among them", ids, id)
 		}

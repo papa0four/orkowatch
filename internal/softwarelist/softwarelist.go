@@ -51,7 +51,10 @@ const (
 // the release where the manager has them. Source is the package the entry was
 // built from, which is what a distribution's security data names, and
 // SourceVersion is that package's version where the manager states one apart
-// from the entry's own. A field a manager does not have is empty. A snap
+// from the entry's own. Module is the module and stream an rpm package was
+// built for, as nodejs:20, where rpm states one: a record of a fix for one
+// stream says nothing of a package of another. A field a manager does not
+// have is empty. A snap
 // is an entry for each revision snapd has installed, each mounted and its
 // files there to be run: Revision is snapd's number for it, Disabled says it
 // is not the revision in use, Publisher is the account that published it,
@@ -80,6 +83,7 @@ type SoftwareEntry struct {
 	Architecture  string `json:"architecture,omitempty" yaml:"architecture,omitempty"`
 	Source        string `json:"source,omitempty" yaml:"source,omitempty"`
 	SourceVersion string `json:"source_version,omitempty" yaml:"source_version,omitempty"`
+	Module        string `json:"module,omitempty" yaml:"module,omitempty"`
 	Kernel        string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
 	Publisher     string `json:"publisher,omitempty" yaml:"publisher,omitempty"`
 	PublisherID   string `json:"publisher_id,omitempty" yaml:"publisher_id,omitempty"`

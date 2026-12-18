@@ -107,8 +107,9 @@ which one asks about first, of which owatch keeps the files, components, and
 routines each record names, its CWE and CAPEC identifiers, and its workarounds
 and solutions, and which it then keeps current from the zip of what changed
 since midnight UTC, while the copy held is of a release made the same day,
-on Red Hat Enterprise Linux, AlmaLinux, and Rocky Linux what Red Hat's VEX
-files state of a mitigation for each CVE (redhat-vex), an archive of 473 MB,
+on Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, and Oracle Linux what
+Red Hat's VEX files state of a mitigation for each CVE (redhat-vex), an
+archive of 473 MB,
 which one asks about first and which is fetched only when Red Hat has
 published a newer one than the copy held is of, of which owatch keeps each
 statement for the releases of Red Hat Enterprise Linux it names,
@@ -142,7 +143,10 @@ asks about first, read with Debian's last source indexes of the release and
 its security suite, of which owatch keeps the release's issues alone; on Fedora the updateinfo of the host's release
 (fedora-updates), the file dnf reads, and the release's open security tracking
 bugs in Red Hat Bugzilla (fedora-tracking-bugs), about 320 requests a refresh,
-which one asks about first; on FreeBSD the FreeBSD project's VuXML
+which one asks about first; on Oracle Linux, on x86_64 and aarch64, Oracle's
+OVAL definitions of the host's release (oracle-oval), 1.6 to 6.3 MB, of which
+owatch keeps the advisories of the host's release and architecture alone,
+without their changelogs; on FreeBSD the FreeBSD project's VuXML
 (vuxml), the document pkg audit reads, kept as it is fetched; on Windows
 Microsoft's Security Update Guide (msrc-windows), or its monthly CVRF documents
 when the guide's address is gone, of which owatch keeps the vulnerabilities of

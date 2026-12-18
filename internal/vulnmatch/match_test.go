@@ -358,6 +358,137 @@ func TestMatchModuleBuild(t *testing.T) {
 	}
 }
 
+// A record that states a module stream judges a package built for that
+// stream and says nothing of one built for another or for none, which is
+// then a package no record covers; two fixes whose records both state the
+// build's stream are judged, where two that state none are not matched,
+// unless a fix of terms that decide ahead of theirs states its stream.
+func TestMatchModuleStream(t *testing.T) {
+	built := func(module string) softwarelist.SoftwareEntry {
+		return softwarelist.SoftwareEntry{Name: "nodejs", Version: "1:20.20.2-1.module+el8.10.0+90600+aaaa", Manager: "rpm", Module: module}
+	}
+	of := func(id, module, fixed string) vulnrecord.Record {
+		r := record(id, []string{"CVE-2025-1"}, "nodejs", events("introduced", "0", "fixed", fixed))
+		r.Affected[0].Module = module
+		return r
+	}
+	twenty := of("ELSA-2025-1", "nodejs:20", "1:20.20.9-1.module+el8.10.0+90700+bbbb")
+	later := of("ELSA-2025-2", "nodejs:20", "1:20.21.0-1.module+el8.10.0+90800+cccc")
+	for _, tt := range []struct {
+		name       string
+		module     string
+		records    []vulnrecord.Record
+		fixed      string
+		notCovered int
+	}{
+		{"its own stream", "nodejs:20", []vulnrecord.Record{twenty}, "1:20.20.9-1.module+el8.10.0+90700+bbbb", 0},
+		{"another stream", "nodejs:18", []vulnrecord.Record{twenty}, "", 1},
+		{"no module", "", []vulnrecord.Record{twenty}, "", 1},
+		{"two fixes of its own stream", "nodejs:20", []vulnrecord.Record{twenty, later}, "1:20.20.9-1.module+el8.10.0+90700+bbbb", 0},
+		{"its own stream beside another's", "nodejs:20", []vulnrecord.Record{twenty, of("ELSA-2025-3", "nodejs:18", "1:18.20.9-1.module+el8.10.0+90700+dddd")}, "1:20.20.9-1.module+el8.10.0+90700+bbbb", 0},
+	} {
+		v := matched(t, "rpm", []softwarelist.SoftwareEntry{built(tt.module)}, tt.records...)
+		found := flatten(v)
+		switch {
+		case len(v.NotMatched) != 0 || v.Counts.NotCovered != tt.notCovered:
+			t.Errorf("%s: not matched %+v, %d not covered, want none and %d", tt.name, v.NotMatched, v.Counts.NotCovered, tt.notCovered)
+		case tt.fixed == "" && len(found) != 0:
+			t.Errorf("%s: %+v, want nothing said of it", tt.name, found)
+		case tt.fixed != "" && (len(found) != 1 || found[0].Status != StatusFixAvailable || found[0].Fixed != tt.fixed):
+			t.Errorf("%s: %+v, want a fix at %s", tt.name, found, tt.fixed)
+		}
+	}
+	unstated := []vulnrecord.Record{of("ALSA-2025:1", "", "1:20.20.8-1.module+el8.9.0+1+aaaa"), of("ALSA-2025:2", "", "1:20.20.9-1.module+el8.10.0+1+aaaa")}
+	if v := matched(t, "rpm", []softwarelist.SoftwareEntry{built("nodejs:20")}, unstated...); len(flatten(v)) != 0 || len(v.NotMatched) != 1 {
+		t.Errorf("two fixes that state no stream: %+v, %+v, want it not matched", flatten(v), v.NotMatched)
+	}
+	for i := range unstated {
+		unstated[i].Affected[0].Terms, unstated[i].Affected[0].ByProduct = vulnrecord.Subscription, true
+	}
+	v := matched(t, "rpm", []softwarelist.SoftwareEntry{built("nodejs:20")}, append(unstated, twenty)...)
+	if found := flatten(v); len(found) != 1 || found[0].Status != StatusFixAvailable || len(v.NotMatched) != 0 {
+		t.Errorf("its own stream's fix beside two a subscription carries that state no stream: %+v, %+v, want it judged by its own", found, v.NotMatched)
+	}
+}
+
+// Where any range holding a version affects it, fixes that state no stream
+// and are no module build judge a module build by their ranges, as Oracle's
+// criteria state them, where the lowest fix clearing a version still leaves
+// such a build not matched; one module build that states no stream and whose
+// range holds the build leaves it not matched where any range affects it,
+// and two under both, and one whose range the build is past says nothing.
+func TestMatchModuleBuildBesidePlainFixes(t *testing.T) {
+	plain := []vulnrecord.Record{
+		record("ELSA-2023-0321", []string{"CVE-2022-35256"}, "nodejs", events("introduced", "0", "fixed", "1:16.18.1-3.el9_1")),
+		record("ELSA-2022-6963", []string{"CVE-2022-35256"}, "nodejs", events("introduced", "0", "fixed", "1:16.17.1-1.el9_0")),
+	}
+	modules := []vulnrecord.Record{
+		record("ELSA-2023-0001", []string{"CVE-2022-35256"}, "nodejs", events("introduced", "0", "fixed", "1:16.18.1-3.module+el9.1.0+1+aaaa")),
+		record("ELSA-2023-0002", []string{"CVE-2022-35256"}, "nodejs", events("introduced", "0", "fixed", "1:18.12.1-1.module+el9.1.0+1+bbbb")),
+	}
+	build := func(version string) []softwarelist.SoftwareEntry {
+		return []softwarelist.SoftwareEntry{{Name: "nodejs", Version: version, Manager: "rpm", Module: "nodejs:" + version[2:4]}}
+	}
+	for _, tt := range []struct {
+		name      string
+		combining vulnrecord.Combining
+		installed string
+		records   []vulnrecord.Record
+		fixed     string
+		refused   bool
+	}{
+		{"a later stream's build, any range", vulnrecord.AnyRange, "1:22.23.2-2.0.1.module+el9.8.0+1+cccc", plain, "", false},
+		{"an earlier stream's build, any range", vulnrecord.AnyRange, "1:14.21.3-1.module+el9.1.0+1+dddd", plain, "1:16.17.1-1.el9_0", false},
+		{"a later stream's build, fix clears", vulnrecord.FixClears, "1:22.23.2-2.0.1.module+el9.8.0+1+cccc", plain, "", true},
+		{"two module builds, any range", vulnrecord.AnyRange, "1:14.21.3-1.module+el9.1.0+1+dddd", modules, "", true},
+		{"one module build, any range", vulnrecord.AnyRange, "1:14.21.3-1.module+el9.1.0+1+dddd", modules[:1], "", true},
+		{"a build past module builds, any range", vulnrecord.AnyRange, "1:20.19.5-1.module+el9.6.0+1+eeee", modules, "", false},
+		{"one module build, fix clears", vulnrecord.FixClears, "1:14.21.3-1.module+el9.1.0+1+dddd", modules[:1], "1:16.18.1-3.module+el9.1.0+1+aaaa", false},
+	} {
+		v := combined(t, tt.combining, build(tt.installed), tt.records...)
+		found := flatten(v)
+		switch {
+		case tt.refused != (len(v.NotMatched) == 1):
+			t.Errorf("%s: not matched %+v, want refused %v", tt.name, v.NotMatched, tt.refused)
+		case tt.fixed == "" && len(found) != 0:
+			t.Errorf("%s: %+v, want nothing said of it", tt.name, found)
+		case tt.fixed != "" && (len(found) != 1 || found[0].Fixed != tt.fixed):
+			t.Errorf("%s: %+v, want a fix at %s", tt.name, found, tt.fixed)
+		}
+	}
+	for n, want := range map[int]string{
+		1: "a module build, and a record gives a fixed version without saying which module stream it is for",
+		2: "a module build, and the records give 2 fixed versions without saying which module stream each is for",
+	} {
+		v := combined(t, vulnrecord.AnyRange, build("1:14.21.3-1.module+el9.1.0+1+dddd"), modules[:n]...)
+		if len(v.NotMatched) != 1 || v.NotMatched[0].Reason != want {
+			t.Errorf("%d module builds that state no stream: %+v, want %q", n, v.NotMatched, want)
+		}
+	}
+}
+
+// A record that states text the release of the installed version holds
+// judges a package whose release holds it and says nothing of one whose
+// release does not, though its version does.
+func TestMatchReleaseHolds(t *testing.T) {
+	r := record("ELSA-2025-1", []string{"CVE-2025-1"}, "glibc", events("introduced", "0", "fixed", "2:2.34-200.0.1.ksplice1.el9"))
+	r.Affected[0].ReleaseHolds = "ksplice"
+	for _, tt := range []struct {
+		name    string
+		version string
+		matches int
+	}{
+		{"a release that holds it", "2:2.34-100.0.1.ksplice1.el9", 1},
+		{"a release that does not", "2:2.34-100.0.1.el9", 0},
+		{"a version that holds it before its release", "2:2.34ksplice-100.0.1.el9", 0},
+	} {
+		v := matched(t, "rpm", []softwarelist.SoftwareEntry{{Name: "glibc", Version: tt.version, Manager: "rpm"}}, r)
+		if len(flatten(v)) != tt.matches || v.Counts.NotCovered != 1-tt.matches {
+			t.Errorf("%s: %+v, %d not covered, want %d matched", tt.name, flatten(v), v.Counts.NotCovered, tt.matches)
+		}
+	}
+}
+
 // A fix the release's own stream publishes is named with that stream only
 // where a product of the release publishes the same version, beside the
 // product, so a fix the release carries is never named with a subscription
@@ -775,6 +906,24 @@ func TestRecordsThatDisagreeAreNamedWithTheirRatings(t *testing.T) {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the text lacks %q:\n%s", want, b.String())
 		}
+	}
+}
+
+// A record whose ranges the version is outside, as one of another series,
+// neither names the vulnerability nor rates it, beside one that holds it.
+func TestRecordOutsideTheVersionIsNotNoted(t *testing.T) {
+	holds := record("ALSA-1", []string{"CVE-2026-54"}, "openssl", events("introduced", "0", "fixed", "1.2-1"))
+	holds.Rating = "Moderate"
+	other := record("ALSA-2", []string{"CVE-2026-54"}, "openssl", events("introduced", "2.0-1", "fixed", "2.1-1"))
+	other.Rating, other.Description = "Critical", vulnrecord.Text{Text: "of the other series"}
+	v := matched(t, "dpkg", []softwarelist.SoftwareEntry{{Name: "openssl", Version: "1.0-1", Manager: "dpkg"}}, holds, other)
+	if len(v.Packages) != 1 || len(v.Packages[0].Vulnerabilities) != 1 {
+		t.Fatalf("matched %+v", v.Packages)
+	}
+	found := v.Packages[0].Vulnerabilities[0]
+	if !slices.Equal(found.Records, []string{"ALSA-1"}) || len(found.Advisories) != 1 || found.Severity.Label != "Moderate" || len(found.OtherSeverities) != 0 ||
+		slices.ContainsFunc(found.Descriptions, func(d Description) bool { return d.Text == "of the other series" }) {
+		t.Errorf("the vulnerability is %+v", found)
 	}
 }
 

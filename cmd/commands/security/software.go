@@ -93,6 +93,7 @@ func statedFields(pkg softwarelist.SoftwareEntry) []tui.SummaryLine {
 		{Label: "package manager", Value: packageManager(pkg)},
 		{Label: "source package", Value: pkg.Source},
 		{Label: "source version", Value: pkg.SourceVersion},
+		{Label: "module", Value: pkg.Module},
 		{Label: "publisher", Value: pkg.Publisher},
 		{Label: "publisher identifier", Value: pkg.PublisherID},
 		{Label: "addresses", Value: strings.Join(pkg.Addresses, "\n")},

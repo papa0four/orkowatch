@@ -86,6 +86,7 @@ func TestWhereNoVendorsRecordIsRead(t *testing.T) {
 	for name, host := range map[string]*osfingerprint.OSInfo{
 		"AlmaLinux":             linuxHost("almalinux", "9.9"),
 		"openSUSE Leap":         linuxHost("opensuse-leap", "15.6"),
+		"Oracle Linux":          linuxHost("oracle", "9.7"),
 		"FreeBSD":               {OS: osfingerprint.OSFreeBSD, Platform: "freebsd", PlatformVersion: "15.1-RELEASE"},
 		"Windows named debian":  {OS: osfingerprint.OSWindows, Platform: "debian", PlatformVersion: "12"},
 		"Fedora of no number":   linuxHost("fedora", "rawhide"),
