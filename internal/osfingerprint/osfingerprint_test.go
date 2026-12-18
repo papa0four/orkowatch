@@ -139,11 +139,11 @@ func TestParseTarget(t *testing.T) {
 func TestTargetIsRendered(t *testing.T) {
 	var b strings.Builder
 	host := &OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04"}
-	if err := WriteText(&b, host); err != nil || !strings.Contains(b.String(), "\nTarget: linux/ubuntu/22.04\n") {
+	if err := WriteViewText(&b, host.View()); err != nil || !strings.Contains(b.String(), "\nTarget: linux/ubuntu/22.04\n") {
 		t.Errorf("WriteText wrote %q, %v", b.String(), err)
 	}
 	b.Reset()
-	if err := WriteText(&b, &OSInfo{OS: "plan9"}); err != nil || strings.Contains(b.String(), "Target") {
+	if err := WriteViewText(&b, (&OSInfo{OS: "plan9"}).View()); err != nil || strings.Contains(b.String(), "Target") {
 		t.Errorf("WriteText of a host with no target wrote %q, %v", b.String(), err)
 	}
 }
@@ -238,7 +238,7 @@ func TestSystemStatesItsKernelPackages(t *testing.T) {
 			want += "Kernels installed, not running: " + strconv.Itoa(len(c.notRunning)) + "\n"
 		}
 		var b strings.Builder
-		if err := WriteText(&b, host); err != nil || !strings.Contains(b.String(), want) {
+		if err := WriteViewText(&b, host.View()); err != nil || !strings.Contains(b.String(), want) {
 			t.Errorf("%s: WriteText wrote %q, %v, want it to hold %q", name, b.String(), err, want)
 		}
 		if back := v.Host(); back.Kernels != c.kernels {
@@ -297,7 +297,7 @@ func TestSystemStatesTheKernelAwaitingARestart(t *testing.T) {
 		}
 		var b strings.Builder
 		line := "\nKernel awaiting a restart: " + c.want + "\nArchitecture: "
-		if err := WriteText(&b, host); err != nil || strings.Contains(b.String(), line) != (c.want != "") || strings.Contains(b.String(), "awaiting") != (c.want != "") {
+		if err := WriteViewText(&b, host.View()); err != nil || strings.Contains(b.String(), line) != (c.want != "") || strings.Contains(b.String(), "awaiting") != (c.want != "") {
 			t.Errorf("%s: WriteText wrote %q, %v", name, b.String(), err)
 		}
 	}
@@ -312,7 +312,7 @@ func TestSystemStatesTheSupportOfItsRelease(t *testing.T) {
 		AdditionalInfo: map[string]string{"DistroFamily": "debian"}}
 	text := func() string {
 		var b strings.Builder
-		if err := WriteText(&b, host); err != nil {
+		if err := WriteViewText(&b, host.View()); err != nil {
 			t.Fatal(err)
 		}
 		return b.String()
@@ -411,7 +411,7 @@ func TestSystemStatesItsPackageRepositories(t *testing.T) {
 	host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "11.11", KernelVersion: "5.10.0-35-amd64", Hostname: "host", Architecture: "amd64",
 		Repositories: &Repositories{Listed: listed}}
 	var b strings.Builder
-	if err := WriteText(&b, host); err != nil {
+	if err := WriteViewText(&b, host.View()); err != nil {
 		t.Fatal(err)
 	}
 	want := "Package repository: http://deb.debian.org/debian bullseye main\n" +
@@ -451,7 +451,7 @@ func TestSystemStatesItsSnapReleases(t *testing.T) {
 	host := &OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "24.04", KernelVersion: "6.8.0-90-generic", Hostname: "host", Architecture: "amd64",
 		Repositories: &Repositories{}, Snaps: &SnapReleases{Listed: listed}}
 	var b strings.Builder
-	if err := WriteText(&b, host); err != nil {
+	if err := WriteViewText(&b, host.View()); err != nil {
 		t.Fatal(err)
 	}
 	want := "Package repositories: none whose data APT holds; apt-get update fetches it\nSnap packages of: ubuntu 20.04\nSnap packages of: ubuntu 22.04\n"
@@ -571,7 +571,7 @@ func TestSystemStatesItsESULicense(t *testing.T) {
 			AdditionalInfo: map[string]string{"DisplayVersion": "22H2"}, ESU: tt.license,
 			Support: &Support{Release: "Windows 10 22H2"}}
 		var b strings.Builder
-		if err := WriteText(&b, host); err != nil {
+		if err := WriteViewText(&b, host.View()); err != nil {
 			t.Fatal(err)
 		}
 		got := b.String()
@@ -722,7 +722,7 @@ func TestSystemStatesItsFreeBSDBase(t *testing.T) {
 		host := &OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", Hostname: "h", Architecture: "amd64",
 			FreeBSD: tt.base, Support: &Support{Release: "FreeBSD 15.1"}}
 		var b strings.Builder
-		if err := WriteText(&b, host); err != nil {
+		if err := WriteViewText(&b, host.View()); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(b.String(), tt.want) {
@@ -742,7 +742,7 @@ func TestSystemStatesItsFreeBSDBase(t *testing.T) {
 	without := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", KernelVersion: "6.1.0-57-amd64", Hostname: "h", Architecture: "amd64",
 		Support: &Support{Release: "Debian 12 (Bookworm)"}}
 	var text strings.Builder
-	if err := WriteText(&text, without); err != nil {
+	if err := WriteViewText(&text, without.View()); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err = json.Marshal(without.View())
@@ -785,7 +785,7 @@ func TestSystemStatesItsBasePackages(t *testing.T) {
 		host := &OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", Hostname: "h", Architecture: "amd64",
 			FreeBSD: &tt.base, Support: &Support{Release: "FreeBSD 15.1"}}
 		var b strings.Builder
-		if err := WriteText(&b, host); err != nil {
+		if err := WriteViewText(&b, host.View()); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(b.String(), tt.want) || strings.Contains(b.String(), "Base system packages") != tt.withLine {
@@ -831,7 +831,7 @@ func TestSystemStatesARepositorysLoginWithoutShowingIt(t *testing.T) {
 		Repositories: &Repositories{Listed: []softwarelist.Repository{{URI: "https://repo.example/debian/", Suite: "stable", Components: []string{"main"},
 			Login: softwarelist.LoginPassword, ConfiguredAt: []string{"/etc/apt/sources.list.d/private.list:1"}}}}}
 	var b strings.Builder
-	if err := WriteText(&b, host); err != nil {
+	if err := WriteViewText(&b, host.View()); err != nil {
 		t.Fatal(err)
 	}
 	want := "Package repository: https://repo.example/debian/ stable main; its address holds a password, not shown, configured at /etc/apt/sources.list.d/private.list:1\n"
@@ -996,7 +996,7 @@ func TestSystemStatesItsKernelsBuild(t *testing.T) {
 	host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "7.0.0-44-generic", Hostname: "host", Architecture: "amd64",
 		Container: &Container{Runtime: ContainerDocker}, KernelBuild: build}
 	var b strings.Builder
-	if err := WriteText(&b, host); err != nil {
+	if err := WriteViewText(&b, host.View()); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(b.String(), "Container: Docker, which runs its host's kernel\nKernel build: Ubuntu 7.0.0-44.44, flavour generic, built on Linux 7.0.14\n") {
@@ -1031,7 +1031,7 @@ func TestSystemStatesItsKernelsBuild(t *testing.T) {
 	}
 	host.KernelBuild = nil
 	b.Reset()
-	if err := WriteText(&b, host); err != nil {
+	if err := WriteViewText(&b, host.View()); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err = json.Marshal(host.View())
@@ -1060,7 +1060,7 @@ func TestSystemStatesItsContainer(t *testing.T) {
 	host := &OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15", KernelVersion: "6.18.58.1-microsoft-standard-WSL2", Hostname: "host", Architecture: "amd64",
 		Container: &Container{Runtime: ContainerDocker}, WSL: &WSL{Kernel: WSLKernelMicrosoft, Upstream: "6.18.58", Release: "6.18.58.1"}}
 	var b strings.Builder
-	if err := WriteText(&b, host); err != nil {
+	if err := WriteViewText(&b, host.View()); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(b.String(), "Container: Docker, which runs its host's kernel\nWSL: version 2") {
@@ -1079,7 +1079,7 @@ func TestSystemStatesItsContainer(t *testing.T) {
 	}
 	host.Container = nil
 	b.Reset()
-	if err := WriteText(&b, host); err != nil {
+	if err := WriteViewText(&b, host.View()); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err = json.Marshal(host.View())
@@ -1108,7 +1108,7 @@ func TestSystemStatesItsWSL(t *testing.T) {
 		host := &OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.18.58.1-microsoft-standard-WSL2", Hostname: "host", Architecture: "amd64", WSL: tt.wsl,
 			Repositories: &Repositories{}}
 		var b strings.Builder
-		if err := WriteText(&b, host); err != nil {
+		if err := WriteViewText(&b, host.View()); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(b.String(), tt.line) {
@@ -1125,7 +1125,7 @@ func TestSystemStatesItsWSL(t *testing.T) {
 	}
 	host := &OSInfo{OS: "linux", Platform: "ubuntu", PlatformVersion: "22.04", KernelVersion: "6.8.0-45-generic", Hostname: "host", Architecture: "amd64"}
 	var b strings.Builder
-	if err := WriteText(&b, host); err != nil {
+	if err := WriteViewText(&b, host.View()); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err := json.Marshal(host.View())

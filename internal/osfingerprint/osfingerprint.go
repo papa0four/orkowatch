@@ -592,14 +592,6 @@ func productEnd(file io.Reader) string {
 	return end
 }
 
-// WriteText writes o's fields to w as WriteViewText renders its projection.
-func WriteText(w io.Writer, o *OSInfo) error {
-	if o == nil {
-		return fmt.Errorf("osfingerprint: cannot render nil OSInfo")
-	}
-	return WriteViewText(w, o.View())
-}
-
 // WriteViewText writes v's fields to w as labeled lines in fixed order. The
 // Platform and Kernel lines are omitted when the view omits them, which
 // View does where they duplicate OS and the platform version; see
