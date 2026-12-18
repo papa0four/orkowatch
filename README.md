@@ -571,28 +571,34 @@ owatch all --skip-checks firewall,users,permissions
 ## Datasets Not Held
 
 Before `owatch osinfo`, `owatch software`, `owatch audit`, and `owatch all` collect
-anything, they check the datasets they would read: the dataset of the host's system,
-and then the KEV catalog, the EPSS scores, Red Hat's statements of mitigations on a host
-they are shown on, and the CVE list, for the osinfo module on a system whose
-kernel, build, or release is matched and for the software module on a
-distribution it matches, and the KEV catalog for the audit. `owatch software` on
-Windows and macOS reads none and asks nothing. Each is judged from
-its manifest and the size of its data, without reading the data, so no dataset
-is read twice. On a terminal, a run names each dataset that applies to the host
-and is not held, or is held and cannot be used, with what the run would lack
-without it, and asks `Continue without them? [y/N]`, before the question about a
-scan of the whole filesystem when that is asked. Answer `y` to run without them.
-Anything else ends the command with an error, before any module runs, that says
-what to run: `owatch data refresh` as an ordinary account; in an elevated run,
-`owatch data refresh` as the account behind it and then `owatch data status`
-elevated, which installs what it fetched; and for a host with no network,
-`owatch data refresh --to <directory> --for "<target>"` on a host with one and
-`owatch data import <directory>` here. No flag answers it; `--yes` on
-`owatch audit` and `owatch all` answers only the question about a scan of the
-whole filesystem. With no terminal there is no question: the run writes one
-line to standard error naming what it goes without, and goes on, and its report
-says what was not read, as it always has. Data whose content is damaged is
-found only when the run reads it, and the report says so.
+anything, they check the datasets they would read that apply to the host. `owatch
+osinfo` reads `lifecycle` and `lifecycle-vendor` for the support of the host's
+release, and the datasets that judge its system where any judges it. `owatch
+software` reads the datasets that judge its packages or applications, and those that
+judge the packages inside its snaps. Wherever either reads a dataset that judges, it
+also reads the KEV catalog, the EPSS scores, Red Hat's statements of mitigations on a
+host they are shown on, and the CVE list. `owatch audit` reads the KEV catalog and all
+that `owatch osinfo` and `owatch software` read, and `ubuntu-contents` where the host's
+snaps list packages of an Ubuntu release. `owatch all` reads what each module it runs
+reads, and `ubuntu-contents` only when it runs both the audit and the software module.
+`owatch listeners` reads none and asks nothing. Each dataset is judged from its
+manifest and the size of its data, without reading the data. With its input and
+output on a terminal, a run names each that is not held, or is held and cannot be
+used, with what the run would lack without it, and asks `Continue without them?
+[y/N]` before any other question. Answer `y` to run without them. Anything else ends
+the command with an error, before any module runs, that says what to run: `owatch
+data refresh` as an ordinary account; in an elevated run, `owatch data refresh` as the
+account whose store it names, not elevated, then `owatch data status` elevated, which
+installs what it fetched; in an elevated run with no account behind it, `owatch data
+refresh --to <directory>` as an ordinary account and `owatch data import <directory>`
+here; and for a host with no network, `owatch data refresh --to <directory> --for
+"<target>"` on a host with one, the target being this host's Target line, and `owatch
+data import <directory>` here. No flag answers it; `--yes` on `owatch audit` and
+`owatch all` answers only the question about a scan of the whole filesystem. A host
+that cannot be identified is checked only for the datasets that apply to every host.
+With no terminal there is no question: the run writes one line to standard error
+naming what it goes without, goes on, and its report says what was not read. Data
+whose content is damaged is found only when the run reads it, and the report says so.
 
 ## Progress Display
 
