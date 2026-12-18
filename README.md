@@ -138,7 +138,7 @@ With no check flags given, all checks run by default.
 | `-y, --yes` | Do not ask before a permissions check that scans the entire filesystem; a run whose datasets are not held still asks | false |
 | `--plain` | Print the report to the terminal instead of opening the results browser; the format is text unless `-o` names another | false |
 
-## `osinfo`, `software` and `listeners` Flags
+## `osinfo`, `software`, and `listeners`
 
 `owatch osinfo`, `owatch software` and `owatch listeners` each run one module and
 deliver it as `all` does: the results browser on a terminal, with the System,
@@ -501,7 +501,7 @@ report holds no such section: it lists the vulnerabilities in what each conditio
 `owatch listeners` reads every socket the host reports, in every state, from the
 host's own tables, and connects to nothing. On Linux it lists TCP, UDP, raw,
 unix-domain and packet sockets; on Windows, TCP and UDP, and it says the others are
-not read there. Naming the process that holds another user's socket needs privilege:
+not read there. On macOS and the BSDs it reads none, and says so. Naming the process that holds another user's socket needs privilege:
 a run without it states, for each socket it could not attribute, that the owner was
 not determined or that reading it was not permitted, with the advice to rerun with
 sudo or from an administrator terminal. A saved report records the remote end of
@@ -510,7 +510,7 @@ every connection, and so who the host was talking to.
 | Flag | Description | Default |
 |---|---|---|
 | `-o, --output` | Format of the full report, wherever it goes (`--plain`, `--report-file`, or `t` in the browser): text, json, yaml. Unspecified, a report file is JSON and anything else is text | text |
-| `--report-file` | Save report to directory; filename is generated automatically | — |
+| `--report-file` | Save report to directory; filename is generated automatically | none |
 | `--allow-elevated-write` | Permit an elevated write outside the allowlisted directories or into a directory other users control | false |
 | `--plain` | Print the report to the terminal instead of opening the results browser; the format is text unless `-o` names another | false |
 
