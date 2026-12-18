@@ -335,22 +335,23 @@ const redHatOwn = "Red Hat:enterprise_linux:"
 // support streams of the release, products whose fixes only a subscription
 // gives: ELS of its major release, rhel_els:7, and EUS, EUS Long Life, AUS,
 // E4S, TUS, and Mission Critical of its minor release, rhel_eus:9.4::baseos,
-// as Red Hat's data named them on 2026-12-03. The ELS streams of the extras
-// repositories are not the release's.
+// as Red Hat's data named them on 2026-12-03, and from release 10 on EUS
+// named enterprise_linux_eus:10.2, as it named it on 2026-12-18. The ELS
+// streams of the extras repositories are not the release's, nor is RHEL for
+// NVIDIA, enterprise_linux_nvidia:10::el10, another product whose builds of
+// the same packages are its own, 10.el10nv.
 func redHat(version string) (release, error) {
 	major, minor, err := dataset.MajorMinorOf("Red Hat Enterprise Linux", version)
 	if err != nil {
 		return release{}, err
 	}
 	streams := fmt.Sprintf("%s%d::", redHatOwn, major)
-	extended := regexp.MustCompile(fmt.Sprintf(`^Red Hat:(rhel_els:%d|rhel_(eus|eus_long_life|aus|e4s|tus|mission_critical):%d\.%d)(::[a-z0-9_]+)?$`,
-		major, major, minor))
+	extended := regexp.MustCompile(fmt.Sprintf(
+		`^Red Hat:(rhel_els:%d|rhel_(eus|eus_long_life|aus|e4s|tus|mission_critical):%d\.%d|enterprise_linux_eus:%d\.%d)(::[a-z0-9_]+)?$`,
+		major, major, minor, major, minor))
 	name, minors := strings.TrimSuffix(streams, "::"), -1
-	switch {
-	case major >= firstOwnReleaseNamed && minor > 0:
+	if major >= firstOwnReleaseNamed {
 		name, minors = fmt.Sprintf("%s%d.0-%d.%d", redHatOwn, major, major, minor), minor
-	case major >= firstOwnReleaseNamed:
-		name, minors = fmt.Sprintf("%s%d.0", redHatOwn, major), minor
 	}
 	return release{name: name, products: redHatTerms, streamed: redHatStreamed, accepts: func(eco string) bool {
 		n, own := redHatMinor(eco, major)

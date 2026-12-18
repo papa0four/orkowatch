@@ -323,10 +323,13 @@ func TestRelease(t *testing.T) {
 			[]string{"Red Hat:enterprise_linux:10.4", "Red Hat:enterprise_linux:10.30", "Red Hat:enterprise_linux:10.03", "Red Hat:enterprise_linux:10.+3",
 				"Red Hat:enterprise_linux:10.-1", "Red Hat:enterprise_linux:10.", "Red Hat:enterprise_linux:1.3", "Red Hat:enterprise_linux:100.3"}},
 		{redHat, "10.2", "Red Hat:enterprise_linux:10.0-10.2",
-			[]string{"Red Hat:enterprise_linux:10.0", "Red Hat:enterprise_linux:10.1", "Red Hat:enterprise_linux:10.2"},
-			[]string{"Red Hat:enterprise_linux:10.3"}},
-		{redHat, "10.0", "Red Hat:enterprise_linux:10.0",
-			[]string{"Red Hat:enterprise_linux:10.0"}, []string{"Red Hat:enterprise_linux:10.1"}},
+			[]string{"Red Hat:enterprise_linux:10.0", "Red Hat:enterprise_linux:10.1", "Red Hat:enterprise_linux:10.2",
+				"Red Hat:enterprise_linux_eus:10.2", "Red Hat:enterprise_linux_eus:10.2::baseos", "Red Hat:rhel_els:10"},
+			[]string{"Red Hat:enterprise_linux:10.3", "Red Hat:enterprise_linux_eus:10.0", "Red Hat:enterprise_linux_eus:10.20",
+				"Red Hat:enterprise_linux_eus:10.2::baseos::x", "Red Hat:enterprise_linux_nvidia:10::el10", "Red Hat:enterprise_linux_eus:9.2"}},
+		{redHat, "10.0", "Red Hat:enterprise_linux:10.0-10.0",
+			[]string{"Red Hat:enterprise_linux:10.0", "Red Hat:enterprise_linux_eus:10.0"},
+			[]string{"Red Hat:enterprise_linux:10.1", "Red Hat:enterprise_linux_eus:10.2"}},
 		{centOSStream, "9", "Red Hat:enterprise_linux:9 for CentOS Stream",
 			[]string{"Red Hat:enterprise_linux:9::appstream", "Red Hat:enterprise_linux:9::baseos", "Red Hat:enterprise_linux:9::crb"},
 			[]string{"Red Hat:rhel_eus:9.4::appstream", "Red Hat:rhel_els:9", "Red Hat:enterprise_linux:8::appstream", "Red Hat:enterprise_linux:90::baseos",
@@ -392,6 +395,19 @@ func TestRelease(t *testing.T) {
 	} {
 		if _, err := try(); err == nil || !strings.Contains(err.Error(), "names no release") {
 			t.Errorf("%s: gave %v, want it refused", name, err)
+		}
+	}
+}
+
+// Red Hat's own streams carry their fixes, and an extended support stream's
+// need a subscription, whichever way Red Hat names it.
+func TestRedHatTerms(t *testing.T) {
+	for eco, want := range map[string]vulnrecord.Terms{
+		"Red Hat:enterprise_linux:10.2": vulnrecord.Carried, "Red Hat:enterprise_linux:9::baseos": vulnrecord.Carried,
+		"Red Hat:enterprise_linux_eus:10.2": vulnrecord.Subscription, "Red Hat:rhel_eus:9.4::baseos": vulnrecord.Subscription,
+	} {
+		if _, terms := redHatTerms(eco); terms != want {
+			t.Errorf("%s: terms %v, want %v", eco, terms, want)
 		}
 	}
 }
