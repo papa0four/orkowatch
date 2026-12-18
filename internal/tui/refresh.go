@@ -79,6 +79,8 @@ const (
 // refreshQuestion is what the browser asks once the plan is shown.
 const refreshQuestion = "Fetch these and match again? [y/N]"
 
+// Error is what to run instead, which the command prints once the browser
+// closes.
 func (l Leave) Error() string { return l.Text }
 
 // startRefresh plans a refresh in the background, so sizing the datasets over

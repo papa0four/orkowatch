@@ -109,8 +109,9 @@ const (
 	PlatformUnix    Platform = "unix"
 	PlatformUnknown Platform = "unknown"
 
-	// Linux families, as osfingerprint.LinuxFamily resolves a distribution
-	// to them, and the rules every Linux host is audited by.
+	// DistroDebian through DistroAlpine are the Linux families
+	// osfingerprint.LinuxFamily resolves a distribution to, and DistroGeneric
+	// the rules every Linux host is audited by.
 	DistroDebian  Distro = osfingerprint.FamilyDebian
 	DistroRHEL    Distro = osfingerprint.FamilyRHEL
 	DistroFedora  Distro = osfingerprint.FamilyFedora
@@ -119,7 +120,8 @@ const (
 	DistroAlpine  Distro = osfingerprint.FamilyAlpine
 	DistroGeneric Distro = "generic"
 
-	// Unix families, each the system Go builds for.
+	// DistroFreeBSD and the two after it, DistroOpenBSD and DistroNetBSD, are
+	// the Unix families, each the system Go builds for.
 	DistroFreeBSD Distro = osfingerprint.OSFreeBSD
 	DistroOpenBSD Distro = osfingerprint.OSOpenBSD
 	DistroNetBSD  Distro = osfingerprint.OSNetBSD
