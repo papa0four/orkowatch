@@ -218,10 +218,7 @@ func (r *releaseFiles) distribution() (platform, version string) {
 		return "alpine", firstLine(text)
 	}
 	if release := r.osRelease(); release["ID"] != "" {
-		if release["ID"] == "amzn" {
-			return "amazon", release["VERSION_ID"]
-		}
-		return release["ID"], release["VERSION_ID"]
+		return osReleasePlatform(release), release["VERSION_ID"]
 	}
 	if platform, ok := lsbOnlyPlatforms[lsb.id]; ok {
 		return platform, lsb.release
@@ -379,6 +376,18 @@ func redhatishVersion(text string) string {
 		return match[1]
 	}
 	return ""
+}
+
+// osReleasePlatform is the distribution an os-release names. A host of the
+// RHEL family is named by its NAME, read as its release line is, since NAME
+// begins with the same words and its ID is not always the platform name
+// (rhel, ol, amzn) nor tells CentOS Stream from CentOS Linux. Any other host,
+// or one stating no NAME, is named by its ID.
+func osReleasePlatform(release map[string]string) string {
+	if name := release["NAME"]; name != "" && LinuxFamily(release["ID"]) == FamilyRHEL {
+		return redhatishPlatform(name)
+	}
+	return release["ID"]
 }
 
 // redhatishPlatform is the distribution a Red Hat style release file names:
