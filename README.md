@@ -1,5 +1,4 @@
-# Orko Watch (owatch) [README SUBJECT TO CHANGE]
-## Updated as of August 29, 2026
+# Orko Watch (owatch)
 
 ![Orko Watch][logo]
 
@@ -13,67 +12,32 @@ enumeration and security auditing across Linux, Unix, macOS, and Windows.
 
 ## Current Status
 
-`owatch` is currently pre-MVP. Every command below runs and produces real
-results, but the following gaps exist today and will close as development
-continues. This section will be trimmed as each item is resolved; if something
-below isn't true anymore, treat the code's actual behavior as authoritative
-and open an issue against this doc.
+`owatch` is pre-MVP. Every command below runs and produces real results.
 
-- **Windows audit findings may be incomplete or inaccurate.** Permissions
-  checking doesn't yet default to `C:\` with full recursive traversal, the
-  users check has known false negatives on Microsoft accounts, some scans
-  return zero findings when findings are expected, and some failures fail
-  silently instead of surfacing an error. Identity resolution is local-only:
-  user enumeration reads the local SAM, so accounts supplied by Active
-  Directory are never seen; ACL checks match the English literal `Everyone`
-  and find nothing on a localized Windows; and files owned by a SID that no
-  longer resolves go undetected. Tracked as a single fix (#111). Linux/Unix
-  audit checks are not affected.
-- **CVE matching covers the packages of the Linux distributions below and of FreeBSD, those distributions' kernels, FreeBSD's base system and kernel, and the Windows build.**
-  `owatch software` and `owatch all` match installed packages on AlmaLinux,
-  Alpine, CentOS Stream, Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle
-  Linux, Red Hat Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server,
-  and Ubuntu against the dataset held for the host, OSV's for a distribution,
-  Red Hat's in OSV on CentOS Stream, the release's updateinfo on Fedora, Oracle's advisories on Oracle Linux, and
-  VuXML on FreeBSD. `owatch osinfo` and
-  `owatch all` match the system: on those Linux distributions every kernel an
-  installed package holds, the running one and those installed beside it, on
-  FreeBSD the userland, the running kernel, and the installed kernel where it
-  differs, at the release and patch level `freebsd-version` gives each, against
-  VuXML's `FreeBSD` and `FreeBSD-kernel` entries as pkg's base audit reads them,
-  and on Windows the build against Microsoft's Security Update Guide, or its
-  monthly CVRF documents when the guide's address is gone, and on macOS the
-  release against Apple's security releases of it. Both are
-  shown in the results browser's Vulnerabilities tab. Under WSL 2, Microsoft's
-  kernel, which no package installs, is matched by the upstream version it is
-  built on against the Linux kernel's own CVE records, each fix stated as fixed
-  upstream, and the WSL package and Microsoft's own release of that kernel are
-  matched against the rows of Microsoft's Security Update Guide that name the
-  Windows Subsystem for Linux. A running kernel no installed package holds, as a container's, a
-  custom kernel under WSL, WSL 1, which runs no Linux kernel, a FreeBSD version
-  that names no release and patch level, as `-STABLE`, and a jail's kernel are
-  stated as not judged. Applications installed on Windows and macOS are matched against the
-  National Vulnerability Database's CVEs of applications. The packages of an Ubuntu
-  release inside a snap are matched on any Linux host, against Ubuntu's records of
-  that release. Windows states no hotpatch
-  enrollment a program running unelevated can read, so a hotpatched host can
-  be shown missing a CVE its hotpatch fixed. A finding names no CVE of its own;
-  it gives how many vulnerabilities in CISA's Known Exploited Vulnerabilities
-  catalog are of its weakness class.
-- **macOS and BSD are implemented but not yet fully verified.** The Unix
-  checkers carry macOS, FreeBSD, and OpenBSD code paths, and the registry
-  ships finding definitions for each, but no result has been confirmed against
-  real hardware on those platforms. Dedicated runners are tracked in #97 through
-  #100; treat output there as unproven rather than trusted.
-- **Filename and report structure may still change.** The naming convention
-  and JSON/YAML report shape are considered stable for the fields that exist
-  today, but fields will be added as features land.
-- **No log capture or history modules yet.** OS fingerprinting, software
-  inventory, the host's sockets (Linux and Windows), and the four audit
-  checks (SSH, firewall, users, permissions) exist today.
-- **No automated test suite yet.** Every package reports no test files;
-  verification is manual against a Linux and a Windows host. Test
-  infrastructure design is tracked in #94 through #98.
+- **Where it is run.** Every change runs the test suite on Windows 11, 64-bit
+  and 32-bit, on Ubuntu 26.04.1, and on Ubuntu 22.04 under WSL 2, and its
+  output is compared case by case with the version before it on those three
+  and on FreeBSD 15.1. Matching is checked live in the official images of the
+  distributions it covers. macOS, OpenBSD, and NetBSD builds are compiled and
+  linted for every change and have not been run on a host, so their output is
+  unproven.
+- **What is matched.** Installed packages on AlmaLinux, Alpine, CentOS Stream,
+  Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle Linux, Red Hat
+  Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu; the
+  kernels of those distributions, FreeBSD's base system, the Windows build, and
+  the macOS release; applications on Windows and macOS; and the packages inside
+  Ubuntu snaps on any Linux host. Each source is in Vulnerability Datasets
+  below. Arch Linux packages are inventoried and matched against no dataset.
+- **Known limits.**
+  - The Windows users check reads the local account database, so accounts a
+    domain supplies are not judged.
+  - Windows states no hotpatch enrollment a program can read, and a hotpatch is
+    not compared by build, so a hotpatched host can be shown missing a CVE its
+    hotpatch fixed.
+  - A running kernel no installed package holds, as a container's whose host
+    kernel is not Ubuntu's, a custom kernel under WSL, and WSL 1, which runs no
+    Linux kernel, is stated as not judged, as are a FreeBSD version that names
+    no release and patch level, such as `-STABLE`, and a jail's kernel.
 
 ---
 
