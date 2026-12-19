@@ -23,6 +23,7 @@ import (
 	v4 "github.com/papa0four/orkowatch/internal/cvss/v4"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/selection"
 )
 
 type (
@@ -405,12 +406,30 @@ func mustLoad(name string, data []byte) map[FindingKey]FindingDefinition {
 	out := make(map[FindingKey]FindingDefinition, len(raw))
 	for k, v := range raw {
 		def, err := v.validated()
+		if err == nil {
+			err = FindingKey(k).validate()
+		}
 		if err != nil {
 			panic("registry: " + name + ": finding \"" + k + "\": " + err.Error())
 		}
 		out[FindingKey(k)] = def
 	}
 	return out
+}
+
+// validate confirms k is <check>.<id> for an audit check. A check runs only
+// where a definition's key begins with its name, and a condition is reported
+// under the check its key names, so a key of any other shape is a definition
+// no run can report.
+func (k FindingKey) validate() error {
+	check, id, ok := strings.Cut(string(k), ".")
+	if !ok || id == "" {
+		return errors.New("the key is not <check>.<id>")
+	}
+	if !selection.IsCheck(check) {
+		return fmt.Errorf("the key names the check %q, which is not one of %s", check, selection.ValidNamesFor(selection.CategoryCheck))
+	}
+	return nil
 }
 
 // validated returns d with its defaults applied, or the reason it cannot be

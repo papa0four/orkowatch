@@ -128,6 +128,18 @@ const (
 	NameSoftware  = "software"
 )
 
+// The canonical names of the audit checks, as --skip-checks and the check
+// rows of a report spell them and as a finding key begins. They are declared
+// here for the reason the module names are: the audit names the checks it
+// runs by these, and the finding registry refuses a definition whose key
+// begins with none of them.
+const (
+	NameFirewall    = "firewall"
+	NamePermissions = "permissions"
+	NameSSH         = "ssh"
+	NameUsers       = "users"
+)
+
 var (
 	// registry is the canonical ordered list of all check and module
 	// entries. Iteration order determines the
@@ -157,10 +169,10 @@ var (
 		// Audit checks -- alphabetical by code within category.
 		// flag is the CLI flag name the analyst passes (e.g. --fwall, --fperms).
 		// name is the canonical registry identifier used in --skip-checks resolution.
-		{bit: CheckFirewall, code: 'f', name: "firewall", flag: "fwall", category: CategoryCheck},
-		{bit: CheckPerms, code: 'p', name: "permissions", flag: "fperms", category: CategoryCheck},
-		{bit: CheckSSH, code: 's', name: "ssh", flag: "ssh", category: CategoryCheck},
-		{bit: CheckUsers, code: 'u', name: "users", flag: "users", category: CategoryCheck},
+		{bit: CheckFirewall, code: 'f', name: NameFirewall, flag: "fwall", category: CategoryCheck},
+		{bit: CheckPerms, code: 'p', name: NamePermissions, flag: "fperms", category: CategoryCheck},
+		{bit: CheckSSH, code: 's', name: NameSSH, flag: "ssh", category: CategoryCheck},
+		{bit: CheckUsers, code: 'u', name: NameUsers, flag: "users", category: CategoryCheck},
 	}
 
 	// checksByName is a derived lookup map built from the registry.
@@ -225,6 +237,18 @@ func EnabledChecks(mask CheckMask) []string {
 		}
 	}
 	return checks
+}
+
+// IsCheck reports whether name is the canonical name of an audit check. A
+// flag name that differs from its check's name is not one: a finding key is
+// written with the canonical name alone.
+func IsCheck(name string) bool {
+	for _, e := range registry {
+		if e.category == CategoryCheck && e.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // MaskFromNames resolves a slice of entry names into a single CheckMask by

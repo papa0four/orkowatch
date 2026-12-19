@@ -20,6 +20,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/security/checker"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
+	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/sockets"
 )
 
@@ -185,7 +186,7 @@ func NewSecurityAuditor(opts Options) *SecurityAuditor {
 	auditor.firewallChecker = checker.NewFirewallChecker(osCtx, listeners.get)
 	auditor.userChecker = checker.NewUserChecker(osCtx)
 	auditor.permissionChecker = checker.NewPermissionChecker(osCtx, opts.FilePermsPath, func(scanned int) {
-		auditor.observer.CheckProgress(permissionsCheck, scanned)
+		auditor.observer.CheckProgress(selection.NamePermissions, scanned)
 	})
 
 	return auditor
@@ -215,10 +216,6 @@ func (noObserver) CheckStarted(string) {}
 func (noObserver) CheckProgress(string, int) {}
 
 func (noObserver) CheckFinished(string, finding.AuditResult) {}
-
-// permissionsCheck is the canonical name of the permissions check, which is
-// the one check that reports progress of its own.
-const permissionsCheck = "permissions"
 
 // maxConcurrentChecks returns the bound on simultaneously executing checks.
 // The bound scales with the host rather than the check set, so adding checks
@@ -323,25 +320,25 @@ func (r *Result) MarkExploited(counts ClassCounts, use dataset.Use) {
 func (sa *SecurityAuditor) checkRunners() []checkRunner {
 	return []checkRunner{
 		{
-			name:        "firewall",
+			name:        selection.NameFirewall,
 			display:     sa.firewallChecker.Name(),
 			description: sa.firewallChecker.Description(),
 			run:         sa.firewallChecker.Check,
 		},
 		{
-			name:        permissionsCheck,
+			name:        selection.NamePermissions,
 			display:     sa.permissionChecker.Name(),
 			description: sa.permissionChecker.Description(),
 			run:         sa.permissionChecker.Check,
 		},
 		{
-			name:        "ssh",
+			name:        selection.NameSSH,
 			display:     sa.sshChecker.Name(),
 			description: sa.sshChecker.Description(),
 			run:         sa.sshChecker.Check,
 		},
 		{
-			name:        "users",
+			name:        selection.NameUsers,
 			display:     sa.userChecker.Name(),
 			description: sa.userChecker.Description(),
 			run:         sa.userChecker.Check,
