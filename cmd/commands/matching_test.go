@@ -236,7 +236,7 @@ func (r *reported) Finish(id string, o tui.Outcome) {
 // collects something to match, and as not applicable when neither was read.
 func TestAllShowsTheMatch(t *testing.T) {
 	_, data, _ := debianMatching(t)
-	excluded := &allCmd{skipModules: []string{selection.NameOS, selection.NameSoftware}}
+	excluded := &allCmd{skipped: selection.ModuleOS | selection.ModuleSoftware}
 	shown := &reported{}
 	excluded.match(context.Background(), data, &ScanResult{}, shown)
 	if len(shown.calls) != 0 {
@@ -245,14 +245,14 @@ func TestAllShowsTheMatch(t *testing.T) {
 	if tasks := excluded.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == matching.Name && task.Skipped }) {
 		t.Errorf("with both excluded the tasks are %+v", tasks)
 	}
-	for _, one := range []string{selection.NameOS, selection.NameSoftware} {
-		c := &allCmd{skipModules: []string{one}}
+	for _, one := range []selection.CheckMask{selection.ModuleOS, selection.ModuleSoftware} {
+		c := &allCmd{skipped: one}
 		if tasks := c.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == matching.Name && !task.Skipped }) {
-			t.Errorf("with %s alone excluded the tasks are %+v", one, tasks)
+			t.Errorf("with %b alone excluded the tasks are %+v", one, tasks)
 		}
 	}
 
-	c := &allCmd{skipModules: []string{selection.NameOS}}
+	c := &allCmd{skipped: selection.ModuleOS}
 	result := &ScanResult{Modules: []moduleRun{skippedModule(selection.NameOS), erroredModule(selection.NameSoftware, errors.New("no package manager"))}}
 	c.match(context.Background(), data, result, shown)
 	if want := []string{"start vulnerabilities", "finish vulnerabilities " + string(finding.ResultNotApplicable)}; !slices.Equal(shown.calls, want) || result.Vulns != nil {
@@ -262,7 +262,7 @@ func TestAllShowsTheMatch(t *testing.T) {
 	// With the software module excluded, the system the run fingerprinted is
 	// still matched.
 	shown = &reported{}
-	c = &allCmd{skipModules: []string{selection.NameSoftware}}
+	c = &allCmd{skipped: selection.ModuleSoftware}
 	result = &ScanResult{Modules: []moduleRun{inventoryModule(selection.NameOS), skippedModule(selection.NameSoftware)}, OSInfo: &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}}
 	c.match(context.Background(), data, result, shown)
 	if want := []string{"start vulnerabilities", "finish vulnerabilities " + string(finding.ResultInformational)}; !slices.Equal(shown.calls, want) || result.Vulns == nil {
