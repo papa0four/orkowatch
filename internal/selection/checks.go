@@ -9,6 +9,7 @@ package selection
 
 import (
 	"fmt"
+	"math/bits"
 	"strings"
 )
 
@@ -107,6 +108,13 @@ const (
 	categoryCount
 )
 
+// The bit at which each range of a CheckMask ends: the modules lie below
+// firstCheckBit, the checks from it to below firstUnassignedBit.
+const (
+	firstCheckBit      = 24
+	firstUnassignedBit = 48
+)
+
 // The canonical names of the modules that run, as --skip-modules and the
 // module rows of a report spell them. They are declared here because the
 // registry binds each to its bit, and the commands that run a module and the
@@ -159,7 +167,7 @@ var (
 	// registry entry for O(1) resolution by either form. Entries where name and
 	// flag are identical occupy one slot. Callers must use MaskFromNames rather
 	// than referencing this map directly.
-	checksByName = buildChecksByName()
+	checksByName = mustIndexRegistry(registry)
 )
 
 // SkipHint returns the flag invocation that excludes names from a future run,
@@ -285,66 +293,66 @@ func (c CheckCategory) skipFlag() string {
 	}
 }
 
-// validateRegistry panics during package initialization if any registry entry
-// within a category has a duplicate code or duplicate name, if any entry's
-// code sorts out of ascending order relative to the prior entry in the same
-// category, or if any bit is duplicated across the entire registry. This
-// surfaces misconfiguration immediately on startup rather than producing
-// silently wrong output. Ordering validation only constrains the registry
-// slice's declared order; it has no bearing on bit values, which are assigned
-// by availability and are never reordered once permanently bound to a code.
-func validateRegistry() {
-	codes := make(map[CheckCategory]map[byte]bool)
-	names := make(map[CheckCategory]map[string]bool)
-	bits := make(map[CheckMask]bool)
-	lastCode := make(map[CheckCategory]byte)
-	seenCategory := make(map[CheckCategory]bool)
-
-	for _, e := range registry {
-		if bits[e.bit] {
-			panic(fmt.Sprintf("selection: registry duplicates bit 0x%x (name: %s)", e.bit, e.name))
-		}
-		bits[e.bit] = true
-
-		if codes[e.category] == nil {
-			codes[e.category] = make(map[byte]bool)
-		}
-		if codes[e.category][e.code] {
-			panic(fmt.Sprintf("selection: registry duplicate code '%c' in category %d (name: %s)", e.code, e.category, e.name))
-		}
-		codes[e.category][e.code] = true
-
-		if seenCategory[e.category] && e.code < lastCode[e.category] {
-			panic(fmt.Sprintf(
-				"selection: registry entry '%c' (name: %s) is out of alphabetical order in category %d; "+
-					"expected code >= '%c'. Insert new entries in alphabetical position by code -- "+
-					"do not renumber bits to match",
-				e.code, e.name, e.category, lastCode[e.category]))
-		}
-		lastCode[e.category] = e.code
-		seenCategory[e.category] = true
-
-		if names[e.category] == nil {
-			names[e.category] = make(map[string]bool)
-		}
-		if names[e.category][e.name] {
-			panic(fmt.Sprintf("selection: registry duplicate name %q in category %d", e.name, e.category))
-		}
-		names[e.category][e.name] = true
+// bits returns the range of a CheckMask the category's entries lie in, or
+// none for a value that is no category.
+func (c CheckCategory) bits() CheckMask {
+	switch c {
+	case CategoryModule:
+		return 1<<firstCheckBit - 1
+	case CategoryCheck:
+		return 1<<firstUnassignedBit - 1<<firstCheckBit
+	default:
+		return 0
 	}
 }
 
-// buildChecksByName validates the registry and returns the name and flag
-// lookup map. It panics on a malformed registry, halting the program at
-// startup rather than resolving names against a registry known to be wrong.
-func buildChecksByName() map[string]registryEntry {
-	validateRegistry()
-
+// indexRegistry returns the lookup of entries by name and by flag name, or
+// an error naming the first entry the lookup or a filename could not hold:
+// a bit that is not one bit of its category's range or is another entry's, a
+// code that does not sort after the one above it in its category, and a name
+// or flag name that is empty, that MaskFromNames would not read as written,
+// or that names another entry. Codes ascend so that Codes gives one string
+// for a mask; the order is the slice's and says nothing of the bits, which
+// are never moved to match.
+func indexRegistry(entries []registryEntry) (map[string]registryEntry, error) {
 	const maxKeysPerEntry = 2
-	byName := make(map[string]registryEntry, len(registry)*maxKeysPerEntry)
-	for _, e := range registry {
-		byName[e.name] = e
-		byName[e.flag] = e
+	byName := make(map[string]registryEntry, len(entries)*maxKeysPerEntry)
+	lastCode := make(map[CheckCategory]byte)
+	var used CheckMask
+
+	for _, e := range entries {
+		switch {
+		case bits.OnesCount64(uint64(e.bit)) != 1 || e.bit&e.category.bits() == 0:
+			return nil, fmt.Errorf("entry %q: bit %#x is not one bit of the %s range", e.name, uint64(e.bit), e.category)
+		case used&e.bit != 0:
+			return nil, fmt.Errorf("entry %q: bit %#x is another entry's", e.name, uint64(e.bit))
+		case e.code <= lastCode[e.category]:
+			return nil, fmt.Errorf("entry %q: code %q does not sort after %q, the code of the %s above it; an entry goes where its code sorts and keeps its bit",
+				e.name, e.code, lastCode[e.category], e.category)
+		}
+		used |= e.bit
+		lastCode[e.category] = e.code
+
+		for _, key := range []string{e.name, e.flag} {
+			if key == "" || key != strings.ToLower(strings.TrimSpace(key)) {
+				return nil, fmt.Errorf("entry %q: name %q is empty or is not lowercase without spaces around it, as a name is read", e.name, key)
+			}
+			if held, ok := byName[key]; ok && held.bit != e.bit {
+				return nil, fmt.Errorf("entry %q: name %q is also entry %q's", e.name, key, held.name)
+			}
+			byName[key] = e
+		}
+	}
+	return byName, nil
+}
+
+// mustIndexRegistry is indexRegistry for the registry the package declares.
+// It panics on one that is wrong, which stops the program as it starts
+// rather than resolving names against it.
+func mustIndexRegistry(entries []registryEntry) map[string]registryEntry {
+	byName, err := indexRegistry(entries)
+	if err != nil {
+		panic("selection: registry " + err.Error())
 	}
 	return byName
 }
