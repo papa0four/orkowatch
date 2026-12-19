@@ -167,7 +167,7 @@ var (
 	registry, linuxRegistry, unixRegistry = loadRegistries()
 )
 
-// Lookup retrieves a FindingDefinition for the given OSContenxt and key.
+// Lookup retrieves a FindingDefinition for the given OSContext and key.
 func Lookup(ctx OSContext, key FindingKey) (FindingDefinition, bool) {
 	for _, defs := range definitionsFor(ctx) {
 		if def, ok := defs[key]; ok {
@@ -353,7 +353,7 @@ func (d FindingDefinition) ToTechniques() []finding.Technique {
 }
 
 // loadRegistries parses the embedded definition files into the platform and
-// family indexes. It panix on malformed YAML, halting startup rather than
+// family indexes. It panics on malformed YAML, halting startup rather than
 // leaving the checker to look up a finding that silently does not exist.
 func loadRegistries() (platformRegistry, familyRegistry, familyRegistry) {
 	platform := platformRegistry{
@@ -414,12 +414,23 @@ func mustLoad(name string, data []byte) map[FindingKey]FindingDefinition {
 }
 
 // validated returns d with its defaults applied, or the reason it cannot be
-// used. A definition that can report fail names a weakness in the bundled CWE
+// used. Every definition states its title, description, impact, and
+// resolution, which a finding is shown by. A definition that can report fail names a weakness in the bundled CWE
 // dataset, because that identifier is the key a weakness class's count of
 // known-exploited CVEs is looked up by, or says in no_weakness why none fits,
 // and carries ATT&CK techniques or says in no_technique why none applies; one
 // that cannot fail needs none of them.
 func (d FindingDefinition) validated() (FindingDefinition, error) {
+	for _, text := range []struct{ field, value string }{
+		{"title", d.Title},
+		{"description", d.Description},
+		{"impact", d.Impact},
+		{"resolution", d.Resolution},
+	} {
+		if strings.TrimSpace(text.value) == "" {
+			return d, fmt.Errorf("%s is empty", text.field)
+		}
+	}
 	if err := d.validateReferences(); err != nil {
 		return d, err
 	}
