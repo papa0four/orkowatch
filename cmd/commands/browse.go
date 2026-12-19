@@ -21,13 +21,9 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/dataset"
-	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/audit"
-	"github.com/papa0four/orkowatch/internal/sockets"
-	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/tui"
-	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
 
 // maxReportBytes is the largest report file browse reads. A whole-filesystem
@@ -44,20 +40,14 @@ type (
 		outputFormat string
 	}
 
-	// savedReport is a report file decoded as either shape owatch writes:
-	// the audit report, whose view sits at the top level, and the all
-	// report, which carries the audit under security beside its modules and
-	// system block.
+	// savedReport is a report file decoded as either shape owatch writes.
+	// all is the file read as the projection an all report is written from,
+	// so whatever that projection holds a saved report holds. audit is the
+	// file read as an audit report, whose view sits at the top level, and
+	// is read only from a file that names no modules.
 	savedReport struct {
-		audit.View `yaml:",inline"`
-
-		Modules  []moduleRun                `json:"modules" yaml:"modules"`
-		System   *osfingerprint.SystemView  `json:"system" yaml:"system"`
-		Software *softwarelist.SoftwareView `json:"software" yaml:"software"`
-		Vulns    *vulnmatch.View            `json:"vulnerabilities" yaml:"vulnerabilities"`
-		Sockets  *sockets.View              `json:"sockets" yaml:"sockets"`
-		Datasets *dataset.View              `json:"datasets" yaml:"datasets"`
-		Security *audit.View                `json:"security" yaml:"security"`
+		all   allResult
+		audit audit.View
 	}
 )
 
@@ -145,7 +135,7 @@ func (c *browseCmd) runE(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if saved.isAll() {
-		report.Refresh = savedRefreshFor(hostData(), matching.ForHost(), held.ForHost(), path, saved.all(), view)
+		report.Refresh = savedRefreshFor(hostData(), matching.ForHost(), held.ForHost(), path, saved.all, view)
 	}
 	return delivery.Browse(report)
 }
@@ -260,43 +250,39 @@ func decodeReport(path string, format, view delivery.Format, data []byte) (tui.R
 	return savedBrowserReport(path, view, saved)
 }
 
-// readSaved decodes a report file in the format given.
+// readSaved decodes a report file in the format given. Only an all report
+// names modules, so a file that names none is read as an audit report.
 func readSaved(path string, format delivery.Format, data []byte) (savedReport, error) {
 	var saved savedReport
-	var err error
-	switch format {
-	case delivery.FormatJSON:
-		err = json.Unmarshal(data, &saved)
-	case delivery.FormatYAML:
-		err = yaml.NewDecoder(bytes.NewReader(data)).Decode(&saved)
-	default:
-		return savedReport{}, losslessOrRefuse(format)
+	err := decodeSaved(format, data, &saved.all)
+	if err == nil && len(saved.all.Modules) == 0 {
+		err = decodeSaved(format, data, &saved.audit)
 	}
 	if err != nil {
+		if !format.Lossless() {
+			return savedReport{}, err
+		}
 		return savedReport{}, fmt.Errorf("%s is not an owatch report this version can read: %w", path, err)
 	}
 	return saved, nil
 }
 
+// decodeSaved decodes data, in the format given, into v.
+func decodeSaved(format delivery.Format, data []byte, v any) error {
+	switch format {
+	case delivery.FormatJSON:
+		return json.Unmarshal(data, v)
+	case delivery.FormatYAML:
+		return yaml.NewDecoder(bytes.NewReader(data)).Decode(v)
+	default:
+		return losslessOrRefuse(format)
+	}
+}
+
 // isAll reports whether saved is an all report, or one of a command that runs
 // one of all's modules, and one this version can read.
 func (saved savedReport) isAll() bool {
-	return len(saved.Modules) > 0 && readable(saved.Security)
-}
-
-// all is the all report saved holds, as a run projects one.
-func (saved savedReport) all() allResult {
-	return allResult{
-		Timestamp: saved.Timestamp,
-		Duration:  saved.Duration,
-		Modules:   saved.Modules,
-		System:    saved.System,
-		Software:  saved.Software,
-		Vulns:     saved.Vulns,
-		Sockets:   saved.Sockets,
-		Datasets:  saved.Datasets,
-		Security:  saved.Security,
-	}
+	return len(saved.all.Modules) > 0 && readable(saved.all.Security)
 }
 
 // allBrowserReport is what the browser shows of the saved all report all,
@@ -315,17 +301,17 @@ func savedBrowserReport(path string, view delivery.Format, saved savedReport) (t
 	title := "owatch browse  " + filepath.Base(path)
 	switch {
 	case saved.isAll():
-		report, err := allBrowserReport(title, view, saved.all())
+		report, err := allBrowserReport(title, view, saved.all)
 		if err != nil {
 			return tui.Report{}, fmt.Errorf("render %s: %w", path, err)
 		}
 		return report, nil
-	case len(saved.Modules) == 0 && len(saved.Results) > 0 && readable(&saved.View):
-		text, err := fullReport(saved.View, view, func(w io.Writer) error { return security.WriteAuditText(w, saved.View) })
+	case len(saved.all.Modules) == 0 && len(saved.audit.Results) > 0 && readable(&saved.audit):
+		text, err := fullReport(saved.audit, view, func(w io.Writer) error { return security.WriteAuditText(w, saved.audit) })
 		if err != nil {
 			return tui.Report{}, fmt.Errorf("render %s: %w", path, err)
 		}
-		return security.BrowserReport(security.AuditSource(title, saved.View, text)), nil
+		return security.BrowserReport(security.AuditSource(title, saved.audit, text)), nil
 	default:
 		return tui.Report{}, fmt.Errorf("%s is not an owatch audit or all report this version can read", path)
 	}
