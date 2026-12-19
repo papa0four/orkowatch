@@ -42,6 +42,11 @@ type (
 		skipModules []string
 		timeout     time.Duration
 
+		// skipped is the modules --skip-modules names, resolved once in
+		// resolveSkipModules, so a name is read one way to refuse it and to
+		// skip its module.
+		skipped selection.CheckMask
+
 		// audit owns the configuration flags the audit command defines; all
 		// attaches them rather than retyping them.
 		audit *security.AuditFlags
@@ -186,11 +191,11 @@ Results can be output in various formats and saved to a file.
 func (c *allCmd) buildAllMask() (selection.CheckMask, error) {
 	var mask selection.CheckMask
 	for _, module := range inventoryModules() {
-		if !c.isModuleSkipped(module.name) {
+		if !c.isModuleSkipped(module.mask) {
 			mask |= module.mask
 		}
 	}
-	if !c.isModuleSkipped(selection.NameAudit) {
+	if !c.isModuleSkipped(selection.ModuleAudit) {
 		checks := security.EveryCheck &^ c.audit.SkipMask()
 		if checks == 0 {
 			return 0, errors.New("all audit checks were skipped; use --skip-modules audit to skip the audit module")
@@ -254,11 +259,14 @@ func (v allResult) associated() allResult {
 	return v
 }
 
-// validateSkipModules rejects any --skip-modules value that is not recognized
-func (c *allCmd) validateSkipModules() error {
-	if _, err := selection.MaskFromNames(c.skipModules, selection.CategoryModule); err != nil {
+// resolveSkipModules resolves --skip-modules into the modules it names, and
+// refuses a name that is not a module's.
+func (c *allCmd) resolveSkipModules() error {
+	skipped, err := selection.MaskFromNames(c.skipModules, selection.CategoryModule)
+	if err != nil {
 		return err
 	}
+	c.skipped = skipped
 	return nil
 }
 
@@ -268,7 +276,7 @@ func (c *allCmd) validateAllFlags(cmd *cobra.Command) error {
 		return err
 	}
 
-	if err := c.validateSkipModules(); err != nil {
+	if err := c.resolveSkipModules(); err != nil {
 		return err
 	}
 
@@ -382,7 +390,7 @@ func systemReads(host *osfingerprint.OSInfo) []dataset.Dataset {
 // auditMask returns the checks the audit module will run, which is none of
 // them when the module itself is skipped.
 func (c *allCmd) auditMask(mask selection.CheckMask) selection.CheckMask {
-	if c.isModuleSkipped(selection.NameAudit) {
+	if c.isModuleSkipped(selection.ModuleAudit) {
 		return 0
 	}
 	return mask
@@ -396,13 +404,13 @@ func (c *allCmd) auditMask(mask selection.CheckMask) selection.CheckMask {
 func (c *allCmd) reads() held.Reads {
 	var parts []held.Reads
 	for _, module := range inventoryModules() {
-		if module.reads != nil && !c.isModuleSkipped(module.name) {
+		if module.reads != nil && !c.isModuleSkipped(module.mask) {
 			parts = append(parts, module.reads)
 		}
 	}
-	if !c.isModuleSkipped(selection.NameAudit) {
+	if !c.isModuleSkipped(selection.ModuleAudit) {
 		parts = append(parts, security.AuditReads)
-		if !c.isModuleSkipped(selection.NameSoftware) {
+		if !c.isModuleSkipped(selection.ModuleSoftware) {
 			parts = append(parts, matching.ForHost().FileReads)
 		}
 	}
@@ -424,7 +432,7 @@ func (c *allCmd) reads() held.Reads {
 func (c *allCmd) tasks(mask selection.CheckMask) []tui.Task {
 	var tasks []tui.Task
 	for _, module := range inventoryModules() {
-		tasks = append(tasks, tui.Task{ID: module.name, Label: module.label, Skipped: c.isModuleSkipped(module.name)})
+		tasks = append(tasks, tui.Task{ID: module.name, Label: module.label, Skipped: c.isModuleSkipped(module.mask)})
 	}
 	tasks = append(tasks, tui.Task{ID: matching.Name, Label: matching.Label, Skipped: c.nothingToMatch()})
 	return append(tasks, security.CheckTasks(c.auditMask(mask))...)
@@ -438,7 +446,7 @@ func (c *allCmd) tasks(mask selection.CheckMask) []tui.Task {
 func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.CheckMask, result *ScanResult, reporter tui.Reporter) {
 	defer func() { result.Operator = data.Operator() }()
 	for _, module := range inventoryModules() {
-		if c.isModuleSkipped(module.name) {
+		if c.isModuleSkipped(module.mask) {
 			result.Modules = append(result.Modules, skippedModule(module.name))
 			continue
 		}
@@ -448,7 +456,7 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 	}
 	c.match(ctx, data, result, reporter)
 
-	if c.isModuleSkipped(selection.NameAudit) {
+	if c.isModuleSkipped(selection.ModuleAudit) {
 		result.Modules = append(result.Modules, skippedModule(selection.NameAudit))
 		return
 	}
@@ -566,7 +574,7 @@ func withMatchRow(modules []moduleRun, v *vulnmatch.View) []moduleRun {
 // nothingToMatch reports whether the run skips both modules whose collection
 // a match judges, the OS fingerprint and the software inventory.
 func (c *allCmd) nothingToMatch() bool {
-	return c.isModuleSkipped(selection.NameOS) && c.isModuleSkipped(selection.NameSoftware)
+	return c.isModuleSkipped(selection.ModuleOS) && c.isModuleSkipped(selection.ModuleSoftware)
 }
 
 // match runs the match after the modules and tells the display how it ended.
@@ -904,15 +912,7 @@ func ranAlone(modules []moduleRun) (string, bool) {
 	return name, n == 1
 }
 
-func (c *allCmd) isModuleSkipped(module string) bool {
-	if len(c.skipModules) == 0 {
-		return false
-	}
-
-	for _, skip := range c.skipModules {
-		if strings.EqualFold(skip, module) {
-			return true
-		}
-	}
-	return false
+// isModuleSkipped reports whether --skip-modules names module.
+func (c *allCmd) isModuleSkipped(module selection.CheckMask) bool {
+	return c.skipped&module != 0
 }

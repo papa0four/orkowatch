@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/internal/selection"
 )
 
@@ -74,6 +75,42 @@ func TestAllRefusesWhenEveryModuleIsSkipped(t *testing.T) {
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "all modules have been skipped") {
 		t.Errorf("every module skipped: %v", err)
+	}
+}
+
+// A module is skipped however --skip-modules spells its name: with spaces
+// around it, as a list quoted with a space after each comma gives it, and in
+// any case. A name of a module all does not run is accepted and skips none
+// that it does.
+func TestSkipModulesSkipsEveryNameItAccepts(t *testing.T) {
+	c := &allCmd{skipModules: []string{selection.NameAudit, " " + selection.NameSoftware, " Listeners ", selection.NameDatasets}}
+	if err := c.resolveSkipModules(); err != nil {
+		t.Fatal(err)
+	}
+	for name, module := range map[string]selection.CheckMask{
+		selection.NameAudit:     selection.ModuleAudit,
+		selection.NameSoftware:  selection.ModuleSoftware,
+		selection.NameListeners: selection.ModuleListeners,
+	} {
+		if !c.isModuleSkipped(module) {
+			t.Errorf("%s was named and is not skipped", name)
+		}
+	}
+	if c.isModuleSkipped(selection.ModuleOS) {
+		t.Errorf("%s was not named and is skipped", selection.NameOS)
+	}
+	mask, err := c.buildAllMask()
+	if err != nil || mask != selection.ModuleOS {
+		t.Errorf("the run selects %b, %v, want the OS fingerprint alone", mask, err)
+	}
+	for _, task := range c.tasks(mask) {
+		if skipped := task.ID != selection.NameOS && task.ID != matching.Name; task.Skipped != skipped {
+			t.Errorf("task %s: skipped is %t, want %t", task.ID, task.Skipped, skipped)
+		}
+	}
+
+	if err := (&allCmd{skipModules: []string{"nosuchmodule"}}).resolveSkipModules(); err == nil {
+		t.Error("a name that is no module's was accepted")
 	}
 }
 

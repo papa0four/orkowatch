@@ -302,7 +302,7 @@ func validateRegistry() {
 
 	for _, e := range registry {
 		if bits[e.bit] {
-			panic(fmt.Sprintf("scan: registry duplicates bit 0x%x (name: %s)", e.bit, e.name))
+			panic(fmt.Sprintf("selection: registry duplicates bit 0x%x (name: %s)", e.bit, e.name))
 		}
 		bits[e.bit] = true
 
@@ -310,13 +310,13 @@ func validateRegistry() {
 			codes[e.category] = make(map[byte]bool)
 		}
 		if codes[e.category][e.code] {
-			panic(fmt.Sprintf("scan: registry duplicate code '%c' in category %d (name: %s)", e.code, e.category, e.name))
+			panic(fmt.Sprintf("selection: registry duplicate code '%c' in category %d (name: %s)", e.code, e.category, e.name))
 		}
 		codes[e.category][e.code] = true
 
 		if seenCategory[e.category] && e.code < lastCode[e.category] {
 			panic(fmt.Sprintf(
-				"scan: registry entry '%c' (name: %s) is out of alphabetical order in category %d; "+
+				"selection: registry entry '%c' (name: %s) is out of alphabetical order in category %d; "+
 					"expected code >= '%c'. Insert new entries in alphabetical position by code -- "+
 					"do not renumber bits to match",
 				e.code, e.name, e.category, lastCode[e.category]))
@@ -328,7 +328,7 @@ func validateRegistry() {
 			names[e.category] = make(map[string]bool)
 		}
 		if names[e.category][e.name] {
-			panic(fmt.Sprintf("scan: registry duplicate name %q in category %d", e.name, e.category))
+			panic(fmt.Sprintf("selection: registry duplicate name %q in category %d", e.name, e.category))
 		}
 		names[e.category][e.name] = true
 	}
