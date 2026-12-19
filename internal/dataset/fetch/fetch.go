@@ -1112,7 +1112,7 @@ func (c *Client) fetchOne(ctx context.Context, src Source, address string, left 
 
 	remaining := left.left.Load()
 	if resp.ContentLength > remaining {
-		return lasting("%s is %d bytes, more than the %d left of the %d the dataset's origin may serve", address, resp.ContentLength, remaining, left.limit)
+		return lasting("%s is %d bytes, more than the %d left of the %d bytes the dataset's origin may serve", address, resp.ContentLength, remaining, left.limit)
 	}
 	size := resp.ContentLength
 	if size < 0 {
