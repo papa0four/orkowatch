@@ -54,6 +54,11 @@ func platformInformation() (platform, family, version string, err error) {
 	return host.PlatformInformation()
 }
 
+// kernelVersion is the kernel's version as gopsutil reads it.
+func kernelVersion() (string, error) {
+	return host.KernelVersion()
+}
+
 // platformDetails reads the host's machine, the Windows version to its update
 // revision, which Microsoft's fixed builds are ordered by, and the release,
 // edition, and installation type, which gopsutil does not read, and on

@@ -24,8 +24,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/host"
-
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -543,8 +541,8 @@ func snapReleasesOf(part string) (snaps *SnapReleases, named bool) {
 // fields owatch reports, rather than gopsutil's whole host record, whose boot
 // time, process count, and other reads would each fail the fingerprint on a
 // host where they cannot be read. What gopsutil cannot read exactly is read by
-// platformInformation and platformDetails, which each build of owatch defines
-// for the systems it runs on.
+// platformInformation, kernelVersion, and platformDetails, which each build
+// of owatch defines for the systems it runs on.
 func GetOSFingerprint() (*OSInfo, error) {
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -554,7 +552,7 @@ func GetOSFingerprint() (*OSInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: platform: %w", err)
 	}
-	kernel, err := host.KernelVersion()
+	kernel, err := kernelVersion()
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: kernel version: %w", err)
 	}

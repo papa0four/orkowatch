@@ -6,6 +6,7 @@ package osfingerprint
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
@@ -150,4 +153,32 @@ func TestFingerprintReadsFreeBSDBase(t *testing.T) {
 		t.Errorf("the base system reads %+v beside the platform version %q", b, host.PlatformVersion)
 	}
 	t.Logf("base system %+v", b)
+}
+
+// A BSD's name and release are what uname states, in lower case, and a uname
+// that fails fails the read with its error, where a name and a release left
+// empty would pass for a system that states neither.
+func TestUnameSystem(t *testing.T) {
+	states := func(name, release string) func(*unix.Utsname) error {
+		return func(u *unix.Utsname) error {
+			copy(u.Sysname[:], name)
+			copy(u.Release[:], release)
+			return nil
+		}
+	}
+	for _, tt := range []struct{ name, release, wantName, wantRelease string }{
+		{"OpenBSD", "7.8", "openbsd", "7.8"},
+		{"NetBSD", "10.1_STABLE", "netbsd", "10.1_stable"},
+		{"FreeBSD", "15.1-RELEASE", "freebsd", "15.1-release"},
+	} {
+		name, release, err := unameSystem(states(tt.name, tt.release))
+		if err != nil || name != tt.wantName || release != tt.wantRelease {
+			t.Errorf("%s %s is read as %q %q, %v", tt.name, tt.release, name, release, err)
+		}
+	}
+	denied := errors.New("operation not permitted")
+	name, release, err := unameSystem(func(*unix.Utsname) error { return denied })
+	if !errors.Is(err, denied) || !strings.Contains(err.Error(), "uname") || name != "" || release != "" {
+		t.Errorf("a uname that fails gives %q %q, %v", name, release, err)
+	}
 }
