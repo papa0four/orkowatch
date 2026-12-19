@@ -290,8 +290,8 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// The audit module's own bit is never set into a mask, so a mask with
-	// no bit is a run with every module skipped.
+	// The audit module's own bit is never set into the mask of what runs,
+	// so a mask with no bit is a run with every module skipped.
 	mask, err := c.buildAllMask()
 	if err != nil {
 		return err
