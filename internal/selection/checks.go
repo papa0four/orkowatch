@@ -48,11 +48,11 @@ const (
 	// One bit per independent output-producing module.
 
 	// ModuleAudit identifies the security audit module. Skipping this module
-	// disables all audit checks regardless of individual check flags. This
-	// bit exists solely so "audit" resolves as a valid --skip-modules name;
-	// it is deliberately never set into a CheckMask, since the presence or
-	// absence of any CategoryCheck bit already indicates unambiguously
-	// whether the audit module ran.
+	// disables all audit checks regardless of individual check flags. The
+	// bit exists so "audit" resolves as a --skip-modules name, and only the
+	// mask of the modules that flag names carries it. The mask of what a run
+	// ran never does: a CategoryCheck bit there already says whether the
+	// audit ran.
 	ModuleAudit CheckMask = 1 << 0
 	// ModuleHistory identifies the shell and terminal history module.
 	// Reserved until history module lands.
@@ -132,8 +132,9 @@ var (
 	// registry is the canonical ordered list of all check and module
 	// entries. Iteration order determines the
 	// left-to-right code segment produced by Codes -- entries must remain ordered
-	// alphabetically by code within each category. New entries append within their
-	// category's reserved bit range. Existing entries must never be reordered or
+	// alphabetically by code within each category. A new entry takes the next
+	// free bit of its category's range and goes where its code sorts, which
+	// indexRegistry requires. Existing entries must never be reordered or
 	// renumbered; doing so silently changes generated filenames for existing
 	// reports. Code characters are permanently bound to their bit within a
 	// category -- a code assigned to one entry can never be reassigned to another,
