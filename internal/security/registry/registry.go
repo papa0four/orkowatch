@@ -225,7 +225,8 @@ func definitionsFor(ctx OSContext) []map[FindingKey]FindingDefinition {
 
 // Rules are the families whose rules apply to c, most specific first: those
 // of its families the registry holds rules for and, on Linux, the generic
-// rules last. A platform whose rules are not chosen by family has none.
+// rules last. A family whose file holds no definitions has no rules. A
+// platform whose rules are not chosen by family has none.
 func (c OSContext) Rules() []Distro {
 	index, ok := familyIndex(c.Platform)
 	if !ok {
@@ -233,7 +234,7 @@ func (c OSContext) Rules() []Distro {
 	}
 	var rules []Distro
 	for _, family := range c.Families {
-		if _, held := index[family]; held && !slices.Contains(rules, family) {
+		if index.hasRules(family) && !slices.Contains(rules, family) {
 			rules = append(rules, family)
 		}
 	}
@@ -241,6 +242,13 @@ func (c OSContext) Rules() []Distro {
 		rules = append(rules, DistroGeneric)
 	}
 	return rules
+}
+
+// hasRules reports whether the index holds a definition for family. A
+// family with a file and no definitions in it has none, as one with no file
+// has none.
+func (index familyRegistry) hasRules(family Distro) bool {
+	return len(index[family]) > 0
 }
 
 // familyIndex is the index of the rules of platform's families, where its
@@ -505,7 +513,7 @@ func linuxFamilies(release map[string]string, err error) ([]Distro, string) {
 		return []Distro{DistroGeneric}, err.Error()
 	}
 	families := familiesOf(release)
-	if slices.ContainsFunc(families, func(f Distro) bool { return f != DistroGeneric && linuxRegistry[f] != nil }) {
+	if slices.ContainsFunc(families, func(f Distro) bool { return f != DistroGeneric && linuxRegistry.hasRules(f) }) {
 		return families, ""
 	}
 	names := strings.Fields(release["ID"] + " " + release["ID_LIKE"])
