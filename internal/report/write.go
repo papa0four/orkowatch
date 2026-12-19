@@ -38,7 +38,7 @@ const (
 	reportFileMode = 0600
 
 	// maxHostnameLen is the longest a single DNS label can be (RFC 1035
-	// section 2.3.4), which is the most os.Hostname can return.
+	// section 2.3.4). A host name longer than that is cut to it.
 	maxHostnameLen = 63
 )
 
@@ -92,6 +92,23 @@ func Write(path string, data []byte, opts Options) error {
 	}
 
 	return openAndWrite(target, data)
+}
+
+// refusedReason names the refused location target lies in, or returns empty
+// when it lies in none. target and the locations are compared as the
+// filesystem resolves them. A location that cannot be resolved refuses the
+// write: whether target lies in it is unknown.
+func refusedReason(target string) string {
+	bases, err := refusedBases()
+	if err != nil {
+		return err.Error()
+	}
+	for _, base := range bases {
+		if fspath.Within(target, base) {
+			return base
+		}
+	}
+	return ""
 }
 
 // guardElevatedWrite applies the refusals that exist only because the process
@@ -188,7 +205,7 @@ func ValidateDir(path string) error {
 // DefaultPath returns the full path for a generated report file inside dir.
 // The filename follows the pattern owatch-<hostname>-<codes>-<timestamp>.<ext>
 // where codes is the category-prefixed segment string produced by selection.Codes
-// (e.g. "m.os-c.fpsu"). Empty code segments are omitted by the caller. ext
+// (e.g. "m.os-c.fpsu"), and is left out of the name when it is empty. ext
 // is the filename extension without a leading dot, which the caller derives
 // from the encoding it chose. dir must be an existing directory; the caller
 // is responsible for validating it.
