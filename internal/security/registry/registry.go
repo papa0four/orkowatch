@@ -473,8 +473,8 @@ func (d FindingDefinition) validateCVSS() error {
 	if err != nil {
 		return fmt.Errorf("cvss_vector: %w", err)
 	}
-	if label := vector.Nomenclature(); label != "CVSS-B" {
-		return fmt.Errorf("cvss_vector is %s: a baseline states Base metrics only, and what a host modifies is computed for the host", label)
+	if !vector.BaseOnly() {
+		return fmt.Errorf("cvss_vector %s states more than the Base metrics: a baseline states those only, and what a host modifies is computed for the host", vector)
 	}
 	if computed := vector.Score(); math.Abs(computed-d.CVSSScore) >= scoreTolerance {
 		return fmt.Errorf("cvss_score %.1f is not the %.1f that its cvss_vector computes", d.CVSSScore, computed)
