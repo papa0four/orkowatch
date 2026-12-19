@@ -7,6 +7,7 @@ package softwarelist
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows/registry"
@@ -104,11 +105,12 @@ func TestListedOnce(t *testing.T) {
 }
 
 // The host's own registry is read: entries of one name and version are
-// listed once, and every entry has a name.
+// listed once, every entry has a name, and every product of the 64-bit view
+// of HKLM is listed, whichever build reads it.
 func TestTheHostsUninstallKeysAreRead(t *testing.T) {
 	entries, err := getPlatformSoftwareList(t.Context())
 	if err != nil {
-		t.Skipf("the host's uninstall keys cannot be read: %v", err)
+		t.Fatalf("the host's uninstall keys cannot be read: %v", err)
 	}
 	type listed struct{ name, version string }
 	seen := map[listed]bool{}
@@ -117,5 +119,47 @@ func TestTheHostsUninstallKeysAreRead(t *testing.T) {
 			t.Errorf("%q at %q is listed with no name or twice", e.Name, e.Version)
 		}
 		seen[listed{e.Name, e.Version}] = true
+	}
+
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, uninstallPath, registry.ENUMERATE_SUB_KEYS|registry.WOW64_64KEY)
+	if err != nil {
+		t.Fatalf("the 64-bit view of HKLM cannot be opened: %v", err)
+	}
+	defer k.Close() //nolint:errcheck // read-only registry handle; close error does not affect the test
+	subkeys, err := k.ReadSubKeyNames(-1)
+	if err != nil {
+		t.Fatalf("the 64-bit view of HKLM cannot be read: %v", err)
+	}
+	for _, sub := range subkeys {
+		sk, err := registry.OpenKey(registry.LOCAL_MACHINE, uninstallPath+`\`+sub, registry.QUERY_VALUE|registry.WOW64_64KEY)
+		if err != nil {
+			t.Fatalf("%q of the 64-bit view of HKLM cannot be opened: %v", sub, err)
+		}
+		product, ok := uninstallEntry(sk)
+		sk.Close() //nolint:errcheck // read-only registry handle; close error does not affect the test
+		if ok && !seen[listed{product.Name, product.Version}] {
+			t.Errorf("%q at %q of the 64-bit view of HKLM is not listed", product.Name, product.Version)
+		}
+	}
+}
+
+// A hive or subkey that exists and cannot be read fails with an error naming
+// it, where one that does not exist holds nothing. Windows lets no
+// Administrator open HKLM\SAM\SAM.
+func TestUnreadableKeysFailTheInventory(t *testing.T) {
+	denied := uninstallHive{registry.LOCAL_MACHINE, `SAM\SAM`, registry.WOW64_64KEY, "the test's hive"}
+	if _, err := subkeyNames(denied); err == nil || !strings.Contains(err.Error(), "the test's hive") {
+		t.Errorf("an unreadable hive gives %v, want an error naming it", err)
+	}
+	parent := uninstallHive{registry.LOCAL_MACHINE, "SAM", registry.WOW64_64KEY, "the test's hive"}
+	if _, _, err := readUninstallEntry(parent, "SAM"); err == nil || !strings.Contains(err.Error(), `"SAM" in the test's hive`) {
+		t.Errorf("an unreadable subkey gives %v, want an error naming it", err)
+	}
+	absent := uninstallHive{registry.LOCAL_MACHINE, `Software\owatch test hive that does not exist`, registry.WOW64_64KEY, "the absent hive"}
+	if names, err := subkeyNames(absent); names != nil || err != nil {
+		t.Errorf("a hive that does not exist gives %q, %v; want nothing", names, err)
+	}
+	if _, ok, err := readUninstallEntry(absent, "none"); ok || err != nil {
+		t.Errorf("a subkey that does not exist gives %t, %v; want nothing", ok, err)
 	}
 }
