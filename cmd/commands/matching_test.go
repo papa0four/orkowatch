@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
+	"github.com/papa0four/orkowatch/cmd/commands/delivery/deliverytest"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
@@ -155,10 +156,10 @@ func TestModuleCommandMatchesAfterCollecting(t *testing.T) {
 	}
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	cmd := newModuleCmd(standaloneModule{use: "probe"}, module, "probe", func() *held.Run { return matchingtest.HeldIn(s, held.Known()...) }, func() bool { return false })
-	dir := t.TempDir()
+	dir, saving := deliverytest.ReportFile(t)
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"-o", "json", "--report-file", dir})
+	cmd.SetArgs(append([]string{"-o", "json"}, saving...))
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
