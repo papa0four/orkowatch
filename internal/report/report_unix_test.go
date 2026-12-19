@@ -6,9 +6,11 @@ package report
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
@@ -123,5 +125,25 @@ func TestWriteRefusesSystemLocation(t *testing.T) {
 	}
 	if err := Write(filepath.Join(t.TempDir(), "report.json"), []byte("{}"), Options{AllowElevatedWrite: true}); err != nil {
 		t.Errorf("a report in a temporary directory was refused: %v", err)
+	}
+}
+
+// A destination directory the run may not search is not reported as missing:
+// the refusal says it could not be resolved and gives the system's reason.
+func TestWriteSaysWhyADirectoryCouldNotBeResolved(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the superuser reads every directory")
+	}
+	closed := filepath.Join(t.TempDir(), "closed")
+	if err := os.MkdirAll(filepath.Join(closed, "out"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) }) //nolint:errcheck // the temporary directory's removal reports what is left
+	err := Write(filepath.Join(closed, "out", "report.json"), []byte("{}"), Options{})
+	if errors.Is(err, ErrParentMissing) || !errors.Is(err, fs.ErrPermission) || !strings.HasPrefix(err.Error(), "destination directory could not be resolved: ") {
+		t.Errorf("a directory that cannot be searched gave %v, want the permission refused and not a missing directory", err)
 	}
 }

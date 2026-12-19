@@ -5,11 +5,13 @@ package report
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/elevation"
@@ -68,10 +70,10 @@ func Write(path string, data []byte, opts Options) error {
 	switch {
 	case errors.Is(err, fspath.ErrDevicePath):
 		return fmt.Errorf("%w: %w", ErrRefusedLocation, err)
-	case errors.Is(err, fspath.ErrMissing):
+	case absent(err):
 		return fmt.Errorf("%w: %s", ErrParentMissing, parent)
 	case err != nil:
-		return err
+		return fmt.Errorf("destination directory could not be resolved: %w", err)
 	}
 
 	info, err := os.Stat(realParent)
@@ -91,7 +93,44 @@ func Write(path string, data []byte, opts Options) error {
 		}
 	}
 
-	return openAndWrite(target, data)
+	return openAndWrite(fspath.CreateNew, target, data)
+}
+
+// refusedBases resolves the platform's refused locations. It is the one
+// place they are resolved, so no platform compares a location as written
+// with a destination that is resolved.
+func refusedBases() ([]string, error) {
+	locations, err := refusedLocations()
+	if err != nil {
+		return nil, err
+	}
+	return resolveLocations(locations)
+}
+
+// absent reports whether err says a path does not exist: nothing is there,
+// or a file stands where one of its directories would be.
+func absent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// resolveLocations returns each of locations with its links resolved, as the
+// destination it is compared with is, so a location is refused however it or
+// the destination is reached. One that does not exist is left out, since
+// nothing can be written in it; one that cannot be resolved for another
+// reason is an error, since whether a destination lies in it is unknown.
+func resolveLocations(locations []string) ([]string, error) {
+	bases := make([]string, 0, len(locations))
+	for _, location := range locations {
+		real, err := fspath.Real(location)
+		switch {
+		case absent(err):
+		case err != nil:
+			return nil, fmt.Errorf("refused location %s could not be resolved: %w", location, err)
+		default:
+			bases = append(bases, real)
+		}
+	}
+	return bases, nil
 }
 
 // refusedReason names the refused location target lies in, or returns empty
@@ -166,23 +205,23 @@ func allowlistRoots() []string {
 	return roots
 }
 
-// openAndWrite creates target and writes data to it. The name is generated
-// per run, so nothing legitimate is ever there already, and the file is
-// created only where nothing is: a link or FIFO planted to redirect a
-// privileged write is refused.
-func openAndWrite(target string, data []byte) (err error) {
-	f, err := fspath.CreateNew(target, reportFileMode)
+// openAndWrite creates target with create and writes data to it. The name is
+// generated per run, so nothing legitimate is ever there already, and the
+// file is created only where nothing is: a link or FIFO planted to redirect
+// a privileged write is refused. A file the write or the close fails on is
+// removed, so no part of a report is left under a report's name.
+func openAndWrite(create func(string, os.FileMode) (*os.File, error), target string, data []byte) error {
+	f, err := create(target, reportFileMode)
 	if err != nil {
 		return fmt.Errorf("create destination: %w", err)
 	}
-	defer func() {
-		if cerr := f.Close(); cerr != nil && err == nil {
-			err = cerr
-		}
-	}()
 
-	if _, werr := f.Write(data); werr != nil {
-		return fmt.Errorf("write report: %w", werr)
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return errors.Join(fmt.Errorf("write report: %w", err), os.Remove(target))
 	}
 	return nil
 }

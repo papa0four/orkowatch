@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 // A report is never written over what is already there: the write is refused
@@ -37,5 +39,25 @@ func TestWriteRefusesMissingDirectory(t *testing.T) {
 	}
 	if _, statErr := os.Stat(parent); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("the directory was created: %v", statErr)
+	}
+}
+
+// A report whose write fails is removed, so no part of one is left under a
+// report's name.
+func TestFailedWriteLeavesNoFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.json")
+	closed := func(path string, mode os.FileMode) (*os.File, error) {
+		f, err := fspath.CreateNew(path, mode)
+		if err != nil {
+			return nil, err
+		}
+		return f, f.Close()
+	}
+	err := openAndWrite(closed, path, []byte("{}"))
+	if err == nil || !strings.HasPrefix(err.Error(), "write report: ") {
+		t.Errorf("writing to a closed file gave %v, want a failed write", err)
+	}
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("the file was left behind: %v", statErr)
 	}
 }

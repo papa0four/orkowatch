@@ -8,15 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
-	"syscall"
 
 	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/elevation"
-	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 // systemRoots are the system locations a report is never written into: the
@@ -39,16 +36,16 @@ var userPersistence = []string{
 	"Library/LaunchAgents",
 }
 
-// refusedBases resolves every refused location: the system's, and those
-// under the home of the account running the process and of the user behind
-// sudo or doas. The homes are the ones the account records state, so the
-// environment a run was started with cannot move them.
-func refusedBases() ([]string, error) {
+// refusedLocations lists every refused location as it is written: the
+// system's, and those under the home of the account running the process and
+// of the user behind sudo or doas. The homes are the ones the account records
+// state, so the environment a run was started with cannot move them.
+func refusedLocations() ([]string, error) {
 	homes, err := operatorHomes()
 	if err != nil {
 		return nil, err
 	}
-	return resolveLocations(locationsUnder(homes))
+	return locationsUnder(homes), nil
 }
 
 // operatorHomes returns the recorded home of the account running the process
@@ -83,24 +80,4 @@ func locationsUnder(homes []string) []string {
 		}
 	}
 	return locations
-}
-
-// resolveLocations returns each of locations with its links resolved, as the
-// destination it is compared with is, so a location is refused however it or
-// the destination is reached. One that does not exist is left out, since
-// nothing can be written in it; one that cannot be resolved for another
-// reason is an error, since whether a destination lies in it is unknown.
-func resolveLocations(locations []string) ([]string, error) {
-	bases := make([]string, 0, len(locations))
-	for _, location := range locations {
-		real, err := fspath.Real(location)
-		switch {
-		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
-		case err != nil:
-			return nil, fmt.Errorf("refused location %s could not be resolved: %w", location, err)
-		default:
-			bases = append(bases, real)
-		}
-	}
-	return bases, nil
 }
