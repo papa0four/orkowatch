@@ -314,7 +314,7 @@ func openedRefresh(t *testing.T, path string, d *dataCmd, m matching.Matching, s
 	if err != nil || !saved.isAll() {
 		t.Fatalf("read %v, all %v", err, saved.isAll())
 	}
-	return savedRefreshFor(d, m, matchingtest.HeldIn(s, held.Datasets(m.Matched)...), path, saved.all(), delivery.FormatText)
+	return savedRefreshFor(d, m, matchingtest.HeldIn(s, held.Datasets(m.Matched)...), path, saved.all, delivery.FormatText)
 }
 
 // A saved report matched against this host's dataset and release is matched
