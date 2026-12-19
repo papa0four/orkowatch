@@ -14,11 +14,10 @@ var refusedFolders = []winfolder.Folder{
 	winfolder.ProgramFilesX86,
 }
 
-// refusedBases resolves every refused location: the system folders and
-// every place a Startup folder, for every user or for this one, may be, which
-// an attacker would use for persistence. None is read from an environment
-// variable.
-func refusedBases() ([]string, error) {
+// refusedLocations lists every refused location as Windows states it: the
+// system folders and every place a Startup folder, for every user or for
+// this one, may be, which an attacker would use for persistence.
+func refusedLocations() ([]string, error) {
 	bases, err := winfolder.StartupFolders()
 	if err != nil {
 		return nil, err
