@@ -66,6 +66,26 @@ func TestWriteText(t *testing.T) {
 	}
 }
 
+// Why a socket's processes are missing and which categories were not read
+// are written so they cannot act on the terminal: a reason holding what the
+// system said of a failure, and either as a saved report gives it.
+func TestNotesCannotActOnTheTerminal(t *testing.T) {
+	v := NewView([]Socket{{Protocol: TCP, State: StateListen, Local: "0.0.0.0:22", Gap: "process could not be opened: \x1b[2Jdenied"}})
+	v.NotRead = []string{CategoryRaw + "\x1b[2J"}
+	var out strings.Builder
+	if err := WriteText(&out, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`[1] "process could not be opened: \x1b[2Jdenied"` + "\n", `Not read on this platform: "raw\x1b[2J" sockets` + "\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the text does not hold %q:\n%q", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "\x1b") {
+		t.Errorf("an escape reached the text: %q", out.String())
+	}
+}
+
 // A view with no sockets prints no tables, only what was not read and the
 // disclosure.
 func TestWriteTextEmpty(t *testing.T) {

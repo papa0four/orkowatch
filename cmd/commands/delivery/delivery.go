@@ -190,7 +190,7 @@ func browseWith(open func(tui.Report) error, out io.Writer) func(tui.Report) err
 		var leave tui.Leave
 		err := open(report)
 		if errors.As(err, &leave) {
-			_, err = fmt.Fprintln(out, leave.Text)
+			_, err = fmt.Fprintln(out, render.HostLines(leave.Text))
 		}
 		return err
 	}

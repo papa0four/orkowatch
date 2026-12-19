@@ -58,18 +58,16 @@ type ModuleNote struct {
 // Software are always offered, so every command opens the same layout: a source
 // that was not collected has its tab with the reason, so the operator sees that
 // nothing was collected rather than wondering whether the tab is missing.
-// Every string the browser draws is made safe for the terminal here, through
-// safeLines or, for evidence, render.EvidenceText, because the browser writes
-// them straight to the terminal and any of them can carry text from the host
-// or from a report file.
+// Every string is given as the run or the report file holds it: the browser
+// makes what it is given safe for the terminal.
 func BrowserReport(src BrowserSource) tui.Report {
-	report := tui.Report{Title: safeLines(src.Title), Text: safeLines(src.Text), Start: landingTab(src.Modules)}
+	report := tui.Report{Title: src.Title, Text: src.Text, Start: landingTab(src.Modules)}
 	if src.System != nil {
-		report.Host = safeLines(src.System.Hostname)
+		report.Host = src.System.Hostname
 	}
 
 	if view := src.Audit; view != nil {
-		report.When = safeLines(view.Timestamp)
+		report.When = view.Timestamp
 		report.Summary = summaryLines(view)
 	}
 	report.Tabs = sourceTabs(src)
@@ -169,13 +167,13 @@ func attackTab(view *audit.View) (tui.Tab, bool) {
 		g := groups[id]
 		tactics := strings.Join(g.technique.Tactics, ", ")
 		records = append(records, tui.Record{
-			Title:    safeLines(id + "  " + g.technique.Name),
-			Subtitle: tui.Plain(safeLines(tactics)),
+			Title:    id + "  " + g.technique.Name,
+			Subtitle: tui.Plain(tactics),
 			Fields: []tui.SummaryLine{
-				{Label: "tactics", Value: safeLines(tactics)},
-				{Label: "page", Value: safeLines(g.technique.URL)},
-				{Label: "mitigations", Value: safeLines(mitigationLines(g.technique.Mitigations))},
-				{Label: "triggered by (" + strconv.Itoa(len(g.findings)) + " findings)", Value: safeLines(strings.Join(g.findings, "\n\n"))},
+				{Label: "tactics", Value: tactics},
+				{Label: "page", Value: g.technique.URL},
+				{Label: "mitigations", Value: mitigationLines(g.technique.Mitigations)},
+				{Label: "triggered by (" + strconv.Itoa(len(g.findings)) + " findings)", Value: strings.Join(g.findings, "\n\n")},
 			},
 		})
 	}
@@ -255,7 +253,7 @@ func moduleNote(modules []ModuleNote, name string) (string, bool) {
 		if m.Reason != "" {
 			note += ": " + m.Reason
 		}
-		return safeLines(note + "; nothing was collected"), true
+		return note + "; nothing was collected", true
 	}
 	return "", false
 }
@@ -278,10 +276,10 @@ const basePackagesField = "base system packages"
 // the match vulns found in each unit of the system, each vulnerability a
 // reference to its record of the Vulnerabilities tab.
 func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
-	fields := []tui.SummaryLine{{Label: "os", Value: safeLines(system.OS)}}
+	fields := []tui.SummaryLine{{Label: "os", Value: system.OS}}
 	add := func(label, value string) {
 		if value != "" {
-			fields = append(fields, tui.SummaryLine{Label: label, Value: safeLines(value)})
+			fields = append(fields, tui.SummaryLine{Label: label, Value: value})
 		}
 	}
 	add("hostname", system.Hostname)
@@ -328,8 +326,8 @@ func systemTab(system osfingerprint.SystemView, vulns *vulnmatch.View) tui.Tab {
 		add(l.Label, l.Value)
 	}
 	return tui.Tab{ID: tui.TabSystem, Name: "System", Records: []tui.Record{{
-		Title:      safeLines(system.Hostname),
-		Subtitle:   tui.Plain(safeLines(system.OS + " " + system.PlatformVersion)),
+		Title:      system.Hostname,
+		Subtitle:   tui.Plain(system.OS + " " + system.PlatformVersion),
 		Fields:     fields,
 		References: systemReferences(vulns),
 	}}}
@@ -345,7 +343,7 @@ func systemReferences(vulns *vulnmatch.View) []tui.ReferenceGroup {
 	var groups []tui.ReferenceGroup
 	for _, unit := range vulns.Packages {
 		if unit.System && len(unit.Vulnerabilities) > 0 {
-			groups = append(groups, tui.ReferenceGroup{Label: safeLines("vulnerabilities of " + unit.Package + " " + unit.Installed), References: vulnerabilityReferences(unit)})
+			groups = append(groups, tui.ReferenceGroup{Label: "vulnerabilities of " + unit.Package + " " + unit.Installed, References: vulnerabilityReferences(unit)})
 		}
 	}
 	return groups
@@ -361,7 +359,7 @@ func datasetsTab(v *dataset.View, operator *dataset.Operator) tui.Tab {
 	if operator != nil {
 		var fields []tui.SummaryLine
 		for _, line := range operator.Lines() {
-			fields = append(fields, tui.SummaryLine{Value: safeLines(line)})
+			fields = append(fields, tui.SummaryLine{Value: line})
 		}
 		tab.Records = append(tab.Records, tui.Record{Title: "from the operator", Subtitle: tui.Plain("what this elevated run installed"), Fields: fields})
 		tab.Attention = operator.NeedsAction()
@@ -373,7 +371,7 @@ func datasetsTab(v *dataset.View, operator *dataset.Operator) tui.Tab {
 		var fields []tui.SummaryLine
 		add := func(label, value string) {
 			if value != "" {
-				fields = append(fields, tui.SummaryLine{Label: label, Value: safeLines(value)})
+				fields = append(fields, tui.SummaryLine{Label: label, Value: value})
 			}
 		}
 		add("state", string(r.State))
@@ -392,10 +390,10 @@ func datasetsTab(v *dataset.View, operator *dataset.Operator) tui.Tab {
 		add("license", r.License)
 		add("attribution", r.Attribution)
 		add("store", v.Store)
-		tab.Records = append(tab.Records, tui.Record{Title: safeLines(r.ID), Subtitle: tui.Plain(safeLines(string(r.State))), Fields: fields})
+		tab.Records = append(tab.Records, tui.Record{Title: r.ID, Subtitle: tui.Plain(string(r.State)), Fields: fields})
 	}
 	if len(tab.Records) == 0 {
-		tab.Note = safeLines("No dataset applies to this host, and the store at " + v.Store + " holds none.")
+		tab.Note = "No dataset applies to this host, and the store at " + v.Store + " holds none."
 	}
 	return tab
 }
@@ -420,10 +418,10 @@ func socketsTab(v sockets.View) tui.Tab {
 // socketRecord is one socket: its local end as the title, its protocol and
 // state beside it, and every fact the reader recorded, in order.
 func socketRecord(s sockets.Socket) tui.Record {
-	fields := []tui.SummaryLine{{Label: "protocol", Value: safeLines(s.Protocol)}}
+	fields := []tui.SummaryLine{{Label: "protocol", Value: s.Protocol}}
 	add := func(label, value string) {
 		if value != "" {
-			fields = append(fields, tui.SummaryLine{Label: label, Value: safeLines(value)})
+			fields = append(fields, tui.SummaryLine{Label: label, Value: value})
 		}
 	}
 	add("type", s.Type)
@@ -448,8 +446,8 @@ func socketRecord(s sockets.Socket) tui.Record {
 		title = "unnamed, inode " + s.Inode
 	}
 	return tui.Record{
-		Title:    safeLines(title),
-		Subtitle: tui.Plain(safeLines(strings.TrimSpace(s.Protocol + " " + s.State))),
+		Title:    title,
+		Subtitle: tui.Plain(strings.TrimSpace(s.Protocol + " " + s.State)),
 		Fields:   fields,
 	}
 }
@@ -473,10 +471,10 @@ func summaryLines(view *audit.View) []tui.SummaryLine {
 	summary := view.Summary
 	var lines []tui.SummaryLine
 	if view.SystemInfoError != "" {
-		lines = append(lines, tui.SummaryLine{Label: "system", Value: safeLines("not identified: " + view.SystemInfoError)})
+		lines = append(lines, tui.SummaryLine{Label: "system", Value: "not identified: " + view.SystemInfoError})
 	}
 	if view.Rules != nil {
-		lines = append(lines, tui.SummaryLine{Label: "rules", Value: safeLines(view.Rules.Text())})
+		lines = append(lines, tui.SummaryLine{Label: "rules", Value: view.Rules.Text()})
 	}
 	lines = append(lines, tui.SummaryLine{Label: "checks", Value: strconv.Itoa(summary.TotalChecks)})
 	for _, result := range finding.Results() {
@@ -499,10 +497,10 @@ func summaryLines(view *audit.View) []tui.SummaryLine {
 		lines = append(lines, tui.SummaryLine{Label: "suppressed", Value: fmt.Sprintf("%d below %s", view.FindingsSuppressed, view.MinSeverityApplied)})
 	}
 	if view.KnownExploited != nil {
-		lines = append(lines, tui.SummaryLine{Label: "known exploited", Value: safeLines(view.KnownExploited.Lines()[0])})
+		lines = append(lines, tui.SummaryLine{Label: "known exploited", Value: view.KnownExploited.Lines()[0]})
 	}
 	if view.Associated != nil {
-		lines = append(lines, tui.SummaryLine{Label: "vulnerability data", Value: safeLines(view.Associated.Lines()[0])})
+		lines = append(lines, tui.SummaryLine{Label: "vulnerability data", Value: view.Associated.Lines()[0]})
 	}
 	return append(lines, tui.SummaryLine{Label: "duration", Value: shortDuration(view.Duration)})
 }
@@ -513,21 +511,7 @@ func summaryLines(view *audit.View) []tui.SummaryLine {
 func shortDuration(spelled string) string {
 	d, err := time.ParseDuration(spelled)
 	if err != nil {
-		return safeLines(spelled)
+		return spelled
 	}
 	return d.Round(time.Millisecond).String()
-}
-
-// safeLines applies render.HostText to each line of s, so text of several
-// lines keeps its line breaks while no line can carry a control character
-// to the terminal.
-func safeLines(s string) string {
-	if s == "" {
-		return ""
-	}
-	lines := strings.Split(s, "\n")
-	for i, line := range lines {
-		lines[i] = render.HostText(strings.TrimSuffix(line, "\r"))
-	}
-	return strings.Join(lines, "\n")
 }

@@ -189,7 +189,7 @@ func checkRecord(check audit.CheckView) tui.Record {
 	if short == "" {
 		short = check.Name
 	}
-	r := rule{check: safeLines(short), key: safeLines(check.Name), result: check.Result, reason: safeLines(check.Reason)}
+	r := rule{check: short, key: check.Name, result: check.Result, reason: check.Reason}
 	return r.record("", fieldsOf("found", r.reason))
 }
 
@@ -204,7 +204,7 @@ func checkRecord(check audit.CheckView) tui.Record {
 // that states them otherwise.
 func conditionRecord(condition audit.ConditionView, matched bool) tui.Record {
 	check, _, _ := strings.Cut(condition.Key, ".")
-	r := rule{check: safeLines(check), key: safeLines(condition.Key), result: condition.Result, reason: safeLines(condition.Reason),
+	r := rule{check: check, key: condition.Key, result: condition.Result, reason: condition.Reason,
 		vulnerabilities: len(condition.Vulnerabilities), worst: vulnmatch.Severity{Level: vulnmatch.LevelNone}}
 	for _, a := range condition.Vulnerabilities {
 		if a.Severity.Worse(r.worst) {
@@ -214,7 +214,7 @@ func conditionRecord(condition audit.ConditionView, matched bool) tui.Record {
 
 	var restsOn, evidence []string
 	for _, on := range condition.RestsOn {
-		restsOn = append(restsOn, safeLines(audit.RestsOnText(on)))
+		restsOn = append(restsOn, audit.RestsOnText(on))
 	}
 	for _, entry := range condition.Evidence {
 		evidence = append(evidence, render.EvidenceText(entry))
@@ -223,18 +223,15 @@ func conditionRecord(condition audit.ConditionView, matched bool) tui.Record {
 	pairs := []string{"found", r.reason}
 	if def := condition.Finding; def != nil {
 		r.severity = strings.ToUpper(def.Severity)
-		r.title = safeLines(def.Title)
+		r.title = def.Title
 
-		var categories, references []string
-		for _, category := range def.Categories {
-			categories = append(categories, safeLines(category))
-		}
+		var references []string
 		for _, ref := range def.References {
-			references = append(references, safeLines(audit.ReferenceText(ref)))
+			references = append(references, audit.ReferenceText(ref))
 		}
 		techniques, ids, mitigations := attackText(def.Attack)
 		if def.NoTechnique != "" {
-			techniques = []string{safeLines("none\n" + def.NoTechnique)}
+			techniques = []string{"none\n" + def.NoTechnique}
 		}
 		weakness, exploited, baseline, host := weaknessAndCVSS(def)
 		if r.isFinding() {
@@ -245,10 +242,10 @@ func conditionRecord(condition audit.ConditionView, matched bool) tui.Record {
 			"known exploited in its class", exploited,
 			"CVSS baseline", baseline,
 			"CVSS on this host", host,
-			"categories", strings.Join(categories, ", "),
-			"description", safeLines(def.Description),
-			"impact", safeLines(def.Impact),
-			"resolution", safeLines(def.Resolution),
+			"categories", strings.Join(def.Categories, ", "),
+			"description", def.Description,
+			"impact", def.Impact,
+			"resolution", def.Resolution,
 			"references", strings.Join(references, "\n"),
 			"MITRE ATT&CK, made available by this finding", strings.Join(techniques, "\n"),
 			"mitigations", strings.Join(mitigations, "\n"),
@@ -277,9 +274,9 @@ func conditionRecord(condition audit.ConditionView, matched bool) tui.Record {
 func associatedReferences(units []vulnmatch.AssociatedUnit) []tui.ReferenceGroup {
 	var groups []tui.ReferenceGroup
 	for _, unit := range units {
-		group := tui.ReferenceGroup{Label: safeLines(associatedField + ", " + unit.Text())}
+		group := tui.ReferenceGroup{Label: associatedField + ", " + unit.Text()}
 		for _, a := range unit.Listed {
-			group.References = append(group.References, tui.Reference{Text: safeLines(a.Text()), Tab: tui.TabVulnerabilities, Key: recordKey(a.Release, a.ID, a.Package, a.Installed, a.System)})
+			group.References = append(group.References, tui.Reference{Text: a.Text(), Tab: tui.TabVulnerabilities, Key: recordKey(a.Release, a.ID, a.Package, a.Installed, a.System)})
 		}
 		groups = append(groups, group)
 	}
@@ -292,11 +289,11 @@ func associatedReferences(units []vulnmatch.AssociatedUnit) []tui.ReferenceGroup
 func associatedLines(units []vulnmatch.AssociatedUnit) []string {
 	var lines []string
 	for _, unit := range units {
-		lines = append(lines, safeLines(unit.Text()))
+		lines = append(lines, unit.Text())
 		for _, a := range unit.Listed {
-			lines = append(lines, safeLines("  "+a.Text()))
+			lines = append(lines, "  "+a.Text())
 			for _, stated := range a.Stated() {
-				lines = append(lines, safeLines("    "+stated))
+				lines = append(lines, "    "+stated)
 			}
 		}
 	}
@@ -311,16 +308,16 @@ func attackText(attack []finding.Technique) (techniques, ids, mitigations []stri
 	for _, technique := range attack {
 		entry := audit.TechniqueText(technique)
 		if fields := strings.Fields(entry); len(fields) > 0 {
-			ids = append(ids, safeLines(fields[0]))
+			ids = append(ids, fields[0])
 		}
 		for _, basis := range technique.Basis {
 			entry += "\n  basis: " + basis
 		}
-		techniques = append(techniques, safeLines(entry))
+		techniques = append(techniques, entry)
 		for _, m := range technique.Mitigations {
 			if !seen[m.ID] {
 				seen[m.ID] = true
-				mitigations = append(mitigations, safeLines(audit.MitigationText(m)))
+				mitigations = append(mitigations, audit.MitigationText(m))
 			}
 		}
 	}
@@ -336,14 +333,14 @@ func attackText(attack []finding.Technique) (techniques, ids, mitigations []stri
 func weaknessAndCVSS(def *audit.FindingView) (weakness, exploited, baseline, host string) {
 	switch {
 	case def.Weakness != nil:
-		weakness = safeLines(strings.Join(audit.WeaknessLines(*def.Weakness), "\n") + "\n" + def.Weakness.Description + "\n" + def.Weakness.URL)
+		weakness = strings.Join(audit.WeaknessLines(*def.Weakness), "\n") + "\n" + def.Weakness.Description + "\n" + def.Weakness.URL
 	case def.NoWeakness != "":
-		weakness = safeLines("none\n" + def.NoWeakness)
+		weakness = "none\n" + def.NoWeakness
 	}
-	exploited = safeLines(audit.ClassExploitedText(*def))
+	exploited = audit.ClassExploitedText(*def)
 	if def.CVSS != nil {
-		baseline = safeLines(strings.Join(audit.ScoreLines(*def.CVSS), "\n"))
-		host = safeLines(strings.Join(audit.HostScoreLines(def.Host), "\n"))
+		baseline = strings.Join(audit.ScoreLines(*def.CVSS), "\n")
+		host = strings.Join(audit.HostScoreLines(def.Host), "\n")
 	}
 	return weakness, exploited, baseline, host
 }

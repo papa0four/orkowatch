@@ -9,6 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/papa0four/orkowatch/internal/render"
 )
 
 type (
@@ -159,15 +161,15 @@ func (b browser) onRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			b.leave = &leave
 			return b, tea.Quit, true
 		case msg.err != nil:
-			b.endAttempt(msg.err.Error())
+			b.endAttempt(render.HostLines(msg.err.Error()))
 		default:
-			b.refreshing.phase, b.refreshing.plan = refreshAsking, msg.plan
+			b.refreshing.phase, b.refreshing.plan = refreshAsking, safeNames(msg.plan)
 		}
 		return b, nil, true
 
 	case progressMsg:
 		if msg.attempt == b.refreshing.attempt {
-			b.refreshing.progress = msg.line
+			b.refreshing.progress = render.HostText(msg.line)
 		}
 		return b, listen(msg.events), true
 
@@ -182,7 +184,7 @@ func (b browser) onRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			err = msg.report.Check()
 		}
 		if err != nil {
-			b.endAttempt(err.Error())
+			b.endAttempt(render.HostLines(err.Error()))
 			return b, nil, true
 		}
 		return b.replacedBy(msg.report), nil, true

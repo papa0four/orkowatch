@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -41,4 +42,16 @@ func TestEveryCommandRefusesAStrayArgument(t *testing.T) {
 	root := newRootCmd()
 	root.InitDefaultHelpCmd()
 	walk(root)
+}
+
+// A command's error is written so it cannot act on the terminal: a line of
+// it holding what a command complained of, an escape in it, is written
+// quoted, and its other lines as they are, one that opens with a quoted name
+// among them.
+func TestErrorsCannotActOnTheTerminal(t *testing.T) {
+	var said strings.Builder
+	reportError(&said, errors.New("software: dpkg-query: exit status 2: \x1b[2Jcleared\n\"north wall\" of the shelf: not found"))
+	if want := `"software: dpkg-query: exit status 2: \x1b[2Jcleared"` + "\n" + `"north wall" of the shelf: not found` + "\n"; said.String() != want {
+		t.Errorf("the error is written as %q, want %q", said.String(), want)
+	}
 }

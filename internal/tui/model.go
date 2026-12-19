@@ -117,6 +117,7 @@ type (
 )
 
 func newModel(opts Options, cancel context.CancelFunc) model {
+	opts = opts.safe()
 	m := model{
 		title:   opts.Title,
 		index:   make(map[string]int, len(opts.Tasks)),
@@ -166,7 +167,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case taskProgressMsg:
 		if i, ok := m.index[msg.id]; ok {
-			m.rows[i].note = msg.note
+			m.rows[i].note = render.HostText(msg.note)
 		}
 		return m, nil
 
@@ -207,11 +208,11 @@ func (m *model) finish(msg taskFinishedMsg) {
 	}
 	row := &m.rows[i]
 	row.status = taskFinished
-	row.outcome = msg.outcome
+	row.outcome = msg.outcome.safe()
 	if !row.started.IsZero() {
 		row.took = time.Since(row.started)
 	}
-	for _, found := range msg.outcome.Findings {
+	for _, found := range row.outcome.Findings {
 		m.feed = append(m.feed, feedLine{task: row.Label, Finding: found})
 	}
 }

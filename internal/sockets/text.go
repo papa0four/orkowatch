@@ -95,13 +95,13 @@ func WriteText(w io.Writer, v View) error {
 	}
 
 	for i, gap := range notes.order {
-		ew.Printf("[%d] %s\n", i+1, gap)
+		ew.Printf("[%d] %s\n", i+1, render.HostText(gap))
 	}
 	if v.Unattributed > 0 {
 		ew.Printf("%d sockets not attributed to a process\n", v.Unattributed)
 	}
 	if len(v.NotRead) > 0 {
-		ew.Printf("Not read on this platform: %s sockets\n", strings.Join(v.NotRead, ", "))
+		ew.Printf("Not read on this platform: %s sockets\n", render.HostText(strings.Join(v.NotRead, ", ")))
 	}
 	ew.Printf("This report records the remote end of every connection, and so who this host was talking to.\n")
 	return ew.Err()
