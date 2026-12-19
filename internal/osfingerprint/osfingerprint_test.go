@@ -689,18 +689,26 @@ func TestMacOSRelease(t *testing.T) {
 	}
 }
 
-// A value read from the host is written so it cannot act on the terminal: a
-// reason a command gave holding an escape is written quoted, and a plain one
-// as it is.
+// A line is written so it cannot act on the terminal: a reason a command
+// gave holding an escape is written quoted, as is a label holding one, which
+// a saved report's additional facts and a dataset's support phases name, and
+// a plain label and value as they are.
 func TestTextLinesCannotActOnTheTerminal(t *testing.T) {
-	for _, tt := range []struct{ value, want string }{
-		{"15.1-RELEASE", "Userland: 15.1-RELEASE\n"},
-		{"exit status 1: \x1b[2Jcleared", "Userland: \"exit status 1: \\x1b[2Jcleared\"\n"},
+	for _, tt := range []struct{ label, value, want string }{
+		{"Userland", "15.1-RELEASE", "Userland: 15.1-RELEASE\n"},
+		{"Userland", "exit status 1: \x1b[2Jcleared", "Userland: \"exit status 1: \\x1b[2Jcleared\"\n"},
+		{"Phase\x1b[2J", "ends 2030", "\"Phase\\x1b[2J\": ends 2030\n"},
 	} {
 		var got strings.Builder
-		if err := writeLine(&got, "Userland", tt.value); err != nil || got.String() != tt.want {
+		if err := writeLine(&got, tt.label, tt.value); err != nil || got.String() != tt.want {
 			t.Errorf("wrote %q, %v, want %q", got.String(), err, tt.want)
 		}
+	}
+	saved := SystemView{OS: "linux", AdditionalInfo: map[string]string{"build\x1b[2J": "1"},
+		Support: &Support{Release: "9", Phases: []Phase{{Name: "security\nforged: line", By: "the vendor", EndOfLifeDate: "2030-01-01"}}}}
+	var text strings.Builder
+	if err := WriteViewText(&text, saved); err != nil || strings.Contains(text.String(), "\x1b") || strings.Contains(text.String(), "\nforged: line") {
+		t.Errorf("a saved report's labels reached the text: %q, %v", text.String(), err)
 	}
 }
 

@@ -198,6 +198,7 @@ func Browse(report Report) error {
 }
 
 func newBrowser(report Report) browser {
+	report = report.safe()
 	b := browser{
 		report: report,
 		width:  defaultWidth,

@@ -176,6 +176,7 @@ func (r programReporter) Finish(id string, outcome Outcome) {
 // newLineReporter announces the skipped tasks at once, since nothing will
 // ever start them, and returns the reporter that announces the rest.
 func newLineReporter(opts Options) lineReporter {
+	opts = opts.safe()
 	r := lineReporter{w: opts.Lines, labels: make(map[string]string, len(opts.Tasks))}
 	for _, task := range opts.Tasks {
 		r.labels[task.ID] = task.Label

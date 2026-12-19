@@ -73,7 +73,7 @@ func (r *Browser) Plan(ctx context.Context) ([]string, error) {
 	r.plan = plan
 	lines := make([]string, len(plan.datasets))
 	for i, p := range plan.datasets {
-		lines[i] = render.HostText(p.brief())
+		lines[i] = p.brief()
 		if p.large() {
 			lines[i] += ", " + p.why()
 		}

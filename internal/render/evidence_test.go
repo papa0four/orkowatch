@@ -3,6 +3,7 @@
 package render
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,5 +32,36 @@ func TestEvidenceTextEscapesEveryPart(t *testing.T) {
 		if strings.ContainsAny(got, "\x1b\n") {
 			t.Errorf("a control character in the %s reached the line: %q", part, got)
 		}
+	}
+}
+
+// HostLines quotes each line that is not printable and leaves every other as
+// it is, a line that opens with a quote among them, so text it has already
+// given, or HostText has, comes back unchanged. A carriage return ending a
+// line is dropped.
+func TestHostLines(t *testing.T) {
+	for text, want := range map[string]string{
+		"":                            "",
+		"one\ntwo":                    "one\ntwo",
+		"one\r\ntwo":                  "one\ntwo",
+		"one\n\x1b[2Jtwo\nthree":      "one\n\"\\x1b[2Jtwo\"\nthree",
+		"a\ttab":                      `"a\ttab"`,
+		`"north wall" of the shelf`:   `"north wall" of the shelf`,
+		"bad \xff byte":               `"bad \xff byte"`,
+		`C:\Users\a b` + "\n" + `"q"`: `C:\Users\a b` + "\n" + `"q"`,
+	} {
+		got := HostLines(text)
+		if got != want {
+			t.Errorf("%q is given as %q, want %q", text, got, want)
+		}
+		if again := HostLines(got); again != got {
+			t.Errorf("%q, given again, is %q", got, again)
+		}
+		if strings.ContainsFunc(strings.ReplaceAll(got, "\n", ""), func(r rune) bool { return !strconv.IsPrint(r) }) {
+			t.Errorf("%q still holds a character that is not printable: %q", text, got)
+		}
+	}
+	if got := HostLines(HostText("a\x1b")); got != `"a\x1b"` {
+		t.Errorf("text HostText quoted is given as %q", got)
 	}
 }

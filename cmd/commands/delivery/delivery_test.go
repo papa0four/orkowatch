@@ -65,6 +65,13 @@ func TestBrowseLeaves(t *testing.T) {
 	if err := browseWith(leave, &said)(tui.Report{}); err != nil || said.String() != "Run owatch data refresh. Then run this command again.\n" {
 		t.Errorf("a leave gave %v and printed %q", err, said.String())
 	}
+	said.Reset()
+	acting := func(tui.Report) error {
+		return tui.Leave{Text: "As the account whose store is /home/a\x1b[2J, run owatch data refresh."}
+	}
+	if err := browseWith(acting, &said)(tui.Report{}); err != nil || said.String() != `"As the account whose store is /home/a\x1b[2J, run owatch data refresh."`+"\n" {
+		t.Errorf("a leave holding an escape gave %v and printed %q", err, said.String())
+	}
 	broken := errors.New("no terminal")
 	said.Reset()
 	if err := browseWith(func(tui.Report) error { return broken }, &said)(tui.Report{}); !errors.Is(err, broken) || said.Len() > 0 {

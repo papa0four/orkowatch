@@ -1148,13 +1148,14 @@ func (v SystemView) KernelAwaitingRestart() string {
 }
 
 // writeLine writes a single "label: value\n" line to w, wrapping any write
-// error with package context. It is the one path through which WriteText emits
-// labeled lines, so field omission is expressed by the caller skipping the
-// call rather than by branching inside a format string. The value is read
-// from the host, a command's complaint among them, so it is written as
-// render.HostText gives it and cannot act on the terminal.
+// error with package context. It is the one path through which WriteViewText
+// emits labeled lines, so field omission is expressed by the caller skipping
+// the call rather than by branching inside a format string. The value is read
+// from the host, a command's complaint among them, and a label may be a name
+// a saved report or a dataset gives, so each is written as render.HostText
+// gives it and cannot act on the terminal.
 func writeLine(w io.Writer, label, value string) error {
-	if _, err := fmt.Fprintf(w, "%s: %s\n", label, render.HostText(value)); err != nil {
+	if _, err := fmt.Fprintf(w, "%s: %s\n", render.HostText(label), render.HostText(value)); err != nil {
 		return fmt.Errorf("osfingerprint: write failed: %w", err)
 	}
 	return nil
