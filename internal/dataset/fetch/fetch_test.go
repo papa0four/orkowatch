@@ -1262,7 +1262,7 @@ func TestDownloadsShareTheLimit(t *testing.T) {
 	if got, err := after("/rest"); err != nil || got != most+rest {
 		t.Errorf("downloads that together reach the limit gave %d bytes, %v", len(got), err)
 	}
-	if _, err := after("/over-stated"); !refused(err, "/over-stated is 11 bytes, more than the 10 left of the 1024 the dataset's origin may serve") {
+	if _, err := after("/over-stated"); !refused(err, "/over-stated is 11 bytes, more than the 10 left of the 1024 bytes the dataset's origin may serve") {
 		t.Errorf("a download stating more than was left gave %v", err)
 	}
 	if _, err := after("/over-unstated"); !refused(err, "/over-unstated sent more than was left of the 1024 bytes the dataset's origin may serve") {
@@ -1478,7 +1478,7 @@ func TestFurtherPagesRefuse(t *testing.T) {
 	if asked, err := fetch(o.titled(1)); !refused(err, "/list name 2 further pages, more than the 1 they may") || asked != 1 {
 		t.Errorf("more than may be named gave %v after %d requests", err, asked)
 	}
-	if asked, err := fetch(o.titled(2)); !refused(err, "left of the 1024 the dataset's origin may serve") || asked != 3 {
+	if asked, err := fetch(o.titled(2)); !refused(err, "left of the 1024 bytes the dataset's origin may serve") || asked != 3 {
 		t.Errorf("past what the place may serve gave %v after %d requests", err, asked)
 	}
 	away := o.titled(2)
