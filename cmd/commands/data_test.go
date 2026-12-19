@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
+	"github.com/papa0four/orkowatch/cmd/commands/delivery/deliverytest"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
 	"github.com/papa0four/orkowatch/cmd/commands/refresh/refreshtest"
@@ -263,10 +264,10 @@ func TestDataRefusesAnOpenStore(t *testing.T) {
 func TestDataStatusReport(t *testing.T) {
 	d, s := testData(t, false, "")
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "wanted"}, datasettest.Content, dataNow.Add(-8*duration.Day), nil)
-	dir := t.TempDir()
+	dir, saving := deliverytest.ReportFile(t)
 
 	for _, format := range []string{"json", "yaml"} {
-		if _, err := run(d, "status", "-o", format, "--report-file", dir); err != nil {
+		if _, err := run(d, append([]string{"status", "-o", format}, saving...)...); err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}
 		saved, err := filepath.Glob(filepath.Join(dir, "owatch-*-m.d-*."+format))
@@ -321,8 +322,8 @@ func TestDataStatusSaysWhatWasInstalled(t *testing.T) {
 	} {
 		d, _ := testData(t, false, "")
 		installing(d, tt.adoption)
-		dir := t.TempDir()
-		if _, err := run(d, "status", "-o", "text", "--report-file", dir); err != nil {
+		dir, saving := deliverytest.ReportFile(t)
+		if _, err := run(d, append([]string{"status", "-o", "text"}, saving...)...); err != nil {
 			t.Fatal(err)
 		}
 		saved, err := filepath.Glob(filepath.Join(dir, "owatch-*"))
@@ -470,8 +471,8 @@ func TestKnownDatasets(t *testing.T) {
 
 	d, _ := testData(t, false, "")
 	d.known = held.Known()
-	dir := t.TempDir()
-	if _, err := run(d, "status", "-o", "text", "--report-file", dir); err != nil {
+	dir, saving := deliverytest.ReportFile(t)
+	if _, err := run(d, append([]string{"status", "-o", "text"}, saving...)...); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := filepath.Glob(filepath.Join(dir, "owatch-*"))

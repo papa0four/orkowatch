@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/papa0four/orkowatch/cmd/commands/cliargs"
+	"github.com/papa0four/orkowatch/cmd/commands/delivery/deliverytest"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
@@ -66,7 +67,7 @@ func TestAuditCommandReportsWhatItsRunInstalled(t *testing.T) {
 	data := held.New(func(context.Context, []dataset.Dataset, *osfingerprint.OSInfo, time.Time) (store.Store, store.Adoption, error) {
 		return s, store.Adoption{From: "/home/a/store", Outcomes: []store.Outcome{{ID: "kev", Result: store.Installed}}}, nil
 	}, nil, time.Now())
-	dir := t.TempDir()
+	dir, saving := deliverytest.ReportFile(t)
 
 	c, cmd := newAuditCmd()
 	var runErr error
@@ -82,7 +83,7 @@ func TestAuditCommandReportsWhatItsRunInstalled(t *testing.T) {
 		return nil
 	}
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
-	cmd.SetArgs([]string{"--ssh", "-o", "json", "--report-file", dir, "--allow-elevated-write"})
+	cmd.SetArgs(append([]string{"--ssh", "-o", "json"}, saving...))
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
