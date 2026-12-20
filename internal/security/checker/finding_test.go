@@ -15,7 +15,8 @@ import (
 
 // A checker records only what the definition declares: evidence within the
 // declaration is recorded, and a fact outside it panics, as a key with no
-// definition does, rather than reaching the rules that read it.
+// definition does, rather than reaching the rules that read it. That holds
+// for a rule that was not judged as for one that was observed.
 func TestObservedHoldsEvidenceToRecords(t *testing.T) {
 	newLinuxReport := func() *report {
 		return &report{
@@ -46,6 +47,24 @@ func TestObservedHoldsEvidenceToRecords(t *testing.T) {
 			r.observed("permissions.suid_sgid_binary", declared)
 			r.observed("permissions.suid_sgid_binary", subject)
 		})
+		t.Run(name+" on a rule that was not judged", func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("a rule that was not judged was recorded with evidence its definition does not declare")
+				}
+			}()
+			newLinuxReport().record("permissions.suid_sgid_binary", finding.Condition{
+				Key: "permissions.suid_sgid_binary", Result: finding.ResultError, Reason: "unread", Evidence: []finding.Evidence{subject},
+			})
+		})
+	}
+
+	r = newLinuxReport()
+	r.record("permissions.suid_sgid_binary", finding.Condition{
+		Key: "permissions.suid_sgid_binary", Result: finding.ResultError, Reason: "unread", Evidence: []finding.Evidence{declared},
+	})
+	if got := r.result.Conditions; len(got) != 1 || len(got[0].Evidence) != 1 || got[0].Finding != nil {
+		t.Errorf("a rule that was not judged, with declared evidence: %+v", got)
 	}
 }
 
