@@ -71,10 +71,13 @@ func TestAttackTabTracesTechniqueToFinding(t *testing.T) {
 	for _, f := range tab.Records[0].Fields {
 		if strings.HasPrefix(f.Label, "triggered by") {
 			shown = f.Value
+			if f.Label != "triggered by (1 finding)" {
+				t.Errorf("one finding is counted as %q", f.Label)
+			}
 		}
 	}
 	for _, want := range []string{"HIGH  Account may have a blank password", "rule: users.no_password_required",
-		"found: blank password permitted", "alice", "and 1 more evidence entries"} {
+		"found: blank password permitted", "alice", "and 1 more evidence entry, listed"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the triggering finding is missing %q:\n%s", want, shown)
 		}

@@ -135,7 +135,7 @@ With no check flags given, all checks run by default.
 | `-o, --output` | Format of the full report, wherever it goes (`--plain`, `--report-file`, or `t` in the browser): text, json, yaml. Unspecified, a report file is JSON and anything else is text | text |
 | `--report-file` | Save report to directory; filename is generated automatically | none |
 | `--min-severity` | Minimum severity to report, judged on the severity on this host: NONE, LOW, MEDIUM, HIGH, CRITICAL | NONE |
-| `--timeout` | Maximum audit duration | 10m |
+| `--timeout` | Maximum audit duration, greater than zero | 10m |
 | `--allow-elevated-write` | Permit an elevated write outside the allowlisted directories or into a directory other users control | false |
 | `-v, --verbose` | On a terminal, add the live findings feed to the progress display; also print the audit's configuration first and, when output is not a terminal, a line as each task starts, neither when the report goes to a file; does not change report content | false |
 | `-y, --yes` | Do not ask before a permissions check that scans the entire filesystem; a run whose datasets are not held still asks | false |
@@ -557,7 +557,7 @@ module runs is refused, with the advice to skip the audit module instead.
 | `-o, --output` | Format of the full report, wherever it goes (`--plain`, `--report-file`, or `t` in the browser): text, json, yaml. Unspecified, a report file is JSON and anything else is text | text |
 | `--report-file` | Save report to directory; filename is generated automatically | none |
 | `--min-severity` | Minimum severity to report, judged on the severity on this host: NONE, LOW, MEDIUM, HIGH, CRITICAL | NONE |
-| `--timeout` | Maximum time to run all scans | 30m |
+| `--timeout` | Maximum time to run all scans, greater than zero | 30m |
 | `--allow-elevated-write` | Permit an elevated write outside the allowlisted directories or into a directory other users control | false |
 | `-v, --verbose` | Add the live findings feed to the progress display; does not change report content | false |
 | `-y, --yes` | Do not ask before a permissions check that scans the entire filesystem; a run whose datasets are not held still asks | false |

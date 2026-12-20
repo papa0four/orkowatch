@@ -2,16 +2,19 @@
 
 // Package cliargs holds how the owatch commands read their command line: the
 // flags that take a list of names, putting back a name a shell split off such
-// a list, and refusing arguments where a command takes none. It stands apart
+// a list, the time a run is given, and refusing arguments where a command
+// takes none. It stands apart
 // from cmd/commands and cmd/commands/security so both can use it, since the
 // first imports the second.
 package cliargs
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -28,6 +31,34 @@ func NameList(cmd *cobra.Command, p *[]string, name, usage string, names []strin
 	if err := cmd.Flags().SetAnnotation(name, namesKey, names); err != nil {
 		panic("cliargs: " + err.Error())
 	}
+}
+
+// timeout is the value of a --timeout flag: a duration greater than zero.
+type timeout time.Duration
+
+// Timeout defines on cmd the --timeout flag, how long a run is given before
+// it is canceled, into p. The flag refuses a duration that is not greater
+// than zero as the command line is read: a run under a deadline that has
+// passed would start and report every part of itself as interrupted.
+func Timeout(cmd *cobra.Command, p *time.Duration, value time.Duration, usage string) {
+	*p = value
+	cmd.Flags().Var((*timeout)(p), "timeout", usage)
+}
+
+func (t *timeout) String() string { return time.Duration(*t).String() }
+
+func (t *timeout) Type() string { return "duration" }
+
+func (t *timeout) Set(value string) error {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return err
+	}
+	if d <= 0 {
+		return errors.New("a run needs a time greater than zero")
+	}
+	*t = timeout(d)
+	return nil
 }
 
 // Rejoin returns args with each word a shell split off a list flag's value

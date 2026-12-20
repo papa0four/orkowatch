@@ -357,8 +357,9 @@ func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 // exploitation, severity, the EPSS score, then the status, with the known
 // exploitation and the severity in their tones, and ends by saying so when
 // the vulnerability is of a kernel installed and not running, so the list
-// shows which of its rows are not of what the host runs. Its detail ends
-// with the audit conditions it bears on.
+// shows which of its rows are not of what the host runs, and when it is of a
+// package inside a snap. Its detail ends with the audit conditions it bears
+// on.
 func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability, data matchData) tui.Record {
 	var parts []tui.Span
 	if found.KnownExploited != nil {
