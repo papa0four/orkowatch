@@ -113,7 +113,7 @@ func (f *WindowsFirewallChecker) reportRules(ctx context.Context, r *report) {
 		return
 	}
 
-	r.section("Active Firewall Rules:")
+	r.section("Firewall Rules:")
 	for _, rule := range parseWindowsFirewallRules([]byte(output)) {
 		r.lines(" " + rule)
 	}

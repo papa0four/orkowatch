@@ -256,16 +256,12 @@ func writeLabeled(ew *render.ErrWriter, label string, lines []string) {
 }
 
 // writeCondition renders a condition that is not a finding as one line: its
-// result, its rule, and the reason when the result needs one. What it rests
-// on and the vulnerabilities in it follow, and evidence for a condition that recorded any, as one that
-// does not apply to the subjects it names.
+// result's mark, its result, its rule, and the reason when the result needs
+// one. What it rests on and the vulnerabilities in it follow, and evidence
+// for a condition that recorded any, as one that does not apply to the
+// subjects it names.
 func writeCondition(ew *render.ErrWriter, condition ConditionView) error {
-	symbol := finding.SymbolInfo
-	if condition.Result == finding.ResultPass {
-		symbol = finding.SymbolOK
-	}
-
-	ew.Printf("  %s %-13s  %s", symbol, strings.ToUpper(string(condition.Result)), condition.Key)
+	ew.Printf("  %s %-13s  %s", finding.ResultMark(condition.Result), strings.ToUpper(string(condition.Result)), condition.Key)
 	if condition.Reason != "" {
 		ew.Printf(": %s", render.HostText(condition.Reason))
 	}

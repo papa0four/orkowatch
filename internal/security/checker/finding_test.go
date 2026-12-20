@@ -210,3 +210,24 @@ func TestRestsHeldToTheDefinition(t *testing.T) {
 		})
 	}
 }
+
+// A rule recorded as inconclusive on what was seen keeps those subjects, and
+// is refused without a reason as one recorded on nothing is.
+func TestInconclusiveOnKeepsTheEvidenceAndNeedsAReason(t *testing.T) {
+	const rule registry.FindingKey = "users.regular_user_admin_privileges"
+	linux := checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}}
+	seen := []finding.Evidence{evidence(finding.KindAccount, "alice", fact(finding.FactGroup, "sudo"))}
+
+	r := newReport(linux)
+	r.inconclusiveOn(finding.ResultError, "sudo could not be asked", seen, rule)
+	if got := r.result.Conditions; len(got) != 1 || got[0].Result != finding.ResultError || got[0].Reason != "sudo could not be asked" || len(got[0].Evidence) != 1 {
+		t.Errorf("recorded %+v, want an error with its reason on one subject", got)
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Error("a result with no reason was recorded")
+		}
+	}()
+	newReport(linux).inconclusiveOn(finding.ResultError, "", seen, rule)
+}

@@ -59,7 +59,7 @@ func (u *WindowsUserChecker) Check(ctx context.Context) finding.AuditResult {
 	accounts, err := localAccounts()
 	if err != nil {
 		r.inconclusive(finding.ResultError,
-			fmt.Sprintf("user accounts could not be read: %v", err), ruleAdminActive, ruleBlankPermitted)
+			fmt.Sprintf("user accounts could not be read: %v", err), ruleAdminActive, ruleBlankPermitted, ruleMicrosoftAccount)
 	} else {
 		analyzeAccounts(accounts, r)
 	}
@@ -73,7 +73,9 @@ func (u *WindowsUserChecker) Check(ctx context.Context) finding.AuditResult {
 // analyzeAccounts judges every enabled account, then concludes the rules no
 // account tripped. Administrator membership and the password requirement are
 // independent, so each is its own rule. A disabled account cannot be logged
-// into and is listed without being judged.
+// into and is listed without being judged. The rule on Microsoft accounts
+// records a state and is never passed, which would outrank an account seen:
+// with none it states that.
 func analyzeAccounts(accounts []windowsAccount, r *report) {
 	admins, adminErr := administratorSIDs()
 	if adminErr != nil {
@@ -92,17 +94,19 @@ func analyzeAccounts(accounts []windowsAccount, r *report) {
 	}
 
 	r.pass(ruleAdminActive, ruleBlankPermitted)
+	r.inconclusive(finding.ResultNotApplicable, "no enabled account is connected to a Microsoft identity", ruleMicrosoftAccount)
 }
 
 // judgeWindowsAccount records the rules one enabled account trips. An account
 // whose identity record could not be read is not guessed at: without it the
 // account can be tied neither to the Administrators group nor to a Microsoft
-// identity, so both rules report that they could not be evaluated for it.
+// identity, so each rule that needs it reports that it could not be evaluated
+// for it.
 func judgeWindowsAccount(account windowsAccount, admins map[string]bool, r *report) {
 	if account.identityErr != nil {
 		r.inconclusive(finding.ResultError,
 			fmt.Sprintf("account type of %s could not be determined: %v", account.name, account.identityErr),
-			ruleAdminActive, ruleBlankPermitted)
+			ruleAdminActive, ruleBlankPermitted, ruleMicrosoftAccount)
 		return
 	}
 

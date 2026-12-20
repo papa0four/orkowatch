@@ -57,3 +57,14 @@ func TestPrivilegeRulesRestOnTheirProgram(t *testing.T) {
 		t.Errorf("none of %v was concluded: %+v", enforcedBy, result.Conditions)
 	}
 }
+
+// A rule on administrative access the reader could not judge is recorded by
+// the report's own path, which refuses one that does not say why.
+func TestConcludePrivilegeRefusesAGapWithNoReason(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("a gap with no reason was recorded")
+		}
+	}()
+	concludePrivilege([]unjudged{{rules: []registry.FindingKey{ruleAdminAccount}, result: finding.ResultError}}, newReport(checkIdentity{osCtx: registry.DetectOS()}))
+}
