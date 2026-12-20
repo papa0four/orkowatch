@@ -1186,6 +1186,12 @@ func TestKeepRefusesPagesOfTitles(t *testing.T) {
 	}
 	var kept bytes.Buffer
 	err := Guide{}.Keep(dataset.Fetched{Data: bytes.NewReader(b.Bytes()), Size: int64(b.Len()), From: from, Parts: b.Parts()}, client, &kept)
+	parts := b.Parts()
+	parts[0].URL = "https://api.msrc.example/%zz"
+	unread := Guide{}.Keep(dataset.Fetched{Data: bytes.NewReader(b.Bytes()), Size: int64(b.Len()), From: from, Parts: parts}, client, &kept)
+	if unread == nil || !strings.Contains(unread.Error(), "a page of the guide was fetched from an address that cannot be read") {
+		t.Errorf("a page whose address cannot be read: kept, %v; want it refused as that", unread)
+	}
 	if err == nil || !strings.Contains(err.Error(), "a page of the guide's rows follows the pages of their titles") {
 		t.Errorf("rows after titles gave %v", err)
 	}

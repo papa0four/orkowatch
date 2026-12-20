@@ -568,16 +568,18 @@ func keepPages(fetched dataset.Fetched, p product, w io.Writer) error {
 // part: the pages of rows, which come first, each row given to add as
 // readPages reads them, and the pages of titles after them, each
 // vulnerability of which it gives by its identifier. A page of rows after
-// one of titles is refused, as is a page of titles that is not the guide's
-// answer or does not hold every vulnerability it counts. A vulnerability
-// titled twice keeps the first.
+// one of titles is refused, as is a page whose address cannot be read, and
+// a page of titles that is not the guide's answer or does not hold every
+// vulnerability it counts. A vulnerability titled twice keeps the first.
 func readGuide(fetched dataset.Fetched, add func(row) error) (map[string]titled, error) {
 	rows := fetched.Size
 	var after []dataset.Part
 	for _, part := range fetched.Parts {
 		at, err := url.Parse(part.URL)
 		switch {
-		case err == nil && path.Base(at.Path) == titlesName:
+		case err != nil:
+			return nil, fmt.Errorf("a page of the guide was fetched from an address that cannot be read: %w", err)
+		case path.Base(at.Path) == titlesName:
 			if after == nil {
 				rows = part.Offset
 			}
