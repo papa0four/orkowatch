@@ -125,14 +125,15 @@ type Run struct {
 }
 
 // Known lists the datasets this version of owatch knows: the CVE list, the
-// catalog, the scores, the record of the releases of the host's product, its vendor's own
-// record of them, Red Hat's statements of mitigations, the file lists of
-// Ubuntu's archive, and those installed packages are matched against. A source is added
-// here, or to Matched, as a type that satisfies dataset.Dataset; the commands
-// and the store read every source through that interface and name none. They
-// are listed in name order, which is the order status shows them in. Those
-// that keep less than they fetch are listed as keepers, so one whose Keep
-// is not what dataset.Keeper states does not build.
+// catalog, the scores, the record of the releases of the host's product, its
+// vendor's own record of them, Red Hat's statements of mitigations, the file
+// lists of Ubuntu's archive, and those installed packages are matched
+// against. A source is added here, or to Matched, as a type that satisfies
+// dataset.Dataset; the commands and the store read every source through
+// that interface and name none. They are listed in name order, which is the
+// order status shows them in. Those that keep less than they fetch are
+// listed as keepers, so one whose Keep is not what dataset.Keeper states
+// does not build.
 func Known() []dataset.Dataset {
 	known := append(keepers(cvelist.List{}, osv.Snaps{}, redhat.Statements{}, contents.Ubuntu{}), epss.Scores{}, kev.Catalog{}, lifecycle.Releases{}, lifecycle.Vendor{})
 	known = append(known, Datasets(Matched())...)
@@ -145,16 +146,18 @@ func Known() []dataset.Dataset {
 // of: OSV's for each distribution it covers, then Freexian's Extended LTS
 // tracker beside Debian's for a release past Debian's LTS, Fedora's updates
 // and then its tracking bugs, Oracle's advisories of Oracle Linux, the
-// National Vulnerability Database's CVEs of
-// applications, which are the packages of Windows and macOS, Microsoft's
-// Security Update Guide on Windows, Apple's security releases on macOS, and VuXML on FreeBSD, and last those that judge a kernel alone, the Linux
-// kernel's own and Ubuntu's as read for the kernel of a container's host,
-// each of which names a kernel no package installs, and the guide's rows of the Windows Subsystem
+// National Vulnerability Database's CVEs of applications, which are the
+// packages of Windows and macOS, Microsoft's Security Update Guide on
+// Windows, Apple's security releases on macOS, and VuXML on FreeBSD, and
+// last those that judge a kernel alone, the Linux kernel's own and Ubuntu's
+// as read for the kernel of a container's host, each of which names a
+// kernel no package installs, and the guide's rows of the Windows Subsystem
 // for Linux, which name the WSL package and Microsoft's kernel: a host's
-// packages are what its match is of, where a dataset covers them. Each is a Source, so a dataset that
-// does not give all of what matching reads does not build, and each that
-// keeps less than it fetches is listed as keeping, so one whose Keep is not
-// what dataset.Keeper states does not build either.
+// packages are what its match is of, where a dataset covers them. Each is a
+// Source, so a dataset that does not give all of what matching reads does
+// not build, and each that keeps less than it fetches is listed as keeping,
+// so one whose Keep is not what dataset.Keeper states does not build
+// either.
 func Matched() []Source {
 	var sources, kernels []Source
 	for _, d := range osv.Datasets() {
