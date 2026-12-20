@@ -314,6 +314,14 @@ func TestOrigin(t *testing.T) {
 			t.Errorf("%q names %q, %v, want %q", listing, pages, err, want)
 		}
 	}
+	long := newest + strings.Repeat(" ", maxListing)
+	if _, err := listChecksum(strings.NewReader(long), nil); err == nil || !strings.Contains(err.Error(), "it holds more than the 4096 bytes it may") {
+		t.Errorf("a file longer than it may be gave %v, want it refused for its length", err)
+	}
+	sum := strings.Repeat("a", 64) + "  " + long
+	if _, err := readChecksum(strings.NewReader(sum)); err == nil || !strings.Contains(err.Error(), "it holds more than the 4096 bytes it may") {
+		t.Errorf("a checksum file longer than it may be gave %v, want it refused for its length", err)
+	}
 	o := Statements{}.Origin(nil)
 	hosts, err := o.Hosts()
 	if err != nil || !slices.Equal(hosts, []string{"security.access.redhat.com"}) || o.URL != latest || o.Pages == nil || o.Pages.MaxPages != 1 ||
