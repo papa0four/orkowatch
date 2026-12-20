@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
@@ -349,7 +351,7 @@ func TestApplies(t *testing.T) {
 	for version, want := range map[string]string{"9.13": "Debian 9 (stretch)", "10.13": "Debian 10 (buster)", "11.11": "Debian 11 (bullseye)", "12.13": "", "13.2": ""} {
 		host := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: version}
 		name, err := Tracker{}.Release(host)
-		if Tracker.AppliesTo(Tracker{}, host) != (want != "") || (want != "" && (err != nil || name != want)) || (want == "" && err == nil) {
+		if Tracker.AppliesTo(Tracker{}, host) != (want != "") || name != want || (want == "") != (err != nil) {
 			t.Errorf("Debian %s: applies %v, release %q, %v", version, Tracker{}.AppliesTo(host), name, err)
 		}
 	}
@@ -479,6 +481,13 @@ func TestIndexesAreHeldToTheirBound(t *testing.T) {
 	}
 	if newest, err := readIndexesWithin(indexes(), int64(len(text))); err != nil || len(newest) != 2 {
 		t.Errorf("indexes that end at their bound gave %v, %v", newest, err)
+	}
+	failed := errors.New("the read failed")
+	if _, err := readIndexes(iotest.ErrReader(failed)); !errors.Is(err, failed) {
+		t.Errorf("indexes whose read fails gave %v, want the failure itself", err)
+	}
+	if _, err := readIndexes(strings.NewReader(" \n")); err == nil || err.Error() != "none follows the tracker's data" {
+		t.Errorf("no indexes gave %v, want that none follows", err)
 	}
 	for _, limit := range []int64{int64(len(text)) - 1, 50, 1} {
 		if newest, err := readIndexesWithin(indexes(), limit); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("they expand past %d bytes", limit)) {

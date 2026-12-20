@@ -200,7 +200,10 @@ func (Tracker) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []v
 // Release is the release a match of host reads.
 func (Tracker) Release(host *osfingerprint.OSInfo) (string, error) {
 	rel, err := releaseFor(host)
-	return rel.name(), err
+	if err != nil {
+		return "", err
+	}
+	return rel.name(), nil
 }
 
 // Origin is the tracker's data, then Debian's last source indexes of host's
@@ -376,8 +379,11 @@ func readIndexesWithin(r io.Reader, limit int64) (map[string]string, error) {
 	br := bufio.NewReader(r)
 	for {
 		b, err := br.ReadByte()
-		if err != nil {
+		switch {
+		case errors.Is(err, io.EOF):
 			return nil, errors.New("none follows the tracker's data")
+		case err != nil:
+			return nil, err
 		}
 		if !strings.ContainsRune(" \t\r\n", rune(b)) {
 			if err := br.UnreadByte(); err != nil {
