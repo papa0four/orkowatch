@@ -254,3 +254,24 @@ func TestTextStatesThePackageInsideASnap(t *testing.T) {
 		t.Errorf("the condition lacks %q:\n%s", want, out.String())
 	}
 }
+
+// A condition that is not a finding carries the mark every view gives its
+// result, so one the audit could not conclude is not marked as a note.
+func TestTextMarksAConditionByItsResult(t *testing.T) {
+	for _, result := range []finding.Result{
+		finding.ResultPass, finding.ResultError, finding.ResultUnknown,
+		finding.ResultNotApplicable, finding.ResultInformational,
+	} {
+		var out strings.Builder
+		if err := writeCondition(render.NewErrWriter(&out), ConditionView{Key: "users.a", Result: result}); err != nil {
+			t.Fatal(err)
+		}
+		want := "  " + finding.ResultMark(result) + " " + fmt.Sprintf("%-13s", strings.ToUpper(string(result))) + "  users.a\n"
+		if got := out.String(); got != want {
+			t.Errorf("%s: wrote %q, want %q", result, got, want)
+		}
+	}
+	if mark := finding.ResultMark(finding.ResultError); mark != finding.SymbolError {
+		t.Errorf("an error is marked %q, want %q", mark, finding.SymbolError)
+	}
+}
