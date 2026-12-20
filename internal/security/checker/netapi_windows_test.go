@@ -56,3 +56,30 @@ func TestNetworkManagementReadsThisHost(t *testing.T) {
 		t.Errorf("password policy: %v", err)
 	}
 }
+
+// The shares are the same read with their paths and without: each level's
+// layout gives a share its name, its remark, and whether the system keeps it
+// for administration. A host whose server is not running, or a run that may
+// not read the paths, has nothing to compare.
+func TestSharesReadAlikeAtBothLevels(t *testing.T) {
+	with, err := sharesWithPaths()
+	if err != nil {
+		t.Skipf("shares with their paths: %v", err)
+	}
+	without, err := sharesWithoutPaths()
+	if err != nil {
+		t.Fatalf("shares without their paths: %v", err)
+	}
+	if len(with) != len(without) {
+		t.Fatalf("%d shares with paths, %d without", len(with), len(without))
+	}
+	for i, share := range with {
+		if share.name == "" {
+			t.Errorf("a share was read without its name: %+v", share)
+		}
+		share.path = ""
+		if without[i] != share {
+			t.Errorf("without its path: %+v, want %+v", without[i], share)
+		}
+	}
+}
