@@ -321,11 +321,12 @@ func readTracker(dec *json.Decoder, codename string, left *dataset.Undescribed) 
 	if err := delim(dec, '}'); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(entries, func(a, b entry) int {
-		return strings.Compare(a.Package+"\x00"+a.Issue, b.Package+"\x00"+b.Issue)
-	})
+	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.place(), b.place()) })
 	return entries, nil
 }
+
+// place orders the issues kept: by package, then by issue.
+func (e entry) place() string { return e.Package + "\x00" + e.Issue }
 
 // delim reads the next token of dec, refusing any other than want.
 func delim(dec *json.Decoder, want json.Delim) error {
@@ -469,7 +470,7 @@ func (e *entry) judge(newest map[string]string) error {
 }
 
 // Check reads what was kept whole and refuses it unless it is the issues
-// kept for host's release.
+// kept for host's release, each once and in the order Keep writes them.
 func (t Tracker) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
 	return t.Records(data, host, nil)
 }
@@ -508,7 +509,7 @@ func (Tracker) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vul
 		return dataset.Facts{}, errors.New("the tracker issues kept state a count that cannot be")
 	}
 	carried := carries(host, rel)
-	words, kernel := map[string]bool{}, false
+	words, kernel, before := map[string]bool{}, false, ""
 	for i := range head.Issues {
 		var e entry
 		if err := dec.Decode(&e); err != nil {
@@ -517,6 +518,10 @@ func (Tracker) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vul
 		if err := e.valid(); err != nil {
 			return dataset.Facts{}, fmt.Errorf("%s of %s: %w", dataset.Printable(e.Issue), dataset.Printable(e.Package), err)
 		}
+		if i > 0 && e.place() <= before {
+			return dataset.Facts{}, fmt.Errorf("%s of %s: it does not follow the issue before it, where each is kept once, in order of package and issue", e.Issue, e.Package)
+		}
+		before = e.place()
 		if e.Marked != "" {
 			words[e.Marked] = true
 		}

@@ -438,6 +438,8 @@ func TestCheckRefuses(t *testing.T) {
 		"more undescribed than issues": {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 1, Undescribed: 2}) + issue, "state a count that cannot be"},
 		"fewer than counted":           {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue, "issue 2 of 2 cannot be read"},
 		"more than counted":            {head + issue + issue, "text follows"},
+		"an issue kept twice":          {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue + issue, "CVE-2026-128885 of dbus: it does not follow the issue before it, where each is kept once, in order of package and issue"},
+		"issues out of order":          {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue + line(entry{Package: "apache2", Issue: "CVE-2026-128885"}), "CVE-2026-128885 of apache2: it does not follow the issue before it"},
 		"another word":                 {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Marked: "low"}), `marked "low"`},
 		"Freexian's, no fix":           {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Freexian: true}), "Freexian's alone with no fix"},
 		"an unknown field":             {head + `{"package":"dbus","issue":"CVE-2026-128885","urgency":"low"}` + "\n", "cannot be read"},
