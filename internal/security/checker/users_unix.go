@@ -369,10 +369,10 @@ func isSuspiciousUser(user userAccount) bool {
 		strings.Contains(user.username, "test")
 }
 
-// isInteractiveShell reports whether shell allows interactive login. Shells
-// that do not appear in the nologin/false/sync family are considered
-// interactive regardless of whether they are considered "secure" -- the
-// analyst decides whether the assignment is intentional.
+// isInteractiveShell reports whether shell allows interactive login. Every
+// shell but nologin, false, sync, halt, and shutdown is considered
+// interactive regardless of whether it is considered "secure" -- the analyst
+// decides whether the assignment is intentional.
 func isInteractiveShell(shell string) bool {
 	nonInteractive := []string{
 		nologinShell,

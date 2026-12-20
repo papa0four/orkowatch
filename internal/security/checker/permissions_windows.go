@@ -299,8 +299,8 @@ func judgeGrants(reader *aclReader, path string, grants []aclGrant, inherited bo
 			continue
 		}
 
-		// Only account SIDs can be orphaned; resolving them is the one
-		// lookup the traversal makes, once per distinct SID per reader.
+		// Only account SIDs can be orphaned, so no other SID is resolved
+		// to find out; a reader resolves each distinct SID once.
 		sid := grant.sid.String()
 		if !strings.HasPrefix(sid, accountSIDPrefix) {
 			continue
