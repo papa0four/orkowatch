@@ -307,11 +307,7 @@ func readLine(raw []byte) (readOf, error) {
 // is not as Keep writes one, giving the day of its archive.
 func readHeader(in *bufio.Reader) (header, time.Time, error) {
 	var head header
-	first, err := in.ReadBytes('\n')
-	if err == nil || errors.Is(err, io.EOF) {
-		err = dataset.DecodeLine(first, &head)
-	}
-	if err != nil {
+	if err := dataset.FirstLine(in, &head); err != nil {
 		return header{}, time.Time{}, fmt.Errorf("not Red Hat's statements kept: %w", err)
 	}
 	day, err := head.valid()

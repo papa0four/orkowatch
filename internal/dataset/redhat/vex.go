@@ -314,8 +314,9 @@ func skip(dec *json.Decoder) error {
 // order stated: each text past the sentence Red Hat states no mitigation
 // by, with the releases of Red Hat Enterprise Linux it is stated for. One
 // that states nothing more, that is of no such release, or whose text
-// cannot be kept is left out and counted in n, and a text stated twice is
-// kept once, for the releases of both.
+// cannot be kept is left out and counted in n, one with no text at all is
+// passed over, and a text stated twice is kept once, for the releases of
+// both.
 func (v found) statements(n *counts) []statement {
 	var out []stated
 	for _, r := range v.stated {

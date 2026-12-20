@@ -399,16 +399,16 @@ func (d Dump) releaseNamed(version string) (release, error) {
 // Keep reads the dump and writes the records of host's release, each held to
 // the OSV schema's form. A withdrawn record is left out, and a record of the
 // release whose identifier is not one is left out and counted, as a
-// description that cannot be kept is, so one record
-// its publisher misnamed does not cost a release every other. A record of the
-// release that is otherwise not in that form refuses the dump, naming it, so
-// nothing is kept from a dump that would not pass whole. A dump with no record of the
+// description that cannot be kept is, so one record its publisher misnamed
+// does not cost a release every other. A record of the release that is
+// otherwise not in that form refuses the dump, naming it, so nothing is
+// kept from a dump that would not pass whole. A dump with no record of the
 // release is refused, naming the releases it holds. A dump read for a
 // container's host's kernel is read once before, for the release and source
 // package the kernel is of, whose records alone are then kept. The records
 // are held, compressed and within what may be kept, until the dump is read
-// whole, since the binaries of each source, written ahead of them, are known
-// only then.
+// whole, as they are where a release's are kept with the binaries of each
+// source, which are written ahead of them and known only then.
 func (d Dump) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
 	rel, err := d.releaseOf(host)
 	if err != nil {
@@ -670,9 +670,8 @@ func eachTarEntry(archive *tar.Reader, each func(name string, body io.Reader) er
 	}
 }
 
-// readEntry reads one entry of a zip as a record, with at most room bytes
-// left of what the dump may expand to. Its name is never used. It returns
-// what it read.
+// readEntry reads one entry of a zip as a record of at most room bytes. Its
+// name is never used. It returns what it read.
 func readEntry(f *zip.File, room int64) (record, int64, error) {
 	if !f.Mode().IsRegular() {
 		return record{}, 0, errors.New("the dump holds an entry that is not a file")
@@ -685,8 +684,8 @@ func readEntry(f *zip.File, room int64) (record, int64, error) {
 	return readRecord(r, room)
 }
 
-// readRecord reads r, one entry of a dump, as a record, with at most room
-// bytes left of what the dump may expand to. It returns what it read.
+// readRecord reads r, one entry of a dump, as a record of at most room
+// bytes, and of no more than a record may hold. It returns what it read.
 func readRecord(r io.Reader, room int64) (record, int64, error) {
 	limit := min(room, maxRecord)
 	counted := dataset.Limited(r, limit)
