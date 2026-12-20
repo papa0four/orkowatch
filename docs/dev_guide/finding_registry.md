@@ -154,13 +154,12 @@ A condition is the same wherever it is found, and how exposed it is differs by h
 `records` and `environment` let a definition say how.
 
 `records` declares what a checker records. `CheckEvidence` is called by
-`report.observed` on every subject it is given, and a kind or a fact name the
-definition does not declare panics; a fact's value is not checked there. A rule can
-therefore read only a fact a definition declares, and evidence recorded through
-`observed` carries only what is declared. One path does not pass through it:
-`concludePrivilege` in `internal/security/checker/users_unix.go` records the
-evidence of a rule it could not judge through `report.record`, which does not call
-`CheckEvidence`.
+`report.record` on every subject of every condition, and a kind or a fact name the
+definition does not declare panics; a fact's value is not checked there. Every
+conclusion a checker reaches passes through `record`, so a rule can read only a fact
+a definition declares, and a condition carries only what is declared, whether its
+rule was observed or, as in `concludePrivilege` in
+`internal/security/checker/users_unix.go`, could not be judged.
 
 An `EnvironmentRule` names a Modified Base metric, the kind of evidence and the fact
 it reads, and its cases. A `RuleCase` gives a value of the fact, the metric value it
@@ -300,14 +299,14 @@ context. `RunAudit` fails when `HasDefinitions` is false, and for each selected
 check asks `Defines` before running it.
 
 A checker reports through `report` in `internal/security/checker/finding.go`.
-`report.observed(key, evidence...)` looks the key up, checks each subject against
-the definition's `records`, and records a condition with the definition's `result`
-and `Finding`; for a definition that declares `notapplicable` or `informational`,
+`report.observed(key, evidence...)` looks the key up and records a condition with
+the definition's `result` and `Finding`; for a definition that declares `notapplicable` or `informational`,
 the condition's reason is the definition's title. A key observed again adds its
 evidence to the condition. `report.pass` and `report.inconclusive` record a rule
 that held or produced no judgment: the key must still have a definition, and the
-condition carries no `Finding`. `report.record`, which all three end in, keeps the
-result higher in precedence when a rule is concluded twice. Each ignores the empty
+condition carries no `Finding`. `report.record`, which all three end in, checks each subject
+against the definition's `records` and keeps the result higher in precedence when a
+rule is concluded twice. Each ignores the empty
 key, which is how a checker leaves out a rule its platform does not define. When the
 check ends, `report.finish` asks each observed condition's definition for its host
 score.
@@ -386,7 +385,7 @@ otherwise calls it `Host`. Its checkers are the audit document's.
 - A CIS or URL reference with no `verified` date is never shown. A NIST reference's
   title and release are the catalog's, and the weakness's reference is built from
   the `cwe` field; neither carries a date of its own.
-- Evidence a checker records through `report.observed` and every rest it states are
+- The evidence of every condition a checker records and every rest it states are
   what a definition declares, and a rule reads only a fact the definition records.
 - No definition maps to a weakness MITRE marks Discouraged or Prohibited, whatever
   its result.
