@@ -1,8 +1,11 @@
 // cmd/commands/security/security.go
 
 // Package security implements the owatch audit command, which runs the
-// configuration security checks and renders their results as text, JSON, or
-// YAML, optionally writing them to a generated report file.
+// configuration security checks, matches the host's software against the
+// vulnerability data held for it, and delivers the result: in the results
+// browser, which can refresh that data and match again, as text, JSON, or
+// YAML, or in a generated report file. It also builds the browser's report
+// for the commands that show an audit beside what else they collected.
 package security
 
 import (
@@ -285,8 +288,7 @@ report of owatch all holds one.
 
 	cmd.Flags().BoolVarP(&c.verbose, "verbose", "v", false,
 		"Enable verbose output")
-	cmd.Flags().DurationVar(&c.timeout, "timeout", defaultTimeout,
-		"Maximum time to run the audit")
+	cliargs.Timeout(cmd, &c.timeout, defaultTimeout, "Maximum time to run the audit")
 	cmd.Flags().BoolVar(&c.checkSSH, "ssh", false,
 		"Run SSH configuration check")
 	cmd.Flags().BoolVar(&c.checkFirewall, "fwall", false,
@@ -442,12 +444,7 @@ func (c *auditCmd) logVerboseConfig(mask selection.CheckMask) {
 	if !c.verbose || c.out.ToFile() {
 		return
 	}
-	checks := selection.EnabledChecks(mask)
-	if len(checks) > 0 {
-		fmt.Printf("[*] Running checks: %s\n", strings.Join(checks, ", "))
-	} else {
-		fmt.Println("[*] Running comprehensive security audit")
-	}
+	fmt.Printf("[*] Running checks: %s\n", strings.Join(selection.EnabledChecks(mask), ", "))
 	fmt.Printf("[*] Output format: %s\n", c.out.Format())
 	if skipped := c.audit.SkipChecks(); len(skipped) > 0 {
 		fmt.Printf("[*] Skipped checks: %s\n", strings.Join(skipped, ", "))

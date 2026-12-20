@@ -5,7 +5,9 @@ package cliargs
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -59,6 +61,47 @@ func TestRejoin(t *testing.T) {
 
 // No argument passes. A stray one is called an argument, whatever flags the
 // command takes; a command with subcommands keeps cobra's unknown command.
+// The time a run is given is a duration greater than zero, and any other
+// value is refused as the command line is read, with the default kept.
+func TestTimeout(t *testing.T) {
+	parse := func(args ...string) (time.Duration, error) {
+		cmd := &cobra.Command{Use: "audit"}
+		var given time.Duration
+		Timeout(cmd, &given, 10*time.Minute, "")
+		return given, cmd.ParseFlags(args)
+	}
+
+	for _, tt := range []struct {
+		args []string
+		want time.Duration
+	}{
+		{nil, 10 * time.Minute},
+		{[]string{"--timeout", "90s"}, 90 * time.Second},
+		{[]string{"--timeout=1ns"}, time.Nanosecond},
+	} {
+		if got, err := parse(tt.args...); err != nil || got != tt.want {
+			t.Errorf("%v: %v, %v, want %v", tt.args, got, err, tt.want)
+		}
+	}
+	for value, want := range map[string]string{
+		"0":      "a run needs a time greater than zero",
+		"0s":     "a run needs a time greater than zero",
+		"-5s":    "a run needs a time greater than zero",
+		"soon":   "invalid duration",
+		"10":     "missing unit",
+		"":       "invalid duration",
+		"-1h30m": "a run needs a time greater than zero",
+	} {
+		got, err := parse("--timeout=" + value)
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--timeout") {
+			t.Errorf("--timeout=%s: %v, want a refusal naming the flag and containing %q", value, err, want)
+		}
+		if got != 10*time.Minute {
+			t.Errorf("--timeout=%s: a refused value left %v, want the default kept", value, got)
+		}
+	}
+}
+
 func TestNone(t *testing.T) {
 	root := &cobra.Command{Use: "owatch"}
 	leaf := &cobra.Command{Use: "audit", RunE: func(*cobra.Command, []string) error { return nil }}
