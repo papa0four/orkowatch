@@ -1248,7 +1248,8 @@ var (
 func redirectWithin(origin dataset.Origin) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		req.Header.Del("Referer")
-		if len(via) >= maxRedirects {
+		// via holds the request made first and each redirect followed.
+		if len(via) > maxRedirects {
 			return fmt.Errorf("%w: more than %d redirects", errRedirect, maxRedirects)
 		}
 		if err := origin.Allows(req.URL); err != nil {

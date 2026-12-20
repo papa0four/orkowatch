@@ -1878,13 +1878,22 @@ func TestRedirects(t *testing.T) {
 	to := func(target func() string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target(), http.StatusFound) }
 	}
-	o = serve(t, map[string]http.HandlerFunc{
+	handlers := map[string]http.HandlerFunc{
 		"/data":      send(t, datasettest.Content, true),
 		"/moved":     to(func() string { return "/data" }),
 		"/elsewhere": to(func() string { return strings.Replace(o.URL, "127.0.0.1", "localhost", 1) + "/data" }),
 		"/plain":     to(func() string { return strings.Replace(o.URL, "https://", "http://", 1) + "/data" }),
 		"/loop":      to(func() string { return "/loop" }),
-	})
+	}
+	// A chain of n redirects ends at the data: /chain/n leads to /chain/n-1.
+	for n := 1; n <= maxRedirects+1; n++ {
+		next := "/data"
+		if n > 1 {
+			next = "/chain/" + strconv.Itoa(n-1)
+		}
+		handlers["/chain/"+strconv.Itoa(n)] = to(func() string { return next })
+	}
+	o = serve(t, handlers)
 
 	var got datasettest.Buffer
 	if err := fetchDirect(o.client, o.at("/moved"), &got); err != nil || got.String() != datasettest.Content {
@@ -1895,10 +1904,16 @@ func TestRedirects(t *testing.T) {
 		t.Errorf("after the redirect the server received %s with the referer %q", last.URL.Path, last.Referer())
 	}
 
+	got.Reset()
+	if err := fetchDirect(o.client, o.at("/chain/"+strconv.Itoa(maxRedirects)), &got); err != nil || got.String() != datasettest.Content {
+		t.Errorf("%d redirects: %q, %v, want them followed", maxRedirects, got.String(), err)
+	}
+
 	for path, what := range map[string]string{
-		"/elsewhere": "localhost is not a host this dataset is fetched from",
-		"/plain":     "is not an HTTPS address",
-		"/loop":      "more than 5 redirects",
+		"/chain/" + strconv.Itoa(maxRedirects+1): "more than 5 redirects",
+		"/elsewhere":                             "localhost is not a host this dataset is fetched from",
+		"/plain":                                 "is not an HTTPS address",
+		"/loop":                                  "more than 5 redirects",
 	} {
 		got.Reset()
 		if err := fetchDirect(o.client, o.at(path), &got); !refused(err, what) {

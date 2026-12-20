@@ -403,7 +403,7 @@ func TestWSLKeepRefuses(t *testing.T) {
 		"two vectors":                 {pagesOf(t, len(rows)+1, append(rows, rescored)), "CVE-2026-0001 is named twice with differing vectors"},
 		"a date that is none":         {pagesOf(t, 1, []row{undated}), "CVE-2026-0009: its modified time"},
 		"not the guide's answer":      {[]byte("<html>"), "not the guide's answer"},
-		"nothing fetched":             {nil, "rows of the"},
+		"nothing fetched":             {nil, "no page of the guide was read"},
 		"a count with no rows at all": {pagesOf(t, 0, nil), "rows of the"},
 	} {
 		if _, err := keepWSL(tt.fetched, host); err == nil || !strings.Contains(err.Error(), tt.says) {

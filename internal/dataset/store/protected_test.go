@@ -178,3 +178,29 @@ func TestProtectionOnThisHost(t *testing.T) {
 		t.Errorf("row %+v, want the dataset current", row)
 	}
 }
+
+// Nothing is installed into a dataset's directory of a protected store that
+// someone who is not an administrator can change: the import refuses the
+// dataset with the reason, and neither the copy offered nor a record of a
+// failure is written there.
+func TestNothingIsInstalledIntoAnOpenDatasetDirectory(t *testing.T) {
+	s, g := guarded(t)
+	src, newer := Store{root: t.TempDir()}, Store{root: t.TempDir()}
+	put(t, src, wanted, content, now.Add(-48*time.Hour), nil)
+	importFrom(t, s, src)
+	before := names(t, s, "wanted")
+	g.open[s.dir("wanted")] = "owned by another"
+
+	put(t, newer, wanted, strings.Replace(content, "2026-11-20", "2026-11-21", 1), now.Add(-time.Hour), nil)
+	got := importFrom(t, s, newer)
+	if len(got) != 1 || got[0].Result != Refused || !strings.Contains(got[0].Reason, "is owned by another") {
+		t.Errorf("outcomes %+v, want the dataset refused for its open directory", got)
+	}
+	err := s.recordFailure("wanted", failure{Operation: opRefresh, Attempts: 1, Reason: "no route", At: now})
+	if !errors.Is(err, ErrOpen) {
+		t.Errorf("recording a failure there gave %v, want ErrOpen", err)
+	}
+	if after := names(t, s, "wanted"); !slices.Equal(after, before) {
+		t.Errorf("the open directory holds %q, want %q as before", after, before)
+	}
+}

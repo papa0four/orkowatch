@@ -143,7 +143,7 @@ func (s Store) Usable(d dataset.Dataset, now time.Time) error {
 	return f.Close()
 }
 
-// holds is ErrNotHeld when the store has no directory for d.
+// holds is ErrNotHeld when the store does not hold d.
 func (s Store) holds(d dataset.Dataset) error {
 	held, err := s.held(d.ID())
 	switch {
@@ -286,9 +286,24 @@ func unusable(err error) error {
 	return fmt.Errorf("%w: %w", ErrUnusable, err)
 }
 
-// held reports whether the store has a directory for the dataset named id.
-// A missing store holds nothing.
+// held reports whether the store holds the dataset named id: a directory of
+// that name with a manifest in it. A directory with none is what a refresh
+// that failed leaves of a dataset never held, or an install that did not
+// finish.
 func (s Store) held(id string) (bool, error) {
+	if has, err := s.has(id); err != nil || !has {
+		return false, err
+	}
+	_, err := os.Lstat(filepath.Join(s.dir(id), manifestName))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// has reports whether the store has a directory named id, whatever is in it.
+// A missing store has none.
+func (s Store) has(id string) (bool, error) {
 	info, err := os.Lstat(s.dir(id))
 	switch {
 	case errors.Is(err, os.ErrNotExist):

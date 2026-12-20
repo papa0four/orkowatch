@@ -1,9 +1,10 @@
 // internal/dataset/datasettest/datasettest.go
 
 // Package datasettest holds a dataset made for tests and writes it, a catalog
-// of known-exploited vulnerabilities, an EPSS scores file, or the CVE list, in the store's
-// layout, so the store's tests and the commands' tests judge one dataset by
-// one set of files. Nothing outside a test imports it.
+// of known-exploited vulnerabilities, an EPSS scores file, the CVE list, or
+// Red Hat's statements, in the store's layout, so the store's tests and the
+// commands' tests judge one dataset by one set of files. Nothing outside a
+// test imports it.
 package datasettest
 
 import (

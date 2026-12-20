@@ -53,7 +53,7 @@ func TestCountedPages(t *testing.T) {
 		"an entry twice":       {`{"total":2,"items":[{"id":"a"}]}{"total":2,"items":[{"id":"a"}]}`, "item a is on two pages"},
 		"short of the count":   {`{"total":3,"items":[{"id":"a"}]}`, "the pages hold 1 items of the 3 the source counts"},
 		"a count of none":      {`{"total":0,"items":[]}`, "the pages hold 0 items of the 0 the source counts"},
-		"nothing":              {``, "the pages hold 0 items of the -1 the source counts"},
+		"nothing":              {``, "no page of the source was read"},
 		"not the source's":     {`<html>`, "a page is not the source's answer"},
 	} {
 		if _, err := readItems(tt.fetched); err == nil || !strings.Contains(err.Error(), tt.says) {
