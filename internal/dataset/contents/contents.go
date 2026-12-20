@@ -288,6 +288,8 @@ func (Ubuntu) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.
 }
 
 // keepIndex writes to out what Keep keeps of the index of s, and counts it.
+// An index is read as every gzip member it holds: each owatch read on
+// 2026-12-20 ended with a second member that expands to nothing.
 func keepIndex(index io.Reader, s suite, out *dataset.BlockWriter) (tally, error) {
 	gz, err := gzip.NewReader(index)
 	if err != nil {
@@ -400,13 +402,16 @@ func fileOf(raw []byte) (file line, unkept bool, why string) {
 	return line{Path: string(path), Packages: packages}, false, ""
 }
 
-// pastPreamble reads the text an older index opens with, to the line that
-// heads its two columns, and gives the number of that line, or 0 where no
-// such line ends it.
+// pastPreamble reads the text an older index opens with, from its first
+// line, which lines is at, to the line that heads its two columns, and gives
+// the number of that line, or 0 where no such line ends it.
 func pastPreamble(lines *bufio.Scanner) int {
-	for n := 2; n <= maxPreamble && lines.Scan(); n++ {
+	for n := 1; n <= maxPreamble; n++ {
 		if slices.Equal(strings.Fields(lines.Text()), []string{"FILE", "LOCATION"}) {
 			return n
+		}
+		if !lines.Scan() {
+			break
 		}
 	}
 	return 0
