@@ -12,6 +12,10 @@ import "strings"
 // is the same relationship on RHEL-family hosts.
 const backendNetfilter firewallBackend = "netfilter"
 
+// firewalldNotRunning is the status firewall-cmd exits with when the daemon
+// is not running, NOT_RUNNING in firewalld's own errors.
+const firewalldNotRunning = 252
+
 // firewallTools lists the managers the check recognizes on Linux. nftables is
 // not queried separately: iptables on a modern host is the nf_tables backend
 // reached through the legacy command, so asking both reports one rule set
@@ -37,14 +41,15 @@ func firewallTools() []firewallTool {
 			disabledKey: "firewall.ufw_inactive",
 		},
 		{
-			name:        "firewalld",
-			program:     "firewall-cmd",
-			backend:     backendNetfilter,
-			stateArgs:   []string{"firewall-cmd", "--state"},
-			parseState:  parseFirewalldState,
-			rulesArgs:   []string{"firewall-cmd", "--list-all"},
-			parseRules:  parseFirewalldRules,
-			disabledKey: "firewall.firewalld_not_running",
+			name:          "firewalld",
+			program:       "firewall-cmd",
+			backend:       backendNetfilter,
+			stateArgs:     []string{"firewall-cmd", "--state"},
+			stoppedStatus: firewalldNotRunning,
+			parseState:    parseFirewalldState,
+			rulesArgs:     []string{"firewall-cmd", "--list-all"},
+			parseRules:    parseFirewalldRules,
+			disabledKey:   "firewall.firewalld_not_running",
 		},
 	}
 }
@@ -111,20 +116,15 @@ func parseUfwRules(output []byte) []string {
 	})
 }
 
-// parseFirewalldState reads firewall-cmd --state. Not verified against a
-// live firewalld host, so anything but the documented running reply is
-// reported as undetermined rather than guessed at; the command also exits
-// nonzero when the daemon is stopped, which the caller reports before this
-// parser is reached.
+// parseFirewalldState reads what firewall-cmd --state prints when it exits
+// with no error, measured on firewalld 1.1.1 as the single line "running".
+// A stopped daemon is answered by firewalldNotRunning and never reaches
+// here, so any other reply is undetermined.
 func parseFirewalldState(output []byte) firewallState {
-	switch strings.TrimSpace(string(output)) {
-	case "running":
+	if strings.TrimSpace(string(output)) == "running" {
 		return firewallEnforcing
-	case "not running":
-		return firewallDisabled
-	default:
-		return firewallUnknown
 	}
+	return firewallUnknown
 }
 
 // parseFirewalldRules keeps the zone's service and port lists.

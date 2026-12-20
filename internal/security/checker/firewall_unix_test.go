@@ -30,7 +30,9 @@ func TestFirewallToolsAreComplete(t *testing.T) {
 
 // A filter not loaded is absent, and an enabled filter is enforcing only when
 // it holds rules: with none it is not enforcing, and with rules that cannot be
-// listed it is undetermined. A tool with no rule of its own narrates each.
+// listed it is undetermined. A state command that exits with the tool's
+// stopped status says the tool is not enforcing, and with any other status
+// was not read. A tool with no rule of its own narrates each.
 func TestReportToolEnabledAndNotLoaded(t *testing.T) {
 	enabled := func([]byte) firewallState { return firewallEnabled }
 	lines := func(out []byte) []string { return strings.Fields(string(out)) }
@@ -64,6 +66,18 @@ func TestReportToolEnabledAndNotLoaded(t *testing.T) {
 			tool:      firewallTool{name: "x", stateArgs: []string{"owatch-no-such-program"}, parseState: enabled},
 			wantState: firewallAbsent,
 			wantLine:  finding.SymbolInfo + " x is not installed",
+		},
+		{
+			name:      "stopped by status",
+			tool:      firewallTool{name: "x", stateArgs: []string{"sh", "-c", "echo not running >&2; exit 3"}, stoppedStatus: 3, parseState: enabled},
+			wantState: firewallDisabled,
+			wantLine:  finding.SymbolWarning + " x: installed, not enforcing",
+		},
+		{
+			name:      "another status than stopped",
+			tool:      firewallTool{name: "x", stateArgs: []string{"sh", "-c", "echo failed >&2; exit 4"}, stoppedStatus: 3, parseState: enabled},
+			wantState: firewallUnknown,
+			wantLine:  finding.SymbolInfo + " x is installed but its state could not be determined: exit status 4: failed",
 		},
 		{
 			name:      "state not read",

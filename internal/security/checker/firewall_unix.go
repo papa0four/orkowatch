@@ -47,16 +47,20 @@ type (
 	// loaded is not filtering, and its commands then fail as they do when
 	// they cannot read it, so it is told apart before they run. program is
 	// the manager's own, whose package a rule of it rests on with the backend.
+	// stoppedStatus is the status the state command exits with to say the
+	// manager is not running, for one that answers so rather than in what it
+	// prints; zero is a manager with no such answer.
 	firewallTool struct {
-		name        string
-		program     string
-		backend     firewallBackend
-		loaded      func() bool
-		stateArgs   []string
-		parseState  func([]byte) firewallState
-		rulesArgs   []string
-		parseRules  func([]byte) []string
-		disabledKey registry.FindingKey
+		name          string
+		program       string
+		backend       firewallBackend
+		loaded        func() bool
+		stateArgs     []string
+		stoppedStatus int
+		parseState    func([]byte) firewallState
+		rulesArgs     []string
+		parseRules    func([]byte) []string
+		disabledKey   registry.FindingKey
 	}
 
 	// toolOutcome is what querying one manager established. state is
@@ -146,7 +150,9 @@ func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, r
 // reportTool queries one manager and concludes its rule, returning what it
 // learned so the caller can judge the host as a whole. A failed query is an
 // error and unrecognized output is unknown: the first could not look, the
-// second looked and could not tell. A manager not enforcing is recorded with
+// second looked and could not tell. A query that exits with the manager's
+// stopped status has not failed: it is the manager's answer that it is not
+// enforcing. A manager not enforcing is recorded with
 // reach, where the host listens. An enabled filter is enforcing only when it
 // holds rules, and one whose rules cannot be listed is an error. The rule of
 // a manager that is installed and loaded rests on its program and backend,
@@ -180,6 +186,9 @@ func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, 
 	}
 
 	printed, err := hostcmd.Run(ctx, path, tool.stateArgs[1:]...)
+	if code, exited := hostcmd.ExitCode(err); exited && tool.stoppedStatus != 0 && code == tool.stoppedStatus {
+		return notEnforcing(r, tool, "installed, not enforcing", reach)
+	}
 	if err != nil {
 		return inconclusiveTool(r, tool, finding.ResultError,
 			fmt.Sprintf("%s is installed but its state could not be determined: %v", tool.name, err))
