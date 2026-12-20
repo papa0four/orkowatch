@@ -18,21 +18,21 @@ const (
 	uacEnabledValue = 1
 )
 
-// uacEnabled reports whether User Account Control is enabled, reading the
-// policy value directly rather than parsing a command's rendering of it. An
-// error means the setting could not be read, which the caller must report
-// rather than treat as disabled.
-func uacEnabled() (bool, error) {
+// uacPolicy is the User Account Control policy value, read directly rather
+// than parsed from a command's rendering of it. An error means the setting
+// could not be read, which the caller must report rather than treat as
+// disabled.
+func uacPolicy() (uint64, error) {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, uacPolicyKey, registry.QUERY_VALUE)
 	if err != nil {
-		return false, fmt.Errorf("open %s: %w", uacPolicyKey, err)
+		return 0, fmt.Errorf("open %s: %w", uacPolicyKey, err)
 	}
 	defer key.Close() //nolint:errcheck // read-only registry handle; close error does not affect scan results
 
 	value, _, err := key.GetIntegerValue(uacPolicyValue)
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", uacPolicyValue, err)
+		return 0, fmt.Errorf("read %s: %w", uacPolicyValue, err)
 	}
 
-	return value == uacEnabledValue, nil
+	return value, nil
 }
