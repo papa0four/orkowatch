@@ -211,8 +211,8 @@ type Row struct {
 	Size   int64  `json:"size,omitempty" yaml:"size,omitempty"`
 
 	// Attention is what about the dataset the operator must deal with,
-	// whatever its state: an import of it that failed, with the reason, or
-	// an install of it that did not finish.
+	// whatever its state: an import or a refresh of it that failed, with
+	// the reason, or an install of it that did not finish.
 	Attention string `json:"attention,omitempty" yaml:"attention,omitempty"`
 }
 
@@ -252,8 +252,12 @@ func WriteText(w io.Writer, v View) error {
 		if r.Note != "" {
 			ew.Printf("%-*s  note %s\n", width, "", render.HostText(r.Note))
 		}
-		if r.License != "" || r.Attribution != "" {
-			ew.Printf("%-*s  license %s\n", width, "", render.HostText(r.License+"; "+r.Attribution))
+		terms := r.License
+		if terms != "" && r.Attribution != "" {
+			terms += "; "
+		}
+		if terms += r.Attribution; terms != "" {
+			ew.Printf("%-*s  license %s\n", width, "", render.HostText(terms))
 		}
 		if r.Attention != "" {
 			ew.Printf("%-*s  needs attention: %s\n", width, "", render.HostText(r.Attention))
@@ -274,6 +278,9 @@ func rowDetail(r Row) string {
 		detail = fmt.Sprintf("%s: %s", r.State, r.Reason)
 	case StateNotApplicable, StateUnknown:
 		detail = fmt.Sprintf("%s, %s", r.State, Size(r.Size))
+		if r.Reason != "" {
+			detail = fmt.Sprintf("%s, its size could not be read: %s", r.State, r.Reason)
+		}
 	default:
 		detail = string(r.State)
 	}

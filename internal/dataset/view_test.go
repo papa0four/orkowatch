@@ -86,6 +86,10 @@ func TestWriteText(t *testing.T) {
 		{Provenance: Provenance{ID: "bad", State: StateUnusable}, Reason: "checksum", Attention: "the import failed"},
 		{Provenance: Provenance{ID: "old", State: StateNotApplicable}, Size: 512},
 		{Provenance: Provenance{ID: "x\x1b[2J", State: StateUnknown}, Size: 1},
+		{Provenance: Provenance{ID: "odd", State: StateUnknown}, Reason: "access is denied"},
+		{Provenance: Provenance{ID: "terms", State: StateCurrent, Source: "https://data.example/terms", DataDate: "2026-11-20", Version: "1",
+			Fetched: "2026-11-22T11:00:00Z", Attribution: "Its source"}, Size: 1},
+		{Provenance: Provenance{ID: "wanted", State: StateNotHeld}, Attention: "the refresh failed"},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +108,12 @@ bad         unusable: checksum
             needs attention: the import failed
 old         no longer applies, 512 B
 "x\x1b[2J"  unknown to this version, 1 B
+odd         unknown to this version, its size could not be read: access is denied
+terms       current: data of 2026-11-20, version 1, fetched 2026-11-22T11:00:00Z, 1 B
+            source https://data.example/terms
+            license Its source
+wanted      not held
+            needs attention: the refresh failed
 `
 	if b.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
