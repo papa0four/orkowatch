@@ -105,18 +105,22 @@ func (u Undescribed) Note() string {
 var noMitigation = regexp.MustCompile(`^\s*Mitigation\s+for\s+this\s+issue\s+is\s+either\s+not\s+available\s+or\s+the\s+currently\s+available\s+options[^.]*(\.|$)`)
 
 // NoMitigation is text past the sentence Red Hat opens a statement of a
-// mitigation with where it gives none, and whether text opens with it. The
+// mitigation with where it gives none, however many times over it opens
+// with it, and whether text opens with it, so what is kept never opens with
+// the sentence a check of what was kept refuses. The
 // sentence states no mitigation and Red Hat sets it before thousands of
 // CVEs, in its own files and in the records it gives the CVE list, so every
 // dataset that keeps Red Hat's statements leaves it out by NoMitigation and
 // keeps what follows, which may be advice of Red Hat's own. On 2026-12-13
 // it opened 8,981 statements in 212 spellings, and 199 said more after it.
 func NoMitigation(text string) (rest string, opens bool) {
-	end := noMitigation.FindStringIndex(text)
-	if end == nil {
-		return text, false
+	for rest = text; ; opens = true {
+		end := noMitigation.FindStringIndex(rest)
+		if end == nil {
+			return rest, opens
+		}
+		rest = rest[end[1]:]
 	}
-	return text[end[1]:], true
 }
 
 // blocks are the elements that end a line, so the words either side of one

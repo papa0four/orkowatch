@@ -224,6 +224,7 @@ func TestNoMitigation(t *testing.T) {
 		"another spelling":       {none + " don't meet the criteria", "", true},
 		"no more than its words": {none, "", true},
 		"broken over lines":      {"\n  Mitigation for\tthis issue\r\nis either  not available or the currently available\noptions do not\nmeet the criteria.\n", "\n", true},
+		"twice over":             {none + " do not meet the criteria. " + none + " don't meet them. Disable Bluetooth.", " Disable Bluetooth.", true},
 		"more after it":          {none + " do not meet the criteria. Disable Bluetooth. Then restart.", " Disable Bluetooth. Then restart.", true},
 		"guidance after it":      {none + " do not meet the criteria.\n\n--- CME Mitigation Guidance ---\nBind to localhost.", "\n\n--- CME Mitigation Guidance ---\nBind to localhost.", true},
 		"after other words":      {"Apply updates. " + none + " do not meet the criteria.", "Apply updates. " + none + " do not meet the criteria.", false},
