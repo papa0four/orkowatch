@@ -65,11 +65,12 @@ func (r *report) definition(key registry.FindingKey) registry.FindingDefinition 
 }
 
 // observed records that the condition key defines was seen on the subjects
-// in evidence. The definition decides what that means: fail for most, and
-// notapplicable for one describing a state the rule does not cover. A
-// condition already observed takes the evidence alone, so its finding is
-// built once however many subjects trip the rule. The empty key is ignored,
-// as pass ignores it: the platform defines no rule for the condition.
+// in evidence. The definition decides what that means: fail for most,
+// notapplicable for one describing a state the rule does not cover, and
+// informational for one that only states what was seen. A condition already
+// observed takes the evidence alone, so its finding is built once however
+// many subjects trip the rule. The empty key is ignored, as pass ignores it:
+// the platform defines no rule for the condition.
 func (r *report) observed(key registry.FindingKey, evidence ...finding.Evidence) {
 	if key == "" {
 		return
@@ -98,11 +99,17 @@ func (r *report) pass(keys ...registry.FindingKey) {
 // reason is mandatory: a result that is neither pass nor fail tells the
 // operator nothing without it, so omitting one is a defect in the checker.
 func (r *report) inconclusive(result finding.Result, reason string, keys ...registry.FindingKey) {
+	r.inconclusiveOn(result, reason, nil, keys...)
+}
+
+// inconclusiveOn is inconclusive with what the checker did see that bears on
+// the rules, for a reader that saw part of what it could not judge.
+func (r *report) inconclusiveOn(result finding.Result, reason string, evidence []finding.Evidence, keys ...registry.FindingKey) {
 	if !result.NeedsReason() || reason == "" {
 		panic("checker: inconclusive result " + string(result) + " recorded without a reason")
 	}
 	for _, key := range keys {
-		r.record(key, finding.Condition{Key: string(key), Result: result, Reason: reason})
+		r.record(key, finding.Condition{Key: string(key), Result: result, Reason: reason, Evidence: evidence})
 	}
 }
 
@@ -229,8 +236,8 @@ func (r *report) finish(ctx context.Context) finding.AuditResult {
 	return r.result
 }
 
-// fact records one observation. An empty value records nothing, so a caller
-// can pass an observation that may not apply without branching.
+// fact is one observation. evidence leaves out one with an empty value, so a
+// caller can pass an observation that may not apply without branching.
 func fact(name finding.FactName, value string) finding.Fact {
 	return finding.Fact{Name: name, Value: value}
 }

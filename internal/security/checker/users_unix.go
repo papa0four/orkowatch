@@ -71,16 +71,18 @@ type (
 	}
 
 	// userAccount is a parsed account from the platform's user database.
-	// isSystem is true when the UID falls outside the range the platform
-	// assigns to regular accounts. password and state stay at their unknown zero values
-	// unless the reader could inspect the credential store or the account's
-	// directory record, so a reader that cannot see either never reports an
-	// account as credential-less or judges a disabled one as live. grants,
-	// unprompted and borrowed are what sudo said of the account where the
-	// reader asked it: the entries behind isAdmin, the entries that ask for no
-	// password, and the setting under which sudo asks for a password that is
-	// not the account's. suGroup is the group by which su admits the account
-	// to root, where the reader read what su requires.
+	// isSystem is true when the UID is not one the platform assigns to
+	// regular accounts: outside its range where the platform states one, and
+	// below its first where it states only that. password and state stay at
+	// their unknown zero values unless the reader could inspect the
+	// credential store or the account's directory record, so a reader that
+	// cannot see either never reports an account as credential-less or
+	// judges a disabled one as live. grants, unprompted and borrowed are what
+	// sudo said of the account where the reader asked it: the entries behind
+	// isAdmin, the entries that ask for no password, and the setting under
+	// which sudo asks for a password that is not the account's. suGroup is
+	// the group by which su admits the account to root, where the reader read
+	// what su requires.
 	userAccount struct {
 		username   string
 		uid        uint32
@@ -268,9 +270,7 @@ func analyzeUsers(host hostAccounts, r *report) {
 func concludePrivilege(gaps []unjudged, r *report) {
 	var undecided []registry.FindingKey
 	for _, gap := range gaps {
-		for _, key := range gap.rules {
-			r.record(key, finding.Condition{Key: string(key), Result: gap.result, Reason: gap.reason, Evidence: gap.evidence})
-		}
+		r.inconclusiveOn(gap.result, gap.reason, gap.evidence, gap.rules...)
 		undecided = append(undecided, gap.rules...)
 	}
 
