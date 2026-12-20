@@ -297,8 +297,8 @@ func TestApplicationsOrigin(t *testing.T) {
 		"one META file":            {modified, "1 META files were fetched, where a refresh reads 2"},
 		"three META files":         {modified + year + year, "3 META files were fetched"},
 		"no META file":             {"done", "not a META file of NVD's"},
-		"written before any feed":  {metaFile("2001-12-31T23:00:00-05:00", sum) + year, "written in 2001, before its first yearly feed"},
-		"the first year unwritten": {strings.Repeat(metaFile("2002-01-01T00:30:00-05:00", sum), 2), "written in 2002, before its first yearly feed"},
+		"written before any feed":  {metaFile("2001-12-31T23:00:00-05:00", sum) + year, "said to be of 2001, before its first, of 2002"},
+		"the first year unwritten": {strings.Repeat(metaFile("2002-01-01T00:30:00-05:00", sum), 2), "said to be of 2001, before its first, of 2002"},
 	} {
 		if feeds, err := o.Pages.Then.List(strings.NewReader(tt.metas), nil, nil); err == nil || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: named %q, %v; want a refusal saying %q", name, feeds.Pages, err, tt.says)
