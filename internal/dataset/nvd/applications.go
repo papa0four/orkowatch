@@ -1028,10 +1028,7 @@ func (d Applications) read(data io.Reader, host *osfingerprint.OSInfo, each func
 // another form or that is not as Keep writes one.
 func readHeader(in *bufio.Reader) (header, error) {
 	var head header
-	first, err := in.ReadBytes('\n')
-	if err == nil || errors.Is(err, io.EOF) {
-		err = dataset.DecodeLine(first, &head)
-	}
+	err := dataset.FirstLine(in, &head)
 	switch {
 	case err != nil:
 		return header{}, fmt.Errorf("not NVD's data kept: %w", err)
