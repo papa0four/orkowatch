@@ -280,7 +280,7 @@ func dated(name string, dates ...*string) error {
 
 // productOf is the product host's system is in the data, and false for a
 // host the data holds none for. A Windows host is Windows Server when its
-// installation type, or its platform where it states none, says so.
+// installation, Server or Server Core, says so.
 func productOf(host *osfingerprint.OSInfo) (product, bool) {
 	if host == nil {
 		return product{}, false
@@ -292,7 +292,7 @@ func productOf(host *osfingerprint.OSInfo) (product, bool) {
 	case osfingerprint.OSFreeBSD:
 		return freebsd, true
 	case osfingerprint.OSWindows:
-		if strings.Contains(host.AdditionalInfo[osfingerprint.InstallationType]+host.Platform, "Server") {
+		if strings.Contains(host.Installation(), osfingerprint.InstallationServer) {
 			return windowsServer, true
 		}
 		return windows, true

@@ -151,3 +151,20 @@ func TestLeading(t *testing.T) {
 		}
 	}
 }
+
+// A Windows host's product is told by its installation: one that states a
+// client's is Windows though its platform's name holds the word, and one
+// that states none is told by that name.
+func TestWindowsProductIsToldByTheInstallation(t *testing.T) {
+	const named = "Microsoft Windows Server 2025 Datacenter"
+	for name, c := range map[string]struct{ installation, product string }{
+		"a client's stated": {"Client", "windows"},
+		"Server Core":       {"Server Core", "windows-server"},
+		"none stated":       {"", "windows-server"},
+	} {
+		host := windowsHost(named, "10.0.26100.9974", c.installation, "ServerDatacenter")
+		if got, want := (Releases{}).Origin(host).URL, "https://endoflife.date/api/v1/products/"+c.product+"/"; got != want {
+			t.Errorf("%s: fetched from %q, want %q", name, got, want)
+		}
+	}
+}

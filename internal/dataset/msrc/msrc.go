@@ -331,13 +331,7 @@ func productOf(host *osfingerprint.OSInfo) (product, error) {
 	if !ok {
 		return product{}, fmt.Errorf("the guide names no product of architecture %q", host.Architecture)
 	}
-	installation := host.AdditionalInfo[osfingerprint.InstallationType]
-	if installation == "" {
-		installation = "Client"
-		if strings.Contains(host.Platform, "Server") {
-			installation = "Server"
-		}
-	}
+	installation := host.Installation()
 	if _, ok := installationFilters[installation]; !ok {
 		return product{}, fmt.Errorf("the guide names no product of installation type %q", dataset.Printable(installation))
 	}
