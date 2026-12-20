@@ -120,12 +120,52 @@ func TestScanRootThatIsGone(t *testing.T) {
 	}
 }
 
+// A share the system keeps for administration is recorded under the rule by
+// its type, whatever its name, with its name, path, and remark where it has
+// them, and every other share is narrated under one heading. Nothing else
+// is: the shares are read as records and not from a tool's printed lines. A
+// host with no other share has no heading.
+func TestSharesAreJudgedByType(t *testing.T) {
+	p := NewPermissionChecker(registry.OSContext{Platform: registry.PlatformWindows}, "", nil)
+	r := newReport(p.checkIdentity)
+	judgeShares([]windowsShare{
+		{name: "D$", path: `D:\`, remark: "Default share", special: true},
+		{name: "IPC$", remark: "Remote IPC", special: true},
+		{name: "ADMIN$", special: true},
+		{name: "Public", path: `C:\Public`},
+		{name: "C$", path: `C:\Data`, remark: "named as a volume's share is"},
+	}, r)
+	result := r.finish(context.Background())
+
+	if len(result.Conditions) != 1 || result.Conditions[0].Result != finding.ResultFail {
+		t.Fatalf("conditions %+v, want the rule failed", result.Conditions)
+	}
+	var got []string
+	for _, e := range result.Conditions[0].Evidence {
+		got = append(got, e.Subject+"|"+e.Facts[0].Value)
+	}
+	want := []string{`D$|D$  D:\  Default share`, "IPC$|IPC$  Remote IPC", "ADMIN$|ADMIN$"}
+	if !slices.Equal(got, want) {
+		t.Errorf("administrative shares %q, want %q", got, want)
+	}
+	narrated := []string{"", "Network Shares:", `[*] Public  C:\Public`, `[*] C$  C:\Data  named as a volume's share is`}
+	if !slices.Equal(result.Details, narrated) {
+		t.Errorf("narration %q, want %q", result.Details, narrated)
+	}
+
+	r = newReport(p.checkIdentity)
+	judgeShares(nil, r)
+	if result := r.finish(context.Background()); len(result.Conditions) != 1 || result.Conditions[0].Result != finding.ResultPass || len(result.Details) != 0 {
+		t.Errorf("a host that exports nothing: %+v", result)
+	}
+}
+
 // The administrative share rule rests on the SMB server where the shares
 // were listed, whatever it concludes, and on nothing where they were not.
 func TestAdminShareRuleRestsOnTheSMBServer(t *testing.T) {
 	p := NewPermissionChecker(registry.OSContext{Platform: registry.PlatformWindows}, "", nil)
 	r := newReport(p.checkIdentity)
-	p.checkNetworkShares(context.Background(), r)
+	p.checkNetworkShares(r)
 	result := r.finish(context.Background())
 	if len(result.Conditions) != 1 {
 		t.Fatalf("conditions %+v, want the one rule", result.Conditions)

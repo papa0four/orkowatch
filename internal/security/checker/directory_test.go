@@ -21,12 +21,15 @@ func TestReadNSSwitch(t *testing.T) {
 		"passwd:     sss files systemd # trailing\n" +
 		"group: files [ SUCCESS = merge ] sss\n" +
 		"hosts: files dns\n" +
-		"passwd_compat: ldap\n"
+		"passwd_compat: ldap\n" +
+		"shadow:files [NOTFOUND=return]ldap\n" +
+		"netgroup\n"
 	got := readNSSwitch([]byte(data), nssDatabases)
 	want := []nssLine{
 		{database: "passwd", line: 2, value: "sss files systemd", services: []string{"sss", "files", "systemd"}},
 		{database: "group", line: 3, value: "files [ SUCCESS = merge ] sss", services: []string{"files", "sss"}},
 		{database: "passwd_compat", line: 5, value: "ldap", services: []string{"ldap"}},
+		{database: "shadow", line: 6, value: "files [NOTFOUND=return]ldap", services: []string{"files", "ldap"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)

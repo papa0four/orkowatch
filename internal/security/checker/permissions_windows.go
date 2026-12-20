@@ -17,7 +17,6 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
-	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/treewalk"
@@ -113,7 +112,7 @@ func (p *WindowsPermissionChecker) Check(ctx context.Context) finding.AuditResul
 
 	// Shares are a host-wide condition rather than a property of the scanned
 	// tree, so they are enumerated whether or not a path narrowed the run.
-	p.checkNetworkShares(ctx, r)
+	p.checkNetworkShares(r)
 
 	return r.finish(ctx)
 }
@@ -340,8 +339,8 @@ func isReparsePoint(d fs.DirEntry) bool {
 // checkNetworkShares concludes the administrative share rule and narrates
 // the other shares the host exports. The rule rests on the server where it
 // answered: one that is not running exports nothing.
-func (p *WindowsPermissionChecker) checkNetworkShares(ctx context.Context, r *report) {
-	output, err := hostcmd.RunProgram(ctx, "net.exe", "share")
+func (p *WindowsPermissionChecker) checkNetworkShares(r *report) {
+	shares, err := localShares()
 	if err != nil {
 		r.inconclusive(finding.ResultError,
 			fmt.Sprintf("network shares could not be listed: %v", err), ruleAdminShare)
@@ -349,20 +348,26 @@ func (p *WindowsPermissionChecker) checkNetworkShares(ctx context.Context, r *re
 	}
 
 	r.restsOnComponent(ruleAdminShare, componentSMBServer)
-	r.section("Network Shares:")
-	for _, share := range strings.Split(output, "\n") {
-		share = strings.TrimSpace(share)
-		if share == "" || strings.HasPrefix(share, "Share name") ||
-			strings.HasPrefix(share, "---") {
+	judgeShares(shares, r)
+}
+
+// judgeShares records each share the system keeps for administration under
+// the administrative share rule and narrates every other, under a heading
+// where there is one to narrate.
+func judgeShares(shares []windowsShare, r *report) {
+	var narrated bool
+	for _, share := range shares {
+		listing := strings.Join(slices.DeleteFunc([]string{share.name, share.path, share.remark},
+			func(part string) bool { return part == "" }), "  ")
+		if share.special {
+			r.observed(ruleAdminShare, evidence(finding.KindShare, share.name, fact(finding.FactListing, listing)))
 			continue
 		}
-
-		switch name := strings.Fields(share)[0]; name {
-		case "ADMIN$", "C$", "IPC$":
-			r.observed(ruleAdminShare, evidence(finding.KindShare, name, fact(finding.FactListing, share)))
-		default:
-			r.note(finding.SymbolInfo, "%s", share)
+		if !narrated {
+			r.section("Network Shares:")
+			narrated = true
 		}
+		r.note(finding.SymbolInfo, "%s", listing)
 	}
 	r.pass(ruleAdminShare)
 }

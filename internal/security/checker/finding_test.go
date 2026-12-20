@@ -167,6 +167,7 @@ func TestConditionsStateWhatTheyRestOn(t *testing.T) {
 	r.inconclusive(finding.ResultError, "its state could not be read", "firewall.iptables_default_accept")
 	for _, key := range []registry.FindingKey{"firewall.ufw_inactive", "firewall.iptables_default_accept", "firewall.no_active_manager", ""} {
 		r.restsOnProgram(key, program)
+		r.restsOnProgram(key, "")
 		r.restsOnComponent(key, "netfilter")
 		r.restsOnComponent(key, "netfilter")
 	}

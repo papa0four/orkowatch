@@ -109,8 +109,12 @@ func (r *report) inconclusive(result finding.Result, reason string, keys ...regi
 // restsOnProgram records that the rule's control rests on the program at
 // path, whatever the rule concludes. finish names the packages that install
 // it. Stating what the definition does not declare panics, as evidence it
-// does not declare does. The empty key is ignored, as pass ignores it.
+// does not declare does. The empty key is ignored, as pass ignores it, and
+// so is the empty path: a program that was not found is none to rest on.
 func (r *report) restsOnProgram(key registry.FindingKey, path string) {
+	if path == "" {
+		return
+	}
 	r.restsOn(key, finding.RestsOn{Kind: finding.RestProgram, Name: path})
 }
 

@@ -206,6 +206,7 @@ func TestSourcesEnumerable(t *testing.T) {
 		{"no nsswitch.conf and a + line", "", plainPasswd, plusGroup, false},
 		{"a database with no source defaults to compat", "passwd:\ngroup: files\n", plusPasswd, plainGroup, false},
 		{"files does not read + lines", "passwd: files\ngroup: files\n", plusPasswd, plusGroup, true},
+		{"no space after the colon", "passwd:files ldap\ngroup:files\n", plainPasswd, plainGroup, false},
 		{"files ahead of an action item", "passwd: files [notfound=return]\ngroup: files\n", plainPasswd, plainGroup, true},
 		{"a source that is not listed here", "passwd: files ldap\ngroup: files\n", plainPasswd, plainGroup, false},
 		{"nis named outright", "passwd: files\ngroup: nis [notfound=return] files\n", plainPasswd, plainGroup, false},
