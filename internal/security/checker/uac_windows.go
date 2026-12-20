@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// uacPolicyKey and uacPolicyValue locate the User Account control policy
+	// uacPolicyKey and uacPolicyValue locate the User Account Control policy
 	// setting. EnableLUA is a DWORD: 1 when UAC is on, 0 when it is off.
 	uacPolicyKey    = `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`
 	uacPolicyValue  = "EnableLUA"

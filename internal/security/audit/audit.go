@@ -133,8 +133,8 @@ type (
 
 	// Observer is told what the audit is doing while it does it, which is how
 	// a caller shows progress without the audit knowing anything about
-	// terminals. CheckStarted is called in canonical check order before any
-	// check runs. CheckFinished is called from the goroutine that ran the
+	// terminals. CheckStarted is called in canonical check order as each
+	// check is launched. CheckFinished is called from the goroutine that ran the
 	// check, so several may arrive at once and an implementation must be safe
 	// for concurrent use. A check excluded from the run produces neither call.
 	// CheckProgress is called by a check that can count its own work, with

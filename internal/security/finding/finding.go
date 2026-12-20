@@ -104,8 +104,8 @@ type (
 	// Condition is one rule a check evaluated and what it concluded. Key is
 	// the rule's stable identifier, the registry finding key. Reason states
 	// why Result is anything other than pass or fail. Finding is the
-	// registry's description of the condition, present when the rule did
-	// not hold or does not apply; Evidence names the subjects that caused
+	// registry's description of the condition, present when the rule was
+	// observed, whatever its definition makes of that; Evidence names the subjects that caused
 	// the result. RestsOn is what the rule's control rests on, stated
 	// whatever the result.
 	Condition struct {
@@ -283,7 +283,7 @@ type (
 	Reference struct {
 		Title string `json:"title" yaml:"title"`
 		URL   string `json:"url,omitempty" yaml:"url,omitempty"`
-		Type  string `json:"type" yaml:"type"` // e.g., "CVE", "CWE", "NIST", "MITRE", etc.
+		Type  string `json:"type" yaml:"type"` // "CWE", "NIST", "CIS", or "URL"
 	}
 )
 

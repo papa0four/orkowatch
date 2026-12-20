@@ -254,7 +254,7 @@ func localIDs(path string) map[uint32]lookup {
 // principal. Both are always looked up rather than short-circuiting on the
 // first failure, because an entry owned by root whose group is a container's
 // is not an entry with no owner, and saying so requires knowing which one
-// failed. The extra lookups are bounded by distinct indentifiers rather than by
+// failed. The extra lookups are bounded by distinct identifiers rather than by
 // entries because the cache memoizes per identifier. An identifier the name
 // service could not be asked of is not called unknown, since nothing says it
 // is: err says why it was not asked.
