@@ -966,6 +966,8 @@ func (d Dump) finish(got, counted trailer, rel release, of *keptOf, read reading
 		return dataset.Facts{}, fmt.Errorf("the newest change is given as %s where the records give %s", dataset.Printable(counted.Modified), got.Modified)
 	case got.Records == 0:
 		return dataset.Facts{}, fmt.Errorf("no record of %s is kept", rel.name)
+	case counted.Misnamed < 0 || counted.Undescribed < 0 || int(counted.Undescribed) > counted.Records:
+		return dataset.Facts{}, errors.New("the kept OSV records state a count that cannot be")
 	}
 	return d.facts(counted, rel, of, read)
 }

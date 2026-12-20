@@ -504,6 +504,8 @@ func (Tracker) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vul
 		return dataset.Facts{}, fmt.Errorf("the tracker issues were kept for %s, not %s", dataset.Printable(head.Release), rel.name())
 	case head.Issues <= 0:
 		return dataset.Facts{}, errors.New("the tracker issues kept count none")
+	case head.Undescribed < 0 || int(head.Undescribed) > head.Issues:
+		return dataset.Facts{}, errors.New("the tracker issues kept state a count that cannot be")
 	}
 	carried := carries(host, rel)
 	words, kernel := map[string]bool{}, false
