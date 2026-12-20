@@ -262,6 +262,8 @@ func TestRefuses(t *testing.T) {
 		"an empty range":       {document(vuln(vid, `<affects><package><name>curl</name><range></range></package></affects>`)), "a range has no bound"},
 		"no range":             {document(vuln(vid, `<affects><package><name>curl</name></package></affects>`)), "curl has no range of versions"},
 		"no package":           {document(vuln(vid, `<references><cvename>CVE-2026-1</cvename></references>`)), "it names no package"},
+		"a name of no version": {document(vuln(vid, `<affects><package><name>cu&#9;rl</name><range><ge>2.0</ge><lt>1.0</lt></range></package></affects>`)), "a package's name"},
+		"only of no version":   {document(vuln(vid, holdingNone)), "the document holds no entry"},
 		"no date entered": {document(`<vuln vid="` + vid + `">` + sound + `<dates><discovery>2026-01-01</discovery></dates></vuln>`),
 			"it gives no date it was entered"},
 		"a date": {document(`<vuln vid="` + vid + `">` + sound + `<dates><entry>yesterday</entry></dates></vuln>`), `"yesterday" is not a date`},
@@ -271,6 +273,25 @@ func TestRefuses(t *testing.T) {
 		}
 	}
 }
+
+// An entry whose every range holds no version affects nothing: it is not
+// given, does not date the data, and is not counted as kept without a
+// description.
+func TestAnEntryOfNoVersionIsNotGiven(t *testing.T) {
+	const other = "b33d71c4-e987-11f1-97dc-40b034429ecf"
+	late := `<vuln vid="` + other + `"><topic>a&#155;b</topic>` + holdingNone + `<dates><entry>2026-03-04</entry></dates></vuln>`
+	var given []string
+	facts, err := read(strings.NewReader(document(vuln(vid, sound), late)), maxExpanded, func(r vulnrecord.Record) error {
+		given = append(given, r.ID)
+		return nil
+	})
+	if err != nil || !slices.Equal(given, []string{vid}) || !facts.Date.Equal(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)) || facts.Note != "" {
+		t.Errorf("gave %v, %+v, %v; want the one entry that holds a version, dated by it, with no note", given, facts, err)
+	}
+}
+
+// holdingNone is the body of an entry whose one range holds no version.
+const holdingNone = `<affects><package><name>curl</name><range><ge>2.0</ge><lt>1.0</lt></range></package></affects>`
 
 // An error each returns ends the read with that error.
 func TestRecordsEndAtAnError(t *testing.T) {
