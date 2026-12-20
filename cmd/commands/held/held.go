@@ -100,10 +100,10 @@ func SnapFileSource() SnapFiles { return contents.Ubuntu{} }
 // with known the datasets it may install from the operator's store.
 type Opener func(ctx context.Context, known []dataset.Dataset, host *osfingerprint.OSInfo, now time.Time) (store.Store, store.Adoption, error)
 
-// Run is the datasets one run reads: the store, opened the first time a
-// dataset is read and kept for the rest of the run, what an elevated run
-// installed from the operator's store on opening it, and the time the run
-// reads it at. A run's modules read one after another, so it is not made
+// Run is the datasets one run reads: the store, opened the first time the
+// run asks anything of it and kept for the rest of the run, what an elevated
+// run installed from the operator's store on opening it, and the time the
+// run reads it at. A run's modules read one after another, so it is not made
 // safe for concurrent use.
 type Run struct {
 	open  Opener
