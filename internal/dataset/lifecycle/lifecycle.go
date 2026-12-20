@@ -29,7 +29,7 @@ const (
 	products = "https://endoflife.date/api/v1/products/"
 
 	// maxBytes is the most a product's record may hold. The twelve products
-	// owatch reads held between 1.6 KiB and 19.4 KiB each on 2026-12-02, so
+	// owatch read on 2026-12-02 held between 1.6 KiB and 19.4 KiB each, so
 	// the bound leaves room for years of releases and still refuses a file
 	// that is plainly something else.
 	maxBytes = 1 << 20

@@ -4,9 +4,9 @@
 // each release fixes, as Apple's advisory of it states them, read as CSAF
 // where Apple publishes it and as the advisory's page where it does not, or
 // as Apple's CVE records give them through the National Vulnerability
-// Database when Apple's releases page answers that it is gone; kept in a form
-// that names no source, and given to matching as records of the host's
-// macOS.
+// Database when Apple's releases page answers that it is gone; kept in one
+// form whichever place it was read from, which its header names, and given
+// to matching as records of the host's macOS.
 package apple
 
 import (

@@ -5,7 +5,8 @@
 // advisories of the Windows product a host runs, every product its build,
 // architecture, and installation type name, each with the builds of the
 // updates that fix it, kept in a form that names no source, and given to
-// matching as records of the host's system.
+// matching as records of the host's system. It is also the guide's rows of
+// the Windows Subsystem for Linux, for a Linux host under it.
 package msrc
 
 import (
@@ -1194,15 +1195,18 @@ func (k kept) ratedApart() int {
 }
 
 // check refuses a header of another form, not kept for release, counting no
-// vulnerability, or naming a product that is not text.
+// vulnerability, stating a count that cannot be, or naming a product that is
+// not text.
 func (h keptHeader) check(release string) error {
 	switch {
 	case h.Format != keptFormat:
 		return fmt.Errorf("kept guide data of format %d, where this version of owatch reads %d", h.Format, keptFormat)
 	case h.Release != release:
 		return fmt.Errorf("the guide's data was kept for %s, not %s", dataset.Printable(h.Release), release)
-	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftBuilds < 0 || !h.leftValid():
+	case h.Records <= 0:
 		return errors.New("the guide's data kept counts no vulnerability")
+	case h.LeftIDs < 0 || h.LeftBuilds < 0 || !h.leftValid():
+		return errors.New("the guide's data kept states a count that cannot be")
 	}
 	return dataset.CheckText("the product", h.Product)
 }

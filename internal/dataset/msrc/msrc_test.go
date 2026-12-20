@@ -1213,7 +1213,7 @@ func TestRecordsRefuseDescriptions(t *testing.T) {
 	for name, tt := range map[string]struct{ head, description, says string }{
 		"no format":             {strings.Replace(head, `"format":3,`, "", 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 0, where this version of owatch reads 3"},
 		"a later format":        {strings.Replace(head, `"format":3`, `"format":4`, 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 4"},
-		"undescribed below 0":   {strings.Replace(head, `"left_builds":0`, `"left_builds":0,"undescribed":-1`, 1), `{"text":"A title","address":"` + page + `"}`, "counts no vulnerability"},
+		"undescribed below 0":   {strings.Replace(head, `"left_builds":0`, `"left_builds":0,"undescribed":-1`, 1), `{"text":"A title","address":"` + page + `"}`, "states a count that cannot be"},
 		"another's page":        {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1302"}`, "which is not its page"},
 		"an advisory's page":    {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/advisory/CVE-2026-1301"}`, "which is not its page"},
 		"NVD's page":            {head, `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-1301"}`, "which is not its page"},

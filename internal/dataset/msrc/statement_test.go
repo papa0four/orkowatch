@@ -276,8 +276,8 @@ func TestRecordsRefuseStatements(t *testing.T) {
 			t.Errorf("%s: a statement as Keep keeps one is refused: %v", of, err)
 		}
 		for name, tt := range map[string]struct{ head, stated, says string }{
-			"entries left below 0":             {strings.Replace(head, `"left_ids":0`, `"left_ids":0,"left_entries":-1`, 1), title, "counts no vulnerability"},
-			"texts left below 0":               {strings.Replace(head, `"left_ids":0`, `"left_ids":0,"left_texts":-1`, 1), title, "counts no vulnerability"},
+			"entries left below 0":             {strings.Replace(head, `"left_ids":0`, `"left_ids":0,"left_entries":-1`, 1), title, "states a count that cannot be"},
+			"texts left below 0":               {strings.Replace(head, `"left_ids":0`, `"left_ids":0,"left_texts":-1`, 1), title, "states a count that cannot be"},
 			"a summary of another's page":      {head, title + `,"summaries":[{"text":"A sentence.","address":"` + other + `"}]`, "its summary is said to be read at"},
 			"a summary read nowhere":           {head, title + `,"summaries":[{"text":"A sentence."}]`, "which is not its page"},
 			"a summary with no text":           {head, title + `,"summaries":[{}]`, "its summary holds no text"},
