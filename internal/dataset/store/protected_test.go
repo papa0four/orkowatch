@@ -204,3 +204,53 @@ func TestNothingIsInstalledIntoAnOpenDatasetDirectory(t *testing.T) {
 		t.Errorf("the open directory holds %q, want %q as before", after, before)
 	}
 }
+
+// An adoption does not take the manifest in an open dataset directory as the
+// copy held: the account's copy, though fetched earlier than that manifest
+// says, is refused for the directory with the reason.
+func TestAdoptDoesNotTrustAnOpenDatasetDirectory(t *testing.T) {
+	s, g := guarded(t)
+	src, from := Store{root: t.TempDir()}, Store{root: t.TempDir()}
+	put(t, src, wanted, content, now.Add(-time.Hour), nil)
+	importFrom(t, s, src)
+	before := names(t, s, "wanted")
+	g.open[s.dir("wanted")] = "owned by another"
+
+	put(t, from, wanted, content, now.Add(-2*time.Hour), nil)
+	got := adopt(t, s, from, ownerOf{})
+	if len(got) != 1 || got[0].Result != Refused || !strings.Contains(got[0].Reason, "is owned by another") {
+		t.Errorf("outcomes %+v, want the dataset refused for its open directory", got)
+	}
+	if after := names(t, s, "wanted"); !slices.Equal(after, before) {
+		t.Errorf("the open directory holds %q, want %q as before", after, before)
+	}
+}
+
+// Status shows nothing read from an open dataset directory as what needs
+// attention: the record of a failure there is not read, and the row says the
+// directory is open once, as the reason a dataset held cannot be used and as
+// what needs attention for one that is not held.
+func TestStatusReadsNoFailureFromAnOpenDatasetDirectory(t *testing.T) {
+	s, g := guarded(t)
+	other := testDataset{Name: "other", Applies: true}
+	both := []dataset.Dataset{wanted, other}
+	src := Store{root: t.TempDir()}
+	put(t, src, wanted, content, now.Add(-time.Hour), nil)
+	importFrom(t, s, src)
+	for _, id := range []string{"wanted", "other"} {
+		if err := s.recordFailure(id, failure{Operation: opRefresh, Attempts: 1, Reason: "no route", At: now}); err != nil {
+			t.Fatal(err)
+		}
+		if row := rowOf(t, s, both, id); !strings.Contains(row.Attention, "no route") {
+			t.Fatalf("%s before its directory is open: %+v, want the failure shown", id, row)
+		}
+		g.open[s.dir(id)] = "owned by another"
+	}
+
+	if row := rowOf(t, s, both, "wanted"); row.State != dataset.StateUnusable || !strings.Contains(row.Reason, "is owned by another") || row.Attention != "" {
+		t.Errorf("a dataset held in an open directory: %+v, want it unusable for the directory and nothing more", row)
+	}
+	if row := rowOf(t, s, both, "other"); row.State != dataset.StateNotHeld || row.Reason != "" || !strings.HasSuffix(row.Attention, "is owned by another") {
+		t.Errorf("a dataset not held in an open directory: %+v, want the directory as what needs attention", row)
+	}
+}
