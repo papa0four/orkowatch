@@ -281,6 +281,40 @@ func TestNomenclature(t *testing.T) {
 	}
 }
 
+// A vector that states any metric past the Base metrics is not one of Base
+// metrics only, whatever value it gives the metric, and one built by With
+// states a metric only while the metric is defined.
+func TestBaseOnly(t *testing.T) {
+	const b = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+	for suffix, want := range map[string]bool{
+		"":       true,
+		"/E:P":   false,
+		"/E:X":   false,
+		"/MAV:A": false,
+		"/CR:X":  false,
+		"/S:P":   false,
+		"/U:X":   false,
+	} {
+		if got := mustParse(t, b+suffix).BaseOnly(); got != want {
+			t.Errorf("%s: base only %t, want %t", suffix, got, want)
+		}
+	}
+	modified, err := mustParse(t, b).With("MAV", "L")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if modified.BaseOnly() {
+		t.Errorf("%s is reported as Base metrics only", modified)
+	}
+	restored, err := modified.With("MAV", "X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !restored.BaseOnly() {
+		t.Errorf("%s is not reported as Base metrics only", restored)
+	}
+}
+
 // Each of the eleven Modified Base metrics names the Base metric it replaces and
 // takes Not Defined and every value of that metric, and nothing else is one.
 func TestModifiedBase(t *testing.T) {

@@ -186,6 +186,12 @@ func (v Vector) With(name, value string) (Vector, error) {
 	return Vector{text: strings.Join(parts, "/"), values: values}, nil
 }
 
+// BaseOnly reports whether v states the Base metrics and no other. A metric
+// stated as Not Defined is stated, though it scores as an omitted one does.
+func (v Vector) BaseOnly() bool {
+	return strings.Count(v.text, "/") == baseCount
+}
+
 // Nomenclature is the label FIRST requires on a displayed score so that it says
 // which metrics it was made from: CVSS-B for Base metrics, CVSS-BT with a Threat
 // metric, CVSS-BE with an Environmental one and CVSS-BTE with both.

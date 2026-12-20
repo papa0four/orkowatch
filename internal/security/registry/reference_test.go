@@ -146,21 +146,42 @@ func TestCorrectedCitationsAreGone(t *testing.T) {
 func TestReferenceSpecRules(t *testing.T) {
 	good := ReferenceSpec{Source: RefTypeURL, Title: "A page", URL: "https://example.com/page", Version: "revision 1", Verified: "2026-11-15"}
 	if err := good.validate(); err != nil {
-		t.Fatalf("a well-formed NIST reference was refused: %v", err)
+		t.Fatalf("a well-formed URL reference was refused: %v", err)
 	}
-	bad := map[string]ReferenceSpec{
-		"unknown source":        {Source: "BLOG", ID: "x"},
-		"NIST not a control":    {Source: RefTypeNIST, ID: "least privilege"},
-		"NIST withdrawn":        {Source: RefTypeNIST, ID: "AC-13"},
-		"NIST states a title":   {Source: RefTypeNIST, ID: "AC-6", Title: "Least Privilege"},
-		"URL not https":         {Source: RefTypeURL, Title: "t", URL: "http://example.com", Version: "v"},
-		"URL without title":     {Source: RefTypeURL, URL: "https://example.com", Version: "v"},
-		"CIS without benchmark": {Source: RefTypeCIS, Version: "v1", ID: "1.1"},
-		"bad date":              {Source: RefTypeURL, Title: "t", URL: "https://example.com", Version: "v", Verified: "yesterday"},
+	cis := ReferenceSpec{Source: RefTypeCIS, Benchmark: "A benchmark", Version: "v1", ID: "1.1"}
+	if err := cis.validate(); err != nil {
+		t.Fatalf("a well-formed CIS reference was refused: %v", err)
 	}
-	for name, spec := range bad {
-		if err := spec.validate(); err == nil {
-			t.Errorf("%s: accepted", name)
+	bad := map[string]struct {
+		spec    ReferenceSpec
+		wantErr string
+	}{
+		"unknown source":          {ReferenceSpec{Source: "BLOG", ID: "x"}, `source "BLOG" is not one of`},
+		"NIST not a control":      {ReferenceSpec{Source: RefTypeNIST, ID: "least privilege"}, "is not a control"},
+		"NIST withdrawn":          {ReferenceSpec{Source: RefTypeNIST, ID: "AC-13"}, "is not a control"},
+		"NIST without a control":  {ReferenceSpec{Source: RefTypeNIST}, "NIST reference needs id"},
+		"NIST states a title":     {ReferenceSpec{Source: RefTypeNIST, ID: "AC-6", Title: "Least Privilege"}, `states title "Least Privilege"`},
+		"NIST states a version":   {ReferenceSpec{Source: RefTypeNIST, ID: "AC-6", Version: "Rev 5"}, `states version "Rev 5"`},
+		"NIST states a benchmark": {ReferenceSpec{Source: RefTypeNIST, ID: "AC-6", Benchmark: "A benchmark"}, `states benchmark "A benchmark"`},
+		"NIST states a URL":       {ReferenceSpec{Source: RefTypeNIST, ID: "AC-6", URL: "https://example.com"}, `states url "https://example.com"`},
+		"NIST states a date":      {ReferenceSpec{Source: RefTypeNIST, ID: "AC-6", Verified: "2026-11-15"}, `states the date "2026-11-15"`},
+		"URL not https":           {ReferenceSpec{Source: RefTypeURL, Title: "t", URL: "http://example.com", Version: "v"}, "is not an https link"},
+		"URL without title":       {ReferenceSpec{Source: RefTypeURL, URL: "https://example.com", Version: "v"}, "URL reference needs title"},
+		"URL without a URL":       {ReferenceSpec{Source: RefTypeURL, Title: "t", Version: "v"}, "URL reference needs url"},
+		"URL of spaces":           {ReferenceSpec{Source: RefTypeURL, Title: "t", URL: " ", Version: "v"}, "URL reference needs url"},
+		"URL without version":     {ReferenceSpec{Source: RefTypeURL, Title: "t", URL: "https://example.com"}, "URL reference needs version"},
+		"URL states an id":        {ReferenceSpec{Source: RefTypeURL, Title: "t", URL: "https://example.com", Version: "v", ID: "1.1"}, `states id "1.1"`},
+		"URL states a benchmark":  {ReferenceSpec{Source: RefTypeURL, Title: "t", URL: "https://example.com", Version: "v", Benchmark: "b"}, `states benchmark "b"`},
+		"CIS without benchmark":   {ReferenceSpec{Source: RefTypeCIS, Version: "v1", ID: "1.1"}, "CIS reference needs benchmark"},
+		"CIS without version":     {ReferenceSpec{Source: RefTypeCIS, Benchmark: "b", ID: "1.1"}, "CIS reference needs version"},
+		"CIS without id":          {ReferenceSpec{Source: RefTypeCIS, Benchmark: "b", Version: "v1"}, "CIS reference needs id"},
+		"CIS states a title":      {ReferenceSpec{Source: RefTypeCIS, Benchmark: "b", Version: "v1", ID: "1.1", Title: "t"}, `states title "t"`},
+		"CIS states a URL":        {ReferenceSpec{Source: RefTypeCIS, Benchmark: "b", Version: "v1", ID: "1.1", URL: "https://example.com"}, `states url "https://example.com"`},
+		"bad date":                {ReferenceSpec{Source: RefTypeURL, Title: "t", URL: "https://example.com", Version: "v", Verified: "yesterday"}, "is not a YYYY-MM-DD date"},
+	}
+	for name, c := range bad {
+		if err := c.spec.validate(); err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Errorf("%s: error %v, want one containing %q", name, err, c.wantErr)
 		}
 	}
 

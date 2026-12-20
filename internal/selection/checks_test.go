@@ -21,6 +21,27 @@ func TestDatasetsModule(t *testing.T) {
 	}
 }
 
+// A check is named by its canonical name alone: a flag name that differs, a
+// module's name, and a name in another case are not checks.
+func TestIsCheck(t *testing.T) {
+	for name, want := range map[string]bool{
+		NameFirewall:    true,
+		NamePermissions: true,
+		NameSSH:         true,
+		NameUsers:       true,
+		"fwall":         false,
+		"fperms":        false,
+		NameAudit:       false,
+		NameSoftware:    false,
+		"SSH":           false,
+		"":              false,
+	} {
+		if got := IsCheck(name); got != want {
+			t.Errorf("IsCheck(%q) = %t, want %t", name, got, want)
+		}
+	}
+}
+
 // The names a category accepts are its canonical names and the flag names
 // that differ, and every one resolves.
 func TestAcceptedNames(t *testing.T) {
