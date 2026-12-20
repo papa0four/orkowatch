@@ -439,7 +439,7 @@ func TestSnapsKeepRefusesALineNoBlockHolds(t *testing.T) {
 // sources of its records; and a release whose lines are not those of
 // Ubuntu's own kept records. A read of some of it refuses what it reads.
 func TestSnapsCheckRefuses(t *testing.T) {
-	const lead = `{"format":2}`
+	const lead = `{"format":3}`
 	block := func(release string, sources []string, lines ...string) snapsTestBlock {
 		return snapsTestBlock{about: snapsAbout{Release: release, Lists: sources == nil, Sources: sources}, lines: lines}
 	}
@@ -478,8 +478,8 @@ func TestSnapsCheckRefuses(t *testing.T) {
 		read bool
 	}{
 		"the form before":           {keptData(t, `{"format":1,"releases":["20.04"]}`), "the data does not open as data kept in blocks", false},
-		"another form":              {snapsKept(t, `{"format":1}`, both, all...), "kept in form 1, where this version of owatch reads 2", true},
-		"a lead of another kind":    {snapsKept(t, `{"format":2,"releases":["20.04"]}`, both, all...), `not kept OSV records: json: unknown field "releases"`, true},
+		"another form":              {snapsKept(t, `{"format":1}`, both, all...), "kept in form 1, where this version of owatch reads 3", true},
+		"a lead of another kind":    {snapsKept(t, `{"format":3,"releases":["20.04"]}`, both, all...), `not kept OSV records: json: unknown field "releases"`, true},
 		"no release":                {snapsKept(t, lead, `{"releases":[],"without":["18.04"]}`, all...), "no release is stated as kept", true},
 		"a release twice":           {snapsKept(t, lead, head(focalCount, focalCount), all...), "not stated once each, in order", true},
 		"out of order":              {snapsKept(t, lead, head(jammyCount, focalCount), slices.Concat(jammy, focal)...), "not stated once each, in order", true},

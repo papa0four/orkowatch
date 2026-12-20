@@ -237,6 +237,13 @@ func TestRefuses(t *testing.T) {
 	if _, err := read(bzip2.NewReader(bytes.NewReader(data)), 1000, nil); err == nil || err.Error() != "the document expands past 1000 bytes" {
 		t.Errorf("past its limit: %v", err)
 	}
+	whole := document(vuln(vid, sound))
+	if _, err := read(strings.NewReader(whole), int64(len(whole)), nil); err != nil {
+		t.Errorf("a document that ends at its limit: %v", err)
+	}
+	if _, err := read(strings.NewReader(whole), int64(len(whole))-1, nil); err == nil || !strings.Contains(err.Error(), "the document expands past") {
+		t.Errorf("a sound document one byte past its limit: %v, want it refused for that", err)
+	}
 	if facts, err := read(strings.NewReader(document(vuln(vid, sound))), maxExpanded, nil); err != nil || facts.Version != "FreeBSD ports" ||
 		!facts.Date.Equal(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("a sound document gave %+v, %v", facts, err)

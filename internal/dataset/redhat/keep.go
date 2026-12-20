@@ -86,15 +86,29 @@ func (Statements) Origin(*osfingerprint.OSInfo) dataset.Origin {
 // listChecksum names the file that states the checksum of the archive
 // listing names.
 func listChecksum(listing io.Reader, _ *url.URL) ([]string, error) {
-	raw, err := io.ReadAll(io.LimitReader(listing, maxListing))
+	raw, err := listed(listing)
 	if err != nil {
 		return nil, err
 	}
-	name := strings.TrimSpace(string(raw))
+	name := strings.TrimSpace(raw)
 	if !archiveName.MatchString(name) {
 		return nil, fmt.Errorf("it names %q, which is not an archive of Red Hat's VEX files", dataset.Printable(name))
 	}
 	return []string{archives + name + sumSuffix}, nil
+}
+
+// listed reads a file that may hold maxListing bytes, and refuses a longer
+// one, which would otherwise be judged by the part of it read.
+func listed(in io.Reader) (string, error) {
+	within := dataset.Limited(in, maxListing)
+	raw, err := io.ReadAll(within)
+	switch {
+	case within.Past():
+		return "", fmt.Errorf("it holds more than the %d bytes it may", maxListing)
+	case err != nil:
+		return "", err
+	}
+	return string(raw), nil
 }
 
 // listArchive names the archive fetched states the checksum of, or nothing
@@ -114,11 +128,11 @@ func listArchive(fetched io.Reader, held dataset.Held, _ *url.URL) (dataset.Furt
 // of the checksum and the archive's name, as the header of a copy kept from
 // that archive.
 func readChecksum(in io.Reader) (header, error) {
-	raw, err := io.ReadAll(io.LimitReader(in, maxListing))
+	raw, err := listed(in)
 	if err != nil {
 		return header{}, err
 	}
-	fields := strings.Fields(string(raw))
+	fields := strings.Fields(raw)
 	if len(fields) != 2 || !checksum.MatchString(fields[0]) || !archiveName.MatchString(fields[1]) {
 		return header{}, errors.New("it is not a SHA-256 checksum and the name of an archive of Red Hat's VEX files")
 	}
@@ -149,8 +163,11 @@ func holds(held dataset.Held, of header) bool {
 // the one the checksum names, and no archive where the copy held is not of
 // it, are refused.
 func (Statements) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, w io.Writer) error {
-	if fetched.From.URL != latest || len(fetched.Parts) == 0 {
+	switch {
+	case fetched.From.URL != latest:
 		return fmt.Errorf("the data came from %s, which is not where Red Hat names its newest archive", dataset.Printable(fetched.From.URL))
+	case len(fetched.Parts) == 0:
+		return errors.New("nothing was fetched from where Red Hat names its newest archive")
 	}
 	first := fetched.Parts[0]
 	of, err := readChecksum(io.NewSectionReader(fetched.Data, first.Offset, first.Size))

@@ -226,13 +226,11 @@ func (d Document) Records(data io.Reader, host *osfingerprint.OSInfo, each func(
 	return read(bzip2.NewReader(data), maxExpanded, each)
 }
 
-// reader is one read of an expanded document: its decoder, what it has read,
-// the most it may read, what each entry is given to, what the entries so far
-// say of the data, and left how many of them are given without a description.
+// reader is one read of an expanded document: its decoder, what each entry
+// is given to, what the entries so far say of the data, and left how many of
+// them are given without a description.
 type reader struct {
 	dec     *xml.Decoder
-	counted *dataset.Counted
-	limit   int64
 	each    func(vulnrecord.Record) error
 	newest  time.Time
 	given   int
@@ -244,12 +242,12 @@ type reader struct {
 // An error each returns is returned as it is.
 func read(expanded io.Reader, limit int64, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	counted := dataset.Limited(expanded, limit)
-	r := &reader{dec: xml.NewDecoder(counted), counted: counted, limit: limit, each: each}
+	r := &reader{dec: xml.NewDecoder(counted), each: each}
 	facts, err := r.entries()
 	switch {
 	case r.stopped != nil:
 		return dataset.Facts{}, r.stopped
-	case err != nil && counted.Past():
+	case counted.Past():
 		return dataset.Facts{}, fmt.Errorf("the document expands past %d bytes", limit)
 	}
 	return facts, err

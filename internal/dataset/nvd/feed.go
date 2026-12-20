@@ -164,7 +164,7 @@ func newestYear(metas []meta) (int, error) {
 		newest--
 	}
 	if newest < firstYear {
-		return 0, fmt.Errorf("NVD's feed of modified CVEs is said to be written in %d, before its first yearly feed", metas[0].written.Year())
+		return 0, fmt.Errorf("NVD's newest yearly feed is said to be of %d, before its first, of %d", newest, firstYear)
 	}
 	return newest, nil
 }

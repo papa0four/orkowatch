@@ -470,16 +470,18 @@ func (k wslKept) records() []vulnrecord.Record {
 	return records
 }
 
-// check refuses a header of another form, not kept for the one release, or
-// counting no vulnerability.
+// check refuses a header of another form, not kept for the one release,
+// counting no vulnerability, or stating a count that cannot be.
 func (h wslHeader) check() error {
 	switch {
 	case h.Format != wslFormat:
 		return fmt.Errorf("kept guide data of format %d, where this version of owatch reads %d", h.Format, wslFormat)
 	case h.Release != wslRelease:
 		return fmt.Errorf("the guide's data was kept for %s, not %s", dataset.Printable(h.Release), wslRelease)
-	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftFixes < 0 || !h.leftValid():
+	case h.Records <= 0:
 		return errors.New("the guide's data kept counts no vulnerability")
+	case h.LeftIDs < 0 || h.LeftFixes < 0 || !h.leftValid():
+		return errors.New("the guide's data kept states a count that cannot be")
 	}
 	return nil
 }

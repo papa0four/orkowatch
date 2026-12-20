@@ -1141,3 +1141,25 @@ func TestSystemStatesItsWSL(t *testing.T) {
 		t.Errorf("a host not under WSL states %q, %s, %v", b.String(), encoded, err)
 	}
 }
+
+// A Windows host's installation is the type it states, whatever its platform
+// is named, and by that name only where it states none.
+func TestInstallation(t *testing.T) {
+	for name, c := range map[string]struct{ stated, platform, want string }{
+		"stated a client":                    {"Client", "Microsoft Windows 11 Pro", "Client"},
+		"stated a server":                    {"Server", "Microsoft Windows Server 2025 Datacenter", "Server"},
+		"stated Server Core":                 {"Server Core", "Microsoft Windows Server 2019 Standard", "Server Core"},
+		"stated a client, named a server":    {"Client", "Microsoft Windows Server 2025 Datacenter", "Client"},
+		"none stated, named a server":        {"", "Microsoft Windows Server 2025 Datacenter", "Server"},
+		"none stated, named no server":       {"", "Microsoft Windows 11 Pro", "Client"},
+		"none stated and no platform either": {"", "", "Client"},
+	} {
+		host := &OSInfo{OS: OSWindows, Platform: c.platform}
+		if c.stated != "" {
+			host.AdditionalInfo = map[string]string{InstallationType: c.stated}
+		}
+		if got := host.Installation(); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}

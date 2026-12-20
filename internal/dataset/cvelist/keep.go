@@ -292,8 +292,11 @@ func (c choice) called() string {
 // the release and the copy held call for, and a CVE twice in the whole list,
 // are refused.
 func (List) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, w io.Writer) error {
-	if fetched.From.URL != latest || len(fetched.Parts) == 0 {
+	switch {
+	case fetched.From.URL != latest:
 		return fmt.Errorf("the data came from %s, which is not the CVE list's newest release", dataset.Printable(fetched.From.URL))
+	case len(fetched.Parts) == 0:
+		return errors.New("nothing was fetched of the CVE list's newest release")
 	}
 	if standing := fetched.From.Standing; standing != "" && standing != beforeStanding {
 		return fmt.Errorf("the data came from a place of the standing %q, which is none the CVE list names", dataset.Printable(fetched.From.Standing))

@@ -508,7 +508,7 @@ func TestWSLRecordsRefuseDescriptions(t *testing.T) {
 	}
 	for name, tt := range map[string]struct{ head, description, says string }{
 		"no format":           {strings.Replace(head, `"format":4,`, "", 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "kept guide data of format 0, where this version of owatch reads 4"},
-		"undescribed below 0": {strings.Replace(head, `"left_fixes":0`, `"left_fixes":0,"undescribed":-1`, 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "counts no vulnerability"},
+		"undescribed below 0": {strings.Replace(head, `"left_fixes":0`, `"left_fixes":0,"undescribed":-1`, 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "states a count that cannot be"},
 		"another's page":      {head, `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0002"}`, "which is not its page"},
 		"another site":        {head, `{"text":"A title","address":"https://example.com/CVE-2026-0001"}`, "which is not its page"},
 		"no page":             {head, `{"text":"A title"}`, "which is not its page"},

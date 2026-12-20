@@ -135,7 +135,7 @@ func readEntry(f *zip.File) (raw []byte, err error) {
 // one file, a zip of the records, far larger than is held at once, so it is
 // read as a stream, file by file from each file's own header, which states
 // its sizes. Anything but that one file, a file whose header does not state
-// its sizes, one that is encrypted or compressed by another method than
+// its sizes, one that is encrypted or neither stored nor compressed by
 // deflate, a record larger than one may be or that is not what its CRC-32
 // states, and records that expand past what the list's may are refused.
 func wholeRecords(data io.ReaderAt, size int64, each func(raw []byte) error) (err error) {

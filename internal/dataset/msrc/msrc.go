@@ -5,7 +5,8 @@
 // advisories of the Windows product a host runs, every product its build,
 // architecture, and installation type name, each with the builds of the
 // updates that fix it, kept in a form that names no source, and given to
-// matching as records of the host's system.
+// matching as records of the host's system. It is also the guide's rows of
+// the Windows Subsystem for Linux, for a Linux host under it.
 package msrc
 
 import (
@@ -331,13 +332,7 @@ func productOf(host *osfingerprint.OSInfo) (product, error) {
 	if !ok {
 		return product{}, fmt.Errorf("the guide names no product of architecture %q", host.Architecture)
 	}
-	installation := host.AdditionalInfo[osfingerprint.InstallationType]
-	if installation == "" {
-		installation = "Client"
-		if strings.Contains(host.Platform, "Server") {
-			installation = "Server"
-		}
-	}
+	installation := host.Installation()
 	if _, ok := installationFilters[installation]; !ok {
 		return product{}, fmt.Errorf("the guide names no product of installation type %q", dataset.Printable(installation))
 	}
@@ -574,16 +569,18 @@ func keepPages(fetched dataset.Fetched, p product, w io.Writer) error {
 // part: the pages of rows, which come first, each row given to add as
 // readPages reads them, and the pages of titles after them, each
 // vulnerability of which it gives by its identifier. A page of rows after
-// one of titles is refused, as is a page of titles that is not the guide's
-// answer or does not hold every vulnerability it counts. A vulnerability
-// titled twice keeps the first.
+// one of titles is refused, as is a page whose address cannot be read, and
+// a page of titles that is not the guide's answer or does not hold every
+// vulnerability it counts. A vulnerability titled twice keeps the first.
 func readGuide(fetched dataset.Fetched, add func(row) error) (map[string]titled, error) {
 	rows := fetched.Size
 	var after []dataset.Part
 	for _, part := range fetched.Parts {
 		at, err := url.Parse(part.URL)
 		switch {
-		case err == nil && path.Base(at.Path) == titlesName:
+		case err != nil:
+			return nil, fmt.Errorf("a page of the guide was fetched from an address that cannot be read: %w", err)
+		case path.Base(at.Path) == titlesName:
 			if after == nil {
 				rows = part.Offset
 			}
@@ -1198,15 +1195,18 @@ func (k kept) ratedApart() int {
 }
 
 // check refuses a header of another form, not kept for release, counting no
-// vulnerability, or naming a product that is not text.
+// vulnerability, stating a count that cannot be, or naming a product that is
+// not text.
 func (h keptHeader) check(release string) error {
 	switch {
 	case h.Format != keptFormat:
 		return fmt.Errorf("kept guide data of format %d, where this version of owatch reads %d", h.Format, keptFormat)
 	case h.Release != release:
 		return fmt.Errorf("the guide's data was kept for %s, not %s", dataset.Printable(h.Release), release)
-	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftBuilds < 0 || !h.leftValid():
+	case h.Records <= 0:
 		return errors.New("the guide's data kept counts no vulnerability")
+	case h.LeftIDs < 0 || h.LeftBuilds < 0 || !h.leftValid():
+		return errors.New("the guide's data kept states a count that cannot be")
 	}
 	return dataset.CheckText("the product", h.Product)
 }

@@ -360,10 +360,7 @@ func readLine(raw []byte) (readOf, error) {
 // is current to.
 func readHeader(in *bufio.Reader) (header, time.Time, error) {
 	var head header
-	first, err := in.ReadBytes('\n')
-	if err == nil || errors.Is(err, io.EOF) {
-		err = dataset.DecodeLine(first, &head)
-	}
+	err := dataset.FirstLine(in, &head)
 	switch {
 	case err != nil:
 		return header{}, time.Time{}, fmt.Errorf("not the CVE list kept: %w", err)

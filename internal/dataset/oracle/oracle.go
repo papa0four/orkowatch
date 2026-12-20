@@ -87,7 +87,8 @@ var (
 	ratings = map[string]string{"CRITICAL": "Critical", "IMPORTANT": "Important", "MODERATE": "Moderate", "LOW": "Low"}
 
 	// idPattern is an advisory's identifier: a security advisory's opens
-	// ELSA, and a bug fix advisory's that fixes a vulnerability ELBA.
+	// ELSA, a bug fix advisory's that fixes a vulnerability ELBA, and one of
+	// another kind is told by the letter in that place.
 	idPattern = regexp.MustCompile(`^EL[A-Z]A-[0-9]{4}-[0-9]{1,9}(-[0-9]{1,3})?$`)
 
 	// evrPattern is a fixed version as the inventory writes an installed

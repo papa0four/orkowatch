@@ -61,6 +61,12 @@ var snapRelease = regexp.MustCompile(`^([a-z0-9._-]+):([a-z0-9._-]+)$`)
 // installation type under: Client, Server, or Server Core.
 const InstallationType = "InstallationType"
 
+// The installation types a Windows host is taken for where it states none.
+const (
+	InstallationClient = "Client"
+	InstallationServer = "Server"
+)
+
 // BuildVersion is the key of AdditionalInfo a macOS host states its build
 // under, as sw_vers names and gives it.
 const BuildVersion = "BuildVersion"
@@ -439,6 +445,20 @@ func (o *OSInfo) RunningKernel() string {
 		return o.FreeBSD.KernelRunning
 	}
 	return o.KernelVersion
+}
+
+// Installation is the installation type a Windows host states. One that
+// states none is taken by its platform's name: Server where that names a
+// server, and Client otherwise. Every dataset that tells Windows Server from
+// Windows reads it here, so each tells them alike.
+func (o *OSInfo) Installation() string {
+	switch stated := o.AdditionalInfo[InstallationType]; {
+	case stated != "":
+		return stated
+	case strings.Contains(o.Platform, InstallationServer):
+		return InstallationServer
+	}
+	return InstallationClient
 }
 
 // Target returns o named as os/platform/version/architecture, and after them
