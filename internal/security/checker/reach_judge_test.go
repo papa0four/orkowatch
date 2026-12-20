@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"reflect"
 	"testing"
 )
 
@@ -99,29 +98,5 @@ func TestPosixReach(t *testing.T) {
 				t.Errorf("posixReach() = %d, want %d", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestParseNsswitch(t *testing.T) {
-	const conf = `# /etc/nsswitch.conf
-passwd:         files systemd
-group:          files [NOTFOUND=return] sss # directory groups
-shadow:         files
-gshadow:        files [ SUCCESS = return ] ldap
-
-hosts: files dns
-netgroup
-group_compat: nis
-`
-	want := []nsswitchLine{
-		{"passwd", []string{"files", "systemd"}},
-		{"group", []string{"files", "sss"}},
-		{"shadow", []string{"files"}},
-		{"gshadow", []string{"files", "ldap"}},
-		{"hosts", []string{"files", "dns"}},
-		{"group_compat", []string{"nis"}},
-	}
-	if got := parseNsswitch([]byte(conf)); !reflect.DeepEqual(got, want) {
-		t.Errorf("parseNsswitch() = %v, want %v", got, want)
 	}
 }

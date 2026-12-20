@@ -144,18 +144,20 @@ func accountSourcesEnumerable() bool {
 	if err != nil {
 		return false
 	}
+	return databasesEnumerable(data)
+}
 
-	var configured bool
-	for _, line := range parseNsswitch(data) {
-		switch line.database {
-		case "passwd", "group", "initgroups":
-			configured = true
-			if !sourcesEnumerable(line.sources) {
-				return false
-			}
+// databasesEnumerable judges the lines of an nsswitch.conf that say where
+// accounts, groups, and group membership come from. A file with none of
+// them configures nothing that can be judged.
+func databasesEnumerable(conf []byte) bool {
+	lines := readNSSwitch(conf, []string{"passwd", "group", "initgroups"})
+	for _, line := range lines {
+		if !sourcesEnumerable(line.services) {
+			return false
 		}
 	}
-	return configured
+	return len(lines) > 0
 }
 
 // sourcesEnumerable judges the sources of one nsswitch.conf database line.

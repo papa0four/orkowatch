@@ -277,13 +277,13 @@ func sourcesEnumerable(conf []byte, passwdFile, groupFile string) bool {
 	files := map[string]string{"passwd": passwdFile, "group": groupFile}
 
 	listed := make(map[string]bool, len(files))
-	for _, line := range parseNsswitch(conf) {
-		file, ok := files[line.database]
-		if !ok || len(line.sources) == 0 {
+	for _, line := range readNSSwitch(conf, []string{"passwd", "group"}) {
+		if len(line.services) == 0 {
 			continue
 		}
+		file := files[line.database]
 		listed[line.database] = true
-		for _, source := range line.sources {
+		for _, source := range line.services {
 			if !sourceEnumerable(source, file) {
 				return false
 			}
