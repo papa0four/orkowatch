@@ -43,3 +43,26 @@ func TestWindowsAccountRulesRestOnWhatEnforcesThem(t *testing.T) {
 		}
 	}
 }
+
+// The User Account Control finding states the policy value the registry
+// held, whichever value but the enabling one that was.
+func TestUACEvidenceStatesTheValueRead(t *testing.T) {
+	for value, want := range map[uint64]string{0: "0", 2: "2"} {
+		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformWindows}})
+		judgeUAC(r, value)
+		conditions := r.finish(context.Background()).Conditions
+		if len(conditions) != 1 || conditions[0].Result != finding.ResultFail || len(conditions[0].Evidence) != 1 {
+			t.Fatalf("value %d concluded %+v, want one failed condition with one subject", value, conditions)
+		}
+		facts := conditions[0].Evidence[0].Facts
+		if len(facts) != 1 || facts[0].Name != finding.FactValue || facts[0].Value != want {
+			t.Errorf("value %d recorded %+v, want %s %q", value, facts, finding.FactValue, want)
+		}
+	}
+
+	r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformWindows}})
+	judgeUAC(r, uacEnabledValue)
+	if conditions := r.finish(context.Background()).Conditions; len(conditions) != 1 || conditions[0].Result != finding.ResultPass {
+		t.Errorf("the enabling value concluded %+v, want one passed condition", conditions)
+	}
+}

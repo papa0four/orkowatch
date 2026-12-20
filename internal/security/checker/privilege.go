@@ -62,8 +62,9 @@ type (
 )
 
 // add records the groups in POSIX group-database entries. An entry is
-// name:password:gid:comma-separated-members; a line without an identifier is
-// skipped rather than treated as a group with no members.
+// name:password:gid:comma-separated-members; a line with fewer fields than
+// reach the identifier is skipped, and one whose identifier is not a number
+// gives its members and no identifier.
 func (g privilegedGroups) add(output []byte) {
 	for _, line := range strings.Split(string(output), "\n") {
 		fields := strings.Split(line, ":")
@@ -172,9 +173,10 @@ func runSudo(ctx context.Context, args ...string) (stdout, stderr []byte, status
 }
 
 // readPrivilege decides who is administrative as far as this run can see.
-// As root with sudo installed, sudo is asked of every account. Otherwise the
-// rules have no judgment and say why: a caller other than root is not
-// answered, and the group names alone do not show what sudo grants.
+// As root with sudo installed, sudo is asked of every account whose name can
+// be passed to it. Otherwise the rules have no judgment and say why: a caller
+// other than root is not answered, and the group names alone do not show
+// what sudo grants.
 func (h *hostAccounts) readPrivilege(ctx context.Context, src privilegeSources) {
 	const absent = "sudo is not installed"
 

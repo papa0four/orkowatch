@@ -178,14 +178,22 @@ func policyAge(d time.Duration) string {
 // an error rather than a failure: failing the rule on a failed read would
 // assert a weakness the check never observed.
 func checkUAC(r *report) {
-	enabled, err := uacEnabled()
-	switch {
-	case err != nil:
+	value, err := uacPolicy()
+	if err != nil {
 		r.inconclusive(finding.ResultError,
 			fmt.Sprintf("User Account Control state could not be determined: %v", err), ruleUACDisabled)
-	case enabled:
-		r.pass(ruleUACDisabled)
-	default:
-		r.observed(ruleUACDisabled, evidence(finding.KindSetting, uacPolicyValue, fact(finding.FactValue, "0")))
+		return
 	}
+	judgeUAC(r, value)
+}
+
+// judgeUAC concludes the rule on the policy value read: any value but the
+// one that enables User Account Control is observed, with the value itself.
+func judgeUAC(r *report, value uint64) {
+	if value == uacEnabledValue {
+		r.pass(ruleUACDisabled)
+		return
+	}
+	r.observed(ruleUACDisabled, evidence(finding.KindSetting, uacPolicyValue,
+		fact(finding.FactValue, strconv.FormatUint(value, 10))))
 }

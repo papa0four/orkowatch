@@ -476,7 +476,6 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 		auditor := audit.NewSecurityAuditor(audit.Options{
 			Observer:       Observe(reporter),
 			FilePermsPath:  c.scanRoot,
-			MinSeverity:    c.audit.MinSeverity(),
 			Checks:         selection.EnabledChecks(mask),
 			Unselected:     c.audit.Unselected(mask),
 			HostInfo:       host,
