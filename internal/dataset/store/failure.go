@@ -50,9 +50,13 @@ type (
 )
 
 // recordFailure writes the record of a failed import or refresh of the
-// dataset id, replacing any earlier one.
+// dataset id, replacing any earlier one. Nothing is written into a directory
+// of a protected store that is open to others.
 func (s Store) recordFailure(id string, f failure) error {
 	dir := s.dir(id)
+	if err := s.judged(dir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
 	}

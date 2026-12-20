@@ -46,8 +46,8 @@ const (
 )
 
 const (
-	// lockWait is how long an import or a removal waits for another to
-	// finish changing the store before it gives up.
+	// lockWait is how long a change of the store waits for another to
+	// finish before it gives up.
 	lockWait = 10 * time.Second
 
 	// maxAttempts is how many times an install step that fails for a reason
@@ -139,6 +139,12 @@ func (s Store) importOne(ctx context.Context, op operation, src Store, e os.DirE
 		return Outcome{ID: id, Result: Skipped, Reason: "it does not apply to this host"}
 	}
 
+	// A copy held that cannot be read is replaced, so a directory open to
+	// others is refused before it is read as one.
+	if err := s.judged(s.dir(id)); err != nil {
+		return refuse(err.Error())
+	}
+
 	p := s.report()
 	m, held, err := s.check(ctx, p, src, d, host, now)
 	if err != nil {
@@ -157,7 +163,11 @@ func (s Store) importOne(ctx context.Context, op operation, src Store, e os.DirE
 	if err != nil {
 		return s.failed(id, op, attempts, err, now)
 	}
-	return Outcome{ID: id, Result: Installed, Attempts: attempts}
+	installed := Outcome{ID: id, Result: Installed, Attempts: attempts}
+	if _, err := retry(ctx, func() error { return sweep(s.dir(id), manifestName, m.SHA256+dataSuffix) }); err != nil {
+		installed.Reason = "what it replaced could not all be removed: " + err.Error()
+	}
+	return installed
 }
 
 // check is the step before an install, telling p of each attempt: d read from
@@ -223,9 +233,9 @@ func retry(ctx context.Context, step func() error) (int, error) {
 // install copies the dataset d, described by m, from src into the store. The
 // data is written under its checksum and checked again as it is copied, the
 // manifest is then moved onto the one held, which is the moment the new copy
-// becomes the one read, and every other file in the dataset's directory is
-// deleted: the data replaced, the record of an earlier failure, and anything
-// an interrupted install left.
+// becomes the one read. Its caller then deletes every other file in the
+// dataset's directory: the data replaced, the record of an earlier failure,
+// and anything an interrupted install left.
 func (s Store) install(src Store, d dataset.Dataset, m dataset.Manifest) error {
 	dir := s.dir(d.ID())
 	if err := os.MkdirAll(dir, dirMode); err != nil {
@@ -239,10 +249,7 @@ func (s Store) install(src Store, d dataset.Dataset, m dataset.Manifest) error {
 	if err := m.Encode(&manifest); err != nil {
 		return err
 	}
-	if err := writeReplacing(filepath.Join(dir, manifestName), manifest.Bytes()); err != nil {
-		return err
-	}
-	return sweep(dir, manifestName, dataName)
+	return writeReplacing(filepath.Join(dir, manifestName), manifest.Bytes())
 }
 
 // copyVerified copies the data file at from to to, holding what is copied to
