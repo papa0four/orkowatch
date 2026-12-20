@@ -536,6 +536,23 @@ func TestKeepRefusesAFileThatExpandsPastItsBound(t *testing.T) {
 	}
 }
 
+// A sound file that expands to one byte more than Keep reads is refused, and
+// one that expands to what Keep reads is kept.
+func TestKeepHoldsASoundFileToItsBound(t *testing.T) {
+	fetched := datasettest.Fetched(read(t, served), OVAL{}.Origin(ol9).Places()[0])
+	size, err := io.Copy(io.Discard, bzip2.NewReader(bytes.NewReader(read(t, served))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept bytes.Buffer
+	if err := keepWithin(fetched, ol9, &kept, size); err != nil {
+		t.Errorf("a file that expands to its bound: %v", err)
+	}
+	if err := keepWithin(fetched, ol9, &kept, size-1); err == nil || !strings.Contains(err.Error(), "expand past") {
+		t.Errorf("a sound file one byte past its bound: %v, want it refused for that", err)
+	}
+}
+
 // with2 is a second sound advisory.
 func with2() advisory {
 	return advisory{ID: "ELSA-2026-1002", Issued: "2026-12-11", Fixes: []fix{{Package: "curl", Fixed: "8.12.1-3.el9"}}}

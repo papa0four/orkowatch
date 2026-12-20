@@ -300,7 +300,10 @@ func keepIndex(index io.Reader, s suite, out *dataset.BlockWriter) (tally, error
 	// A line that is not one of an index is the last an index cut short
 	// gives, which is refused as cut short and not for its line.
 	refuse := func(format string, args ...any) error {
-		if err := lines.Err(); err != nil {
+		switch err := lines.Err(); {
+		case expanded.Past():
+			return fmt.Errorf("it expands past %d bytes", indexExpanded)
+		case err != nil:
 			return fmt.Errorf("it is damaged or cut short: %w", err)
 		}
 		return fmt.Errorf(format, args...)

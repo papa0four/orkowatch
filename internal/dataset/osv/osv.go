@@ -702,12 +702,12 @@ func readRecord(r io.Reader, room int64) (record, int64, error) {
 	// length and checksum judge the entry, and must be nothing but white
 	// space.
 	var rest onlySpace
-	if _, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), counted)); err != nil {
-		return record{}, counted.N(), fmt.Errorf("the dump is damaged: %w", err)
-	}
+	_, err := io.Copy(&rest, io.MultiReader(dec.Buffered(), counted))
 	switch {
 	case counted.Past():
 		return record{}, counted.N(), fmt.Errorf("an entry of the dump expands past the %d bytes a record, or the dump, may", limit)
+	case err != nil:
+		return record{}, counted.N(), fmt.Errorf("the dump is damaged: %w", err)
 	case rest.other:
 		return record{}, counted.N(), errors.New("the dump holds an entry with text after its record")
 	}

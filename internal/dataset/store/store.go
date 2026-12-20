@@ -236,7 +236,8 @@ func readData(path string, m dataset.Manifest, consume func(io.Reader) error) (e
 	hash := sha256.New()
 	counted := dataset.Limited(io.TeeReader(f, hash), m.Size)
 	consumeErr := consume(counted)
-	if _, err := io.Copy(io.Discard, counted); err != nil {
+	// A file longer than its manifest says is refused below for its size.
+	if _, err := io.Copy(io.Discard, counted); err != nil && !errors.Is(err, dataset.ErrPast) {
 		return err
 	}
 	switch {

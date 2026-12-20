@@ -367,6 +367,12 @@ func (r trackedRelease) entry(pkg, issue string) (entry, bool, error) {
 // another after the tracker's data, for the newest version of each source
 // package they hold. Indexes that hold no package refuse what was fetched.
 func readIndexes(r io.Reader) (map[string]string, error) {
+	return readIndexesWithin(r, maxIndexes)
+}
+
+// readIndexesWithin is readIndexes of indexes that may expand to limit
+// bytes.
+func readIndexesWithin(r io.Reader, limit int64) (map[string]string, error) {
 	br := bufio.NewReader(r)
 	for {
 		b, err := br.ReadByte()
@@ -384,12 +390,15 @@ func readIndexes(r io.Reader) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	expanded := dataset.Limited(gz, maxIndexes)
+	expanded := dataset.Limited(gz, limit)
 	lines := bufio.NewReader(expanded)
 	newest := map[string]string{}
 	pkg := ""
 	for {
 		line, err := lines.ReadString('\n')
+		if expanded.Past() {
+			return nil, fmt.Errorf("they expand past %d bytes", limit)
+		}
 		if err := take(newest, &pkg, strings.TrimRight(line, "\r\n")); err != nil {
 			return nil, err
 		}
@@ -397,9 +406,6 @@ func readIndexes(r io.Reader) (map[string]string, error) {
 			break
 		}
 		if err != nil {
-			if expanded.Past() {
-				return nil, fmt.Errorf("they expand past %d bytes", maxIndexes)
-			}
 			return nil, err
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -458,5 +459,30 @@ func TestAStanzaWithNoPackageGivesItsVersionToNone(t *testing.T) {
 	want := map[string]string{"dbus": "1.12.24-0+deb11u1", "apache2": "2.4.62-1~deb11u1"}
 	if err != nil || !maps.Equal(newest, want) {
 		t.Errorf("the index gave %v, %v; want %v", newest, err, want)
+	}
+}
+
+// Source indexes that expand past what they may are refused, where they end
+// within it are read: a longer index is not read short as one that ended.
+func TestIndexesAreHeldToTheirBound(t *testing.T) {
+	const text = "Package: dbus\nVersion: 1.12.24-0+deb11u1\n\nPackage: apache2\nVersion: 2.4.62-1~deb11u1\n"
+	indexes := func() *bytes.Buffer {
+		var index bytes.Buffer
+		gz := gzip.NewWriter(&index)
+		if _, err := gz.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return &index
+	}
+	if newest, err := readIndexesWithin(indexes(), int64(len(text))); err != nil || len(newest) != 2 {
+		t.Errorf("indexes that end at their bound gave %v, %v", newest, err)
+	}
+	for _, limit := range []int64{int64(len(text)) - 1, 50, 1} {
+		if newest, err := readIndexesWithin(indexes(), limit); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("they expand past %d bytes", limit)) {
+			t.Errorf("indexes read within %d bytes gave %v, %v; want them refused as expanding past it", limit, newest, err)
+		}
 	}
 }

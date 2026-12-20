@@ -2,7 +2,13 @@
 
 package dataset
 
-import "io"
+import (
+	"errors"
+	"io"
+)
+
+// ErrPast means a source held more than the limit it was read within.
+var ErrPast = errors.New("the data holds more than it may")
 
 // Counted reads a source within a limit, and one byte past it, so that a
 // source that ran past the limit can be told from one that ended at it, and
@@ -20,10 +26,15 @@ func Limited(r io.Reader, limit int64) *Counted {
 }
 
 // Read reads from the source within its limit and one byte past it, and
-// counts what it read, so Past can tell a source that ran past the limit.
+// counts what it read. The read that takes the byte past the limit returns
+// ErrPast with it, and so does every read after, so a source that ran past
+// its limit never ends as one that ended within it does. A reader that
+// stops before the source ends is not told, and asks Past.
 func (c *Counted) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
-	c.n += int64(n)
+	if c.n += int64(n); c.Past() {
+		return n, ErrPast
+	}
 	return n, err
 }
 
