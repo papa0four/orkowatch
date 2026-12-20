@@ -279,12 +279,13 @@ It is imported by:
 
 | Package | Uses |
 |---|---|
-| `internal/security/checker` | `FindingKey`, `FindingDefinition`, `OSContext` and its `DisplayLabel`, the platform and family constants, `Lookup`, `ComponentOf`, and of a definition its `Result` and `Title`, `Finding`, `CheckEvidence`, `CheckRest`, and `Environmental` |
+| `internal/security/checker` | `FindingKey`, `FindingDefinition`, `OSContext` with its `Families` and `DisplayLabel`, the type `Distro`, the platform and family constants, `Lookup`, `ComponentOf`, and of a definition its `Result` and `Title`, `Finding`, `CheckEvidence`, `CheckRest`, and `Environmental` |
 | `internal/security/audit` | `DetectOS`, `OSContext` with its `Rules`, `Fallback`, and `DisplayLabel`, the type `Distro`, `HasDefinitions`, and `Defines` |
 | `internal/association` | `ComponentOf`, and a component's `HasFile` and `HasName` |
 | `internal/vulnmatch` | `WeaknessTitle` |
 
-Tests of those packages, and one under `cmd/commands/security`, import it as well.
+Tests of the checkers and the audit, and one under `cmd/commands/security`, import it
+as well.
 
 ## How data flows through it
 
@@ -420,6 +421,7 @@ property of it.
 | `result_test.go` | The results a definition may declare, the text every definition states, and the definitions that record a fact |
 
 `allDefinitions` in `reference_test.go` gives a test every shipped definition under
-a label naming its platform, its family, and its key, such as
-`linux/generic/ssh.config_not_found`, which is how a test reaches the files of
+a label naming its platform, its family where the platform has families, and its
+key, such as `linux/generic/ssh.config_not_found` and
+`windows/firewall.profile_inactive`, which is how a test reaches the files of
 platforms the machine running it is not.
