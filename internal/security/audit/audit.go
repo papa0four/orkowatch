@@ -56,7 +56,6 @@ type (
 		Unselected map[string]string
 
 		FilePermsPath string
-		MinSeverity   string
 		HostInfo      *osfingerprint.OSInfo
 
 		// Sockets are the host's sockets, from which the SSH and firewall

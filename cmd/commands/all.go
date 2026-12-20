@@ -684,7 +684,6 @@ func incompleteDetail(result *ScanResult) string {
 func (c *allCmd) runSecurityAuditModule(ctx context.Context, data *held.Run, mask selection.CheckMask, hostInfo *osfingerprint.OSInfo, hostSockets *sockets.View, reporter tui.Reporter) (*audit.Result, error) {
 	auditor := audit.NewSecurityAuditor(audit.Options{
 		Observer:       security.Observe(reporter),
-		MinSeverity:    c.audit.MinSeverity(),
 		Checks:         selection.EnabledChecks(mask),
 		Unselected:     c.audit.Unselected(mask),
 		HostInfo:       hostInfo,
