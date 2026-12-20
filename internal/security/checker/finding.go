@@ -66,35 +66,21 @@ func (r *report) definition(key registry.FindingKey) registry.FindingDefinition 
 
 // observed records that the condition key defines was seen on the subjects
 // in evidence. The definition decides what that means: fail for most, and
-// notapplicable for one describing a state the rule does not cover. Evidence
-// carrying a kind or fact the definition does not declare panics, as a key
-// with no definition does: the rules that read the evidence would no longer
-// match what the checker records. The empty key is ignored, as pass ignores
-// it: the platform defines no rule for the condition.
+// notapplicable for one describing a state the rule does not cover. A
+// condition already observed takes the evidence alone, so its finding is
+// built once however many subjects trip the rule. The empty key is ignored,
+// as pass ignores it: the platform defines no rule for the condition.
 func (r *report) observed(key registry.FindingKey, evidence ...finding.Evidence) {
 	if key == "" {
 		return
 	}
 	def := r.definition(key)
-	for _, subject := range evidence {
-		if err := def.CheckEvidence(subject); err != nil {
-			panic("checker: finding key " + string(key) + ": " + err.Error())
+	condition := finding.Condition{Key: string(key), Result: def.Result, Evidence: evidence}
+	if i, ok := r.index[key]; !ok || r.result.Conditions[i].Finding == nil {
+		condition.Finding = def.Finding()
+		if def.Result.NeedsReason() {
+			condition.Reason = def.Title
 		}
-	}
-
-	if i, ok := r.index[key]; ok && r.result.Conditions[i].Finding != nil {
-		r.result.Conditions[i].Evidence = append(r.result.Conditions[i].Evidence, evidence...)
-		return
-	}
-
-	condition := finding.Condition{
-		Key:      string(key),
-		Result:   def.Result,
-		Finding:  def.Finding(),
-		Evidence: evidence,
-	}
-	if def.Result.NeedsReason() {
-		condition.Reason = def.Title
 	}
 	r.record(key, condition)
 }
@@ -190,12 +176,19 @@ func (r *report) resolve(ctx context.Context) {
 // higher in precedence wins, so the order in which a checker reaches its
 // conclusions does not change what it reports. Every conclusion passes
 // through here, so this is where a key the platform does not define is
-// refused whatever result it was given.
+// refused whatever result it was given, and where evidence carrying a kind or
+// fact the definition does not declare is: the rules that read the evidence
+// would no longer match what the checker records.
 func (r *report) record(key registry.FindingKey, condition finding.Condition) {
 	if key == "" {
 		return
 	}
-	r.definition(key)
+	def := r.definition(key)
+	for _, subject := range condition.Evidence {
+		if err := def.CheckEvidence(subject); err != nil {
+			panic("checker: finding key " + string(key) + ": " + err.Error())
+		}
+	}
 
 	i, ok := r.index[key]
 	if !ok {
