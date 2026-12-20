@@ -709,6 +709,8 @@ func TestSharesDownload(t *testing.T) {
 	first := keepingFrom("wanted", address)
 	paged, indexed := keepingFrom("paged", address), keepingFrom("indexed", address)
 	paged.From.Pages, indexed.From.Index = &dataset.Pages{}, &dataset.Index{}
+	filed := keepingFrom("filed", address)
+	filed.From.Files = []string{"https://data.example/more"}
 	for name, tt := range map[string]struct {
 		a, b dataset.Dataset
 		want bool
@@ -720,6 +722,8 @@ func TestSharesDownload(t *testing.T) {
 		"the second is paged":  {first, paged, false},
 		"the first is indexed": {indexed, keepingFrom("second", address), false},
 		"no address":           {keepingFrom("a", ""), keepingFrom("b", ""), false},
+		"the second has files": {first, filed, false},
+		"the first has files":  {filed, keepingFrom("second", address), false},
 	} {
 		if got := SharesDownload(tt.a, tt.b, nil); got != tt.want {
 			t.Errorf("%s: shares %v, want %v", name, got, tt.want)
