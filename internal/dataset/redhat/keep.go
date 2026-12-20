@@ -149,8 +149,11 @@ func holds(held dataset.Held, of header) bool {
 // the one the checksum names, and no archive where the copy held is not of
 // it, are refused.
 func (Statements) Keep(fetched dataset.Fetched, _ *osfingerprint.OSInfo, w io.Writer) error {
-	if fetched.From.URL != latest || len(fetched.Parts) == 0 {
+	switch {
+	case fetched.From.URL != latest:
 		return fmt.Errorf("the data came from %s, which is not where Red Hat names its newest archive", dataset.Printable(fetched.From.URL))
+	case len(fetched.Parts) == 0:
+		return errors.New("nothing was fetched from where Red Hat names its newest archive")
 	}
 	first := fetched.Parts[0]
 	of, err := readChecksum(io.NewSectionReader(fetched.Data, first.Offset, first.Size))

@@ -240,7 +240,7 @@ func TestKeepRefuses(t *testing.T) {
 		what    string
 	}{
 		"another place":             {elsewhere, "which is not where Red Hat names its newest archive"},
-		"nothing fetched":           {dataset.Fetched{From: dataset.Place{URL: latest}}, "which is not where Red Hat names its newest archive"},
+		"nothing fetched":           {dataset.Fetched{From: dataset.Place{URL: latest}}, "nothing was fetched from where Red Hat names its newest archive"},
 		"no checksum":               {fetchedAs(t, newest, "sum", archive, nil), "it is not a SHA-256 checksum and the name of an archive"},
 		"an upper-case checksum":    {fetchedAs(t, newest, strings.ToUpper(sum), archive, nil), "it is not a SHA-256 checksum and the name of an archive"},
 		"no archive's name":         {fetchedAs(t, "../"+newest, sum, archive, nil), "it is not a SHA-256 checksum and the name of an archive"},
