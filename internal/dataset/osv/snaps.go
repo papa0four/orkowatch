@@ -22,7 +22,7 @@ const (
 	snapsID = "osv-ubuntu-snaps"
 
 	// snapsFormat is the version of what Keep writes.
-	snapsFormat = 2
+	snapsFormat = 3
 
 	// snapsBound is how many releases' records the kept data may hold at
 	// the most each may: the six releases snaps are built on, 16.04 to

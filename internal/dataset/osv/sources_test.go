@@ -113,7 +113,7 @@ func TestKeepsEachSourcesBinaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{`{"format":6,"release":"Ubuntu:22.04"}`, ssl, office + "}]}", unfixed, `{"records":3,"modified":"2026-12-01T10:00:00Z"}`}
+	want := []string{`{"format":7,"release":"Ubuntu:22.04"}`, ssl, office + "}]}", unfixed, `{"records":3,"modified":"2026-12-01T10:00:00Z"}`}
 	if got := keptLines(t, kept); !slices.Equal(got, want) {
 		t.Errorf("the host's own records keep\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -292,7 +292,7 @@ func TestCheckRefusesLists(t *testing.T) {
 			sources = append(sources, r.sources()...)
 		}
 		slices.Sort(sources)
-		return snapsKept(t, `{"format":2}`, `{"releases":[`+count+`]}`,
+		return snapsKept(t, `{"format":3}`, `{"releases":[`+count+`]}`,
 			snapsTestBlock{about: snapsAbout{Release: "22.04", Lists: true}, lines: lists},
 			snapsTestBlock{about: snapsAbout{Release: "22.04", Sources: slices.Compact(sources)}, lines: records})
 	}
@@ -337,7 +337,7 @@ func TestCheckRefusesLists(t *testing.T) {
 	}
 
 	const (
-		head = `{"format":6,"release":"Ubuntu:22.04"}`
+		head = `{"format":7,"release":"Ubuntu:22.04"}`
 		one  = `{"records":1,"sources":1,"modified":"2026-12-01T10:00:00Z"}`
 	)
 	for name, tt := range map[string]struct {
@@ -354,7 +354,7 @@ func TestCheckRefusesLists(t *testing.T) {
 
 	alpine := &osfingerprint.OSInfo{OS: "linux", Platform: "alpine", PlatformVersion: "3.20.10"}
 	const (
-		alpineHead = `{"format":6,"release":"Alpine:v3.20"}`
+		alpineHead = `{"format":7,"release":"Alpine:v3.20"}`
 		alpineLine = `{"id":"A-1","cves":["CVE-2026-1234"],"modified":"2026-11-23T10:00:00Z","affected":[{"package":"openssl","ecosystem":"Alpine:v3.20","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`
 	)
 	for name, tt := range map[string]struct {

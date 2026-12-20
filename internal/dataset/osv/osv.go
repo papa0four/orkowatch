@@ -103,7 +103,7 @@ const (
 
 	// keptFormat is the version of the kept data this owatch writes and
 	// reads.
-	keptFormat = 6
+	keptFormat = 7
 )
 
 // The events a range may hold, as the OSV schema names them.
@@ -472,15 +472,15 @@ func (k *keeping) hold(t taken) error {
 			k.seen[eco] = true
 		}
 	}
-	if t.undescribed {
-		k.tally.Undescribed++
-	}
 	switch {
 	case t.misnamed:
 		k.tally.Misnamed++
 		return nil
 	case t.kept == nil:
 		return nil
+	}
+	if t.undescribed {
+		k.tally.Undescribed++
 	}
 	for _, l := range t.lists {
 		if err := k.built.note(l); err != nil {
@@ -1005,12 +1005,25 @@ type trailer struct {
 	Undescribed dataset.Undescribed `json:"undescribed,omitempty"`
 }
 
-// add counts r.
+// add counts r, and takes its time for the newest where it is the later.
+// The times are compared as times: records write theirs with and without a
+// fraction of a second, and as text one with none follows one with any.
 func (t *trailer) add(r Record) {
 	t.Records++
-	if r.Modified > t.Modified {
+	if laterThan(r.Modified, t.Modified) {
 		t.Modified = r.Modified
 	}
+}
+
+// laterThan reports whether the time a record states is after newest, the
+// latest so far, or is the first there is.
+func laterThan(stated, newest string) bool {
+	at, err := time.Parse(time.RFC3339Nano, stated)
+	if err != nil {
+		return false
+	}
+	latest, err := time.Parse(time.RFC3339Nano, newest)
+	return err != nil || at.After(latest)
 }
 
 // keptLine is any line after the header: a source's binaries, which alone
