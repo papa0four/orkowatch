@@ -228,7 +228,8 @@ func TestAdoptDoesNotTrustAnOpenDatasetDirectory(t *testing.T) {
 
 // Status shows nothing read from an open dataset directory as what needs
 // attention: the record of a failure there is not read, and the row says the
-// directory is open, for a dataset held and for one that is not.
+// directory is open once, as the reason a dataset held cannot be used and as
+// what needs attention for one that is not held.
 func TestStatusReadsNoFailureFromAnOpenDatasetDirectory(t *testing.T) {
 	s, g := guarded(t)
 	other := testDataset{Name: "other", Applies: true}
@@ -246,10 +247,10 @@ func TestStatusReadsNoFailureFromAnOpenDatasetDirectory(t *testing.T) {
 		g.open[s.dir(id)] = "owned by another"
 	}
 
-	for id, state := range map[string]dataset.State{"wanted": dataset.StateUnusable, "other": dataset.StateNotHeld} {
-		row := rowOf(t, s, both, id)
-		if row.State != state || strings.Contains(row.Attention, "no route") || !strings.Contains(row.Attention, "is owned by another") {
-			t.Errorf("%s in an open directory: %+v, want it %s with the directory as what needs attention", id, row, state)
-		}
+	if row := rowOf(t, s, both, "wanted"); row.State != dataset.StateUnusable || !strings.Contains(row.Reason, "is owned by another") || row.Attention != "" {
+		t.Errorf("a dataset held in an open directory: %+v, want it unusable for the directory and nothing more", row)
+	}
+	if row := rowOf(t, s, both, "other"); row.State != dataset.StateNotHeld || row.Reason != "" || !strings.HasSuffix(row.Attention, "is owned by another") {
+		t.Errorf("a dataset not held in an open directory: %+v, want the directory as what needs attention", row)
 	}
 }

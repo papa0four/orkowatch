@@ -47,7 +47,7 @@ func (s Store) Status(known []dataset.Dataset, host *osfingerprint.OSInfo, now t
 			if held {
 				row = s.heldRow(d, host, now)
 			}
-			row.Attention = s.attention(d.ID())
+			row.Attention = s.attention(d.ID(), held)
 			view.Datasets = append(view.Datasets, row)
 		case has:
 			view.Datasets = append(view.Datasets, s.sizedRow(d.ID(), dataset.StateNotApplicable))
