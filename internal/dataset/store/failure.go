@@ -103,14 +103,20 @@ func readFailure(dir string) (rec failure, found bool, err error) {
 	return rec, true, nil
 }
 
-// attention says what about the dataset in dir needs the operator, or returns
-// the empty string when nothing does: an import or a refresh that failed, as
-// its record says, with the command to run again, or an install that did not
-// finish, which leaves a file the dataset's manifest does not name. Either
+// attention says what about the dataset id needs the operator, or returns
+// the empty string when nothing does: a directory of a protected store that
+// is open to others, with nothing in it read, an import or a refresh that
+// failed, as its record says, with the command to run again, or an install
+// that did not finish, which leaves a file the dataset's manifest does not
+// name. Either
 // command installs, so where the record cannot say which one ran, both are
 // named. A reason that ends a sentence of its own, as Windows writes its
 // errors, loses that period here, where the sentence goes on.
-func attention(dir string) string {
+func (s Store) attention(id string) string {
+	dir := s.dir(id)
+	if err := s.judged(dir); err != nil {
+		return err.Error()
+	}
 	rec, found, err := readFailure(dir)
 	switch {
 	case err != nil:

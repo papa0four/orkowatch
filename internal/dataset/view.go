@@ -210,9 +210,10 @@ type Row struct {
 	Reason string `json:"reason,omitempty" yaml:"reason,omitempty"`
 	Size   int64  `json:"size,omitempty" yaml:"size,omitempty"`
 
-	// Attention is what about the dataset the operator must deal with,
-	// whatever its state: an import or a refresh of it that failed, with
-	// the reason, or an install of it that did not finish.
+	// Attention is what about a dataset that applies to the host the
+	// operator must deal with, held or not: an import or a refresh of it
+	// that failed, with the reason, or an install of it that did not
+	// finish. A row of a directory that is not read has none.
 	Attention string `json:"attention,omitempty" yaml:"attention,omitempty"`
 }
 
