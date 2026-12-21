@@ -168,10 +168,9 @@ func (s *savedRun) system() *osfingerprint.OSInfo {
 // with the support of the system's release stated again and the audit
 // recounted from the catalog, the packages inside snaps that install what
 // its conditions rest on named again, and the audit associated with the
-// match when the report holds one,
-// titled to say the screen was matched again and the file is unchanged. The
-// report as read is copied, not changed; the copy is what a later r matches
-// again.
+// match when the report holds one, titled to say the screen was matched again
+// and the file is unchanged. The report as read is copied, not changed; the
+// copy is what a later r matches again.
 func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
 	all := s.all
 	what := matching.Judged{System: s.system()}
