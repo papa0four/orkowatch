@@ -73,7 +73,8 @@ func audited(t *testing.T) (auditReport, tui.Refresher, *auditCmd, store.Store, 
 // An audit whose host was matched against a dataset offers the refresh, held
 // or not; one no dataset covers, one whose host could not be identified, and
 // one with no match do not, and the browser of each has r as the report has
-// it.
+// it. One no dataset covers whose snaps' packages a dataset judges offers it,
+// as owatch software and owatch all do.
 func TestAuditRefreshOffered(t *testing.T) {
 	report, offered, c, _, _ := audited(t)
 	if report.matched.view.NotDone == "" || offered == nil {
@@ -97,6 +98,20 @@ func TestAuditRefreshOffered(t *testing.T) {
 	}
 	if c.report(&audit.Result{Results: report.result.Results}, matchingtest.HeldIn(store.Store{}), report.matched).refresh != nil {
 		t.Error("an audit of no host offers a refresh")
+	}
+
+	records := matchingtest.Snaps{Dataset: datasettest.Dataset{Name: "snap-records"}}
+	of := softwarelist.Release{Distribution: "ubuntu", Release: "22.04"}
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "arch", Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{of}}}
+	c.matching = matching.Matching{Snaps: []held.SnapSource{records}, Coverage: "Debian"}
+	c.installed = matching.Inventory{Read: func(context.Context) ([]softwarelist.SoftwareEntry, error) {
+		return []softwarelist.SoftwareEntry{{Name: "core22", Version: "1", Manager: softwarelist.ManagerSnap, Revision: "3177", Carries: &softwarelist.Carried{
+			Distribution: of.Distribution, Release: of.Release, Packages: []softwarelist.SoftwareEntry{{Name: "libssl3", Version: "3.0.11-1", Manager: softwarelist.ManagerDpkg}}}}}, nil
+	}}
+	data := matchingtest.HeldIn(store.At(filepath.Join(t.TempDir(), "store")), records)
+	snaps := c.report(&audit.Result{HostInfo: host, Results: report.result.Results}, data, c.match(context.Background(), data, host))
+	if v := snaps.matched.view; v.ID != "" || len(v.Snaps) != 1 || snaps.refresh == nil {
+		t.Errorf("an audit of a host no dataset covers whose snaps' packages a dataset judges offers %v: %+v", snaps.refresh, v)
 	}
 }
 

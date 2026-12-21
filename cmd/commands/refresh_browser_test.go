@@ -411,8 +411,11 @@ func TestSavedRefreshJudgesItsOwnSystem(t *testing.T) {
 }
 
 // A saved report matched against another release fetches nothing and says
-// where it can be matched again; one never matched offers no refresh, and a
-// matched report of a system alone, as owatch osinfo writes, offers one.
+// where it can be matched again; one matched against no dataset offers no
+// refresh, and a matched report of a system alone, as owatch osinfo writes,
+// offers one. A report whose dataset was not read offers one, judged by the
+// release of the system it names, and refused, saying why, where it names
+// none.
 func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 	path, d, m, s, origins := savedFile(t, "Debian:11")
 	built := false
@@ -426,15 +429,53 @@ func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 		t.Errorf("another release: %v, a fetcher built %v, fetched %q", err, built, origins.Fetched)
 	}
 
-	unmatchedAll := allResult{Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("records", "records is not held")}
-	if savedRefreshFor(d, m, matchingtest.HeldIn(s), path, unmatchedAll, delivery.FormatText) != nil {
-		t.Error("a report never matched offers a refresh")
+	uncovered := allResult{Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("", "no dataset owatch knows covers this host")}
+	if savedRefreshFor(d, m, matchingtest.HeldIn(s), path, uncovered, delivery.FormatText) != nil {
+		t.Error("a report matched against no dataset offers a refresh")
 	}
 	system := matchingtest.Debian.View()
 	matched := matching.NotDone("records", "")
 	matched.Version = "Debian:12"
 	if savedRefreshFor(d, m, matchingtest.HeldIn(s), path, allResult{System: &system, Vulns: matched}, delivery.FormatText) == nil {
 		t.Error("a matched report of a system alone offers no refresh")
+	}
+
+	unread := allResult{Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("records", "records is not held")}
+	offered = savedRefreshFor(d, m, matchingtest.HeldIn(s), path, unread, delivery.FormatText)
+	if offered == nil {
+		t.Fatal("a report matched against records not held offers no refresh")
+	}
+	if _, err := offered.Plan(context.Background()); err == nil || err.Error() != "This report's match names records, which was not read, and the report names no system to tell its release by, so it cannot be matched again: run the command that wrote it again" {
+		t.Errorf("a report of no system whose dataset was not read: %v", err)
+	}
+	unread.System = &system
+	if lines, err := savedRefreshFor(d, m, matchingtest.HeldIn(s), path, unread, delivery.FormatText).Plan(context.Background()); err != nil || len(lines) != 1 {
+		t.Errorf("a report of this host's release whose dataset was not read plans %q, %v", lines, err)
+	}
+}
+
+// A saved report taken on a host of another architecture is refused, saying
+// where it can be matched again, as is one whose own packages were matched
+// against no dataset on a host whose packages are; on a host no dataset
+// covers either, that report is matched again.
+func TestSavedRefreshRefusesAnotherHost(t *testing.T) {
+	taken := matchingtest.Debian.View()
+	taken.Architecture = "arm64"
+	path, d, m, s, origins := savedFileOf(t, "Debian:12", &taken, matchingtest.Installed("3.0.11-1"))
+	here := *matchingtest.Debian
+	here.Architecture = "amd64"
+	d.host = func() (*osfingerprint.OSInfo, error) { return &here, nil }
+	_, err := openedRefresh(t, path, d, m, s).Plan(context.Background())
+	if err == nil || err.Error() != "This report was taken on a host of arm64 and this host is of amd64, so the report can be matched again only on a host of arm64: open it there with owatch browse" || len(origins.Fetched) != 0 {
+		t.Errorf("another architecture: %v, fetched %q", err, origins.Fetched)
+	}
+
+	snapsAlone := &savedRun{matching: m, all: allResult{Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("", "no dataset owatch knows covers this host")}}
+	if err := snapsAlone.check(&here); err == nil || err.Error() != "This report's own packages were matched against no dataset; this host's are matched against records, so the report can be matched again only on a host no dataset covers: open it there with owatch browse" {
+		t.Errorf("a host a dataset covers: %v", err)
+	}
+	if err := snapsAlone.check(&osfingerprint.OSInfo{OS: "linux", Platform: "arch"}); err != nil {
+		t.Errorf("a host no dataset covers: %v", err)
 	}
 }
 

@@ -624,16 +624,16 @@ func (c *auditCmd) report(result *audit.Result, data *held.Run, matched hostMatc
 }
 
 // refreshFor is the refresh the browser of the report offers, for the host
-// the audit is of, or nil when its run's match was made against no dataset,
-// as on a host no dataset covers or one that could not be identified. data
-// is the run's own, which says what an elevated run is to do instead.
+// the audit is of, or nil when the audit could not identify the host, or its
+// run's match was made against no dataset a refresh fetches. data is the
+// run's own, which says what an elevated run is to do instead.
 func (r auditReport) refreshFor(data *held.Run) tui.Refresher {
-	if r.result.HostInfo == nil || r.matched.view == nil || r.matched.view.ID == "" {
+	host := func() (*osfingerprint.OSInfo, error) { return r.result.HostInfo, nil }
+	if r.result.HostInfo == nil || !r.c.matching.Refreshed(r.matched.view, host) {
 		return nil
 	}
 	offered := r.c.refresh()
-	offered.Run, offered.Rematch = data, r.rematch
-	offered.Host = func() (*osfingerprint.OSInfo, error) { return r.result.HostInfo, nil }
+	offered.Run, offered.Rematch, offered.Host = data, r.rematch, host
 	return &offered
 }
 

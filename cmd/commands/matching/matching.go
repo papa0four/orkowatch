@@ -537,6 +537,25 @@ func (m Matching) PackageReads(host *osfingerprint.OSInfo) []dataset.Dataset {
 	return m.reads(host, Collects{Packages: true})
 }
 
+// Refreshed reports whether a refresh fetches a dataset v was matched
+// against: the host's own, which v names whether or not it was read, or,
+// where v names none and carries snaps, one that judges the packages inside
+// them on the host host identifies, which is identified only then. Every
+// command that offers a refresh asks this, so none offers one another would
+// not.
+func (m Matching) Refreshed(v *vulnmatch.View, host func() (*osfingerprint.OSInfo, error)) bool {
+	switch {
+	case v == nil:
+		return false
+	case v.ID != "":
+		return true
+	case len(v.Snaps) == 0:
+		return false
+	}
+	of, err := host()
+	return err == nil && len(m.PackageReads(of)) > 0
+}
+
 // reads is what matching reads for what a run collects of host, of: the
 // datasets that judge it, and then the catalog, the scores, Red Hat's
 // statements of mitigations on a host they are shown on, and the CVE list,

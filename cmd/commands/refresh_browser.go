@@ -50,30 +50,12 @@ func newLiveRefresh(data *dataCmd, m matching.Matching, run *held.Run, result *S
 		}
 		return data.host()
 	}
-	if !live.matched(host) {
+	if !m.Refreshed(result.Vulns, host) {
 		return nil, nil
 	}
 	offered := data.browser(run)
 	offered.Host, offered.Rematch = host, live.rematch
 	return offered, live
-}
-
-// matched reports whether the run's match is of a dataset a refresh fetches:
-// the host's own, which the match names whether or not it was read, or, on a
-// host no dataset covers whose inventory lists snaps, one that judges the
-// packages inside them.
-func (l *liveRun) matched(host func() (*osfingerprint.OSInfo, error)) bool {
-	v := l.result.Vulns
-	switch {
-	case v == nil:
-		return false
-	case v.ID != "":
-		return true
-	case len(v.Snaps) == 0:
-		return false
-	}
-	of, err := host()
-	return err == nil && len(l.matching.PackageReads(of)) > 0
 }
 
 // rematch is the report of the run matched again against what data reads,
@@ -120,12 +102,12 @@ type savedRun struct {
 const savedMatchedTime = "2006-01-02 15:04 UTC"
 
 // savedRefreshFor is the refresh the browser of the saved report all offers,
-// or nil when the report was never matched and so names no release to judge
-// it by. Which host the report came from is judged by the dataset and release
-// it was matched against, which a report of owatch software alone, with no
-// system section, names too.
+// or nil when its match was made against no dataset a refresh fetches. Which
+// host the report came from is judged by the dataset and release it was
+// matched against, which a report of owatch software alone, with no system
+// section, names too.
 func savedRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, path string, all allResult, view delivery.Format) tui.Refresher {
-	if all.Vulns == nil || all.Vulns.ID == "" || all.Vulns.Version == "" {
+	if !m.Refreshed(all.Vulns, data.host) {
 		return nil
 	}
 	saved := &savedRun{matching: m, all: all, path: path, view: view, now: data.now}
@@ -134,22 +116,78 @@ func savedRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, path str
 	return offered
 }
 
-// check refuses a report matched against another dataset or release than
-// what it holds is matched against on this host, since this host's store holds its own release's
-// records, which importing another's would replace. Such a report can be
-// matched again only on a host of its release.
+// check refuses a report this host cannot match again: one taken on a host
+// of another architecture, whose snaps' files this host's file lists do not
+// name; one whose own packages were matched against no dataset, where this
+// host's are matched against one, which would judge them; and one matched
+// against another dataset or release than this host's packages are, since
+// this host's store holds its own release's records, which importing
+// another's would replace.
 func (s *savedRun) check(host *osfingerprint.OSInfo) error {
-	saved := s.all.Vulns.ID + " " + s.all.Vulns.Version
-	id, release, err := s.matching.Release(host, matching.Collects{System: s.all.System != nil, Packages: s.all.Software != nil}, s.all.Vulns.ID)
-	if err != nil {
-		return errors.New(render.HostText(fmt.Sprintf("This report was matched against %s, and %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
-			saved, err, s.all.Vulns.Version)))
+	if taken := s.architecture(); taken != "" && taken != host.Architecture {
+		return refused("This report was taken on a host of %s and this host is of %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
+			taken, host.Architecture, taken)
 	}
-	if id != s.all.Vulns.ID || release != s.all.Vulns.Version {
-		return errors.New(render.HostText(fmt.Sprintf("This report was matched against %s; this host's packages are matched against %s %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
-			saved, id, release, s.all.Vulns.Version)))
+	of := matching.Collects{System: s.all.System != nil, Packages: s.all.Software != nil}
+	id, release, err := s.matching.Release(host, of, s.all.Vulns.ID)
+	if s.all.Vulns.ID == "" {
+		if id != "" {
+			return refused("This report's own packages were matched against no dataset; this host's are matched against %s, so the report can be matched again only on a host no dataset covers: open it there with owatch browse", id)
+		}
+		return nil
+	}
+	version, verr := s.release(of)
+	if verr != nil {
+		return verr
+	}
+	saved := s.all.Vulns.ID + " " + version
+	if err != nil {
+		return refused("This report was matched against %s, and %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
+			saved, err, version)
+	}
+	if id != s.all.Vulns.ID || release != version {
+		return refused("This report was matched against %s; this host's packages are matched against %s %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
+			saved, id, release, version)
 	}
 	return nil
+}
+
+// refused is a refusal of check, made printable, since it holds what the
+// report's file says.
+func refused(format string, a ...any) error {
+	return errors.New(render.HostText(fmt.Sprintf(format, a...)))
+}
+
+// architecture is the architecture of the host the report was taken on, as
+// its system section names it or, where it has none, its audit's, and none
+// where neither does.
+func (s *savedRun) architecture() string {
+	switch {
+	case s.all.System != nil:
+		return s.all.System.Architecture
+	case s.all.Security != nil && s.all.Security.SystemInfo != nil:
+		return s.all.Security.SystemInfo.Architecture
+	}
+	return ""
+}
+
+// release is the release of the dataset the report's match names: the one
+// the match states, or, where the dataset was not read and the match states
+// none, the one the system the report names is matched against. A report
+// that names no system then says nothing of its release.
+func (s *savedRun) release(of matching.Collects) (string, error) {
+	if s.all.Vulns.Version != "" {
+		return s.all.Vulns.Version, nil
+	}
+	system := s.system()
+	if system == nil {
+		return "", refused("This report's match names %s, which was not read, and the report names no system to tell its release by, so it cannot be matched again: run the command that wrote it again", s.all.Vulns.ID)
+	}
+	_, release, err := s.matching.Release(system, of, s.all.Vulns.ID)
+	if err != nil {
+		return "", refused("This report's match names %s, which was not read, and the release of the system it names is not known: %s", s.all.Vulns.ID, err)
+	}
+	return release, nil
 }
 
 // system is the system the report names, whose units a match of it again
