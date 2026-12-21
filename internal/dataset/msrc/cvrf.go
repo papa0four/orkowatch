@@ -475,16 +475,12 @@ func (e *entry) merge(k kept, left int) {
 	if e.conflict != nil {
 		return
 	}
-	if e.k.Severity == "" {
-		e.k.Severity = k.Severity
-	}
+	own := mergeSeverity(&e.k.Severity, k.Severity)
 	if later(k.Modified, e.k.Modified) {
 		e.k.Modified = k.Modified
 	}
 	for _, f := range k.Fixes {
-		if k.Severity != "" && k.Severity != e.k.Severity {
-			f.Severity = k.Severity
-		}
+		f.Severity = cmp.Or(own, f.Severity)
 		if !slices.Contains(e.k.Fixes, f) {
 			e.k.Fixes = append(e.k.Fixes, f)
 		}

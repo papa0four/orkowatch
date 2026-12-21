@@ -519,3 +519,36 @@ func TestWSLRecordsRefuseDescriptions(t *testing.T) {
 		}
 	}
 }
+
+// A vulnerability named by two rows takes the severity only one of them
+// states as its own, whichever row comes first, so every fix of it is rated;
+// a row that rates it differently rates its own fixes, and one that states
+// no severity leaves a fix's own as it is.
+func TestWSLRowsMergeTheirSeverity(t *testing.T) {
+	row := func(severity, version string) wslKept {
+		return wslKept{ID: "CVE-2026-0001", Published: "2026-11-27T00:00:00Z", Modified: "2026-11-27T00:00:00Z", Severity: severity,
+			Fixes: []wslFix{{Unit: unitPackage, Version: version}}}
+	}
+	for name, tt := range map[string]struct {
+		first, second wslKept
+		want          []string
+	}{
+		"the first states none":        {row("", "2.5.7"), row("Important", "2.6.1"), []string{"Important", "Important"}},
+		"the second states none":       {row("Important", "2.5.7"), row("", "2.6.1"), []string{"Important", "Important"}},
+		"they differ":                  {row("Important", "2.5.7"), row("Critical", "2.6.1"), []string{"Important", "Critical"}},
+		"none after a fix rated apart": {wslKept{ID: "CVE-2026-0001", Published: "2026-11-27T00:00:00Z", Modified: "2026-11-27T00:00:00Z", Severity: "Important", Fixes: []wslFix{{Unit: unitPackage, Version: "2.5.7", Severity: "Critical"}}}, row("", "2.5.7"), []string{"Critical", "Important"}},
+	} {
+		k := tt.first
+		if err := k.merge(tt.second); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var got []string
+		for _, r := range k.records() {
+			got = append(got, r.Rating)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: the fixes are rated %q, want %q", name, got, tt.want)
+		}
+	}
+}
