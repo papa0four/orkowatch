@@ -63,11 +63,12 @@ func Printable(text string) string {
 	return text
 }
 
-// Undescribed counts the records a dataset keeps without the prose their
-// source states of them, as it keeps a source's records. Prose decides
-// nothing of a match, so prose that cannot be kept costs a record its
-// description and never a release its records, and the dataset's note says
-// how many were kept without one.
+// Undescribed counts the records a dataset keeps without prose their source
+// states of them, as it keeps a source's records: a record's description,
+// or any other text of it, where a source counts a record once for all of
+// them. Prose decides nothing of a match, so prose that cannot be kept costs
+// a record that text and never a release its records, and the dataset's
+// note says how many were kept without some.
 type Undescribed int
 
 // Keep is a source's prose as a dataset keeps it: its lines as the source
@@ -94,9 +95,9 @@ func (u Undescribed) Note() string {
 	case 0:
 		return ""
 	case 1:
-		return "1 record is kept without its description, which holds a character a terminal would act on"
+		return "1 record is kept without text its source states of it, which holds a character a terminal would act on"
 	}
-	return fmt.Sprintf("%d records are kept without their descriptions, each of which holds a character a terminal would act on", int(u))
+	return fmt.Sprintf("%d records are kept without text their source states of them, each of which holds a character a terminal would act on", int(u))
 }
 
 // noMitigation is the sentence Red Hat opens a statement of a mitigation

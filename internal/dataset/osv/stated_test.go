@@ -122,8 +122,8 @@ func TestKeepStated(t *testing.T) {
 		"details that say what the title does":                {dump(t, "osv-linux"), &wslHost, kernelStating(" vt: fix a copy\n"), nil, ""},
 		"no title":                                            {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", "", items, "CVE-2026-1001"), nil, ""},
 		"details that are not kept":                           {dump(t, "osv-ubuntu"), jammy, stating("Ubuntu:22.04:LTS", title, items, "CVE-2026-1001"), nil, ""},
-		"an item with an escape":                              {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", title, "* a heap\x1b[2J overflow (CVE-2026-1001)\n* a leak (CVE-2026-1002)\n* a\x1b[2J race (CVE-2026-1003)", "CVE-2026-1001", "CVE-2026-1002", "CVE-2026-1003"), map[string][]vulnrecord.Text{"CVE-2026-1002": {titled, {Text: "* a leak (CVE-2026-1002)"}}}, "1 record is kept without its description"},
-		"a title and an item escaped":                         {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", "a\x1b[2J", "* a heap\x1b[2J overflow (CVE-2026-1001)", "CVE-2026-1001"), nil, "1 record is kept without its description"},
+		"an item with an escape":                              {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", title, "* a heap\x1b[2J overflow (CVE-2026-1001)\n* a leak (CVE-2026-1002)\n* a\x1b[2J race (CVE-2026-1003)", "CVE-2026-1001", "CVE-2026-1002", "CVE-2026-1003"), map[string][]vulnrecord.Text{"CVE-2026-1002": {titled, {Text: "* a leak (CVE-2026-1002)"}}}, "1 record is kept without text its source states of it"},
+		"a title and an item escaped":                         {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", "a\x1b[2J", "* a heap\x1b[2J overflow (CVE-2026-1001)", "CVE-2026-1001"), nil, "1 record is kept without text its source states of it"},
 	} {
 		id := "A-1"
 		if c.d.ID() == "osv-linux" {

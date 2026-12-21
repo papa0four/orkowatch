@@ -2253,7 +2253,7 @@ func TestKeepDescription(t *testing.T) {
 		"a title of white space": {stating(" \n", "A heap overflow"), vulnrecord.Text{Text: "A heap overflow"}, `"description":{"text":"A heap overflow"}`, ""},
 		"details too long":       {stating("", words+"overflowing"), vulnrecord.Text{Text: strings.TrimSuffix(words, " "), Cut: true}, ` word","cut":true}`, ""},
 		"neither":                {nil, vulnrecord.Text{}, "", ""},
-		"a title with an escape": {stating("openssl\x1b[2J update", "A heap overflow"), vulnrecord.Text{}, `"undescribed":1`, "1 record is kept without its description"},
+		"a title with an escape": {stating("openssl\x1b[2J update", "A heap overflow"), vulnrecord.Text{}, `"undescribed":1`, "1 record is kept without text its source states of it"},
 	} {
 		kept, err := keep(t, d, zipped(t, entry("x.json", rec("A-1", c.edit))), alpine)
 		if err != nil {

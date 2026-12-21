@@ -558,7 +558,7 @@ func TestDescribedByItsReferences(t *testing.T) {
 			t.Errorf("%s names %q and describes %+v, want %q and %+v", id, r.Vulnerabilities, r.Described, want.cves, want.described)
 		}
 	}
-	if want := "2 records are kept without their descriptions, each of which holds a character a terminal would act on"; facts.Note != want {
+	if want := "2 records are kept without text their source states of them, each of which holds a character a terminal would act on"; facts.Note != want {
 		t.Errorf("the data notes %q, want %q", facts.Note, want)
 	}
 }

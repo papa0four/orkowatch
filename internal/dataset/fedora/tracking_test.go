@@ -236,7 +236,7 @@ func TestKeepsTrackingBugsDescribed(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("described %+v, want %+v", got, want)
 	}
-	if wantNote := "2 records are kept without their descriptions, each of which holds a character a terminal would act on"; facts.Note != wantNote {
+	if wantNote := "2 records are kept without text their source states of them, each of which holds a character a terminal would act on"; facts.Note != wantNote {
 		t.Errorf("the data notes %q, want %q", facts.Note, wantNote)
 	}
 }

@@ -263,7 +263,7 @@ func TestKeepsDescriptions(t *testing.T) {
 			t.Errorf("%s is described %+v, want %+v", key, got[key].Description, text)
 		}
 	}
-	if !strings.HasSuffix(facts.Note, "; 2 records are kept without their descriptions, each of which holds a character a terminal would act on") {
+	if !strings.HasSuffix(facts.Note, "; 2 records are kept without text their source states of them, each of which holds a character a terminal would act on") {
 		t.Errorf("the note is %s", facts.Note)
 	}
 }
