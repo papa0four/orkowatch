@@ -5,13 +5,13 @@
 // Copyright (c) 2023 FIRST.ORG, Inc., Red Hat, and contributors, BSD 2-Clause;
 // the license text is in internal/notices/THIRD_PARTY_NOTICES.md). Its consumers
 // are the registry's baselines, the environmental score computed for each host,
-// and the v4.0 scores NVD publishes for a CVE. A v4.0 score
-// is not the value of an equation: it is the score of the MacroVector a vector
-// belongs to, in FIRST's lookup table, less a distance the vector sits below
-// the highest severity vector in that MacroVector. The port keeps the
-// reference's order of operations, so a score is the one FIRST's calculator
-// gives. It runs inside owatch: scoring needs no network access and sends
-// nothing about a host anywhere.
+// and the v4.0 vectors a vulnerability's records carry, which place the
+// vulnerability when a match finds it. A v4.0 score is not the value of an
+// equation: it is the score of the MacroVector a vector belongs to, in FIRST's
+// lookup table, less a distance the vector sits below the highest severity vector
+// in that MacroVector. The port keeps the reference's order of operations, so a
+// score is the one FIRST's calculator gives. It runs inside owatch: scoring needs
+// no network access and sends nothing about a host anywhere.
 package v4
 
 import (

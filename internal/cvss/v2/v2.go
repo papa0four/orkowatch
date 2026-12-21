@@ -3,8 +3,9 @@
 // Package v2 computes a CVSS v2.0 base score from a base vector and maps a
 // score to its severity, following the base equations of section 3.2.1 of
 // FIRST's CVSS v2.0 guide. NVD scored CVEs by v2.0 alone until v3.0 was
-// released and still publishes those scores, which is what this package is
-// for.
+// released and still publishes those vectors, as other sources' records carry
+// them; this package scores them, which places a vulnerability on the v2.0
+// scale when a match finds it.
 //
 // Only the base metrics are supported. A vector that carries temporal or
 // environmental metrics is refused rather than scored as though it did not.
@@ -12,7 +13,9 @@ package v2
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/cvss"
@@ -90,7 +93,7 @@ func Parse(vector string) (Vector, error) {
 		case seen[key]:
 			return v, fmt.Errorf("%q: %s is stated twice", vector, key)
 		case !allowed:
-			return v, fmt.Errorf("%q: %s:%s is not a value %s allows", vector, key, value, key)
+			return v, fmt.Errorf("%q: %s:%s is not a value %s allows (%s)", vector, key, value, key, slices.Sorted(maps.Keys(m.weights)))
 		}
 		seen[key] = true
 		m.set(&v, value[0])

@@ -289,11 +289,14 @@ that publishes the same version.
 keeps what the other gives beside it. The general scale has the levels critical, high,
 medium, low, and negligible. It takes the most severe of the distribution's own words,
 an Ubuntu priority or an advisory rating of Critical, Important, Moderate, or Low; with
-none it takes the band of the highest base score among the v3 and v4 vectors, a score of
-zero being placed at negligible. The `CVSS 2.0` scale has high, medium, and low, and
-reads v2.0 vectors alone. No scale reads what another does. A vulnerability neither
-places is `none stated`. `Places` is the nine places in order, and `Worse` compares two
-by their place.
+none it takes the band of the highest score among the v3 and v4 vectors, a score of zero
+being placed at negligible. `scoreOf` scores a v3 vector, which states its Base metrics
+alone, and names the score by its version, as `CVSS v3.1 base`; it scores a v4.0 vector
+with every metric it states, as NVD does, and names the score by the vector's
+nomenclature, so a vector that states an Exploit Maturity is `CVSS v4.0 CVSS-BT`. The
+`CVSS 2.0` scale has high, medium, and low, and reads v2.0 vectors alone. No scale reads
+what another does. A vulnerability neither places is `none stated`. `Places` is the nine
+places in order, and `Worse` compares two by their place.
 
 `vulnerabilityOrder` is the one order every view lists vulnerabilities in: known
 exploited first, then by place, then by exploit prediction score from the highest with

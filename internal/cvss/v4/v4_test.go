@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -102,10 +103,13 @@ func TestScoresMatchFIRSTGuides(t *testing.T) {
 		{b + "/MAV:A/MAC:H/MPR:H/MUI:A/MVC:L/MVI:L/MVA:L", 1.0},
 		{b + "/E:U/MAV:A/MAC:H/MPR:H/MUI:A/MVC:L/MVI:L/MVA:L", 0.1},
 		// User Guide. Its MySQL example (CVE-2013-0375) prints CVSS-B 5.1 and
-		// CVSS-BE 4.9 for AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N, and
-		// FIRST's calculator scores that vector 5.3 and with MAV:A 5.1. The guide
-		// is the outlier: the calculator agrees with every other FIRST example below
-		// and with NVD, so the two guide figures are not used.
+		// CVSS-BE 4.9 for AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N
+		// and that vector with MAV:A. FIRST's reference calculator, at the commit
+		// first_calculator.json names, scored them 5.3 and 5.1 on 2026-12-20, and
+		// it agrees with every other FIRST example, so the guide is the outlier and
+		// the calculator's figures are the ones held here.
+		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N", 5.3},
+		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N/MAV:A", 5.1},
 		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N", 8.7},
 		{"CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", 8.5},
 	}
@@ -181,16 +185,18 @@ func TestScoresMatchFIRSTCalculator(t *testing.T) {
 // Every vector in a sample of 372 distinct ones taken from the NVD CVE API scores
 // here as NVD scores it, with one kind of exception: where the unrounded score
 // sits on a rounding tie, FIRST's calculator, whose arithmetic this follows, can
-// land a hair under the tie and round down while NVD rounds up. The two vectors
-// of that kind in the sample are 5.65 to within floating-point error; owatch
-// scores them as FIRST's calculator does, because that is the score a reader can
-// reproduce there.
+// land a hair under the tie and round down while NVD rounds up. The vectors of
+// that kind in the sample are CVE-2025-20005's and CVE-2026-28457's, 5.65 to
+// within floating-point error, which NVD publishes as 5.7 and FIRST's reference
+// calculator, at the commit first_calculator.json names, scored 5.6 on
+// 2026-12-20; owatch scores them as the calculator does, because that is the
+// score a reader can reproduce there.
 func TestScoresMatchNVD(t *testing.T) {
 	file := loadScores(t, "testdata/nvd_scores.json")
 	if len(file.Entries) < 300 {
 		t.Fatalf("the NVD sample holds %d vectors", len(file.Entries))
 	}
-	var ties int
+	var ties []string
 	for _, e := range file.Entries {
 		v, err := Parse(e.Vector)
 		if err != nil {
@@ -206,14 +212,15 @@ func TestScoresMatchNVD(t *testing.T) {
 				t.Errorf("%s: %s scores %.1f (unrounded %.12f), NVD publishes %.1f", e.CVE, e.Vector, got, v.raw(), e.Score)
 				continue
 			}
-			ties++
+			ties = append(ties, e.CVE)
 		}
 		if sev := Severity(e.Score); !strings.EqualFold(sev, e.Severity) {
 			t.Errorf("%s: NVD's score %.1f is %s, NVD rates it %s", e.CVE, e.Score, sev, e.Severity)
 		}
 	}
-	if ties > 2 {
-		t.Errorf("%d vectors differ from NVD on a rounding tie, where the sample has 2", ties)
+	slices.Sort(ties)
+	if want := []string{"CVE-2025-20005", "CVE-2026-28457"}; !slices.Equal(ties, want) {
+		t.Errorf("the vectors that differ from NVD on a rounding tie are %v, want %v", ties, want)
 	}
 }
 
@@ -231,8 +238,9 @@ func TestNoImpactScoresZero(t *testing.T) {
 }
 
 // Every combination of Base metrics belongs to a MacroVector FIRST's table scores,
-// and scores within 0.0 to 10.0, so no vector a person can write falls outside the
-// table. Threat and Environmental metrics choose among the same MacroVectors.
+// and scores within 0.0 to 10.0. Threat and Environmental metrics reach
+// MacroVectors no Base vector does, EQ4 at 0 and EQ5 at 1 or 2, which
+// TestLookupHoldsEveryMacroVector covers.
 func TestEveryBaseVectorHasAScore(t *testing.T) {
 	var count int
 	var walk func(i int, parts []string)
@@ -256,6 +264,50 @@ func TestEveryBaseVectorHasAScore(t *testing.T) {
 	const want = 4 * 2 * 2 * 3 * 3 * 3 * 3 * 3 * 3 * 3 * 3
 	if count != want {
 		t.Fatalf("walked %d base vectors, want %d", count, want)
+	}
+}
+
+// FIRST's table holds a score for every MacroVector the equivalence classes
+// allow and for nothing else: EQ1, EQ3, EQ4 and EQ5 have three levels and EQ2
+// and EQ6 two, except that EQ3 at 2, no impact of the vulnerable system High,
+// cannot meet EQ6 at 0, which needs one. Every level of every class can be
+// written in a vector, so no vector falls outside the table.
+func TestLookupHoldsEveryMacroVector(t *testing.T) {
+	keys := []string{""}
+	for _, count := range (classLevels{atEQ1: 3, atEQ2: 2, atEQ3: 3, atEQ4: 3, atEQ5: 3, atEQ6: 2}) {
+		var next []string
+		for _, head := range keys {
+			for level := range count {
+				next = append(next, head+strconv.Itoa(level))
+			}
+		}
+		keys = next
+	}
+	var allowed int
+	for _, macro := range keys {
+		if macro[atEQ3] == '2' && macro[atEQ6] == '0' {
+			continue
+		}
+		allowed++
+		if s, ok := lookup[macro]; !ok || s < 0 || s > 10 {
+			t.Errorf("MacroVector %s has no score in the table, or one outside 0.0 to 10.0", macro)
+		}
+	}
+	// Every allowed MacroVector is in the table, so a table of more holds one
+	// no vector belongs to.
+	if len(lookup) != allowed {
+		t.Errorf("the table scores %d MacroVectors, and %d are allowed", len(lookup), allowed)
+	}
+
+	// Each level of EQ4 and EQ5 a Base vector cannot reach is reached by a
+	// Threat or Environmental metric.
+	const b = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+	for vector, macro := range map[string]string{
+		b + "/MSI:S": "000000", b + "/MSA:S": "000000", b + "/E:P": "000210", b + "/E:U": "000220",
+	} {
+		if got := mustParse(t, vector).macroVector(); got != macro {
+			t.Errorf("%s is in MacroVector %s, want %s", vector, got, macro)
+		}
 	}
 }
 
