@@ -164,8 +164,9 @@ func read(data io.Reader, limit int64, wanted func(cve string) bool) (Index, dat
 	if err != nil {
 		return Index{}, dataset.Facts{}, fmt.Errorf("not a gzip file: %w", err)
 	}
+	// The scanner holds a line with the line feed that ends it.
 	lines := bufio.NewScanner(scores)
-	lines.Buffer(make([]byte, 0, maxLine), maxLine)
+	lines.Buffer(make([]byte, 0, maxLine+len("\n")), maxLine+len("\n"))
 	lines.Split(splitLines)
 
 	x, facts, err := readScores(lines, wanted)

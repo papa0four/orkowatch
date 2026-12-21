@@ -197,8 +197,8 @@ func TestUndescribed(t *testing.T) {
 	}
 	for count, want := range map[Undescribed]string{
 		0: "",
-		1: "1 record is kept without its description, which holds a character a terminal would act on",
-		2: "2 records are kept without their descriptions, each of which holds a character a terminal would act on",
+		1: "1 record is kept without text its source states of it, which holds a character a terminal would act on",
+		2: "2 records are kept without text their source states of them, each of which holds a character a terminal would act on",
 	} {
 		if got := count.Note(); got != want {
 			t.Errorf("%d counted are noted %q, want %q", count, got, want)

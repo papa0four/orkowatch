@@ -72,6 +72,21 @@ type entry struct {
 	CWEs       []string `json:"cwes"`
 }
 
+// stated refuses an entry whose date added or due date is stated and is not
+// a day, or whose word on ransomware is stated and is not text a report may
+// show. A report shows each as the catalog writes it.
+func (e entry) stated() error {
+	for _, d := range []struct{ what, day string }{{"its date added", e.DateAdded}, {"its due date", e.DueDate}} {
+		if _, err := time.Parse(time.DateOnly, d.day); d.day != "" && err != nil {
+			return fmt.Errorf("%s %q is not a day", d.what, d.day)
+		}
+	}
+	if e.Ransomware == "" {
+		return nil
+	}
+	return dataset.CheckText("its word on ransomware", e.Ransomware)
+}
+
 // Entry is the catalog's entry for cve, and whether it lists cve.
 func (x Index) Entry(cve string) (Entry, bool) {
 	e, ok := x.entries[cve]
@@ -112,9 +127,10 @@ func (c Catalog) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Fact
 // Read reads the catalog whole into its index, refusing data that is not the
 // catalog: one JSON object and nothing after it, with its version, the time
 // it was released, and a count that is the number of entries present, each
-// naming a CVE no other entry names. The count is what tells a catalog cut
-// short at an entry's end from a whole one, and a CVE named twice would be
-// counted twice under its weakness. It gives the release time as the data's
+// naming a CVE no other entry names, with the days and the word on
+// ransomware it states. The count is what tells a catalog cut short at an
+// entry's end from a whole one, and a CVE named twice would be counted twice
+// under its weakness. It gives the release time as the data's
 // date and the catalog version as its version. The catalog is the same for
 // every host, so the host is not consulted.
 func (Catalog) Read(data io.Reader, _ *osfingerprint.OSInfo) (Index, dataset.Facts, error) {
@@ -129,6 +145,9 @@ func (Catalog) Read(data io.Reader, _ *osfingerprint.OSInfo) (Index, dataset.Fac
 
 	if c.CatalogVersion == "" {
 		return Index{}, dataset.Facts{}, errors.New("it states no catalog version")
+	}
+	if err := dataset.CheckText("its catalog version", c.CatalogVersion); err != nil {
+		return Index{}, dataset.Facts{}, err
 	}
 	released, err := time.Parse(time.RFC3339, c.DateReleased)
 	if err != nil {
@@ -154,6 +173,9 @@ func (Catalog) Read(data io.Reader, _ *osfingerprint.OSInfo) (Index, dataset.Fac
 		}
 		if _, seen := x.entries[e.CVEID]; seen {
 			return Index{}, dataset.Facts{}, fmt.Errorf("entry %d names %s, which an earlier entry names", i+1, e.CVEID)
+		}
+		if err := e.stated(); err != nil {
+			return Index{}, dataset.Facts{}, fmt.Errorf("entry %d: %w", i+1, err)
 		}
 		x.entries[e.CVEID] = Entry{Added: e.DateAdded, Due: e.DueDate, Ransomware: e.Ransomware}
 		clear(named)

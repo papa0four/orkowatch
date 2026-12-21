@@ -866,6 +866,9 @@ func TestCheckRefuses(t *testing.T) {
 		"another release":               {[]string{`{"format":7,"release":"Alpine:v3.19"}`, line, tail}, "not this host's release"},
 		"no trailer":                    {[]string{head, line}, "end before their trailer"},
 		"a count too high":              {[]string{head, line, `{"records":2,"modified":"2026-11-23T10:00:00Z"}`}, "2 records are counted where 1 are kept"},
+		"fewer than none misnamed":      {[]string{head, line, `{"records":1,"modified":"2026-11-23T10:00:00Z","misnamed":-1}`}, "state a count that cannot be"},
+		"fewer than none undescribed":   {[]string{head, line, `{"records":1,"modified":"2026-11-23T10:00:00Z","undescribed":-1}`}, "state a count that cannot be"},
+		"more undescribed than records": {[]string{head, line, `{"records":1,"modified":"2026-11-23T10:00:00Z","undescribed":2}`}, "state a count that cannot be"},
 		"a newer change":                {[]string{head, line, `{"records":1,"modified":"2026-11-24T10:00:00Z"}`}, "newest change"},
 		"text after":                    {[]string{head, line, tail, `{"records":1}`}, "text follows"},
 		"a stray brace after":           {[]string{head, line, tail, `}`}, "text follows"},
@@ -2250,7 +2253,7 @@ func TestKeepDescription(t *testing.T) {
 		"a title of white space": {stating(" \n", "A heap overflow"), vulnrecord.Text{Text: "A heap overflow"}, `"description":{"text":"A heap overflow"}`, ""},
 		"details too long":       {stating("", words+"overflowing"), vulnrecord.Text{Text: strings.TrimSuffix(words, " "), Cut: true}, ` word","cut":true}`, ""},
 		"neither":                {nil, vulnrecord.Text{}, "", ""},
-		"a title with an escape": {stating("openssl\x1b[2J update", "A heap overflow"), vulnrecord.Text{}, `"undescribed":1`, "1 record is kept without its description"},
+		"a title with an escape": {stating("openssl\x1b[2J update", "A heap overflow"), vulnrecord.Text{}, `"undescribed":1`, "1 record is kept without text its source states of it"},
 	} {
 		kept, err := keep(t, d, zipped(t, entry("x.json", rec("A-1", c.edit))), alpine)
 		if err != nil {

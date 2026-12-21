@@ -407,8 +407,9 @@ func (d Dump) releaseNamed(version string) (release, error) {
 // container's host's kernel is read once before, for the release and source
 // package the kernel is of, whose records alone are then kept. The records
 // are held, compressed and within what may be kept, until the dump is read
-// whole, as they are where a release's are kept with the binaries of each
-// source, which are written ahead of them and known only then.
+// whole, by what also keeps the records of snaps, where the binaries of each
+// source are written ahead of the records and known only then. A Dump
+// writes no such list.
 func (d Dump) Keep(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Writer) error {
 	rel, err := d.releaseOf(host)
 	if err != nil {
@@ -714,11 +715,11 @@ func readRecord(r io.Reader, room int64) (record, int64, error) {
 }
 
 // Check reads kept records whole and refuses them unless every line is in
-// the form Keep writes, the header names host's release, each source's
-// binaries are listed ahead of the records, and the trailer counts what came
-// before it. It gives the newest time a record was modified
-// as the data's date, the newest time one was first published as when its
-// newest record was, and the release as its version.
+// the form Keep writes, the header names host's release, no source's
+// binaries are listed, which only the records of snaps are kept with, and
+// the trailer counts what came before it. It gives the newest time a record
+// was modified as the data's date, the newest time one was first published
+// as when its newest record was, and the release as its version.
 func (d Dump) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
 	return d.Records(data, host, nil)
 }
@@ -966,6 +967,8 @@ func (d Dump) finish(got, counted trailer, rel release, of *keptOf, read reading
 		return dataset.Facts{}, fmt.Errorf("the newest change is given as %s where the records give %s", dataset.Printable(counted.Modified), got.Modified)
 	case got.Records == 0:
 		return dataset.Facts{}, fmt.Errorf("no record of %s is kept", rel.name)
+	case counted.Misnamed < 0 || counted.Undescribed < 0 || int(counted.Undescribed) > counted.Records:
+		return dataset.Facts{}, errors.New("the kept OSV records state a count that cannot be")
 	}
 	return d.facts(counted, rel, of, read)
 }

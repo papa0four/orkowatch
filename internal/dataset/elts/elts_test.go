@@ -263,7 +263,7 @@ func TestKeepsDescriptions(t *testing.T) {
 			t.Errorf("%s is described %+v, want %+v", key, got[key].Description, text)
 		}
 	}
-	if !strings.HasSuffix(facts.Note, "; 2 records are kept without their descriptions, each of which holds a character a terminal would act on") {
+	if !strings.HasSuffix(facts.Note, "; 2 records are kept without text their source states of them, each of which holds a character a terminal would act on") {
 		t.Errorf("the note is %s", facts.Note)
 	}
 }
@@ -434,8 +434,12 @@ func TestCheckRefuses(t *testing.T) {
 		"a description read elsewhere": {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Text: "a flaw", Address: "https://issues.example/1"}}), "its description is said to be read somewhere but its record's page"},
 		"another release":              {line(header{Format: keptFormat, Release: "Debian 10 (buster)", Issues: 1}) + issue, "kept for Debian 10 (buster), not Debian 11 (bullseye)"},
 		"none counted":                 {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)"}), "count none"},
+		"fewer than none undescribed":  {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 1, Undescribed: -1}) + issue, "state a count that cannot be"},
+		"more undescribed than issues": {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 1, Undescribed: 2}) + issue, "state a count that cannot be"},
 		"fewer than counted":           {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue, "issue 2 of 2 cannot be read"},
 		"more than counted":            {head + issue + issue, "text follows"},
+		"an issue kept twice":          {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue + issue, "CVE-2026-128885 of dbus: it does not follow the issue before it, where each is kept once, in order of package and issue"},
+		"issues out of order":          {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue + line(entry{Package: "apache2", Issue: "CVE-2026-128885"}), "CVE-2026-128885 of apache2: it does not follow the issue before it"},
 		"another word":                 {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Marked: "low"}), `marked "low"`},
 		"Freexian's, no fix":           {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Freexian: true}), "Freexian's alone with no fix"},
 		"an unknown field":             {head + `{"package":"dbus","issue":"CVE-2026-128885","urgency":"low"}` + "\n", "cannot be read"},

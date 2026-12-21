@@ -296,8 +296,9 @@ func keepIndex(index io.Reader, s suite, out *dataset.BlockWriter) (tally, error
 		return tally{}, err
 	}
 	expanded := dataset.Limited(gz, indexExpanded)
+	// The scanner holds a line with the line feed that ends it.
 	lines := bufio.NewScanner(expanded)
-	lines.Buffer(make([]byte, 0, bufio.MaxScanTokenSize), maxLine)
+	lines.Buffer(make([]byte, 0, bufio.MaxScanTokenSize), maxLine+len("\n"))
 
 	// A line that is not one of an index is the last an index cut short
 	// gives, which is refused as cut short and not for its line.

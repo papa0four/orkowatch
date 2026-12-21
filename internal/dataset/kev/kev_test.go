@@ -118,6 +118,11 @@ func TestCheckRefuses(t *testing.T) {
 		"nothing":                     {nil, "not the catalog's JSON"},
 		"a CVE named twice": {smallCatalog(`{"cveID": "CVE-2026-0001"}`, `{"cveID": "CVE-2026-0001"}`),
 			"entry 2 names CVE-2026-0001, which an earlier entry names"},
+		"a catalog version with an escape": {changed(t, whole, `"catalogVersion": "2026.11.23",`, `"catalogVersion": "2026\u001b[2J",`), "its catalog version holds a control character"},
+		"a date added that is not a day":   {smallCatalog(`{"cveID": "CVE-2026-0001", "dateAdded": "\u001b[2J"}`), "entry 1: its date added \"\\x1b[2J\" is not a day"},
+		"a due date that is not a day":     {smallCatalog(`{"cveID": "CVE-2026-0001", "dueDate": "2026-11-23T00:00:00Z"}`), "entry 1: its due date \"2026-11-23T00:00:00Z\" is not a day"},
+		"a word on ransomware with an escape": {smallCatalog(`{"cveID": "CVE-2026-0001", "knownRansomwareCampaignUse": "Known\u001b[2J"}`),
+			"entry 1: its word on ransomware holds a control character"},
 	} {
 		_, err := Catalog{}.Check(bytes.NewReader(c.data), nil)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
