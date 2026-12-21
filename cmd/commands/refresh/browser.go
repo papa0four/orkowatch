@@ -28,14 +28,16 @@ counts of known-exploited vulnerabilities. It is offered where the system or
 the packages were matched against a dataset, or the packages inside the host's
 snaps were. Elevated, it fetches nothing and prints what to run instead.`
 
-// Browser is the r of the results browser of a report that was matched
-// against a dataset: it refreshes the host's datasets through owatch data
-// refresh's own plan and fetch, into the store Open gives, then matches the
-// report again by Rematch through the data NewRun gives, since a run's data
-// reads each dataset once. Run is the data of the run that built the report,
-// which says what an elevated run is to do instead; Host identifies the
-// host; and Check, when set, refuses a report that cannot be matched here.
-// Commands differ only in their Rematch and Check; the refresh is this one.
+// Browser is the r of the results browser of a report whose system or
+// packages were matched against a dataset, or whose packages inside snaps
+// were: it refreshes the host's datasets through owatch data refresh's own
+// plan and fetch, into the store Open gives, then matches the report again by
+// Rematch through the data NewRun gives, since a run's data reads each
+// dataset once. Run is the data of the run that built the report, which says
+// what an elevated run is to do instead; Host identifies the host; and Check,
+// when set, refuses a report that cannot be matched here. OnHost gives the
+// planner, the store, and the new run every command refreshes through; each
+// command sets Run, Host, and Rematch, and a saved report's refresh sets Check.
 type Browser struct {
 	Planner Planner
 	Open    func(context.Context) (store.Store, error)
