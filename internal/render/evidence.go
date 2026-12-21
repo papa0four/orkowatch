@@ -3,8 +3,6 @@
 package render
 
 import (
-	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -51,13 +49,6 @@ func HostLines(text string) string {
 		lines[i] = line
 	}
 	return strings.Join(lines, "\n")
-}
-
-// EvidenceLine writes one evidence entry as EvidenceText renders it,
-// prefixed by indent.
-func EvidenceLine(w io.Writer, indent string, evidence finding.Evidence) error {
-	_, err := fmt.Fprintln(w, indent+EvidenceText(evidence))
-	return err
 }
 
 // EvidenceText renders one evidence entry as its subject followed by its

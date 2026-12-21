@@ -238,9 +238,9 @@ func WriteAssociated(ew *render.ErrWriter, indent string, listed []Associated) {
 	}
 	ew.Printf("%s%s (%d):\n", indent, AssociatedHeading, len(listed))
 	for _, unit := range ByUnit(listed) {
-		ew.Printf("%s  %s\n", indent, render.HostText(unit.Text()))
+		ew.Printf("%s  %s\n", indent, unit.Text())
 		for _, a := range unit.Listed {
-			ew.Printf("%s    %s\n", indent, render.HostText(a.Text()))
+			ew.Printf("%s    %s\n", indent, a.Text())
 			for _, line := range a.Stated() {
 				writeHostLine(ew, indent+"      ", line)
 			}

@@ -203,16 +203,15 @@ func (e SoftwareEntry) Versioned() string {
 // WriteText writes v to w as fixed-width name and version columns, one
 // package per line, with a leading column header row. This is the single
 // software-section text renderer, called by both the standalone software
-// command and all. Every value read from the host is written as
-// render.HostText gives it, so none can act on the terminal.
+// command and all.
 func WriteText(w io.Writer, v SoftwareView) error {
-	if _, err := fmt.Fprintf(w, "%-60s %s\n", "Name", "Version"); err != nil {
-		return fmt.Errorf("softwarelist: write failed: %w", err)
-	}
+	ew := render.NewErrWriter(w)
+	ew.Printf("%-60s %s\n", "Name", "Version")
 	for _, e := range v.Packages {
-		if _, err := fmt.Fprintf(w, "%-60s %s\n", render.HostText(e.Name), render.HostText(e.Versioned())); err != nil {
-			return fmt.Errorf("softwarelist: write failed: %w", err)
-		}
+		ew.Printf("%-60s %s\n", e.Name, e.Versioned())
+	}
+	if err := ew.Err(); err != nil {
+		return fmt.Errorf("softwarelist: write failed: %w", err)
 	}
 	return nil
 }

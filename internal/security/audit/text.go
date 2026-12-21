@@ -36,7 +36,7 @@ func WriteViewText(w io.Writer, v View) error {
 	}
 
 	if v.SystemInfoError != "" {
-		ew.Printf("%s\n\n", render.HostText("System: not identified: "+v.SystemInfoError))
+		ew.Printf("System: not identified: %s\n\n", v.SystemInfoError)
 	}
 	if err := ew.Err(); err != nil {
 		return err
@@ -45,21 +45,21 @@ func WriteViewText(w io.Writer, v View) error {
 		return err
 	}
 	if v.Rules != nil {
-		ew.Printf("%s\n\n", render.HostText("Rules: "+v.Rules.Text()))
+		ew.Printf("Rules: %s\n\n", v.Rules.Text())
 	}
 	if v.KnownExploited != nil {
 		lines := v.KnownExploited.Lines()
-		ew.Printf("%s\n", render.HostText("Known exploited, counted by weakness class: "+lines[0]))
+		ew.Printf("Known exploited, counted by weakness class: %s\n", lines[0])
 		for _, line := range lines[1:] {
-			ew.Printf("  %s\n", render.HostText(line))
+			ew.Printf("  %s\n", line)
 		}
 		ew.Printf("\n")
 	}
 	if v.Associated != nil {
 		lines := v.Associated.Lines()
-		ew.Printf("%s\n", render.HostText("Vulnerabilities in what conditions rest on: "+lines[0]))
+		ew.Printf("Vulnerabilities in what conditions rest on: %s\n", lines[0])
 		for _, line := range lines[1:] {
-			ew.Printf("  %s\n", render.HostText(line))
+			ew.Printf("  %s\n", line)
 		}
 		ew.Printf("\n")
 	}
@@ -70,9 +70,9 @@ func WriteViewText(w io.Writer, v View) error {
 		}
 	}
 
-	if err := render.SuppressionNotice(w, v.FindingsSuppressed,
-		v.Summary.TotalFindings, minSeverity); err != nil {
-		return err
+	if v.FindingsSuppressed > 0 {
+		ew.Printf("%d of %s suppressed by --min-severity %s. Rerun with a lower threshold or without --min-severity to see all findings.\n\n",
+			v.FindingsSuppressed, render.Count(v.Summary.TotalFindings, "finding", "findings"), strings.ToUpper(minSeverity))
 	}
 
 	writeSummary(ew, v)
@@ -89,7 +89,7 @@ func writeCheck(ew *render.ErrWriter, check CheckView, minSeverity string) error
 	ew.Printf("Check: %s\n", check.Name)
 	ew.Printf("Result: %s\n", strings.ToUpper(string(check.Result)))
 	if check.Reason != "" {
-		ew.Printf("Reason: %s\n", render.HostText(check.Reason))
+		ew.Printf("Reason: %s\n", check.Reason)
 	}
 	if check.Description != "" {
 		ew.Printf("Description: %s\n", check.Description)
@@ -144,9 +144,8 @@ func writeCheck(ew *render.ErrWriter, check CheckView, minSeverity string) error
 // on after what it rests on.
 func writeFinding(ew *render.ErrWriter, condition ConditionView) error {
 	def := condition.Finding
-	if err := render.FindingLine(ew, "", def.Severity, def.Title); err != nil {
-		return err
-	}
+	symbol, label := finding.SeverityFormat(def.Severity)
+	ew.Printf("%s %s  %s\n", symbol, label, def.Title)
 	ew.Printf("  Rule: %s\n", condition.Key)
 	writeWeaknessAndCVSS(ew, def)
 	if len(def.Categories) > 0 {
@@ -193,7 +192,7 @@ func writeRestsOn(ew *render.ErrWriter, indent string, rests []finding.RestsOn) 
 	}
 	ew.Printf("%sRests on:\n", indent)
 	for _, on := range rests {
-		ew.Printf("%s  %s\n", indent, render.HostText(RestsOnText(on)))
+		ew.Printf("%s  %s\n", indent, RestsOnText(on))
 	}
 }
 
@@ -263,7 +262,7 @@ func writeLabeled(ew *render.ErrWriter, label string, lines []string) {
 func writeCondition(ew *render.ErrWriter, condition ConditionView) error {
 	ew.Printf("  %s %-13s  %s", finding.ResultMark(condition.Result), strings.ToUpper(string(condition.Result)), condition.Key)
 	if condition.Reason != "" {
-		ew.Printf(": %s", render.HostText(condition.Reason))
+		ew.Printf(": %s", condition.Reason)
 	}
 	ew.Printf("\n")
 	writeRestsOn(ew, "    ", condition.RestsOn)
@@ -278,9 +277,7 @@ func writeEvidence(ew *render.ErrWriter, indent string, evidence []finding.Evide
 	}
 	ew.Printf("%sEvidence (%d):\n", indent, len(evidence))
 	for _, entry := range evidence {
-		if err := render.EvidenceLine(ew, indent+"  ", entry); err != nil {
-			return err
-		}
+		ew.Printf("%s  %s\n", indent, render.EvidenceText(entry))
 	}
 	return ew.Err()
 }
@@ -288,14 +285,14 @@ func writeEvidence(ew *render.ErrWriter, indent string, evidence []finding.Evide
 // writeDetails renders a check's narration. An empty detail is a section
 // break the checker placed deliberately and is written as a blank line
 // rather than an indented empty one. Narration can quote what a tool
-// printed, so each line passes through render.HostText.
+// printed, which the writer escapes as it does every argument.
 func writeDetails(ew *render.ErrWriter, details []string) {
 	for _, detail := range details {
 		if detail == "" {
 			ew.Printf("\n")
 			continue
 		}
-		ew.Printf("  %s\n", render.HostText(detail))
+		ew.Printf("  %s\n", detail)
 	}
 }
 

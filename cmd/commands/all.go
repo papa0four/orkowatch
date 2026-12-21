@@ -789,13 +789,13 @@ func writeAllText(w io.Writer, v allResult) error {
 	// Each module that ran writes its own section under a heading; the
 	// inventory modules come first and the audit after a blank line.
 	inventory := []textSection{
-		{v.System != nil, func() string { return "System" },
+		{v.System != nil, false, func() string { return "System" },
 			func(w io.Writer) error { return writeSystem(w, v) }},
-		{v.Software != nil, func() string { return fmt.Sprintf("Software: %d packages installed", v.Software.Count) },
+		{v.Software != nil, false, func() string { return fmt.Sprintf("Software: %d packages installed", v.Software.Count) },
 			func(w io.Writer) error { return softwarelist.WriteText(w, *v.Software) }},
-		{v.Vulns != nil, func() string { return "\n" + vulnerabilitiesHeading },
+		{v.Vulns != nil, true, func() string { return vulnerabilitiesHeading },
 			func(w io.Writer) error { return vulnmatch.WriteText(w, *v.Vulns) }},
-		{v.Sockets != nil, func() string { return "\nSockets" },
+		{v.Sockets != nil, true, func() string { return "Sockets" },
 			func(w io.Writer) error { return sockets.WriteText(w, *v.Sockets) }},
 	}
 	if err := writeSections(ew, w, inventory); err != nil {
@@ -803,7 +803,7 @@ func writeAllText(w io.Writer, v allResult) error {
 	}
 	ew.Printf("\n")
 	if err := writeSections(ew, w, []textSection{
-		{v.Security != nil, func() string { return "Security Audit" },
+		{v.Security != nil, false, func() string { return "Security Audit" },
 			func(w io.Writer) error { return audit.WriteViewText(w, *v.Security) }},
 	}); err != nil {
 		return err
@@ -812,11 +812,13 @@ func writeAllText(w io.Writer, v allResult) error {
 }
 
 // textSection is one module's part of the all report: whether the module
-// produced anything, its heading, and the module's own renderer. The heading
-// and renderer are called only when the section is present, since they read
-// the module's projection.
+// produced anything, whether a blank line sets it apart from the section
+// before, its heading, and the module's own renderer. The heading and
+// renderer are called only when the section is present, since they read the
+// module's projection.
 type textSection struct {
 	present bool
+	apart   bool
 	heading func() string
 	write   func(io.Writer) error
 }
@@ -827,6 +829,9 @@ func writeSections(ew *render.ErrWriter, w io.Writer, sections []textSection) er
 	for _, s := range sections {
 		if !s.present {
 			continue
+		}
+		if s.apart {
+			ew.Printf("\n")
 		}
 		ew.Printf("%s\n", s.heading())
 		if err := ew.Err(); err != nil {
@@ -892,8 +897,9 @@ func writeSystem(w io.Writer, v allResult) error {
 	if pointer == "" {
 		return nil
 	}
-	_, err := fmt.Fprintf(w, "%s: %s\n", vulnerabilitiesHeading, pointer)
-	return err
+	ew := render.NewErrWriter(w)
+	ew.Printf("%s: %s\n", vulnerabilitiesHeading, pointer)
+	return ew.Err()
 }
 
 // writeMatch writes the match of what one module collected under its heading,
@@ -902,7 +908,9 @@ func writeMatch(w io.Writer, v *vulnmatch.View) error {
 	if v == nil {
 		return nil
 	}
-	if _, err := io.WriteString(w, "\n"+vulnerabilitiesHeading+"\n"); err != nil {
+	ew := render.NewErrWriter(w)
+	ew.Printf("\n%s\n", vulnerabilitiesHeading)
+	if err := ew.Err(); err != nil {
 		return err
 	}
 	return vulnmatch.WriteText(w, *v)

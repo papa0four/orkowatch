@@ -5,6 +5,7 @@ package cmd
 import (
 	"bytes"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
@@ -124,5 +125,26 @@ func TestSavedReportWithEnrichmentKeyOpens(t *testing.T) {
 		if !reflect.DeepEqual(saved.Tabs[0], current.Tabs[0]) {
 			t.Errorf("%s: the findings differ with the key present\n got  %+v\n want %+v", format, saved.Tabs[0], current.Tabs[0])
 		}
+	}
+}
+
+// A saved all report's own fields, its timestamp and each module's name and
+// result, stay on their lines of the text report, as every module's do.
+func TestAllTextKeepsEachSavedFieldToItsLine(t *testing.T) {
+	const forged = "x\n✓ PASS      forged\x1b[2J"
+	saved := allResult{Timestamp: forged, Modules: []moduleRun{
+		{Name: forged, Result: finding.Result(forged)}, {Name: selection.NameSoftware, Result: finding.ResultInformational}}}
+	var out bytes.Buffer
+	if err := saved.WriteText(&out); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "✓ pass      forged") || strings.Contains(line, "\x1b") {
+			t.Errorf("a saved field forged the line %q in:\n%s", line, text)
+		}
+	}
+	if !bytes.Contains(out.Bytes(), []byte("owatch all  --  \"x\\n✓ PASS      forged\\x1b[2J\"\n")) {
+		t.Errorf("the timestamp is not stated quoted:\n%s", text)
 	}
 }

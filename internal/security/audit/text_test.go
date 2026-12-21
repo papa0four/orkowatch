@@ -276,3 +276,46 @@ func TestTextMarksAConditionByItsResult(t *testing.T) {
 		t.Errorf("an error is marked %q, want %q", mark, finding.SymbolError)
 	}
 }
+
+// forged is text a saved report may hold in any field: a line break followed
+// by what would read as a line of the report, and an escape that would act on
+// the terminal.
+const forged = "x\n✓ PASS      forged\x1b[2J"
+
+// unforged fails t where text holds a line forged, in either case, since a
+// result is stated in upper case, or an escape.
+func unforged(t *testing.T, text string) {
+	t.Helper()
+	if strings.Contains(text, "\x1b") {
+		t.Errorf("an escape reached the text:\n%q", text)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "✓ pass      forged") {
+			t.Errorf("a saved field forged the line %q in:\n%s", line, text)
+		}
+	}
+}
+
+// Every field of a saved audit the text report states stays on its line: a
+// check's name, description, and duration, a finding's title, severity, and
+// each part of it, a rule's key, the threshold, and the summary's duration.
+func TestTextKeepsEachSavedFieldToItsLine(t *testing.T) {
+	v := View{
+		Duration: forged, MinSeverity: forged, FindingsSuppressed: 1,
+		Results: []CheckView{{Name: forged, Result: finding.ResultFail, Description: forged, Duration: forged,
+			Conditions: []ConditionView{
+				{Key: forged, Result: finding.ResultFail, Finding: &FindingView{Title: forged, Severity: forged,
+					Categories: []string{forged}, Description: forged, Impact: forged, Resolution: forged,
+					References: []finding.Reference{{Type: forged, Title: forged}}, NoTechnique: forged, NoWeakness: forged}},
+				{Key: forged, Result: finding.ResultPass, Reason: forged},
+			}}},
+	}
+	var out strings.Builder
+	if err := WriteViewText(&out, v); err != nil {
+		t.Fatal(err)
+	}
+	unforged(t, out.String())
+	if !strings.Contains(out.String(), "Check: \"x\\n✓ PASS      forged\\x1b[2J\"\n") {
+		t.Errorf("the check's name is not stated quoted:\n%s", out.String())
+	}
+}
