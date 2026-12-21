@@ -343,17 +343,11 @@ func (e entry) record(left *dataset.Undescribed) (*vulnrecord.Record, time.Time,
 	if len(e.Packages) == 0 {
 		return nil, time.Time{}, errors.New("it names no package")
 	}
-	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html"}
-	for _, p := range e.Packages {
-		affected, err := p.affected()
-		if err != nil {
-			return nil, time.Time{}, err
-		}
-		r.Affected = append(r.Affected, affected...)
+	affected, err := e.affected()
+	if err != nil || len(affected) == 0 {
+		return nil, time.Time{}, err
 	}
-	if len(r.Affected) == 0 {
-		return nil, time.Time{}, nil
-	}
+	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html", Affected: affected}
 	var lost dataset.Undescribed
 	if r.Description.Text, r.Description.Cut = lost.Keep(e.Topic + "\n\n" + dataset.ProseOf(e.Stated.Markup)); r.Description.Text == "" {
 		r.Description.Text, r.Description.Cut = lost.Keep(e.Topic)
@@ -379,6 +373,20 @@ func (e entry) record(left *dataset.Undescribed) (*vulnrecord.Record, time.Time,
 		}
 	}
 	return &r, dated, nil
+}
+
+// affected is what each package element of the entry covers, in the order
+// the entry names them.
+func (e entry) affected() ([]vulnrecord.Affected, error) {
+	var out []vulnrecord.Affected
+	for _, p := range e.Packages {
+		affected, err := p.affected()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, affected...)
+	}
+	return out, nil
 }
 
 // newest is the newest of the entry's dates. It must give the date it was
