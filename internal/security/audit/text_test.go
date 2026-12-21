@@ -152,8 +152,9 @@ func TestSeverityBasis(t *testing.T) {
 
 // The text report states what a condition rests on under the condition, for
 // a finding and for a condition that is not one: a package with its manager
-// and the file asked about, a program no package installs, and a component
-// with its title. A condition that rests on nothing has no such lines.
+// and the file asked about, a program no package is known to install, and a
+// component with its title. A condition that rests on nothing has no such
+// lines.
 func TestTextStatesWhatAConditionRestsOn(t *testing.T) {
 	on := []finding.RestsOn{
 		{Kind: finding.RestPackage, Name: "ufw", Manager: "dpkg", File: "/usr/sbin/ufw"},
@@ -168,7 +169,7 @@ func TestTextStatesWhatAConditionRestsOn(t *testing.T) {
 		return out.String()
 	}
 	found := write(writeFinding, ConditionView{Key: "firewall.ufw_inactive", Result: finding.ResultFail, Finding: hostScored(), RestsOn: on})
-	if want := "  Rests on:\n    package ufw (dpkg), which installs /usr/sbin/ufw\n    program /usr/local/sbin/sshd, which no package installs\n    component netfilter: The Linux kernel's packet filter\n"; !strings.Contains(found, want) {
+	if want := "  Rests on:\n    package ufw (dpkg), which installs /usr/sbin/ufw\n    program /usr/local/sbin/sshd, which no package is known to install\n    component netfilter: The Linux kernel's packet filter\n"; !strings.Contains(found, want) {
 		t.Errorf("the finding lacks %q:\n%s", want, found)
 	}
 	passed := write(writeCondition, ConditionView{Key: "firewall.ufw_inactive", Result: finding.ResultPass, RestsOn: on[:1]})

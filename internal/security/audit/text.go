@@ -198,8 +198,8 @@ func writeRestsOn(ew *render.ErrWriter, indent string, rests []finding.RestsOn) 
 }
 
 // RestsOnText renders one thing a control rests on: a package with its
-// manager and the file of it the check judged, a program no package
-// installs, or a component with the registry's title for it. A file inside
+// manager and the file of it the check judged, a program no package is known
+// to install, or a component with the registry's title for it. A file inside
 // a snap is stated with the package inside the snap that installs it, or
 // why that is not known, where a match named it. It is shared so every view
 // states it the same way.
@@ -208,7 +208,7 @@ func RestsOnText(on finding.RestsOn) string {
 	case finding.RestPackage:
 		return fmt.Sprintf("package %s (%s), which installs %s", on.Name, on.Manager, on.File) + insideText(on.Inside)
 	case finding.RestProgram:
-		return fmt.Sprintf("program %s, which no package installs", on.Name)
+		return fmt.Sprintf("program %s, which no package is known to install", on.Name)
 	default:
 		return fmt.Sprintf("%s %s: %s", on.Kind, on.Name, on.Title)
 	}
