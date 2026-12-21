@@ -1471,7 +1471,7 @@ which packages install the programs a check judged, those programs are left out 
   than one, of the packages that do; the snap lists no package or names no release; no
   dataset lists the files of its release for the host; the inventory was not read or lists no snap mounted above the file;
   or what the snap records of the packages inside it was not read.
-- `program`: a program the check judged that no package installs, by its path.
+- `program`: a program the check judged that no package is known to install, by its path.
 - `component`: a part of the system no package of its own provides, such as the
   Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its
   `title`.

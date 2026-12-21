@@ -462,8 +462,8 @@ func (c *auditCmd) logVerboseConfig(mask selection.CheckMask) {
 // audit returns: the time the results browser then stays open is not the
 // audit's. The host is matched first, and the checks run on the host that
 // was matched; the match then names the packages inside snaps that install
-// what the checks' conditions rest on. The audit reads its datasets through data, and the report
-// states what opening the store installed.
+// what the checks' conditions rest on. The audit reads its datasets through
+// data, and the report states what opening the store installed.
 func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckMask, data *held.Run) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), c.timeout)
 	defer cancel()

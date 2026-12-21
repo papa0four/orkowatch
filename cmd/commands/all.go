@@ -236,7 +236,7 @@ func toAllResult(result *ScanResult, minSeverity string) allResult {
 	if result.SecurityAudit != nil {
 		view := result.SecurityAudit.View(minSeverity)
 		if out.System != nil {
-			// avoid duplicating hist identity alread in out.System
+			// avoid duplicating host identity already in out.System
 			view.SystemInfo = nil
 		}
 		out.Security = &view
@@ -490,8 +490,8 @@ func collectOSInfo(ctx context.Context, data *held.Run, result *ScanResult) {
 // collectSoftware runs the software inventory module and records how it ended
 // in result, as collectOSInfo does. A package that installs a kernel, and one
 // of FreeBSD's base system, is the system's, which the OS fingerprint module
-// states, and is no package of the inventory. It reads no dataset: a run matches what its modules collected
-// once they have all run.
+// states, and is no package of the inventory. It reads no dataset: a run
+// matches what its modules collected once they have all run.
 func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
 	software, err := result.installed.Software(ctx)
 	if err != nil {

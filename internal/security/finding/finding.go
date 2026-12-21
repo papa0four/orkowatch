@@ -123,7 +123,7 @@ type (
 	// RestsOn is one thing a rule's control rests on, so a vulnerability in
 	// it is known to bear on the rule. A package is named as the host's
 	// Manager names it, with the File of it the check judged; a program is
-	// the path of one no package installs; a component is a part of the
+	// the path of one no package is known to install; a component is a part of the
 	// system no package of its own provides, as the registry names it, with
 	// the registry's Title for it. A snap is a package whose File a
 	// distribution package inside it installs, which Inside names once a

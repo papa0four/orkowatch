@@ -88,9 +88,9 @@ condition's evidence holds and the checkers produce it. Three facts take values 
 a closed set: `FactListening`, `FactReach`, and `FactLocation`.
 
 A `finding.RestsOn` is one thing a rule's control rests on: a package, named as its
-manager names it with the file the check judged; a program no package installs; or a
-component of the registry. `Inside` names the package inside a snap that installs a
-file, which a match states after the audit.
+manager names it with the file the check judged; a program no package is known to
+install; or a component of the registry. `Inside` names the package inside a snap that
+installs a file, which a match states after the audit.
 
 ### Results and their precedence
 
@@ -204,13 +204,14 @@ rule, and the shared code that concludes the rule runs unchanged. `platformRules
 `users_linux.go` leaves `systemShell`, `nologinPassword`, and `suMember` empty, and
 the FreeBSD entries of `firewallTools` set no `disabledKey`.
 
-`report.finish` does three things in order. `resolve` asks the host's package
-managers once, through `softwarelist.Owners`, which packages install the programs the
-rules rest on: a program a package installs is stated as that package with the
-program as its file, and one no package installs as itself. When the managers cannot
-be asked, the programs are left unstated and the check says why. Each condition with
-a finding is then scored on the host (`FindingDefinition.Environmental`), which waits
-until here so that every subject is counted. `Conclude` derives the check's result.
+`report.finish` does three things in order. `resolve` asks the host's package managers
+once, through `softwarelist.Owners`, which packages install the programs the rules rest
+on: a program a package installs is stated as that package with the program as its file,
+and one none of them names as itself, as every program is on a system whose managers
+`Owners` does not ask. When the managers cannot be asked, the programs are left unstated
+and the check says why. Each condition with a finding is then scored on the host
+(`FindingDefinition.Environmental`), which waits until here so that every subject is
+counted. `Conclude` derives the check's result.
 
 `evidence(kind, subject, facts...)` leaves out a fact with an empty value, so a
 checker passes an observation that may not apply without branching.

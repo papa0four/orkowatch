@@ -125,7 +125,8 @@ func conditionOf(check string, condition audit.ConditionView, ties []vulnmatch.C
 // tiesOf is each way found, a vulnerability of pkg in m, is in something of
 // rests: a package pkg is, or a component found's records identify. A
 // component is a part of the system, so only a vulnerability of a unit of
-// the system is tied to one. A program no package installs is in no unit.
+// the system is tied to one. A program no package is known to install is in
+// no unit.
 func tiesOf(rests []finding.RestsOn, m vulnmatch.View, pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability) []vulnmatch.ConditionTie {
 	var ties []vulnmatch.ConditionTie
 	for _, on := range rests {
