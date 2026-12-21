@@ -51,7 +51,7 @@ func carriedBySnap(name string) string { return "snap " + name }
 // were not.
 func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabVulnerabilities, Name: "Vulnerabilities", Noun: "vulnerabilities"}
-	if v.NotDone != "" && len(v.Carried) == 0 {
+	if !v.Made() {
 		tab.Note = "Matching was not done: " + v.NotDone
 		return tab
 	}

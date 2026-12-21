@@ -960,7 +960,7 @@ func WriteText(w io.Writer, v View) error {
 		writeMatch(ew, v, true)
 	}
 	writeCarried(ew, v)
-	if v.NotDone == "" || len(v.Carried) > 0 {
+	if v.Made() {
 		ew.Printf("\nEvery match, the unfixed included, is in the JSON and YAML reports and the results browser.\n")
 	}
 	return ew.Err()
