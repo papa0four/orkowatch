@@ -15,7 +15,7 @@ import (
 )
 
 // Each rule a program enforces rests on what installs that program on this
-// host, whatever the rule concluded, and on nothing where the host does not
+// host, naming the file its path leads to, whatever the rule concluded, and on nothing where the host does not
 // have it; no other rule of the users check states a program.
 func TestPrivilegeRulesRestOnTheirProgram(t *testing.T) {
 	result := NewUserChecker(registry.DetectOS()).Check(context.Background())
@@ -45,8 +45,9 @@ func TestPrivilegeRulesRestOnTheirProgram(t *testing.T) {
 		if len(condition.RestsOn) == 0 {
 			t.Errorf("%s (%s) rests on nothing, want what installs %s", condition.Key, condition.Result, path)
 		}
+		file := fileOf(t, path)
 		if slices.ContainsFunc(condition.RestsOn, func(on finding.RestsOn) bool {
-			owned := on.Kind == finding.RestPackage && on.Name != "" && on.File == path
+			owned := on.Kind == finding.RestPackage && on.Name != "" && on.File == file
 			unowned := on.Kind == finding.RestProgram && on.Name == path
 			return !owned && !unowned
 		}) {

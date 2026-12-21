@@ -110,13 +110,14 @@ func TestLinuxFirewallToolKeysAreDefined(t *testing.T) {
 // programs, whether it holds or not, and the host's rule on those of the
 // managers found enforcing. A manager not installed rests on nothing, and so
 // does the host's rule when none enforces. sh stands for each manager's
-// program: a package installs it on every host. The file stated is the
-// program as the check found it, link or not.
+// program: a package installs it on every host. The file stated is the one
+// the program's path leads to, which its package manager was asked about.
 func TestFirewallRulesRestOnManagerAndFilter(t *testing.T) {
 	sh, err := hostcmd.Find("sh")
 	if err != nil {
 		t.Skip(err)
 	}
+	file := fileOf(t, sh)
 	state := func(s firewallState) func([]byte) firewallState { return func([]byte) firewallState { return s } }
 	none := func([]byte) []string { return nil }
 	linux := checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}}
@@ -137,7 +138,7 @@ func TestFirewallRulesRestOnManagerAndFilter(t *testing.T) {
 	stated := func(on []finding.RestsOn) bool {
 		return len(on) >= 2 && on[len(on)-1] == finding.RestsOn{Kind: finding.RestComponent, Name: "netfilter", Title: "The Linux kernel's packet filter"} &&
 			!slices.ContainsFunc(on[:len(on)-1], func(o finding.RestsOn) bool {
-				return o.Kind != finding.RestPackage || o.Name == "" || o.Manager == "" || o.File != sh
+				return o.Kind != finding.RestPackage || o.Name == "" || o.Manager == "" || o.File != file
 			})
 	}
 

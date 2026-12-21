@@ -206,12 +206,13 @@ the FreeBSD entries of `firewallTools` set no `disabledKey`.
 
 `report.finish` does three things in order. `resolve` asks the host's package managers
 once, through `softwarelist.Owners`, which packages install the programs the rules rest
-on: a program a package installs is stated as that package with the program as its file,
-and one none of them names as itself, as every program is on a system whose managers
-`Owners` does not ask. When the managers cannot be asked, the programs are left unstated
-and the check says why. Each condition with a finding is then scored on the host
-(`FindingDefinition.Environmental`), which waits until here so that every subject is
-counted. `Conclude` derives the check's result.
+on: a program a package installs is stated as that package with the file its path leads
+to as its file, the one the managers were asked about, and one none of them names as
+itself, as every program is on a system whose managers `Owners` does not ask. When the
+managers cannot be asked, the programs are left unstated and the check says why. Each
+condition with a finding is then scored on the host (`FindingDefinition.Environmental`),
+which waits until here so that every subject is counted. `Conclude` derives the check's
+result.
 
 `evidence(kind, subject, facts...)` leaves out a fact with an empty value, so a
 checker passes an observation that may not apply without branching.

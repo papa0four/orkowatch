@@ -160,10 +160,11 @@ package of FreeBSD's base system.
 Three reads serve the system and the audit rather than the inventory:
 
 - `Owners` (`owners.go`) names the packages that install each of a set of files,
-  after following a link to the file a manager records. Linux asks every manager
-  the host has, a file under a snap's mount being that revision's alone, and a
-  snap list that cannot be read fails it; FreeBSD asks `pkg which`; other
-  systems name none.
+  after following a link to the file a manager records, and states that file as
+  `Owned.File`, so a caller reads the path the packages were decided by. Linux asks
+  every manager the host has, a file under a snap's mount being that revision's
+  alone, and a snap list that cannot be read fails it; FreeBSD asks `pkg which`;
+  other systems name none.
 - `Repositories` (`repositories.go`) asks `apt-get indextargets` for the
   repositories APT holds the data of. An address that holds a login is kept
   without it, and the repository says a login is stored and where it is
