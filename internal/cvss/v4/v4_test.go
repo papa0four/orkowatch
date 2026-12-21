@@ -4,10 +4,10 @@ package v4
 
 import (
 	"encoding/json"
-	"fmt"
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -268,37 +268,35 @@ func TestEveryBaseVectorHasAScore(t *testing.T) {
 }
 
 // FIRST's table holds a score for every MacroVector the equivalence classes
-// allow and for nothing else: EQ1, EQ4 and EQ5 have three levels, EQ2 and EQ6
-// two, and EQ3 three, except that EQ3 at 2, no impact of the vulnerable system
-// High, cannot meet EQ6 at 0, which needs one. Every level of every class can be
+// allow and for nothing else: EQ1, EQ3, EQ4 and EQ5 have three levels and EQ2
+// and EQ6 two, except that EQ3 at 2, no impact of the vulnerable system High,
+// cannot meet EQ6 at 0, which needs one. Every level of every class can be
 // written in a vector, so no vector falls outside the table.
 func TestLookupHoldsEveryMacroVector(t *testing.T) {
-	want := map[string]bool{}
-	for eq1 := range 3 {
-		for eq2 := range 2 {
-			for eq3 := range 3 {
-				for eq4 := range 3 {
-					for eq5 := range 3 {
-						for eq6 := range 2 {
-							if eq3 == 2 && eq6 == 0 {
-								continue
-							}
-							want[fmt.Sprintf("%d%d%d%d%d%d", eq1, eq2, eq3, eq4, eq5, eq6)] = true
-						}
-					}
-				}
+	keys := []string{""}
+	for _, count := range (classLevels{atEQ1: 3, atEQ2: 2, atEQ3: 3, atEQ4: 3, atEQ5: 3, atEQ6: 2}) {
+		var next []string
+		for _, head := range keys {
+			for level := range count {
+				next = append(next, head+strconv.Itoa(level))
 			}
 		}
+		keys = next
 	}
-	for macro := range want {
+	var allowed int
+	for _, macro := range keys {
+		if macro[atEQ3] == '2' && macro[atEQ6] == '0' {
+			continue
+		}
+		allowed++
 		if s, ok := lookup[macro]; !ok || s < 0 || s > 10 {
 			t.Errorf("MacroVector %s has no score in the table, or one outside 0.0 to 10.0", macro)
 		}
 	}
-	for macro := range lookup {
-		if !want[macro] {
-			t.Errorf("the table scores MacroVector %s, which no vector belongs to", macro)
-		}
+	// Every allowed MacroVector is in the table, so a table of more holds one
+	// no vector belongs to.
+	if len(lookup) != allowed {
+		t.Errorf("the table scores %d MacroVectors, and %d are allowed", len(lookup), allowed)
 	}
 
 	// Each level of EQ4 and EQ5 a Base vector cannot reach is reached by a
