@@ -14,8 +14,9 @@ import (
 )
 
 // On a host with sshd, every rule of the SSH check rests on the package that
-// installs it, or on the program where none does, whatever the rule
-// concluded; on a host without it the rules rest on nothing.
+// installs it, naming the file its path leads to, or on the program where
+// none does, whatever the rule concluded; on a host without it the rules
+// rest on nothing.
 func TestSSHRulesRestOnTheServer(t *testing.T) {
 	osCtx := registry.DetectOS()
 	result := NewSSHChecker(osCtx, func(context.Context) Listeners { return Listeners{} }).Check(context.Background())
@@ -34,7 +35,7 @@ func TestSSHRulesRestOnTheServer(t *testing.T) {
 			t.Errorf("%s (%s) rests on nothing, want what installs %s", condition.Key, condition.Result, program)
 		}
 		for _, on := range condition.RestsOn {
-			owned := on.Kind == finding.RestPackage && on.Name != "" && on.Manager != "" && on.File == program
+			owned := on.Kind == finding.RestPackage && on.Name != "" && on.Manager != "" && on.File == fileOf(t, program)
 			unowned := on.Kind == finding.RestProgram && on.Name == program
 			if !owned && !unowned {
 				t.Errorf("%s rests on %+v, want a package that installs %s or that program", condition.Key, on, program)

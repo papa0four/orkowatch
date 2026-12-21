@@ -146,10 +146,36 @@ func (r *report) restsOn(key registry.FindingKey, on finding.RestsOn) {
 
 // resolve gives each condition what its rule was recorded as resting on,
 // with each program as the packages the host's package managers say install
-// it, asked for once for the whole check, or as itself where none does.
-// Where they cannot be asked, the programs are left unstated and the check
-// says why: a program is not then known to be no package's.
+// it, asked for once for the whole check, or as itself where none does. A
+// package names the file its program's path leads to, the one its manager
+// was asked about, so what reads the rest later reads the path the package
+// was decided by, and is stated once however many of a condition's programs
+// lead to that file. Where they cannot be asked, the programs are left
+// unstated and the check says why: a program is not then known to be no
+// package's.
 func (r *report) resolve(ctx context.Context) {
+	owners, err := softwarelist.Owners(ctx, r.programs()...)
+	if err != nil {
+		r.note(finding.SymbolInfo, "The packages its conditions rest on could not be asked for: %v", err)
+	}
+	for i := range r.result.Conditions {
+		condition := &r.result.Conditions[i]
+		for _, on := range r.rests[registry.FindingKey(condition.Key)] {
+			if on.Kind == finding.RestProgram && err != nil {
+				continue
+			}
+			for _, rest := range resolved(on, owners) {
+				if !slices.Contains(condition.RestsOn, rest) {
+					condition.RestsOn = append(condition.RestsOn, rest)
+				}
+			}
+		}
+	}
+}
+
+// programs is each program a rule was recorded as resting on, once, in
+// order.
+func (r *report) programs() []string {
 	var programs []string
 	for _, rests := range r.rests {
 		for _, on := range rests {
@@ -159,28 +185,22 @@ func (r *report) resolve(ctx context.Context) {
 		}
 	}
 	slices.Sort(programs)
-	owners, err := softwarelist.Owners(ctx, programs...)
-	if err != nil {
-		r.note(finding.SymbolInfo, "The packages its conditions rest on could not be asked for: %v", err)
+	return programs
+}
+
+// resolved is on as a condition states it: a program as each package that
+// installs the file its path leads to, naming that file, or as itself where
+// none does, and anything else as it was recorded.
+func resolved(on finding.RestsOn, owners map[string]softwarelist.Owned) []finding.RestsOn {
+	owned := owners[on.Name]
+	if on.Kind != finding.RestProgram || len(owned.Packages) == 0 {
+		return []finding.RestsOn{on}
 	}
-	for i := range r.result.Conditions {
-		condition := &r.result.Conditions[i]
-		for _, on := range r.rests[registry.FindingKey(condition.Key)] {
-			switch {
-			case on.Kind != finding.RestProgram:
-				condition.RestsOn = append(condition.RestsOn, on)
-			case err != nil:
-			case len(owners[on.Name]) == 0:
-				condition.RestsOn = append(condition.RestsOn, on)
-			default:
-				for _, owner := range owners[on.Name] {
-					condition.RestsOn = append(condition.RestsOn, finding.RestsOn{
-						Kind: finding.RestPackage, Name: owner.Name, Manager: owner.Manager, File: on.Name,
-					})
-				}
-			}
-		}
+	rests := make([]finding.RestsOn, len(owned.Packages))
+	for i, owner := range owned.Packages {
+		rests[i] = finding.RestsOn{Kind: finding.RestPackage, Name: owner.Name, Manager: owner.Manager, File: owned.File}
 	}
+	return rests
 }
 
 // record merges condition into the rule's standing conclusion. The result

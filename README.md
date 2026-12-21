@@ -1458,8 +1458,9 @@ which packages install the programs a check judged, those programs are left out 
 `rests_on` and the check's details say why. Each entry has a `kind`:
 
 - `package`: the package that installs a program the check judged, with the package
-  manager that names it (`manager`) and the program asked about (`file`). A program
-  under a snap's mount is that snap's, its manager `snap`, the revision in its path.
+  manager that names it (`manager`) and the file the program's path leads to, links
+  followed, which the manager was asked about (`file`). A program whose file lies under
+  a snap's mount is that snap's, its manager `snap`, the revision in its path.
   `owatch audit` and `owatch all` name the package inside the snap that installs it, as
   `inside` (`package`, `version`, and `release`, the Ubuntu release it is of) and after
   the file in the text report and the browser. The package is the one the file lists of
