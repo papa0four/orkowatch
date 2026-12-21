@@ -48,8 +48,10 @@ func lowerIn(at ...int) classLevels {
 	return delta
 }
 
-// levels gives each metric value its position on the metric's severity scale:
-// 0 is the most severe. A severity distance is the difference of two positions.
+// levels gives each metric value its position on the metric's severity scale,
+// as the reference's cvss_score.js does: the lower, the more severe. A severity
+// distance is the difference of two positions on one scale, so where a scale
+// starts, 0.1 for SC as in the reference, does not change a distance.
 var levels = map[string]map[string]float64{
 	"AV": {"N": 0.0, "A": 0.1, "L": 0.2, "P": 0.3},
 	"PR": {"N": 0.0, "L": 0.1, "H": 0.2},
@@ -126,12 +128,13 @@ var (
 // floating-point arithmetic can land a hair under it (5.6499999999999995) and
 // round down to 5.6, and NVD rounds the same vector up to 5.7. This follows the
 // calculator, because that is where a reader can reproduce the score from its
-// vector. NVD's own published scores are shown as NVD publishes them, not
-// recomputed. The two vectors in the test data that differ this way are
-// CVE-2025-20005 and CVE-2026-28457. FIRST's User Guide also prints figures its
-// own calculator does not give for its MySQL example (CVE-2013-0375): 5.1 and 4.9
-// where the calculator gives 5.3 and 5.1. Neither difference is a fault in the
-// port, which reproduces the calculator exactly; see v4_test.go for the evidence.
+// vector, and owatch scores every vector it shows, NVD's included, so such a
+// vector reads a tenth below NVD's figure. The two vectors in the test data that
+// differ this way are CVE-2025-20005 and CVE-2026-28457. FIRST's User Guide also
+// prints figures its own calculator does not give for its MySQL example
+// (CVE-2013-0375): 5.1 and 4.9 where the calculator gives 5.3 and 5.1. Neither
+// difference is a fault in the port, which reproduces the calculator exactly;
+// see v4_test.go for the evidence.
 func (v Vector) Score() float64 {
 	return math.Floor(v.raw()*cvss.Tenths+0.5) / cvss.Tenths
 }
@@ -170,7 +173,7 @@ func (v Vector) raw() float64 {
 	}
 	lower1 := next(lowerIn(atEQ1))
 	lower2 := next(lowerIn(atEQ2))
-	lower36 := v.lowerEQ3EQ6(eq, next)
+	lower36 := lowerEQ3EQ6(eq, next)
 	lower4 := next(lowerIn(atEQ4))
 	lower5 := next(lowerIn(atEQ5))
 
@@ -227,7 +230,7 @@ func lookupScore(macro string) float64 {
 // EQ6, which are not independent. From 00 two lower ones exist, and the higher
 // of the two is taken; a comparison with a missing one is false, so a missing
 // one on the left loses and a missing one on the right is what is taken.
-func (v Vector) lowerEQ3EQ6(eq classLevels, next func(classLevels) float64) float64 {
+func lowerEQ3EQ6(eq classLevels, next func(classLevels) float64) float64 {
 	switch {
 	case eq[atEQ3] == 1 && eq[atEQ6] == 1, eq[atEQ3] == 0 && eq[atEQ6] == 1:
 		return next(lowerIn(atEQ3))
@@ -252,11 +255,11 @@ func (v Vector) lowerEQ3EQ6(eq classLevels, next func(classLevels) float64) floa
 func (v Vector) severityDistance(eq classLevels) map[string]float64 {
 	var last map[string]float64
 	for _, composed := range composeMaxVectors(eq) {
-		max := parseFragments(composed)
+		highest := parseFragments(composed)
 		distance := make(map[string]float64, len(levels))
 		negative := false
 		for name, scale := range levels {
-			distance[name] = scale[v.metric(name)] - scale[max[name]]
+			distance[name] = scale[v.metric(name)] - scale[highest[name]]
 			if distance[name] < 0 {
 				negative = true
 			}
