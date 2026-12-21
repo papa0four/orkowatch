@@ -57,21 +57,26 @@ func TestComponentHas(t *testing.T) {
 }
 
 // A components file that names no date, a component a rule could not rest
-// on, a key it does not declare, or one path or name for two components does
-// not load.
+// on, a key it does not declare, one vendor name for two components, or a
+// source path of one that is code of another, the same path, a path under a
+// directory of the other's, or a directory over one of the other's, does not
+// load. A directory the other excludes is no code of it, and loads.
 func TestComponentsRefused(t *testing.T) {
 	const head = "verified: \"2026-12-11\"\ncomponents:\n"
 	for name, data := range map[string]string{
-		"no date":                 "components:\n  a:\n    title: A\n",
-		"no title":                head + "  a:\n    source_paths: [\"x/\"]\n",
-		"an absolute path":        head + "  a:\n    title: A\n    source_paths: [\"/x/\"]\n",
-		"a path that climbs":      head + "  a:\n    title: A\n    source_paths: [\"x/../y/\"]\n",
-		"an exclusion elsewhere":  head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n    not_source_paths: [\"y/z/\"]\n",
-		"an exclusion of a file":  head + "  a:\n    title: A\n    source_paths: [\"x/f.c\"]\n    not_source_paths: [\"x/f.c/g\"]\n",
-		"an empty vendor name":    head + "  a:\n    title: A\n    vendor_names: [\" \"]\n",
-		"an undeclared key":       head + "  a:\n    title: A\n    paths: [\"x/\"]\n",
-		"one path for two":        head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n  b:\n    title: B\n    source_paths: [\"x/\"]\n",
-		"one vendor name for two": head + "  a:\n    title: A\n    vendor_names: [N]\n  b:\n    title: B\n    vendor_names: [N]\n",
+		"no date":                    "components:\n  a:\n    title: A\n",
+		"no title":                   head + "  a:\n    source_paths: [\"x/\"]\n",
+		"an absolute path":           head + "  a:\n    title: A\n    source_paths: [\"/x/\"]\n",
+		"a path that climbs":         head + "  a:\n    title: A\n    source_paths: [\"x/../y/\"]\n",
+		"an exclusion elsewhere":     head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n    not_source_paths: [\"y/z/\"]\n",
+		"an exclusion of a file":     head + "  a:\n    title: A\n    source_paths: [\"x/f.c\"]\n    not_source_paths: [\"x/f.c/g\"]\n",
+		"an empty vendor name":       head + "  a:\n    title: A\n    vendor_names: [\" \"]\n",
+		"an undeclared key":          head + "  a:\n    title: A\n    paths: [\"x/\"]\n",
+		"one path for two":           head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n  b:\n    title: B\n    source_paths: [\"x/\"]\n",
+		"one vendor name for two":    head + "  a:\n    title: A\n    vendor_names: [N]\n  b:\n    title: B\n    vendor_names: [N]\n",
+		"a file under a directory":   head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n  b:\n    title: B\n    source_paths: [\"x/f.c\"]\n",
+		"a directory under one":      head + "  a:\n    title: A\n    source_paths: [\"x/y/\"]\n  b:\n    title: B\n    source_paths: [\"x/\"]\n",
+		"under what is not excluded": head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n    not_source_paths: [\"x/y/z/\"]\n  b:\n    title: B\n    source_paths: [\"x/y/\"]\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -82,8 +87,8 @@ func TestComponentsRefused(t *testing.T) {
 			mustLoadComponents([]byte(data))
 		})
 	}
-	got := mustLoadComponents([]byte(head + "  a:\n    title: A\n    source_paths: [\"x/\", \"y/f.c\"]\n    not_source_paths: [\"x/z/\"]\n  b:\n    title: B\n"))
-	if len(got) != 2 || len(got["a"].SourcePaths) != 2 {
+	got := mustLoadComponents([]byte(head + "  a:\n    title: A\n    source_paths: [\"x/\", \"y/f.c\"]\n    not_source_paths: [\"x/z/\"]\n  b:\n    title: B\n    source_paths: [\"x/z/\", \"y/g.c\"]\n"))
+	if len(got) != 2 || len(got["a"].SourcePaths) != 2 || len(got["b"].SourcePaths) != 2 {
 		t.Errorf("a well-formed file loaded as %+v", got)
 	}
 }
