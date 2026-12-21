@@ -581,8 +581,8 @@ Two datasets, both `Keeper`s and `held.Source`s that combine by `vulnrecord.FixC
 | File | Owns |
 |---|---|
 | `msrc.go` | `Guide`, `productOf`, the guide's rows and titles (`page`, `row`, `article`, `titlePage`, `titled`), the listing and lead, `readGuide`, the kept form (`keptHeader`, `kept`, `fix`), `Records`, `servicing`, and `cumulative` |
-| `cvrf.go` | The guide's second place, Microsoft's monthly CVRF documents: `listDocuments`, `keepDocuments`, `windowsProducts`, `documentEntries`, and `entry` with the merge both places share |
-| `statement.go` | What both datasets keep of a vulnerability's own statement (`statement`, `titled.statement`) and the counts of what was left out (`left`) |
+| `cvrf.go` | The guide's second place, Microsoft's monthly CVRF documents: `listDocuments`, `keepDocuments`, `windowsProducts`, `documentEntries`, and `entry` with the merge both of the guide's places share |
+| `statement.go` | What both datasets keep of a vulnerability's own statement (`statement`, `titled.statement`), the counts of what was left out (`left`), and `mergeSeverity`, how the severity of a vulnerability named twice and of its fixes is merged |
 | `wsl.go` | `WSL`, its kept form (`wslHeader`, `wslKept`, `wslFix`), `unitOf`, and `Records` |
 | `wslnvd.go` | WSL's second place, NVD: `nvdPlace`, `keepNVD`, `wslKeptOf`, and `wslFixes` |
 
@@ -693,7 +693,8 @@ for each article `unitOf` can tell: a version of three numbers is the WSL packag
 (`unitPackage`), and one of four whose address or download address is of the kernel's
 release notes or its source (`kernelAddresses`) is Microsoft's kernel's
 (`unitKernel`). Any other is left out and
-counted. `wslKept.merge` joins the rows of one identifier and refuses two that differ
+counted. `wslKept.merge` joins the rows of one identifier, taking a severity only one
+of them states as the vulnerability's (`mergeSeverity`), and refuses two that differ
 in when they were published, their impact, or their scores. From NVD, `keepNVD` keeps
 each CVE (`wslKeptOf`) with a fix of the package for each version the source marks
 affected below a version of three numbers (`wslFixes`), and its description. A fix of
