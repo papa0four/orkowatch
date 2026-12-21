@@ -15,6 +15,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/epss"
 	"github.com/papa0four/orkowatch/internal/dataset/kev"
 	"github.com/papa0four/orkowatch/internal/pkgversion"
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
@@ -2516,5 +2517,109 @@ func TestWriteTextDescribes(t *testing.T) {
 	}
 	if strings.Contains(b.String(), "never listed") {
 		t.Errorf("the report describes a vulnerability it does not list:\n%s", b.String())
+	}
+}
+
+// A package a source names at no version names the snaps that carry it, as
+// every line that counts a package's vulnerabilities does.
+func TestNoVersionNamesItsSnaps(t *testing.T) {
+	v := View{Packages: []PackageMatches{{Package: "sudo", Installed: "1.9.9", CarriedBy: []Carrier{{Snap: "core22", Revision: "3177"}},
+		Vulnerabilities: []Vulnerability{{ID: "CVE-2026-1", Status: StatusNoVersion}}}}}
+	v.count()
+	var b strings.Builder
+	writeNoVersion(render.NewErrWriter(&b), v)
+	if want := "  sudo 1.9.9: 1; in core22 3177\n"; !strings.HasSuffix(b.String(), want) {
+		t.Errorf("wrote %q, want it to end %q", b.String(), want)
+	}
+}
+
+// Each status a match gives has a place in the one order and is counted in
+// a place of its own.
+func TestEveryStatusIsTalliedApart(t *testing.T) {
+	statuses := []string{StatusUnfixed}
+	for _, f := range fixStatuses {
+		statuses = append(statuses, f.status)
+	}
+	for _, c := range claimStatuses {
+		statuses = append(statuses, c.status)
+	}
+	counted := map[string]string{}
+	for _, status := range statuses {
+		if _, ok := statusOrder[status]; !ok {
+			t.Errorf("%q has no place in the order", status)
+		}
+		tally := reflect.ValueOf(PackageMatches{Vulnerabilities: []Vulnerability{{Status: status}}}.Tally())
+		var in []string
+		for i := range tally.NumField() {
+			if tally.Field(i).Int() > 0 {
+				in = append(in, tally.Type().Field(i).Name)
+			}
+		}
+		if len(in) != 1 {
+			t.Errorf("%q is counted in %v", status, in)
+			continue
+		}
+		if other, ok := counted[in[0]]; ok {
+			t.Errorf("%q and %q are both counted in %s", status, other, in[0])
+		}
+		counted[in[0]] = status
+	}
+	if len(counted) != len(statusOrder) {
+		t.Errorf("%d statuses are counted apart, %d are ordered", len(counted), len(statusOrder))
+	}
+}
+
+// A vulnerability one record names with a fix and no version and another at
+// no version is shown with its fix unversioned, since that says a fix
+// exists, whichever is given first; one named at no version beside a
+// tracking bug is shown as that.
+func TestClaimsRankByWhatTheySay(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{{Name: "zstd", Version: "1.5.7-1.fc44", Manager: "rpm", Source: "zstd"}}
+	fix := unversioned("MS-1", "CVE-2026-1", "zstd")
+	atNoVersion := unversioned("NVD-1", "CVE-2026-1", "zstd")
+	atNoVersion.Claim = vulnrecord.NoVersion
+	bug := trackingBug("rhbz#1", "CVE-2026-1", "zstd")
+	for _, combining := range []vulnrecord.Combining{vulnrecord.FixClears, vulnrecord.AnyRange} {
+		for name, tt := range map[string]struct {
+			records []vulnrecord.Record
+			want    string
+		}{
+			"no version, then a fix": {[]vulnrecord.Record{atNoVersion, fix}, "no fixed version stated  NVD-1,MS-1"},
+			"a fix, then no version": {[]vulnrecord.Record{fix, atNoVersion}, "no fixed version stated  MS-1,NVD-1"},
+			"a bug and no version":   {[]vulnrecord.Record{bug, atNoVersion}, "no affected version stated  rhbz#1,NVD-1"},
+		} {
+			if got := statuses(combined(t, combining, entries, tt.records...))["zstd CVE-2026-1"]; got != tt.want {
+				t.Errorf("%v, %s: %q, want %q", combining, name, got, tt.want)
+			}
+		}
+	}
+}
+
+// An application and a package of one name and version are listed in one
+// order on every match, the match's own manager first.
+func TestUnitsOfOneNameAreListedInOneOrder(t *testing.T) {
+	entries := []softwarelist.SoftwareEntry{
+		{Name: "atlas", Version: "1.4", Manager: "rpm"},
+		application("atlas", "1.4", "Kite"),
+	}
+	for range 50 {
+		m, err := New("rpm", vulnrecord.FixClears, entries, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Add(record("CVE-2026-1", nil, "atlas", events("introduced", "0"))); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.From("applications", softwarelist.ManagerApplication, vulnrecord.FixClears)(ofVendor("CVE-2026-2", "kite", "atlas", events("introduced", "0"))); err != nil {
+			t.Fatal(err)
+		}
+		v := m.Result()
+		var got []string
+		for _, pkg := range v.Packages {
+			got = append(got, pkg.Order)
+		}
+		if want := []string{"", softwarelist.ManagerApplication}; !slices.Equal(got, want) {
+			t.Fatalf("listed by order %q, want %q", got, want)
+		}
 	}
 }

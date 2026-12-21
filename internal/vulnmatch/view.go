@@ -111,7 +111,8 @@ type View struct {
 	NotJudged []Unjudged `json:"packages_not_judged,omitempty" yaml:"packages_not_judged,omitempty"`
 
 	// NotMapped are the applications matched that no record's vendor and
-	// product was tied to, so a view of one says so.
+	// product was tied to, which a view of a match of applications names as
+	// not mapped.
 	NotMapped []Unmapped `json:"applications_not_mapped,omitempty" yaml:"applications_not_mapped,omitempty"`
 
 	Counts     Counts           `json:"counts" yaml:"counts"`
@@ -921,7 +922,7 @@ func (p PackageMatches) Tally() Tally {
 			c.Unversioned++
 		case StatusNoVersion:
 			c.NoVersion++
-		default:
+		case StatusUnfixed:
 			c.Unfixed++
 		}
 	}
@@ -1338,7 +1339,7 @@ func writeNoVersion(ew *render.ErrWriter, v View) {
 	ew.Printf("\nNo affected version stated, by %[1]s; the source names the %[1]s and no version of it, which does not say whether the one installed is affected:\n", v.Noun())
 	for _, pkg := range v.Packages {
 		if named := pkg.Tally().NoVersion; named > 0 {
-			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %d", pkg.Package, pkg.Installed, named)))
+			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %d", pkg.Package, pkg.Installed, named)+inSnaps(pkg.CarriedBy)))
 		}
 	}
 }

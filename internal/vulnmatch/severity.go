@@ -68,8 +68,10 @@ var generalLevels = []string{LevelCritical, LevelHigh, LevelMedium, LevelLow, Le
 // below that.
 var ratingLevels = map[string]string{"Critical": LevelCritical, "Important": LevelHigh, "Moderate": LevelMedium, "Low": LevelLow}
 
-// Severity is how severe a vulnerability is, and on what basis: the label as
-// its source words it, the level that label is placed at, the scale that
+// Severity is how severe a vulnerability is, and on what basis: the label,
+// an advisory's rating as its source words it, a distribution's priority
+// lower-cased, or the band of a CVSS base score, the level that label is
+// placed at, the scale that
 // level is of, none for the general one, and where it came from, the
 // distribution's own priority or its advisory's rating, or the CVSS version
 // and base score a band was computed from. An advisory's rating is the
