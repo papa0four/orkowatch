@@ -425,3 +425,14 @@ func TestTrackingRecordsRefuseWhatContradictsActive(t *testing.T) {
 		}
 	}
 }
+
+// A kept bug with more than one fault is refused for the same one on every
+// run: its component before its status.
+func TestAKeptBugOfTwoFaultsIsRefusedForTheFirst(t *testing.T) {
+	for range 100 {
+		_, err := tracked{ID: 1, Component: "a\tb", Status: "N\tW", Changed: "2026-11-27T00:00:00Z", CVEs: []string{"CVE-2026-1001"}}.record("Fedora 44", nil)
+		if err == nil || !strings.Contains(err.Error(), "component") {
+			t.Fatalf("gave %v, want it refused for the component", err)
+		}
+	}
+}

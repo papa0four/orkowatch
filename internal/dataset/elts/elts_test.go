@@ -499,3 +499,17 @@ func TestIndexesAreHeldToTheirBound(t *testing.T) {
 		}
 	}
 }
+
+// A package with more than one issue the tracker's data misstates is
+// refused for the same one on every run: the first by its name.
+func TestAPackageOfTwoFaultsIsRefusedForTheFirst(t *testing.T) {
+	const odd = `{"releases":{"bullseye":{"status":"odd"}}}`
+	data := `{"dbus":{"CVE-2026-5":` + odd + `,"CVE-2026-3":` + odd + `,"CVE-2026-1":` + odd + `,"CVE-2026-4":` + odd + `,"CVE-2026-2":` + odd + `}}`
+	for range 100 {
+		var left dataset.Undescribed
+		_, err := readTracker(json.NewDecoder(strings.NewReader(data)), "bullseye", &left)
+		if err == nil || !strings.HasPrefix(err.Error(), "CVE-2026-1 of dbus") {
+			t.Fatalf("gave %v, want it refused for CVE-2026-1", err)
+		}
+	}
+}

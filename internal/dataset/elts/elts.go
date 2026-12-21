@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -303,7 +304,8 @@ func readTracker(dec *json.Decoder, codename string, left *dataset.Undescribed) 
 		if err := dec.Decode(&issues); err != nil {
 			return nil, fmt.Errorf("%s: %w", dataset.Printable(pkg), err)
 		}
-		for issue, it := range issues {
+		for _, issue := range slices.Sorted(maps.Keys(issues)) {
+			it := issues[issue]
 			r, ok := it.Releases[codename]
 			if !ok {
 				continue

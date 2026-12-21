@@ -281,12 +281,7 @@ func (o Origin) Hosts() ([]string, error) {
 // validTexts refuses a place whose standing or terms a terminal would act
 // on.
 func (p Place) validTexts() error {
-	for name, text := range map[string]string{"standing": p.Standing, "license": p.License, "attribution": p.Attribution} {
-		if err := validText(name, text); err != nil {
-			return err
-		}
-	}
-	return nil
+	return validTerms(p.Standing, p.License, p.Attribution)
 }
 
 // Allows refuses an address a fetch of the data may not reach: one that is

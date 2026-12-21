@@ -634,3 +634,14 @@ func TestNewestPublished(t *testing.T) {
 		t.Errorf("dated %v, newest published %v, %v", facts.Date, facts.NewestPublished, err)
 	}
 }
+
+// A build with more than one fault is refused for the same one on every
+// run: the first of its name, version, release, and architecture.
+func TestABuildOfTwoFaultsIsRefusedForTheFirst(t *testing.T) {
+	for range 100 {
+		_, err := build{Name: "a\tb", Version: "1\t2", Release: "3\t4", Arch: "x\ty"}.version()
+		if err == nil || !strings.Contains(err.Error(), "a package's name") {
+			t.Fatalf("gave %v, want it refused for the package's name", err)
+		}
+	}
+}
