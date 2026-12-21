@@ -10,7 +10,10 @@ const pacmanScheme = "pacman"
 // form, "epoch:version-rel", and libalpm's alpm_pkg_vercmp the rule: the
 // epochs are compared, then the versions, and the releases only when both
 // have one, so a version with no release is the same as that version at any
-// release. A version with no epoch has epoch zero.
+// release. A version with no epoch has epoch zero. No dataset matching reads
+// names pacman's packages, so For lists no order for them; matching Arch
+// Linux's packages, once a dataset of its security advisories is held, reads
+// this order.
 func Pacman(a, b string) (int, error) {
 	if err := unusable(pacmanScheme, a, b); err != nil {
 		return 0, err

@@ -186,7 +186,9 @@ func (m Matching) own(ctx context.Context, data *held.Run, host *osfingerprint.O
 	for {
 		v, use := m.judge(ctx, data, host, what, sources, unread)
 		if use.NotDone == "" {
-			v.NotJudged = unjudged
+			if v.NotDone == "" {
+				v.NotJudged = unjudged
+			}
 			return v
 		}
 		unread = append(unread, use)

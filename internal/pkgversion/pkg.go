@@ -133,8 +133,8 @@ func comparePortVersions(va, vb pkgParts) int {
 // splitPkg divides a version as split_version does. What follows the last
 // hyphen is the version, since the function is also given package names.
 // The revision follows the last underscore in that, and the epoch the last
-// comma after the revision; the port version stops at whichever of the two
-// comes first.
+// comma after it, or in the whole text where there is no underscore; the
+// port version stops at the underscore, or with none at that comma.
 func splitPkg(version string) pkgParts {
 	p := pkgParts{text: version}
 	if hyphen := strings.LastIndexByte(version, '-'); hyphen >= 0 {
