@@ -16,14 +16,16 @@ import (
 var planned = []string{"epss: 2.7 MiB from https://data.example/epss, allowed 10m0s"}
 
 // fakeRefresher plans planned, or fails with planErr, and fetches by calling
-// fetch, counting how often it was asked to.
+// fetch, counting how often it was asked to do each.
 type fakeRefresher struct {
 	planErr error
 	fetch   func(ctx context.Context, line func(string)) (Report, error)
+	plans   int
 	fetches int
 }
 
 func (f *fakeRefresher) Plan(context.Context) ([]string, error) {
+	f.plans++
 	if f.planErr != nil {
 		return nil, f.planErr
 	}
@@ -173,9 +175,10 @@ func TestRefreshFailureFitsTheWindow(t *testing.T) {
 	}
 }
 
-// esc during the fetch cancels it, keeps the results, and says so; what the
-// canceled fetch gives later is not taken, even a report it finished as it
-// was canceled.
+// esc during the fetch cancels it and waits for it, keeping the results:
+// until the fetch has returned the footer says it is being canceled and r
+// starts nothing, and once it has the footer says it was canceled, and what
+// it gave, even a report it finished as it was canceled, is not taken.
 func TestRefreshCanceled(t *testing.T) {
 	started := make(chan struct{})
 	refresh := &fakeRefresher{fetch: func(ctx context.Context, _ func(string)) (Report, error) {
@@ -189,12 +192,40 @@ func TestRefreshCanceled(t *testing.T) {
 	b, cmd = pressing(b, "y")
 	<-started
 	b = pressCode(b, tea.KeyEscape)
-	if b.refreshing.phase != refreshIdle || !strings.Contains(plain(b.render()), "Refresh canceled") {
+	if b.refreshing.phase != refreshStopping || !strings.Contains(plain(b.render()), "Canceling the refresh") {
 		t.Errorf("after esc: phase %v, screen\n%s", b.refreshing.phase, plain(b.render()))
 	}
+	b, again := pressing(b, "r")
+	if again != nil || refresh.plans != 1 || b.refreshing.phase != refreshStopping {
+		t.Errorf("r while canceling: command %v, %d plans, phase %v", again != nil, refresh.plans, b.refreshing.phase)
+	}
+	b, quit := settle(t, b, cmd)
+	if quit || b.refreshing.phase != refreshIdle || b.report.Title != "owatch all" || !strings.Contains(plain(b.render()), "Refresh canceled") {
+		t.Errorf("once the fetch returned: quit %v, phase %v, title %q, screen\n%s", quit, b.refreshing.phase, b.report.Title, plain(b.render()))
+	}
+}
+
+// q during the fetch cancels it and quits only once it has returned, so the
+// browser never closes on a fetch still under way.
+func TestRefreshQuitWaitsForTheFetch(t *testing.T) {
+	started, returned := make(chan struct{}), false
+	refresh := &fakeRefresher{fetch: func(ctx context.Context, _ func(string)) (Report, error) {
+		close(started)
+		<-ctx.Done()
+		returned = true
+		return Report{}, ctx.Err()
+	}}
+	b := refreshable(refresh)
+	b, cmd := pressing(b, "r")
 	b, _ = settle(t, b, cmd)
-	if b.report.Title != "owatch all" || !strings.Contains(plain(b.render()), "Refresh canceled") {
-		t.Errorf("the canceled fetch replaced the report with %q, screen\n%s", b.report.Title, plain(b.render()))
+	b, cmd = pressing(b, "y")
+	<-started
+	b, quitNow := pressing(b, "q")
+	if quitNow != nil || b.refreshing.phase != refreshStopping || !strings.Contains(plain(b.render()), "Canceling the refresh to quit") {
+		t.Fatalf("after q: command %v, phase %v, screen\n%s", quitNow != nil, b.refreshing.phase, plain(b.render()))
+	}
+	if _, quit := settle(t, b, cmd); !quit || !returned {
+		t.Errorf("once the fetch returned: quit %v, returned %v", quit, returned)
 	}
 }
 

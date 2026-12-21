@@ -159,12 +159,14 @@ func TestRefreshSaysNothingThatActs(t *testing.T) {
 	}}
 	b := refreshable(refresh)
 	b, _ = pressing(b, "r")
-	next, _, _ := b.onRefreshMsg(plannedMsg{attempt: b.refreshing.attempt, plan: []string{acting}})
+	next, _, _ := b.onRefreshMsg(plannedMsg{plan: []string{acting}})
 	b = next.(browser)
 	if b.refreshing.plan[0] != `"x\x1b[2J"` {
 		t.Errorf("the plan is held as %q", b.refreshing.plan)
 	}
-	next, _, _ = b.onRefreshMsg(progressMsg{attempt: b.refreshing.attempt, line: acting})
+	fetching := b
+	fetching.refreshing.phase = refreshFetching
+	next, _, _ = fetching.onRefreshMsg(progressMsg{line: acting})
 	if got := next.(browser).refreshing.progress; got != `"x\x1b[2J"` {
 		t.Errorf("the progress is held as %q", got)
 	}
