@@ -20,12 +20,13 @@ import (
 
 // Help is what the help of owatch osinfo, owatch software, owatch audit, and
 // owatch all says of r in the results browser, so the four say it alike.
-const Help = `In the results browser, r refreshes the datasets the system and the packages
-were matched against, those of the packages inside the host's snaps among
-them, and matches them again, after naming each dataset with its
-size and asking; under owatch audit and owatch all it also recounts the audit's
-counts of known-exploited vulnerabilities. Elevated, it fetches nothing and
-prints what to run instead.`
+const Help = `In the results browser, r refreshes every dataset this version of owatch knows
+that applies to the host, those of the packages inside its snaps among them,
+after naming each with its size and asking, and matches the system and the
+packages again; under owatch audit and owatch all it also recounts the audit's
+counts of known-exploited vulnerabilities. It is offered where the system or
+the packages were matched against a dataset, or the packages inside the host's
+snaps were. Elevated, it fetches nothing and prints what to run instead.`
 
 // Browser is the r of the results browser of a report that was matched
 // against a dataset: it refreshes the host's datasets through owatch data

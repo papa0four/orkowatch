@@ -68,17 +68,20 @@ newest owatch report in the current directory is opened. The full report under
 t is shown as text unless --output names another format; every other part of the
 browser is plain text.
 
-On a saved report of owatch osinfo, owatch software, or owatch all that was
-matched against this host's own dataset and release, r refreshes the datasets
-and matches again what it holds, the system it names and its saved packages,
-recounting the audit's counts of known-exploited vulnerabilities, and the
-banner says so; the file is never written. The system judged is the one the
-report names, its kernels and Windows build as they were when it was saved, not
-those this host runs now; a report with no system section, as one of owatch
-software, has its packages alone matched. A report
-matched against another release can be matched again only on a host of that
-release. A saved report of owatch audit holds no inventory to match again, so
-r is not offered on it; a saved report of owatch all holds one.
+On a saved report of owatch osinfo, owatch software, or owatch all whose system
+or packages were matched against a dataset, or whose packages inside snaps
+were, r refreshes every dataset that applies to this host and matches again
+what it holds, the system it names and its saved packages, recounting the
+audit's counts of known-exploited vulnerabilities, and the banner says so; the
+file is never written. The system judged is the one the report names, its
+kernels and Windows build as they were when it was saved, not those this host
+runs now; a report with no system section, as one of owatch software, has its
+packages alone matched. A report can be matched again only on a host of its
+release and architecture; one whose dataset was not read is judged by the
+release of the system it names, and one whose own packages no dataset covered
+only on a host no dataset covers. A saved report of owatch audit holds no
+inventory to match again, so r is not offered on it; a saved report of owatch
+all holds one.
 
 %s`, delivery.LosslessNames(), tui.FoldHelp),
 		Example: `  # Open the newest report in the current directory
