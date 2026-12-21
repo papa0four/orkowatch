@@ -60,7 +60,7 @@ func unmatched() *ScanResult {
 
 // browsing is the refresh of result's browser over a data command that
 // fetches the test records into a store in a temporary directory.
-func browsing(t *testing.T, result *ScanResult) (*refresh.Browser, *liveRun, *refreshtest.Served) {
+func browsing(t *testing.T, result *ScanResult) (*refresh.Browser, *allRun, *refreshtest.Served) {
 	t.Helper()
 	d, s, origins := refreshing(t, false, "")
 	m, _, _ := debianMatching(t)
@@ -68,11 +68,11 @@ func browsing(t *testing.T, result *ScanResult) (*refresh.Browser, *liveRun, *re
 	origins.Sizes["records"] = int64(len(datasettest.Content))
 	d.known = held.Datasets(m.Matched)
 	d.run = func() *held.Run { return matchingtest.HeldIn(s, held.Datasets(m.Matched)...) }
-	offered, live := newLiveRefresh(d, m, matchingtest.HeldIn(s, held.Datasets(m.Matched)...), result, "owatch all", "", textOut(t))
-	if offered == nil {
+	live := liveRun(d, m, result, "owatch all", "", delivery.FormatText)
+	if !live.offered() {
 		t.Fatalf("no refresh for %+v", result.Vulns)
 	}
-	return offered, live, origins
+	return live.browser(d, matchingtest.HeldIn(s, held.Datasets(m.Matched)...)), live, origins
 }
 
 // A run whose inventory was matched against a dataset offers the refresh;
@@ -128,10 +128,11 @@ func TestLiveRefreshOfSnapsAlone(t *testing.T) {
 	if v := result.Vulns; v.ID != "" || v.NotDone == "" || len(v.Snaps) != 1 || !strings.Contains(v.Snaps[0].NotJudged, "snap-records is not held") || len(v.Carried) != 0 {
 		t.Fatalf("before the refresh the match is %+v", v)
 	}
-	offered, live := newLiveRefresh(d, m, matchingtest.HeldIn(s, d.known...), result, "owatch software", "", textOut(t))
-	if offered == nil {
+	live := liveRun(d, m, result, "owatch software", "", delivery.FormatText)
+	if !live.offered() {
 		t.Fatal("a run whose snaps' packages a dataset judges offers no refresh")
 	}
+	offered := live.browser(d, matchingtest.HeldIn(s, d.known...))
 	if lines, err := offered.Plan(context.Background()); err != nil || len(lines) != 1 || !strings.HasPrefix(lines[0], "snap-records: ") {
 		t.Fatalf("plan %q, %v", lines, err)
 	}
@@ -139,7 +140,7 @@ func TestLiveRefreshOfSnapsAlone(t *testing.T) {
 	if err != nil || report.Refresh == nil || !refreshtest.FetchedOnly(origins.Fetched, "snap-records") {
 		t.Fatalf("fetch: %v, refresh %v, fetched %q", err, report.Refresh != nil, origins.Fetched)
 	}
-	v := live.result.Vulns
+	v := live.all.Vulns
 	if v.NotDone == "" || len(v.Carried) != 1 || len(v.Carried[0].Packages) != 1 || v.Carried[0].Packages[0].Vulnerabilities[0].ID != "CVE-2026-0002" || v.Snaps[0].NotJudged != "" {
 		t.Errorf("matched again: %+v", v)
 	}
@@ -180,15 +181,15 @@ func TestLiveRefreshMatchesAgain(t *testing.T) {
 	if !refreshtest.FetchedOnly(origins.Fetched, "records") || len(progress) == 0 {
 		t.Errorf("fetched %q, progress %q", origins.Fetched, progress)
 	}
-	matched := live.result
+	matched := live.all
 	if matched.Vulns.NotDone != "" || len(matched.Vulns.Packages) != 1 || matched.Vulns.Packages[0].Vulnerabilities[0].ID != "CVE-2026-0001" {
 		t.Errorf("matched again: %+v", matched.Vulns)
 	}
 	if len(matched.Modules) != 2 || matched.Modules[0] != inventoryModule(selection.NameSoftware) || !strings.HasPrefix(matched.Modules[1].Reason, "matched against records") {
 		t.Errorf("the rows are %+v", matched.Modules)
 	}
-	if matched.SecurityAudit.KnownExploited == nil || !strings.HasPrefix(matched.SecurityAudit.KnownExploited.NotDone, "kev is not held") {
-		t.Errorf("the audit was not recounted: %+v", matched.SecurityAudit.KnownExploited)
+	if matched.Security.KnownExploited == nil || !strings.HasPrefix(matched.Security.KnownExploited.NotDone, "kev is not held") {
+		t.Errorf("the audit was not recounted: %+v", matched.Security.KnownExploited)
 	}
 	if result.Vulns.NotDone == "" || result.SecurityAudit.KnownExploited != nil || !strings.Contains(result.Modules[1].Reason, "not done") {
 		t.Errorf("the run's own result changed: %+v, %+v", result.Vulns, result.Modules)
@@ -207,8 +208,8 @@ func TestLiveRefreshFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "1 of 1 dataset not refreshed") || !strings.Contains(err.Error(), "404 Not Found") {
 		t.Errorf("a failed fetch gave %v", err)
 	}
-	if live.result.Vulns.NotDone == "" {
-		t.Errorf("a failed refresh matched again: %+v", live.result.Vulns)
+	if live.all.Vulns.NotDone == "" {
+		t.Errorf("a failed refresh matched again: %+v", live.all.Vulns)
 	}
 
 	origins.Fails["records"] = refreshtest.Unreachable{}
@@ -440,7 +441,7 @@ func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 		t.Error("a matched report of a system alone offers no refresh")
 	}
 
-	unread := allResult{Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("records", "records is not held")}
+	unread := allResult{Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("records", "records is not held")}
 	offered = savedRefreshFor(d, m, matchingtest.HeldIn(s), path, unread, delivery.FormatText)
 	if offered == nil {
 		t.Fatal("a report matched against records not held offers no refresh")
@@ -470,7 +471,7 @@ func TestSavedRefreshRefusesAnotherHost(t *testing.T) {
 		t.Errorf("another architecture: %v, fetched %q", err, origins.Fetched)
 	}
 
-	snapsAlone := &savedRun{matching: m, all: allResult{Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("", "no dataset owatch knows covers this host")}}
+	snapsAlone := &allRun{matching: m, all: allResult{Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("", "no dataset owatch knows covers this host")}}
 	if err := snapsAlone.check(&here); err == nil || err.Error() != "This report's own packages were matched against no dataset; this host's are matched against records, so the report can be matched again only on a host no dataset covers: open it there with owatch browse" {
 		t.Errorf("a host a dataset covers: %v", err)
 	}
@@ -493,20 +494,20 @@ func TestRefreshStatesTheSupportOfTheReleaseAgain(t *testing.T) {
 		Support: &osfingerprint.Support{NotStated: "lifecycle is not held"}}
 
 	result := &ScanResult{OSInfo: system}
-	live := &liveRun{matching: m, result: result, title: "owatch osinfo", out: textOut(t)}
+	live := liveRun(nil, m, result, "owatch osinfo", "", delivery.FormatText)
 	report, err := live.rematch(context.Background(), data, system)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := live.result.OSInfo.Support; got.Release != "Debian 12 (Bookworm)" || len(got.Phases) != 3 || !strings.Contains(report.Text, "Release: Debian 12 (Bookworm)") {
+	if got := live.all.System.Support; got.Release != "Debian 12 (Bookworm)" || len(got.Phases) != 3 || !strings.Contains(report.Text, "Release: Debian 12 (Bookworm)") {
 		t.Errorf("a live run matched again states %+v:\n%s", got, report.Text)
 	}
-	if result.OSInfo.Support.NotStated == "" || live.result == result {
+	if result.OSInfo.Support.NotStated == "" {
 		t.Errorf("the run's own result was changed: %+v", result.OSInfo.Support)
 	}
 
 	view := system.View()
-	saved := &savedRun{matching: m, all: allResult{System: &view}, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return dataNow }}
+	saved := savedRun(&dataCmd{now: func() time.Time { return dataNow }}, m, "owatch-saved.json", allResult{System: &view}, delivery.FormatText)
 	report, err = saved.rematch(context.Background(), data, system)
 	if err != nil {
 		t.Fatal(err)
@@ -516,6 +517,39 @@ func TestRefreshStatesTheSupportOfTheReleaseAgain(t *testing.T) {
 	}
 	if view.Support.NotStated == "" {
 		t.Error("the report as read was changed")
+	}
+
+	skipped := &ScanResult{Modules: []moduleRun{skippedModule(selection.NameOS)}, SecurityAudit: &audit.Result{HostInfo: system}}
+	live = liveRun(nil, m, skipped, "owatch all", "", delivery.FormatText)
+	own := system.View()
+	saved = savedRun(&dataCmd{now: func() time.Time { return dataNow }}, m, "owatch-saved.json",
+		allResult{Modules: []moduleRun{skippedModule(selection.NameOS)}, Security: &audit.View{SystemInfo: &own}}, delivery.FormatText)
+	for name, run := range map[string]*allRun{"a live run": live, "a saved report": saved} {
+		if _, err := run.rematch(context.Background(), data, system); err != nil {
+			t.Fatal(err)
+		}
+		if got := run.all.Security.SystemInfo.Support; got.Release != "Debian 12 (Bookworm)" {
+			t.Errorf("%s of the audit's own system matched again states %+v", name, got)
+		}
+	}
+	if system.Support.NotStated == "" || own.Support.NotStated == "" {
+		t.Error("the audit's own system was changed")
+	}
+}
+
+// A saved report of an inventory of no packages, which holds no software
+// section, is matched again as an inventory, as the run that wrote it
+// matched it, and not as a report that read none.
+func TestSavedRefreshOfNoPackages(t *testing.T) {
+	m, data, s := debianMatching(t)
+	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
+	saved := savedRun(&dataCmd{now: func() time.Time { return dataNow }}, m, "owatch-saved.json",
+		allResult{Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Vulns: matching.NotDone("records", "records is not held")}, delivery.FormatText)
+	if _, err := saved.rematch(context.Background(), data, matchingtest.Debian); err != nil {
+		t.Fatal(err)
+	}
+	if v := saved.all.Vulns; v.NotDone != "" || v.ID != "records" {
+		t.Errorf("an inventory of no packages matched again: %+v", v)
 	}
 }
 
@@ -539,7 +573,7 @@ func TestSavedRefreshGivesTheDatasetsTheReportsSystem(t *testing.T) {
 	taken := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "taken",
 		Repositories: &osfingerprint.Repositories{NotRead: "the report's"}, Support: &osfingerprint.Support{NotStated: "as saved"}}
 	view := taken.View()
-	saved := &savedRun{matching: m, all: allResult{System: &view}, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return dataNow }}
+	saved := savedRun(&dataCmd{now: func() time.Time { return dataNow }}, m, "owatch-saved.json", allResult{System: &view}, delivery.FormatText)
 	if _, err := saved.rematch(context.Background(), matchingtest.HeldIn(s, held.Datasets(sources)...), this); err != nil {
 		t.Fatal(err)
 	}

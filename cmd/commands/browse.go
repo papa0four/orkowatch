@@ -289,11 +289,11 @@ func (saved savedReport) isAll() bool {
 // titled title, with its full report in the format view names: as the file
 // was read, and as it is matched again.
 func allBrowserReport(title string, view delivery.Format, all allResult) (tui.Report, error) {
-	text, err := fullReport(all, view, func(w io.Writer) error { return writeAllText(w, all) })
+	text, err := delivery.Render(all, view)
 	if err != nil {
 		return tui.Report{}, err
 	}
-	return security.BrowserReport(allSource(title, all, text)), nil
+	return security.BrowserReport(allSource(title, all, string(text))), nil
 }
 
 // savedBrowserReport is what the browser shows of saved, read from path.
@@ -307,29 +307,14 @@ func savedBrowserReport(path string, view delivery.Format, saved savedReport) (t
 		}
 		return report, nil
 	case len(saved.all.Modules) == 0 && len(saved.audit.Results) > 0 && readable(&saved.audit):
-		text, err := fullReport(saved.audit, view, func(w io.Writer) error { return security.WriteAuditText(w, saved.audit) })
+		report, err := security.AuditBrowserReport(title, view, saved.audit)
 		if err != nil {
 			return tui.Report{}, fmt.Errorf("render %s: %w", path, err)
 		}
-		return security.BrowserReport(security.AuditSource(title, saved.audit, text)), nil
+		return report, nil
 	default:
 		return tui.Report{}, fmt.Errorf("%s is not an owatch audit or all report this version can read", path)
 	}
-}
-
-// fullReport renders a report as the full-report view shows it: as text
-// through write, or as the structured encoding of its projection, the same
-// encoding a command delivers.
-func fullReport(projection any, view delivery.Format, write func(io.Writer) error) (string, error) {
-	if view == delivery.FormatText {
-		var text strings.Builder
-		if err := write(&text); err != nil {
-			return "", err
-		}
-		return text.String(), nil
-	}
-	data, err := delivery.Encode(projection, view)
-	return string(data), err
 }
 
 // readable reports whether every check and condition in view states its

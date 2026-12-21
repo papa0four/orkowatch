@@ -308,8 +308,8 @@ func (sa *SecurityAuditor) RunAudit(ctx context.Context) (*Result, error) {
 
 // MarkExploited gives the result the counts of known-exploited
 // vulnerabilities by weakness class and the data they were read from, or why
-// none was. A result marked again, as when the catalog is refreshed after the
-// audit ran, takes the later counts, with no check run again.
+// none was. A report matched again after the catalog is refreshed is
+// recounted from its view, by View.Recounted.
 func (r *Result) MarkExploited(counts ClassCounts, use dataset.Use) {
 	r.KnownExploited, r.classCounts = &use, counts
 }

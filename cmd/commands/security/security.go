@@ -587,6 +587,10 @@ func ExploitedClasses(data *held.Run) func(context.Context, *osfingerprint.OSInf
 	}
 }
 
+// auditTitle is how the progress display and the results browser of owatch
+// audit title it.
+const auditTitle = "owatch audit"
+
 // progressOptions describes this run to the progress display. The live
 // display is used when standard output is a terminal. Otherwise verbose runs
 // keep the plain progress lines they have always printed, and those are
@@ -594,7 +598,7 @@ func ExploitedClasses(data *held.Run) func(context.Context, *osfingerprint.OSInf
 // the one line that confirms where it was saved.
 func (c *auditCmd) progressOptions(mask selection.CheckMask) tui.Options {
 	opts := tui.Options{
-		Title:       "owatch audit",
+		Title:       auditTitle,
 		Tasks:       append([]tui.Task{{ID: matching.Name, Label: matching.Label}}, CheckTasks(mask)...),
 		Interactive: render.StdoutIsTerminal(),
 		Verbose:     c.verbose,
@@ -633,30 +637,18 @@ func (r auditReport) refreshFor(data *held.Run) tui.Refresher {
 		return nil
 	}
 	offered := r.c.refresh()
-	offered.Run, offered.Rematch, offered.Host = data, r.rematch, host
+	offered.Run, offered.Rematch, offered.Host = data, r.again().rematch, host
 	return &offered
 }
 
-// rematch is the run's report with the inventory the run read matched again
-// against what data reads, the support of the host's release stated again,
-// the counts of known-exploited vulnerabilities recounted from the catalog,
-// the packages inside snaps that install what conditions rest on named
-// again, and the audit associated with the new match. No check runs again, and the
-// run's report is copied, not changed: every r matches it again whole.
-func (r auditReport) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
-	next := r
-	result, system := *r.result, *r.result.HostInfo
-	system.Support = data.Support(ctx, &system)
-	result.HostInfo = &system
-	result.MarkExploited(data.Exploited(ctx, host))
-	next.result = &result
-	next.matched = next.c.match(ctx, data, result.HostInfo)
-	next.c.nameSnapFiles(ctx, data, &result, next.matched)
-	payload, err := next.c.out.Payload(next)
-	if err != nil {
-		return tui.Report{}, err
-	}
-	return next.Browse(string(payload)), nil
+// again is what r matches the report again from: its projection, the system
+// the audit is of, and the inventory the run read, which is not read again.
+func (r auditReport) again() *auditRun {
+	v := r.view()
+	return &auditRun{matching: r.c.matching, title: auditTitle, format: r.c.out.Format(), matched: Matched{
+		System: v.SystemInfo, Packages: r.matched.what.Packages, Inventoried: r.matched.what.Inventoried,
+		Audit: &v, Vulns: r.matched.view, PackagesNotRead: r.matched.packagesNotRead,
+	}}
 }
 
 // view is the severity-filtered audit projection with what the run installed
@@ -679,7 +671,7 @@ func (r auditReport) View() any { return r.view() }
 // Browse returns what the results browser shows for the audit, from the same
 // projection View returns.
 func (r auditReport) Browse(text string) tui.Report {
-	report := BrowserReport(AuditSource("owatch audit", r.view(), text))
+	report := BrowserReport(AuditSource(auditTitle, r.view(), text))
 	report.Refresh = r.refresh
 	return report
 }

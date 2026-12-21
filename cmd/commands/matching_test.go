@@ -420,14 +420,14 @@ func TestReleaseIsOfTheDatasetASavedReportNames(t *testing.T) {
 	guide := &vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows", Version: "10.0.26300 x64 client"}}}
 	for name, saved := range map[string]allResult{
 		"a report of the system alone":                              {System: &system, Vulns: guide},
-		"a report of both whose applications' dataset was not read": {System: &system, Software: &softwarelist.SoftwareView{}, Vulns: guide},
+		"a report of both whose applications' dataset was not read": {System: &system, Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Software: &softwarelist.SoftwareView{}, Vulns: guide},
 	} {
-		if err := (&savedRun{matching: m, all: saved}).check(matchingtest.Windows11); err != nil {
+		if err := (&allRun{matching: m, all: saved}).check(matchingtest.Windows11); err != nil {
 			t.Errorf("%s is refused on its own host: %v", name, err)
 		}
 	}
-	alone := allResult{Software: &softwarelist.SoftwareView{}, Vulns: guide}
-	if err := (&savedRun{matching: m, all: alone}).check(matchingtest.Windows11); err == nil || !strings.Contains(err.Error(), "matched against applications every release") {
+	alone := allResult{Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Software: &softwarelist.SoftwareView{}, Vulns: guide}
+	if err := (&allRun{matching: m, all: alone}).check(matchingtest.Windows11); err == nil || !strings.Contains(err.Error(), "matched against applications every release") {
 		t.Errorf("a report of the inventory alone that names the system's dataset: %v", err)
 	}
 }

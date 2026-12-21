@@ -8,93 +8,53 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"time"
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/refresh"
+	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
+	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/tui"
 )
 
-// liveRun is what the refresh of a live run's browser matches again: the
-// run's result, and how its report is titled, filtered, and encoded.
-type liveRun struct {
+// allRun is what the browser's r matches again of a report of owatch all,
+// or of a command that runs one of its modules: the report's projection, as
+// a live run projects it and a saved report holds it, the host it is matched
+// on, how it is titled, and the format its full report is shown in. A saved
+// report's file is never written.
+type allRun struct {
 	matching matching.Matching
-	result   *ScanResult
-	title    string
-	severity string
-	out      *delivery.Flags
+	all      allResult
+	host     func() (*osfingerprint.OSInfo, error)
+	title    func() string
+	format   delivery.Format
 }
 
 // liveRefreshFor is the refresh the browser of result offers, or nil when
-// what result's modules collected was matched against no dataset, as on a
-// host no dataset covers whose snaps none judges, or a run that collected
-// neither a system nor an inventory. run is the run's own data, which says
-// what an elevated run is to do instead.
+// its match was made against no dataset a refresh fetches. run is the run's
+// own data, which says what an elevated run is to do instead.
 func liveRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
-	if offered, _ := newLiveRefresh(data, m, run, result, title, minSeverity, out); offered != nil {
-		return offered
+	live := liveRun(data, m, result, title, minSeverity, out.Format())
+	if !live.offered() {
+		return nil
 	}
-	return nil
+	return live.browser(data, run)
 }
 
-// newLiveRefresh is liveRefreshFor's refresh with the run it matches again.
-func newLiveRefresh(data *dataCmd, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) (*refresh.Browser, *liveRun) {
-	live := &liveRun{matching: m, result: result, title: title, severity: minSeverity, out: out}
+// liveRun is what r matches again of a run's result: its projection, on the
+// host the run fingerprinted, or this host where it fingerprinted none,
+// titled as the run's report is.
+func liveRun(data *dataCmd, m matching.Matching, result *ScanResult, title, minSeverity string, format delivery.Format) *allRun {
 	host := func() (*osfingerprint.OSInfo, error) {
-		if live.result.OSInfo != nil {
-			return live.result.OSInfo, nil
+		if result.OSInfo != nil {
+			return result.OSInfo, nil
 		}
 		return data.host()
 	}
-	if !m.Refreshed(result.Vulns, host) {
-		return nil, nil
-	}
-	offered := data.browser(run)
-	offered.Host, offered.Rematch = host, live.rematch
-	return offered, live
-}
-
-// rematch is the report of the run matched again against what data reads,
-// with the support of the release stated again when the run fingerprinted
-// the host, and the audit recounted from the catalog when the audit ran. The
-// run's result is copied, not changed; the copy is what a later r matches
-// again.
-func (l *liveRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
-	result := *l.result
-	result.Modules = slices.Clone(l.result.Modules)
-	if l.result.OSInfo != nil {
-		system := *l.result.OSInfo
-		system.Support = data.Support(ctx, &system)
-		result.OSInfo = &system
-	}
-	matchWith(ctx, l.matching, data, &result)
-	if l.result.SecurityAudit != nil {
-		recounted := *l.result.SecurityAudit
-		recounted.MarkExploited(data.Exploited(ctx, host))
-		result.SecurityAudit = &recounted
-	}
-	r := allReport{title: l.title, minSeverity: l.severity, result: &result}
-	payload, err := l.out.Payload(r)
-	if err != nil {
-		return tui.Report{}, err
-	}
-	l.result = &result
-	return r.Browse(string(payload)), nil
-}
-
-// savedRun is what the refresh of a saved report's browser matches again: the
-// report as its file holds it, the file's path, and the format its full
-// report is shown in. The file is never written.
-type savedRun struct {
-	matching matching.Matching
-	all      allResult
-	path     string
-	view     delivery.Format
-	now      func() time.Time
+	return &allRun{matching: m, all: toAllResult(result, minSeverity), host: host, title: func() string { return title }, format: format}
 }
 
 // savedMatchedTime is how the banner of a saved report matched again says
@@ -107,13 +67,71 @@ const savedMatchedTime = "2006-01-02 15:04 UTC"
 // matched against, which a report of owatch software alone, with no system
 // section, names too.
 func savedRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, path string, all allResult, view delivery.Format) tui.Refresher {
-	if !m.Refreshed(all.Vulns, data.host) {
+	saved := savedRun(data, m, path, all, view)
+	if !saved.offered() {
 		return nil
 	}
-	saved := &savedRun{matching: m, all: all, path: path, view: view, now: data.now}
-	offered := data.browser(run)
-	offered.Host, offered.Check, offered.Rematch = data.host, saved.check, saved.rematch
+	offered := saved.browser(data, run)
+	offered.Check = saved.check
 	return offered
+}
+
+// savedRun is what r matches again of the saved report all, read from path:
+// on this host, titled to say the screen was matched again and the file is
+// unchanged.
+func savedRun(data *dataCmd, m matching.Matching, path string, all allResult, view delivery.Format) *allRun {
+	title := func() string {
+		return fmt.Sprintf("owatch browse  %s, matched again %s; the file is unchanged",
+			filepath.Base(path), data.now().UTC().Format(savedMatchedTime))
+	}
+	return &allRun{matching: m, all: all, host: data.host, title: title, format: view}
+}
+
+// offered reports whether r's match was made against a dataset a refresh
+// fetches.
+func (r *allRun) offered() bool {
+	return r.matching.Refreshed(r.all.Vulns, r.host)
+}
+
+// browser is the refresh that matches r again, over the data commands'
+// state, of a report whose run read its datasets through run.
+func (r *allRun) browser(data *dataCmd, run *held.Run) *refresh.Browser {
+	offered := data.browser(run)
+	offered.Host, offered.Rematch = r.host, r.rematch
+	return offered
+}
+
+// rematch is the report matched again as security.Matched.Again states, with
+// the match's row saying what it found. The report is copied, not changed;
+// the copy is what a later r matches again.
+func (r *allRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
+	again := r.matched().Again(ctx, r.matching, data, host)
+	all := r.all
+	all.System, all.Security, all.Vulns = again.System, again.Audit, again.Vulns
+	all.Modules = withMatchRow(slices.Clone(r.all.Modules), all.Vulns)
+	report, err := allBrowserReport(r.title(), r.format, all)
+	if err != nil {
+		return tui.Report{}, err
+	}
+	r.all = all
+	return report, nil
+}
+
+// matched is what of r's report a match judges and what it is shown with:
+// its system section, the packages of an inventory its run read to the end,
+// its audit, and its match.
+func (r *allRun) matched() security.Matched {
+	m := security.Matched{System: r.all.System, Inventoried: r.inventoried(), Audit: r.all.Security, Vulns: r.all.Vulns}
+	if r.all.Software != nil {
+		m.Packages = r.all.Software.Packages
+	}
+	return m
+}
+
+// inventoried reports whether r's run read the inventory to its end, which
+// a run of no packages did though its report holds no software section.
+func (r *allRun) inventoried() bool {
+	return ranToEnd(r.all.Modules, selection.NameSoftware)
 }
 
 // check refuses a report this host cannot match again: one taken on a host
@@ -123,29 +141,29 @@ func savedRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, path str
 // against another dataset or release than this host's packages are, since
 // this host's store holds its own release's records, which importing
 // another's would replace.
-func (s *savedRun) check(host *osfingerprint.OSInfo) error {
-	if taken := s.architecture(); taken != "" && taken != host.Architecture {
+func (r *allRun) check(host *osfingerprint.OSInfo) error {
+	if taken := r.architecture(); taken != "" && taken != host.Architecture {
 		return refused("This report was taken on a host of %s and this host is of %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
 			taken, host.Architecture, taken)
 	}
-	of := matching.Collects{System: s.all.System != nil, Packages: s.all.Software != nil}
-	id, release, err := s.matching.Release(host, of, s.all.Vulns.ID)
-	if s.all.Vulns.ID == "" {
+	of := matching.Collects{System: r.all.System != nil, Packages: r.inventoried()}
+	id, release, err := r.matching.Release(host, of, r.all.Vulns.ID)
+	if r.all.Vulns.ID == "" {
 		if id != "" {
 			return refused("This report's own packages were matched against no dataset; this host's are matched against %s, so the report can be matched again only on a host no dataset covers: open it there with owatch browse", id)
 		}
 		return nil
 	}
-	version, verr := s.release(of)
+	version, verr := r.release(of)
 	if verr != nil {
 		return verr
 	}
-	saved := s.all.Vulns.ID + " " + version
+	saved := r.all.Vulns.ID + " " + version
 	if err != nil {
 		return refused("This report was matched against %s, and %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
 			saved, err, version)
 	}
-	if id != s.all.Vulns.ID || release != version {
+	if id != r.all.Vulns.ID || release != version {
 		return refused("This report was matched against %s; this host's packages are matched against %s %s, so the report can be matched again only on a host of %s: open it there with owatch browse",
 			saved, id, release, version)
 	}
@@ -161,12 +179,12 @@ func refused(format string, a ...any) error {
 // architecture is the architecture of the host the report was taken on, as
 // its system section names it or, where it has none, its audit's, and none
 // where neither does.
-func (s *savedRun) architecture() string {
+func (r *allRun) architecture() string {
 	switch {
-	case s.all.System != nil:
-		return s.all.System.Architecture
-	case s.all.Security != nil && s.all.Security.SystemInfo != nil:
-		return s.all.Security.SystemInfo.Architecture
+	case r.all.System != nil:
+		return r.all.System.Architecture
+	case r.all.Security != nil && r.all.Security.SystemInfo != nil:
+		return r.all.Security.SystemInfo.Architecture
 	}
 	return ""
 }
@@ -175,66 +193,16 @@ func (s *savedRun) architecture() string {
 // the match states, or, where the dataset was not read and the match states
 // none, the one the system the report names is matched against. A report
 // that names no system then says nothing of its release.
-func (s *savedRun) release(of matching.Collects) (string, error) {
-	if s.all.Vulns.Version != "" {
-		return s.all.Vulns.Version, nil
+func (r *allRun) release(of matching.Collects) (string, error) {
+	if r.all.Vulns.Version != "" {
+		return r.all.Vulns.Version, nil
 	}
-	system := s.system()
-	if system == nil {
-		return "", refused("This report's match names %s, which was not read, and the report names no system to tell its release by, so it cannot be matched again: run the command that wrote it again", s.all.Vulns.ID)
+	if r.all.System == nil {
+		return "", refused("This report's match names %s, which was not read, and the report names no system to tell its release by, so it cannot be matched again: run the command that wrote it again", r.all.Vulns.ID)
 	}
-	_, release, err := s.matching.Release(system, of, s.all.Vulns.ID)
+	_, release, err := r.matching.Release(r.all.System.Host(), of, r.all.Vulns.ID)
 	if err != nil {
-		return "", refused("This report's match names %s, which was not read, and the release of the system it names is not known: %s", s.all.Vulns.ID, err)
+		return "", refused("This report's match names %s, which was not read, and the release of the system it names is not known: %s", r.all.Vulns.ID, err)
 	}
 	return release, nil
-}
-
-// system is the system the report names, whose units a match of it again
-// judges, so the report is judged as it was taken and not as this host runs
-// now, or nil when it holds no system section, as a report of owatch
-// software alone does not, whose packages alone are then matched.
-func (s *savedRun) system() *osfingerprint.OSInfo {
-	if s.all.System == nil {
-		return nil
-	}
-	return s.all.System.Host()
-}
-
-// rematch is what the report holds, the system it names and its saved
-// inventory, each where it holds one, matched again against what data reads,
-// with the support of the system's release stated again and the audit
-// recounted from the catalog, the packages inside snaps that install what
-// its conditions rest on named again, and the audit associated with the
-// match when the report holds one, titled to say the screen was matched again
-// and the file is unchanged. The report as read is copied, not changed; the
-// copy is what a later r matches again.
-func (s *savedRun) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
-	all := s.all
-	what := matching.Judged{System: s.system()}
-	if s.all.Software != nil {
-		what.Packages, what.Inventoried = s.all.Software.Packages, true
-	}
-	if what.System != nil {
-		system := *s.all.System
-		system.Support = data.Support(ctx, what.System)
-		all.System = &system
-		what.System = system.Host()
-	}
-	all.Vulns = s.matching.Match(ctx, data, host, what)
-	all.Modules = withMatchRow(slices.Clone(s.all.Modules), all.Vulns)
-	if s.all.Security != nil {
-		recounted := s.all.Security.Recounted(data.Exploited(ctx, host))
-		all.Security = &recounted
-		s.matching.SnapFiles(ctx, data, host, what, recounted.SnapFiles(), all.Vulns)
-	}
-	all = all.associated()
-	title := fmt.Sprintf("owatch browse  %s, matched again %s; the file is unchanged",
-		filepath.Base(s.path), s.now().UTC().Format(savedMatchedTime))
-	report, err := allBrowserReport(title, s.view, all)
-	if err != nil {
-		return tui.Report{}, err
-	}
-	s.all = all
-	return report, nil
 }

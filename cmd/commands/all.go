@@ -258,6 +258,13 @@ func (v allResult) associated() allResult {
 	return v
 }
 
+// View is v itself, the projection a saved report holds, so a saved report
+// and one matched again render as a run's does.
+func (v allResult) View() any { return v }
+
+// WriteText renders v as the all report's text.
+func (v allResult) WriteText(w io.Writer) error { return writeAllText(w, v) }
+
 // resolveSkipModules resolves --skip-modules into the modules it names, and
 // refuses a name that is not a module's.
 func (c *allCmd) resolveSkipModules() error {
