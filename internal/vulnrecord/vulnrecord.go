@@ -4,9 +4,9 @@
 // matcher of installed packages: a record, the packages it affects, and the
 // ranges of their versions, in one form whatever the source. Each source
 // converts its own records to it, so the matcher, and the commands that give
-// it a source's records, name no source. It holds the types alone and
-// imports nothing of owatch, so a dataset can give records without importing
-// the matcher.
+// it a source's records, name no source. It holds the types and what is
+// read of them, and imports nothing of owatch, so every source and the
+// matcher can import it.
 package vulnrecord
 
 import (

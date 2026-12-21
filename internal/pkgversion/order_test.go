@@ -9,8 +9,8 @@ import (
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
 
-// Each manager whose versions owatch compares has its own order, and one
-// whose order is not known, as pacman's, has none.
+// Each manager whose versions owatch compares has its own order, and one no
+// dataset matching reads names, as pacman, has none.
 func TestForNamesEachManagersOrder(t *testing.T) {
 	for manager, want := range map[string]Compare{
 		softwarelist.ManagerDpkg:    Dpkg,
@@ -18,6 +18,10 @@ func TestForNamesEachManagersOrder(t *testing.T) {
 		softwarelist.ManagerAPK:     APK,
 		softwarelist.ManagerPkg:     Pkg,
 		softwarelist.ManagerWindows: Windows,
+
+		softwarelist.ManagerLinuxKernel: LinuxKernel,
+		softwarelist.ManagerWSL:         WSL,
+		softwarelist.ManagerMacOS:       MacOS,
 
 		softwarelist.ManagerApplication: Application,
 	} {
