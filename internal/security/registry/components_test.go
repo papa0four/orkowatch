@@ -93,6 +93,21 @@ func TestComponentsRefused(t *testing.T) {
 	}
 }
 
+// A component that lists a path or a vendor name twice is refused for that,
+// not as one that two components share.
+func TestComponentListsEachOnce(t *testing.T) {
+	for name, c := range map[string]Component{
+		"vendor name":          {Title: "A", VendorNames: []string{"N", "M", "N"}},
+		"source path":          {Title: "A", SourcePaths: []string{"x/", "y/f.c", "x/"}},
+		"exclusion":            {Title: "A", SourcePaths: []string{"x/"}, NotSourcePaths: []string{"x/y/", "x/y/"}},
+		"source path excluded": {Title: "A", SourcePaths: []string{"x/"}, NotSourcePaths: []string{"x/"}},
+	} {
+		if err := c.check(); err == nil || !strings.Contains(err.Error(), "listed twice") {
+			t.Errorf("a %s listed twice is refused with %v, want it said to be listed twice", name, err)
+		}
+	}
+}
+
 // A definition says what its control rests on or why nothing, and not both,
 // and names only bundled components; one that does neither does not load.
 func TestDefinitionRests(t *testing.T) {

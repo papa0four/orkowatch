@@ -107,14 +107,18 @@ func sharedPath(a, b Component) (string, bool) {
 
 // check reports why c cannot be used: it has no title, a source path that is
 // not a clean path within a source tree, a path excluded that is under none
-// of its own, or an empty vendor name.
+// of its own, an empty vendor name, or a path or vendor name listed twice.
 func (c Component) check() error {
 	if strings.TrimSpace(c.Title) == "" {
 		return fmt.Errorf("no title")
 	}
-	for _, p := range slices.Concat(c.SourcePaths, c.NotSourcePaths) {
+	listed := slices.Concat(c.SourcePaths, c.NotSourcePaths)
+	for i, p := range listed {
 		if p == "" || path.IsAbs(p) || path.Clean(p) != strings.TrimSuffix(p, "/") {
 			return fmt.Errorf("source path %q is not a clean path within a source tree", p)
+		}
+		if slices.Contains(listed[:i], p) {
+			return fmt.Errorf("source path %q is listed twice", p)
 		}
 	}
 	for _, p := range c.NotSourcePaths {
@@ -122,9 +126,12 @@ func (c Component) check() error {
 			return fmt.Errorf("excluded source path %q is under none of its source paths", p)
 		}
 	}
-	for _, name := range c.VendorNames {
+	for i, name := range c.VendorNames {
 		if strings.TrimSpace(name) == "" {
 			return fmt.Errorf("an empty vendor name")
+		}
+		if slices.Contains(c.VendorNames[:i], name) {
+			return fmt.Errorf("vendor name %q is listed twice", name)
 		}
 	}
 	return nil
