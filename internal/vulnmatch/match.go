@@ -449,8 +449,10 @@ const (
 )
 
 // needsOf is what a fix published for a's product needs, as a view states
-// it: nothing where the release's repositories carry it, and otherwise the
-// source's own words where it gives them.
+// it: nothing where the release's repositories carry it, the words of its
+// terms where they are not stated, upstream, or not released for the host's
+// edition, and for a subscription the source's own words where it gives
+// them.
 func needsOf(a vulnrecord.Affected) string {
 	switch a.Terms {
 	case vulnrecord.Carried:
@@ -578,13 +580,13 @@ func (m *Matcher) Result() View {
 	}
 	m.markNewer(&v, affected)
 	slices.SortFunc(v.Packages, func(a, b PackageMatches) int {
-		return cmp.Or(systemFirst(a.System, b.System), strings.Compare(a.Package, b.Package), strings.Compare(a.Installed, b.Installed))
+		return cmp.Or(systemFirst(a.System, b.System), strings.Compare(a.Package, b.Package), strings.Compare(a.Installed, b.Installed), strings.Compare(a.Order, b.Order))
 	})
 	slices.SortFunc(v.NotMatched, func(a, b NotMatched) int {
-		return cmp.Or(systemFirst(a.System, b.System), strings.Compare(a.Package, b.Package), strings.Compare(a.Installed, b.Installed), strings.Compare(a.ID, b.ID))
+		return cmp.Or(systemFirst(a.System, b.System), strings.Compare(a.Package, b.Package), strings.Compare(a.Installed, b.Installed), strings.Compare(a.ID, b.ID), strings.Compare(a.Reason, b.Reason))
 	})
 	slices.SortFunc(v.Systems, func(a, b System) int {
-		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Installed, b.Installed))
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Installed, b.Installed), strings.Compare(a.Order, b.Order))
 	})
 	v.count()
 	return v
@@ -642,11 +644,17 @@ var fixStatuses = []struct {
 	{vulnrecord.NotReleased, StatusFixNotReleased},
 }
 
-// claimStatus is the status of a vulnerability that only records making
-// each claim name: a fix named without a version outranks a tracking bug,
-// since it says a fix exists.
-var claimStatus = map[vulnrecord.Claim]string{
-	vulnrecord.Tracks: StatusTracked, vulnrecord.FixUnversioned: StatusUnversioned, vulnrecord.NoVersion: StatusNoVersion,
+// claimStatuses are the statuses of a vulnerability that only records making
+// a claim name, in the order decide prefers them: a fix named without a
+// version first, since it says a fix exists, then a package named at no
+// version, then a tracking bug, which says the least of the package.
+var claimStatuses = []struct {
+	claim  vulnrecord.Claim
+	status string
+}{
+	{vulnrecord.FixUnversioned, StatusUnversioned},
+	{vulnrecord.NoVersion, StatusNoVersion},
+	{vulnrecord.Tracks, StatusTracked},
 }
 
 // vulnerabilityOrder is the one order every view lists vulnerabilities in,
@@ -780,7 +788,7 @@ func (m *Matcher) newerKernel(u *unit, affected map[unitKey]*PackageMatches, not
 func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 	above := map[vulnrecord.Terms][]string{}
 	in, fixed := false, false
-	var claimed vulnrecord.Claim
+	claimed := map[vulnrecord.Claim]bool{}
 	for _, j := range p.judgments {
 		switch {
 		case j.verdict == cleared && p.combining == vulnrecord.FixClears:
@@ -788,7 +796,7 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 		case j.verdict == cleared:
 			fixed = true
 		case j.verdict == inside && j.claim != vulnrecord.Affects:
-			claimed = max(claimed, j.claim)
+			claimed[j.claim] = true
 		case j.verdict == inside:
 			in = true
 			above[j.terms] = append(above[j.terms], j.above...)
@@ -797,11 +805,15 @@ func (m *Matcher) decide(key pairKey, p *pair) (Vulnerability, bool, error) {
 	if !in {
 		// A record that does not say the version is affected says nothing
 		// of a version a fix another record gives has reached.
-		status, ok := claimStatus[claimed]
-		if !ok || fixed {
+		if fixed {
 			return Vulnerability{}, false, nil
 		}
-		return p.found(key.id, status), true, nil
+		for _, c := range claimStatuses {
+			if claimed[c.claim] {
+				return p.found(key.id, c.status), true, nil
+			}
+		}
+		return Vulnerability{}, false, nil
 	}
 	found := p.found(key.id, StatusUnfixed)
 	for _, f := range fixStatuses {

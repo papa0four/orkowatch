@@ -7,8 +7,11 @@
 // fixed it, and every manager has its own rules for that: epochs, release
 // suffixes, and marks that sort a version before or after the one it is
 // attached to. Each comparison here is written from its manager's own
-// specification or source and none by analogy with another, and each is
-// tested against the answers the manager's own tool gave.
+// specification or source and none by analogy with another. Each order a
+// tool gives is tested against that tool's recorded answers, a manager's
+// own, .NET's for Windows builds, and GNU sort's for the kernel's releases;
+// those of WSL, macOS, and applications against the versions their
+// publishers write.
 package pkgversion
 
 import (
@@ -30,7 +33,8 @@ type Compare func(a, b string) (int, error)
 // orders are the version orders of the package managers whose versions owatch
 // compares, of Windows builds, of the Linux kernel's own releases, of
 // Microsoft's releases of the Windows Subsystem for Linux, of Apple's
-// releases of macOS, and of applications.
+// releases of macOS, and of applications. A manager's order is listed once a
+// dataset matching reads names its packages.
 var orders = map[string]Compare{
 	softwarelist.ManagerDpkg:    Dpkg,
 	softwarelist.ManagerRPM:     RPM,
@@ -46,7 +50,7 @@ var orders = map[string]Compare{
 }
 
 // For is the version order of manager's packages, and false for a manager
-// whose order is not known.
+// none is listed for.
 func For(manager string) (Compare, bool) {
 	compare, ok := orders[manager]
 	return compare, ok
