@@ -101,3 +101,21 @@ func TestInstalledBy(t *testing.T) {
 		}
 	}
 }
+
+// A match is made where the host's own was, or where that of the packages
+// inside its snaps of some release was, and not where neither was.
+func TestMade(t *testing.T) {
+	notDone := dataset.Use{NotDone: "no dataset owatch knows covers this host"}
+	for name, c := range map[string]struct {
+		v    View
+		want bool
+	}{
+		"the host's own":           {View{}, true},
+		"the snaps' packages only": {View{Use: notDone, Carried: []CarriedMatch{{Release: "ubuntu 22.04"}}}, true},
+		"neither":                  {View{Use: notDone}, false},
+	} {
+		if got := c.v.Made(); got != c.want {
+			t.Errorf("%s: made %t, want %t", name, got, c.want)
+		}
+	}
+}

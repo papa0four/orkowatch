@@ -48,9 +48,9 @@ func newDataCmd() *cobra.Command {
 	return dataCommand(hostData())
 }
 
-// hostData is the data commands' state for this host, which the results
-// browser's refresh shares, so both refresh through one fetcher, one store,
-// and one check of elevation.
+// hostData is the data commands' state for this host, taken from the
+// results browser's refresh on it, so both refresh through one fetcher, one
+// store, and one check of elevation.
 func hostData() *dataCmd {
 	on := refresh.OnHost()
 	return &dataCmd{
@@ -70,12 +70,6 @@ func hostData() *dataCmd {
 // planner is what the data commands plan a refresh with.
 func (d *dataCmd) planner() refresh.Planner {
 	return refresh.Planner{Known: d.known, Now: d.now, Elevated: d.elevated, Fetcher: d.fetcher}
-}
-
-// browser is the results browser's refresh over the data commands' state,
-// for a report built by run, with nothing yet to match again.
-func (d *dataCmd) browser(run *held.Run) *refresh.Browser {
-	return &refresh.Browser{Planner: d.planner(), Open: d.open, NewRun: d.run, Run: run}
 }
 
 // progressWidth is how the data commands ask the width of the terminal their

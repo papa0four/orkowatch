@@ -89,7 +89,7 @@ func TestAuditNamesThePackageInsideASnap(t *testing.T) {
 	}
 
 	empty := matchingtest.HeldIn(store.At(filepath.Join(t.TempDir(), "empty")), lists)
-	again, err := report.rematch(context.Background(), empty, &host)
+	again, err := report.again().rematch(context.Background(), empty, &host)
 	if err != nil {
 		t.Fatal(err)
 	}

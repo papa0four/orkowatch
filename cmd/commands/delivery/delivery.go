@@ -197,12 +197,18 @@ func browseWith(open func(tui.Report) error, out io.Writer) func(tui.Report) err
 }
 
 // Payload is r encoded at the resolved format: what Deliver prints, writes,
-// or gives the results browser as the full report under t, and what a report
-// the browser replaces is rendered as, so the two cannot differ in format.
+// or gives the results browser as the full report under t.
 func (f *Flags) Payload(r Report) ([]byte, error) {
-	switch f.format {
+	return Render(r, f.format)
+}
+
+// Render is r in format: its projection encoded, or its text. A command's
+// report, a saved report owatch browse shows, and a report the browser's
+// refresh matched again are all rendered by it, so none differs in format.
+func Render(r Report, format Format) ([]byte, error) {
+	switch format {
 	case FormatJSON, FormatYAML:
-		return Encode(r.View(), f.format)
+		return Encode(r.View(), format)
 	case FormatText:
 		var buf bytes.Buffer
 		if err := r.WriteText(&buf); err != nil {
@@ -210,7 +216,7 @@ func (f *Flags) Payload(r Report) ([]byte, error) {
 		}
 		return buf.Bytes(), nil
 	}
-	return nil, fmt.Errorf("unsupported output format: %s", f.format)
+	return nil, fmt.Errorf("unsupported output format: %s", format)
 }
 
 // emit writes payload to the resolved destination: a file under --report-file

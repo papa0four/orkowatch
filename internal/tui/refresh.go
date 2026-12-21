@@ -16,7 +16,10 @@ import (
 type (
 	// Refresher fetches the datasets a report was matched against and
 	// matches it again, for the browser's r. The command that built the
-	// report supplies it; a report with none offers no r.
+	// report supplies it; a report with none offers no r. The browser calls
+	// Plan or Fetch only when no call of either is under way, and waits for
+	// one it canceled to return, so a Refresher may keep the plan for its
+	// Fetch.
 	Refresher interface {
 		// Plan is what a refresh would fetch, a line for each dataset. A
 		// Leave is a refresh that cannot be made here: the browser closes
@@ -41,8 +44,7 @@ type (
 	// the last line of progress, why the last one failed, which is shown in
 	// place of the results until the next key, a notice for the footer, such
 	// as that the last one was canceled, the cancel of the one under way, and
-	// its attempt, which a message of an attempt since canceled does not
-	// match.
+	// whether the browser quits once a canceled one has returned.
 	refreshState struct {
 		phase    refreshPhase
 		plan     []string
@@ -50,24 +52,22 @@ type (
 		failed   string
 		notice   string
 		cancel   context.CancelFunc
-		attempt  int
+		quitting bool
 	}
 
-	// The messages of a refresh, each of the attempt that sent it.
+	// The messages of a refresh. Only one refresh runs at a time, and the
+	// browser waits for its end, so each is of the one under way.
 	plannedMsg struct {
-		attempt int
-		plan    []string
-		err     error
+		plan []string
+		err  error
 	}
 	progressMsg struct {
-		attempt int
-		line    string
-		events  <-chan tea.Msg
+		line   string
+		events <-chan tea.Msg
 	}
 	fetchedMsg struct {
-		attempt int
-		report  Report
-		err     error
+		report Report
+		err    error
 	}
 )
 
@@ -76,6 +76,10 @@ const (
 	refreshSizing
 	refreshAsking
 	refreshFetching
+
+	// refreshStopping is a refresh canceled and not yet returned: the
+	// browser starts no other, and takes nothing it gives, until it has.
+	refreshStopping
 )
 
 // refreshQuestion is what the browser asks once the plan is shown.
@@ -88,19 +92,19 @@ func (l Leave) Error() string { return l.Text }
 // startRefresh plans a refresh in the background, so sizing the datasets over
 // the network does not hold the screen.
 func (b *browser) startRefresh() tea.Cmd {
-	ctx := b.beginAttempt(refreshSizing)
-	refresh, attempt := b.report.Refresh, b.refreshing.attempt
+	ctx := b.beginRefresh(refreshSizing)
+	refresh := b.report.Refresh
 	return func() tea.Msg {
 		plan, err := refresh.Plan(ctx)
-		return plannedMsg{attempt: attempt, plan: plan, err: err}
+		return plannedMsg{plan: plan, err: err}
 	}
 }
 
 // startFetch fetches what the plan named in the background, its progress
 // arriving as messages until the report matched again does.
 func (b *browser) startFetch() tea.Cmd {
-	ctx := b.beginAttempt(refreshFetching)
-	refresh, attempt := b.report.Refresh, b.refreshing.attempt
+	ctx := b.beginRefresh(refreshFetching)
+	refresh := b.report.Refresh
 	events := make(chan tea.Msg)
 	send := func(msg tea.Msg) {
 		select {
@@ -110,11 +114,11 @@ func (b *browser) startFetch() tea.Cmd {
 	}
 	go func() {
 		report, err := refresh.Fetch(ctx, func(line string) {
-			send(progressMsg{attempt: attempt, line: line, events: events})
+			send(progressMsg{line: line, events: events})
 		})
-		// A canceled attempt still says how it ended, so a listener left
-		// waiting on it is released.
-		events <- fetchedMsg{attempt: attempt, report: report, err: err}
+		// A canceled fetch still says how it ended, which the browser
+		// waits for.
+		events <- fetchedMsg{report: report, err: err}
 	}()
 	return listen(events)
 }
@@ -124,58 +128,76 @@ func listen(events <-chan tea.Msg) tea.Cmd {
 	return func() tea.Msg { return <-events }
 }
 
-// beginAttempt starts a new attempt in phase and returns the context it runs
-// under.
-func (b *browser) beginAttempt(phase refreshPhase) context.Context {
+// beginRefresh starts the step phase of a refresh and returns the context
+// it runs under.
+func (b *browser) beginRefresh(phase refreshPhase) context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
-	b.refreshing.attempt++
 	b.refreshing.phase, b.refreshing.cancel = phase, cancel
 	b.refreshing.progress, b.refreshing.failed, b.refreshing.notice = "", "", ""
 	return ctx
 }
 
-// endAttempt leaves the refresh idle, with why the last one failed, if it
-// did. The attempt is passed, so nothing it sends after, such as a report a
-// canceled fetch finished anyway, is taken.
-func (b *browser) endAttempt(failed string) {
+// endRefresh leaves the refresh idle, with why it failed, if it did. Nothing
+// of it is under way: it has returned, or it was never started.
+func (b *browser) endRefresh(failed string) {
 	if b.refreshing.cancel != nil {
 		b.refreshing.cancel()
 	}
-	b.refreshing.attempt++
 	b.refreshing.phase, b.refreshing.cancel, b.refreshing.plan = refreshIdle, nil, nil
 	b.refreshing.progress, b.refreshing.failed, b.refreshing.notice = "", failed, ""
+	b.refreshing.quitting = false
 }
 
-// onRefreshMsg takes a refresh's message, unless it is of an attempt since
-// canceled, reporting whether msg was one.
+// stopRefresh cancels the refresh under way, which the browser then waits
+// for, quitting once it has returned when quitting says to.
+func (b *browser) stopRefresh(quitting bool) {
+	b.refreshing.cancel()
+	b.refreshing.phase, b.refreshing.progress = refreshStopping, ""
+	b.refreshing.quitting = b.refreshing.quitting || quitting
+}
+
+// stopped is the browser once a canceled refresh has returned: quit, or idle
+// with the results shown before it, whatever the refresh gave.
+func (b browser) stopped() (tea.Model, tea.Cmd, bool) {
+	quitting := b.refreshing.quitting
+	b.endRefresh("")
+	if quitting {
+		return b, tea.Quit, true
+	}
+	b.refreshing.notice = "Refresh canceled; the results are those shown before it."
+	return b, nil, true
+}
+
+// onRefreshMsg takes a refresh's message, reporting whether msg was one. A
+// canceled refresh's end stops it, and its progress is not shown.
 func (b browser) onRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case plannedMsg:
-		if msg.attempt != b.refreshing.attempt {
-			return b, nil, true
+		if b.refreshing.phase == refreshStopping {
+			return b.stopped()
 		}
 		var leave Leave
 		switch {
 		case errors.As(msg.err, &leave):
-			b.endAttempt("")
+			b.endRefresh("")
 			b.leave = &leave
 			return b, tea.Quit, true
 		case msg.err != nil:
-			b.endAttempt(render.HostLines(msg.err.Error()))
+			b.endRefresh(render.HostLines(msg.err.Error()))
 		default:
 			b.refreshing.phase, b.refreshing.plan = refreshAsking, safeNames(msg.plan)
 		}
 		return b, nil, true
 
 	case progressMsg:
-		if msg.attempt == b.refreshing.attempt {
+		if b.refreshing.phase == refreshFetching {
 			b.refreshing.progress = render.HostText(msg.line)
 		}
 		return b, listen(msg.events), true
 
 	case fetchedMsg:
-		if msg.attempt != b.refreshing.attempt {
-			return b, nil, true
+		if b.refreshing.phase == refreshStopping {
+			return b.stopped()
 		}
 		// A report with a reference that leads nowhere replaces nothing, as
 		// one that could not be fetched does not.
@@ -184,7 +206,7 @@ func (b browser) onRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			err = msg.report.Check()
 		}
 		if err != nil {
-			b.endAttempt(render.HostLines(err.Error()))
+			b.endRefresh(render.HostLines(err.Error()))
 			return b, nil, true
 		}
 		return b.replacedBy(msg.report), nil, true
@@ -192,26 +214,27 @@ func (b browser) onRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	return b, nil, false
 }
 
-// onRefreshKey takes a key while a refresh is under way or asking, reporting
-// whether it did. While sizing or fetching, esc cancels and q quits; asked,
-// y fetches and anything else fetches nothing.
+// onRefreshKey takes a key while a refresh is under way, asking, or
+// stopping, reporting whether it did. While sizing or fetching, esc cancels
+// and q cancels to quit, each once the refresh has returned; while it
+// stops, q quits once it has, and no other key acts; asked, y fetches and
+// anything else fetches nothing.
 func (b browser) onRefreshKey(key string) (tea.Model, tea.Cmd, bool) {
+	quits := key == "q" || key == "ctrl+c"
 	switch b.refreshing.phase {
 	case refreshAsking:
 		if key == "y" {
 			return b, b.startFetch(), true
 		}
-		b.endAttempt("")
+		b.endRefresh("")
 		return b, nil, true
 	case refreshSizing, refreshFetching:
-		switch key {
-		case "esc":
-			b.endAttempt("")
-			b.refreshing.notice = "Refresh canceled; the results are those shown before it."
-		case "q", "ctrl+c":
-			b.endAttempt("")
-			return b, tea.Quit, true
+		if key == "esc" || quits {
+			b.stopRefresh(quits)
 		}
+		return b, nil, true
+	case refreshStopping:
+		b.refreshing.quitting = b.refreshing.quitting || quits
 		return b, nil, true
 	}
 	return b, nil, false
@@ -220,7 +243,7 @@ func (b browser) onRefreshKey(key string) (tea.Model, tea.Cmd, bool) {
 // replacedBy is the browser over report, the one matched again, on the tab
 // that was showing and at the window's size.
 func (b browser) replacedBy(report Report) browser {
-	b.endAttempt("")
+	b.endRefresh("")
 	next := newBrowser(report)
 	next.width, next.height = b.width, b.height
 	next.layout()
@@ -249,7 +272,7 @@ func (b browser) refreshBody(body string) (string, bool) {
 			lines[i] = truncate(line, max(b.width, 1))
 		}
 		return fitPane(styleText.Render(strings.Join(lines, "\n")), b.width, b.bodyHeight()), true
-	case refreshSizing, refreshFetching:
+	case refreshSizing, refreshFetching, refreshStopping:
 		return styleMuted.Faint(true).Render(ansi.Strip(body)), true
 	}
 	if b.refreshing.failed != "" {
@@ -268,6 +291,10 @@ func (b browser) refreshFooter() (string, bool) {
 	switch {
 	case b.refreshing.phase == refreshSizing:
 		return truncate(styleText.Render("Sizing the datasets; esc cancels"), max(b.width, 1)), true
+	case b.refreshing.phase == refreshStopping && b.refreshing.quitting:
+		return truncate(styleText.Render("Canceling the refresh to quit"), max(b.width, 1)), true
+	case b.refreshing.phase == refreshStopping:
+		return truncate(styleText.Render("Canceling the refresh"), max(b.width, 1)), true
 	case b.refreshing.phase == refreshFetching:
 		line := b.refreshing.progress
 		if line == "" {

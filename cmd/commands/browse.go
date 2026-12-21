@@ -19,6 +19,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/render"
@@ -68,17 +69,20 @@ newest owatch report in the current directory is opened. The full report under
 t is shown as text unless --output names another format; every other part of the
 browser is plain text.
 
-On a saved report of owatch osinfo, owatch software, or owatch all that was
-matched against this host's own dataset and release, r refreshes the datasets
-and matches again what it holds, the system it names and its saved packages,
-recounting the audit's counts of known-exploited vulnerabilities, and the
-banner says so; the file is never written. The system judged is the one the
-report names, its kernels and Windows build as they were when it was saved, not
-those this host runs now; a report with no system section, as one of owatch
-software, has its packages alone matched. A report
-matched against another release can be matched again only on a host of that
-release. A saved report of owatch audit holds no inventory to match again, so
-r is not offered on it; a saved report of owatch all holds one.
+On a saved report of owatch osinfo, owatch software, or owatch all whose system
+or packages were matched against a dataset, or whose packages inside snaps
+were, r refreshes every dataset that applies to this host and matches again
+what it holds, the system it names and its saved packages, recounting the
+audit's counts of known-exploited vulnerabilities, and the banner says so; the
+file is never written. The system judged is the one the report names, its
+kernels and Windows build as they were when it was saved, not those this host
+runs now; a report with no system section, as one of owatch software, has its
+packages alone matched. A report can be matched again only on a host of its
+release and architecture; one whose dataset was not read is judged by the
+release of the system it names, and one whose own packages no dataset covered
+only on a host no dataset covers. A saved report of owatch audit holds no
+inventory to match again, so r is not offered on it; a saved report of owatch
+all holds one.
 
 %s`, delivery.LosslessNames(), tui.FoldHelp),
 		Example: `  # Open the newest report in the current directory
@@ -135,7 +139,7 @@ func (c *browseCmd) runE(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if saved.isAll() {
-		report.Refresh = savedRefreshFor(hostData(), matching.ForHost(), held.ForHost(), path, saved.all, view)
+		report.Refresh = savedRefreshFor(refresh.OnHost(), matching.ForHost(), held.ForHost(), path, saved.all, view)
 	}
 	return delivery.Browse(report)
 }
@@ -289,11 +293,11 @@ func (saved savedReport) isAll() bool {
 // titled title, with its full report in the format view names: as the file
 // was read, and as it is matched again.
 func allBrowserReport(title string, view delivery.Format, all allResult) (tui.Report, error) {
-	text, err := fullReport(all, view, func(w io.Writer) error { return writeAllText(w, all) })
+	text, err := delivery.Render(all, view)
 	if err != nil {
 		return tui.Report{}, err
 	}
-	return security.BrowserReport(allSource(title, all, text)), nil
+	return security.BrowserReport(allSource(title, all, string(text))), nil
 }
 
 // savedBrowserReport is what the browser shows of saved, read from path.
@@ -307,29 +311,14 @@ func savedBrowserReport(path string, view delivery.Format, saved savedReport) (t
 		}
 		return report, nil
 	case len(saved.all.Modules) == 0 && len(saved.audit.Results) > 0 && readable(&saved.audit):
-		text, err := fullReport(saved.audit, view, func(w io.Writer) error { return security.WriteAuditText(w, saved.audit) })
+		report, err := security.AuditBrowserReport(title, view, saved.audit)
 		if err != nil {
 			return tui.Report{}, fmt.Errorf("render %s: %w", path, err)
 		}
-		return security.BrowserReport(security.AuditSource(title, saved.audit, text)), nil
+		return report, nil
 	default:
 		return tui.Report{}, fmt.Errorf("%s is not an owatch audit or all report this version can read", path)
 	}
-}
-
-// fullReport renders a report as the full-report view shows it: as text
-// through write, or as the structured encoding of its projection, the same
-// encoding a command delivers.
-func fullReport(projection any, view delivery.Format, write func(io.Writer) error) (string, error) {
-	if view == delivery.FormatText {
-		var text strings.Builder
-		if err := write(&text); err != nil {
-			return "", err
-		}
-		return text.String(), nil
-	}
-	data, err := delivery.Encode(projection, view)
-	return string(data), err
 }
 
 // readable reports whether every check and condition in view states its

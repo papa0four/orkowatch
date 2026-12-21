@@ -13,8 +13,10 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/tui"
 )
 
 // standaloneModule describes an inventory module as a command of its own:
@@ -52,7 +54,8 @@ func atTerminal() bool {
 // newModuleCmd builds the command that runs module alone and delivers its
 // report as all would deliver a report of that one module. name is how the
 // command is invoked after owatch, which titles the report and prefixes an
-// error, data gives the run the module reads datasets through, and
+// error, data gives the run the module reads datasets through, and the run
+// a refresh of its report reads them through again, and
 // interactive reports whether a person is there to answer the question asked
 // before a module that reads datasets runs without them. owatch data status
 // is built here with a module all does not run.
@@ -82,7 +85,11 @@ func newModuleCmd(m standaloneModule, module inventory, name string, data func()
 			result.Operator = run.Operator()
 			result.Duration = time.Since(started)
 			title := "owatch " + name
-			offered := liveRefreshFor(hostData(), matching.ForHost(), run, result, title, "", out)
+			offered := func() tui.Refresher {
+				on := refresh.OnHost()
+				on.NewRun = data
+				return liveRefreshFor(on, matching.ForHost(), run, result, title, "", out)
+			}
 			return out.Deliver(allReport{title: title, result: result, refresh: offered}, module.mask)
 		},
 	}
