@@ -318,8 +318,8 @@ func address(raw string) string {
 }
 
 // merge keeps in k another row of its vulnerability, other: each fix k does
-// not hold, stating other's severity where it is not k's, and the later
-// time either was modified. Two rows that give the vulnerability two
+// not hold, stating other's severity where it is not k's, a severity only
+// one gives as the vulnerability's, and the later time either was modified. Two rows that give the vulnerability two
 // publish times, impacts, or vectors are refused, since one is kept and
 // nothing says which.
 func (k *wslKept) merge(other wslKept) error {
@@ -345,10 +345,9 @@ func (k *wslKept) merge(other wslKept) error {
 	if theirs.After(mine) {
 		k.Modified = other.Modified
 	}
+	own := mergeSeverity(&k.Severity, other.Severity)
 	for _, f := range other.Fixes {
-		if other.Severity != k.Severity {
-			f.Severity = other.Severity
-		}
+		f.Severity = cmp.Or(own, f.Severity)
 		if !slices.Contains(k.Fixes, f) {
 			k.Fixes = append(k.Fixes, f)
 		}

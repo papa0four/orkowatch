@@ -1265,3 +1265,14 @@ func TestGuideVectorIsOfItsVersion(t *testing.T) {
 		}
 	}
 }
+
+// A kept vulnerability with more than one fault is refused for the same one
+// on every run: its severity, then its impact, then its vector.
+func TestAKeptVulnerabilityOfTwoFaultsIsRefusedForTheFirst(t *testing.T) {
+	for range 100 {
+		k := kept{ID: "CVE-2026-0001", Published: "2026-11-27T00:00:00Z", Modified: "2026-11-27T00:00:00Z", Severity: "a\tb", Impact: "c\td", Vector: "e\tf"}
+		if _, _, err := k.valid(); err == nil || !strings.Contains(err.Error(), "its severity") {
+			t.Fatalf("gave %v, want it refused for its severity", err)
+		}
+	}
+}

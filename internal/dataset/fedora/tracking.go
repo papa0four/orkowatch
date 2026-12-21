@@ -475,8 +475,8 @@ func (b tracked) record(release string, each func(vulnrecord.Record) error) (tim
 	if err := dataset.CheckOwnPage("its description", b.Description); err != nil {
 		return time.Time{}, fmt.Errorf("bug %d: %w", b.ID, err)
 	}
-	for what, text := range map[string]string{"component": b.Component, "status": b.Status} {
-		if err := dataset.CheckText(what, text); err != nil {
+	for _, of := range []struct{ what, text string }{{"component", b.Component}, {"status", b.Status}} {
+		if err := dataset.CheckText(of.what, of.text); err != nil {
 			return time.Time{}, fmt.Errorf("bug %d: %w", b.ID, err)
 		}
 	}

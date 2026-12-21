@@ -711,11 +711,11 @@ func (k kept) valid() (published, modified time.Time, err error) {
 	if modified, err = time.Parse(time.RFC3339, k.Modified); err != nil {
 		return time.Time{}, time.Time{}, fmt.Errorf("its modified time %q is not a time", dataset.Printable(k.Modified))
 	}
-	for what, text := range map[string]string{"severity": k.Severity, "impact": k.Impact, "vector": k.Vector} {
-		if text == "" {
+	for _, of := range []struct{ what, text string }{{"severity", k.Severity}, {"impact", k.Impact}, {"vector", k.Vector}} {
+		if of.text == "" {
 			continue
 		}
-		if err := dataset.CheckText("its "+what, text); err != nil {
+		if err := dataset.CheckText("its "+of.what, of.text); err != nil {
 			return time.Time{}, time.Time{}, err
 		}
 	}

@@ -87,8 +87,12 @@ func (Applications) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry
 }
 
 // Records reads what was kept as Check does and gives each CVE as the
-// records of host's system it is, in the order it is kept.
+// records of host's system it is, in the order it is kept. Given no
+// function it is Check, which makes no record.
 func (d Applications) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
+	if each == nil {
+		return d.Check(data, host)
+	}
 	return d.read(data, host, func(k kept) error {
 		for _, r := range k.records(host.OS) {
 			if err := each(r); err != nil {

@@ -116,8 +116,14 @@ func (m Manifest) Validate(d Dataset, now time.Time) error {
 	if err := validSource(m.Source); err != nil {
 		return err
 	}
-	for name, text := range map[string]string{"standing": m.Standing, "license": m.License, "attribution": m.Attribution} {
-		if err := validText(name, text); err != nil {
+	return validTerms(m.Standing, m.License, m.Attribution)
+}
+
+// validTerms refuses a standing, a license, or an attribution that validText
+// refuses, judged in that order so the same fault is named on every run.
+func validTerms(standing, license, attribution string) error {
+	for _, of := range []struct{ name, text string }{{"standing", standing}, {"license", license}, {"attribution", attribution}} {
+		if err := validText(of.name, of.text); err != nil {
 			return err
 		}
 	}
