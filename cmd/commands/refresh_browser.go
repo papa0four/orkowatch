@@ -23,7 +23,8 @@ import (
 // allRun is what the browser's r matches again of a report of owatch all,
 // or of a command that runs one of its modules: the report's projection, as
 // a live run projects it and a saved report holds it, the host it is matched
-// on, how it is titled, and the format its full report is shown in. A saved
+// on, how it is titled, the format its full report is shown in, and the
+// refresh it is matched again through, with nothing yet to match. A saved
 // report's file is never written.
 type allRun struct {
 	matching matching.Matching
@@ -31,30 +32,31 @@ type allRun struct {
 	host     func() (*osfingerprint.OSInfo, error)
 	title    func() string
 	format   delivery.Format
+	on       refresh.Browser
 }
 
-// liveRefreshFor is the refresh the browser of result offers, or nil when
-// its match was made against no dataset a refresh fetches. run is the run's
-// own data, which says what an elevated run is to do instead.
-func liveRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
-	live := liveRun(data, m, result, title, minSeverity, out.Format())
+// liveRefreshFor is the refresh the browser of result offers, through on,
+// or nil when its match was made against no dataset a refresh fetches. run
+// is the run's own data, which says what an elevated run is to do instead.
+func liveRefreshFor(on refresh.Browser, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
+	live := liveRun(on, m, result, title, minSeverity, out.Format())
 	if !live.offered() {
 		return nil
 	}
-	return live.browser(data, run)
+	return live.browser(run)
 }
 
 // liveRun is what r matches again of a run's result: its projection, on the
-// host the run fingerprinted, or this host where it fingerprinted none,
-// titled as the run's report is.
-func liveRun(data *dataCmd, m matching.Matching, result *ScanResult, title, minSeverity string, format delivery.Format) *allRun {
+// host the run fingerprinted, or this host as m identifies it where the run
+// fingerprinted none, titled as the run's report is.
+func liveRun(on refresh.Browser, m matching.Matching, result *ScanResult, title, minSeverity string, format delivery.Format) *allRun {
 	host := func() (*osfingerprint.OSInfo, error) {
 		if result.OSInfo != nil {
 			return result.OSInfo, nil
 		}
-		return data.host()
+		return m.Host()
 	}
-	return &allRun{matching: m, all: toAllResult(result, minSeverity), host: host, title: func() string { return title }, format: format}
+	return &allRun{matching: m, all: toAllResult(result, minSeverity), host: host, title: func() string { return title }, format: format, on: on}
 }
 
 // savedMatchedTime is how the banner of a saved report matched again says
@@ -62,29 +64,29 @@ func liveRun(data *dataCmd, m matching.Matching, result *ScanResult, title, minS
 const savedMatchedTime = "2006-01-02 15:04 UTC"
 
 // savedRefreshFor is the refresh the browser of the saved report all offers,
-// or nil when its match was made against no dataset a refresh fetches. Which
-// host the report came from is judged by the dataset and release it was
-// matched against, which a report of owatch software alone, with no system
-// section, names too.
-func savedRefreshFor(data *dataCmd, m matching.Matching, run *held.Run, path string, all allResult, view delivery.Format) tui.Refresher {
-	saved := savedRun(data, m, path, all, view)
+// through on, or nil when its match was made against no dataset a refresh
+// fetches. Which host the report came from is judged by the dataset and
+// release it was matched against, which a report of owatch software alone,
+// with no system section, names too.
+func savedRefreshFor(on refresh.Browser, m matching.Matching, run *held.Run, path string, all allResult, view delivery.Format) tui.Refresher {
+	saved := savedRun(on, m, path, all, view)
 	if !saved.offered() {
 		return nil
 	}
-	offered := saved.browser(data, run)
+	offered := saved.browser(run)
 	offered.Check = saved.check
 	return offered
 }
 
 // savedRun is what r matches again of the saved report all, read from path:
-// on this host, titled to say the screen was matched again and the file is
-// unchanged.
-func savedRun(data *dataCmd, m matching.Matching, path string, all allResult, view delivery.Format) *allRun {
+// on this host as m identifies it, titled to say the screen was matched again
+// and the file is unchanged.
+func savedRun(on refresh.Browser, m matching.Matching, path string, all allResult, view delivery.Format) *allRun {
 	title := func() string {
 		return fmt.Sprintf("owatch browse  %s, matched again %s; the file is unchanged",
-			filepath.Base(path), data.now().UTC().Format(savedMatchedTime))
+			filepath.Base(path), on.Planner.Now().UTC().Format(savedMatchedTime))
 	}
-	return &allRun{matching: m, all: all, host: data.host, title: title, format: view}
+	return &allRun{matching: m, all: all, host: m.Host, title: title, format: view, on: on}
 }
 
 // offered reports whether r's match was made against a dataset a refresh
@@ -93,12 +95,12 @@ func (r *allRun) offered() bool {
 	return r.matching.Refreshed(r.all.Vulns, r.host)
 }
 
-// browser is the refresh that matches r again, over the data commands'
-// state, of a report whose run read its datasets through run.
-func (r *allRun) browser(data *dataCmd, run *held.Run) *refresh.Browser {
-	offered := data.browser(run)
-	offered.Host, offered.Rematch = r.host, r.rematch
-	return offered
+// browser is the refresh that matches r again, of a report whose run read
+// its datasets through run.
+func (r *allRun) browser(run *held.Run) *refresh.Browser {
+	offered := r.on
+	offered.Run, offered.Host, offered.Rematch = run, r.host, r.rematch
+	return &offered
 }
 
 // rematch is the report matched again as security.Matched.Again states, with

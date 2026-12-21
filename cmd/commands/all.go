@@ -112,13 +112,14 @@ type (
 	// allReport adapts a finished ScanResult to delivery.Report. The all,
 	// osinfo and software commands share it: they differ in the title the
 	// browser shows and in the severity floor that governs the audit's
-	// projection, which only all has. refresh is what the browser's r does,
-	// nil for a report that offers none.
+	// projection, which only all has. refresh gives what the browser's r
+	// does, nil for a report that offers none; it is asked only when the
+	// browser opens, since a report printed or written has no r.
 	allReport struct {
 		title       string
 		minSeverity string
 		result      *ScanResult
-		refresh     tui.Refresher
+		refresh     func() tui.Refresher
 	}
 )
 
@@ -347,7 +348,9 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 	// the results browser open for as long as the operator reads, and that
 	// time is not the scan's.
 	result.Duration = time.Since(startTime)
-	offered := liveRefreshFor(hostData(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
+	offered := func() tui.Refresher {
+		return liveRefreshFor(refresh.OnHost(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
+	}
 	if err := c.out.Deliver(allReport{title: "owatch all", minSeverity: c.audit.MinSeverity(), result: result, refresh: offered}, mask); err != nil {
 		return err
 	}
@@ -711,7 +714,9 @@ func (r allReport) View() any {
 // projection View returns, so a saved report opens to the same tabs.
 func (r allReport) Browse(text string) tui.Report {
 	report := security.BrowserReport(allSource(r.title, toAllResult(r.result, r.minSeverity), text))
-	report.Refresh = r.refresh
+	if r.refresh != nil {
+		report.Refresh = r.refresh()
+	}
 	return report
 }
 

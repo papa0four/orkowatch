@@ -89,14 +89,15 @@ type (
 	// auditReport adapts a finished audit result to delivery.Report. It pairs the
 	// result with the command whose min-severity governs its projection, with
 	// what the run installed from the operator's store, with the match of
-	// the host its conditions are associated with, and with the refresh its
-	// browser offers, nil when it offers none.
+	// the host its conditions are associated with, and with the run's data,
+	// which the refresh its browser offers is built from when the browser
+	// opens, since a report printed or written has no r.
 	auditReport struct {
 		c        *auditCmd
 		result   *audit.Result
 		operator *dataset.Operator
 		matched  hostMatch
-		refresh  tui.Refresher
+		data     *held.Run
 	}
 
 	// hostMatch is the match of the host an audit command's run made: the
@@ -622,22 +623,20 @@ func (c *auditCmd) outputResults(result *audit.Result, data *held.Run, matched h
 // report is the report of a run that read its datasets through data and
 // matched the host as matched, with the refresh its browser offers.
 func (c *auditCmd) report(result *audit.Result, data *held.Run, matched hostMatch) auditReport {
-	r := auditReport{c: c, result: result, operator: data.Operator(), matched: matched}
-	r.refresh = r.refreshFor(data)
-	return r
+	return auditReport{c: c, result: result, operator: data.Operator(), matched: matched, data: data}
 }
 
 // refreshFor is the refresh the browser of the report offers, for the host
 // the audit is of, or nil when the audit could not identify the host, or its
-// run's match was made against no dataset a refresh fetches. data is the
-// run's own, which says what an elevated run is to do instead.
-func (r auditReport) refreshFor(data *held.Run) tui.Refresher {
+// run's match was made against no dataset a refresh fetches. The run's own
+// data says what an elevated run is to do instead.
+func (r auditReport) refreshFor() tui.Refresher {
 	host := func() (*osfingerprint.OSInfo, error) { return r.result.HostInfo, nil }
 	if r.result.HostInfo == nil || !r.c.matching.Refreshed(r.matched.view, host) {
 		return nil
 	}
 	offered := r.c.refresh()
-	offered.Run, offered.Rematch, offered.Host = data, r.again().rematch, host
+	offered.Run, offered.Rematch, offered.Host = r.data, r.again().rematch, host
 	return &offered
 }
 
@@ -672,7 +671,7 @@ func (r auditReport) View() any { return r.view() }
 // projection View returns.
 func (r auditReport) Browse(text string) tui.Report {
 	report := BrowserReport(AuditSource(auditTitle, r.view(), text))
-	report.Refresh = r.refresh
+	report.Refresh = r.refreshFor()
 	return report
 }
 
