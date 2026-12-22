@@ -114,7 +114,7 @@ func (c *browseCmd) runE(_ *cobra.Command, args []string) error {
 	if !ok {
 		return fmt.Errorf("invalid output format: %s (valid: %s)", c.outputFormat, delivery.FormatNames())
 	}
-	if !render.StdoutIsTerminal() || !render.StdinIsTerminal() {
+	if !render.AtTerminal() {
 		return errors.New("browse needs an interactive terminal")
 	}
 

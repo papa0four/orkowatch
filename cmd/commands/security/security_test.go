@@ -79,7 +79,7 @@ func TestAuditCommandReportsWhatItsRunInstalled(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		runErr = c.runAuditWithTimeout(cmd, mask, data)
+		runErr = c.runAuditWithTimeout(cmd, mask, data, false)
 		return nil
 	}
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
@@ -400,7 +400,7 @@ func TestAuditCommandMatchesTheHost(t *testing.T) {
 	if !slices.Contains(ids, "kev") || !slices.Contains(ids, "records") {
 		t.Errorf("the command asks about %q, want the catalog and the records among them", ids)
 	}
-	if tasks := c.progressOptions(selection.CheckSSH).Tasks; len(tasks) < 2 || tasks[0].ID != matching.Name || tasks[0].Label != matching.Label {
+	if tasks := c.progressOptions(selection.CheckSSH, false).Tasks; len(tasks) < 2 || tasks[0].ID != matching.Name || tasks[0].Label != matching.Label {
 		t.Errorf("the progress shows %+v", tasks)
 	}
 

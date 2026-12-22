@@ -307,12 +307,12 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 		return errors.New("all modules have been skipped, at least one module must be run")
 	}
 
-	interactive := render.StdoutIsTerminal()
+	interactive := render.AtTerminal()
 	data := held.ForHost()
-	if err := data.Ask(cmd.Context(), c.reads(), atTerminal(), os.Stdin, os.Stderr); err != nil {
+	if err := data.Ask(cmd.Context(), c.reads(), interactive, os.Stdin, os.Stderr); err != nil {
 		return err
 	}
-	switch err := c.audit.ConfirmFullScan(c.auditMask(mask), "", atTerminal(), os.Stdin, os.Stderr); {
+	switch err := c.audit.ConfirmFullScan(c.auditMask(mask), "", interactive, os.Stdin, os.Stderr); {
 	case errors.Is(err, security.ErrScanDeclined):
 		fmt.Fprintln(os.Stderr, "Scan canceled.")
 		return nil

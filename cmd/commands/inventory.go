@@ -42,13 +42,7 @@ func newInventoryCmd(m standaloneModule) *cobra.Command {
 	if at < 0 {
 		panic("cmd: no inventory module is named " + m.use)
 	}
-	return newModuleCmd(m, modules[at], m.use, held.ForHost, atTerminal)
-}
-
-// atTerminal reports whether a person is at the terminal to answer a
-// question: the command's input and output are both a terminal.
-func atTerminal() bool {
-	return render.StdinIsTerminal() && render.StdoutIsTerminal()
+	return newModuleCmd(m, modules[at], m.use, held.ForHost, render.AtTerminal)
 }
 
 // newModuleCmd builds the command that runs module alone and delivers its

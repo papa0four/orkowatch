@@ -75,7 +75,8 @@ type (
 	}
 
 	// Options configures a run. Interactive selects the live display, which
-	// needs a terminal on standard output. Without it, Lines receives one
+	// needs a person at a terminal, on standard input and output, as
+	// render.AtTerminal says. Without it, Lines receives one
 	// plain line per task as it starts, or nothing when Lines is nil.
 	// Verbose adds the live findings feed to the display.
 	Options struct {

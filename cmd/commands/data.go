@@ -59,7 +59,7 @@ func hostData() *dataCmd {
 		run:         on.NewRun,
 		host:        osfingerprint.GetOSFingerprint,
 		now:         on.Planner.Now,
-		interactive: atTerminal,
+		interactive: render.AtTerminal,
 		in:          os.Stdin,
 		elevated:    on.Planner.Elevated,
 		fetcher:     on.Planner.Fetcher,
