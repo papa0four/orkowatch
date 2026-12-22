@@ -11,8 +11,9 @@ import (
 
 // How a run ended is read when its work returns. Work that returns inside
 // its deadline finished, however long afterward the deadline passes while
-// its results are being read; work the deadline cut short timed out; and a
-// context canceled for another reason is not a timeout.
+// its results are being read; work the deadline cut short timed out; and work
+// stopped by a cancel, whatever canceled it, was interrupted, unless it had
+// returned by then.
 func TestRunReadsTheEndingWhenTheWorkReturns(t *testing.T) {
 	const deadline = 50 * time.Millisecond
 	quick := func(context.Context, Reporter) error { return nil }
@@ -37,8 +38,18 @@ func TestRunReadsTheEndingWhenTheWorkReturns(t *testing.T) {
 
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
-	if ending, err := Run(ctx, Options{}, untilCanceled); err != nil || ending != Finished {
-		t.Errorf("work whose context was canceled with no deadline: %v, %v", ending, err)
+	if ending, err := Run(ctx, Options{}, untilCanceled); err != nil || ending != Interrupted {
+		t.Errorf("work stopped by a cancel: %v, %v", ending, err)
+	}
+
+	ctx, cancel = context.WithTimeout(context.Background(), deadline)
+	cancel()
+	late := func(context.Context, Reporter) error {
+		time.Sleep(2 * deadline)
+		return nil
+	}
+	if ending, err := Run(ctx, Options{}, late); err != nil || ending != Interrupted {
+		t.Errorf("work stopped before the deadline passed: %v, %v", ending, err)
 	}
 
 	failed := errors.New("the work failed")

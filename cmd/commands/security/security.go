@@ -421,9 +421,6 @@ func (c *auditCmd) runE(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	if c.verbose && !c.out.ToFile() {
-		fmt.Printf("[*] Running security audit for OS: %s\n", runtime.GOOS)
-	}
 	c.logVerboseConfig(mask)
 
 	return c.runAuditWithTimeout(cmd, mask, data, interactive)
@@ -441,18 +438,21 @@ func (c *auditCmd) validateScanRoot() error {
 	return nil
 }
 
+// logVerboseConfig writes what a verbose run is about to do to standard error,
+// so standard output holds the report alone.
 func (c *auditCmd) logVerboseConfig(mask selection.CheckMask) {
 	if !c.verbose || c.out.ToFile() {
 		return
 	}
-	fmt.Printf("[*] Running checks: %s\n", strings.Join(selection.EnabledChecks(mask), ", "))
-	fmt.Printf("[*] Output format: %s\n", c.out.Format())
+	fmt.Fprintf(os.Stderr, "[*] Running security audit for OS: %s\n", runtime.GOOS)
+	fmt.Fprintf(os.Stderr, "[*] Running checks: %s\n", strings.Join(selection.EnabledChecks(mask), ", "))
+	fmt.Fprintf(os.Stderr, "[*] Output format: %s\n", c.out.Format())
 	if skipped := c.audit.SkipChecks(); len(skipped) > 0 {
-		fmt.Printf("[*] Skipped checks: %s\n", strings.Join(skipped, ", "))
+		fmt.Fprintf(os.Stderr, "[*] Skipped checks: %s\n", strings.Join(skipped, ", "))
 	}
-	fmt.Printf("[*] Minimum severity: %s\n", c.audit.minSeverity)
-	fmt.Printf("[*] Timeout: %s\n", c.timeout)
-	fmt.Println()
+	fmt.Fprintf(os.Stderr, "[*] Minimum severity: %s\n", c.audit.minSeverity)
+	fmt.Fprintf(os.Stderr, "[*] Timeout: %s\n", c.timeout)
+	fmt.Fprintln(os.Stderr)
 }
 
 // runAuditWithTimeout executes the audit under a deadline, showing its
@@ -596,10 +596,9 @@ const auditTitle = "owatch audit"
 // progressOptions describes this run to the progress display. The live
 // display is used when a person is at the terminal, interactive as
 // render.AtTerminal says, the run's one answer to whether its questions are
-// asked. Otherwise verbose runs
-// keep the plain progress lines they have always printed, and those are
-// withheld when the report is going to a file so they cannot interleave with
-// the one line that confirms where it was saved.
+// asked. Otherwise a verbose run writes a plain line for each task to standard
+// error, which leaves standard output to the report, and withholds them when
+// the report is going to a file, where one line confirms where it was saved.
 func (c *auditCmd) progressOptions(mask selection.CheckMask, interactive bool) tui.Options {
 	opts := tui.Options{
 		Title:       auditTitle,
@@ -608,7 +607,7 @@ func (c *auditCmd) progressOptions(mask selection.CheckMask, interactive bool) t
 		Verbose:     c.verbose,
 	}
 	if c.verbose && !c.out.ToFile() {
-		opts.Lines = os.Stdout
+		opts.Lines = os.Stderr
 	}
 	return opts
 }
