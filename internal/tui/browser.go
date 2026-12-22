@@ -258,10 +258,12 @@ func (b browser) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return b, nil
 }
 
-// onKey routes a key press: to the search box while it is open, to the full
-// report while it is shown, and otherwise to the focused pane. Esc on the list
-// or the left pane clears a kept search, on whichever tab shows it; the detail
-// pane keeps esc for going back to the list.
+// onKey routes a key press, in this order: to a refresh under way, to the
+// screen of one that failed, which it only leaves, to the search box while it
+// is open, to quit, to the full report while it is shown, to the keys that act
+// from any pane, and otherwise to the focused pane. Esc on the list or the left
+// pane clears a kept search, on whichever tab shows it; the detail pane keeps
+// esc for going back to the list.
 func (b browser) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	if m, cmd, ok := b.onRefreshKey(key); ok {

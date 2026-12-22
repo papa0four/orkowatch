@@ -135,9 +135,10 @@ func (f *Flags) browses() bool {
 // Encode encodes v in a structured format, JSON indented or YAML. It is the
 // one place those encodings are made, so a report a command delivers and a
 // saved report shown by owatch browse are encoded alike. Neither holds a
-// control character of the text it encodes, so a report printed to a terminal
-// cannot act on it: YAML escapes them all, and escapedControls those that JSON
-// does not require to be.
+// control character of the text it encodes that a terminal would act on: YAML
+// escapes every one but the newlines and tabs of text of several lines, which
+// it indents as a block, and escapedControls those that JSON does not require
+// to be.
 func Encode(v any, format Format) ([]byte, error) {
 	var buf bytes.Buffer
 	switch format {

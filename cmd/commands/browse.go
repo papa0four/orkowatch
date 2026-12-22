@@ -78,11 +78,11 @@ file is never written. The system judged is the one the report names, its
 kernels and Windows build as they were when it was saved, not those this host
 runs now; a report with no system section, as one of owatch software, has its
 packages alone matched. A report can be matched again only on a host of its
-release and architecture; one whose dataset was not read is judged by the
-release of the system it names, and one whose own packages no dataset covered
-only on a host no dataset covers. A saved report of owatch audit holds no
-inventory to match again, so r is not offered on it; a saved report of owatch
-all holds one.
+release and, where its system or audit names one, its architecture; one whose
+dataset was not read is judged by the release of the system it names, and one
+whose own packages no dataset covered only on a host no dataset covers. A saved
+report of owatch audit holds no inventory to match again, so r is not offered on
+it; a saved report of owatch all holds one.
 
 %s`, delivery.LosslessNames(), tui.FoldHelp),
 		Example: `  # Open the newest report in the current directory
