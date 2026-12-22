@@ -1271,7 +1271,6 @@ func failure(ctx context.Context, err error) *Error {
 		invalid          x509.CertificateInvalidError
 		verification     *tls.CertificateVerificationError
 		lookup           *net.DNSError
-		dial             *net.OpError
 	)
 	cause := context.Cause(ctx)
 	switch {
@@ -1285,8 +1284,22 @@ func failure(ctx context.Context, err error) *Error {
 		return &Error{err: err}
 	case errors.As(err, &unknownAuthority), errors.As(err, &hostname), errors.As(err, &invalid), errors.As(err, &verification):
 		return &Error{err: err}
-	case errors.As(err, &lookup), errors.As(err, &dial) && dial.Op == "dial":
+	case errors.As(err, &lookup), dialFailed(err):
 		return &Error{err: fmt.Errorf("no connection could be made: %w", err), passing: true, unreachable: true}
 	}
 	return &Error{err: err, passing: true}
+}
+
+// dialFailed says whether a connection could not be made, to the server or to
+// a proxy on the way. The transport wraps a failed dial to a proxy in an error
+// of its own, so every network error in the chain is looked at, not the first.
+func dialFailed(err error) bool {
+	var op *net.OpError
+	for errors.As(err, &op) {
+		if op.Op == "dial" {
+			return true
+		}
+		err = op.Err
+	}
+	return false
 }
