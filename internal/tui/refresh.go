@@ -85,6 +85,10 @@ const (
 // refreshQuestion is what the browser asks once the plan is shown.
 const refreshQuestion = "Fetch these and match again? [y/N]"
 
+// SizingDatasets is the step a refresh is at while each dataset's server is
+// asked its size, which the browser and owatch data refresh name alike.
+const SizingDatasets = "Sizing the datasets"
+
 // Error is what to run instead, which the command prints once the browser
 // closes.
 func (l Leave) Error() string { return l.Text }
@@ -281,7 +285,7 @@ func (b browser) refreshBody(body string) (string, bool) {
 func (b browser) refreshFooter() (string, bool) {
 	switch {
 	case b.refreshing.phase == refreshSizing:
-		return truncate(styleText.Render("Sizing the datasets; esc cancels"), max(b.width, 1)), true
+		return truncate(styleText.Render(SizingDatasets+"; esc cancels"), max(b.width, 1)), true
 	case b.refreshing.phase == refreshStopping && b.refreshing.quitting:
 		return truncate(styleText.Render("Canceling the refresh to quit"), max(b.width, 1)), true
 	case b.refreshing.phase == refreshStopping:

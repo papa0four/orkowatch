@@ -18,6 +18,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/tui"
 )
 
 // refreshing is the data command over a store in a temporary directory that
@@ -31,13 +32,14 @@ func refreshing(t *testing.T, interactive bool, answer string) (*dataCmd, store.
 	return d, s, origins
 }
 
-// refresh fetches the datasets that apply to the host, and no other, prints
-// each one's size and where it comes from, shows each step as it begins and
-// ends, and installs what it fetched.
+// refresh says it is sizing the datasets, fetches those that apply to the
+// host, and no other, prints each one's size and where it comes from, shows
+// each step as it begins and ends, and installs what it fetched; with no
+// dataset to size, it does not say it is sizing them.
 func TestDataRefresh(t *testing.T) {
 	d, s, origins := refreshing(t, false, "")
 	out, err := run(d, "refresh")
-	if err != nil || !matchesWhole(regexp.QuoteMeta("wanted: 39 B from https://data.example/wanted, allowed 10m0s\n")+
+	if err != nil || !matchesWhole(regexp.QuoteMeta(tui.SizingDatasets+"\nwanted: 39 B from https://data.example/wanted, allowed 10m0s\n")+
 		downloadedLines("wanted", "39 B", "39 B")+checkedLines("wanted")+installedLines("wanted"), out) {
 		t.Errorf("refresh printed %q, %v", out, err)
 	}
@@ -47,7 +49,7 @@ func TestDataRefresh(t *testing.T) {
 
 	d.known = nil
 	out, err = run(d, "refresh")
-	if err != nil || !strings.Contains(out, "knows no dataset for this host") {
+	if err != nil || !strings.Contains(out, "knows no dataset for this host") || strings.Contains(out, tui.SizingDatasets) {
 		t.Errorf("with no dataset known: %q, %v", out, err)
 	}
 }
@@ -165,7 +167,8 @@ func TestDataRefreshForAnotherHost(t *testing.T) {
 }
 
 // refresh refuses in an elevated process, with or without --to and whatever
-// else is given, says what to do instead, and builds nothing that connects.
+// else is given, says what to do instead and not that it is sizing, and
+// builds nothing that connects.
 func TestDataRefreshRefusesElevated(t *testing.T) {
 	d, s, origins := refreshing(t, true, "y\n")
 	d.elevated = func() bool { return true }
@@ -174,9 +177,9 @@ func TestDataRefreshRefusesElevated(t *testing.T) {
 		return origins, nil
 	}
 	for _, args := range [][]string{{"refresh"}, {"refresh", "--yes"}, {"refresh", "--to", t.TempDir(), "--for", "windows"}} {
-		_, err := run(d, args...)
-		if !errors.Is(err, refresh.ErrElevated) || !strings.Contains(err.Error(), "owatch data import") {
-			t.Errorf("%v gave %v, want the elevated refusal", args, err)
+		out, err := run(d, args...)
+		if !errors.Is(err, refresh.ErrElevated) || !strings.Contains(err.Error(), "owatch data import") || strings.Contains(out, tui.SizingDatasets) {
+			t.Errorf("%v printed %q and gave %v, want the elevated refusal alone", args, out, err)
 		}
 	}
 	if len(origins.Fetched) != 0 || refreshtest.Holds(s.Root(), "wanted") {
@@ -315,7 +318,7 @@ func TestDataRefreshStatesWhatItWillFetch(t *testing.T) {
 	origins.Ahead = map[string]bool{"wanted": true}
 	origins.Sizes["wanted"] = 0
 	out, err := run(d, "refresh")
-	if err != nil || !strings.HasPrefix(out, "wanted: nothing to fetch, the copy held is current\nwanted: checking\n") || strings.Contains(out, "download") ||
+	if err != nil || !strings.HasPrefix(out, tui.SizingDatasets+"\nwanted: nothing to fetch, the copy held is current\nwanted: checking\n") || strings.Contains(out, "download") ||
 		!refreshtest.FetchedOnly(origins.Fetched, "wanted") || !refreshtest.Holds(s.Root(), "wanted") {
 		t.Errorf("with nothing to fetch refresh printed %q, %v, and fetched %q", out, err, origins.Fetched)
 	}

@@ -57,12 +57,15 @@ var ErrElevated = errors.New("owatch data refresh does not run as root or from a
 
 // Planner is what a refresh is planned with, held apart so a test can give
 // each its own: the datasets owatch knows, the time, whether the process is
-// elevated, and what builds the fetcher.
+// elevated, and what builds the fetcher. Sizing, when set, is told as the
+// datasets begin to be sized, since sizing waits on their servers; the
+// results browser says so from its own key, and leaves it unset.
 type Planner struct {
 	Known    []dataset.Dataset
 	Now      func() time.Time
 	Elevated func() bool
 	Fetcher  func() (Fetcher, error)
+	Sizing   func()
 }
 
 // OnHost is the browser's refresh for this host with nothing yet to match
@@ -191,7 +194,8 @@ type Plan struct {
 func (p Plan) Len() int { return len(p.datasets) }
 
 // Plan is the refresh of the datasets that apply to host into the store open
-// gives, each located over the copy that store holds and sized by its origin.
+// gives, each located over the copy that store holds and sized by its origin,
+// telling Sizing first, and only, when there is a dataset to size.
 // It writes and asks nothing, opens no connection but those that locate and
 // size the data, and refuses an elevated process before opening the store or
 // building a fetcher, so no caller can plan a refresh that runs elevated. A
@@ -220,6 +224,9 @@ func (r Planner) Plan(ctx context.Context, host *osfingerprint.OSInfo, open func
 		return Plan{}, err
 	}
 	plan.dest, plan.f = dest, f
+	if r.Sizing != nil {
+		r.Sizing()
+	}
 	for _, w := range wanted {
 		src, err := f.Locate(ctx, w, host, dest.Held(w, r.Now()))
 		p := planned{dataset: w, source: src, missed: err, address: src.From(), size: src.Size, stated: src.Stated && err == nil}
