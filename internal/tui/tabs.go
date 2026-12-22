@@ -70,7 +70,6 @@ type (
 		// Alert names the band whose heading and records are drawn whole in
 		// the known-exploited tone, so the records of confirmed exploitation
 		// stand apart from the rest.
-
 		Alert string
 
 		// Attention marks a tab holding what the operator must act on, so its

@@ -27,9 +27,10 @@ type place struct {
 
 // Check refuses a report whose references cannot all be followed: one in
 // which two tabs have the same identifier, two records of a tab have the
-// same key, or a reference names a tab the report does not hold or a key no
-// record of that tab has. It is asked before a report is shown, so a
-// reference on screen always leads somewhere.
+// same key, a reference names a tab the report does not hold or a key no
+// record of that tab has, or a record with a key falls under no option of a
+// filter of its tab, so that no reference could open on it. It is asked
+// before a report is shown, so a reference on screen always leads somewhere.
 func (r Report) Check() error {
 	held := make(map[string]map[string]bool, len(r.Tabs))
 	for _, t := range r.Tabs {

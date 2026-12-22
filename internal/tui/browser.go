@@ -213,8 +213,8 @@ func newBrowser(report Report) browser {
 	b.tabs = buildTabs(report)
 	b.panes = buildPanes(report)
 	b.queries = make([]string, len(b.tabs))
-	// A run with nothing to list, such as one that skipped every module,
-	// still has its report to read.
+	// A report with no tabs, which no command gives, still has its full
+	// report to read.
 	b.showText = len(b.tabs) == 0
 	b.text.KeyMap = detailKeys
 	b.text.SetHorizontalStep(sideScroll)

@@ -56,9 +56,9 @@ type ModuleNote struct {
 	Reason string
 }
 
-// BrowserReport builds what the results browser shows. System and Software
-// are always offered, and Findings wherever the audit has a check to show or
-// did not run, so every command opens the same layout: a source that was not
+// BrowserReport builds what the results browser shows. System, Software, and
+// Sockets are always offered, and Findings wherever the audit has a check to
+// show or did not run, so every command opens the same layout: a source that was not
 // collected has its tab with the reason, so the operator sees that nothing
 // was collected rather than wondering whether the tab is missing.
 // Every string is given as the run or the report file holds it: the browser

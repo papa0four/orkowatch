@@ -5,7 +5,11 @@
 // and with what result, the findings as they arrive, and the time elapsed.
 // The work being shown knows nothing about the display; it reports through
 // a Reporter and is otherwise unchanged, so the same work runs silently, or
-// with plain progress lines, when there is no terminal to draw on.
+// with plain progress lines, when there is no terminal to draw on. Browse
+// opens a finished run's Report in the results browser: its sources as tabs
+// of records, narrowed by filters and a search, records that lead to one
+// another, and the full report. Everything either is given is made safe for
+// the terminal before it is drawn.
 package tui
 
 import (
