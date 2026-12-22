@@ -201,15 +201,14 @@ always gives a match, one not done that states why where the host could not be
 identified, so every audit report states `vulnerability_data`.
 
 Pressing `r` in the browser matches again, and the report is associated again when it
-renders. On a live `all` run `liveRun.rematch` matches again through `matchWith`, which
-names the files inside snaps again, and recounts the audit. On a live audit
-`auditReport.rematch` restates the host's support, recounts the audit, matches again,
-and names the files inside snaps again. On a saved report of `all`, `r` is offered only
-where the saved match names a dataset and release, and refused on a host whose dataset
-or release is not the report's, or cannot be told. `savedRun.rematch` matches again and,
-where the report holds an audit, recounts it and names the files inside snaps again,
-then associates the copy; the file is never written. A saved report opened with
-`owatch browse` shows the association the file holds until then, and a saved audit
+renders. Every report is matched again by `Matched.Again`, in
+`cmd/commands/security/rematch.go`: it matches again and, where the report holds an
+audit, recounts it, names the files inside snaps again, and associates the copy.
+`allRun.rematch` calls it for a live run of `all` and for a saved report, and
+`auditRun.rematch` for a live audit. [Rendering and the results
+browser](rendering_and_the_results_browser.md) describes when `r` is offered and when a
+saved report refuses it. A saved report's file is never written. A saved report opened
+with `owatch browse` shows the association the file holds until then, and a saved audit
 report is never associated again. The match's `SnapFiles` is not saved, so only a new
 match can state a rest's package inside a snap afresh.
 

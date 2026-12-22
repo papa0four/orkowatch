@@ -66,7 +66,8 @@ check are listed under the check below.
 | `software.go`, `vulnerabilities.go` | The Software and Vulnerabilities tabs |
 
 The package builds the browser's report for every command that shows one, so the
-tabs that are not the audit's are here too. Those are the results browser document's.
+tabs that are not the audit's are here too. [Rendering and the results
+browser](rendering_and_the_results_browser.md) describes them.
 
 ## The result types
 
@@ -469,7 +470,7 @@ drift.
 | `--min-severity` | The threshold of the view. `AuditFlags.Resolve` normalizes it and refuses a value outside the scale |
 | `--yes` | Does not ask before a scan of the whole filesystem |
 | `--timeout` | The deadline of the run, bound by `cliargs.Timeout`, `defaultTimeout` when not given |
-| `--verbose` | Progress lines where the live display is not used, and the run's configuration, both withheld when the report goes to a file |
+| `--verbose` | Progress lines where the live display is not used, and the run's configuration, both written to standard error and withheld when the report goes to a file |
 
 The delivery flags are bound by `delivery.Bind`. `--fperms` is a `BoolFunc` flag, so
 pflag gives `selectFilePerms` the value `true` for a bare flag (`bareFlag`), and
@@ -506,9 +507,10 @@ check outside the mask kept as a skipped row.
 `Result.View(MinSeverity())` with `Operator` set and the match associated, and
 `View`, `WriteText`, and `Browse` all render that one projection. `Browse` builds
 the browser's report with `BrowserReport(AuditSource(...))`. The browser's refresh
-is offered when the host was identified and matched against a dataset
-(`refreshFor`); `rematch` matches the inventory the run read again, recounts the
-class counts, and associates again, and runs no check.
+is offered when the host was identified and it, or the packages inside its snaps,
+was matched against a dataset (`refreshFor`); `auditRun.rematch`, through
+`Matched.Again`, states the host's support again, matches the inventory the run read
+again, recounts the class counts, and associates again, and runs no check.
 
 ## Imports
 

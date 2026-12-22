@@ -250,10 +250,11 @@ refused redirect, an unusable proxy, a certificate that does not verify, the tim
 and the caller's own ending do not clear. Every other failure may: a 5xx, 429, or 408
 answer, a stall, a connection that could not be made or that dropped. The tries also end
 when a server states a wait longer than `maxRetryWait`, or when another wait would pass
-the time the caller allowed. A connection that could not be made at all is also
-`Unreachable`, and is tried `unreachableRetries` times more. A single file tried again
-is fetched from its start, after `Sink.Restart`, since not every origin answers a
-request for the rest of a file; a page tried again is fetched alone.
+the time the caller allowed. A connection that could not be made at all, to the server
+or to a proxy on the way, is also `Unreachable`, and is tried `unreachableRetries` times
+more. A single file tried again is fetched from its start, after `Sink.Restart`, since
+not every origin answers a request for the rest of a file; a page tried again is fetched
+alone.
 
 ## The store
 
@@ -475,11 +476,13 @@ and the fetch.
 
 `Planner.Plan` refuses an elevated process with `ErrElevated` before it opens a store or
 builds a fetcher. It takes the known datasets that apply to the host, opens the
-destination store, builds the fetcher, and has it `Locate` each dataset over the copy
-that store holds. Each becomes a `planned`: where the data was found, its size as the
-origin states it or the most its place may serve, the time `TimeLimit` allows, and the
-dataset before it whose download it shares. A dataset that could not be located is still
-planned, by its origin's first address, and located again when it is fetched.
+destination store, builds the fetcher, calls `Sizing` once where it is set, which is how
+`owatch data refresh` says it is sizing the datasets, and has the fetcher `Locate` each
+dataset over the copy that store holds. Each becomes a `planned`: where the data was
+found, its size as the origin states it or the most its place may serve, the time
+`TimeLimit` allows, and the dataset before it whose download it shares. A dataset that
+could not be located is still planned, by its origin's first address, and located again
+when it is fetched.
 
 `Plan.Choose` prints each download and decides which are fetched. One is asked about
 when it is larger than `LargeDownload` or may take more than `ManyRequests` requests.

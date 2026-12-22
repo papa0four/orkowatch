@@ -284,10 +284,11 @@ outside the allowlist is returned with the advice to pass that flag; any other
 failure is returned as a failed write. On success `emit` prints
 `[+] Report saved to: <path>`. That line is the only thing `emit` prints for a run
 with `--report-file`. The audit command withholds its plain progress lines and its
-verbose lines from such a run (`Flags.ToFile`), so they cannot interleave with it.
-`owatch all` prints neither kind of line on any run, and a module run alone has no
-progress display. The live progress display of the audit command and of `owatch all`
-draws whenever standard output is a terminal, with `--report-file` as without.
+verbose lines from such a run (`Flags.ToFile`); on any other they go to standard
+error. `owatch all` prints neither kind of line on any run, and a module run alone
+has no progress display. The live progress display of the audit command and of
+`owatch all` draws whenever standard input and output are both a terminal, with
+`--report-file` as without.
 
 When a run is interrupted or times out, `SkipHint` builds the part of the message
 that says which modules and checks to skip next time. For modules, `incompleteDetail`
@@ -333,9 +334,9 @@ To add a module that `owatch all` runs:
 4. Give it a place in the results browser: a tab identifier in
    `internal/tui/tabs.go`, a field of `security.BrowserSource` that `allSource`
    fills, and its tab in `sourceTabs` and `landingTab` in
-   `cmd/commands/security/browse.go`. For a saved report, add its field to
-   `savedReport` in `cmd/commands/browse.go` and copy it in `savedReport.all`, which
-   copies field by field.
+   `cmd/commands/security/browse.go`, with a note where the tab can have no records.
+   A saved report is read as an `allResult`, so it holds the field with no more; set
+   it in `TestSavedReportHoldsTheWholeProjection`, which fails until it is.
 5. Build the command that runs it alone with `newInventoryCmd`, register it in
    `cmd/commands/root.go`, and add it to the `commands` map of
    `TestStandaloneCommandsAreInventoryModules`.
@@ -372,9 +373,8 @@ implementations of what `write.go` calls in `internal/fspath` and
 - These outside the package are written by hand and must agree with the registry:
   the selection flags' names, the bit each sets in `buildMask`, and `EveryCheck` in
   `security.go`; the name and bit of each entry of `inventoryModules` and of the
-  datasets module in `data.go`; the check names in `checkRunners` and the
-  `permissionsCheck` constant in `audit.go`; and the prefix of each check's finding
-  keys. The two skip flags' names are also written in messages in `all.go` and
+  datasets module in `data.go`; and the prefix of each check's finding keys. The
+  two skip flags' names are also written in messages in `all.go` and
   `security.go` beside `CheckCategory.skipFlag`. Of these, a test holds the
   `inventoryModules` entries to the registry
   (`TestInventoryModulesMatchTheRegistry`).
