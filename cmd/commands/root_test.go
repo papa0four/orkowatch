@@ -55,3 +55,23 @@ func TestErrorsCannotActOnTheTerminal(t *testing.T) {
 		t.Errorf("the error is written as %q, want %q", said.String(), want)
 	}
 }
+
+// full is a writer that takes nothing, as a full disk does.
+type full struct{}
+
+func (full) Write([]byte) (int, error) { return 0, errFull }
+
+var errFull = errors.New("no space left on device")
+
+// A command that prints something other than a report fails when it cannot
+// print it, so no command succeeds with its output lost.
+func TestCommandsFailWhenTheirOutputIsLost(t *testing.T) {
+	for _, args := range [][]string{{"version"}, {"--version"}, {"notices"}} {
+		root := newRootCmd()
+		root.SetOut(full{})
+		root.SetArgs(args)
+		if err := root.Execute(); !errors.Is(err, errFull) {
+			t.Errorf("owatch %s with its output lost: %v", args[0], err)
+		}
+	}
+}

@@ -175,7 +175,7 @@ Results can be output in various formats and saved to a file.
 	}
 
 	cmd.Flags().BoolVarP(&c.verbose, "verbose", "v", false,
-		"Enable verbose output for all scans")
+		"Add the live findings feed to the progress display, which is drawn at a terminal alone")
 	cliargs.NameList(cmd, &c.skipModules, "skip-modules",
 		fmt.Sprintf("Modules to skip (comma-separated: %s)", selection.ValidNamesFor(selection.CategoryModule)),
 		selection.AcceptedNames(selection.CategoryModule))

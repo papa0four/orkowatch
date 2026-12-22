@@ -158,11 +158,12 @@ standard error, when it does not. Declining the full-filesystem question ("Scan
 canceled.") or `owatch data remove`'s question ("Nothing was deleted.") ends with 0;
 declining the datasets question ends with 1. `owatch all` exits 0 when one of its
 modules fails, and states the failure in its report; it exits 1 when interrupted or
-timed out. Other commands exit 1 for a refused flag or argument, a failed module or
-audit, an interruption or timeout, a dataset `owatch data refresh` did not refresh or
-`owatch data import` refused or failed to install, `owatch data remove` with no
-terminal and no `--yes`, `owatch browse` with no terminal, and `owatch` or `owatch
-data` with no command.
+timed out. Every command exits 1 when its report or other output cannot be written,
+as on a full disk, and says why; only `--help` does not. Other commands also exit 1
+for a refused flag or argument, a failed module or audit, an interruption or timeout,
+a dataset `owatch data refresh` did not refresh or `owatch data import` refused or
+failed to install, `owatch data remove` with no terminal and no `--yes`, `owatch
+browse` with no terminal, and `owatch` or `owatch data` with no command.
 
 ## What each audit check evaluates
 
