@@ -860,7 +860,7 @@ func TestFindingsTabFilters(t *testing.T) {
 		"severity: all,critical,high,medium,low,none", "check: all,users,firewall", "show: needs attention,every rule"}) {
 		t.Errorf("the filters are %q", got)
 	}
-	if tab.Filters[2].Start != "needs attention" || tab.Switch != (tui.Switch{Key: "a", Filter: "show", A: "needs attention", B: "every rule", Hint: "all rules"}) || tab.Filters[0].Tones["high"] != tone.High {
+	if tab.Filters[2].Start != "needs attention" || tab.Switch != (tui.Switch{Key: "a", Filter: "show", A: "needs attention", B: "every rule"}) || tab.Filters[0].Tones["high"] != tone.High {
 		t.Errorf("the tab opens on %q with the switch %+v", tab.Filters[2].Start, tab.Switch)
 	}
 	if err := BrowserReport(BrowserSource{Audit: view}).Check(); err != nil {

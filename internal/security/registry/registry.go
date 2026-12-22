@@ -22,6 +22,7 @@ import (
 
 	v4 "github.com/papa0four/orkowatch/internal/cvss/v4"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/selection"
 )
@@ -434,20 +435,29 @@ func (k FindingKey) validate() error {
 
 // validated returns d with its defaults applied, or the reason it cannot be
 // used. Every definition states its title, description, impact, and
-// resolution, which a finding is shown by. A definition that can report fail names a weakness in the bundled CWE
+// resolution, which a finding is shown by, each as one line of printable
+// text, since every report states it as one; the line break a folded YAML
+// block ends with is dropped. A definition that can report fail names a weakness in the bundled CWE
 // dataset, because that identifier is the key a weakness class's count of
 // known-exploited CVEs is looked up by, or says in no_weakness why none fits,
 // and carries ATT&CK techniques or says in no_technique why none applies; one
 // that cannot fail needs none of them.
 func (d FindingDefinition) validated() (FindingDefinition, error) {
-	for _, text := range []struct{ field, value string }{
-		{"title", d.Title},
-		{"description", d.Description},
-		{"impact", d.Impact},
-		{"resolution", d.Resolution},
+	for _, text := range []struct {
+		field string
+		value *string
+	}{
+		{"title", &d.Title},
+		{"description", &d.Description},
+		{"impact", &d.Impact},
+		{"resolution", &d.Resolution},
 	} {
-		if strings.TrimSpace(text.value) == "" {
+		*text.value = strings.TrimSpace(*text.value)
+		switch {
+		case *text.value == "":
 			return d, fmt.Errorf("%s is empty", text.field)
+		case render.HostText(*text.value) != *text.value:
+			return d, fmt.Errorf("%s is not one line of printable text, as every report states it", text.field)
 		}
 	}
 	if err := d.validateReferences(); err != nil {

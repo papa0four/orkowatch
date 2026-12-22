@@ -408,7 +408,7 @@ func (c *auditCmd) runE(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	interactive := render.StdoutIsTerminal() && render.StdinIsTerminal()
+	interactive := render.AtTerminal()
 	data := held.ForHost()
 	if err := data.Ask(cmd.Context(), c.reads, interactive, os.Stdin, os.Stderr); err != nil {
 		return err
@@ -426,7 +426,7 @@ func (c *auditCmd) runE(cmd *cobra.Command, _ []string) error {
 	}
 	c.logVerboseConfig(mask)
 
-	return c.runAuditWithTimeout(cmd, mask, data)
+	return c.runAuditWithTimeout(cmd, mask, data, interactive)
 }
 
 // validateScanRoot rejects a scan root that cannot be read, before any check
@@ -464,14 +464,15 @@ func (c *auditCmd) logVerboseConfig(mask selection.CheckMask) {
 // audit's. The host is matched first, and the checks run on the host that
 // was matched; the match then names the packages inside snaps that install
 // what the checks' conditions rest on. The audit reads its datasets through
-// data, and the report states what opening the store installed.
-func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckMask, data *held.Run) error {
+// data, and the report states what opening the store installed. interactive
+// is whether a person is at the terminal, which chooses the live display.
+func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckMask, data *held.Run, interactive bool) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), c.timeout)
 	defer cancel()
 
 	var result *audit.Result
 	var matched hostMatch
-	ending, runErr := tui.Run(ctx, c.progressOptions(mask), func(ctx context.Context, reporter tui.Reporter) error {
+	ending, runErr := tui.Run(ctx, c.progressOptions(mask, interactive), func(ctx context.Context, reporter tui.Reporter) error {
 		var host *osfingerprint.OSInfo
 		host, matched = c.matchHost(ctx, data, reporter)
 		auditor := audit.NewSecurityAuditor(audit.Options{
@@ -593,15 +594,17 @@ func ExploitedClasses(data *held.Run) func(context.Context, *osfingerprint.OSInf
 const auditTitle = "owatch audit"
 
 // progressOptions describes this run to the progress display. The live
-// display is used when standard output is a terminal. Otherwise verbose runs
+// display is used when a person is at the terminal, interactive as
+// render.AtTerminal says, the run's one answer to whether its questions are
+// asked. Otherwise verbose runs
 // keep the plain progress lines they have always printed, and those are
 // withheld when the report is going to a file so they cannot interleave with
 // the one line that confirms where it was saved.
-func (c *auditCmd) progressOptions(mask selection.CheckMask) tui.Options {
+func (c *auditCmd) progressOptions(mask selection.CheckMask, interactive bool) tui.Options {
 	opts := tui.Options{
 		Title:       auditTitle,
 		Tasks:       append([]tui.Task{{ID: matching.Name, Label: matching.Label}}, CheckTasks(mask)...),
-		Interactive: render.StdoutIsTerminal(),
+		Interactive: interactive,
 		Verbose:     c.verbose,
 	}
 	if c.verbose && !c.out.ToFile() {

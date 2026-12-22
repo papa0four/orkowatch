@@ -1,11 +1,15 @@
 // internal/tone/tone.go
 
 // Package tone is the one palette owatch colors its terminal views with: the
-// results browser and the live progress display. Severity, exploitation, and
-// execution are three things about a finding or a vulnerability, and each is
-// colored by its own meaning, with no color standing for two. Reports are
-// never colored, since other tools read them, so nothing that writes a report
-// uses this package.
+// results browser, the live progress display, and the progress of a change of
+// the dataset store. Severity, exploitation, and execution are three things
+// about a finding or a vulnerability, and each is colored by its own meaning,
+// with no color standing for two. A tone is drawn in 24-bit color: Bubble Tea
+// converts its views to the colors the terminal shows, and text colored
+// outside them is written through a colorprofile.Writer for that terminal, so
+// NO_COLOR and a terminal of fewer colors are honored alike. Reports are never
+// colored, since other tools read them, so nothing that writes a report uses
+// this package.
 package tone
 
 import (

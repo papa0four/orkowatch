@@ -72,8 +72,7 @@ var sections = []struct {
 // footnote for each reason a socket's processes are missing, a line naming
 // the categories this platform does not read, and a statement that the
 // report records the remote end of every connection. It is the one text
-// rendering of the sockets, used by every command that shows them. Every
-// value read from the host passes through render.HostText.
+// rendering of the sockets, used by every command that shows them.
 func WriteText(w io.Writer, v View) error {
 	ew := render.NewErrWriter(w)
 	notes := newFootnotes()
@@ -95,13 +94,13 @@ func WriteText(w io.Writer, v View) error {
 	}
 
 	for i, gap := range notes.order {
-		ew.Printf("[%d] %s\n", i+1, render.HostText(gap))
+		ew.Printf("[%d] %s\n", i+1, gap)
 	}
 	if v.Unattributed > 0 {
 		ew.Printf("%d sockets not attributed to a process\n", v.Unattributed)
 	}
 	if len(v.NotRead) > 0 {
-		ew.Printf("Not read on this platform: %s sockets\n", render.HostText(strings.Join(v.NotRead, ", ")))
+		ew.Printf("Not read on this platform: %s sockets\n", strings.Join(v.NotRead, ", "))
 	}
 	ew.Printf("This report records the remote end of every connection, and so who this host was talking to.\n")
 	return ew.Err()
@@ -121,6 +120,8 @@ func (v View) category(name string) []Socket {
 	}
 }
 
+// writeRow writes cells as one row of a tabwriter, each escaped on its own,
+// since the row is joined by tabs that a row escaped whole would quote.
 func writeRow(w io.Writer, cells []string) {
 	safe := make([]string, len(cells))
 	for i, cell := range cells {

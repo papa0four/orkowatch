@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/charmbracelet/colorprofile"
+
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/render"
@@ -37,12 +39,12 @@ const (
 )
 
 // Report is the progress of one change of the store, written to out. It is a
-// store.Progress. width is how wide the terminal out is attached to is, and
-// nil when out is not a terminal.
+// store.Progress. terminal is the terminal out is attached to, and nil when out
+// is not one.
 type Report struct {
 	mu       sync.Mutex
 	out      io.Writer
-	width    func() int
+	terminal *Terminal
 	now      func() time.Time
 	expected map[string]expected
 	current  *running
@@ -72,12 +74,31 @@ type running struct {
 	last     time.Time
 }
 
+// Terminal is the terminal a report is written to: how wide it is now, asked
+// each time a line is rewritten in place, and the colors it shows, which what
+// the report colors is converted to, as Bubble Tea converts its views.
+type Terminal struct {
+	Width  func() int
+	Colors colorprofile.Profile
+}
+
+// Stdout is the terminal standard output is attached to, or nil when it is
+// not one.
+func Stdout() *Terminal {
+	if !render.StdoutIsTerminal() {
+		return nil
+	}
+	return &Terminal{Width: render.StdoutWidth, Colors: render.StdoutColors()}
+}
+
 // New returns the progress of a change of the store written to out, timed by
-// now. width is how wide the terminal out is attached to is, asked each time a
-// line is rewritten in place; nil means out is not a terminal, and nothing is
-// rewritten.
-func New(out io.Writer, width func() int, now func() time.Time) *Report {
-	return &Report{out: out, width: width, now: now, expected: map[string]expected{}}
+// now. terminal is the terminal out is attached to; nil means out is not one,
+// and nothing is rewritten or colored.
+func New(out io.Writer, terminal *Terminal, now func() time.Time) *Report {
+	if terminal != nil {
+		out = &colorprofile.Writer{Forward: out, Profile: terminal.Colors}
+	}
+	return &Report{out: out, terminal: terminal, now: now, expected: map[string]expected{}}
 }
 
 // Expect records how large the download of the dataset id is to be: size as
@@ -106,7 +127,7 @@ func (r *Report) unshown(id string, step store.Step) bool {
 // Start begins rewriting the line of the step under way, on a terminal. Stop
 // ends it.
 func (r *Report) Start() {
-	if r.width == nil {
+	if r.terminal == nil {
 		return
 	}
 	r.stop, r.done = make(chan struct{}), make(chan struct{})
@@ -147,7 +168,7 @@ func (r *Report) Began(id string, step store.Step, attempt int) {
 	if r.unshown(id, step) {
 		return
 	}
-	if r.width != nil {
+	if r.terminal != nil {
 		r.rewrite(r.current.text(at, r.expected[id]))
 		return
 	}
@@ -165,7 +186,7 @@ func (r *Report) Received(id string, bytes int64) {
 }
 
 // Ended shows how a step of the dataset id ended, on a line of its own, in
-// the error tone on a terminal when it failed.
+// the error tone, as the terminal shows it, when it failed.
 func (r *Report) Ended(id string, step store.Step, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -178,7 +199,7 @@ func (r *Report) Ended(id string, step store.Step, err error) {
 		return
 	}
 	line := render.HostText(current.ending(r.now(), err))
-	if r.width == nil {
+	if r.terminal == nil {
 		r.write(line + "\n")
 		return
 	}
@@ -193,7 +214,7 @@ func (r *Report) Ended(id string, step store.Step, err error) {
 func (r *Report) tick() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.current != nil && r.width != nil && !r.unshown(r.current.id, r.current.step) {
+	if r.current != nil && r.terminal != nil && !r.unshown(r.current.id, r.current.step) {
 		r.rewrite(r.current.text(r.now(), r.expected[r.current.id]))
 	}
 }
@@ -202,7 +223,7 @@ func (r *Report) tick() {
 // terminal's width, since a line that wraps cannot be replaced in place.
 func (r *Report) rewrite(line string) {
 	line = render.HostText(line)
-	if room := r.width() - 1; room > 0 {
+	if room := r.terminal.Width() - 1; room > 0 {
 		if runes := []rune(line); len(runes) > room {
 			line = string(runes[:room])
 		}

@@ -27,8 +27,8 @@ import (
 // a test can give each its own: the datasets owatch knows, the store to
 // change, the run status reads the store through, the host's identity, the
 // time, whether a person is at the terminal to ask, whether the process is
-// elevated, what fetches a dataset, and the width of the terminal progress is
-// rewritten on, which is nil when the output is not a terminal.
+// elevated, what fetches a dataset, and the terminal progress is written to,
+// which is nil when the output is not a terminal.
 type dataCmd struct {
 	known       []dataset.Dataset
 	open        func(context.Context) (store.Store, error)
@@ -39,7 +39,7 @@ type dataCmd struct {
 	in          io.Reader
 	elevated    func() bool
 	fetcher     func() (refresh.Fetcher, error)
-	width       func() int
+	terminal    *progress.Terminal
 }
 
 // newDataCmd returns the owatch data command and its subcommands, reading the
@@ -59,27 +59,17 @@ func hostData() *dataCmd {
 		run:         on.NewRun,
 		host:        osfingerprint.GetOSFingerprint,
 		now:         on.Planner.Now,
-		interactive: atTerminal,
+		interactive: render.AtTerminal,
 		in:          os.Stdin,
 		elevated:    on.Planner.Elevated,
 		fetcher:     on.Planner.Fetcher,
-		width:       progressWidth(),
+		terminal:    progress.Stdout(),
 	}
 }
 
 // planner is what the data commands plan a refresh with.
 func (d *dataCmd) planner() refresh.Planner {
 	return refresh.Planner{Known: d.known, Now: d.now, Elevated: d.elevated, Fetcher: d.fetcher}
-}
-
-// progressWidth is how the data commands ask the width of the terminal their
-// progress is rewritten on: nil when standard output is not a terminal, where
-// nothing is rewritten.
-func progressWidth() func() int {
-	if !render.StdoutIsTerminal() {
-		return nil
-	}
-	return render.StdoutWidth
 }
 
 // dataCommand builds the owatch data command over d.
@@ -286,7 +276,7 @@ func (d *dataCmd) runImport(ctx context.Context, out io.Writer, from string) err
 	if err != nil {
 		return fmt.Errorf("identify the host: %w", err)
 	}
-	report := progress.New(out, d.width, d.now)
+	report := progress.New(out, d.terminal, d.now)
 	report.Start()
 	outcomes, err := s.Reporting(report).Import(ctx, from, d.known, host, d.now())
 	if err := errors.Join(err, report.Stop()); err != nil {

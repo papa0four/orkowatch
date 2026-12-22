@@ -163,7 +163,7 @@ func findingsTab(view *audit.View, matched bool) (tui.Tab, bool) {
 		Noun:    findingsNoun,
 		Records: records,
 		Filters: []tui.Filter{severity, check, {Name: showFilter, Options: []string{showAttention, showEvery}, Start: showAttention}},
-		Switch:  tui.Switch{Key: showSwitchKey, Filter: showFilter, A: showAttention, B: showEvery, Hint: "all rules"},
+		Switch:  tui.Switch{Key: showSwitchKey, Filter: showFilter, A: showAttention, B: showEvery},
 	}, true
 }
 

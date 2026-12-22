@@ -330,7 +330,8 @@ func TestRecordTabWithoutFilters(t *testing.T) {
 
 // A record can fall under several options of a filter, and a tab's switch
 // key moves that filter between its two options from the list: to the second
-// from the first, and back to the first from any other. The hints name it.
+// from the first, and back to the first from any other. The hint names the
+// option the next press shows.
 func TestFilterSwitch(t *testing.T) {
 	record := func(title string, options ...string) Record {
 		return Record{Title: title, Filters: [][]string{options}}
@@ -338,7 +339,7 @@ func TestFilterSwitch(t *testing.T) {
 	report := Report{Title: "owatch software", Tabs: []Tab{
 		{ID: TabSoftware, Name: "Software",
 			Filters: []Filter{{Name: "vulnerabilities", Options: []string{All, "affected", "fix available"}, Start: All}},
-			Switch:  Switch{Key: "a", Filter: "vulnerabilities", A: All, B: "affected", Hint: "affected or all"},
+			Switch:  Switch{Key: "a", Filter: "vulnerabilities", A: All, B: "affected"},
 			Records: []Record{record("clean"), record("both", "affected", "fix available"), record("unfixed", "affected")}},
 		{ID: TabSystem, Name: "System", Note: "system note"},
 	}}
@@ -346,24 +347,57 @@ func TestFilterSwitch(t *testing.T) {
 	if got := strings.Join(visibleTitles(b), ","); got != "clean,both,unfixed" {
 		t.Fatalf("the tab opened on %q", got)
 	}
-	if hints := plain(b.View().Content); !strings.Contains(hints, "affected or all") {
-		t.Errorf("the hints do not name the switch:\n%s", hints)
+	hinted := func(when, want string) {
+		t.Helper()
+		if footer := plain(b.helpView()); !strings.Contains(footer, "(a) show "+want) {
+			t.Errorf("%s: the footer %q does not offer to show %q", when, footer, want)
+		}
 	}
+	hinted("on all", "affected")
 	b = press(b, "a")
 	if got := strings.Join(visibleTitles(b), ","); got != "both,unfixed" {
 		t.Errorf("a shows %q, want the affected", got)
 	}
+	hinted("on affected", "all")
 	b = apply(b, 2)
 	if got := strings.Join(visibleTitles(b), ","); got != "both" {
 		t.Errorf("fix available shows %q", got)
 	}
+	hinted("on fix available", "all")
 	b = press(b, "a")
 	if got := strings.Join(visibleTitles(b), ","); got != "clean,both,unfixed" {
 		t.Errorf("a from fix available shows %q, want all", got)
 	}
+	hinted("back on all", "affected")
 	lines, _ := b.sidebarLines()
 	if joined := plain(strings.Join(lines, "\n")); !strings.Contains(joined, "affected") || !regexp.MustCompile(`affected\s+2`).MatchString(joined) || !regexp.MustCompile(`fix available\s+1`).MatchString(joined) {
 		t.Errorf("the counts are wrong:\n%s", joined)
+	}
+}
+
+// A switch between two options neither of which is all, as Findings' show,
+// offers each from the other.
+func TestSwitchHintNamesTheNextOption(t *testing.T) {
+	report := Report{Title: "owatch audit", Tabs: []Tab{
+		{ID: TabFindings, Name: "Findings",
+			Filters: []Filter{{Name: "show", Options: []string{"needs attention", "every rule"}, Start: "needs attention"}},
+			Switch:  Switch{Key: "a", Filter: "show", A: "needs attention", B: "every rule"},
+			Records: []Record{
+				{Title: "a finding", Filters: [][]string{{"needs attention", "every rule"}}},
+				{Title: "a pass", Filters: [][]string{{"every rule"}}},
+			}},
+		{ID: TabSystem, Name: "System", Note: "system note"},
+	}}
+	b := sized(newBrowser(report), 200, 40)
+	for _, step := range []struct{ shown, offered string }{
+		{"a finding", "every rule"},
+		{"a finding,a pass", "needs attention"},
+		{"a finding", "every rule"},
+	} {
+		if got, footer := strings.Join(visibleTitles(b), ","), plain(b.helpView()); got != step.shown || !strings.Contains(footer, "(a) show "+step.offered) {
+			t.Errorf("showing %q: footer %q, want %q shown and %q offered", got, footer, step.shown, step.offered)
+		}
+		b = press(b, "a")
 	}
 }
 

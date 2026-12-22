@@ -299,13 +299,13 @@ func (p Plan) Choose(out, prompt io.Writer, ask Asking, yes bool, report *progre
 			w.shares = ""
 		}
 		w.expect(report)
-		ew.Printf("%s\n", render.HostText(w.String()))
+		ew.Printf("%s\n", w.String())
 
 		switch {
 		case !w.large() || yes || w.shares != "":
 			chosen.datasets = append(chosen.datasets, w)
 		case !ask.Interactive():
-			ew.Printf("%s\n", render.HostText(fmt.Sprintf("%s: not fetched: it is %s; pass --yes to fetch it", w.dataset.ID(), w.why())))
+			ew.Printf("%s: not fetched: it is %s; pass --yes to fetch it\n", w.dataset.ID(), w.why())
 			declined++
 		default:
 			ok, err := render.Confirm(ask.In, prompt, render.HostText(fmt.Sprintf("Fetch %s, %s?", w.dataset.ID(), w.described())))
@@ -315,7 +315,7 @@ func (p Plan) Choose(out, prompt io.Writer, ask Asking, yes bool, report *progre
 			if ok {
 				chosen.datasets = append(chosen.datasets, w)
 			} else {
-				ew.Printf("%s\n", render.HostText(w.dataset.ID()+": not fetched"))
+				ew.Printf("%s: not fetched\n", w.dataset.ID())
 				declined++
 			}
 		}
@@ -342,7 +342,7 @@ func PrintOutcomes(out io.Writer, outcomes []store.Outcome) (int, error) {
 		if o.Reason != "" {
 			line += ": " + o.Reason
 		}
-		ew.Printf("%s\n", render.HostText(line))
+		ew.Printf("%s\n", line)
 		if o.NeedsAttention() {
 			refused++
 		}

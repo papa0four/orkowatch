@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,13 +26,22 @@ type place struct {
 	offset    int
 }
 
-// Check refuses a report whose references cannot all be followed: one in
-// which two records of a tab have the same key, or a reference names a tab
-// the report does not hold or a key no record of that tab has. It is asked
+// Check refuses a report the browser cannot show whole: one with no tab, or
+// one whose references cannot all be followed: two tabs have the same
+// identifier, two records of a tab have the
+// same key, a reference names a tab the report does not hold or a key no
+// record of that tab has, or a record with a key falls under no option of a
+// filter of its tab, so that no reference could open on it. It is asked
 // before a report is shown, so a reference on screen always leads somewhere.
 func (r Report) Check() error {
+	if len(r.Tabs) == 0 {
+		return errors.New("the report holds no tab")
+	}
 	held := make(map[string]map[string]bool, len(r.Tabs))
 	for _, t := range r.Tabs {
+		if _, twice := held[t.ID]; twice {
+			return fmt.Errorf("the report holds two tabs with the identifier %q", t.ID)
+		}
 		keys := make(map[string]bool)
 		for _, record := range t.Records {
 			switch {
@@ -95,9 +105,8 @@ func (r Record) leads(held map[string]map[string]bool) error {
 // left pane on a tab that is its detail alone. The search is typed with the
 // keyboard in the list, so it needs no word here.
 func (b browser) keyReferences() {
-	if p := b.activePane(); p != nil {
-		p.key(!b.showText && (b.focus == focusDetail || (p.listless() && b.focus != focusFilters)))
-	}
+	p := b.activePane()
+	p.key(!b.showText && (b.focus == focusDetail || (p.listless() && b.focus != focusFilters)))
 }
 
 // key gives the detail the keyboard or takes it away, and draws the cursor's
@@ -212,7 +221,7 @@ func (p *recordPane) admit(record int) {
 		if spared || option == "" || (at < len(r.Filters) && slices.Contains(r.Filters[at], option)) {
 			continue
 		}
-		to := slices.Index(g.options, allFilter)
+		to := slices.Index(g.options, All)
 		for i := 0; to < 0 && at < len(r.Filters) && i < len(r.Filters[at]); i++ {
 			to = slices.Index(g.options, r.Filters[at][i])
 		}
@@ -245,7 +254,7 @@ func (b *browser) open(tab, record int) {
 // it was shown, so the tab and the record are held.
 func (b *browser) follow(ref Reference) {
 	from := b.activePane()
-	tab := slices.IndexFunc(b.tabs, func(t tabDef) bool { return t.id == ref.Tab })
+	tab := b.tabOf(ref.Tab)
 	if tab < 0 || b.panes[tab] == nil {
 		return
 	}

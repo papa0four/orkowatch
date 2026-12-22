@@ -248,13 +248,7 @@ func (b browser) replacedBy(report Report) browser {
 	next.width, next.height = b.width, b.height
 	next.layout()
 	next.showSelected()
-	if len(b.tabs) > 0 {
-		for i, t := range next.tabs {
-			if t.id == b.tabs[b.active].id {
-				next.selectTab(i)
-			}
-		}
-	}
+	next.selectTab(next.tabOf(b.tabs[b.active].id))
 	return next
 }
 
@@ -268,10 +262,7 @@ func (b browser) refreshBody(body string) (string, bool) {
 		// draws is, since a wrapped line would break the frame.
 		lines := append([]string{"A refresh fetches:"}, b.refreshing.plan...)
 		lines = append(lines, "", refreshQuestion)
-		for i, line := range lines {
-			lines[i] = truncate(line, max(b.width, 1))
-		}
-		return fitPane(styleText.Render(strings.Join(lines, "\n")), b.width, b.bodyHeight()), true
+		return fitPane(styleText.Render(truncate(strings.Join(lines, "\n"), max(b.width, 1))), b.width, b.bodyHeight()), true
 	case refreshSizing, refreshFetching, refreshStopping:
 		return styleMuted.Faint(true).Render(ansi.Strip(body)), true
 	}

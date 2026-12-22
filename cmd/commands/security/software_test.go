@@ -207,7 +207,7 @@ func TestSoftwareTabCounts(t *testing.T) {
 	if len(tab.Filters) != 1 || !slices.Equal(tab.Filters[0].Options, []string{tui.All, "affected", "fix available"}) || tab.Filters[0].Start != tui.All {
 		t.Errorf("filters %+v", tab.Filters)
 	}
-	if want := (tui.Switch{Key: "a", Filter: "vulnerabilities", A: tui.All, B: "affected", Hint: "affected or all"}); tab.Switch != want {
+	if want := (tui.Switch{Key: "a", Filter: "vulnerabilities", A: tui.All, B: "affected"}); tab.Switch != want {
 		t.Errorf("switch %+v", tab.Switch)
 	}
 }

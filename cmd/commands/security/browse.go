@@ -24,10 +24,12 @@ import (
 // BrowserSource is what a finished run holds for the browser to show. Audit,
 // System, Software, Vulns, Sockets, and Datasets are the projections a saved
 // report carries, so a live run and a saved file are shown from the same data.
-// Modules says how each module of an all run ended, which is what a tab with
+// When is when the run began, as its report states it, which every command's
+// report holds whichever modules ran. Modules says how each module of an all run ended, which is what a tab with
 // no data explains itself with; the audit command has none.
 type BrowserSource struct {
 	Title    string
+	When     string
 	Audit    *audit.View
 	System   *osfingerprint.SystemView
 	Software *softwarelist.SoftwareView
@@ -44,7 +46,7 @@ type BrowserSource struct {
 // report both build their source here, so the two cannot differ in what they
 // take from the projection.
 func AuditSource(title string, view audit.View, text string) BrowserSource {
-	return BrowserSource{Title: title, Audit: &view, System: view.SystemInfo, Operator: view.Operator, Text: text}
+	return BrowserSource{Title: title, When: view.Timestamp, Audit: &view, System: view.SystemInfo, Operator: view.Operator, Text: text}
 }
 
 // ModuleNote is how one module of an all run ended.
@@ -54,22 +56,21 @@ type ModuleNote struct {
 	Reason string
 }
 
-// BrowserReport builds what the results browser shows. System and Software
-// are always offered, and Findings wherever the audit has a check to show or
-// did not run, so every command opens the same layout: a source that was not
+// BrowserReport builds what the results browser shows. System, Software, and
+// Sockets are always offered, and Findings wherever the audit has a check to
+// show or did not run, so every command opens the same layout: a source that was not
 // collected has its tab with the reason, so the operator sees that nothing
 // was collected rather than wondering whether the tab is missing.
 // Every string is given as the run or the report file holds it: the browser
 // makes what it is given safe for the terminal.
 func BrowserReport(src BrowserSource) tui.Report {
-	report := tui.Report{Title: src.Title, Text: src.Text, Start: landingTab(src.Modules)}
+	report := tui.Report{Title: src.Title, When: src.When, Text: src.Text, Start: landingTab(src.Modules)}
 	if src.System != nil {
 		report.Host = src.System.Hostname
 	}
 
-	if view := src.Audit; view != nil {
-		report.When = view.Timestamp
-		report.Summary = summaryLines(view)
+	if src.Audit != nil {
+		report.Summary = summaryLines(src.Audit)
 	}
 	report.Tabs = sourceTabs(src)
 	return report

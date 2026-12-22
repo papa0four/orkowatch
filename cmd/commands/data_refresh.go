@@ -131,7 +131,7 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 		return err
 	}
 
-	report := progress.New(out, d.width, d.now)
+	report := progress.New(out, d.terminal, d.now)
 	chosen, declined, err := plan.Choose(out, prompt, refresh.Asking{Interactive: d.interactive, In: d.in}, yes, report)
 	if err != nil {
 		return err

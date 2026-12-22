@@ -129,8 +129,7 @@ func (f *Flags) ToFile() bool {
 // owatch's output, a pipe, a redirect or a script, is not a terminal and gets
 // the report in the format asked for.
 func (f *Flags) browses() bool {
-	return f.reportFile == "" && !f.plain &&
-		render.StdoutIsTerminal() && render.StdinIsTerminal()
+	return f.reportFile == "" && !f.plain && render.AtTerminal()
 }
 
 // Encode encodes v in a structured format, JSON indented or YAML. It is the

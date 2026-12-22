@@ -700,8 +700,9 @@ func TestTextLinesCannotActOnTheTerminal(t *testing.T) {
 		{"Phase\x1b[2J", "ends 2030", "\"Phase\\x1b[2J\": ends 2030\n"},
 	} {
 		var got strings.Builder
-		if err := writeLine(&got, tt.label, tt.value); err != nil || got.String() != tt.want {
-			t.Errorf("wrote %q, %v, want %q", got.String(), err, tt.want)
+		err := WriteViewText(&got, SystemView{OS: "linux", AdditionalInfo: map[string]string{tt.label: tt.value}})
+		if err != nil || !strings.Contains(got.String(), "\n"+tt.want) {
+			t.Errorf("wrote %q, %v, want a line %q", got.String(), err, tt.want)
 		}
 	}
 	saved := SystemView{OS: "linux", AdditionalInfo: map[string]string{"build\x1b[2J": "1"},

@@ -501,7 +501,7 @@ func writeHostLine(ew *render.ErrWriter, indent, line string) {
 		ew.Printf("\n")
 		return
 	}
-	ew.Printf("%s%s\n", indent, render.HostText(line))
+	ew.Printf("%s%s\n", indent, line)
 }
 
 // writeDescribed writes what found's records state of it, then its detail,
@@ -529,7 +529,7 @@ func writeDescribed(ew *render.ErrWriter, found Vulnerability) {
 		for i, c := range found.Conditions {
 			bears[i] = c.Text()
 		}
-		ew.Printf("      %s\n", render.HostText("bears on: "+strings.Join(bears, ", ")))
+		ew.Printf("      bears on: %s\n", strings.Join(bears, ", "))
 	}
 }
 
@@ -955,7 +955,7 @@ func (p PackageMatches) Tally() Tally {
 func WriteText(w io.Writer, v View) error {
 	ew := render.NewErrWriter(w)
 	if v.NotDone != "" {
-		ew.Printf("%s\n", render.HostText("Matching was not done: "+v.NotDone))
+		ew.Printf("Matching was not done: %s\n", v.NotDone)
 	} else {
 		writeMatch(ew, v, true)
 	}
@@ -971,21 +971,21 @@ func WriteText(w io.Writer, v View) error {
 // file and the datasets of detail are stated where data is set, so a report
 // of several matches marked from the same data states each once.
 func writeMatch(ew *render.ErrWriter, v View, data bool) {
-	ew.Printf("%s\n", render.HostText("Matched against "+v.About()))
+	ew.Printf("Matched against %s\n", v.About())
 	for _, line := range alsoLines(v.Also) {
-		ew.Printf("%s\n", render.HostText(line))
+		ew.Printf("%s\n", line)
 	}
 	for _, s := range v.Systems {
-		ew.Printf("%s\n", render.HostText(s.said(v.SystemFound(s)+v.knownBeside(s))))
+		ew.Printf("%s\n", s.said(v.SystemFound(s)+v.knownBeside(s)))
 		if newer := NewerFound(s); newer != "" {
-			ew.Printf("  %s\n", render.HostText(newer))
+			ew.Printf("  %s\n", newer)
 		}
 	}
 	for _, n := range v.NotJudged {
-		ew.Printf("%s\n", render.HostText(n.said()))
+		ew.Printf("%s\n", n.said())
 	}
 	if v.Counts.Packages > 0 || !slices.ContainsFunc(v.Systems, func(s System) bool { return s.NotJudged == "" }) {
-		ew.Printf("%s\n", render.HostText(countsLine(v)))
+		ew.Printf("%s\n", countsLine(v))
 	}
 	writeMatchedAs(ew, v)
 	writeMarked(ew, v)
@@ -1009,7 +1009,7 @@ func writeMatch(ew *render.ErrWriter, v View, data bool) {
 	if len(v.NotMatched) > 0 {
 		ew.Printf("\nNot matched:\n")
 		for _, n := range v.NotMatched {
-			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s: %s", n.ID, n.Package, n.Installed, n.Reason)+inSnaps(n.CarriedBy)))
+			ew.Printf("  %-20s %s %s: %s%s\n", n.ID, n.Package, n.Installed, n.Reason, inSnaps(n.CarriedBy))
 		}
 	}
 }
@@ -1026,7 +1026,7 @@ func writeMatchedAs(ew *render.ErrWriter, v View) {
 		if pkg.Stated != "" {
 			as += "; its entry states version " + pkg.Stated
 		}
-		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %s", pkg.Package, pkg.Installed, as)))
+		ew.Printf("  %s %s: %s\n", pkg.Package, pkg.Installed, as)
 	}
 }
 
@@ -1094,7 +1094,7 @@ func writeByNeed(ew *render.ErrWriter, v View, status, title string, count int) 
 			if need != "" {
 				line += ", " + need
 			}
-			ew.Printf("  %s\n", render.HostText(line+inSnaps(pkg.CarriedBy)))
+			ew.Printf("  %s\n", line+inSnaps(pkg.CarriedBy))
 		}
 	}
 }
@@ -1339,7 +1339,7 @@ func writeNoVersion(ew *render.ErrWriter, v View) {
 	ew.Printf("\nNo affected version stated, by %[1]s; the source names the %[1]s and no version of it, which does not say whether the one installed is affected:\n", v.Noun())
 	for _, pkg := range v.Packages {
 		if named := pkg.Tally().NoVersion; named > 0 {
-			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s %s: %d", pkg.Package, pkg.Installed, named)+inSnaps(pkg.CarriedBy)))
+			ew.Printf("  %s %s: %d%s\n", pkg.Package, pkg.Installed, named, inSnaps(pkg.CarriedBy))
 		}
 	}
 }
@@ -1351,11 +1351,11 @@ func writeListed(ew *render.ErrWriter, v View, status, title, says string, count
 	if count == 0 {
 		return
 	}
-	ew.Printf("\n%s\n", render.HostText(fmt.Sprintf("%s, %s in %s; %s:",
-		title, render.Count(count, "vulnerability", "vulnerabilities"), unitsOf(v, status), says)))
+	ew.Printf("\n%s, %s in %s; %s:\n",
+		title, render.Count(count, "vulnerability", "vulnerabilities"), unitsOf(v, status), says)
 	for _, l := range v.InOrder() {
 		if found := l.Vulnerability; found.Status == status {
-			ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%-20s %s %s, %s", found.ID, l.Package.Package, l.Package.Installed, recordsOf(found))))
+			ew.Printf("  %-20s %s %s, %s\n", found.ID, l.Package.Package, l.Package.Installed, recordsOf(found))
 			writeDescribed(ew, found)
 		}
 	}
@@ -1432,7 +1432,7 @@ func writeFixAvailable(ew *render.ErrWriter, v View) {
 	ew.Printf("\nFix available:\n")
 	for _, l := range listed {
 		found := l.Vulnerability
-		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s%s%-20s %s %s, %s%s", severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.FixText(), namedBy(found))))
+		ew.Printf("  %s%s%-20s %s %s, %s%s\n", severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, found.FixText(), namedBy(found))
 		writeDescribed(ew, found)
 	}
 }
@@ -1510,7 +1510,7 @@ func writeMarked(ew *render.ErrWriter, v View) {
 		by = mark.By
 		bySource = append(bySource, by+" marks "+part)
 	}
-	ew.Printf("%s\n", render.HostText("Of these, "+strings.Join(bySource, "; ")))
+	ew.Printf("Of these, %s\n", strings.Join(bySource, "; "))
 }
 
 // writeUnfixed writes, for each package of v with unfixed vulnerabilities,
@@ -1535,7 +1535,7 @@ func writeUnfixed(ew *render.ErrWriter, v View) {
 		if len(marked) > 0 {
 			line += ", of them " + strings.Join(marked, ", ")
 		}
-		ew.Printf("  %s\n", render.HostText(line+inSnaps(pkg.CarriedBy)))
+		ew.Printf("  %s\n", line+inSnaps(pkg.CarriedBy))
 	}
 }
 
@@ -1582,15 +1582,15 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 	case catalog == nil:
 		return
 	case catalog.NotDone != "":
-		ew.Printf("\n%s\n", render.HostText("Known exploitation was not read: "+catalog.NotDone))
+		ew.Printf("\nKnown exploitation was not read: %s\n", catalog.NotDone)
 		return
 	case v.Counts.KnownExploited == 0:
-		ew.Printf("\n%s\n", render.HostText("None is known to be exploited, by "+catalog.About()+"."))
+		ew.Printf("\nNone is known to be exploited, by %s.\n", catalog.About())
 		return
 	}
 
-	ew.Printf("\n%s\n", render.HostText(fmt.Sprintf("%s, by %s:",
-		render.Count(v.Counts.KnownExploited, "vulnerability known to be exploited", "vulnerabilities known to be exploited"), catalog.About())))
+	ew.Printf("\n%s, by %s:\n",
+		render.Count(v.Counts.KnownExploited, "vulnerability known to be exploited", "vulnerabilities known to be exploited"), catalog.About())
 	for _, l := range v.InOrder() {
 		found := l.Vulnerability
 		if found.KnownExploited == nil {
@@ -1601,12 +1601,12 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 			state = found.FixText()
 		}
 		state += namedBy(found)
-		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s%s%-20s %s %s, %s; added %s, ransomware use %s",
-			severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, found.KnownExploited.Added, found.KnownExploited.Ransomware)))
+		ew.Printf("  %s%s%-20s %s %s, %s; added %s, ransomware use %s\n",
+			severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, found.KnownExploited.Added, found.KnownExploited.Ransomware)
 		writeDescribed(ew, found)
 	}
 	if catalog.Attribution != "" {
-		ew.Printf("  %s\n", render.HostText(catalog.Attribution))
+		ew.Printf("  %s\n", catalog.Attribution)
 	}
 }
 
@@ -1619,8 +1619,8 @@ func writeStatedExploited(ew *render.ErrWriter, v View) {
 	if v.Counts.StatedExploited == 0 {
 		return
 	}
-	ew.Printf("\n%s\n", render.HostText(fmt.Sprintf("%s, which is the publisher's own statement and not a catalog's:",
-		render.Count(v.Counts.StatedExploited, "vulnerability stated as exploited by its publisher", "vulnerabilities stated as exploited by their publishers"))))
+	ew.Printf("\n%s, which is the publisher's own statement and not a catalog's:\n",
+		render.Count(v.Counts.StatedExploited, "vulnerability stated as exploited by its publisher", "vulnerabilities stated as exploited by their publishers"))
 	for _, l := range v.InOrder() {
 		found := l.Vulnerability
 		if len(found.StatedExploitedBy) == 0 {
@@ -1630,8 +1630,8 @@ func writeStatedExploited(ew *render.ErrWriter, v View) {
 		if found.Fixed != "" {
 			state = found.FixText()
 		}
-		ew.Printf("  %s\n", render.HostText(fmt.Sprintf("%s%s%-20s %s %s, %s; stated by %s",
-			severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, strings.Join(found.StatedExploitedBy, ", "))))
+		ew.Printf("  %s%s%-20s %s %s, %s; stated by %s\n",
+			severityColumn(found.Severity), predictionColumn(v, found), found.ID, l.Package.Package, l.Package.Installed, state, strings.Join(found.StatedExploitedBy, ", "))
 	}
 }
 
@@ -1643,12 +1643,12 @@ func writePredicted(ew *render.ErrWriter, v View) {
 	case scores == nil:
 		return
 	case scores.NotDone != "":
-		ew.Printf("\n%s\n", render.HostText("Exploit prediction was not read: "+scores.NotDone))
+		ew.Printf("\nExploit prediction was not read: %s\n", scores.NotDone)
 		return
 	}
-	ew.Printf("\n%s\n", render.HostText("Exploit prediction scored by "+scores.About()+"."))
+	ew.Printf("\nExploit prediction scored by %s.\n", scores.About())
 	if scores.Attribution != "" {
-		ew.Printf("  %s\n", render.HostText(scores.Attribution))
+		ew.Printf("  %s\n", scores.Attribution)
 	}
 }
 
@@ -1658,12 +1658,12 @@ func writePredicted(ew *render.ErrWriter, v View) {
 func writeDetailed(ew *render.ErrWriter, v View) {
 	for _, from := range v.Detail {
 		if from.NotDone != "" {
-			ew.Printf("\n%s\n", render.HostText("Detail was not read: "+from.NotDone))
+			ew.Printf("\nDetail was not read: %s\n", from.NotDone)
 			continue
 		}
-		ew.Printf("\n%s\n", render.HostText("Detail from "+from.About()+"."))
+		ew.Printf("\nDetail from %s.\n", from.About())
 		if from.Attribution != "" {
-			ew.Printf("  %s\n", render.HostText(from.Attribution))
+			ew.Printf("  %s\n", from.Attribution)
 		}
 	}
 }

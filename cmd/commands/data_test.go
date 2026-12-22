@@ -279,7 +279,7 @@ func TestDataStatusReport(t *testing.T) {
 			t.Fatal(err)
 		}
 		f, _ := delivery.ParseFormat(format)
-		report, err := decodeReport(saved[0], f, delivery.FormatText, data)
+		_, report, err := openSaved(saved[0], f, delivery.FormatText, data)
 		if err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}

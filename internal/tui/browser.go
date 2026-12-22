@@ -75,21 +75,21 @@ const (
 	// fields.
 	textPreview = 6
 
-	// FoldHelp is what the help of each command that opens the results
-	// browser on findings or vulnerabilities says of foldKey, so they say
-	// it alike.
-	FoldHelp = `In the results browser, x shows all of what the selected record shows in
-part, and the part again: a finding's evidence past its first 500 lines, and a
-description, configuration, exploit statement, mitigation, workaround, or
-solution of a vulnerability past its first 6.`
-
 	// sideScroll is how many columns one left or right key press moves a
 	// pane whose lines are wider than it is.
 	sideScroll = 8
-
-	// allFilter is the first option of each filter group.
-	allFilter = "all"
 )
+
+// FoldHelp is what the help of each command that opens the results browser
+// on findings or vulnerabilities says of foldKey, so they say it alike. It
+// names the two kinds of field that fold by example, since the browser's
+// hint names the fields of the record shown, and takes its key and previews
+// from the constants the browser folds by.
+var FoldHelp = fmt.Sprintf(`In the results browser, %s shows whole every field of the selected record that
+is shown in part, and the part again: a field of many lines, as a finding's
+evidence, past its first %d lines, and a text, as a vulnerability's description
+or workaround, past its first %d. A text that holds what a search is kept for
+is already shown whole.`, foldKey, linesPreview, textPreview)
 
 // focus is which pane the keyboard is driving.
 type focus uint8
@@ -105,13 +105,17 @@ type (
 	// Report is a finished run as the browser shows it. Text is the complete
 	// plain report, which the browser can page through in full.
 	Report struct {
-		Title   string
-		Host    string
+		Title string
+		Host  string
+
+		// When is when the run began, in RFC 3339, which the banner shows as
+		// a date and a time in UTC; other text is shown as it is.
 		When    string
 		Summary []SummaryLine
 
-		// Tabs are the sources' views, in the order they are offered. The
-		// summary is shown beside the tab whose identifier is TabFindings.
+		// Tabs are the sources' views, in the order they are offered, each
+		// identifier at most once. The summary is shown beside the tab whose
+		// identifier is TabFindings.
 		Tabs []Tab
 
 		// Start is the identifier of the tab the browser opens on. Empty, or
@@ -209,9 +213,6 @@ func newBrowser(report Report) browser {
 	b.tabs = buildTabs(report)
 	b.panes = buildPanes(report)
 	b.queries = make([]string, len(b.tabs))
-	// A run with nothing to list, such as one that skipped every module,
-	// still has its report to read.
-	b.showText = len(b.tabs) == 0
 	b.text.KeyMap = detailKeys
 	b.text.SetHorizontalStep(sideScroll)
 	b.text.SetContent(report.Text)
@@ -221,11 +222,7 @@ func newBrowser(report Report) browser {
 		p.refilter("")
 	}
 	b.showSelected()
-	for i, t := range b.tabs {
-		if t.id == report.Start {
-			b.selectTab(i)
-		}
-	}
+	b.selectTab(b.tabOf(report.Start))
 	return b
 }
 
@@ -312,7 +309,7 @@ func (b browser) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return b, nil
 	case "/":
-		if p := b.activePane(); p != nil && !p.listless() {
+		if !b.activePane().listless() {
 			b.searching = true
 			b.focus = focusList
 		}
@@ -325,10 +322,7 @@ func (b browser) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return b, nil
 	}
 
-	if b.activePane() != nil {
-		return b.onRecordKey(msg)
-	}
-	return b, nil
+	return b.onRecordKey(msg)
 }
 
 // clearsSearch reports whether esc clears the search: one is kept, and the
@@ -405,12 +399,11 @@ func (b *browser) onSearchKey(msg tea.KeyPressMsg) {
 	}
 }
 
-// onTextKey drives the full report. A report with no rules to list has
-// nothing to go back to, so it stays open until the operator quits.
+// onTextKey drives the full report, which t or esc closes.
 func (b browser) onTextKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "t", "esc":
-		b.showText = len(b.tabs) == 0
+		b.showText = false
 		return b, nil
 	}
 	return b, scroll(&b.text, msg)
@@ -428,10 +421,7 @@ func (b *browser) cycleFocus(step focus) {
 // filterGroups are the filters of the active tab, as the left pane walks
 // them.
 func (b browser) filterGroups() []*filterGroup {
-	if p := b.activePane(); p != nil {
-		return p.groups
-	}
-	return nil
+	return b.activePane().groups
 }
 
 // onFilterKey moves through the left pane as one column: the sources, then
@@ -523,10 +513,9 @@ func stepReaches(from, to, by, first, end int) bool {
 // refilter recomputes what the search leaves visible on the active tab, and
 // resets the selection to the first of it.
 func (b *browser) refilter() {
-	if p := b.activePane(); p != nil {
-		p.refilter(b.needle())
-		p.show(b.listHeight(), b.mainWidth())
-	}
+	p := b.activePane()
+	p.refilter(b.needle())
+	p.show(b.listHeight(), b.mainWidth())
 }
 
 // needle is the search text as it is matched: trimmed and lower-case.
@@ -536,9 +525,7 @@ func (b browser) needle() string {
 
 // showSelected loads the selection of the active tab into its detail pane.
 func (b *browser) showSelected() {
-	if p := b.activePane(); p != nil {
-		p.show(b.listHeight(), b.mainWidth())
-	}
+	b.activePane().show(b.listHeight(), b.mainWidth())
 }
 
 // layout sizes the panes to the window. A focused filter pane that no longer
@@ -733,7 +720,8 @@ func (h hint) render() string {
 // helpView draws the footer: the keys that do something in the focused pane,
 // each in parentheses so it reads apart from the words describing it. When the
 // window is too narrow for all of them the ones before the last are dropped
-// from the end backward, search and pane first, so the way out always stays.
+// from the end backward, in the order help lists them, so the way out, the
+// last, always stays.
 func (b browser) helpView() string {
 	hints := b.help()
 	const gap = 3
@@ -773,27 +761,27 @@ func (b browser) help() []hint {
 	if len(b.trail) > 0 {
 		back = []hint{keyHint("back", backKey)}
 	}
-	// common lists the hints of a pane in the order they are dropped from the end
-	// when the window is narrow: movement first and kept longest, then clearing a
-	// kept search, the way to the full report, the sources and the panes, and
-	// last the tab's own toggles, then search.
+	// common lists a pane's hints in the order they are kept when the window
+	// is narrow, the last dropped first: movement, kept longest, then going
+	// back, clearing a kept search, the tab's own toggles, the full report,
+	// refresh, the sources, the panes, and search, with quit always kept. The
+	// toggles act on the record shown and outlast the keys that act on the
+	// whole report or the layout, so x is offered where a text folds most, in
+	// a narrow window.
 	pn := b.activePane()
-	var toggles []hint
-	if pn != nil {
-		toggles = pn.toggles()
-	}
+	toggles := pn.toggles()
 	common := func(before []hint) []hint {
 		out := append(before, back...)
 		if b.clearsSearch() {
 			out = append(out, keyHint("clear search", "esc"))
 		}
+		out = append(out, toggles...)
 		out = append(out, report)
 		if b.report.Refresh != nil {
 			out = append(out, keyHint("refresh", "r"))
 		}
 		out = append(out, tabs...)
 		out = append(out, pane)
-		out = append(out, toggles...)
 		return append(out, search, quit)
 	}
 
@@ -805,14 +793,10 @@ func (b browser) help() []hint {
 	// In a detail with the cursor on a reference, enter opens what it leads
 	// to.
 	detail := []hint{scroll, pan}
-	if pn != nil {
-		if _, selected := pn.selected(); selected {
-			detail = append(detail, keyHint("open", "enter"))
-		}
+	if _, selected := pn.selected(); selected {
+		detail = append(detail, keyHint("open", "enter"))
 	}
 	switch {
-	case b.showText && len(b.tabs) == 0:
-		return []hint{label("full report"), scroll, pan, quit}
 	case b.showText:
 		return append([]hint{scroll, pan, keyHint("back", "t", "or", "esc")}, append(tabs, quit)...)
 	case b.searching:
@@ -822,7 +806,7 @@ func (b browser) help() []hint {
 	case b.focus == focusFilters:
 		return common([]hint{keyHint("move", "up/down"), keyHint("open source", "enter")})
 	case pn.listless():
-		return append(append(detail, back...), append(append(tabs, toggles...), report, quit)...)
+		return slices.Concat(detail, back, toggles, tabs, []hint{report, quit})
 	case b.focus == focusDetail:
 		return common(append(detail, keyHint("list", "esc")))
 	default:

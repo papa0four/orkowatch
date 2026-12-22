@@ -89,7 +89,7 @@ func WriteOperatorText(w io.Writer, o *Operator) error {
 	}
 	ew := render.NewErrWriter(w)
 	for _, line := range o.Lines() {
-		ew.Printf("%s\n", render.HostText(line))
+		ew.Printf("%s\n", line)
 	}
 	ew.Printf("\n")
 	return ew.Err()
@@ -232,44 +232,44 @@ const (
 // status report alike.
 func WriteText(w io.Writer, v View) error {
 	ew := render.NewErrWriter(w)
-	ew.Printf("Store: %s\n\n", render.HostText(v.Store))
+	ew.Printf("Store: %s\n\n", v.Store)
 	if len(v.Datasets) == 0 {
 		ew.Printf("No dataset applies to this host, and the store holds none.\n")
 		return ew.Err()
 	}
 
+	// The name is padded to the widest as the writer escapes it, since that
+	// is what the column holds.
 	width := 0
 	for _, r := range v.Datasets {
 		width = max(width, len(render.HostText(r.ID)))
 	}
 	for _, r := range v.Datasets {
-		ew.Printf("%-*s  %s\n", width, render.HostText(r.ID), rowDetail(r))
+		ew.Printf("%-*s  %s\n", width, r.ID, rowDetail(r))
 		if r.Source != "" {
-			ew.Printf("%-*s  source %s\n", width, "", render.HostText(r.Source))
+			ew.Printf("%-*s  source %s\n", width, "", r.Source)
 		}
 		if r.Standing != "" {
-			ew.Printf("%-*s  standing %s\n", width, "", render.HostText(r.Standing))
+			ew.Printf("%-*s  standing %s\n", width, "", r.Standing)
 		}
 		if r.Note != "" {
-			ew.Printf("%-*s  note %s\n", width, "", render.HostText(r.Note))
+			ew.Printf("%-*s  note %s\n", width, "", r.Note)
 		}
 		terms := r.License
 		if terms != "" && r.Attribution != "" {
 			terms += "; "
 		}
 		if terms += r.Attribution; terms != "" {
-			ew.Printf("%-*s  license %s\n", width, "", render.HostText(terms))
+			ew.Printf("%-*s  license %s\n", width, "", terms)
 		}
 		if r.Attention != "" {
-			ew.Printf("%-*s  needs attention: %s\n", width, "", render.HostText(r.Attention))
+			ew.Printf("%-*s  needs attention: %s\n", width, "", r.Attention)
 		}
 	}
 	return ew.Err()
 }
 
-// rowDetail is what follows a dataset's name on its line. A row comes from
-// the store, or from a saved report when one is shown, so what it says goes
-// through render.HostText before it reaches a terminal.
+// rowDetail is what follows a dataset's name on its line.
 func rowDetail(r Row) string {
 	var detail string
 	switch r.State {
@@ -285,7 +285,7 @@ func rowDetail(r Row) string {
 	default:
 		detail = string(r.State)
 	}
-	return render.HostText(detail)
+	return detail
 }
 
 // Size writes a size in bytes in the largest unit that keeps it at least 1.

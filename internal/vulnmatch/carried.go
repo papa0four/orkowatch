@@ -167,10 +167,10 @@ func writeCarried(ew *render.ErrWriter, v View) {
 	}
 	ew.Printf("\nSnaps, judged by the distribution packages each records inside it:\n")
 	for _, s := range v.Snaps {
-		ew.Printf("  %s\n", render.HostText(s.said()))
+		ew.Printf("  %s\n", s.said())
 	}
 	for at, c := range v.Carried {
-		ew.Printf("\n%s\n", render.HostText("Packages inside snaps, of "+c.Release+":"))
+		ew.Printf("\nPackages inside snaps, of %s:\n", c.Release)
 		writeMatch(ew, c.View, v.NotDone != "" && at == 0)
 	}
 }
