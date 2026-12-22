@@ -1558,10 +1558,13 @@ owatch-<hostname>-m.<module_codes>-c.<check_codes>-<timestamp>.<ext>
 
 The file is always created new, never written over an existing one, and on Unix only
 its owner can read it (mode 0600). A destination in a protected location is refused
-with `failed to write report file: destination is a protected location: <reason>`.
+with `destination is a protected location: <reason>`, and one the account cannot
+write to with `directory cannot be written` and why.
 An elevated run writes only under the working directory or the operator's home, and
 not into a directory other users can write to; each of these refusals ends with
-`; pass --allow-elevated-write to permit it`. With `--report-file`, the results
+`; pass --allow-elevated-write to permit it`. The directory is judged before anything
+is collected, and an empty file is created in it and removed to tell whether it can be
+written; it is judged again as the report is written. With `--report-file`, the results
 browser does not open, and the only output on stdout is
 `[+] Report saved to: <path>`.
 

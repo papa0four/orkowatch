@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode"
@@ -17,6 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery/deliverytest"
+	"github.com/papa0four/orkowatch/internal/report"
 	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/tui"
 )
@@ -164,5 +166,42 @@ func TestDeliverNamesASavedFileItCannotPrint(t *testing.T) {
 	}
 	if !errors.Is(err, os.ErrClosed) || !strings.Contains(err.Error(), "the report was saved to "+saved[0]) {
 		t.Errorf("with the file saved and its line not printed: %v", err)
+	}
+}
+
+// A report file's directory is judged as the flags are resolved, before
+// anything runs, and the check leaves nothing in it.
+func TestResolveJudgesTheReportFile(t *testing.T) {
+	resolve := func(args ...string) error {
+		cmd := &cobra.Command{Use: "probe", RunE: func(*cobra.Command, []string) error { return nil }}
+		f := Bind(cmd)
+		if err := cmd.ParseFlags(args); err != nil {
+			t.Fatal(err)
+		}
+		return f.Resolve(cmd)
+	}
+	dir, save := deliverytest.ReportFile(t)
+	if err := resolve(save...); err != nil {
+		t.Errorf("a directory that can be written: %v", err)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("the check left %v, %v", left, err)
+	}
+	protected := "/etc"
+	if runtime.GOOS == "windows" {
+		protected = os.Getenv("SystemRoot")
+	}
+	if err := resolve("--report-file", protected, "--allow-elevated-write"); !errors.Is(err, report.ErrRefusedLocation) || !strings.HasPrefix(err.Error(), "--report-file: ") {
+		t.Errorf("%s: %v, want it refused as the flag is read", protected, err)
+	}
+}
+
+// A refusal the flag permits says so, and no other does.
+func TestAdvised(t *testing.T) {
+	const advice = "; pass --allow-elevated-write to permit it"
+	for refusal, want := range map[error]bool{report.ErrElevatedWriteDenied: true, report.ErrElevatedExposedDir: true, report.ErrRefusedLocation: false} {
+		if err := advised(refusal); !errors.Is(err, refusal) || strings.HasSuffix(err.Error(), advice) != want {
+			t.Errorf("%v is given as %v", refusal, err)
+		}
 	}
 }
