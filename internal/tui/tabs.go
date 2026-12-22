@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/tone"
 )
 
@@ -192,7 +193,7 @@ type (
 	// or -1. lower is each record's fields of many lines in lower case, for
 	// the search to narrow them by, needle the search the visible records
 	// were kept by, fold how the shown record's fields of many lines are
-	// drawn, and folded where the one x opens and closes is.
+	// drawn, and folded where the fields x opens and closes are.
 	recordPane struct {
 		tab       Tab
 		index     []string
@@ -228,12 +229,12 @@ type (
 		whole  bool
 	}
 
-	// folded is the first field of the detail drawn that has more lines
-	// than its preview: the line its heading is on, -1 when the detail has
-	// no such field, and its label.
+	// folded is where the detail's fields that fold are: the line the
+	// heading of the first is on, -1 when the detail has none, and the
+	// label of each, in the order drawn.
 	folded struct {
-		top   int
-		label string
+		top    int
+		labels []string
 	}
 
 	// filterGroup is a group of filter options as the left pane draws and
@@ -516,10 +517,10 @@ func (p *recordPane) draw(index, width int) {
 	p.shown, p.width, p.marked = index, width, -1
 }
 
-// toggleFold shows all the lines of the shown record's field that has more
-// than the preview, or the preview again, with the detail at the field's
-// heading, where what changed is said. It reports whether key is the fold's
-// and there is such a field.
+// toggleFold shows whole every field of the shown record that folds, or each
+// by its preview again, with the detail at the first one's heading, where
+// what changed is said. It reports whether key is the fold's and there is
+// such a field.
 func (p *recordPane) toggleFold(key string) bool {
 	if key != foldKey || p.shown < 0 || p.folded.top < 0 {
 		return false
@@ -531,19 +532,19 @@ func (p *recordPane) toggleFold(key string) bool {
 }
 
 // toggles are the hints of the keys that are the tab's own: its switch, and
-// the fold of the shown record's field of many lines when it has one past
-// the preview.
+// the fold, naming every field of the shown record it opens or closes, when
+// the record has one.
 func (p *recordPane) toggles() []hint {
 	var hints []hint
 	if sw := p.tab.Switch; sw.Key != "" {
 		hints = append(hints, keyHint(sw.Hint, sw.Key))
 	}
-	switch {
+	switch fields := render.List(p.folded.labels); {
 	case p.shown < 0 || p.folded.top < 0:
 	case p.fold.whole:
-		hints = append(hints, keyHint("less "+p.folded.label, foldKey))
+		hints = append(hints, keyHint("less "+fields, foldKey))
 	default:
-		hints = append(hints, keyHint("all "+p.folded.label, foldKey))
+		hints = append(hints, keyHint("all "+fields, foldKey))
 	}
 	return hints
 }
@@ -700,22 +701,25 @@ func (l Line) heading() string {
 // listed renders a field of many lines: its label with how many lines it
 // has, or how many of them the search kept, then kept, not wrapped. Past the
 // preview it lists only the first of them unless whole is asked for, under a
-// line saying which and what the fold key shows instead.
-func (f SummaryLine) listed(kept []string, whole bool) []string {
+// line saying which and what the fold key shows instead. It reports whether
+// the field folds, which is whether it is past the preview, so the fold is
+// judged here alone.
+func (f SummaryLine) listed(kept []string, whole bool) (lines []string, folds bool) {
 	label := fmt.Sprintf("%s (%d)", f.Label, len(f.Lines))
 	if len(kept) != len(f.Lines) {
 		label = fmt.Sprintf("%s (%d of %d match the search)", f.Label, len(kept), len(f.Lines))
 	}
-	lines := []string{styleMuted.Render(label)}
+	lines = []string{styleMuted.Render(label)}
 	switch {
 	case len(kept) <= linesPreview:
+		return append(lines, kept...), false
 	case whole:
 		lines = append(lines, styleNotice.Render(fmt.Sprintf("showing all %d; press %s to show the first %d", len(kept), foldKey, linesPreview)))
 	default:
 		lines = append(lines, styleNotice.Render(fmt.Sprintf("showing the first %d; press %s to show all %d", linesPreview, foldKey, len(kept))))
 		kept = kept[:linesPreview]
 	}
-	return append(lines, kept...)
+	return append(lines, kept...), true
 }
 
 // text renders a field of one value from drawn, the lines it wraps to: its
@@ -723,19 +727,22 @@ func (f SummaryLine) listed(kept []string, whole bool) []string {
 // preview shows the first of them over a line saying how many more there are
 // and what the fold key shows, unless fold asks for the whole or its search
 // is kept for something the text holds, which is then never folded away;
-// shown whole at the key's asking it says so under its label.
-func (f SummaryLine) text(drawn []string, fold folding) []string {
-	lines := []string{styleMuted.Render(f.Label)}
+// shown whole at the key's asking it says so under its label. It reports
+// whether the text folds, so the fold is judged here alone and a text a
+// search shows whole is not one the fold key acts on.
+func (f SummaryLine) text(drawn []string, fold folding) (lines []string, folds bool) {
+	lines = []string{styleMuted.Render(f.Label)}
 	found := fold.needle != "" && strings.Contains(strings.ToLower(f.Value), fold.needle)
 	switch {
 	case !f.Folds || len(drawn) <= textPreview || found:
+		return append(lines, drawn...), false
 	case fold.whole:
 		lines = append(lines, styleNotice.Render(fmt.Sprintf("showing all %d lines; press %s to show the first %d", len(drawn), foldKey, textPreview)))
 	default:
 		more := styleNotice.Render(fmt.Sprintf("+%d lines; press %s to show all", len(drawn)-textPreview, foldKey))
-		return append(append(lines, drawn[:textPreview]...), more)
+		return append(append(lines, drawn[:textPreview]...), more), true
 	}
-	return append(lines, drawn...)
+	return append(lines, drawn...), true
 }
 
 // recordLines renders one record for the detail pane as its lines: its
@@ -746,11 +753,21 @@ func (f SummaryLine) text(drawn []string, fold folding) []string {
 // only the first of them unless the whole is asked for, with a line saying
 // which and what the fold key shows instead, and a text that folds as text
 // has it. spans says which lines each reference is drawn on, and at where
-// the first field past its preview is.
+// the fields that fold are.
 func recordLines(r Record, width int, fold folding) (lines []string, spans []referenceSpan, at folded) {
 	at.top = -1
 	wrap := detailWrap(width)
 	add := func(text string) { lines = append(lines, strings.Split(text, "\n")...) }
+	// field adds a field's lines, and its label to at when it folds.
+	field := func(label string, drawn []string, folds bool) {
+		if folds {
+			if at.top < 0 {
+				at.top = len(lines)
+			}
+			at.labels = append(at.labels, label)
+		}
+		lines = append(lines, drawn...)
+	}
 	if len(r.Heading) > 0 {
 		add(wrap.Render(r.Heading.heading()))
 	}
@@ -763,21 +780,16 @@ func recordLines(r Record, width int, fold folding) (lines []string, spans []ref
 	for i, f := range r.Fields {
 		lines = append(lines, "")
 		if len(f.Lines) == 0 {
-			drawn := strings.Split(wrap.Render(f.Tone.Render(f.Value)), "\n")
-			if f.Folds && len(drawn) > textPreview && at.top < 0 {
-				at = folded{top: len(lines), label: f.Label}
-			}
-			lines = append(lines, f.text(drawn, fold)...)
+			drawn, folds := f.text(strings.Split(wrap.Render(f.Tone.Render(f.Value)), "\n"), fold)
+			field(f.Label, drawn, folds)
 			continue
 		}
 		kept := f.Lines
 		if i < len(fold.kept) && fold.kept[i] != nil {
 			kept = fold.kept[i]
 		}
-		if len(kept) > linesPreview && at.top < 0 {
-			at = folded{top: len(lines), label: f.Label}
-		}
-		lines = append(lines, f.listed(kept, fold.whole)...)
+		drawn, folds := f.listed(kept, fold.whole)
+		field(f.Label, drawn, folds)
 	}
 	for _, g := range r.References {
 		lines = append(lines, "")
