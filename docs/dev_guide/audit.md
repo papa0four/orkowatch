@@ -470,7 +470,7 @@ drift.
 | `--min-severity` | The threshold of the view. `AuditFlags.Resolve` normalizes it and refuses a value outside the scale |
 | `--yes` | Does not ask before a scan of the whole filesystem |
 | `--timeout` | The deadline of the run, bound by `cliargs.Timeout`, `defaultTimeout` when not given |
-| `--verbose` | Progress lines where the live display is not used, and the run's configuration, both written to standard error and withheld when the report goes to a file |
+| `--verbose` | The live findings feed on the display, progress lines where the live display is not used, and the run's configuration, both written to standard error and withheld when the report goes to a file |
 
 The delivery flags are bound by `delivery.Bind`. `--fperms` is a `BoolFunc` flag, so
 pflag gives `selectFilePerms` the value `true` for a bare flag (`bareFlag`), and

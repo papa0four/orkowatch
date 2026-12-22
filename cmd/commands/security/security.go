@@ -288,7 +288,7 @@ report of owatch all holds one.
 	}
 
 	cmd.Flags().BoolVarP(&c.verbose, "verbose", "v", false,
-		"Enable verbose output")
+		"Add the live findings feed to the progress display, and write the audit's configuration, and a line for each task where the display is not drawn, to standard error")
 	cliargs.Timeout(cmd, &c.timeout, defaultTimeout, "Maximum time to run the audit")
 	cmd.Flags().BoolVar(&c.checkSSH, "ssh", false,
 		"Run SSH configuration check")

@@ -188,10 +188,9 @@ func escapedControls(encoded []byte) []byte {
 
 // Deliver encodes r at the resolved format and emits it: to the results
 // browser, where it is the full report under t, when browses says to and r
-// can be browsed, and otherwise to stdout or to a generated file. The default
-// arm is the reason this dispatch exists once rather than per command: a
-// format added to report.formats and not handled here fails loudly instead of
-// silently falling back to text.
+// can be browsed, and otherwise to stdout or to a generated file. Every
+// command delivers through it, so a format added to formats that Render does
+// not handle fails loudly for all of them instead of falling back to text.
 func (f *Flags) Deliver(r Report, mask selection.CheckMask) error {
 	payload, err := f.Payload(r)
 	if err != nil {
@@ -253,14 +252,17 @@ func Render(r Report, format Format) ([]byte, error) {
 // emit writes payload to the resolved destination: a file under --report-file
 // named from mask, or stdout. The payload is newline-terminated first, so a
 // report file ends in a newline and a shell prompt returns to column zero
-// whichever encoder produced it.
+// whichever encoder produced it. A report that could not be printed is an
+// error, so a run whose output was lost is never taken for one that succeeded.
 func (f *Flags) emit(payload []byte, mask selection.CheckMask) error {
 	if len(payload) == 0 || payload[len(payload)-1] != '\n' {
 		payload = append(payload, '\n')
 	}
 
 	if f.reportFile == "" {
-		fmt.Print(string(payload))
+		if _, err := os.Stdout.Write(payload); err != nil {
+			return fmt.Errorf("the report could not be printed: %w", err)
+		}
 		return nil
 	}
 
@@ -275,6 +277,8 @@ func (f *Flags) emit(payload []byte, mask selection.CheckMask) error {
 
 	// Confirm the written path; this is the only stdout output when
 	// --report-file is set.
-	fmt.Printf("[+] Report saved to: %s\n", path)
+	if _, err := fmt.Printf("[+] Report saved to: %s\n", path); err != nil {
+		return fmt.Errorf("the report was saved to %s, but the line that says so could not be printed: %w", path, err)
+	}
 	return nil
 }

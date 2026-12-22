@@ -109,7 +109,7 @@ refreshed.`,
 	}
 	cmd.Flags().StringVar(&to, "to", "", "Write the datasets to this directory instead of the store, to carry to another host")
 	cmd.Flags().StringVar(&forHost, "for", "", "Fetch for another host, named by the Target line owatch osinfo prints there (requires --to)")
-	cmd.Flags().BoolVar(&yes, "yes", false, "Fetch a dataset larger than 100 MiB without asking first")
+	cmd.Flags().BoolVar(&yes, "yes", false, "Fetch a dataset larger than 100 MiB, or that may take more than 100 requests, without asking first")
 	return cmd
 }
 

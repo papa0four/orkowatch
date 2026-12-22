@@ -7,12 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"unicode"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/papa0four/orkowatch/cmd/commands/delivery/deliverytest"
+	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/tui"
 )
 
@@ -115,5 +120,49 @@ func encodesSafely(t *testing.T, text string) {
 		if err := into(data, &got); err != nil || got["name"] != text {
 			t.Errorf("%s decodes to %q, %v, want %q", format, got["name"], err, text)
 		}
+	}
+}
+
+// closedStdout makes standard output one that cannot be written until the test
+// ends, as a full disk leaves it.
+func closedStdout(t *testing.T) {
+	t.Helper()
+	closed, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stdout
+	os.Stdout = closed
+	t.Cleanup(func() { os.Stdout = was })
+}
+
+// A report that cannot be printed is an error, in every format, and never a
+// success with nothing to show for it.
+func TestDeliverFailsWhenTheReportCannotBePrinted(t *testing.T) {
+	for _, format := range formats {
+		f := flags(t, "--plain", "-o", string(format.name))
+		closedStdout(t)
+		if err := f.Deliver(sample{}, selection.ModuleOS); !errors.Is(err, os.ErrClosed) || !strings.Contains(err.Error(), "the report could not be printed") {
+			t.Errorf("%s: %v", format.name, err)
+		}
+	}
+}
+
+// A report file is saved whether or not the line that names it can be
+// printed, and where it cannot the error says the report is saved and where.
+func TestDeliverNamesASavedFileItCannotPrint(t *testing.T) {
+	dir, save := deliverytest.ReportFile(t)
+	f := flags(t, save...)
+	closedStdout(t)
+	err := f.Deliver(sample{}, selection.ModuleOS)
+	saved, globErr := filepath.Glob(filepath.Join(dir, "owatch-*.json"))
+	if globErr != nil || len(saved) != 1 {
+		t.Fatalf("saved %q, %v", saved, globErr)
+	}
+	if !errors.Is(err, os.ErrClosed) || !strings.Contains(err.Error(), "the report was saved to "+saved[0]) {
+		t.Errorf("with the file saved and its line not printed: %v", err)
 	}
 }
