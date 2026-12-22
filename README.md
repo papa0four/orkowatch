@@ -1321,7 +1321,8 @@ nothing about the host: every request carries `User-Agent: owatch` and no other
 detail. It reads no more than a dataset's origin may serve, allows a download its
 size at 256 KiB a second and never less than 10 minutes, and gives up on one that
 receives nothing for a minute. A proxy named by `HTTPS_PROXY` is used, and no
-other environment variable changes where it connects. It prints each dataset's
+other environment variable changes where it connects. It says it is sizing the
+datasets while it asks their servers their sizes, then prints each dataset's
 size and the time its download is allowed before fetching it, and the number of
 requests for a source that answers in pages, fetched up to four pages at a time, with how
 many more it may take for pages asked for at a second address when their first holds

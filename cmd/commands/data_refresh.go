@@ -19,6 +19,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
+	"github.com/papa0four/orkowatch/internal/tui"
 )
 
 // refreshCmd returns owatch data refresh.
@@ -43,7 +44,8 @@ past the time its size allows or that receives nothing for a minute. A proxy
 named by HTTPS_PROXY is used; no other environment variable changes where it
 connects.
 
-Each dataset's size, and the time its download is allowed, is printed before it
+It says it is sizing the datasets while it asks their servers their sizes, and
+each dataset's size, and the time its download is allowed, is printed before it
 is fetched: its size at 256 KiB a second, and never less than ten minutes. A
 dataset whose source answers in pages, a set number of entries a request, is
 fetched up to four pages at a time and states how many requests it takes, and
@@ -118,8 +120,11 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 	if err != nil {
 		return err
 	}
-	plan, err := d.planner().Plan(ctx, host, func(ctx context.Context) (store.Store, error) { return d.refreshDest(ctx, to) })
-	if err != nil {
+	planner := d.planner()
+	var said error
+	planner.Sizing = func() { _, said = fmt.Fprintln(out, tui.SizingDatasets) }
+	plan, err := planner.Plan(ctx, host, func(ctx context.Context) (store.Store, error) { return d.refreshDest(ctx, to) })
+	if err = errors.Join(err, said); err != nil {
 		return err
 	}
 	if plan.Len() == 0 {

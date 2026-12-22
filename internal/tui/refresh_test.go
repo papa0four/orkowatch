@@ -76,7 +76,8 @@ func TestNoRefreshWithoutARefresher(t *testing.T) {
 	}
 }
 
-// r names what would be fetched and asks; anything but y fetches nothing.
+// r says it is sizing the datasets, then names what would be fetched and
+// asks; anything but y fetches nothing.
 func TestRefreshAsksFirst(t *testing.T) {
 	refresh := &fakeRefresher{fetch: func(context.Context, func(string)) (Report, error) { return Report{}, nil }}
 	b := refreshable(refresh)
@@ -84,6 +85,9 @@ func TestRefreshAsksFirst(t *testing.T) {
 		t.Errorf("the hints do not name r: %q", plain(b.helpView()))
 	}
 	b, cmd := pressing(b, "r")
+	if screen := plain(b.render()); b.refreshing.phase != refreshSizing || !strings.Contains(screen, "Sizing the datasets; esc cancels") {
+		t.Errorf("while sizing: phase %v, screen\n%s", b.refreshing.phase, screen)
+	}
 	b, _ = settle(t, b, cmd)
 	screen := plain(b.render())
 	if b.refreshing.phase != refreshAsking || !strings.Contains(screen, planned[0]) || !strings.Contains(screen, "Fetch these and match again? [y/N]") {
