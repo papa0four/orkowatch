@@ -5,6 +5,7 @@ package render
 import (
 	"os"
 
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/term"
 )
 
@@ -25,6 +26,13 @@ func StdoutWidth() int {
 		return 0
 	}
 	return width
+}
+
+// StdoutColors is the colors the terminal standard output is attached to
+// shows, as the terminal, NO_COLOR, and TERM say: what Bubble Tea converts its
+// views to, and what text colored outside them is converted to.
+func StdoutColors() colorprofile.Profile {
+	return colorprofile.Detect(os.Stdout, os.Environ())
 }
 
 // StdinIsTerminal reports whether standard input is attached to a terminal,

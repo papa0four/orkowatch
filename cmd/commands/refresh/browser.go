@@ -90,7 +90,7 @@ func (r *Browser) Plan(ctx context.Context) ([]string, error) {
 // does not bring every dataset is an error with what happened to each, and
 // nothing is matched again.
 func (r *Browser) Fetch(ctx context.Context, line func(string)) (tui.Report, error) {
-	report := progress.New(lineWriter(line), render.StdoutWidth, r.Planner.Now)
+	report := progress.New(lineWriter(line), progress.Stdout(), r.Planner.Now)
 	for _, p := range r.plan.datasets {
 		p.expect(report)
 	}
