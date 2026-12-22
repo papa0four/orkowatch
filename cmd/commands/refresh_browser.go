@@ -131,7 +131,7 @@ func (r *allRun) matched() security.Matched {
 }
 
 // inventoried reports whether r's run read the inventory to its end, which
-// a run of no packages did though its report holds no software section.
+// its module row records for an inventory of no packages as of some.
 func (r *allRun) inventoried() bool {
 	return ranToEnd(r.all.Modules, selection.NameSoftware)
 }

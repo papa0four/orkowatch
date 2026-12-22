@@ -222,8 +222,8 @@ func toAllResult(result *ScanResult, minSeverity string) allResult {
 		out.System = &view
 	}
 
-	// software inventory
-	if len(result.Software) > 0 {
+	// software inventory, of no packages as of some
+	if ranToEnd(result.Modules, selection.NameSoftware) {
 		view := softwarelist.View(result.Software)
 		out.Software = &view
 	}
@@ -791,7 +791,9 @@ func writeAllText(w io.Writer, v allResult) error {
 	inventory := []textSection{
 		{v.System != nil, false, func() string { return "System" },
 			func(w io.Writer) error { return writeSystem(w, v) }},
-		{v.Software != nil, false, func() string { return fmt.Sprintf("Software: %d packages installed", v.Software.Count) },
+		{v.Software != nil, false, func() string {
+			return fmt.Sprintf("Software: %s installed", render.Count(v.Software.Count, "package", "packages"))
+		},
 			func(w io.Writer) error { return softwarelist.WriteText(w, *v.Software) }},
 		{v.Vulns != nil, true, func() string { return vulnerabilitiesHeading },
 			func(w io.Writer) error { return vulnmatch.WriteText(w, *v.Vulns) }},

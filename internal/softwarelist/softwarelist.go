@@ -124,8 +124,12 @@ type SoftwareView struct {
 	Packages []SoftwareEntry `json:"packages" yaml:"packages"`
 }
 
-// View returns entries' serializable projection.
+// View returns entries' serializable projection, whose packages are a list
+// even when there are none, so a report states an empty inventory as one.
 func View(entries []SoftwareEntry) SoftwareView {
+	if entries == nil {
+		entries = []SoftwareEntry{}
+	}
 	return SoftwareView{
 		Count:    len(entries),
 		Packages: entries,
@@ -201,12 +205,16 @@ func (e SoftwareEntry) Versioned() string {
 }
 
 // WriteText writes v to w as fixed-width name and version columns, one
-// package per line, with a leading column header row. This is the single
-// software-section text renderer, called by both the standalone software
-// command and all.
+// package per line, with a leading column header row, or a line saying the
+// inventory lists none. This is the single software-section text renderer,
+// called by both the standalone software command and all.
 func WriteText(w io.Writer, v SoftwareView) error {
 	ew := render.NewErrWriter(w)
-	ew.Printf("%-60s %s\n", "Name", "Version")
+	if len(v.Packages) == 0 {
+		ew.Printf("No packages are listed.\n")
+	} else {
+		ew.Printf("%-60s %s\n", "Name", "Version")
+	}
 	for _, e := range v.Packages {
 		ew.Printf("%-60s %s\n", e.Name, e.Versioned())
 	}

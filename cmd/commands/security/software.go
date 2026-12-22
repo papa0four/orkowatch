@@ -40,7 +40,8 @@ const (
 // by its name and the version it was compared by, and shows how it was
 // matched. A package the match holds no match of says why: its dataset was
 // not read, it is the system's own, or no record was tied to it. With no
-// match made, the tab is the inventory, and each package says why.
+// match made, the tab is the inventory, and each package says why. An
+// inventory of no packages says so in place of the list.
 func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabSoftware, Name: "Software"}
 	matches := map[unitKey]vulnmatch.PackageMatches{}
@@ -76,6 +77,9 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		}
 		record.Fields = fields
 		tab.Records = append(tab.Records, record)
+	}
+	if len(tab.Records) == 0 {
+		tab.Note = "the inventory lists no packages"
 	}
 	return tab
 }

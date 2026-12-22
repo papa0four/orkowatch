@@ -148,3 +148,61 @@ func TestAllTextKeepsEachSavedFieldToItsLine(t *testing.T) {
 		t.Errorf("the timestamp is not stated quoted:\n%s", text)
 	}
 }
+
+// An inventory that ran to its end and listed no packages is saved, read
+// back, printed, and shown as an inventory of no packages, alone and in an
+// all report, and not as a module that collected nothing.
+func TestSavedInventoryOfNoPackages(t *testing.T) {
+	for name, tt := range map[string]struct {
+		modules []moduleRun
+		text    string
+	}{
+		"software alone": {[]moduleRun{inventoryModule(selection.NameSoftware)}, "No packages are listed.\n"},
+		"all": {[]moduleRun{inventoryModule(selection.NameSoftware), skippedModule(selection.NameListeners)},
+			"Software: 0 packages installed\nNo packages are listed.\n"},
+	} {
+		projected := toAllResult(&ScanResult{Modules: tt.modules}, "")
+		for _, format := range delivery.LosslessFormats() {
+			t.Run(name+" "+format.Extension(), func(t *testing.T) { checkSavedNoPackages(t, projected, format, tt.text) })
+		}
+	}
+}
+
+// checkSavedNoPackages saves projected in format and reads it back, failing
+// t where the inventory of no packages is not saved, read, printed as text,
+// or shown in the Software tab as one.
+func checkSavedNoPackages(t *testing.T, projected allResult, format delivery.Format, text string) {
+	t.Helper()
+	data, err := delivery.Encode(projected, format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[delivery.Format]string{delivery.FormatJSON: `"packages": []`, delivery.FormatYAML: "packages: []"}[format]
+	if !bytes.Contains(data, []byte(listed)) {
+		t.Errorf("the inventory is not saved as a list of no packages:\n%s", data)
+	}
+	path := "saved." + format.Extension()
+	saved, err := readSaved(path, format, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := saved.all.Software; s == nil || s.Count != 0 || len(s.Packages) != 0 {
+		t.Errorf("read back as %+v", s)
+	}
+	var written bytes.Buffer
+	if err := saved.all.WriteText(&written); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(written.String(), text) {
+		t.Errorf("the text does not state an inventory of no packages:\n%s", written.String())
+	}
+	report, err := savedBrowserReport(path, delivery.FormatText, saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tab := range report.Tabs {
+		if tab.ID == tui.TabSoftware && tab.Note != "the inventory lists no packages" {
+			t.Errorf("the Software tab says %q", tab.Note)
+		}
+	}
+}
