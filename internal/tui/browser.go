@@ -105,8 +105,11 @@ type (
 	// Report is a finished run as the browser shows it. Text is the complete
 	// plain report, which the browser can page through in full.
 	Report struct {
-		Title   string
-		Host    string
+		Title string
+		Host  string
+
+		// When is when the run began, in RFC 3339, which the banner shows as
+		// a date and a time in UTC; other text is shown as it is.
 		When    string
 		Summary []SummaryLine
 

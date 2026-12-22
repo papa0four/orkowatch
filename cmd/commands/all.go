@@ -727,6 +727,7 @@ func (r allReport) Browse(text string) tui.Report {
 func allSource(title string, v allResult, text string) security.BrowserSource {
 	return security.BrowserSource{
 		Title:    title,
+		When:     v.Timestamp,
 		Audit:    v.Security,
 		System:   v.System,
 		Software: v.Software,

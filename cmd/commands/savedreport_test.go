@@ -7,9 +7,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
+	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/audit"
@@ -204,5 +206,41 @@ func checkSavedNoPackages(t *testing.T, projected allResult, format delivery.For
 		if tab.ID == tui.TabSoftware && tab.Note != "the inventory lists no packages" {
 			t.Errorf("the Software tab says %q", tab.Note)
 		}
+	}
+}
+
+// Every report shows when its run began, live and saved: an all run with its
+// audit, whose own start is later, and without it, a command of one module,
+// and an audit.
+func TestEveryReportShowsItsRunsTime(t *testing.T) {
+	began := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	const stated = "2026-01-02T03:04:05Z"
+	for name, result := range map[string]*ScanResult{
+		"all with the audit": {Timestamp: began, SecurityAudit: &audit.Result{StartTime: began.Add(time.Minute)},
+			Modules: []moduleRun{inventoryModule(selection.NameOS), {Name: selection.NameAudit, Result: finding.ResultPass}}},
+		"all without the audit": {Timestamp: began,
+			Modules: []moduleRun{inventoryModule(selection.NameOS), skippedModule(selection.NameAudit)}},
+		"one module": {Timestamp: began, Modules: []moduleRun{inventoryModule(selection.NameSoftware)}},
+	} {
+		if got := (allReport{title: "owatch " + name, result: result}).Browse("").When; got != stated {
+			t.Errorf("%s shows %q", name, got)
+		}
+		for _, format := range delivery.LosslessFormats() {
+			data, err := delivery.Encode(toAllResult(result, ""), format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "saved." + format.Extension()
+			saved, err := readSaved(path, format, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report, err := savedBrowserReport(path, delivery.FormatText, saved); err != nil || report.When != stated {
+				t.Errorf("%s saved as %s shows %q, %v", name, format, report.When, err)
+			}
+		}
+	}
+	if got := security.BrowserReport(security.AuditSource("owatch audit", audit.View{Timestamp: stated}, "")).When; got != stated {
+		t.Errorf("an audit shows %q", got)
 	}
 }
