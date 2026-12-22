@@ -241,7 +241,7 @@ const ElevatedHelp = `Run as root or from an elevated terminal, the command read
 store, and first installs there what the account behind the run holds newer,
 as owatch data status does. The report says what was installed and what was
 left alone and why: at the head of its text, under operator in JSON and YAML,
-and in the results browser's Datasets tab, whose name is drawn in red when
+and in the results browser's Datasets tab, whose name is drawn in orange when
 something needs doing.`
 
 // Carried is the route by which datasets reach host when it has no network:

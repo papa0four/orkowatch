@@ -233,8 +233,6 @@ func TestSummaryNamesTheCatalog(t *testing.T) {
 	}
 }
 
-// The Software tab shows what a package's manager states of it, and for an
-// entry with a name and a version alone shows only those.
 // The System tab lists what the match found in each unit of the system
 // under the unit's name and version, with the weaknesses the detail read
 // states, and lists nothing of a match that found none there, was not read,
@@ -375,6 +373,8 @@ func TestSystemTabStatesTheNewerKernel(t *testing.T) {
 	}
 }
 
+// The Software tab shows what a package's manager states of it, and for an
+// entry with a name and a version alone shows only those.
 func TestSoftwareTabShowsWhatTheManagerStates(t *testing.T) {
 	tab := softwareTab(softwarelist.SoftwareView{Packages: []softwarelist.SoftwareEntry{
 		{Name: "bash", Version: "5.2.15-2+b13", Manager: softwarelist.ManagerDpkg, Architecture: "amd64", Source: "bash", SourceVersion: "5.2.15-2"},

@@ -105,47 +105,85 @@ func keyActs(reach func() browser, before, key string) bool {
 	})
 }
 
-// In every state, each key the footer offers does something, and r is offered
-// exactly where it starts a refresh. A browser's panes are shared by its
-// copies, so each key is pressed in a browser of its own.
+// fittingReport is footerReport with everything small enough to be shown
+// whole, so nothing scrolls or pans.
+func fittingReport() Report {
+	r := footerReport()
+	r.Text = "a report of one line"
+	short := []SummaryLine{{Label: "path", Value: "/etc/passwd"}}
+	leads := &r.Tabs[0].Records[0]
+	leads.Fields, leads.References = short, []ReferenceGroup{{Label: "to", References: leads.References[0].References[:2]}}
+	r.Tabs[0].Records[1].Fields, r.Tabs[0].Records[2].Fields = short, short
+	r.Tabs[1].Records[0].Fields = short
+	return r
+}
+
+// In every state, with content larger than its pane and smaller, each key the
+// footer offers does something, up, down, left, and right are offered where
+// they do, and r is offered exactly where it starts a refresh. A browser's
+// panes are shared by its copies, so each key is pressed in a browser of its
+// own.
 func TestFooterOffersOnlyKeysThatAct(t *testing.T) {
-	opened := func() browser { return sized(newBrowser(footerReport()), footerWidth, 30) }
-	reached := func(keys ...string) func() browser {
-		return func() browser { return pressAll(opened(), keys...) }
+	states := map[string][]string{
+		"list":                       nil,
+		"detail":                     {"down", "enter"},
+		"detail on a reference":      {"enter"},
+		"record a reference led to":  {"enter", "enter"},
+		"left pane":                  {"esc"},
+		"typing a search":            {"/", "s"},
+		"search kept":                {"/", "d", "enter"},
+		"search one record matches":  {"/", "third", "enter"},
+		"search nothing matches":     {"/", "zzz", "enter"},
+		"detail of nothing":          {"/", "zzz", "enter", "enter"},
+		"tab shown whole":            {"o"},
+		"left pane, tab shown whole": {"o", "esc"},
+		"tab with a note":            {"s"},
+		"left pane, tab with a note": {"s", "esc"},
+		"full report":                {"t"},
 	}
-	for name, reach := range map[string]func() browser{
-		"list":                       opened,
-		"detail":                     reached("down", "enter"),
-		"detail on a reference":      reached("enter"),
-		"record a reference led to":  reached("enter", "enter"),
-		"left pane":                  reached("esc"),
-		"typing a search":            reached("/", "s"),
-		"search kept":                reached("/", "d", "enter"),
-		"tab shown whole":            reached("o"),
-		"left pane, tab shown whole": reached("o", "esc"),
-		"tab with a note":            reached("s"),
-		"left pane, tab with a note": reached("s", "esc"),
-		"full report":                reached("t"),
-		"a refresh asks":             func() browser { return asked(opened()) },
-	} {
-		b := reach()
-		footer, before := plain(b.helpView()), state(b)
-		// A note shorter than its pane has nothing to scroll to.
-		noted := len(b.activePane().tab.Records) == 0
-		for _, h := range b.help() {
-			for _, key := range h.keys {
-				if key == "or" || (noted && (h.action == "scroll" || h.action == "pan")) {
-					continue
-				}
-				if !keyActs(reach, before, key) {
-					t.Errorf("%s: (%s) %s does nothing; the footer: %s", name, key, h.action, footer)
-				}
+	for size, report := range map[string]func() Report{"larger": footerReport, "smaller": fittingReport} {
+		opened := func() browser { return sized(newBrowser(report()), footerWidth, 30) }
+		for name, keys := range states {
+			holdsToFooter(t, size+", "+name, func() browser { return pressAll(opened(), keys...) })
+		}
+		holdsToFooter(t, size+", a refresh asks", func() browser { return asked(opened()) })
+	}
+}
+
+// holdsToFooter fails where the browser reach gives has a footer that offers a
+// key that does nothing, or leaves out one that moves or refreshes.
+func holdsToFooter(t *testing.T, name string, reach func() browser) {
+	t.Helper()
+	b := reach()
+	footer, before := plain(b.helpView()), state(b)
+	offered := make(map[string]bool)
+	for _, h := range b.help() {
+		for _, key := range h.keys {
+			offered[key] = true
+			if key != "or" && !keyActs(reach, before, key) {
+				t.Errorf("%s: (%s) %s does nothing; the footer: %s", name, key, h.action, footer)
 			}
 		}
-		next, _ := pressNamed(reach(), "r")
-		refreshes := next.refreshing.phase == refreshSizing
-		if offered := strings.Contains(footer, "(r) refresh"); offered != refreshes {
-			t.Errorf("%s: r refreshes: %t, and is offered: %t; the footer: %s", name, refreshes, offered, footer)
+	}
+	// Any key acts while a refresh asks, which its footer says in words.
+	if b.refreshing.phase == refreshAsking {
+		return
+	}
+	for _, key := range []string{"up/down", "left/right"} {
+		if keyActs(reach, before, key) && !offered[key] {
+			t.Errorf("%s: (%s) moves and is not offered; the footer: %s", name, key, footer)
+		}
+	}
+	if next, _ := pressNamed(reach(), "r"); (next.refreshing.phase == refreshSizing) != offered["r"] {
+		t.Errorf("%s: r refreshes: %t, and is offered: %t; the footer: %s", name, !offered["r"], offered["r"], footer)
+	}
+}
+
+// Quit is offered in any window it fits, and dropped after every other key.
+func TestFooterKeepsQuitLongest(t *testing.T) {
+	for width := footerWidth; width >= len("(q) quit"); width-- {
+		if footer := plain(sized(newBrowser(fittingReport()), width, 30).helpView()); !strings.HasSuffix(footer, "(q) quit") {
+			t.Fatalf("at %d columns the footer is %q", width, footer)
 		}
 	}
 }
