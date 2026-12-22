@@ -80,13 +80,13 @@ type (
 	}
 
 	// Switch is a key that moves the filter named Filter between its
-	// options A and B: to B from A, and to A from any other. Hint says what
-	// the key does, for the key hints.
+	// options A and B: to B from A, and to A from any other. Its key hint
+	// names the option the key moves to, found as the move finds it, so the
+	// hint cannot say other than what the key does.
 	Switch struct {
 		Key    string
 		Filter string
 		A, B   string
-		Hint   string
 	}
 
 	// Filter is a group of options the left pane narrows a tab's records
@@ -536,8 +536,8 @@ func (p *recordPane) toggleFold(key string) bool {
 // the record has one.
 func (p *recordPane) toggles() []hint {
 	var hints []hint
-	if sw := p.tab.Switch; sw.Key != "" {
-		hints = append(hints, keyHint(sw.Hint, sw.Key))
+	if g, to := p.switchTarget(); g != nil {
+		hints = append(hints, keyHint("show "+to, p.tab.Switch.Key))
 	}
 	switch fields := render.List(p.folded.labels); {
 	case p.shown < 0 || p.folded.top < 0:
@@ -549,24 +549,37 @@ func (p *recordPane) toggles() []hint {
 	return hints
 }
 
-// switchFilter moves the filter the tab's switch names between its two
-// options, and reports whether key is the switch's.
+// switchFilter moves the filter the tab's switch names to the option
+// switchTarget gives, and reports whether key is the switch's.
 func (p *recordPane) switchFilter(key string) bool {
 	sw := p.tab.Switch
 	if sw.Key == "" || key != sw.Key {
 		return false
 	}
+	if g, to := p.switchTarget(); g != nil {
+		g.chosen = max(slices.Index(g.options, to), 0)
+	}
+	return true
+}
+
+// switchTarget is the filter the tab's switch moves and the option it moves
+// it to from the one chosen: B from A, and A from any other. The filter is
+// nil for a tab with no switch, or no filter of the name it gives.
+func (p *recordPane) switchTarget() (*filterGroup, string) {
+	sw := p.tab.Switch
+	if sw.Key == "" {
+		return nil, ""
+	}
 	for _, g := range p.groups {
 		if g.name != sw.Filter {
 			continue
 		}
-		to := sw.A
 		if g.options[g.chosen] == sw.A {
-			to = sw.B
+			return g, sw.B
 		}
-		g.chosen = max(slices.Index(g.options, to), 0)
+		return g, sw.A
 	}
-	return true
+	return nil, ""
 }
 
 // onListKey moves the selection through the visible records.

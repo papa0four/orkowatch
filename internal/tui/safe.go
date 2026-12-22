@@ -38,7 +38,6 @@ func (t Tab) safe() Tab {
 		Filter: render.HostText(t.Switch.Filter),
 		A:      render.HostText(t.Switch.A),
 		B:      render.HostText(t.Switch.B),
-		Hint:   render.HostText(t.Switch.Hint),
 	}
 	if t.Records != nil {
 		records := make([]Record, len(t.Records))
