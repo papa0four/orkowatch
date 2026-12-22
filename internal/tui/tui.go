@@ -29,8 +29,9 @@ const (
 	// not yet passed.
 	Finished Ending = iota
 
-	// Interrupted means the operator stopped the work from the display. The
-	// work has returned by then, with whatever it finished.
+	// Interrupted means the work was stopped before it returned: by the
+	// operator from the display, by a signal that ended the display, or by
+	// the caller. The work has returned by then, with whatever it finished.
 	Interrupted
 
 	// TimedOut means the deadline of the context Run was given had passed
@@ -104,17 +105,16 @@ type (
 )
 
 // Run calls work and shows its progress until it returns, and says how it
-// ended. The context passed to work is canceled when the operator
-// interrupts from the display, and Run returns once work has. An interrupt
-// is reported over a deadline that passed while the work was stopping. The
-// error is work's own, or the display's, and the ending says nothing then.
+// ended. The context passed to work is canceled when the operator interrupts
+// from the display or a signal ends it, and Run returns once work has. The
+// ending is whichever came first, the work's return, its interrupt, or its
+// deadline, so nothing that happens after the work has returned changes it.
+// The error is work's own, or the display's, and the ending says nothing then.
 func Run(ctx context.Context, opts Options, work func(context.Context, Reporter) error) (Ending, error) {
 	if !opts.Interactive {
-		err := work(ctx, newLineReporter(opts))
-		return endingOf(ctx), err
+		return ended(ctx, newLineReporter(opts), work)
 	}
 
-	deadline := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -122,19 +122,18 @@ func Run(ctx context.Context, opts Options, work func(context.Context, Reporter)
 
 	// The display ends when the work does: the work's goroutine sends the
 	// message that makes the program quit, so by the time Run on the program
-	// returns normally, workErr has been written and is safe to read. Whether
-	// the deadline had passed is read there too, before the display settles.
+	// returns normally, workErr and ending have been written and are safe to
+	// read.
 	var workErr error
 	var ending Ending
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		workErr = work(ctx, programReporter{program: program})
-		ending = endingOf(deadline)
+		ending, workErr = ended(ctx, programReporter{program: program}, work)
 		program.Send(workDoneMsg{})
 	}()
 
-	final, err := program.Run()
+	_, err := program.Run()
 
 	// Whatever ended the display, the work is stopped and waited for before
 	// Run returns, so nothing is left running behind it. After a normal end
@@ -142,28 +141,31 @@ func Run(ctx context.Context, opts Options, work func(context.Context, Reporter)
 	cancel()
 	<-finished
 
-	m, _ := final.(model)
 	switch {
 	case workErr != nil:
 		return ending, workErr
-	case errors.Is(err, tea.ErrInterrupted), err == nil && m.interrupted:
-		// An interrupt signal ends the display from outside; the key press
-		// ends it from inside. Both mean the operator stopped the run.
-		return Interrupted, nil
-	case err != nil:
+	case err != nil && !errors.Is(err, tea.ErrInterrupted):
 		return ending, fmt.Errorf("progress display: %w", err)
 	default:
+		// An interrupt signal ends the display with an error of its own, which
+		// the ending already says where it stopped the work.
 		return ending, nil
 	}
 }
 
-// endingOf reads whether work that has just returned was cut short by the
-// deadline of ctx or finished inside it.
-func endingOf(ctx context.Context) Ending {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return TimedOut
+// ended calls work under ctx and says how it ended, read from ctx the moment
+// work returns: a context canceled by then, whatever canceled it, stopped the
+// work, and one whose deadline passed first cut it short.
+func ended(ctx context.Context, reporter Reporter, work func(context.Context, Reporter) error) (Ending, error) {
+	err := work(ctx, reporter)
+	switch {
+	case ctx.Err() == nil:
+		return Finished, err
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return TimedOut, err
+	default:
+		return Interrupted, err
 	}
-	return Finished
 }
 
 func (r programReporter) Start(id string) {

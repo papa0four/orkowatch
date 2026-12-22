@@ -137,7 +137,7 @@ With no check flags given, all checks run by default.
 | `--min-severity` | Minimum severity to report, judged on the severity on this host: NONE, LOW, MEDIUM, HIGH, CRITICAL | NONE |
 | `--timeout` | Maximum audit duration, greater than zero | 10m |
 | `--allow-elevated-write` | Permit an elevated write outside the allowlisted directories or into a directory other users control | false |
-| `-v, --verbose` | On a terminal, add the live findings feed to the progress display; also print the audit's configuration first and, when output is not a terminal, a line as each task starts, neither when the report goes to a file; does not change report content | false |
+| `-v, --verbose` | On a terminal, add the live findings feed to the progress display; also write the audit's configuration first and, when output is not a terminal, a line as each task starts, to standard error, so standard output holds the report alone; neither is written when the report goes to a file; does not change report content | false |
 | `-y, --yes` | Do not ask before a permissions check that scans the entire filesystem; a run whose datasets are not held still asks | false |
 | `--plain` | Print the report to the terminal instead of opening the results browser; the format is text unless `-o` names another | false |
 

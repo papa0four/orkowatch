@@ -46,7 +46,7 @@ The check flags are those of the audit:
 | `--fperms [path]` | Select the permissions check, over the whole system or over the directory or file named, also given as `--fperms=path` (`owatch audit` only) | none |
 | `--skip-checks <list>` | Leave out checks, by `firewall`, `permissions`, `ssh`, or `users`, or the flag names `fwall` and `fperms`; a check outside the selection is refused | none |
 | `--min-severity <level>` | Leave out findings below `NONE`, `LOW`, `MEDIUM`, `HIGH`, or `CRITICAL`, judged on the severity on this host | `NONE` |
-| `-v`, `--verbose` | On a terminal, add the live findings feed to the progress display. `owatch audit -v` also prints its configuration first, and where standard output is not a terminal a line as each task starts; neither is printed when the report goes to a file | off |
+| `-v`, `--verbose` | On a terminal, add the live findings feed to the progress display. `owatch audit -v` also writes its configuration first, and where standard output is not a terminal a line as each task starts, both to standard error, so standard output holds the report alone; neither is written when the report goes to a file | off |
 | `-y`, `--yes` | Start a permissions check of the whole filesystem without asking | off |
 
 `--skip-modules` takes `osinfo`, `software`, `listeners`, and `audit`, the modules

@@ -440,3 +440,39 @@ func TestAuditHelpSaysItMatchesTheHost(t *testing.T) {
 		}
 	}
 }
+
+// A verbose run writes what it is about to do and a line for each task to
+// standard error, so its standard output is the report alone.
+func TestVerboseLeavesStandardOutputToTheReport(t *testing.T) {
+	c, _ := newAuditCmd()
+	c.verbose = true
+	if lines := c.progressOptions(selection.CheckSSH, false).Lines; lines != io.Writer(os.Stderr) {
+		t.Errorf("the lines of the tasks are written to %v, not standard error", lines)
+	}
+
+	written := func(stream **os.File) string {
+		t.Helper()
+		file, err := os.Create(filepath.Join(t.TempDir(), "stream"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		was := *stream
+		*stream = file
+		c.logVerboseConfig(selection.CheckSSH)
+		*stream = was
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if out := written(&os.Stdout); out != "" {
+		t.Errorf("standard output holds %q", out)
+	}
+	if out := written(&os.Stderr); !strings.Contains(out, "Running security audit for OS") || !strings.Contains(out, "Running checks: ssh") {
+		t.Errorf("standard error holds %q", out)
+	}
+}

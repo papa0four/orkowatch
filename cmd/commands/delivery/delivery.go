@@ -134,7 +134,10 @@ func (f *Flags) browses() bool {
 
 // Encode encodes v in a structured format, JSON indented or YAML. It is the
 // one place those encodings are made, so a report a command delivers and a
-// saved report shown by owatch browse are encoded alike.
+// saved report shown by owatch browse are encoded alike. Neither holds a
+// control character of the text it encodes, so a report printed to a terminal
+// cannot act on it: YAML escapes them all, and escapedControls those that JSON
+// does not require to be.
 func Encode(v any, format Format) ([]byte, error) {
 	var buf bytes.Buffer
 	switch format {
@@ -144,6 +147,7 @@ func Encode(v any, format Format) ([]byte, error) {
 		if err := enc.Encode(v); err != nil {
 			return nil, fmt.Errorf("failed to encode JSON: %w", err)
 		}
+		return escapedControls(buf.Bytes()), nil
 	case FormatYAML:
 		if err := yaml.NewEncoder(&buf).Encode(v); err != nil {
 			return nil, fmt.Errorf("failed to encode YAML: %w", err)
@@ -152,6 +156,33 @@ func Encode(v any, format Format) ([]byte, error) {
 		return nil, fmt.Errorf("%s is not a structured format", format)
 	}
 	return buf.Bytes(), nil
+}
+
+// firstControl and lastControl are the control characters encoding/json leaves
+// as they are, delete and the C1 set, one of which begins a terminal's escape
+// sequence as the escape character does.
+const (
+	firstControl = '\u007f'
+	lastControl  = '\u009f'
+)
+
+// escapedControls is encoded, a JSON document, with each control character
+// that JSON lets a string hold written as its escape. One can be nowhere but
+// in a string, so the document decodes to what it did.
+func escapedControls(encoded []byte) []byte {
+	control := func(r rune) bool { return r >= firstControl && r <= lastControl }
+	if !bytes.ContainsFunc(encoded, control) {
+		return encoded
+	}
+	var escaped bytes.Buffer
+	for _, r := range string(encoded) {
+		if control(r) {
+			fmt.Fprintf(&escaped, `\u%04x`, r)
+		} else {
+			escaped.WriteRune(r)
+		}
+	}
+	return escaped.Bytes()
 }
 
 // Deliver encodes r at the resolved format and emits it: to the results

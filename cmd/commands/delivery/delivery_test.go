@@ -4,11 +4,14 @@ package delivery
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"testing"
+	"unicode"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"github.com/papa0four/orkowatch/internal/tui"
 )
@@ -76,5 +79,29 @@ func TestBrowseLeaves(t *testing.T) {
 	said.Reset()
 	if err := browseWith(func(tui.Report) error { return broken }, &said)(tui.Report{}); !errors.Is(err, broken) || said.Len() > 0 {
 		t.Errorf("a failure gave %v and printed %q", err, said.String())
+	}
+}
+
+// Neither encoding holds a control character of the text it encodes, delete
+// and the C1 set among them, which JSON lets a string hold and a terminal may
+// act on, and each decodes to the text it was given.
+func TestEncodeHoldsNoControlCharacter(t *testing.T) {
+	text := "caf\u00e9 \\ \"\x1b[2J \u007f \u0080 \u009b2J \u009f \u00a0"
+	decode := map[Format]func([]byte, any) error{
+		FormatJSON: json.Unmarshal,
+		FormatYAML: func(data []byte, v any) error { return yaml.Unmarshal(data, v) },
+	}
+	for format, into := range decode {
+		data, err := Encode(map[string]string{"name": text}, format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at := bytes.IndexFunc(data, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }); at >= 0 {
+			t.Errorf("%s holds a control character at %d: %q", format, at, data)
+		}
+		var got map[string]string
+		if err := into(data, &got); err != nil || got["name"] != text {
+			t.Errorf("%s decodes to %q, %v, want %q", format, got["name"], err, text)
+		}
 	}
 }
