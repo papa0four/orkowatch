@@ -202,11 +202,7 @@ func TestDataRefreshStatesRequestsNamedByWhatIsFetched(t *testing.T) {
 	}
 }
 
-// A dataset that could not be located is taken as no size stated: the most
-// the dataset may hold, named as up to that from its origin's own address.
-// It is located again when it is fetched, and fetched from where it is then
-// found.
-// TestPlanIsOverTheCopyHeld shows a dataset is located with the copy the
+// A dataset is located with the copy the
 // plan's store holds, and with none where the store holds none.
 func TestPlanIsOverTheCopyHeld(t *testing.T) {
 	d, _, origins := planning(t)
@@ -224,6 +220,10 @@ func TestPlanIsOverTheCopyHeld(t *testing.T) {
 	}
 }
 
+// A dataset that could not be located is taken as no size stated: the most
+// the dataset may hold, named as up to that from its origin's own address.
+// It is located again when it is fetched, and fetched from where it is then
+// found.
 func TestPlanRefreshWithALocateThatFails(t *testing.T) {
 	d, _, origins := planning(t)
 	origins.LocateErrs = map[string]error{"wanted": errors.New("HEAD answered 500")}

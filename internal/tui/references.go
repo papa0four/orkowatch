@@ -17,11 +17,12 @@ import (
 const backKey = "backspace"
 
 // place is where a reference was followed from: the tab, the record its
-// detail showed, the reference the cursor was on, and the line the detail was
-// scrolled to.
+// detail showed and whether its fields that fold were shown whole, the
+// reference the cursor was on, and the line the detail was scrolled to.
 type place struct {
 	tab       int
 	record    int
+	whole     bool
 	reference int
 	offset    int
 }
@@ -279,14 +280,14 @@ func (b *browser) follow(ref Reference) {
 	if !held {
 		return
 	}
-	b.trail = append(b.trail, place{tab: b.active, record: from.shown, reference: from.reference, offset: from.detail.YOffset()})
+	b.trail = append(b.trail, place{tab: b.active, record: from.shown, whole: from.fold.whole, reference: from.reference, offset: from.detail.YOffset()})
 	b.open(tab, record)
 	b.focus = focusDetail
 }
 
 // back returns to the place the last reference was followed from: its
-// record, with the keyboard in the detail, on the reference and at the line
-// they were left at.
+// record, with its fields that fold as they were shown, and the keyboard in
+// the detail, on the reference and at the line they were left at.
 func (b *browser) back() {
 	if len(b.trail) == 0 {
 		return
@@ -296,6 +297,10 @@ func (b *browser) back() {
 	b.open(last.tab, last.record)
 	b.focus = focusDetail
 	p := b.panes[last.tab]
+	if last.whole {
+		p.fold.whole = true
+		p.draw(p.shown, p.width)
+	}
 	p.detail.SetYOffset(last.offset)
 	p.reference = last.reference
 }

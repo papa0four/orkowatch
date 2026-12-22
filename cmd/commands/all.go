@@ -109,8 +109,8 @@ type (
 		Errors    []string                   `json:"errors,omitempty" yaml:"errors,omitempty"`
 	}
 
-	// allReport adapts a finished ScanResult to delivery.Report. The all,
-	// osinfo and software commands share it: they differ in the title the
+	// allReport adapts a finished ScanResult to delivery.Report. all and every
+	// command that runs one module alone share it: they differ in the title the
 	// browser shows and in the severity floor that governs the audit's
 	// projection, which only all has. refresh gives what the browser's r
 	// does, nil for a report that offers none; it is asked only when the

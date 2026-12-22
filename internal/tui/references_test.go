@@ -565,6 +565,33 @@ func TestBackReturnsToThePlace(t *testing.T) {
 	}
 }
 
+// Going back to a record whose fields were shown whole shows them whole
+// again, so the line and the reference are the ones left; one left folded
+// comes back folded.
+func TestBackKeepsTheFold(t *testing.T) {
+	r := footerReport()
+	leads := &r.Tabs[0].Records[0]
+	leads.Fields = r.Tabs[0].Records[1].Fields
+	for _, whole := range []bool{true, false} {
+		b := pressAll(sized(newBrowser(r), footerWidth, 30), "enter")
+		if whole {
+			b = pressAll(b, foldKey)
+		}
+		p := b.activePane()
+		p.detail.SetYOffset(p.spans[40].first)
+		b.keyReferences()
+		left, offset := p.reference, p.detail.YOffset()
+		if left < 0 || offset == 0 {
+			t.Fatalf("shown whole %t: the cursor is on reference %d at line %d", whole, left, offset)
+		}
+		b = pressAll(b, "enter", "backspace")
+		if b.active != 0 || p.fold.whole != whole || p.reference != left || p.detail.YOffset() != offset {
+			t.Errorf("shown whole %t: back on tab %d, whole %t, reference %d of %d, line %d of %d",
+				whole, b.active, p.fold.whole, p.reference, left, p.detail.YOffset(), offset)
+		}
+	}
+}
+
 // detailWalk records what a walk through a pane's detail has shown: each
 // line that was in view and each reference the cursor was on.
 type detailWalk struct {

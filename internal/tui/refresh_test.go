@@ -157,6 +157,20 @@ func TestRefreshFailureKeepsTheResults(t *testing.T) {
 	}
 }
 
+// The key that leaves the screen of a failed refresh does nothing else, since
+// what it would act on is not on screen: q does not quit, enter follows no
+// reference, and a tab's letter opens no tab.
+func TestRefreshFailureTakesTheKeyThatLeavesIt(t *testing.T) {
+	for _, key := range []string{"q", "enter", "o", "t", "r", "esc", "/"} {
+		b := pressAll(sized(newBrowser(fittingReport()), footerWidth, 30), "enter")
+		before := state(b)
+		b.refreshing.failed = "no connection could be made"
+		if next, cmd := pressNamed(b, key); cmd != nil || state(next) != before {
+			t.Errorf("%s on the screen of a failed refresh did more than return to the results", key)
+		}
+	}
+}
+
 // A reason longer than the window is wrapped to it in full, its last words
 // included, and no line is wider than the window.
 func TestRefreshFailureFitsTheWindow(t *testing.T) {

@@ -267,9 +267,14 @@ func (b browser) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m, cmd, ok := b.onRefreshKey(key); ok {
 		return m, cmd
 	}
-	// Why the last refresh did not replace the report is shown until the
-	// next key.
+	// Why the last refresh failed is shown in place of the results, so the
+	// next key only returns to them: what it would act on is not on screen.
+	// The notice of one canceled is beside them and holds no key back.
+	failed := b.refreshing.failed != ""
 	b.refreshing.failed, b.refreshing.notice = "", ""
+	if failed {
+		return b, nil
+	}
 	switch {
 	case b.searching:
 		b.onSearchKey(msg)
@@ -720,8 +725,8 @@ func (h hint) render() string {
 // helpView draws the footer: the keys that do something in the focused pane,
 // each in parentheses so it reads apart from the words describing it. When the
 // window is too narrow for all of them the ones before the last are dropped
-// from the end backward, in the order help lists them, so the way out, the
-// last, always stays.
+// from the end backward, in the order help lists them, and the first after
+// those, so the way out, the last, always stays.
 func (b browser) helpView() string {
 	hints := b.help()
 	const gap = 3
@@ -732,7 +737,7 @@ func (b browser) helpView() string {
 		}
 		return n
 	}
-	for len(hints) > 2 && total() > b.width {
+	for len(hints) > 1 && total() > b.width {
 		hints = append(hints[:len(hints)-2], hints[len(hints)-1])
 	}
 	rendered := make([]string, len(hints))
@@ -742,12 +747,35 @@ func (b browser) helpView() string {
 	return lipgloss.NewStyle().MaxWidth(max(b.width, 1)).Render(strings.Join(rendered, strings.Repeat(" ", gap)))
 }
 
-// help lists the key bindings that do something in the focused pane, or, while
-// a refresh asks, the one that fetches and that any other cancels.
+// motion is the hints of the keys that move pane, each where its text is
+// larger than it: scroll where there is more above or below, and pan where
+// there is more to a side.
+func motion(pane viewport.Model) []hint {
+	var hints []hint
+	if !pane.AtTop() || !pane.AtBottom() {
+		hints = append(hints, keyHint("scroll", "up/down", "pgup/pgdn"))
+	}
+	if pane.XOffset() > 0 || pane.HorizontalScrollPercent() < 1 {
+		hints = append(hints, keyHint("pan", "left/right"))
+	}
+	return hints
+}
+
+// sidebarMoves reports whether the left pane has more than one option for its
+// cursor, or more lines than it shows.
+func (b browser) sidebarMoves() bool {
+	options := len(b.tabs)
+	for _, g := range b.filterGroups() {
+		options += len(g.options)
+	}
+	lines, _ := b.sidebarLines()
+	return options > 1 || len(lines) > b.bodyHeight()
+}
+
+// help lists the key bindings that do something in the focused pane as it
+// stands, or, while a refresh asks, the one that fetches and that any other
+// cancels.
 func (b browser) help() []hint {
-	move := keyHint("move", "up/down", "pgup/pgdn")
-	scroll := keyHint("scroll", "up/down", "pgup/pgdn")
-	pan := keyHint("pan", "left/right")
 	quit := keyHint("quit", "q")
 	report := keyHint("full report", "t")
 	pane := keyHint("switch pane", "tab")
@@ -797,29 +825,39 @@ func (b browser) help() []hint {
 	if b.escToFilters() {
 		left = []hint{keyHint("left pane", "esc")}
 	}
-	// In a detail with the cursor on a reference, enter opens what it leads
-	// to.
-	detail := []hint{scroll, pan}
+	// In a detail that shows every line, up and down still move between its
+	// references. With the cursor on one, enter opens what it leads to.
+	detail := motion(pn.detail)
+	if pn.detail.AtTop() && pn.detail.AtBottom() && len(pn.spans) > 1 {
+		detail = append([]hint{keyHint("move", "up/down")}, detail...)
+	}
 	if _, selected := pn.selected(); selected {
 		detail = append(detail, keyHint("open", "enter"))
+	}
+	var list, sidebar []hint
+	if len(pn.visible) > 1 {
+		list = []hint{keyHint("move", "up/down", "pgup/pgdn")}
+	}
+	if b.sidebarMoves() {
+		sidebar = []hint{keyHint("move", "up/down")}
 	}
 	switch {
 	case b.refreshing.phase == refreshAsking:
 		return []hint{keyHint("fetch", "y"), label("any other key cancels")}
 	case b.showText:
-		return []hint{scroll, pan, keyHint("back", "t", "or", "esc"), quit}
+		return append(motion(b.text), keyHint("back", "t", "or", "esc"), quit)
 	case b.searching:
 		return []hint{label("type to search"), keyHint("keep", "enter"), keyHint("clear", "esc")}
 	case b.focus == focusFilters && len(pn.groups) > 0:
-		return common([]hint{keyHint("move", "up/down"), keyHint("open or apply", "enter")})
+		return common(append(sidebar, keyHint("open or apply", "enter")))
 	case b.focus == focusFilters:
-		return common([]hint{keyHint("move", "up/down"), keyHint("open source", "enter")})
+		return common(append(sidebar, keyHint("open source", "enter")))
 	case pn.listless():
 		return slices.Concat(detail, back, toggles, tabs, []hint{report}, refresh, []hint{quit})
 	case b.focus == focusDetail:
 		return common(append(detail, keyHint("list", "esc")))
 	default:
-		return common(append([]hint{move, keyHint("detail", "enter")}, left...))
+		return common(append(append(list, keyHint("detail", "enter")), left...))
 	}
 }
 

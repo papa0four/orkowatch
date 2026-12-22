@@ -40,8 +40,8 @@ func carriedBySnap(name string) string { return "snap " + name }
 // vulnerability of each affected package, then those that could not be
 // judged, in the order every view lists vulnerabilities. When the catalog of
 // known-exploited vulnerabilities was read, those it lists come first, under
-// their own heading and in the critical color, listed whichever status is
-// chosen, and the tab filters by it; the rest follow under theirs, then those
+// their own heading and in the known-exploited color, listed whichever status
+// is chosen, and the tab filters by it; the rest follow under theirs, then those
 // not judged. When a publisher of a vulnerability's records states it is
 // exploited, the tab filters by that as well, and when snaps' packages were
 // matched, by what carries the package: the host or each snap. It opens on
@@ -455,9 +455,10 @@ func carriedKey(release, id, pkg, installed string) string {
 }
 
 // vulnerabilityReferences lists a unit's vulnerabilities in the match's
-// order, those with a fix first, then by severity, each a reference to its
-// record of the tab that states its fix or status, its severity, its
-// weaknesses, and the records that name it.
+// order, those known to be exploited first, then by severity, EPSS score, and
+// status, each a reference to its record of the tab that states its fix or
+// status, its severity, its weaknesses, the records that name it, and their
+// marks.
 func vulnerabilityReferences(found vulnmatch.PackageMatches) []tui.Reference {
 	references := make([]tui.Reference, 0, len(found.Vulnerabilities))
 	for _, v := range found.Vulnerabilities {
