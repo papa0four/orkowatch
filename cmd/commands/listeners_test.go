@@ -43,8 +43,8 @@ func socketsTabOf(t *testing.T, report tui.Report) tui.Tab {
 	return tui.Tab{}
 }
 
-// A run of the listeners module opens on its sockets, one record per socket
-// with every holder and the reason any is missing, and a report saved as JSON
+// A run of the listeners module opens on its sockets: the kinds the platform
+// does not read first, then one record per socket with every holder and the reason any is missing, and a report saved as JSON
 // or YAML opens to the same records.
 func TestListenersBrowseParity(t *testing.T) {
 	run := listenersRun()
@@ -53,20 +53,20 @@ func TestListenersBrowseParity(t *testing.T) {
 		t.Errorf("a listeners run opens on %q", live.Start)
 	}
 	tab := socketsTabOf(t, live)
-	if len(tab.Records) != 3 || !strings.Contains(tab.Note, "packet") {
+	if len(tab.Records) != 4 || tab.Note != "" || fieldsText(tab.Records[0].Fields) != "not read=packet sockets" {
 		t.Fatalf("the sockets tab: %+v", tab)
 	}
-	joined := fieldsText(tab.Records[0].Fields)
+	joined := fieldsText(tab.Records[1].Fields)
 	for _, want := range []string{"process=10  sshd  /usr/sbin/sshd  root", "process=30  sshd", "scope=wildcard"} {
 		if !strings.Contains(joined, want) {
-			t.Errorf("the first record lacks %q:\n%s", want, joined)
+			t.Errorf("the first socket lacks %q:\n%s", want, joined)
 		}
 	}
-	if gap := tab.Records[1].Fields; !strings.Contains(fieldsText(gap), "not attributed="+sockets.GapUndetermined) {
+	if gap := tab.Records[2].Fields; !strings.Contains(fieldsText(gap), "not attributed="+sockets.GapUndetermined) {
 		t.Errorf("the unattributed record does not say why: %s", fieldsText(gap))
 	}
-	if tab.Records[2].Title != "unnamed, inode 42" {
-		t.Errorf("an unnamed unix socket is titled %q", tab.Records[2].Title)
+	if tab.Records[3].Title != "unnamed, inode 42" {
+		t.Errorf("an unnamed unix socket is titled %q", tab.Records[3].Title)
 	}
 
 	for _, format := range []delivery.Format{delivery.FormatJSON, delivery.FormatYAML} {

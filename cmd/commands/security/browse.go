@@ -400,19 +400,25 @@ func datasetsTab(v *dataset.View, operator *dataset.Operator) tui.Tab {
 	return tab
 }
 
-// socketsTab is the host's sockets, one record each, in the categories and
-// order the text report lists them. A socket whose processes are missing or
-// incomplete says why in its own record.
+// socketsTab is the kinds of socket this platform does not read, where there
+// are any, as the first record, then the host's sockets, one record each, in
+// the categories and order the text report lists them. A socket whose
+// processes are missing or incomplete says why in its own record.
 func socketsTab(v sockets.View) tui.Tab {
 	var records []tui.Record
+	if len(v.NotRead) > 0 {
+		kinds := render.List(v.NotRead) + " sockets"
+		records = append(records, tui.Record{Title: "not read on this platform", Subtitle: tui.Plain(kinds),
+			Fields: []tui.SummaryLine{{Label: "not read", Value: kinds}}})
+	}
 	for _, group := range [][]sockets.Socket{v.Internet, v.Raw, v.Unix, v.Packet} {
 		for _, s := range group {
 			records = append(records, socketRecord(s))
 		}
 	}
 	tab := tui.Tab{ID: tui.TabSockets, Name: "Sockets", Records: records}
-	if len(v.NotRead) > 0 {
-		tab.Note = "not read on this platform: " + strings.Join(v.NotRead, ", ") + " sockets"
+	if len(records) == 0 {
+		tab.Note = "no sockets were found"
 	}
 	return tab
 }

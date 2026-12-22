@@ -113,3 +113,15 @@ func TestCompareSocketsOrdersPortsByNumber(t *testing.T) {
 		t.Errorf("order %v, want %v", got, want)
 	}
 }
+
+// One socket not attributed to a process reads in the singular.
+func TestTextCountsOneUnattributed(t *testing.T) {
+	v := NewView([]Socket{{Protocol: TCP, State: StateTimeWait, Local: "127.0.0.1:22", Remote: "127.0.0.1:49152", Gap: GapUndetermined}})
+	var out strings.Builder
+	if err := WriteText(&out, v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "\n1 socket not attributed to a process\n") {
+		t.Errorf("one socket not attributed:\n%s", out.String())
+	}
+}
