@@ -95,7 +95,7 @@ func TestVulnerabilitiesInTheReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := decodeReport("saved.json", delivery.FormatJSON, delivery.FormatText, data)
+	_, report, err := openSaved("saved.json", delivery.FormatJSON, delivery.FormatText, data)
 	if err != nil || !strings.Contains(report.Text, "fixed in 3.0.15-1") {
 		t.Errorf("a saved report read back %q, %v", report.Text, err)
 	}

@@ -80,7 +80,7 @@ func TestListenersBrowseParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		saved, err := decodeReport("saved."+format.Extension(), format, delivery.FormatText, data)
+		_, saved, err := openSaved("saved."+format.Extension(), format, delivery.FormatText, data)
 		if err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}

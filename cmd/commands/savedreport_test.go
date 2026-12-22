@@ -80,7 +80,7 @@ func TestSavedReportShowsTheOperator(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		report, err := decodeReport("saved."+format.Extension(), format, delivery.FormatText, data)
+		_, report, err := openSaved("saved."+format.Extension(), format, delivery.FormatText, data)
 		if err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}
@@ -116,11 +116,11 @@ func TestSavedReportWithEnrichmentKeyOpens(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		current, err := decodeReport("saved."+format.Extension(), format, delivery.FormatText, data)
+		_, current, err := openSaved("saved."+format.Extension(), format, delivery.FormatText, data)
 		if err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}
-		saved, err := decodeReport("older."+format.Extension(), format, delivery.FormatText, withKey(data))
+		_, saved, err := openSaved("older."+format.Extension(), format, delivery.FormatText, withKey(data))
 		if err != nil {
 			t.Fatalf("%s with the key: %v", format, err)
 		}
@@ -183,8 +183,7 @@ func checkSavedNoPackages(t *testing.T, projected allResult, format delivery.For
 	if !bytes.Contains(data, []byte(listed)) {
 		t.Errorf("the inventory is not saved as a list of no packages:\n%s", data)
 	}
-	path := "saved." + format.Extension()
-	saved, err := readSaved(path, format, data)
+	saved, report, err := openSaved("saved."+format.Extension(), format, delivery.FormatText, data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,10 +196,6 @@ func checkSavedNoPackages(t *testing.T, projected allResult, format delivery.For
 	}
 	if !strings.Contains(written.String(), text) {
 		t.Errorf("the text does not state an inventory of no packages:\n%s", written.String())
-	}
-	report, err := savedBrowserReport(path, delivery.FormatText, saved)
-	if err != nil {
-		t.Fatal(err)
 	}
 	for _, tab := range report.Tabs {
 		if tab.ID == tui.TabSoftware && tab.Note != "the inventory lists no packages" {
@@ -230,12 +225,7 @@ func TestEveryReportShowsItsRunsTime(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			path := "saved." + format.Extension()
-			saved, err := readSaved(path, format, data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if report, err := savedBrowserReport(path, delivery.FormatText, saved); err != nil || report.When != stated {
+			if _, report, err := openSaved("saved."+format.Extension(), format, delivery.FormatText, data); err != nil || report.When != stated {
 				t.Errorf("%s saved as %s shows %q, %v", name, format, report.When, err)
 			}
 		}

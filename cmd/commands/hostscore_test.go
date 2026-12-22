@@ -67,7 +67,7 @@ func TestHostScoreBrowseParity(t *testing.T) {
 
 	for _, format := range []delivery.Format{delivery.FormatJSON, delivery.FormatYAML} {
 		data := encodedHostScore(t, view, format)
-		saved, err := decodeReport("saved."+format.Extension(), format, delivery.FormatText, data)
+		_, saved, err := openSaved("saved."+format.Extension(), format, delivery.FormatText, data)
 		if err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}

@@ -130,11 +130,7 @@ func (c *browseCmd) runE(_ *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	saved, err := readSaved(path, format, data)
-	if err != nil {
-		return err
-	}
-	report, err := savedBrowserReport(path, view, saved)
+	saved, report, err := openSaved(path, format, view, data)
 	if err != nil {
 		return err
 	}
@@ -238,20 +234,15 @@ func readReport(path string) ([]byte, error) {
 	return data, nil
 }
 
-// decodeReport decodes a report file in the format given and builds what the
-// browser shows from it, the full report under t included, rendered from the
-// decoded projection in the format view names by the same writers and encoders
-// a live run uses, so a saved report opens to exactly what the run that wrote
-// it showed. The shape is judged by what the file holds, not by its name: an
-// all report has modules, an audit report has results. A file with neither, or
-// whose results carry no result, which reports from before the current result
-// model lack, is refused.
-func decodeReport(path string, format, view delivery.Format, data []byte) (tui.Report, error) {
+// openSaved reads a saved report and builds what the browser shows of it, as
+// owatch browse opens it.
+func openSaved(path string, format, view delivery.Format, data []byte) (savedReport, tui.Report, error) {
 	saved, err := readSaved(path, format, data)
 	if err != nil {
-		return tui.Report{}, err
+		return savedReport{}, tui.Report{}, err
 	}
-	return savedBrowserReport(path, view, saved)
+	report, err := savedBrowserReport(path, view, saved)
+	return saved, report, err
 }
 
 // readSaved decodes a report file in the format given. Only an all report
