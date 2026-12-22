@@ -136,9 +136,9 @@ func (r *allRun) inventoried() bool {
 	return ranToEnd(r.all.Modules, selection.NameSoftware)
 }
 
-// check refuses a report this host cannot match again: one taken on a host
-// of another architecture, whose snaps' files this host's file lists do not
-// name; one whose own packages were matched against no dataset, where this
+// check refuses a report this host cannot match again: one that names another
+// architecture as its host's, whose snaps' files this host's file lists do
+// not name, where one that names none has no such files to name; one whose own packages were matched against no dataset, where this
 // host's are matched against one, which would judge them; and one matched
 // against another dataset or release than this host's packages are, since
 // this host's store holds its own release's records, which importing

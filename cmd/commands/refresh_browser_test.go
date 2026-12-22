@@ -484,6 +484,27 @@ func TestSavedRefreshRefusesAnotherHost(t *testing.T) {
 	}
 }
 
+// A saved report's architecture is asked for only where the report names one:
+// a report of an inventory alone names none, and rests on no file inside a
+// snap, so it is matched again on a host of any; one whose audit names its
+// host's is refused on another.
+func TestSavedRefreshAsksForTheArchitectureNamed(t *testing.T) {
+	path, d, m, s, _ := savedFile(t, "Debian:12")
+	here := *matchingtest.Debian
+	here.Architecture = "riscv64"
+	m.Host = func() (*osfingerprint.OSInfo, error) { return &here, nil }
+	if lines, err := openedRefresh(t, path, d, m, s).Plan(context.Background()); err != nil || len(lines) != 1 {
+		t.Errorf("a report that names no architecture plans %q, %v", lines, err)
+	}
+
+	taken := matchingtest.Debian.View()
+	taken.Architecture = "arm64"
+	audited := &allRun{matching: m, all: allResult{Security: &audit.View{SystemInfo: &taken}, Vulns: matching.NotDone("records", "records is not held")}}
+	if err := audited.check(&here); err == nil || !strings.Contains(err.Error(), "taken on a host of arm64 and this host is of riscv64") {
+		t.Errorf("a report whose audit names another architecture: %v", err)
+	}
+}
+
 // A report matched again states the support of its system's release again
 // from what the store then holds, a live run's and a saved report's alike,
 // and leaves the report it was made from as it was.

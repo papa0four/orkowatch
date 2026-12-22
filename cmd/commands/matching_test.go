@@ -379,7 +379,7 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 		"owatch browse": {newBrowseCmd().Long, []string{
 			"On a saved report of owatch osinfo, owatch software, or owatch all whose system or packages were matched against a dataset, or whose packages inside snaps were",
 			"matches again what it holds, the system it names and its saved packages",
-			"A report can be matched again only on a host of its release and architecture",
+			"A report can be matched again only on a host of its release and, where its system or audit names one, its architecture",
 			"a report with no system section, as one of owatch software, has its packages alone matched",
 			"A saved report of owatch audit holds no inventory to match again, so r is not offered on it; a saved report of owatch all holds one",
 		}, "says its system was not judged"},

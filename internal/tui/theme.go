@@ -10,7 +10,8 @@ import (
 // states what a finding or a vulnerability means: headings, the brand, the
 // spinner and the progress bar, muted and plain text, and a notice of what the
 // operator has to do. None of them is a color of the palette, so nothing in the
-// frame reads as a severity.
+// frame reads as a severity in 24-bit or 256 colors; a terminal of 16 draws
+// some of the two alike.
 var (
 	colorAccent  = lipgloss.Color("#7ee787")
 	colorDone    = lipgloss.Color("#238636")

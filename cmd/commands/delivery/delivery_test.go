@@ -82,11 +82,23 @@ func TestBrowseLeaves(t *testing.T) {
 	}
 }
 
-// Neither encoding holds a control character of the text it encodes, delete
-// and the C1 set among them, which JSON lets a string hold and a terminal may
-// act on, and each decodes to the text it was given.
+// Neither encoding holds a control character of the text it encodes that a
+// terminal acts on, delete and the C1 set among them, which JSON lets a string
+// hold, and each decodes to the text it was given. Of text of several lines
+// YAML alone keeps the newlines and tabs, which it indents as a block; with
+// any other control character among them it quotes the whole.
 func TestEncodeHoldsNoControlCharacter(t *testing.T) {
-	text := "caf\u00e9 \\ \"\x1b[2J \u007f \u0080 \u009b2J \u009f \u00a0"
+	const acting = "caf\u00e9 \\ \"\x1b[2J \u007f \u0080 \u009b2J \u009f \u00a0"
+	for _, text := range []string{acting, "one\n\ttwo\nthree", "one\n\ttwo\n" + acting, "one\n\ttwo\rthree", "one\ttwo"} {
+		encodesSafely(t, text)
+	}
+}
+
+// encodesSafely holds each encoding of text to holding no control character
+// but the newlines both lay a document out with and the tabs of a YAML block,
+// and to decoding to text.
+func encodesSafely(t *testing.T, text string) {
+	t.Helper()
 	decode := map[Format]func([]byte, any) error{
 		FormatJSON: json.Unmarshal,
 		FormatYAML: func(data []byte, v any) error { return yaml.Unmarshal(data, v) },
@@ -96,7 +108,7 @@ func TestEncodeHoldsNoControlCharacter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if at := bytes.IndexFunc(data, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }); at >= 0 {
+		if at := bytes.IndexFunc(data, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && (r != '\t' || format == FormatJSON) }); at >= 0 {
 			t.Errorf("%s holds a control character at %d: %q", format, at, data)
 		}
 		var got map[string]string
