@@ -2178,6 +2178,49 @@ func TestUnreachable(t *testing.T) {
 	}
 }
 
+// A proxy nothing answers at is a failure that says no connection could be
+// made, as a server nothing answers at is; a proxy that answers and refuses
+// the request is not.
+func TestUnreachableThroughProxy(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{"/missing": status(http.StatusNotFound)})
+	var got datasettest.Buffer
+	var fe *Error
+
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer refusing.Close()
+	if err := fetchDirect(o.through(t, refusing.URL), o.at("/missing"), &got); !errors.As(err, &fe) || fe.Unreachable() {
+		t.Errorf("a proxy that answered gave %v, want a failure that reached it", err)
+	}
+
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	before := len(o.waited())
+	err := fetchDirect(o.through(t, gone.URL), o.at("/missing"), &got)
+	if !errors.As(err, &fe) || !fe.Unreachable() || !fe.passing || !strings.Contains(err.Error(), "no connection could be made") {
+		t.Errorf("a proxy nothing answers at gave %v, want a failure that says no connection could be made", err)
+	}
+	if waits := len(o.waited()) - before; waits != unreachableRetries {
+		t.Errorf("a proxy nothing answers at was tried again %d times, want %d", waits, unreachableRetries)
+	}
+}
+
+// through returns a client that trusts the origin and reaches it through the
+// proxy at address, recording its waits as the origin's own client does.
+func (o *origin) through(t *testing.T, address string) *Client {
+	t.Helper()
+	proxy, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(o.Certificate())
+	c := newClient(roots, http.ProxyURL(proxy))
+	c.pause = o.client.pause
+	return c
+}
+
 // A request that fails for a reason that may clear is tried again until it
 // has waited with the bound at the most, each wait drawn within its bound,
 // and the failure says how many times it was tried; one that will not clear
