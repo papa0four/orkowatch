@@ -779,11 +779,11 @@ func (b browser) help() []hint {
 	}
 	// common lists a pane's hints in the order they are kept when the window
 	// is narrow, the last dropped first: movement, kept longest, then going
-	// back, clearing a kept search, the full report, refresh, the tab's own
-	// toggles, the sources, the panes, and search, with quit always kept. The
-	// toggles act on the record shown and outlast the sources and the panes,
-	// whose keys the left pane shows, so x is offered where a text folds most,
-	// in a narrow window.
+	// back, clearing a kept search, the tab's own toggles, the full report,
+	// refresh, the sources, the panes, and search, with quit always kept. The
+	// toggles act on the record shown and outlast the keys that act on the
+	// whole report or the layout, so x is offered where a text folds most, in
+	// a narrow window.
 	pn := b.activePane()
 	var toggles []hint
 	if pn != nil {
@@ -794,11 +794,11 @@ func (b browser) help() []hint {
 		if b.clearsSearch() {
 			out = append(out, keyHint("clear search", "esc"))
 		}
+		out = append(out, toggles...)
 		out = append(out, report)
 		if b.report.Refresh != nil {
 			out = append(out, keyHint("refresh", "r"))
 		}
-		out = append(out, toggles...)
 		out = append(out, tabs...)
 		out = append(out, pane)
 		return append(out, search, quit)

@@ -809,18 +809,31 @@ func TestFoldHintNamesEveryField(t *testing.T) {
 	}
 }
 
-// A footer too narrow for every hint drops search, then the panes, before
-// the fold, so x is still offered in a window that is short of only those.
+// A footer too narrow for every hint drops search, the panes, the sources,
+// refresh, and the full report before the fold, so x is still offered in a
+// window short of all of those.
 func TestNarrowFooterKeepsTheFold(t *testing.T) {
-	b := sized(newBrowser(twoFolds()), 240, 40)
+	report := twoFolds()
+	report.Refresh = &fakeRefresher{}
+	b := sized(newBrowser(report), 240, 40)
 	const gap = 3
 	full := lipgloss.Width(plain(b.helpView()))
-	narrow := full - keyHint("search", "/").width() - gap - keyHint("switch pane", "tab").width() - gap
-	b = sized(b, narrow, 40)
-	footer := plain(b.helpView())
-	if !strings.Contains(footer, "(x) all workaround and description") || strings.Contains(footer, "switch pane") || strings.Contains(footer, "(/) search") ||
-		!strings.Contains(footer, "prev/next source") || !strings.HasSuffix(footer, "(q) quit") {
-		t.Errorf("at %d columns of %d: footer %q", narrow, full, footer)
+	short := full
+	for _, c := range []struct {
+		drop hint
+		gone string
+	}{
+		{keyHint("search", "/"), "(/) search"},
+		{keyHint("switch pane", "tab"), "switch pane"},
+		{keyHint("prev/next source", "[ ]"), "prev/next source"},
+		{keyHint("refresh", "r"), "(r) refresh"},
+		{keyHint("full report", "t"), "full report"},
+	} {
+		short -= c.drop.width() + gap
+		footer := plain(sized(b, short, 40).helpView())
+		if !strings.Contains(footer, "(x) all workaround and description") || strings.Contains(footer, c.gone) || !strings.HasSuffix(footer, "(q) quit") {
+			t.Errorf("at %d columns of %d, short of %q: footer %q", short, full, c.gone, footer)
+		}
 	}
 }
 
