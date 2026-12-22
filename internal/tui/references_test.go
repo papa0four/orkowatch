@@ -47,10 +47,10 @@ func referring() Report {
 	}
 }
 
-// A report is refused when two records of a tab share a key, or a reference
-// names a tab it does not hold or a key that tab does not hold, and says
-// which; one with no reference, and one whose references all lead somewhere,
-// is not.
+// A report is refused when two tabs share an identifier, two records of a
+// tab share a key, or a reference names a tab it does not hold or a key that
+// tab does not hold, and says which; one with no reference, and one whose
+// references all lead somewhere, is not.
 func TestReportCheck(t *testing.T) {
 	if err := sidebarReport(2).Check(); err != nil {
 		t.Errorf("a report with no reference is refused: %v", err)
@@ -62,6 +62,17 @@ func TestReportCheck(t *testing.T) {
 		spoil func(*Report)
 		want  []string
 	}{
+		// The second tab holds every key the references name, so only the
+		// identifier it shares with the first refuses the report.
+		"two tabs with one identifier": {
+			spoil: func(r *Report) {
+				r.Tabs = append(r.Tabs, Tab{ID: tabBooks, Name: "More Books", Records: []Record{
+					{Title: "Another Atlas", Key: "atlas"},
+					{Title: "Another Herbal", Key: "herbal"},
+				}})
+			},
+			want: []string{`"books"`, "two tabs"},
+		},
 		"two records with one key": {
 			spoil: func(r *Report) { r.Tabs[1].Records[2].Key = "atlas" },
 			want:  []string{"Books", `"atlas"`, "two records"},

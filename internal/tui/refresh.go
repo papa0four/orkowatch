@@ -249,11 +249,7 @@ func (b browser) replacedBy(report Report) browser {
 	next.layout()
 	next.showSelected()
 	if len(b.tabs) > 0 {
-		for i, t := range next.tabs {
-			if t.id == b.tabs[b.active].id {
-				next.selectTab(i)
-			}
-		}
+		next.selectTab(next.tabOf(b.tabs[b.active].id))
 	}
 	return next
 }

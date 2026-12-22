@@ -863,6 +863,12 @@ func (b browser) tabForKey(k string) int {
 	return -1
 }
 
+// tabOf is the index of the tab whose identifier is id, or -1. A checked
+// report holds each identifier once, so the tab is the only one it names.
+func (b browser) tabOf(id string) int {
+	return slices.IndexFunc(b.tabs, func(t tabDef) bool { return t.id == id })
+}
+
 // selectTab makes tab i the active one. Each tab keeps its own search. The
 // keyboard stays in the left pane when the source was chosen there, so the
 // next source is one key away, and goes to the list otherwise.

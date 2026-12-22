@@ -113,8 +113,9 @@ type (
 		When    string
 		Summary []SummaryLine
 
-		// Tabs are the sources' views, in the order they are offered. The
-		// summary is shown beside the tab whose identifier is TabFindings.
+		// Tabs are the sources' views, in the order they are offered, each
+		// identifier at most once. The summary is shown beside the tab whose
+		// identifier is TabFindings.
 		Tabs []Tab
 
 		// Start is the identifier of the tab the browser opens on. Empty, or
@@ -224,11 +225,7 @@ func newBrowser(report Report) browser {
 		p.refilter("")
 	}
 	b.showSelected()
-	for i, t := range b.tabs {
-		if t.id == report.Start {
-			b.selectTab(i)
-		}
-	}
+	b.selectTab(b.tabOf(report.Start))
 	return b
 }
 

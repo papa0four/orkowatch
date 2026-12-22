@@ -26,12 +26,16 @@ type place struct {
 }
 
 // Check refuses a report whose references cannot all be followed: one in
-// which two records of a tab have the same key, or a reference names a tab
-// the report does not hold or a key no record of that tab has. It is asked
-// before a report is shown, so a reference on screen always leads somewhere.
+// which two tabs have the same identifier, two records of a tab have the
+// same key, or a reference names a tab the report does not hold or a key no
+// record of that tab has. It is asked before a report is shown, so a
+// reference on screen always leads somewhere.
 func (r Report) Check() error {
 	held := make(map[string]map[string]bool, len(r.Tabs))
 	for _, t := range r.Tabs {
+		if _, twice := held[t.ID]; twice {
+			return fmt.Errorf("the report holds two tabs with the identifier %q", t.ID)
+		}
 		keys := make(map[string]bool)
 		for _, record := range t.Records {
 			switch {
@@ -245,7 +249,7 @@ func (b *browser) open(tab, record int) {
 // it was shown, so the tab and the record are held.
 func (b *browser) follow(ref Reference) {
 	from := b.activePane()
-	tab := slices.IndexFunc(b.tabs, func(t tabDef) bool { return t.id == ref.Tab })
+	tab := b.tabOf(ref.Tab)
 	if tab < 0 || b.panes[tab] == nil {
 		return
 	}
