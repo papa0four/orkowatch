@@ -56,8 +56,8 @@ type (
 		Title    string
 	}
 
-	// Outcome is how a task ended. Reason is shown when Result is neither
-	// pass nor fail.
+	// Outcome is how a task ended. Reason is shown under the task's row when
+	// it gave no findings, each of its lines on a line of its own.
 	Outcome struct {
 		Result   finding.Result
 		Reason   string

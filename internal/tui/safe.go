@@ -12,8 +12,9 @@ import (
 // report, and fetched datasets. The safe methods return what a caller gave
 // with every string as render gives host text, so none can act on the
 // terminal, and they are applied where the package takes it: a caller hands
-// over text as it holds it. Text of several lines keeps them in a value, a
-// note, and the full report, and is one line everywhere else. Names that are
+// over text as it holds it. Text of several lines keeps them in a field's
+// value, a tab's note, the full report, a task's reason, and why a refresh
+// failed, and is one line everywhere else. Names that are
 // matched against each other pass through the same function, so they still
 // match.
 

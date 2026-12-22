@@ -236,7 +236,7 @@ func (m model) render() string {
 	b.WriteString(m.bar.ViewAs(fraction(finished, total)) + "\n\n")
 
 	for _, row := range m.rows {
-		b.WriteString(m.rowView(row) + "\n")
+		b.WriteString(truncate(m.rowView(row), m.width) + "\n")
 	}
 
 	if m.verbose {
@@ -276,7 +276,9 @@ func (m model) progress() (finished, total int) {
 }
 
 // rowView renders one task: a marker for its state in a fixed column, its
-// label, and what is known about it so far.
+// label, and what is known about it so far, with why it ended as it did under
+// it, each line of the reason at the label's column. render cuts every line
+// of a row to the display's width.
 func (m model) rowView(row taskRow) string {
 	label := fmt.Sprintf("%-*s", labelWidth, row.Label)
 
@@ -290,7 +292,10 @@ func (m model) rowView(row taskRow) string {
 		line := t.Render(marker(finding.ResultMark(row.outcome.Result))) + styleText.Render(label) + t.Render(summary) +
 			styleMuted.Render("  "+clock(row.took)+noted(row.note))
 		if row.outcome.Reason != "" && len(row.outcome.Findings) == 0 {
-			line += "\n" + styleMuted.Render(truncate(marker("")+row.outcome.Reason, m.width))
+			// The reason is cut before it is styled: a style pads each line of
+			// a block to the longest, which a cut afterward would take for text.
+			indented := marker("") + strings.ReplaceAll(row.outcome.Reason, "\n", "\n"+marker(""))
+			line += "\n" + styleMuted.Render(truncate(indented, m.width))
 		}
 		return line
 	default:
@@ -364,8 +369,13 @@ func clock(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d.%03d", d/time.Minute, d%time.Minute/time.Second, d%time.Second/time.Millisecond)
 }
 
-// truncate shortens text, colored or not, to width display cells so a long
-// title cannot wrap and break the layout.
+// truncate shortens each line of text, colored or not, to width display
+// cells so no line can wrap and break the layout. ansi.Truncate counts the
+// cells of every line together, so each is cut on its own.
 func truncate(text string, width int) string {
-	return ansi.Truncate(text, width, "…")
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, width, "…")
+	}
+	return strings.Join(lines, "\n")
 }
