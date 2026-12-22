@@ -253,13 +253,15 @@ type (
 	}
 )
 
-// All is the option of a filter that admits every record.
-const All = allFilter
+// All is the option of a filter that admits every record. A filter need not
+// offer it; Findings' show filter does not, and every record falls under an
+// option of such a filter.
+const All = "all"
 
 // option is the option chosen in g, or the empty string for one that admits
 // everything.
 func (g *filterGroup) option() string {
-	if g.options[g.chosen] == allFilter {
+	if g.options[g.chosen] == All {
 		return ""
 	}
 	return g.options[g.chosen]
@@ -337,7 +339,7 @@ func newRecordPane(tab Tab) *recordPane {
 		g.chosen = max(slices.Index(f.Options, f.Start), 0)
 		for i, option := range f.Options {
 			for _, r := range tab.Records {
-				if option == allFilter || (at < len(r.Filters) && slices.Contains(r.Filters[at], option)) {
+				if option == All || (at < len(r.Filters) && slices.Contains(r.Filters[at], option)) {
 					g.counts[i]++
 				}
 			}

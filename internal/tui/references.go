@@ -216,7 +216,7 @@ func (p *recordPane) admit(record int) {
 		if spared || option == "" || (at < len(r.Filters) && slices.Contains(r.Filters[at], option)) {
 			continue
 		}
-		to := slices.Index(g.options, allFilter)
+		to := slices.Index(g.options, All)
 		for i := 0; to < 0 && at < len(r.Filters) && i < len(r.Filters[at]); i++ {
 			to = slices.Index(g.options, r.Filters[at][i])
 		}

@@ -78,9 +78,6 @@ const (
 	// sideScroll is how many columns one left or right key press moves a
 	// pane whose lines are wider than it is.
 	sideScroll = 8
-
-	// allFilter is the first option of each filter group.
-	allFilter = "all"
 )
 
 // FoldHelp is what the help of each command that opens the results browser
