@@ -248,9 +248,7 @@ func (b browser) replacedBy(report Report) browser {
 	next.width, next.height = b.width, b.height
 	next.layout()
 	next.showSelected()
-	if len(b.tabs) > 0 {
-		next.selectTab(next.tabOf(b.tabs[b.active].id))
-	}
+	next.selectTab(next.tabOf(b.tabs[b.active].id))
 	return next
 }
 

@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,13 +26,17 @@ type place struct {
 	offset    int
 }
 
-// Check refuses a report whose references cannot all be followed: one in
-// which two tabs have the same identifier, two records of a tab have the
+// Check refuses a report the browser cannot show whole: one with no tab, or
+// one whose references cannot all be followed: two tabs have the same
+// identifier, two records of a tab have the
 // same key, a reference names a tab the report does not hold or a key no
 // record of that tab has, or a record with a key falls under no option of a
 // filter of its tab, so that no reference could open on it. It is asked
 // before a report is shown, so a reference on screen always leads somewhere.
 func (r Report) Check() error {
+	if len(r.Tabs) == 0 {
+		return errors.New("the report holds no tab")
+	}
 	held := make(map[string]map[string]bool, len(r.Tabs))
 	for _, t := range r.Tabs {
 		if _, twice := held[t.ID]; twice {
@@ -100,9 +105,8 @@ func (r Record) leads(held map[string]map[string]bool) error {
 // left pane on a tab that is its detail alone. The search is typed with the
 // keyboard in the list, so it needs no word here.
 func (b browser) keyReferences() {
-	if p := b.activePane(); p != nil {
-		p.key(!b.showText && (b.focus == focusDetail || (p.listless() && b.focus != focusFilters)))
-	}
+	p := b.activePane()
+	p.key(!b.showText && (b.focus == focusDetail || (p.listless() && b.focus != focusFilters)))
 }
 
 // key gives the detail the keyboard or takes it away, and draws the cursor's

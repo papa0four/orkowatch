@@ -829,18 +829,15 @@ func (p *recordPane) layout(b browser) {
 	p.detail.SetHeight(height)
 }
 
-// isFindings reports whether the findings tab, or no tab at all, is showing,
-// which is where the run's summary is.
+// isFindings reports whether the findings tab is showing, which is where the
+// run's summary is.
 func (b browser) isFindings() bool {
-	return len(b.tabs) == 0 || b.tabs[b.active].id == TabFindings
+	return b.tabs[b.active].id == TabFindings
 }
 
-// activePane returns the record pane of the active tab, nil when the report
-// offers no tab.
+// activePane returns the record pane of the active tab. A checked report
+// holds a tab, so there always is one.
 func (b browser) activePane() *recordPane {
-	if len(b.panes) == 0 {
-		return nil
-	}
 	return b.panes[b.active]
 }
 
