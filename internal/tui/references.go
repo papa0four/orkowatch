@@ -26,13 +26,14 @@ type place struct {
 	offset    int
 }
 
-// Check refuses a report the browser cannot show whole: one with no tab, or
-// one whose references cannot all be followed: two tabs have the same
-// identifier, two records of a tab have the
-// same key, a reference names a tab the report does not hold or a key no
-// record of that tab has, or a record with a key falls under no option of a
-// filter of its tab, so that no reference could open on it. It is asked
-// before a report is shown, so a reference on screen always leads somewhere.
+// Check refuses a report the browser cannot show whole: one with no tab, one
+// with a tab of no records and no note to say why, or of both, whose note no
+// view would show, or one whose references cannot all be followed: two tabs
+// have the same identifier, two records of a tab have the same key, a
+// reference names a tab the report does not hold or a key no record of that
+// tab has, or a record with a key falls under no option of a filter of its
+// tab, so that no reference could open on it. It is asked before a report is
+// shown, so a reference on screen always leads somewhere.
 func (r Report) Check() error {
 	if len(r.Tabs) == 0 {
 		return errors.New("the report holds no tab")
@@ -42,15 +43,9 @@ func (r Report) Check() error {
 		if _, twice := held[t.ID]; twice {
 			return fmt.Errorf("the report holds two tabs with the identifier %q", t.ID)
 		}
-		keys := make(map[string]bool)
-		for _, record := range t.Records {
-			switch {
-			case record.Key == "":
-			case keys[record.Key]:
-				return fmt.Errorf("the %s tab holds two records with the key %q", t.Name, record.Key)
-			default:
-				keys[record.Key] = true
-			}
+		keys, err := t.keys()
+		if err != nil {
+			return err
 		}
 		held[t.ID] = keys
 	}
@@ -65,6 +60,28 @@ func (r Report) Check() error {
 		}
 	}
 	return nil
+}
+
+// keys is the key of each record of the tab that has one. It refuses a tab
+// with neither records nor a note, or with both, and two records of one key.
+func (t Tab) keys() (map[string]bool, error) {
+	switch noted := t.Note != ""; {
+	case len(t.Records) == 0 && !noted:
+		return nil, fmt.Errorf("the %s tab holds no record and no note that says why", t.Name)
+	case len(t.Records) > 0 && noted:
+		return nil, fmt.Errorf("the %s tab holds records and a note, which is shown only by a tab with none", t.Name)
+	}
+	keys := make(map[string]bool)
+	for _, record := range t.Records {
+		switch {
+		case record.Key == "":
+		case keys[record.Key]:
+			return nil, fmt.Errorf("the %s tab holds two records with the key %q", t.Name, record.Key)
+		default:
+			keys[record.Key] = true
+		}
+	}
+	return keys, nil
 }
 
 // hides names a filter of the tab that shows the record under none of its

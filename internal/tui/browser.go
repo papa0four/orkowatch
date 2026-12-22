@@ -742,7 +742,8 @@ func (b browser) helpView() string {
 	return lipgloss.NewStyle().MaxWidth(max(b.width, 1)).Render(strings.Join(rendered, strings.Repeat(" ", gap)))
 }
 
-// help lists the key bindings that do something in the focused pane.
+// help lists the key bindings that do something in the focused pane, or, while
+// a refresh asks, the one that fetches and that any other cancels.
 func (b browser) help() []hint {
 	move := keyHint("move", "up/down", "pgup/pgdn")
 	scroll := keyHint("scroll", "up/down", "pgup/pgdn")
@@ -750,11 +751,13 @@ func (b browser) help() []hint {
 	quit := keyHint("quit", "q")
 	report := keyHint("full report", "t")
 	pane := keyHint("switch pane", "tab")
-	search := keyHint("search", "/")
-
 	var tabs []hint
 	if len(b.tabs) > 1 {
 		tabs = []hint{keyHint("prev/next source", "[ ]")}
+	}
+	var refresh []hint
+	if b.report.Refresh != nil {
+		refresh = []hint{keyHint("refresh", "r")}
 	}
 	// A reference followed leaves a place to go back to.
 	var back []hint
@@ -770,6 +773,11 @@ func (b browser) help() []hint {
 	// a narrow window.
 	pn := b.activePane()
 	toggles := pn.toggles()
+	// A pane shown whole has no list to search.
+	var search []hint
+	if !pn.listless() {
+		search = []hint{keyHint("search", "/")}
+	}
 	common := func(before []hint) []hint {
 		out := append(before, back...)
 		if b.clearsSearch() {
@@ -777,12 +785,11 @@ func (b browser) help() []hint {
 		}
 		out = append(out, toggles...)
 		out = append(out, report)
-		if b.report.Refresh != nil {
-			out = append(out, keyHint("refresh", "r"))
-		}
+		out = append(out, refresh...)
 		out = append(out, tabs...)
 		out = append(out, pane)
-		return append(out, search, quit)
+		out = append(out, search...)
+		return append(out, quit)
 	}
 
 	// From the list, esc goes back to the left pane once no search is kept.
@@ -797,8 +804,10 @@ func (b browser) help() []hint {
 		detail = append(detail, keyHint("open", "enter"))
 	}
 	switch {
+	case b.refreshing.phase == refreshAsking:
+		return []hint{keyHint("fetch", "y"), label("any other key cancels")}
 	case b.showText:
-		return append([]hint{scroll, pan, keyHint("back", "t", "or", "esc")}, append(tabs, quit)...)
+		return []hint{scroll, pan, keyHint("back", "t", "or", "esc"), quit}
 	case b.searching:
 		return []hint{label("type to search"), keyHint("keep", "enter"), keyHint("clear", "esc")}
 	case b.focus == focusFilters && len(pn.groups) > 0:
@@ -806,7 +815,7 @@ func (b browser) help() []hint {
 	case b.focus == focusFilters:
 		return common([]hint{keyHint("move", "up/down"), keyHint("open source", "enter")})
 	case pn.listless():
-		return slices.Concat(detail, back, toggles, tabs, []hint{report, quit})
+		return slices.Concat(detail, back, toggles, tabs, []hint{report}, refresh, []hint{quit})
 	case b.focus == focusDetail:
 		return common(append(detail, keyHint("list", "esc")))
 	default:
@@ -911,9 +920,9 @@ func (b *browser) keepCursorVisible() {
 
 // sidebarLines lays out the left pane: the sources with the key that opens
 // each, then the active tab's filters and, beside the findings, the run's
-// summary. A source with neither says so rather than leaving the space
-// empty, so the layout is the same on every source. It returns the line
-// the cursor is on as well, which is what scrolling follows.
+// summary. A source with neither says they do not apply to it rather than
+// leaving the space empty, so the layout is the same on every source. It
+// returns the line the cursor is on as well, which is what scrolling follows.
 func (b browser) sidebarLines() (lines []string, cursorLine int) {
 	option := func(index int, label string, t tone.Tone, selected bool) {
 		if b.filterCursor == index {
@@ -944,7 +953,7 @@ func (b browser) sidebarLines() (lines []string, cursorLine int) {
 
 	lines = append(lines, "", styleMuted.Render("summary"))
 	if !b.isFindings() || len(b.report.Summary) == 0 {
-		return append(lines, notApplicable+styleMuted.Render("  no findings yet")), cursorLine
+		return append(lines, notApplicable), cursorLine
 	}
 	for _, line := range b.report.Summary {
 		label := summaryLabel(line.Label)

@@ -45,9 +45,10 @@ const (
 
 type (
 	// Tab is one source's view in the browser: a list of records with a
-	// detail pane, in that source's own terms. A tab
-	// with no records shows Note instead, which is how a module that was
-	// skipped or failed says so.
+	// detail pane, in that source's own terms. A tab with no records shows
+	// Note instead, which is how a module that was skipped or failed says so.
+	// A tab has the one or the other, never both, so nothing it is given goes
+	// unshown.
 	Tab struct {
 		ID   string
 		Name string
@@ -484,13 +485,12 @@ func (p *recordPane) show(rows, width int) {
 
 	if len(p.visible) == 0 {
 		p.shown, p.drawn, p.spans, p.reference, p.marked, p.folded = -1, nil, nil, -1, -1, folded{top: -1}
-		message := p.tab.Note
+		message := "nothing matches the current filters"
 		switch {
-		case message != "":
+		case len(p.tab.Records) == 0:
+			message = p.tab.Note
 		case p.needle != "":
 			message = "nothing matches the search"
-		default:
-			message = "nothing matches the current filters"
 		}
 		p.detail.SetContent(styleMuted.Render(detailWrap(width).Render(message)))
 		return

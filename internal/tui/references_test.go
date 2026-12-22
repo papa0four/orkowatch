@@ -66,6 +66,14 @@ func TestReportCheck(t *testing.T) {
 			spoil: func(r *Report) { r.Tabs = nil },
 			want:  []string{"no tab"},
 		},
+		"a tab with neither a record nor a note": {
+			spoil: func(r *Report) { r.Tabs = append(r.Tabs, Tab{ID: "maps", Name: "Maps"}) },
+			want:  []string{"Maps", "no record and no note"},
+		},
+		"a tab with records and a note": {
+			spoil: func(r *Report) { r.Tabs[1].Note = "some were not read" },
+			want:  []string{"Books", "records and a note"},
+		},
 		// The second tab holds every key the references name, so only the
 		// identifier it shares with the first refuses the report.
 		"two tabs with one identifier": {

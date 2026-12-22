@@ -97,7 +97,7 @@ func WriteText(w io.Writer, v View) error {
 		ew.Printf("[%d] %s\n", i+1, gap)
 	}
 	if v.Unattributed > 0 {
-		ew.Printf("%d sockets not attributed to a process\n", v.Unattributed)
+		ew.Printf("%s not attributed to a process\n", render.Count(v.Unattributed, "socket", "sockets"))
 	}
 	if len(v.NotRead) > 0 {
 		ew.Printf("Not read on this platform: %s sockets\n", strings.Join(v.NotRead, ", "))

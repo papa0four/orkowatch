@@ -45,10 +45,10 @@ func carriedBySnap(name string) string { return "snap " + name }
 // not judged. When a publisher of a vulnerability's records states it is
 // exploited, the tab filters by that as well, and when snaps' packages were
 // matched, by what carries the package: the host or each snap. It opens on
-// those with a fix available, or on all when none has one, and filters by
-// the severity the match gives each. With no match made it says why, in a
-// first record when the snaps' packages were matched and the host's own
-// were not.
+// those with a fix available, or on all when none of the host's own has one,
+// and filters by the severity the match gives each. With no match made it says
+// why, in a first record when the snaps' packages were matched and the host's
+// own were not. A match that found nothing says so in place of the list.
 func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabVulnerabilities, Name: "Vulnerabilities", Noun: "vulnerabilities"}
 	if !v.Made() {
@@ -91,6 +91,9 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 		}
 	}
 
+	if len(tab.Records) == 0 {
+		tab.Note = "none matched; this does not say the host has none"
+	}
 	if place.banded {
 		tab.Alert = knownExploited
 	}
