@@ -1669,8 +1669,8 @@ source](#from-source).
 
 ### Linux, FreeBSD, and macOS
 
-Run it as root or as an account with `sudo`. It needs `curl`, `wget`, or FreeBSD's
-`fetch`:
+Run it as root or as an account with `sudo`. It needs `awk`, and `curl`, `wget`, or
+FreeBSD's `fetch`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.sh | sh

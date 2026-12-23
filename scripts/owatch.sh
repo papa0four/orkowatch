@@ -235,6 +235,7 @@ install_completions() {
 
 install_owatch() {
 	require_root
+	has awk || die "awk is not installed; install it and run this again"
 	refuse_other_owatch
 	TMP="$(mktemp -d)"
 

@@ -106,6 +106,19 @@ installed() {
 	[ "$got" = "$2" ] || fail "$1: $got is installed, not $2"
 }
 
+# A host with no awk, as the openSUSE Tumbleweed image is. Only the tools used
+# before awk is looked for are on this PATH.
+mkdir "$WORK/noawk"
+for tool in sh uname id sudo; do
+	if command -v "$tool" >/dev/null 2>&1; then ln -s "$(command -v "$tool")" "$WORK/noawk/$tool"; fi
+done
+FULL_PATH="$PATH"
+PATH="$WORK/noawk"
+status=0
+sh "$SCRIPT" install >"$WORK/said" 2>&1 || status=$?
+PATH="$FULL_PATH"
+refuses "no awk" "awk is not installed"
+
 run install
 refuses "no list of releases" "could not be read"
 
