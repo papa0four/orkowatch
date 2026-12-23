@@ -187,15 +187,21 @@ func TestFailureKeepsWhatHasNoReason(t *testing.T) {
 }
 
 // tight are limits a test can wait out.
-var tight = limits{run: time.Second, grace: 200 * time.Millisecond, printed: 1 << 20}
+var tight = limits{run: time.Second, grace: 200 * time.Millisecond, printed: 64 << 10}
 
 // A program that hangs, one that waits for another that does, and one that
 // never stops printing are each stopped at the limit it passes, and the error
 // says which that was.
 func TestAProgramIsHeldToItsLimits(t *testing.T) {
+	flooded := tight
+	flooded.run = hangTime // so only what it prints can stop it, however slow the host
 	for mode, want := range map[string]error{"hang": errTooLong, "stuck": errTooLong, "flood": errTooMuch} {
+		given := tight
+		if mode == "flood" {
+			given = flooded
+		}
 		began := time.Now()
-		stdout, _, err := tight.program(context.Background(), nil, helper(t), helperArg, mode, held(t))
+		stdout, _, err := given.program(context.Background(), nil, helper(t), helperArg, mode, held(t))
 		if !errors.Is(err, want) {
 			t.Errorf("a program that would %s ended with %v, want %v", mode, err, want)
 		}
