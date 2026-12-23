@@ -16,6 +16,8 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 $testReleases = Join-Path $work 'releases'
 $failures = New-Object Collections.Generic.List[string]
 
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'This test installs owatch: run it as administrator.' }
 if (Test-Path -LiteralPath $dir) { throw "$dir exists, and this test would replace it: run it where owatch is not installed." }
 
 function Get-MachinePath {

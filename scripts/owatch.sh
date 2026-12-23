@@ -87,8 +87,11 @@ set_platform() {
 	esac
 }
 
+# require_root asks for the password sudo wants before anything is downloaded.
 require_root() {
-	[ "$(id -u)" -eq 0 ] || has sudo || die "sudo is not installed; run this as root"
+	[ "$(id -u)" -ne 0 ] || return 0
+	has sudo || die "sudo is not installed; run this as root"
+	sudo true || die "sudo did not give this account root's access, which this needs; nothing was changed"
 }
 
 # refuse_other_owatch stops where another owatch is at LINK, which a package
@@ -235,6 +238,7 @@ install_completions() {
 
 install_owatch() {
 	require_root
+	has awk || die "awk is not installed; install it and run this again"
 	refuse_other_owatch
 	TMP="$(mktemp -d)"
 
@@ -261,8 +265,11 @@ install_owatch() {
 	stage "$release"
 	as_root mv -f "$STAGED" "$BIN"
 	if ! sudo_finds_owatch; then
-		as_root ln -s "$BIN" "$LINK"
-		say "sudo does not search $BIN_DIR, so $LINK links to $BIN"
+		if as_root ln -s "$BIN" "$LINK"; then
+			say "sudo does not search $BIN_DIR, so $LINK links to $BIN"
+		else
+			say "sudo does not search $BIN_DIR, and $LINK could not be made: under sudo, run $BIN" >&2
+		fi
 	fi
 	say "Installed owatch $release at $BIN"
 	install_completions
@@ -301,8 +308,8 @@ uninstall_owatch() {
 	say "  $USER_DATA in the home of each account that fetched it"
 }
 
-# main is called on the last line, so a script cut short in its download runs
-# nothing.
+# main is called on the last line, inside braces, so a script cut short
+# anywhere in its download runs nothing.
 main() {
 	[ "$#" -le 1 ] || die "one action is taken: install, update, or uninstall"
 	trap cleanup EXIT
@@ -315,4 +322,4 @@ main() {
 	esac
 }
 
-main "$@"
+{ main "$@"; }

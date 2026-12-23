@@ -201,6 +201,12 @@ param([string]$Action = 'install')
         Write-Host 'Run: owatch --help'
         Write-Host 'For tab completion, add this line to the file $PROFILE names:'
         Write-Host '  owatch completion powershell | Out-String | Invoke-Expression'
+        # Windows runs no profile until the user allows it, and a new terminal
+        # would show an error in place of completion.
+        if ((Get-ExecutionPolicy) -eq 'Restricted') {
+            Write-Host 'PowerShell reads that file only once you allow it to run scripts of your own:'
+            Write-Host '  Set-ExecutionPolicy -Scope CurrentUser RemoteSigned'
+        }
     }
 
     function Uninstall-Owatch {
