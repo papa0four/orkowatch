@@ -12,6 +12,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// noWait is nothing on Windows, where no file of a directory is a FIFO.
+const noWait = 0
+
 // OpenRegular opens path for reading when it is a regular file, and fails
 // with ErrNotRegular when it is anything else. OPEN_REPARSE_POINT opens a
 // link itself and not what it leads to, so a file a reader trusts cannot be

@@ -14,40 +14,108 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // helperArg is the argument that runs the test binary as the program Run
 // runs, so the tests need none of the host's.
 const helperArg = "hostcmd-helper"
 
+// hangTime is the longest a helper that hangs does, past any time a test gives
+// it. It ends sooner, once the file its test holds is gone, so none outlives
+// the tests and keeps their binary in use.
+const hangTime = 20 * time.Second
+
 // failedStatus is the status the helper exits with when it is asked to fail.
 const failedStatus = 3
 
-// TestMain runs the helper when the binary is run with helperArg: "env"
-// prints its environment, one variable to a line, "fail" prints why on
-// stderr and exits with failedStatus, "silent" exits with it saying
-// nothing, and "kill" has the system kill it, as a signal does on Unix.
+// TestMain runs the helper when the binary is run with helperArg.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == helperArg {
-		switch os.Args[2] {
-		case "env":
-			fmt.Println(strings.Join(os.Environ(), "\n"))
-		case "fail":
-			fmt.Fprintln(os.Stderr, "  the reason it failed  ")
-			os.Exit(failedStatus)
-		case "silent":
-			os.Exit(failedStatus)
-		case "kill":
-			self, err := os.FindProcess(os.Getpid())
-			if err == nil {
-				err = self.Kill()
-			}
-			fmt.Fprintln(os.Stderr, "not killed:", err)
+		if err := helpers[os.Args[2]](); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(failedStatus)
 		}
 		return
 	}
 	os.Exit(m.Run())
+}
+
+// helpers are what the helper does, by the argument that asks it to: "env"
+// prints its environment, one variable to a line, "fail" prints why on
+// stderr and exits with failedStatus, "silent" exits with it saying nothing,
+// and "kill" has the system kill it, as a signal does on Unix. "hang" hangs,
+// "leave" prints and ends with one it started hanging and holding its output,
+// "stuck" waits for such a one, and "flood" prints without end.
+var helpers = map[string]func() error{
+	"env": func() error {
+		fmt.Println(strings.Join(os.Environ(), "\n"))
+		return nil
+	},
+	"fail": func() error { return errors.New("  the reason it failed  ") },
+	"silent": func() error {
+		os.Exit(failedStatus)
+		return nil
+	},
+	"kill": func() error {
+		self, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = self.Kill()
+		}
+		return fmt.Errorf("not killed: %w", err)
+	},
+	"hang": func() error {
+		for end := time.Now().Add(hangTime); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Stat(os.Args[3]); err != nil {
+				return nil
+			}
+		}
+		return nil
+	},
+	"leave": func() error {
+		_, err := startHanging()
+		return err
+	},
+	"stuck": func() error {
+		child, err := startHanging()
+		if err != nil {
+			return err
+		}
+		return child.Wait()
+	},
+	"flood": func() error {
+		for {
+			if _, err := fmt.Println(strings.Repeat("x", 1<<10)); err != nil {
+				return err
+			}
+		}
+	},
+}
+
+// startHanging prints, and starts a helper that hangs and holds the output of
+// this one.
+func startHanging() (*exec.Cmd, error) {
+	fmt.Println("printed")
+	child := exec.Command(os.Args[0], helperArg, "hang", os.Args[3]) // #nosec G204 -- the test binary itself
+	child.Stdout = os.Stdout
+	return child, child.Start()
+}
+
+// held is a file a helper hangs for as long as it is there, which is as long
+// as the test runs.
+func held(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "held")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	})
+	return path
 }
 
 // helper is the absolute path of the test binary.
@@ -106,26 +174,84 @@ func TestRunRefusesARelativePath(t *testing.T) {
 // returned as it is, and no error is none.
 func TestFailureKeepsWhatHasNoReason(t *testing.T) {
 	plain := errors.New("not started")
-	_, silent := helperCommand(t, "silent").Output()
+	_, _, silent := RunWith(context.Background(), nil, helper(t), helperArg, "silent")
 	var exit *exec.ExitError
 	if !errors.As(silent, &exit) {
 		t.Fatalf("the silent helper ended with %v", silent)
 	}
 	for _, err := range []error{nil, plain, silent} {
-		if got := failure(err, true); got != err {
+		if got := failure(err, nil, true); got != err {
 			t.Errorf("failure(%v) is %v", err, got)
 		}
 	}
 }
 
-// helperCommand is the helper, run with mode as Command gives it.
-func helperCommand(t *testing.T, mode string) *exec.Cmd {
-	t.Helper()
-	cmd, err := Command(context.Background(), helper(t), helperArg, mode)
+// tight are limits a test can wait out.
+var tight = limits{run: time.Second, grace: 200 * time.Millisecond, printed: 1 << 20}
+
+// A program that hangs, one that waits for another that does, and one that
+// never stops printing are each stopped at the limit it passes, and the error
+// says which that was.
+func TestAProgramIsHeldToItsLimits(t *testing.T) {
+	for mode, want := range map[string]error{"hang": errTooLong, "stuck": errTooLong, "flood": errTooMuch} {
+		began := time.Now()
+		stdout, _, err := tight.program(context.Background(), nil, helper(t), helperArg, mode, held(t))
+		if !errors.Is(err, want) {
+			t.Errorf("a program that would %s ended with %v, want %v", mode, err, want)
+		}
+		if took := time.Since(began); took > hangTime/2 {
+			t.Errorf("a program that would %s held owatch %s", mode, took)
+		}
+		if len(stdout) > tight.printed {
+			t.Errorf("a program that would %s left %d bytes, past the %d it may print", mode, len(stdout), tight.printed)
+		}
+		if _, exited := ExitCode(err); exited {
+			t.Errorf("a program stopped at a limit is read as one that answered: %v", err)
+		}
+	}
+}
+
+// A run that ends stops the program, whatever it waits for, and the error is
+// the run's own end.
+func TestAProgramEndsWithTheRun(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	_, err := Run(ctx, helper(t), helperArg, "stuck", held(t))
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > hangTime/2 {
+		t.Errorf("a run that ended gave %v after %s", err, time.Since(began))
+	}
+}
+
+// What a program printed is read once it ends well, though one it started
+// still holds its output.
+func TestAProgramLeftRunningIsNotWaitedFor(t *testing.T) {
+	began := time.Now()
+	printed, err := Run(context.Background(), helper(t), helperArg, "leave", held(t))
+	if err != nil || strings.TrimSpace(printed) != "printed" || time.Since(began) > hangTime/2 {
+		t.Errorf("printed %q, %v, after %s", printed, err, time.Since(began))
+	}
+}
+
+// A program the system cannot end is left once it was given the time to.
+func TestAProgramThatCannotBeEndedIsLeft(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if ended, err := tight.await(ctx, make(chan error)); ended {
+		t.Errorf("a program that never ended is read as one that did, with %v", err)
+	}
+}
+
+// A program is given the variables its caller states and no other.
+func TestRunWithGivesItsVariablesAlone(t *testing.T) {
+	t.Setenv("HOSTCMD_STEERED", "steered")
+	printed, _, err := RunWith(context.Background(), []string{"LC_ALL=C"}, helper(t), helperArg, "env")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cmd
+	if got := strings.Fields(string(printed)); !slices.Contains(got, "LC_ALL=C") || slices.Contains(got, "HOSTCMD_STEERED=steered") {
+		t.Errorf("the program was given %q", got)
+	}
 }
 
 // A program named alone runs from the system's directories, as Find finds

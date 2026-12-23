@@ -19,16 +19,25 @@ which call into it.
 |---|---|
 | `internal/hostcmd` | Running a program of the host: by an absolute path, found only in the system's own directories, with no environment |
 | `internal/elevation` | Whether the process is elevated, the operator behind an elevated run, and whether a directory can be changed by someone the run should not trust |
-| `internal/fspath` | The real path of a directory, whether one path lies within another, creating a file only where nothing is, and opening a file only when it is a regular file |
+| `internal/fspath` | The real path of a directory, whether one path lies within another, creating a file only where nothing is, and opening a file only when it is a regular file, or a link leads to one |
 | `internal/treewalk` | Walking directory trees with a bounded set of workers |
 
 ### `internal/hostcmd`
 
-`Command` (`hostcmd.go`) refuses a path that is not absolute, since it would be
-searched for, and returns an `exec.Cmd` whose environment is empty. `Run` runs it and
-returns what the program printed; when the program fails, the error carries what it
-printed to standard error, and a program killed by a signal while run with no
-environment says so, since a program that cannot run without one dies that way.
+`Run` (`hostcmd.go`) runs a program with an empty environment and returns what it
+printed; when the program fails, the error carries what it printed to standard error,
+and a program killed by a signal while run with no environment says so, since a program
+that cannot run without one dies that way. `RunWith` runs one with the variables its
+caller states and no other. Both refuse a path that is not absolute, since it would be
+searched for.
+
+Every program is held to `standard`, its `limits`, so none can hold owatch or fill its
+memory: it is killed once it has run 2 minutes, or printed 64 MiB to either output, or
+when the run it is for ends, and the error says which. What a program it started still
+holds open is let go of 2 seconds after it ended, and one the system cannot end, as one
+waiting on a disk that does not answer, is left after twice that. The programs are kept
+in owatch's own process group, so ctrl+c at a terminal reaches them too.
+
 `RunProgram` runs a program by name, at the path `Find` gives. `ExitCode` reads the
 status of a program that exited, for programs that answer by their status; a
 program a signal killed gave none.
@@ -112,6 +121,9 @@ Two rules judge a directory, and they differ on purpose:
   `O_EXCL` on Unix (`create_unix.go`), and with `CREATE_NEW` and
   `FILE_FLAG_OPEN_REPARSE_POINT` on Windows (`create_windows.go`), where the mode is
   not used since a file takes its access from its directory.
+- `OpenTarget` opens the regular file a path leads to, links followed, for a file an
+  administrator may keep behind a link, as sshd's configuration. It does not wait on a
+  FIFO.
 - `OpenRegular` opens a file for reading only when it is a regular file, and fails
   with `ErrNotRegular` otherwise. It does not follow a link (`O_NOFOLLOW` on Unix,
   `FILE_FLAG_OPEN_REPARSE_POINT` on Windows), does not wait on a FIFO (`O_NONBLOCK`),
@@ -154,7 +166,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | Symbol | Called from |
 |---|---|
 | `hostcmd.Run`, `RunProgram`, `Find`, `ExitCode` | `internal/security/checker`, `internal/softwarelist`, `internal/account`, `internal/osfingerprint` |
-| `hostcmd.Command` | `internal/security/checker/privilege.go`, which adds `LC_ALL=C` to the environment of `sudo`, which needs it to run and be read |
+| `hostcmd.RunWith` | `internal/security/checker/privilege.go`, which adds `LC_ALL=C` to the environment of `sudo`, which needs it to run and be read |
 | `elevation.Elevated` | `internal/report/write.go`, `internal/dataset/store`, `internal/dataset/fetch/fetch.go`, `cmd/commands/refresh/refresh.go`, `internal/security/checker/privilege.go`, `internal/sockets/read_linux.go` |
 | `elevation.AdministratorInEffect` | `internal/sockets/read_windows.go` |
 | `elevation.InvokingOperator` | `internal/report/write.go`, `internal/report/report_unix.go`, `internal/dataset/store/reading.go` |
@@ -164,6 +176,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.Real`, `Within` | `internal/report`, `internal/security/checker` |
 | `fspath.CreateNew` | `internal/report/write.go`, `internal/dataset/store` |
 | `fspath.OpenRegular` | `internal/dataset/store` |
+| `fspath.OpenTarget` | `internal/security/checker/ssh.go` |
 | `treewalk.Run` | `internal/security/checker/permissions_unix.go`, `permissions_windows.go` |
 
 ## How data flows through it
@@ -190,8 +203,8 @@ directories through `treewalk.Run` with its own number of workers (`scanWorkers`
 
 - A program: call `hostcmd.RunProgram` or `hostcmd.Find` with its bare name, or
   `hostcmd.Run` with an absolute path for a program in a folder of its own. A
-  program that needs an environment variable is run through `hostcmd.Command`, with
-  the variable appended to `Env`, as `privilege.go` does for `sudo`.
+  program that needs an environment variable is run through `hostcmd.RunWith`, with
+  the variables it is to have, as `privilege.go` does for `sudo`.
 - A Unix platform: add a `hostcmd_<os>.go` that lists only the base system's
   directories, in the order its own shell searches them, and add the platform to
   the build constraints of the `_unix.go` files of `internal/elevation` and
@@ -224,13 +237,16 @@ directories through `treewalk.Run` with its own number of workers (`scanWorkers`
   refused, and that `RunProgram`, `ExitCode`, and `Find` behave as described.
   `hostcmd_unix_test.go`, built on every platform but Windows, shows a program a
   signal killed gives no status and says it ran with no environment.
+  They also show one that hangs, that waits for another that does, or that prints
+  without end held to its limits, and one left running not waited for.
 - `internal/elevation` tests the Unix judgments as functions of owner, group, and
   mode (`TestExposed`, `TestBeyondAdmins`), and `Elevated`, `InvokingOperator`,
   `Operator.Owns`, `Exposure`, and `OpenBeyondAdmins` on the platform the tests run
   on (`elevation_unix_test.go`, `elevation_windows_test.go`, the latter with
   `AdministratorInEffect`).
 - `internal/fspath` tests that `CreateNew` refuses an existing file and a link and
-  keeps its mode, that `OpenRegular` refuses a link, a directory, and a FIFO, that
+  keeps its mode, that `OpenRegular` refuses a link, a directory, and a FIFO, that `OpenTarget`
+  follows a link to a file and refuses the other two, that
   `Real` resolves links and keeps the system's reason, and that `Within` compares on
   boundaries and, on Windows, without case.
 - `internal/treewalk/treewalk_test.go` walks several roots and none.

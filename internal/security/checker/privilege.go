@@ -8,7 +8,6 @@
 package checker
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -156,20 +155,11 @@ func runSudo(ctx context.Context, args ...string) (stdout, stderr []byte, status
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	cmd, err := hostcmd.Command(ctx, path, args...)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	cmd.Env = append(cmd.Env, "LC_ALL=C")
-
-	var out, complaint bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &complaint
-
-	err = cmd.Run()
+	stdout, stderr, err = hostcmd.RunWith(ctx, []string{"LC_ALL=C"}, path, args...)
 	if code, exited := hostcmd.ExitCode(err); exited {
-		return out.Bytes(), complaint.Bytes(), code, nil
+		return stdout, stderr, code, nil
 	}
-	return out.Bytes(), complaint.Bytes(), 0, err
+	return stdout, stderr, 0, err
 }
 
 // readPrivilege decides who is administrative as far as this run can see.
