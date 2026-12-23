@@ -578,8 +578,8 @@ A source is added as a type in its own package under `internal/dataset`:
    against it, which also requires `held.Source`. List a keeper through `keepers` or
    `kept`.
 5. Nothing in the store, the fetcher, or the refresh changes. The help of `owatch data`
-   names the datasets, so it gains the new one. The sources document describes what a
-   source's reader does.
+   names the datasets, so it gains the new one, and [the notices](notices.md) state its
+   terms. The sources document describes what a source's reader does.
 
 ## Invariants
 
