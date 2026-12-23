@@ -415,6 +415,8 @@ var matchedHosts = []*osfingerprint.OSInfo{
 		WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58"}},
 	{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64",
 		Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}},
+	{OS: "linux", Platform: "fedora", PlatformVersion: "44", Architecture: "arm64",
+		Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}},
 	{OS: "linux", Platform: "arch", PlatformVersion: "rolling", KernelVersion: "7.0.0-44-generic",
 		KernelBuild: &osfingerprint.KernelBuild{Distribution: osfingerprint.KernelUbuntu, Version: "7.0.0-44.44", Flavour: "generic", Upstream: "7.0.14"}},
 	{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"},

@@ -59,7 +59,7 @@ enumeration and security auditing across Linux, Unix, macOS, and Windows.
 | `owatch data status` | Show the datasets held, how old they are, and what needs attention |
 | `owatch completion` | Generate shell completion scripts (see Shell Completion below) |
 | `owatch help` | Show the full command menu (equivalent to `-h`/`--help`) |
-| `owatch notices` | Print the third-party notices for the data owatch carries and the datasets it reads |
+| `owatch notices` | Print the third-party notices for the data and code owatch carries and the datasets it reads |
 | `owatch version` | Display current version |
 
 > `owatch -V` and `owatch --version` are equivalent to `owatch version`; the flag
@@ -1392,7 +1392,12 @@ Defense's mappings of NIST SP 800-53 and of CIS Controls to ATT&CK (Apache Licen
 2.0, copyright MITRE) as the basis for technique links, cites CIS Controls
 safeguards by number, bundles NIST SP 800-53 control titles
 (public domain), and carries a port of FIRST's CVSS v4.0 scoring code (BSD
-2-Clause, copyright FIRST.ORG, Inc., Red Hat, and contributors). `owatch notices` prints every notice and license, and the terms of each dataset `owatch data refresh` fetches, which owatch does not carry; the text is embedded in the binary, so a bare copy of owatch carries it, and it is kept in
+2-Clause, copyright FIRST.ORG, Inc., Red Hat, and contributors). It is built with the
+Go standard library and with Go modules of other projects, each under an MIT, BSD, or
+Apache 2.0 license, and one of them holds the Public Suffix List (Mozilla Public
+License 2.0). `owatch notices` prints every notice and license, and the terms of each
+dataset `owatch data refresh` fetches, which owatch does not carry; the text is
+embedded in the binary, so a bare copy of owatch carries it, and it is kept in
 [`internal/notices/THIRD_PARTY_NOTICES.md`](internal/notices/THIRD_PARTY_NOTICES.md).
 MITRE ATT&CK and ATT&CK are registered trademarks, and CWE and CAPEC are trademarks,
 of The MITRE Corporation.
