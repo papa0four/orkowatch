@@ -1616,6 +1616,8 @@ load it in every new session.
 
 The [install script](#installation) for Linux, FreeBSD, and macOS sets it up for bash,
 zsh, and fish. The one for Windows prints the line that sets it up for PowerShell.
+PowerShell reads its profile only where its execution policy allows it, which Windows'
+own default does not: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` does.
 
 ### bash
 ```bash

@@ -46,7 +46,9 @@ users run the scripts from `main`.
 ## What the scripts do
 
 Each takes `install`, `update`, or `uninstall`, and installs where none is named. They
-ask nothing, install no other package, and stop at the first thing that is wrong.
+ask nothing of their own, install no other package, and stop at the first thing that is
+wrong. `owatch.sh` has `sudo` ask for its password, and looks for `awk`, before it
+downloads anything.
 
 Install and update are the same steps, but for update stopping where owatch is not
 installed:
@@ -99,6 +101,8 @@ add the case that fails to the test.
 - The machine's PATH on Windows is read and written with its variables unexpanded, so
   every other entry stays as it was.
 - `owatch.sh` is written for `sh`: Alpine and FreeBSD ship no bash.
+- `owatch.sh` runs nothing until its last line, whose braces make a script cut short
+  anywhere a syntax error, since `sh` runs a piped script as it arrives.
 - `owatch.ps1` never calls `exit`, which would close the terminal of a user who runs it
   with `Invoke-Expression`, and defines nothing in that user's session.
 
@@ -123,7 +127,15 @@ sh scripts/owatch_test.sh
 | Access | The binary writable by no regular account |
 | Uninstall | Nothing of owatch left, and on Windows the PATH as it was |
 
-They do not show that a real release installs. After a change to either script, run it
-against the published release: on Linux in a container of each family, as root and as an
-account with `sudo`, on FreeBSD, and on Windows from an elevated terminal, with owatch
-then run from a normal one.
+They do not show that a real release installs. Before a change to either script is
+merged, run it against the published release:
+
+- On Linux, in the official image of each family. Start from the image with nothing
+  installed, since the packages a test adds bring tools the script may need. Run it as
+  root, and as an account whose `sudo` asks for a password, takes a wrong one, and is
+  not allowed.
+- With `curl` alone, with `wget` alone, with neither, with no network, and interrupted.
+- On FreeBSD, as root.
+- On Windows, from an elevated terminal, a 32-bit PowerShell, and under the
+  `Restricted` execution policy, which is Windows' default. Then run owatch from a
+  terminal that is not elevated.
