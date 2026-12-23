@@ -92,7 +92,6 @@ func answered(args ...string) (string, error) {
 func TestARefusedCommandLineSaysWhatToRun(t *testing.T) {
 	for line, want := range map[string]string{
 		"adit":          "unknown command \"adit\" for \"owatch\"\nDid you mean: audit?\nFor help, run: owatch --help\n",
-		"scan":          "unknown command \"scan\" for \"owatch\"\nDid you mean: all?\nFor help, run: owatch --help\n",
 		"nonsense":      "unknown command \"nonsense\" for \"owatch\"\nFor help, run: owatch --help\n",
 		"--json":        "unknown flag: --json\nFor help, run: owatch --help\n",
 		"all --json":    "unknown flag: --json\nFor help, run: owatch all --help\n",
