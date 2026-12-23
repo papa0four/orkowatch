@@ -15,9 +15,10 @@ report again.
 
 This subsystem does not decide what a report holds or word a module's text: the document
 of each module describes its projection and its text. How a command chooses between the
-browser, standard output, and a file belongs to the command tree and delivery. The plan
-and the fetch of the datasets are in [Datasets and the
-store](datasets_and_the_store.md), and the match in [Matching](matching.md).
+browser, standard output, and a file is in [The command tree and
+delivery](command_tree_and_delivery.md). The plan and the fetch of the datasets are in
+[Datasets and the store](datasets_and_the_store.md), and the match in
+[Matching](matching.md).
 
 ## The packages
 
