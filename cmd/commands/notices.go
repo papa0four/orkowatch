@@ -19,8 +19,9 @@ func newNoticesCmd() *cobra.Command {
 		Args:  cliargs.None,
 		Short: "Print the third-party notices and licenses for what owatch carries and reads",
 		Long: `Print the notices and licenses of the third-party data and code owatch carries,
-and the terms of the datasets owatch data refresh fetches, which it does not
-carry. The same text is embedded in the binary, so every copy of owatch has it.`,
+the Go modules it is built with among them, and the terms of the datasets
+owatch data refresh fetches, which it does not carry. The same text is embedded
+in the binary, so every copy of owatch has it.`,
 		Example: `  # Print the notices
   owatch notices`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
