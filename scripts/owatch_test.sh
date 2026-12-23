@@ -112,11 +112,8 @@ mkdir "$WORK/noawk"
 for tool in sh uname id sudo; do
 	if command -v "$tool" >/dev/null 2>&1; then ln -s "$(command -v "$tool")" "$WORK/noawk/$tool"; fi
 done
-FULL_PATH="$PATH"
-PATH="$WORK/noawk"
 status=0
-sh "$SCRIPT" install >"$WORK/said" 2>&1 || status=$?
-PATH="$FULL_PATH"
+PATH="$WORK/noawk" sh "$SCRIPT" install >"$WORK/said" 2>&1 || status=$?
 refuses "no awk" "awk is not installed"
 
 run install
