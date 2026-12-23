@@ -19,9 +19,10 @@ Developed under Project Orko by security researcher
 > owatch is in its first beta. Expect rough edges, and output that may change between
 > releases.
 
-![owatch browse showing the findings, vulnerabilities, software, and sockets of a server][demo]
+<img src="images/demo.gif" width="720" alt="Running sudo owatch all --yes on a server, then looking at a vulnerability in sudo that is known to be exploited, and the version that fixes it">
 
-[demo]: /images/demo.gif "The results browser, on a server made up for this recording"
+*A scan of a server we made up for this demo, with its vulnerability data already
+downloaded.*
 
 - **Finds risky settings.** owatch checks SSH, the firewall, user accounts, and file
   permissions. Each finding shows what it saw, why it matters, and how to fix it.
@@ -193,7 +194,7 @@ run `sudo owatch all`, or use an administrator terminal on Windows.
 | List your software and its vulnerabilities | `owatch software` |
 | Check the operating system, how long it is supported, and its vulnerabilities | `owatch osinfo` |
 | List open network connections and the programs using them | `owatch listeners` |
-| Save a report and open it later | `owatch all --report-file .`, then `owatch browse` |
+| Save a report in this folder, then open the newest one saved here | `owatch all --report-file .`, then `owatch browse` |
 | See every command | `owatch --help` |
 
 Reports list your machine's accounts, software, and weaknesses, so be careful where you
