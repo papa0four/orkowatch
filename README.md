@@ -136,6 +136,10 @@ owatch all             # scan, and open the results
 100 MiB. Run it as your regular account, since it refuses to run as root or from an
 elevated terminal. Without it, owatch still scans, and says what it could not match.
 
+`owatch all` asks before it checks the permissions of every file, which can take several
+minutes. Answer `y`, or leave that check out with `--skip-checks permissions`. In the
+results, the keys are listed along the bottom, and `q` quits.
+
 Some settings can be read only by root or an administrator. For the fullest audit, run
 the scan again with `sudo owatch all`, or from an elevated terminal on Windows.
 
