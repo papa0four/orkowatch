@@ -1,5 +1,7 @@
 # The command tree and delivery
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 `owatch` is a tree of cobra commands. A command reads its flags, asks what it must
 before it starts, collects, and hands its report to delivery, which shows it in the
 results browser, prints it, or writes it to a file. This document covers how the tree is

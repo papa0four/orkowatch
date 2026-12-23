@@ -1,5 +1,7 @@
 # Releases and installation
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 A tag on `main` builds a release of owatch, and two scripts install, update, and
 uninstall one. This guide covers both, since the scripts depend on what a release holds
 and what its files are named.

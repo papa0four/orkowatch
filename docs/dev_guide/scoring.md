@@ -1,5 +1,7 @@
 # Scoring
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 Scoring turns a CVSS vector into a score and a score into a severity band. Three
 packages do it, one for each version of CVSS owatch reads. `internal/cvss` reads a v3.1
 or v3.0 base vector, computes its base score, and holds the bounds and the severity

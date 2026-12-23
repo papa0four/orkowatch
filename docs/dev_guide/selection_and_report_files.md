@@ -1,5 +1,7 @@
 # Selection and report files
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 A run of owatch is asked for some of what owatch can do, and may be asked to save
 what it found. Two packages hold those two things: `internal/selection` names every
 module and audit check a run can select, and `internal/report` writes a report file

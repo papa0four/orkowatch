@@ -1,5 +1,7 @@
 # Host access: programs, privilege, paths, and directory walks
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 owatch reads a host it does not trust, often with root or an elevated token. Four
 packages hold the rules that keep that safe: how a program of the host is run, how
 the privilege of the run is judged, how a path that may have been tampered with is

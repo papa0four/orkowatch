@@ -1,5 +1,7 @@
 # The audit
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 The audit runs four checks on a host: firewall, file permissions, SSH configuration,
 and user accounts. Each check observes the host and concludes rules, a rule being a
 key the finding registry defines. The audit runs the checks a run selected, puts
