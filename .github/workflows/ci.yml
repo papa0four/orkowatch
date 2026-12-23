@@ -541,7 +541,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $files = Get-ChildItem -Path ./scripts/windows -Include *.ps1,*.psm1,*.psd1 -Recurse
+          $files = Get-ChildItem -Path ./scripts -Include *.ps1,*.psm1,*.psd1 -Recurse
           $hasErrors = $false
 
           foreach ($file in $files) {
@@ -577,6 +577,14 @@ jobs:
       - name: Run PSScriptAnalyzer with SARIF output
         shell: pwsh
         run: ./scripts/windows/sarif-wrapper.ps1
+
+      - name: Test the install script in PowerShell 7
+        shell: pwsh
+        run: ./scripts/owatch_test.ps1
+
+      - name: Test the install script in Windows PowerShell
+        shell: powershell
+        run: ./scripts/owatch_test.ps1
 
       - name: Upload SARIF to GitHub Security
         uses: github/codeql-action/upload-sarif@v4
