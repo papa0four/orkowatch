@@ -1,0 +1,268 @@
+# owatch User Guide
+
+This guide lists every owatch command and flag, walks through the tasks owatch is
+run for, and states what each audit check evaluates on each platform. The
+[README](../README.md) describes what each command reports, the results browser,
+the output formats and report filenames, the vulnerability datasets, and severity
+in full; this guide links to it rather than repeating it.
+
+## Commands and flags
+
+| Command | Arguments | Flags |
+|---|---|---|
+| `owatch osinfo` | none | report flags |
+| `owatch software` | none | report flags |
+| `owatch listeners` | none | report flags |
+| `owatch audit` (alias `owatch security_audit`) | none | report flags, check flags, `--timeout` (default `10m`) |
+| `owatch all` | none | report flags, check flags but the four selection flags, `--skip-modules`, `--timeout` (default `30m`) |
+| `owatch browse` | an optional report file | `--input-format`, `-o` |
+| `owatch data status` | none | report flags |
+| `owatch data refresh` | none | `--to`, `--for`, `--yes` |
+| `owatch data import` | a directory | none |
+| `owatch data remove` | a dataset's name | `--yes` |
+| `owatch notices` | none | none |
+| `owatch version` | none | none |
+| `owatch completion bash`, `zsh`, `fish`, or `powershell` | none | `--no-descriptions` |
+| `owatch help` | an optional command | none |
+
+Every command takes `-h` or `--help`. `owatch -V` and `owatch --version` print the
+version as `owatch version` does; the flag belongs to `owatch` alone, and a command
+given it refuses it as unknown.
+
+The report flags are taken by each command that produces a report:
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `-o`, `--output` | Format of the full report: `text`, `json`, or `yaml` | `text`, or `json` for a report file |
+| `--plain` | Print the report instead of opening the results browser | off |
+| `--report-file <dir>` | Write the report to a file owatch names in that directory | none |
+| `--allow-elevated-write` | Let an elevated run write a report outside the working directory and home, or into a directory other users control | off |
+
+The check flags are those of the audit:
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `--ssh`, `--fwall`, `--users` | Select the SSH, firewall, or users check (`owatch audit` only) | none; with no selection flag every check is selected |
+| `--fperms [path]` | Select the permissions check, over the whole system or over the directory or file named, also given as `--fperms=path` (`owatch audit` only) | none |
+| `--skip-checks <list>` | Leave out checks, by `firewall`, `permissions`, `ssh`, or `users`, or the flag names `fwall` and `fperms`; a check outside the selection is refused | none |
+| `--min-severity <level>` | Leave out findings below `NONE`, `LOW`, `MEDIUM`, `HIGH`, or `CRITICAL`, judged on the severity on this host | `NONE` |
+| `-v`, `--verbose` | On a terminal, add the live findings feed to the progress display. `owatch audit -v` also writes its configuration first, and where standard output is not a terminal a line as each task starts, both to standard error, so standard output holds the report alone; neither is written when the report goes to a file | off |
+| `-y`, `--yes` | Start a permissions check of the whole filesystem without asking | off |
+
+`--skip-modules` takes `osinfo`, `software`, `listeners`, and `audit`, the modules
+`owatch all` runs. It also accepts `datasets`, `history`, `logs`, and `remote`, which
+`owatch all` does not run, so naming them changes nothing.
+
+`owatch browse` takes `--input-format json` or `yaml` for a file whose extension does
+not name its format, and `-o` for the format shown under `t` (default `text`).
+`owatch data refresh` takes `--to <dir>` to write the datasets to a directory instead
+of the store, `--for <target>` to fetch for another host (it requires `--to`), and
+`--yes` to fetch without asking a dataset larger than 100 MiB or that may take more
+than 100 requests. `owatch data remove` takes `--yes` to delete without asking.
+Neither has a short `-y`.
+
+What each command reports is in the README:
+[osinfo, software, and listeners](../README.md#osinfo-software-and-listeners),
+[the audit's flags](../README.md#audit-flags-owatch-audit-alias-owatch-security_audit),
+[all's flags](../README.md#all-flags-owatch-all),
+[datasets not held](../README.md#datasets-not-held),
+[the progress display](../README.md#progress-display),
+[the results browser](../README.md#results-browser),
+[output formats](../README.md#output-formats),
+[vulnerability datasets](../README.md#vulnerability-datasets),
+[skips and partial runs](../README.md#skips-and-partial-runs),
+[results and evidence](../README.md#results-and-evidence),
+[report output](../README.md#report-output), and
+[shell completion](../README.md#shell-completion).
+
+## Tasks
+
+### A first run on a host with a network
+
+```bash
+owatch data refresh
+owatch all
+```
+
+`owatch data refresh` fetches the datasets this host needs into the account's store.
+`owatch all` then fingerprints the system, lists the software and the sockets, matches
+the system and its packages against the datasets, and runs the audit. A command that
+reads datasets names each one not held or not usable and asks whether to go on; no
+flag answers that question.
+
+### A host with no network
+
+On the host with no network, `owatch osinfo` prints a Target line that names it. On a
+host with a network, fetch for that target into a directory, carry the directory
+across, and install it:
+
+```bash
+# On the host with a network
+owatch data refresh --to /media/usb/owatch-datasets --for linux/ubuntu/22.04/amd64
+
+# On the host with no network
+owatch data import /media/usb/owatch-datasets
+```
+
+Copy the Target line as it is printed, and quote it when it holds a space, as a
+Windows host's and a container's do.
+
+### Elevated runs
+
+Run as root, with sudo or doas, or from an elevated terminal, owatch reads the
+protected store, which only the system and its administrators can change, and first
+installs there what the account behind the run holds newer. `owatch data refresh`
+never runs elevated: refresh as an ordinary account, then run the elevated command.
+Some results need privilege: `owatch listeners` names the process holding another
+user's socket only when elevated, and a check that cannot read what it judges reports
+`error` with the reason. `owatch listeners` reads the sockets of Linux and Windows
+hosts; on macOS and the BSDs it reads none, and says so.
+
+### Narrowing the audit
+
+```bash
+owatch audit --ssh --users
+owatch audit --fperms /etc
+owatch audit --skip-checks permissions
+owatch all --skip-modules listeners --skip-checks firewall
+```
+
+The permissions check with no path reads the entire filesystem, and on a terminal
+owatch asks before starting it; `--yes` skips the question.
+
+### Saving and reopening a report
+
+```bash
+owatch all --report-file /path/to/reports
+cd /path/to/reports
+owatch browse
+```
+
+`--report-file` writes the report as JSON unless `-o` names another format, prints
+only the line naming the file, and does not open the results browser. `owatch browse`
+opens the file named or, with none, the most recently modified `owatch-*.json` or
+`owatch-*.yaml` in the current directory. It reads JSON and YAML, the formats that
+hold the whole report, and needs a terminal.
+
+### Scripts and scheduled runs
+
+Where standard input or standard output is not a terminal, nothing asks a question:
+the run prints its report in the format `-o` names, the full-filesystem permissions
+check starts without asking, and a dataset not held is named in one line on standard
+error. `owatch data refresh` fetches the datasets that need no question and names
+each one that needs `--yes` as not fetched; `owatch data remove` refuses without
+`--yes`; and `owatch browse` refuses, since it needs a terminal.
+
+owatch exits 0 when a command completes, whatever it found, and 1, with the error on
+standard error, when it does not. Declining the full-filesystem question ("Scan
+canceled.") or `owatch data remove`'s question ("Nothing was deleted.") ends with 0;
+declining the datasets question ends with 1. `owatch all` exits 0 when one of its
+modules fails, and states the failure in its report; it exits 1 when interrupted or
+timed out. Every command exits 1 when its report or other output cannot be written,
+as on a full disk, and says why; only `--help` does not. Other commands also exit 1
+for a refused flag or argument, a failed module or audit, an interruption or timeout,
+a dataset `owatch data refresh` did not refresh or `owatch data import` refused or
+failed to install, `owatch data remove` with no terminal and no `--yes`, `owatch
+browse` with no terminal, and `owatch` or `owatch data` with no command.
+
+## What each audit check evaluates
+
+Each check judges the rules below, and each rule is reported as a condition with its
+result. The severity shown is the registry's rating; a finding's severity on a host
+can differ, as [the README](../README.md#references) describes.
+
+Linux hosts are judged by the generic Linux rules, with a Debian, Red Hat, or Arch
+family's own wording of some of them where os-release names the family. FreeBSD and
+Windows have rules of their own. macOS, OpenBSD, and NetBSD have no audit rules, so
+`owatch audit` fails there, after its questions, with "audit failed: no finding
+definitions for macOS; the audit cannot report findings on this platform" (OpenBSD or
+NetBSD in place of macOS). Under `owatch all` the audit module reports that error as
+`error` while the other modules run.
+
+### SSH
+
+| Rule | Linux | FreeBSD | Windows | Rating |
+|---|---|---|---|---|
+| `ssh.config_not_found`: no sshd configuration file was found | yes | yes | yes | MEDIUM |
+| `ssh.root_login_permitted`: PermitRootLogin is not disabled | yes | yes | yes | CRITICAL |
+| `ssh.password_auth_enabled`: password authentication is enabled | yes | yes | yes | HIGH |
+| `ssh.permit_root_login_not_set`: PermitRootLogin is absent | yes | | | HIGH |
+| `ssh.password_auth_not_set`: PasswordAuthentication is absent | yes | | | HIGH |
+| `ssh.empty_passwords_permitted`: PermitEmptyPasswords is enabled | | yes | | CRITICAL |
+| `ssh.server_not_running`: OpenSSH Server is installed but not running | | | yes | MEDIUM |
+
+### Firewall
+
+| Rule | Platform | Rating |
+|---|---|---|
+| `firewall.no_active_manager`: no firewall manager is active (Linux), or no packet filter is filtering (FreeBSD) | Linux, FreeBSD | CRITICAL |
+| `firewall.ufw_inactive`: UFW is installed but not enforcing | Linux | HIGH |
+| `firewall.firewalld_not_running`: firewalld is installed but not running | Linux | HIGH |
+| `firewall.iptables_default_accept`: the iptables INPUT chain accepts by default with no ingress rules | Linux | HIGH |
+| `firewall.profile_inactive`: one or more Windows Firewall profiles are inactive | Windows | CRITICAL |
+| `firewall.all_profiles_disabled`: Windows Firewall is disabled on every profile | Windows | CRITICAL |
+
+### Users
+
+| Rule | Platform | Rating |
+|---|---|---|
+| `users.empty_password_hash`: an account has no password set | Linux, FreeBSD | CRITICAL |
+| `users.no_password_login_shell`: an account with no password has a login shell | Linux, FreeBSD | CRITICAL |
+| `users.uid_zero_non_root`: an account other than root has UID 0 | Linux, FreeBSD | HIGH |
+| `users.regular_user_admin_privileges`: a regular account may run a shell as root through sudo | Linux, FreeBSD | HIGH |
+| `users.sudo_nopasswd`: a sudoers entry permits escalation without a password | Linux, FreeBSD | HIGH |
+| `users.login_shell_present`: an account has an interactive login shell | Linux, FreeBSD | MEDIUM |
+| `users.root_account_unlocked`: the root account is not locked | Linux | HIGH |
+| `users.ldap_configured`: an OpenLDAP client configuration is present | Linux | informational |
+| `users.ldap_cert_unchecked`: the OpenLDAP client does not check its server's certificate | Linux | CRITICAL |
+| `users.nslcd_configured`: nslcd configuration or wiring is present | Linux | informational |
+| `users.nslcd_lookups_unencrypted`: nslcd looks up accounts over unencrypted LDAP | Linux | HIGH |
+| `users.nslcd_logins_unencrypted`: nslcd sends login passwords over unencrypted LDAP | Linux | CRITICAL |
+| `users.nslcd_cert_unchecked`: nslcd does not check its LDAP server's certificate | Linux | CRITICAL |
+| `users.nslcd_password_readable`: nslcd.conf holds a password other accounts can read | Linux | MEDIUM |
+| `users.nslcd_ignorecase`: nslcd matches account names without regard to case | Linux | LOW |
+| `users.kerberos_configured`: Kerberos configuration or wiring is present | Linux | informational |
+| `users.krb5_weak_enctypes`: the Kerberos client uses a weak encryption type | Linux | CRITICAL |
+| `users.krb5_deprecated_enctypes`: the Kerberos client uses a deprecated encryption type | Linux | HIGH |
+| `users.sssd_configured`: SSSD configuration or wiring is present | Linux | informational |
+| `users.sssd_config_readable`: SSSD's configuration can be read by other accounts | Linux | MEDIUM |
+| `users.sssd_config_writable`: SSSD's configuration can be changed by other accounts | Linux | HIGH |
+| `users.sssd_ldap_id_unencrypted`: SSSD looks up identities over unencrypted LDAP | Linux | HIGH |
+| `users.sssd_ldap_cert_unchecked`: SSSD does not check its LDAP server's certificate | Linux | CRITICAL |
+| `users.sssd_credentials_cached`: SSSD caches password hashes on the host | Linux | MEDIUM |
+| `users.sssd_krb5_tgt_unvalidated`: SSSD does not validate the Kerberos ticket it authenticates with | Linux | CRITICAL |
+| `users.su_group_member`: a regular account is in the group su admits to root | FreeBSD | HIGH |
+| `users.su_unrestricted`: su admits any account that presents root's password | FreeBSD | HIGH |
+| `users.system_account_login_shell`: a system account has a shell other than nologin | FreeBSD | MEDIUM |
+| `users.nologin_account_password_set`: an account with the nologin shell has a usable password | FreeBSD | MEDIUM |
+| `users.no_password_required`: an active account may have a blank password | Windows | HIGH |
+| `users.password_min_length_zero`: the password policy sets no minimum length | Windows | MEDIUM |
+| `users.lockout_threshold_disabled`: account lockout is disabled | Windows | MEDIUM |
+| `users.administrator_account_active`: an account has local Administrator privileges | Windows | HIGH |
+| `users.uac_disabled`: User Account Control is disabled | Windows | HIGH |
+| `users.microsoft_account_no_local_password`: a Microsoft-linked account has no local password hash | Windows | not applicable |
+
+### Permissions
+
+| Rule | Platform | Rating |
+|---|---|---|
+| `permissions.critical_path_not_root_owned`: a critical system path is not owned by root | Linux, FreeBSD | HIGH |
+| `permissions.path_exceeds_expected_mode`: a file or directory's mode exceeds the one expected | Linux, FreeBSD | MEDIUM |
+| `permissions.world_writable_file`: a world-writable file is on the scanned filesystem | Linux, FreeBSD | HIGH |
+| `permissions.suid_sgid_binary`: a SUID or SGID binary was found | Linux, FreeBSD | HIGH |
+| `permissions.unowned_file`: a file has no valid owner or group | Linux, FreeBSD | MEDIUM |
+| `permissions.everyone_full_control`: the Everyone group has full control of a system path | Windows | CRITICAL |
+| `permissions.users_full_control`: the Users group has full control of a system path | Windows | HIGH |
+| `permissions.broad_group_write_access`: a broad group can change a path | Windows | MEDIUM |
+| `permissions.unresolved_sid_grant`: access is granted to an account that no longer exists | Windows | MEDIUM |
+| `permissions.admin_share_present`: the default administrative shares are present | Windows | MEDIUM |
+
+## Known limitations
+
+The README's [Current Status](../README.md#current-status) states where owatch has
+been run, what it matches, and what it does not judge.
+
+## Getting help
+
+Open a [GitHub issue](https://github.com/papa0four/orkowatch/issues) for a bug or a
+question.

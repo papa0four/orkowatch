@@ -1,0 +1,52 @@
+# What a release of owatch holds: one binary for each platform listed here, as
+# owatch_<os>_<arch>, and checksums.txt, which states the SHA-256 of each. The
+# install and update scripts download them by these names. The list is the one
+# place a released platform is named, and each is among SUPPORTED_TARGETS in
+# the Makefile, whose gates and tests cover it.
+#
+# The release workflow runs this for a tag. make build-all runs it with no tag
+# and publishes nothing.
+version: 2
+
+project_name: owatch
+
+builds:
+  - main: ./cmd/owatch
+    binary: owatch
+    env:
+      - CGO_ENABLED=0
+    # The same commit gives the same bytes wherever it is built: no path of the
+    # machine is kept, and every time is the commit's.
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w -X github.com/papa0four/orkowatch/cmd/commands.Version=v{{ .Version }}
+    targets:
+      - linux_amd64
+      - linux_arm64
+      - windows_amd64
+      - darwin_amd64
+      - darwin_arm64
+      - freebsd_amd64
+
+archives:
+  - formats: [binary]
+    name_template: "{{ .Binary }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "0.0.0-snapshot-{{ .ShortCommit }}"
+
+changelog:
+  disable: true
+
+# A release is left as a draft, which only its maintainers see, so what it
+# holds is checked before anyone can download it.
+release:
+  draft: true
+  replace_existing_draft: true
+  prerelease: auto

@@ -1,0 +1,71 @@
+# .golangci.yml
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+
+  enable:
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - errcheck
+    - misspell
+    - revive
+    - whitespace
+    - gocognit
+    - nestif
+    - dupl
+    - depguard
+
+  settings:
+    depguard:
+      rules:
+        host-programs:
+          files:
+            - $all
+            - "!$test"
+            - "!**/internal/hostcmd/*.go"
+          deny:
+            - pkg: os/exec
+              desc: "run a host's program through internal/hostcmd, by its fixed path with no environment"
+
+    dupl:
+      threshold: 80
+      
+    errcheck:
+      check-blank: true
+
+    gocognit:
+      min-complexity: 20
+
+    nestif:
+      min-complexity: 5
+
+    revive:
+      rules:
+        - name: exported
+          severity: warning
+          disabled: false
+
+        - name: var-naming
+          severity: warning
+          disabled: false
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/papa0four/orkowatch
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  

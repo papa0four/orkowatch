@@ -1,0 +1,419 @@
+# Arch family finding definitions for the orkowatch registry.
+# Covers Arch Linux, Manjaro, EndeavourOS, Garuda, Artix, and derivatives
+# identified via ID_LIKE=arch in /etc/os-release.
+# Each cvss_vector is the CVSS v4.0 baseline of the condition, scored by FIRST's algorithm,
+# and each cvss_score is the one its vector computes. Severity tiers follow the score
+# ranges of the specification's Table 22. The registry refuses to load a definition where
+# the severity, the score and the vector disagree:
+#   CRITICAL 9.0-10.0 | HIGH 7.0-8.9 | MEDIUM 4.0-6.9 | LOW 0.1-3.9
+# A NIST reference names only the control: its title and release come from the
+# bundled catalog (nist.yaml), which load checks it against. Any other reference
+# states its source, the edition checked and the date it was verified (see
+# registry.ReferenceSpec); one with no verified date has not been checked and is
+# withheld from every report. The weakness a definition maps to is its cwe field,
+# and its reference is built from that.
+# Note: Arch Linux has no official CIS benchmark. Entries reference
+# the Arch Security wiki and CIS Distribution Independent where applicable.
+
+# -------------------------
+# Firewall checker findings
+# -------------------------
+
+# No checker emits this definition yet. It is kept for the Linux check that
+# will detect the condition.
+firewall.no_firewall_installed:
+  title: "No firewall manager is installed or active"
+  severity: "CRITICAL"
+  cvss_score: 9.3
+  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The control is absent, so there is nothing of it for a vulnerability to be in."
+  records: {}
+  cwe: "CWE-923"
+  attack_techniques:
+    - id: "T1686"
+      basis:
+        - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+  description: >
+    Arch Linux does not install a firewall manager by default. Neither
+    iptables, nftables, ufw, nor firewalld was detected as active on
+    this system. The host has no host-based packet filtering in place.
+    Unlike Debian or RHEL family systems, Arch ships with no default
+    firewall configuration and requires explicit installation and
+    configuration by the administrator.
+  impact: >
+    All services bound to any network interface are directly reachable
+    without restriction. Any service started on the host — including
+    development servers, databases, or remote desktop tools — is
+    immediately network-accessible without explicit firewall rules.
+  resolution: >
+    Install and configure nftables, which is the modern kernel-level
+    replacement for iptables and the recommended choice on Arch:
+    pacman -S nftables && systemctl enable --now nftables. Create a
+    base ruleset in /etc/nftables.conf with a default drop policy and
+    explicit allow rules for required services.
+  references:
+    - source: URL
+      title: "ArchWiki: Security, Firewalls"
+      url: "https://wiki.archlinux.org/title/Security#Firewalls"
+      version: "page revision 888759"
+      verified: "2026-11-15"
+    - source: CIS
+      benchmark: "CIS Distribution Independent Linux Benchmark"
+      version: "v2.0.0"
+      id: "3.5"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
+    - source: NIST
+      id: "SC-7"
+    - source: NIST
+      id: "CM-6"
+
+# No checker emits this definition yet. nftables is not queried separately
+# today, on the reasoning that iptables on a modern host is the nf_tables
+# backend; the definition is implemented or removed once that is verified.
+firewall.nftables_no_rules:
+  title: "nftables is active but has no rules configured"
+  severity: "HIGH"
+  cvss_score: 8.8
+  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
+  records: {}
+  cwe: "CWE-923"
+  attack_techniques:
+    - id: "T1686"
+      basis:
+        - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+  description: >
+    nftables is the active firewall manager but no rules are loaded.
+    An nftables instance with no ruleset provides no packet filtering —
+    all traffic is permitted by default. This is equivalent to having
+    no firewall active despite the service running.
+  impact: >
+    All listening services remain fully accessible on all interfaces.
+    The presence of a running nftables service may create a false
+    sense of security. Traffic filtering requires an explicit ruleset
+    to be loaded — an empty ruleset enforces nothing.
+  resolution: >
+    Create a base ruleset in /etc/nftables.conf with a default drop
+    policy on the input chain and explicit allow rules for required
+    services. Load the ruleset: nft -f /etc/nftables.conf. Enable
+    the service to persist across reboots: systemctl enable nftables.
+  references:
+    - source: URL
+      title: "ArchWiki: nftables"
+      url: "https://wiki.archlinux.org/title/nftables"
+      version: "page revision 884428"
+      verified: "2026-11-15"
+    - source: NIST
+      id: "SC-7"
+    - source: NIST
+      id: "CM-6"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
+
+firewall.iptables_default_accept:
+  title: "iptables default policy is ACCEPT on INPUT chain"
+  severity: "HIGH"
+  cvss_score: 8.8
+  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [netfilter]
+  records:
+    firewall-manager: [state]
+    listening: [listening, addresses]
+  environment:
+    - metric: MAV
+      kind: listening
+      fact: listening
+      cases:
+        - value: loopback-only
+          set: L
+          guide: mav-exposed-on-localhost-only
+          because: "no socket on the host listens beyond loopback addresses, so without a firewall the host is still reached only from itself"
+  cwe: "CWE-1188"
+  attack_techniques:
+    - id: "T1686"
+      basis:
+        - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+  description: >
+    The iptables INPUT chain has a default policy of ACCEPT, meaning
+    any traffic not matched by an explicit rule is permitted through.
+    A secure firewall posture requires a default DROP or REJECT policy
+    with explicit allow rules for required traffic only.
+  impact: >
+    Any service listening on any interface is reachable unless explicitly
+    blocked by a rule. New services started on the host are automatically
+    network-accessible without any firewall change required. This inverts
+    the intended security model of deny-by-default.
+  resolution: >
+    Set a default DROP policy on the INPUT chain: iptables -P INPUT DROP.
+    Add explicit ACCEPT rules for required traffic before applying the
+    default drop to avoid lockout. Persist rules across reboots via
+    iptables-save > /etc/iptables/iptables.rules and enable the
+    iptables systemd service.
+  references:
+    - source: URL
+      title: "ArchWiki: iptables"
+      url: "https://wiki.archlinux.org/title/iptables"
+      version: "page revision 883016"
+      verified: "2026-11-15"
+    - source: CIS
+      benchmark: "CIS Distribution Independent Linux Benchmark"
+      version: "v2.0.0"
+      id: "3.5.3"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
+    - source: NIST
+      id: "SC-7"
+    - source: NIST
+      id: "CM-6"
+
+# -------------------------
+# User checker findings
+# -------------------------
+
+users.sudo_nopasswd:
+  title: "Sudoers entry permits privilege escalation without password"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    account: [uid, shell, grant]
+  cwe: "CWE-306"
+  attack_techniques:
+    - id: "T1548.003"
+      basis:
+        - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    sudo, asked as root, lists for an account an entry that asks for no
+    password, by the NOPASSWD tag or with authenticate turned off, so the
+    account runs the entry's commands with elevated privileges on no
+    credential. The entries are recorded. On Arch-family systems this is commonly added during
+    initial setup for convenience and frequently left in place.
+  impact: >
+    Any attacker or process that gains access to the affected user account
+    can immediately escalate to root without any additional credential.
+    This is particularly significant on Arch systems where the primary
+    user account is commonly the sole administrator and frequently
+    targeted for NOPASSWD configuration during installation.
+  resolution: >
+    Remove NOPASSWD tags from sudoers rules: visudo. If passwordless
+    sudo is required for specific automation tasks, scope it to the
+    minimum required commands rather than ALL. Require password
+    confirmation for interactive administrative work.
+  references:
+    - source: URL
+      title: "ArchWiki: Security, Use sudo instead of su"
+      url: "https://wiki.archlinux.org/title/Security#Use_sudo_instead_of_su"
+      version: "page revision 888759"
+      verified: "2026-11-15"
+    - source: CIS
+      benchmark: "CIS Distribution Independent Linux Benchmark"
+      version: "v2.0.0"
+      id: "5.3.7"
+    - source: NIST
+      id: "AC-6"
+    - source: URL
+      title: "ArchWiki: Sudo, Example entries"
+      url: "https://wiki.archlinux.org/title/Sudo#Example_entries"
+      version: "page revision 876067"
+      verified: "2026-11-15"
+
+# No checker emits this definition yet. It is kept for the Linux check that
+# will detect the condition.
+users.aur_helper_installed:
+  title: "AUR helper is installed"
+  severity: "MEDIUM"
+  cvss_score: 4.8
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records: {}
+  cwe: "CWE-829"
+  attack_techniques:
+    - id: "T1195.001"
+      basis:
+        - "NIST CM-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CWE-829 relates to CAPEC-538, which CAPEC 3.9 maps to this technique"
+  description: >
+    An AUR (Arch User Repository) helper such as yay, paru, or trizen
+    is installed. AUR packages are community-maintained PKGBUILDs that
+    are not reviewed or signed by Arch Linux maintainers. AUR helpers
+    automate the download and build of these packages, which execute
+    arbitrary build scripts with user privileges.
+  impact: >
+    AUR packages execute PKGBUILD scripts during installation that can
+    contain arbitrary commands. Malicious or compromised AUR packages
+    have historically been used to deliver malware. The risk is
+    proportional to the number of AUR packages installed and the
+    diligence with which PKGBUILDs are reviewed before installation.
+  resolution: >
+    Review all installed AUR packages and their PKGBUILDs. Remove AUR
+    packages that are available in the official repositories. Always
+    read PKGBUILDs before installing AUR packages. Consider using
+    an isolated build environment for AUR package compilation.
+  references:
+    - source: URL
+      title: "ArchWiki: Arch User Repository, Verify the PKGBUILD"
+      url: "https://wiki.archlinux.org/title/Arch_User_Repository#Verify_the_PKGBUILD"
+      version: "page revision 889993"
+      verified: "2026-11-15"
+    - source: NIST
+      id: "CM-7"
+
+# -------------------------
+# Permissions checker findings
+# -------------------------
+
+# No checker emits this definition yet. It is kept for the Linux check that
+# will detect the condition.
+permissions.shadow_world_readable:
+  title: "/etc/shadow is readable by non-root users"
+  severity: "HIGH"
+  cvss_score: 8.4
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
+  records: {}
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1003.008"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    /etc/shadow has permissions that allow non-root users to read its
+    contents. On Arch Linux the expected permission is 640 with ownership
+    root:shadow. Any deviation allows password hash extraction by
+    unprivileged users or processes.
+  impact: >
+    Any local user or process that can read /etc/shadow gains access to
+    all local password hashes for offline cracking. On Arch systems
+    where the primary user account is commonly the only human account,
+    cracking this hash yields full system access via sudo.
+  resolution: >
+    Restore correct permissions: chmod 640 /etc/shadow && chown
+    root:shadow /etc/shadow. Verify: ls -la /etc/shadow. Rotate
+    passwords for all accounts as a precaution if the file was
+    readable for an unknown period.
+  references:
+    - source: URL
+      title: "ArchWiki: Security"
+      url: "https://wiki.archlinux.org/title/Security"
+      version: "page revision 888759"
+      verified: "2026-11-15"
+    - source: CIS
+      benchmark: "CIS Distribution Independent Linux Benchmark"
+      version: "v2.0.0"
+      id: "6.1.3"
+    - source: NIST
+      id: "AC-3"
+
+# No checker emits this definition yet. It is kept for the Linux check that
+# will detect the condition.
+permissions.pacman_cache_world_writable:
+  title: "pacman cache directory is world-writable"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
+  records: {}
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1554"
+      basis:
+        - "CWE-732 relates to CAPEC-642, which CAPEC 3.9 maps to this technique"
+  description: >
+    The pacman package cache directory (/var/cache/pacman/pkg) is
+    world-writable. Package files in this directory are used by pacman
+    during installation and upgrades. A world-writable cache allows
+    any local user to replace cached package files with malicious
+    versions that will be installed on the next pacman operation.
+  impact: >
+    A local attacker can replace a cached package tarball with a
+    backdoored version. The next time pacman installs or upgrades
+    that package, the malicious version is installed with root
+    privileges. This enables persistent privilege escalation and
+    backdoor installation without exploiting any software vulnerability.
+  resolution: >
+    Restore correct permissions: chmod 755 /var/cache/pacman/pkg &&
+    chown root:root /var/cache/pacman/pkg. Verify no unexpected files
+    are present in the cache. Clear and repopulate the cache if
+    tampering is suspected: pacman -Scc.
+  references:
+    - source: URL
+      title: "ArchWiki: pacman"
+      url: "https://wiki.archlinux.org/title/pacman"
+      version: "page revision 888786"
+      verified: "2026-11-15"
+    - source: NIST
+      id: "AC-3"
+
+# No checker emits this definition yet. It is kept for the Linux check that
+# will detect the condition.
+permissions.ssh_dir_permissions:
+  title: "SSH directory or authorized_keys has incorrect permissions"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
+  records: {}
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1098.004"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1552.004"
+      basis:
+        - "NIST AC-3 maps to its parent technique T1552 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    A user's ~/.ssh directory or ~/.ssh/authorized_keys file has
+    permissions that exceed the expected mode. On Arch Linux, OpenSSH
+    enforces StrictModes by default and will refuse to use keys from
+    directories or files with overly permissive modes. Misconfigured
+    permissions also enable unauthorized key injection by other local
+    users.
+  impact: >
+    World or group writable ~/.ssh directories allow other local users
+    to inject authorized keys, granting themselves SSH access as the
+    target user. On Arch systems where the primary user commonly has
+    full sudo access, this enables complete system compromise via
+    key injection alone.
+  resolution: >
+    Set correct permissions: chmod 700 ~/.ssh && chmod 600
+    ~/.ssh/authorized_keys. Verify ownership: chown -R <user>:<user>
+    ~/.ssh. Audit authorized_keys for unexpected entries. Verify
+    StrictModes yes is set or absent (default) in sshd_config.
+  references:
+    - source: URL
+      title: "ArchWiki: Security"
+      url: "https://wiki.archlinux.org/title/Security"
+      version: "page revision 888759"
+      verified: "2026-11-15"
+    - source: CIS
+      benchmark: "CIS Distribution Independent Linux Benchmark"
+      version: "v2.0.0"
+      id: "5.2.19"
+    - source: NIST
+      id: "AC-3"
+    - source: NIST
+      id: "IA-5"
+
+
