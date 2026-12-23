@@ -249,7 +249,8 @@ tried again by `again`, each wait a random time up to a bound that starts at
 `firstRetryWait` and grows by `retryGrowth` to `maxRetryWait`, or the wait a 503 or 429
 states in `Retry-After`. A 404 or 410, any other answer below 500 but 429 and 408, a
 refused redirect, an unusable proxy, a certificate that does not verify, the time limit,
-and the caller's own ending do not clear. Every other failure may: a 5xx, 429, or 408
+the caller's own ending, and a write to the sink that fails, as on a full disk, do not
+clear. Every other failure may: a 5xx, 429, or 408
 answer, a stall, a connection that could not be made or that dropped. The tries also end
 when a server states a wait longer than `maxRetryWait`, or when another wait would pass
 the time the caller allowed. A connection that could not be made at all, to the server

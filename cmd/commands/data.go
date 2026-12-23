@@ -157,14 +157,8 @@ security updates alone; and status shows which release that is. A Fedora
 release Fedora has archived is fetched from its archive, and status and every
 report that reads it say so; when its updates ended is stated with the support
 of the release, by owatch osinfo, owatch all, and owatch audit.`,
-		Args: cliargs.None,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := cmd.Help(); err != nil {
-				return fmt.Errorf("displaying help: %w", err)
-			}
-			return errors.New("owatch data requires a subcommand (import, refresh, remove, status)")
-		},
 	}
+	cliargs.Parent(cmd, "owatch data refresh")
 	cmd.AddCommand(d.importCmd(), d.refreshCmd(), d.removeCmd(), d.statusCmd())
 	return cmd
 }
@@ -241,7 +235,7 @@ func (d *dataCmd) status(ctx context.Context, data *held.Run) (dataset.View, err
 func (d *dataCmd) importCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "import <directory>",
-		Args:  cobra.ExactArgs(1),
+		Args:  cliargs.One("a directory"),
 		Short: "Install datasets from a directory, with no network",
 		Long: `Install the datasets in a directory written in the store's own layout, as one
 fetched on another host is. Each dataset is checked before anything is written:
@@ -300,7 +294,7 @@ func (d *dataCmd) removeCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "remove <dataset>",
-		Args:  cobra.ExactArgs(1),
+		Args:  cliargs.One("the name of a dataset"),
 		Short: "Delete a dataset from the store",
 		Long: `Delete the dataset named from the store, with the record of any failed import
 of it, and nothing else. This is the only way a dataset leaves the store: none is

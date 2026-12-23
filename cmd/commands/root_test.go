@@ -75,3 +75,76 @@ func TestCommandsFailWhenTheirOutputIsLost(t *testing.T) {
 		}
 	}
 }
+
+// answered is what owatch prints for args, and the error it ends with.
+func answered(args ...string) (string, error) {
+	var out strings.Builder
+	root := newRootCmd()
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(args)
+	err := root.Execute()
+	return out.String(), err
+}
+
+// A command line owatch cannot run is answered with what is wrong, the
+// commands near a mistyped one, and the help to run.
+func TestARefusedCommandLineSaysWhatToRun(t *testing.T) {
+	for line, want := range map[string]string{
+		"adit":          "unknown command \"adit\" for \"owatch\"\nDid you mean: audit?\nFor help, run: owatch --help\n",
+		"nonsense":      "unknown command \"nonsense\" for \"owatch\"\nFor help, run: owatch --help\n",
+		"--json":        "unknown flag: --json\nFor help, run: owatch --help\n",
+		"all --json":    "unknown flag: --json\nFor help, run: owatch all --help\n",
+		"data refrsh":   "unknown command \"refrsh\" for \"owatch data\"\nDid you mean: refresh?\nFor help, run: owatch data --help\n",
+		"data import":   "owatch data import needs a directory\nFor help, run: owatch data import --help\n",
+		"data remove":   "owatch data remove needs the name of a dataset\nFor help, run: owatch data remove --help\n",
+		"version stray": "unexpected argument \"stray\" to owatch version\nFor help, run: owatch version --help\n",
+	} {
+		_, err := answered(strings.Fields(line)...)
+		if err == nil {
+			t.Errorf("owatch %s is run", line)
+			continue
+		}
+		var said strings.Builder
+		if reportError(&said, err); said.String() != want {
+			t.Errorf("owatch %s says %q, want %q", line, said.String(), want)
+		}
+	}
+}
+
+// A command that only holds others prints its help, and last the command to
+// start with, and does not fail.
+func TestACommandOfCommandsSaysWhereToStart(t *testing.T) {
+	for args, start := range map[string]string{"": "owatch all", "data": "owatch data refresh"} {
+		said, err := answered(strings.Fields(args)...)
+		if err != nil || !strings.Contains(said, "Available Commands:") || !strings.HasSuffix(said, "\nStart with: "+start+"\n") {
+			t.Errorf("owatch %s ends with %v and says %q", args, err, said)
+		}
+	}
+}
+
+// The help of every command states its usage, examples, and flags before its
+// details, and holds the whole of each.
+func TestHelpGivesUsageBeforeDetails(t *testing.T) {
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+		said, err := answered(append(strings.Fields(c.CommandPath())[1:], "--help")...)
+		if err != nil {
+			t.Errorf("%s --help: %v", c.CommandPath(), err)
+			return
+		}
+		at := 0
+		for _, part := range []string{c.Short, "Usage:", c.Example, "Flags:", strings.TrimSpace(c.Long)} {
+			i := strings.Index(said[at:], part)
+			if i < 0 {
+				t.Errorf("%s --help lacks this, or has it too soon: %.80q", c.CommandPath(), part)
+				return
+			}
+			at += i + len(part)
+		}
+	}
+	walk(newRootCmd())
+}

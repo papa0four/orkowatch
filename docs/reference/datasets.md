@@ -404,7 +404,7 @@ question, and with no one at the terminal such a dataset is fetched only with `-
 What is fetched is checked as any
 dataset is before it replaces the copy held, a download that fails because a
 server is briefly unable to answer, or that stalls, is tried up to seven times, its waits growing to 32 seconds, one that reaches no
-server three times, and one that fails for another reason once, and a dataset that
+server three times, and one that fails for another reason, as on a full disk, once, and a dataset that
 could not be refreshed keeps the copy held. A refresh that can make
 no connection at all, as on a host with no network, stops there, fetches nothing
 after it, and names the way to bring datasets to such a host: `--to` and `--for`

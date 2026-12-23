@@ -175,8 +175,9 @@ timed out. Every command exits 1 when its report or other output cannot be writt
 as on a full disk, and says why; only `--help` does not. Other commands also exit 1
 for a refused flag or argument, a failed module or audit, an interruption or timeout,
 a dataset `owatch data refresh` did not refresh or `owatch data import` refused or
-failed to install, `owatch data remove` with no terminal and no `--yes`, `owatch
-browse` with no terminal, and `owatch` or `owatch data` with no command.
+failed to install, `owatch data remove` with no terminal and no `--yes`, and `owatch
+browse` with no terminal. `owatch` and `owatch data` with no command print their help
+and exit 0.
 
 ## What each audit check evaluates
 

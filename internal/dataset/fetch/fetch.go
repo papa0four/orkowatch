@@ -1135,8 +1135,11 @@ func (c *Client) fetchOne(ctx context.Context, src Source, address string, left 
 			left.left.Add(drawn.n)
 		}
 	}()
-	_, err = io.Copy(io.MultiWriter(w, hash), drawn)
+	landed := &landing{w: w}
+	_, err = io.Copy(io.MultiWriter(landed, hash), drawn)
 	switch {
+	case landed.err != nil:
+		return lasting("keep what %s sent: %w", address, landed.err)
 	case err != nil:
 		return failure(ctx, fmt.Errorf("read %s: %w", address, err))
 	case drawn.over:
@@ -1146,6 +1149,20 @@ func (c *Client) fetchOne(ctx context.Context, src Source, address string, left 
 		return lasting("%s is not the file its index names: its SHA-256 is %s, where the index states %s", address, sum, src.SHA256)
 	}
 	return nil
+}
+
+// landing writes a download to w and holds how a write failed. That is the
+// host's failure and not the server's, as a full disk is, so asking the server
+// again cannot clear it.
+type landing struct {
+	w   io.Writer
+	err error
+}
+
+func (l *landing) Write(p []byte) (int, error) {
+	n, err := l.w.Write(p)
+	l.err = err
+	return n, err
 }
 
 // watched reads r and restarts timer, which ends a stalled download, each
