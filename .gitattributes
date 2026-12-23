@@ -2,6 +2,9 @@
 # reports the same thing on Windows as it does on Linux.
 *.go text eol=lf
 
+# sh runs no script whose lines end in CRLF.
+*.sh text eol=lf
+
 # The embedded notices reproduce MITRE's license text, so it is the same bytes
 # on every platform the binary is built on.
 internal/notices/*.md text eol=lf

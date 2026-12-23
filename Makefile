@@ -1,8 +1,7 @@
 # =============================================================================
 # orkowatch Makefile
 # Dev build/install helpers.
-#    - End-user install scripts live under scripts/linux/, scripts/macos/ and
-#      scripts/windows/.
+#    - The scripts that install a release for its users live under scripts/.
 # Intended for use on Linux, macOS, and WSL.
 #
 # install/uninstall are Unix-oriented and target /usr/local/bin.
@@ -48,9 +47,8 @@ MAIN_PKG    := ./cmd/owatch/main.go
 INSTALL_DIR := /usr/local/bin
 SBOM_FILE   := sbom.json
 
-# Directories holding end-user shell scripts, linted together so a script is
-# never covered on one platform and skipped on another.
-SHELL_SCRIPT_DIRS := scripts/linux scripts/macos
+# The end-user script of Linux, macOS, and FreeBSD, and its test.
+SHELL_SCRIPTS := scripts/owatch.sh scripts/owatch_test.sh
 
 # Current Go target
 GOOS    := $(shell go env GOOS)
@@ -262,11 +260,11 @@ syft-grype:
 ## shell-lint: lint and format-check the end-user shell scripts
 shell-lint:
 	@echo "[*] Checking shell script formatting with shfmt..."
-	@shfmt -ln bash -d $(SHELL_SCRIPT_DIRS)
+	@shfmt -ln posix -d $(SHELL_SCRIPTS)
 	@echo "[*] Running shellcheck..."
-	@shellcheck --severity=warning --shell=bash $(foreach d,$(SHELL_SCRIPT_DIRS),$(d)/*.sh)
+	@shellcheck --severity=warning --shell=sh $(SHELL_SCRIPTS)
 	@echo "[*] Running shellharden..."
-	@shellharden --check $(foreach d,$(SHELL_SCRIPT_DIRS),$(d)/*.sh)
+	@shellharden --check $(SHELL_SCRIPTS)
 	@echo "[+] Shell lint passed."
 
 ## ps-lint: lint PowerShell scripts in scripts/windows/ (Windows/pwsh only)
