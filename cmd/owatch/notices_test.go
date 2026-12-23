@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/papa0four/orkowatch/internal/notices"
 )
 
@@ -48,6 +50,36 @@ func TestNoticesStateWhatIsLinked(t *testing.T) {
 				t.Errorf("the notices do not reproduce %s, the terms of %s", file, module)
 			}
 		}
+	}
+}
+
+// Every platform a release holds is a supported one, so the gates and the
+// tests that go through the supported ones cover all that is released.
+func TestEveryReleasedPlatformIsSupported(t *testing.T) {
+	text, err := os.ReadFile(filepath.Join(moduleRoot, ".goreleaser.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var release struct {
+		Builds []struct {
+			Targets []string `yaml:"targets"`
+		} `yaml:"builds"`
+	}
+	if err := yaml.Unmarshal(text, &release); err != nil {
+		t.Fatal(err)
+	}
+	supported := supportedTargets(t)
+	released := 0
+	for _, build := range release.Builds {
+		for _, target := range build.Targets {
+			released++
+			if !slices.Contains(supported, strings.Replace(target, "_", "/", 1)) {
+				t.Errorf("%s is released and not among the supported platforms", target)
+			}
+		}
+	}
+	if released == 0 {
+		t.Error("the release configuration lists no platform")
 	}
 }
 

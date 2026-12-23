@@ -22,12 +22,22 @@ on:
       - 'docs/**'
       - '[0-9]**'
 
+  # The release workflow runs every job on the commit it releases, which
+  # differs from dev by nothing and so would select none.
+  workflow_call:
+    inputs:
+      all:
+        description: Run every job, whatever changed
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Each push to dev is compared with the one before it, so none is canceled.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}
 
 jobs:
   changes:
@@ -65,7 +75,9 @@ jobs:
             BASE_SHA="${{ github.event.before }}"
             HEAD_SHA="${{ github.sha }}"
 
-            if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            # A branch is compared with where it left dev and not with its last
+            # push, whose run this one may have canceled before it finished.
+            if [[ "$BRANCH" != dev || -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
               if git rev-parse --verify origin/dev >/dev/null 2>&1; then
                 BASE_SHA="$(git merge-base "$HEAD_SHA" origin/dev)"
               else
@@ -85,11 +97,12 @@ jobs:
           docs_only=true
 
           # The Go tests read files that are not Go: what the packages embed,
-          # their test data, and the Makefile's platforms. Everything under
+          # their test data, and the platforms the Makefile and the release
+          # configuration list. Everything under
           # cmd and internal counts as Go, so none is left out by its type.
           for file in "${CHANGED_FILES[@]}"; do
             case "$file" in
-              cmd/*|internal/*|*.go|go.mod|go.sum)
+              cmd/*|internal/*|*.go|go.mod|go.sum|.goreleaser.yaml)
                 go_changed=true
                 docs_only=false
                 ;;
@@ -121,6 +134,15 @@ jobs:
                 ;;
             esac
           done
+
+          if [[ "${{ inputs.all }}" == true ]]; then
+            go_changed=true
+            makefile_changed=true
+            shell_changed=true
+            powershell_changed=true
+            workflow_changed=true
+            docs_only=false
+          fi
 
           if [[ "$go_changed" == true ]]; then
             go_lint_changed=true
@@ -222,10 +244,17 @@ jobs:
         run: golangci-lint run --timeout=5m
 
   go-test:
-    name: Go Tests
-    runs-on: ubuntu-latest
+    name: Go Tests (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     needs: changes
     if: needs.changes.outputs.go == 'true'
+
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
 
     steps:
       - name: Checkout code
@@ -292,6 +321,8 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
+          - goos: linux
+            goarch: arm64
           - goos: darwin
             goarch: amd64
           - goos: darwin

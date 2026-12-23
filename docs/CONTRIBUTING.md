@@ -172,10 +172,13 @@ Secrets are always scanned for. The rest is chosen by what changed:
 
 | Changed | Runs |
 |---|---|
-| A Go file, `go.mod`, `go.sum`, the Makefile, or anything under `cmd/` or `internal/` | Formatting, vet, lint, tests with the race detector, `govulncheck`, `gosec`, a build for each of seven platforms, and the SBOM's scan |
+| A Go file, `go.mod`, `go.sum`, the Makefile, `.goreleaser.yaml`, or anything under `cmd/` or `internal/` | Formatting, vet, lint, tests with the race detector on 64-bit Intel and ARM, `govulncheck`, `gosec`, a build for each of eight platforms, and the SBOM's scan |
 | `.golangci.yml` | Lint |
 | The Makefile | Its own checks |
 | A shell or PowerShell script | That language's formatting and lint |
+
+A change to how a release is built runs every job above and builds the release without
+publishing it, as `make build-all` does.
 
 CI lints on Linux alone and builds fewer platforms than `make check`, so a passing CI
 run does not stand in for it.

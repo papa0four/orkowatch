@@ -57,7 +57,7 @@ exits 1. An error may quote a file, a server, or the host, so `reportError` writ
 through `render.HostLines`.
 
 `Version` is `dev` unless the build sets it with `-ldflags`, as the Makefile's `build`
-and `build-all` do.
+and a release's `.goreleaser.yaml` do.
 
 Each command is built by a function that returns a new `*cobra.Command` over state of
 its own: `allCmd`, `browseCmd`, `dataCmd`, or variables of the function. Cobra binds the

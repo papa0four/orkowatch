@@ -20,6 +20,7 @@
 #   - checkmake        https://github.com/checkmake/checkmake
 #   - syft             https://github.com/anchore/syft
 #   - grype            https://github.com/anchore/grype
+#   - goreleaser       go install github.com/goreleaser/goreleaser/v2@latest
 #   - shfmt            https://github.com/mvdan/sh/releases
 #   - shellcheck       https://www.shellcheck.net/
 #   - shellharden      https://github.com/anordal/shellharden
@@ -73,17 +74,11 @@ SUDO := $(shell [ "$$(id -u)" -eq 0 ] && echo "" || echo "sudo")
 # Falls back to "dev" if git is unavailable
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 
-# Cross-platform release targets (mirrors CI cross-build matrix)
-RELEASE_TARGETS := \
-	linux/amd64 \
-	darwin/amd64 \
-	darwin/arm64 \
-	windows/amd64
-
 # Every intended supported platform. Compiled as a gate, not shipped: a target
-# here must build, but it ships only once its modules are implemented
+# here must build, and .goreleaser.yaml lists the ones a release holds
 SUPPORTED_TARGETS := \
 	linux/amd64 \
+	linux/arm64 \
 	linux/386 \
 	linux/arm \
 	darwin/amd64 \
@@ -126,22 +121,11 @@ build:
 		-o $(BINARY) $(MAIN_PKG)
 	@echo "[+] Binary written to $(BINARY)"
 
-## build-all: cross-compile for all release targets into bin/
+## build-all: build every binary of a release into dist/, publishing nothing
 build-all:
-	@echo "[*] Building all release targets..."
-	@mkdir -p $(BUILD_DIR)
-	@$(foreach target,$(RELEASE_TARGETS), \
-		$(eval GOOS_T   := $(word 1,$(subst /, ,$(target)))) \
-		$(eval GOARCH_T := $(word 2,$(subst /, ,$(target)))) \
-		$(eval EXT      := $(if $(filter windows,$(GOOS_T)),.exe,)) \
-		echo "[*] Building $(GOOS_T)/$(GOARCH_T)..."; \
-		CGO_ENABLED=0 GOOS=$(GOOS_T) GOARCH=$(GOARCH_T) go build \
-			-ldflags "-X github.com/papa0four/orkowatch/cmd/commands.Version=$(VERSION)" \
-			-o $(BUILD_DIR)/$(BINARY_NAME)_$(GOOS_T)_$(GOARCH_T)$(EXT) \
-			$(MAIN_PKG) || exit 1; \
-		echo "[+] Done: $(BINARY_NAME)_$(GOOS_T)_$(GOARCH_T)$(EXT)"; \
-	)
-	@echo "[+] All targets built."
+	@echo "[*] Building every release target..."
+	@goreleaser release --clean --snapshot
+	@echo "[+] All targets built into dist/."
 
 ## check-platforms: verify every supported platform compiles
 check-platforms:
@@ -318,7 +302,7 @@ docs:
 ## clean: remove all build artifacts
 clean:
 	@echo "[*] Cleaning build artifacts..."
-	rm -rf $(BUILD_DIR)
+	rm -rf $(BUILD_DIR) dist
 	rm -f $(SBOM_FILE)
 	@echo "[+] Clean complete."
 
