@@ -19,6 +19,7 @@ on:
       - 'chore/**'
       - 'test/**'
       - 'infrastructure/**'
+      - 'docs/**'
       - '[0-9]**'
 
 permissions:
@@ -83,9 +84,12 @@ jobs:
           workflow_changed=false
           docs_only=true
 
+          # The Go tests read files that are not Go: what the packages embed,
+          # their test data, and the Makefile's platforms. Everything under
+          # cmd and internal counts as Go, so none is left out by its type.
           for file in "${CHANGED_FILES[@]}"; do
             case "$file" in
-              *.go|go.mod|go.sum)
+              cmd/*|internal/*|*.go|go.mod|go.sum)
                 go_changed=true
                 docs_only=false
                 ;;
@@ -94,6 +98,7 @@ jobs:
                 docs_only=false
                 ;;
               Makefile|*/Makefile|*.mk)
+                go_changed=true
                 makefile_changed=true
                 docs_only=false
                 ;;
