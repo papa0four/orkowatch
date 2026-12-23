@@ -13,8 +13,9 @@ module: [Host identity, inventory, and sockets](host_identity_inventory_and_sock
 [Matching](matching.md). Which modules and checks a run selects, and how a report file
 is named and guarded, is in [Selection and report files](selection_and_report_files.md);
 what the browser draws, in [Rendering and the results
-browser](rendering_and_the_results_browser.md); and how a dataset is fetched, stored,
-and judged missing, in [Datasets and the store](datasets_and_the_store.md).
+browser](rendering_and_the_results_browser.md); how a dataset is fetched, stored, and
+judged missing, in [Datasets and the store](datasets_and_the_store.md); and what `owatch
+notices` prints, in [Notices](notices.md).
 
 ## The packages
 
@@ -22,6 +23,7 @@ and judged missing, in [Datasets and the store](datasets_and_the_store.md).
 |---|---|---|
 | `cmd/owatch` | `main.go` | The entry point, which calls `Execute` |
 | | `network_test.go` | The test that holds every network connection to one package |
+| | `notices_test.go` | The test that holds the notices to what is linked, which [Notices](notices.md) describes |
 | `cmd/commands` | `doc.go` | The package's comment |
 | | `root.go` | `newRootCmd`, where every command is attached, `Execute`, and `reportError` |
 | | `all.go` | `owatch all`: `allCmd`, `inventoryModules`, the run, `ScanResult`, the projection `allResult`, `allReport`, and the text |

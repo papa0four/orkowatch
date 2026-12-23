@@ -2032,7 +2032,7 @@ These name where they took a part from, with a license named and no text of it, 
 
 ## FIRST Exploit Prediction Scoring System (EPSS)
 
-What owatch reads: the daily EPSS scores file FIRST publishes at https://epss.empiricalsecurity.com/epss_scores-current.csv.gz, which `owatch data refresh` fetches into the dataset store. owatch does not carry the scores. FIRST publishes them free of charge and states no license; its EPSS FAQ, https://www.first.org/epss/faq, asks for attribution:
+What owatch reads: the daily EPSS scores file FIRST publishes at https://epss.empiricalsecurity.com/epss_scores-current.csv.gz, which `owatch data refresh` fetches into the dataset store. owatch does not carry the scores; its tests carry the first 1,000 of those published on 2026-11-23. FIRST publishes them free of charge and states no license; its EPSS FAQ, https://www.first.org/epss/faq, asks for attribution:
 
 ```text
 Yes. EPSS scores are published freely via CSV download and API with no registration required. Attribution is requested when EPSS data is used in publications or products.
@@ -2068,7 +2068,7 @@ Every report that reads the list states owatch's own attribution of it: "CVE Rec
 
 ## CISA Known Exploited Vulnerabilities Catalog
 
-What owatch reads: the catalog CISA publishes at https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json, which `owatch data refresh` fetches into the dataset store. owatch does not carry the catalog. CISA's license file for it, https://github.com/cisagov/kev-data/blob/develop/LICENSE, opens with the notice below, followed by the CC0 1.0 Universal legal code, which attaches no condition to use.
+What owatch reads: the catalog CISA publishes at https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json, which `owatch data refresh` fetches into the dataset store. owatch does not carry the catalog; its tests carry it as published on 2026-11-23. CISA's license file for it, https://github.com/cisagov/kev-data/blob/develop/LICENSE, opens with the notice below, followed by the CC0 1.0 Universal legal code, which attaches no condition to use.
 
 ```text
 The KEV database is distributed under the Creative Commons 0 1.0 License. You may use this data in any legal manner but note that information provided at any 3rd party links included in the KEV database are bound by the policies and licenses of those 3rd party websites. Use of the information does not authorize you to use the CISA Logo or DHS Seal, nor should such use be interpreted as an endorsement by CISA or DHS.
@@ -2224,7 +2224,7 @@ Every report that reads the statements states owatch's attribution of them: "Red
 
 ## OSV's data for Debian
 
-What owatch reads: OSV's records for Debian at https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip, which `owatch data refresh` fetches on a Debian host, or for one named with `--for`. OSV converts them from Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, and Debian's advisories, and owatch keeps the records of the host's release alone, as facts of each vulnerability.
+What owatch reads: OSV's records for Debian at https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip, which `owatch data refresh` fetches on a Debian host, or for one named with `--for`. OSV converts them from Debian's security tracker, https://security-tracker.debian.org/tracker/data/json, and Debian's advisories, and owatch keeps the records of the host's release alone, as facts of each vulnerability. owatch does not carry the records; its tests carry an excerpt of them.
 
 OSV's list of its data sources, https://google.github.io/osv.dev/data/, read on 2026-12-11, states the license of the advisories it converts: "Debian Security Advisories (CC-BY 4.0)". It names no license for the records it converts from Debian's security tracker, and the tracker's own page states none. The license is at https://creativecommons.org/licenses/by/4.0/. What owatch keeps of each record is the part stated above, not the record as OSV published it.
 
@@ -2249,7 +2249,7 @@ Every report that reads the records states owatch's own attribution of them: "Vu
 
 ## Freexian's Extended LTS security tracker
 
-What owatch reads: Freexian's security tracker of Debian Extended LTS, https://deb.freexian.com/extended-lts/tracker/data/json, which `owatch data refresh` fetches on a Debian 9, 10, or 11 host, or for one named with `--for`, and with it Debian's last source indexes of the release, <release> being its codename, as bullseye for Debian 11, in the parts main, contrib, and non-free: https://archive.debian.org/debian/dists/<release>/main/source/Sources.gz and the others beside it, and those of its security suite, https://archive.debian.org/debian-security/dists/<release>-security/main/source/Sources.gz for Debian 11 and https://archive.debian.org/debian-security/dists/<release>/updates/main/source/Sources.gz for Debian 9 and 10, and the others beside each. owatch keeps the issues of the host's release alone, as facts of each: its name, its package, its fixed version and whether Freexian's archive alone gives it, how the tracker marks it, and its description. The indexes tell which fixes Debian's own archive holds, and nothing else of them is kept. owatch does not carry the tracker's data or the indexes.
+What owatch reads: Freexian's security tracker of Debian Extended LTS, https://deb.freexian.com/extended-lts/tracker/data/json, which `owatch data refresh` fetches on a Debian 9, 10, or 11 host, or for one named with `--for`, and with it Debian's last source indexes of the release, <release> being its codename, as bullseye for Debian 11, in the parts main, contrib, and non-free: https://archive.debian.org/debian/dists/<release>/main/source/Sources.gz and the others beside it, and those of its security suite, https://archive.debian.org/debian-security/dists/<release>-security/main/source/Sources.gz for Debian 11 and https://archive.debian.org/debian-security/dists/<release>/updates/main/source/Sources.gz for Debian 9 and 10, and the others beside each. owatch keeps the issues of the host's release alone, as facts of each: its name, its package, its fixed version and whether Freexian's archive alone gives it, how the tracker marks it, and its description. The indexes tell which fixes Debian's own archive holds, and nothing else of them is kept. owatch does not carry the tracker's data or the indexes; its tests carry an excerpt of the tracker's data as published on 2026-12-04, and lines in the indexes' form.
 
 Freexian states no license with its tracker's data.
 
@@ -2257,7 +2257,7 @@ Every report that reads the data states owatch's own attribution of it: "Freexia
 
 ## SUSE's data for openSUSE
 
-What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on an openSUSE Leap or Tumbleweed host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version, as facts of each vulnerability, with the advisory's title and, on openSUSE Leap, for each CVE the advisory names, the items of its details that name that CVE.
+What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on an openSUSE Leap or Tumbleweed host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version, as facts of each vulnerability, with the advisory's title and, on openSUSE Leap, for each CVE the advisory names, the items of its details that name that CVE. owatch does not carry the records; its tests carry an excerpt of them.
 
 OSV's list of its data sources, https://google.github.io/osv.dev/data/, read on 2026-12-11, states the license of SUSE's records, linked to SUSE's directory of them: "SUSE / openSUSE (CC-BY 4.0)". None is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/. SUSE states the same license with the CSAF form of the same advisories, in each: "CSAF 2.0 data is provided by SUSE under the Creative Commons License 4.0 with Attribution (CC-BY-4.0)." The license is at https://creativecommons.org/licenses/by/4.0/. What owatch keeps of each record is the part stated above, not the record as SUSE published it.
 
@@ -2265,7 +2265,7 @@ Every report that reads the records states owatch's own attribution of them: "Vu
 
 ## SUSE's data for SUSE Linux Enterprise
 
-What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on a SUSE Linux Enterprise Server host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version and the product it is published for, as facts of each vulnerability, with the advisory's title and, for each CVE the advisory names, the items of its details that name that CVE.
+What owatch reads: SUSE's update advisories as OSV records, in SUSE's own archive of them at https://ftp.suse.com/pub/projects/security/osv.tar.bz2, which `owatch data refresh` fetches on a SUSE Linux Enterprise Server host, or for one named with `--for`. owatch keeps the records the archive's index lists for the host's release alone, each binary package with its fixed version and the product it is published for, as facts of each vulnerability, with the advisory's title and, for each CVE the advisory names, the items of its details that name that CVE. owatch does not carry the records; its tests carry an excerpt of them.
 
 OSV's list of its data sources, https://google.github.io/osv.dev/data/, read on 2026-12-11, states the license of SUSE's records, linked to SUSE's directory of them: "SUSE / openSUSE (CC-BY 4.0)". None is stated in the archive, in its records, or in the directory that serves it, https://ftp.suse.com/pub/projects/security/. SUSE states the same license with the CSAF form of the same advisories, in each: "CSAF 2.0 data is provided by SUSE under the Creative Commons License 4.0 with Attribution (CC-BY-4.0)." The license is at https://creativecommons.org/licenses/by/4.0/. What owatch keeps of each record is the part stated above, not the record as SUSE published it.
 
