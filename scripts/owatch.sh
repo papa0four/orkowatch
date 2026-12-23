@@ -156,13 +156,16 @@ newest() {
 latest_release() {
 	fetch "https://api.github.com/repos/$REPO/releases?per_page=100" "$TMP/releases" ||
 		die "GitHub's list of releases could not be read; check the connection and try again"
-	awk -F '"' '
-		/^ *"tag_name": "/ { tag = $4 }
-		/^ *"prerelease": / {
+	# GitHub sends the list with one field a line, or all of it on one, so each
+	# field is put on its own. A quote inside a text is escaped, so no
+	# release's description reads as a field.
+	tr ',' '\n' <"$TMP/releases" | tr '{' '\n' | awk -F '"' '
+		/^ *"tag_name": *"/ { tag = $4 }
+		/^ *"prerelease": */ {
 			if (tag ~ /^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/) print (/true/ ? "pre" : "stable"), tag
 			tag = ""
 		}
-	' "$TMP/releases" >"$TMP/tags"
+	' >"$TMP/tags"
 	if grep -q '^stable ' "$TMP/tags"; then
 		sed -n 's/^stable //p' "$TMP/tags" | newest
 	else
@@ -213,20 +216,21 @@ sudo_finds_owatch() {
 	sudo sh -c 'command -v owatch' >/dev/null 2>&1
 }
 
+# complete_for installs the completion of the shell $1 at $2, where the host has
+# that shell, and says what else it needs, $3.
 complete_for() {
 	has "$1" || return 0
 	if "$BIN" completion "$1" >"$TMP/completion" && put "$TMP/completion" "$2" 0644; then
-		say "Tab completion for $1: $2"
+		say "Tab completion for $1, in a new shell: $2$3"
 	else
 		say "Tab completion for $1 could not be installed" >&2
 	fi
 }
 
 install_completions() {
-	complete_for bash "$BASH_COMPLETION"
-	complete_for zsh "$ZSH_COMPLETION"
-	complete_for fish "$FISH_COMPLETION"
-	say "Completion starts in a new shell. bash needs the bash-completion package, and zsh needs compinit in ~/.zshrc."
+	complete_for bash "$BASH_COMPLETION" " (needs the bash-completion package)"
+	complete_for zsh "$ZSH_COMPLETION" " (needs compinit in ~/.zshrc)"
+	complete_for fish "$FISH_COMPLETION" ""
 }
 
 install_owatch() {

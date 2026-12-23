@@ -136,6 +136,19 @@ run update
 succeeds "update"
 installed "the newest stable release" "owatch version v0.1.0"
 
+# GitHub also sends the list on one line. A description is text, and names no
+# release.
+no_releases
+release v0.2.0 false
+printf '[{"tag_name":"v0.2.0","draft":false,"prerelease":false,"body":"a,\\"tag_name\\":\\"v9.0.0\\",\\"prerelease\\":false"}]' >"$RELEASES/list"
+run update
+succeeds "a list on one line"
+installed "a list on one line" "owatch version v0.2.0"
+run uninstall
+no_releases
+release v0.1.0 false
+run install
+
 no_releases
 release v0.0.9 false
 run update
