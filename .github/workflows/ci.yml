@@ -484,7 +484,7 @@ jobs:
           set -euo pipefail
           mapfile -t files < <(git ls-files '*.sh')
           if ((${#files[@]})); then
-            shfmt -ln bash -d "${files[@]}"
+            shfmt -ln posix -d "${files[@]}"
           fi
 
       - name: Run ShellCheck
@@ -493,7 +493,7 @@ jobs:
           set -euo pipefail
           mapfile -t files < <(git ls-files '*.sh')
           if ((${#files[@]})); then
-            shellcheck --severity=warning --shell=bash --format=tty "${files[@]}"
+            shellcheck --severity=warning --shell=sh --format=tty "${files[@]}"
           fi
 
       - name: Install shellharden
@@ -514,6 +514,9 @@ jobs:
           if ((${#files[@]})); then
             shellharden --check "${files[@]}"
           fi
+
+      - name: Test the install script
+        run: sh scripts/owatch_test.sh
 
   powershell:
     name: PowerShell Lint / Format
@@ -538,7 +541,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $files = Get-ChildItem -Path ./scripts/windows -Include *.ps1,*.psm1,*.psd1 -Recurse
+          $files = Get-ChildItem -Path ./scripts -Include *.ps1,*.psm1,*.psd1 -Recurse
           $hasErrors = $false
 
           foreach ($file in $files) {
@@ -574,6 +577,14 @@ jobs:
       - name: Run PSScriptAnalyzer with SARIF output
         shell: pwsh
         run: ./scripts/windows/sarif-wrapper.ps1
+
+      - name: Test the install script in PowerShell 7
+        shell: pwsh
+        run: ./scripts/owatch_test.ps1
+
+      - name: Test the install script in Windows PowerShell
+        shell: powershell
+        run: ./scripts/owatch_test.ps1
 
       - name: Upload SARIF to GitHub Security
         uses: github/codeql-action/upload-sarif@v4
