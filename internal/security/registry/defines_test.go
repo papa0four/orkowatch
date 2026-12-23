@@ -2,7 +2,48 @@
 
 package registry
 
-import "testing"
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+// A key is <check>.<id> for an audit check, named as the check is and not by
+// its flag, and a file that holds a key of any other shape does not load.
+func TestFindingKeyShape(t *testing.T) {
+	for _, key := range []FindingKey{"ssh.root_login_permitted", "users.a.b", "firewall.x", "permissions.x"} {
+		if err := key.validate(); err != nil {
+			t.Errorf("%s was refused: %v", key, err)
+		}
+	}
+	for key, want := range map[FindingKey]string{
+		"":                 "is not <check>.<id>",
+		"ssh":              "is not <check>.<id>",
+		"ssh.":             "is not <check>.<id>",
+		".root":            `names the check ""`,
+		"sshd.root":        `names the check "sshd"`,
+		"fwall.x":          `names the check "fwall"`,
+		"audit.x":          `names the check "audit"`,
+		"SSH.root":         `names the check "SSH"`,
+		" ssh.root":        `names the check " ssh"`,
+		"software.package": `names the check "software"`,
+	} {
+		if err := key.validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: error %v, want one containing %q", key, err, want)
+		}
+	}
+
+	const shipped, renamed = "\nfirewall.nftables_no_rules:", "\nfwall.nftables_no_rules:"
+	if !bytes.Contains(linuxArchData, []byte(shipped)) {
+		t.Fatalf("linux_arch.yaml no longer holds %q", shipped)
+	}
+	defer func() {
+		if message, _ := recover().(string); !strings.Contains(message, `finding "fwall.nftables_no_rules": the key names the check "fwall"`) {
+			t.Errorf("a file with a key of no check loaded, or was refused as %q", message)
+		}
+	}()
+	mustLoad("linux_arch.yaml", bytes.Replace(linuxArchData, []byte(shipped), []byte(renamed), 1))
+}
 
 // A platform defines a check when a key of that check is in one of its
 // definition sets. FreeBSD has the users, SSH, permissions and firewall

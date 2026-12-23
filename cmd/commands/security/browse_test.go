@@ -71,10 +71,13 @@ func TestAttackTabTracesTechniqueToFinding(t *testing.T) {
 	for _, f := range tab.Records[0].Fields {
 		if strings.HasPrefix(f.Label, "triggered by") {
 			shown = f.Value
+			if f.Label != "triggered by (1 finding)" {
+				t.Errorf("one finding is counted as %q", f.Label)
+			}
 		}
 	}
 	for _, want := range []string{"HIGH  Account may have a blank password", "rule: users.no_password_required",
-		"found: blank password permitted", "alice", "and 1 more evidence entries"} {
+		"found: blank password permitted", "alice", "and 1 more evidence entry, listed"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the triggering finding is missing %q:\n%s", want, shown)
 		}
@@ -230,8 +233,6 @@ func TestSummaryNamesTheCatalog(t *testing.T) {
 	}
 }
 
-// The Software tab shows what a package's manager states of it, and for an
-// entry with a name and a version alone shows only those.
 // The System tab lists what the match found in each unit of the system
 // under the unit's name and version, with the weaknesses the detail read
 // states, and lists nothing of a match that found none there, was not read,
@@ -372,6 +373,8 @@ func TestSystemTabStatesTheNewerKernel(t *testing.T) {
 	}
 }
 
+// The Software tab shows what a package's manager states of it, and for an
+// entry with a name and a version alone shows only those.
 func TestSoftwareTabShowsWhatTheManagerStates(t *testing.T) {
 	tab := softwareTab(softwarelist.SoftwareView{Packages: []softwarelist.SoftwareEntry{
 		{Name: "bash", Version: "5.2.15-2+b13", Manager: softwarelist.ManagerDpkg, Architecture: "amd64", Source: "bash", SourceVersion: "5.2.15-2"},
@@ -857,7 +860,7 @@ func TestFindingsTabFilters(t *testing.T) {
 		"severity: all,critical,high,medium,low,none", "check: all,users,firewall", "show: needs attention,every rule"}) {
 		t.Errorf("the filters are %q", got)
 	}
-	if tab.Filters[2].Start != "needs attention" || tab.Switch != (tui.Switch{Key: "a", Filter: "show", A: "needs attention", B: "every rule", Hint: "all rules"}) || tab.Filters[0].Tones["high"] != tone.High {
+	if tab.Filters[2].Start != "needs attention" || tab.Switch != (tui.Switch{Key: "a", Filter: "show", A: "needs attention", B: "every rule"}) || tab.Filters[0].Tones["high"] != tone.High {
 		t.Errorf("the tab opens on %q with the switch %+v", tab.Filters[2].Start, tab.Switch)
 	}
 	if err := BrowserReport(BrowserSource{Audit: view}).Check(); err != nil {

@@ -81,6 +81,28 @@ func TestSnapRevisionIsStated(t *testing.T) {
 	}
 }
 
+// The text list writes a plain name and version as they are, and quotes one
+// holding a control character, so an installer's name cannot act on the
+// terminal.
+func TestTextCannotActOnTheTerminal(t *testing.T) {
+	for _, tt := range []struct {
+		entry SoftwareEntry
+		want  string
+	}{
+		{SoftwareEntry{Name: "bash", Version: "5.1-6ubuntu1.1"}, fmt.Sprintf("%-60s %s\n", "bash", "5.1-6ubuntu1.1")},
+		{SoftwareEntry{Name: "evil\x1b[2Jname", Version: "1.0"}, fmt.Sprintf("%-60s %s\n", `"evil\x1b[2Jname"`, "1.0")},
+		{SoftwareEntry{Name: "app", Version: "1.0\x1b]0;title\x07"}, fmt.Sprintf("%-60s %s\n", "app", `"1.0\x1b]0;title\a"`)},
+	} {
+		var text strings.Builder
+		if err := WriteText(&text, View([]SoftwareEntry{tt.entry})); err != nil {
+			t.Fatal(err)
+		}
+		if _, line, _ := strings.Cut(text.String(), "\n"); line != tt.want {
+			t.Errorf("wrote %q for %q, want %q", line, tt.entry.Name, tt.want)
+		}
+	}
+}
+
 // The running kernel is the entries marked with the host's release; a kernel
 // installed beside it, an entry marked with none, and a release not known
 // give none.

@@ -1,0 +1,633 @@
+# The audit
+
+The audit runs four checks on a host: firewall, file permissions, SSH configuration,
+and user accounts. Each check observes the host and concludes rules, a rule being a
+key the finding registry defines. The audit runs the checks a run selected, puts
+their results in one fixed order, counts them, and projects them into the one shape
+every output is rendered from.
+
+Four packages make it up. `internal/security/finding` is the vocabulary: what a
+check's result, a condition, a finding, and evidence are. `internal/security/checker`
+holds the checks. `internal/security/audit` runs them and owns the projection and its
+text. `cmd/commands/security` is the `owatch audit` command: its flags, its progress,
+and the report it hands to delivery and the results browser.
+
+The subsystem decides which checks run, what each observes, how a rule and a check
+are concluded, what a report shows of them, and which findings a severity threshold
+leaves out. It does not hold what a rule means: a rule's title, severity, weakness,
+and text are the finding registry's, described in `finding_registry.md`, and a
+checker names a rule only by its key. It does not read the host's software or match
+vulnerabilities: the command asks `cmd/commands/matching` for that, and
+`internal/association` ties a match to the conditions. It does not write a report
+file or draw the browser: `cmd/commands/delivery` and `internal/tui` do.
+
+## The packages
+
+### `internal/security/finding`
+
+| File | Owns |
+|---|---|
+| `finding.go` | The display symbols, the severity scale and its helpers, `Result` and its precedence, `AuditResult` and `Conclude`, `Condition`, `RestsOn` and `Inside`, `Finding`, `Weakness`, `CVSSScore`, `HostScore`, `Technique`, `Mitigation`, `Evidence`, `Fact`, `Reference`, `ResultMark`, and `SeverityFormat` |
+| `fact.go` | `EvidenceKind` and `FactName`, every kind and fact name a checker records, the facts whose values are a closed set, and `Known` and `Takes` |
+| `cwe.go` | `CWE`, `ParseCWE`, and `ErrInvalidCWEID` |
+
+### `internal/security/audit`
+
+| File | Owns |
+|---|---|
+| `audit.go` | `SecurityAuditor`, `Options`, `Result`, `Summary`, `Observer`, `ClassCounts`, `NewSecurityAuditor`, `RunAudit`, the one read of the host's sockets (`listenerSource`), and the counting (`summarize`, `failedCWEs`) |
+| `view.go` | `View`, `Rules`, `CheckView`, `ConditionView`, `FindingView`, `Result.View`, `SnapFiles`, and `View.Recounted` |
+| `text.go` | `WriteViewText` and the functions every view of a finding words a part of it with: `RestsOnText`, `WeaknessLines`, `CVSSText`, `ScoreLines`, `HostScoreLines`, `SeverityBasis`, `TechniqueText`, `MitigationText`, `MitigationsText`, `ReferenceText`, and `ClassExploitedText` |
+
+### `internal/security/checker`
+
+The files every check shares:
+
+| File | Build | Owns |
+|---|---|---|
+| `doc.go` | every | The package comment |
+| `finding.go` | every | `report`, the one path by which a checker records a result, with `fact` and `evidence` |
+| `identity.go` | every | `checkIdentity`, which gives a checker its `Name` and `Description` |
+| `listening.go` | every | `Listeners`, `ListenersFunc`, and `listeningEvidence` |
+| `rests_unix.go` | Unix | `restsOnInstalled`, a rule resting on a program found by name |
+| `setting.go`, `includes.go`, `fileaccess.go`, `filemode.go` | every | Evidence of a setting (`settingEvidence`, `unsetEvidence`), the chain of files being read (`includeChain`), a file's owner and excess mode (`statOwned`, `fileExcess`), and `formatMode` |
+
+Unix here is `linux || darwin || freebsd || openbsd || netbsd`. The files of each
+check are listed under the check below.
+
+### `cmd/commands/security`
+
+| File | Owns |
+|---|---|
+| `security.go` | `AuditFlags` and `BindAudit`, `EveryCheck`, `NewCmd`, the command's flags and validation, `runE`, the run under its deadline, the match of the host, `auditReport`, `WriteAuditText`, `AuditReads`, `StateSupport`, and `ExploitedClasses` |
+| `progress.go` | `CheckTasks`, `Observe`, `ConfirmFullScan`, and `ErrScanDeclined` |
+| `findings.go` | The Findings tab: `findingsTab`, `conditionRecord`, `checkRecord` |
+| `browse.go` | `BrowserSource`, `AuditSource`, `ModuleNote`, `BrowserReport`, the order of the tabs (`sourceTabs`), the ATT&CK tab (`attackTab`), the System, Sockets, and Datasets tabs, and the summary (`summaryLines`) |
+| `software.go`, `vulnerabilities.go` | The Software and Vulnerabilities tabs |
+
+The package builds the browser's report for every command that shows one, so the
+tabs that are not the audit's are here too. [Rendering and the results
+browser](rendering_and_the_results_browser.md) describes them.
+
+## The result types
+
+A check returns a `finding.AuditResult`: its `Name` and `Description`, its
+`Conditions`, its `Details`, and the `Result` and `Reason` that `Conclude` derives
+from the conditions. `Key` is the check's canonical name, which the audit sets,
+since a checker does not know where it sits in a run. The times are the audit's too.
+
+A `finding.Condition` is one rule a check evaluated: the rule's `Key`, its `Result`,
+a `Reason` for any result other than pass or fail, the `Evidence` the result was
+concluded on, what the rule's control `RestsOn`, and a `Finding` when the rule was
+observed. A `finding.Finding` is the registry's description of the condition, built
+by `FindingDefinition.Finding`, with the score on this host in `Host`.
+
+`finding.Evidence` is one subject and what was observed of it: a `Kind`, a
+`Subject`, and `Facts` in the order recorded. The kinds and the fact names are
+declared in `fact.go` and nowhere else, because the registry declares what a
+condition's evidence holds and the checkers produce it. Three facts take values from
+a closed set: `FactListening`, `FactReach`, and `FactLocation`.
+
+A `finding.RestsOn` is one thing a rule's control rests on: a package, named as its
+manager names it with the file the check judged; a program no package is known to
+install; or a component of the registry. `Inside` names the package inside a snap that
+installs a file, which a match states after the audit.
+
+### Results and their precedence
+
+`Result` takes the values of XCCDF 1.2. `resultPrecedence` orders them from the one
+that most demands attention:
+
+| Result | Means |
+|---|---|
+| `ResultFail` | The rule was evaluated and does not hold |
+| `ResultError` | The evaluation could not complete |
+| `ResultUnknown` | The evaluation ran and its outcome could not be interpreted |
+| `ResultPass` | The rule was evaluated and holds |
+| `ResultInformational` | The condition records a fact and judges nothing |
+| `ResultNotApplicable` | The rule does not apply to what it was evaluated against |
+| `ResultNotChecked` | Nothing evaluated the rule |
+| `ResultNotSelected` | The operator left the check out of the run |
+
+`Result.Outranks` compares two by that order. It decides both merges: a rule
+concluded twice keeps the higher (`report.record`), and a check reports the highest
+any of its conditions holds, with that condition's reason (`AuditResult.Conclude`).
+A check with no conditions concludes `ResultNotChecked`. `Result.NeedsReason` is true
+of every result but pass and fail.
+
+### Severity
+
+The scale is `SeverityNone`, `SeverityLow`, `SeverityMedium`, `SeverityHigh`, and
+`SeverityCritical`, held once in `severityRank`. `EffectiveSeverity` is the severity
+a finding is filtered, counted, and shown by: the host score's when the host's
+evidence modified the score, and the registry's otherwise. Every caller goes through
+it. `MeetsMinSeverity` passes a severity it does not know, so a finding is not
+dropped for a value outside the scale.
+
+## The run
+
+`audit.NewSecurityAuditor` calls `registry.DetectOS`, keeps the context, and builds
+the four checkers with it: `checker.NewSSHChecker` and `checker.NewFirewallChecker`
+with the function that gives the host's sockets, `checker.NewUserChecker`, and
+`checker.NewPermissionChecker` with `Options.FilePermsPath` and a function that
+forwards the scan's count to `Observer.CheckProgress`. The sockets are the ones
+`Options.Sockets` supplied, or are read once by `sockets.Read` when a check first
+asks (`listenerSource.get`); a read that fails gives the checks the reason.
+
+`RunAudit` then:
+
+1. Fails when `registry.HasDefinitions` is false for the host. `darwin.yaml` and
+   `unix_openbsd.yaml` hold no definitions and NetBSD has no file, so the audit ends
+   there on macOS, OpenBSD, and NetBSD.
+2. Resolves `Options.Checks` against the checks it runs (`enabledSet`). A name it
+   does not know is an error, and so is an empty set.
+3. Takes the host's identity from `Options.HostInfo`, or reads it with
+   `osfingerprint.GetOSFingerprint`. A read that fails does not stop the audit: the
+   error is kept in `Result.FingerprintError` and the report says why it names no
+   system.
+4. Walks `checkRunners`, whose order is the order of the report: firewall,
+   permissions, ssh, users. A check outside the set is given a row with
+   `ResultNotSelected` and the reason `Options.Unselected` gives for it, or "not
+   selected". A selected check for which `registry.Defines` is false is given a row
+   with `ResultNotChecked` and is not run. Neither row has a duration.
+5. Starts each remaining check on a goroutine, after telling the observer it
+   started. At most `maxConcurrentChecks` run at once, which is `GOMAXPROCS`.
+   `timeCheck` times the check, and when the context has ended by the time the check
+   returns, replaces its result with `ResultError` and "check did not complete",
+   whatever its conditions concluded, and the check is named in
+   `Result.IncompleteChecks`.
+6. Writes each result at its check's index, so the order does not depend on which
+   check finished first.
+7. Counts (`finalize`): `summarize` counts checks by result, conditions by result,
+   and findings by effective severity; `failedCWEs` lists the weaknesses of the
+   failed conditions once each.
+8. Reads the counts of known-exploited vulnerabilities by weakness class, when
+   `Options.KnownExploited` is set, and keeps them with the data they were read from
+   (`MarkExploited`).
+
+A finding, in every count and every view, is a condition whose result is
+`ResultFail` and that carries a `Finding`.
+
+The deadline is not an option. It is the context `RunAudit` is given, which the
+command owns, and the checkers pass it to every program they run and every tree they
+walk.
+
+## A checker
+
+Each check is an interface in `internal/security/checker` with `Name`,
+`Description`, and `Check(ctx)`: `FirewallChecker`, `PermissionChecker`,
+`SSHChecker`, and `UserChecker`. Each platform supplies the constructor of each
+under its build constraint, so the audit names no platform. A checker embeds
+`checkIdentity`, which builds its display name from `OSContext.DisplayLabel`.
+
+`Check` makes a `report` with `newReport`, records through it, and returns
+`report.finish`. A checker never builds a `finding.Finding` or a `finding.Condition`:
+the methods of `report` build both.
+
+| Method | Records |
+|---|---|
+| `observed(key, evidence...)` | The condition the key defines was seen on these subjects. The result is the definition's: fail for most, `notapplicable` or `informational` for a definition that declares it. The finding is built once however many subjects trip the rule |
+| `pass(keys...)` | Each rule was evaluated and holds |
+| `inconclusive(result, reason, keys...)` | Each rule produced no judgment, and why. A result that needs no reason, or an empty reason, panics |
+| `inconclusiveOn(result, reason, evidence, keys...)` | The same, with what the checker did see that bears on the rules. `concludePrivilege` in `users_unix.go` records the privilege rules a reader could not judge with it |
+| `restsOnProgram(key, path)`, `restsOnComponent(key, name)` | What the rule's control rests on, whatever the rule concludes |
+| `note`, `section`, `lines` | Narration that belongs to no rule, which the report shows as the check's diagnostic output |
+
+Every conclusion ends in `report.record`. It looks the key up, and a key with no
+definition for the host panics (`report.definition`). It checks each subject against
+what the definition declares (`CheckEvidence`). It merges by precedence: a higher
+result replaces the standing one, an equal one adds its evidence. So a checker may
+record a pass after its observations, and the observation stands.
+
+The empty key is ignored by `observed`, `pass`, `record`, and `restsOn`. That is how
+a platform leaves out a rule it has no definition for: its table holds no key for the
+rule, and the shared code that concludes the rule runs unchanged. `platformRules` in
+`users_linux.go` leaves `systemShell`, `nologinPassword`, and `suMember` empty, and
+the FreeBSD entries of `firewallTools` set no `disabledKey`.
+
+`report.finish` does three things in order. `resolve` asks the host's package managers
+once, through `softwarelist.Owners`, which packages install the programs the rules rest
+on: a program a package installs is stated as that package with the file its path leads
+to as its file, the one the managers were asked about, and one none of them names as
+itself, as every program is on a system whose managers `Owners` does not ask. When the
+managers cannot be asked, the programs are left unstated and the check says why. Each
+condition with a finding is then scored on the host (`FindingDefinition.Environmental`),
+which waits until here so that every subject is counted. `Conclude` derives the check's
+result.
+
+`evidence(kind, subject, facts...)` leaves out a fact with an empty value, so a
+checker passes an observation that may not apply without branching.
+
+### Firewall
+
+| File | Build | Owns |
+|---|---|---|
+| `firewall.go` | every | `FirewallChecker`, `hostListening` |
+| `firewall_unix.go` | Unix | `UnixFirewallChecker`, `firewallTool`, `firewallState`, `judge`, `reportTool`, `queryTool`, `listRules` |
+| `firewall_linux.go` | linux | `firewallTools` for iptables, ufw, and firewalld, and their parsers |
+| `firewall_freebsd.go` | freebsd | `firewallTools` for pf, ipfw, and ipfilter, their parsers, and how each is told loaded |
+| `firewall_unsupported.go` | darwin, openbsd, netbsd | `firewallTools` returning none |
+| `firewall_rules.go` | linux, freebsd, windows | `filterLines`, `after` |
+| `firewall_windows.go` | windows | `WindowsFirewallChecker` and the netsh parsers |
+
+On Unix a `firewallTool` is one manager: the backend it programs, the command that
+reports its state and the parser for it, the status the state command exits with to
+say the manager is not running (`stoppedStatus`), how to list its rules, the rule it
+is judged by (`disabledKey`), and for a kernel module how to tell it is loaded.
+`queryTool` concludes the manager's rule:
+
+| What was found | Conclusion |
+|---|---|
+| The state command's program is not installed, or the module is not loaded | `notapplicable` |
+| The program could not be looked for, or the command failed | `error` |
+| The command exited with `stoppedStatus`, or the parser reports `firewallDisabled` | Observed, with the manager's state and where the host listens |
+| The parser reports `firewallEnforcing` | Pass, and the rules are listed in the narration |
+| The parser reports `firewallEnabled`, a filter that filters only by its rules | Pass with rules; observed with none; `error` when they cannot be listed |
+| The parser does not recognize the output | `unknown` |
+
+`judge` concludes the host's rule, `firewall.no_active_manager`, by the distinct
+backends found enforcing and not by how many managers answered: iptables and ufw both
+program netfilter and are one enforcement point. One enforcing backend passes the rule,
+which then rests on the managers found enforcing and their backends. With none enforcing
+and a manager undetermined, the rule takes the first such manager's result and its
+reason. The reason ends in advice to rerun elevated only when a command of that manager
+failed (`toolOutcome.failed`, set by `failedTool`) and the run is not elevated
+(`UnixFirewallChecker.elevated`): output no parser knows reads the same to an elevated
+run. Otherwise the rule is observed with where the host listens.
+
+Linux lists iptables (`iptables -S`), ufw (`ufw status verbose`), and firewalld
+(`firewall-cmd --state`, whose stopped status is `firewalldNotRunning`), each with a
+rule of its own. FreeBSD lists pf, ipfw, and ipfilter with no rule of their own, so
+each is narrated and only the host's rule is concluded.
+
+On Windows, `Check` reads `netsh.exe advfirewall show allprofiles state` and
+`parseWindowsFirewallStatus` reads the Domain, Private, and Public profiles from it.
+Both rules rest on the component `windows-firewall`. No inactive profile passes both.
+Every profile inactive observes `firewall.all_profiles_disabled` with where the host
+listens, and `firewall.profile_inactive` is `notchecked` as superseded. Some inactive
+observes `firewall.profile_inactive` and passes the other. A command that fails is
+`error` on both, and output with no profile is `unknown` on both.
+
+### Permissions
+
+| File | Build | Owns |
+|---|---|---|
+| `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
+| `permissions_unix.go` | Unix | `UnixPermissionChecker`, the five rule keys, `checkCriticalPaths`, `scanFilesystem`, `classify`, `reportScan` |
+| `permissions_common.go` | linux, darwin, openbsd, netbsd | `commonCriticalPaths` |
+| `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths` and `platformLocations`, and on darwin its `nameServiceKnows` |
+| `scan_mounts.go` | Unix | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
+| `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount |
+| `mounts_unjudged.go` | darwin, openbsd, netbsd | `readMounts` reporting that mounts are not judged |
+| `reach_judge.go` | linux, freebsd | `deniedJudge`, `posixReach`, `rootGroupReach` |
+| `reach_linux.go`, `reach_freebsd.go` | linux, freebsd | How a directory's ACL is read and whether an account other than root is in root's group |
+| `reach_unsupported.go` | darwin, openbsd, netbsd | A `deniedJudge` that reports `reachUnsupported` |
+| `accountdb.go` | linux, freebsd, openbsd, netbsd | `nameServiceKnows`, which asks the name service for an identifier no local file holds |
+| `permissions_windows.go` | windows | `WindowsPermissionChecker`, its five rule keys, `scanACLs`, `judgeGrants`, `checkNetworkShares` |
+| `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by |
+| `netapi_windows.go` | windows | The Network Management API calls, shared with the users check: `localShares` here |
+
+The path the check scans is `Options.FilePermsPath`, empty for the whole system.
+`effectiveRoot` resolves it. A root that cannot be resolved is `error` on every rule
+on Unix, and on the four access control rules on Windows, where the share rule is
+still concluded.
+
+On Unix the check has two parts. `checkCriticalPaths` judges the paths
+`criticalPaths` lists for the platform that lie within the root: a mode beyond the
+expected one is `ruleExcessMode`, and an owner other than root is `ruleNotRootOwned`.
+With no listed path in scope both rules are `notapplicable`. `scanFilesystem` then
+walks the root with `treewalk.Run` on `scanWorkers` workers and `classify` sorts each
+entry: a regular file with a set-ID bit (`ruleSetID`), a world-writable regular file
+(`ruleWorldWritable`), and an entry whose owner or group no account database knows
+(`ruleUnowned`).
+
+What the scan enters is planned first (`planFor`, `planScan`). Each local filesystem
+is walked once; pseudo, network, and FUSE filesystems and mounts hidden under another
+are left, and the report names each one left with why. Linux judges a mount from
+`/proc/self/mountinfo` and `/proc/filesystems`, FreeBSD from `Getfsstat` and the
+kernel's table of filesystem types. Elsewhere mounts are not judged and the scan says
+so.
+
+A file recorded under a directory chain whose mode bits deny everyone but root is
+recorded with `FactReach`. `deniedJudge.reach` decides it from the directory's ACL
+and from whether an account other than root is in root's group, on Linux and FreeBSD;
+on the other platforms it records `ReachUnsupported`. `FactLocation` marks a path in
+a temporary directory or a home.
+
+`reportScan` concludes each scan rule: observed when the scan found entries, `error`
+when it found none and the scan was incomplete, and pass otherwise. An incomplete scan
+is one that was canceled, could not read a directory, had no mount table, or left a
+filesystem it could not judge. `ruleUnowned` is also `error` when it found none and an
+owner or group could not be looked up. `ruleSetID` rests on each set-ID file found. The
+count goes to the observer every `progressStep` entries and once at the end.
+
+On Windows the scan root defaults to the system volume. `scanACLs` walks it the same
+way and `judgeGrants` judges each entry's grants to Everyone, Authenticated Users,
+and Users: full control by Everyone (`ruleEveryoneFull`) or Users (`ruleUsersFull`),
+any other full, modify, or write grant to a broad group (`ruleBroadWrite`), and such
+a grant to an account SID that resolves to no account (`ruleUnresolvedSID`). An entry
+with no access control list is `ruleEveryoneFull`. The root and the system's own folders
+are judged on inherited grants too, and every other entry only on grants set on it.
+Reparse points are not followed. `checkNetworkShares` always runs, whatever the root:
+an administrative share is `ruleAdminShare`, which rests on the component
+`windows-smb-server`.
+
+### SSH
+
+| File | Build | Owns |
+|---|---|---|
+| `ssh.go` | every | `SSHChecker`, the parser (`parseSSHDConfig`, `sshdParser`), `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the six rule keys the configuration decides, three on every platform and three a platform names in its `sshdPlatform` |
+| `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath` |
+| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `checkPuTTY` |
+
+The configuration is read and judged by the same code on every platform.
+`parseSSHDConfig` reads it the way sshd does: the first value of a keyword is the one
+in force, an `Include` is expanded in order, a `Match` block's settings are kept with
+its criteria, and an `Include` that leads back to a file being read is refused.
+`checkSSHDConfig` observes `ruleSSHDNoConfig` when there is no file and marks the
+directive rules `notchecked`. Otherwise it judges `PermitRootLogin` and
+`PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
+platform judges beyond them. Linux has rules for the two directives being unset
+(`rootLoginUnset`, `passwordAuthUnset`). FreeBSD states sshd's defaults there, judges
+`PermitEmptyPasswords`, and judges keyboard-interactive passwords. Every other
+platform has the zero `sshdPlatform`.
+
+Each directive finding carries how far the server can be reached: `sshdListening`
+keeps the listening TCP sockets on the ports the configuration names and records
+`FactListening` and `FactAddresses`.
+
+On Unix the rules rest on the installed `sshd` (`restsOnInstalled`) and the file is
+`sshdConfigPath`. On Windows, `reportSSHDPresence` asks the service manager for the
+`sshd` service first. A stopped service is `ruleSSHDNotRunning`. A host with no
+OpenSSH Server concludes the rules `notapplicable`. With one present the rules rest
+on the component `openssh-for-windows` and the configuration under ProgramData is
+judged. `checkPuTTY` narrates an installed PuTTY and its saved sessions and concludes
+no rule.
+
+### Users
+
+| File | Build | Owns |
+|---|---|---|
+| `users.go` | every | `UserChecker` |
+| `users_unix.go` | Unix | `UnixUserChecker`, `hostAccounts`, `userAccount`, `platformRuleSet`, the rule keys declared for every Unix, `analyzeUsers`, `judgeAccount`, `concludePrivilege` |
+| `users_linux.go`, `users_freebsd.go` | linux, freebsd | `readHostAccounts`, `platformRules`, `privilegeRules`, `privilegePrograms`, the credential store, and the UID range |
+| `users_darwin.go`, `users_otherbsd.go` | darwin; openbsd, netbsd | `readHostAccounts` |
+| `users_group.go` | darwin, openbsd, netbsd | `privilegeRules`, `privilegePrograms`, and `platformRules` for platforms that judge privilege by a group |
+| `credentials.go`, `pwconf.go` | linux, freebsd | `readStoredAccounts`, `readCredentials`, `credentialState` |
+| `privilege.go`, `sudo.go` | linux, freebsd; every | `readPrivilege`, `privilegedGroups`, `askSudo`, `parseSudoList` |
+| `suaccess.go`, `sugate.go` | linux, freebsd; every | `ruleSUOpen`, `applySUGate`, `readSUGate` |
+| `directory.go`, `directory_linux.go`, `directory_unsupported.go` | every; linux; the other Unix | `checkDirectoryClients`, `directoryClients`, `pamLayoutFor`, `recordDirectoryClients` |
+| `nsswitch.go`, `pamstack.go` | every | `readNSSwitch`, `readPAMStack` |
+| `ldap.go`, `ldapconf.go`, `sssd.go`, `sssdconf.go`, `krb5.go`, `krb5conf.go` | every | The rules and the configuration readers of OpenLDAP and nslcd, SSSD, and Kerberos |
+| `username.go` | Unix | `isSafeUsername` |
+| `users_windows.go` | windows | `WindowsUserChecker`, its six rule keys, `analyzeAccounts`, `checkPasswordPolicy`, `checkUAC`, `judgeUAC` |
+| `uac_windows.go` | windows | `uacPolicy` |
+| `netapi_windows.go` | windows | `localAccounts`, `administratorSIDs`, `passwordPolicy` |
+
+On Unix, `Check` runs `checkDirectoryClients`, states the programs the privilege
+rules rest on, reads the accounts with `readHostAccounts`, and judges them in
+`analyzeUsers`. `judgeAccount` judges one account against the shared rules and the
+platform's `platformRuleSet`. Accounts that cannot be read are `error` on the account
+and privilege rules, and a credential store that cannot be read is `error` on
+`credentialRules` alone.
+
+How the accounts are read differs by platform. Linux and FreeBSD read the local account
+files and the credential store (`readStoredAccounts`) and then who holds privilege
+(`readPrivilege`). With sudo installed and the run elevated, sudo is asked what each
+account may run (`askSudo`). With sudo installed and the run not elevated, the sudo
+rules are `error` and the members of the administrative groups are recorded as evidence.
+FreeBSD also reads the PAM policy of `su` (`readSUGate`, `applySUGate`): a policy that
+requires no group of an account asking for root is `ruleSUOpen`. macOS reads accounts
+through `dscl`, and OpenBSD and NetBSD read the local files and ask `id` for each
+account's groups; none of the three reads password state.
+
+Directory clients are judged on Linux only. `checkDirectoryClients` reads
+`nsswitch.conf` and the PAM stack to see which clients the host is wired to, and
+judges the configuration of OpenLDAP, nslcd, SSSD, and Kerberos. Where a file lives
+and how PAM includes are written differ by family, and that choice is code and not a
+definition: `pamLayoutFor`, `openLDAPConfig`, and `krb5VendorConfig` in
+`directory.go`, and `krb5ConfigFiles` in `krb5conf.go`.
+
+On Windows, `Check` reads the local accounts through the Network Management API
+(`localAccounts`), judges each enabled account (`judgeWindowsAccount`), reads the
+password policy (`checkPasswordPolicy`: a minimum length of zero and a lockout threshold
+of zero are each a rule), and reads the User Account Control policy. `uacPolicy` returns
+the `EnableLUA` value and `judgeUAC` passes the enabling value and records any other as
+the value read. `ruleMicrosoftAccount` records a state and is never passed, since a pass
+outranks `notapplicable` and would replace an account that was seen: `analyzeAccounts`
+concludes it `notapplicable` with a reason where no enabled account is connected to a
+Microsoft identity, and it is an `error` beside the other account rules where the
+accounts or an account's identity could not be read. The account and password policy
+rules rest on the components `windows-sam`, `windows-lsa`, and `winlogon`.
+
+## The view
+
+`Result.View(minSeverity)` projects a result into `audit.View`, the one shape JSON,
+YAML, the text, and the browser render from. A saved report holds it, so a report
+reopened by `owatch browse` shows what the run showed.
+
+A failed condition whose finding's effective severity is below the threshold is left
+out whole, evidence included, and counted in `FindingsSuppressed`. Every other
+condition is projected whatever the threshold, since severity is a property of
+findings (`conditionView`). `Summary` is the result's and counts every finding,
+suppressed or not. `MinSeverity` names the threshold in every view, and
+`MinSeverityApplied` only where something was suppressed.
+
+A `CheckView` has no `Duration` for a check that did not run. A `FindingView` carries
+the definition's text, the effective severity, the weakness, the baseline score, the
+host score, the techniques, and `KnownExploitedInClass`, the count of known-exploited
+vulnerabilities in the finding's weakness class.
+
+Two fields are not the audit's to set. `View.Operator` is what the run did with the
+operator's datasets, which the command sets on its own report. `View.Associated` and
+each condition's `Vulnerabilities` are set by `association.Associate`.
+`View.Recounted` gives a copy of a view with the class counts taken from another
+read of the catalog, and `Result.MarkExploited` does the same for a result; neither
+runs a check.
+
+`WriteViewText` writes the security section: why the host was not identified, what the
+run installed from the operator's store, the rules applied, the data behind the class
+counts and the associated vulnerabilities, each check, the suppression notice, and the
+summary. A check is written as its header, then `Findings`, `Other Conditions`, and `Raw
+Diagnostic Output` (`writeCheck`); a check with no duration ends after its header. A
+condition under `Other Conditions` carries the mark `finding.ResultMark` gives its
+result (`writeCondition`), the mark the results browser and the progress display give
+it. Text read from the host passes through `render.HostText`. The system block is not
+written here: `WriteAuditText` in the command package writes it with
+`osfingerprint.WriteViewText` and then calls `WriteViewText`.
+
+## The command
+
+`owatch audit` is built by `newAuditCmd`. `cmd/commands/all.go` attaches the same
+`AuditFlags` through `BindAudit`, so the two commands share the flags and cannot
+drift.
+
+| Flag | Effect |
+|---|---|
+| `--ssh`, `--fwall`, `--users` | Select a check. With no selection flag every check is selected (`EveryCheck`) |
+| `--fperms` | Selects the permissions check. A path follows as the next argument or after `=`; with none the whole system is scanned |
+| `--skip-checks` | Leaves the named checks out. A name the selection flags already left out is refused (`buildMask`) |
+| `--min-severity` | The threshold of the view. `AuditFlags.Resolve` normalizes it and refuses a value outside the scale |
+| `--yes` | Does not ask before a scan of the whole filesystem |
+| `--timeout` | The deadline of the run, bound by `cliargs.Timeout`, `defaultTimeout` when not given |
+| `--verbose` | The live findings feed on the display, progress lines where the live display is not used, and the run's configuration, both written to standard error and withheld when the report goes to a file |
+
+The delivery flags are bound by `delivery.Bind`. `--fperms` is a `BoolFunc` flag, so
+pflag gives `selectFilePerms` the value `true` for a bare flag (`bareFlag`), and
+`--fperms=true` is read as the bare flag. `validateArgs` admits one argument, the
+path after a bare `--fperms`.
+
+`runE` validates the flags, builds the mask, asks about datasets the run reads and
+does not hold (`held.Run.Ask`), and asks before a whole-system scan
+(`ConfirmFullScan`, only when both input and output are a terminal). A declined scan
+ends the command without an error.
+
+`runAuditWithTimeout` puts the run under the deadline and inside `tui.Run`, which
+shows progress. In order, the work:
+
+1. Matches the host (`matchHost`): reads the inventory once and matches the system
+   and the packages against the datasets held.
+2. Runs the audit, with `selection.EnabledChecks(mask)` as its checks,
+   `AuditFlags.Unselected(mask)` as why each other check is left out, the matched
+   host as its identity, `Observe(reporter)` as its observer, and `ExploitedClasses`
+   as its read of the catalog.
+3. States the support of the host's release where nothing has (`StateSupport`).
+4. Names the package inside a snap for each file inside a snap a condition rests on
+   (`nameSnapFiles`).
+
+Whatever finished is delivered before the error that says a run was interrupted or
+timed out, and that error names the incomplete checks with the flag that would skip
+them.
+
+`progressObserver` forwards the audit's `Observer` calls to the display under the
+task identifiers `CheckTasks` assigned: one task per check in canonical order, a
+check outside the mask kept as a skipped row.
+
+`auditReport` is the `delivery.Report` of the run. Its `view` is
+`Result.View(MinSeverity())` with `Operator` set and the match associated, and
+`View`, `WriteText`, and `Browse` all render that one projection. `Browse` builds
+the browser's report with `BrowserReport(AuditSource(...))`. The browser's refresh
+is offered when the host was identified and it, or the packages inside its snaps,
+was matched against a dataset (`refreshFor`); `auditRun.rematch`, through
+`Matched.Again`, states the host's support again, matches the inventory the run read
+again, recounts the class counts, and associates again, and runs no check.
+
+## Imports
+
+`finding` imports only the standard library. `checker` imports `finding`,
+`registry`, and the host packages it reads through, among them `hostcmd`,
+`softwarelist`, `sockets`, `treewalk`, `account`, and `fspath`. `audit` imports
+`checker`, `finding`, `registry`, `selection`, `sockets`, `osfingerprint`, `dataset`,
+`vulnmatch`, and `render`. None of the three imports anything under `cmd`, and
+`checker` does not import `audit`.
+
+`cmd/commands/security` imports `audit` and `finding` and never `checker`: the
+command reaches a check only through the audit. It is imported by
+`cmd/commands/all.go`, `cmd/commands/browse.go`, and `cmd/commands/root.go`.
+
+## How data flows through it
+
+The command resolves its flags into a `selection.CheckMask` and gives the audit the
+names of the checks in it. The audit builds the checkers for the host and runs each
+selected check that has definitions. A checker reads the host, records conditions by
+key through its `report`, and returns an `AuditResult` whose findings are built from
+the registry's definitions and scored on the evidence recorded. The audit puts the
+results in order, counts them, and returns a `Result`. The command projects it with
+`Result.View` at the threshold, the association adds the vulnerabilities in what each
+condition rests on, and delivery renders the view as text, JSON, YAML, a report file,
+or the browser.
+
+## Extending it
+
+To add a rule to a check:
+
+1. Define its key in the registry, as `finding_registry.md` describes, with the
+   `records` its evidence will carry and what it rests on.
+2. Declare the key as a constant beside the check's other keys and conclude it on
+   every path: `observed` where the condition is seen, `pass` where it is evaluated
+   and holds, and `inconclusive` with the reason where it cannot be judged. A rule
+   concluded on only some paths is missing from the report on the others.
+3. A rule only some platforms define goes into the platform's table as a field that
+   is empty elsewhere, as `platformRuleSet` and `sshdPlatform` hold theirs.
+4. A new evidence kind or fact name is added to `fact.go`, in the constants and in
+   `evidenceKinds` or `factValues`, before a definition can declare it.
+
+To add a platform to a check, supply the constructor and the platform's readers under
+its build constraint, and leave the shared code that judges alone: `firewallTools`
+for the firewall, `criticalPaths`, `platformLocations`, `readMounts`, and a
+`deniedJudge` for permissions, an entry in `sshdPlatformFor` for SSH, and
+`readHostAccounts`, `platformRules`, `privilegeRules`, and `privilegePrograms` for
+users. The platform's definitions are the registry's to add, and until it has some
+the audit does not run there.
+
+To add a check:
+
+1. Declare its name, mask bit, and flag in `internal/selection`. A definition's key
+   loads only for a check declared there.
+2. Add its interface and its constructor for every platform in `checker`, and its
+   field, its construction, and its entry in `checkRunners` in `audit.go`. The
+   position in `checkRunners` is its place in every report.
+3. Add its selection flag to `newAuditCmd` and `buildMask`, and its bit to
+   `EveryCheck`.
+4. Define its rules in the registry. `TestCheckNamesAreKeyPrefixes` holds that the
+   checks the audit runs are the checks a run selects.
+
+## Invariants
+
+- A checker records only through `report`, and builds no finding. Every conclusion names
+  a key the host's definitions hold, and its evidence and rests are what the definition
+  declares; a break of either panics.
+- A rule is concluded once however often it is recorded, by precedence, so the order in
+  which a checker reaches its conclusions does not change the report.
+- A check's result is derived from its conditions and never set by the checker. A check
+  is not counted as passed for having no findings.
+- A result other than pass or fail states its reason.
+- The checks are reported in one fixed order, and a check that did not run keeps its row
+  with why.
+- A check interrupted by the deadline is an error whatever it had concluded.
+- A check with no definitions for the host is not run, and a host with none fails the
+  audit.
+- Severity is read through `EffectiveSeverity` everywhere: a finding is filtered,
+  counted, and shown at one severity.
+- The threshold leaves out only failed conditions with a finding, and the view counts
+  what it left out.
+- Text, JSON, YAML, and the browser render one projection.
+- The audit names no platform and runs no program. The command names no checker.
+
+## Tests
+
+`internal/security/finding` has `fact_test.go`, which holds the vocabulary of kinds
+and facts.
+
+`internal/security/audit`:
+
+| File | Holds |
+|---|---|
+| `undefined_test.go` | A check with no definitions is not run and its row says so; the checks the audit runs are the checks a run selects |
+| `listeners_test.go` | The sockets are supplied or read once, and a failed read gives the reason |
+| `severity_test.go` | The host's severity governs counting, filtering, and display |
+| `view_test.go` | What a condition's view carries of what it rests on, and the files inside snaps |
+| `rules_test.go` | The rules applied and a host not identified, in the report |
+| `text_test.go` | The text of techniques, scores, lineage, rests, and associated vulnerabilities |
+| `exploited_test.go` | The class counts in a result, a view, the text, and a recount |
+
+`cmd/commands/security`:
+
+| File | Holds |
+|---|---|
+| `security_test.go` | The selection of `--fperms`, the scan question, why a check is unselected, what the report states of the run, the match of the host, and the help |
+| `refresh_test.go` | When the browser's refresh is offered, what a rematch does, and how it fails |
+| `snapfiles_test.go` | The package inside a snap named on a condition |
+| `findings_test.go`, `browse_test.go` | The Findings and ATT&CK tabs, the summary, and the other tabs of the browser |
+| `software_test.go`, `vulnerabilities_test.go`, `snaps_test.go` | The Software and Vulnerabilities tabs |
+
+The checkers' tests sit beside what they test, under the same build constraint, so a
+platform's readers are tested on that platform. Two run a whole check and are held to
+the platforms with definitions, linux and freebsd: `ssh_unix_test.go` and
+`users_privilege_test.go`. Tests with no constraint cover the shared code:
+`finding_test.go` for `report`, `ssh_test.go` for the parser and the judgment of a
+configuration, the directory client tests (`directory_test.go`, `sssd_test.go`,
+`ldap_test.go`, `krb5_test.go`, `pamstack_test.go`), and the sudo and su policy tests
+(`sudo_test.go`, `sugate_test.go`). A parser is tested on what the tool printed on a
+host, kept as a constant or under `testdata`, and a platform's table is tested against
+the registry, as `TestLinuxFirewallToolKeysAreDefined` does.

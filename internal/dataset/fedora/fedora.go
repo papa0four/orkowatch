@@ -562,8 +562,8 @@ func (u update) affected() ([]vulnrecord.Affected, error) {
 // version: the epoch and a colon ahead of the version when the epoch is not
 // 0, and the release after a hyphen.
 func (b build) version() (string, error) {
-	for what, text := range map[string]string{"a package's name": b.Name, "a version": b.Version, "a release": b.Release, "an architecture": b.Arch} {
-		if err := dataset.CheckText(what, text); err != nil {
+	for _, of := range []struct{ what, text string }{{"a package's name", b.Name}, {"a version", b.Version}, {"a release", b.Release}, {"an architecture", b.Arch}} {
+		if err := dataset.CheckText(of.what, of.text); err != nil {
 			return "", err
 		}
 	}

@@ -1,42 +1,63 @@
 # Contributing to orkowatch
 
-orkowatch is a cross-platform host security auditing CLI. These conventions
-keep `dev` known-good and make intent explicit for anyone picking up the work.
+orkowatch (binary `owatch`) audits the security of the host it runs on, on Linux,
+macOS, Windows, and the BSDs. This guide says how work on it is proposed, made, checked,
+and merged. How a part of it is built is in the [developer guides](#developer-guides).
 
 ## Getting started
 
-Before running any `make` target, install the required pipeline tools:
+1. Install the Go version `go.mod` names, or a newer one.
+2. Install the tools of the pipeline. The top of the [Makefile](../Makefile) lists each
+   one with its install command or its page. Install `golangci-lint` with `go install`
+   and not from a system's package manager, so it is built with the Go version the
+   project is:
 
-```sh
-make install-tools
-```
+   ```sh
+   go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+   ```
 
-On Windows, run the equivalent PowerShell script:
+   CI pins a version of each tool in
+   [its workflow](../.github/workflows/ci.yml). Where a tool's newest version reports
+   something CI does not, compare the versions first.
+3. Run owatch from the source, and then every gate:
 
-```powershell
-.\scripts\install-tools.ps1
-```
+   ```sh
+   go run ./cmd/owatch --help
+   make check
+   ```
 
-Tools already present are skipped. See `scripts/install-tools.sh` for the
-full list and manual fallback instructions for tools that cannot be
-auto-installed.
+The Makefile is for Linux, macOS, and WSL. On Windows, run the commands under
+[The pipeline](#on-windows) below.
 
 ## Developer guides
 
-Subsystem-specific design and implementation detail lives under
-`docs/dev_guide/`, one file per subsystem. Check the relevant guide before
-extending a subsystem, so decisions already made aren't duplicated or
-contradicted. Add a row here whenever a new guide is created — this table is
-a live index, not a one-time snapshot.
+Read the guide of a subsystem before changing it. Each says what the subsystem is
+responsible for, what each file owns, the imports allowed, how to extend it, the
+invariants it keeps, and its tests.
 
 | Guide | Covers |
 |---|---|
-| `docs/dev_guide/scan_registry.md` | `CheckMask` registry, filename derivation, `all`/`audit` composition model, package boundaries |
+| [The command tree and delivery](dev_guide/command_tree_and_delivery.md) | The commands, how `owatch all` composes its modules, and where a report goes |
+| [Selection and report files](dev_guide/selection_and_report_files.md) | The modules and checks a run can select, and the guards of a report file |
+| [Host identity, inventory, and sockets](dev_guide/host_identity_inventory_and_sockets.md) | The operating system, its software, sockets, accounts, and Windows folders |
+| [Host access](dev_guide/host_access.md) | Running a host's programs, privilege, untrusted paths, and directory walks |
+| [The audit](dev_guide/audit.md) | The four checks, their results, and the audit's report |
+| [The finding registry](dev_guide/finding_registry.md) | The definitions of findings, their severity, and their citations |
+| [Datasets and the store](dev_guide/datasets_and_the_store.md) | How a dataset is fetched, kept, and read |
+| [The sources](dev_guide/sources.md) | Each publisher's data and how it is read |
+| [Matching](dev_guide/matching.md) | Which vulnerabilities are in what a host runs |
+| [Scoring](dev_guide/scoring.md) | CVSS vectors, scores, and severity bands |
+| [Association](dev_guide/association.md) | Audit findings tied to vulnerabilities |
+| [Rendering and the results browser](dev_guide/rendering_and_the_results_browser.md) | Text safe to print, the live progress, and the browser |
+| [Notices](dev_guide/notices.md) | The licenses of what owatch carries and the terms of what it reads |
+
+A change to what a guide states updates the guide in the same pull request. So does a
+change to a flag, a default, or a report for the [README](../README.md), the
+[user guide](user_guide.md), and the command's own help.
 
 ## Priorities
 
-Every decision is weighed in this order, and none is compromised for
-short-term ease:
+Every decision is weighed in this order, and none is given up for short-term ease:
 
 1. Scalable
 2. Optimal
@@ -44,165 +65,204 @@ short-term ease:
 4. Safe
 5. Modular
 
-## Issue templates
+## Issues
 
-Open a GitHub issue before cutting any branch. Use the correct template:
+Open an issue before cutting a branch, from the template that fits:
 
-- `Bug` -- a confirmed defect with observed behavior
-- `Enhancement` -- new capability or improvement to existing behavior
-- `Chore` -- housekeeping, tooling, or maintenance with no user-facing behavior change
-- `Docs` -- documentation additions or corrections
-- `Infrastructure` -- CI, pipelines, build, release, or environment work
-- `Test` -- New tests, test infrastructure, or corrections to existing tests
+| Template | For |
+|---|---|
+| Bug | A confirmed defect with observed behavior |
+| Enhancement | A new capability, or an improvement to existing behavior |
+| Chore | Maintenance with no change a user sees |
+| Docs | Documentation added or corrected |
+| Infrastructure | CI, builds, releases, or environments |
+| Test | New tests, test infrastructure, or corrections to tests |
 
-Blank issues are disabled. If none of the templates fit, reconsider the scope.
+Blank issues are disabled. If no template fits, reconsider the scope.
 
-## Branch naming
+An issue states the work and what was decided, in the template's sections, so someone
+who was not part of the discussion can do it. Its acceptance criteria are things that
+can be shown to be true.
 
-`<type>/<issue#>-<short-description>`
+Report a defect from what was run and seen, with the command and its output. Leave out
+what identifies a person or a host: names of hosts and accounts, home directories,
+addresses, and serial numbers.
 
-- Types: `bug`, `enhancement`, `chore`, `docs`, `infrastructure`, `test`
-- Issue number is the GitHub issue this branch resolves
-- Description is lowercase, hyphen-separated, short enough to read at a glance
+## Branches
 
-Example: `chore/77-add-issue-pr-and-branch-templates`
+`<type>/<issue#>-<short-description>`, for example `bug/12-refused-report-directory`.
 
-## Workflow
+- The type is `bug`, `enhancement`, `chore`, `docs`, `infrastructure`, or `test`.
+- The description is lowercase and hyphenated, and short enough to read at a glance.
+- An issue has one branch, and a branch one issue.
 
-- One problem at a time. Cut sub-branches one at a time to avoid rebase debt.
-- Sub-branches merge into their parent before the parent merges up.
-- Planning issues establish design before any sub-issue branch is cut. No
-  sub-branch starts before the design document or interface definition is
-  committed to the planning branch.
-- `dev` is always known-good. `main` holds tagged releases only.
-- Direct commits to a parent branch are acceptable for small self-contained
-  changes. Anything substantial enough to warrant isolation gets its own
-  sub-branch and pipeline run.
-- Sub-branches that are substantial enough to warrant their own isolation
-  require a full issue with title and description before the branch is cut.
-- Planning branches establish a design or interface before sub-issue branches
-  are cut. Sub-issue branches merge back into the planning branch. The
-  planning branch merges to `dev` when all sub-issues are complete.
+`dev` is always known-good and only receives merges. It is not merged into a branch,
+not even to pick up newer work: a branch meets that work when it merges. `main` holds
+releases.
 
-## Pipeline gate
+Work found along the way that is not the issue's own, a defect, a missing document, or a
+piece large enough to stand alone, becomes a child: an issue of its own, attached to the
+parent, and a branch cut from the parent's and merged back into it. Children are taken
+one at a time, in the order they depend on each other, and a parent merges once its
+children have.
 
-The full local pipeline must pass before any merge:
-
-```sh
-gofmt -w .
-go build ./...
-go vet ./...
-gosec ./...
-govulncheck ./...
-golangci-lint run --timeout=5m
-GOOS=windows go build ./...  # required for any change touching a platform-tagged file or platform-aware package
-```
-
-On Windows, additionally run:
-
-```powershell
-Invoke-ScriptAnalyzer -Path . -Recurse  # PSScriptAnalyzer for any .ps1 changes
-```
-
-Shell scripts require `shellcheck` to pass before merge.
-
-`golangci-lint` must be installed via `go install` to match the local Go
-toolchain version:
-
-```sh
-go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
-```
-
-Do not install `golangci-lint` via a system package manager.
+Commit each change as it is finished, with a message that says what is now true, and
+`Refs #N` on a line of its own at the end.
 
 ## Pull requests
 
-- Follow the PR template. Fill the `Closes #` line with the issue number so
-  the linked issue auto-closes on merge.
-- Keep the `## Summary` / `## Changes` / `## Verified` structure.
-- PR summary describes what was done. Issue description reads like a user
-  story or design brief. These are different documents with different audiences.
+Fill in the template's sections: Summary, Scope, Acceptance criteria, and Notes.
+
+- The base is the parent's branch for a child, and `dev` for anything else.
+- The acceptance criteria are the issue's, each checked only where it was shown. In a
+  comment, say what was run, on which systems, and what was not.
+- Keep `Closes #N`. GitHub acts on it only for a merge into the default branch, so close
+  the issue by hand after a merge into any other.
+- Every merge is by a maintainer.
+
+Write *merge*, and not *promote*, for moving a branch into another.
+
+## The pipeline
+
+A change passes every gate on Linux and on Windows before it merges.
+
+### `make check`
+
+`make check` runs these in order and stops at the first that fails:
+
+| Target | Checks |
+|---|---|
+| `makefile-check` | The Makefile, with `checkmake`, and a help line for every target |
+| `fmt-check` | `gofmt` |
+| `vet` | `go vet` |
+| `lint` | `golangci-lint` for the system it runs on, with the settings in `.golangci.yml` |
+| `lint-platforms` | The same for each supported operating system |
+| `govulncheck` | Known vulnerabilities in what owatch calls |
+| `gosec` | Security analysis of the code |
+| `gitleaks` | Secrets in the history |
+| `syft-grype` | An SBOM of the tree, and vulnerabilities in it |
+| `test` | Every test, with the race detector |
+| `check-platforms` | A build for every supported platform |
+
+Two more are run by hand when a script changes, since `make check` does not run them:
+`make shell-lint` for the shell scripts, with `shfmt`, `shellcheck`, and `shellharden`,
+and `make ps-lint` on Windows for the PowerShell scripts, with PSScriptAnalyzer.
+
+A vulnerability `govulncheck` reports in the Go standard library is fixed by updating Go
+on the machine that runs it.
+
+### On Windows
+
+```powershell
+gofmt -l .
+go build ./...
+go vet ./...
+go test ./...
+golangci-lint run --timeout=5m
+gosec ./...
+govulncheck ./...
+```
+
+`gofmt -l` names each file that is not formatted, and nothing where all are.
+
+### CI
+
+CI runs on every push to a branch named as above, and on every pull request into one.
+Secrets are always scanned for. The rest is chosen by what changed:
+
+| Changed | Runs |
+|---|---|
+| A Go file, `go.mod`, `go.sum`, the Makefile, or anything under `cmd/` or `internal/` | Formatting, vet, lint, tests with the race detector, `govulncheck`, `gosec`, a build for each of seven platforms, and the SBOM's scan |
+| `.golangci.yml` | Lint |
+| The Makefile | Its own checks |
+| A shell or PowerShell script | That language's formatting and lint |
+
+CI lints on Linux alone and builds fewer platforms than `make check`, so a passing CI
+run does not stand in for it.
+
+## Code
+
+### Design
+
+- One implementation of a job. Before adding a type, a helper, or a field, look for every
+  place that does the same job, in every package, and share one. The copy is removed in
+  the change that adds the shared one.
+- No dead code. What has no caller is removed, exported or not. Before extending or
+  documenting code, confirm something calls it: a passing build does not show that.
+- Let the compiler hold a contract. A list of implementations has the interface as its
+  type, so one missing a method does not build.
+- Fail loudly, and validate at the boundary. Nothing that is not done reports success:
+  return an error that says what was not read or done, and why.
+- No `init` functions. What a platform needs set up is called by name.
+- Name a constant for every value of the domain. 0, 1, -1, and an index of a structure
+  may stay literal.
+- Support 32-bit and 64-bit platforms, and Windows from Windows 10 and Server 2016. A
+  count of bytes is an `int64`.
+
+### Rules a check holds
+
+- Only `internal/hostcmd` runs a program of the host, by its fixed path. The linter
+  refuses `os/exec` anywhere else but in tests.
+- Only `internal/dataset/fetch` opens a network connection.
+  `TestNoCommandOpensANetworkConnection` fails for any other.
+- Everything linked into owatch, and every dataset, is stated in the notices.
+  `TestNoticesStateWhatIsLinked` and `TestNoticesStateEveryDataset` fail where one is
+  not.
+- A finding's severity is what its CVSS vector computes. The registry refuses a
+  definition that states another.
+
+### Text from outside
+
+Text from the host, a file, or a server can hold what a terminal acts on. Print it
+through `internal/render`, as [Rendering and the results
+browser](dev_guide/rendering_and_the_results_browser.md) describes.
+
+### Naming
+
+- A checker's receiver is named for its check on every platform: `f` for the firewall,
+  `p` for permissions, `s` for SSH, and `u` for users.
+- American spelling, in code and in text: license, behavior, canceled.
+
+### Comments
+
+- Every package has a `// Package X` comment that says what it does and where it fits.
+- Every exported symbol has a comment that begins with its name and tells a caller what
+  it does, without the code in view. An unexported one has a comment where it is not
+  obvious.
+- A comment inside a function says why, where the code cannot.
+- Say it in as few sentences as it takes. The history of a change belongs in its commit
+  and its pull request.
+- No issue or pull request number in code, data, comments, or errors. Describe later work
+  in words.
+- `#nosec` and `//nolint:` are separate directives and are not put on one line. Each
+  names its rule and gives the reason.
 
 ## Registry citations
 
-YAML registry entries require verified citable sources (CIS Benchmarks, NIST
-SP 800-53 Rev 5, or equivalent). Fabricated or stretched citations are not
-accepted. A check idea taken from a reference manual still needs a primary
-citation behind the registry entry. No entry ships without a citation.
-
-## Code conventions
-
-- Doc comments are documentation, not narration. Every exported symbol gets a
-  doc comment beginning with the symbol name, written as one or more complete
-  sentences that describe purpose and behavior precisely enough to stand alone
-  without the code beneath them. Godoc renders these directly -- write them
-  for a reader who cannot see the implementation.
-- Package-level `// Package X ...` comments are required in every package.
-  They appear at the top of the godoc page and must describe what the package
-  does and where it fits in the architecture.
-- Unexported symbols that are non-obvious get a doc comment following the same
-  standard. Unexported symbols that are self-evident do not need one.
-- Body comments (inside function bodies) explain why a non-obvious decision
-  was made, briefly. They do not narrate what the code already shows.
-- Completeness and precision are the standard. Padding, filler phrases, and
-  AI-sounding prose are not. A correct doc comment reads like a manual entry,
-  not a summary of what you just did.
-- No dead code. Every unexported symbol must have a live caller. Every
-  unexported function must justify its existence with active use.
-- No copy-paste between files or packages. Extract a helper.
-- Named constants for domain values. Structural indices may stay literal.
-- No hardcoded severity strings. Severity is derived from CVSS score ranges
-  via `SeverityFromCVSS`.
-- No stubs that silently succeed. Return a typed sentinel error instead so the
-  caller knows the subsystem is not yet configured.
-- Comments explain why, not what. Naming carries meaning. Verbose explanation
-  lives in docs, not in function bodies.
-- Use merge/merged/merging, not promote/promoted/promoting.
-
-## Code quality: no dead or duplicate code
-
-Dead code is not merged, under any circumstance -- exported or unexported,
-finished feature or abandoned attempt. If a package, type, or function has
-no demonstrable live caller, it is removed, not left in place "in case it's
-useful." The same standard applies to duplicate implementations: if two
-pieces of code solve the same problem, one is removed or they are
-consolidated with a stated reason for keeping both.
-
-This is enforced, not assumed. Before extending or documenting any existing
-code, confirm it is actually called from somewhere real -- a passing build
-and clean lint output are not evidence of that. The goal is to keep the
-codebase's actual surface area matched to what's genuinely in use, which
-keeps throughput high and both attack surface and maintenance burden as
-small as the feature set actually requires.
+A definition in the finding registry cites what it rests on, and a citation is never
+guessed at or stretched. NIST controls come from the bundled catalog. A CIS reference or
+a URL gets a `verified` date only after it was compared with its source, and until then
+it is kept and not shown to a reader. [The finding
+registry](dev_guide/finding_registry.md) gives the rules and the steps.
 
 ## Tests
 
-Follow the issue template when opening a test issue. Go testing categories
-in use in this project:
+- Tests use the standard `testing` package, and are in a `_test.go` file beside what they
+  test, in the same package.
+- Most are table-driven: a map or a slice of cases, each named for what it shows.
+- `FuzzCompare` in `internal/pkgversion` is the one fuzz test. What it found is kept
+  under `testdata/fuzz/`.
+- Files a test reads are in `testdata/` beside it. Data taken from a source is named with
+  the day it was taken, and what is taken of it is unchanged. Nothing in it identifies
+  a person or a host.
+- Helpers shared by the tests of several packages are in a package of their own, as
+  `internal/dataset/datasettest` is.
+- A test of one platform has that platform's build constraint, as the code does.
+- A test that compares owatch with a tool of the host skips where the host lacks it.
 
-- **Unit** -- isolated logic, one function or type at a time
-- **Integration** -- component communication across package boundaries
-- **Table-driven** -- scaling coverage cleanly across input variants
-- **Fuzz** -- edge-case and boundary discovery
-- **Benchmark** -- performance validation for hot paths
-- **Example** -- doubles as documentation; rendered by godoc
+Show that a test tests something: break the change on purpose, in a way that compiles,
+see the test fail for that reason, and restore it. If it still passes, either the test
+misses the case or the code was not needed.
 
-All tests use the standard `testing` package unless a design discussion
-recorded in `docs/dev_guide/testing.md` justifies an addition.
-
-Test file placement follows Go convention:
-
-- Unit, integration, table-driven, fuzz, benchmark, and example tests live
-  alongside the package they test in a `_test.go` file. Use `package X` for
-  white-box tests that need access to unexported symbols, and `package X_test`
-  for black-box tests that exercise only the exported surface.
-- Functional and end-to-end tests that invoke the compiled `owatch` binary
-  directly live in a top-level `tests/` directory.
-- Test fixture files live in a `testdata/` subdirectory alongside the package
-  that uses them.
-
-`_test.go` files are excluded from the compiled binary by the Go toolchain
-unconditionally. No separation is needed to keep tests out of the binary.
-
-Platform-specific test files follow the same build tag conventions as
-production code.
+A change that reads a host is run on a real one of each platform it touches, and a
+change that reads a dataset on the data its source publishes.

@@ -462,6 +462,8 @@ func TestDocumentsKeepRefuses(t *testing.T) {
 	}{
 		"not a document":         {[]byte(`<html>`), "is not a CVRF document"},
 		"vulnerabilities first":  {vulnsFirst, "names its vulnerabilities before its products"},
+		"a list before one":      {append([]byte(`[]`), doc(good)...), "document 1 is not a CVRF document: it is not an object"},
+		"no products before one": {append([]byte(`{}`), doc(good)...), "document 1: it names no products"},
 		"no release":             {noRelease, "states no release"},
 		"two severities":         {doc(good, twoSeverities), "two of its severity"},
 		"no revision":            {doc(good, noRevision), "states no revision"},

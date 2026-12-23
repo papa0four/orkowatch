@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"strings"
 	"sync"
 
 	"github.com/papa0four/orkowatch/internal/account"
@@ -55,13 +54,6 @@ type (
 		tag  uint32
 		perm uint32
 		id   uint32
-	}
-
-	// nsswitchLine is one database line of nsswitch.conf: the database and
-	// the sources it lists, in order.
-	nsswitchLine struct {
-		database string
-		sources  []string
 	}
 )
 
@@ -172,36 +164,4 @@ func rootGroupReach(ctx context.Context) (reachability, error) {
 	default:
 		return reachRootOnly, nil
 	}
-}
-
-// parseNsswitch returns the database lines of nsswitch.conf. Bracketed
-// action items such as [NOTFOUND=return] are not sources and are left out.
-func parseNsswitch(data []byte) []nsswitchLine {
-	var lines []nsswitchLine
-	for _, line := range strings.Split(string(data), "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		database, ok := strings.CutSuffix(fields[0], ":")
-		if !ok {
-			continue
-		}
-
-		entry := nsswitchLine{database: database}
-		var inAction bool
-		for _, source := range fields[1:] {
-			if strings.HasPrefix(source, "[") {
-				inAction = true
-			}
-			if inAction {
-				inAction = !strings.HasSuffix(source, "]")
-				continue
-			}
-			entry.sources = append(entry.sources, source)
-		}
-		lines = append(lines, entry)
-	}
-	return lines
 }

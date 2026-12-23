@@ -6,6 +6,7 @@ package softwarelist
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -28,10 +29,15 @@ const (
 
 var addressValues = []string{"URLInfoAbout", "HelpLink", "URLUpdateInfo"}
 
-// uninstallHive names one registry location that records installed software.
+// uninstallHive names one registry location that records installed software,
+// the registry view it is read in, and how an error names it. Windows gives a
+// 32-bit process that names no view the 32-bit view of HKLM\Software, so
+// every read names one.
 type uninstallHive struct {
 	root registry.Key
 	path string
+	view uint32
+	name string
 }
 
 // uninstallValues reads the values of an uninstall key, as registry.Key does.
@@ -42,10 +48,15 @@ type uninstallValues interface {
 
 // getPlatformSoftwareList reads installed software directly from the Windows
 // registry. Four locations are checked for complete coverage:
-//   - HKLM 64-bit uninstall path (system-wide 64-bit installs)
-//   - HKLM 32-bit Wow6432Node path (system-wide 32-bit installs)
-//   - HKCU 64-bit uninstall path (current user 64-bit installs)
-//   - HKCU 32-bit Wow6432Node path (current user 32-bit installs)
+//   - the 64-bit view of HKLM (system-wide 64-bit installs)
+//   - the 32-bit view of HKLM (system-wide 32-bit installs)
+//   - HKCU's uninstall path (current user installs)
+//   - HKCU's Wow6432Node path (current user 32-bit installs)
+//
+// HKLM is read in both views by every build, so a 32-bit owatch lists what a
+// 64-bit one does. A location that does not exist holds nothing; one that
+// exists and cannot be read fails the inventory, which would otherwise read
+// as complete.
 //
 // An entry of one name and version that appears in several of them is listed
 // once; entries of one name and different versions are different software
@@ -59,10 +70,10 @@ type uninstallValues interface {
 // cancellation point.
 func getPlatformSoftwareList(ctx context.Context) ([]SoftwareEntry, error) {
 	hives := []uninstallHive{
-		{registry.LOCAL_MACHINE, uninstallPath},
-		{registry.LOCAL_MACHINE, uninstallPath32},
-		{registry.CURRENT_USER, uninstallPath},
-		{registry.CURRENT_USER, uninstallPath32},
+		{registry.LOCAL_MACHINE, uninstallPath, registry.WOW64_64KEY, "the 64-bit view of HKLM"},
+		{registry.LOCAL_MACHINE, uninstallPath, registry.WOW64_32KEY, "the 32-bit view of HKLM"},
+		{registry.CURRENT_USER, uninstallPath, registry.WOW64_64KEY, "HKCU"},
+		{registry.CURRENT_USER, uninstallPath32, registry.WOW64_64KEY, "HKCU's Wow6432Node"},
 	}
 
 	var entries []SoftwareEntry
@@ -71,11 +82,19 @@ func getPlatformSoftwareList(ctx context.Context) ([]SoftwareEntry, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		for _, sub := range subkeyNames(hive) {
+		subkeys, err := subkeyNames(hive)
+		if err != nil {
+			return nil, err
+		}
+		for _, sub := range subkeys {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if entry, ok := readUninstallEntry(hive.root, hive.path+`\`+sub); ok {
+			entry, ok, err := readUninstallEntry(hive, sub)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
 				entries = append(entries, entry)
 			}
 		}
@@ -101,31 +120,40 @@ func listedOnce(entries []SoftwareEntry) []SoftwareEntry {
 	})
 }
 
-// subkeyNames enumerates the subkeys of a hive, or nothing when it cannot be
-// opened or read. A hive that does not exist is normal on a host that never
-// installed software of that class.
-func subkeyNames(hive uninstallHive) []string {
-	k, err := registry.OpenKey(hive.root, hive.path, registry.ENUMERATE_SUB_KEYS|registry.QUERY_VALUE)
+// subkeyNames enumerates the subkeys of a hive, in its view. A hive that does
+// not exist holds nothing, as on a host that never installed software of that
+// class.
+func subkeyNames(hive uninstallHive) ([]string, error) {
+	k, err := registry.OpenKey(hive.root, hive.path, registry.ENUMERATE_SUB_KEYS|registry.QUERY_VALUE|hive.view)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("the uninstall key in %s could not be opened: %w", hive.name, err)
 	}
 	defer k.Close() //nolint:errcheck // read-only registry handle; close error does not affect the inventory
 
 	names, err := k.ReadSubKeyNames(-1)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("the uninstall key in %s could not be read: %w", hive.name, err)
 	}
-	return names
+	return names, nil
 }
 
-// readUninstallEntry reads one uninstall subkey into a SoftwareEntry.
-func readUninstallEntry(root registry.Key, path string) (SoftwareEntry, bool) {
-	sk, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
+// readUninstallEntry reads one uninstall subkey of a hive, in its view, into
+// a SoftwareEntry. A subkey removed since its hive was enumerated is no
+// product.
+func readUninstallEntry(hive uninstallHive, sub string) (SoftwareEntry, bool, error) {
+	sk, err := registry.OpenKey(hive.root, hive.path+`\`+sub, registry.QUERY_VALUE|hive.view)
+	if errors.Is(err, registry.ErrNotExist) {
+		return SoftwareEntry{}, false, nil
+	}
 	if err != nil {
-		return SoftwareEntry{}, false
+		return SoftwareEntry{}, false, fmt.Errorf("uninstall key %q in %s could not be opened: %w", sub, hive.name, err)
 	}
 	defer sk.Close() //nolint:errcheck // read-only registry handle; close error does not affect the inventory
-	return uninstallEntry(sk)
+	entry, ok := uninstallEntry(sk)
+	return entry, ok, nil
 }
 
 // uninstallEntry is the entry an uninstall key's values state. A key without

@@ -112,6 +112,30 @@ func TestPackageOfTheSystemIsNotTied(t *testing.T) {
 	}
 }
 
+// A kernel's unit names the packages it is built into, and a condition
+// resting on one of them is tied to none of the kernel's vulnerabilities by
+// its name: the match does not say which of the packages a vulnerability is
+// in. One whose records name a file of a component the condition rests on is
+// still tied by the file.
+func TestKernelPackagesAreNotTied(t *testing.T) {
+	a := audited(resting("firewall.iptables_default_accept", finding.ResultFail,
+		finding.RestsOn{Kind: finding.RestPackage, Name: "linux-modules-7.0-generic", Manager: softwarelist.ManagerDpkg, File: "/lib/modules/7.0-generic/kernel/net/netfilter/nf_tables.ko"},
+		netfilter))
+	m := vulnmatch.View{
+		Order:   softwarelist.ManagerDpkg,
+		Systems: []vulnmatch.System{{Name: "linux", Installed: "7.0", Kernel: "7.0-generic", Running: true}},
+		Packages: []vulnmatch.PackageMatches{{
+			Package: "linux", Installed: "7.0", System: true,
+			Binaries:        []string{"linux-image-7.0-generic", "linux-modules-7.0-generic"},
+			Vulnerabilities: []vulnmatch.Vulnerability{in("CVE-1", nil, nil), in("CVE-2", []string{"net/netfilter/nf_tables_api.c"}, nil)},
+		}},
+	}
+	a, _ = Associate(a, m)
+	if got, want := listedBy(a), []string{"CVE-2 7.0 source path:netfilter"}; !slices.Equal(got, want) {
+		t.Errorf("the condition lists %q, want %q", got, want)
+	}
+}
+
 // A vulnerability of a unit of the system whose records name a file of the
 // packet filter is tied to a condition resting on it, in every kernel
 // installed, each stated as running or not. One naming only the load

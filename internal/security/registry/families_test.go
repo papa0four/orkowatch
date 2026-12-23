@@ -22,6 +22,13 @@ func TestLinuxFamilies(t *testing.T) {
 			"/etc/os-release could not be read: permission denied"},
 		{"Gentoo, whose family has no rules", map[string]string{"ID": "gentoo"}, nil, []Distro{"gentoo", DistroGeneric},
 			"os-release names gentoo, which no rule family covers"},
+		{"Fedora, whose family's file holds no rules", map[string]string{"ID": "fedora"}, nil, []Distro{DistroFedora, DistroGeneric},
+			"os-release names fedora, which no rule family covers"},
+		{"openSUSE, whose family's file holds no rules", map[string]string{"ID": "opensuse-leap", "ID_LIKE": "suse opensuse"}, nil,
+			[]Distro{DistroSUSE, DistroGeneric}, "os-release names opensuse-leap, suse, opensuse, which no rule family covers"},
+		{"Alpine, whose family's file holds no rules", map[string]string{"ID": "alpine"}, nil, []Distro{DistroAlpine, DistroGeneric},
+			"os-release names alpine, which no rule family covers"},
+		{"RHEL, like Fedora", map[string]string{"ID": "rhel", "ID_LIKE": "fedora"}, nil, []Distro{DistroRHEL, DistroFedora, DistroGeneric}, ""},
 		{"unknown, like another unknown", map[string]string{"ID": "a", "ID_LIKE": "b c"}, nil, generic,
 			"os-release names a, b, c, which no rule family covers"},
 		{"no ID", map[string]string{}, nil, generic, "os-release names no distribution"},
@@ -44,7 +51,9 @@ func TestRules(t *testing.T) {
 		ctx  OSContext
 		want []Distro
 	}{
-		{OSContext{Platform: PlatformLinux, Families: []Distro{DistroRHEL, DistroFedora, DistroGeneric}}, []Distro{DistroRHEL, DistroFedora, DistroGeneric}},
+		{OSContext{Platform: PlatformLinux, Families: []Distro{DistroRHEL, DistroFedora, DistroGeneric}}, []Distro{DistroRHEL, DistroGeneric}},
+		{OSContext{Platform: PlatformLinux, Families: []Distro{DistroFedora, DistroGeneric}}, []Distro{DistroGeneric}},
+		{OSContext{Platform: PlatformUnix, Families: []Distro{DistroOpenBSD}}, nil},
 		{OSContext{Platform: PlatformLinux, Families: []Distro{"gentoo"}}, []Distro{DistroGeneric}},
 		{OSContext{Platform: PlatformLinux}, []Distro{DistroGeneric}},
 		{OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}, []Distro{DistroFreeBSD}},

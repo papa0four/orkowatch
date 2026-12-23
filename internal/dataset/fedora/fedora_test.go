@@ -558,7 +558,7 @@ func TestDescribedByItsReferences(t *testing.T) {
 			t.Errorf("%s names %q and describes %+v, want %q and %+v", id, r.Vulnerabilities, r.Described, want.cves, want.described)
 		}
 	}
-	if want := "2 records are kept without their descriptions, each of which holds a character a terminal would act on"; facts.Note != want {
+	if want := "2 records are kept without text their source states of them, each of which holds a character a terminal would act on"; facts.Note != want {
 		t.Errorf("the data notes %q, want %q", facts.Note, want)
 	}
 }
@@ -632,5 +632,16 @@ func TestNewestPublished(t *testing.T) {
 	_, facts, err := records(t, compressed(t, document), f44)
 	if err != nil || !facts.Date.Equal(time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)) || !facts.NewestPublished.Equal(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("dated %v, newest published %v, %v", facts.Date, facts.NewestPublished, err)
+	}
+}
+
+// A build with more than one fault is refused for the same one on every
+// run: the first of its name, version, release, and architecture.
+func TestABuildOfTwoFaultsIsRefusedForTheFirst(t *testing.T) {
+	for range 100 {
+		_, err := build{Name: "a\tb", Version: "1\t2", Release: "3\t4", Arch: "x\ty"}.version()
+		if err == nil || !strings.Contains(err.Error(), "a package's name") {
+			t.Fatalf("gave %v, want it refused for the package's name", err)
+		}
 	}
 }

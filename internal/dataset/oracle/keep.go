@@ -239,13 +239,11 @@ func keepWithin(fetched dataset.Fetched, host *osfingerprint.OSInfo, kept io.Wri
 		return err
 	}
 	expanded := dataset.Limited(bzip2.NewReader(io.NewSectionReader(fetched.Data, 0, fetched.Size)), limit)
-	if err := keepOf(expanded, of, kept); err != nil {
-		if expanded.Past() {
-			return fmt.Errorf("%s expand past %d bytes", document, limit)
-		}
-		return err
+	err = keepOf(expanded, of, kept)
+	if expanded.Past() {
+		return fmt.Errorf("%s expand past %d bytes", document, limit)
 	}
-	return nil
+	return err
 }
 
 // keepOf is Keep of the definitions expanded, for the host of.

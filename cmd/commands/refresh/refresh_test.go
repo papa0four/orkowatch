@@ -62,15 +62,22 @@ func TestPlanRefreshTakesThePlacesLimit(t *testing.T) {
 
 // A plan holds each dataset that applies to the host with its download as its
 // origin states it, or the most a fetch may read when it states none, and
-// whether it is large; it fetches nothing, builds no fetcher when nothing
-// applies, and refuses an elevated process before building one.
+// whether it is large; it tells Sizing once, before the first dataset is
+// located, and not at all when nothing applies or the process is elevated; it
+// fetches nothing, builds no fetcher when nothing applies, and refuses an
+// elevated process before building one.
 func TestPlanRefresh(t *testing.T) {
 	debian := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12"}
 	d, _, origins := planning(t)
 	origins.Sizes["debian-data"] = LargeDownload + 1
+	var sized []int
+	d.Sizing = func() { sized = append(sized, len(origins.Located)) }
 	plan, err := d.Plan(context.Background(), debian, d.open)
 	if err != nil || len(plan.datasets) != 2 || plan.host != debian {
 		t.Fatalf("plan %+v, %v", plan, err)
+	}
+	if !slices.Equal(sized, []int{0}) {
+		t.Errorf("Sizing was told with these many located: %v, want once before any", sized)
 	}
 	wanted, debianData := plan.datasets[0], plan.datasets[1]
 	if wanted.dataset.ID() != "wanted" || wanted.size != int64(len(datasettest.Content)) || !wanted.stated || wanted.allowed != 10*time.Minute || wanted.large() {
@@ -87,6 +94,7 @@ func TestPlanRefresh(t *testing.T) {
 	}
 
 	delete(origins.Sizes, "wanted")
+	d.Sizing = nil
 	plan, err = d.Plan(context.Background(), &osfingerprint.OSInfo{OS: "linux", Platform: "ubuntu"}, d.open)
 	if err != nil || len(plan.datasets) != 1 || plan.datasets[0].stated || plan.datasets[0].size != dataset.FetchLimit(plan.datasets[0].dataset) ||
 		!strings.HasPrefix(plan.datasets[0].String(), "wanted: up to ") {
@@ -100,14 +108,16 @@ func TestPlanRefresh(t *testing.T) {
 		opened = true
 		return d.open(ctx)
 	}
+	sized = nil
+	d.Sizing = func() { sized = append(sized, len(origins.Located)) }
 	d.Known = nil
-	if plan, err := d.Plan(context.Background(), debian, open); err != nil || len(plan.datasets) != 0 || built || opened {
-		t.Errorf("with nothing known: %+v, %v, a fetcher built %v, the store opened %v", plan, err, built, opened)
+	if plan, err := d.Plan(context.Background(), debian, open); err != nil || len(plan.datasets) != 0 || built || opened || sized != nil {
+		t.Errorf("with nothing known: %+v, %v, a fetcher built %v, the store opened %v, Sizing told %v", plan, err, built, opened, sized)
 	}
 	d.Known = []dataset.Dataset{datasettest.Dataset{Name: "wanted", Applies: true}}
 	d.Elevated = func() bool { return true }
-	if _, err := d.Plan(context.Background(), debian, open); !errors.Is(err, ErrElevated) || built || opened {
-		t.Errorf("elevated: %v, a fetcher built %v, the store opened %v", err, built, opened)
+	if _, err := d.Plan(context.Background(), debian, open); !errors.Is(err, ErrElevated) || built || opened || sized != nil {
+		t.Errorf("elevated: %v, a fetcher built %v, the store opened %v, Sizing told %v", err, built, opened, sized)
 	}
 	if len(origins.Fetched) != 0 {
 		t.Errorf("planning fetched %q", origins.Fetched)
@@ -192,11 +202,7 @@ func TestDataRefreshStatesRequestsNamedByWhatIsFetched(t *testing.T) {
 	}
 }
 
-// A dataset that could not be located is taken as no size stated: the most
-// the dataset may hold, named as up to that from its origin's own address.
-// It is located again when it is fetched, and fetched from where it is then
-// found.
-// TestPlanIsOverTheCopyHeld shows a dataset is located with the copy the
+// A dataset is located with the copy the
 // plan's store holds, and with none where the store holds none.
 func TestPlanIsOverTheCopyHeld(t *testing.T) {
 	d, _, origins := planning(t)
@@ -214,6 +220,10 @@ func TestPlanIsOverTheCopyHeld(t *testing.T) {
 	}
 }
 
+// A dataset that could not be located is taken as no size stated: the most
+// the dataset may hold, named as up to that from its origin's own address.
+// It is located again when it is fetched, and fetched from where it is then
+// found.
 func TestPlanRefreshWithALocateThatFails(t *testing.T) {
 	d, _, origins := planning(t)
 	origins.LocateErrs = map[string]error{"wanted": errors.New("HEAD answered 500")}

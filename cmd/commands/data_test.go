@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
+	"github.com/papa0four/orkowatch/cmd/commands/delivery/deliverytest"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
 	"github.com/papa0four/orkowatch/cmd/commands/refresh/refreshtest"
@@ -263,10 +264,10 @@ func TestDataRefusesAnOpenStore(t *testing.T) {
 func TestDataStatusReport(t *testing.T) {
 	d, s := testData(t, false, "")
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "wanted"}, datasettest.Content, dataNow.Add(-8*duration.Day), nil)
-	dir := t.TempDir()
+	dir, saving := deliverytest.ReportFile(t)
 
 	for _, format := range []string{"json", "yaml"} {
-		if _, err := run(d, "status", "-o", format, "--report-file", dir); err != nil {
+		if _, err := run(d, append([]string{"status", "-o", format}, saving...)...); err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}
 		saved, err := filepath.Glob(filepath.Join(dir, "owatch-*-m.d-*."+format))
@@ -278,7 +279,7 @@ func TestDataStatusReport(t *testing.T) {
 			t.Fatal(err)
 		}
 		f, _ := delivery.ParseFormat(format)
-		report, err := decodeReport(saved[0], f, delivery.FormatText, data)
+		_, report, err := openSaved(saved[0], f, delivery.FormatText, data)
 		if err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}
@@ -321,8 +322,8 @@ func TestDataStatusSaysWhatWasInstalled(t *testing.T) {
 	} {
 		d, _ := testData(t, false, "")
 		installing(d, tt.adoption)
-		dir := t.TempDir()
-		if _, err := run(d, "status", "-o", "text", "--report-file", dir); err != nil {
+		dir, saving := deliverytest.ReportFile(t)
+		if _, err := run(d, append([]string{"status", "-o", "text"}, saving...)...); err != nil {
 			t.Fatal(err)
 		}
 		saved, err := filepath.Glob(filepath.Join(dir, "owatch-*"))
@@ -414,6 +415,8 @@ var matchedHosts = []*osfingerprint.OSInfo{
 		WSL: &osfingerprint.WSL{Kernel: osfingerprint.WSLKernelMicrosoft, Upstream: "6.18.58"}},
 	{OS: "linux", Platform: "ubuntu", PlatformVersion: "26.04", Architecture: "amd64",
 		Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}},
+	{OS: "linux", Platform: "fedora", PlatformVersion: "44", Architecture: "arm64",
+		Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{{Distribution: "ubuntu", Release: "22.04"}}}},
 	{OS: "linux", Platform: "arch", PlatformVersion: "rolling", KernelVersion: "7.0.0-44-generic",
 		KernelBuild: &osfingerprint.KernelBuild{Distribution: osfingerprint.KernelUbuntu, Version: "7.0.0-44.44", Flavour: "generic", Upstream: "7.0.14"}},
 	{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-RELEASE"},
@@ -470,8 +473,8 @@ func TestKnownDatasets(t *testing.T) {
 
 	d, _ := testData(t, false, "")
 	d.known = held.Known()
-	dir := t.TempDir()
-	if _, err := run(d, "status", "-o", "text", "--report-file", dir); err != nil {
+	dir, saving := deliverytest.ReportFile(t)
+	if _, err := run(d, append([]string{"status", "-o", "text"}, saving...)...); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := filepath.Glob(filepath.Join(dir, "owatch-*"))

@@ -19,6 +19,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
+	"github.com/papa0four/orkowatch/internal/tui"
 )
 
 // refreshCmd returns owatch data refresh.
@@ -34,15 +35,17 @@ func (d *dataCmd) refreshCmd() *cobra.Command {
 		Short: "Fetch the datasets this host needs, over HTTPS",
 		Long: `Fetch the datasets that apply to this host into the account's store, each
 from the address its source publishes it at. It, and r in the results browser
-of owatch osinfo, owatch software, owatch audit, and owatch all, which runs its
-steps, are the only ways owatch opens a network connection. It connects over HTTPS to the hosts the
+of owatch osinfo, owatch software, owatch audit, and owatch all, and of a saved
+report of owatch osinfo, owatch software, or owatch all in owatch browse, which
+runs its steps, are the only ways owatch opens a network connection. It connects over HTTPS to the hosts the
 datasets themselves name and to no other, sends nothing about this host, reads
 no more than a dataset's origin may serve, and gives up on a download that runs
 past the time its size allows or that receives nothing for a minute. A proxy
 named by HTTPS_PROXY is used; no other environment variable changes where it
 connects.
 
-Each dataset's size, and the time its download is allowed, is printed before it
+It says it is sizing the datasets while it asks their servers their sizes, and
+each dataset's size, and the time its download is allowed, is printed before it
 is fetched: its size at 256 KiB a second, and never less than ten minutes. A
 dataset whose source answers in pages, a set number of entries a request, is
 fetched up to four pages at a time and states how many requests it takes, and
@@ -61,7 +64,8 @@ the terminal. Two datasets kept from the same file fetch it once, and the
 second is not asked about again. What is fetched is
 checked as any dataset is before it replaces the copy held. A download that
 fails because a server is briefly unable to answer, or that stalls, is tried
-three times; one that fails for another reason once. A dataset that could not
+up to seven times, its waits growing to 32 seconds; one that reaches no server
+three times; and one that fails for another reason once. A dataset that could not
 be refreshed keeps the copy held, and owatch data status shows the failure
 until it is refreshed. A refresh that can make no connection at all, as on a
 host with no network, stops there, fetches nothing after it, and names the way
@@ -105,7 +109,7 @@ refreshed.`,
 	}
 	cmd.Flags().StringVar(&to, "to", "", "Write the datasets to this directory instead of the store, to carry to another host")
 	cmd.Flags().StringVar(&forHost, "for", "", "Fetch for another host, named by the Target line owatch osinfo prints there (requires --to)")
-	cmd.Flags().BoolVar(&yes, "yes", false, "Fetch a dataset larger than 100 MiB without asking first")
+	cmd.Flags().BoolVar(&yes, "yes", false, "Fetch a dataset larger than 100 MiB, or that may take more than 100 requests, without asking first")
 	return cmd
 }
 
@@ -116,8 +120,11 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 	if err != nil {
 		return err
 	}
-	plan, err := d.planner().Plan(ctx, host, func(ctx context.Context) (store.Store, error) { return d.refreshDest(ctx, to) })
-	if err != nil {
+	planner := d.planner()
+	var said error
+	planner.Sizing = func() { _, said = fmt.Fprintln(out, tui.SizingDatasets) }
+	plan, err := planner.Plan(ctx, host, func(ctx context.Context) (store.Store, error) { return d.refreshDest(ctx, to) })
+	if err = errors.Join(err, said); err != nil {
 		return err
 	}
 	if plan.Len() == 0 {
@@ -129,7 +136,7 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 		return err
 	}
 
-	report := progress.New(out, d.width, d.now)
+	report := progress.New(out, d.terminal, d.now)
 	chosen, declined, err := plan.Choose(out, prompt, refresh.Asking{Interactive: d.interactive, In: d.in}, yes, report)
 	if err != nil {
 		return err

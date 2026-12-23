@@ -2,8 +2,8 @@
 
 // internal/security/checker/netapi_windows.go
 
-// Native reads of the local account database, group membership and account
-// policy through the Network Management API. These return flag bits, SIDs and
+// Native reads of the local account database, group membership, account
+// policy, and shares through the Network Management API. These return flag bits, SIDs and
 // integers where the tools they replace print localized text.
 
 package checker
@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Network Management API values from lmaccess.h. The structure layouts below
+// Network Management API values from lmaccess.h and lmshare.h. The structure layouts below
 // were confirmed on a live host against what Get-LocalUser and net accounts
 // report for the same accounts and policy.
 const (
@@ -42,6 +42,13 @@ const (
 	modalsLevelPassword = 0
 	modalsLevelLockout  = 3
 	membersLevelSID     = 0
+	shareLevelRemark    = 1
+	shareLevelPath      = 2
+
+	// shareTypeSpecial is STYPE_SPECIAL in SHARE_INFO_1.shi1_type: a share
+	// the system keeps for administration, such as ADMIN$, IPC$, and the
+	// share of each volume.
+	shareTypeSpecial = 0x80000000
 )
 
 type (
@@ -89,6 +96,36 @@ type (
 		sid *windows.SID
 	}
 
+	// shareInfo1 is SHARE_INFO_1, which any caller may read.
+	shareInfo1 struct {
+		name   *uint16
+		kind   uint32
+		remark *uint16
+	}
+
+	// shareInfo2 is SHARE_INFO_2, which adds the path a share exports and is
+	// given to an administrator alone.
+	shareInfo2 struct {
+		name   *uint16
+		kind   uint32
+		remark *uint16
+		_      uint32 // shi2_permissions
+		_      uint32 // shi2_max_uses
+		_      uint32 // shi2_current_uses
+		path   *uint16
+		_      *uint16 // shi2_passwd
+	}
+
+	// windowsShare is one share the host exports. special marks a share the
+	// system keeps for administration, by its type and not by its name.
+	// path is empty where the run may not read it.
+	windowsShare struct {
+		name    string
+		path    string
+		remark  string
+		special bool
+	}
+
 	// windowsAccount is one local account as the account database records
 	// it. identityErr is set when the account's SID and Internet identity
 	// could not be read, in which case neither sid nor internetIdentity
@@ -120,6 +157,7 @@ var (
 	netapi32                    = windows.NewLazySystemDLL("netapi32.dll")
 	procNetUserModalsGet        = netapi32.NewProc("NetUserModalsGet")
 	procNetLocalGroupGetMembers = netapi32.NewProc("NetLocalGroupGetMembers")
+	procNetShareEnum            = netapi32.NewProc("NetShareEnum")
 )
 
 // errNoBuffer is the answer to a Network Management call that reported
@@ -283,6 +321,74 @@ func userModals[T any](level uintptr) (T, error) {
 		return policy, err
 	}
 	return entries[0], nil
+}
+
+// localShares enumerates the shares the host exports, with the path of each
+// where the run may read it: the level that carries the path is refused to a
+// run that is not an administrator's, which reads the shares without it.
+func localShares() ([]windowsShare, error) {
+	shares, err := sharesWithPaths()
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return shares, err
+	}
+	return sharesWithoutPaths()
+}
+
+// sharesWithPaths reads the shares at the level that carries each one's path.
+func sharesWithPaths() ([]windowsShare, error) {
+	return enumShares(shareLevelPath, func(s shareInfo2) windowsShare {
+		return windowsShare{
+			name:    windows.UTF16PtrToString(s.name),
+			path:    windows.UTF16PtrToString(s.path),
+			remark:  windows.UTF16PtrToString(s.remark),
+			special: s.kind&shareTypeSpecial != 0,
+		}
+	})
+}
+
+// sharesWithoutPaths reads the shares at the level any caller may read.
+func sharesWithoutPaths() ([]windowsShare, error) {
+	return enumShares(shareLevelRemark, func(s shareInfo1) windowsShare {
+		return windowsShare{
+			name:    windows.UTF16PtrToString(s.name),
+			remark:  windows.UTF16PtrToString(s.remark),
+			special: s.kind&shareTypeSpecial != 0,
+		}
+	})
+}
+
+// enumShares reads every share at level, whose layout T is, as read gives
+// each.
+func enumShares[T any](level uintptr, read func(T) windowsShare) ([]windowsShare, error) {
+	var shares []windowsShare
+	var resume uint32
+
+	for {
+		var buf *byte
+		var count, total uint32
+		status, _, _ := procNetShareEnum.Call(0, level, //nolint:errcheck // the third result is GetLastError, which this API does not set; status carries the outcome
+			uintptr(unsafe.Pointer(&buf)), netPreferAllEntries, // #nosec G103 -- out parameter receiving the buffer
+			uintptr(unsafe.Pointer(&count)),  // #nosec G103 -- out parameter receiving the count
+			uintptr(unsafe.Pointer(&total)),  // #nosec G103 -- out parameter receiving the total
+			uintptr(unsafe.Pointer(&resume))) // #nosec G103 -- in and out parameter carrying the place to resume from
+		err := syscall.Errno(status)
+		if status != 0 && !errors.Is(err, windows.ERROR_MORE_DATA) {
+			return nil, fmt.Errorf("enumerate shares: %w", err)
+		}
+
+		entries, entriesErr := netEntries[T](buf, count)
+		if entriesErr != nil {
+			return nil, fmt.Errorf("enumerate shares: %w", entriesErr)
+		}
+		for _, entry := range entries {
+			shares = append(shares, read(entry))
+		}
+		freeNetBuffer(buf)
+
+		if status == 0 {
+			return shares, nil
+		}
+	}
 }
 
 // policyDuration converts a policy value in seconds, returning zero for a

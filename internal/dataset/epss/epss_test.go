@@ -155,6 +155,21 @@ func TestCheckRefuses(t *testing.T) {
 	}
 }
 
+// A line may hold maxLine bytes, and one byte more is refused as too long.
+func TestALineIsHeldToItsBound(t *testing.T) {
+	const opening = "CVE-1999-0001,0.04753,0."
+	for _, tt := range []struct {
+		size    int
+		tooLong bool
+	}{{maxLine - 1, false}, {maxLine, false}, {maxLine + 1, true}} {
+		line := opening + strings.Repeat("9", tt.size-len(opening)) + "\n"
+		_, err := (Scores{}).Check(bytes.NewReader(packed(t, recordedComment+recordedHeader+line)), nil)
+		if got := err != nil && strings.Contains(err.Error(), "a line holds more than"); got != tt.tooLong {
+			t.Errorf("a line of %d bytes gave %v, refused as too long: %v, want %v", tt.size, err, got, tt.tooLong)
+		}
+	}
+}
+
 // Read keeps the predictions of the CVEs asked for, as the recorded excerpt
 // gives them, and no others.
 func TestReadKeepsTheCVEsAskedFor(t *testing.T) {

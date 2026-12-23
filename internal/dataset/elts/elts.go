@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -200,7 +201,10 @@ func (Tracker) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry, []v
 // Release is the release a match of host reads.
 func (Tracker) Release(host *osfingerprint.OSInfo) (string, error) {
 	rel, err := releaseFor(host)
-	return rel.name(), err
+	if err != nil {
+		return "", err
+	}
+	return rel.name(), nil
 }
 
 // Origin is the tracker's data, then Debian's last source indexes of host's
@@ -300,7 +304,8 @@ func readTracker(dec *json.Decoder, codename string, left *dataset.Undescribed) 
 		if err := dec.Decode(&issues); err != nil {
 			return nil, fmt.Errorf("%s: %w", dataset.Printable(pkg), err)
 		}
-		for issue, it := range issues {
+		for _, issue := range slices.Sorted(maps.Keys(issues)) {
+			it := issues[issue]
 			r, ok := it.Releases[codename]
 			if !ok {
 				continue
@@ -318,11 +323,12 @@ func readTracker(dec *json.Decoder, codename string, left *dataset.Undescribed) 
 	if err := delim(dec, '}'); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(entries, func(a, b entry) int {
-		return strings.Compare(a.Package+"\x00"+a.Issue, b.Package+"\x00"+b.Issue)
-	})
+	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.place(), b.place()) })
 	return entries, nil
 }
+
+// place orders the issues kept: by package, then by issue.
+func (e entry) place() string { return e.Package + "\x00" + e.Issue }
 
 // delim reads the next token of dec, refusing any other than want.
 func delim(dec *json.Decoder, want json.Delim) error {
@@ -367,11 +373,20 @@ func (r trackedRelease) entry(pkg, issue string) (entry, bool, error) {
 // another after the tracker's data, for the newest version of each source
 // package they hold. Indexes that hold no package refuse what was fetched.
 func readIndexes(r io.Reader) (map[string]string, error) {
+	return readIndexesWithin(r, maxIndexes)
+}
+
+// readIndexesWithin is readIndexes of indexes that may expand to limit
+// bytes.
+func readIndexesWithin(r io.Reader, limit int64) (map[string]string, error) {
 	br := bufio.NewReader(r)
 	for {
 		b, err := br.ReadByte()
-		if err != nil {
+		switch {
+		case errors.Is(err, io.EOF):
 			return nil, errors.New("none follows the tracker's data")
+		case err != nil:
+			return nil, err
 		}
 		if !strings.ContainsRune(" \t\r\n", rune(b)) {
 			if err := br.UnreadByte(); err != nil {
@@ -384,12 +399,15 @@ func readIndexes(r io.Reader) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	expanded := dataset.Limited(gz, maxIndexes)
+	expanded := dataset.Limited(gz, limit)
 	lines := bufio.NewReader(expanded)
 	newest := map[string]string{}
 	pkg := ""
 	for {
 		line, err := lines.ReadString('\n')
+		if expanded.Past() {
+			return nil, fmt.Errorf("they expand past %d bytes", limit)
+		}
 		if err := take(newest, &pkg, strings.TrimRight(line, "\r\n")); err != nil {
 			return nil, err
 		}
@@ -397,9 +415,6 @@ func readIndexes(r io.Reader) (map[string]string, error) {
 			break
 		}
 		if err != nil {
-			if expanded.Past() {
-				return nil, fmt.Errorf("they expand past %d bytes", maxIndexes)
-			}
 			return nil, err
 		}
 	}
@@ -457,7 +472,7 @@ func (e *entry) judge(newest map[string]string) error {
 }
 
 // Check reads what was kept whole and refuses it unless it is the issues
-// kept for host's release.
+// kept for host's release, each once and in the order Keep writes them.
 func (t Tracker) Check(data io.Reader, host *osfingerprint.OSInfo) (dataset.Facts, error) {
 	return t.Records(data, host, nil)
 }
@@ -485,24 +500,20 @@ func (Tracker) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vul
 	if err := dec.Decode(&head); err != nil {
 		return dataset.Facts{}, stored.Err(fmt.Errorf("not the tracker issues kept: %w", err))
 	}
-	switch {
-	case head.Format != keptFormat:
-		return dataset.Facts{}, fmt.Errorf("kept tracker issues of format %d, where this version of owatch reads %d", head.Format, keptFormat)
-	case head.Release != rel.name():
-		return dataset.Facts{}, fmt.Errorf("the tracker issues were kept for %s, not %s", dataset.Printable(head.Release), rel.name())
-	case head.Issues <= 0:
-		return dataset.Facts{}, errors.New("the tracker issues kept count none")
+	if err := head.check(rel); err != nil {
+		return dataset.Facts{}, err
 	}
 	carried := carries(host, rel)
-	words, kernel := map[string]bool{}, false
+	words, kernel, before := map[string]bool{}, false, ""
 	for i := range head.Issues {
 		var e entry
 		if err := dec.Decode(&e); err != nil {
 			return dataset.Facts{}, stored.Err(fmt.Errorf("issue %d of %d cannot be read: %w", i+1, head.Issues, err))
 		}
-		if err := e.valid(); err != nil {
+		if err := e.validAfter(before); err != nil {
 			return dataset.Facts{}, fmt.Errorf("%s of %s: %w", dataset.Printable(e.Issue), dataset.Printable(e.Package), err)
 		}
+		before = e.place()
 		if e.Marked != "" {
 			words[e.Marked] = true
 		}
@@ -521,6 +532,35 @@ func (Tracker) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vul
 		return dataset.Facts{}, err
 	}
 	return dataset.Facts{Version: rel.name(), Note: note(carried, kernel, words, head.Undescribed)}, nil
+}
+
+// validAfter refuses an issue that is not valid, or whose place is not after
+// before, the place of the issue kept ahead of it, which is empty for the
+// first.
+func (e entry) validAfter(before string) error {
+	if err := e.valid(); err != nil {
+		return err
+	}
+	if e.place() <= before {
+		return errors.New("it does not follow the issue before it, where each is kept once, in order of package and issue")
+	}
+	return nil
+}
+
+// check refuses a header not of the form Keep keeps, of another release than
+// rel, counting no issue, or stating a count that cannot be.
+func (h header) check(rel release) error {
+	switch {
+	case h.Format != keptFormat:
+		return fmt.Errorf("kept tracker issues of format %d, where this version of owatch reads %d", h.Format, keptFormat)
+	case h.Release != rel.name():
+		return fmt.Errorf("the tracker issues were kept for %s, not %s", dataset.Printable(h.Release), rel.name())
+	case h.Issues <= 0:
+		return errors.New("the tracker issues kept count none")
+	case h.Undescribed < 0 || int(h.Undescribed) > h.Issues:
+		return errors.New("the tracker issues kept state a count that cannot be")
+	}
+	return nil
 }
 
 // valid refuses an issue not in the form Keep keeps: a package's name and a

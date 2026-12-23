@@ -6,6 +6,7 @@ package checker
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -37,9 +38,65 @@ func TestWindowsAccountRulesRestOnWhatEnforcesThem(t *testing.T) {
 			t.Errorf("%s (%s) rests on %+v, want %+v", condition.Key, condition.Result, condition.RestsOn, want)
 		}
 	}
-	for _, rule := range []registry.FindingKey{ruleAdminActive, ruleBlankPermitted, ruleMinLengthZero, ruleLockoutDisabled, ruleUACDisabled} {
+	for _, rule := range []registry.FindingKey{ruleAdminActive, ruleBlankPermitted, ruleMicrosoftAccount, ruleMinLengthZero, ruleLockoutDisabled, ruleUACDisabled} {
 		if !concluded[rule] {
 			t.Errorf("%s was not concluded: %+v", rule, result.Conditions)
+		}
+	}
+}
+
+// The User Account Control finding states the policy value the registry
+// held, whichever value but the enabling one that was.
+func TestUACEvidenceStatesTheValueRead(t *testing.T) {
+	for value, want := range map[uint64]string{0: "0", 2: "2"} {
+		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformWindows}})
+		judgeUAC(r, value)
+		conditions := r.finish(context.Background()).Conditions
+		if len(conditions) != 1 || conditions[0].Result != finding.ResultFail || len(conditions[0].Evidence) != 1 {
+			t.Fatalf("value %d concluded %+v, want one failed condition with one subject", value, conditions)
+		}
+		facts := conditions[0].Evidence[0].Facts
+		if len(facts) != 1 || facts[0].Name != finding.FactValue || facts[0].Value != want {
+			t.Errorf("value %d recorded %+v, want %s %q", value, facts, finding.FactValue, want)
+		}
+	}
+
+	r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformWindows}})
+	judgeUAC(r, uacEnabledValue)
+	if conditions := r.finish(context.Background()).Conditions; len(conditions) != 1 || conditions[0].Result != finding.ResultPass {
+		t.Errorf("the enabling value concluded %+v, want one passed condition", conditions)
+	}
+}
+
+// The rule on Microsoft accounts is concluded whatever the accounts are: on
+// the account seen, with none seen as not applying and saying so, and as an
+// error beside the others for an account whose identity could not be read.
+func TestMicrosoftAccountRuleIsAlwaysConcluded(t *testing.T) {
+	local := windowsAccount{name: "local", sid: "S-1-5-21-1-2-3-1001", enabled: true, passwordRequired: true}
+	linked := windowsAccount{name: "linked", sid: "S-1-5-21-1-2-3-1002", enabled: true, internetIdentity: true}
+	unread := windowsAccount{name: "unread", enabled: true, identityErr: errors.New("no record")}
+
+	for _, tc := range []struct {
+		name     string
+		accounts []windowsAccount
+		result   finding.Result
+		subjects int
+	}{
+		{"none", nil, finding.ResultNotApplicable, 0},
+		{"none linked", []windowsAccount{local}, finding.ResultNotApplicable, 0},
+		{"one linked", []windowsAccount{local, linked}, finding.ResultNotApplicable, 1},
+		{"identity not read", []windowsAccount{linked, unread}, finding.ResultError, 0},
+	} {
+		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformWindows}})
+		analyzeAccounts(tc.accounts, r)
+		i, concluded := r.index[ruleMicrosoftAccount]
+		if !concluded {
+			t.Errorf("%s: the rule was not concluded: %+v", tc.name, r.result.Conditions)
+			continue
+		}
+		got := r.result.Conditions[i]
+		if got.Result != tc.result || got.Reason == "" || len(got.Evidence) != tc.subjects || (got.Finding != nil) != (tc.subjects > 0) {
+			t.Errorf("%s: concluded %+v, want %s with a reason on %d subjects", tc.name, got, tc.result, tc.subjects)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"slices"
 	"strconv"
@@ -86,8 +87,8 @@ func TestGzippedErr(t *testing.T) {
 	if got := g.Err(other); got != other {
 		t.Errorf("before the limit: %v", got)
 	}
-	if _, err := io.ReadAll(g); err != nil {
-		t.Fatal(err)
+	if _, err := io.ReadAll(g); !errors.Is(err, ErrPast) {
+		t.Fatalf("reading past the limit gave %v, want ErrPast", err)
 	}
 	if got := g.Err(other); got == nil || got.Error() != "the test data expands past 4 bytes" {
 		t.Errorf("past the limit: %v", got)

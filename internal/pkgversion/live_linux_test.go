@@ -136,7 +136,8 @@ func TestAPKLive(t *testing.T) {
 
 	orders := map[string]int{"<": -1, "=": 0, ">": 1}
 	for _, pair := range sample(t, "apk") {
-		invalid, _ := exec.Command(apk, "version", "--check", pair.a, pair.b).Output() //nolint:errcheck // #nosec G204 -- apk exits non-zero when it names an invalid version
+		// #nosec G204 -- recorded test versions
+		invalid, _ := exec.Command(apk, "version", "--check", pair.a, pair.b).Output() //nolint:errcheck // apk exits non-zero when it names an invalid version
 		if len(strings.TrimSpace(string(invalid))) > 0 {
 			same(t, APK, pair.a, pair.b, 0, true)
 			continue

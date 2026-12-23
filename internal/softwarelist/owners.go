@@ -10,11 +10,18 @@ import (
 	"path/filepath"
 )
 
-// Owners is, for each of paths, the packages the host's package managers say
-// install the file it names. A link is followed to the file it leads to,
-// which is the one a manager records. A path that names no file, or a file
-// no package installs, has no entry.
-func Owners(ctx context.Context, paths ...string) (map[string][]SoftwareEntry, error) {
+// Owned is the file a path leads to and the packages that install it.
+type Owned struct {
+	File     string
+	Packages []SoftwareEntry
+}
+
+// Owners is, for each of paths, the file it leads to and the packages the
+// host's package managers say install that file. A link is followed, since
+// the file it leads to is the one a manager records, and the file is stated
+// so a caller reads the path the packages were decided by. A path that names
+// no file, or a file no package installs, has no entry.
+func Owners(ctx context.Context, paths ...string) (map[string]Owned, error) {
 	asked := make(map[string][]string, len(paths))
 	var files []string
 	for _, path := range paths {
@@ -37,10 +44,10 @@ func Owners(ctx context.Context, paths ...string) (map[string][]SoftwareEntry, e
 	if err != nil {
 		return nil, err
 	}
-	owners := make(map[string][]SoftwareEntry, len(found))
+	owners := make(map[string]Owned, len(found))
 	for file, packages := range found {
 		for _, path := range asked[file] {
-			owners[path] = packages
+			owners[path] = Owned{File: file, Packages: packages}
 		}
 	}
 	return owners, nil

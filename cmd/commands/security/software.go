@@ -40,7 +40,8 @@ const (
 // by its name and the version it was compared by, and shows how it was
 // matched. A package the match holds no match of says why: its dataset was
 // not read, it is the system's own, or no record was tied to it. With no
-// match made, the tab is the inventory, and each package says why.
+// match made, the tab is the inventory, and each package says why. An
+// inventory of no packages says so in place of the list.
 func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabSoftware, Name: "Software"}
 	matches := map[unitKey]vulnmatch.PackageMatches{}
@@ -54,13 +55,13 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 	filtered := own || (vulns != nil && len(vulns.Carried) > 0)
 	if filtered {
 		tab.Filters = []tui.Filter{{Name: matchedFilter, Options: []string{tui.All, optionAffected, optionFixable}, Start: tui.All}}
-		tab.Switch = tui.Switch{Key: affectedSwitchKey, Filter: matchedFilter, A: tui.All, B: optionAffected, Hint: "affected or all"}
+		tab.Switch = tui.Switch{Key: affectedSwitchKey, Filter: matchedFilter, A: tui.All, B: optionAffected}
 	}
 
 	tab.Records = make([]tui.Record, 0, len(software.Packages))
 	for _, pkg := range software.Packages {
 		fields := statedFields(pkg)
-		record := tui.Record{Title: safeLines(pkg.Name), Subtitle: tui.Plain(safeLines(pkg.Versioned()))}
+		record := tui.Record{Title: pkg.Name, Subtitle: tui.Plain(pkg.Versioned())}
 		if filtered {
 			record.Filters = [][]string{nil}
 		}
@@ -68,14 +69,17 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 		case vulns != nil && pkg.Manager == softwarelist.ManagerSnap && len(vulns.Snaps) > 0:
 			fields = snapMatch(&record, fields, pkg, *vulns)
 		case matched && vulns.Unmatched(pkg) != "":
-			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.Unmatched(pkg))})
+			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: vulns.Unmatched(pkg)})
 		case own && pkg.Manager == vulns.Order:
 			fields = packageMatch(&record, fields, pkg, matches, *vulns)
 		case vulns != nil && !matched:
-			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines("Matching was not done: " + vulns.NotDone)})
+			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: "Matching was not done: " + vulns.NotDone})
 		}
 		record.Fields = fields
 		tab.Records = append(tab.Records, record)
+	}
+	if len(tab.Records) == 0 {
+		tab.Note = "the inventory lists no packages"
 	}
 	return tab
 }
@@ -84,7 +88,7 @@ func softwareTab(software softwarelist.SoftwareView, vulns *vulnmatch.View) tui.
 // where it states one, ending with what a snap records of the packages it
 // was built from.
 func statedFields(pkg softwarelist.SoftwareEntry) []tui.SummaryLine {
-	fields := []tui.SummaryLine{{Label: "name", Value: safeLines(pkg.Name)}}
+	fields := []tui.SummaryLine{{Label: "name", Value: pkg.Name}}
 	for _, field := range []tui.SummaryLine{
 		{Label: "version", Value: pkg.Version},
 		{Label: "revision", Value: pkg.Revision},
@@ -102,7 +106,7 @@ func statedFields(pkg softwarelist.SoftwareEntry) []tui.SummaryLine {
 		{Label: "part of other software", Value: yes(pkg.Component)},
 	} {
 		if field.Value != "" {
-			fields = append(fields, tui.SummaryLine{Label: field.Label, Value: safeLines(field.Value)})
+			fields = append(fields, tui.SummaryLine{Label: field.Label, Value: field.Value})
 		}
 	}
 	return append(fields, carriedFields(pkg.Carries)...)
@@ -125,7 +129,7 @@ func carriedFields(c *softwarelist.Carried) []tui.SummaryLine {
 	case c == nil:
 		return nil
 	case c.NotListed != "":
-		return []tui.SummaryLine{{Label: carriedLabel, Value: safeLines("none listed: " + c.NotListed)}}
+		return []tui.SummaryLine{{Label: carriedLabel, Value: "none listed: " + c.NotListed}}
 	}
 	of := carriedUnnamed
 	if c.Release != "" {
@@ -137,9 +141,9 @@ func carriedFields(c *softwarelist.Carried) []tui.SummaryLine {
 		if pkg.Architecture != "" {
 			name += ":" + pkg.Architecture
 		}
-		lines = append(lines, safeLines(name+" "+pkg.Version))
+		lines = append(lines, name+" "+pkg.Version)
 	}
-	return []tui.SummaryLine{{Label: carriedOfLabel, Value: safeLines(of)}, {Label: carriedLabel, Lines: lines}}
+	return []tui.SummaryLine{{Label: carriedOfLabel, Value: of}, {Label: carriedLabel, Lines: lines}}
 }
 
 // packageManager is the package manager that installed pkg, and none for an
@@ -181,7 +185,7 @@ func withMatch(record *tui.Record, fields []tui.SummaryLine, version string, fou
 		return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: "none matched; this does not say " + noun + " has none"})
 	}
 	summary := packageSummary(found)
-	record.Subtitle = append(tui.Plain(safeLines(version+"  ")), summary...)
+	record.Subtitle = append(tui.Plain(version+"  "), summary...)
 	record.References = []tui.ReferenceGroup{{Label: "matched against " + matchedAgainst(vulns), References: vulnerabilityReferences(found)}}
 	return append(append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: summary.String()}), matchedAsFields(found)...)
 }
@@ -198,28 +202,28 @@ func snapMatch(record *tui.Record, fields []tui.SummaryLine, pkg softwarelist.So
 	match, affected, judged := vulns.Inside(snap)
 	if !judged {
 		if why := vulns.Unmatched(pkg); why != "" {
-			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(why)})
+			fields = append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: why})
 		}
 		return fields
 	}
 	said := fmt.Sprintf("%s of %s judged: ", render.Count(snap.Packages, "package", "packages"), snap.Release)
 	if len(affected) == 0 {
-		return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(said + "none matched; this does not say the snap has none")})
+		return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: said + "none matched; this does not say the snap has none"})
 	}
 	var all vulnmatch.PackageMatches
 	group := tui.ReferenceGroup{Label: "affected packages inside, matched against " + matchedAgainst(match.View)}
 	for _, inside := range affected {
 		all.Vulnerabilities = append(all.Vulnerabilities, inside.Vulnerabilities...)
 		group.References = append(group.References, tui.Reference{
-			Text: safeLines(inside.Package + " " + inside.Installed + ": " + packageSummary(inside).String()),
+			Text: inside.Package + " " + inside.Installed + ": " + packageSummary(inside).String(),
 			Tab:  tui.TabVulnerabilities, Key: carriedKey(match.Release, inside.Vulnerabilities[0].ID, inside.Package, inside.Installed),
 		})
 	}
 	summary := packageSummary(all)
 	record.Filters = [][]string{matchedOptions(all, true)}
-	record.Subtitle = append(tui.Plain(safeLines(pkg.Versioned()+"  ")), summary...)
+	record.Subtitle = append(tui.Plain(pkg.Versioned()+"  "), summary...)
 	record.References = []tui.ReferenceGroup{group}
-	return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(said + summary.String())})
+	return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: said + summary.String()})
 }
 
 // packageMatch is fields with what vulns found in the unit pkg is part of,
@@ -239,7 +243,7 @@ func packageMatch(record *tui.Record, fields []tui.SummaryLine, pkg softwarelist
 // filter, since nothing was found in it or cleared.
 func notJudged(record *tui.Record, fields []tui.SummaryLine, vulns vulnmatch.View, s vulnmatch.System) []tui.SummaryLine {
 	record.Filters = [][]string{nil}
-	return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: safeLines(vulns.SystemFound(s))})
+	return append(fields, tui.SummaryLine{Label: "vulnerabilities", Value: vulns.SystemFound(s)})
 }
 
 // matchedOptions are the options of the Software tab's filter a package
@@ -292,7 +296,7 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 	}
 	summary := tui.Plain(strings.Join(parts, ", "))
 	if worst.Level != vulnmatch.LevelNone {
-		summary = append(summary, tui.Span{Text: "; worst "}, tui.Span{Text: safeLines(worst.Word()), Tone: tone.ForSeverity(worst.Level)})
+		summary = append(summary, tui.Span{Text: "; worst "}, tui.Span{Text: worst.Word(), Tone: tone.ForSeverity(worst.Level)})
 	}
 	return summary
 }

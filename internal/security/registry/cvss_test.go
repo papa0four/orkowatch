@@ -25,8 +25,12 @@ func TestBaselineMustBeAConsistentV4BaseVector(t *testing.T) {
 		"a v3.1 vector":                    {func(d *FindingDefinition) { d.CVSSVector = "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N" }, "does not begin with CVSS:4.0"},
 		"a score its vector does not give": {func(d *FindingDefinition) { d.CVSSScore = 8.7 }, "that its cvss_vector computes"},
 		"a severity that is not the band":  {func(d *FindingDefinition) { d.Severity = "CRITICAL" }, "is not the HIGH band"},
-		"a Threat metric":                  {func(d *FindingDefinition) { d.CVSSVector = vector + "/E:P" }, "CVSS-BT"},
-		"an Environmental metric":          {func(d *FindingDefinition) { d.CVSSVector = vector + "/MAV:A" }, "CVSS-BE"},
+		"a Threat metric":                  {func(d *FindingDefinition) { d.CVSSVector = vector + "/E:P" }, "more than the Base metrics"},
+		"a Threat metric left undefined":   {func(d *FindingDefinition) { d.CVSSVector = vector + "/E:X" }, "more than the Base metrics"},
+		"an Environmental metric":          {func(d *FindingDefinition) { d.CVSSVector = vector + "/MAV:A" }, "more than the Base metrics"},
+		"an Environmental one undefined":   {func(d *FindingDefinition) { d.CVSSVector = vector + "/CR:X" }, "more than the Base metrics"},
+		"a Supplemental metric":            {func(d *FindingDefinition) { d.CVSSVector = vector + "/S:P" }, "more than the Base metrics"},
+		"a Supplemental one undefined":     {func(d *FindingDefinition) { d.CVSSVector = vector + "/U:X" }, "more than the Base metrics"},
 		"a missing Base metric":            {func(d *FindingDefinition) { d.CVSSVector = "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N" }, "missing the Base metric"},
 		"no vector":                        {func(d *FindingDefinition) { d.CVSSVector = "" }, "does not begin with"},
 	}
@@ -39,8 +43,9 @@ func TestBaselineMustBeAConsistentV4BaseVector(t *testing.T) {
 	}
 }
 
-// Every shipped baseline is labeled as a CVSS-B v4.0 score with a link that
-// opens FIRST's calculator on its vector.
+// Every shipped baseline carries a link that opens FIRST's calculator on its
+// vector and the severity its definition states, and one that can fail scores
+// above zero.
 func TestShippedBaselinesCarryTheCalculatorLink(t *testing.T) {
 	for label, d := range allDefinitions() {
 		f := d.Finding()

@@ -59,10 +59,10 @@ var ErrUnreachable = errors.New("the network could not be reached")
 // Refresh fetches each of datasets and brings it into the store, one outcome
 // per dataset in name order. What is fetched is staged in the store's own
 // layout, with a manifest recording the address it was fetched from and that
-// place's standing, its origin's terms, the time now, and its checksum, and
-// then enters the store by the path an imported dataset does: checked,
-// installed over the copy held only when it passes, and recorded when it does
-// not. A fetch that fails because a file is briefly held is tried again, and
+// place's standing, that place's terms or its origin's, the time now, and
+// its checksum, and then enters the store by the path an imported dataset
+// does: checked, installed over the copy held only when it passes, and
+// recorded when it does not. A fetch that fails because a file is briefly held is tried again, and
 // so is what follows it, from the file fetched, which is not fetched again; a
 // dataset that cannot be fetched leaves the copy held in place and is
 // recorded beside it. A fetch that could make no connection at all stops the
@@ -183,13 +183,15 @@ type downloads []download
 
 // SharesDownload reports whether a and b are fetched for host as one file:
 // each keeps less than it fetches, so neither holds the file itself, and each
-// origin is one address, found through no index and no pages, and the same
-// address. A refresh then fetches the file once for both.
+// origin is one address, found through no index and no pages and with no
+// further files, and the same address. A refresh then fetches the file once
+// for both.
 func SharesDownload(a, b dataset.Dataset, host *osfingerprint.OSInfo) bool {
 	_, keepsA := a.(dataset.Keeper)
 	_, keepsB := b.(dataset.Keeper)
 	from, to := a.Origin(host), b.Origin(host)
 	return keepsA && keepsB && from.URL != "" && from.URL == to.URL &&
+		len(from.Files) == 0 && len(to.Files) == 0 &&
 		from.Index == nil && to.Index == nil && from.Pages == nil && to.Pages == nil
 }
 

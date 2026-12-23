@@ -30,9 +30,9 @@ const (
 // A severity is the distribution's own label where the records state one,
 // and the most severe of them: Ubuntu's priority, or an advisory's rating,
 // placed on the one scale and kept in the source's word. Where they state
-// none it is the band of the highest base score among the vectors that can
-// be scored, named with its version and score. Where there is nothing to read
-// it is none stated.
+// none it is the band of the highest score among the vectors that can be
+// scored, named with its version, the metrics it was made from, and its
+// score. Where there is nothing to read it is none stated.
 func TestSeverityOf(t *testing.T) {
 	for name, tt := range map[string]struct {
 		scores  []vulnrecord.Score
@@ -69,13 +69,23 @@ func TestSeverityOf(t *testing.T) {
 	}
 }
 
-// A v4.0 vector is scored by the v4.0 code and named as v4.0: a vector with
-// every impact high, reached from the network with nothing required, is
-// critical.
+// A v4.0 vector is scored by the v4.0 code with every metric it states and
+// named by FIRST's nomenclature. A vector with every impact high, reached
+// from the network with nothing required, is critical, whether it omits the
+// other metrics or states them Not Defined. CVE-2026-3787's vector, as NVD's
+// records carried it on 2026-11-16, states Exploit Maturity Proof-of-Concept,
+// and NVD published 6.4, medium, for it; its Base metrics alone score high.
 func TestSeverityOfV4(t *testing.T) {
-	got := placedBy([]vulnrecord.Score{{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H"}}, nil)
-	if got.Level != LevelCritical || got.Basis != "CVSS v4.0 base 10.0" {
-		t.Errorf("a v4.0 vector gave %+v", got)
+	const critical = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H"
+	for vector, want := range map[string]Severity{
+		critical:          {Label: "critical", Level: LevelCritical, Basis: "CVSS v4.0 CVSS-B 10.0"},
+		critical + "/E:X": {Label: "critical", Level: LevelCritical, Basis: "CVSS v4.0 CVSS-B 10.0"},
+		"CVSS:4.0/AV:L/AC:H/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:P/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X": {
+			Label: "medium", Level: LevelMedium, Basis: "CVSS v4.0 CVSS-BT 6.4"},
+	} {
+		if got := placedBy([]vulnrecord.Score{{Type: "CVSS_V4", Score: vector}}, nil); got != want {
+			t.Errorf("%s gave %+v, want %+v", vector, got, want)
+		}
 	}
 }
 

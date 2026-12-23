@@ -297,8 +297,8 @@ func TestApplicationsOrigin(t *testing.T) {
 		"one META file":            {modified, "1 META files were fetched, where a refresh reads 2"},
 		"three META files":         {modified + year + year, "3 META files were fetched"},
 		"no META file":             {"done", "not a META file of NVD's"},
-		"written before any feed":  {metaFile("2001-12-31T23:00:00-05:00", sum) + year, "written in 2001, before its first yearly feed"},
-		"the first year unwritten": {strings.Repeat(metaFile("2002-01-01T00:30:00-05:00", sum), 2), "written in 2002, before its first yearly feed"},
+		"written before any feed":  {metaFile("2001-12-31T23:00:00-05:00", sum) + year, "said to be of 2001, before its first, of 2002"},
+		"the first year unwritten": {strings.Repeat(metaFile("2002-01-01T00:30:00-05:00", sum), 2), "said to be of 2001, before its first, of 2002"},
 	} {
 		if feeds, err := o.Pages.Then.List(strings.NewReader(tt.metas), nil, nil); err == nil || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: named %q, %v; want a refusal saying %q", name, feeds.Pages, err, tt.says)
@@ -440,7 +440,7 @@ func TestApplicationsKeepAndCheck(t *testing.T) {
 			"2 as NVD's feed of modified CVEs gives them, changed or published since their year's feed was written; " +
 			"1 left out, their configurations naming no application; 1 left out, with no configuration and no product their source states that can be kept; " +
 			"3 products a source states left out, with no vendor or name or with text that cannot be kept; " +
-			"1 record is kept without its description, which holds a character a terminal would act on"
+			"1 record is kept without text its source states of it, which holds a character a terminal would act on"
 		if err != nil || !facts.Date.Equal(time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC)) || !facts.NewestPublished.IsZero() ||
 			facts.Version != "feed of modified CVEs written 2003-12-09T20:00:08-05:00" || facts.Note != note {
 			t.Errorf("%s: checked as %+v, %v", host.OS, facts, err)

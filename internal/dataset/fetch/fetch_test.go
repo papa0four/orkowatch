@@ -1262,7 +1262,7 @@ func TestDownloadsShareTheLimit(t *testing.T) {
 	if got, err := after("/rest"); err != nil || got != most+rest {
 		t.Errorf("downloads that together reach the limit gave %d bytes, %v", len(got), err)
 	}
-	if _, err := after("/over-stated"); !refused(err, "/over-stated is 11 bytes, more than the 10 left of the 1024 the dataset's origin may serve") {
+	if _, err := after("/over-stated"); !refused(err, "/over-stated is 11 bytes, more than the 10 left of the 1024 bytes the dataset's origin may serve") {
 		t.Errorf("a download stating more than was left gave %v", err)
 	}
 	if _, err := after("/over-unstated"); !refused(err, "/over-unstated sent more than was left of the 1024 bytes the dataset's origin may serve") {
@@ -1478,7 +1478,7 @@ func TestFurtherPagesRefuse(t *testing.T) {
 	if asked, err := fetch(o.titled(1)); !refused(err, "/list name 2 further pages, more than the 1 they may") || asked != 1 {
 		t.Errorf("more than may be named gave %v after %d requests", err, asked)
 	}
-	if asked, err := fetch(o.titled(2)); !refused(err, "left of the 1024 the dataset's origin may serve") || asked != 3 {
+	if asked, err := fetch(o.titled(2)); !refused(err, "left of the 1024 bytes the dataset's origin may serve") || asked != 3 {
 		t.Errorf("past what the place may serve gave %v after %d requests", err, asked)
 	}
 	away := o.titled(2)
@@ -1878,13 +1878,22 @@ func TestRedirects(t *testing.T) {
 	to := func(target func() string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target(), http.StatusFound) }
 	}
-	o = serve(t, map[string]http.HandlerFunc{
+	handlers := map[string]http.HandlerFunc{
 		"/data":      send(t, datasettest.Content, true),
 		"/moved":     to(func() string { return "/data" }),
 		"/elsewhere": to(func() string { return strings.Replace(o.URL, "127.0.0.1", "localhost", 1) + "/data" }),
 		"/plain":     to(func() string { return strings.Replace(o.URL, "https://", "http://", 1) + "/data" }),
 		"/loop":      to(func() string { return "/loop" }),
-	})
+	}
+	// A chain of n redirects ends at the data: /chain/n leads to /chain/n-1.
+	for n := 1; n <= maxRedirects+1; n++ {
+		next := "/data"
+		if n > 1 {
+			next = "/chain/" + strconv.Itoa(n-1)
+		}
+		handlers["/chain/"+strconv.Itoa(n)] = to(func() string { return next })
+	}
+	o = serve(t, handlers)
 
 	var got datasettest.Buffer
 	if err := fetchDirect(o.client, o.at("/moved"), &got); err != nil || got.String() != datasettest.Content {
@@ -1895,10 +1904,16 @@ func TestRedirects(t *testing.T) {
 		t.Errorf("after the redirect the server received %s with the referer %q", last.URL.Path, last.Referer())
 	}
 
+	got.Reset()
+	if err := fetchDirect(o.client, o.at("/chain/"+strconv.Itoa(maxRedirects)), &got); err != nil || got.String() != datasettest.Content {
+		t.Errorf("%d redirects: %q, %v, want them followed", maxRedirects, got.String(), err)
+	}
+
 	for path, what := range map[string]string{
-		"/elsewhere": "localhost is not a host this dataset is fetched from",
-		"/plain":     "is not an HTTPS address",
-		"/loop":      "more than 5 redirects",
+		"/chain/" + strconv.Itoa(maxRedirects+1): "more than 5 redirects",
+		"/elsewhere":                             "localhost is not a host this dataset is fetched from",
+		"/plain":                                 "is not an HTTPS address",
+		"/loop":                                  "more than 5 redirects",
 	} {
 		got.Reset()
 		if err := fetchDirect(o.client, o.at(path), &got); !refused(err, what) {
@@ -2161,6 +2176,49 @@ func TestUnreachable(t *testing.T) {
 	if waits := len(o.waited()); waits != unreachableRetries {
 		t.Errorf("a server nothing answers at was tried again %d times, want %d", waits, unreachableRetries)
 	}
+}
+
+// A proxy nothing answers at is a failure that says no connection could be
+// made, as a server nothing answers at is; a proxy that answers and refuses
+// the request is not.
+func TestUnreachableThroughProxy(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{"/missing": status(http.StatusNotFound)})
+	var got datasettest.Buffer
+	var fe *Error
+
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer refusing.Close()
+	if err := fetchDirect(o.through(t, refusing.URL), o.at("/missing"), &got); !errors.As(err, &fe) || fe.Unreachable() {
+		t.Errorf("a proxy that answered gave %v, want a failure that reached it", err)
+	}
+
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	before := len(o.waited())
+	err := fetchDirect(o.through(t, gone.URL), o.at("/missing"), &got)
+	if !errors.As(err, &fe) || !fe.Unreachable() || !fe.passing || !strings.Contains(err.Error(), "no connection could be made") {
+		t.Errorf("a proxy nothing answers at gave %v, want a failure that says no connection could be made", err)
+	}
+	if waits := len(o.waited()) - before; waits != unreachableRetries {
+		t.Errorf("a proxy nothing answers at was tried again %d times, want %d", waits, unreachableRetries)
+	}
+}
+
+// through returns a client that trusts the origin and reaches it through the
+// proxy at address, recording its waits as the origin's own client does.
+func (o *origin) through(t *testing.T, address string) *Client {
+	t.Helper()
+	proxy, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(o.Certificate())
+	c := newClient(roots, http.ProxyURL(proxy))
+	c.pause = o.client.pause
+	return c
 }
 
 // A request that fails for a reason that may clear is tried again until it

@@ -32,7 +32,6 @@ const (
 	// The statuses a CVE's source gives versions, and the types of version
 	// that are commits of a repository, which no installed version is
 	// ordered with.
-	statusAffected   = "affected"
 	statusUnaffected = "unaffected"
 	typeGit          = "git"
 	typeCommit       = "original_commit_for_fix"
@@ -88,8 +87,12 @@ func (Applications) Systems(*osfingerprint.OSInfo) ([]softwarelist.SoftwareEntry
 }
 
 // Records reads what was kept as Check does and gives each CVE as the
-// records of host's system it is, in the order it is kept.
+// records of host's system it is, in the order it is kept. Given no
+// function it is Check, which makes no record.
 func (d Applications) Records(data io.Reader, host *osfingerprint.OSInfo, each func(vulnrecord.Record) error) (dataset.Facts, error) {
+	if each == nil {
+		return d.Check(data, host)
+	}
 	return d.read(data, host, func(k kept) error {
 		for _, r := range k.records(host.OS) {
 			if err := each(r); err != nil {
@@ -227,13 +230,13 @@ func (s statement) ranges() (ranges [][]vulnrecord.Bound, unversioned bool) {
 	for _, v := range s.Versions {
 		switch {
 		case v.Type == typeGit || v.Type == typeCommit:
-		case v.Status == statusAffected:
+		case v.Status == Affected:
 			affected = append(affected, v)
 		case v.Status == statusUnaffected:
 			unaffected = append(unaffected, v)
 		}
 	}
-	if len(unaffected) > 0 && (s.Default == statusAffected || len(affected) == 0 && s.Default != statusUnaffected) {
+	if len(unaffected) > 0 && (s.Default == Affected || len(affected) == 0 && s.Default != statusUnaffected) {
 		if outside := except(unaffected); len(outside) > 0 {
 			ranges = append(ranges, outside)
 		}

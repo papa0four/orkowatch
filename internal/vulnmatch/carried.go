@@ -106,6 +106,14 @@ func (v View) SnapOf(e softwarelist.SoftwareEntry) (SnapJudged, bool) {
 	return SnapJudged{}, false
 }
 
+// Made reports whether any match of v was made, the host's own or that of
+// the packages inside its snaps of some release. What renders a match asks
+// this, so a rule that leads to the vulnerabilities of a match leads only to
+// one the report shows.
+func (v View) Made() bool {
+	return v.NotDone == "" || len(v.Carried) > 0
+}
+
 // Everywhere is every vulnerability v holds, of the host's own match and of
 // the packages inside its snaps, each of the latter with its release, in the
 // order InOrder gives those of one match.
@@ -159,10 +167,10 @@ func writeCarried(ew *render.ErrWriter, v View) {
 	}
 	ew.Printf("\nSnaps, judged by the distribution packages each records inside it:\n")
 	for _, s := range v.Snaps {
-		ew.Printf("  %s\n", render.HostText(s.said()))
+		ew.Printf("  %s\n", s.said())
 	}
 	for at, c := range v.Carried {
-		ew.Printf("\n%s\n", render.HostText("Packages inside snaps, of "+c.Release+":"))
+		ew.Printf("\nPackages inside snaps, of %s:\n", c.Release)
 		writeMatch(ew, c.View, v.NotDone != "" && at == 0)
 	}
 }

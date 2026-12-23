@@ -15,7 +15,7 @@ import (
 )
 
 // Each rule a program enforces rests on what installs that program on this
-// host, whatever the rule concluded, and on nothing where the host does not
+// host, naming the file its path leads to, whatever the rule concluded, and on nothing where the host does not
 // have it; no other rule of the users check states a program.
 func TestPrivilegeRulesRestOnTheirProgram(t *testing.T) {
 	result := NewUserChecker(registry.DetectOS()).Check(context.Background())
@@ -45,8 +45,9 @@ func TestPrivilegeRulesRestOnTheirProgram(t *testing.T) {
 		if len(condition.RestsOn) == 0 {
 			t.Errorf("%s (%s) rests on nothing, want what installs %s", condition.Key, condition.Result, path)
 		}
+		file := fileOf(t, path)
 		if slices.ContainsFunc(condition.RestsOn, func(on finding.RestsOn) bool {
-			owned := on.Kind == finding.RestPackage && on.Name != "" && on.File == path
+			owned := on.Kind == finding.RestPackage && on.Name != "" && on.File == file
 			unowned := on.Kind == finding.RestProgram && on.Name == path
 			return !owned && !unowned
 		}) {
@@ -56,4 +57,15 @@ func TestPrivilegeRulesRestOnTheirProgram(t *testing.T) {
 	if judged == 0 {
 		t.Errorf("none of %v was concluded: %+v", enforcedBy, result.Conditions)
 	}
+}
+
+// A rule on administrative access the reader could not judge is recorded by
+// the report's own path, which refuses one that does not say why.
+func TestConcludePrivilegeRefusesAGapWithNoReason(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("a gap with no reason was recorded")
+		}
+	}()
+	concludePrivilege([]unjudged{{rules: []registry.FindingKey{ruleAdminAccount}, result: finding.ResultError}}, newReport(checkIdentity{osCtx: registry.DetectOS()}))
 }

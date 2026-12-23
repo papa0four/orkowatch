@@ -42,6 +42,11 @@ type (
 		skipModules []string
 		timeout     time.Duration
 
+		// skipped is the modules --skip-modules names, resolved once in
+		// resolveSkipModules, so a name is read one way to refuse it and to
+		// skip its module.
+		skipped selection.CheckMask
+
 		// audit owns the configuration flags the audit command defines; all
 		// attaches them rather than retyping them.
 		audit *security.AuditFlags
@@ -104,16 +109,17 @@ type (
 		Errors    []string                   `json:"errors,omitempty" yaml:"errors,omitempty"`
 	}
 
-	// allReport adapts a finished ScanResult to delivery.Report. The all,
-	// osinfo and software commands share it: they differ in the title the
+	// allReport adapts a finished ScanResult to delivery.Report. all and every
+	// command that runs one module alone share it: they differ in the title the
 	// browser shows and in the severity floor that governs the audit's
-	// projection, which only all has. refresh is what the browser's r does,
-	// nil for a report that offers none.
+	// projection, which only all has. refresh gives what the browser's r
+	// does, nil for a report that offers none; it is asked only when the
+	// browser opens, since a report printed or written has no r.
 	allReport struct {
 		title       string
 		minSeverity string
 		result      *ScanResult
-		refresh     tui.Refresher
+		refresh     func() tui.Refresher
 	}
 )
 
@@ -134,8 +140,8 @@ func newAllCmd() *cobra.Command {
 - OS fingerprinting
 - Software inventory
 - The host's sockets and the processes holding them
+- Matching of the system and its packages against the datasets held
 - Security audit
-- System configuration analysis
 
 Results can be output in various formats and saved to a file.
 
@@ -169,12 +175,11 @@ Results can be output in various formats and saved to a file.
 	}
 
 	cmd.Flags().BoolVarP(&c.verbose, "verbose", "v", false,
-		"Enable verbose output for all scans")
+		"Add the live findings feed to the progress display, which is drawn at a terminal alone")
 	cliargs.NameList(cmd, &c.skipModules, "skip-modules",
 		fmt.Sprintf("Modules to skip (comma-separated: %s)", selection.ValidNamesFor(selection.CategoryModule)),
 		selection.AcceptedNames(selection.CategoryModule))
-	cmd.Flags().DurationVar(&c.timeout, "timeout", allTimeout,
-		"Maximum time to run all scans")
+	cliargs.Timeout(cmd, &c.timeout, allTimeout, "Maximum time to run all scans")
 
 	c.audit = security.BindAudit(cmd)
 	c.out = delivery.Bind(cmd)
@@ -186,11 +191,11 @@ Results can be output in various formats and saved to a file.
 func (c *allCmd) buildAllMask() (selection.CheckMask, error) {
 	var mask selection.CheckMask
 	for _, module := range inventoryModules() {
-		if !c.isModuleSkipped(module.name) {
+		if !c.isModuleSkipped(module.mask) {
 			mask |= module.mask
 		}
 	}
-	if !c.isModuleSkipped(selection.NameAudit) {
+	if !c.isModuleSkipped(selection.ModuleAudit) {
 		checks := security.EveryCheck &^ c.audit.SkipMask()
 		if checks == 0 {
 			return 0, errors.New("all audit checks were skipped; use --skip-modules audit to skip the audit module")
@@ -217,8 +222,8 @@ func toAllResult(result *ScanResult, minSeverity string) allResult {
 		out.System = &view
 	}
 
-	// software inventory
-	if len(result.Software) > 0 {
+	// software inventory, of no packages as of some
+	if ranToEnd(result.Modules, selection.NameSoftware) {
 		view := softwarelist.View(result.Software)
 		out.Software = &view
 	}
@@ -232,7 +237,7 @@ func toAllResult(result *ScanResult, minSeverity string) allResult {
 	if result.SecurityAudit != nil {
 		view := result.SecurityAudit.View(minSeverity)
 		if out.System != nil {
-			// avoid duplicating hist identity alread in out.System
+			// avoid duplicating host identity already in out.System
 			view.SystemInfo = nil
 		}
 		out.Security = &view
@@ -254,11 +259,21 @@ func (v allResult) associated() allResult {
 	return v
 }
 
-// validateSkipModules rejects any --skip-modules value that is not recognized
-func (c *allCmd) validateSkipModules() error {
-	if _, err := selection.MaskFromNames(c.skipModules, selection.CategoryModule); err != nil {
+// View is v itself, the projection a saved report holds, so a saved report
+// and one matched again render as a run's does.
+func (v allResult) View() any { return v }
+
+// WriteText renders v as the all report's text.
+func (v allResult) WriteText(w io.Writer) error { return writeAllText(w, v) }
+
+// resolveSkipModules resolves --skip-modules into the modules it names, and
+// refuses a name that is not a module's.
+func (c *allCmd) resolveSkipModules() error {
+	skipped, err := selection.MaskFromNames(c.skipModules, selection.CategoryModule)
+	if err != nil {
 		return err
 	}
+	c.skipped = skipped
 	return nil
 }
 
@@ -268,7 +283,7 @@ func (c *allCmd) validateAllFlags(cmd *cobra.Command) error {
 		return err
 	}
 
-	if err := c.validateSkipModules(); err != nil {
+	if err := c.resolveSkipModules(); err != nil {
 		return err
 	}
 
@@ -282,8 +297,8 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// The audit module's own bit is never set into a mask, so a mask with
-	// no bit is a run with every module skipped.
+	// The audit module's own bit is never set into the mask of what runs,
+	// so a mask with no bit is a run with every module skipped.
 	mask, err := c.buildAllMask()
 	if err != nil {
 		return err
@@ -292,12 +307,12 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 		return errors.New("all modules have been skipped, at least one module must be run")
 	}
 
-	interactive := render.StdoutIsTerminal()
+	interactive := render.AtTerminal()
 	data := held.ForHost()
-	if err := data.Ask(cmd.Context(), c.reads(), atTerminal(), os.Stdin, os.Stderr); err != nil {
+	if err := data.Ask(cmd.Context(), c.reads(), interactive, os.Stdin, os.Stderr); err != nil {
 		return err
 	}
-	switch err := c.audit.ConfirmFullScan(c.auditMask(mask), "", atTerminal(), os.Stdin, os.Stderr); {
+	switch err := c.audit.ConfirmFullScan(c.auditMask(mask), "", interactive, os.Stdin, os.Stderr); {
 	case errors.Is(err, security.ErrScanDeclined):
 		fmt.Fprintln(os.Stderr, "Scan canceled.")
 		return nil
@@ -333,7 +348,9 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 	// the results browser open for as long as the operator reads, and that
 	// time is not the scan's.
 	result.Duration = time.Since(startTime)
-	offered := liveRefreshFor(hostData(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
+	offered := func() tui.Refresher {
+		return liveRefreshFor(refresh.OnHost(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
+	}
 	if err := c.out.Deliver(allReport{title: "owatch all", minSeverity: c.audit.MinSeverity(), result: result, refresh: offered}, mask); err != nil {
 		return err
 	}
@@ -382,7 +399,7 @@ func systemReads(host *osfingerprint.OSInfo) []dataset.Dataset {
 // auditMask returns the checks the audit module will run, which is none of
 // them when the module itself is skipped.
 func (c *allCmd) auditMask(mask selection.CheckMask) selection.CheckMask {
-	if c.isModuleSkipped(selection.NameAudit) {
+	if c.isModuleSkipped(selection.ModuleAudit) {
 		return 0
 	}
 	return mask
@@ -396,13 +413,13 @@ func (c *allCmd) auditMask(mask selection.CheckMask) selection.CheckMask {
 func (c *allCmd) reads() held.Reads {
 	var parts []held.Reads
 	for _, module := range inventoryModules() {
-		if module.reads != nil && !c.isModuleSkipped(module.name) {
+		if module.reads != nil && !c.isModuleSkipped(module.mask) {
 			parts = append(parts, module.reads)
 		}
 	}
-	if !c.isModuleSkipped(selection.NameAudit) {
+	if !c.isModuleSkipped(selection.ModuleAudit) {
 		parts = append(parts, security.AuditReads)
-		if !c.isModuleSkipped(selection.NameSoftware) {
+		if !c.isModuleSkipped(selection.ModuleSoftware) {
 			parts = append(parts, matching.ForHost().FileReads)
 		}
 	}
@@ -424,7 +441,7 @@ func (c *allCmd) reads() held.Reads {
 func (c *allCmd) tasks(mask selection.CheckMask) []tui.Task {
 	var tasks []tui.Task
 	for _, module := range inventoryModules() {
-		tasks = append(tasks, tui.Task{ID: module.name, Label: module.label, Skipped: c.isModuleSkipped(module.name)})
+		tasks = append(tasks, tui.Task{ID: module.name, Label: module.label, Skipped: c.isModuleSkipped(module.mask)})
 	}
 	tasks = append(tasks, tui.Task{ID: matching.Name, Label: matching.Label, Skipped: c.nothingToMatch()})
 	return append(tasks, security.CheckTasks(c.auditMask(mask))...)
@@ -438,7 +455,7 @@ func (c *allCmd) tasks(mask selection.CheckMask) []tui.Task {
 func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.CheckMask, result *ScanResult, reporter tui.Reporter) {
 	defer func() { result.Operator = data.Operator() }()
 	for _, module := range inventoryModules() {
-		if c.isModuleSkipped(module.name) {
+		if c.isModuleSkipped(module.mask) {
 			result.Modules = append(result.Modules, skippedModule(module.name))
 			continue
 		}
@@ -448,7 +465,7 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 	}
 	c.match(ctx, data, result, reporter)
 
-	if c.isModuleSkipped(selection.NameAudit) {
+	if c.isModuleSkipped(selection.ModuleAudit) {
 		result.Modules = append(result.Modules, skippedModule(selection.NameAudit))
 		return
 	}
@@ -483,8 +500,8 @@ func collectOSInfo(ctx context.Context, data *held.Run, result *ScanResult) {
 // collectSoftware runs the software inventory module and records how it ended
 // in result, as collectOSInfo does. A package that installs a kernel, and one
 // of FreeBSD's base system, is the system's, which the OS fingerprint module
-// states, and is no package of the inventory. It reads no dataset: a run matches what its modules collected
-// once they have all run.
+// states, and is no package of the inventory. It reads no dataset: a run
+// matches what its modules collected once they have all run.
 func collectSoftware(ctx context.Context, _ *held.Run, result *ScanResult) {
 	software, err := result.installed.Software(ctx)
 	if err != nil {
@@ -566,7 +583,7 @@ func withMatchRow(modules []moduleRun, v *vulnmatch.View) []moduleRun {
 // nothingToMatch reports whether the run skips both modules whose collection
 // a match judges, the OS fingerprint and the software inventory.
 func (c *allCmd) nothingToMatch() bool {
-	return c.isModuleSkipped(selection.NameOS) && c.isModuleSkipped(selection.NameSoftware)
+	return c.isModuleSkipped(selection.ModuleOS) && c.isModuleSkipped(selection.ModuleSoftware)
 }
 
 // match runs the match after the modules and tells the display how it ended.
@@ -677,7 +694,6 @@ func incompleteDetail(result *ScanResult) string {
 func (c *allCmd) runSecurityAuditModule(ctx context.Context, data *held.Run, mask selection.CheckMask, hostInfo *osfingerprint.OSInfo, hostSockets *sockets.View, reporter tui.Reporter) (*audit.Result, error) {
 	auditor := audit.NewSecurityAuditor(audit.Options{
 		Observer:       security.Observe(reporter),
-		MinSeverity:    c.audit.MinSeverity(),
 		Checks:         selection.EnabledChecks(mask),
 		Unselected:     c.audit.Unselected(mask),
 		HostInfo:       hostInfo,
@@ -698,7 +714,9 @@ func (r allReport) View() any {
 // projection View returns, so a saved report opens to the same tabs.
 func (r allReport) Browse(text string) tui.Report {
 	report := security.BrowserReport(allSource(r.title, toAllResult(r.result, r.minSeverity), text))
-	report.Refresh = r.refresh
+	if r.refresh != nil {
+		report.Refresh = r.refresh()
+	}
 	return report
 }
 
@@ -709,6 +727,7 @@ func (r allReport) Browse(text string) tui.Report {
 func allSource(title string, v allResult, text string) security.BrowserSource {
 	return security.BrowserSource{
 		Title:    title,
+		When:     v.Timestamp,
 		Audit:    v.Security,
 		System:   v.System,
 		Software: v.Software,
@@ -757,7 +776,7 @@ func writeAllText(w io.Writer, v allResult) error {
 		}
 		ew.Printf("Modules:\n")
 		for _, m := range v.Modules {
-			ew.Printf("  %-*s %s\n", width, m.Name, strings.ToUpper(string(m.Result)))
+			ew.Printf("  %-*s %s\n", width, m.Name, m.outcome())
 		}
 		ew.Printf("\n")
 	}
@@ -771,13 +790,15 @@ func writeAllText(w io.Writer, v allResult) error {
 	// Each module that ran writes its own section under a heading; the
 	// inventory modules come first and the audit after a blank line.
 	inventory := []textSection{
-		{v.System != nil, func() string { return "System" },
+		{v.System != nil, false, func() string { return "System" },
 			func(w io.Writer) error { return writeSystem(w, v) }},
-		{v.Software != nil, func() string { return fmt.Sprintf("Software: %d packages installed", v.Software.Count) },
+		{v.Software != nil, false, func() string {
+			return fmt.Sprintf("Software: %s installed", render.Count(v.Software.Count, "package", "packages"))
+		},
 			func(w io.Writer) error { return softwarelist.WriteText(w, *v.Software) }},
-		{v.Vulns != nil, func() string { return "\n" + vulnerabilitiesHeading },
+		{v.Vulns != nil, true, func() string { return vulnerabilitiesHeading },
 			func(w io.Writer) error { return vulnmatch.WriteText(w, *v.Vulns) }},
-		{v.Sockets != nil, func() string { return "\nSockets" },
+		{v.Sockets != nil, true, func() string { return "Sockets" },
 			func(w io.Writer) error { return sockets.WriteText(w, *v.Sockets) }},
 	}
 	if err := writeSections(ew, w, inventory); err != nil {
@@ -785,7 +806,7 @@ func writeAllText(w io.Writer, v allResult) error {
 	}
 	ew.Printf("\n")
 	if err := writeSections(ew, w, []textSection{
-		{v.Security != nil, func() string { return "Security Audit" },
+		{v.Security != nil, false, func() string { return "Security Audit" },
 			func(w io.Writer) error { return audit.WriteViewText(w, *v.Security) }},
 	}); err != nil {
 		return err
@@ -793,12 +814,26 @@ func writeAllText(w io.Writer, v allResult) error {
 	return ew.Err()
 }
 
+// outcome is how the module ended as the text states it: its result, and why
+// where the module has no data to show, since nothing else in the text says
+// so. An inventory's reason is that it judges nothing, which its own section
+// makes plain.
+func (m moduleRun) outcome() string {
+	outcome := strings.ToUpper(string(m.Result))
+	if m.Reason == "" || m.Result == finding.ResultInformational {
+		return outcome
+	}
+	return outcome + ": " + m.Reason
+}
+
 // textSection is one module's part of the all report: whether the module
-// produced anything, its heading, and the module's own renderer. The heading
-// and renderer are called only when the section is present, since they read
-// the module's projection.
+// produced anything, whether a blank line sets it apart from the section
+// before, its heading, and the module's own renderer. The heading and
+// renderer are called only when the section is present, since they read the
+// module's projection.
 type textSection struct {
 	present bool
+	apart   bool
 	heading func() string
 	write   func(io.Writer) error
 }
@@ -809,6 +844,9 @@ func writeSections(ew *render.ErrWriter, w io.Writer, sections []textSection) er
 	for _, s := range sections {
 		if !s.present {
 			continue
+		}
+		if s.apart {
+			ew.Printf("\n")
 		}
 		ew.Printf("%s\n", s.heading())
 		if err := ew.Err(); err != nil {
@@ -825,7 +863,8 @@ func writeSections(ew *render.ErrWriter, w io.Writer, sections []textSection) er
 // module, such as osinfo or owatch data status, as that module's own text with no all-report
 // heading around it, after what the run installed from the operator's store.
 // The projection names one module only for such a command, so a saved
-// report is rendered as the run that wrote it was.
+// report is rendered as the run that wrote it was. A module with no data, as
+// the sockets where they are not read, has its row, which says why.
 func writeSingleModuleText(w io.Writer, v allResult, name string) error {
 	if err := dataset.WriteOperatorText(w, v.Operator); err != nil {
 		return err
@@ -833,7 +872,7 @@ func writeSingleModuleText(w io.Writer, v allResult, name string) error {
 	switch name {
 	case selection.NameOS:
 		if v.System == nil {
-			return nil
+			break
 		}
 		if err := writeSystem(w, v); err != nil {
 			return err
@@ -857,7 +896,19 @@ func writeSingleModuleText(w io.Writer, v allResult, name string) error {
 			return dataset.WriteText(w, *v.Datasets)
 		}
 	}
-	return nil
+	return writeNoData(w, v.Modules, name)
+}
+
+// writeNoData writes the row of the module name, which ran alone and has no
+// data: how it ended and why.
+func writeNoData(w io.Writer, modules []moduleRun, name string) error {
+	ew := render.NewErrWriter(w)
+	for _, m := range modules {
+		if m.Name == name {
+			ew.Printf("%s  %s\n", m.Name, m.outcome())
+		}
+	}
+	return ew.Err()
 }
 
 // vulnerabilitiesHeading heads the match's section of a text report.
@@ -874,8 +925,9 @@ func writeSystem(w io.Writer, v allResult) error {
 	if pointer == "" {
 		return nil
 	}
-	_, err := fmt.Fprintf(w, "%s: %s\n", vulnerabilitiesHeading, pointer)
-	return err
+	ew := render.NewErrWriter(w)
+	ew.Printf("%s: %s\n", vulnerabilitiesHeading, pointer)
+	return ew.Err()
 }
 
 // writeMatch writes the match of what one module collected under its heading,
@@ -884,7 +936,9 @@ func writeMatch(w io.Writer, v *vulnmatch.View) error {
 	if v == nil {
 		return nil
 	}
-	if _, err := io.WriteString(w, "\n"+vulnerabilitiesHeading+"\n"); err != nil {
+	ew := render.NewErrWriter(w)
+	ew.Printf("\n%s\n", vulnerabilitiesHeading)
+	if err := ew.Err(); err != nil {
 		return err
 	}
 	return vulnmatch.WriteText(w, *v)
@@ -904,15 +958,7 @@ func ranAlone(modules []moduleRun) (string, bool) {
 	return name, n == 1
 }
 
-func (c *allCmd) isModuleSkipped(module string) bool {
-	if len(c.skipModules) == 0 {
-		return false
-	}
-
-	for _, skip := range c.skipModules {
-		if strings.EqualFold(skip, module) {
-			return true
-		}
-	}
-	return false
+// isModuleSkipped reports whether --skip-modules names module.
+func (c *allCmd) isModuleSkipped(module selection.CheckMask) bool {
+	return c.skipped&module != 0
 }

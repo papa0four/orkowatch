@@ -430,6 +430,8 @@ func (t TrackingBugs) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 		return dataset.Facts{}, fmt.Errorf("the tracking bugs were kept for %s, not %s", dataset.Printable(head.Release), release)
 	case head.Active == nil:
 		return dataset.Facts{}, errors.New("the tracking bugs kept do not say whether the release is an active version")
+	case head.Bugs < 0 || head.Undescribed < 0 || int(head.Undescribed) > head.Bugs:
+		return dataset.Facts{}, errors.New("the tracking bugs kept state a count that cannot be")
 	case !*head.Active && head.Bugs != 0:
 		return dataset.Facts{}, fmt.Errorf("%d tracking bugs are kept for %s, which is not an active version", head.Bugs, release)
 	}
@@ -473,8 +475,8 @@ func (b tracked) record(release string, each func(vulnrecord.Record) error) (tim
 	if err := dataset.CheckOwnPage("its description", b.Description); err != nil {
 		return time.Time{}, fmt.Errorf("bug %d: %w", b.ID, err)
 	}
-	for what, text := range map[string]string{"component": b.Component, "status": b.Status} {
-		if err := dataset.CheckText(what, text); err != nil {
+	for _, of := range []struct{ what, text string }{{"component", b.Component}, {"status", b.Status}} {
+		if err := dataset.CheckText(of.what, of.text); err != nil {
 			return time.Time{}, fmt.Errorf("bug %d: %w", b.ID, err)
 		}
 	}

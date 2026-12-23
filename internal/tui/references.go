@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,31 +17,36 @@ import (
 const backKey = "backspace"
 
 // place is where a reference was followed from: the tab, the record its
-// detail showed, the reference the cursor was on, and the line the detail was
-// scrolled to.
+// detail showed and whether its fields that fold were shown whole, the
+// reference the cursor was on, and the line the detail was scrolled to.
 type place struct {
 	tab       int
 	record    int
+	whole     bool
 	reference int
 	offset    int
 }
 
-// Check refuses a report whose references cannot all be followed: one in
-// which two records of a tab have the same key, or a reference names a tab
-// the report does not hold or a key no record of that tab has. It is asked
-// before a report is shown, so a reference on screen always leads somewhere.
+// Check refuses a report the browser cannot show whole: one with no tab, one
+// with a tab of no records and no note to say why, or of both, whose note no
+// view would show, or one whose references cannot all be followed: two tabs
+// have the same identifier, two records of a tab have the same key, a
+// reference names a tab the report does not hold or a key no record of that
+// tab has, or a record with a key falls under no option of a filter of its
+// tab, so that no reference could open on it. It is asked before a report is
+// shown, so a reference on screen always leads somewhere.
 func (r Report) Check() error {
+	if len(r.Tabs) == 0 {
+		return errors.New("the report holds no tab")
+	}
 	held := make(map[string]map[string]bool, len(r.Tabs))
 	for _, t := range r.Tabs {
-		keys := make(map[string]bool)
-		for _, record := range t.Records {
-			switch {
-			case record.Key == "":
-			case keys[record.Key]:
-				return fmt.Errorf("the %s tab holds two records with the key %q", t.Name, record.Key)
-			default:
-				keys[record.Key] = true
-			}
+		if _, twice := held[t.ID]; twice {
+			return fmt.Errorf("the report holds two tabs with the identifier %q", t.ID)
+		}
+		keys, err := t.keys()
+		if err != nil {
+			return err
 		}
 		held[t.ID] = keys
 	}
@@ -55,6 +61,28 @@ func (r Report) Check() error {
 		}
 	}
 	return nil
+}
+
+// keys is the key of each record of the tab that has one. It refuses a tab
+// with neither records nor a note, or with both, and two records of one key.
+func (t Tab) keys() (map[string]bool, error) {
+	switch noted := t.Note != ""; {
+	case len(t.Records) == 0 && !noted:
+		return nil, fmt.Errorf("the %s tab holds no record and no note that says why", t.Name)
+	case len(t.Records) > 0 && noted:
+		return nil, fmt.Errorf("the %s tab holds records and a note, which is shown only by a tab with none", t.Name)
+	}
+	keys := make(map[string]bool)
+	for _, record := range t.Records {
+		switch {
+		case record.Key == "":
+		case keys[record.Key]:
+			return nil, fmt.Errorf("the %s tab holds two records with the key %q", t.Name, record.Key)
+		default:
+			keys[record.Key] = true
+		}
+	}
+	return keys, nil
 }
 
 // hides names a filter of the tab that shows the record under none of its
@@ -95,9 +123,8 @@ func (r Record) leads(held map[string]map[string]bool) error {
 // left pane on a tab that is its detail alone. The search is typed with the
 // keyboard in the list, so it needs no word here.
 func (b browser) keyReferences() {
-	if p := b.activePane(); p != nil {
-		p.key(!b.showText && (b.focus == focusDetail || (p.listless() && b.focus != focusFilters)))
-	}
+	p := b.activePane()
+	p.key(!b.showText && (b.focus == focusDetail || (p.listless() && b.focus != focusFilters)))
 }
 
 // key gives the detail the keyboard or takes it away, and draws the cursor's
@@ -212,7 +239,7 @@ func (p *recordPane) admit(record int) {
 		if spared || option == "" || (at < len(r.Filters) && slices.Contains(r.Filters[at], option)) {
 			continue
 		}
-		to := slices.Index(g.options, allFilter)
+		to := slices.Index(g.options, All)
 		for i := 0; to < 0 && at < len(r.Filters) && i < len(r.Filters[at]); i++ {
 			to = slices.Index(g.options, r.Filters[at][i])
 		}
@@ -245,7 +272,7 @@ func (b *browser) open(tab, record int) {
 // it was shown, so the tab and the record are held.
 func (b *browser) follow(ref Reference) {
 	from := b.activePane()
-	tab := slices.IndexFunc(b.tabs, func(t tabDef) bool { return t.id == ref.Tab })
+	tab := b.tabOf(ref.Tab)
 	if tab < 0 || b.panes[tab] == nil {
 		return
 	}
@@ -253,14 +280,14 @@ func (b *browser) follow(ref Reference) {
 	if !held {
 		return
 	}
-	b.trail = append(b.trail, place{tab: b.active, record: from.shown, reference: from.reference, offset: from.detail.YOffset()})
+	b.trail = append(b.trail, place{tab: b.active, record: from.shown, whole: from.fold.whole, reference: from.reference, offset: from.detail.YOffset()})
 	b.open(tab, record)
 	b.focus = focusDetail
 }
 
 // back returns to the place the last reference was followed from: its
-// record, with the keyboard in the detail, on the reference and at the line
-// they were left at.
+// record, with its fields that fold as they were shown, and the keyboard in
+// the detail, on the reference and at the line they were left at.
 func (b *browser) back() {
 	if len(b.trail) == 0 {
 		return
@@ -270,6 +297,10 @@ func (b *browser) back() {
 	b.open(last.tab, last.record)
 	b.focus = focusDetail
 	p := b.panes[last.tab]
+	if last.whole {
+		p.fold.whole = true
+		p.draw(p.shown, p.width)
+	}
 	p.detail.SetYOffset(last.offset)
 	p.reference = last.reference
 }

@@ -55,8 +55,9 @@ func TestInstalledLibraries(t *testing.T) {
 }
 
 // On this host each directory client's rules rest on what installs the
-// daemon or the library that reads what they judge, whatever they concluded,
-// and on nothing where the host has neither.
+// daemon or the library that reads what they judge, naming the file its path
+// leads to, whatever they concluded, and on nothing where the host has
+// neither.
 func TestDirectoryRulesRestOnDaemonAndLibrary(t *testing.T) {
 	result := NewUserChecker(registry.DetectOS()).Check(context.Background())
 	judged := 0
@@ -66,6 +67,9 @@ func TestDirectoryRulesRestOnDaemonAndLibrary(t *testing.T) {
 			continue
 		}
 		judged++
+		for i, path := range files {
+			files[i] = fileOf(t, path)
+		}
 		if stated := statedFiles(t, condition); !slices.Equal(stated, files) {
 			t.Errorf("%s (%s) rests on what installs %q, want %q: %+v", condition.Key, condition.Result, stated, files, condition.RestsOn)
 		}
@@ -96,7 +100,8 @@ func directoryInstalls(key string) ([]string, bool) {
 }
 
 // statedFiles is the files a condition states it rests on what installs,
-// each once, a package being of a name and a manager.
+// each once, a package being of a name and a manager, and a program being
+// the file its path leads to.
 func statedFiles(t *testing.T, condition finding.Condition) []string {
 	t.Helper()
 	var stated []string
@@ -104,7 +109,7 @@ func statedFiles(t *testing.T, condition finding.Condition) []string {
 		file := on.File
 		switch {
 		case on.Kind == finding.RestProgram:
-			file = on.Name
+			file = fileOf(t, on.Name)
 		case on.Name == "" || on.Manager == "":
 			t.Errorf("%s rests on a package with no name or manager: %+v", condition.Key, on)
 		}

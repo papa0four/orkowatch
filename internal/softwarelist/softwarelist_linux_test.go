@@ -403,12 +403,11 @@ func TestDpkgLiteral(t *testing.T) {
 }
 
 // On this host the program of each package manager it has is installed by a
-// package, which Owners names, whether asked for by its path or by a link to
-// it; a file no package installs and a path that names no file have no
-// owner. dpkg-query is dpkg's, rpm is rpm's, apk is apk-tools', and pacman is
-// pacman's.
+// package, which Owners names with the file the program is, whether asked
+// for by its path or by a link to it; a file no package installs and a path
+// that names no file have no entry. dpkg-query is dpkg's, rpm is rpm's, apk
+// is apk-tools', and pacman is pacman's.
 func TestOwnersOnThisHost(t *testing.T) {
-	ctx := context.Background()
 	dir := t.TempDir()
 	unowned := filepath.Join(dir, "unowned")
 	if err := os.WriteFile(unowned, nil, 0o600); err != nil {
@@ -426,21 +425,38 @@ func TestOwnersOnThisHost(t *testing.T) {
 		if err := os.Symlink(path, link); err != nil {
 			t.Fatal(err)
 		}
-		owners, err := Owners(ctx, path, link, unowned, absent)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, asked := range []string{path, link} {
-			if !slices.ContainsFunc(owners[asked], func(e SoftwareEntry) bool { return e.Name == pkg }) {
-				t.Errorf("%s is installed by %+v, want %s among them", asked, owners[asked], pkg)
-			}
-		}
-		if len(owners[unowned]) != 0 || len(owners[absent]) != 0 {
-			t.Errorf("a file no package installs has %+v and a path that names no file %+v, want none", owners[unowned], owners[absent])
-		}
+		ownedOnThisHost(t, pkg, path, link, unowned, absent)
 	}
 	if found == 0 {
 		t.Skip("no package manager's program is on this host")
+	}
+}
+
+// ownedOnThisHost asks Owners of path, of link, which leads to it, and of
+// none, and reports where pkg is not among the packages of the first two with
+// the file path is, or where one of none has an entry.
+func ownedOnThisHost(t *testing.T, pkg, path, link string, none ...string) {
+	t.Helper()
+	owners, err := Owners(context.Background(), append([]string{path, link}, none...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, asked := range []string{path, link} {
+		if !slices.ContainsFunc(owners[asked].Packages, func(e SoftwareEntry) bool { return e.Name == pkg }) {
+			t.Errorf("%s is installed by %+v, want %s among them", asked, owners[asked].Packages, pkg)
+		}
+		if owners[asked].File != file {
+			t.Errorf("%s leads to %q, want %q", asked, owners[asked].File, file)
+		}
+	}
+	for _, asked := range none {
+		if _, ok := owners[asked]; ok {
+			t.Errorf("%s has %+v, want no entry", asked, owners[asked])
+		}
 	}
 }
 
@@ -458,7 +474,7 @@ func TestOwnersByTheUnmergedPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(owners[su]) == 0 {
+	if len(owners[su].Packages) == 0 {
 		t.Errorf("%s has no owner", su)
 	}
 }
@@ -624,8 +640,9 @@ func TestSnapOwners(t *testing.T) {
 }
 
 // On a host with snaps, a snap's own statement of itself is that revision's,
-// asked for under its mount or by the link to the revision in use, and a
-// file of dpkg's still has its owner beside it.
+// asked for under its mount or by the link to the revision in use, and either
+// leads to the file under that revision's mount, where the package inside the
+// snap is looked for. A file of dpkg's still has its owner beside it.
 func TestOwnersOfASnapsFileOnThisHost(t *testing.T) {
 	entries := snapsHere(t)
 	at := slices.IndexFunc(entries, func(e SoftwareEntry) bool { return !e.Disabled })
@@ -643,12 +660,15 @@ func TestOwnersOfASnapsFileOnThisHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range asked[:2] {
-		if !slices.EqualFunc(owners[path], []SoftwareEntry{snap}, SoftwareEntry.Equal) {
-			t.Errorf("%s is installed by %+v, want %+v", path, owners[path], snap)
+		if !slices.EqualFunc(owners[path].Packages, []SoftwareEntry{snap}, SoftwareEntry.Equal) {
+			t.Errorf("%s is installed by %+v, want %+v", path, owners[path].Packages, snap)
+		}
+		if owners[path].File != asked[0] {
+			t.Errorf("%s leads to %q, want %q under the mount of the revision that holds it", path, owners[path].File, asked[0])
 		}
 	}
-	if dpkg != "" && !slices.ContainsFunc(owners[dpkg], func(e SoftwareEntry) bool { return e.Name == "dpkg" }) {
-		t.Errorf("%s is installed by %+v, want dpkg among them", dpkg, owners[dpkg])
+	if dpkg != "" && !slices.ContainsFunc(owners[dpkg].Packages, func(e SoftwareEntry) bool { return e.Name == "dpkg" }) {
+		t.Errorf("%s is installed by %+v, want dpkg among them", dpkg, owners[dpkg].Packages)
 	}
 }
 

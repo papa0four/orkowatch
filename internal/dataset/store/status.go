@@ -20,9 +20,10 @@ import (
 // row for each dataset that applies to host, held or not, and one for each
 // directory in the store that holds a dataset not applying to host or one
 // known does not name. A held dataset is checked as any read checks it, so a
-// row that says current says the data was read and found sound, and a row
-// says what needs attention: an import that failed, or an install that did
-// not finish.
+// row that says current says the data was read and found sound, and a row of
+// a dataset that applies says what needs attention: an import or a refresh
+// that failed, or an install that did not finish, which a dataset not held
+// may have too. A directory that is not read has only its size.
 func (s Store) Status(known []dataset.Dataset, host *osfingerprint.OSInfo, now time.Time) (dataset.View, error) {
 	if err := s.judged(); err != nil {
 		return dataset.View{}, err
@@ -36,14 +37,19 @@ func (s Store) Status(known []dataset.Dataset, host *osfingerprint.OSInfo, now t
 		if err != nil {
 			return dataset.View{}, err
 		}
+		has, err := s.has(d.ID())
+		if err != nil {
+			return dataset.View{}, err
+		}
 		switch applies := d.AppliesTo(host); {
-		case applies && !held:
-			view.Datasets = append(view.Datasets, dataset.Row{Provenance: dataset.Provenance{ID: d.ID(), State: dataset.StateNotHeld}})
 		case applies:
-			row := s.heldRow(d, host, now)
-			row.Attention = attention(s.dir(d.ID()))
+			row := dataset.Row{Provenance: dataset.Provenance{ID: d.ID(), State: dataset.StateNotHeld}}
+			if held {
+				row = s.heldRow(d, host, now)
+			}
+			row.Attention = s.attention(d.ID(), held)
 			view.Datasets = append(view.Datasets, row)
-		case held:
+		case has:
 			view.Datasets = append(view.Datasets, s.sizedRow(d.ID(), dataset.StateNotApplicable))
 		}
 	}

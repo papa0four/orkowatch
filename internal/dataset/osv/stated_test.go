@@ -122,8 +122,8 @@ func TestKeepStated(t *testing.T) {
 		"details that say what the title does":                {dump(t, "osv-linux"), &wslHost, kernelStating(" vt: fix a copy\n"), nil, ""},
 		"no title":                                            {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", "", items, "CVE-2026-1001"), nil, ""},
 		"details that are not kept":                           {dump(t, "osv-ubuntu"), jammy, stating("Ubuntu:22.04:LTS", title, items, "CVE-2026-1001"), nil, ""},
-		"an item with an escape":                              {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", title, "* a heap\x1b[2J overflow (CVE-2026-1001)\n* a leak (CVE-2026-1002)\n* a\x1b[2J race (CVE-2026-1003)", "CVE-2026-1001", "CVE-2026-1002", "CVE-2026-1003"), map[string][]vulnrecord.Text{"CVE-2026-1002": {titled, {Text: "* a leak (CVE-2026-1002)"}}}, "1 record is kept without its description"},
-		"a title and an item escaped":                         {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", "a\x1b[2J", "* a heap\x1b[2J overflow (CVE-2026-1001)", "CVE-2026-1001"), nil, "1 record is kept without its description"},
+		"an item with an escape":                              {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", title, "* a heap\x1b[2J overflow (CVE-2026-1001)\n* a leak (CVE-2026-1002)\n* a\x1b[2J race (CVE-2026-1003)", "CVE-2026-1001", "CVE-2026-1002", "CVE-2026-1003"), map[string][]vulnrecord.Text{"CVE-2026-1002": {titled, {Text: "* a leak (CVE-2026-1002)"}}}, "1 record is kept without text its source states of it"},
+		"a title and an item escaped":                         {dump(t, "osv-almalinux"), alma, stating("AlmaLinux:9", "a\x1b[2J", "* a heap\x1b[2J overflow (CVE-2026-1001)", "CVE-2026-1001"), nil, "1 record is kept without text its source states of it"},
 	} {
 		id := "A-1"
 		if c.d.ID() == "osv-linux" {
@@ -159,7 +159,7 @@ func TestKeptStatedRefuses(t *testing.T) {
 			`,"affected":[{"package":"openssl","ecosystem":"` + eco + `","ranges":[[{"introduced":"0"},{"fixed":"3.3.2-r0"}]]}]}`
 	}
 	const tail = `{"records":1,"modified":"2026-11-23T10:00:00Z"}`
-	head := func(release string) string { return `{"format":6,"release":"` + release + `"}` }
+	head := func(release string) string { return `{"format":7,"release":"` + release + `"}` }
 	d := dump(t, "osv-almalinux")
 	if _, err := d.Check(bytes.NewReader(keptData(t, head("AlmaLinux:9"), line("AlmaLinux:9", `{"CVE-2026-1234":{"text":"* a leak"}}`), tail)), alma); err != nil {
 		t.Fatalf("sound kept data is refused: %v", err)

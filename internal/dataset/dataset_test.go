@@ -377,3 +377,21 @@ func TestLater(t *testing.T) {
 		}
 	}
 }
+
+// A manifest and a place whose standing and terms hold more than one fault
+// are refused for the same one on every run: the standing, then the
+// license, then the attribution.
+func TestTermsOfTwoFaultsAreRefusedForTheFirst(t *testing.T) {
+	now := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	for range 100 {
+		m := goodManifest()
+		m.Fetched, m.Standing, m.License, m.Attribution = now, "a\x1b", "b\x1b", "c\x1b"
+		if err := m.Validate(testDataset{}, now); err == nil || !strings.Contains(err.Error(), "its standing") {
+			t.Fatalf("a manifest gave %v, want it refused for its standing", err)
+		}
+		p := Place{Standing: "a\x1b", License: "b\x1b", Attribution: "c\x1b"}
+		if err := p.validTexts(); err == nil || !strings.Contains(err.Error(), "its standing") {
+			t.Fatalf("a place gave %v, want it refused for its standing", err)
+		}
+	}
+}

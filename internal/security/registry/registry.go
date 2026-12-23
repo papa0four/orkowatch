@@ -22,7 +22,9 @@ import (
 
 	v4 "github.com/papa0four/orkowatch/internal/cvss/v4"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/selection"
 )
 
 type (
@@ -109,8 +111,9 @@ const (
 	PlatformUnix    Platform = "unix"
 	PlatformUnknown Platform = "unknown"
 
-	// Linux families, as osfingerprint.LinuxFamily resolves a distribution
-	// to them, and the rules every Linux host is audited by.
+	// DistroDebian through DistroAlpine are the Linux families
+	// osfingerprint.LinuxFamily resolves a distribution to, and DistroGeneric
+	// the rules every Linux host is audited by.
 	DistroDebian  Distro = osfingerprint.FamilyDebian
 	DistroRHEL    Distro = osfingerprint.FamilyRHEL
 	DistroFedora  Distro = osfingerprint.FamilyFedora
@@ -119,7 +122,8 @@ const (
 	DistroAlpine  Distro = osfingerprint.FamilyAlpine
 	DistroGeneric Distro = "generic"
 
-	// Unix families, each the system Go builds for.
+	// DistroFreeBSD and the two after it, DistroOpenBSD and DistroNetBSD, are
+	// the Unix families, each the system Go builds for.
 	DistroFreeBSD Distro = osfingerprint.OSFreeBSD
 	DistroOpenBSD Distro = osfingerprint.OSOpenBSD
 	DistroNetBSD  Distro = osfingerprint.OSNetBSD
@@ -165,7 +169,7 @@ var (
 	registry, linuxRegistry, unixRegistry = loadRegistries()
 )
 
-// Lookup retrieves a FindingDefinition for the given OSContenxt and key.
+// Lookup retrieves a FindingDefinition for the given OSContext and key.
 func Lookup(ctx OSContext, key FindingKey) (FindingDefinition, bool) {
 	for _, defs := range definitionsFor(ctx) {
 		if def, ok := defs[key]; ok {
@@ -223,7 +227,8 @@ func definitionsFor(ctx OSContext) []map[FindingKey]FindingDefinition {
 
 // Rules are the families whose rules apply to c, most specific first: those
 // of its families the registry holds rules for and, on Linux, the generic
-// rules last. A platform whose rules are not chosen by family has none.
+// rules last. A family whose file holds no definitions has no rules. A
+// platform whose rules are not chosen by family has none.
 func (c OSContext) Rules() []Distro {
 	index, ok := familyIndex(c.Platform)
 	if !ok {
@@ -231,7 +236,7 @@ func (c OSContext) Rules() []Distro {
 	}
 	var rules []Distro
 	for _, family := range c.Families {
-		if _, held := index[family]; held && !slices.Contains(rules, family) {
+		if index.hasRules(family) && !slices.Contains(rules, family) {
 			rules = append(rules, family)
 		}
 	}
@@ -239,6 +244,13 @@ func (c OSContext) Rules() []Distro {
 		rules = append(rules, DistroGeneric)
 	}
 	return rules
+}
+
+// hasRules reports whether the index holds a definition for family. A
+// family with a file and no definitions in it has none, as one with no file
+// has none.
+func (index familyRegistry) hasRules(family Distro) bool {
+	return len(index[family]) > 0
 }
 
 // familyIndex is the index of the rules of platform's families, where its
@@ -343,7 +355,7 @@ func (d FindingDefinition) ToTechniques() []finding.Technique {
 }
 
 // loadRegistries parses the embedded definition files into the platform and
-// family indexes. It panix on malformed YAML, halting startup rather than
+// family indexes. It panics on malformed YAML, halting startup rather than
 // leaving the checker to look up a finding that silently does not exist.
 func loadRegistries() (platformRegistry, familyRegistry, familyRegistry) {
 	platform := platformRegistry{
@@ -395,6 +407,9 @@ func mustLoad(name string, data []byte) map[FindingKey]FindingDefinition {
 	out := make(map[FindingKey]FindingDefinition, len(raw))
 	for k, v := range raw {
 		def, err := v.validated()
+		if err == nil {
+			err = FindingKey(k).validate()
+		}
 		if err != nil {
 			panic("registry: " + name + ": finding \"" + k + "\": " + err.Error())
 		}
@@ -403,13 +418,48 @@ func mustLoad(name string, data []byte) map[FindingKey]FindingDefinition {
 	return out
 }
 
+// validate confirms k is <check>.<id> for an audit check. A check runs only
+// where a definition's key begins with its name, and a condition is reported
+// under the check its key names, so a key of any other shape is a definition
+// no run can report.
+func (k FindingKey) validate() error {
+	check, id, ok := strings.Cut(string(k), ".")
+	if !ok || id == "" {
+		return errors.New("the key is not <check>.<id>")
+	}
+	if !selection.IsCheck(check) {
+		return fmt.Errorf("the key names the check %q, which is not one of %s", check, selection.ValidNamesFor(selection.CategoryCheck))
+	}
+	return nil
+}
+
 // validated returns d with its defaults applied, or the reason it cannot be
-// used. A definition that can report fail names a weakness in the bundled CWE
+// used. Every definition states its title, description, impact, and
+// resolution, which a finding is shown by, each as one line of printable
+// text, since every report states it as one; the line break a folded YAML
+// block ends with is dropped. A definition that can report fail names a weakness in the bundled CWE
 // dataset, because that identifier is the key a weakness class's count of
 // known-exploited CVEs is looked up by, or says in no_weakness why none fits,
 // and carries ATT&CK techniques or says in no_technique why none applies; one
 // that cannot fail needs none of them.
 func (d FindingDefinition) validated() (FindingDefinition, error) {
+	for _, text := range []struct {
+		field string
+		value *string
+	}{
+		{"title", &d.Title},
+		{"description", &d.Description},
+		{"impact", &d.Impact},
+		{"resolution", &d.Resolution},
+	} {
+		*text.value = strings.TrimSpace(*text.value)
+		switch {
+		case *text.value == "":
+			return d, fmt.Errorf("%s is empty", text.field)
+		case render.HostText(*text.value) != *text.value:
+			return d, fmt.Errorf("%s is not one line of printable text, as every report states it", text.field)
+		}
+	}
 	if err := d.validateReferences(); err != nil {
 		return d, err
 	}
@@ -463,8 +513,8 @@ func (d FindingDefinition) validateCVSS() error {
 	if err != nil {
 		return fmt.Errorf("cvss_vector: %w", err)
 	}
-	if label := vector.Nomenclature(); label != "CVSS-B" {
-		return fmt.Errorf("cvss_vector is %s: a baseline states Base metrics only, and what a host modifies is computed for the host", label)
+	if !vector.BaseOnly() {
+		return fmt.Errorf("cvss_vector %s states more than the Base metrics: a baseline states those only, and what a host modifies is computed for the host", vector)
 	}
 	if computed := vector.Score(); math.Abs(computed-d.CVSSScore) >= scoreTolerance {
 		return fmt.Errorf("cvss_score %.1f is not the %.1f that its cvss_vector computes", d.CVSSScore, computed)
@@ -503,7 +553,7 @@ func linuxFamilies(release map[string]string, err error) ([]Distro, string) {
 		return []Distro{DistroGeneric}, err.Error()
 	}
 	families := familiesOf(release)
-	if slices.ContainsFunc(families, func(f Distro) bool { return f != DistroGeneric && linuxRegistry[f] != nil }) {
+	if slices.ContainsFunc(families, func(f Distro) bool { return f != DistroGeneric && linuxRegistry.hasRules(f) }) {
 		return families, ""
 	}
 	names := strings.Fields(release["ID"] + " " + release["ID_LIKE"])

@@ -137,11 +137,12 @@ func (g *Gzipped) Err(err error) error {
 // checksum, and refuses a member that is damaged or cut short, expands past
 // the limit, or is followed by more data.
 func (g *Gzipped) End() error {
-	if _, err := io.Copy(io.Discard, g.expanded); err != nil {
+	_, err := io.Copy(io.Discard, g.expanded)
+	switch {
+	case g.Past():
+		return g.Err(nil)
+	case err != nil:
 		return fmt.Errorf("%s is damaged or cut short: %w", g.what, err)
-	}
-	if err := g.Err(nil); err != nil {
-		return err
 	}
 	if _, err := g.compressed.ReadByte(); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("data follows %s", g.what)

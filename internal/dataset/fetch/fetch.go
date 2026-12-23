@@ -110,7 +110,11 @@ type Error struct {
 	after       time.Duration
 }
 
+// Error is the failure's own message.
 func (e *Error) Error() string { return e.err.Error() }
+
+// Unwrap returns the failure, so errors.Is and errors.As reach what the
+// fetch met beneath how it was judged.
 func (e *Error) Unwrap() error { return e.err }
 
 // Unreachable reports whether no connection could be made: the server's name
@@ -1108,7 +1112,7 @@ func (c *Client) fetchOne(ctx context.Context, src Source, address string, left 
 
 	remaining := left.left.Load()
 	if resp.ContentLength > remaining {
-		return lasting("%s is %d bytes, more than the %d left of the %d the dataset's origin may serve", address, resp.ContentLength, remaining, left.limit)
+		return lasting("%s is %d bytes, more than the %d left of the %d bytes the dataset's origin may serve", address, resp.ContentLength, remaining, left.limit)
 	}
 	size := resp.ContentLength
 	if size < 0 {
@@ -1244,7 +1248,8 @@ var (
 func redirectWithin(origin dataset.Origin) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		req.Header.Del("Referer")
-		if len(via) >= maxRedirects {
+		// via holds the request made first and each redirect followed.
+		if len(via) > maxRedirects {
 			return fmt.Errorf("%w: more than %d redirects", errRedirect, maxRedirects)
 		}
 		if err := origin.Allows(req.URL); err != nil {
@@ -1266,7 +1271,6 @@ func failure(ctx context.Context, err error) *Error {
 		invalid          x509.CertificateInvalidError
 		verification     *tls.CertificateVerificationError
 		lookup           *net.DNSError
-		dial             *net.OpError
 	)
 	cause := context.Cause(ctx)
 	switch {
@@ -1280,8 +1284,22 @@ func failure(ctx context.Context, err error) *Error {
 		return &Error{err: err}
 	case errors.As(err, &unknownAuthority), errors.As(err, &hostname), errors.As(err, &invalid), errors.As(err, &verification):
 		return &Error{err: err}
-	case errors.As(err, &lookup), errors.As(err, &dial) && dial.Op == "dial":
+	case errors.As(err, &lookup), dialFailed(err):
 		return &Error{err: fmt.Errorf("no connection could be made: %w", err), passing: true, unreachable: true}
 	}
 	return &Error{err: err, passing: true}
+}
+
+// dialFailed says whether a connection could not be made, to the server or to
+// a proxy on the way. The transport wraps a failed dial to a proxy in an error
+// of its own, so every network error in the chain is looked at, not the first.
+func dialFailed(err error) bool {
+	var op *net.OpError
+	for errors.As(err, &op) {
+		if op.Op == "dial" {
+			return true
+		}
+		err = op.Err
+	}
+	return false
 }

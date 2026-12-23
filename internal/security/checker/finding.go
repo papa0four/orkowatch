@@ -65,36 +65,23 @@ func (r *report) definition(key registry.FindingKey) registry.FindingDefinition 
 }
 
 // observed records that the condition key defines was seen on the subjects
-// in evidence. The definition decides what that means: fail for most, and
-// notapplicable for one describing a state the rule does not cover. Evidence
-// carrying a kind or fact the definition does not declare panics, as a key
-// with no definition does: the rules that read the evidence would no longer
-// match what the checker records. The empty key is ignored, as pass ignores
-// it: the platform defines no rule for the condition.
+// in evidence. The definition decides what that means: fail for most,
+// notapplicable for one describing a state the rule does not cover, and
+// informational for one that only states what was seen. A condition already
+// observed takes the evidence alone, so its finding is built once however
+// many subjects trip the rule. The empty key is ignored, as pass ignores it:
+// the platform defines no rule for the condition.
 func (r *report) observed(key registry.FindingKey, evidence ...finding.Evidence) {
 	if key == "" {
 		return
 	}
 	def := r.definition(key)
-	for _, subject := range evidence {
-		if err := def.CheckEvidence(subject); err != nil {
-			panic("checker: finding key " + string(key) + ": " + err.Error())
+	condition := finding.Condition{Key: string(key), Result: def.Result, Evidence: evidence}
+	if i, ok := r.index[key]; !ok || r.result.Conditions[i].Finding == nil {
+		condition.Finding = def.Finding()
+		if def.Result.NeedsReason() {
+			condition.Reason = def.Title
 		}
-	}
-
-	if i, ok := r.index[key]; ok && r.result.Conditions[i].Finding != nil {
-		r.result.Conditions[i].Evidence = append(r.result.Conditions[i].Evidence, evidence...)
-		return
-	}
-
-	condition := finding.Condition{
-		Key:      string(key),
-		Result:   def.Result,
-		Finding:  def.Finding(),
-		Evidence: evidence,
-	}
-	if def.Result.NeedsReason() {
-		condition.Reason = def.Title
 	}
 	r.record(key, condition)
 }
@@ -112,19 +99,29 @@ func (r *report) pass(keys ...registry.FindingKey) {
 // reason is mandatory: a result that is neither pass nor fail tells the
 // operator nothing without it, so omitting one is a defect in the checker.
 func (r *report) inconclusive(result finding.Result, reason string, keys ...registry.FindingKey) {
+	r.inconclusiveOn(result, reason, nil, keys...)
+}
+
+// inconclusiveOn is inconclusive with what the checker did see that bears on
+// the rules, for a reader that saw part of what it could not judge.
+func (r *report) inconclusiveOn(result finding.Result, reason string, evidence []finding.Evidence, keys ...registry.FindingKey) {
 	if !result.NeedsReason() || reason == "" {
 		panic("checker: inconclusive result " + string(result) + " recorded without a reason")
 	}
 	for _, key := range keys {
-		r.record(key, finding.Condition{Key: string(key), Result: result, Reason: reason})
+		r.record(key, finding.Condition{Key: string(key), Result: result, Reason: reason, Evidence: evidence})
 	}
 }
 
 // restsOnProgram records that the rule's control rests on the program at
 // path, whatever the rule concludes. finish names the packages that install
 // it. Stating what the definition does not declare panics, as evidence it
-// does not declare does. The empty key is ignored, as pass ignores it.
+// does not declare does. The empty key is ignored, as pass ignores it, and
+// so is the empty path: a program that was not found is none to rest on.
 func (r *report) restsOnProgram(key registry.FindingKey, path string) {
+	if path == "" {
+		return
+	}
 	r.restsOn(key, finding.RestsOn{Kind: finding.RestProgram, Name: path})
 }
 
@@ -149,10 +146,36 @@ func (r *report) restsOn(key registry.FindingKey, on finding.RestsOn) {
 
 // resolve gives each condition what its rule was recorded as resting on,
 // with each program as the packages the host's package managers say install
-// it, asked for once for the whole check, or as itself where none does.
-// Where they cannot be asked, the programs are left unstated and the check
-// says why: a program is not then known to be no package's.
+// it, asked for once for the whole check, or as itself where none does. A
+// package names the file its program's path leads to, the one its manager
+// was asked about, so what reads the rest later reads the path the package
+// was decided by, and is stated once however many of a condition's programs
+// lead to that file. Where they cannot be asked, the programs are left
+// unstated and the check says why: a program is not then known to be no
+// package's.
 func (r *report) resolve(ctx context.Context) {
+	owners, err := softwarelist.Owners(ctx, r.programs()...)
+	if err != nil {
+		r.note(finding.SymbolInfo, "The packages its conditions rest on could not be asked for: %v", err)
+	}
+	for i := range r.result.Conditions {
+		condition := &r.result.Conditions[i]
+		for _, on := range r.rests[registry.FindingKey(condition.Key)] {
+			if on.Kind == finding.RestProgram && err != nil {
+				continue
+			}
+			for _, rest := range resolved(on, owners) {
+				if !slices.Contains(condition.RestsOn, rest) {
+					condition.RestsOn = append(condition.RestsOn, rest)
+				}
+			}
+		}
+	}
+}
+
+// programs is each program a rule was recorded as resting on, once, in
+// order.
+func (r *report) programs() []string {
 	var programs []string
 	for _, rests := range r.rests {
 		for _, on := range rests {
@@ -162,40 +185,41 @@ func (r *report) resolve(ctx context.Context) {
 		}
 	}
 	slices.Sort(programs)
-	owners, err := softwarelist.Owners(ctx, programs...)
-	if err != nil {
-		r.note(finding.SymbolInfo, "The packages its conditions rest on could not be asked for: %v", err)
+	return programs
+}
+
+// resolved is on as a condition states it: a program as each package that
+// installs the file its path leads to, naming that file, or as itself where
+// none does, and anything else as it was recorded.
+func resolved(on finding.RestsOn, owners map[string]softwarelist.Owned) []finding.RestsOn {
+	owned := owners[on.Name]
+	if on.Kind != finding.RestProgram || len(owned.Packages) == 0 {
+		return []finding.RestsOn{on}
 	}
-	for i := range r.result.Conditions {
-		condition := &r.result.Conditions[i]
-		for _, on := range r.rests[registry.FindingKey(condition.Key)] {
-			switch {
-			case on.Kind != finding.RestProgram:
-				condition.RestsOn = append(condition.RestsOn, on)
-			case err != nil:
-			case len(owners[on.Name]) == 0:
-				condition.RestsOn = append(condition.RestsOn, on)
-			default:
-				for _, owner := range owners[on.Name] {
-					condition.RestsOn = append(condition.RestsOn, finding.RestsOn{
-						Kind: finding.RestPackage, Name: owner.Name, Manager: owner.Manager, File: on.Name,
-					})
-				}
-			}
-		}
+	rests := make([]finding.RestsOn, len(owned.Packages))
+	for i, owner := range owned.Packages {
+		rests[i] = finding.RestsOn{Kind: finding.RestPackage, Name: owner.Name, Manager: owner.Manager, File: owned.File}
 	}
+	return rests
 }
 
 // record merges condition into the rule's standing conclusion. The result
 // higher in precedence wins, so the order in which a checker reaches its
 // conclusions does not change what it reports. Every conclusion passes
 // through here, so this is where a key the platform does not define is
-// refused whatever result it was given.
+// refused whatever result it was given, and where evidence carrying a kind or
+// fact the definition does not declare is: the rules that read the evidence
+// would no longer match what the checker records.
 func (r *report) record(key registry.FindingKey, condition finding.Condition) {
 	if key == "" {
 		return
 	}
-	r.definition(key)
+	def := r.definition(key)
+	for _, subject := range condition.Evidence {
+		if err := def.CheckEvidence(subject); err != nil {
+			panic("checker: finding key " + string(key) + ": " + err.Error())
+		}
+	}
 
 	i, ok := r.index[key]
 	if !ok {
@@ -232,8 +256,8 @@ func (r *report) finish(ctx context.Context) finding.AuditResult {
 	return r.result
 }
 
-// fact records one observation. An empty value records nothing, so a caller
-// can pass an observation that may not apply without branching.
+// fact is one observation. evidence leaves out one with an empty value, so a
+// caller can pass an observation that may not apply without branching.
 func fact(name finding.FactName, value string) finding.Fact {
 	return finding.Fact{Name: name, Value: value}
 }

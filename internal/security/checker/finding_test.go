@@ -15,7 +15,8 @@ import (
 
 // A checker records only what the definition declares: evidence within the
 // declaration is recorded, and a fact outside it panics, as a key with no
-// definition does, rather than reaching the rules that read it.
+// definition does, rather than reaching the rules that read it. That holds
+// for a rule that was not judged as for one that was observed.
 func TestObservedHoldsEvidenceToRecords(t *testing.T) {
 	newLinuxReport := func() *report {
 		return &report{
@@ -46,6 +47,24 @@ func TestObservedHoldsEvidenceToRecords(t *testing.T) {
 			r.observed("permissions.suid_sgid_binary", declared)
 			r.observed("permissions.suid_sgid_binary", subject)
 		})
+		t.Run(name+" on a rule that was not judged", func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("a rule that was not judged was recorded with evidence its definition does not declare")
+				}
+			}()
+			newLinuxReport().record("permissions.suid_sgid_binary", finding.Condition{
+				Key: "permissions.suid_sgid_binary", Result: finding.ResultError, Reason: "unread", Evidence: []finding.Evidence{subject},
+			})
+		})
+	}
+
+	r = newLinuxReport()
+	r.record("permissions.suid_sgid_binary", finding.Condition{
+		Key: "permissions.suid_sgid_binary", Result: finding.ResultError, Reason: "unread", Evidence: []finding.Evidence{declared},
+	})
+	if got := r.result.Conditions; len(got) != 1 || len(got[0].Evidence) != 1 || got[0].Finding != nil {
+		t.Errorf("a rule that was not judged, with declared evidence: %+v", got)
 	}
 }
 
@@ -148,6 +167,7 @@ func TestConditionsStateWhatTheyRestOn(t *testing.T) {
 	r.inconclusive(finding.ResultError, "its state could not be read", "firewall.iptables_default_accept")
 	for _, key := range []registry.FindingKey{"firewall.ufw_inactive", "firewall.iptables_default_accept", "firewall.no_active_manager", ""} {
 		r.restsOnProgram(key, program)
+		r.restsOnProgram(key, "")
 		r.restsOnComponent(key, "netfilter")
 		r.restsOnComponent(key, "netfilter")
 	}
@@ -189,4 +209,25 @@ func TestRestsHeldToTheDefinition(t *testing.T) {
 			state(newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}}))
 		})
 	}
+}
+
+// A rule recorded as inconclusive on what was seen keeps those subjects, and
+// is refused without a reason as one recorded on nothing is.
+func TestInconclusiveOnKeepsTheEvidenceAndNeedsAReason(t *testing.T) {
+	const rule registry.FindingKey = "users.regular_user_admin_privileges"
+	linux := checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}}
+	seen := []finding.Evidence{evidence(finding.KindAccount, "alice", fact(finding.FactGroup, "sudo"))}
+
+	r := newReport(linux)
+	r.inconclusiveOn(finding.ResultError, "sudo could not be asked", seen, rule)
+	if got := r.result.Conditions; len(got) != 1 || got[0].Result != finding.ResultError || got[0].Reason != "sudo could not be asked" || len(got[0].Evidence) != 1 {
+		t.Errorf("recorded %+v, want an error with its reason on one subject", got)
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Error("a result with no reason was recorded")
+		}
+	}()
+	newReport(linux).inconclusiveOn(finding.ResultError, "", seen, rule)
 }

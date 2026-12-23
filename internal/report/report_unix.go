@@ -5,14 +5,21 @@
 package report
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
+	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/elevation"
-	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
-// systemRoots are refused because they sensitive to an attacker
+// systemRoots are the system locations a report is never written into: the
+// system's configuration, programs, and libraries, the kernel's views of
+// itself, the superuser's home, and where services and scheduled jobs are
+// started from.
 var systemRoots = []string{
 	"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64",
 	"/boot", "/sys", "/proc", "/dev", "/root",
@@ -20,34 +27,57 @@ var systemRoots = []string{
 	"/System", "/Library/LaunchDaemons", "/Library/LaunchAgents",
 }
 
-// userPersistence are home-relative locations that are refused due to their sensitivity
+// userPersistence are the locations under a home a report is never written
+// into: what a login or a session runs, and the keys an account is reached
+// with, which an attacker would use for persistence.
 var userPersistence = []string{
 	".ssh", ".config/autostart", ".config/systemd/user",
 	".bashrc", ".bash_profile", ".profile", ".zshrc",
 	"Library/LaunchAgents",
 }
 
-func refusedReason(target string) string {
-	for _, root := range systemRoots {
-		if fspath.Within(target, root) {
-			return root
-		}
+// refusedLocations lists every refused location as it is written: the
+// system's, and those under the home of the account running the process and
+// of the user behind sudo or doas. The homes are the ones the account records
+// state, so the environment a run was started with cannot move them.
+func refusedLocations() ([]string, error) {
+	homes, err := operatorHomes()
+	if err != nil {
+		return nil, err
 	}
+	return locationsUnder(homes), nil
+}
 
+// operatorHomes returns the recorded home of the account running the process
+// and, under sudo or doas, of the user behind it. An account with no record
+// has no home to protect.
+func operatorHomes() ([]string, error) {
 	homes := make([]string, 0, maxOperatorHomes)
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		homes = append(homes, home)
+	uid, ok := account.ParseID(strconv.Itoa(os.Geteuid()))
+	if !ok {
+		return nil, errors.New("the account running owatch has no identifier an account record holds")
 	}
-	if invoker, ok := elevation.InvokingOperator(); ok && (len(homes) == 0 || invoker.Home != homes[0]) {
+	switch own, err := account.ByID(context.Background(), uid); {
+	case errors.Is(err, account.ErrNotFound):
+	case err != nil:
+		return nil, fmt.Errorf("the account running owatch could not be read: %w", err)
+	case own.Home != "":
+		homes = append(homes, own.Home)
+	}
+	if invoker, ok := elevation.InvokingOperator(); ok {
 		homes = append(homes, invoker.Home)
 	}
+	return homes, nil
+}
+
+// locationsUnder returns the refused locations as they are written: the
+// system's, then those under each of homes.
+func locationsUnder(homes []string) []string {
+	locations := append([]string(nil), systemRoots...)
 	for _, home := range homes {
 		for _, rel := range userPersistence {
-			base := filepath.Join(home, rel)
-			if fspath.Within(target, base) {
-				return base
-			}
+			locations = append(locations, filepath.Join(home, rel))
 		}
 	}
-	return ""
+	return locations
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
+	"github.com/papa0four/orkowatch/internal/selection"
 )
 
 // A check the platform has no definitions for is not run: it reports
@@ -35,7 +36,7 @@ func TestCheckWithoutDefinitionsIsNotRun(t *testing.T) {
 	view := result.View(finding.SeverityNone)
 	for _, check := range view.Results {
 		switch {
-		case check.Key == "users", check.Key == "ssh", check.Key == permissionsCheck:
+		case check.Key == "users", check.Key == "ssh", check.Key == "permissions":
 			// The caller's reason is reported as given, and a check it
 			// gave none for names no flag of the caller's.
 			reason := "not selected"
@@ -63,8 +64,17 @@ func TestCheckWithoutDefinitionsIsNotRun(t *testing.T) {
 }
 
 // The name of each check is what its rule keys begin with: the platforms
-// that define every check define each by its name.
+// that define every check define each by its name. The checks the audit runs
+// are the checks a run selects, each once, which is what the finding registry
+// refuses a key by.
 func TestCheckNamesAreKeyPrefixes(t *testing.T) {
+	var names []string
+	for _, runner := range NewSecurityAuditor(Options{}).checkRunners() {
+		names = append(names, runner.name)
+	}
+	if got, want := strings.Join(names, ", "), selection.ValidNamesFor(selection.CategoryCheck); got != want {
+		t.Errorf("the audit runs %s, and a run selects from %s", got, want)
+	}
 	complete := []registry.OSContext{
 		{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}},
 		{Platform: registry.PlatformWindows},

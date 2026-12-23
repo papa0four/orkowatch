@@ -3,9 +3,9 @@
 // Package cvss computes a CVSS v3.1 or v3.0 base score from a vector string and maps
 // a score to its qualitative severity band, following the equations in the
 // FIRST CVSS v3.1 specification. The registry's baselines are CVSS v4.0 and are
-// scored by internal/cvss/v4; this package remains for the v3.x scores NVD
-// publishes for a CVE, which the matching of software to NVD's CVEs is to
-// check against their vectors, and for the severity bands both versions share.
+// scored by internal/cvss/v4; this package scores the v3 vectors a
+// vulnerability's records carry, which place the vulnerability when a match
+// finds it, and holds the severity bands both versions share.
 //
 // Only the base metrics are supported. A vector that carries temporal or
 // environmental metrics is refused rather than scored as though it did not.

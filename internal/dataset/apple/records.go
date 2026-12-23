@@ -26,8 +26,8 @@ const (
 )
 
 // read is what Records learns of the kept vulnerabilities for a host of one
-// major release: the oldest and newest release of it any names, and how many
-// are fixed only in a later major release.
+// major release: the oldest release of it any names, the newest release of
+// any major any names, and how many are fixed only in a later major release.
 type read struct {
 	major         string
 	oldest        string
@@ -199,16 +199,18 @@ func (r read) note(head header, version string) string {
 	return note
 }
 
-// check refuses a header not of the form Keep keeps, from neither place, or
-// counting no vulnerability.
+// check refuses a header not of the form Keep keeps, from neither place,
+// counting no vulnerability, or stating a count that cannot be.
 func (h header) check() error {
 	switch {
 	case h.Format != keptFormat:
 		return fmt.Errorf("the macOS data was kept in form %d, where this version of owatch reads %d", h.Format, keptFormat)
 	case h.From != fromAdvisories && h.From != fromNVD:
 		return fmt.Errorf("the macOS data was kept from %q, which is neither its advisories nor NVD", dataset.Printable(h.From))
-	case h.Records <= 0 || h.LeftIDs < 0 || h.LeftFixes < 0 || h.AsPage < 0 || h.AsPage > h.Advisories || h.Undescribed < 0:
+	case h.Records <= 0:
 		return errors.New("the macOS data kept counts no vulnerability")
+	case h.LeftIDs < 0 || h.LeftFixes < 0 || h.AsPage < 0 || h.AsPage > h.Advisories || h.Undescribed < 0:
+		return errors.New("the macOS data kept states a count that cannot be")
 	}
 	return nil
 }

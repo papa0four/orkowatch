@@ -64,14 +64,9 @@ const (
 var documentLayouts = []string{"2006-01-02T15:04:05", "2006-01-02T15:04:05Z"}
 
 type (
-	// tracking is what a document states of itself: its identifier, as
-	// 2026-Nov, and when it was first released.
+	// tracking is what a document states of itself that is read: when it
+	// was first released.
 	tracking struct {
-		Identification struct {
-			ID struct {
-				Value string `json:"Value"`
-			} `json:"ID"`
-		} `json:"Identification"`
 		InitialReleaseDate string `json:"InitialReleaseDate"`
 	}
 
@@ -200,17 +195,19 @@ func listDocuments(r io.Reader, _ *url.URL) ([]string, error) {
 // eachDocument reads the documents one after another, as a fetch writes
 // them, and gives tree each one's tracking and products and each its
 // vulnerabilities one at a time, so no document is held whole. A page
-// that is not a document, and one that names its vulnerabilities before its
-// products, are refused.
+// that is not a document, one that names no products, and one that names
+// its vulnerabilities before its products, are refused.
 func eachDocument(r io.Reader, tree func(tracking, productTree) error, each func(vulnerability) error) error {
 	dec := json.NewDecoder(r)
 	for n := 1; ; n++ {
-		_, err := dec.Token()
-		if errors.Is(err, io.EOF) {
+		opens, err := dec.Token()
+		switch {
+		case errors.Is(err, io.EOF):
 			return nil
-		}
-		if err != nil {
+		case err != nil:
 			return fmt.Errorf("document %d is not a CVRF document: %w", n, err)
+		case opens != json.Delim('{'):
+			return fmt.Errorf("document %d is not a CVRF document: it is not an object", n)
 		}
 		if err := readDocument(dec, tree, each); err != nil {
 			return fmt.Errorf("document %d: %w", n, err)
@@ -250,8 +247,13 @@ func readDocument(dec *json.Decoder, tree func(tracking, productTree) error, eac
 			return err
 		}
 	}
-	_, err := dec.Token()
-	return err
+	if _, err := dec.Token(); err != nil {
+		return err
+	}
+	if !treed {
+		return errors.New("it names no products")
+	}
+	return nil
 }
 
 // eachVulnerability reads a document's array of vulnerabilities one at a
@@ -473,16 +475,12 @@ func (e *entry) merge(k kept, left int) {
 	if e.conflict != nil {
 		return
 	}
-	if e.k.Severity == "" {
-		e.k.Severity = k.Severity
-	}
+	own := mergeSeverity(&e.k.Severity, k.Severity)
 	if later(k.Modified, e.k.Modified) {
 		e.k.Modified = k.Modified
 	}
 	for _, f := range k.Fixes {
-		if k.Severity != "" && k.Severity != e.k.Severity {
-			f.Severity = k.Severity
-		}
+		f.Severity = cmp.Or(own, f.Severity)
 		if !slices.Contains(e.k.Fixes, f) {
 			e.k.Fixes = append(e.k.Fixes, f)
 		}

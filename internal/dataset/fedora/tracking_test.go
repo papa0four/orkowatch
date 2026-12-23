@@ -236,7 +236,7 @@ func TestKeepsTrackingBugsDescribed(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("described %+v, want %+v", got, want)
 	}
-	if wantNote := "2 records are kept without their descriptions, each of which holds a character a terminal would act on"; facts.Note != wantNote {
+	if wantNote := "2 records are kept without text their source states of them, each of which holds a character a terminal would act on"; facts.Note != wantNote {
 		t.Errorf("the data notes %q, want %q", facts.Note, wantNote)
 	}
 }
@@ -330,6 +330,9 @@ func TestTrackingRecordsRefuse(t *testing.T) {
 		"a field not written":          {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `"status"`, `"summary":"x","status"`, 1)), "44", "cannot be read"},
 		"no CVE":                       {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1}`, strings.Replace(one, `["CVE-2026-1001"]`, `[]`, 1)), "44", "names no CVE"},
 		"none":                         {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":0}`), "44", "no open tracking bug of Fedora 44 is kept"},
+		"fewer than none":              {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":-1}`), "44", "state a count that cannot be"},
+		"fewer than none undescribed":  {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1,"undescribed":-1}`, one), "44", "state a count that cannot be"},
+		"more undescribed than bugs":   {gzipped(`{"format":2,"release":"Fedora 44","active":true,"bugs":1,"undescribed":2}`, one), "44", "state a count that cannot be"},
 		"data after the gzip":          {append(slices.Clone(kept), "trailing"...), "44", "data follows the kept tracking bugs"},
 	} {
 		host := f44
@@ -419,6 +422,17 @@ func TestTrackingRecordsRefuseWhatContradictsActive(t *testing.T) {
 	} {
 		if _, err := (TrackingBugs{}).Check(bytes.NewReader(tt.data), f42); err == nil || !strings.Contains(err.Error(), tt.what) {
 			t.Errorf("%s: gave %v, want it refused: %s", name, err, tt.what)
+		}
+	}
+}
+
+// A kept bug with more than one fault is refused for the same one on every
+// run: its component before its status.
+func TestAKeptBugOfTwoFaultsIsRefusedForTheFirst(t *testing.T) {
+	for range 100 {
+		_, err := tracked{ID: 1, Component: "a\tb", Status: "N\tW", Changed: "2026-11-27T00:00:00Z", CVEs: []string{"CVE-2026-1001"}}.record("Fedora 44", nil)
+		if err == nil || !strings.Contains(err.Error(), "component") {
+			t.Fatalf("gave %v, want it refused for the component", err)
 		}
 	}
 }

@@ -89,7 +89,7 @@ func fetchedAs(t *testing.T, name, sum string, archive []byte, held dataset.Held
 	if err := os.WriteFile(path, append([]byte(stated), archive...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(path) // #nosec G304
+	f, err := os.Open(path) // #nosec G304 -- a file the test wrote
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestKeepRefuses(t *testing.T) {
 		what    string
 	}{
 		"another place":             {elsewhere, "which is not where Red Hat names its newest archive"},
-		"nothing fetched":           {dataset.Fetched{From: dataset.Place{URL: latest}}, "which is not where Red Hat names its newest archive"},
+		"nothing fetched":           {dataset.Fetched{From: dataset.Place{URL: latest}}, "nothing was fetched from where Red Hat names its newest archive"},
 		"no checksum":               {fetchedAs(t, newest, "sum", archive, nil), "it is not a SHA-256 checksum and the name of an archive"},
 		"an upper-case checksum":    {fetchedAs(t, newest, strings.ToUpper(sum), archive, nil), "it is not a SHA-256 checksum and the name of an archive"},
 		"no archive's name":         {fetchedAs(t, "../"+newest, sum, archive, nil), "it is not a SHA-256 checksum and the name of an archive"},
@@ -313,6 +313,14 @@ func TestOrigin(t *testing.T) {
 		if want == "" && (err == nil || !strings.Contains(err.Error(), "which is not an archive of Red Hat's VEX files")) || want != "" && (err != nil || !slices.Equal(pages, []string{want})) {
 			t.Errorf("%q names %q, %v, want %q", listing, pages, err, want)
 		}
+	}
+	long := newest + strings.Repeat(" ", maxListing)
+	if _, err := listChecksum(strings.NewReader(long), nil); err == nil || !strings.Contains(err.Error(), "it holds more than the 4096 bytes it may") {
+		t.Errorf("a file longer than it may be gave %v, want it refused for its length", err)
+	}
+	sum := strings.Repeat("a", 64) + "  " + long
+	if _, err := readChecksum(strings.NewReader(sum)); err == nil || !strings.Contains(err.Error(), "it holds more than the 4096 bytes it may") {
+		t.Errorf("a checksum file longer than it may be gave %v, want it refused for its length", err)
 	}
 	o := Statements{}.Origin(nil)
 	hosts, err := o.Hosts()

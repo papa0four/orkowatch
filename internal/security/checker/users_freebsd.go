@@ -71,7 +71,7 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 	}
 
 	policy := func(service string) ([]byte, error) {
-		return os.ReadFile(filepath.Join(pamPolicyDir, service)) // #nosec G304 -- service is a name readSUGate has refused path separators in
+		return os.ReadFile(filepath.Join(pamPolicyDir, service)) // #nosec G304 -- service is a name suAuthChain has refused path separators in
 	}
 	lookup := func(ctx context.Context, group string) ([]byte, error) {
 		return lookupGroup(ctx, account.GetentProgram, group)

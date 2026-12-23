@@ -68,11 +68,13 @@ var generalLevels = []string{LevelCritical, LevelHigh, LevelMedium, LevelLow, Le
 // below that.
 var ratingLevels = map[string]string{"Critical": LevelCritical, "Important": LevelHigh, "Moderate": LevelMedium, "Low": LevelLow}
 
-// Severity is how severe a vulnerability is, and on what basis: the label as
-// its source words it, the level that label is placed at, the scale that
+// Severity is how severe a vulnerability is, and on what basis: the label,
+// an advisory's rating as its source words it, a distribution's priority
+// lower-cased, or the band of a CVSS score, the level that label is
+// placed at, the scale that
 // level is of, none for the general one, and where it came from, the
 // distribution's own priority or its advisory's rating, or the CVSS version
-// and base score a band was computed from. An advisory's rating is the
+// and score a band was computed from. An advisory's rating is the
 // advisory's, so each vulnerability it names carries it.
 type Severity struct {
 	Label string `json:"label,omitempty" yaml:"label,omitempty"`
@@ -162,8 +164,8 @@ func placedBy(scores []vulnrecord.Score, ratings []string) Severity {
 // generalOf is the severity on the general scale. The distribution's own
 // label is used where the records state one, the most severe of them: an
 // Ubuntu priority, or the rating of an advisory. Where they state none, it
-// is the band of the highest base score among the CVSS v3 and v4 vectors
-// they give, which the detail shows as computed.
+// is the band of the highest score among the CVSS v3 and v4 vectors they
+// give, which the detail shows as computed.
 func generalOf(scores []vulnrecord.Score, ratings []string) Severity {
 	best := Severity{Level: LevelNone}
 	take := func(s Severity) {
@@ -187,21 +189,22 @@ func generalOf(scores []vulnrecord.Score, ratings []string) Severity {
 
 	highest, basis := -1.0, ""
 	for _, s := range scores {
-		if score, version, ok := baseScore(s.Score); ok && score > highest {
-			highest, basis = score, fmt.Sprintf("CVSS v%s base %.1f", version, score)
+		if score, named, ok := scoreOf(s.Score); ok && score > highest {
+			highest, basis = score, fmt.Sprintf("%s %.1f", named, score)
 		}
 	}
 	if highest < 0 {
 		return best
 	}
-	// A base score of 0.0, which the CVSS scale calls None, is placed at
-	// the least level of this one.
-	band := strings.ToLower(cvss.Band(highest))
-	level := band
-	if cvss.Band(highest) == finding.SeverityNone {
+	// A score of 0.0, which the CVSS scale calls None, is placed at the
+	// least level of this one.
+	band := cvss.Band(highest)
+	label := strings.ToLower(band)
+	level := label
+	if band == finding.SeverityNone {
 		level = LevelNegligible
 	}
-	return Severity{Label: band, Level: level, Basis: basis}
+	return Severity{Label: label, Level: level, Basis: basis}
 }
 
 // cvss2Of is the severity on the scale of CVSS v2.0: the band of the highest
@@ -223,10 +226,14 @@ func cvss2Of(scores []vulnrecord.Score, _ []string) Severity {
 	return Severity{Label: band, Level: band, Basis: fmt.Sprintf("CVSS v%s base %.1f", v2.Version, highest)}
 }
 
-// baseScore scores a CVSS v3.1, v3.0, or v4.0 vector, and says which version
-// it states. A vector of another version, or one that is not a base vector,
-// is not scored.
-func baseScore(vector string) (score float64, version string, ok bool) {
+// scoreOf scores a CVSS v3.1, v3.0, or v4.0 vector, and names the score by
+// its version and the metrics it was made from. A v3 vector states its Base
+// metrics alone, as cvss.Parse requires, and its score is a base score. A
+// v4.0 vector is scored with every metric it states, as NVD and FIRST's
+// calculator score it, and named by its nomenclature, CVSS-BT where it
+// states an Exploit Maturity. A vector of another version, or one that does
+// not parse, is not scored.
+func scoreOf(vector string) (score float64, named string, ok bool) {
 	typed, _ := vulnrecord.CVSS(vector)
 	switch typed.Type {
 	case vulnrecord.ScoreCVSS3:
@@ -234,13 +241,13 @@ func baseScore(vector string) (score float64, version string, ok bool) {
 		if err != nil {
 			return 0, "", false
 		}
-		return v.BaseScore(), v.Version(), true
+		return v.BaseScore(), "CVSS v" + v.Version() + " base", true
 	case vulnrecord.ScoreCVSS4:
 		v, err := v4.Parse(vector)
 		if err != nil {
 			return 0, "", false
 		}
-		return v.Score(), "4.0", true
+		return v.Score(), "CVSS v4.0 " + v.Nomenclature(), true
 	}
 	return 0, "", false
 }

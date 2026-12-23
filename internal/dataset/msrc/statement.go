@@ -179,3 +179,18 @@ func (l left) note() string {
 	}
 	return note
 }
+
+// mergeSeverity takes into held, the severity of a vulnerability, the one
+// another row or entry of it states, theirs: a severity only one of the two
+// gives is the vulnerability's. It gives the severity the fixes of that row
+// or entry state as their own: theirs where it is not the vulnerability's,
+// and none where it is or none is stated.
+func mergeSeverity(held *string, theirs string) (own string) {
+	if *held == "" {
+		*held = theirs
+	}
+	if theirs == *held {
+		return ""
+	}
+	return theirs
+}

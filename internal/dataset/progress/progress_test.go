@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/colorprofile"
+
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/tone"
 )
@@ -29,12 +31,22 @@ func lastLine(text string) string {
 // mib is n mebibytes.
 func mib(n int64) int64 { return n << 20 }
 
-// reportOn returns a report written to a buffer on a terminal width says the
-// width of, or none when width is nil, timed by a clock the test moves.
+// reportOn returns a report written to a buffer on a terminal of 24-bit
+// color width says the width of, or none when width is nil, timed by a clock
+// the test moves.
 func reportOn(width func() int) (*Report, *strings.Builder, *clock) {
+	if width == nil {
+		return reportTo(nil)
+	}
+	return reportTo(&Terminal{Width: width, Colors: colorprofile.TrueColor})
+}
+
+// reportTo returns a report written to a buffer on terminal, or none when
+// terminal is nil, timed by a clock the test moves.
+func reportTo(terminal *Terminal) (*Report, *strings.Builder, *clock) {
 	var out strings.Builder
 	c := &clock{at: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
-	return New(&out, width, c.now), &out, c
+	return New(&out, terminal, c.now), &out, c
 }
 
 // On a terminal a download's line is rewritten in place with what has come of
@@ -119,6 +131,7 @@ func TestStartAndStop(t *testing.T) {
 
 // On a terminal a step that failed ends on a line in the error tone; one that
 // succeeded does not, and nothing is colored where nothing is rewritten.
+// TestFailureInTheTerminalsColors has the tone on terminals of fewer colors.
 func TestFailureInTheErrorTone(t *testing.T) {
 	r, out, _ := reportOn(wide)
 	r.Began("kev", store.StepInstall, 1)
@@ -168,5 +181,24 @@ func TestNothingFetchedIsNotShown(t *testing.T) {
 	r.tick()
 	if got := lastLine(out.String()); got != "nvd-applications: checking, 1s" {
 		t.Errorf("on a terminal the check's line is %q", got)
+	}
+}
+
+// A failed step's tone is drawn in the colors the terminal shows: the
+// palette's own match on a terminal of 256 colors, and bold without color
+// under NO_COLOR, which keeps text decoration, so the failure still stands
+// apart from a step that succeeded.
+func TestFailureInTheTerminalsColors(t *testing.T) {
+	const line = "kev: installing failed after 0s: the disk is full"
+	for profile, want := range map[colorprofile.Profile]string{
+		colorprofile.ANSI256: "\x1b[1;38;5;207m" + line + "\x1b[m\n",
+		colorprofile.Ascii:   "\x1b[1m" + line + "\x1b[m\n",
+	} {
+		r, out, _ := reportTo(&Terminal{Width: wide, Colors: profile})
+		r.Began("kev", store.StepInstall, 1)
+		r.Ended("kev", store.StepInstall, errors.New("the disk is full"))
+		if got := lastLine(out.String()); got != want {
+			t.Errorf("%v: the failure ended %q, want %q", profile, got, want)
+		}
 	}
 }

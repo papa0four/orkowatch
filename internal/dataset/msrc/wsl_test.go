@@ -403,7 +403,7 @@ func TestWSLKeepRefuses(t *testing.T) {
 		"two vectors":                 {pagesOf(t, len(rows)+1, append(rows, rescored)), "CVE-2026-0001 is named twice with differing vectors"},
 		"a date that is none":         {pagesOf(t, 1, []row{undated}), "CVE-2026-0009: its modified time"},
 		"not the guide's answer":      {[]byte("<html>"), "not the guide's answer"},
-		"nothing fetched":             {nil, "rows of the"},
+		"nothing fetched":             {nil, "no page of the guide was read"},
 		"a count with no rows at all": {pagesOf(t, 0, nil), "rows of the"},
 	} {
 		if _, err := keepWSL(tt.fetched, host); err == nil || !strings.Contains(err.Error(), tt.says) {
@@ -508,7 +508,7 @@ func TestWSLRecordsRefuseDescriptions(t *testing.T) {
 	}
 	for name, tt := range map[string]struct{ head, description, says string }{
 		"no format":           {strings.Replace(head, `"format":4,`, "", 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "kept guide data of format 0, where this version of owatch reads 4"},
-		"undescribed below 0": {strings.Replace(head, `"left_fixes":0`, `"left_fixes":0,"undescribed":-1`, 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "counts no vulnerability"},
+		"undescribed below 0": {strings.Replace(head, `"left_fixes":0`, `"left_fixes":0,"undescribed":-1`, 1), `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}`, "states a count that cannot be"},
 		"another's page":      {head, `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-0002"}`, "which is not its page"},
 		"another site":        {head, `{"text":"A title","address":"https://example.com/CVE-2026-0001"}`, "which is not its page"},
 		"no page":             {head, `{"text":"A title"}`, "which is not its page"},
@@ -516,6 +516,39 @@ func TestWSLRecordsRefuseDescriptions(t *testing.T) {
 	} {
 		if _, err := (WSL{}).Check(asRead(gzipped(t, tt.head, vuln(tt.description))), host); err == nil || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: checked, %v; want a refusal saying %q", name, err, tt.says)
+		}
+	}
+}
+
+// A vulnerability named by two rows takes the severity only one of them
+// states as its own, whichever row comes first, so every fix of it is rated;
+// a row that rates it differently rates its own fixes, and one that states
+// no severity leaves a fix's own as it is.
+func TestWSLRowsMergeTheirSeverity(t *testing.T) {
+	row := func(severity, version string) wslKept {
+		return wslKept{ID: "CVE-2026-0001", Published: "2026-11-27T00:00:00Z", Modified: "2026-11-27T00:00:00Z", Severity: severity,
+			Fixes: []wslFix{{Unit: unitPackage, Version: version}}}
+	}
+	for name, tt := range map[string]struct {
+		first, second wslKept
+		want          []string
+	}{
+		"the first states none":        {row("", "2.5.7"), row("Important", "2.6.1"), []string{"Important", "Important"}},
+		"the second states none":       {row("Important", "2.5.7"), row("", "2.6.1"), []string{"Important", "Important"}},
+		"they differ":                  {row("Important", "2.5.7"), row("Critical", "2.6.1"), []string{"Important", "Critical"}},
+		"none after a fix rated apart": {wslKept{ID: "CVE-2026-0001", Published: "2026-11-27T00:00:00Z", Modified: "2026-11-27T00:00:00Z", Severity: "Important", Fixes: []wslFix{{Unit: unitPackage, Version: "2.5.7", Severity: "Critical"}}}, row("", "2.5.7"), []string{"Critical", "Important"}},
+	} {
+		k := tt.first
+		if err := k.merge(tt.second); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var got []string
+		for _, r := range k.records() {
+			got = append(got, r.Rating)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: the fixes are rated %q, want %q", name, got, tt.want)
 		}
 	}
 }

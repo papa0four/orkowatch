@@ -55,8 +55,10 @@ var (
 )
 
 // mustLoadComponents decodes the bundled components strictly and panics on
-// one a rule could not rest on, or on a path or name two of them claim: a
-// vulnerability identified by it would be in both.
+// one a rule could not rest on, on a vendor name two of them give, or on a
+// source path of one that is code of another, the same path or one under a
+// directory of the other's it does not exclude: a vulnerability identified by
+// it would be in both.
 func mustLoadComponents(data []byte) map[string]Component {
 	var file componentFile
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
@@ -67,31 +69,56 @@ func mustLoadComponents(data []byte) map[string]Component {
 	if file.Verified == "" {
 		panic("registry: components.yaml names no verification date")
 	}
+	names := slices.Sorted(maps.Keys(file.Components))
 	claimed := make(map[string]string)
-	for _, name := range slices.Sorted(maps.Keys(file.Components)) {
+	for _, name := range names {
 		if err := file.Components[name].check(); err != nil {
 			panic(fmt.Sprintf("registry: components.yaml: %s: %v", name, err))
 		}
-		for _, id := range slices.Concat(file.Components[name].SourcePaths, file.Components[name].VendorNames) {
+		for _, id := range file.Components[name].VendorNames {
 			if other, taken := claimed[id]; taken {
 				panic(fmt.Sprintf("registry: components.yaml: %q identifies both %s and %s", id, other, name))
 			}
 			claimed[id] = name
 		}
 	}
+	for i, name := range names {
+		for _, other := range names[i+1:] {
+			if p, shared := sharedPath(file.Components[name], file.Components[other]); shared {
+				panic(fmt.Sprintf("registry: components.yaml: %q identifies both %s and %s", p, name, other))
+			}
+		}
+	}
 	return file.Components
+}
+
+// sharedPath is a source path of a or b that the other holds as its code,
+// by HasFile, which is how a record's path is identified.
+func sharedPath(a, b Component) (string, bool) {
+	for _, pair := range [][2]Component{{a, b}, {b, a}} {
+		for _, p := range pair[0].SourcePaths {
+			if pair[1].HasFile(p) {
+				return p, true
+			}
+		}
+	}
+	return "", false
 }
 
 // check reports why c cannot be used: it has no title, a source path that is
 // not a clean path within a source tree, a path excluded that is under none
-// of its own, or an empty vendor name.
+// of its own, an empty vendor name, or a path or vendor name listed twice.
 func (c Component) check() error {
 	if strings.TrimSpace(c.Title) == "" {
 		return fmt.Errorf("no title")
 	}
-	for _, p := range slices.Concat(c.SourcePaths, c.NotSourcePaths) {
+	listed := slices.Concat(c.SourcePaths, c.NotSourcePaths)
+	for i, p := range listed {
 		if p == "" || path.IsAbs(p) || path.Clean(p) != strings.TrimSuffix(p, "/") {
 			return fmt.Errorf("source path %q is not a clean path within a source tree", p)
+		}
+		if slices.Contains(listed[:i], p) {
+			return fmt.Errorf("source path %q is listed twice", p)
 		}
 	}
 	for _, p := range c.NotSourcePaths {
@@ -99,9 +126,12 @@ func (c Component) check() error {
 			return fmt.Errorf("excluded source path %q is under none of its source paths", p)
 		}
 	}
-	for _, name := range c.VendorNames {
+	for i, name := range c.VendorNames {
 		if strings.TrimSpace(name) == "" {
 			return fmt.Errorf("an empty vendor name")
+		}
+		if slices.Contains(c.VendorNames[:i], name) {
+			return fmt.Errorf("vendor name %q is listed twice", name)
 		}
 	}
 	return nil

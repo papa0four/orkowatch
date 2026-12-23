@@ -54,7 +54,10 @@ func (of CountedPages[P, E]) Read(fetched io.ReaderAt, size int64, add func(E) e
 		}
 		read += len(of.Entries(pg))
 	}
-	if count <= 0 || read != count {
+	if count < 0 {
+		return fmt.Errorf("no page of %s was read", of.Source)
+	}
+	if count == 0 || read != count {
 		return fmt.Errorf("the pages hold %d %ss of the %d %s counts", read, of.Entry, count, of.Source)
 	}
 	return nil

@@ -80,11 +80,11 @@ type (
 )
 
 // Installs reports whether name, a package of manager, is one of the
-// installed packages pkg is built into. A unit of the host's system lists
-// none: the match does not say which of the system's packages a
-// vulnerability of it is in, so it is no package by name.
+// installed packages pkg is built into. A unit of the host's system is none,
+// though a kernel's unit names the packages it is built into: the match does
+// not say which of them a vulnerability of the system is in.
 func (v View) Installs(pkg PackageMatches, manager, name string) bool {
-	return cmp.Or(pkg.Order, v.Order) == manager && slices.Contains(pkg.Binaries, name)
+	return !pkg.System && cmp.Or(pkg.Order, v.Order) == manager && slices.Contains(pkg.Binaries, name)
 }
 
 // Associated is found, a vulnerability of pkg, as a condition it bears on by
@@ -238,9 +238,9 @@ func WriteAssociated(ew *render.ErrWriter, indent string, listed []Associated) {
 	}
 	ew.Printf("%s%s (%d):\n", indent, AssociatedHeading, len(listed))
 	for _, unit := range ByUnit(listed) {
-		ew.Printf("%s  %s\n", indent, render.HostText(unit.Text()))
+		ew.Printf("%s  %s\n", indent, unit.Text())
 		for _, a := range unit.Listed {
-			ew.Printf("%s    %s\n", indent, render.HostText(a.Text()))
+			ew.Printf("%s    %s\n", indent, a.Text())
 			for _, line := range a.Stated() {
 				writeHostLine(ew, indent+"      ", line)
 			}

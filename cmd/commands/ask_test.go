@@ -111,7 +111,11 @@ func TestNoModuleCommandHasYes(t *testing.T) {
 // OS fingerprint, software, and the audit are all skipped.
 func TestAllReads(t *testing.T) {
 	ids := func(skip []string, host *osfingerprint.OSInfo) []string {
-		reads := (&allCmd{audit: &security.AuditFlags{}, skipModules: skip}).reads()
+		c := &allCmd{audit: &security.AuditFlags{}, skipModules: skip}
+		if err := c.resolveSkipModules(); err != nil {
+			t.Fatal(err)
+		}
+		reads := c.reads()
 		if reads == nil {
 			return nil
 		}

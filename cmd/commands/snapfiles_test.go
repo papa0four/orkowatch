@@ -15,6 +15,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
+	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -123,7 +124,7 @@ func TestAllNamesThePackageInsideASnap(t *testing.T) {
 		}
 	}
 
-	live := &liveRun{matching: m, result: result, title: "owatch all", out: textOut(t)}
+	live := liveRun(refresh.Browser{}, m, result, "owatch all", "", delivery.FormatText)
 	again, err := live.rematch(context.Background(), empty, &host)
 	if err != nil {
 		t.Fatal(err)
@@ -152,8 +153,8 @@ func TestSavedRefreshNamesThePackageInsideASnap(t *testing.T) {
 	stale := matchingtest.SudoRest
 	stale.Inside = &finding.Inside{NotKnown: "lists is not held"}
 	inventory := softwarelist.View([]softwarelist.SoftwareEntry{matchingtest.Core22})
-	saved := &savedRun{matching: m, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return matchingtest.Now },
-		all: allResult{
+	saved := savedRun(refresh.Browser{Planner: refresh.Planner{Now: func() time.Time { return matchingtest.Now }}}, m, "owatch-saved.json",
+		allResult{
 			Timestamp: "2026-11-25T12:00:00Z",
 			Modules:   []moduleRun{inventoryModule(selection.NameSoftware), {Name: selection.NameAudit, Result: finding.ResultPass}},
 			Software:  &inventory,
@@ -161,7 +162,7 @@ func TestSavedRefreshNamesThePackageInsideASnap(t *testing.T) {
 			Security: &audit.View{Results: []audit.CheckView{{Key: "permissions", Name: "Permissions", Result: finding.ResultPass, Duration: "1s", Conditions: []audit.ConditionView{{
 				Key: "permissions.suid", Result: finding.ResultPass, RestsOn: []finding.RestsOn{stale},
 			}}}}},
-		}}
+		}, delivery.FormatText)
 	read := saved.all
 
 	report, err := saved.rematch(context.Background(), data, matchingtest.Debian)
@@ -247,7 +248,7 @@ func TestAllListsTheVulnerabilitiesOfThePackageInsideASnap(t *testing.T) {
 		delivery.FormatText: {regexp.QuoteMeta("Vulnerabilities in what it rests on (1):\n"), regexp.QuoteMeta(unit), "  Packages inside snaps, of ubuntu 22\\.04, matched against snap-records, "},
 	})
 
-	live := &liveRun{matching: m, result: result, title: "owatch all", out: textOut(t)}
+	live := liveRun(refresh.Browser{}, m, result, "owatch all", "", delivery.FormatText)
 	again, err := live.rematch(context.Background(), withoutLists, result.OSInfo)
 	if err != nil {
 		t.Fatal(err)

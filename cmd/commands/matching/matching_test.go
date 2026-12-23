@@ -1138,3 +1138,15 @@ func TestTheBuiltKernelsDatasetFollowsTheContainersOwn(t *testing.T) {
 		t.Errorf("a kernel that states no build: %+v, %+v", systems, unjudged)
 	}
 }
+
+// A match that is not made, as one of a manager no order is known for,
+// states nothing of a match: no packages not judged.
+func TestAMatchNotMadeStatesNoPackagesNotJudged(t *testing.T) {
+	m, data, _ := matching(t)
+	m.Matched = []held.Source{matchingtest.Vendor{Dataset: datasettest.Dataset{Name: "unordered", Applies: true}, Of: softwarelist.ManagerPacman}}
+	packages := append(matchingtest.Installed("3.0.11-1"), softwarelist.SoftwareEntry{Name: "atlas", Version: "1.0-1", Manager: softwarelist.ManagerPacman})
+	v := m.Run(context.Background(), data, collected(nil, packages))
+	if want := `no version order is known for packages of "pacman"`; v.NotDone != want || len(v.NotJudged) != 0 {
+		t.Errorf("the match says %q and states %+v not judged, want %q and none", v.NotDone, v.NotJudged, want)
+	}
+}

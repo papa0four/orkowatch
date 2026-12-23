@@ -3,6 +3,7 @@
 package contents
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"fmt"
@@ -238,6 +239,14 @@ func TestKeepAndFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	one := snapHost("amd64", "ubuntu 22.04")
+	if _, err := keep(t, one, "FILE  LOCATION\n"+jammy); err != nil {
+		t.Errorf("an index whose first line heads its columns: %v", err)
+	}
+	var out bytes.Buffer
+	if err := (Ubuntu{}).Keep(fetched(append(gzipped(t, jammy), gzipped(t, "")...)), one, &out); err != nil {
+		t.Errorf("an index that ends with a member that expands to nothing, as Ubuntu's do: %v", err)
+	}
 	facts, found, held, err := files(t, bytes.NewReader(data), int64(len(data)), host, map[softwarelist.Release][]string{
 		ubuntu("16.04"): {"usr/bin/su"},
 		ubuntu("20.04"): {"usr/bin/mount", "bin/sudo", "usr/bin/sudo", "usr/lib/my program", "usr/share/doc/sudo/copyright", "usr/include/zlib.h", "usr/src/linux/Makefile", "usr/bin/absent", "usr/bin/both", "usr/bin/twice"},
@@ -299,6 +308,9 @@ func TestKeepRefuses(t *testing.T) {
 	var out bytes.Buffer
 	if err := (Ubuntu{}).Keep(fetched([]byte("not gzip")), one, &out); err == nil {
 		t.Error("an index that is not gzip was kept")
+	}
+	if err := (Ubuntu{}).Keep(fetched(append(gzipped(t, jammy), "more"...)), one, &out); err == nil || !strings.Contains(err.Error(), "damaged or cut short") {
+		t.Errorf("an index with data after it that is not gzip: err = %v", err)
 	}
 	cut := gzipped(t, strings.Repeat(jammy, 400))
 	if err := (Ubuntu{}).Keep(fetched(cut[:len(cut)/2]), one, &out); err == nil || !strings.Contains(err.Error(), "damaged or cut short") {
@@ -436,6 +448,22 @@ func TestFilesReadsTheBlocksAPathCanLieIn(t *testing.T) {
 		_, _, _, err := files(t, bytes.NewReader(changed), int64(len(changed)), host, wanted)
 		if refused := err != nil; refused != tt.files {
 			t.Errorf("%s, changed: Files gave %v", name, err)
+		}
+	}
+}
+
+// A line of an index may hold maxLine bytes, and one of a byte more is
+// refused as too long.
+func TestALineIsHeldToItsBound(t *testing.T) {
+	host := snapHost("amd64", "ubuntu 22.04")
+	const opening = "usr/bin/g\t    misc/"
+	for _, tt := range []struct {
+		size    int
+		tooLong bool
+	}{{maxLine - 1, false}, {maxLine, false}, {maxLine + 1, true}} {
+		_, err := keep(t, host, "usr/bin/f\t    misc/aa\n"+opening+strings.Repeat("a", tt.size-len(opening))+"\n")
+		if got := err != nil && strings.Contains(err.Error(), bufio.ErrTooLong.Error()); got != tt.tooLong {
+			t.Errorf("a line of %d bytes gave %v, refused as too long: %v, want %v", tt.size, err, got, tt.tooLong)
 		}
 	}
 }

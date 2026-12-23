@@ -508,7 +508,7 @@ func TestCheckRefusesWhatWasNotKept(t *testing.T) {
 		says string
 	}{
 		"another form":      {write(header{Format: 2, From: fromAdvisories, Records: 1}, good), "kept in form 2, where this version of owatch reads 4"},
-		"undescribed < 0":   {write(header{Format: keptFormat, From: fromAdvisories, Records: 1, Undescribed: -1}, good), "counts no vulnerability"},
+		"undescribed < 0":   {write(header{Format: keptFormat, From: fromAdvisories, Records: 1, Undescribed: -1}, good), "states a count that cannot be"},
 		"another place":     {write(header{Format: keptFormat, From: "elsewhere", Records: 1}, good), "neither its advisories nor NVD"},
 		"no record":         {write(header{Format: keptFormat, From: fromNVD}), "counts no vulnerability"},
 		"a bad version":     {write(head, badVersion), "its fixed version"},

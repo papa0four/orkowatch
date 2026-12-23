@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/papa0four/orkowatch/cmd/commands/cliargs"
+	"github.com/papa0four/orkowatch/cmd/commands/delivery/deliverytest"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
@@ -66,7 +67,7 @@ func TestAuditCommandReportsWhatItsRunInstalled(t *testing.T) {
 	data := held.New(func(context.Context, []dataset.Dataset, *osfingerprint.OSInfo, time.Time) (store.Store, store.Adoption, error) {
 		return s, store.Adoption{From: "/home/a/store", Outcomes: []store.Outcome{{ID: "kev", Result: store.Installed}}}, nil
 	}, nil, time.Now())
-	dir := t.TempDir()
+	dir, saving := deliverytest.ReportFile(t)
 
 	c, cmd := newAuditCmd()
 	var runErr error
@@ -78,11 +79,11 @@ func TestAuditCommandReportsWhatItsRunInstalled(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		runErr = c.runAuditWithTimeout(cmd, mask, data)
+		runErr = c.runAuditWithTimeout(cmd, mask, data, false)
 		return nil
 	}
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
-	cmd.SetArgs([]string{"--ssh", "-o", "json", "--report-file", dir, "--allow-elevated-write"})
+	cmd.SetArgs(append([]string{"--ssh", "-o", "json"}, saving...))
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +400,7 @@ func TestAuditCommandMatchesTheHost(t *testing.T) {
 	if !slices.Contains(ids, "kev") || !slices.Contains(ids, "records") {
 		t.Errorf("the command asks about %q, want the catalog and the records among them", ids)
 	}
-	if tasks := c.progressOptions(selection.CheckSSH).Tasks; len(tasks) < 2 || tasks[0].ID != matching.Name || tasks[0].Label != matching.Label {
+	if tasks := c.progressOptions(selection.CheckSSH, false).Tasks; len(tasks) < 2 || tasks[0].ID != matching.Name || tasks[0].Label != matching.Label {
 		t.Errorf("the progress shows %+v", tasks)
 	}
 
@@ -437,5 +438,41 @@ func TestAuditHelpSaysItMatchesTheHost(t *testing.T) {
 		if long := NewCmd().Long; !strings.Contains(long, want) {
 			t.Errorf("the help lacks %q", want)
 		}
+	}
+}
+
+// A verbose run writes what it is about to do and a line for each task to
+// standard error, so its standard output is the report alone.
+func TestVerboseLeavesStandardOutputToTheReport(t *testing.T) {
+	c, _ := newAuditCmd()
+	c.verbose = true
+	if lines := c.progressOptions(selection.CheckSSH, false).Lines; lines != io.Writer(os.Stderr) {
+		t.Errorf("the lines of the tasks are written to %v, not standard error", lines)
+	}
+
+	written := func(stream **os.File) string {
+		t.Helper()
+		file, err := os.Create(filepath.Join(t.TempDir(), "stream"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		was := *stream
+		*stream = file
+		c.logVerboseConfig(selection.CheckSSH)
+		*stream = was
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if out := written(&os.Stdout); out != "" {
+		t.Errorf("standard output holds %q", out)
+	}
+	if out := written(&os.Stderr); !strings.Contains(out, "Running security audit for OS") || !strings.Contains(out, "Running checks: ssh") {
+		t.Errorf("standard error holds %q", out)
 	}
 }

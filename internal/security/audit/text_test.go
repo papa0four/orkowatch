@@ -152,8 +152,9 @@ func TestSeverityBasis(t *testing.T) {
 
 // The text report states what a condition rests on under the condition, for
 // a finding and for a condition that is not one: a package with its manager
-// and the file asked about, a program no package installs, and a component
-// with its title. A condition that rests on nothing has no such lines.
+// and the file asked about, a program no package is known to install, and a
+// component with its title. A condition that rests on nothing has no such
+// lines.
 func TestTextStatesWhatAConditionRestsOn(t *testing.T) {
 	on := []finding.RestsOn{
 		{Kind: finding.RestPackage, Name: "ufw", Manager: "dpkg", File: "/usr/sbin/ufw"},
@@ -168,7 +169,7 @@ func TestTextStatesWhatAConditionRestsOn(t *testing.T) {
 		return out.String()
 	}
 	found := write(writeFinding, ConditionView{Key: "firewall.ufw_inactive", Result: finding.ResultFail, Finding: hostScored(), RestsOn: on})
-	if want := "  Rests on:\n    package ufw (dpkg), which installs /usr/sbin/ufw\n    program /usr/local/sbin/sshd, which no package installs\n    component netfilter: The Linux kernel's packet filter\n"; !strings.Contains(found, want) {
+	if want := "  Rests on:\n    package ufw (dpkg), which installs /usr/sbin/ufw\n    program /usr/local/sbin/sshd, which no package is known to install\n    component netfilter: The Linux kernel's packet filter\n"; !strings.Contains(found, want) {
 		t.Errorf("the finding lacks %q:\n%s", want, found)
 	}
 	passed := write(writeCondition, ConditionView{Key: "firewall.ufw_inactive", Result: finding.ResultPass, RestsOn: on[:1]})
@@ -252,5 +253,69 @@ func TestTextStatesThePackageInsideASnap(t *testing.T) {
 	}
 	if want := "    Rests on:\n      " + stated + ", from its package sudo 1.9.9-1ubuntu2.5 (ubuntu 22.04)\n"; !strings.Contains(out.String(), want) {
 		t.Errorf("the condition lacks %q:\n%s", want, out.String())
+	}
+}
+
+// A condition that is not a finding carries the mark every view gives its
+// result, so one the audit could not conclude is not marked as a note.
+func TestTextMarksAConditionByItsResult(t *testing.T) {
+	for _, result := range []finding.Result{
+		finding.ResultPass, finding.ResultError, finding.ResultUnknown,
+		finding.ResultNotApplicable, finding.ResultInformational,
+	} {
+		var out strings.Builder
+		if err := writeCondition(render.NewErrWriter(&out), ConditionView{Key: "users.a", Result: result}); err != nil {
+			t.Fatal(err)
+		}
+		want := "  " + finding.ResultMark(result) + " " + fmt.Sprintf("%-13s", strings.ToUpper(string(result))) + "  users.a\n"
+		if got := out.String(); got != want {
+			t.Errorf("%s: wrote %q, want %q", result, got, want)
+		}
+	}
+	if mark := finding.ResultMark(finding.ResultError); mark != finding.SymbolError {
+		t.Errorf("an error is marked %q, want %q", mark, finding.SymbolError)
+	}
+}
+
+// forged is text a saved report may hold in any field: a line break followed
+// by what would read as a line of the report, and an escape that would act on
+// the terminal.
+const forged = "x\n✓ PASS      forged\x1b[2J"
+
+// unforged fails t where text holds a line forged, in either case, since a
+// result is stated in upper case, or an escape.
+func unforged(t *testing.T, text string) {
+	t.Helper()
+	if strings.Contains(text, "\x1b") {
+		t.Errorf("an escape reached the text:\n%q", text)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "✓ pass      forged") {
+			t.Errorf("a saved field forged the line %q in:\n%s", line, text)
+		}
+	}
+}
+
+// Every field of a saved audit the text report states stays on its line: a
+// check's name, description, and duration, a finding's title, severity, and
+// each part of it, a rule's key, the threshold, and the summary's duration.
+func TestTextKeepsEachSavedFieldToItsLine(t *testing.T) {
+	v := View{
+		Duration: forged, MinSeverity: forged, FindingsSuppressed: 1,
+		Results: []CheckView{{Name: forged, Result: finding.ResultFail, Description: forged, Duration: forged,
+			Conditions: []ConditionView{
+				{Key: forged, Result: finding.ResultFail, Finding: &FindingView{Title: forged, Severity: forged,
+					Categories: []string{forged}, Description: forged, Impact: forged, Resolution: forged,
+					References: []finding.Reference{{Type: forged, Title: forged}}, NoTechnique: forged, NoWeakness: forged}},
+				{Key: forged, Result: finding.ResultPass, Reason: forged},
+			}}},
+	}
+	var out strings.Builder
+	if err := WriteViewText(&out, v); err != nil {
+		t.Fatal(err)
+	}
+	unforged(t, out.String())
+	if !strings.Contains(out.String(), "Check: \"x\\n✓ PASS      forged\\x1b[2J\"\n") {
+		t.Errorf("the check's name is not stated quoted:\n%s", out.String())
 	}
 }

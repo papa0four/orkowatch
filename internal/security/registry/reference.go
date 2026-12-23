@@ -33,6 +33,16 @@ const verifiedLayout = "2006-01-02"
 // without an enhancement suffix, and captures the two-letter family code.
 var nistControlPattern = regexp.MustCompile(`^([A-Z]{2})-\d+(\(\d+\))?$`)
 
+// referenceFields are the fields a reference of each source states, every one
+// of them and no other, besides the date a CIS or URL entry was verified on. A
+// NIST entry states no date: its title and release come from the bundled
+// catalog.
+var referenceFields = map[string][]string{
+	RefTypeNIST: {"id"},
+	RefTypeCIS:  {"benchmark", "version", "id"},
+	RefTypeURL:  {"title", "url", "version"},
+}
+
 // ReferenceSpec is one citation as a data file states it. Version names the
 // edition of the source the entry was checked against, and Verified is the date
 // it was checked. An entry with no Verified date has not been checked: it stays
@@ -72,38 +82,41 @@ func (r ReferenceSpec) report() (finding.Reference, bool) {
 	}
 }
 
-// validate confirms r is well formed for its source. It runs once per
-// definition at registry load, so a malformed citation halts startup rather than
-// reaching a report.
+// validate confirms r is well formed for its source: it states each field its
+// source carries and no other, which would be dropped without a word. It runs
+// once per definition at registry load, so a malformed citation halts startup
+// rather than reaching a report.
 func (r ReferenceSpec) validate() error {
-	require := func(field, value string) error {
-		if strings.TrimSpace(value) == "" {
-			return fmt.Errorf("%s reference needs %s", r.Source, field)
-		}
-		return nil
+	carried, ok := referenceFields[r.Source]
+	if !ok {
+		return fmt.Errorf("reference source %q is not one of %s, %s, %s", r.Source, RefTypeNIST, RefTypeCIS, RefTypeURL)
 	}
-	var checks []error
+	for _, field := range []struct{ name, value string }{
+		{"id", r.ID},
+		{"title", r.Title},
+		{"benchmark", r.Benchmark},
+		{"version", r.Version},
+		{"url", r.URL},
+	} {
+		stated := strings.TrimSpace(field.value) != ""
+		switch {
+		case slices.Contains(carried, field.name) && !stated:
+			return fmt.Errorf("%s reference needs %s", r.Source, field.name)
+		case !slices.Contains(carried, field.name) && stated:
+			return fmt.Errorf("%s reference states %s %q, which a %s reference does not carry", r.Source, field.name, field.value, r.Source)
+		}
+	}
 	switch r.Source {
 	case RefTypeNIST:
 		if _, ok := nist.Controls[r.ID]; !ok {
 			return fmt.Errorf("NIST reference %q is not a control in the bundled %s catalog", r.ID, nist.Release)
 		}
-		if r.Title != "" || r.Version != "" || r.Verified != "" {
-			return fmt.Errorf("NIST reference %s states a title, version or date; they come from the bundled catalog", r.ID)
+		if r.Verified != "" {
+			return fmt.Errorf("NIST reference %s states the date %q: a control is checked against the bundled catalog, not by hand", r.ID, r.Verified)
 		}
-	case RefTypeCIS:
-		checks = append(checks, require("benchmark", r.Benchmark), require("version", r.Version), require("id", r.ID))
 	case RefTypeURL:
-		checks = append(checks, require("title", r.Title), require("url", r.URL), require("version", r.Version))
 		if !strings.HasPrefix(r.URL, "https://") {
 			return fmt.Errorf("URL reference %q is not an https link", r.URL)
-		}
-	default:
-		return fmt.Errorf("reference source %q is not one of %s, %s, %s", r.Source, RefTypeNIST, RefTypeCIS, RefTypeURL)
-	}
-	for _, err := range checks {
-		if err != nil {
-			return err
 		}
 	}
 	if r.Verified != "" {

@@ -1,8 +1,10 @@
 # The parts of a system no package of its own provides, which a rule's control
-# can rest on, named by the checker's domain. Each states what identifies a
-# vulnerability as being in it: the source paths that are its code, as a CVE
-# record's programFiles name them, and the names its vendor gives it. A path
-# that ends with a slash is a directory and everything under it.
+# can rest on, named by the checker's domain. A component states what
+# identifies a vulnerability as being in it: the source paths that are its
+# code, as a CVE record's programFiles name them, and the names its vendor
+# gives it. A path that ends with a slash is a directory and everything under
+# it. A component that states neither, as FreeBSD's packet filters do,
+# identifies no vulnerability, and a condition resting on it lists none.
 #
 # netfilter's paths are those the Linux kernel CNA's records name, read on the
 # verified date: 346 records name a file of them. net/netfilter/ipvs/ is the

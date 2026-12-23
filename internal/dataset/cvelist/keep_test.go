@@ -476,7 +476,7 @@ func TestKeepRefuses(t *testing.T) {
 		what    string
 	}{
 		"another address":        {elsewhere, "the data came from https://example.com/releases/latest, which is not the CVE list's newest release"},
-		"no part":                {fetchedAs("", nil), "which is not the CVE list's newest release"},
+		"no part":                {fetchedAs("", nil), "nothing was fetched of the CVE list's newest release"},
 		"no notes":               {fetchedAs("", nil, part{assets[0], whole}, part{assets[1], changed}), "does not open with the notes of a release"},
 		"notes of no release":    {fetchedAs("", nil, part{base + "v1/release_notes.md", nil}), "is not a release of the CVE list"},
 		"the whole list alone":   {fetchedAs("", nil, part{notes, nil}, part{assets[0], whole}), "the files fetched are not the zip of the whole CVE list and the zip of what changed since it, of the release " + hourly},

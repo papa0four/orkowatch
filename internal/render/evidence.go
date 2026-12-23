@@ -3,8 +3,6 @@
 package render
 
 import (
-	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -23,20 +21,34 @@ import (
 // form of something else. Structured encoders escape for themselves, so this
 // is the text renderer's concern alone.
 func HostText(text string) string {
-	plain := utf8.ValidString(text) &&
-		!strings.HasPrefix(text, `"`) &&
-		!strings.ContainsFunc(text, func(r rune) bool { return !strconv.IsPrint(r) })
-	if plain {
+	if printable(text) && !strings.HasPrefix(text, `"`) {
 		return text
 	}
 	return strconv.Quote(text)
 }
 
-// EvidenceLine writes one evidence entry as EvidenceText renders it,
-// prefixed by indent.
-func EvidenceLine(w io.Writer, indent string, evidence finding.Evidence) error {
-	_, err := fmt.Fprintln(w, indent+EvidenceText(evidence))
-	return err
+// printable reports whether text is made only of printable characters, and
+// so cannot act on a terminal.
+func printable(text string) bool {
+	return utf8.ValidString(text) && !strings.ContainsFunc(text, func(r rune) bool { return !strconv.IsPrint(r) })
+}
+
+// HostLines returns text of several lines with each line that is not
+// printable as a quoted Go string literal, so the text keeps its line breaks
+// while no line can carry a control character to the terminal. It is for
+// text written where it leaves owatch, whatever it holds: a field of the
+// results browser, a command's error. Such text is composed, and may hold
+// what HostText already quoted, so a line that opens with a quote is left as
+// it is, and text HostLines gave is returned unchanged.
+func HostLines(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if line = strings.TrimSuffix(line, "\r"); !printable(line) {
+			line = strconv.Quote(line)
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n")
 }
 
 // EvidenceText renders one evidence entry as its subject followed by its

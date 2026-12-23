@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/shirou/gopsutil/v4/host"
 	"golang.org/x/sys/unix"
@@ -41,12 +42,13 @@ const baseProduct = "/etc/products.d/baseproduct"
 // Tumbleweed's states none.
 var productPlatforms = []string{"sles", "opensuse-leap"}
 
-// platformInformation is the host's platform, family, and version as
-// gopsutil reads them, except on macOS and Linux. On macOS gopsutil runs
-// sw_vers found through PATH, with the caller's environment, and gives no
-// error when it fails, so the platform is Darwin and platformDetails reads
-// the release. On Linux linuxPlatform reads the release files at their
-// fixed paths.
+// platformInformation is the host's platform, family, and version, none of
+// them as gopsutil reads them. On macOS gopsutil runs sw_vers found through
+// PATH, with the caller's environment, and gives no error when it fails, so
+// the platform is Darwin and platformDetails reads the release. On Linux
+// linuxPlatform reads the release files at their fixed paths. On the BSDs
+// gopsutil gives no error on OpenBSD and NetBSD when the system's name or
+// release cannot be read, so they are what uname states.
 func platformInformation() (platform, family, version string, err error) {
 	switch runtime.GOOS {
 	case OSDarwin:
@@ -54,7 +56,31 @@ func platformInformation() (platform, family, version string, err error) {
 	case OSLinux:
 		return linuxPlatform(os.DirFS("/"))
 	}
-	return host.PlatformInformation()
+	platform, version, err = unameSystem(unix.Uname)
+	return platform, "", version, err
+}
+
+// kernelVersion is the release of the running kernel: on the BSDs the
+// release uname states, which is the system's own, and elsewhere as gopsutil
+// reads it.
+func kernelVersion() (string, error) {
+	switch runtime.GOOS {
+	case OSDarwin, OSLinux:
+		return host.KernelVersion()
+	}
+	_, release, err := unameSystem(unix.Uname)
+	return release, err
+}
+
+// unameSystem is the system's name and release as uname states them, in
+// lower case, as a BSD's platform and version are held. uname reads both
+// from the kernel and says when it cannot, which fails the fingerprint.
+func unameSystem(uname func(*unix.Utsname) error) (name, release string, err error) {
+	var u unix.Utsname
+	if err := uname(&u); err != nil {
+		return "", "", fmt.Errorf("osfingerprint: uname: %w", err)
+	}
+	return strings.ToLower(unix.ByteSliceToString(u.Sysname[:])), strings.ToLower(unix.ByteSliceToString(u.Release[:])), nil
 }
 
 // platformDetails reads the host's machine and adds what each system's

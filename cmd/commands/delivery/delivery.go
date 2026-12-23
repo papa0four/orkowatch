@@ -79,7 +79,8 @@ func Bind(cmd *cobra.Command) *Flags {
 
 // Resolve validates the parsed values and fixes the effective encoding: an
 // explicit --output wins, otherwise a report file implies JSON and a bare run
-// is text.
+// is text. A report file's directory is judged here as it is at the write, so
+// one that would be refused is refused before the run and not after it.
 func (f *Flags) Resolve(cmd *cobra.Command) error {
 	if f == nil {
 		return errors.New("output flags were not bound to the command")
@@ -100,12 +101,25 @@ func (f *Flags) Resolve(cmd *cobra.Command) error {
 	}
 
 	if cmd.Flags().Changed("report-file") {
-		if err := report.ValidateDir(f.reportFile); err != nil {
-			return fmt.Errorf("--report-file: %w", err)
+		if err := report.ValidateDir(f.reportFile, f.writeOptions()); err != nil {
+			return fmt.Errorf("--report-file: %w", advised(err))
 		}
 	}
 
 	return nil
+}
+
+// writeOptions is what the flags permit of a report file's write.
+func (f *Flags) writeOptions() report.Options {
+	return report.Options{AllowElevatedWrite: f.allowElevatedWrite}
+}
+
+// advised is err with the flag that permits what it refuses, where one does.
+func advised(err error) error {
+	if errors.Is(err, report.ErrElevatedWriteDenied) || errors.Is(err, report.ErrElevatedExposedDir) {
+		return fmt.Errorf("%w; pass --allow-elevated-write to permit it", err)
+	}
+	return err
 }
 
 // Format returns the encoding Resolve settled on.
@@ -129,13 +143,16 @@ func (f *Flags) ToFile() bool {
 // owatch's output, a pipe, a redirect or a script, is not a terminal and gets
 // the report in the format asked for.
 func (f *Flags) browses() bool {
-	return f.reportFile == "" && !f.plain &&
-		render.StdoutIsTerminal() && render.StdinIsTerminal()
+	return f.reportFile == "" && !f.plain && render.AtTerminal()
 }
 
 // Encode encodes v in a structured format, JSON indented or YAML. It is the
 // one place those encodings are made, so a report a command delivers and a
-// saved report shown by owatch browse are encoded alike.
+// saved report shown by owatch browse are encoded alike. Neither holds a
+// control character of the text it encodes that a terminal would act on: YAML
+// escapes every one but the newlines and tabs of text of several lines, which
+// it indents as a block, and escapedControls those that JSON does not require
+// to be.
 func Encode(v any, format Format) ([]byte, error) {
 	var buf bytes.Buffer
 	switch format {
@@ -145,6 +162,7 @@ func Encode(v any, format Format) ([]byte, error) {
 		if err := enc.Encode(v); err != nil {
 			return nil, fmt.Errorf("failed to encode JSON: %w", err)
 		}
+		return escapedControls(buf.Bytes()), nil
 	case FormatYAML:
 		if err := yaml.NewEncoder(&buf).Encode(v); err != nil {
 			return nil, fmt.Errorf("failed to encode YAML: %w", err)
@@ -155,12 +173,38 @@ func Encode(v any, format Format) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// firstControl and lastControl are the control characters encoding/json leaves
+// as they are, delete and the C1 set, one of which begins a terminal's escape
+// sequence as the escape character does.
+const (
+	firstControl = '\u007f'
+	lastControl  = '\u009f'
+)
+
+// escapedControls is encoded, a JSON document, with each control character
+// that JSON lets a string hold written as its escape. One can be nowhere but
+// in a string, so the document decodes to what it did.
+func escapedControls(encoded []byte) []byte {
+	control := func(r rune) bool { return r >= firstControl && r <= lastControl }
+	if !bytes.ContainsFunc(encoded, control) {
+		return encoded
+	}
+	var escaped bytes.Buffer
+	for _, r := range string(encoded) {
+		if control(r) {
+			fmt.Fprintf(&escaped, `\u%04x`, r)
+		} else {
+			escaped.WriteRune(r)
+		}
+	}
+	return escaped.Bytes()
+}
+
 // Deliver encodes r at the resolved format and emits it: to the results
 // browser, where it is the full report under t, when browses says to and r
-// can be browsed, and otherwise to stdout or to a generated file. The default
-// arm is the reason this dispatch exists once rather than per command: a
-// format added to report.formats and not handled here fails loudly instead of
-// silently falling back to text.
+// can be browsed, and otherwise to stdout or to a generated file. Every
+// command delivers through it, so a format added to formats that Render does
+// not handle fails loudly for all of them instead of falling back to text.
 func (f *Flags) Deliver(r Report, mask selection.CheckMask) error {
 	payload, err := f.Payload(r)
 	if err != nil {
@@ -190,19 +234,25 @@ func browseWith(open func(tui.Report) error, out io.Writer) func(tui.Report) err
 		var leave tui.Leave
 		err := open(report)
 		if errors.As(err, &leave) {
-			_, err = fmt.Fprintln(out, leave.Text)
+			_, err = fmt.Fprintln(out, render.HostLines(leave.Text))
 		}
 		return err
 	}
 }
 
 // Payload is r encoded at the resolved format: what Deliver prints, writes,
-// or gives the results browser as the full report under t, and what a report
-// the browser replaces is rendered as, so the two cannot differ in format.
+// or gives the results browser as the full report under t.
 func (f *Flags) Payload(r Report) ([]byte, error) {
-	switch f.format {
+	return Render(r, f.format)
+}
+
+// Render is r in format: its projection encoded, or its text. A command's
+// report, a saved report owatch browse shows, and a report the browser's
+// refresh matched again are all rendered by it, so none differs in format.
+func Render(r Report, format Format) ([]byte, error) {
+	switch format {
 	case FormatJSON, FormatYAML:
-		return Encode(r.View(), f.format)
+		return Encode(r.View(), format)
 	case FormatText:
 		var buf bytes.Buffer
 		if err := r.WriteText(&buf); err != nil {
@@ -210,34 +260,35 @@ func (f *Flags) Payload(r Report) ([]byte, error) {
 		}
 		return buf.Bytes(), nil
 	}
-	return nil, fmt.Errorf("unsupported output format: %s", f.format)
+	return nil, fmt.Errorf("unsupported output format: %s", format)
 }
 
 // emit writes payload to the resolved destination: a file under --report-file
 // named from mask, or stdout. The payload is newline-terminated first, so a
 // report file ends in a newline and a shell prompt returns to column zero
-// whichever encoder produced it.
+// whichever encoder produced it. A report that could not be printed is an
+// error, so a run whose output was lost is never taken for one that succeeded.
 func (f *Flags) emit(payload []byte, mask selection.CheckMask) error {
 	if len(payload) == 0 || payload[len(payload)-1] != '\n' {
 		payload = append(payload, '\n')
 	}
 
 	if f.reportFile == "" {
-		fmt.Print(string(payload))
+		if _, err := os.Stdout.Write(payload); err != nil {
+			return fmt.Errorf("the report could not be printed: %w", err)
+		}
 		return nil
 	}
 
 	path := report.DefaultPath(f.reportFile, report.ResolveHostname(), selection.Codes(mask), f.format.Extension())
-	opts := report.Options{AllowElevatedWrite: f.allowElevatedWrite}
-	if err := report.Write(path, payload, opts); err != nil {
-		if errors.Is(err, report.ErrElevatedWriteDenied) || errors.Is(err, report.ErrElevatedExposedDir) {
-			return fmt.Errorf("%w; pass --allow-elevated-write to permit it", err)
-		}
-		return fmt.Errorf("failed to write report file: %w", err)
+	if err := report.Write(path, payload, f.writeOptions()); err != nil {
+		return fmt.Errorf("failed to write report file: %w", advised(err))
 	}
 
 	// Confirm the written path; this is the only stdout output when
 	// --report-file is set.
-	fmt.Printf("[+] Report saved to: %s\n", path)
+	if _, err := fmt.Printf("[+] Report saved to: %s\n", path); err != nil {
+		return fmt.Errorf("the report was saved to %s, but the line that says so could not be printed: %w", path, err)
+	}
 	return nil
 }

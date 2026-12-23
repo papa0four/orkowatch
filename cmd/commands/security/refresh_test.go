@@ -67,19 +67,20 @@ func audited(t *testing.T) (auditReport, tui.Refresher, *auditCmd, store.Store, 
 		RestsOn: []finding.RestsOn{{Kind: finding.RestPackage, Name: "libssl3", Manager: "dpkg", File: "/usr/lib/libssl.so.3"}},
 	}}}}}
 	report := c.report(result, data(), c.match(context.Background(), data(), &host))
-	return report, report.refresh, c, s, origins
+	return report, report.refreshFor(), c, s, origins
 }
 
 // An audit whose host was matched against a dataset offers the refresh, held
 // or not; one no dataset covers, one whose host could not be identified, and
 // one with no match do not, and the browser of each has r as the report has
-// it.
+// it. One no dataset covers whose snaps' packages a dataset judges offers it,
+// as owatch software and owatch all do.
 func TestAuditRefreshOffered(t *testing.T) {
 	report, offered, c, _, _ := audited(t)
 	if report.matched.view.NotDone == "" || offered == nil {
 		t.Fatalf("an audit matched against records not held offers %v: %+v", offered, report.matched.view)
 	}
-	if report.Browse("").Refresh != offered {
+	if report.Browse("").Refresh == nil {
 		t.Error("the browser does not offer the report's refresh")
 	}
 	for name, matched := range map[string]hostMatch{
@@ -88,15 +89,29 @@ func TestAuditRefreshOffered(t *testing.T) {
 		"no match":                {},
 	} {
 		unmatched := c.report(report.result, matchingtest.HeldIn(store.Store{}), matched)
-		if unmatched.refresh != nil {
+		if unmatched.refreshFor() != nil {
 			t.Errorf("%s: a refresh is offered", name)
 		}
 		if unmatched.Browse("").Refresh != nil {
 			t.Errorf("%s: the browser offers r", name)
 		}
 	}
-	if c.report(&audit.Result{Results: report.result.Results}, matchingtest.HeldIn(store.Store{}), report.matched).refresh != nil {
+	if c.report(&audit.Result{Results: report.result.Results}, matchingtest.HeldIn(store.Store{}), report.matched).refreshFor() != nil {
 		t.Error("an audit of no host offers a refresh")
+	}
+
+	records := matchingtest.Snaps{Dataset: datasettest.Dataset{Name: "snap-records"}}
+	of := softwarelist.Release{Distribution: "ubuntu", Release: "22.04"}
+	host := &osfingerprint.OSInfo{OS: "linux", Platform: "arch", Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{of}}}
+	c.matching = matching.Matching{Snaps: []held.SnapSource{records}, Coverage: "Debian"}
+	c.installed = matching.Inventory{Read: func(context.Context) ([]softwarelist.SoftwareEntry, error) {
+		return []softwarelist.SoftwareEntry{{Name: "core22", Version: "1", Manager: softwarelist.ManagerSnap, Revision: "3177", Carries: &softwarelist.Carried{
+			Distribution: of.Distribution, Release: of.Release, Packages: []softwarelist.SoftwareEntry{{Name: "libssl3", Version: "3.0.11-1", Manager: softwarelist.ManagerDpkg}}}}}, nil
+	}}
+	data := matchingtest.HeldIn(store.At(filepath.Join(t.TempDir(), "store")), records)
+	snaps := c.report(&audit.Result{HostInfo: host, Results: report.result.Results}, data, c.match(context.Background(), data, host))
+	if v := snaps.matched.view; v.ID != "" || len(v.Snaps) != 1 || snaps.refreshFor() == nil {
+		t.Errorf("an audit of a host no dataset covers whose snaps' packages a dataset judges offers %v: %+v", snaps.refreshFor(), v)
 	}
 }
 
@@ -114,7 +129,7 @@ func TestAuditRefreshMatchesAgain(t *testing.T) {
 		return matchingtest.Installed("3.0.11-1"), nil
 	}}
 	report = c.report(report.result, matchingtest.HeldIn(s), c.match(context.Background(), matchingtest.HeldIn(s), report.result.HostInfo))
-	offered := report.refresh
+	offered := report.refreshFor()
 	record, err := os.ReadFile(filepath.Join("..", "..", "..", "internal", "dataset", "lifecycle", "testdata", "debian.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +190,7 @@ func TestAuditRefreshFailsAndRefusesElevated(t *testing.T) {
 		}
 		return b
 	}
-	_, err := c.report(report.result, matchingtest.HeldIn(s), report.matched).refresh.Plan(context.Background())
+	_, err := c.report(report.result, matchingtest.HeldIn(s), report.matched).refreshFor().Plan(context.Background())
 	var leave tui.Leave
 	if !errors.As(err, &leave) || !strings.HasPrefix(leave.Text, "Run owatch data refresh. ") || !strings.HasSuffix(leave.Text, "Then run this command again.") {
 		t.Errorf("elevated: %v", err)

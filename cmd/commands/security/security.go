@@ -1,8 +1,11 @@
 // cmd/commands/security/security.go
 
 // Package security implements the owatch audit command, which runs the
-// configuration security checks and renders their results as text, JSON, or
-// YAML, optionally writing them to a generated report file.
+// configuration security checks, matches the host's software against the
+// vulnerability data held for it, and delivers the result: in the results
+// browser, which can refresh that data and match again, as text, JSON, or
+// YAML, or in a generated report file. It also builds the browser's report
+// for the commands that show an audit beside what else they collected.
 package security
 
 import (
@@ -86,14 +89,15 @@ type (
 	// auditReport adapts a finished audit result to delivery.Report. It pairs the
 	// result with the command whose min-severity governs its projection, with
 	// what the run installed from the operator's store, with the match of
-	// the host its conditions are associated with, and with the refresh its
-	// browser offers, nil when it offers none.
+	// the host its conditions are associated with, and with the run's data,
+	// which the refresh its browser offers is built from when the browser
+	// opens, since a report printed or written has no r.
 	auditReport struct {
 		c        *auditCmd
 		result   *audit.Result
 		operator *dataset.Operator
 		matched  hostMatch
-		refresh  tui.Refresher
+		data     *held.Run
 	}
 
 	// hostMatch is the match of the host an audit command's run made: the
@@ -284,9 +288,8 @@ report of owatch all holds one.
 	}
 
 	cmd.Flags().BoolVarP(&c.verbose, "verbose", "v", false,
-		"Enable verbose output")
-	cmd.Flags().DurationVar(&c.timeout, "timeout", defaultTimeout,
-		"Maximum time to run the audit")
+		"Add the live findings feed to the progress display, and write the audit's configuration, and a line for each task where the display is not drawn, to standard error")
+	cliargs.Timeout(cmd, &c.timeout, defaultTimeout, "Maximum time to run the audit")
 	cmd.Flags().BoolVar(&c.checkSSH, "ssh", false,
 		"Run SSH configuration check")
 	cmd.Flags().BoolVar(&c.checkFirewall, "fwall", false,
@@ -405,7 +408,7 @@ func (c *auditCmd) runE(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	interactive := render.StdoutIsTerminal() && render.StdinIsTerminal()
+	interactive := render.AtTerminal()
 	data := held.ForHost()
 	if err := data.Ask(cmd.Context(), c.reads, interactive, os.Stdin, os.Stderr); err != nil {
 		return err
@@ -418,12 +421,9 @@ func (c *auditCmd) runE(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	if c.verbose && !c.out.ToFile() {
-		fmt.Printf("[*] Running security audit for OS: %s\n", runtime.GOOS)
-	}
 	c.logVerboseConfig(mask)
 
-	return c.runAuditWithTimeout(cmd, mask, data)
+	return c.runAuditWithTimeout(cmd, mask, data, interactive)
 }
 
 // validateScanRoot rejects a scan root that cannot be read, before any check
@@ -438,23 +438,21 @@ func (c *auditCmd) validateScanRoot() error {
 	return nil
 }
 
+// logVerboseConfig writes what a verbose run is about to do to standard error,
+// so standard output holds the report alone.
 func (c *auditCmd) logVerboseConfig(mask selection.CheckMask) {
 	if !c.verbose || c.out.ToFile() {
 		return
 	}
-	checks := selection.EnabledChecks(mask)
-	if len(checks) > 0 {
-		fmt.Printf("[*] Running checks: %s\n", strings.Join(checks, ", "))
-	} else {
-		fmt.Println("[*] Running comprehensive security audit")
-	}
-	fmt.Printf("[*] Output format: %s\n", c.out.Format())
+	fmt.Fprintf(os.Stderr, "[*] Running security audit for OS: %s\n", runtime.GOOS)
+	fmt.Fprintf(os.Stderr, "[*] Running checks: %s\n", strings.Join(selection.EnabledChecks(mask), ", "))
+	fmt.Fprintf(os.Stderr, "[*] Output format: %s\n", c.out.Format())
 	if skipped := c.audit.SkipChecks(); len(skipped) > 0 {
-		fmt.Printf("[*] Skipped checks: %s\n", strings.Join(skipped, ", "))
+		fmt.Fprintf(os.Stderr, "[*] Skipped checks: %s\n", strings.Join(skipped, ", "))
 	}
-	fmt.Printf("[*] Minimum severity: %s\n", c.audit.minSeverity)
-	fmt.Printf("[*] Timeout: %s\n", c.timeout)
-	fmt.Println()
+	fmt.Fprintf(os.Stderr, "[*] Minimum severity: %s\n", c.audit.minSeverity)
+	fmt.Fprintf(os.Stderr, "[*] Timeout: %s\n", c.timeout)
+	fmt.Fprintln(os.Stderr)
 }
 
 // runAuditWithTimeout executes the audit under a deadline, showing its
@@ -465,21 +463,21 @@ func (c *auditCmd) logVerboseConfig(mask selection.CheckMask) {
 // audit returns: the time the results browser then stays open is not the
 // audit's. The host is matched first, and the checks run on the host that
 // was matched; the match then names the packages inside snaps that install
-// what the checks' conditions rest on. The audit reads its datasets through data, and the report
-// states what opening the store installed.
-func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckMask, data *held.Run) error {
+// what the checks' conditions rest on. The audit reads its datasets through
+// data, and the report states what opening the store installed. interactive
+// is whether a person is at the terminal, which chooses the live display.
+func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckMask, data *held.Run, interactive bool) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), c.timeout)
 	defer cancel()
 
 	var result *audit.Result
 	var matched hostMatch
-	ending, runErr := tui.Run(ctx, c.progressOptions(mask), func(ctx context.Context, reporter tui.Reporter) error {
+	ending, runErr := tui.Run(ctx, c.progressOptions(mask, interactive), func(ctx context.Context, reporter tui.Reporter) error {
 		var host *osfingerprint.OSInfo
 		host, matched = c.matchHost(ctx, data, reporter)
 		auditor := audit.NewSecurityAuditor(audit.Options{
 			Observer:       Observe(reporter),
 			FilePermsPath:  c.scanRoot,
-			MinSeverity:    c.audit.MinSeverity(),
 			Checks:         selection.EnabledChecks(mask),
 			Unselected:     c.audit.Unselected(mask),
 			HostInfo:       host,
@@ -591,20 +589,25 @@ func ExploitedClasses(data *held.Run) func(context.Context, *osfingerprint.OSInf
 	}
 }
 
+// auditTitle is how the progress display and the results browser of owatch
+// audit title it.
+const auditTitle = "owatch audit"
+
 // progressOptions describes this run to the progress display. The live
-// display is used when standard output is a terminal. Otherwise verbose runs
-// keep the plain progress lines they have always printed, and those are
-// withheld when the report is going to a file so they cannot interleave with
-// the one line that confirms where it was saved.
-func (c *auditCmd) progressOptions(mask selection.CheckMask) tui.Options {
+// display is used when a person is at the terminal, interactive as
+// render.AtTerminal says, the run's one answer to whether its questions are
+// asked. Otherwise a verbose run writes a plain line for each task to standard
+// error, which leaves standard output to the report, and withholds them when
+// the report is going to a file, where one line confirms where it was saved.
+func (c *auditCmd) progressOptions(mask selection.CheckMask, interactive bool) tui.Options {
 	opts := tui.Options{
-		Title:       "owatch audit",
+		Title:       auditTitle,
 		Tasks:       append([]tui.Task{{ID: matching.Name, Label: matching.Label}}, CheckTasks(mask)...),
-		Interactive: render.StdoutIsTerminal(),
+		Interactive: interactive,
 		Verbose:     c.verbose,
 	}
 	if c.verbose && !c.out.ToFile() {
-		opts.Lines = os.Stdout
+		opts.Lines = os.Stderr
 	}
 	return opts
 }
@@ -622,45 +625,31 @@ func (c *auditCmd) outputResults(result *audit.Result, data *held.Run, matched h
 // report is the report of a run that read its datasets through data and
 // matched the host as matched, with the refresh its browser offers.
 func (c *auditCmd) report(result *audit.Result, data *held.Run, matched hostMatch) auditReport {
-	r := auditReport{c: c, result: result, operator: data.Operator(), matched: matched}
-	r.refresh = r.refreshFor(data)
-	return r
+	return auditReport{c: c, result: result, operator: data.Operator(), matched: matched, data: data}
 }
 
 // refreshFor is the refresh the browser of the report offers, for the host
-// the audit is of, or nil when its run's match was made against no dataset,
-// as on a host no dataset covers or one that could not be identified. data
-// is the run's own, which says what an elevated run is to do instead.
-func (r auditReport) refreshFor(data *held.Run) tui.Refresher {
-	if r.result.HostInfo == nil || r.matched.view == nil || r.matched.view.ID == "" {
+// the audit is of, or nil when the audit could not identify the host, or its
+// run's match was made against no dataset a refresh fetches. The run's own
+// data says what an elevated run is to do instead.
+func (r auditReport) refreshFor() tui.Refresher {
+	host := func() (*osfingerprint.OSInfo, error) { return r.result.HostInfo, nil }
+	if r.result.HostInfo == nil || !r.c.matching.Refreshed(r.matched.view, host) {
 		return nil
 	}
 	offered := r.c.refresh()
-	offered.Run, offered.Rematch = data, r.rematch
-	offered.Host = func() (*osfingerprint.OSInfo, error) { return r.result.HostInfo, nil }
+	offered.Run, offered.Rematch, offered.Host = r.data, r.again().rematch, host
 	return &offered
 }
 
-// rematch is the run's report with the inventory the run read matched again
-// against what data reads, the support of the host's release stated again,
-// the counts of known-exploited vulnerabilities recounted from the catalog,
-// the packages inside snaps that install what conditions rest on named
-// again, and the audit associated with the new match. No check runs again, and the
-// run's report is copied, not changed: every r matches it again whole.
-func (r auditReport) rematch(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error) {
-	next := r
-	result, system := *r.result, *r.result.HostInfo
-	system.Support = data.Support(ctx, &system)
-	result.HostInfo = &system
-	result.MarkExploited(data.Exploited(ctx, host))
-	next.result = &result
-	next.matched = next.c.match(ctx, data, result.HostInfo)
-	next.c.nameSnapFiles(ctx, data, &result, next.matched)
-	payload, err := next.c.out.Payload(next)
-	if err != nil {
-		return tui.Report{}, err
-	}
-	return next.Browse(string(payload)), nil
+// again is what r matches the report again from: its projection, the system
+// the audit is of, and the inventory the run read, which is not read again.
+func (r auditReport) again() *auditRun {
+	v := r.view()
+	return &auditRun{matching: r.c.matching, title: auditTitle, format: r.c.out.Format(), matched: Matched{
+		System: v.SystemInfo, Packages: r.matched.what.Packages, Inventoried: r.matched.what.Inventoried,
+		Audit: &v, Vulns: r.matched.view, PackagesNotRead: r.matched.packagesNotRead,
+	}}
 }
 
 // view is the severity-filtered audit projection with what the run installed
@@ -683,8 +672,8 @@ func (r auditReport) View() any { return r.view() }
 // Browse returns what the results browser shows for the audit, from the same
 // projection View returns.
 func (r auditReport) Browse(text string) tui.Report {
-	report := BrowserReport(AuditSource("owatch audit", r.view(), text))
-	report.Refresh = r.refresh
+	report := BrowserReport(AuditSource(auditTitle, r.view(), text))
+	report.Refresh = r.refreshFor()
 	return report
 }
 

@@ -1,11 +1,11 @@
 // internal/notices/notices.go
 
-// Package notices carries the third-party license notices for the data owatch
-// bundles. MITRE's terms for ATT&CK and CWE grant a royalty-free license on
-// the condition that any copy reproduces MITRE's copyright designation and the
-// license, so the notices are embedded in the binary: a bare copy of the
-// binary carries them, and owatch notices prints them. NIST's catalog is in the
-// public domain and is credited alongside.
+// Package notices carries the third-party notices of owatch: the licenses of
+// the data it bundles, of the code it ports, and of the Go standard library
+// and modules compiled into it, and the terms of the datasets it reads and
+// does not carry. Several of those licenses ask that a copy come with their
+// text, so the notices are embedded in the binary: a bare copy of the binary
+// carries them, and owatch notices prints them.
 package notices
 
 import _ "embed"

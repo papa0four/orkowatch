@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/datasettest"
@@ -260,7 +263,7 @@ func TestKeepsDescriptions(t *testing.T) {
 			t.Errorf("%s is described %+v, want %+v", key, got[key].Description, text)
 		}
 	}
-	if !strings.HasSuffix(facts.Note, "; 2 records are kept without their descriptions, each of which holds a character a terminal would act on") {
+	if !strings.HasSuffix(facts.Note, "; 2 records are kept without text their source states of them, each of which holds a character a terminal would act on") {
 		t.Errorf("the note is %s", facts.Note)
 	}
 }
@@ -348,7 +351,7 @@ func TestApplies(t *testing.T) {
 	for version, want := range map[string]string{"9.13": "Debian 9 (stretch)", "10.13": "Debian 10 (buster)", "11.11": "Debian 11 (bullseye)", "12.13": "", "13.2": ""} {
 		host := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: version}
 		name, err := Tracker{}.Release(host)
-		if Tracker.AppliesTo(Tracker{}, host) != (want != "") || (want != "" && (err != nil || name != want)) || (want == "" && err == nil) {
+		if Tracker.AppliesTo(Tracker{}, host) != (want != "") || name != want || (want == "") != (err != nil) {
 			t.Errorf("Debian %s: applies %v, release %q, %v", version, Tracker{}.AppliesTo(host), name, err)
 		}
 	}
@@ -431,8 +434,12 @@ func TestCheckRefuses(t *testing.T) {
 		"a description read elsewhere": {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Description: vulnrecord.Text{Text: "a flaw", Address: "https://issues.example/1"}}), "its description is said to be read somewhere but its record's page"},
 		"another release":              {line(header{Format: keptFormat, Release: "Debian 10 (buster)", Issues: 1}) + issue, "kept for Debian 10 (buster), not Debian 11 (bullseye)"},
 		"none counted":                 {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)"}), "count none"},
+		"fewer than none undescribed":  {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 1, Undescribed: -1}) + issue, "state a count that cannot be"},
+		"more undescribed than issues": {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 1, Undescribed: 2}) + issue, "state a count that cannot be"},
 		"fewer than counted":           {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue, "issue 2 of 2 cannot be read"},
 		"more than counted":            {head + issue + issue, "text follows"},
+		"an issue kept twice":          {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue + issue, "CVE-2026-128885 of dbus: it does not follow the issue before it, where each is kept once, in order of package and issue"},
+		"issues out of order":          {line(header{Format: keptFormat, Release: "Debian 11 (bullseye)", Issues: 2}) + issue + line(entry{Package: "apache2", Issue: "CVE-2026-128885"}), "CVE-2026-128885 of apache2: it does not follow the issue before it"},
 		"another word":                 {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Marked: "low"}), `marked "low"`},
 		"Freexian's, no fix":           {head + line(entry{Package: "dbus", Issue: "CVE-2026-128885", Freexian: true}), "Freexian's alone with no fix"},
 		"an unknown field":             {head + `{"package":"dbus","issue":"CVE-2026-128885","urgency":"low"}` + "\n", "cannot be read"},
@@ -458,5 +465,51 @@ func TestAStanzaWithNoPackageGivesItsVersionToNone(t *testing.T) {
 	want := map[string]string{"dbus": "1.12.24-0+deb11u1", "apache2": "2.4.62-1~deb11u1"}
 	if err != nil || !maps.Equal(newest, want) {
 		t.Errorf("the index gave %v, %v; want %v", newest, err, want)
+	}
+}
+
+// Source indexes that expand past what they may are refused, where they end
+// within it are read: a longer index is not read short as one that ended.
+func TestIndexesAreHeldToTheirBound(t *testing.T) {
+	const text = "Package: dbus\nVersion: 1.12.24-0+deb11u1\n\nPackage: apache2\nVersion: 2.4.62-1~deb11u1\n"
+	indexes := func() *bytes.Buffer {
+		var index bytes.Buffer
+		gz := gzip.NewWriter(&index)
+		if _, err := gz.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return &index
+	}
+	if newest, err := readIndexesWithin(indexes(), int64(len(text))); err != nil || len(newest) != 2 {
+		t.Errorf("indexes that end at their bound gave %v, %v", newest, err)
+	}
+	failed := errors.New("the read failed")
+	if _, err := readIndexes(iotest.ErrReader(failed)); !errors.Is(err, failed) {
+		t.Errorf("indexes whose read fails gave %v, want the failure itself", err)
+	}
+	if _, err := readIndexes(strings.NewReader(" \n")); err == nil || err.Error() != "none follows the tracker's data" {
+		t.Errorf("no indexes gave %v, want that none follows", err)
+	}
+	for _, limit := range []int64{int64(len(text)) - 1, 50, 1} {
+		if newest, err := readIndexesWithin(indexes(), limit); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("they expand past %d bytes", limit)) {
+			t.Errorf("indexes read within %d bytes gave %v, %v; want them refused as expanding past it", limit, newest, err)
+		}
+	}
+}
+
+// A package with more than one issue the tracker's data misstates is
+// refused for the same one on every run: the first by its name.
+func TestAPackageOfTwoFaultsIsRefusedForTheFirst(t *testing.T) {
+	const odd = `{"releases":{"bullseye":{"status":"odd"}}}`
+	data := `{"dbus":{"CVE-2026-5":` + odd + `,"CVE-2026-3":` + odd + `,"CVE-2026-1":` + odd + `,"CVE-2026-4":` + odd + `,"CVE-2026-2":` + odd + `}}`
+	for range 100 {
+		var left dataset.Undescribed
+		_, err := readTracker(json.NewDecoder(strings.NewReader(data)), "bullseye", &left)
+		if err == nil || !strings.HasPrefix(err.Error(), "CVE-2026-1 of dbus") {
+			t.Fatalf("gave %v, want it refused for CVE-2026-1", err)
+		}
 	}
 }

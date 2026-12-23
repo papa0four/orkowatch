@@ -9,6 +9,7 @@ package selection
 
 import (
 	"fmt"
+	"math/bits"
 	"strings"
 )
 
@@ -47,11 +48,11 @@ const (
 	// One bit per independent output-producing module.
 
 	// ModuleAudit identifies the security audit module. Skipping this module
-	// disables all audit checks regardless of individual check flags. This
-	// bit exists solely so "audit" resolves as a valid --skip-modules name;
-	// it is deliberately never set into a CheckMask, since the presence or
-	// absence of any CategoryCheck bit already indicates unambiguously
-	// whether the audit module ran.
+	// disables all audit checks regardless of individual check flags. The
+	// bit exists so "audit" resolves as a --skip-modules name, and only the
+	// mask of the modules that flag names carries it. The mask of what a run
+	// ran never does: a CategoryCheck bit there already says whether the
+	// audit ran.
 	ModuleAudit CheckMask = 1 << 0
 	// ModuleHistory identifies the shell and terminal history module.
 	// Reserved until history module lands.
@@ -59,13 +60,14 @@ const (
 	// ModuleLogs identifies the system and application log capture module.
 	// Reserved until log capture module lands.
 	ModuleLogs CheckMask = 1 << 2
-	// ModuleListeners identifies the local socket, port, and connection
-	// state enumeration module. Reserved until listeners module lands.
+	// ModuleListeners identifies the module that lists the host's sockets
+	// and the processes holding them, which owatch listeners and owatch all
+	// run.
 	ModuleListeners CheckMask = 1 << 3
 	// ModuleOS identifies the OS fingerprint module.
 	ModuleOS CheckMask = 1 << 4
 	// ModuleRemote identifies the remote network scanning module.
-	// Reserved until remote scan lands and custom parser package is available.
+	// Reserved until remote scan lands.
 	ModuleRemote CheckMask = 1 << 5
 	// ModuleSoftware identifies the software inventory module.
 	ModuleSoftware CheckMask = 1 << 6
@@ -106,6 +108,13 @@ const (
 	categoryCount
 )
 
+// The bit at which each range of a CheckMask ends: the modules lie below
+// firstCheckBit, the checks from it to below firstUnassignedBit.
+const (
+	firstCheckBit      = 24
+	firstUnassignedBit = 48
+)
+
 // The canonical names of the modules that run, as --skip-modules and the
 // module rows of a report spell them. They are declared here because the
 // registry binds each to its bit, and the commands that run a module and the
@@ -119,12 +128,25 @@ const (
 	NameSoftware  = "software"
 )
 
+// The canonical names of the audit checks, as --skip-checks and the check
+// rows of a report spell them and as a finding key begins. They are declared
+// here for the reason the module names are: the audit names the checks it
+// runs by these, and the finding registry refuses a definition whose key
+// begins with none of them.
+const (
+	NameFirewall    = "firewall"
+	NamePermissions = "permissions"
+	NameSSH         = "ssh"
+	NameUsers       = "users"
+)
+
 var (
 	// registry is the canonical ordered list of all check and module
 	// entries. Iteration order determines the
 	// left-to-right code segment produced by Codes -- entries must remain ordered
-	// alphabetically by code within each category. New entries append within their
-	// category's reserved bit range. Existing entries must never be reordered or
+	// alphabetically by code within each category. A new entry takes the next
+	// free bit of its category's range and goes where its code sorts, which
+	// indexRegistry requires. Existing entries must never be reordered or
 	// renumbered; doing so silently changes generated filenames for existing
 	// reports. Code characters are permanently bound to their bit within a
 	// category -- a code assigned to one entry can never be reassigned to another,
@@ -147,10 +169,10 @@ var (
 		// Audit checks -- alphabetical by code within category.
 		// flag is the CLI flag name the analyst passes (e.g. --fwall, --fperms).
 		// name is the canonical registry identifier used in --skip-checks resolution.
-		{bit: CheckFirewall, code: 'f', name: "firewall", flag: "fwall", category: CategoryCheck},
-		{bit: CheckPerms, code: 'p', name: "permissions", flag: "fperms", category: CategoryCheck},
-		{bit: CheckSSH, code: 's', name: "ssh", flag: "ssh", category: CategoryCheck},
-		{bit: CheckUsers, code: 'u', name: "users", flag: "users", category: CategoryCheck},
+		{bit: CheckFirewall, code: 'f', name: NameFirewall, flag: "fwall", category: CategoryCheck},
+		{bit: CheckPerms, code: 'p', name: NamePermissions, flag: "fperms", category: CategoryCheck},
+		{bit: CheckSSH, code: 's', name: NameSSH, flag: "ssh", category: CategoryCheck},
+		{bit: CheckUsers, code: 'u', name: NameUsers, flag: "users", category: CategoryCheck},
 	}
 
 	// checksByName is a derived lookup map built from the registry.
@@ -158,7 +180,7 @@ var (
 	// registry entry for O(1) resolution by either form. Entries where name and
 	// flag are identical occupy one slot. Callers must use MaskFromNames rather
 	// than referencing this map directly.
-	checksByName = buildChecksByName()
+	checksByName = mustIndexRegistry(registry)
 )
 
 // SkipHint returns the flag invocation that excludes names from a future run,
@@ -215,6 +237,18 @@ func EnabledChecks(mask CheckMask) []string {
 		}
 	}
 	return checks
+}
+
+// IsCheck reports whether name is the canonical name of an audit check. A
+// flag name that differs from its check's name is not one: a finding key is
+// written with the canonical name alone.
+func IsCheck(name string) bool {
+	for _, e := range registry {
+		if e.category == CategoryCheck && e.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // MaskFromNames resolves a slice of entry names into a single CheckMask by
@@ -284,66 +318,66 @@ func (c CheckCategory) skipFlag() string {
 	}
 }
 
-// validateRegistry panics during package initialization if any registry entry
-// within a category has a duplicate code or duplicate name, if any entry's
-// code sorts out of ascending order relative to the prior entry in the same
-// category, or if any bit is duplicated across the entire registry. This
-// surfaces misconfiguration immediately on startup rather than producing
-// silently wrong output. Ordering validation only constrains the registry
-// slice's declared order; it has no bearing on bit values, which are assigned
-// by availability and are never reordered once permanently bound to a code.
-func validateRegistry() {
-	codes := make(map[CheckCategory]map[byte]bool)
-	names := make(map[CheckCategory]map[string]bool)
-	bits := make(map[CheckMask]bool)
-	lastCode := make(map[CheckCategory]byte)
-	seenCategory := make(map[CheckCategory]bool)
-
-	for _, e := range registry {
-		if bits[e.bit] {
-			panic(fmt.Sprintf("scan: registry duplicates bit 0x%x (name: %s)", e.bit, e.name))
-		}
-		bits[e.bit] = true
-
-		if codes[e.category] == nil {
-			codes[e.category] = make(map[byte]bool)
-		}
-		if codes[e.category][e.code] {
-			panic(fmt.Sprintf("scan: registry duplicate code '%c' in category %d (name: %s)", e.code, e.category, e.name))
-		}
-		codes[e.category][e.code] = true
-
-		if seenCategory[e.category] && e.code < lastCode[e.category] {
-			panic(fmt.Sprintf(
-				"scan: registry entry '%c' (name: %s) is out of alphabetical order in category %d; "+
-					"expected code >= '%c'. Insert new entries in alphabetical position by code -- "+
-					"do not renumber bits to match",
-				e.code, e.name, e.category, lastCode[e.category]))
-		}
-		lastCode[e.category] = e.code
-		seenCategory[e.category] = true
-
-		if names[e.category] == nil {
-			names[e.category] = make(map[string]bool)
-		}
-		if names[e.category][e.name] {
-			panic(fmt.Sprintf("scan: registry duplicate name %q in category %d", e.name, e.category))
-		}
-		names[e.category][e.name] = true
+// bits returns the range of a CheckMask the category's entries lie in, or
+// none for a value that is no category.
+func (c CheckCategory) bits() CheckMask {
+	switch c {
+	case CategoryModule:
+		return 1<<firstCheckBit - 1
+	case CategoryCheck:
+		return 1<<firstUnassignedBit - 1<<firstCheckBit
+	default:
+		return 0
 	}
 }
 
-// buildChecksByName validates the registry and returns the name and flag
-// lookup map. It panics on a malformed registry, halting the program at
-// startup rather than resolving names against a registry known to be wrong.
-func buildChecksByName() map[string]registryEntry {
-	validateRegistry()
-
+// indexRegistry returns the lookup of entries by name and by flag name, or
+// an error naming the first entry the lookup or a filename could not hold:
+// a bit that is not one bit of its category's range or is another entry's, a
+// code that does not sort after the one above it in its category, and a name
+// or flag name that is empty, that MaskFromNames would not read as written,
+// or that names another entry. Codes ascend so that Codes gives one string
+// for a mask; the order is the slice's and says nothing of the bits, which
+// are never moved to match.
+func indexRegistry(entries []registryEntry) (map[string]registryEntry, error) {
 	const maxKeysPerEntry = 2
-	byName := make(map[string]registryEntry, len(registry)*maxKeysPerEntry)
-	for _, e := range registry {
-		byName[e.name] = e
-		byName[e.flag] = e
+	byName := make(map[string]registryEntry, len(entries)*maxKeysPerEntry)
+	lastCode := make(map[CheckCategory]byte)
+	var used CheckMask
+
+	for _, e := range entries {
+		switch {
+		case bits.OnesCount64(uint64(e.bit)) != 1 || e.bit&e.category.bits() == 0:
+			return nil, fmt.Errorf("entry %q: bit %#x is not one bit of the %s range", e.name, uint64(e.bit), e.category)
+		case used&e.bit != 0:
+			return nil, fmt.Errorf("entry %q: bit %#x is another entry's", e.name, uint64(e.bit))
+		case e.code <= lastCode[e.category]:
+			return nil, fmt.Errorf("entry %q: code %q does not sort after %q, the code of the %s above it; an entry goes where its code sorts and keeps its bit",
+				e.name, e.code, lastCode[e.category], e.category)
+		}
+		used |= e.bit
+		lastCode[e.category] = e.code
+
+		for _, key := range []string{e.name, e.flag} {
+			if key == "" || key != strings.ToLower(strings.TrimSpace(key)) {
+				return nil, fmt.Errorf("entry %q: name %q is empty or is not lowercase without spaces around it, as a name is read", e.name, key)
+			}
+			if held, ok := byName[key]; ok && held.bit != e.bit {
+				return nil, fmt.Errorf("entry %q: name %q is also entry %q's", e.name, key, held.name)
+			}
+			byName[key] = e
+		}
+	}
+	return byName, nil
+}
+
+// mustIndexRegistry is indexRegistry for the registry the package declares.
+// It panics on one that is wrong, which stops the program as it starts
+// rather than resolving names against it.
+func mustIndexRegistry(entries []registryEntry) map[string]registryEntry {
+	byName, err := indexRegistry(entries)
+	if err != nil {
+		panic("selection: registry " + err.Error())
 	}
 	return byName
 }

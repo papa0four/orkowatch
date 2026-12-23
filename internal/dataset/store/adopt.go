@@ -79,7 +79,9 @@ func (s Store) Adopt(ctx context.Context, from string, owner Owner, known []data
 // stageOwned copies the dataset d from the account's store in from into
 // staging, when the account holds a copy fetched later than the one held. A
 // dataset the account does not hold, or holds no newer, is not an error and
-// leaves nothing staged.
+// leaves nothing staged. The copy held is read as any read reads it, so one
+// that cannot be used, its directory open to others included, is not what the
+// account's copy is compared with: the import path judges it.
 func (s Store) stageOwned(from, staging string, owner Owner, d dataset.Dataset, now time.Time) error {
 	source := filepath.Join(from, d.ID())
 	mf, err := openOwned(filepath.Join(source, manifestName), owner)
@@ -98,7 +100,7 @@ func (s Store) stageOwned(from, staging string, owner Owner, d dataset.Dataset, 
 	if err := m.Validate(d, now); err != nil {
 		return err
 	}
-	if held, err := readManifest(filepath.Join(s.dir(d.ID()), manifestName)); err == nil && !m.Fetched.After(held.Fetched) {
+	if held, err := s.manifest(d, now); err == nil && !m.Fetched.After(held.Fetched) {
 		return nil
 	}
 

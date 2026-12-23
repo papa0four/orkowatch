@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -408,5 +409,78 @@ func TestDataForAnotherHostIsRefused(t *testing.T) {
 		if row := view.Datasets[0]; (row.State == dataset.StateUnusable) != refused || (refused && !strings.Contains(row.Reason, "for alpine")) {
 			t.Errorf("status on %s host: %+v", name, row)
 		}
+	}
+}
+
+// An install that cannot remove what it replaced is an install all the same,
+// since the new copy is the one read: it says what was left, records no
+// failure, and status shows the new copy.
+func TestAnInstallThatLeavesWhatItReplacedIsInstalled(t *testing.T) {
+	s, src := stores(t)
+	put(t, s, wanted, content, now.Add(-48*time.Hour), nil)
+	left := filepath.Join(s.dir("wanted"), "left")
+	if err := os.Mkdir(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inside, err := os.Create(filepath.Join(left, "held"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An open file is not removed on Windows, and nothing is removed from a
+	// directory that cannot be written elsewhere, but by root.
+	if runtime.GOOS != "windows" {
+		if os.Geteuid() == 0 {
+			t.Skip("root removes from a directory it cannot write")
+		}
+		if err := errors.Join(inside.Close(), os.Chmod(left, 0o500)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_ = inside.Close()        //nolint:errcheck // closed already where the directory holds it
+		_ = os.Chmod(left, 0o700) //nolint:errcheck // so the test's directory can be removed
+	})
+	put(t, src, wanted, strings.Replace(content, "2026-11-20", "2026-11-21", 1), now.Add(-time.Hour), nil)
+
+	got := importFrom(t, s, src)
+	if len(got) != 1 || got[0].Result != Installed || got[0].NeedsAttention() || !strings.Contains(got[0].Reason, "could not all be removed") {
+		t.Fatalf("outcomes %+v, want an install that says what it left", got)
+	}
+	if row := rowOf(t, s, known, "wanted"); row.State != dataset.StateCurrent || row.DataDate != "2026-11-21" || strings.Contains(row.Attention, "failed") {
+		t.Errorf("row %+v, want the new copy current and no failure recorded", row)
+	}
+}
+
+// A dataset whose directory holds no manifest is not held, as after a first
+// refresh that failed: status says so with what needs attention, a read says
+// it is not held, and it can still be removed.
+func TestADatasetWithNoManifestIsNotHeld(t *testing.T) {
+	s, _ := stores(t)
+	if err := s.recordFailure("wanted", failure{Operation: opRefresh, Attempts: 1, Reason: "no route", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	row := rowOf(t, s, known, "wanted")
+	if row.State != dataset.StateNotHeld || row.Reason != "" {
+		t.Errorf("row %+v, want it not held", row)
+	}
+	wantFailureOf(t, row.Attention, opRefresh)
+	if err := s.Usable(wanted, now); !errors.Is(err, ErrNotHeld) {
+		t.Errorf("usable gave %v, want ErrNotHeld", err)
+	}
+	if err := s.Remove(context.Background(), "wanted"); err != nil {
+		t.Errorf("removing it gave %v", err)
+	}
+	if _, err := os.Lstat(s.dir("wanted")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after removal its directory gave %v", err)
+	}
+}
+
+// A directory that could not be looked for is not said to be not held: the
+// removal returns why it could not be looked for.
+func TestRemoveOfWhatCannotBeLookedForSaysWhy(t *testing.T) {
+	s, _ := stores(t)
+	err := s.Remove(context.Background(), "a\x00b")
+	if err == nil || errors.Is(err, ErrNotHeld) {
+		t.Errorf("a name no directory can have gave %v, want the error of looking for it", err)
 	}
 }

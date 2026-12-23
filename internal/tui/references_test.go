@@ -47,10 +47,10 @@ func referring() Report {
 	}
 }
 
-// A report is refused when two records of a tab share a key, or a reference
-// names a tab it does not hold or a key that tab does not hold, and says
-// which; one with no reference, and one whose references all lead somewhere,
-// is not.
+// A report is refused when it holds no tab, two tabs share an identifier,
+// two records of a tab share a key, or a reference names a tab it does not
+// hold or a key that tab does not hold, and says which; one with no
+// reference, and one whose references all lead somewhere, is not.
 func TestReportCheck(t *testing.T) {
 	if err := sidebarReport(2).Check(); err != nil {
 		t.Errorf("a report with no reference is refused: %v", err)
@@ -62,6 +62,29 @@ func TestReportCheck(t *testing.T) {
 		spoil func(*Report)
 		want  []string
 	}{
+		"no tab": {
+			spoil: func(r *Report) { r.Tabs = nil },
+			want:  []string{"no tab"},
+		},
+		"a tab with neither a record nor a note": {
+			spoil: func(r *Report) { r.Tabs = append(r.Tabs, Tab{ID: "maps", Name: "Maps"}) },
+			want:  []string{"Maps", "no record and no note"},
+		},
+		"a tab with records and a note": {
+			spoil: func(r *Report) { r.Tabs[1].Note = "some were not read" },
+			want:  []string{"Books", "records and a note"},
+		},
+		// The second tab holds every key the references name, so only the
+		// identifier it shares with the first refuses the report.
+		"two tabs with one identifier": {
+			spoil: func(r *Report) {
+				r.Tabs = append(r.Tabs, Tab{ID: tabBooks, Name: "More Books", Records: []Record{
+					{Title: "Another Atlas", Key: "atlas"},
+					{Title: "Another Herbal", Key: "herbal"},
+				}})
+			},
+			want: []string{`"books"`, "two tabs"},
+		},
 		"two records with one key": {
 			spoil: func(r *Report) { r.Tabs[1].Records[2].Key = "atlas" },
 			want:  []string{"Books", `"atlas"`, "two records"},
@@ -539,6 +562,33 @@ func TestBackReturnsToThePlace(t *testing.T) {
 	}
 	if hints := plain(b.helpView()); strings.Contains(hints, "backspace") {
 		t.Errorf("the hints name a way back with no place kept:\n%s", hints)
+	}
+}
+
+// Going back to a record whose fields were shown whole shows them whole
+// again, so the line and the reference are the ones left; one left folded
+// comes back folded.
+func TestBackKeepsTheFold(t *testing.T) {
+	r := footerReport()
+	leads := &r.Tabs[0].Records[0]
+	leads.Fields = r.Tabs[0].Records[1].Fields
+	for _, whole := range []bool{true, false} {
+		b := pressAll(sized(newBrowser(r), footerWidth, 30), "enter")
+		if whole {
+			b = pressAll(b, foldKey)
+		}
+		p := b.activePane()
+		p.detail.SetYOffset(p.spans[40].first)
+		b.keyReferences()
+		left, offset := p.reference, p.detail.YOffset()
+		if left < 0 || offset == 0 {
+			t.Fatalf("shown whole %t: the cursor is on reference %d at line %d", whole, left, offset)
+		}
+		b = pressAll(b, "enter", "backspace")
+		if b.active != 0 || p.fold.whole != whole || p.reference != left || p.detail.YOffset() != offset {
+			t.Errorf("shown whole %t: back on tab %d, whole %t, reference %d of %d, line %d of %d",
+				whole, b.active, p.fold.whole, p.reference, left, p.detail.YOffset(), offset)
+		}
 	}
 }
 

@@ -33,6 +33,12 @@ import (
 	"github.com/papa0four/orkowatch/internal/tui"
 )
 
+// onData is the refresh of the browser over d's state, as refresh.OnHost
+// gives a host's, with nothing yet to match again.
+func onData(d *dataCmd) refresh.Browser {
+	return refresh.Browser{Planner: d.planner(), Open: d.open, NewRun: d.run}
+}
+
 // textOut is output flags resolved to the text format.
 func textOut(t *testing.T) *delivery.Flags {
 	t.Helper()
@@ -60,7 +66,7 @@ func unmatched() *ScanResult {
 
 // browsing is the refresh of result's browser over a data command that
 // fetches the test records into a store in a temporary directory.
-func browsing(t *testing.T, result *ScanResult) (*refresh.Browser, *liveRun, *refreshtest.Served) {
+func browsing(t *testing.T, result *ScanResult) (*refresh.Browser, *allRun, *refreshtest.Served) {
 	t.Helper()
 	d, s, origins := refreshing(t, false, "")
 	m, _, _ := debianMatching(t)
@@ -68,11 +74,11 @@ func browsing(t *testing.T, result *ScanResult) (*refresh.Browser, *liveRun, *re
 	origins.Sizes["records"] = int64(len(datasettest.Content))
 	d.known = held.Datasets(m.Matched)
 	d.run = func() *held.Run { return matchingtest.HeldIn(s, held.Datasets(m.Matched)...) }
-	offered, live := newLiveRefresh(d, m, matchingtest.HeldIn(s, held.Datasets(m.Matched)...), result, "owatch all", "", textOut(t))
-	if offered == nil {
+	live := liveRun(onData(d), m, result, "owatch all", "", delivery.FormatText)
+	if !live.offered() {
 		t.Fatalf("no refresh for %+v", result.Vulns)
 	}
-	return offered, live, origins
+	return live.browser(matchingtest.HeldIn(s, held.Datasets(m.Matched)...)), live, origins
 }
 
 // A run whose inventory was matched against a dataset offers the refresh;
@@ -80,13 +86,13 @@ func browsing(t *testing.T, result *ScanResult) (*refresh.Browser, *liveRun, *re
 func TestLiveRefreshOffered(t *testing.T) {
 	d, _, _ := refreshing(t, false, "")
 	m, data, _ := debianMatching(t)
-	if liveRefreshFor(d, m, data, unmatched(), "owatch all", "", textOut(t)) == nil {
+	if liveRefreshFor(onData(d), m, data, unmatched(), "owatch all", "", textOut(t)) == nil {
 		t.Error("a run matched against records offers no refresh")
 	}
 	uncovered := unmatched()
 	uncovered.Vulns = matching.NotDone("", "no dataset owatch knows covers this host")
 	for name, result := range map[string]*ScanResult{"no dataset covers it": uncovered, "no inventory matched": {}} {
-		if liveRefreshFor(d, m, data, result, "owatch all", "", textOut(t)) != nil {
+		if liveRefreshFor(onData(d), m, data, result, "owatch all", "", textOut(t)) != nil {
 			t.Errorf("%s: a refresh is offered", name)
 		}
 	}
@@ -106,7 +112,6 @@ func snapsAlone(t *testing.T, distribution string) (*ScanResult, matching.Matchi
 	host := &osfingerprint.OSInfo{OS: "linux", Platform: "arch", Snaps: &osfingerprint.SnapReleases{Listed: []softwarelist.Release{of}}}
 	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return host, nil }, Snaps: []held.SnapSource{records}, Coverage: "Debian"}
 	d.known = []dataset.Dataset{records}
-	d.host = m.Host
 	d.run = func() *held.Run { return matchingtest.HeldIn(s, records) }
 	result := &ScanResult{
 		Timestamp: dataNow,
@@ -128,10 +133,11 @@ func TestLiveRefreshOfSnapsAlone(t *testing.T) {
 	if v := result.Vulns; v.ID != "" || v.NotDone == "" || len(v.Snaps) != 1 || !strings.Contains(v.Snaps[0].NotJudged, "snap-records is not held") || len(v.Carried) != 0 {
 		t.Fatalf("before the refresh the match is %+v", v)
 	}
-	offered, live := newLiveRefresh(d, m, matchingtest.HeldIn(s, d.known...), result, "owatch software", "", textOut(t))
-	if offered == nil {
+	live := liveRun(onData(d), m, result, "owatch software", "", delivery.FormatText)
+	if !live.offered() {
 		t.Fatal("a run whose snaps' packages a dataset judges offers no refresh")
 	}
+	offered := live.browser(matchingtest.HeldIn(s, d.known...))
 	if lines, err := offered.Plan(context.Background()); err != nil || len(lines) != 1 || !strings.HasPrefix(lines[0], "snap-records: ") {
 		t.Fatalf("plan %q, %v", lines, err)
 	}
@@ -139,7 +145,7 @@ func TestLiveRefreshOfSnapsAlone(t *testing.T) {
 	if err != nil || report.Refresh == nil || !refreshtest.FetchedOnly(origins.Fetched, "snap-records") {
 		t.Fatalf("fetch: %v, refresh %v, fetched %q", err, report.Refresh != nil, origins.Fetched)
 	}
-	v := live.result.Vulns
+	v := live.all.Vulns
 	if v.NotDone == "" || len(v.Carried) != 1 || len(v.Carried[0].Packages) != 1 || v.Carried[0].Packages[0].Vulnerabilities[0].ID != "CVE-2026-0002" || v.Snaps[0].NotJudged != "" {
 		t.Errorf("matched again: %+v", v)
 	}
@@ -149,14 +155,14 @@ func TestLiveRefreshOfSnapsAlone(t *testing.T) {
 
 	fingerprinted := *result
 	fingerprinted.Vulns = matching.NotDone("", "no dataset owatch knows covers this host")
-	if liveRefreshFor(d, m, matchingtest.HeldIn(s, d.known...), &fingerprinted, "owatch osinfo", "", textOut(t)) != nil {
+	if liveRefreshFor(onData(d), m, matchingtest.HeldIn(s, d.known...), &fingerprinted, "owatch osinfo", "", textOut(t)) != nil {
 		t.Error("a run that inventoried no snap offers a refresh")
 	}
 	other, m, d, s, _ := snapsAlone(t, "debian")
 	if v := other.Vulns; len(v.Snaps) != 1 || !strings.Contains(v.Snaps[0].NotJudged, "no dataset owatch knows judges") {
 		t.Fatalf("a snap of another distribution: %+v", v.Snaps)
 	}
-	if liveRefreshFor(d, m, matchingtest.HeldIn(s, d.known...), other, "owatch software", "", textOut(t)) != nil {
+	if liveRefreshFor(onData(d), m, matchingtest.HeldIn(s, d.known...), other, "owatch software", "", textOut(t)) != nil {
 		t.Error("a run whose snaps no dataset judges offers a refresh")
 	}
 }
@@ -180,15 +186,15 @@ func TestLiveRefreshMatchesAgain(t *testing.T) {
 	if !refreshtest.FetchedOnly(origins.Fetched, "records") || len(progress) == 0 {
 		t.Errorf("fetched %q, progress %q", origins.Fetched, progress)
 	}
-	matched := live.result
+	matched := live.all
 	if matched.Vulns.NotDone != "" || len(matched.Vulns.Packages) != 1 || matched.Vulns.Packages[0].Vulnerabilities[0].ID != "CVE-2026-0001" {
 		t.Errorf("matched again: %+v", matched.Vulns)
 	}
 	if len(matched.Modules) != 2 || matched.Modules[0] != inventoryModule(selection.NameSoftware) || !strings.HasPrefix(matched.Modules[1].Reason, "matched against records") {
 		t.Errorf("the rows are %+v", matched.Modules)
 	}
-	if matched.SecurityAudit.KnownExploited == nil || !strings.HasPrefix(matched.SecurityAudit.KnownExploited.NotDone, "kev is not held") {
-		t.Errorf("the audit was not recounted: %+v", matched.SecurityAudit.KnownExploited)
+	if matched.Security.KnownExploited == nil || !strings.HasPrefix(matched.Security.KnownExploited.NotDone, "kev is not held") {
+		t.Errorf("the audit was not recounted: %+v", matched.Security.KnownExploited)
 	}
 	if result.Vulns.NotDone == "" || result.SecurityAudit.KnownExploited != nil || !strings.Contains(result.Modules[1].Reason, "not done") {
 		t.Errorf("the run's own result changed: %+v, %+v", result.Vulns, result.Modules)
@@ -207,8 +213,8 @@ func TestLiveRefreshFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "1 of 1 dataset not refreshed") || !strings.Contains(err.Error(), "404 Not Found") {
 		t.Errorf("a failed fetch gave %v", err)
 	}
-	if live.result.Vulns.NotDone == "" {
-		t.Errorf("a failed refresh matched again: %+v", live.result.Vulns)
+	if live.all.Vulns.NotDone == "" {
+		t.Errorf("a failed refresh matched again: %+v", live.all.Vulns)
 	}
 
 	origins.Fails["records"] = refreshtest.Unreachable{}
@@ -272,7 +278,6 @@ func savedFileOf(t *testing.T, version string, system *osfingerprint.SystemView,
 	m.Matched = []held.Source{matchingtest.Source{Dataset: datasettest.Dataset{Name: "records", Applies: true, From: refreshtest.At("records")}}}
 	origins.Sizes["records"] = int64(len(datasettest.Content))
 	d.known = held.Datasets(m.Matched)
-	d.host = func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }
 	d.run = func() *held.Run { return matchingtest.HeldIn(s, held.Datasets(m.Matched)...) }
 
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
@@ -314,7 +319,7 @@ func openedRefresh(t *testing.T, path string, d *dataCmd, m matching.Matching, s
 	if err != nil || !saved.isAll() {
 		t.Fatalf("read %v, all %v", err, saved.isAll())
 	}
-	return savedRefreshFor(d, m, matchingtest.HeldIn(s, held.Datasets(m.Matched)...), path, saved.all(), delivery.FormatText)
+	return savedRefreshFor(onData(d), m, matchingtest.HeldIn(s, held.Datasets(m.Matched)...), path, saved.all, delivery.FormatText)
 }
 
 // A saved report matched against this host's dataset and release is matched
@@ -390,7 +395,7 @@ func TestSavedRefreshJudgesItsOwnSystem(t *testing.T) {
 		{"no system section", nil, nil},
 	} {
 		path, d, m, s, _ := savedFileOf(t, "Debian:12", c.system, matchingtest.Installed("3.0.11-1"))
-		d.host = func() (*osfingerprint.OSInfo, error) { return now, nil }
+		m.Host = func() (*osfingerprint.OSInfo, error) { return now, nil }
 		offered := openedRefresh(t, path, d, m, s)
 		if _, err := offered.Plan(context.Background()); err != nil {
 			t.Fatalf("%s: plan: %v", c.name, err)
@@ -411,8 +416,11 @@ func TestSavedRefreshJudgesItsOwnSystem(t *testing.T) {
 }
 
 // A saved report matched against another release fetches nothing and says
-// where it can be matched again; one never matched offers no refresh, and a
-// matched report of a system alone, as owatch osinfo writes, offers one.
+// where it can be matched again; one matched against no dataset offers no
+// refresh, and a matched report of a system alone, as owatch osinfo writes,
+// offers one. A report whose dataset was not read offers one, judged by the
+// release of the system it names, and refused, saying why, where it names
+// none.
 func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 	path, d, m, s, origins := savedFile(t, "Debian:11")
 	built := false
@@ -426,15 +434,74 @@ func TestSavedRefreshOfAnotherRelease(t *testing.T) {
 		t.Errorf("another release: %v, a fetcher built %v, fetched %q", err, built, origins.Fetched)
 	}
 
-	unmatchedAll := allResult{Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("records", "records is not held")}
-	if savedRefreshFor(d, m, matchingtest.HeldIn(s), path, unmatchedAll, delivery.FormatText) != nil {
-		t.Error("a report never matched offers a refresh")
+	uncovered := allResult{Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("", "no dataset owatch knows covers this host")}
+	if savedRefreshFor(onData(d), m, matchingtest.HeldIn(s), path, uncovered, delivery.FormatText) != nil {
+		t.Error("a report matched against no dataset offers a refresh")
 	}
 	system := matchingtest.Debian.View()
 	matched := matching.NotDone("records", "")
 	matched.Version = "Debian:12"
-	if savedRefreshFor(d, m, matchingtest.HeldIn(s), path, allResult{System: &system, Vulns: matched}, delivery.FormatText) == nil {
+	if savedRefreshFor(onData(d), m, matchingtest.HeldIn(s), path, allResult{System: &system, Vulns: matched}, delivery.FormatText) == nil {
 		t.Error("a matched report of a system alone offers no refresh")
+	}
+
+	unread := allResult{Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("records", "records is not held")}
+	offered = savedRefreshFor(onData(d), m, matchingtest.HeldIn(s), path, unread, delivery.FormatText)
+	if offered == nil {
+		t.Fatal("a report matched against records not held offers no refresh")
+	}
+	if _, err := offered.Plan(context.Background()); err == nil || err.Error() != "This report's match names records, which was not read, and the report names no system to tell its release by, so it cannot be matched again: run the command that wrote it again" {
+		t.Errorf("a report of no system whose dataset was not read: %v", err)
+	}
+	unread.System = &system
+	if lines, err := savedRefreshFor(onData(d), m, matchingtest.HeldIn(s), path, unread, delivery.FormatText).Plan(context.Background()); err != nil || len(lines) != 1 {
+		t.Errorf("a report of this host's release whose dataset was not read plans %q, %v", lines, err)
+	}
+}
+
+// A saved report taken on a host of another architecture is refused, saying
+// where it can be matched again, as is one whose own packages were matched
+// against no dataset on a host whose packages are; on a host no dataset
+// covers either, that report is matched again.
+func TestSavedRefreshRefusesAnotherHost(t *testing.T) {
+	taken := matchingtest.Debian.View()
+	taken.Architecture = "arm64"
+	path, d, m, s, origins := savedFileOf(t, "Debian:12", &taken, matchingtest.Installed("3.0.11-1"))
+	here := *matchingtest.Debian
+	here.Architecture = "amd64"
+	m.Host = func() (*osfingerprint.OSInfo, error) { return &here, nil }
+	_, err := openedRefresh(t, path, d, m, s).Plan(context.Background())
+	if err == nil || err.Error() != "This report was taken on a host of arm64 and this host is of amd64, so the report can be matched again only on a host of arm64: open it there with owatch browse" || len(origins.Fetched) != 0 {
+		t.Errorf("another architecture: %v, fetched %q", err, origins.Fetched)
+	}
+
+	snapsAlone := &allRun{matching: m, all: allResult{Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Software: &softwarelist.SoftwareView{}, Vulns: matching.NotDone("", "no dataset owatch knows covers this host")}}
+	if err := snapsAlone.check(&here); err == nil || err.Error() != "This report's own packages were matched against no dataset; this host's are matched against records, so the report can be matched again only on a host no dataset covers: open it there with owatch browse" {
+		t.Errorf("a host a dataset covers: %v", err)
+	}
+	if err := snapsAlone.check(&osfingerprint.OSInfo{OS: "linux", Platform: "arch"}); err != nil {
+		t.Errorf("a host no dataset covers: %v", err)
+	}
+}
+
+// A saved report's architecture is asked for only where the report names one:
+// a report of an inventory alone names none, and rests on no file inside a
+// snap, so it is matched again on a host of any; one whose audit names its
+// host's is refused on another.
+func TestSavedRefreshAsksForTheArchitectureNamed(t *testing.T) {
+	path, d, m, s, _ := savedFile(t, "Debian:12")
+	here := *matchingtest.Debian
+	here.Architecture = "riscv64"
+	m.Host = func() (*osfingerprint.OSInfo, error) { return &here, nil }
+	if lines, err := openedRefresh(t, path, d, m, s).Plan(context.Background()); err != nil || len(lines) != 1 {
+		t.Errorf("a report that names no architecture plans %q, %v", lines, err)
+	}
+
+	taken := matchingtest.Debian.View()
+	taken.Architecture = "arm64"
+	audited := &allRun{matching: m, all: allResult{Security: &audit.View{SystemInfo: &taken}, Vulns: matching.NotDone("records", "records is not held")}}
+	if err := audited.check(&here); err == nil || !strings.Contains(err.Error(), "taken on a host of arm64 and this host is of riscv64") {
+		t.Errorf("a report whose audit names another architecture: %v", err)
 	}
 }
 
@@ -452,20 +519,20 @@ func TestRefreshStatesTheSupportOfTheReleaseAgain(t *testing.T) {
 		Support: &osfingerprint.Support{NotStated: "lifecycle is not held"}}
 
 	result := &ScanResult{OSInfo: system}
-	live := &liveRun{matching: m, result: result, title: "owatch osinfo", out: textOut(t)}
+	live := liveRun(refresh.Browser{}, m, result, "owatch osinfo", "", delivery.FormatText)
 	report, err := live.rematch(context.Background(), data, system)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := live.result.OSInfo.Support; got.Release != "Debian 12 (Bookworm)" || len(got.Phases) != 3 || !strings.Contains(report.Text, "Release: Debian 12 (Bookworm)") {
+	if got := live.all.System.Support; got.Release != "Debian 12 (Bookworm)" || len(got.Phases) != 3 || !strings.Contains(report.Text, "Release: Debian 12 (Bookworm)") {
 		t.Errorf("a live run matched again states %+v:\n%s", got, report.Text)
 	}
-	if result.OSInfo.Support.NotStated == "" || live.result == result {
+	if result.OSInfo.Support.NotStated == "" {
 		t.Errorf("the run's own result was changed: %+v", result.OSInfo.Support)
 	}
 
 	view := system.View()
-	saved := &savedRun{matching: m, all: allResult{System: &view}, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return dataNow }}
+	saved := savedRun(refresh.Browser{Planner: refresh.Planner{Now: func() time.Time { return dataNow }}}, m, "owatch-saved.json", allResult{System: &view}, delivery.FormatText)
 	report, err = saved.rematch(context.Background(), data, system)
 	if err != nil {
 		t.Fatal(err)
@@ -475,6 +542,39 @@ func TestRefreshStatesTheSupportOfTheReleaseAgain(t *testing.T) {
 	}
 	if view.Support.NotStated == "" {
 		t.Error("the report as read was changed")
+	}
+
+	skipped := &ScanResult{Modules: []moduleRun{skippedModule(selection.NameOS)}, SecurityAudit: &audit.Result{HostInfo: system}}
+	live = liveRun(refresh.Browser{}, m, skipped, "owatch all", "", delivery.FormatText)
+	own := system.View()
+	saved = savedRun(refresh.Browser{Planner: refresh.Planner{Now: func() time.Time { return dataNow }}}, m, "owatch-saved.json",
+		allResult{Modules: []moduleRun{skippedModule(selection.NameOS)}, Security: &audit.View{SystemInfo: &own}}, delivery.FormatText)
+	for name, run := range map[string]*allRun{"a live run": live, "a saved report": saved} {
+		if _, err := run.rematch(context.Background(), data, system); err != nil {
+			t.Fatal(err)
+		}
+		if got := run.all.Security.SystemInfo.Support; got.Release != "Debian 12 (Bookworm)" {
+			t.Errorf("%s of the audit's own system matched again states %+v", name, got)
+		}
+	}
+	if system.Support.NotStated == "" || own.Support.NotStated == "" {
+		t.Error("the audit's own system was changed")
+	}
+}
+
+// A saved report of an inventory of no packages, which holds no software
+// section, is matched again as an inventory, as the run that wrote it
+// matched it, and not as a report that read none.
+func TestSavedRefreshOfNoPackages(t *testing.T) {
+	m, data, s := debianMatching(t)
+	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, dataNow.Add(-time.Hour), nil)
+	saved := savedRun(refresh.Browser{Planner: refresh.Planner{Now: func() time.Time { return dataNow }}}, m, "owatch-saved.json",
+		allResult{Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Vulns: matching.NotDone("records", "records is not held")}, delivery.FormatText)
+	if _, err := saved.rematch(context.Background(), data, matchingtest.Debian); err != nil {
+		t.Fatal(err)
+	}
+	if v := saved.all.Vulns; v.NotDone != "" || v.ID != "records" {
+		t.Errorf("an inventory of no packages matched again: %+v", v)
 	}
 }
 
@@ -498,7 +598,7 @@ func TestSavedRefreshGivesTheDatasetsTheReportsSystem(t *testing.T) {
 	taken := &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12", Hostname: "taken",
 		Repositories: &osfingerprint.Repositories{NotRead: "the report's"}, Support: &osfingerprint.Support{NotStated: "as saved"}}
 	view := taken.View()
-	saved := &savedRun{matching: m, all: allResult{System: &view}, path: "owatch-saved.json", view: delivery.FormatText, now: func() time.Time { return dataNow }}
+	saved := savedRun(refresh.Browser{Planner: refresh.Planner{Now: func() time.Time { return dataNow }}}, m, "owatch-saved.json", allResult{System: &view}, delivery.FormatText)
 	if _, err := saved.rematch(context.Background(), matchingtest.HeldIn(s, held.Datasets(sources)...), this); err != nil {
 		t.Fatal(err)
 	}
@@ -527,5 +627,25 @@ func TestLiveRefreshWithNothingToFetch(t *testing.T) {
 	}
 	if len(progress) == 0 || slices.ContainsFunc(progress, func(line string) bool { return strings.Contains(line, "download") }) {
 		t.Errorf("the progress is %q, want steps and no download", progress)
+	}
+}
+
+// A report printed or written builds no refresh: only the browser, which
+// alone has r, asks for one, so a printed report does not identify the host
+// again to say whether it would be offered.
+func TestRefreshBuiltOnlyForTheBrowser(t *testing.T) {
+	built := 0
+	report := allReport{title: "owatch software", result: &ScanResult{Timestamp: dataNow}, refresh: func() tui.Refresher {
+		built++
+		return nil
+	}}
+	if err := textOut(t).Deliver(report, selection.ModuleSoftware); err != nil {
+		t.Fatal(err)
+	}
+	if built != 0 {
+		t.Errorf("a printed report built its refresh %d times", built)
+	}
+	if report.Browse(""); built != 1 {
+		t.Errorf("the browser built the refresh %d times, want once", built)
 	}
 }

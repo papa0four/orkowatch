@@ -40,19 +40,19 @@ func carriedBySnap(name string) string { return "snap " + name }
 // vulnerability of each affected package, then those that could not be
 // judged, in the order every view lists vulnerabilities. When the catalog of
 // known-exploited vulnerabilities was read, those it lists come first, under
-// their own heading and in the critical color, listed whichever status is
-// chosen, and the tab filters by it; the rest follow under theirs, then those
+// their own heading and in the known-exploited color, listed whichever status
+// is chosen, and the tab filters by it; the rest follow under theirs, then those
 // not judged. When a publisher of a vulnerability's records states it is
 // exploited, the tab filters by that as well, and when snaps' packages were
 // matched, by what carries the package: the host or each snap. It opens on
-// those with a fix available, or on all when none has one, and filters by
-// the severity the match gives each. With no match made it says why, in a
-// first record when the snaps' packages were matched and the host's own
-// were not.
+// those with a fix available, or on all when none of the host's own has one,
+// and filters by the severity the match gives each. With no match made it says
+// why, in a first record when the snaps' packages were matched and the host's
+// own were not. A match that found nothing says so in place of the list.
 func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	tab := tui.Tab{ID: tui.TabVulnerabilities, Name: "Vulnerabilities", Noun: "vulnerabilities"}
-	if v.NotDone != "" && len(v.Carried) == 0 {
-		tab.Note = safeLines("Matching was not done: " + v.NotDone)
+	if !v.Made() {
+		tab.Note = "Matching was not done: " + v.NotDone
 		return tab
 	}
 	// The matches made, the host's own under no release.
@@ -91,6 +91,9 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 		}
 	}
 
+	if len(tab.Records) == 0 {
+		tab.Note = "none matched; this does not say the host has none"
+	}
 	if place.banded {
 		tab.Alert = knownExploited
 	}
@@ -141,7 +144,7 @@ func hostNotMatched(v vulnmatch.View, place placing) tui.Record {
 	return tui.Record{
 		Title:    carriedByHost,
 		Subtitle: tui.Plain(statusNotMatched),
-		Fields:   []tui.SummaryLine{{Label: "not matched", Value: safeLines("Matching was not done: " + v.NotDone)}},
+		Fields:   []tui.SummaryLine{{Label: "not matched", Value: "Matching was not done: " + v.NotDone}},
 		Filters:  filters,
 	}
 }
@@ -149,13 +152,13 @@ func hostNotMatched(v vulnmatch.View, place placing) tui.Record {
 // notMatchedRecord is a vulnerability of a package that could not be judged
 // as the tab shows it, with why and data's description of the match.
 func notMatchedRecord(n vulnmatch.NotMatched, data matchData) tui.Record {
-	fields := append([]tui.SummaryLine{{Label: unitLabel(data.view, n.System), Value: safeLines(n.Package)}}, data.carriedFields(n.CarriedBy)...)
+	fields := append([]tui.SummaryLine{{Label: unitLabel(data.view, n.System), Value: n.Package}}, data.carriedFields(n.CarriedBy)...)
 	fields = append(fields,
-		tui.SummaryLine{Label: "installed", Value: safeLines(n.Installed)},
-		tui.SummaryLine{Label: "not matched", Value: safeLines(n.Reason)},
+		tui.SummaryLine{Label: "installed", Value: n.Installed},
+		tui.SummaryLine{Label: "not matched", Value: n.Reason},
 		tui.SummaryLine{Label: "matched against", Value: data.against})
 	band, filters := data.placed(statusNotMatched, vulnmatch.LevelNone, false, false, data.carriers(n.CarriedBy))
-	return tui.Record{Title: safeLines(n.ID + "  " + n.Package), Subtitle: tui.Plain(statusNotMatched), Fields: fields, Band: band, Filters: filters}
+	return tui.Record{Title: n.ID + "  " + n.Package, Subtitle: tui.Plain(statusNotMatched), Fields: fields, Band: band, Filters: filters}
 }
 
 // statusOptions are the statuses the tab filters by: those every match has,
@@ -193,7 +196,7 @@ func useText(use *dataset.Use) string {
 	if use == nil {
 		return ""
 	}
-	return safeLines(strings.Join(use.Lines(), "\n"))
+	return strings.Join(use.Lines(), "\n")
 }
 
 // usesText names each of uses, the further datasets a match read records
@@ -204,7 +207,7 @@ func usesText(uses []dataset.Use) string {
 	for i := range uses {
 		lines = append(lines, uses[i].Lines()...)
 	}
-	return safeLines(strings.Join(lines, "\n"))
+	return strings.Join(lines, "\n")
 }
 
 // advisoryLines is each record that names found on a line of its own, with
@@ -232,7 +235,7 @@ func advisoryLines(found vulnmatch.Vulnerability) string {
 		}
 		lines = append(lines, strings.Join(parts, "  "))
 	}
-	return safeLines(strings.Join(lines, "\n"))
+	return strings.Join(lines, "\n")
 }
 
 // descriptionText is what found's records state of it, as its record shows
@@ -253,13 +256,13 @@ func descriptionText(found vulnmatch.Vulnerability) string {
 		}
 		stated = append(stated, strings.Join(lines, "\n"))
 	}
-	return safeLines(strings.Join(stated, "\n\n"))
+	return strings.Join(stated, "\n\n")
 }
 
 // matchedAgainst names the dataset a match was made against, its release, its
 // date, and its state, on one line.
 func matchedAgainst(v vulnmatch.View) string {
-	return safeLines(v.About())
+	return v.About()
 }
 
 // matchData is what every record of one match shows of it as a whole: the
@@ -291,7 +294,7 @@ func (data matchData) carriedFields(by []vulnmatch.Carrier) []tui.SummaryLine {
 	for i, c := range by {
 		named[i] = c.String()
 	}
-	return []tui.SummaryLine{{Label: carriedByFilter, Value: safeLines(strings.Join(named, "\n"))}, {Label: "packages of", Value: safeLines(data.release)}}
+	return []tui.SummaryLine{{Label: carriedByFilter, Value: strings.Join(named, "\n")}, {Label: "packages of", Value: data.release}}
 }
 
 // carriers are the options of the filter by what carries a package that one
@@ -357,21 +360,22 @@ func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 // exploitation, severity, the EPSS score, then the status, with the known
 // exploitation and the severity in their tones, and ends by saying so when
 // the vulnerability is of a kernel installed and not running, so the list
-// shows which of its rows are not of what the host runs. Its detail ends
-// with the audit conditions it bears on.
+// shows which of its rows are not of what the host runs, and when it is of a
+// package inside a snap. Its detail ends with the audit conditions it bears
+// on.
 func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability, data matchData) tui.Record {
 	var parts []tui.Span
 	if found.KnownExploited != nil {
 		parts = append(parts, tui.Span{Text: "exploited", Tone: tone.KnownExploited})
 	}
 	if word := found.Severity.Word(); word != "" {
-		parts = append(parts, tui.Span{Text: safeLines(word), Tone: tone.ForSeverity(found.Severity.Level)})
+		parts = append(parts, tui.Span{Text: word, Tone: tone.ForSeverity(found.Severity.Level)})
 	}
 	if word := data.view.PredictionWord(found); word != "" {
 		parts = append(parts, tui.Span{Text: word})
 	}
 	if found.Fixed != "" {
-		parts = append(parts, tui.Span{Text: safeLines("fix " + found.Fixed + fixSpans[found.Status])})
+		parts = append(parts, tui.Span{Text: "fix " + found.Fixed + fixSpans[found.Status]})
 	} else {
 		parts = append(parts, tui.Span{Text: found.Status})
 	}
@@ -390,14 +394,14 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		}
 		subtitle = append(subtitle, part)
 	}
-	fields := append([]tui.SummaryLine{{Label: unitLabel(data.view, pkg.System), Value: safeLines(pkg.Package)}}, data.carriedFields(pkg.CarriedBy)...)
+	fields := append([]tui.SummaryLine{{Label: unitLabel(data.view, pkg.System), Value: pkg.Package}}, data.carriedFields(pkg.CarriedBy)...)
 	if state != "" {
 		fields = append(fields, tui.SummaryLine{Label: "kernel", Value: state})
 	}
 	if len(pkg.Binaries) > 0 {
-		fields = append(fields, tui.SummaryLine{Label: "installed packages built from it", Value: safeLines(strings.Join(pkg.Binaries, ", "))})
+		fields = append(fields, tui.SummaryLine{Label: "installed packages built from it", Value: strings.Join(pkg.Binaries, ", ")})
 	}
-	fields = append(append(fields, tui.SummaryLine{Label: "installed", Value: safeLines(pkg.Installed)}), matchedAsFields(pkg)...)
+	fields = append(append(fields, tui.SummaryLine{Label: "installed", Value: pkg.Installed}), matchedAsFields(pkg)...)
 	fields = append(fields, tui.SummaryLine{Label: "status", Value: found.Status})
 	fields = append(fields, fixFields(pkg, found, data.view)...)
 	fields = append(fields, severityFields(found)...)
@@ -406,7 +410,7 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		for _, s := range found.Scores {
 			scores = append(scores, s.Type+": "+s.Score)
 		}
-		fields = append(fields, tui.SummaryLine{Label: "scores, as the records give them", Value: safeLines(strings.Join(scores, "\n"))})
+		fields = append(fields, tui.SummaryLine{Label: "scores, as the records give them", Value: strings.Join(scores, "\n")})
 	}
 	fields = append(fields, exploitationFields(found)...)
 	if p := found.ExploitPrediction; p != nil {
@@ -417,7 +421,7 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 	}
 	fields = append(append(fields, detailFields(found)...), data.fields(found)...)
 	band, filters := data.placed(found.Status, found.Severity.Place(), found.KnownExploited != nil, len(found.StatedExploitedBy) > 0, data.carriers(pkg.CarriedBy))
-	return tui.Record{Title: safeLines(found.ID + "  " + pkg.Package), Subtitle: subtitle, Key: data.key(found.ID, pkg), Fields: fields, Band: band, Filters: filters,
+	return tui.Record{Title: found.ID + "  " + pkg.Package, Subtitle: subtitle, Key: data.key(found.ID, pkg), Fields: fields, Band: band, Filters: filters,
 		References: conditionReferences(found)}
 }
 
@@ -431,7 +435,7 @@ func conditionReferences(found vulnmatch.Vulnerability) []tui.ReferenceGroup {
 	}
 	group := tui.ReferenceGroup{Label: "bears on"}
 	for _, c := range found.Conditions {
-		group.References = append(group.References, tui.Reference{Text: safeLines(c.Text() + "; " + c.Tied()), Tab: tui.TabFindings, Key: safeLines(c.Key)})
+		group.References = append(group.References, tui.Reference{Text: c.Text() + "; " + c.Tied(), Tab: tui.TabFindings, Key: c.Key})
 	}
 	return []tui.ReferenceGroup{group}
 }
@@ -451,9 +455,10 @@ func carriedKey(release, id, pkg, installed string) string {
 }
 
 // vulnerabilityReferences lists a unit's vulnerabilities in the match's
-// order, those with a fix first, then by severity, each a reference to its
-// record of the tab that states its fix or status, its severity, its
-// weaknesses, and the records that name it.
+// order, those known to be exploited first, then by severity, EPSS score, and
+// status, each a reference to its record of the tab that states its fix or
+// status, its severity, its weaknesses, the records that name it, and their
+// marks.
 func vulnerabilityReferences(found vulnmatch.PackageMatches) []tui.Reference {
 	references := make([]tui.Reference, 0, len(found.Vulnerabilities))
 	for _, v := range found.Vulnerabilities {
@@ -477,7 +482,7 @@ func vulnerabilityReferences(found vulnmatch.PackageMatches) []tui.Reference {
 			}
 			line += "  marked " + strings.Join(named, ", ")
 		}
-		references = append(references, tui.Reference{Text: safeLines(line), Tab: tui.TabVulnerabilities, Key: vulnerabilityKey(v.ID, found.Package, found.Installed, found.System)})
+		references = append(references, tui.Reference{Text: line, Tab: tui.TabVulnerabilities, Key: vulnerabilityKey(v.ID, found.Package, found.Installed, found.System)})
 	}
 	return references
 }
@@ -518,10 +523,10 @@ func exploitationFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 	var fields []tui.SummaryLine
 	if e := found.KnownExploited; e != nil {
 		fields = append(fields, tui.SummaryLine{Label: "known to be exploited",
-			Value: safeLines(fmt.Sprintf("added to the catalog %s\ndue date %s\nransomware use %s", e.Added, e.Due, e.Ransomware))})
+			Value: fmt.Sprintf("added to the catalog %s\ndue date %s\nransomware use %s", e.Added, e.Due, e.Ransomware)})
 	}
 	if by := found.StatedExploitedBy; len(by) > 0 {
-		fields = append(fields, tui.SummaryLine{Label: "stated as exploited by", Value: safeLines(strings.Join(by, "\n"))})
+		fields = append(fields, tui.SummaryLine{Label: "stated as exploited by", Value: strings.Join(by, "\n")})
 	}
 	return fields
 }
@@ -540,7 +545,7 @@ func detailFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 				label += "s"
 			}
 		}
-		fields = append(fields, tui.SummaryLine{Label: label, Value: safeLines(strings.Join(l.Values, between)), Folds: l.Apart})
+		fields = append(fields, tui.SummaryLine{Label: label, Value: strings.Join(l.Values, between), Folds: l.Apart})
 	}
 	return fields
 }
@@ -561,10 +566,10 @@ func unitLabel(v vulnmatch.View, system bool) string {
 func matchedAsFields(pkg vulnmatch.PackageMatches) []tui.SummaryLine {
 	var fields []tui.SummaryLine
 	if pkg.Stated != "" {
-		fields = append(fields, tui.SummaryLine{Label: "version its entry states", Value: safeLines(pkg.Stated)})
+		fields = append(fields, tui.SummaryLine{Label: "version its entry states", Value: pkg.Stated})
 	}
 	if as := pkg.MatchedAs(); as != "" {
-		fields = append(fields, tui.SummaryLine{Label: "matched by", Value: safeLines(as)})
+		fields = append(fields, tui.SummaryLine{Label: "matched by", Value: as})
 	}
 	return fields
 }
@@ -575,13 +580,13 @@ func matchedAsFields(pkg vulnmatch.PackageMatches) []tui.SummaryLine {
 func fixFields(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerability, v vulnmatch.View) []tui.SummaryLine {
 	var fields []tui.SummaryLine
 	if found.Fixed != "" {
-		fields = append(fields, tui.SummaryLine{Label: "fixed in", Value: safeLines(found.Fixed)})
+		fields = append(fields, tui.SummaryLine{Label: "fixed in", Value: found.Fixed})
 	}
 	if products := found.FixedFor(); len(products) > 0 {
-		fields = append(fields, tui.SummaryLine{Label: "fix published for", Value: safeLines(strings.Join(products, "\n"))})
+		fields = append(fields, tui.SummaryLine{Label: "fix published for", Value: strings.Join(products, "\n")})
 	}
 	if s, ok := v.FixedByNewer(pkg, found.ID); ok {
-		fields = append(fields, tui.SummaryLine{Label: "fixed in the kernel installed", Value: safeLines(s.Name + " " + s.Newer.Installed + ", not running")})
+		fields = append(fields, tui.SummaryLine{Label: "fixed in the kernel installed", Value: s.Name + " " + s.Newer.Installed + ", not running"})
 	}
 	return fields
 }
@@ -600,9 +605,9 @@ func severityFields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 			general = s
 		}
 	}
-	fields := []tui.SummaryLine{{Label: "severity", Value: safeLines(severityText(general)), Tone: tone.ForSeverity(general.Level)}}
+	fields := []tui.SummaryLine{{Label: "severity", Value: severityText(general), Tone: tone.ForSeverity(general.Level)}}
 	for _, s := range named {
-		fields = append(fields, tui.SummaryLine{Label: "severity, " + s.Scale + " scale", Value: safeLines(severityText(s)), Tone: tone.ForSeverity(s.Level)})
+		fields = append(fields, tui.SummaryLine{Label: "severity, " + s.Scale + " scale", Value: severityText(s), Tone: tone.ForSeverity(s.Level)})
 	}
 	return fields
 }

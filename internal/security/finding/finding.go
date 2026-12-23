@@ -104,8 +104,8 @@ type (
 	// Condition is one rule a check evaluated and what it concluded. Key is
 	// the rule's stable identifier, the registry finding key. Reason states
 	// why Result is anything other than pass or fail. Finding is the
-	// registry's description of the condition, present when the rule did
-	// not hold or does not apply; Evidence names the subjects that caused
+	// registry's description of the condition, present when the rule was
+	// observed, whatever its definition makes of that; Evidence names the subjects that caused
 	// the result. RestsOn is what the rule's control rests on, stated
 	// whatever the result.
 	Condition struct {
@@ -123,7 +123,7 @@ type (
 	// RestsOn is one thing a rule's control rests on, so a vulnerability in
 	// it is known to bear on the rule. A package is named as the host's
 	// Manager names it, with the File of it the check judged; a program is
-	// the path of one no package installs; a component is a part of the
+	// the path of one no package is known to install; a component is a part of the
 	// system no package of its own provides, as the registry names it, with
 	// the registry's Title for it. A snap is a package whose File a
 	// distribution package inside it installs, which Inside names once a
@@ -283,7 +283,7 @@ type (
 	Reference struct {
 		Title string `json:"title" yaml:"title"`
 		URL   string `json:"url,omitempty" yaml:"url,omitempty"`
-		Type  string `json:"type" yaml:"type"` // e.g., "CVE", "CWE", "NIST", "MITRE", etc.
+		Type  string `json:"type" yaml:"type"` // "CWE", "NIST", "CIS", or "URL"
 	}
 )
 

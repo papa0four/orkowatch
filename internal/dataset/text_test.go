@@ -197,8 +197,8 @@ func TestUndescribed(t *testing.T) {
 	}
 	for count, want := range map[Undescribed]string{
 		0: "",
-		1: "1 record is kept without its description, which holds a character a terminal would act on",
-		2: "2 records are kept without their descriptions, each of which holds a character a terminal would act on",
+		1: "1 record is kept without text its source states of it, which holds a character a terminal would act on",
+		2: "2 records are kept without text their source states of them, each of which holds a character a terminal would act on",
 	} {
 		if got := count.Note(); got != want {
 			t.Errorf("%d counted are noted %q, want %q", count, got, want)
@@ -224,6 +224,7 @@ func TestNoMitigation(t *testing.T) {
 		"another spelling":       {none + " don't meet the criteria", "", true},
 		"no more than its words": {none, "", true},
 		"broken over lines":      {"\n  Mitigation for\tthis issue\r\nis either  not available or the currently available\noptions do not\nmeet the criteria.\n", "\n", true},
+		"twice over":             {none + " do not meet the criteria. " + none + " don't meet them. Disable Bluetooth.", " Disable Bluetooth.", true},
 		"more after it":          {none + " do not meet the criteria. Disable Bluetooth. Then restart.", " Disable Bluetooth. Then restart.", true},
 		"guidance after it":      {none + " do not meet the criteria.\n\n--- CME Mitigation Guidance ---\nBind to localhost.", "\n\n--- CME Mitigation Guidance ---\nBind to localhost.", true},
 		"after other words":      {"Apply updates. " + none + " do not meet the criteria.", "Apply updates. " + none + " do not meet the criteria.", false},

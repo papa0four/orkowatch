@@ -20,6 +20,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/security/checker"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
+	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/sockets"
 )
 
@@ -55,7 +56,6 @@ type (
 		Unselected map[string]string
 
 		FilePermsPath string
-		MinSeverity   string
 		HostInfo      *osfingerprint.OSInfo
 
 		// Sockets are the host's sockets, from which the SSH and firewall
@@ -133,8 +133,8 @@ type (
 
 	// Observer is told what the audit is doing while it does it, which is how
 	// a caller shows progress without the audit knowing anything about
-	// terminals. CheckStarted is called in canonical check order before any
-	// check runs. CheckFinished is called from the goroutine that ran the
+	// terminals. CheckStarted is called in canonical check order as each
+	// check is launched. CheckFinished is called from the goroutine that ran the
 	// check, so several may arrive at once and an implementation must be safe
 	// for concurrent use. A check excluded from the run produces neither call.
 	// CheckProgress is called by a check that can count its own work, with
@@ -185,7 +185,7 @@ func NewSecurityAuditor(opts Options) *SecurityAuditor {
 	auditor.firewallChecker = checker.NewFirewallChecker(osCtx, listeners.get)
 	auditor.userChecker = checker.NewUserChecker(osCtx)
 	auditor.permissionChecker = checker.NewPermissionChecker(osCtx, opts.FilePermsPath, func(scanned int) {
-		auditor.observer.CheckProgress(permissionsCheck, scanned)
+		auditor.observer.CheckProgress(selection.NamePermissions, scanned)
 	})
 
 	return auditor
@@ -215,10 +215,6 @@ func (noObserver) CheckStarted(string) {}
 func (noObserver) CheckProgress(string, int) {}
 
 func (noObserver) CheckFinished(string, finding.AuditResult) {}
-
-// permissionsCheck is the canonical name of the permissions check, which is
-// the one check that reports progress of its own.
-const permissionsCheck = "permissions"
 
 // maxConcurrentChecks returns the bound on simultaneously executing checks.
 // The bound scales with the host rather than the check set, so adding checks
@@ -312,8 +308,8 @@ func (sa *SecurityAuditor) RunAudit(ctx context.Context) (*Result, error) {
 
 // MarkExploited gives the result the counts of known-exploited
 // vulnerabilities by weakness class and the data they were read from, or why
-// none was. A result marked again, as when the catalog is refreshed after the
-// audit ran, takes the later counts, with no check run again.
+// none was. A report matched again after the catalog is refreshed is
+// recounted from its view, by View.Recounted.
 func (r *Result) MarkExploited(counts ClassCounts, use dataset.Use) {
 	r.KnownExploited, r.classCounts = &use, counts
 }
@@ -323,25 +319,25 @@ func (r *Result) MarkExploited(counts ClassCounts, use dataset.Use) {
 func (sa *SecurityAuditor) checkRunners() []checkRunner {
 	return []checkRunner{
 		{
-			name:        "firewall",
+			name:        selection.NameFirewall,
 			display:     sa.firewallChecker.Name(),
 			description: sa.firewallChecker.Description(),
 			run:         sa.firewallChecker.Check,
 		},
 		{
-			name:        permissionsCheck,
+			name:        selection.NamePermissions,
 			display:     sa.permissionChecker.Name(),
 			description: sa.permissionChecker.Description(),
 			run:         sa.permissionChecker.Check,
 		},
 		{
-			name:        "ssh",
+			name:        selection.NameSSH,
 			display:     sa.sshChecker.Name(),
 			description: sa.sshChecker.Description(),
 			run:         sa.sshChecker.Check,
 		},
 		{
-			name:        "users",
+			name:        selection.NameUsers,
 			display:     sa.userChecker.Name(),
 			description: sa.userChecker.Description(),
 			run:         sa.userChecker.Check,

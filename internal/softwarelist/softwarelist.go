@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
+	"github.com/papa0four/orkowatch/internal/render"
 )
 
 // The package managers an entry can come from, as an entry names its own,
@@ -123,8 +124,12 @@ type SoftwareView struct {
 	Packages []SoftwareEntry `json:"packages" yaml:"packages"`
 }
 
-// View returns entries' serializable projection.
+// View returns entries' serializable projection, whose packages are a list
+// even when there are none, so a report states an empty inventory as one.
 func View(entries []SoftwareEntry) SoftwareView {
+	if entries == nil {
+		entries = []SoftwareEntry{}
+	}
 	return SoftwareView{
 		Count:    len(entries),
 		Packages: entries,
@@ -200,17 +205,21 @@ func (e SoftwareEntry) Versioned() string {
 }
 
 // WriteText writes v to w as fixed-width name and version columns, one
-// package per line, with a leading column header row. This is the single
-// software-section text renderer, called by both the standalone software
-// command and all.
+// package per line, with a leading column header row, or a line saying the
+// inventory lists none. This is the single software-section text renderer,
+// called by both the standalone software command and all.
 func WriteText(w io.Writer, v SoftwareView) error {
-	if _, err := fmt.Fprintf(w, "%-60s %s\n", "Name", "Version"); err != nil {
-		return fmt.Errorf("softwarelist: write failed: %w", err)
+	ew := render.NewErrWriter(w)
+	if len(v.Packages) == 0 {
+		ew.Printf("No packages are listed.\n")
+	} else {
+		ew.Printf("%-60s %s\n", "Name", "Version")
 	}
 	for _, e := range v.Packages {
-		if _, err := fmt.Fprintf(w, "%-60s %s\n", e.Name, e.Versioned()); err != nil {
-			return fmt.Errorf("software: write failed: %w", err)
-		}
+		ew.Printf("%-60s %s\n", e.Name, e.Versioned())
+	}
+	if err := ew.Err(); err != nil {
+		return fmt.Errorf("softwarelist: write failed: %w", err)
 	}
 	return nil
 }

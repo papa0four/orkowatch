@@ -1186,6 +1186,12 @@ func TestKeepRefusesPagesOfTitles(t *testing.T) {
 	}
 	var kept bytes.Buffer
 	err := Guide{}.Keep(dataset.Fetched{Data: bytes.NewReader(b.Bytes()), Size: int64(b.Len()), From: from, Parts: b.Parts()}, client, &kept)
+	parts := b.Parts()
+	parts[0].URL = "https://api.msrc.example/%zz"
+	unread := Guide{}.Keep(dataset.Fetched{Data: bytes.NewReader(b.Bytes()), Size: int64(b.Len()), From: from, Parts: parts}, client, &kept)
+	if unread == nil || !strings.Contains(unread.Error(), "a page of the guide was fetched from an address that cannot be read") {
+		t.Errorf("a page whose address cannot be read: kept, %v; want it refused as that", unread)
+	}
 	if err == nil || !strings.Contains(err.Error(), "a page of the guide's rows follows the pages of their titles") {
 		t.Errorf("rows after titles gave %v", err)
 	}
@@ -1207,7 +1213,7 @@ func TestRecordsRefuseDescriptions(t *testing.T) {
 	for name, tt := range map[string]struct{ head, description, says string }{
 		"no format":             {strings.Replace(head, `"format":3,`, "", 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 0, where this version of owatch reads 3"},
 		"a later format":        {strings.Replace(head, `"format":3`, `"format":4`, 1), `{"text":"A title","address":"` + page + `"}`, "kept guide data of format 4"},
-		"undescribed below 0":   {strings.Replace(head, `"left_builds":0`, `"left_builds":0,"undescribed":-1`, 1), `{"text":"A title","address":"` + page + `"}`, "counts no vulnerability"},
+		"undescribed below 0":   {strings.Replace(head, `"left_builds":0`, `"left_builds":0,"undescribed":-1`, 1), `{"text":"A title","address":"` + page + `"}`, "states a count that cannot be"},
 		"another's page":        {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1302"}`, "which is not its page"},
 		"an advisory's page":    {head, `{"text":"A title","address":"https://msrc.microsoft.com/update-guide/advisory/CVE-2026-1301"}`, "which is not its page"},
 		"NVD's page":            {head, `{"text":"A title","address":"https://nvd.nist.gov/vuln/detail/CVE-2026-1301"}`, "which is not its page"},
@@ -1256,6 +1262,17 @@ func TestGuideVectorIsOfItsVersion(t *testing.T) {
 			return nil
 		}); err != nil || given == 0 {
 			t.Errorf("%s: %d WSL records, %v", stated, given, err)
+		}
+	}
+}
+
+// A kept vulnerability with more than one fault is refused for the same one
+// on every run: its severity, then its impact, then its vector.
+func TestAKeptVulnerabilityOfTwoFaultsIsRefusedForTheFirst(t *testing.T) {
+	for range 100 {
+		k := kept{ID: "CVE-2026-0001", Published: "2026-11-27T00:00:00Z", Modified: "2026-11-27T00:00:00Z", Severity: "a\tb", Impact: "c\td", Vector: "e\tf"}
+		if _, _, err := k.valid(); err == nil || !strings.Contains(err.Error(), "its severity") {
+			t.Fatalf("gave %v, want it refused for its severity", err)
 		}
 	}
 }

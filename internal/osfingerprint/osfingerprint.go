@@ -24,8 +24,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/host"
-
 	"github.com/papa0four/orkowatch/internal/pkgversion"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -62,6 +60,12 @@ var snapRelease = regexp.MustCompile(`^([a-z0-9._-]+):([a-z0-9._-]+)$`)
 // InstallationType is the key of AdditionalInfo a Windows host states its
 // installation type under: Client, Server, or Server Core.
 const InstallationType = "InstallationType"
+
+// The installation types a Windows host is taken for where it states none.
+const (
+	InstallationClient = "Client"
+	InstallationServer = "Server"
+)
 
 // BuildVersion is the key of AdditionalInfo a macOS host states its build
 // under, as sw_vers names and gives it.
@@ -443,6 +447,20 @@ func (o *OSInfo) RunningKernel() string {
 	return o.KernelVersion
 }
 
+// Installation is the installation type a Windows host states. One that
+// states none is taken by its platform's name: Server where that names a
+// server, and Client otherwise. Every dataset that tells Windows Server from
+// Windows reads it here, so each tells them alike.
+func (o *OSInfo) Installation() string {
+	switch stated := o.AdditionalInfo[InstallationType]; {
+	case stated != "":
+		return stated
+	case strings.Contains(o.Platform, InstallationServer):
+		return InstallationServer
+	}
+	return InstallationClient
+}
+
 // Target returns o named as os/platform/version/architecture, and after them
 // on Windows the installation type the host states, on Linux under WSL the
 // release of its kernel, and in a container the build its kernel states,
@@ -543,8 +561,8 @@ func snapReleasesOf(part string) (snaps *SnapReleases, named bool) {
 // fields owatch reports, rather than gopsutil's whole host record, whose boot
 // time, process count, and other reads would each fail the fingerprint on a
 // host where they cannot be read. What gopsutil cannot read exactly is read by
-// platformInformation and platformDetails, which each build of owatch defines
-// for the systems it runs on.
+// platformInformation, kernelVersion, and platformDetails, which each build
+// of owatch defines for the systems it runs on.
 func GetOSFingerprint() (*OSInfo, error) {
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -554,7 +572,7 @@ func GetOSFingerprint() (*OSInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: platform: %w", err)
 	}
-	kernel, err := host.KernelVersion()
+	kernel, err := kernelVersion()
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: kernel version: %w", err)
 	}
@@ -590,14 +608,6 @@ func productEnd(file io.Reader) string {
 		return ""
 	}
 	return end
-}
-
-// WriteText writes o's fields to w as WriteViewText renders its projection.
-func WriteText(w io.Writer, o *OSInfo) error {
-	if o == nil {
-		return fmt.Errorf("osfingerprint: cannot render nil OSInfo")
-	}
-	return WriteViewText(w, o.View())
 }
 
 // WriteViewText writes v's fields to w as labeled lines in fixed order. The
@@ -648,10 +658,12 @@ func WriteViewText(w io.Writer, v SystemView) error {
 	lines = append(lines, v.ESU.Lines("Extended Security Updates")...)
 	lines = append(lines, v.Support.Lines("Release", "Release support", "Vendor's lifecycle page")...)
 
+	ew := render.NewErrWriter(w)
 	for _, l := range lines {
-		if err := writeLine(w, l.Label, l.Value); err != nil {
-			return err
-		}
+		ew.Printf("%s: %s\n", l.Label, l.Value)
+	}
+	if err := ew.Err(); err != nil {
+		return fmt.Errorf("osfingerprint: write failed: %w", err)
 	}
 	return nil
 }
@@ -1153,17 +1165,4 @@ func (v SystemView) KernelAwaitingRestart() string {
 		return ""
 	}
 	return newer.Name + " " + newer.Version + " (" + newer.Kernel + ")"
-}
-
-// writeLine writes a single "label: value\n" line to w, wrapping any write
-// error with package context. It is the one path through which WriteText emits
-// labeled lines, so field omission is expressed by the caller skipping the
-// call rather than by branching inside a format string. The value is read
-// from the host, a command's complaint among them, so it is written as
-// render.HostText gives it and cannot act on the terminal.
-func writeLine(w io.Writer, label, value string) error {
-	if _, err := fmt.Fprintf(w, "%s: %s\n", label, render.HostText(value)); err != nil {
-		return fmt.Errorf("osfingerprint: write failed: %w", err)
-	}
-	return nil
 }

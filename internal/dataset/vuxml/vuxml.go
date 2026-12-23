@@ -226,13 +226,11 @@ func (d Document) Records(data io.Reader, host *osfingerprint.OSInfo, each func(
 	return read(bzip2.NewReader(data), maxExpanded, each)
 }
 
-// reader is one read of an expanded document: its decoder, what it has read,
-// the most it may read, what each entry is given to, what the entries so far
-// say of the data, and left how many of them are given without a description.
+// reader is one read of an expanded document: its decoder, what each entry
+// is given to, what the entries so far say of the data, and left how many of
+// them are given without a description.
 type reader struct {
 	dec     *xml.Decoder
-	counted *dataset.Counted
-	limit   int64
 	each    func(vulnrecord.Record) error
 	newest  time.Time
 	given   int
@@ -244,12 +242,12 @@ type reader struct {
 // An error each returns is returned as it is.
 func read(expanded io.Reader, limit int64, each func(vulnrecord.Record) error) (dataset.Facts, error) {
 	counted := dataset.Limited(expanded, limit)
-	r := &reader{dec: xml.NewDecoder(counted), counted: counted, limit: limit, each: each}
+	r := &reader{dec: xml.NewDecoder(counted), each: each}
 	facts, err := r.entries()
 	switch {
 	case r.stopped != nil:
 		return dataset.Facts{}, r.stopped
-	case err != nil && counted.Past():
+	case counted.Past():
 		return dataset.Facts{}, fmt.Errorf("the document expands past %d bytes", limit)
 	}
 	return facts, err
@@ -281,8 +279,8 @@ func (r *reader) entries() (dataset.Facts, error) {
 	}
 }
 
-// entry reads the entry that start opens and gives it, unless it was
-// cancelled.
+// entry reads the entry that start opens and gives it, unless it affects
+// nothing.
 func (r *reader) entry(start xml.StartElement) error {
 	if start.Name.Space != namespace || start.Name.Local != "vuln" {
 		return fmt.Errorf("%s is not an entry of VuXML", dataset.Printable(start.Name.Local))
@@ -323,9 +321,10 @@ func (r *reader) finish() (dataset.Facts, error) {
 }
 
 // record is the entry as matching reads it, and the newest date it gives,
-// or nil for a cancelled entry, which affects nothing. A name in its
-// references that is not a CVE, such as the CAN- names of 2005, is left out;
-// an entry naming no CVE is matched by its identifier. It is described by
+// or nil for an entry that affects nothing: one that was cancelled, or whose
+// every range holds no version. A name in its references that is not a CVE,
+// such as the CAN- names of 2005, is left out; an entry naming no CVE is
+// matched by its identifier. It is described by
 // its topic and, a line apart, the text of what it states of itself, as its
 // project or advisory reports it. Where the two cannot be kept together it
 // is described by its topic alone, and an entry any of whose text cannot be
@@ -344,7 +343,11 @@ func (e entry) record(left *dataset.Undescribed) (*vulnrecord.Record, time.Time,
 	if len(e.Packages) == 0 {
 		return nil, time.Time{}, errors.New("it names no package")
 	}
-	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html"}
+	affected, err := e.affected()
+	if err != nil || len(affected) == 0 {
+		return nil, time.Time{}, err
+	}
+	r := vulnrecord.Record{ID: e.VID, Advisory: entryPage + e.VID + ".html", Affected: affected}
 	var lost dataset.Undescribed
 	if r.Description.Text, r.Description.Cut = lost.Keep(e.Topic + "\n\n" + dataset.ProseOf(e.Stated.Markup)); r.Description.Text == "" {
 		r.Description.Text, r.Description.Cut = lost.Keep(e.Topic)
@@ -369,14 +372,21 @@ func (e entry) record(left *dataset.Undescribed) (*vulnrecord.Record, time.Time,
 			r.Vulnerabilities = append(r.Vulnerabilities, cve)
 		}
 	}
+	return &r, dated, nil
+}
+
+// affected is what each package element of the entry covers, in the order
+// the entry names them.
+func (e entry) affected() ([]vulnrecord.Affected, error) {
+	var out []vulnrecord.Affected
 	for _, p := range e.Packages {
 		affected, err := p.affected()
 		if err != nil {
-			return nil, time.Time{}, err
+			return nil, err
 		}
-		r.Affected = append(r.Affected, affected...)
+		out = append(out, affected...)
 	}
-	return &r, dated, nil
+	return out, nil
 }
 
 // newest is the newest of the entry's dates. It must give the date it was
@@ -399,13 +409,19 @@ func (e entry) newest() (time.Time, error) {
 	return newest, nil
 }
 
-// affected is each name the package element covers, once, with its ranges.
+// affected is each name the package element covers, once, with its ranges
+// that hold a version, or none where no range of it does.
 func (p packages) affected() ([]vulnrecord.Affected, error) {
 	if len(p.Names) == 0 {
 		return nil, errors.New("a package names no package")
 	}
 	if len(p.Ranges) == 0 {
 		return nil, fmt.Errorf("%s has no range of versions", dataset.Printable(p.Names[0]))
+	}
+	for _, name := range p.Names {
+		if err := dataset.CheckText("a package's name", name); err != nil {
+			return nil, err
+		}
 	}
 	var ranges [][]vulnrecord.Bound
 	for _, r := range p.Ranges {
@@ -424,9 +440,6 @@ func (p packages) affected() ([]vulnrecord.Affected, error) {
 	var out []vulnrecord.Affected
 	var seen []string
 	for _, name := range p.Names {
-		if err := dataset.CheckText("a package's name", name); err != nil {
-			return nil, err
-		}
 		if slices.Contains(seen, name) {
 			continue
 		}

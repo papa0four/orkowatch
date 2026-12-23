@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
+	"github.com/papa0four/orkowatch/cmd/commands/delivery/deliverytest"
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/matching/matchingtest"
@@ -94,7 +95,7 @@ func TestVulnerabilitiesInTheReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := decodeReport("saved.json", delivery.FormatJSON, delivery.FormatText, data)
+	_, report, err := openSaved("saved.json", delivery.FormatJSON, delivery.FormatText, data)
 	if err != nil || !strings.Contains(report.Text, "fixed in 3.0.15-1") {
 		t.Errorf("a saved report read back %q, %v", report.Text, err)
 	}
@@ -155,10 +156,10 @@ func TestModuleCommandMatchesAfterCollecting(t *testing.T) {
 	}
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	cmd := newModuleCmd(standaloneModule{use: "probe"}, module, "probe", func() *held.Run { return matchingtest.HeldIn(s, held.Known()...) }, func() bool { return false })
-	dir := t.TempDir()
+	dir, saving := deliverytest.ReportFile(t)
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"-o", "json", "--report-file", dir})
+	cmd.SetArgs(append([]string{"-o", "json"}, saving...))
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
@@ -236,7 +237,7 @@ func (r *reported) Finish(id string, o tui.Outcome) {
 // collects something to match, and as not applicable when neither was read.
 func TestAllShowsTheMatch(t *testing.T) {
 	_, data, _ := debianMatching(t)
-	excluded := &allCmd{skipModules: []string{selection.NameOS, selection.NameSoftware}}
+	excluded := &allCmd{skipped: selection.ModuleOS | selection.ModuleSoftware}
 	shown := &reported{}
 	excluded.match(context.Background(), data, &ScanResult{}, shown)
 	if len(shown.calls) != 0 {
@@ -245,14 +246,14 @@ func TestAllShowsTheMatch(t *testing.T) {
 	if tasks := excluded.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == matching.Name && task.Skipped }) {
 		t.Errorf("with both excluded the tasks are %+v", tasks)
 	}
-	for _, one := range []string{selection.NameOS, selection.NameSoftware} {
-		c := &allCmd{skipModules: []string{one}}
+	for _, one := range []selection.CheckMask{selection.ModuleOS, selection.ModuleSoftware} {
+		c := &allCmd{skipped: one}
 		if tasks := c.tasks(0); !slices.ContainsFunc(tasks, func(task tui.Task) bool { return task.ID == matching.Name && !task.Skipped }) {
-			t.Errorf("with %s alone excluded the tasks are %+v", one, tasks)
+			t.Errorf("with %b alone excluded the tasks are %+v", one, tasks)
 		}
 	}
 
-	c := &allCmd{skipModules: []string{selection.NameOS}}
+	c := &allCmd{skipped: selection.ModuleOS}
 	result := &ScanResult{Modules: []moduleRun{skippedModule(selection.NameOS), erroredModule(selection.NameSoftware, errors.New("no package manager"))}}
 	c.match(context.Background(), data, result, shown)
 	if want := []string{"start vulnerabilities", "finish vulnerabilities " + string(finding.ResultNotApplicable)}; !slices.Equal(shown.calls, want) || result.Vulns != nil {
@@ -262,7 +263,7 @@ func TestAllShowsTheMatch(t *testing.T) {
 	// With the software module excluded, the system the run fingerprinted is
 	// still matched.
 	shown = &reported{}
-	c = &allCmd{skipModules: []string{selection.NameSoftware}}
+	c = &allCmd{skipped: selection.ModuleSoftware}
 	result = &ScanResult{Modules: []moduleRun{inventoryModule(selection.NameOS), skippedModule(selection.NameSoftware)}, OSInfo: &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12.15"}}
 	c.match(context.Background(), data, result, shown)
 	if want := []string{"start vulnerabilities", "finish vulnerabilities " + string(finding.ResultInformational)}; !slices.Equal(shown.calls, want) || result.Vulns == nil {
@@ -359,7 +360,7 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 			"A fix of one is stated as fixed upstream, since the snap's publisher ships it and the host's updates do not",
 			"On Windows and macOS the entries are applications, matched against the National Vulnerability Database's CVEs of applications (nvd-applications)",
 			"judged by the version its vendor releases, an upstream version match. An application tied to no product is counted as not mapped, and one that is the system's own is judged as the system.",
-			"In the results browser, r refreshes the datasets the system and the packages were matched against",
+			"In the results browser, r refreshes every dataset this version of owatch knows that applies to the host",
 		}, "it is the system's build that is matched"},
 		"owatch osinfo": {newOsinfoCmd().Long, []string{
 			"On " + render.List(matching.CoveredKernels) + " it is every kernel an installed package holds, the running one and those installed beside it",
@@ -371,13 +372,14 @@ func TestHelpSaysWhatEachCommandJudges(t *testing.T) {
 			"On a Linux host with snaps, a Snap packages of line names each release the snaps list packages of, every revision counted, or says why the snaps could not be read",
 			"The Target line ends with those releases, since they decide which records are fetched for the packages inside the snaps",
 			"Before it collects anything, the command checks the datasets it reads",
-			"In the results browser, r refreshes the datasets the system and the packages were matched against",
+			"In the results browser, r refreshes every dataset this version of owatch knows that applies to the host",
 		}, "On Windows and macOS the entries are applications"},
-		"owatch data":         {newDataCmd().Long, []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, which refreshes through it"}, "owatch software, and owatch all"},
-		"owatch data refresh": {refreshCmdLong(t), []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, which runs its steps"}, "owatch software, and owatch all"},
+		"owatch data":         {newDataCmd().Long, []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, and of a saved report of owatch osinfo, owatch software, or owatch all in owatch browse, which refresh through it"}, "owatch software, and owatch all"},
+		"owatch data refresh": {refreshCmdLong(t), []string{"r in the results browser of owatch osinfo, owatch software, owatch audit, and owatch all, and of a saved report of owatch osinfo, owatch software, or owatch all in owatch browse, which runs its steps"}, "owatch software, and owatch all"},
 		"owatch browse": {newBrowseCmd().Long, []string{
-			"On a saved report of owatch osinfo, owatch software, or owatch all that was matched against this host's own dataset and release",
+			"On a saved report of owatch osinfo, owatch software, or owatch all whose system or packages were matched against a dataset, or whose packages inside snaps were",
 			"matches again what it holds, the system it names and its saved packages",
+			"A report can be matched again only on a host of its release and, where its system or audit names one, its architecture",
 			"a report with no system section, as one of owatch software, has its packages alone matched",
 			"A saved report of owatch audit holds no inventory to match again, so r is not offered on it; a saved report of owatch all holds one",
 		}, "says its system was not judged"},
@@ -419,14 +421,14 @@ func TestReleaseIsOfTheDatasetASavedReportNames(t *testing.T) {
 	guide := &vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "msrc-windows", Version: "10.0.26300 x64 client"}}}
 	for name, saved := range map[string]allResult{
 		"a report of the system alone":                              {System: &system, Vulns: guide},
-		"a report of both whose applications' dataset was not read": {System: &system, Software: &softwarelist.SoftwareView{}, Vulns: guide},
+		"a report of both whose applications' dataset was not read": {System: &system, Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Software: &softwarelist.SoftwareView{}, Vulns: guide},
 	} {
-		if err := (&savedRun{matching: m, all: saved}).check(matchingtest.Windows11); err != nil {
+		if err := (&allRun{matching: m, all: saved}).check(matchingtest.Windows11); err != nil {
 			t.Errorf("%s is refused on its own host: %v", name, err)
 		}
 	}
-	alone := allResult{Software: &softwarelist.SoftwareView{}, Vulns: guide}
-	if err := (&savedRun{matching: m, all: alone}).check(matchingtest.Windows11); err == nil || !strings.Contains(err.Error(), "matched against applications every release") {
+	alone := allResult{Modules: []moduleRun{inventoryModule(selection.NameSoftware)}, Software: &softwarelist.SoftwareView{}, Vulns: guide}
+	if err := (&allRun{matching: m, all: alone}).check(matchingtest.Windows11); err == nil || !strings.Contains(err.Error(), "matched against applications every release") {
 		t.Errorf("a report of the inventory alone that names the system's dataset: %v", err)
 	}
 }

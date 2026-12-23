@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -41,4 +42,36 @@ func TestEveryCommandRefusesAStrayArgument(t *testing.T) {
 	root := newRootCmd()
 	root.InitDefaultHelpCmd()
 	walk(root)
+}
+
+// A command's error is written so it cannot act on the terminal: a line of
+// it holding what a command complained of, an escape in it, is written
+// quoted, and its other lines as they are, one that opens with a quoted name
+// among them.
+func TestErrorsCannotActOnTheTerminal(t *testing.T) {
+	var said strings.Builder
+	reportError(&said, errors.New("software: dpkg-query: exit status 2: \x1b[2Jcleared\n\"north wall\" of the shelf: not found"))
+	if want := `"software: dpkg-query: exit status 2: \x1b[2Jcleared"` + "\n" + `"north wall" of the shelf: not found` + "\n"; said.String() != want {
+		t.Errorf("the error is written as %q, want %q", said.String(), want)
+	}
+}
+
+// full is a writer that takes nothing, as a full disk does.
+type full struct{}
+
+func (full) Write([]byte) (int, error) { return 0, errFull }
+
+var errFull = errors.New("no space left on device")
+
+// A command that prints something other than a report fails when it cannot
+// print it, so no command succeeds with its output lost.
+func TestCommandsFailWhenTheirOutputIsLost(t *testing.T) {
+	for _, args := range [][]string{{"version"}, {"--version"}, {"notices"}} {
+		root := newRootCmd()
+		root.SetOut(full{})
+		root.SetArgs(args)
+		if err := root.Execute(); !errors.Is(err, errFull) {
+			t.Errorf("owatch %s with its output lost: %v", args[0], err)
+		}
+	}
 }

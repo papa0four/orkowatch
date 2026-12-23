@@ -135,27 +135,29 @@ func listsRootGroup(output []byte) bool {
 
 // accountSourcesEnumerable reports whether every source nsswitch.conf lists
 // for accounts and groups is one getent passwd lists in full. files and
-// systemd are. sss is ignored while its daemon is not answering and is not
-// enumerable while it is, because whether a directory lists its accounts
-// depends on how it is configured. Any other source, and a configuration that cannot be read, is
+// systemd are. sss is ignored where its daemon's socket does not exist and
+// is not enumerable where it does, because whether a directory lists its
+// accounts depends on how it is configured. Any other source, and a configuration that cannot be read, is
 // treated as not enumerable.
 func accountSourcesEnumerable() bool {
 	data, err := os.ReadFile(nsswitchFile)
 	if err != nil {
 		return false
 	}
+	return databasesEnumerable(data)
+}
 
-	var configured bool
-	for _, line := range parseNsswitch(data) {
-		switch line.database {
-		case "passwd", "group", "initgroups":
-			configured = true
-			if !sourcesEnumerable(line.sources) {
-				return false
-			}
+// databasesEnumerable judges the lines of an nsswitch.conf that say where
+// accounts, groups, and group membership come from. A file with none of
+// them configures nothing that can be judged.
+func databasesEnumerable(conf []byte) bool {
+	lines := readNSSwitch(conf, []string{"passwd", "group", "initgroups"})
+	for _, line := range lines {
+		if !sourcesEnumerable(line.services) {
+			return false
 		}
 	}
-	return configured
+	return len(lines) > 0
 }
 
 // sourcesEnumerable judges the sources of one nsswitch.conf database line.

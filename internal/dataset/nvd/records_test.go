@@ -318,3 +318,17 @@ func TestStatementRanges(t *testing.T) {
 		}
 	}
 }
+
+// Records given no function reads what was kept as Check does, as every
+// source matching reads takes none.
+func TestApplicationsRecordsTakeNoFunction(t *testing.T) {
+	var kept bytes.Buffer
+	if err := (Applications{}).Keep(sound(t), windows, &kept); err != nil {
+		t.Fatal(err)
+	}
+	checked, checkErr := Applications{}.Check(bytes.NewReader(kept.Bytes()), windows)
+	facts, err := Applications{}.Records(bytes.NewReader(kept.Bytes()), windows, nil)
+	if err != nil || checkErr != nil || !reflect.DeepEqual(facts, checked) {
+		t.Errorf("read as %+v, %v; checked as %+v, %v", facts, err, checked, checkErr)
+	}
+}

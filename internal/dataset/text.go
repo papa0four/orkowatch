@@ -63,11 +63,12 @@ func Printable(text string) string {
 	return text
 }
 
-// Undescribed counts the records a dataset keeps without the prose their
-// source states of them, as it keeps a source's records. Prose decides
-// nothing of a match, so prose that cannot be kept costs a record its
-// description and never a release its records, and the dataset's note says
-// how many were kept without one.
+// Undescribed counts the records a dataset keeps without prose their source
+// states of them, as it keeps a source's records: a record's description,
+// or any other text of it, where a source counts a record once for all of
+// them. Prose decides nothing of a match, so prose that cannot be kept costs
+// a record that text and never a release its records, and the dataset's
+// note says how many were kept without some.
 type Undescribed int
 
 // Keep is a source's prose as a dataset keeps it: its lines as the source
@@ -94,9 +95,9 @@ func (u Undescribed) Note() string {
 	case 0:
 		return ""
 	case 1:
-		return "1 record is kept without its description, which holds a character a terminal would act on"
+		return "1 record is kept without text its source states of it, which holds a character a terminal would act on"
 	}
-	return fmt.Sprintf("%d records are kept without their descriptions, each of which holds a character a terminal would act on", int(u))
+	return fmt.Sprintf("%d records are kept without text their source states of them, each of which holds a character a terminal would act on", int(u))
 }
 
 // noMitigation is the sentence Red Hat opens a statement of a mitigation
@@ -105,18 +106,22 @@ func (u Undescribed) Note() string {
 var noMitigation = regexp.MustCompile(`^\s*Mitigation\s+for\s+this\s+issue\s+is\s+either\s+not\s+available\s+or\s+the\s+currently\s+available\s+options[^.]*(\.|$)`)
 
 // NoMitigation is text past the sentence Red Hat opens a statement of a
-// mitigation with where it gives none, and whether text opens with it. The
+// mitigation with where it gives none, however many times over it opens
+// with it, and whether text opens with it, so what is kept never opens with
+// the sentence a check of what was kept refuses. The
 // sentence states no mitigation and Red Hat sets it before thousands of
 // CVEs, in its own files and in the records it gives the CVE list, so every
 // dataset that keeps Red Hat's statements leaves it out by NoMitigation and
 // keeps what follows, which may be advice of Red Hat's own. On 2026-12-13
 // it opened 8,981 statements in 212 spellings, and 199 said more after it.
 func NoMitigation(text string) (rest string, opens bool) {
-	end := noMitigation.FindStringIndex(text)
-	if end == nil {
-		return text, false
+	for rest = text; ; opens = true {
+		end := noMitigation.FindStringIndex(rest)
+		if end == nil {
+			return rest, opens
+		}
+		rest = rest[end[1]:]
 	}
-	return text[end[1]:], true
 }
 
 // blocks are the elements that end a line, so the words either side of one

@@ -54,8 +54,9 @@ func TestInventoryOfThisHost(t *testing.T) {
 }
 
 // pkg installs its own program, which Owners names as the inventory reads
-// it, whether asked for by its path or by a link to it; a file no package
-// installs and a path that names no file have no owner.
+// it with the file the program is, whether asked for by its path or by a
+// link to it; a file no package installs and a path that names no file have
+// no entry.
 func TestOwnersOnThisHost(t *testing.T) {
 	const program = "/usr/local/sbin/pkg"
 	if _, err := os.Stat(program); err != nil {
@@ -75,15 +76,25 @@ func TestOwnersOnThisHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	file, err := filepath.EvalSymlinks(program)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, asked := range []string{program, link} {
-		if len(owners[asked]) != 1 {
-			t.Fatalf("%s is installed by %+v, want pkg alone", asked, owners[asked])
+		if len(owners[asked].Packages) != 1 {
+			t.Fatalf("%s is installed by %+v, want pkg alone", asked, owners[asked].Packages)
 		}
-		if e := owners[asked][0]; e.Name != "pkg" || e.Version == "" || e.Source == "" || e.Manager != ManagerPkg {
+		if e := owners[asked].Packages[0]; e.Name != "pkg" || e.Version == "" || e.Source == "" || e.Manager != ManagerPkg {
 			t.Errorf("%s is installed by %+v, want pkg with its version and origin", asked, e)
 		}
+		if owners[asked].File != file {
+			t.Errorf("%s leads to %q, want %q", asked, owners[asked].File, file)
+		}
 	}
-	if len(owners[unowned]) != 0 || len(owners[absent]) != 0 {
-		t.Errorf("a file no package installs has %+v and a path that names no file %+v, want none", owners[unowned], owners[absent])
+	if _, ok := owners[unowned]; ok {
+		t.Errorf("a file no package installs has %+v, want no entry", owners[unowned])
+	}
+	if _, ok := owners[absent]; ok {
+		t.Errorf("a path that names no file has %+v, want no entry", owners[absent])
 	}
 }

@@ -254,7 +254,7 @@ func localIDs(path string) map[uint32]lookup {
 // principal. Both are always looked up rather than short-circuiting on the
 // first failure, because an entry owned by root whose group is a container's
 // is not an entry with no owner, and saying so requires knowing which one
-// failed. The extra lookups are bounded by distinct indentifiers rather than by
+// failed. The extra lookups are bounded by distinct identifiers rather than by
 // entries because the cache memoizes per identifier. An identifier the name
 // service could not be asked of is not called unknown, since nothing says it
 // is: err says why it was not asked.
@@ -332,8 +332,8 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 // effectiveRoot resolves the scan root to a real path: the operator's when one
 // was supplied, the filesystem root otherwise. Symlinks are evaluated because
 // the traversal and the critical-path scope both compare against this value,
-// and filepath.WalkDir does not follow a symlinked root, so an unresolved one
-// would scan a single entry instead of the tree it names.
+// and the walk does not follow a symlinked root, so an unresolved one would
+// scan a single entry instead of the tree it names.
 func (p *UnixPermissionChecker) effectiveRoot() (string, error) {
 	root := p.scanRoot
 	if root == "" {
@@ -420,7 +420,7 @@ func checkCriticalPath(cp criticalPath, r *report) {
 }
 
 // scanFilesystem reads the tree under the effective root once, collecting
-// setuid, group- and world-writable, and unowned entries together. Identity
+// setuid and setgid, world-writable, and unowned entries together. Identity
 // lookups are cached per identifier rather than performed per entry, which is
 // what makes a single pass cheaper than the three it replaces. The walk
 // covers the root's filesystem and every local filesystem mounted beneath

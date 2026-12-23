@@ -440,7 +440,8 @@ func TestVulnerabilitiesTabDetailed(t *testing.T) {
 	}
 }
 
-// With nothing fixable the tab opens on all; with no match made it says why.
+// With nothing fixable the tab opens on all; with no match made, or one that
+// found nothing, it says so.
 func TestVulnerabilitiesTabOpensAndNotes(t *testing.T) {
 	v := matchedView()
 	v.Packages = v.Packages[:1]
@@ -451,6 +452,9 @@ func TestVulnerabilitiesTabOpensAndNotes(t *testing.T) {
 	tab := vulnerabilitiesTab(vulnmatch.View{Use: dataset.Use{NotDone: "osv-ubuntu is not held; fetch it with owatch data refresh"}})
 	if tab.Note != "Matching was not done: osv-ubuntu is not held; fetch it with owatch data refresh" || len(tab.Records) != 0 {
 		t.Errorf("a match not made: %+v", tab)
+	}
+	if tab := vulnerabilitiesTab(vulnmatch.View{}); tab.Note != "none matched; this does not say the host has none" || len(tab.Records) != 0 {
+		t.Errorf("a match that found nothing: %+v", tab)
 	}
 }
 
@@ -685,9 +689,9 @@ func TestRecordsNameTheAdvisoriesTheyReferTo(t *testing.T) {
 // A record of the tab shows what the vulnerability's records state of it
 // above the records that name it: one description as its text alone, with
 // that it was cut and where the whole text is read under it when it was, and
-// several set apart, each under the records that state it. A text that holds
-// a character a terminal would act on is shown quoted, and a vulnerability
-// no record describes has no such field.
+// several set apart, each under the records that state it. A text is given
+// as the records hold it, since the browser makes what it is given safe, and
+// a vulnerability no record describes has no such field.
 func TestDescriptionField(t *testing.T) {
 	v := matchedView()
 	openssl := v.Packages[1].Vulnerabilities
@@ -699,7 +703,7 @@ func TestDescriptionField(t *testing.T) {
 	want := map[string]string{
 		"CVE-2026-1  openssl": "UBUNTU-CVE-2026-1:\nA heap overflow in the handshake parser\ncut; full text at https://ubuntu.com/security/CVE-2026-1\n\n" +
 			"USN-1-1, USN-1-2:\nopenssl vulnerability",
-		"CVE-2026-2  openssl": `"A stack overflow\x1b[2J"` + "\ncut",
+		"CVE-2026-2  openssl": "A stack overflow\x1b[2J\ncut",
 		"CVE-2026-3  bash":    "",
 	}
 	seen := 0
