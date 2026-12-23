@@ -89,7 +89,7 @@ func fetchedAs(t *testing.T, name, sum string, archive []byte, held dataset.Held
 	if err := os.WriteFile(path, append([]byte(stated), archive...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(path) // #nosec G304
+	f, err := os.Open(path) // #nosec G304 -- a file the test wrote
 	if err != nil {
 		t.Fatal(err)
 	}
