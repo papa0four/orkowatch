@@ -1,5 +1,7 @@
 # Contributing to orkowatch
 
+[README](../README.md) · [Developer guides](#developer-guides) · [The pipeline](#the-pipeline) · [User guide](user_guide.md) · [Security policy](../SECURITY.md)
+
 orkowatch (binary `owatch`) audits the security of the host it runs on, on Linux,
 macOS, Windows, and the BSDs. This guide says how work on it is proposed, made, checked,
 and merged. How a part of it is built is in the [developer guides](#developer-guides).
@@ -53,8 +55,9 @@ invariants it keeps, and its tests.
 | [Releases and installation](dev_guide/releases_and_installation.md) | How a release is made, and the scripts that install one |
 
 A change to what a guide states updates the guide in the same pull request. So does a
-change to a flag, a default, or a report for the [README](../README.md), the
-[user guide](user_guide.md), and the command's own help.
+change to a flag, a default, or a report for the [reference](reference/commands.md), the
+[user guide](user_guide.md), and the command's own help, and for the
+[README](../README.md) where it shows a command or states what works on a platform.
 
 ## Priorities
 

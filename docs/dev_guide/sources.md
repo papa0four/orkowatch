@@ -1,5 +1,7 @@
 # The sources
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 A source is a package that knows one publisher's data: where it is fetched from, the
 format it is published in, what of it a host needs, and how it is read back. Fourteen
 packages under `internal/dataset` are sources, and between them they hold the datasets

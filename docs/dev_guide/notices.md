@@ -1,5 +1,7 @@
 # Notices
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 owatch is built with other projects' code, carries data others publish, and reads
 datasets it does not carry. The notices state the terms of all three. They are one file,
 `internal/notices/THIRD_PARTY_NOTICES.md`, embedded in the binary and printed by

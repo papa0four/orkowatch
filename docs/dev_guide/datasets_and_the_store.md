@@ -1,5 +1,7 @@
 # Datasets and the store
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 A dataset is a body of security data owatch holds on the host: a source's records of
 vulnerabilities, a catalog, a list of scores, the releases of a product. owatch fetches
 each from its source, keeps it in a store on the host, and reads it from there. A run

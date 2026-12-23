@@ -1,5 +1,7 @@
 # Rendering and the results browser
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 A report reaches its reader in three forms: JSON or YAML, which the encoders write;
 text, which each package that owns data writes of its own; and the results browser,
 which shows a finished report as tabs of records. This document covers what the last two

@@ -1,10 +1,23 @@
 # owatch User Guide
 
+[README](../README.md) · Reference: [Commands](reference/commands.md) · [Terminal display](reference/results_browser.md) · [Reports](reference/reports.md) · [Datasets](reference/datasets.md) · [Citations](reference/citations.md)
+
 This guide lists every owatch command and flag, walks through the tasks owatch is
-run for, and states what each audit check evaluates on each platform. The
-[README](../README.md) describes what each command reports, the results browser,
-the output formats and report filenames, the vulnerability datasets, and severity
-in full; this guide links to it rather than repeating it.
+run for, and states what each audit check evaluates on each platform. To install
+owatch, see the [README](../README.md#installation). The reference describes the rest in
+full, and this guide links to it rather than repeating it:
+
+| Reference | Covers |
+|---|---|
+| [Commands](reference/commands.md) | Every flag, what each command reports, and tab completion |
+| [Terminal display](reference/results_browser.md) | The progress display and the results browser |
+| [Reports](reference/reports.md) | Formats, contents, skips, and file names |
+| [Datasets](reference/datasets.md) | The vulnerability data, its sources, and its stores |
+| [Citations](reference/citations.md) | References, severity, ATT&CK, and third-party terms |
+
+On this page: [commands and flags](#commands-and-flags), [tasks](#tasks), [what each audit
+check evaluates](#what-each-audit-check-evaluates), and [known
+limitations](#known-limitations).
 
 ## Commands and flags
 
@@ -61,19 +74,19 @@ of the store, `--for <target>` to fetch for another host (it requires `--to`), a
 than 100 requests. `owatch data remove` takes `--yes` to delete without asking.
 Neither has a short `-y`.
 
-What each command reports is in the README:
-[osinfo, software, and listeners](../README.md#osinfo-software-and-listeners),
-[the audit's flags](../README.md#audit-flags-owatch-audit-alias-owatch-security_audit),
-[all's flags](../README.md#all-flags-owatch-all),
-[datasets not held](../README.md#datasets-not-held),
-[the progress display](../README.md#progress-display),
-[the results browser](../README.md#results-browser),
-[output formats](../README.md#output-formats),
-[vulnerability datasets](../README.md#vulnerability-datasets),
-[skips and partial runs](../README.md#skips-and-partial-runs),
-[results and evidence](../README.md#results-and-evidence),
-[report output](../README.md#report-output), and
-[shell completion](../README.md#shell-completion).
+What each command reports is in the reference:
+[osinfo, software, and listeners](reference/commands.md#osinfo-software-and-listeners),
+[the audit's flags](reference/commands.md#audit-flags-owatch-audit-alias-owatch-security_audit),
+[all's flags](reference/commands.md#all-flags-owatch-all),
+[datasets not held](reference/datasets.md#datasets-not-held),
+[the progress display](reference/results_browser.md#progress-display),
+[the results browser](reference/results_browser.md#results-browser),
+[output formats](reference/reports.md#output-formats),
+[vulnerability datasets](reference/datasets.md#vulnerability-datasets),
+[skips and partial runs](reference/reports.md#skips-and-partial-runs),
+[results and evidence](reference/reports.md#results-and-evidence),
+[report output](reference/reports.md#report-output), and
+[shell completion](reference/commands.md#shell-completion).
 
 ## Tasks
 
@@ -169,7 +182,7 @@ browse` with no terminal, and `owatch` or `owatch data` with no command.
 
 Each check judges the rules below, and each rule is reported as a condition with its
 result. The severity shown is the registry's rating; a finding's severity on a host
-can differ, as [the README](../README.md#references) describes.
+can differ, as [References](reference/citations.md#references) describes.
 
 Linux hosts are judged by the generic Linux rules, with a Debian, Red Hat, or Arch
 family's own wording of some of them where os-release names the family. FreeBSD and
@@ -259,10 +272,39 @@ NetBSD in place of macOS). Under `owatch all` the audit module reports that erro
 
 ## Known limitations
 
-The README's [Current Status](../README.md#current-status) states where owatch has
-been run, what it matches, and what it does not judge.
+The [README](../README.md#what-works-today) states what works on each platform, and
+where the released beta was run.
+
+- **Where it is run.** Every change runs the test suite on Windows 11, 64-bit
+  and 32-bit, on Ubuntu 26.04.1, and on Ubuntu 22.04 under WSL 2, and its
+  output is compared case by case with the version before it on those three
+  and on FreeBSD 15.1. Matching is checked live in the official images of the
+  distributions it covers. macOS, OpenBSD, and NetBSD builds are compiled and
+  linted for every change and have not been run on a host, so their output is
+  unproven.
+- **What is matched.** Installed packages on AlmaLinux, Alpine, CentOS Stream,
+  Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle Linux, Red Hat
+  Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu; the
+  kernels of those distributions, FreeBSD's base system, the Windows build, and
+  the macOS release; applications on Windows and macOS; and the packages inside
+  Ubuntu snaps on any Linux host. Each source is in
+  [Vulnerability Datasets](reference/datasets.md#vulnerability-datasets). Arch Linux
+  packages are inventoried and matched against no dataset.
+- **What is not judged.**
+  - The Windows users check reads the local account database, so accounts a
+    domain supplies are not judged.
+  - Windows states no hotpatch enrollment a program can read, and a hotpatch is
+    not compared by build, so a hotpatched host can be shown missing a CVE its
+    hotpatch fixed.
+  - A running kernel no installed package holds, as a container's whose host
+    kernel is not Ubuntu's, a custom kernel under WSL, and WSL 1, which runs no
+    Linux kernel, is stated as not judged, as are a FreeBSD version that names
+    no release and patch level, such as `-STABLE`, and a jail's kernel.
+  - macOS, OpenBSD, and NetBSD have no audit rules, so `owatch audit` fails there
+    and `owatch all` reports its audit module as `error`; the other commands run.
 
 ## Getting help
 
 Open a [GitHub issue](https://github.com/papa0four/orkowatch/issues) for a bug or a
-question.
+question. To report a vulnerability in owatch itself, follow the [security
+policy](../SECURITY.md).
