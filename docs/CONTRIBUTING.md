@@ -50,6 +50,7 @@ invariants it keeps, and its tests.
 | [Association](dev_guide/association.md) | Audit findings tied to vulnerabilities |
 | [Rendering and the results browser](dev_guide/rendering_and_the_results_browser.md) | Text safe to print, the live progress, and the browser |
 | [Notices](dev_guide/notices.md) | The licenses of what owatch carries and the terms of what it reads |
+| [Releases and installation](dev_guide/releases_and_installation.md) | How a release is made, and the scripts that install one |
 
 A change to what a guide states updates the guide in the same pull request. So does a
 change to a flag, a default, or a report for the [README](../README.md), the
@@ -147,6 +148,8 @@ A change passes every gate on Linux and on Windows before it merges.
 Two more are run by hand when a script changes, since `make check` does not run them:
 `make shell-lint` for the shell scripts, with `shfmt`, `shellcheck`, and `shellharden`,
 and `make ps-lint` on Windows for the PowerShell scripts, with PSScriptAnalyzer.
+[Releases and installation](dev_guide/releases_and_installation.md#tests) says how the
+install scripts are tested.
 
 A vulnerability `govulncheck` reports in the Go standard library is fixed by updating Go
 on the machine that runs it.
@@ -175,7 +178,7 @@ Secrets are always scanned for. The rest is chosen by what changed:
 | A Go file, `go.mod`, `go.sum`, the Makefile, `.goreleaser.yaml`, or anything under `cmd/` or `internal/` | Formatting, vet, lint, tests with the race detector on 64-bit Intel and ARM, `govulncheck`, `gosec`, a build for each of eight platforms, and the SBOM's scan |
 | `.golangci.yml` | Lint |
 | The Makefile | Its own checks |
-| A shell or PowerShell script | That language's formatting and lint |
+| A shell or PowerShell script | That language's formatting and lint, and the test of its install script |
 
 A change to how a release is built runs every job above and builds the release without
 publishing it, as `make build-all` does.

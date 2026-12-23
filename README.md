@@ -1614,6 +1614,9 @@ owatch's commands and flags. It does not complete flag values such as the names
 into the current session. `owatch completion <shell> --help` gives the steps that
 load it in every new session.
 
+The [install script](#installation) for Linux, FreeBSD, and macOS sets it up for bash,
+zsh, and fish. The one for Windows prints the line that sets it up for PowerShell.
+
 ### bash
 ```bash
 source <(owatch completion bash)
@@ -1650,35 +1653,94 @@ owatch completion powershell | Out-String | Invoke-Expression
 
 ## Installation
 
-No release of owatch has been published yet, so there is no prebuilt binary to
-download. The scripts in `scripts/linux` and `scripts/windows` install from a release
-and have none to install, and those in `scripts/macos` are placeholders that exit
-with an error. Until the first release, build owatch from source. Building needs Git
-and Go 1.27.5 or newer, as `go.mod` requires.
+One command installs the newest release, checks it against the SHA-256 the release
+states, and puts `owatch` on PATH, for a regular account and under `sudo` or in an
+elevated terminal. While owatch has only pre-releases, it installs the newest of those.
 
-On Linux, macOS, or WSL, `make install` also needs make, and sudo unless run as
-root. It builds `bin/owatch` and copies it to `/usr/local/bin/owatch`:
+| System | Installed at | State |
+|---|---|---|
+| Linux, 64-bit Intel or AMD, and 64-bit ARM | `/usr/local/bin/owatch` | Beta |
+| Windows 10, Windows Server 2016, and newer, 64-bit Intel or AMD | `C:\Program Files\orkowatch\owatch.exe` | Beta |
+| FreeBSD, 64-bit Intel or AMD | `/usr/local/bin/owatch` | Beta |
+| macOS, Intel and Apple silicon | `/usr/local/bin/owatch` | Experimental: not yet run on a Mac |
 
-```bash
-git clone https://github.com/papa0four/orkowatch.git
-cd orkowatch
-make install
+OpenBSD, NetBSD, and any other processor have no released binary: [build owatch from
+source](#from-source).
+
+### Linux, FreeBSD, and macOS
+
+Run it as root or as an account with `sudo`. It needs `curl`, `wget`, or FreeBSD's
+`fetch`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.sh | sh
 ```
 
-To update, run `git pull` and `make install` again. `make uninstall` removes
-`/usr/local/bin/owatch`.
+With `wget`, start it with `wget -qO-`, and with `fetch`, with `fetch -qo -`, in place of
+`curl -fsSL`. To update or uninstall:
 
-On Windows, `make install` refuses to run outside WSL. Build the binary instead, and
-put the folder that holds it on PATH:
+```sh
+curl -fsSL https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.sh | sh -s -- update
+curl -fsSL https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.sh | sh -s -- uninstall
+```
+
+The binary is root's, and no other account can write it. Where `sudo` does not search
+`/usr/local/bin`, as on AlmaLinux and openSUSE, `/usr/bin/owatch` links to it. Tab
+completion is installed for each of bash, zsh, and fish the system has.
+
+### Windows
+
+Run it in PowerShell opened with **Run as administrator**:
 
 ```powershell
-git clone https://github.com/papa0four/orkowatch.git
-cd orkowatch
-go build -o owatch.exe .\cmd\owatch
+irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1 | iex
 ```
 
-Removing owatch leaves its dataset stores in place, at the paths listed under
-[Vulnerability Datasets](#vulnerability-datasets).
+To update or uninstall:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1))) update
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1))) uninstall
+```
+
+owatch then runs in any new terminal, elevated or not. It is a terminal program: opened
+from Explorer, its window closes at once. The binary is not signed with a certificate,
+so a browser that downloads it may hold it until you say to keep it.
+
+### Reading before running
+
+Each command above runs a script from this repository. To read it first, download
+[owatch.sh](scripts/owatch.sh) or [owatch.ps1](scripts/owatch.ps1), and then run
+`sh owatch.sh` or `.\owatch.ps1`, followed by `update` or `uninstall` for those.
+
+To install with no script, download the binary and `checksums.txt` from the
+[releases](https://github.com/papa0four/orkowatch/releases). With the
+[GitHub CLI](https://cli.github.com/), this shows that a binary was built by this
+repository's release workflow:
+
+```sh
+gh attestation verify owatch_linux_amd64 -R papa0four/orkowatch
+```
+
+### What uninstalling leaves
+
+Reports you saved stay where they are, and so do the dataset stores, at the paths listed
+under [Vulnerability Datasets](#vulnerability-datasets).
+
+### From source
+
+Building needs Git and Go 1.27.5 or newer, as `go.mod` requires:
+
+```sh
+git clone https://github.com/papa0four/orkowatch.git
+cd orkowatch
+go build -o owatch ./cmd/owatch
+```
+
+On Windows, name the binary `owatch.exe`. To work on owatch, start with the
+[contributing guide](docs/CONTRIBUTING.md). `make install` and `make uninstall` are for
+that: on Linux, macOS, and WSL, they put a build of the working tree at
+`/usr/local/bin/owatch` and remove it.
 
 ---
 
