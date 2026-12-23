@@ -84,3 +84,18 @@ func TestRefusedLocationsAreResolved(t *testing.T) {
 		t.Errorf("the junction and an absent location resolved to %q, want %q alone", bases, target)
 	}
 }
+
+// A directory of Windows' own is refused before a run as Write refuses it,
+// and nothing is created in it.
+func TestValidateDirJudgesAsWriteDoes(t *testing.T) {
+	windows, err := winfolder.Windows.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateDir(windows, Options{AllowElevatedWrite: true}); !errors.Is(err, ErrRefusedLocation) {
+		t.Errorf("%s: %v, want ErrRefusedLocation", windows, err)
+	}
+	if left, err := filepath.Glob(filepath.Join(windows, checkPattern)); err != nil || len(left) != 0 {
+		t.Errorf("left %q, %v", left, err)
+	}
+}

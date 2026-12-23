@@ -120,7 +120,8 @@ starts, before a name is resolved against it.
 ### `internal/report`
 
 `Write(path, data, opts)` in `write.go` is the only way a report reaches disk. It
-runs these steps in order and stops at the first that refuses:
+runs these steps in order and stops at the first that refuses; the first three are
+`destination`, which `ValidateDir` runs before a run as well:
 
 1. The path is made absolute, and its parent directory is resolved with
    `fspath.Real`, so a directory reached through a link is judged by where it leads.
@@ -202,9 +203,14 @@ On Windows (`report_windows.go`) the locations are every location
 `winfolder.Windows`, `winfolder.ProgramFiles`, and `winfolder.ProgramFilesX86`. A
 folder Windows cannot state is an error, which refuses the write.
 
-`ValidateDir(path)` confirms a path is an existing directory, for the command to
-check `--report-file` before a run starts. Its errors name no flag; the caller
-prefixes its own.
+`ValidateDir(path, opts)` says before a run whether a report can be written into a
+directory, so a destination that would be refused does not cost the run its report.
+It confirms that the path is an existing directory, applies the guards of `Write`
+through `destination`, and creates an empty file in it (`checkPattern`), which it
+removes, since permissions alone do not tell on every platform whether a directory
+can be written. A file it cannot remove is an error that names it. `Write` judges
+the destination again, since it can change while a run goes on. Its errors name no
+flag; the caller prefixes its own.
 
 `DefaultPath(dir, hostname, codes, ext)` builds the file's path:
 `owatch-<hostname>-<codes>-<timestamp>.<ext>` inside `dir`, or
@@ -239,7 +245,7 @@ No package under `internal` imports either. Their callers are under `cmd`:
 
 | Caller | Uses |
 |---|---|
-| `cmd/commands/delivery` | `report.ValidateDir` in `Flags.Resolve`; `selection.CheckMask` in `Flags.Deliver` and `Flags.emit`; `selection.Codes`, `report.ResolveHostname`, `report.DefaultPath`, `report.Options`, and `report.Write` in `Flags.emit`, with `report.ErrElevatedWriteDenied` and `report.ErrElevatedExposedDir` |
+| `cmd/commands/delivery` | `report.ValidateDir` in `Flags.Resolve`, given what `Flags.writeOptions` permits; `selection.CheckMask` in `Flags.Deliver` and `Flags.emit`; `selection.Codes`, `report.ResolveHostname`, `report.DefaultPath`, `report.Options`, and `report.Write` in `Flags.emit`, with `report.ErrElevatedWriteDenied` and `report.ErrElevatedExposedDir` |
 | `cmd/commands` | `all.go`: `CheckMask`, both categories, the module names and bits, `MaskFromNames`, `ValidNamesFor`, `AcceptedNames`, `EnabledChecks`, and `SkipHint`. `data.go`: the name and bit of the datasets module. `osinfo.go`, `software.go`, and `listeners.go`: a module's name, which is what its command is called |
 | `cmd/commands/security` | `security.go`: `CheckMask`, `CategoryCheck`, the check bits, `MaskFromNames`, `ValidNamesFor`, `AcceptedNames`, `EnabledChecks`, `CheckFlags`, and `SkipHint`. `progress.go`: `CheckMask`, `EnabledChecks`, and `CheckPerms`. `browse.go`: the module names |
 
@@ -274,21 +280,21 @@ from its entry in `inventoryModules`, and `owatch data status`
 (`cmd/commands/data.go`) carries `ModuleDatasets`.
 
 Each command hands its report and its mask to `delivery.Flags.Deliver`.
-`Flags.Resolve` has by then checked the directory with `report.ValidateDir`, which
-it does only when `--report-file` was given. When the report goes to a file, `emit`
+`Flags.Resolve` has by then judged the directory with `report.ValidateDir`, which it
+does only when `--report-file` was given. When the report goes to a file, `emit`
 ends the payload with a newline, names the file with `report.DefaultPath` from the
 directory given to `--report-file`, `report.ResolveHostname`, `selection.Codes` of
 the mask, and the format's extension, and calls `report.Write` with
-`AllowElevatedWrite` from `--allow-elevated-write`. A write refused as exposed or
-outside the allowlist is returned with the advice to pass that flag; any other
-failure is returned as a failed write. On success `emit` prints
-`[+] Report saved to: <path>`. That line is the only thing `emit` prints for a run
-with `--report-file`. The audit command withholds its plain progress lines and its
-verbose lines from such a run (`Flags.ToFile`); on any other they go to standard
-error. `owatch all` prints neither kind of line on any run, and a module run alone
-has no progress display. The live progress display of the audit command and of
-`owatch all` draws whenever standard input and output are both a terminal, with
-`--report-file` as without.
+`AllowElevatedWrite` from `--allow-elevated-write`, as `Resolve` gave `ValidateDir`.
+Any failure is returned as a failed write, and one refused as exposed or outside the
+allowlist, there or in `Resolve`, carries the advice to pass that flag (`advised`).
+On success `emit` prints `[+] Report saved to: <path>`. That line is the only thing
+`emit` prints for a run with `--report-file`. The audit command withholds its plain
+progress lines and its verbose lines from such a run (`Flags.ToFile`); on any other
+they go to standard error. `owatch all` prints neither kind of line on any run, and
+a module run alone has no progress display. The live progress display of the audit
+command and of `owatch all` draws whenever standard input and output are both a
+terminal, with `--report-file` as without.
 
 When a run is interrupted or times out, `SkipHint` builds the part of the message
 that says which modules and checks to skip next time. For modules, `incompleteDetail`
@@ -417,25 +423,30 @@ broke, and expects `mustIndexRegistry` to panic with its prefix. Every test in t
 package also indexes the real registry, since loading the package does.
 
 `internal/report/write_test.go` runs on every platform:
-`TestWriteRefusesExistingFile`, `TestWriteRefusesMissingDirectory`, and
+`TestWriteRefusesExistingFile`, `TestWriteRefusesMissingDirectory`,
+`TestValidateDirLeavesNothing`, which expects a directory that can be written
+accepted and left as it was, `TestValidateDirRefuses`, and
 `TestFailedWriteLeavesNoFile`, which gives `openAndWrite` a file that is already
 closed and expects the failed write and no file.
 
-`internal/report/report_unix_test.go` builds a temporary home reached through a link.
-`TestRefusedLocationsAreResolved` holds that a location under a linked home, and one
-that is itself a link, resolve to where the links lead, and that a missing location
-and one under a file are left out. `TestUnresolvableLocationIsAnError` uses a
-directory that cannot be searched. `TestOperatorHomesIgnoreTheEnvironment` changes
+`internal/report/report_unix_test.go` builds a temporary home reached through a
+link. `TestRefusedLocationsAreResolved` holds that a location under a linked home,
+and one that is itself a link, resolve to where the links lead, and that a missing
+location and one under a file are left out. `TestUnresolvableLocationIsAnError` uses
+a directory that cannot be searched. `TestOperatorHomesIgnoreTheEnvironment` changes
 `HOME` and expects the same homes. `TestWriteRefusesSystemLocation` writes into
-`/etc` and into a temporary directory. `TestWriteSaysWhyADirectoryCouldNotBeResolved`
-writes into a directory that cannot be searched and expects the permission error and
-not `ErrParentMissing`. The two that need an unsearchable directory are skipped for
-the superuser, who can search every directory.
+`/etc` and into a temporary directory.
+`TestWriteSaysWhyADirectoryCouldNotBeResolved` writes into a directory that cannot
+be searched and expects the permission error and not `ErrParentMissing`.
+`TestValidateDirJudgesAsWriteDoes` expects `/etc` refused as `Write` refuses it and
+a directory that cannot be written refused as one. Those that need a
+directory without a permission are skipped for the superuser, who has every one.
 
 `internal/report/report_windows_test.go` holds `TestRefusedLocations`, which expects
 a refusal in every refused location and none in a temporary directory or in
-ProgramData outside its Startup folder; `TestWriteRefusesDevicePath`; and
-`TestRefusedLocationsAreResolved`, which holds that a location given through a
+ProgramData outside its Startup folder; `TestWriteRefusesDevicePath`;
+`TestValidateDirJudgesAsWriteDoes`, which expects the Windows folder refused with
+nothing left in it; and `TestRefusedLocationsAreResolved`, which holds that a location given through a
 junction resolves to where the junction leads and that a missing one is left out.
 
 The commands' use of the selection is tested with the commands, in
@@ -445,8 +456,8 @@ and `TestSkipModulesSkipsEveryNameItAccepts`. Delivery to a report file is exerc
 in `cmd/commands/data_test.go`, `cmd/commands/matching_test.go`, and
 `cmd/commands/security/security_test.go`.
 
-No test names `DefaultPath`, `ResolveHostname`, `ValidateDir`, or the allowlist. The
-shape of a filename is held only by the pattern `owatch-*-m.d-*.<ext>` that
+No test names `DefaultPath`, `ResolveHostname`, or the allowlist. The shape of a
+filename is held only by the pattern `owatch-*-m.d-*.<ext>` that
 `TestDataStatusReport` in `cmd/commands/data_test.go` finds its saved report by.
 
 No test asserts the guards of an elevated write: `guardElevatedWrite` runs only in a

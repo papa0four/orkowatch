@@ -59,8 +59,6 @@ func TestRejoin(t *testing.T) {
 	}
 }
 
-// No argument passes. A stray one is called an argument, whatever flags the
-// command takes; a command with subcommands keeps cobra's unknown command.
 // The time a run is given is a duration greater than zero, and any other
 // value is refused as the command line is read, with the default kept.
 func TestTimeout(t *testing.T) {
@@ -102,6 +100,8 @@ func TestTimeout(t *testing.T) {
 	}
 }
 
+// No argument passes. A stray one is called an argument, whatever flags the
+// command takes; a command with subcommands keeps cobra's unknown command.
 func TestNone(t *testing.T) {
 	root := &cobra.Command{Use: "owatch"}
 	leaf := &cobra.Command{Use: "audit", RunE: func(*cobra.Command, []string) error { return nil }}

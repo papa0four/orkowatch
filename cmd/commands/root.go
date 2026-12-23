@@ -15,9 +15,9 @@ import (
 	"github.com/papa0four/orkowatch/internal/render"
 )
 
-// newRootCmd returns the base command with every subcommand attached. This is
-// the single wiring site for the command tree; a subcommand not listed here is
-// unreachable from the binary.
+// newRootCmd returns the base command with every command under it attached,
+// the one place they are: a command not listed here is unreachable from the
+// binary. owatch data attaches its own subcommands.
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "owatch",

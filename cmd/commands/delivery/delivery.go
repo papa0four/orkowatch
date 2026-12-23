@@ -79,7 +79,8 @@ func Bind(cmd *cobra.Command) *Flags {
 
 // Resolve validates the parsed values and fixes the effective encoding: an
 // explicit --output wins, otherwise a report file implies JSON and a bare run
-// is text.
+// is text. A report file's directory is judged here as it is at the write, so
+// one that would be refused is refused before the run and not after it.
 func (f *Flags) Resolve(cmd *cobra.Command) error {
 	if f == nil {
 		return errors.New("output flags were not bound to the command")
@@ -100,12 +101,25 @@ func (f *Flags) Resolve(cmd *cobra.Command) error {
 	}
 
 	if cmd.Flags().Changed("report-file") {
-		if err := report.ValidateDir(f.reportFile); err != nil {
-			return fmt.Errorf("--report-file: %w", err)
+		if err := report.ValidateDir(f.reportFile, f.writeOptions()); err != nil {
+			return fmt.Errorf("--report-file: %w", advised(err))
 		}
 	}
 
 	return nil
+}
+
+// writeOptions is what the flags permit of a report file's write.
+func (f *Flags) writeOptions() report.Options {
+	return report.Options{AllowElevatedWrite: f.allowElevatedWrite}
+}
+
+// advised is err with the flag that permits what it refuses, where one does.
+func advised(err error) error {
+	if errors.Is(err, report.ErrElevatedWriteDenied) || errors.Is(err, report.ErrElevatedExposedDir) {
+		return fmt.Errorf("%w; pass --allow-elevated-write to permit it", err)
+	}
+	return err
 }
 
 // Format returns the encoding Resolve settled on.
@@ -267,12 +281,8 @@ func (f *Flags) emit(payload []byte, mask selection.CheckMask) error {
 	}
 
 	path := report.DefaultPath(f.reportFile, report.ResolveHostname(), selection.Codes(mask), f.format.Extension())
-	opts := report.Options{AllowElevatedWrite: f.allowElevatedWrite}
-	if err := report.Write(path, payload, opts); err != nil {
-		if errors.Is(err, report.ErrElevatedWriteDenied) || errors.Is(err, report.ErrElevatedExposedDir) {
-			return fmt.Errorf("%w; pass --allow-elevated-write to permit it", err)
-		}
-		return fmt.Errorf("failed to write report file: %w", err)
+	if err := report.Write(path, payload, f.writeOptions()); err != nil {
+		return fmt.Errorf("failed to write report file: %w", advised(err))
 	}
 
 	// Confirm the written path; this is the only stdout output when

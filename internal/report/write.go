@@ -57,10 +57,22 @@ var (
 )
 
 // Write validates path through the full guard pipeline and writes data to it.
+// A caller that asked ValidateDir before its run is judged again here, since
+// the directory can change while the run goes on.
 func Write(path string, data []byte, opts Options) error {
+	target, err := destination(path, opts)
+	if err != nil {
+		return err
+	}
+	return openAndWrite(fspath.CreateNew, target, data)
+}
+
+// destination is where a report at path is written, with every link of its
+// directory resolved, or why it may not be written there.
+func destination(path string, opts Options) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return fmt.Errorf("resolve path: %w", err)
+		return "", fmt.Errorf("resolve path: %w", err)
 	}
 
 	// Resolve the parent against the real filesystem so a symlinked
@@ -69,31 +81,31 @@ func Write(path string, data []byte, opts Options) error {
 	realParent, err := fspath.Real(parent)
 	switch {
 	case errors.Is(err, fspath.ErrDevicePath):
-		return fmt.Errorf("%w: %w", ErrRefusedLocation, err)
+		return "", fmt.Errorf("%w: %w", ErrRefusedLocation, err)
 	case absent(err):
-		return fmt.Errorf("%w: %s", ErrParentMissing, parent)
+		return "", fmt.Errorf("%w: %s", ErrParentMissing, parent)
 	case err != nil:
-		return fmt.Errorf("destination directory could not be resolved: %w", err)
+		return "", fmt.Errorf("destination directory could not be resolved: %w", err)
 	}
 
 	info, err := os.Stat(realParent)
 	if err != nil || !info.IsDir() {
-		return fmt.Errorf("%w: %s", ErrParentMissing, parent)
+		return "", fmt.Errorf("%w: %s", ErrParentMissing, parent)
 	}
 
 	target := filepath.Join(realParent, filepath.Base(abs))
 
 	if reason := refusedReason(target); reason != "" {
-		return fmt.Errorf("%w: %s", ErrRefusedLocation, reason)
+		return "", fmt.Errorf("%w: %s", ErrRefusedLocation, reason)
 	}
 
 	if elevation.Elevated() {
 		if err := guardElevatedWrite(target, realParent, opts); err != nil {
-			return err
+			return "", err
 		}
 	}
 
-	return openAndWrite(fspath.CreateNew, target, data)
+	return target, nil
 }
 
 // refusedBases resolves the platform's refused locations. It is the one
@@ -226,17 +238,36 @@ func openAndWrite(create func(string, os.FileMode) (*os.File, error), target str
 	return nil
 }
 
+// checkPattern names the empty file ValidateDir creates to tell whether a
+// directory can be written, with a random part so it is never one that is
+// there.
+const checkPattern = ".owatch-check-*"
+
 // ValidateDir confirms path is an existing directory a report can be written
-// into. The filename is generated inside it, so the caller supplies only the
-// destination directory. Errors describe the condition without naming a flag,
-// so the caller supplies its own flag prefix.
-func ValidateDir(path string) error {
+// into under opts, by the guards Write applies and by creating an empty file
+// in it, which it removes: permissions alone do not tell on every platform.
+// A caller asks it before a run, so a destination that would be refused does
+// not cost the run its report. The filename is generated inside it, so the
+// caller supplies only the destination directory. Errors describe the
+// condition without naming a flag, so the caller supplies its own flag prefix.
+func ValidateDir(path string, opts Options) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("directory is not accessible: %w", err)
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("%s is not a directory", path)
+	}
+	target, err := destination(filepath.Join(path, checkPattern), opts)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(target), checkPattern)
+	if err != nil {
+		return fmt.Errorf("directory cannot be written: %w", err)
+	}
+	if err := errors.Join(f.Close(), os.Remove(f.Name())); err != nil {
+		return fmt.Errorf("the empty file that checked the directory could not be removed: %w", err)
 	}
 	return nil
 }

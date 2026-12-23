@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/papa0four/orkowatch/cmd/commands/delivery"
+	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/sockets"
 	"github.com/papa0four/orkowatch/internal/tui"
@@ -110,5 +112,34 @@ func TestListenersText(t *testing.T) {
 	}
 	if !strings.HasPrefix(out.String(), "Active Internet connections") {
 		t.Errorf("the listeners text:\n%s", out.String())
+	}
+}
+
+// A module that has no data says why in the text: alone, where the text would
+// otherwise be empty, and among the rows of all, for one that failed, was
+// skipped, or does not apply. A module that ran states its result alone.
+func TestTextSaysWhyAModuleHasNoData(t *testing.T) {
+	unread := moduleRun{Name: selection.NameListeners, Result: finding.ResultNotApplicable, Reason: sockets.ErrUnsupported.Error()}
+	text := func(modules ...moduleRun) string {
+		t.Helper()
+		var b strings.Builder
+		if err := (allReport{result: &ScanResult{Modules: modules}}).WriteText(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	if got := text(unread); got != "listeners  NOTAPPLICABLE: sockets: not read on this platform\n" {
+		t.Errorf("listeners alone: %q", got)
+	}
+	all := text(inventoryModule(selection.NameOS), erroredModule(selection.NameSoftware, errors.New("dpkg-query: exit status 2")), unread, skippedModule(selection.NameAudit))
+	for _, want := range []string{
+		"  osinfo    INFORMATIONAL\n",
+		"  software  ERROR: dpkg-query: exit status 2\n",
+		"  listeners NOTAPPLICABLE: sockets: not read on this platform\n",
+		"  audit     NOTSELECTED: excluded by --skip-modules\n",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the text of all lacks %q:\n%s", want, all)
+		}
 	}
 }

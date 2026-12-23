@@ -776,7 +776,7 @@ func writeAllText(w io.Writer, v allResult) error {
 		}
 		ew.Printf("Modules:\n")
 		for _, m := range v.Modules {
-			ew.Printf("  %-*s %s\n", width, m.Name, strings.ToUpper(string(m.Result)))
+			ew.Printf("  %-*s %s\n", width, m.Name, m.outcome())
 		}
 		ew.Printf("\n")
 	}
@@ -812,6 +812,18 @@ func writeAllText(w io.Writer, v allResult) error {
 		return err
 	}
 	return ew.Err()
+}
+
+// outcome is how the module ended as the text states it: its result, and why
+// where the module has no data to show, since nothing else in the text says
+// so. An inventory's reason is that it judges nothing, which its own section
+// makes plain.
+func (m moduleRun) outcome() string {
+	outcome := strings.ToUpper(string(m.Result))
+	if m.Reason == "" || m.Result == finding.ResultInformational {
+		return outcome
+	}
+	return outcome + ": " + m.Reason
 }
 
 // textSection is one module's part of the all report: whether the module
@@ -851,7 +863,8 @@ func writeSections(ew *render.ErrWriter, w io.Writer, sections []textSection) er
 // module, such as osinfo or owatch data status, as that module's own text with no all-report
 // heading around it, after what the run installed from the operator's store.
 // The projection names one module only for such a command, so a saved
-// report is rendered as the run that wrote it was.
+// report is rendered as the run that wrote it was. A module with no data, as
+// the sockets where they are not read, has its row, which says why.
 func writeSingleModuleText(w io.Writer, v allResult, name string) error {
 	if err := dataset.WriteOperatorText(w, v.Operator); err != nil {
 		return err
@@ -859,7 +872,7 @@ func writeSingleModuleText(w io.Writer, v allResult, name string) error {
 	switch name {
 	case selection.NameOS:
 		if v.System == nil {
-			return nil
+			break
 		}
 		if err := writeSystem(w, v); err != nil {
 			return err
@@ -883,7 +896,19 @@ func writeSingleModuleText(w io.Writer, v allResult, name string) error {
 			return dataset.WriteText(w, *v.Datasets)
 		}
 	}
-	return nil
+	return writeNoData(w, v.Modules, name)
+}
+
+// writeNoData writes the row of the module name, which ran alone and has no
+// data: how it ended and why.
+func writeNoData(w io.Writer, modules []moduleRun, name string) error {
+	ew := render.NewErrWriter(w)
+	for _, m := range modules {
+		if m.Name == name {
+			ew.Printf("%s  %s\n", m.Name, m.outcome())
+		}
+	}
+	return ew.Err()
 }
 
 // vulnerabilitiesHeading heads the match's section of a text report.

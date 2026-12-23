@@ -147,3 +147,22 @@ func TestWriteSaysWhyADirectoryCouldNotBeResolved(t *testing.T) {
 		t.Errorf("a directory that cannot be searched gave %v, want the permission refused and not a missing directory", err)
 	}
 }
+
+// A directory is judged before a run as Write judges it: a system location is
+// refused as one, and a directory the account cannot write is refused before
+// a report is lost to it.
+func TestValidateDirJudgesAsWriteDoes(t *testing.T) {
+	if err := ValidateDir("/etc", Options{AllowElevatedWrite: true}); !errors.Is(err, ErrRefusedLocation) {
+		t.Errorf("/etc: %v, want ErrRefusedLocation", err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("the superuser can write every directory")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil { // #nosec G302 -- a directory, searched and not written
+		t.Fatal(err)
+	}
+	if err := ValidateDir(dir, Options{}); !errors.Is(err, fs.ErrPermission) || !strings.HasPrefix(err.Error(), "directory cannot be written: ") {
+		t.Errorf("a directory that cannot be written: %v", err)
+	}
+}
