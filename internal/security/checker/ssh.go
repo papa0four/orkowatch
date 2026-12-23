@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/sockets"
@@ -384,7 +385,7 @@ func (p *sshdParser) includeFile(ctx context.Context, path string, block int) er
 	}
 	defer leave()
 
-	file, err := os.Open(path) // #nosec G304 -- an Include the sshd configuration names, read as sshd reads it
+	file, err := fspath.OpenTarget(path)
 	if err != nil {
 		return fmt.Errorf("cannot read included %s: %w", path, err)
 	}
@@ -474,7 +475,7 @@ func splitSSHDLine(line string) (keyword string, args []string, err error) {
 func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, listeners Listeners) {
 	directives := platform.directives()
 
-	file, err := os.Open(path) // #nosec G304 -- path is a platform constant naming the sshd configuration
+	file, err := fspath.OpenTarget(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		r.observed(ruleSSHDNoConfig, evidence(finding.KindFile, path))

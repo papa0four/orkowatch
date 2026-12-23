@@ -1,5 +1,7 @@
 # The finding registry
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 An audit check observes conditions on a host. What a condition is called, how severe
 it is, what weakness it is, what it lets an adversary do, and what to do about it
 are not in the check's code: they are definitions, written as YAML and compiled into

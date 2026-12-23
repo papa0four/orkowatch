@@ -3,7 +3,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +14,15 @@ import (
 	"github.com/papa0four/orkowatch/internal/render"
 )
 
+// helpLayout gives a command's usage, examples, and flags before its details,
+// which can run to a page.
+const helpLayout = `{{.Short}}
+
+{{.UsageString}}{{with .Long}}
+Details:
+{{. | trimTrailingWhitespaces}}
+{{end}}`
+
 // newRootCmd returns the base command with every command under it attached,
 // the one place they are: a command not listed here is unreachable from the
 // binary. owatch data attaches its own subcommands.
@@ -22,17 +30,12 @@ func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "owatch",
 		Version:       Version,
-		Short:         "orkowatch is a lightweight scanner for host OS vulnerabilities",
-		Long:          `orkowatch helps engineers and architects scan for vulnerabilities in OS, software, and security protocols`,
+		Short:         "Audits the security of the machine it runs on, and matches its software against public vulnerability data",
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := cmd.Help(); err != nil {
-				return fmt.Errorf("displaying help: %w", err)
-			}
-			return errors.New("owatch requires a subcommand (e.g., all, osinfo, software, listeners, audit)")
-		},
 	}
+	cliargs.Parent(root, "owatch all")
+	root.SetHelpTemplate(helpLayout)
 
 	root.AddCommand(
 		newAllCmd(),
@@ -46,6 +49,7 @@ func newRootCmd() *cobra.Command {
 		security.NewCmd(),
 	)
 	root.Flags().BoolP("version", "V", false, "version for owatch")
+	cliargs.PointToHelp(root)
 
 	return root
 }

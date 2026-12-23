@@ -2250,6 +2250,28 @@ func TestTriesAgain(t *testing.T) {
 	}
 }
 
+// fullSink is a sink on a disk with no space left.
+type fullSink struct{ datasettest.Buffer }
+
+func (*fullSink) Write([]byte) (int, error) { return 0, errNoSpace }
+
+func (s *fullSink) Part(string) (io.Writer, error) { return s, nil }
+
+var errNoSpace = errors.New("no space left on device")
+
+// A download the host cannot keep is not asked for again, since the server
+// did answer: a full disk stays full however often it is asked.
+func TestADownloadThatCannotBeKeptIsNotTriedAgain(t *testing.T) {
+	o := serve(t, map[string]http.HandlerFunc{"/data": send(t, "data", true)})
+	err := fetchDirect(o.client, o.at("/data"), &fullSink{})
+	if !errors.Is(err, errNoSpace) || !strings.Contains(err.Error(), "keep what ") {
+		t.Errorf("a download that cannot be kept gave %v, want it to say so", err)
+	}
+	if asks := len(o.received()); asks != 1 {
+		t.Errorf("the server was asked %d times, want once", asks)
+	}
+}
+
 // A data file whose download broke partway is fetched again from its start,
 // the sink restarted, so nothing of the broken download is kept, and what the
 // broken download drew is given back to the budget: the file is more than

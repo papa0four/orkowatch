@@ -101,13 +101,15 @@ func TestTimeout(t *testing.T) {
 }
 
 // No argument passes. A stray one is called an argument, whatever flags the
-// command takes; a command with subcommands keeps cobra's unknown command.
+// command takes, and a word for a command that only holds others is called an
+// unknown command.
 func TestNone(t *testing.T) {
 	root := &cobra.Command{Use: "owatch"}
 	leaf := &cobra.Command{Use: "audit", RunE: func(*cobra.Command, []string) error { return nil }}
 	plain := &cobra.Command{Use: "version", RunE: func(*cobra.Command, []string) error { return nil }}
 	parent := &cobra.Command{Use: "data"}
 	parent.AddCommand(&cobra.Command{Use: "status"})
+	Parent(parent, "owatch data status")
 	var skip []string
 	NameList(leaf, &skip, "skip-checks", "", []string{"ssh"})
 	root.AddCommand(leaf, plain, parent)
@@ -116,12 +118,14 @@ func TestNone(t *testing.T) {
 		t.Errorf("no argument gave %v", err)
 	}
 	for cmd, want := range map[*cobra.Command]string{
-		leaf:   `unexpected argument "permissions" to owatch audit`,
-		plain:  `unexpected argument "permissions" to owatch version`,
-		parent: `unknown command "permissions" for "owatch data"`,
+		leaf:  `unexpected argument "permissions" to owatch audit`,
+		plain: `unexpected argument "permissions" to owatch version`,
 	} {
 		if err := None(cmd, []string{"permissions"}); err == nil || err.Error() != want {
 			t.Errorf("%s gave %v, want %s", cmd.Name(), err, want)
 		}
+	}
+	if err, want := parent.Args(parent, []string{"permissions"}), `unknown command "permissions" for "owatch data"`; err == nil || err.Error() != want {
+		t.Errorf("a command of commands gave %v, want %s", err, want)
 	}
 }

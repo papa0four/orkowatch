@@ -1,5 +1,7 @@
 # Host identity, inventory, and sockets
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 These packages read what the host is: its operating system and release, the
 software installed on it, its sockets and the processes holding them, its Unix
 accounts, and its Windows folders. Each reads the host's own records, through

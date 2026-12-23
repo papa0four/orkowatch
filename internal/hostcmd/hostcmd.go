@@ -16,30 +16,117 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
-// Command is the program at path, to be run with args and no environment;
-// a caller that needs a variable adds it to Env itself. A path that is not
-// absolute is refused, since it would be searched for.
-func Command(ctx context.Context, path string, args ...string) (*exec.Cmd, error) {
-	if !filepath.IsAbs(path) {
-		return nil, fmt.Errorf("hostcmd: %q is not an absolute path", path)
-	}
-	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- an absolute path the caller fixes, run with no environment
-	cmd.Env = []string{}
-	return cmd, nil
+// limits bound what a program of the host may take, so one that hangs or
+// never stops printing cannot hold owatch or fill its memory.
+type limits struct {
+	// run is how long a program may run.
+	run time.Duration
+	// grace is how long is waited, once a program ended or was killed, for
+	// a program it started to let go of its output, and then for the
+	// system to end one that a kill has not.
+	grace time.Duration
+	// printed is the most a program may print to stdout, and to stderr.
+	printed int
 }
 
-// Run runs the program at path with args, as Command gives it, and returns
+// standard is what every program is given. Those owatch runs answer within
+// seconds and print a few megabytes at the most, so it ends only one that is
+// not going to answer.
+var standard = limits{run: 2 * time.Minute, grace: 2 * time.Second, printed: 64 << 20}
+
+var (
+	errTooLong = errors.New("it did not finish in the time a program is given")
+	errTooMuch = errors.New("it printed more than a program may")
+)
+
+// Run runs the program at path with args and no environment, and returns
 // what it printed. A program that fails returns an error carrying what it
 // printed to stderr, which says why where its exit status does not.
 func Run(ctx context.Context, path string, args ...string) (string, error) {
-	cmd, err := Command(ctx, path, args...)
-	if err != nil {
-		return "", err
+	out, complaint, err := RunWith(ctx, nil, path, args...)
+	return string(out), failure(err, complaint, true)
+}
+
+// RunWith runs the program at path with args and only the variables env
+// states, and returns what it printed to stdout and to stderr. A path that is
+// not absolute is refused, since it would be searched for. A program that runs
+// or prints past what one is given is killed, as one still running when ctx
+// ends is, and the error says so.
+func RunWith(ctx context.Context, env []string, path string, args ...string) (stdout, stderr []byte, err error) {
+	return standard.program(ctx, env, path, args...)
+}
+
+func (l limits) program(ctx context.Context, env []string, path string, args ...string) (stdout, stderr []byte, err error) {
+	if !filepath.IsAbs(path) {
+		return nil, nil, fmt.Errorf("hostcmd: %q is not an absolute path", path)
 	}
-	out, err := cmd.Output()
-	return string(out), failure(err, len(cmd.Env) == 0)
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	timer := time.AfterFunc(l.run, func() { stop(fmt.Errorf("%w, %s", errTooLong, l.run)) })
+	defer timer.Stop()
+
+	out := &bounded{left: l.printed, over: stop}
+	complaint := &bounded{left: l.printed, over: stop}
+	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- an absolute path the caller fixes, run with the environment it states
+	// Not nil, which would give the program owatch's own environment.
+	cmd.Env = append([]string{}, env...)
+	cmd.Stdout, cmd.Stderr = out, complaint
+	// A program it started may hold its output open after it ended.
+	cmd.WaitDelay = l.grace
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Run() }()
+	ended, err := l.await(ctx, done)
+	switch {
+	case !ended:
+		// Its output is still being written, so none of it is read.
+		return nil, nil, fmt.Errorf("%s was stopped and has not ended: %w", path, context.Cause(ctx))
+	case err != nil && ctx.Err() != nil:
+		return out.kept.Bytes(), complaint.kept.Bytes(), fmt.Errorf("%s was stopped: %w", path, context.Cause(ctx))
+	case errors.Is(err, exec.ErrWaitDelay):
+		// It ended well, and only a program it left running held its output.
+		err = nil
+	}
+	return out.kept.Bytes(), complaint.kept.Bytes(), err
+}
+
+// await is whether the program done reports on has ended, and how. Once ctx
+// ends the program is killed, and one the system cannot end, as one waiting on
+// a disk that does not answer, is left after the grace for its output and the
+// grace for its end.
+func (l limits) await(ctx context.Context, done <-chan error) (ended bool, err error) {
+	select {
+	case err := <-done:
+		return true, err
+	case <-ctx.Done():
+	}
+	select {
+	case err := <-done:
+		return true, err
+	case <-time.After(2 * l.grace):
+		return false, nil
+	}
+}
+
+// bounded keeps what a program prints until it has printed what is left, and
+// then has the program stopped. The buffer is a field and not embedded, since
+// its own ReadFrom would take a copy past Write and what it counts.
+type bounded struct {
+	kept bytes.Buffer
+	left int
+	over func(cause error)
+}
+
+func (b *bounded) Write(p []byte) (int, error) {
+	if len(p) > b.left {
+		b.over(errTooMuch)
+		return 0, errTooMuch
+	}
+	b.left -= len(p)
+	return b.kept.Write(p)
 }
 
 // RunProgram runs the program name, at the path Find gives it, as Run does.
@@ -82,10 +169,10 @@ func ExitCode(err error) (int, bool) {
 	return 0, false
 }
 
-// failure is err with what the program printed to stderr, which exec.Cmd's
-// Output keeps. A program a signal killed that was run with no environment
-// says so, since a program that cannot run without one dies that way.
-func failure(err error, noEnvironment bool) error {
+// failure is err with complaint, what the program printed to stderr. A program
+// a signal killed that was run with no environment says so, since a program
+// that cannot run without one dies that way.
+func failure(err error, complaint []byte, noEnvironment bool) error {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
 		return err
@@ -93,7 +180,7 @@ func failure(err error, noEnvironment bool) error {
 	if !exit.Exited() && noEnvironment {
 		err = fmt.Errorf("%w, run with no environment", err)
 	}
-	if why := bytes.TrimSpace(exit.Stderr); len(why) > 0 {
+	if why := bytes.TrimSpace(complaint); len(why) > 0 {
 		return fmt.Errorf("%w: %s", err, why)
 	}
 	return err

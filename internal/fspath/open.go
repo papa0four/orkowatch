@@ -12,6 +12,25 @@ import (
 // link, a directory, a FIFO, or a device.
 var ErrNotRegular = errors.New("not a regular file")
 
+// OpenTarget opens for reading the regular file path leads to, links followed,
+// and fails with ErrNotRegular when it leads to anything else. It is for a
+// file an administrator may keep behind a link, where OpenRegular is for one
+// that must not be swapped for a link. The open does not wait on a FIFO.
+func OpenTarget(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|noWait, 0) // #nosec G304 -- the caller's path, judged below
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && info.Mode().IsRegular() {
+		return f, nil
+	}
+	if err == nil {
+		err = refused(path)
+	}
+	return nil, errors.Join(err, f.Close())
+}
+
 // refused states that path is not a regular file.
 func refused(path string) error {
 	return &fs.PathError{Op: "open", Path: path, Err: ErrNotRegular}

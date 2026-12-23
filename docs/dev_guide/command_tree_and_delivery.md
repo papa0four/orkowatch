@@ -1,5 +1,7 @@
 # The command tree and delivery
 
+[README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
+
 `owatch` is a tree of cobra commands. A command reads its flags, asks what it must
 before it starts, collects, and hands its report to delivery, which shows it in the
 results browser, prints it, or writes it to a file. This document covers how the tree is
@@ -33,7 +35,7 @@ notices` prints, in [Notices](notices.md).
 | | `data.go`, `data_refresh.go` | `owatch data` and its four subcommands, over `dataCmd` |
 | | `refresh_browser.go` | The refresh behind `r`, which [Rendering and the results browser](rendering_and_the_results_browser.md) describes |
 | | `version.go`, `notices.go` | `Version` and `owatch version`, and `owatch notices` |
-| `cmd/commands/cliargs` | `cliargs.go` | `NameList`, `Rejoin`, `Timeout`, and `None` |
+| `cmd/commands/cliargs` | `cliargs.go` | `NameList`, `Rejoin`, `Timeout`, `None`, `One`, `Parent`, and `PointToHelp` |
 | `cmd/commands/delivery` | `delivery.go` | `Report`, `Browsable`, `Flags` with `Bind`, `Resolve`, and `Deliver`, `Render`, `Encode`, and `Browse` |
 | | `format.go` | `Format`, the table `formats`, and what derives from it |
 | `cmd/commands/delivery/deliverytest` | `deliverytest.go` | `ReportFile`, which tests save a report with |
@@ -47,8 +49,10 @@ several commands share of the datasets.
 `newRootCmd` is the one place a command under `owatch` is attached; one not listed there
 cannot be reached. `dataCommand` attaches the four under `owatch data`. The root sets
 `SilenceUsage` and `SilenceErrors`, so a failed command prints its error alone, once.
-`owatch` and `owatch data` with no subcommand print their help and then fail with a line
-that names subcommands. Cobra adds `help` and `completion`, and `owatch --version`, or
+`owatch` and `owatch data` only hold other commands, which `cliargs.Parent` makes of
+them: with none named they print their help and the command to start with, and a word
+that names none is refused with the names near it. `helpLayout` has every command's help
+give its usage, examples, and flags before its details. Cobra adds `help` and `completion`, and `owatch --version`, or
 `-V`, prints what `owatch version` does.
 
 `Execute` is the binary's one exit. It passes the command line through `cliargs.Rejoin`,
@@ -275,8 +279,11 @@ the way returns through cobra to `Execute`, which writes it and exits 1.
 ## Extending it
 
 A new command is a function that returns a `*cobra.Command`, attached in `newRootCmd`,
-or in `dataCommand` under `owatch data`. It states `Args`: `cliargs.None`, or its own
-rule with its path in `takesArguments` in `root_test.go`. It returns its errors and does
+or in `dataCommand` under `owatch data`. It states `Args`: `cliargs.None`, `cliargs.One`,
+or its own rule, the last two with its path in `takesArguments` in `root_test.go`. A
+refused flag or argument ends with the help to run, which `cliargs.PointToHelp` gives
+every command under the root. A command that only holds others is given to
+`cliargs.Parent`. It returns its errors and does
 not print them, writes what it prints through `OutOrStdout` and returns that failure,
 and asks on standard error through `render.Confirm`, only at a terminal.
 
@@ -318,7 +325,7 @@ as an argument.
 | Tests | Show |
 |---|---|
 | `cmd/owatch/network_test.go` | No file but the fetcher's connecting, and each package excepted as offline built from none that connects |
-| `cmd/commands/root_test.go` | Every command refusing a stray argument, an error that cannot act on the terminal, and `version` and `notices` failing when their output is lost |
+| `cmd/commands/root_test.go` | Every command refusing a stray argument, what a refused command line says to run, help that gives usage before details, an error that cannot act on the terminal, and `version` and `notices` failing when their output is lost |
 | `cmd/commands/cliargs/cliargs_test.go` | Words put back into a list or left as arguments, the time refused, and the wording of a stray argument |
 | `cmd/commands/inventory_test.go` | The modules agreeing with the registry and with their commands, and `all` skipping what is named and refusing to run nothing |
 | `cmd/commands/ask_test.go` | A module's command asking about missing datasets, none of them taking `--yes`, and what `all` reads |

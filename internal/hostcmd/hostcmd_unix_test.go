@@ -28,10 +28,8 @@ func TestAKilledProgramIsNoStatus(t *testing.T) {
 		t.Errorf("the killed program failed with %q, want %q", err, want)
 	}
 
-	cmd := helperCommand(t, "kill")
-	cmd.Env = append(cmd.Env, "LC_ALL=C")
-	_, err = cmd.Output()
-	if got := failure(err, len(cmd.Env) == 0); got.Error() != "signal: killed" {
+	_, complaint, err := RunWith(context.Background(), []string{"LC_ALL=C"}, helper(t), helperArg, "kill")
+	if got := failure(err, complaint, false); got.Error() != "signal: killed" {
 		t.Errorf("a program given a variable failed with %q", got)
 	}
 }
