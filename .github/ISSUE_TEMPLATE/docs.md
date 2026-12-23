@@ -2,7 +2,7 @@
 name: Docs
 about: Documentation additions or corrections
 title: '[Docs] '
-labels: docs
+labels: documentation
 ---
 
 ## Summary

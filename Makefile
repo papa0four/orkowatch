@@ -16,7 +16,7 @@
 #   - golangci-lint    https://golangci-lint.run/usage/install/
 #   - gosec            go install github.com/securego/gosec/v2/cmd/gosec@latest
 #   - govulncheck      go install golang.org/x/vuln/cmd/govulncheck@latest
-#   - gitleaks         go install github.com/gitleaks/gitleaks/v8/cmd/gitleaks@latest
+#   - gitleaks         go install github.com/zricethezav/gitleaks/v8@latest
 #   - checkmake        https://github.com/checkmake/checkmake
 #   - syft             https://github.com/anchore/syft
 #   - grype            https://github.com/anchore/grype
