@@ -80,23 +80,26 @@ func linkedTerms(t *testing.T) map[string][]string {
 				t.Fatalf("go list gave %q for a linked package", line)
 			}
 			module, top, dir := fields[0], fields[1], fields[2]
-			for {
-				for _, file := range termsIn(t, dir) {
-					if !slices.Contains(of[module], file) {
-						of[module] = append(of[module], file)
-					}
-				}
-				if dir == top || dir == filepath.Dir(dir) {
-					break
-				}
-				dir = filepath.Dir(dir)
-			}
-			if _, listed := of[module]; !listed {
-				of[module] = nil
-			}
+			of[module] = append(of[module], termsOver(t, dir, top)...)
 		}
 	}
+	for module, files := range of {
+		slices.Sort(files)
+		of[module] = slices.Compact(files)
+	}
 	return of
+}
+
+// termsOver lists the files that state the terms of what is in dir: those of
+// dir and of each directory above it to top.
+func termsOver(t *testing.T, dir, top string) []string {
+	t.Helper()
+	files := termsIn(t, dir)
+	for dir != top && dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+		files = append(files, termsIn(t, dir)...)
+	}
+	return files
 }
 
 // termsIn lists the files of dir that state terms.

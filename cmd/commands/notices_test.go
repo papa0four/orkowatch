@@ -4,12 +4,13 @@ package cmd
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/papa0four/orkowatch/cmd/commands/held"
+	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/notices"
+	"github.com/papa0four/orkowatch/internal/osfingerprint"
 )
 
 // varying is what differs from host to host in the addresses a dataset is
@@ -40,24 +41,9 @@ func TestNoticesStateEveryDataset(t *testing.T) {
 				continue
 			}
 			applies = true
-			origin := k.Origin(host)
-			var addresses []string
-			for _, place := range origin.Places() {
-				addresses = append(addresses, place.URL)
-				if _, attribution := origin.TermsAt(place); attribution == "" || !strings.Contains(text, attribution) {
-					t.Errorf("the notices do not state the attribution of %s, %q", k.ID(), attribution)
-				}
-			}
-			addresses = append(addresses, slices.DeleteFunc(slices.Clone(origin.Files), func(file string) bool {
-				return !strings.Contains(file, "/main/")
-			})...)
-			for _, address := range addresses {
-				address, _, _ = strings.Cut(address, "?")
-				if v, ok := varying[k.ID()]; ok {
-					address = v.part.ReplaceAllString(address, v.stated)
-				}
-				if !strings.Contains(text, address) {
-					t.Errorf("the notices do not state %s, where %s is fetched from", address, k.ID())
+			for _, stated := range toState(k, host) {
+				if stated == "" || !strings.Contains(text, stated) {
+					t.Errorf("the notices do not state %q, of %s", stated, k.ID())
 				}
 			}
 		}
@@ -65,4 +51,30 @@ func TestNoticesStateEveryDataset(t *testing.T) {
 			t.Errorf("%s applies to none of the systems owatch matches", k.ID())
 		}
 	}
+}
+
+// toState lists what the notices are to state of k as host fetches it: the
+// attribution and the address of each place, and the addresses of its further
+// files of the part main.
+func toState(k dataset.Dataset, host *osfingerprint.OSInfo) []string {
+	origin := k.Origin(host)
+	var attributions, addresses []string
+	for _, place := range origin.Places() {
+		_, attribution := origin.TermsAt(place)
+		attributions = append(attributions, attribution)
+		addresses = append(addresses, place.URL)
+	}
+	for _, file := range origin.Files {
+		if strings.Contains(file, "/main/") {
+			addresses = append(addresses, file)
+		}
+	}
+	for i, address := range addresses {
+		address, _, _ = strings.Cut(address, "?")
+		if v, ok := varying[k.ID()]; ok {
+			address = v.part.ReplaceAllString(address, v.stated)
+		}
+		addresses[i] = address
+	}
+	return append(attributions, addresses...)
 }
