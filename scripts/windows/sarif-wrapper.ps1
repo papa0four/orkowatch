@@ -4,13 +4,13 @@
 # to the GitHub Security tab.
 #
 # Parameters:
-#   -Path         Path to scan (default: ./scripts/windows)
+#   -Path         Path to scan (default: ./scripts)
 #   -Settings     Path to PSScriptAnalyzer config file
 #   -OutputPath   Path to write the SARIF report
 # =============================================================================
 
 param (
-    [string]$Path = "./scripts/windows",
+    [string]$Path = "./scripts",
     [string]$Settings = "./scripts/windows/.psscriptanalyzerconfig",
     [string]$OutputPath = "psscriptanalyzer.sarif"
 )

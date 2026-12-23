@@ -1,13 +1,11 @@
 # =============================================================================
 # orkowatch Makefile
 # Dev build/install helpers.
-#    - End-user install scripts live under scripts/linux/, scripts/macos/ and
-#      scripts/windows/.
+#    - The scripts that install a release for its users live under scripts/.
 # Intended for use on Linux, macOS, and WSL.
 #
-# install/uninstall are Unix-oriented and target /usr/local/bin.
-# On native Windows or Git Bash outside WSL, use scripts/windows/install.ps1
-# instead.
+# install/uninstall are for developers: they put a build of the working tree at
+# /usr/local/bin, on Linux, macOS, and WSL.
 #
 # Contributor Onboarding
 # ----------------------
@@ -48,9 +46,8 @@ MAIN_PKG    := ./cmd/owatch/main.go
 INSTALL_DIR := /usr/local/bin
 SBOM_FILE   := sbom.json
 
-# Directories holding end-user shell scripts, linted together so a script is
-# never covered on one platform and skipped on another.
-SHELL_SCRIPT_DIRS := scripts/linux scripts/macos
+# The end-user script of Linux, macOS, and FreeBSD, and its test.
+SHELL_SCRIPTS := scripts/owatch.sh scripts/owatch_test.sh
 
 # Current Go target
 GOOS    := $(shell go env GOOS)
@@ -140,11 +137,11 @@ check-platforms:
 
 ##@ Install / Uninstall
 
-## install: build and install the binary to $(INSTALL_DIR) - Unix/WSL only
+## install: for developers, build the working tree and install it to $(INSTALL_DIR) - Unix/WSL only
 install: build
 ifeq ($(GOOS), windows)
 	@echo "[-] install is not supported on native Windows or Git Bash outside WSL."
-	@echo "    Use scripts/windows/install.ps1 instead, or run this target from WSL."
+	@echo "    Build with: go build -o owatch.exe ./cmd/owatch. scripts/owatch.ps1 installs a release."
 	@exit 1
 else
 	@echo "[*] Installing $(BINARY_NAME) to $(INSTALL_DIR)..."
@@ -153,11 +150,11 @@ else
 	@echo "[+] $(BINARY_NAME) installed. Run '$(BINARY_NAME) --help' to verify."
 endif
 
-## uninstall: remove the installed binary from $(INSTALL_DIR) - Unix/WSL only
+## uninstall: for developers, remove the binary install put in $(INSTALL_DIR) - Unix/WSL only
 uninstall:
 ifeq ($(GOOS), windows)
 	@echo "[-] uninstall is not supported on native Windows or Git Bash outside WSL."
-	@echo "    Use scripts/windows/uninstall.ps1 instead, or run this target from WSL."
+	@echo "    scripts/owatch.ps1 uninstall removes an installed release."
 	@exit 1
 else
 	@echo "[*] Removing $(BINARY_NAME) from $(INSTALL_DIR)..."
@@ -262,20 +259,20 @@ syft-grype:
 ## shell-lint: lint and format-check the end-user shell scripts
 shell-lint:
 	@echo "[*] Checking shell script formatting with shfmt..."
-	@shfmt -ln bash -d $(SHELL_SCRIPT_DIRS)
+	@shfmt -ln posix -d $(SHELL_SCRIPTS)
 	@echo "[*] Running shellcheck..."
-	@shellcheck --severity=warning --shell=bash $(foreach d,$(SHELL_SCRIPT_DIRS),$(d)/*.sh)
+	@shellcheck --severity=warning --shell=sh $(SHELL_SCRIPTS)
 	@echo "[*] Running shellharden..."
-	@shellharden --check $(foreach d,$(SHELL_SCRIPT_DIRS),$(d)/*.sh)
+	@shellharden --check $(SHELL_SCRIPTS)
 	@echo "[+] Shell lint passed."
 
-## ps-lint: lint PowerShell scripts in scripts/windows/ (Windows/pwsh only)
+## ps-lint: lint PowerShell scripts in scripts/ (Windows/pwsh only)
 ps-lint:
 ifeq ($(GOOS), windows)
 	@echo "[*] Running PSScriptAnalyzer..."
 	@powershell -Command "\
 		\$$results = Invoke-ScriptAnalyzer \
-			-Path ./scripts/windows \
+			-Path ./scripts \
 			-Recurse \
 			-Severity Error,Warning \
 			-Settings ./scripts/windows/.psscriptanalyzerconfig; \
