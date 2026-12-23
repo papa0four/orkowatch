@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir assets
-          jq -r '.[] | select(.type == "Binary" or .type == "Uploadable Binary" or .type == "Checksum") | [.path, .name] | @tsv' dist/artifacts.json |
+          jq -r '.[] | select(.name | startswith("owatch_")) | [.path, .name] | @tsv' dist/artifacts.json |
             while IFS=$'\t' read -r path name; do cp "$path" "assets/$name"; done
           cp dist/checksums.txt assets/
           cd assets
