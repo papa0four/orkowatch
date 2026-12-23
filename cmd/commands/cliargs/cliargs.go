@@ -2,10 +2,10 @@
 
 // Package cliargs holds how the owatch commands read their command line: the
 // flags that take a list of names, putting back a name a shell split off such
-// a list, the time a run is given, and refusing arguments where a command
-// takes none. It stands apart
-// from cmd/commands and cmd/commands/security so both can use it, since the
-// first imports the second.
+// a list, the time a run is given, the arguments a command takes, and what a
+// command line that is refused, or that names no command, is answered with. It
+// stands apart from cmd/commands and cmd/commands/security so both can use it,
+// since the first imports the second.
 package cliargs
 
 import (
@@ -138,17 +138,78 @@ func continues(last, word string, names []string) bool {
 	return found
 }
 
-// None refuses any argument to cmd. A command with subcommands keeps cobra's
-// answer, since a word there names a command that does not exist. Any other
-// command calls the word an argument, where cobra would call it an unknown
-// command. A name a shell split off a list never arrives here, since Rejoin
-// puts it back first.
+// None refuses any argument to cmd. It calls the word an argument, where cobra
+// would call it an unknown command. A name a shell split off a list never
+// arrives here, since Rejoin puts it back first.
 func None(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
 	}
-	if cmd.HasSubCommands() {
-		return cobra.NoArgs(cmd, args)
-	}
 	return fmt.Errorf("unexpected argument %q to %s", args[0], cmd.CommandPath())
+}
+
+// One takes the one argument a command needs, which what names.
+func One(what string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return fmt.Errorf("%s needs %s", cmd.CommandPath(), what)
+		}
+		return None(cmd, args[1:])
+	}
+}
+
+// near is how many letters a word may differ by from a command it is taken
+// for.
+const near = 2
+
+// Parent makes cmd a command that only holds others. Run with none, it prints
+// its help and start, the command line to begin with. A word that names no
+// command is refused with the names near it.
+func Parent(cmd *cobra.Command, start string) {
+	cmd.SuggestionsMinimumDistance = near
+	cmd.Args = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return nil
+		}
+		refusal := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+		if names := cmd.SuggestionsFor(args[0]); len(names) > 0 {
+			refusal += "\nDid you mean: " + strings.Join(names, ", ") + "?"
+		}
+		return errors.New(refusal)
+	}
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		if err := cmd.Help(); err != nil {
+			return fmt.Errorf("displaying help: %w", err)
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nStart with: %s\n", start); err != nil {
+			return fmt.Errorf("displaying help: %w", err)
+		}
+		return nil
+	}
+}
+
+// PointToHelp has cmd, and every command under it, end the refusal of a flag
+// or an argument with the help to run.
+func PointToHelp(cmd *cobra.Command) {
+	cmd.SetFlagErrorFunc(seeHelp)
+	pointArgs(cmd)
+}
+
+func pointArgs(cmd *cobra.Command) {
+	if check := cmd.Args; check != nil {
+		cmd.Args = func(cmd *cobra.Command, args []string) error {
+			if err := check(cmd, args); err != nil {
+				return seeHelp(cmd, err)
+			}
+			return nil
+		}
+	}
+	for _, sub := range cmd.Commands() {
+		pointArgs(sub)
+	}
+}
+
+// seeHelp is err with the help of cmd to run.
+func seeHelp(cmd *cobra.Command, err error) error {
+	return fmt.Errorf("%w\nFor help, run: %s --help", err, cmd.CommandPath())
 }

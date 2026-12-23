@@ -23,7 +23,7 @@ func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Args:  cliargs.None,
-		Short: "Print the orkowatch version",
+		Short: "Print the version of owatch",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "owatch version %s\n", Version); err != nil {
 				return fmt.Errorf("print the version: %w", err)

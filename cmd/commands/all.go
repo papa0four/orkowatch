@@ -135,7 +135,9 @@ func newAllCmd() *cobra.Command {
 		Use:   "all",
 		Args:  cliargs.None,
 		Short: "Run all available scans",
-		RunE:  c.runAllScans,
+		// A word a newcomer tries for a scan.
+		SuggestFor: []string{"scan"},
+		RunE:       c.runAllScans,
 		Long: `The all command performs a comprehensive system scan including:
 - OS fingerprinting
 - Software inventory
