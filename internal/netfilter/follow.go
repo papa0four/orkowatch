@@ -206,6 +206,10 @@ func (w *walk) run(c *chain, at int, s state, accepted, left func(state) Fate) F
 	return left(s)
 }
 
+// exempt keeps the packet from connection tracking, which it does only before
+// tracking has met it.
+func (s *state) exempt() { s.untracked = s.untracked || !s.tracked }
+
 // orElse is the state of a packet left in one state or the other.
 func (s state) orElse(other state) state {
 	s.markKnown = s.markKnown && other.markKnown && s.mark == other.mark

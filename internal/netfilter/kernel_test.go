@@ -260,8 +260,9 @@ for t in iptables ip6tables; do
 	$t-legacy -P INPUT ACCEPT; $t-legacy -t raw -P PREROUTING ACCEPT
 done 2>/dev/null || true`
 
-// tally counts how the package's answers compare.
-type tally struct{ rulesets, right, unclear, wrong, refused int }
+// tally counts how the package's answers compare. split is the kinds of packet
+// that arrived at one port and not at the other.
+type tally struct{ rulesets, right, unclear, wrong, refused, split int }
 
 // compare loads a rule set and holds what the package says to what arrives. A
 // port that only some rules let by is told apart from the rest by them, so
@@ -302,6 +303,7 @@ func (c *cable) compare(t *testing.T, name, script string, count *tally) {
 		}
 		switch {
 		case high != low:
+			count.split++
 		case a.Fate == Unclear:
 			count.unclear++
 		case (a.Fate == Accepted) == high:
@@ -375,7 +377,8 @@ func (c *cable) compareRulesets(t *testing.T) {
 		if strings.Contains(string(script), "needs iptables-legacy") && count.refused > 0 {
 			continue
 		}
-		if may := strings.HasPrefix(string(script), "# may be unclear"); count.refused > 0 || (count.unclear > 0) != may {
+		may, told := strings.HasPrefix(string(script), "# may be unclear"), count.unclear > 0 || count.split > 0
+		if count.refused > 0 || count.unclear > 0 && !may || may && !told {
 			t.Errorf("%s: %+v, and may be unclear: %t", file, count, may)
 		}
 	}

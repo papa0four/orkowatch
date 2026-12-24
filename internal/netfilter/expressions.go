@@ -253,7 +253,7 @@ func (m *machine) step(t *table, e expression) {
 	case "reject":
 		m.does = action{kind: drop}
 	case "notrack":
-		m.state.untracked = true
+		m.state.exempt()
 	case "match":
 		m.match(e.of.text(unix.NFTA_MATCH_NAME), e.of.number(unix.NFTA_MATCH_REV), e.of.attributes[unix.NFTA_MATCH_INFO])
 	case "target":

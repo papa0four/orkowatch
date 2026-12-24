@@ -271,9 +271,11 @@ func (m *machine) target(name string, revision uint32, info []byte) {
 		// One of its forms marks the packet with what a set holds.
 		s.markKnown = false
 	case "NOTRACK":
-		s.untracked = true
+		s.exempt()
 	case "CT":
-		s.untracked = s.untracked || f.two(0)&ctNoTrack != 0
+		if f.two(0)&ctNoTrack != 0 {
+			s.exempt()
+		}
 	}
 	if f.short {
 		s = state{tracked: s.tracked}
