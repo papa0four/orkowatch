@@ -1,0 +1,8 @@
+-P INPUT ACCEPT
+-P FORWARD ACCEPT
+-P OUTPUT ACCEPT
+-N LOGDROP
+-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT
+-A INPUT -g LOGDROP
+-A LOGDROP -j LOG --log-prefix "drop "
+-A LOGDROP -j DROP
