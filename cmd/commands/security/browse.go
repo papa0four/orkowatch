@@ -26,7 +26,8 @@ import (
 // report carries, so a live run and a saved file are shown from the same data.
 // When is when the run began, as its report states it, which every command's
 // report holds whichever modules ran. Modules says how each module of an all run ended, which is what a tab with
-// no data explains itself with; the audit command has none.
+// no data explains itself with; the audit command has none. Notice is what the
+// report says of itself as a whole, as that its run was not elevated.
 type BrowserSource struct {
 	Title    string
 	When     string
@@ -37,6 +38,7 @@ type BrowserSource struct {
 	Sockets  *sockets.View
 	Datasets *dataset.View
 	Operator *dataset.Operator
+	Notice   string
 	Modules  []ModuleNote
 	Text     string
 }
@@ -46,7 +48,7 @@ type BrowserSource struct {
 // report both build their source here, so the two cannot differ in what they
 // take from the projection.
 func AuditSource(title string, view audit.View, text string) BrowserSource {
-	return BrowserSource{Title: title, When: view.Timestamp, Audit: &view, System: view.SystemInfo, Operator: view.Operator, Text: text}
+	return BrowserSource{Title: title, When: view.Timestamp, Audit: &view, System: view.SystemInfo, Operator: view.Operator, Notice: view.Unelevated.Text(), Text: text}
 }
 
 // ModuleNote is how one module of an all run ended.
@@ -64,7 +66,7 @@ type ModuleNote struct {
 // Every string is given as the run or the report file holds it: the browser
 // makes what it is given safe for the terminal.
 func BrowserReport(src BrowserSource) tui.Report {
-	report := tui.Report{Title: src.Title, When: src.When, Text: src.Text, Start: landingTab(src.Modules)}
+	report := tui.Report{Title: src.Title, When: src.When, Notice: src.Notice, Text: src.Text, Start: landingTab(src.Modules)}
 	if src.System != nil {
 		report.Host = src.System.Hostname
 	}

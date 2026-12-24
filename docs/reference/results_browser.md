@@ -74,7 +74,9 @@ at that edge. `more above` and `more below` mark an edge with more beyond it.
 Findings, Software where its packages were matched, and Vulnerabilities have
 filters, each option counting what falls under it in the whole source, whatever
 else is chosen or searched, and a source with none reads n/a there; the summary
-belongs to findings. The browser has a source for each part of the run: Findings
+belongs to findings. A report made without elevated privileges says so under the banner on every
+source and over the full report, wherever the window has room for it beside the list.
+The browser has a source for each part of the run: Findings
 lists the rules, a finding with its severity and any other rule with its result,
 opening on those that need attention, and shows the selected one in full with what
 the rule found, what triggered it (the rule that failed, what its severity rests

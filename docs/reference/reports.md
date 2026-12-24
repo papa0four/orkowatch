@@ -63,6 +63,14 @@ owatch browse --input-format yaml /path/to/reports/last-scan.out
 owatch browse -o json /path/to/reports/owatch-host-c.fpsu-20261114T120000Z.json
 ```
 
+A report of `owatch audit`, `owatch listeners`, or an `owatch all` that runs either says
+when its run was not elevated, since an elevated one may show more: at the head of the
+text report, under the banner of the results browser, and under the top-level `unelevated`
+key in JSON and YAML, which holds the `statement` and the `advice` for the platform the
+report was made on. The key is absent from an elevated run's report and from one an
+earlier version of owatch saved. `owatch osinfo` and `owatch software` read the same
+either way and never state it.
+
 ## Results and Evidence
 
 Every check reports the rules it evaluated as conditions, each with one of the

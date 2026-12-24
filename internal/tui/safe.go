@@ -21,6 +21,7 @@ import (
 func (r Report) safe() Report {
 	r.Title, r.Host, r.When = render.HostText(r.Title), render.HostText(r.Host), render.HostText(r.When)
 	r.Start, r.Text = render.HostText(r.Start), render.HostLines(r.Text)
+	r.Notice = render.HostText(r.Notice)
 	r.Summary = safeFields(r.Summary)
 	tabs := make([]Tab, len(r.Tabs))
 	for i, t := range r.Tabs {

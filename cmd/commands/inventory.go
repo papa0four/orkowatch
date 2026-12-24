@@ -14,6 +14,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/held"
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/refresh"
+	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/tui"
@@ -77,6 +78,7 @@ func newModuleCmd(m standaloneModule, module inventory, name string, data func()
 			}
 			matchCollected(cmd.Context(), run, result)
 			result.Operator = run.Operator()
+			result.stateElevation(elevation.Unelevated())
 			result.Duration = time.Since(started)
 			title := "owatch " + name
 			offered := func() tui.Refresher {

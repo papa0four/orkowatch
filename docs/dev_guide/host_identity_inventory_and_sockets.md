@@ -201,8 +201,8 @@ carries a `Gap` saying why, and what was read is kept. Linux gives one of the
 `Gap` constants; Windows gives those and, where a process could not be opened
 or one of its facts read, what the system said of it. A run that is not
 elevated is told to elevate; one that is elevated and still refused,
-`GapUnreadable`, is not, since elevating would not help. Linux judges the run by
-`elevation.Elevated` and Windows by `elevation.AdministratorInEffect`. On Linux
+`GapUnreadable`, is not, since elevating would not help. Both judge the run by
+`elevation.AdministratorInEffect`. On Linux
 a socket no readable process holds is concluded to have no owner only by a root
 run refused nothing, since a run that is not root may not see every process.
 `View.Unattributed` counts the sockets whose processes could not be read.
