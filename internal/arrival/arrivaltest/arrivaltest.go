@@ -29,6 +29,14 @@ const (
 	// arrives is how long a packet is given to cross the cable.
 	arrives = 40 * time.Millisecond
 
+	// answerWait is how long the sender is given to answer, far past what its
+	// packets take, so that one that stops fails the test and does not hold it.
+	answerWait = 10 * time.Second
+
+	// How the sender says a probe fared.
+	opened = "opened"
+	failed = "failed"
+
 	// resends is how often packets said to be let in are sent again before
 	// they are taken not to arrive.
 	resends = 3
@@ -60,40 +68,55 @@ func (p probe) address() string {
 	return net.JoinHostPort(map[string]string{"IPv4": "192.0.2.1", "IPv6": "2001:db8::1"}[p.family], strconv.Itoa(p.port))
 }
 
-// Send sends every probe each time a line is read, and answers which
-// connections were opened, until there is nothing more to read.
+// Send sends every probe each time a line is read, and answers how each fared,
+// until there is nothing more to read.
 func Send(asked io.Reader, answers io.Writer) error {
 	lines := bufio.NewScanner(asked)
 	for lines.Scan() {
-		opened := make([]chan bool, len(probes))
+		fared := make([]chan string, len(probes))
 		for i, p := range probes {
-			opened[i] = make(chan bool, 1)
-			go func() {
-				c, err := net.DialTimeout(p.network(), p.address(), arrives)
-				if err == nil {
-					if p.protocol == "UDP" {
-						_, err = c.Write([]byte("x"))
-					}
-					err = errors.Join(err, c.Close())
-				}
-				opened[i] <- err == nil
-			}()
+			fared[i] = make(chan string, 1)
+			go func() { fared[i] <- p.send() }()
 		}
-		var line strings.Builder
-		for _, o := range opened {
-			fmt.Fprintf(&line, "%t ", <-o)
+		// Each is bounded, so one that has not fared by now is the system's
+		// doing, and is said so in place of being waited for.
+		late := time.After(answerWait / 2)
+		answered := make([]string, len(probes))
+		for i := range fared {
+			select {
+			case answered[i] = <-fared[i]:
+			case <-late:
+				return fmt.Errorf("%s did not return", probes[i].network()+" "+probes[i].address())
+			}
 		}
-		if _, err := fmt.Fprintln(answers, line.String()); err != nil {
+		if _, err := fmt.Fprintln(answers, strings.Join(answered, " ")); err != nil {
 			return err
 		}
 	}
 	return lines.Err()
 }
 
+// send sends one probe, and gives whether a connection was opened or the
+// packet was handed on.
+func (p probe) send() string {
+	c, err := net.DialTimeout(p.network(), p.address(), arrives)
+	if err != nil {
+		return failed
+	}
+	err = c.SetDeadline(time.Now().Add(arrives))
+	if err == nil && p.protocol == "UDP" {
+		_, err = c.Write([]byte("x"))
+	}
+	if errors.Join(err, c.Close()) != nil {
+		return failed
+	}
+	return opened
+}
+
 // Cable is the two networks: the peer that sends, and what listens here.
 type Cable struct {
 	send    io.Writer
-	answers *bufio.Scanner
+	answers chan string
 	heard   map[probe]net.PacketConn
 }
 
@@ -101,7 +124,13 @@ type Cable struct {
 // answers are the two ends of a process that runs Send in the other network.
 func Listen(t *testing.T, asked io.Writer, answers io.Reader) *Cable {
 	t.Helper()
-	c := &Cable{send: asked, answers: bufio.NewScanner(answers), heard: make(map[probe]net.PacketConn)}
+	c := &Cable{send: asked, answers: make(chan string), heard: make(map[probe]net.PacketConn)}
+	go func() {
+		defer close(c.answers)
+		for lines := bufio.NewScanner(answers); lines.Scan(); {
+			c.answers <- lines.Text()
+		}
+	}()
 	for _, p := range probes {
 		if p.protocol == "UDP" {
 			l, err := net.ListenPacket(p.network(), p.address())
@@ -134,14 +163,20 @@ func (c *Cable) arrived(t *testing.T) map[probe]bool {
 	if _, err := fmt.Fprintln(c.send, "send"); err != nil {
 		t.Fatal(err)
 	}
-	if !c.answers.Scan() {
-		t.Fatalf("the peer stopped: %v", c.answers.Err())
+	var line string
+	select {
+	case line = <-c.answers:
+	case <-time.After(answerWait):
+	}
+	fared := strings.Fields(line)
+	if len(fared) != len(probes) {
+		t.Fatalf("the sender answered %q and not how each probe fared", line)
 	}
 	got := make(map[probe]bool)
-	for i, answer := range strings.Fields(c.answers.Text()) {
+	for i, answer := range fared {
 		p := probes[i]
 		if p.protocol == "TCP" {
-			got[p] = answer == "true"
+			got[p] = answer == opened
 			continue
 		}
 		if err := c.heard[p].SetReadDeadline(time.Now().Add(arrives / 4)); err != nil {
