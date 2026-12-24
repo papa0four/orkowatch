@@ -210,7 +210,7 @@ NetBSD in place of macOS). Under `owatch all` the audit module reports that erro
 | Rule | Platform | Rating |
 |---|---|---|
 | `firewall.no_active_manager`: no firewall manager is active and nf_tables filters nothing (Linux), or no packet filter is filtering (FreeBSD) | Linux, FreeBSD | CRITICAL |
-| `firewall.accepts_by_default`: a firewall filters the host, and lets in the incoming traffic no rule names, as a ban list alone does | Linux | MEDIUM |
+| `firewall.accepts_by_default`: a firewall filters the host, and lets in the incoming traffic no rule names, as a ban list alone does, or over IPv6 alone | Linux | MEDIUM |
 | `firewall.ufw_inactive`: UFW is installed but not enforcing | Linux | HIGH |
 | `firewall.firewalld_not_running`: firewalld is installed but not running | Linux | HIGH |
 | `firewall.iptables_default_accept`: the iptables INPUT chain accepts by default with no ingress rules | Linux | HIGH |
@@ -218,7 +218,9 @@ NetBSD in place of macOS). Under `owatch all` the audit module reports that erro
 | `firewall.all_profiles_disabled`: Windows Firewall is disabled on every profile | Windows | CRITICAL |
 
 On Linux, a firewall set up with any tool counts, `nft` included: owatch reads the rules
-from the kernel. Where one is filtering, the rules for UFW, firewalld, and iptables pass
+from the kernel, over IPv4 and IPv6, and works out what they do with traffic no rule names.
+`iptables` filters IPv4 alone, so a host set up with it can still be open over IPv6, and
+the finding says so. Where one is filtering, the rules for UFW, firewalld, and iptables pass
 even if those are off. The kernel shows its rules only to root, so run the audit with
 `sudo` to have them read.
 

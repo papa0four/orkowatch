@@ -226,9 +226,7 @@ checker passes an observation that may not apply without branching.
 |---|---|---|
 | `firewall.go` | every | `FirewallChecker`, `hostListening` |
 | `firewall_unix.go` | Unix | `UnixFirewallChecker`, `firewallTool`, `firewallState`, `kernelFilter`, `judge`, `concludeStopped`, `concludeDefault`, `reportTool`, `queryTool`, `listRules` |
-| `firewall_linux.go` | linux | `firewallTools` for iptables, ufw, and firewalld, and their parsers |
-| `nftables_linux.go` | linux | `readKernelFilter`, the netlink requests to nf_tables, and `ingressChains` |
-| `firewall_default_linux.go` | linux | `filterChains`, which follows a packet no rule names, `nfRule` and `parseIptablesDefault`, which put rules in its form |
+| `firewall_linux.go` | linux | `readKernelFilter`, which asks `internal/netfilter`, and `firewallTools` for iptables, ufw, and firewalld, and their parsers |
 | `firewall_freebsd.go` | freebsd | `firewallTools` for pf, ipfw, and ipfilter, their parsers, and how each is told loaded |
 | `firewall_unsupported.go` | darwin, openbsd, netbsd | `firewallTools` returning none |
 | `firewall_rules.go` | linux, freebsd, windows | `filterLines`, `after` |
@@ -236,7 +234,8 @@ checker passes an observation that may not apply without branching.
 
 On Unix a `firewallTool` is one manager: the backend it programs, the command that
 reports its state and the parser for it, the status the state command exits with to
-say the manager is not running (`stoppedStatus`), how to list its rules, the rule it
+say the manager is not running (`stoppedStatus`), whether that command runs others by
+their names (`runsOthers`, as `ufw status` runs `sysctl`), how to list its rules, the rule it
 is judged by (`disabledKey`), and for a kernel module how to tell it is loaded.
 `queryTool` concludes the manager's rule:
 
@@ -245,7 +244,7 @@ is judged by (`disabledKey`), and for a kernel module how to tell it is loaded.
 | The state command's program is not installed, or the module is not loaded | `notapplicable` |
 | The program could not be looked for, or the command failed | `error` |
 | The command exited with `stoppedStatus`, or the parser reports `firewallDisabled` | Left to `judge`, below |
-| The parser reports `firewallEnforcing` | Pass, and the rules are listed in the narration |
+| The parser reports `firewallEnforcing` | Pass, and the rules are listed in the narration; left to `judge` where the kernel holds nothing that blocks |
 | The parser reports `firewallEnabled`, a filter that filters only by its rules | Pass with rules; left to `judge` with none; `error` when they cannot be listed |
 | The parser does not recognize the output | `unknown` |
 
@@ -266,33 +265,60 @@ run. Otherwise the rule is observed with where the host listens.
 
 Linux lists iptables (`iptables -S`), ufw (`ufw status verbose`), and firewalld
 (`firewall-cmd --state`, whose stopped status is `firewalldNotRunning`), each with a
-rule of its own. Rules written with `nft` belong to none of them, and `iptables` does not
-list them, so `readKernelFilter` (`nftables_linux.go`) asks the kernel for the tables and
-chains of nf_tables over a netlink socket, which only root may do. A chain filters the
-host when it is a filter chain on the input hook that reaches IPv4, in a table that is
-not dormant, and its policy drops or it holds a rule. Its table, name, policy, and
-number of rules are narrated. A kernel without nf_tables holds none. FreeBSD lists pf,
-ipfw, and ipfilter with no rule of their own, so each is narrated and only the host's
-rule is concluded.
+rule of its own. Where the kernel gives its rules, its word is taken over theirs: a
+manager can run with rules that block nothing, and rules written with `nft` belong to
+none of them. `readKernelFilter` asks `internal/netfilter`, below, for the chains that
+can block a packet on its way in and for the fate of each kind of packet. FreeBSD lists
+pf, ipfw, and ipfilter with no rule of their own, so each is narrated and only the
+host's rule is concluded.
 
 `concludeDefault` concludes `firewall.accepts_by_default` on Linux: whether a host that is
-filtered blocks the incoming traffic no rule names. `filterChains.byDefault` follows such
-a packet through a chain and those it jumps or goes to, up to the policy. A rule that
-names an address, a port, or the like is left out, since the packet is one it does not
-name. A rule on a whole interface or protocol, or on new connections, counts only where
-it blocks (`mostPackets`), and one whose condition is not known only where both ways end
-alike (`somePackets`); otherwise the fate is unclear. The rules of nf_tables and those of
-`iptables -S` are put in that one form. The kernel holds some conditions of iptables in
-a form of their own, so what `iptables -S` gives stands for that chain unless the kernel
-shows that it blocks.
+filtered blocks the incoming traffic no rule names.
 
-| What the filters do with the packet | Conclusion |
+| What the kernel says | Conclusion |
 |---|---|
-| No filter is on the host | `notapplicable`, or the host rule's own result where that is undetermined |
-| One blocks it | Pass |
-| The kernel's rules could not be read | `error` |
-| Each accepts it | Observed, with the filters and where the host listens |
-| It is unclear | `unknown` |
+| No chain can block | `notapplicable` |
+| Its rules could not be read | `error` |
+| Any kind of packet is let in | Observed, with each kind that is and where the host listens |
+| None is let in, and the fate of one is unclear | `unknown`, naming it |
+| Every kind is blocked | Pass |
+
+#### What the kernel does with a packet
+
+`internal/netfilter` answers by running a sample packet through the rules as the kernel
+does. It judges no rule by its form, since two rule sets that look unlike can do the
+same.
+
+| File | Owns |
+|---|---|
+| `rules.go` | `Read`, `Rules.Filters`, and `Rules.Arrivals`, which are all a caller uses |
+| `packet.go` | The interfaces packets arrive on, and the sample packets and their headers |
+| `follow.go` | `walk`, which follows a packet through chains, hooks, jumps, and policies |
+| `nftables.go`, `expressions.go` | The chains and sets of nf_tables, and `machine`, which runs a rule's expressions over the kernel's registers |
+| `xtables.go` | The conditions and targets of iptables, which both of its forms hold |
+| `legacy.go` | The older tables of iptables, read with `getsockopt` |
+| `netlink.go` | The requests to nf_tables and the form of their answers |
+
+A sample is the first packet of a new connection, TCP and UDP, over IPv4 and IPv6 where
+the host has an address of each, on each interface a default route leaves by. It passes
+the ingress, prerouting, and input hooks in the order of their priorities. Samples from
+several addresses to several ports are tried until one meets no rule that names its
+address or port (`unnamedFate`), and its fate is the answer.
+
+A step whose outcome cannot be known, as a rate, a payload, or a program the packet is
+handed to, is followed both ways. The fate is `Unclear` unless both end alike. A bit of a
+header that differs from packet to packet is marked as not known, and so is anything
+computed from it. So a kind of expression this package does not know can cost an answer
+and never make a wrong one.
+
+What filters outside netfilter, as an XDP or tc program does, is not read.
+
+`TestKernel` holds the package to the kernel. As root it makes two networks joined by a
+cable, loads rule sets in one, sends packets from the other, and compares what arrives
+with what the package says: each script of `testdata/rulesets`, then rule sets made at
+random (`OWATCH_KERNEL_RULESETS`, `OWATCH_KERNEL_SEED`). CI runs it on every change with
+`OWATCH_KERNEL_REQUIRED` set, so a host that cannot run it fails. A form of rule found to
+be judged wrongly is added to `testdata/rulesets` or to `randomRuleset`.
 
 On Windows, `Check` reads `netsh.exe advfirewall show allprofiles state` and
 `parseWindowsFirewallStatus` reads the Domain, Private, and Public profiles from it.

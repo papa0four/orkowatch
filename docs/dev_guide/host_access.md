@@ -17,7 +17,7 @@ which call into it.
 
 | Package | Owns |
 |---|---|
-| `internal/hostcmd` | Running a program of the host: by an absolute path, found only in the system's own directories, with no environment |
+| `internal/hostcmd` | Running a program of the host: by an absolute path, found only in the system's own directories, with no environment or one the caller states |
 | `internal/elevation` | Whether the process is elevated, the operator behind an elevated run, and whether a directory can be changed by someone the run should not trust |
 | `internal/fspath` | The real path of a directory, whether one path lies within another, creating a file only where nothing is, and opening a file only when it is a regular file, or a link leads to one |
 | `internal/treewalk` | Walking directory trees with a bounded set of workers |
@@ -27,7 +27,8 @@ which call into it.
 `Run` (`hostcmd.go`) runs a program with an empty environment and returns what it
 printed; when the program fails, the error carries what it printed to standard error,
 and a program killed by a signal while run with no environment says so, since a program
-that cannot run without one dies that way. `RunWith` runs one with the variables its
+that cannot run without one dies that way. `RunWithPath` does the same with `PATH` naming
+the system's own directories, for a program that runs others by their names. `RunWith` runs one with the variables its
 caller states and no other. Both refuse a path that is not absolute, since it would be
 searched for.
 
@@ -166,6 +167,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | Symbol | Called from |
 |---|---|
 | `hostcmd.Run`, `RunProgram`, `Find`, `ExitCode` | `internal/security/checker`, `internal/softwarelist`, `internal/account`, `internal/osfingerprint` |
+| `hostcmd.RunWithPath` | `internal/security/checker/firewall_unix.go`, for `ufw`, whose status runs `sysctl` |
 | `hostcmd.RunWith` | `internal/security/checker/privilege.go`, which adds `LC_ALL=C` to the environment of `sudo`, which needs it to run and be read |
 | `elevation.Elevated` | `internal/report/write.go`, `internal/dataset/store`, `internal/dataset/fetch/fetch.go`, `cmd/commands/refresh/refresh.go`, `internal/security/checker/privilege.go`, `internal/sockets/read_linux.go` |
 | `elevation.AdministratorInEffect` | `internal/sockets/read_windows.go` |
