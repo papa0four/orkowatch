@@ -49,13 +49,13 @@ func TestParseTables(t *testing.T) {
 
 	tcp4 := table(
 		join(dword(2), ip4(0, 0, 0, 0), portBytes(22), ip4(0, 0, 0, 0), portBytes(0), dword(7700)),
-		join(dword(5), ip4(100, 115, 50, 102), portBytes(139), ip4(10, 0, 0, 9), portBytes(51322), dword(4)),
+		join(dword(5), ip4(192, 0, 2, 5), portBytes(139), ip4(198, 51, 100, 9), portBytes(51322), dword(4)),
 		join(dword(11), ip4(127, 0, 0, 1), portBytes(22), ip4(127, 0, 0, 1), portBytes(49152), dword(0)),
 	)
 	got := parseTCP4(tcp4)
 	want := []row{
 		{protocol: TCP, state: "LISTEN", local: "0.0.0.0:22", scope: ScopeWildcard, pid: 7700},
-		{protocol: TCP, state: "ESTABLISHED", local: "100.115.50.102:139", remote: "10.0.0.9:51322", scope: ScopeSpecific, pid: 4},
+		{protocol: TCP, state: "ESTABLISHED", local: "192.0.2.5:139", remote: "198.51.100.9:51322", scope: ScopeSpecific, pid: 4},
 		{protocol: TCP, state: "TIME_WAIT", local: "127.0.0.1:22", remote: "127.0.0.1:49152", scope: ScopeLoopback, pid: 0},
 	}
 	compareRows(t, "tcp4", got, want)
