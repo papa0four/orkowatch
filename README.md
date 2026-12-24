@@ -44,16 +44,10 @@ The installer downloads the newest release, checks its SHA-256 checksum, and add
 
 Run these as root, or from an account that can use `sudo`.
 
-**Install**
+**Install or update**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.sh | sh
-```
-
-**Update**
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.sh | sh -s -- update
 ```
 
 **Uninstall**
@@ -77,7 +71,7 @@ With `fetch`, on FreeBSD:
 fetch -qo - https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.sh | sh
 ```
 
-To update or uninstall, add `-s -- update` or `-s -- uninstall` to the end.
+To uninstall, add `-s -- uninstall` to the end.
 
 </details>
 
@@ -88,32 +82,61 @@ sets up tab completion for bash, zsh, and fish if you have them.
 
 ### Windows
 
-Right-click PowerShell, choose **Run as administrator**, and run one of these.
+You can use PowerShell or Command Prompt. Find either one in the Start menu, right-click
+it, and choose **Run as administrator**.
 
-**Install**
+#### PowerShell
+
+**Install or update**
 
 ```powershell
 irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1 | iex
 ```
 
-**Update**
+**Uninstall**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1))) update
+irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1 -OutFile "$env:TEMP\owatch.ps1"
+powershell -ExecutionPolicy Bypass -File "$env:TEMP\owatch.ps1" uninstall
+```
+
+#### Command Prompt
+
+**Install or update**
+
+```bat
+curl -fsSL -o "%TEMP%\owatch.ps1" https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1
+powershell -ExecutionPolicy Bypass -File "%TEMP%\owatch.ps1"
 ```
 
 **Uninstall**
 
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1))) uninstall
+```bat
+curl -fsSL -o "%TEMP%\owatch.ps1" https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1
+powershell -ExecutionPolicy Bypass -File "%TEMP%\owatch.ps1" uninstall
 ```
 
-owatch is installed in `C:\Program Files\orkowatch`. Once it's there, open a new terminal
-and run it. You don't need to be an administrator. Double-clicking `owatch.exe` won't
-work, because it's a terminal program and its window closes right away.
+Windows Server 2016 doesn't come with `curl`, so use PowerShell there.
 
-If you download the file yourself, your browser may warn you about it. owatch isn't
-signed with a certificate.
+#### What these commands do
+
+`irm` and `curl` download the installer script. `iex` runs it right away, and the other
+commands save it to your temporary folder and run it from there. `-ExecutionPolicy Bypass`
+allows that one script to run, and doesn't change your computer's settings.
+
+The installer puts owatch in `C:\Program Files\orkowatch`. Once it's there, open a new
+terminal and run it. You don't need to be an administrator.
+
+#### Without the installer
+
+Download `owatch_windows_amd64.exe` from the
+[releases page](https://github.com/papa0four/orkowatch/releases), rename it to
+`owatch.exe`, and run it from a terminal in that folder: `.\owatch.exe all`. Your browser
+may warn you about the file, because owatch isn't signed with a certificate. To remove
+owatch, delete the file.
+
+Double-clicking `owatch.exe` won't work. It's a terminal program, and its window closes
+right away.
 
 ### macOS
 
