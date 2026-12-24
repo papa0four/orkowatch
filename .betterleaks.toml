@@ -1,0 +1,110 @@
+# What Betterleaks looks for here: its own rules for secrets, and rules for
+# details of one machine, which no secret scanner has and which captured output
+# can carry into a test or a document. Betterleaks reads this file only where it
+# is named: betterleaks git --config .betterleaks.toml.
+#
+# A rule here states a form and the examples the repository uses, never a real
+# value: this file is public. Examples come from the ranges set aside for them,
+# as 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, and 2001:db8::/32.
+#
+# The rules for details of a machine judge commits made since they were written.
+# betterleaks config check .betterleaks.toml runs the tests below them.
+
+title = "orkowatch"
+minVersion = "v2.0.3"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "private-address"
+description = "An address of a private or carrier-grade network, which can be a real machine's."
+regex = '''(?:^|[^0-9A-Za-z.-])((?:10|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){2,3})\b'''
+keywords = ["10.", "192.168.", "172.", "100."]
+confidence = "medium"
+# Allowed: versions of three parts, 10.0.0.0/24, the range of Docker's own
+# network, and the addresses Tailscale's published rules name.
+filter = '''
+(attributes["git.committer_date"] ?? "") != "" && attributes["git.committer_date"] < "2026-12-24T00:00:00Z"
+|| !matchesAny(finding.secret, [`^\d+\.\d+\.\d+\.\d+$`])
+|| matchesAny(finding.secret, [`^10\.0\.0\.\d+$`, `^172\.17\.0\.\d+$`, `^100\.64\.0\.[01]$`, `^100\.115\.92\.0$`])
+|| matchesAny(attributes["path"] ?? "", [`(?:^|/)pkgversion/testdata/`])
+'''
+
+[[rules.tests]]
+name = "a carrier-grade address"
+input = 'local: "100.99.88.77:139"' # betterleaks:allow
+expect = [{ secret = "100.99.88.77" }] # betterleaks:allow
+
+[[rules.tests]]
+name = "a home network's address at the end of a sentence"
+input = "It answered at 192.168.44.55." # betterleaks:allow
+expect = [{ secret = "192.168.44.55" }] # betterleaks:allow
+
+[[rules.tests]]
+name = "an example"
+input = "10.0.0.9 and 192.0.2.5 and 100.64.0.0/10 and 172.17.0.2"
+expect = []
+
+[[rules.tests]]
+name = "a version"
+input = "macOS 10.15.7, Windows 10.0.26200.10253, and MariaDB 10.11.6"
+expect = []
+
+[[rules.tests]]
+name = "a commit made before the rule"
+input = "192.168.44.55" # betterleaks:allow
+attributes = { "git.committer_date" = "2026-11-01T00:00:00Z" }
+expect = []
+
+[[rules]]
+id = "home-folder"
+description = "A home folder that names an account."
+regex = '''(?i)(?:/home/|/Users/|[a-z]:\\{1,2}Users\\{1,2}|/[a-z]/Users/)([a-z][a-z0-9._-]*)'''
+keywords = ["/home/", "/users/", "\\users\\"]
+confidence = "medium"
+filter = '''
+(attributes["git.committer_date"] ?? "") != "" && attributes["git.committer_date"] < "2026-12-24T00:00:00Z"
+|| matchesAny(finding.secret, [`(?i)^(?:a|a_[a-z]+|alice|bob|someone|user|username|you|name|runner|runneradmin|public|default|shared)$`])
+'''
+
+[[rules.tests]]
+name = "Linux"
+input = "wrote /home/realname/project/report.json" # betterleaks:allow
+expect = [{ secret = "realname" }]
+
+[[rules.tests]]
+name = "Windows, as Go writes it"
+input = 'C:\\Users\\realname\\Desktop' # betterleaks:allow
+expect = [{ secret = "realname" }]
+
+[[rules.tests]]
+name = "examples"
+input = 'C:\Users\a\x /home/alice/.ssh /home/<name> /Users/runner/work'
+expect = []
+
+[[rules]]
+id = "windows-account-identifier"
+description = "The identifier of an account of one Windows machine or domain."
+regex = '''\b(S-1-5-21-\d{6,10}-\d{6,10}-\d{6,10}(?:-\d+)?)\b'''
+keywords = ["s-1-5-21-"]
+confidence = "high"
+filter = '''
+(attributes["git.committer_date"] ?? "") != "" && attributes["git.committer_date"] < "2026-12-24T00:00:00Z"
+'''
+
+[[rules.tests]]
+name = "an account's"
+input = "owner S-1-5-21-1234567890-1234567890-1234567890-1001" # betterleaks:allow
+expect = [{ secret = "S-1-5-21-1234567890-1234567890-1234567890-1001" }] # betterleaks:allow
+
+[[rules.tests]]
+name = "an example, and a group every machine has"
+input = "S-1-5-21-1-2-3-1001 S-1-5-32-544"
+expect = []
+
+[[rules]]
+id = "local-file"
+description = "A file that belongs on one machine, or that holds a key."
+path = '''(?i)(?:^|/)(?:CLAUDE(?:\.local)?\.md|\.claude/.*|\.vscode/.*|\.idea/.*|sbom.*\.json|\.env(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519)|.*\.(?:pem|p12|pfx|key|kdbx|ppk|qcow2|vhdx?|pcapng?|dmp))$'''
+confidence = "high"

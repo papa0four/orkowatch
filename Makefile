@@ -15,6 +15,7 @@
 #   - gosec            go install github.com/securego/gosec/v2/cmd/gosec@latest
 #   - govulncheck      go install golang.org/x/vuln/cmd/govulncheck@latest
 #   - gitleaks         go install github.com/zricethezav/gitleaks/v8@latest
+#   - betterleaks      go install github.com/betterleaks/betterleaks/v2@latest
 #   - checkmake        https://github.com/checkmake/checkmake
 #   - syft             https://github.com/anchore/syft
 #   - grype            https://github.com/anchore/grype
@@ -105,7 +106,7 @@ SUPPORTED_GOOS := $(sort $(foreach t,$(SUPPORTED_TARGETS),$(word 1,$(subst /, ,$
 # textually and does not expand variables, so a computed list reads to it as no
 # phony declaration at all. checkmake's minphony and phonydeclared rules are
 # what keep this list complete; makefile-check keeps help coverage complete.
-.PHONY: build build-all check-platforms install uninstall fmt fmt-check vet lint lint-platforms govulncheck gosec test check makefile-check gitleaks syft-grype shell-lint ps-lint docs clean help
+.PHONY: build build-all check-platforms install uninstall fmt fmt-check vet lint lint-platforms govulncheck gosec test check makefile-check gitleaks betterleaks syft-grype shell-lint ps-lint docs clean help
 
 ##@ Build
 
@@ -218,7 +219,7 @@ test:
 	@echo "[+] All tests passed."
 
 ## check: run every quality gate in sequence
-check: makefile-check fmt-check vet lint lint-platforms govulncheck gosec gitleaks syft-grype test check-platforms
+check: makefile-check fmt-check vet lint lint-platforms govulncheck gosec gitleaks betterleaks syft-grype test check-platforms
 	@echo ""
 	@echo "[+] All quality gates passed."
 
@@ -247,7 +248,15 @@ makefile-check:
 ## gitleaks: scan for accidentally committed secrets and credentials
 gitleaks:
 	@echo "[*] Running gitleaks..."
-	@gitleaks git --verbose . && echo "[+] No secrets found." || (echo "[-] Secrets detected. Review output above." && exit 1)
+	@gitleaks git --redact --verbose . && echo "[+] No secrets found." || (echo "[-] Secrets detected. Review output above." && exit 1)
+
+## betterleaks: scan for secrets, and for private details of a machine
+betterleaks:
+	@echo "[*] Running betterleaks..."
+	@betterleaks config check .betterleaks.toml
+	@betterleaks git --config .betterleaks.toml --ignore-file .betterleaksignore --redact --match-context 0L . && \
+		git log --format=%B | betterleaks stdin --config .betterleaks.toml --ignore-file .betterleaksignore --redact --match-context 0L && \
+		echo "[+] No leaks found." || (echo "[-] Leaks detected. Review output above." && exit 1)
 
 ## syft-grype: generate SBOM and scan for vulnerabilities
 syft-grype:

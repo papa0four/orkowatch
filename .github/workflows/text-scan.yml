@@ -1,0 +1,54 @@
+name: Text Scan
+
+# Issues, pull requests, comments, reviews, and release notes are public the
+# moment they are posted, and the scan of the history does not see them. This
+# one reads each when it is written or edited, and fails where it holds a secret
+# or a private detail. Edit the text to remove it, and delete the earlier
+# version from the text's edit history.
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+  pull_request:
+    types: [opened, edited, reopened]
+  pull_request_review:
+    types: [submitted, edited]
+  pull_request_review_comment:
+    types: [created, edited]
+  release:
+    types: [published, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  text:
+    name: Scan the text
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the rules
+        uses: actions/checkout@v7
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install Betterleaks
+        run: |
+          go install github.com/betterleaks/betterleaks/v2@v2.0.3
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # The text is read from the event's file and piped, never put in a
+      # command, since anyone can write it. What is found is not printed.
+      - name: Scan the text for secrets and private details
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -r '[.issue.title, .issue.body, .comment.body, .pull_request.title, .pull_request.body,
+              .review.body, .release.name, .release.body] | map(strings) | join("\n")' "$GITHUB_EVENT_PATH" |
+            betterleaks stdin --config .betterleaks.toml \
+              --ignore-file .betterleaksignore --redact --match-context 0L

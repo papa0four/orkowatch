@@ -1,0 +1,10 @@
+# Values Betterleaks takes for a secret that are none. Each line is what
+# betterleaks fingerprint prints for the value, so only a value that is no
+# secret belongs here: a short one can be worked out from its fingerprint.
+
+# The words "a password", in a comment on repository addresses that hold one.
+afd1368cbf1509870eecbbce3c3bc4614e5d10e9f03aa6590db688d4cffbe86b
+# The version 1.2-22.1 of a package whose name ends in password, in OSV's data.
+04b6f4fa50485717f5b5aca9f63d8653f965942dcc8827ffed3b5bfe7f57a262
+# The key of a rule, users.nologin_account_password_set.
+3e5511dae3efe09df9be85f5c418bf1af2c62d9b4959f985c571558d17da76e5
