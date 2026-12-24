@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/papa0four/orkowatch/internal/arrival"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -225,12 +226,14 @@ func TestFirewallRulesHeedEveryFilter(t *testing.T) {
 func TestFirewallDefaultRule(t *testing.T) {
 	const rule = "firewall.accepts_by_default"
 	linux := checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}}
-	kernel := func(err error, chains int, arrivals ...arrival) kernelFilter {
+	kernel := func(err error, chains int, arrivals ...arrival.Arrival) kernelFilter {
 		return kernelFilter{name: "netfilter", backend: backendNetfilter, chains: slices.Repeat([]string{"a chain"}, chains), arrivals: arrivals, err: err, defaultKey: rule}
 	}
 	ufw := []firewallTool{{name: "ufw", program: "sh", backend: backendNetfilter, stateArgs: []string{"true"}, disabledKey: "firewall.ufw_inactive",
 		parseState: func([]byte) firewallState { return firewallEnforcing }, parseRules: func([]byte) []string { return nil }}}
-	blocked, let, unclear := arrival{"TCP over IPv4", ingressBlocked}, arrival{"TCP over IPv6", ingressAccepted}, arrival{"UDP over IPv4", ingressUnclear}
+	blocked := arrival.Arrival{Family: arrival.IPv4, Protocol: arrival.TCP, Fate: arrival.Blocked}
+	let := arrival.Arrival{Family: arrival.IPv6, Protocol: arrival.TCP, Fate: arrival.Accepted}
+	unclear := arrival.Arrival{Family: arrival.IPv4, Protocol: arrival.UDP, Fate: arrival.Unclear}
 
 	for _, tc := range []struct {
 		name   string

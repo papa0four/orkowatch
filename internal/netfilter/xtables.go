@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/papa0four/orkowatch/internal/arrival"
 )
 
 // The conditions and targets of iptables, which its older tables hold and
@@ -139,7 +141,7 @@ func (m *machine) meets(name string, revision uint32, f *fields) (met, known boo
 	case "set":
 		return f.one(3)&ipsetInvert != 0, revision > 0
 	case "rpfilter":
-		return f.one(0)&rpfilterInvert == 0, p.device.routed
+		return f.one(0)&rpfilterInvert == 0, p.device.Routed
 	}
 	return false, false
 }
@@ -148,11 +150,11 @@ func (m *machine) meets(name string, revision uint32, f *fields) (met, known boo
 // and udp matches both begin with.
 func (m *machine) meetsPorts(f *fields, inverted uint8) bool {
 	low, high := f.two(4), f.two(6)
-	target := between(m.packet.port, low, high) != (inverted&portsTargetInvert != 0)
+	target := between(m.packet.Port, low, high) != (inverted&portsTargetInvert != 0)
 	if inverted&portsTargetInvert == 0 && target && (low != 0 || high != 1<<16-1) {
 		m.named = true
 	}
-	return target && between(sourcePort, f.two(0), f.two(2)) != (inverted&portsSourceInvert != 0)
+	return target && between(arrival.SourcePort, f.two(0), f.two(2)) != (inverted&portsSourceInvert != 0)
 }
 
 func (m *machine) meetsTCP(f *fields) (met, known bool) {
@@ -183,8 +185,8 @@ func (m *machine) meetsMultiport(revision uint32, f *fields) (met, known bool) {
 		return false
 	}
 	of := f.one(0)
-	source := of != multiportTarget && holds(sourcePort)
-	target := of != multiportSource && holds(m.packet.port)
+	source := of != multiportTarget && holds(arrival.SourcePort)
+	target := of != multiportSource && holds(m.packet.Port)
 	inverted := revision == 1 && f.flag(multiportInvert)
 	m.named = m.named || target && !inverted
 	return (source || target) != inverted, true
@@ -230,12 +232,12 @@ func (m *machine) meetsAddressRange(f *fields) bool {
 	}
 	if flags&rangeSource != 0 {
 		inverted := flags&rangeSourceInvert != 0
-		if within(m.packet.source.AsSlice(), 0) == inverted {
+		if within(m.packet.Source.AsSlice(), 0) == inverted {
 			return false
 		}
 		m.named = m.named || !inverted
 	}
-	return flags&rangeTarget == 0 || within(m.packet.target.AsSlice(), 2*rangeAddress) != (flags&rangeTargetInvert != 0)
+	return flags&rangeTarget == 0 || within(m.packet.Target.AsSlice(), 2*rangeAddress) != (flags&rangeTargetInvert != 0)
 }
 
 // passingTargets are the targets that do something to a packet, or with it,

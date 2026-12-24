@@ -4,13 +4,13 @@
 
 package netfilter
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/papa0four/orkowatch/internal/arrival"
+)
 
 type (
-	// Fate is what becomes of a packet. The zero value is one that the rules
-	// do not show.
-	Fate uint8
-
 	// condition is whether a rule applies to a packet.
 	condition uint8
 
@@ -71,24 +71,6 @@ type (
 	}
 )
 
-// The fates of a packet.
-const (
-	Unclear Fate = iota
-	Blocked
-	Accepted
-)
-
-// String is the fate as a test or a report states it.
-func (f Fate) String() string {
-	switch f {
-	case Blocked:
-		return "blocked"
-	case Accepted:
-		return "accepted"
-	}
-	return "unclear"
-}
-
 const (
 	never condition = iota
 	always
@@ -125,7 +107,7 @@ const (
 
 // fate runs the packet through each chain in turn. named is whether a rule
 // that names its address or port had a part in it.
-func fate(p *packet, bases []*chain) (f Fate, named bool) {
+func fate(p *packet, bases []*chain) (f arrival.Fate, named bool) {
 	w := walk{packet: p, bases: bases}
 	f = w.enter(0, state{markKnown: true, connectionMarkKnown: true})
 	return f, w.named
@@ -133,22 +115,22 @@ func fate(p *packet, bases []*chain) (f Fate, named bool) {
 
 // enter runs the packet through the chains on its hooks from the one at. One
 // that accepts it hands it to the next, and one that drops it ends its way.
-func (w *walk) enter(at int, s state) Fate {
+func (w *walk) enter(at int, s state) arrival.Fate {
 	for ; at < len(w.bases); at++ {
 		if w.bases[at].takes(w.packet) {
 			break
 		}
 	}
 	if at == len(w.bases) {
-		return Accepted
+		return arrival.Accepted
 	}
 	base := w.bases[at]
 	s.tracked = base.hook == input || base.hook == prerouting && base.priority > trackingPriority
 
-	onward := func(s state) Fate { return w.enter(at+1, s) }
-	return w.run(base, 0, s, onward, func(s state) Fate {
+	onward := func(s state) arrival.Fate { return w.enter(at+1, s) }
+	return w.run(base, 0, s, onward, func(s state) arrival.Fate {
 		if base.drops {
-			return Blocked
+			return arrival.Blocked
 		}
 		return onward(s)
 	})
@@ -157,7 +139,7 @@ func (w *walk) enter(at int, s state) Fate {
 // takes reports whether the packet enters a chain on a hook, by its family
 // and, on the ingress hook, its interface.
 func (c *chain) takes(p *packet) bool {
-	if c.hook == ingress && !slices.Contains(c.devices, p.device.name) {
+	if c.hook == ingress && !slices.Contains(c.devices, p.device.Name) {
 		return false
 	}
 	return c.family == familyInet || c.family == familyNetdev || c.family == p.family
@@ -165,10 +147,10 @@ func (c *chain) takes(p *packet) bool {
 
 // run follows the packet through a chain from the rule at. accepted is what
 // follows a rule that accepts it, and left what follows the end of the chain.
-func (w *walk) run(c *chain, at int, s state, accepted, left func(state) Fate) Fate {
+func (w *walk) run(c *chain, at int, s state, accepted, left func(state) arrival.Fate) arrival.Fate {
 	for ; at < len(c.rules); at++ {
 		if w.steps++; w.steps > maxSteps {
-			return Unclear
+			return arrival.Unclear
 		}
 		applies, does, after, named := c.rules[at].apply(w.packet, s)
 		if applies == never {
@@ -177,7 +159,7 @@ func (w *walk) run(c *chain, at int, s state, accepted, left func(state) Fate) F
 		}
 		w.named = w.named || named
 
-		var taken Fate
+		var taken arrival.Fate
 		switch does.kind {
 		case goOn:
 			if applies == perhaps {
@@ -186,7 +168,7 @@ func (w *walk) run(c *chain, at int, s state, accepted, left func(state) Fate) F
 			s = after
 			continue
 		case drop:
-			taken = Blocked
+			taken = arrival.Blocked
 		case accept:
 			taken = accepted(after)
 		case leave:
@@ -194,12 +176,12 @@ func (w *walk) run(c *chain, at int, s state, accepted, left func(state) Fate) F
 		case goTo:
 			taken = w.run(does.to, 0, after, accepted, left)
 		case jump:
-			taken = w.run(does.to, 0, after, accepted, func(s state) Fate { return w.run(c, at+1, s, accepted, left) })
+			taken = w.run(does.to, 0, after, accepted, func(s state) arrival.Fate { return w.run(c, at+1, s, accepted, left) })
 		default:
-			taken = Unclear
+			taken = arrival.Unclear
 		}
-		if applies == perhaps && taken != Unclear && w.run(c, at+1, s, accepted, left) != taken {
-			return Unclear
+		if applies == perhaps && taken != arrival.Unclear && w.run(c, at+1, s, accepted, left) != taken {
+			return arrival.Unclear
 		}
 		return taken
 	}

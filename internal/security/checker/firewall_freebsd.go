@@ -5,12 +5,18 @@
 package checker
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/papa0four/orkowatch/internal/arrival"
+	"github.com/papa0four/orkowatch/internal/bsdfilter"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
 // The packet filters FreeBSD ships, each its own enforcement point.
@@ -26,6 +32,7 @@ const (
 // reserves for the default rule, which every listing ends with.
 const (
 	ipfwEnable          = "net.inet.ip.fw.enable"
+	ipfwEnable6         = "net.inet6.ip6.fw.enable"
 	ipfwDefaultToAccept = "net.inet.ip.fw.default_to_accept"
 	ipfwDefaultRule     = "65535"
 )
@@ -41,8 +48,9 @@ func firewallTools() []firewallTool {
 			loaded:     deviceLoaded("/dev/pf"),
 			stateArgs:  []string{"pfctl", "-si"},
 			parseState: parsePfState,
-			rulesArgs:  []string{"pfctl", "-sr"},
+			rulesArgs:  []string{"pfctl", "-a", "*", "-sr"},
 			parseRules: parseListedRules,
+			judge:      judgePf,
 		},
 		{
 			name:       "ipfw",
@@ -53,6 +61,7 @@ func firewallTools() []firewallTool {
 			parseState: parseIpfwState,
 			rulesArgs:  []string{"ipfw", "list"},
 			parseRules: parseIpfwRules,
+			judge:      judgeIpfw,
 		},
 		{
 			name:       "ipfilter",
@@ -63,13 +72,91 @@ func firewallTools() []firewallTool {
 			parseState: parseIpfState,
 			rulesArgs:  []string{"ipfstat", "-io"},
 			parseRules: parseListedRules,
+			judge:      judgeIPFilter,
 		},
 	}
 }
 
 // readKernelFilter reads nothing: each packet filter of FreeBSD has a manager
-// of its own, which firewallTools lists.
-func readKernelFilter() kernelFilter { return kernelFilter{} }
+// of its own, which firewallTools lists, and whose rules are judged.
+func readKernelFilter() kernelFilter {
+	return kernelFilter{defaultKey: "firewall.accepts_by_default"}
+}
+
+// judgePf reads pf's rules, with the interfaces it is told to pass over.
+func judgePf(ctx context.Context, listing string) (bsdfilter.Rules, error) {
+	interfaces, err := hostcmd.RunProgram(ctx, "pfctl", "-vvsI")
+	if err != nil {
+		return nil, err
+	}
+	var skipped []string
+	for line := range strings.Lines(interfaces) {
+		if words := strings.Fields(line); len(words) > 1 && words[1] == "(skip)" {
+			skipped = append(skipped, words[0])
+		}
+	}
+	return bsdfilter.PF(listing, skipped), nil
+}
+
+// judgeIpfw reads ipfw's rules, which the listing given leaves the default one
+// out of. Its sysctl says what that one does, and another whether ipfw filters
+// IPv6 at all.
+func judgeIpfw(_ context.Context, listing string) (bsdfilter.Rules, error) {
+	accepts, err := unix.SysctlUint32(ipfwDefaultToAccept)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", ipfwDefaultToAccept, err)
+	}
+	ipv6, err := unix.SysctlUint32(ipfwEnable6)
+	if err != nil && !errors.Is(err, unix.ENOENT) {
+		return nil, fmt.Errorf("%s: %w", ipfwEnable6, err)
+	}
+	last := "deny"
+	if accepts != 0 {
+		last = "allow"
+	}
+	return bsdfilter.IPFW(listing+"\n"+ipfwDefaultRule+" "+last+" ip from any to any", ipv6 != 0), nil
+}
+
+// judgeIPFilter reads ipfilter's rules, with what ipf says it does with a
+// packet none applies to.
+func judgeIPFilter(ctx context.Context, listing string) (bsdfilter.Rules, error) {
+	about, err := hostcmd.RunProgram(ctx, "ipf", "-V")
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.Lines(about) {
+		if policy, ok := strings.CutPrefix(line, "Default: "); ok {
+			return bsdfilter.IPFilter(listing, strings.HasPrefix(policy, "pass all")), nil
+		}
+	}
+	return nil, errors.New("ipf does not state what it does by default")
+}
+
+// arrivalsThrough is the fate of each kind of packet that can reach the host,
+// through every filter that is on: one that blocks it is enough.
+func arrivalsThrough(ctx context.Context, filters []bsdfilter.Rules) ([]arrival.Arrival, error) {
+	routed := make(map[string]bool)
+	for _, family := range []string{"-4", "-6"} {
+		route, err := hostcmd.RunProgram(ctx, "route", "-n", "get", family, "default")
+		if _, exited := hostcmd.ExitCode(err); exited {
+			// A host with no such route is told so by the status.
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for line := range strings.Lines(route) {
+			if words := strings.Fields(line); len(words) == 2 && words[0] == "interface:" {
+				routed[words[1]] = true
+			}
+		}
+	}
+	devices, err := arrival.Devices(routed)
+	if err != nil {
+		return nil, err
+	}
+	return arrival.Fates(devices, func(p arrival.Packet) (arrival.Fate, bool) { return bsdfilter.Through(filters, p) }), nil
+}
 
 // deviceLoaded reports a filter loaded while its device node exists: the
 // module creates it on load and removes it on unload. A node that cannot be

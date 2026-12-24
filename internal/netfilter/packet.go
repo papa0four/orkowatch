@@ -7,38 +7,33 @@ package netfilter
 import (
 	"encoding/binary"
 	"errors"
-	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/papa0four/orkowatch/internal/arrival"
 )
 
 type (
-	// device is the interface a packet arrives on.
+	// device is the interface a packet arrives on, with what the kernel's
+	// rules can ask of one: its type, and the group it is in.
 	device struct {
-		name       string
-		index      uint32
+		*arrival.Device
 		kind       uint16
 		group      uint32
 		groupKnown bool
-
-		// routed is whether the host's way to other networks is through it.
-		routed  bool
-		address map[uint8]netip.Addr
 	}
 
-	// packet is a sample: the first of a new connection, from an address on
-	// another network. Its headers are as they are on the wire, and a byte
-	// of them that differs from packet to packet is not known.
+	// packet is a sample with its headers, as they are on the wire. A byte of
+	// them that differs from packet to packet is not known. family and
+	// protocol are the numbers the kernel gives them.
 	packet struct {
+		arrival.Packet
 		family, protocol uint8
 		device           *device
-		source, target   netip.Addr
-		port             uint16
 		link             header
 		network          header
 		transport        header
@@ -65,10 +60,8 @@ const (
 	tcpLength  = 20
 	udpLength  = 8
 
-	// sourcePort is a port of the range hosts pick one from for a connection
-	// they open, and flagSYN the flag that asks to open one.
-	sourcePort = 61234
-	flagSYN    = 0x02
+	// flagSYN is the flag that asks to open a connection.
+	flagSYN = 0x02
 
 	// How the kernel's tables of routes state a default route, and the flags
 	// of one of IPv6: in use, and refusing what is sent by it.
@@ -80,27 +73,24 @@ const (
 	routeReject   = 0x200
 )
 
-// The addresses and ports a sample is given, tried in turn until one is
-// found that no rule names. The addresses are of networks far apart, and the
-// ports of no service common enough to be let in by itself.
-var (
-	sources = map[uint8][]netip.Addr{
-		unix.NFPROTO_IPV4: parse("203.0.113.77", "5.45.97.3", "37.120.9.41", "77.91.204.17", "104.28.7.133", "146.70.51.9", "185.33.86.78", "213.152.6.7"),
-		unix.NFPROTO_IPV6: parse("2001:db8:77::d", "2a02:898:52::7:3", "2606:4700:9::11", "2400:cb00:71::9", "2c0f:fb50:4::5", "2800:3f0:66::21"),
-	}
-	ports = []uint16{40007, 617, 1613, 7919, 23209, 51511}
-)
-
 // paddedName is the interface's name as the kernel holds it in a register.
 func (d *device) paddedName() []byte {
 	name := make([]byte, unix.IFNAMSIZ)
-	copy(name, d.name)
+	copy(name, d.Name)
 	return name
 }
 
-// newPacket is a sample with its headers.
-func newPacket(d *device, family, protocol uint8, source netip.Addr, port uint16) *packet {
-	p := &packet{family: family, protocol: protocol, device: d, source: source, target: d.address[family], port: port}
+// The families as the arrival package names them, by the numbers of the
+// kernel, and the protocols.
+var (
+	families  = map[arrival.Family]uint8{arrival.IPv4: unix.NFPROTO_IPV4, arrival.IPv6: unix.NFPROTO_IPV6}
+	protocols = map[arrival.Protocol]uint8{arrival.TCP: unix.IPPROTO_TCP, arrival.UDP: unix.IPPROTO_UDP}
+)
+
+// newPacket gives a sample its headers.
+func newPacket(sample arrival.Packet, d *device) *packet {
+	family, protocol := families[sample.Family], protocols[sample.Protocol]
+	p := &packet{Packet: sample, family: family, protocol: protocol, device: d}
 
 	p.link = make(header, linkLength)
 	p.link.put(0, []byte{0x02, 0, 0, 0, 0, 0x01}, false)
@@ -112,14 +102,14 @@ func newPacket(d *device, family, protocol uint8, source netip.Addr, port uint16
 		p.network.put(0, []byte{0x45, 0}, false)
 		p.network.put(6, []byte{0x40, 0}, false) // not a fragment
 		p.network.put(9, []byte{protocol}, false)
-		p.network.put(12, source.AsSlice(), true)
-		p.network.put(16, p.target.AsSlice(), false)
+		p.network.put(12, p.Source.AsSlice(), true)
+		p.network.put(16, p.Target.AsSlice(), false)
 	} else {
 		p.network = make(header, ipv6Length)
 		p.network.put(0, []byte{0x60}, false)
 		p.network.put(6, []byte{protocol}, false)
-		p.network.put(8, source.AsSlice(), true)
-		p.network.put(24, p.target.AsSlice(), false)
+		p.network.put(8, p.Source.AsSlice(), true)
+		p.network.put(24, p.Target.AsSlice(), false)
 	}
 
 	length := tcpLength
@@ -127,8 +117,8 @@ func newPacket(d *device, family, protocol uint8, source netip.Addr, port uint16
 		length = udpLength
 	}
 	p.transport = make(header, length)
-	p.transport.put(0, binary.BigEndian.AppendUint16(nil, sourcePort), false)
-	p.transport.put(2, binary.BigEndian.AppendUint16(nil, port), true)
+	p.transport.put(0, binary.BigEndian.AppendUint16(nil, arrival.SourcePort), false)
+	p.transport.put(2, binary.BigEndian.AppendUint16(nil, p.Port), true)
 	if protocol == unix.IPPROTO_TCP {
 		p.transport.put(8, make([]byte, 4), false) // acknowledges nothing
 		p.transport.put(13, []byte{flagSYN}, false)
@@ -149,51 +139,25 @@ func (p *packet) etherType() uint16 {
 	return unix.ETH_P_IPV6
 }
 
-// readDevices lists the interfaces packets from other networks arrive on: the
-// ones a default route leaves by, or, on a host with none, every one that has
-// an address, but never loopback. A host with neither is given one, so its
-// rules are judged as they will stand when it has a network.
-func readDevices() ([]*device, error) {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return nil, err
-	}
+// readDevices lists the interfaces packets from other networks arrive on.
+func readDevices() (map[*arrival.Device]*device, error) {
 	routed, err := routedDevices()
 	if err != nil {
 		return nil, err
 	}
-
-	var through, up []*device
-	for _, i := range interfaces {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		d := &device{name: i.Name, index: uint32(i.Index), routed: routed[i.Name], address: make(map[uint8]netip.Addr)} // #nosec G115 -- an interface's index is a small positive number
-		listed, err := i.Addrs()
-		if err != nil {
-			return nil, err
-		}
-		for _, a := range listed {
-			d.add(a)
-		}
-		if len(d.address) == 0 {
-			continue
-		}
-		kind, _ := deviceNumber(i.Name, "type")
+	listed, err := arrival.Devices(routed)
+	if err != nil {
+		return nil, err
+	}
+	devices := make(map[*arrival.Device]*device, len(listed))
+	for _, l := range listed {
+		d := &device{Device: l}
+		kind, _ := deviceNumber(l.Name, "type")
 		d.kind = uint16(kind) // #nosec G115 -- the kernel holds an interface's type in 16 bits
-		d.group, d.groupKnown = deviceNumber(i.Name, "netdev_group")
-		up = append(up, d)
-		if d.routed {
-			through = append(through, d)
-		}
+		d.group, d.groupKnown = deviceNumber(l.Name, "netdev_group")
+		devices[l] = d
 	}
-	if len(through) > 0 {
-		return through, nil
-	}
-	if len(up) == 0 {
-		up = []*device{{name: "eth0", address: map[uint8]netip.Addr{unix.NFPROTO_IPV4: netip.MustParseAddr("192.0.2.1")}}}
-	}
-	return up, nil
+	return devices, nil
 }
 
 // routedDevices names the interfaces a default route leaves by.
@@ -209,23 +173,6 @@ func routedDevices() (map[string]bool, error) {
 		}
 	}
 	return routed, nil
-}
-
-// add keeps the first address of each family, and one other hosts far off
-// can reach over one of the link alone.
-func (d *device) add(a net.Addr) {
-	prefix, err := netip.ParsePrefix(a.String())
-	if err != nil {
-		return
-	}
-	address := prefix.Addr().Unmap()
-	family := uint8(unix.NFPROTO_IPV6)
-	if address.Is4() {
-		family = unix.NFPROTO_IPV4
-	}
-	if held, ok := d.address[family]; !ok || held.IsLinkLocalUnicast() {
-		d.address[family] = address
-	}
 }
 
 // default4 and default6 are the interface of a default route, from a line of

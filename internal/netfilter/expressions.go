@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/papa0four/orkowatch/internal/arrival"
 )
 
 type (
@@ -373,7 +375,7 @@ func (m *machine) meta(of nfObject) {
 			value = word(m.state.mark)
 		}
 	case unix.NFT_META_IIF:
-		value = word(d.index)
+		value = word(uint32(d.Index)) // #nosec G115 -- an interface's index is a small positive number
 	case unix.NFT_META_IIFNAME:
 		value = d.paddedName()
 	case unix.NFT_META_IIFTYPE:
@@ -474,13 +476,13 @@ func (m *machine) connectionValue(key uint32) (value []byte, naming bool) {
 	case unix.NFT_CT_PROTOCOL:
 		return []byte{p.protocol}, false
 	case unix.NFT_CT_SRC, unix.NFT_CT_SRC_IP, unix.NFT_CT_SRC_IP6:
-		return p.source.AsSlice(), true
+		return p.Source.AsSlice(), true
 	case unix.NFT_CT_DST, unix.NFT_CT_DST_IP, unix.NFT_CT_DST_IP6:
-		return p.target.AsSlice(), false
+		return p.Target.AsSlice(), false
 	case unix.NFT_CT_PROTO_SRC:
-		return binary.BigEndian.AppendUint16(nil, sourcePort), false
+		return binary.BigEndian.AppendUint16(nil, arrival.SourcePort), false
 	case unix.NFT_CT_PROTO_DST:
-		return binary.BigEndian.AppendUint16(nil, p.port), true
+		return binary.BigEndian.AppendUint16(nil, p.Port), true
 	}
 	return nil, false
 }
@@ -643,11 +645,11 @@ func (m *machine) fib(of nfObject) {
 		value = word(unix.RTN_UNICAST)
 	case result == fibAddressType && flags&fibTarget != 0:
 		value = word(unix.RTN_LOCAL)
-	case !d.routed || flags&fibSource == 0:
+	case !d.Routed || flags&fibSource == 0:
 	case flags&fibPresent != 0:
 		value = []byte{1}
 	case result == fibDevice:
-		value = word(d.index)
+		value = word(uint32(d.Index)) // #nosec G115 -- an interface's index is a small positive number
 	case result == fibDeviceName:
 		value = d.paddedName()
 	}

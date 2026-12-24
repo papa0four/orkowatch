@@ -5,7 +5,6 @@
 package checker
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/netfilter"
@@ -30,14 +29,7 @@ func readKernelFilter() kernelFilter {
 		filter.err = err
 		return filter
 	}
-	filter.chains = rules.Filters()
-	for _, a := range rules.Arrivals() {
-		fates := map[netfilter.Fate]ingressDefault{netfilter.Blocked: ingressBlocked, netfilter.Accepted: ingressAccepted}
-		filter.arrivals = append(filter.arrivals, arrival{
-			kind:      fmt.Sprintf("%s over %s on %s", a.Protocol, a.Family, a.Interface),
-			byDefault: fates[a.Fate],
-		})
-	}
+	filter.chains, filter.arrivals = rules.Filters(), rules.Arrivals()
 	return filter
 }
 

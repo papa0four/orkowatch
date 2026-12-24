@@ -363,7 +363,7 @@ func (r *xtRule) meetsHead(m *machine) {
 		}
 		return same != (inverted&invert != 0)
 	}
-	m.require(addressed(p.source.AsSlice(), 0, xtInvertSource) && addressed(p.target.AsSlice(), size, xtInvertTarget))
+	m.require(addressed(p.Source.AsSlice(), 0, xtInvertSource) && addressed(p.Target.AsSlice(), size, xtInvertTarget))
 	if inverted&xtInvertSource == 0 {
 		for _, b := range f.bytes(2*size, size) {
 			m.named = m.named || b != 0

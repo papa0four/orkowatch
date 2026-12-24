@@ -16,6 +16,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/papa0four/orkowatch/internal/arrival"
 )
 
 // What the kernel of WSL, 6.18.58.1, answered in a network namespace of its
@@ -110,8 +112,8 @@ func TestFiltersOfListedChains(t *testing.T) {
 // and fail2ban wrote on Ubuntu 22.04, as the kernel listed them, and the fate
 // of a TCP packet over IPv4 that no rule of theirs names. firewalld decides by
 // sets, whose elements were not captured, and queue hands packets to a program.
-var capturedSets = map[string]Fate{
-	"ufw": Blocked, "ufw-allow": Accepted, "firewalld": Unclear, "rhel-iptables": Blocked, "logdrop-iptables": Blocked, "f2b-iptables": Accepted, "queue": Unclear,
+var capturedSets = map[string]arrival.Fate{
+	"ufw": arrival.Blocked, "ufw-allow": arrival.Accepted, "firewalld": arrival.Unclear, "rhel-iptables": arrival.Blocked, "logdrop-iptables": arrival.Blocked, "f2b-iptables": arrival.Accepted, "queue": arrival.Unclear,
 }
 
 func capturedLists(t *testing.T, set string) [3][]byte {
@@ -129,23 +131,24 @@ func capturedLists(t *testing.T, set string) [3][]byte {
 }
 
 // fateOf judges the lists of a rule set, each an answer's bytes.
-func fateOf(data [3][]byte) (Fate, error) {
+func fateOf(data [3][]byte) (arrival.Fate, error) {
 	var parts [3][]nfObject
 	for i, d := range data {
 		objects, _, err := nfObjects(d)
 		if err != nil {
-			return Unclear, err
+			return arrival.Unclear, err
 		}
 		parts[i] = objects
 	}
 	bases, err := chainsOf(lists{tables: parts[0], chains: parts[1], rules: parts[2]}, noElements)
 	if err != nil {
-		return Unclear, err
+		return arrival.Unclear, err
 	}
 	inOrder(bases)
-	d := &device{name: "eth0", index: 2, routed: true, address: map[uint8]netip.Addr{unix.NFPROTO_IPV4: netip.MustParseAddr("192.0.2.1")}}
-	(&Rules{bases: bases}).Filters()
-	return unnamedFate(bases, d, unix.NFPROTO_IPV4, unix.IPPROTO_TCP), nil
+	d := &arrival.Device{Name: "eth0", Index: 2, Routed: true, Address: map[arrival.Family]netip.Addr{arrival.IPv4: netip.MustParseAddr("192.0.2.1")}}
+	rules := &Rules{bases: bases, devices: map[*arrival.Device]*device{d: {Device: d}}}
+	rules.Filters()
+	return rules.Arrivals()[0].Fate, nil
 }
 
 func TestFateOfCapturedRules(t *testing.T) {

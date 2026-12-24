@@ -5,7 +5,7 @@
 // nf_tables and those of the older tables of iptables, whichever tool wrote
 // them, and runs a sample packet through them expression by expression as the
 // kernel does. A step whose outcome cannot be known leaves the packet's fate
-// Unclear wherever that step decides it, so an answer is never a guess.
+// unclear wherever that step decides it, so an answer is never a guess.
 //
 // What filters outside netfilter, as a program attached to an interface with
 // XDP or tc does, is not read.
