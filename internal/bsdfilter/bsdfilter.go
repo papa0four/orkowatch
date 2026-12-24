@@ -9,11 +9,12 @@
 package bsdfilter
 
 import (
-	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/papa0four/orkowatch/internal/arrival"
 )
@@ -256,13 +257,35 @@ func portNumber(text string) (uint16, bool) {
 	if n, err := strconv.ParseUint(text, 10, 16); err == nil {
 		return uint16(n), true
 	}
-	for _, over := range []string{"tcp", "udp"} {
-		if n, err := net.LookupPort(over, text); err == nil {
-			return uint16(n), true // #nosec G115 -- a port is 16 bits
+	n, ok := services()[text]
+	return n, ok
+}
+
+// services are the names the system gives ports, read once from its own list.
+// Without one, a port written by its name is not known.
+var services = sync.OnceValue(func() map[string]uint16 {
+	named := make(map[string]uint16)
+	list, err := os.ReadFile("/etc/services")
+	if err != nil {
+		return named
+	}
+	for line := range strings.Lines(string(list)) {
+		line, _, _ = strings.Cut(line, "#")
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		number, _, _ := strings.Cut(fields[1], "/")
+		n, err := strconv.ParseUint(number, 10, 16)
+		if err != nil {
+			continue
+		}
+		for _, name := range append(fields[2:], fields[0]) {
+			named[name] = uint16(n)
 		}
 	}
-	return 0, false
-}
+	return named
+})
 
 // portWithin is a condition that a port is between two others, which names
 // the packet's target port unless every port is.

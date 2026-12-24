@@ -85,7 +85,17 @@ const (
 
 var standInNames = []string{"Source", "Page"}
 
-// No file of owatch outside the first list above imports a package that
+// The half of the firewall readers' tests that sends packets and listens for
+// them, in networks those tests make: its file, which may open connections,
+// and its package, which test files alone may import, so nothing a command is
+// built from can reach it.
+const (
+	probeFile    = "internal/arrival/arrivaltest/arrivaltest.go"
+	probePackage = "github.com/papa0four/orkowatch/internal/arrival/arrivaltest"
+)
+
+// No file of owatch outside the first list above, and the one that sends the
+// firewall tests' packets, imports a package that
 // exists to open network connections, or names a function or type that
 // dials, listens, or resolves across the network, and none outside the second
 // imports the package that does. This holds for every path through every
@@ -231,7 +241,7 @@ func TestConnects(t *testing.T) {
 // module, could open a connection it is not allowed.
 func judge(t *testing.T, path, rel string) {
 	t.Helper()
-	if slices.Contains(allowedToConnect, rel) {
+	if slices.Contains(allowedToConnect, rel) || rel == probeFile {
 		return
 	}
 	for _, found := range connections(t, path) {
@@ -246,7 +256,7 @@ func judge(t *testing.T, path, rel string) {
 }
 
 // standInMisuse lists how the file at path, which is no test file, breaks
-// what the stand-in is held to: it imports the stand-in's package, or, when
+// what the stand-in is held to: it imports a package for tests alone, or, when
 // it is the stand-in, names something of the package that connects other
 // than the types it is allowed.
 func standInMisuse(t *testing.T, path string, standIn bool) []string {
@@ -263,8 +273,8 @@ func standInMisuse(t *testing.T, path string, standIn bool) []string {
 			t.Fatal(err)
 		}
 		switch importPath {
-		case standInPackage:
-			found = append(found, "imports "+standInPackage+", which is for tests alone")
+		case standInPackage, probePackage:
+			found = append(found, "imports "+importPath+", which is for tests alone")
 		case fetchPackage:
 			fetch = importPath[strings.LastIndex(importPath, "/")+1:]
 			if spec.Name != nil {
