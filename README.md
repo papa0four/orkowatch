@@ -19,7 +19,7 @@ Developed under Project Orko by security researcher
 > owatch is in its first beta. Expect rough edges, and output that may change between
 > releases.
 
-<img src="images/demo.gif" width="720" alt="Running sudo owatch all --yes on a server, then looking at a vulnerability in sudo that is known to be exploited, and the version that fixes it">
+<img src="images/demo.webp" width="720" alt="Running sudo owatch all --yes on a server, then looking through the results: a critical SSH finding and how to fix it, a vulnerability in sudo that is known to be exploited and the version that fixes it, the installed software, the open sockets, the datasets used, and the MITRE ATT&amp;CK techniques">
 
 *A scan of a server we made up for this demo, with its vulnerability data already
 downloaded.*
