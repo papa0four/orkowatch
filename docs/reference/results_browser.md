@@ -6,6 +6,7 @@ What a terminal shows while owatch runs, and the browser its results open in.
 
 - [Progress Display](#progress-display)
 - [Results Browser](#results-browser)
+- [Keys](#keys)
 
 ## Progress Display
 
@@ -180,6 +181,11 @@ line above a list while no search is under way. On a terminal, a step of `owatch
 data refresh` or `import` that fails ends in magenta. Reports are never colored: a
 report file, a pipe, `--plain`, and the full report under `t` are plain text, for
 the tools that read them.
+
+## Keys
+
+The README has [a short guide](../../README.md#moving-around-the-results) to the keys
+used most. These are all of them, and exactly what each one does.
 
 | Key | Action |
 |---|---|

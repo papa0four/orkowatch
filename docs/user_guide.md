@@ -80,7 +80,7 @@ What each command reports is in the reference:
 [all's flags](reference/commands.md#all-flags-owatch-all),
 [datasets not held](reference/datasets.md#datasets-not-held),
 [the progress display](reference/results_browser.md#progress-display),
-[the results browser](reference/results_browser.md#results-browser),
+[the results browser](reference/results_browser.md#results-browser) and [its keys](reference/results_browser.md#keys),
 [output formats](reference/reports.md#output-formats),
 [vulnerability datasets](reference/datasets.md#vulnerability-datasets),
 [skips and partial runs](reference/reports.md#skips-and-partial-runs),
