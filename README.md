@@ -82,7 +82,10 @@ sets up tab completion for bash, zsh, and fish if you have them.
 
 ### Windows
 
-Right-click PowerShell and choose **Run as administrator** for these commands.
+You can use PowerShell or Command Prompt. Find either one in the Start menu, right-click
+it, and choose **Run as administrator**.
+
+#### PowerShell
 
 **Install or update**
 
@@ -90,24 +93,41 @@ Right-click PowerShell and choose **Run as administrator** for these commands.
 irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1 | iex
 ```
 
-`irm` downloads the installer and `iex` runs it. Both are built into PowerShell.
+**Uninstall**
+
+```powershell
+irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1 -OutFile "$env:TEMP\owatch.ps1"
+powershell -ExecutionPolicy Bypass -File "$env:TEMP\owatch.ps1" uninstall
+```
+
+#### Command Prompt
+
+**Install or update**
+
+```bat
+curl -fsSL -o "%TEMP%\owatch.ps1" https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1
+powershell -ExecutionPolicy Bypass -File "%TEMP%\owatch.ps1"
+```
 
 **Uninstall**
 
-This saves the same script to your temporary folder, then runs it with `uninstall`:
-
-```powershell
-irm https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1 -OutFile $env:TEMP\owatch.ps1
-powershell -ExecutionPolicy Bypass -File $env:TEMP\owatch.ps1 uninstall
+```bat
+curl -fsSL -o "%TEMP%\owatch.ps1" https://raw.githubusercontent.com/papa0four/orkowatch/main/scripts/owatch.ps1
+powershell -ExecutionPolicy Bypass -File "%TEMP%\owatch.ps1" uninstall
 ```
 
-`-ExecutionPolicy Bypass` allows this one script to run. It doesn't change your
-computer's settings.
+Windows Server 2016 doesn't come with `curl`, so use PowerShell there.
+
+#### What these commands do
+
+`irm` and `curl` download the installer script. `iex` runs it right away, and the other
+commands save it to your temporary folder and run it from there. `-ExecutionPolicy Bypass`
+allows that one script to run, and doesn't change your computer's settings.
 
 The installer puts owatch in `C:\Program Files\orkowatch`. Once it's there, open a new
 terminal and run it. You don't need to be an administrator.
 
-**Without the installer**
+#### Without the installer
 
 Download `owatch_windows_amd64.exe` from the
 [releases page](https://github.com/papa0four/orkowatch/releases), rename it to
