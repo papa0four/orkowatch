@@ -13,6 +13,7 @@ Developed under Project Orko by security researcher
 [papa0four](https://github.com/papa0four).
 
 **[Install](#installation)** · **[First scan](#your-first-scan)** ·
+**[Keys](#moving-around-the-results)** ·
 **[What works today](#what-works-today)** · **[Documentation](#documentation)** ·
 **[Contribute](#contributing)** · **[Report a problem](#support)**
 
@@ -182,8 +183,8 @@ The second command asks before it checks the permissions of every file, because 
 take several minutes. Answer `y` to go ahead. You can also run `owatch all --yes` to skip
 the question, or `owatch all --skip-checks permissions` to skip that check.
 
-When the results open, the keys you can use are listed along the bottom. Press `q` to
-quit.
+When the results open, use the arrow keys to move and `q` to quit. See
+[Moving around the results](#moving-around-the-results) for the rest.
 
 Some settings can only be read by root or an administrator. For the most complete audit,
 run `sudo owatch all`, or use an administrator terminal on Windows.
@@ -199,6 +200,70 @@ run `sudo owatch all`, or use an administrator terminal on Windows.
 
 Reports list your machine's accounts, software, and weaknesses, so be careful where you
 keep them and who you share them with.
+
+---
+
+## Moving around the results
+
+The results have three parts:
+
+- **Left:** the tabs, with filters for the open tab below them.
+- **Top right:** the list, such as findings or vulnerabilities.
+- **Bottom right:** the details of whatever is selected in the list.
+
+You start in the list. `Enter` takes you into the details, and `Esc` takes you back: from
+the details to the list, then from the list to the left side.
+
+In a narrow window, the left side is hidden and the tabs run along the top. Widen the
+window to get the filters back.
+
+### Try it
+
+1. Press the up and down arrows to move through the list.
+2. Press `Enter` on a finding, then the down arrow to read why it matters and how to fix
+   it.
+3. Press `Esc` twice to get to the left side.
+4. Move down to a filter, such as **critical**, and press `Enter`. The list now shows only
+   those.
+5. To undo a filter, press `Esc`, move to **all**, and press `Enter`.
+
+### Tabs
+
+Press a tab's letter from anywhere. Datasets and MITRE ATT&CK only appear when they have
+something to show.
+
+| Key | Tab | What it shows |
+|---|---|---|
+| `f` | Findings | The settings owatch checked, how serious each problem is, and how to fix it |
+| `o` | System | Your operating system and kernel, and their vulnerabilities |
+| `s` | Software | Your installed packages, and which ones have vulnerabilities |
+| `v` | Vulnerabilities | Every CVE that matches your machine, and the version that fixes it |
+| `l` | Sockets | Open network connections, and the programs using them |
+| `d` | Datasets | The vulnerability data owatch has, or that this scan installed |
+| `m` | MITRE ATT&CK | The attack techniques your findings make possible |
+
+### Keys
+
+| Key | What it does |
+|---|---|
+| Up, down | Move one line. In details with links to other results, go to the next link |
+| `Page Up`, `Page Down` | Move one page |
+| `Home`, `End` | Go to the top or bottom |
+| Left, right | Scroll long lines sideways in the details |
+| `Enter` | Open what's selected, follow a link, or apply a filter |
+| `Esc` | Go back, or clear a search |
+| `Tab`, `Shift+Tab` | Go to the next or previous part of the screen |
+| `[`, `]` | Go to the previous or next tab |
+| `/` | Search the list. Press `Enter` to keep the search, or `Esc` to clear it |
+| `a` | On Findings, switch between what needs attention and everything checked. On Software, switch between everything and what's affected |
+| `x` | Show all of a long text that was cut short, or shorten it again |
+| `Backspace` | After following a link to another result, go back |
+| `t` | Show the full report as plain text. Press `t` again to return |
+| `r` | Download newer vulnerability data and match again. It asks first |
+| `q` | Quit |
+
+The keys that work where you are appear along the bottom of the screen, as many as fit.
+The [full key reference](docs/reference/results_browser.md#keys) covers every detail.
 
 ---
 
