@@ -210,6 +210,7 @@ NetBSD in place of macOS). Under `owatch all` the audit module reports that erro
 | Rule | Platform | Rating |
 |---|---|---|
 | `firewall.no_active_manager`: no firewall manager is active and nf_tables filters nothing (Linux), or no packet filter is filtering (FreeBSD) | Linux, FreeBSD | CRITICAL |
+| `firewall.accepts_by_default`: a firewall filters the host, and lets in the incoming traffic no rule names, as a ban list alone does | Linux | MEDIUM |
 | `firewall.ufw_inactive`: UFW is installed but not enforcing | Linux | HIGH |
 | `firewall.firewalld_not_running`: firewalld is installed but not running | Linux | HIGH |
 | `firewall.iptables_default_accept`: the iptables INPUT chain accepts by default with no ingress rules | Linux | HIGH |

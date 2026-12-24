@@ -179,7 +179,7 @@ func TestFirewallRulesHeedEveryFilter(t *testing.T) {
 	}
 	open := []firewallTool{tool("iptables", iptables, firewallDisabled), tool("ufw", ufw, firewallDisabled)}
 	last := []firewallTool{tool("iptables", iptables, firewallDisabled), tool("ufw", ufw, firewallEnforcing)}
-	chain := kernelFilter{name: "nf_tables", backend: backendNetfilter, chains: []string{"table inet host, chain input: policy drop, rules: 3"}}
+	chain := kernelFilter{name: "nf_tables", backend: backendNetfilter, chains: []kernelChain{{text: "table inet host, chain input: policy drop, rules: 3"}}}
 	unread := kernelFilter{name: "nf_tables", backend: backendNetfilter, err: unix.EPERM}
 	pass, fail, failed := finding.ResultPass, finding.ResultFail, finding.ResultError
 
@@ -209,7 +209,7 @@ func TestFirewallRulesHeedEveryFilter(t *testing.T) {
 		if !maps.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
-		if len(tc.kernel.chains) > 0 && !slices.Contains(r.result.Details, tc.kernel.chains[0]) {
+		if len(tc.kernel.chains) > 0 && !slices.Contains(r.result.Details, tc.kernel.chains[0].text) {
 			t.Errorf("%s: the details %q do not name the chain", tc.name, r.result.Details)
 		}
 	}

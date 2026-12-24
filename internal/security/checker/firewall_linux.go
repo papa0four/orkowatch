@@ -29,6 +29,7 @@ func firewallTools() []firewallTool {
 			stateArgs:   []string{"iptables", "-S"},
 			parseState:  parseIptablesState,
 			parseRules:  parseIptablesRules,
+			byDefault:   parseIptablesDefault,
 			disabledKey: "firewall.iptables_default_accept",
 		},
 		{

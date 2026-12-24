@@ -86,11 +86,16 @@ func TestIngressChains(t *testing.T) {
 		"table inet host, chain input: policy accept, rules: 2",
 		"table ip filter, chain INPUT: policy drop, rules: 1",
 	}
-	if got := ingressChains(listed(t, nfTables), listed(t, nfChains)); !slices.Equal(got, want) {
-		t.Errorf("chains %q, want %q", got, want)
+	chains, err := ingressChains(listed(t, nfTables), listed(t, nfChains), nil)
+	var got []string
+	for _, chain := range chains {
+		got = append(got, chain.text)
 	}
-	if got := ingressChains(listed(t, nfEmpty), listed(t, nfEmpty)); len(got) != 0 {
-		t.Errorf("chains %q of a kernel that holds none", got)
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("chains %q, %v, want %q", got, err, want)
+	}
+	if chains, err := ingressChains(listed(t, nfEmpty), listed(t, nfEmpty), listed(t, nfEmpty)); err != nil || len(chains) != 0 {
+		t.Errorf("chains %v, %v of a kernel that holds none", chains, err)
 	}
 }
 

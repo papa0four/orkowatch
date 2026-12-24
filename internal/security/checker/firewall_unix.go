@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/elevation"
@@ -45,12 +46,29 @@ type (
 	// described, or why they could not be read. name is what the rules are
 	// held in, as a report calls it. The zero value is a platform whose
 	// managers are the only ones to ask.
+	// defaultKey is the rule on what becomes of traffic no rule names, empty
+	// on a platform that defines none.
 	kernelFilter struct {
-		name    string
-		backend firewallBackend
-		chains  []string
-		err     error
+		name       string
+		backend    firewallBackend
+		chains     []kernelChain
+		err        error
+		defaultKey registry.FindingKey
 	}
+
+	// kernelChain is one chain that filters the host, as a report describes
+	// it, and what becomes there of a packet no rule names. iptables is
+	// whether it is the one iptables lists, whose conditions iptables states
+	// where the kernel holds some of them in a form of their own.
+	kernelChain struct {
+		text      string
+		byDefault ingressDefault
+		iptables  bool
+	}
+
+	// ingressDefault is what a filter does with a packet arriving at the
+	// host that no rule names. The zero value is one that was not judged.
+	ingressDefault uint8
 
 	// firewallTool is one firewall manager: the backend it programs, the
 	// command that reports whether it is enforcing, the parser for that
@@ -65,7 +83,9 @@ type (
 	// the manager's own, whose package a rule of it rests on with the backend.
 	// stoppedStatus is the status the state command exits with to say the
 	// manager is not running, for one that answers so rather than in what it
-	// prints; zero is a manager with no such answer.
+	// prints; zero is a manager with no such answer. byDefault judges from
+	// what the state command printed what becomes of a packet no rule names,
+	// for a manager whose rules the kernel does not state in full.
 	firewallTool struct {
 		name          string
 		program       string
@@ -76,6 +96,7 @@ type (
 		parseState    func([]byte) firewallState
 		rulesArgs     []string
 		parseRules    func([]byte) []string
+		byDefault     func([]byte) ingressDefault
 		disabledKey   registry.FindingKey
 	}
 
@@ -86,12 +107,13 @@ type (
 	// that is not enforcing stands. program is where the manager's program
 	// is, when it is installed.
 	toolOutcome struct {
-		state   firewallState
-		stopped string
-		program string
-		result  finding.Result
-		reason  string
-		failed  bool
+		state     firewallState
+		byDefault ingressDefault
+		stopped   string
+		program   string
+		result    finding.Result
+		reason    string
+		failed    bool
 	}
 )
 
@@ -105,6 +127,15 @@ const (
 	firewallDisabled
 	firewallEnabled
 	firewallAbsent
+)
+
+// ingressUnclear is a filter whose rules do not show what it does: they turn
+// on an interface or a protocol, or leave the packet to a program.
+const (
+	ingressUnjudged ingressDefault = iota
+	ingressBlocked
+	ingressAccepted
+	ingressUnclear
 )
 
 // NewFirewallChecker returns the firewall checker for Unix-like hosts.
@@ -147,13 +178,18 @@ func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, k
 	var filteredBy []string
 	var undetermined toolOutcome
 	stopped := make(map[int]toolOutcome)
+	var defaults []ingressDefault
 
 	if len(kernel.chains) > 0 {
 		enforcing[kernel.backend] = struct{}{}
 		filteredBy = append(filteredBy, kernel.name)
-		r.restsOnComponent(hostRule, string(kernel.backend))
+		for _, rule := range []registry.FindingKey{hostRule, kernel.defaultKey} {
+			r.restsOnComponent(rule, string(kernel.backend))
+		}
 		r.note(finding.SymbolOK, "%s filters what arrives at the host:", kernel.name)
-		r.lines(kernel.chains...)
+		for _, chain := range kernel.chains {
+			r.lines(chain.text)
+		}
 	}
 
 	for i, tool := range tools {
@@ -164,20 +200,17 @@ func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, k
 		case outcome.state == firewallEnforcing:
 			enforcing[tool.backend] = struct{}{}
 			filteredBy = append(filteredBy, tool.name)
-			r.restsOnProgram(hostRule, outcome.program)
-			r.restsOnComponent(hostRule, string(tool.backend))
+			defaults = append(defaults, outcome.byDefault)
+			for _, rule := range []registry.FindingKey{hostRule, kernel.defaultKey} {
+				r.restsOnProgram(rule, outcome.program)
+				r.restsOnComponent(rule, string(tool.backend))
+			}
 		case outcome.state == firewallUnknown && undetermined.reason == "":
 			undetermined = outcome
 		}
 	}
 
-	if kernel.err != nil && undetermined.reason == "" {
-		undetermined = toolOutcome{
-			result: finding.ResultError,
-			reason: fmt.Sprintf("the rules %s holds could not be read: %v", kernel.name, kernel.err),
-			failed: true,
-		}
-	}
+	undetermined = f.unread(undetermined, kernel)
 	for i, tool := range tools {
 		if outcome, ok := stopped[i]; ok {
 			f.concludeStopped(tool, outcome.stopped, filteredBy, kernel, reach, r)
@@ -192,14 +225,64 @@ func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, k
 				len(enforcing))
 		}
 	case undetermined.reason != "":
-		reason := undetermined.reason
-		if undetermined.failed {
-			reason = f.advised(reason)
-		}
-		r.inconclusive(undetermined.result, reason, hostRule)
+		r.inconclusive(undetermined.result, undetermined.reason, hostRule)
 	default:
 		r.observed(hostRule, reach)
 	}
+
+	if kernel.defaultKey != "" {
+		f.concludeDefault(kernel, defaults, filteredBy, undetermined, reach, r)
+	}
+}
+
+// concludeDefault concludes the rule on traffic no rule names, which a host
+// that nothing filters has none of. A packet passes every chain on its way
+// in, so one that blocks it is enough. What the managers say, in defaults,
+// stands for the chain of iptables that the kernel cannot settle.
+func (f *UnixFirewallChecker) concludeDefault(kernel kernelFilter, defaults []ingressDefault, filteredBy []string, undetermined toolOutcome, reach finding.Evidence, r *report) {
+	stated := slices.ContainsFunc(defaults, func(d ingressDefault) bool { return d != ingressUnjudged })
+	for _, chain := range kernel.chains {
+		if !chain.iptables || !stated || chain.byDefault == ingressBlocked {
+			defaults = append(defaults, chain.byDefault)
+		}
+	}
+
+	switch {
+	case len(filteredBy) == 0 && undetermined.reason != "":
+		r.inconclusive(undetermined.result, undetermined.reason, kernel.defaultKey)
+	case len(filteredBy) == 0:
+		r.inconclusive(finding.ResultNotApplicable, "no firewall filters the host", kernel.defaultKey)
+	case slices.Contains(defaults, ingressBlocked):
+		r.pass(kernel.defaultKey)
+	case kernel.err != nil:
+		r.inconclusive(finding.ResultError, f.advised(kernel.unread()), kernel.defaultKey)
+	case slices.Contains(defaults, ingressAccepted) && !slices.Contains(defaults, ingressUnclear):
+		seen := []finding.Evidence{reach}
+		for _, name := range filteredBy {
+			seen = append(seen, evidence(finding.KindManager, name, fact(finding.FactState, "accepts what no rule names")))
+		}
+		r.observed(kernel.defaultKey, seen...)
+	default:
+		r.inconclusive(finding.ResultUnknown, "the rules do not show whether incoming traffic that none names is blocked: "+
+			"they turn on an interface or a protocol, or leave it to a program", kernel.defaultKey)
+	}
+}
+
+// unread is why the host's firewall is not known: the first manager that did
+// not say, or the kernel, where its rules could not be read.
+func (f *UnixFirewallChecker) unread(manager toolOutcome, kernel kernelFilter) toolOutcome {
+	if manager.reason == "" && kernel.err != nil {
+		manager = toolOutcome{result: finding.ResultError, reason: kernel.unread(), failed: true}
+	}
+	if manager.failed {
+		manager.reason = f.advised(manager.reason)
+	}
+	return manager
+}
+
+// unread says that the kernel's rules could not be read, and why.
+func (k kernelFilter) unread() string {
+	return fmt.Sprintf("the rules %s holds could not be read: %v", k.name, k.err)
 }
 
 // advised is the reason something could not be read, with the advice to run
@@ -222,8 +305,7 @@ func (f *UnixFirewallChecker) concludeStopped(tool firewallTool, state string, f
 		r.pass(tool.disabledKey)
 		r.note(finding.SymbolInfo, "%s: %s; the host is filtered by %s", tool.name, state, strings.Join(filteredBy, ", "))
 	case kernel.err != nil:
-		r.inconclusive(finding.ResultError, f.advised(fmt.Sprintf(
-			"%s is %s, and the rules %s holds could not be read: %v", tool.name, state, kernel.name, kernel.err)), tool.disabledKey)
+		r.inconclusive(finding.ResultError, f.advised(fmt.Sprintf("%s is %s, and %s", tool.name, state, kernel.unread())), tool.disabledKey)
 	default:
 		r.observed(tool.disabledKey, evidence(finding.KindManager, tool.name, fact(finding.FactState, state)), reach)
 	}
@@ -282,7 +364,11 @@ func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, 
 	case firewallEnforcing:
 		rules, err := f.listRules(ctx, tool, output)
 		reportEnforcing(r, tool, rules, err)
-		return toolOutcome{state: state}
+		outcome := toolOutcome{state: state}
+		if tool.byDefault != nil {
+			outcome.byDefault = tool.byDefault(output)
+		}
+		return outcome
 	case firewallEnabled:
 		rules, err := f.listRules(ctx, tool, output)
 		switch {

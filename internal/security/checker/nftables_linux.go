@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -33,8 +34,8 @@ const (
 	// which comes at once.
 	nfReceiveWait = 5 * time.Second
 
-	// nfDumpTries is how often a list is asked for while the rules are
-	// being changed under it.
+	// nfDumpTries is how often the rules are read again while they are being
+	// changed.
 	nfDumpTries = 5
 )
 
@@ -51,6 +52,12 @@ type (
 		attributes map[uint16][]byte
 	}
 
+	// nfAttribute is one attribute: its type, and its value.
+	nfAttribute struct {
+		kind  uint16
+		value []byte
+	}
+
 	// nfTable names a table: two families can each hold one of a name.
 	nfTable struct {
 		family uint8
@@ -63,26 +70,39 @@ type (
 // the nft program need not be installed where its rules are, and iptables
 // lists only the tables it manages itself.
 func readKernelFilter() kernelFilter {
-	filter := kernelFilter{name: "nf_tables", backend: backendNetfilter}
-	tables, err := nfList(unix.NFT_MSG_GETTABLE)
-	if err != nil {
-		filter.err = err
-		return filter
+	filter := kernelFilter{name: "nf_tables", backend: backendNetfilter, defaultKey: "firewall.accepts_by_default"}
+	for range nfDumpTries {
+		filter.chains, filter.err = readIngressChains()
+		if !errors.Is(filter.err, errNFChanged) {
+			break
+		}
 	}
-	chains, err := nfList(unix.NFT_MSG_GETCHAIN)
-	if err != nil {
-		filter.err = err
-		return filter
-	}
-	filter.chains = ingressChains(tables, chains)
 	return filter
 }
 
-// ingressChains describes the chains that filter IPv4 arriving at the host: a
-// filter chain on the input hook, in a table that is not dormant, whose
-// policy drops or which holds a rule, as iptables' INPUT chain is judged. A
-// chain of IPv6 alone leaves IPv4 as open as it was.
-func ingressChains(tables, chains []nfObject) []string {
+// readIngressChains asks for the tables, the chains, and the rules, each a
+// list of its own, so rules changed between them can leave them at odds.
+func readIngressChains() ([]kernelChain, error) {
+	var lists [3][]nfObject
+	for i, kind := range []uint16{unix.NFT_MSG_GETTABLE, unix.NFT_MSG_GETCHAIN, unix.NFT_MSG_GETRULE} {
+		listed, err := nfList(kind)
+		if err != nil {
+			return nil, err
+		}
+		lists[i] = listed
+	}
+	return ingressChains(lists[0], lists[1], lists[2])
+}
+
+// ingressChains is the chains that filter IPv4 arriving at the host: a filter
+// chain on the input hook, in a table that is not dormant, whose policy drops
+// or which holds a rule, as iptables' INPUT chain is judged. A chain of IPv6
+// alone leaves IPv4 as open as it was.
+func ingressChains(tables, chains, rules []nfObject) ([]kernelChain, error) {
+	held, err := nfChainsOf(chains, rules)
+	if err != nil {
+		return nil, err
+	}
 	dormant := make(map[nfTable]bool)
 	for _, t := range tables {
 		if t.number(unix.NFTA_TABLE_FLAGS)&unix.NFT_TABLE_F_DORMANT != 0 {
@@ -91,7 +111,7 @@ func ingressChains(tables, chains []nfObject) []string {
 	}
 
 	families := map[uint8]string{unix.NFPROTO_INET: "inet", unix.NFPROTO_IPV4: "ip"}
-	var filtering []string
+	var filtering []kernelChain
 	for _, c := range chains {
 		family, reaches := families[c.family]
 		table := c.text(unix.NFTA_CHAIN_TABLE)
@@ -103,19 +123,25 @@ func ingressChains(tables, chains []nfObject) []string {
 			policy = "drop"
 		}
 		// No rule can jump to a chain on a hook, so what uses it is its rules.
-		rules := c.number(unix.NFTA_CHAIN_USE)
-		if policy != "drop" && rules == 0 {
+		uses, name := c.number(unix.NFTA_CHAIN_USE), c.text(unix.NFTA_CHAIN_NAME)
+		if policy != "drop" && uses == 0 {
 			continue
 		}
-		filtering = append(filtering, fmt.Sprintf("table %s %s, chain %s: policy %s, rules: %d",
-			family, table, c.text(unix.NFTA_CHAIN_NAME), policy, rules))
+		filtering = append(filtering, kernelChain{
+			text:      fmt.Sprintf("table %s %s, chain %s: policy %s, rules: %d", family, table, name, policy, uses),
+			byDefault: held[nfTable{c.family, table}].byDefault(name, policy == "drop"),
+			iptables:  family == "ip" && table == "filter" && name == "INPUT",
+		})
 	}
-	slices.Sort(filtering)
-	return filtering
+	slices.SortFunc(filtering, func(a, b kernelChain) int { return strings.Compare(a.text, b.text) })
+	return filtering, nil
 }
 
-// nfDrop is NF_DROP, the verdict of a chain whose policy drops.
-const nfDrop = 0
+// The verdicts of netfilter itself, NF_DROP and NF_ACCEPT.
+const (
+	nfDrop   = 0
+	nfAccept = 1
+)
 
 // onInput reports whether the chain is on the hook of packets addressed to
 // the host. A chain on no hook is run only when a rule jumps to it.
@@ -151,20 +177,14 @@ func (o nfObject) text(attribute uint16) string {
 	return string(raw)
 }
 
-// nfList asks for every object of one kind, again when the rules changed
-// under the answer. A kernel without nf_tables holds none.
+// nfList asks for every object of one kind. A kernel without nf_tables holds
+// none.
 func nfList(kind uint16) ([]nfObject, error) {
-	for range nfDumpTries {
-		objects, err := nfDump(kind)
-		switch {
-		case errors.Is(err, errNFChanged):
-			continue
-		case errors.Is(err, unix.EINVAL), errors.Is(err, unix.EPROTONOSUPPORT):
-			return nil, nil
-		}
-		return objects, err
+	objects, err := nfDump(kind)
+	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.EPROTONOSUPPORT) {
+		return nil, nil
 	}
-	return nil, errNFChanged
+	return objects, err
 }
 
 // nfDump sends one request over a socket of its own and reads the answer to
@@ -250,10 +270,23 @@ func nfObjects(data []byte) (objects []nfObject, done bool, err error) {
 	return objects, false, nil
 }
 
-// nfAttributes reads a run of attributes, each its length, its type, and its
-// value, padded to four bytes.
+// nfAttributes reads a run of attributes of different types, by type.
 func nfAttributes(data []byte) (map[uint16][]byte, error) {
-	attributes := make(map[uint16][]byte)
+	listed, err := nfAttributeList(data)
+	if err != nil {
+		return nil, err
+	}
+	attributes := make(map[uint16][]byte, len(listed))
+	for _, attribute := range listed {
+		attributes[attribute.kind] = attribute.value
+	}
+	return attributes, nil
+}
+
+// nfAttributeList reads a run of attributes in order, each its length, its
+// type, and its value, padded to four bytes. A list has many of one type.
+func nfAttributeList(data []byte) ([]nfAttribute, error) {
+	var attributes []nfAttribute
 	for len(data) > 0 {
 		if len(data) < unix.SizeofNlAttr {
 			return nil, errNFMalformed
@@ -262,7 +295,10 @@ func nfAttributes(data []byte) (map[uint16][]byte, error) {
 		if length < unix.SizeofNlAttr || length > uint64(len(data)) {
 			return nil, errNFMalformed
 		}
-		attributes[binary.NativeEndian.Uint16(data[2:])&attributeType] = data[unix.SizeofNlAttr:length]
+		attributes = append(attributes, nfAttribute{
+			kind:  binary.NativeEndian.Uint16(data[2:]) & attributeType,
+			value: data[unix.SizeofNlAttr:length],
+		})
 		data = data[min(aligned(length), uint64(len(data))):]
 	}
 	return attributes, nil
