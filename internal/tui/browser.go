@@ -13,12 +13,13 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/papa0four/orkowatch/internal/tone"
 )
 
 const (
-	// Pane geometry. The filter pane has a fixed width and is left out of a
+	// Pane geometry. A report's notice takes at most noticeLines. The filter pane has a fixed width and is left out of a
 	// window too narrow to also give the main pane minWidth columns. The
 	// list takes a share of the height that remains and the detail pane the
 	// rest.
@@ -26,6 +27,8 @@ const (
 	paneRule      = 1
 	headerLines   = 2
 	footerLines   = 1
+	noticeLines   = 3
+	noticeMark    = "! "
 	defaultHeight = 24
 	minListHeight = 4
 	listShareNum  = 2
@@ -110,7 +113,11 @@ type (
 
 		// When is when the run began, in RFC 3339, which the banner shows as
 		// a date and a time in UTC; other text is shown as it is.
-		When    string
+		When string
+
+		// Notice is what the operator must know of the whole report, drawn
+		// under the banner on every tab and over the full report.
+		Notice  string
 		Summary []SummaryLine
 
 		// Tabs are the sources' views, in the order they are offered, each
@@ -550,7 +557,7 @@ func (b *browser) layout() {
 }
 
 func (b browser) bodyHeight() int {
-	return max(b.height-headerLines-footerLines-b.tabBarHeight(), 1)
+	return max(b.height-headerLines-len(b.notice())-footerLines-b.tabBarHeight(), 1)
 }
 
 // sidebarShown reports whether the window is wide enough for the left pane
@@ -586,7 +593,7 @@ func (b browser) View() tea.View {
 // the frame to its height, because a line the terminal wraps or a frame
 // taller than the window scrolls the alternate screen and tears the display.
 func (b browser) render() string {
-	header := b.banner()
+	header := strings.Join(append([]string{b.banner()}, b.notice()...), "\n")
 	footer := b.helpView()
 
 	top := header + "\n" + b.headerRule()
@@ -644,6 +651,31 @@ func (b browser) banner() string {
 		return left
 	}
 	return left + strings.Repeat(" ", room) + brand
+}
+
+// notice is the lines under the banner that state the report's notice,
+// wrapped to the window and cut at noticeLines. A window too short to keep the
+// list and one line of detail beneath it has none, since the full report
+// states it too.
+func (b browser) notice() []string {
+	if b.report.Notice == "" {
+		return nil
+	}
+	width := max(b.width-len(noticeMark), 1)
+	lines := strings.Split(ansi.Wrap(b.report.Notice, width, ""), "\n")
+	if len(lines) > noticeLines {
+		lines = append(lines[:noticeLines-1], truncate(strings.Join(lines[noticeLines-1:], " "), width))
+	}
+	rest := b.height - headerLines - footerLines - b.tabBarHeight() - len(lines)
+	if rest < searchLines+minListHeight+ruleLines+1 {
+		return nil
+	}
+	mark := noticeMark
+	for i, line := range lines {
+		lines[i] = styleNotice.Render(truncate(mark+strings.TrimSpace(line), max(b.width, 1)))
+		mark = strings.Repeat(" ", len(noticeMark))
+	}
+	return lines
 }
 
 // readableTime writes a report's RFC 3339 timestamp as a date and a time in

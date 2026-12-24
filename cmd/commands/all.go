@@ -22,6 +22,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/association"
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/audit"
@@ -69,6 +70,10 @@ type (
 		// one module.
 		Operator *dataset.Operator
 
+		// Unelevated is the notice of a run that was not elevated and read
+		// what an elevated one sees more of, as stateElevation sets it.
+		Unelevated *elevation.Notice
+
 		OSInfo        *osfingerprint.OSInfo
 		Software      []softwarelist.SoftwareEntry
 		Vulns         *vulnmatch.View
@@ -96,17 +101,22 @@ type (
 	// YAML output. It defines clean section boundaries between system, software,
 	// and security data.
 	allResult struct {
-		Timestamp string                     `json:"timestamp" yaml:"timestamp"`
-		Duration  string                     `json:"duration" yaml:"duration"`
-		Modules   []moduleRun                `json:"modules" yaml:"modules"`
-		Operator  *dataset.Operator          `json:"operator,omitempty" yaml:"operator,omitempty"`
-		System    *osfingerprint.SystemView  `json:"system,omitempty" yaml:"system,omitempty"`
-		Software  *softwarelist.SoftwareView `json:"software,omitempty" yaml:"software,omitempty"`
-		Vulns     *vulnmatch.View            `json:"vulnerabilities,omitempty" yaml:"vulnerabilities,omitempty"`
-		Sockets   *sockets.View              `json:"sockets,omitempty" yaml:"sockets,omitempty"`
-		Datasets  *dataset.View              `json:"datasets,omitempty" yaml:"datasets,omitempty"`
-		Security  *audit.View                `json:"security,omitempty" yaml:"security,omitempty"`
-		Errors    []string                   `json:"errors,omitempty" yaml:"errors,omitempty"`
+		Timestamp string            `json:"timestamp" yaml:"timestamp"`
+		Duration  string            `json:"duration" yaml:"duration"`
+		Modules   []moduleRun       `json:"modules" yaml:"modules"`
+		Operator  *dataset.Operator `json:"operator,omitempty" yaml:"operator,omitempty"`
+
+		// Unelevated is stated here for the whole run, and never by the
+		// audit within it.
+		Unelevated *elevation.Notice `json:"unelevated,omitempty" yaml:"unelevated,omitempty"`
+
+		System   *osfingerprint.SystemView  `json:"system,omitempty" yaml:"system,omitempty"`
+		Software *softwarelist.SoftwareView `json:"software,omitempty" yaml:"software,omitempty"`
+		Vulns    *vulnmatch.View            `json:"vulnerabilities,omitempty" yaml:"vulnerabilities,omitempty"`
+		Sockets  *sockets.View              `json:"sockets,omitempty" yaml:"sockets,omitempty"`
+		Datasets *dataset.View              `json:"datasets,omitempty" yaml:"datasets,omitempty"`
+		Security *audit.View                `json:"security,omitempty" yaml:"security,omitempty"`
+		Errors   []string                   `json:"errors,omitempty" yaml:"errors,omitempty"`
 	}
 
 	// allReport adapts a finished ScanResult to delivery.Report. all and every
@@ -209,11 +219,12 @@ func (c *allCmd) buildAllMask() (selection.CheckMask, error) {
 // for all command output, with the audit filtered to minSeverity.
 func toAllResult(result *ScanResult, minSeverity string) allResult {
 	out := allResult{
-		Timestamp: result.Timestamp.UTC().Format(time.RFC3339),
-		Duration:  result.Duration.String(),
-		Modules:   result.Modules,
-		Operator:  result.Operator,
-		Errors:    result.Errors,
+		Timestamp:  result.Timestamp.UTC().Format(time.RFC3339),
+		Duration:   result.Duration.String(),
+		Modules:    result.Modules,
+		Operator:   result.Operator,
+		Unelevated: result.Unelevated,
+		Errors:     result.Errors,
 	}
 
 	// system info
@@ -453,7 +464,10 @@ func (c *allCmd) tasks(mask selection.CheckMask) []tui.Task {
 // holds what opening it did with the operator's datasets, however the
 // modules ended.
 func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.CheckMask, result *ScanResult, reporter tui.Reporter) {
-	defer func() { result.Operator = data.Operator() }()
+	defer func() {
+		result.Operator = data.Operator()
+		result.stateElevation(elevation.Unelevated())
+	}()
 	for _, module := range inventoryModules() {
 		if c.isModuleSkipped(module.mask) {
 			result.Modules = append(result.Modules, skippedModule(module.name))
@@ -478,6 +492,15 @@ func (c *allCmd) runModules(ctx context.Context, data *held.Run, mask selection.
 	result.SecurityAudit = securityResult
 	result.Modules = append(result.Modules, auditModule(securityResult))
 	nameSnapFiles(ctx, matching.ForHost(), data, result)
+}
+
+// stateElevation states notice, what the run says of its own elevation, on a
+// finished run that holds the host's sockets or an audit: an unelevated run
+// reads the system and the software as an elevated one does.
+func (r *ScanResult) stateElevation(notice *elevation.Notice) {
+	if r.Sockets != nil || r.SecurityAudit != nil {
+		r.Unelevated = notice
+	}
 }
 
 // collectOSInfo runs the OS fingerprint module and records how it ended in
@@ -735,6 +758,7 @@ func allSource(title string, v allResult, text string) security.BrowserSource {
 		Vulns:    v.Vulns,
 		Datasets: v.Datasets,
 		Operator: v.Operator,
+		Notice:   v.Unelevated.Text(),
 		Modules:  moduleNotes(v.Modules),
 		Text:     text,
 	}
@@ -762,6 +786,9 @@ func (r allReport) WriteText(w io.Writer) error {
 // through as the full report, and what owatch browse shows for a saved file
 // are one text.
 func writeAllText(w io.Writer, v allResult) error {
+	if err := v.Unelevated.WriteText(w); err != nil {
+		return err
+	}
 	if name, ok := ranAlone(v.Modules); ok {
 		return writeSingleModuleText(w, v, name)
 	}

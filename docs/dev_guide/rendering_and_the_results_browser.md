@@ -143,7 +143,8 @@ shell to print.
 
 ## What the browser is given
 
-A `Report` holds the banner's title, host, and time, the summary's lines, the tabs, the
+A `Report` holds the banner's title, host, and time, the `Notice` drawn under the banner,
+empty for none, the summary's lines, the tabs, the
 tab to open on, the full report as text, and the `Refresher` behind `r`, nil for a
 report that offers none.
 
@@ -185,7 +186,9 @@ through the same function and still match.
 
 ## Drawing it
 
-The browser is a Bubble Tea model over the alternate screen. Under the banner, the left
+The browser is a Bubble Tea model over the alternate screen. Under the banner comes the
+report's notice, where it has one, wrapped to at most 3 lines. A window too short for it,
+the list, and a line of detail leaves it out. Under those, the left
 pane lists the sources, then the filters of the active tab with how many records of the
 whole tab fall under each option, then on the Findings tab the summary. The main pane
 holds the search line, the list, and the detail. A window narrower than 67 columns,
@@ -431,6 +434,7 @@ Text for a report is written through an `ErrWriter`, and a count through `render
 | `internal/tone/tone_test.go` | The tone of each severity and result, and no two tones of one color |
 | `internal/tui/tui_test.go`, `model_test.go` | The ending read when the work returns, whether finished, timed out, or canceled first, the elapsed time as written, lines cut one by one, and a reason of several lines |
 | `internal/tui/browser_test.go`, `sources_test.go` | The left pane and its scrolling, the tab opened on, the search, the folds, an empty list saying why, the banner, and the rules |
+| `internal/tui/notice_test.go` | The notice on every tab and over the full report, and the frame held to the window with a notice of any length |
 | `internal/tui/footer_test.go` | Every key the footer offers acting, with content larger and smaller than its pane, the keys that move offered where they do, `r` exactly where it refreshes, quit kept in a narrow window, the footer while a refresh asks, and the summary beside another tab |
 | `internal/tui/filters_test.go` | Filters, their counts, bands, a band a filter spares, the switch, and a note wrapped |
 | `internal/tui/references_test.go` | What `Report.Check` refuses, following a reference and going back, to a record shown whole or not, a hidden record shown, and the cursor reaching every reference |
