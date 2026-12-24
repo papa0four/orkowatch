@@ -5,6 +5,10 @@
 # sh runs no script whose lines end in CRLF.
 *.sh text eol=lf
 
+# Betterleaks reads its rules and the values to pass over the same on every
+# system.
+.betterleaks* text eol=lf
+
 # The embedded notices reproduce MITRE's license text, so it is the same bytes
 # on every platform the binary is built on.
 internal/notices/*.md text eol=lf

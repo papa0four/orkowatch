@@ -144,6 +144,7 @@ A change passes every gate on Linux and on Windows before it merges.
 | `govulncheck` | Known vulnerabilities in what owatch calls |
 | `gosec` | Security analysis of the code |
 | `gitleaks` | Secrets in the history |
+| `betterleaks` | Secrets in the history, and private details of a machine: a private address, a home folder, a Windows account's identifier, or a file that belongs on one machine |
 | `syft-grype` | An SBOM of the tree, and vulnerabilities in it |
 | `test` | Every test, with the race detector |
 | `check-platforms` | A build for every supported platform |
@@ -153,6 +154,12 @@ Two more are run by hand when a script changes, since `make check` does not run 
 and `make ps-lint` on Windows for the PowerShell scripts, with PSScriptAnalyzer.
 [Releases and installation](dev_guide/releases_and_installation.md#tests) says how the
 install scripts are tested.
+
+The rules for private details are in `.betterleaks.toml`, each with its own tests. In a
+test or a document, write addresses of the ranges set aside for examples (192.0.2.0/24,
+198.51.100.0/24, 203.0.113.0/24, and 2001:db8::/32) and names such as `alice`. When
+`betterleaks` reports a value that is neither a secret nor private, add what
+`betterleaks fingerprint` prints for it to `.betterleaksignore`, with the reason.
 
 A vulnerability `govulncheck` reports in the Go standard library is fixed by updating Go
 on the machine that runs it.

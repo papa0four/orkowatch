@@ -193,8 +193,22 @@ jobs:
           go install github.com/zricethezav/gitleaks/v8@v8.30.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      - name: Scan Git history for secrets
-        run: gitleaks git --verbose .
+      - name: Install Betterleaks
+        run: go install github.com/betterleaks/betterleaks/v2@v2.0.3
+
+      # The log is public, so neither scanner prints what it finds.
+      - name: Scan Git history for secrets with Gitleaks
+        run: gitleaks git --redact --verbose .
+
+      - name: Check the rules for private details against their tests
+        if: always()
+        run: betterleaks config check .betterleaks.toml
+
+      - name: Scan Git history for secrets and private details with Betterleaks
+        if: always()
+        run: >-
+          betterleaks git --config .betterleaks.toml
+          --ignore-file .betterleaksignore --redact --match-context 0L .
 
   go-quality:
     name: Go Quality
