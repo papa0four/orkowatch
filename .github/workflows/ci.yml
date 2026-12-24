@@ -210,6 +210,14 @@ jobs:
           betterleaks git --config .betterleaks.toml
           --ignore-file .betterleaksignore --redact --match-context 0L .
 
+      - name: Scan commit messages for secrets and private details
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git log --format=%B | betterleaks stdin --config .betterleaks.toml \
+            --ignore-file .betterleaksignore --redact --match-context 0L
+
   go-quality:
     name: Go Quality
     runs-on: ubuntu-latest

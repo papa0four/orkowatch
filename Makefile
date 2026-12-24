@@ -254,7 +254,9 @@ gitleaks:
 betterleaks:
 	@echo "[*] Running betterleaks..."
 	@betterleaks config check .betterleaks.toml
-	@betterleaks git --config .betterleaks.toml --ignore-file .betterleaksignore --redact --match-context 0L . && echo "[+] No leaks found." || (echo "[-] Leaks detected. Review output above." && exit 1)
+	@betterleaks git --config .betterleaks.toml --ignore-file .betterleaksignore --redact --match-context 0L . && \
+		git log --format=%B | betterleaks stdin --config .betterleaks.toml --ignore-file .betterleaksignore --redact --match-context 0L && \
+		echo "[+] No leaks found." || (echo "[-] Leaks detected. Review output above." && exit 1)
 
 ## syft-grype: generate SBOM and scan for vulnerabilities
 syft-grype:
