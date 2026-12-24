@@ -1,0 +1,7 @@
+-P INPUT ACCEPT
+-P FORWARD ACCEPT
+-P OUTPUT ACCEPT
+-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+-A INPUT -p tcp -m tcp --dport 22 -m comment --comment "the \"ssh\" -j DROP port" -j ACCEPT
+-A INPUT -m comment --comment "all the rest" -j REJECT --reject-with icmp-host-prohibited

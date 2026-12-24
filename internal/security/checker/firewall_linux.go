@@ -16,10 +16,10 @@ const backendNetfilter firewallBackend = "netfilter"
 // is not running, NOT_RUNNING in firewalld's own errors.
 const firewalldNotRunning = 252
 
-// firewallTools lists the managers the check recognizes on Linux. nftables is
-// not queried separately: iptables on a modern host is the nf_tables backend
-// reached through the legacy command, so asking both reports one rule set
-// twice.
+// firewallTools lists the managers the check recognizes on Linux. nft is not
+// one: what it writes is read from the kernel, by readKernelFilter. iptables
+// is asked all the same, since on a host that keeps its older tables the
+// kernel lists none of them with nf_tables.
 func firewallTools() []firewallTool {
 	return []firewallTool{
 		{
@@ -29,6 +29,7 @@ func firewallTools() []firewallTool {
 			stateArgs:   []string{"iptables", "-S"},
 			parseState:  parseIptablesState,
 			parseRules:  parseIptablesRules,
+			byDefault:   parseIptablesDefault,
 			disabledKey: "firewall.iptables_default_accept",
 		},
 		{

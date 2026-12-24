@@ -67,6 +67,10 @@ func firewallTools() []firewallTool {
 	}
 }
 
+// readKernelFilter reads nothing: each packet filter of FreeBSD has a manager
+// of its own, which firewallTools lists.
+func readKernelFilter() kernelFilter { return kernelFilter{} }
+
 // deviceLoaded reports a filter loaded while its device node exists: the
 // module creates it on load and removes it on unload. A node that cannot be
 // examined for another reason is taken as present, so the filter's own
