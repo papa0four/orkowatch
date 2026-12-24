@@ -94,7 +94,7 @@ func TestReportToolEnabledAndNotLoaded(t *testing.T) {
 		},
 	} {
 		r := newReport(checkIdentity{})
-		got := (&UnixFirewallChecker{}).reportTool(context.Background(), tc.tool, finding.Evidence{}, r)
+		got := (&UnixFirewallChecker{}).reportTool(context.Background(), tc.tool, r)
 		if got.state != tc.wantState {
 			t.Errorf("%s: state %d, want %d", tc.name, got.state, tc.wantState)
 		}
@@ -128,7 +128,7 @@ func TestHostFirewallAdvisesElevationWhereItCouldHelp(t *testing.T) {
 		{"output not known", firewallTool{name: "x", stateArgs: []string{"printf", "on"}, parseState: unknown}, false, finding.ResultUnknown, false},
 	} {
 		r := newReport(linux)
-		(&UnixFirewallChecker{elevated: tc.elevated}).judge(context.Background(), []firewallTool{tc.tool}, finding.Evidence{}, r)
+		(&UnixFirewallChecker{elevated: tc.elevated}).judge(context.Background(), []firewallTool{tc.tool}, kernelFilter{}, finding.Evidence{}, r)
 		if len(r.result.Conditions) != 1 {
 			t.Fatalf("%s: conditions %+v, want the host's alone", tc.name, r.result.Conditions)
 		}

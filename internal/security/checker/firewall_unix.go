@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
@@ -38,6 +39,18 @@ type (
 	// rather than two firewalls, which is why the host is judged by distinct
 	// backends rather than by how many commands answered.
 	firewallBackend string
+
+	// kernelFilter is what the kernel itself says of a packet filter, asked
+	// of no manager: the chains of it that filter what arrives at the host,
+	// described, or why they could not be read. name is what the rules are
+	// held in, as a report calls it. The zero value is a platform whose
+	// managers are the only ones to ask.
+	kernelFilter struct {
+		name    string
+		backend firewallBackend
+		chains  []string
+		err     error
+	}
 
 	// firewallTool is one firewall manager: the backend it programs, the
 	// command that reports whether it is enforcing, the parser for that
@@ -69,10 +82,12 @@ type (
 	// toolOutcome is what querying one manager established. state is
 	// firewallUnknown when the query failed or its output was not
 	// recognized, in which case result and reason say which, and failed is
-	// set when a command of the manager failed. program is where the
-	// manager's program is, when it is installed.
+	// set when a command of the manager failed. stopped is how a manager
+	// that is not enforcing stands. program is where the manager's program
+	// is, when it is installed.
 	toolOutcome struct {
 		state   firewallState
+		stopped string
 		program string
 		result  finding.Result
 		reason  string
@@ -110,34 +125,62 @@ func NewFirewallChecker(osCtx registry.OSContext, listeners ListenersFunc) *Unix
 // and the host is judged by the distinct backends those managers program
 // rather than by how many of them answered, so ufw reporting active over the
 // same netfilter rule set iptables reports on is one enforcing firewall.
+// The kernel is asked too, for the rules no manager here writes.
 // The host's rule rests on the managers found enforcing and the backends
 // they program, and on nothing when none is.
 // A query that fails, or output no parser recognizes, is concluded as such:
 // it is not evidence of protection and not evidence of its absence.
 func (f *UnixFirewallChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(f.checkIdentity)
-	f.judge(ctx, firewallTools(), hostListening(r, f.listeners(ctx)), r)
+	f.judge(ctx, firewallTools(), readKernelFilter(), hostListening(r, f.listeners(ctx)), r)
 	return r.finish(ctx)
 }
 
-// judge concludes each of tools' rules and the host's from them. A host left
-// undetermined by a manager's command that failed is advised to run elevated
-// when the run is not: what was read and not known reads the same elevated.
-func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, reach finding.Evidence, r *report) {
+// judge concludes each of tools' rules and the host's from them and from what
+// the kernel says. A host left undetermined by a manager's command that
+// failed is advised to run elevated when the run is not: what was read and
+// not known reads the same elevated.
+func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, kernel kernelFilter, reach finding.Evidence, r *report) {
 	const hostRule registry.FindingKey = "firewall.no_active_manager"
 
 	enforcing := make(map[firewallBackend]struct{})
+	var filteredBy []string
 	var undetermined toolOutcome
+	stopped := make(map[int]toolOutcome)
 
-	for _, tool := range tools {
-		outcome := f.reportTool(ctx, tool, reach, r)
+	if len(kernel.chains) > 0 {
+		enforcing[kernel.backend] = struct{}{}
+		filteredBy = append(filteredBy, kernel.name)
+		r.restsOnComponent(hostRule, string(kernel.backend))
+		r.note(finding.SymbolOK, "%s filters what arrives at the host:", kernel.name)
+		r.lines(kernel.chains...)
+	}
+
+	for i, tool := range tools {
+		outcome := f.reportTool(ctx, tool, r)
 		switch {
+		case outcome.state == firewallDisabled:
+			stopped[i] = outcome
 		case outcome.state == firewallEnforcing:
 			enforcing[tool.backend] = struct{}{}
+			filteredBy = append(filteredBy, tool.name)
 			r.restsOnProgram(hostRule, outcome.program)
 			r.restsOnComponent(hostRule, string(tool.backend))
 		case outcome.state == firewallUnknown && undetermined.reason == "":
 			undetermined = outcome
+		}
+	}
+
+	if kernel.err != nil && undetermined.reason == "" {
+		undetermined = toolOutcome{
+			result: finding.ResultError,
+			reason: fmt.Sprintf("the rules %s holds could not be read: %v", kernel.name, kernel.err),
+			failed: true,
+		}
+	}
+	for i, tool := range tools {
+		if outcome, ok := stopped[i]; ok {
+			f.concludeStopped(tool, outcome.stopped, filteredBy, kernel, reach, r)
 		}
 	}
 
@@ -150,12 +193,39 @@ func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, r
 		}
 	case undetermined.reason != "":
 		reason := undetermined.reason
-		if undetermined.failed && !f.elevated {
-			reason += "; rerun with elevated privileges for a definitive result"
+		if undetermined.failed {
+			reason = f.advised(reason)
 		}
 		r.inconclusive(undetermined.result, reason, hostRule)
 	default:
 		r.observed(hostRule, reach)
+	}
+}
+
+// advised is the reason something could not be read, with the advice to run
+// elevated where the run is not.
+func (f *UnixFirewallChecker) advised(reason string) string {
+	if f.elevated {
+		return reason
+	}
+	return reason + "; rerun with elevated privileges for a definitive result"
+}
+
+// concludeStopped concludes the rule of a manager that filters nothing. The
+// rule says that nothing filters the host, so it holds where another filter
+// does, and is not known where the kernel's rules could not be read. A
+// manager with no rule of its own has said how it stands already.
+func (f *UnixFirewallChecker) concludeStopped(tool firewallTool, state string, filteredBy []string, kernel kernelFilter, reach finding.Evidence, r *report) {
+	switch {
+	case tool.disabledKey == "":
+	case len(filteredBy) > 0:
+		r.pass(tool.disabledKey)
+		r.note(finding.SymbolInfo, "%s: %s; the host is filtered by %s", tool.name, state, strings.Join(filteredBy, ", "))
+	case kernel.err != nil:
+		r.inconclusive(finding.ResultError, f.advised(fmt.Sprintf(
+			"%s is %s, and the rules %s holds could not be read: %v", tool.name, state, kernel.name, kernel.err)), tool.disabledKey)
+	default:
+		r.observed(tool.disabledKey, evidence(finding.KindManager, tool.name, fact(finding.FactState, state)), reach)
 	}
 }
 
@@ -164,13 +234,14 @@ func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, r
 // error and unrecognized output is unknown: the first could not look, the
 // second looked and could not tell. A query that exits with the manager's
 // stopped status has not failed: it is the manager's answer that it is not
-// enforcing. A manager not enforcing is recorded with
-// reach, where the host listens. An enabled filter is enforcing only when it
-// holds rules, and one whose rules cannot be listed is an error. The rule of
+// enforcing. The rule of a manager not enforcing is left for judge, since
+// what it concludes depends on the other filters. An enabled filter is
+// enforcing only when it holds rules, and one whose rules cannot be listed is
+// an error. The rule of
 // a manager that is installed and loaded rests on its program and backend,
 // whatever it concludes.
-func (f *UnixFirewallChecker) reportTool(ctx context.Context, tool firewallTool, reach finding.Evidence, r *report) toolOutcome {
-	outcome := f.queryTool(ctx, tool, reach, r)
+func (f *UnixFirewallChecker) reportTool(ctx context.Context, tool firewallTool, r *report) toolOutcome {
+	outcome := f.queryTool(ctx, tool, r)
 	if outcome.state == firewallAbsent {
 		return outcome
 	}
@@ -182,8 +253,9 @@ func (f *UnixFirewallChecker) reportTool(ctx context.Context, tool firewallTool,
 	return outcome
 }
 
-// queryTool asks one manager for its state and concludes its rule.
-func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, reach finding.Evidence, r *report) toolOutcome {
+// queryTool asks one manager for its state and concludes its rule, but for a
+// manager not enforcing.
+func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, r *report) toolOutcome {
 	path, err := hostcmd.Find(tool.stateArgs[0])
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -199,7 +271,7 @@ func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, 
 
 	printed, err := hostcmd.Run(ctx, path, tool.stateArgs[1:]...)
 	if code, exited := hostcmd.ExitCode(err); exited && tool.stoppedStatus != 0 && code == tool.stoppedStatus {
-		return notEnforcing(r, tool, "installed, not enforcing", reach)
+		return notEnforcing(r, tool, "installed, not enforcing")
 	}
 	if err != nil {
 		return failedTool(r, tool, fmt.Sprintf("%s is installed but its state could not be determined: %v", tool.name, err))
@@ -217,12 +289,12 @@ func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, 
 		case err != nil:
 			return failedTool(r, tool, fmt.Sprintf("%s is enabled but its rules could not be listed: %v", tool.name, err))
 		case len(rules) == 0:
-			return notEnforcing(r, tool, "enabled, no rules", reach)
+			return notEnforcing(r, tool, "enabled, no rules")
 		}
 		reportEnforcing(r, tool, rules, nil)
 		return toolOutcome{state: firewallEnforcing}
 	case firewallDisabled:
-		return notEnforcing(r, tool, "installed, not enforcing", reach)
+		return notEnforcing(r, tool, "installed, not enforcing")
 	default:
 		return inconclusiveTool(r, tool, finding.ResultUnknown, tool.name+" state could not be determined from its output")
 	}
@@ -257,15 +329,13 @@ func reportEnforcing(r *report, tool firewallTool, rules []string, err error) {
 	}
 }
 
-// notEnforcing records a manager that is present and filtering nothing, in
-// the state given, with where the host listens.
-func notEnforcing(r *report, tool firewallTool, state string, reach finding.Evidence) toolOutcome {
+// notEnforcing is a manager that is present and filtering nothing, in the
+// state given, which is narrated for one with no rule to conclude.
+func notEnforcing(r *report, tool firewallTool, state string) toolOutcome {
 	if tool.disabledKey == "" {
 		r.note(finding.SymbolWarning, "%s: %s", tool.name, state)
-	} else {
-		r.observed(tool.disabledKey, evidence(finding.KindManager, tool.name, fact(finding.FactState, state)), reach)
 	}
-	return toolOutcome{state: firewallDisabled}
+	return toolOutcome{state: firewallDisabled, stopped: state}
 }
 
 // inconclusiveTool concludes a manager whose state could not be established.

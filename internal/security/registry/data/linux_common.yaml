@@ -278,7 +278,8 @@ firewall.no_active_manager:
         - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     None of the recognized firewall managers (iptables, ufw or firewalld)
-    is active on this system. The host has no detected host-based
+    is active on this system, and the kernel's nf_tables holds no chain
+    that filters the IPv4 traffic arriving at it. The host has no detected host-based
     packet filtering in place. All listening services are reachable on
     all interfaces without network-level access control.
   impact: >

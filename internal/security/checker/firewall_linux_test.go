@@ -6,8 +6,12 @@ package checker
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -128,7 +132,7 @@ func TestFirewallRulesRestOnManagerAndFilter(t *testing.T) {
 	rests := func(tools ...firewallTool) map[string][]finding.RestsOn {
 		r := newReport(linux)
 		reach := evidence(finding.KindListening, "host", fact(finding.FactListening, "none"))
-		(&UnixFirewallChecker{}).judge(context.Background(), tools, reach, r)
+		(&UnixFirewallChecker{}).judge(context.Background(), tools, kernelFilter{}, reach, r)
 		got := make(map[string][]finding.RestsOn)
 		for _, condition := range r.finish(context.Background()).Conditions {
 			got[condition.Key] = condition.RestsOn
@@ -158,5 +162,55 @@ func TestFirewallRulesRestOnManagerAndFilter(t *testing.T) {
 	}
 	if !stated(got["firewall.ufw_inactive"]) {
 		t.Errorf("a manager not enforcing rests on %+v", got["firewall.ufw_inactive"])
+	}
+}
+
+// The rule of a manager that filters nothing says the host is open, as the
+// host's rule does. Neither fails where the kernel holds a chain that
+// filters, whichever manager is asked first, and neither is decided where the
+// kernel's rules could not be read. A manager found enforcing decides them
+// as well as the kernel does.
+func TestFirewallRulesHeedEveryFilter(t *testing.T) {
+	const iptables, ufw, host = "firewall.iptables_default_accept", "firewall.ufw_inactive", "firewall.no_active_manager"
+	linux := checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}}
+	tool := func(name string, key registry.FindingKey, state firewallState) firewallTool {
+		return firewallTool{name: name, program: "sh", backend: backendNetfilter, stateArgs: []string{"true"}, disabledKey: key,
+			parseState: func([]byte) firewallState { return state }, parseRules: func([]byte) []string { return nil }}
+	}
+	open := []firewallTool{tool("iptables", iptables, firewallDisabled), tool("ufw", ufw, firewallDisabled)}
+	last := []firewallTool{tool("iptables", iptables, firewallDisabled), tool("ufw", ufw, firewallEnforcing)}
+	chain := kernelFilter{name: "nf_tables", backend: backendNetfilter, chains: []string{"table inet host, chain input: policy drop, rules: 3"}}
+	unread := kernelFilter{name: "nf_tables", backend: backendNetfilter, err: unix.EPERM}
+	pass, fail, failed := finding.ResultPass, finding.ResultFail, finding.ResultError
+
+	for _, tc := range []struct {
+		name   string
+		tools  []firewallTool
+		kernel kernelFilter
+		want   map[string]finding.Result
+	}{
+		{"nothing filters", open, kernelFilter{name: "nf_tables", backend: backendNetfilter}, map[string]finding.Result{iptables: fail, ufw: fail, host: fail}},
+		{"the kernel does", open, chain, map[string]finding.Result{iptables: pass, ufw: pass, host: pass}},
+		{"the kernel does, with no manager", nil, chain, map[string]finding.Result{host: pass}},
+		{"the kernel was not read", open, unread, map[string]finding.Result{iptables: failed, ufw: failed, host: failed}},
+		{"the kernel was not read, with no manager", nil, unread, map[string]finding.Result{host: failed}},
+		{"a manager asked last does", last, unread, map[string]finding.Result{iptables: pass, ufw: pass, host: pass}},
+	} {
+		r := newReport(linux)
+		reach := evidence(finding.KindListening, "host", fact(finding.FactListening, "none"))
+		(&UnixFirewallChecker{}).judge(context.Background(), tc.tools, tc.kernel, reach, r)
+		got := make(map[string]finding.Result)
+		for _, condition := range r.result.Conditions {
+			got[condition.Key] = condition.Result
+			if condition.Result == failed && !strings.Contains(condition.Reason, "rerun with elevated privileges") {
+				t.Errorf("%s: %s gives no advice: %q", tc.name, condition.Key, condition.Reason)
+			}
+		}
+		if !maps.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+		if len(tc.kernel.chains) > 0 && !slices.Contains(r.result.Details, tc.kernel.chains[0]) {
+			t.Errorf("%s: the details %q do not name the chain", tc.name, r.result.Details)
+		}
 	}
 }

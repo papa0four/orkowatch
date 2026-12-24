@@ -72,55 +72,6 @@ firewall.no_firewall_installed:
     - source: NIST
       id: "CM-6"
 
-# No checker emits this definition yet. nftables is not queried separately
-# today, on the reasoning that iptables on a modern host is the nf_tables
-# backend; the definition is implemented or removed once that is verified.
-firewall.nftables_no_rules:
-  title: "nftables is active but has no rules configured"
-  severity: "HIGH"
-  cvss_score: 8.8
-  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N"
-  rests_on:
-    packages: true
-    components: [netfilter]
-  records: {}
-  cwe: "CWE-923"
-  attack_techniques:
-    - id: "T1686"
-      basis:
-        - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
-        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
-  description: >
-    nftables is the active firewall manager but no rules are loaded.
-    An nftables instance with no ruleset provides no packet filtering —
-    all traffic is permitted by default. This is equivalent to having
-    no firewall active despite the service running.
-  impact: >
-    All listening services remain fully accessible on all interfaces.
-    The presence of a running nftables service may create a false
-    sense of security. Traffic filtering requires an explicit ruleset
-    to be loaded — an empty ruleset enforces nothing.
-  resolution: >
-    Create a base ruleset in /etc/nftables.conf with a default drop
-    policy on the input chain and explicit allow rules for required
-    services. Load the ruleset: nft -f /etc/nftables.conf. Enable
-    the service to persist across reboots: systemctl enable nftables.
-  references:
-    - source: URL
-      title: "ArchWiki: nftables"
-      url: "https://wiki.archlinux.org/title/nftables"
-      version: "page revision 884428"
-      verified: "2026-11-15"
-    - source: NIST
-      id: "SC-7"
-    - source: NIST
-      id: "CM-6"
-    - source: CIS
-      benchmark: "CIS Controls"
-      version: "v8.1"
-      id: "4.4"
-      verified: "2026-12-15"
-
 firewall.iptables_default_accept:
   title: "iptables default policy is ACCEPT on INPUT chain"
   severity: "HIGH"

@@ -33,12 +33,12 @@ func TestFindingKeyShape(t *testing.T) {
 		}
 	}
 
-	const shipped, renamed = "\nfirewall.nftables_no_rules:", "\nfwall.nftables_no_rules:"
+	const shipped, renamed = "\nfirewall.iptables_default_accept:", "\nfwall.iptables_default_accept:"
 	if !bytes.Contains(linuxArchData, []byte(shipped)) {
 		t.Fatalf("linux_arch.yaml no longer holds %q", shipped)
 	}
 	defer func() {
-		if message, _ := recover().(string); !strings.Contains(message, `finding "fwall.nftables_no_rules": the key names the check "fwall"`) {
+		if message, _ := recover().(string); !strings.Contains(message, `finding "fwall.iptables_default_accept": the key names the check "fwall"`) {
 			t.Errorf("a file with a key of no check loaded, or was refused as %q", message)
 		}
 	}()

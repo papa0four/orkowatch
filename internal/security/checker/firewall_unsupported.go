@@ -8,3 +8,6 @@ package checker
 // observed on a host here, and they define no firewall rule, so the check is
 // not run on them.
 func firewallTools() []firewallTool { return nil }
+
+// readKernelFilter reads nothing, for the same reason.
+func readKernelFilter() kernelFilter { return kernelFilter{} }

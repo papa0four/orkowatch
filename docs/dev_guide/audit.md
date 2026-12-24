@@ -225,8 +225,9 @@ checker passes an observation that may not apply without branching.
 | File | Build | Owns |
 |---|---|---|
 | `firewall.go` | every | `FirewallChecker`, `hostListening` |
-| `firewall_unix.go` | Unix | `UnixFirewallChecker`, `firewallTool`, `firewallState`, `judge`, `reportTool`, `queryTool`, `listRules` |
+| `firewall_unix.go` | Unix | `UnixFirewallChecker`, `firewallTool`, `firewallState`, `kernelFilter`, `judge`, `concludeStopped`, `reportTool`, `queryTool`, `listRules` |
 | `firewall_linux.go` | linux | `firewallTools` for iptables, ufw, and firewalld, and their parsers |
+| `nftables_linux.go` | linux | `readKernelFilter`, the netlink request to nf_tables, and `ingressChains` |
 | `firewall_freebsd.go` | freebsd | `firewallTools` for pf, ipfw, and ipfilter, their parsers, and how each is told loaded |
 | `firewall_unsupported.go` | darwin, openbsd, netbsd | `firewallTools` returning none |
 | `firewall_rules.go` | linux, freebsd, windows | `filterLines`, `after` |
@@ -242,10 +243,15 @@ is judged by (`disabledKey`), and for a kernel module how to tell it is loaded.
 |---|---|
 | The state command's program is not installed, or the module is not loaded | `notapplicable` |
 | The program could not be looked for, or the command failed | `error` |
-| The command exited with `stoppedStatus`, or the parser reports `firewallDisabled` | Observed, with the manager's state and where the host listens |
+| The command exited with `stoppedStatus`, or the parser reports `firewallDisabled` | Left to `judge`, below |
 | The parser reports `firewallEnforcing` | Pass, and the rules are listed in the narration |
-| The parser reports `firewallEnabled`, a filter that filters only by its rules | Pass with rules; observed with none; `error` when they cannot be listed |
+| The parser reports `firewallEnabled`, a filter that filters only by its rules | Pass with rules; left to `judge` with none; `error` when they cannot be listed |
 | The parser does not recognize the output | `unknown` |
+
+The rule of a manager that filters nothing says the host is open, so `concludeStopped`
+concludes it once every filter was asked: it passes where another filters the host, which
+the narration names, is `error` where the kernel's rules could not be read, and is
+otherwise observed, with the manager's state and where the host listens.
 
 `judge` concludes the host's rule, `firewall.no_active_manager`, by the distinct
 backends found enforcing and not by how many managers answered: iptables and ufw both
@@ -259,8 +265,14 @@ run. Otherwise the rule is observed with where the host listens.
 
 Linux lists iptables (`iptables -S`), ufw (`ufw status verbose`), and firewalld
 (`firewall-cmd --state`, whose stopped status is `firewalldNotRunning`), each with a
-rule of its own. FreeBSD lists pf, ipfw, and ipfilter with no rule of their own, so
-each is narrated and only the host's rule is concluded.
+rule of its own. Rules written with `nft` belong to none of them, and `iptables` does not
+list them, so `readKernelFilter` (`nftables_linux.go`) asks the kernel for the tables and
+chains of nf_tables over a netlink socket, which only root may do. A chain filters the
+host when it is a filter chain on the input hook that reaches IPv4, in a table that is
+not dormant, and its policy drops or it holds a rule. Its table, name, policy, and
+number of rules are narrated. A kernel without nf_tables holds none. FreeBSD lists pf,
+ipfw, and ipfilter with no rule of their own, so each is narrated and only the host's
+rule is concluded.
 
 On Windows, `Check` reads `netsh.exe advfirewall show allprofiles state` and
 `parseWindowsFirewallStatus` reads the Domain, Private, and Public profiles from it.
