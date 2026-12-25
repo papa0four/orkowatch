@@ -150,7 +150,7 @@ func TestOpenBSDRefuses(t *testing.T) {
 func TestOpenBSDHolderOnce(t *testing.T) {
 	processes := slices.Clone(read(t, "openbsd-8.0", "root", "processes"))
 	for r := range slices.Chunk(processes, openFileLength) {
-		binary.NativeEndian.PutUint32(r[openUID+4:], 4242) // p_gid
+		binary.NativeEndian.PutUint32(r[392:], 4242) // p_gid
 	}
 	host, err := OpenBSD(read(t, "openbsd-8.0", "root", "files"), append(processes, processes...), openFileLength)
 	if err != nil {
