@@ -1,8 +1,8 @@
 // internal/bsdfilter/bsdfilter.go
 
-// Package bsdfilter says what the rules of FreeBSD's packet filters do with a
-// packet arriving at the host. It reads the rules as pfctl, ipfw, and ipfstat
-// print them, whose forms are settled whatever the file they were loaded from
+// Package bsdfilter says what the rules of the packet filters of FreeBSD and
+// OpenBSD do with a packet arriving at the host. It reads the rules as pfctl,
+// ipfw, and ipfstat print them, whose forms are settled whatever the file they were loaded from
 // looks like, and follows a sample packet through them as the filter does. A
 // word it does not know leaves a rule that may or may not apply, and the
 // packet's fate unclear wherever that decides it.
@@ -22,12 +22,16 @@ import (
 type (
 	// Rules are the rules of one filter. Blocks reports whether they can block
 	// any packet that p stands for, and Follow is what they do with one, and
-	// whether a rule that names its address had a part in it.
+	// whether a rule that names its address had a part in it. ToLoopback
+	// reports whether they can send one to an address of the host's own alone,
+	// or to one that is not known, so that a service listening there is reached
+	// from other hosts.
 	// Unread lists the rules with a word that is not known here, whose part in
 	// it is unclear.
 	Rules interface {
 		Unread() []string
 		Blocks(p arrival.Packet) bool
+		ToLoopback(p arrival.Packet) bool
 		Follow(p arrival.Packet) (fate arrival.Fate, named bool)
 	}
 
@@ -73,7 +77,8 @@ func opposite(a applies) applies {
 }
 
 // Through is a packet's fate through several filters, each of which it passes.
-// One that blocks it is enough.
+// One that blocks it is enough, and so is one that sends it elsewhere where it
+// is clear what the others do.
 func Through(filters []Rules, p arrival.Packet) (fate arrival.Fate, named bool) {
 	fate = arrival.Accepted
 	for _, f := range filters {
@@ -84,6 +89,10 @@ func Through(filters []Rules, p arrival.Packet) (fate arrival.Fate, named bool) 
 			return arrival.Blocked, named
 		case arrival.Unclear:
 			fate = arrival.Unclear
+		case arrival.Redirected:
+			if fate == arrival.Accepted {
+				fate = arrival.Redirected
+			}
 		}
 	}
 	return fate, named
@@ -222,30 +231,25 @@ func network(text string, source bool) (condition, bool) {
 		prefix = netip.PrefixFrom(address.WithZone(""), address.BitLen())
 	}
 	return func(p arrival.Packet) (applies, bool) {
-		address := p.Target
+		address := end(p, source)
 		switch {
-		case source && prefix.Bits() == 0:
+		case prefix.Bits() == 0:
 			return holdsIf(prefix.Addr().Is4() == (p.Family == arrival.IPv4)), false
-		case source && p.Any:
+		case !address.IsValid():
 			return perhaps, false
-		case source:
-			address = p.Source
 		}
-		return holdsIf(prefix.Contains(address.WithZone(""))), source
+		return holdsIf(prefix.Contains(address)), source
 	}, true
 }
 
 // inTable is a condition that an address is in a table of the filter's.
 func inTable(tables Tables, name string, source bool) condition {
 	return func(p arrival.Packet) (applies, bool) {
-		address := p.Target
-		if source {
-			address = p.Source
-		}
-		if tables == nil || source && p.Any {
+		address := end(p, source)
+		if tables == nil || !address.IsValid() {
 			return perhaps, false
 		}
-		held, known := tables(name, address.WithZone(""))
+		held, known := tables(name, address)
 		if !known {
 			return perhaps, false
 		}
@@ -253,16 +257,35 @@ func inTable(tables Tables, name string, source bool) condition {
 	}
 }
 
-// ownsAddress is a condition that the packet is for an address of the
-// interface a rule names.
-func ownsAddress(name string) condition {
-	return func(p arrival.Packet) (applies, bool) {
-		if name == p.Device.Name {
-			return always, false
-		}
-		return perhaps, false
+// end is the address a packet is from or for, which is not valid where it is
+// not known: that of a sample which stands for those from every address, or one
+// a rule put in its place.
+func end(p arrival.Packet, source bool) netip.Addr {
+	switch {
+	case !source:
+		return p.Target.WithZone("")
+	case p.Any:
+		return netip.Addr{}
 	}
+	return p.Source.WithZone("")
 }
+
+// oneAddress is the address a rule sends packets to, which is not valid where
+// the rule states several, or none.
+func oneAddress(text string) netip.Addr {
+	address, err := netip.ParseAddr(text)
+	if err == nil {
+		return address
+	}
+	if prefix, err := netip.ParsePrefix(text); err == nil && prefix.IsSingleIP() {
+		return prefix.Addr()
+	}
+	return netip.Addr{}
+}
+
+// toLoopback reports whether an address a rule sends packets to is loopback's,
+// or not known.
+func toLoopback(target netip.Addr) bool { return !target.IsValid() || target.IsLoopback() }
 
 // portNumber is a port by its number or the name the system gives it.
 func portNumber(text string) (uint16, bool) {
@@ -303,6 +326,8 @@ var services = sync.OnceValue(func() map[string]uint16 {
 func portWithin(low, high uint16, source bool) condition {
 	return func(p arrival.Packet) (applies, bool) {
 		switch {
+		case source && !p.Any && !p.Source.IsValid():
+			return perhaps, false
 		case source:
 			return holdsIf(arrival.SourcePort >= low && arrival.SourcePort <= high), false
 		case p.Any && (low > 0 || high < 1<<16-1):

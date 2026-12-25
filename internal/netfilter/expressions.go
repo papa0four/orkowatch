@@ -6,6 +6,7 @@ package netfilter
 
 import (
 	"encoding/binary"
+	"net/netip"
 	"slices"
 
 	"golang.org/x/sys/unix"
@@ -59,6 +60,7 @@ const (
 	exthdrPresent    = 1   // NFT_EXTHDR_F_PRESENT
 	lookupInverted   = 1   // NFT_LOOKUP_F_INV
 	metaSecPath      = 25  // NFT_META_SECPATH
+	tproxyAddress    = 0x2 // NFTA_TPROXY_REG_ADDR
 
 	fibSource      = 1 << 0 // NFTA_FIB_F_SADDR
 	fibTarget      = 1 << 1 // NFTA_FIB_F_DADDR
@@ -238,7 +240,36 @@ func (m *machine) translate(of nfObject) {
 		m.does = action{kind: accept}
 	default:
 		m.does = action{kind: redirect}
+		if _, given := of.attributes[unix.NFTA_NAT_REG_ADDR_MIN]; given {
+			m.translatedTo(m.address(of, unix.NFTA_NAT_REG_ADDR_MIN))
+		}
 	}
+}
+
+// address is the one of the packet's family a register holds, which is not
+// valid where it is not known.
+func (m *machine) address(of nfObject, attribute uint16) netip.Addr {
+	value, _, known := plain(m.at(of, attribute, m.packet.Target.BitLen()/8))
+	if !known {
+		return netip.Addr{}
+	}
+	address, _ := netip.AddrFromSlice(value)
+	return address
+}
+
+// translatedTo notes that the packet is sent to an address that is loopback's,
+// or not known. The kernel takes one from the network only over IPv4, and where
+// it is told to route such addresses, which it is not as it comes.
+func (m *machine) translatedTo(address netip.Addr) {
+	if m.packet.Family == arrival.IPv4 && m.packet.device.localnet {
+		m.handedTo(address)
+	}
+}
+
+// handedTo notes the same of a packet given to a socket at an address, which
+// passes no route.
+func (m *machine) handedTo(address netip.Addr) {
+	m.packet.looped = m.packet.looped || !address.IsValid() || address.IsLoopback()
 }
 
 // doubt is where the packet may or may not meet a condition.
@@ -250,6 +281,9 @@ func (m *machine) doubt() {
 
 // step runs one expression. One not known here may do anything.
 func (m *machine) step(t *table, e expression) {
+	if _, given := e.of.attributes[tproxyAddress]; given && e.name == "tproxy" {
+		m.handedTo(m.address(e.of, tproxyAddress))
+	}
 	switch e.name {
 	case "counter", "log", "last", "dup", "flow_offload":
 	case "meta":
@@ -279,6 +313,7 @@ func (m *machine) step(t *table, e expression) {
 	case "nat":
 		m.translate(e.of)
 	case "redir":
+		// To the host's own address on the interface.
 		m.does = action{kind: redirect}
 	case "notrack":
 		m.state.exempt()

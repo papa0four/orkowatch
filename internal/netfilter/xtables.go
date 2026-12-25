@@ -6,6 +6,7 @@ package netfilter
 
 import (
 	"encoding/binary"
+	"net/netip"
 	"slices"
 
 	"golang.org/x/sys/unix"
@@ -287,6 +288,14 @@ func (m *machine) target(name string, revision uint32, info []byte) {
 		s.markKnown = false
 	case "NOTRACK":
 		s.exempt()
+	case "DNAT", "NETMAP":
+		m.translatedBy(revision, f)
+	case "TPROXY":
+		// After a mark and its mask. The address of the interface is meant
+		// where it is all zeros.
+		if given := m.addressAt(f, 8); !given.IsUnspecified() {
+			m.handedTo(given)
+		}
 	case "CT":
 		if f.two(0)&ctNoTrack != 0 {
 			s.exempt()
@@ -299,6 +308,30 @@ func (m *machine) target(name string, revision uint32, info []byte) {
 	if m.does = targetAction(name); m.does.kind == unknown {
 		m.packet.strange("the iptables target", name)
 	}
+}
+
+// translatedBy notes where a target sends a packet: flags, and after them the
+// first address of a range. The first revision counts the ranges ahead of it,
+// and is of IPv4 alone.
+func (m *machine) translatedBy(revision uint32, f *fields) {
+	flags := 0
+	if revision == 0 {
+		flags = 4
+	}
+	if f.four(flags)&natMapsAddress != 0 {
+		m.translatedTo(m.addressAt(f, flags+4))
+	}
+}
+
+// natMapsAddress is the flag of a range that states addresses, and not ports
+// alone, NF_NAT_RANGE_MAP_IPS.
+const natMapsAddress = 1 << 0
+
+// addressAt is an address of a target, of the packet's family. Both begin at
+// the same place.
+func (m *machine) addressAt(f *fields, at int) netip.Addr {
+	address, _ := netip.AddrFromSlice(f.bytes(at, m.packet.Target.BitLen()/8))
+	return address
 }
 
 // connmark sets the mark of the connection, or copies it to or from that of

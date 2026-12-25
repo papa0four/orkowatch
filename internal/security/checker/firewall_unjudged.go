@@ -1,4 +1,4 @@
-//go:build linux || darwin || openbsd || netbsd
+//go:build linux || darwin || netbsd
 
 // internal/security/checker/firewall_unjudged.go
 

@@ -59,8 +59,10 @@ type (
 		Any      bool
 
 		// changes is the lowest port above the packet's at which a condition
-		// asked of it would have answered otherwise.
+		// asked of it would have answered otherwise, as a port the packet was
+		// sent to. moved is how far above that a rule has sent it.
 		changes *int
+		moved   int
 	}
 
 	// Range is the ports from one to another, both within it, that share a
@@ -254,8 +256,18 @@ func (p Packet) PortWithin(low, high uint16) bool {
 // a port, which counts where it is above the packet's own.
 func (p Packet) PortChanges(at int) {
 	if p.changes != nil && at > int(p.Port) {
-		*p.changes = min(*p.changes, at)
+		*p.changes = min(*p.changes, at-p.moved)
 	}
+}
+
+// AtPort is the packet once a rule has sent it to another port. Those sent to
+// the steps ports above it are sent as far as it is, and at the next that
+// changes.
+func (p Packet) AtPort(port uint16, steps int) Packet {
+	p.PortChanges(int(p.Port) + steps + 1)
+	p.moved += int(port) - int(p.Port)
+	p.Port = port
+	return p
 }
 
 // kinds is every kind of packet that can reach the host: TCP and UDP, over

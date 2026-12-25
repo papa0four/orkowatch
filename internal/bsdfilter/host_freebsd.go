@@ -8,9 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
-	"path"
-	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -31,86 +28,14 @@ const (
 // freebsd15 is the first release of FreeBSD 15, as kern.osreldate numbers it.
 const freebsd15 = 1500000
 
-// ReadPF reads the rules pfctl printed, with what the host adds to them.
-func ReadPF(ctx context.Context, listing string) (Rules, error) {
-	host, err := pfHost(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return PF(listing, host), nil
-}
-
-func pfHost(ctx context.Context) (PFHost, error) {
-	host := PFHost{HeldTables: asked(func(table, address string) (bool, bool) { return heldByPF(ctx, table, address) })}
-
-	interfaces, err := hostcmd.RunProgram(ctx, "pfctl", "-vvsI")
-	if err != nil {
-		return PFHost{}, err
-	}
-	for line := range strings.Lines(interfaces) {
-		if words := strings.Fields(line); len(words) > 1 && words[1] == "(skip)" {
-			host.Skipped = append(host.Skipped, words[0])
-		}
-	}
-	if host.Groups, err = groups(ctx); err != nil {
-		return PFHost{}, err
-	}
-	drops, err := number(pfDefaultToDrop)
-	if err != nil {
-		return PFHost{}, err
-	}
-	release, err := number("kern.osreldate")
-	if err != nil {
-		return PFHost{}, err
-	}
-	host.Drops, host.Since15 = drops != 0, release >= freebsd15
-	return host, nil
-}
-
-// heldByPF asks pf about an address of a table. One an anchor does not hold is
-// pf's own of that name, and one that is nowhere holds nothing. pfctl prints
-// how many of the addresses asked about are held, and exits as if it had failed
-// where that is none.
-func heldByPF(ctx context.Context, table, address string) (held, known bool) {
-	program, err := hostcmd.Find("pfctl")
-	if err != nil {
-		return false, false
-	}
-	anchor, name := path.Split(table)
-	for _, in := range slices.Compact([]string{strings.TrimSuffix(anchor, "/"), ""}) {
-		args := []string{"-t", name, "-T", "test", address}
-		if in != "" {
-			args = append([]string{"-a", in}, args...)
-		}
-		_, complaint, err := hostcmd.RunWith(ctx, nil, program, args...)
-		if _, exited := hostcmd.ExitCode(err); err != nil && !exited {
-			return false, false
-		}
-		printed := string(complaint)
-		if strings.Contains(printed, "Table does not exist") {
-			continue
-		}
-		return strings.Contains(printed, "1/1 addresses match"), strings.Contains(printed, "addresses match")
-	}
-	return false, true
-}
-
-// groups is the groups each interface is in.
-func groups(ctx context.Context) (map[string][]string, error) {
-	listing, err := hostcmd.RunProgram(ctx, "ifconfig", "-a")
-	if err != nil {
-		return nil, err
-	}
-	in, name := make(map[string][]string), ""
-	for line := range strings.Lines(listing) {
-		if before, _, found := strings.Cut(line, ":"); found && !strings.HasPrefix(line, "\t") {
-			name = before
-		}
-		if listed, found := strings.CutPrefix(line, "\tgroups:"); found {
-			in[name] = strings.Fields(listed)
-		}
-	}
-	return in, nil
+// addKernel adds what the kernel states of itself, and the rules that translate,
+// which FreeBSD keeps apart from those that filter.
+func (h *PFHost) addKernel(ctx context.Context) error {
+	translations, errTranslations := hostcmd.RunProgram(ctx, "pfctl", "-a", "*", "-sn")
+	drops, errDrops := number(pfDefaultToDrop)
+	release, errRelease := number("kern.osreldate")
+	h.Translations, h.Drops, h.Since15 = translations, drops != 0, release >= freebsd15
+	return errors.Join(errTranslations, errDrops, errRelease)
 }
 
 // ReadIPFW reads the rules ipfw printed, with what the host adds to them.
@@ -142,32 +67,16 @@ func ReadIPFilter(ctx context.Context, listing string) (Rules, error) {
 	if err != nil {
 		return nil, err
 	}
+	translations, err := hostcmd.RunProgram(ctx, "ipnat", "-l")
+	if err != nil {
+		return nil, err
+	}
 	for line := range strings.Lines(about) {
 		if policy, ok := strings.CutPrefix(line, "Default: "); ok {
-			return IPFilter(listing, strings.HasPrefix(policy, "pass all")), nil
+			return IPFilter(listing, translations, strings.HasPrefix(policy, "pass all")), nil
 		}
 	}
 	return nil, errors.New("ipf does not state what it does by default")
-}
-
-// asked asks a filter about each table and address once, since a packet is
-// followed at many ports and meets the same tables at each.
-func asked(filter func(table, address string) (held, known bool)) Tables {
-	type question struct {
-		table   string
-		address netip.Addr
-	}
-	type answer struct{ held, known bool }
-	answers := make(map[question]answer)
-	return func(table string, address netip.Addr) (bool, bool) {
-		q := question{table, address}
-		a, ok := answers[q]
-		if !ok {
-			a.held, a.known = filter(table, address.String())
-			answers[q] = a
-		}
-		return a.held, a.known
-	}
 }
 
 // number is a sysctl's, and zero for one a kernel without the part it belongs

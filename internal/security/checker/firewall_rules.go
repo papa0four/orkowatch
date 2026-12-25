@@ -1,4 +1,4 @@
-//go:build linux || freebsd || windows
+//go:build linux || freebsd || openbsd || windows
 
 // internal/security/checker/firewall_rules.go
 

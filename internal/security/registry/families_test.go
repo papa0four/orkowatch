@@ -53,7 +53,7 @@ func TestRules(t *testing.T) {
 	}{
 		{OSContext{Platform: PlatformLinux, Families: []Distro{DistroRHEL, DistroFedora, DistroGeneric}}, []Distro{DistroRHEL, DistroGeneric}},
 		{OSContext{Platform: PlatformLinux, Families: []Distro{DistroFedora, DistroGeneric}}, []Distro{DistroGeneric}},
-		{OSContext{Platform: PlatformUnix, Families: []Distro{DistroOpenBSD}}, nil},
+		{OSContext{Platform: PlatformUnix, Families: []Distro{DistroOpenBSD}}, []Distro{DistroOpenBSD}},
 		{OSContext{Platform: PlatformLinux, Families: []Distro{"gentoo"}}, []Distro{DistroGeneric}},
 		{OSContext{Platform: PlatformLinux}, []Distro{DistroGeneric}},
 		{OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}, []Distro{DistroFreeBSD}},

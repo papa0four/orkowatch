@@ -196,8 +196,9 @@ func NewSecurityAuditor(opts Options) *SecurityAuditor {
 // on a platform whose sockets are not read, is returned as the reason.
 func (l *listenerSource) get(ctx context.Context) checker.Listeners {
 	l.once.Do(func() {
+		redirected := sync.OnceValues(func() (bool, error) { return checker.LoopbackRedirect(ctx) })
 		if l.supplied != nil {
-			l.read = checker.Listeners{View: l.supplied}
+			l.read = checker.Listeners{View: l.supplied, Redirected: redirected}
 			return
 		}
 		view, err := sockets.Read(ctx)
@@ -205,7 +206,7 @@ func (l *listenerSource) get(ctx context.Context) checker.Listeners {
 			l.read = checker.Listeners{Unread: err.Error()}
 			return
 		}
-		l.read = checker.Listeners{View: &view}
+		l.read = checker.Listeners{View: &view, Redirected: redirected}
 	})
 	return l.read
 }

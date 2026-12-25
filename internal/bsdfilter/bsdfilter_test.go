@@ -45,15 +45,15 @@ var listings = []struct {
 	blocks bool
 	fates  string
 }{
-	{"ipfilter, no rules", IPFilter("# empty list for ipfilter(out)\n# empty list for ipfilter(in)\n", true), false, "aa aa"},
-	{"ipfilter, passing all", IPFilter("pass in all\n", true), false, "aa aa"},
-	{"ipfilter, blocking but for SSH", IPFilter("pass out all keep state\nblock in all\npass in quick proto tcp from any to any port = 22 keep state\n", true), true, "bb bb"},
-	{"ipfilter, blocking a port", IPFilter("pass in all\nblock in quick proto tcp from any to any port = 23\n", true), true, "aa aa"},
-	{"ipfilter, blocking TCP", IPFilter("block in quick proto tcp from any to any\n", true), true, "ba ba"},
-	{"ipfilter, blocking a network", IPFilter("block in quick from 10.0.0.0/8 to any\n", true), true, "aa aa"},
-	{"ipfilter, blocking all but a network", IPFilter("block in quick from !10.0.0.0/8 to any\n", true), true, "bb bb"},
-	{"ipfilter, with groups", IPFilter("block in all head 100\npass in quick proto tcp from any to any group 100\n", true), true, "uu uu"},
-	{"ipfilter, blocking by default", IPFilter("", false), true, "bb bb"},
+	{"ipfilter, no rules", IPFilter("# empty list for ipfilter(out)\n# empty list for ipfilter(in)\n", "", true), false, "aa aa"},
+	{"ipfilter, passing all", IPFilter("pass in all\n", "", true), false, "aa aa"},
+	{"ipfilter, blocking but for SSH", IPFilter("pass out all keep state\nblock in all\npass in quick proto tcp from any to any port = 22 keep state\n", "", true), true, "bb bb"},
+	{"ipfilter, blocking a port", IPFilter("pass in all\nblock in quick proto tcp from any to any port = 23\n", "", true), true, "aa aa"},
+	{"ipfilter, blocking TCP", IPFilter("block in quick proto tcp from any to any\n", "", true), true, "ba ba"},
+	{"ipfilter, blocking a network", IPFilter("block in quick from 10.0.0.0/8 to any\n", "", true), true, "aa aa"},
+	{"ipfilter, blocking all but a network", IPFilter("block in quick from !10.0.0.0/8 to any\n", "", true), true, "bb bb"},
+	{"ipfilter, with groups", IPFilter("block in all head 100\npass in quick proto tcp from any to any group 100\n", "", true), true, "uu uu"},
+	{"ipfilter, blocking by default", IPFilter("", "", false), true, "bb bb"},
 
 	{"pf, passing all", PF("pass all flags S/SA keep state\n", anyPF()), false, "aa aa"},
 	{"pf, blocking what comes in", PF("block drop in all\npass out all flags S/SA keep state\n", anyPF()), true, "bb bb"},
@@ -98,8 +98,8 @@ var listings = []struct {
 	{"pf, a driver, which is no group", PF("block drop in on em all\n", anyPF()), false, "aa aa"},
 	{"pf, to itself", PF("block drop in from any to (self)\n", anyPF()), true, "bb bb"},
 	{"pf, for another address", PF("block drop in inet from any to 192.0.2.9\n", anyPF()), false, "aa aa"},
-	{"ipfilter, a rule skipped", IPFilter("skip 1 in proto udp from any to any\nblock in all\n", true), true, "ba ba"},
-	{"ipfilter, two interfaces", IPFilter("block in on em0,em1 all\n", true), true, "bb bb"},
+	{"ipfilter, a rule skipped", IPFilter("skip 1 in proto udp from any to any\nblock in all\n", "", true), true, "ba ba"},
+	{"ipfilter, two interfaces", IPFilter("block in on em0,em1 all\n", "", true), true, "bb bb"},
 
 	{"ipfw, allowing all", IPFW("00100 allow ip from any to any\n65535 deny ip from any to any\n", anyIPFW()), false, "aa aa"},
 	{"ipfw, allowing all past a skip", IPFW("00100 skipto 300 udp from any to any\n00200 allow ip from any to any\n00300 deny ip from any to any\n65535 deny ip from any to any\n", anyIPFW()), true, "ab ab"},
@@ -146,7 +146,7 @@ func TestUnread(t *testing.T) {
 		want  []string
 	}{
 		"pf":       {PF("block drop in all probability 20%\nanchor \"a\" all {\n  block drop in all something-new 3\n}\nsomething-newer in all\n", anyPF()), []string{"block drop in all something-new 3", "something-newer in all"}},
-		"ipfilter": {IPFilter("block in all with short\nblock in from pool/13 to any\n", true), []string{"block in from pool/13 to any"}},
+		"ipfilter": {IPFilter("block in all with short\nblock in from pool/13 to any\n", "", true), []string{"block in from pool/13 to any"}},
 		"ipfw":     {IPFW("00100 prob 0.5 deny ip from any to any\n00200 nat 1 ip from any to any\n00300 allow ip from any to any something-new\n", anyIPFW()), []string{"00200 nat 1 ip from any to any", "00300 allow ip from any to any something-new"}},
 	} {
 		if got := tc.rules.Unread(); !slices.Equal(got, tc.want) {
@@ -155,18 +155,96 @@ func TestUnread(t *testing.T) {
 	}
 }
 
-// One filter that blocks is enough, and one that is unclear leaves what the
-// others let in unclear.
+// The ports OpenBSD's pf treats alike, where a rule sends packets on by how far
+// their port is into a range, where one can put them in another routing domain,
+// and where pfctl prints the rules of an anchor in place of those it follows.
+func TestOpenBSDPorts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rules, want string
+	}{
+		"sent on, then blocked by where to": {"pass all flags S/SA\nmatch in inet proto tcp from any to any port 1000:1999 rdr-to 192.0.2.1 port 3000:3999\nblock drop in proto tcp from any to any port 3500:3599\n",
+			"1-999 accepted, 1000-1499 redirected, 1500-1599 blocked, 1600-1999 redirected, 2000-3499 accepted, 3500-3599 blocked, 3600-65535 accepted"},
+		"sent on in turns": {"pass all flags S/SA\nmatch in inet proto tcp from any to any port 10:15 rdr-to 192.0.2.1 port 80:82\nblock drop in proto tcp from any to any port = 81\n",
+			"1-9 accepted, 10 redirected, 11 blocked, 12-13 redirected, 14 blocked, 15 redirected, 16-80 accepted, 81 blocked, 82-65535 accepted"},
+		"by another table of routes": {"pass all flags S/SA\npass in proto tcp from any to any port = 22 flags S/SA rtable 1\n", "1-21 accepted, 22 unclear, 23-65535 accepted"},
+		"rules in place of others":   {"pass all flags S/SA\nanchor \"t/*\" all {\n  block drop in all\n}\n", "1-65535 unclear"},
+	} {
+		var ports []string
+		for _, r := range arrival.Fates(host, PF(tc.rules, PFHost{OpenBSD: true}).Follow)[0].Ports {
+			ports = append(ports, r.String()+" "+r.Fate.String())
+		}
+		if got := strings.Join(ports, ", "); got != tc.want {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+	}
+}
+
+// Whether rules can send a new connection to loopback, where a service that
+// listens on it alone is then reached, by how each filter prints them. A
+// connection to each marked seen was opened from another host, on OpenBSD 8.0
+// and FreeBSD 15.1.
+func TestToLoopback(t *testing.T) {
+	openBSD, skipped := PFHost{OpenBSD: true, HeldTables: held}, PFHost{OpenBSD: true, HeldTables: held, Skipped: []string{"em0"}}
+	translated := func(rules string) Rules {
+		return PF("pass all flags S/SA keep state\n", PFHost{Translations: rules, HeldTables: held})
+	}
+	const passing = "pass in inet proto tcp from any to any port = 80 flags S/SA "
+	for name, tc := range map[string]struct {
+		rules Rules
+		want  bool
+	}{
+		"pf, none":                           {PF("pass all flags S/SA\n", openBSD), false},
+		"pf, to loopback, seen":              {PF(passing+"rdr-to 127.0.0.1 port 9001\n", openBSD), true},
+		"pf, to loopback over IPv6, seen":    {PF("match in on em0 inet6 proto tcp from any to any port = 80 rdr-to ::1 port 9001\n", openBSD), true},
+		"pf, handed to a socket there, seen": {PF(passing+"divert-to 127.0.0.1 port 9001\n", openBSD), true},
+		"pf, to an interface's address":      {PF(passing+"rdr-to (lo0) round-robin\n", openBSD), true},
+		"pf, to a table":                     {PF(passing+"rdr-to <__automatic_67f2bfd8_0> round-robin\n", openBSD), true},
+		"pf, to a program":                   {PF("pass in inet all flags S/SA scrub (reassemble tcp) divert-packet port 700\n", openBSD), true},
+		"pf, to another host":                {PF(passing+"rdr-to 198.51.100.9 port 3000:3999\n", openBSD), false},
+		"pf, by another router":              {PF(passing+"route-to 192.0.2.9\n", openBSD), false},
+		"pf, on the way out":                 {PF("pass out inet proto tcp all flags S/SA rdr-to 127.0.0.1\n", openBSD), false},
+		"pf, in an anchor":                   {PF("anchor \"relayd/*\" all {\n  anchor \"www\" all {\n    "+passing+"rdr-to 127.0.0.1 port 9001\n  }\n}\n", openBSD), true},
+		"pf, on an interface passed over":    {PF(passing+"rdr-to 127.0.0.1 port 9001\n", skipped), false},
+		"pf of FreeBSD, to loopback, seen":   {translated("rdr on em0 inet proto tcp from any to any port = http -> 127.0.0.1 port 9001\n"), true},
+		"pf of FreeBSD, to one of several":   {translated("rdr on em0 inet proto udp from ! 198.51.100.7 to 192.0.2.1 port = 53 tag X -> { 198.51.100.8, 198.51.100.9 } round-robin sticky-address\n"), true},
+		"pf of FreeBSD, to another host":     {translated("rdr on em0 inet proto tcp from any to (em0) port 1000:1999 -> 198.51.100.9 port 3000:3999\nnat on em0 inet from 10.0.0.0/8 to any -> (em0) round-robin\nbinat on em0 inet from 198.51.100.5 to any -> 192.0.2.7\n"), false},
+		"pf of FreeBSD, in an anchor":        {translated("rdr-anchor \"f/*\" all {\n  nat-anchor \"one\" all {\n    rdr on em0 inet proto tcp from any to any port = 80 -> 127.0.0.1 port 9001\n  }\n}\n"), true},
+		"ipfw, to loopback, seen":            {IPFW("00100 fwd 127.0.0.1,9001 tcp from any to me 80 in\n00200 allow ip from any to any\n", anyIPFW()), true},
+		"ipfw, to loopback over IPv6, seen":  {IPFW("00100 fwd ::1,9001 tcp from any to me6 80 in\n00200 allow ip from any to any\n", anyIPFW()), true},
+		"ipfw, to where a table says":        {IPFW("00100 fwd tablearg tcp from table(1) to any\n", anyIPFW()), true},
+		"ipfw, translated, seen":             {IPFW("00100 nat 1 ip from any to any\n00200 allow ip from any to any\n", anyIPFW()), true},
+		"ipfw, to another host":              {IPFW("00100 fwd 198.51.100.9 udp from any to me 53\n00200 allow ip from any to any\n", anyIPFW()), false},
+		"ipfw, turned off":                   {IPFW("00100 fwd 127.0.0.1,9001 tcp from any to me 80 in\n", IPFWHost{}), false},
+		"ipfilter, to loopback":              {IPFilter("pass in all\n", "List of active MAP/Redirect filters:\nrdr em0 0/0 port 80 -> 127.0.0.1/32 port 9001 tcp\n", true), true},
+		"ipfilter, to another host":          {IPFilter("pass in all\n", "List of active MAP/Redirect filters:\nmap em0 10.0.0.0/8 -> 0/32\nrdr em0 from 0/0 to 192.0.2.1/32 port = 82 -> 198.51.100.9/32 port 5 tcp/udp\n", true), false},
+	} {
+		if got := arrival.Any(host, tc.rules.ToLoopback); got != tc.want {
+			t.Errorf("%s: %t, want %t", name, got, tc.want)
+		}
+	}
+}
+
+// One filter that blocks is enough, one that is unclear leaves what the others
+// let in unclear, and one that sends a packet elsewhere has it go there where the
+// others let it in.
 func TestThrough(t *testing.T) {
 	open, closed, unclear := PF("pass all\n", anyPF()), PF("block drop all\n", anyPF()), PF("block drop all probability 20%\n", anyPF())
-	for want, filters := range map[arrival.Fate][]Rules{
-		arrival.Accepted: {open, open},
-		arrival.Blocked:  {unclear, open, closed},
-		arrival.Unclear:  {open, unclear},
+	sent := PF("pass all\npass in all route-to 192.0.2.9\n", anyPF())
+	for _, tc := range []struct {
+		want    arrival.Fate
+		filters []Rules
+	}{
+		{arrival.Accepted, []Rules{open, open}},
+		{arrival.Blocked, []Rules{unclear, open, closed}},
+		{arrival.Unclear, []Rules{open, unclear}},
+		{arrival.Redirected, []Rules{open, sent, open}},
+		{arrival.Blocked, []Rules{sent, closed}},
+		{arrival.Unclear, []Rules{sent, unclear}},
+		{arrival.Unclear, []Rules{unclear, sent}},
 	} {
-		for _, a := range arrival.Fates(host, func(p arrival.Packet) (arrival.Fate, bool) { return Through(filters, p) }) {
-			if a.Fate != want {
-				t.Errorf("%s: %s, want %s", a, a.Fate, want)
+		for _, a := range arrival.Fates(host, func(p arrival.Packet) (arrival.Fate, bool) { return Through(tc.filters, p) }) {
+			if got := a.Ports[0].Fate; got != tc.want {
+				t.Errorf("%s: %s, want %s", a, got, tc.want)
 			}
 		}
 	}
@@ -189,7 +267,7 @@ func TestDamagedListings(t *testing.T) {
 				data[at] = junk[random.IntN(len(junk))]
 			}
 		}
-		for _, rules := range []Rules{PF(string(data), anyPF()), IPFilter(string(data), true), IPFW(string(data), anyIPFW())} {
+		for _, rules := range []Rules{PF(string(data), anyPF()), IPFilter(string(data), "", true), IPFW(string(data), anyIPFW())} {
 			arrival.Any(host, rules.Blocks)
 			arrival.Fates(host, rules.Follow)
 		}

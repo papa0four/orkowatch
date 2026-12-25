@@ -80,10 +80,12 @@ const (
 
 // The values of FactListening: how far the listening sockets of a service, or
 // of the host, can be reached. A service with a socket on any address other
-// than loopback is reachable from the network.
+// than loopback is reachable from the network, and so may one on loopback alone
+// be where the firewall sends other hosts there.
 const (
 	ListeningNetwork      = "network"
 	ListeningLoopbackOnly = "loopback-only"
+	ListeningRedirected   = "loopback-redirected"
 	ListeningNone         = "none"
 	ListeningUndetermined = "undetermined"
 )
@@ -136,7 +138,7 @@ var (
 		FactSID:              nil,
 		FactPasswordRequired: nil,
 		FactInternetIdentity: nil,
-		FactListening:        {ListeningNetwork, ListeningLoopbackOnly, ListeningNone, ListeningUndetermined},
+		FactListening:        {ListeningNetwork, ListeningLoopbackOnly, ListeningRedirected, ListeningNone, ListeningUndetermined},
 		FactAddresses:        nil,
 		FactLine:             nil,
 		FactServices:         nil,
