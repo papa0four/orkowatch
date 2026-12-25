@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -16,6 +18,8 @@ import (
 	"github.com/papa0four/orkowatch/internal/arrival"
 	"github.com/papa0four/orkowatch/internal/bsdfilter"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
+	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 // The packet filters FreeBSD ships, each its own enforcement point.
@@ -91,6 +95,40 @@ func hostDevices(ctx context.Context) ([]*arrival.Device, error) {
 		}
 	}
 	return arrival.Devices(routed)
+}
+
+// inUse is the modules and the words of rules a vulnerability of a filter can
+// need, of those the registry asks about, that the host has loaded and the
+// filter's rules hold.
+func inUse(ctx context.Context, backend string, rules []string) *finding.InUse {
+	modules, words := registry.Asked(backend)
+	use := &finding.InUse{}
+	for _, word := range words {
+		if slices.ContainsFunc(rules, func(rule string) bool { return slices.Contains(strings.Fields(rule), word) }) {
+			use.Rules = append(use.Rules, word)
+		}
+	}
+	if len(modules) == 0 {
+		return use
+	}
+	// Each file of the kernel is listed with the modules in it, a number and a
+	// name a line.
+	listing, err := hostcmd.RunProgram(ctx, "kldstat", "-v")
+	if err != nil {
+		use.NotRead = err.Error()
+		return use
+	}
+	for line := range strings.Lines(listing) {
+		words := strings.Fields(line)
+		if len(words) == 0 {
+			continue
+		}
+		name := strings.TrimSuffix(path.Base(words[len(words)-1]), ".ko")
+		if slices.Contains(modules, name) && !slices.Contains(use.Loaded, name) {
+			use.Loaded = append(use.Loaded, name)
+		}
+	}
+	return use
 }
 
 // deviceLoaded reports a filter loaded while its device node exists: the

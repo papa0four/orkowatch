@@ -47,7 +47,8 @@ type (
 	// of no manager: the chains of it that can block what arrives at the
 	// host, described, and what becomes of each kind of packet at each port,
 	// or why the rules could not be read. name is what a report calls the
-	// filter, and unread the parts of its rules that are not known here. The
+	// filter, unread the parts of its rules that are not known here, and use the
+	// modules of it that are loaded. The
 	// zero value is a platform whose managers are the only ones to ask.
 	// defaultKey is the rule on a filter that lets most ports be reached, empty
 	// on a platform that defines none.
@@ -57,6 +58,7 @@ type (
 		chains     []string
 		arrivals   []arrival.Arrival
 		unread     []string
+		use        *finding.InUse
 		err        error
 		defaultKey registry.FindingKey
 	}
@@ -149,7 +151,9 @@ func NewFirewallChecker(osCtx registry.OSContext, listeners ListenersFunc) *Unix
 // it is not evidence of protection and not evidence of its absence.
 func (f *UnixFirewallChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(f.checkIdentity)
-	f.judge(ctx, firewallTools(), readKernelFilter(), hostListening(r, f.listeners(ctx)), r)
+	kernel := readKernelFilter()
+	r.using(string(kernel.backend), kernel.use)
+	f.judge(ctx, firewallTools(), kernel, hostListening(r, f.listeners(ctx)), r)
 	return r.finish(ctx)
 }
 
@@ -244,6 +248,14 @@ func (f *UnixFirewallChecker) ask(ctx context.Context, tools []firewallTool, ker
 	}
 	host.undetermined = f.unread(host.undetermined, kernel)
 	return host
+}
+
+// using records which parts of a component the host has in use, which each
+// condition that rests on it states.
+func (r *report) using(component string, use *finding.InUse) {
+	if use != nil {
+		r.uses[component] = use
+	}
 }
 
 // noDevices says that the host's interfaces could not be read, and why.
@@ -435,6 +447,7 @@ func (f *UnixFirewallChecker) enforcing(ctx context.Context, tool firewallTool, 
 			return notEnforcing(r, tool, "on, with rules that protect nothing of the host")
 		}
 		outcome.rules = judged
+		r.using(string(tool.backend), inUse(ctx, string(tool.backend), rules))
 	}
 	reportEnforcing(r, tool, rules, nil)
 	return outcome

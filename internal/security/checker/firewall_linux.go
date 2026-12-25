@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/netfilter"
+	"github.com/papa0four/orkowatch/internal/security/finding"
 )
 
 // The packet filter a Linux manager programs. ufw(8) manages a netfilter
@@ -23,7 +24,10 @@ const firewalldNotRunning = 252
 // readKernelFilter asks the kernel for its rules, whichever tool wrote them,
 // and what they do with each kind of packet that can reach the host.
 func readKernelFilter() kernelFilter {
-	filter := kernelFilter{name: string(backendNetfilter), backend: backendNetfilter, defaultKey: "firewall.accepts_by_default"}
+	// The modules are read first, since reading rules can load one.
+	modules := netfilter.Modules()
+	filter := kernelFilter{name: string(backendNetfilter), backend: backendNetfilter, defaultKey: "firewall.accepts_by_default",
+		use: &finding.InUse{Loaded: modules.Loaded, BuiltIn: modules.BuiltIn, NotRead: modules.NotRead}}
 	rules, err := netfilter.Read()
 	if err != nil {
 		filter.err = err

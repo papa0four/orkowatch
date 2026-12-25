@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/cvss"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -30,6 +31,10 @@ const (
 	// TieAdvisory is a vulnerability in the host's system whose advisory is
 	// named for a component the condition rests on.
 	TieAdvisory ConditionTieKind = "advisory"
+
+	// TieRecord is a vulnerability in the host's system whose record places it
+	// in a component the condition rests on in words alone.
+	TieRecord ConditionTieKind = "record"
 )
 
 type (
@@ -59,12 +64,24 @@ type (
 		Ties     []ConditionTie `json:"ties" yaml:"ties"`
 	}
 
+	// Part is a part of a component a vulnerability is in or needs, a kernel
+	// module or the word of a rule, and whether the host had it in use when it
+	// was checked, empty where that is not known.
+	Part struct {
+		Name  string `json:"name" yaml:"name"`
+		State string `json:"state,omitempty" yaml:"state,omitempty"`
+	}
+
 	// Associated is a vulnerability as an audit condition it bears on lists
 	// it: the unit it is in, with whether a kernel runs, each tie, and what
 	// an operator acts on, its status, fix, severity, and what its sources
 	// state of a mitigation or a workaround. A package inside snaps states
 	// the release it is of and each revision that carries it, which tell it
-	// from one of the host's own name and version. The match holds the rest
+	// from one of the host's own name and version. Parts are those of the
+	// component it is in or needs, Reached where it is exploited from by its
+	// CVSS vector, Weakens whether a source says it lets by what a firewall is
+	// to block, and Says what a source states of that, or of who is affected.
+	// The match holds the rest
 	// of it under the same identifier and unit.
 	Associated struct {
 		ID          string            `json:"id" yaml:"id"`
@@ -80,8 +97,44 @@ type (
 		Severity    Severity          `json:"severity" yaml:"severity"`
 		Mitigations []vulnrecord.Text `json:"mitigations,omitempty" yaml:"mitigations,omitempty"`
 		Workarounds []vulnrecord.Text `json:"workarounds,omitempty" yaml:"workarounds,omitempty"`
+		Parts       []Part            `json:"parts,omitempty" yaml:"parts,omitempty"`
+		Reached     string            `json:"reached,omitempty" yaml:"reached,omitempty"`
+		Weakens     bool              `json:"weakens_firewall,omitempty" yaml:"weakens_firewall,omitempty"`
+		Says        *vulnrecord.Text  `json:"source_says,omitempty" yaml:"source_says,omitempty"`
 	}
 )
+
+// The states of a part. One that is not in use now can be later: a user of the
+// host may be able to have a module loaded.
+const (
+	PartLoaded    = "loaded"
+	PartBuiltIn   = "built into the kernel"
+	PartNotLoaded = "not loaded now"
+	PartInRules   = "used by a rule"
+	PartNoRule    = "used by no rule now"
+)
+
+// reaches is where a vulnerability is exploited from by the letter its CVSS
+// vector states, farthest first.
+var reaches = []struct {
+	letter byte
+	from   string
+}{{'N', "over the network"}, {'A', "from an adjacent network"}, {'L', "by a local user"}, {'P', "by one at the machine"}}
+
+// reached is where found is exploited from, the farthest any vector its records
+// give states, or empty where none does.
+func (found Vulnerability) reached() string {
+	scores := slices.Clone(found.Scores)
+	for _, a := range found.Advisories {
+		scores = append(scores, a.Scores...)
+	}
+	for _, r := range reaches {
+		if slices.ContainsFunc(scores, func(s vulnrecord.Score) bool { return cvss.AttackVector(s.Score) == r.letter }) {
+			return r.from
+		}
+	}
+	return ""
+}
 
 // Installs reports whether name, a package of manager, is one of the
 // installed packages pkg is built into. A unit of the host's system is none,
@@ -106,6 +159,7 @@ func (v View) Associated(pkg PackageMatches, found Vulnerability, ties []Conditi
 		Status:    found.Status,
 		Fixed:     found.Fixed,
 		Severity:  found.Severity,
+		Reached:   found.reached(),
 	}
 	if found.Detail != nil {
 		a.Mitigations, a.Workarounds = found.Detail.Mitigations, found.Detail.Workarounds
@@ -147,7 +201,8 @@ func (a Associated) Unit() string {
 }
 
 // Text is a on one line as every view states it under a condition: its
-// severity, its identifier, its status, and its ties. A fix the host's own
+// severity, its identifier, its status, its ties, the parts it is in, and where
+// it is exploited from. A fix the host's own
 // updates give is stated as the version it is fixed in, and any other with
 // the version beside its status, so one the host cannot install is never
 // read as one it can.
@@ -159,14 +214,36 @@ func (a Associated) Text() string {
 	case a.Fixed != "":
 		state += " in " + a.Fixed
 	}
-	return fmt.Sprintf("%s%-20s %s; %s", severityColumn(a.Severity), a.ID, state, tiesText(a.Ties))
+	text := fmt.Sprintf("%s%-20s %s; %s", severityColumn(a.Severity), a.ID, state, tiesText(a.Ties))
+	for _, p := range a.Parts {
+		text += "; " + p.String()
+	}
+	if a.Reached != "" {
+		text += "; exploited " + a.Reached
+	}
+	return text
 }
 
-// Stated is what a's sources state of a mitigation and of a workaround, as
-// a vulnerability's detail states them, each on the lines hung lays it out
-// on.
+// String is the part with its state, as every view states it.
+func (p Part) String() string {
+	if p.State == "" {
+		return "in " + p.Name
+	}
+	return p.Name + " " + p.State
+}
+
+// Stated is what a's sources state of what it does to the firewall or of who is
+// affected, and of a mitigation and of a workaround, as a vulnerability's
+// detail states them, each on the lines hung lays it out on.
 func (a Associated) Stated() []string {
 	var lines []string
+	if a.Says != nil {
+		label := "Its source says: "
+		if a.Weakens {
+			label = "Weakens the firewall: "
+		}
+		lines = append(lines, hung(label, a.Says.Text+" ("+a.Says.Address+")")...)
+	}
 	detail := Vulnerability{Detail: &vulnrecord.Detail{Mitigations: a.Mitigations, Workarounds: a.Workarounds}}
 	for _, l := range detail.DetailLines() {
 		for _, text := range l.Values {

@@ -239,6 +239,61 @@ func TestAdvisoryTie(t *testing.T) {
 	}
 }
 
+// A vulnerability a condition lists names the kernel module each of its files is
+// built into, with whether the host has it in use, where it is exploited from,
+// and what a source says of it. A module in neither list is not loaded now only
+// where both were read, and a kernel that does not run has none in use.
+func TestBearingOfAVulnerability(t *testing.T) {
+	const bypass, exploited, setmss = "CVE-2026-139281", "CVE-2024-1086", "CVE-2025-14769"
+	scored := func(v vulnmatch.Vulnerability, vector string) vulnmatch.Vulnerability {
+		v.Scores = []vulnrecord.Score{{Type: "CVSS_V3", Score: vector}}
+		return v
+	}
+	filter := func(use *finding.InUse) finding.RestsOn {
+		return finding.RestsOn{Kind: finding.RestComponent, Name: "netfilter", InUse: use}
+	}
+	read := &finding.InUse{Loaded: []string{"nf_tables"}, BuiltIn: []string{"nf_defrag_ipv6"}}
+	part := func(name, state string) vulnmatch.Part { return vulnmatch.Part{Name: name, State: state} }
+
+	for name, tc := range map[string]struct {
+		rest    finding.RestsOn
+		found   vulnmatch.Vulnerability
+		stopped bool
+		tie     vulnmatch.ConditionTieKind
+		parts   []vulnmatch.Part
+		reached string
+		weakens bool
+		says    bool
+	}{
+		"loaded":                    {rest: filter(read), found: scored(in("CVE-1", []string{"net/netfilter/nft_set_pipapo.c", "net/netfilter/nf_tables_api.c"}, nil), "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"), tie: vulnmatch.TieSourcePath, parts: []vulnmatch.Part{part("nf_tables", vulnmatch.PartLoaded)}, reached: "by a local user"},
+		"built in, and weakens":     {rest: filter(read), found: scored(in(bypass, []string{"net/ipv6/netfilter/nf_conntrack_reasm.c"}, nil), "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"), tie: vulnmatch.TieSourcePath, parts: []vulnmatch.Part{part("nf_defrag_ipv6", vulnmatch.PartBuiltIn)}, reached: "over the network", weakens: true, says: true},
+		"not loaded":                {rest: filter(read), found: in("CVE-2", []string{"net/netfilter/xt_recent.c"}, nil), tie: vulnmatch.TieSourcePath, parts: []vulnmatch.Part{part("xt_recent", vulnmatch.PartNotLoaded)}},
+		"in every kernel":           {rest: filter(read), found: in("CVE-3", []string{"net/netfilter/nf_queue.c"}, nil), tie: vulnmatch.TieSourcePath, parts: []vulnmatch.Part{part("kernel", vulnmatch.PartBuiltIn)}},
+		"a header":                  {rest: filter(read), found: in("CVE-4", []string{"include/net/netfilter/nf_tables.h"}, nil), tie: vulnmatch.TieSourcePath},
+		"lists not read":            {rest: filter(&finding.InUse{NotRead: "no such file"}), found: in("CVE-5", []string{"net/netfilter/xt_recent.c"}, nil), tie: vulnmatch.TieSourcePath, parts: []vulnmatch.Part{part("xt_recent", "")}},
+		"nothing asked":             {rest: filter(nil), found: in("CVE-6", []string{"net/netfilter/xt_recent.c"}, nil), tie: vulnmatch.TieSourcePath, parts: []vulnmatch.Part{part("xt_recent", "")}},
+		"a kernel not running":      {rest: filter(read), found: in("CVE-7", []string{"net/netfilter/nf_tables_api.c"}, nil), stopped: true, tie: vulnmatch.TieSourcePath},
+		"placed by its record":      {rest: filter(read), found: vulnmatch.Vulnerability{ID: exploited}, tie: vulnmatch.TieRecord, parts: []vulnmatch.Part{part("nf_tables", vulnmatch.PartLoaded)}, says: true},
+		"a rule it needs":           {rest: finding.RestsOn{Kind: finding.RestComponent, Name: "ipfw", InUse: &finding.InUse{Rules: []string{"tcp-setmss"}}}, found: vulnmatch.Vulnerability{ID: setmss, Advisories: []vulnmatch.Advisory{{References: []vulnrecord.Reference{{ID: "SA-25:11.ipfw"}}}}}, tie: vulnmatch.TieAdvisory, parts: []vulnmatch.Part{part("tcp-setmss", vulnmatch.PartInRules)}, says: true},
+		"a rule it needs, not used": {rest: finding.RestsOn{Kind: finding.RestComponent, Name: "ipfw", InUse: &finding.InUse{}}, found: vulnmatch.Vulnerability{ID: setmss, Advisories: []vulnmatch.Advisory{{References: []vulnrecord.Reference{{ID: "SA-25:11.ipfw"}}}}}, tie: vulnmatch.TieAdvisory, parts: []vulnmatch.Part{part("tcp-setmss", vulnmatch.PartNoRule)}, says: true},
+	} {
+		m := vulnmatch.View{
+			Systems:  []vulnmatch.System{{Name: "linux", Installed: "7.0", Kernel: "7.0-generic", Running: !tc.stopped}},
+			Packages: []vulnmatch.PackageMatches{{Package: "linux", Installed: "7.0", System: true, Vulnerabilities: []vulnmatch.Vulnerability{tc.found}}},
+		}
+		a, _ := Associate(audited(resting("firewall.no_active_manager", finding.ResultPass, tc.rest)), m)
+		listed := a.Results[0].Conditions[0].Vulnerabilities
+		if len(listed) != 1 {
+			t.Errorf("%s: lists %+v, want one", name, listed)
+			continue
+		}
+		got := listed[0]
+		if got.Ties[0].Kind != tc.tie || !slices.Equal(got.Parts, tc.parts) || got.Reached != tc.reached || got.Weakens != tc.weakens || (got.Says != nil) != tc.says {
+			t.Errorf("%s: tied by %s, parts %+v, exploited %q, weakens %t, says %+v", name, got.Ties[0].Kind, got.Parts, got.Reached, got.Weakens, got.Says)
+		}
+	}
+}
+
 // A view states the data it was associated with, or why no match was made,
 // and then lists nothing. The views given are not changed, and a view
 // associated before lists only what the later match holds.

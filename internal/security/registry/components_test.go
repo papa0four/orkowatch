@@ -64,19 +64,25 @@ func TestComponentHas(t *testing.T) {
 func TestComponentsRefused(t *testing.T) {
 	const head = "verified: \"2026-12-11\"\ncomponents:\n"
 	for name, data := range map[string]string{
-		"no date":                    "components:\n  a:\n    title: A\n",
-		"no title":                   head + "  a:\n    source_paths: [\"x/\"]\n",
-		"an absolute path":           head + "  a:\n    title: A\n    source_paths: [\"/x/\"]\n",
-		"a path that climbs":         head + "  a:\n    title: A\n    source_paths: [\"x/../y/\"]\n",
-		"an exclusion elsewhere":     head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n    not_source_paths: [\"y/z/\"]\n",
-		"an exclusion of a file":     head + "  a:\n    title: A\n    source_paths: [\"x/f.c\"]\n    not_source_paths: [\"x/f.c/g\"]\n",
-		"an empty vendor name":       head + "  a:\n    title: A\n    vendor_names: [\" \"]\n",
-		"an undeclared key":          head + "  a:\n    title: A\n    paths: [\"x/\"]\n",
-		"one path for two":           head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n  b:\n    title: B\n    source_paths: [\"x/\"]\n",
-		"one vendor name for two":    head + "  a:\n    title: A\n    vendor_names: [N]\n  b:\n    title: B\n    vendor_names: [N]\n",
-		"a file under a directory":   head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n  b:\n    title: B\n    source_paths: [\"x/f.c\"]\n",
-		"a directory under one":      head + "  a:\n    title: A\n    source_paths: [\"x/y/\"]\n  b:\n    title: B\n    source_paths: [\"x/\"]\n",
-		"under what is not excluded": head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n    not_source_paths: [\"x/y/z/\"]\n  b:\n    title: B\n    source_paths: [\"x/y/\"]\n",
+		"no date":                      "components:\n  a:\n    title: A\n",
+		"no title":                     head + "  a:\n    source_paths: [\"x/\"]\n",
+		"an absolute path":             head + "  a:\n    title: A\n    source_paths: [\"/x/\"]\n",
+		"a path that climbs":           head + "  a:\n    title: A\n    source_paths: [\"x/../y/\"]\n",
+		"an exclusion elsewhere":       head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n    not_source_paths: [\"y/z/\"]\n",
+		"an exclusion of a file":       head + "  a:\n    title: A\n    source_paths: [\"x/f.c\"]\n    not_source_paths: [\"x/f.c/g\"]\n",
+		"an empty vendor name":         head + "  a:\n    title: A\n    vendor_names: [\" \"]\n",
+		"an undeclared key":            head + "  a:\n    title: A\n    paths: [\"x/\"]\n",
+		"one path for two":             head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n  b:\n    title: B\n    source_paths: [\"x/\"]\n",
+		"one vendor name for two":      head + "  a:\n    title: A\n    vendor_names: [N]\n  b:\n    title: B\n    vendor_names: [N]\n",
+		"a file under a directory":     head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n  b:\n    title: B\n    source_paths: [\"x/f.c\"]\n",
+		"a directory under one":        head + "  a:\n    title: A\n    source_paths: [\"x/y/\"]\n  b:\n    title: B\n    source_paths: [\"x/\"]\n",
+		"one advisory name for two":    head + "  a:\n    title: A\n    advisories: [N]\n  b:\n    title: B\n    advisories: [N]\n",
+		"a vulnerability of nothing":   head + "  a:\n    title: A\nvulnerabilities:\n  - {id: CVE-1, component: b, weakens: true, says: x, source: \"https://x\"}\n",
+		"one of which nothing is said": head + "  a:\n    title: A\nvulnerabilities:\n  - {id: CVE-1, component: a, says: x, source: \"https://x\"}\n",
+		"one with no source":           head + "  a:\n    title: A\nvulnerabilities:\n  - {id: CVE-1, component: a, weakens: true, says: x}\n",
+		"one with no words":            head + "  a:\n    title: A\nvulnerabilities:\n  - {id: CVE-1, component: a, weakens: true, source: \"https://x\"}\n",
+		"one listed twice":             head + "  a:\n    title: A\nvulnerabilities:\n  - {id: CVE-1, component: a, weakens: true, says: x, source: \"https://x\"}\n  - {id: CVE-1, component: a, weakens: true, says: x, source: \"https://x\"}\n",
+		"under what is not excluded":   head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n    not_source_paths: [\"x/y/z/\"]\n  b:\n    title: B\n    source_paths: [\"x/y/\"]\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -87,7 +93,7 @@ func TestComponentsRefused(t *testing.T) {
 			mustLoadComponents([]byte(data))
 		})
 	}
-	got := mustLoadComponents([]byte(head + "  a:\n    title: A\n    source_paths: [\"x/\", \"y/f.c\"]\n    not_source_paths: [\"x/z/\"]\n  b:\n    title: B\n    source_paths: [\"x/z/\", \"y/g.c\"]\n"))
+	got, _ := mustLoadComponents([]byte(head + "  a:\n    title: A\n    source_paths: [\"x/\", \"y/f.c\"]\n    not_source_paths: [\"x/z/\"]\n  b:\n    title: B\n    source_paths: [\"x/z/\", \"y/g.c\"]\n"))
 	if len(got) != 2 || len(got["a"].SourcePaths) != 2 || len(got["b"].SourcePaths) != 2 {
 		t.Errorf("a well-formed file loaded as %+v", got)
 	}
@@ -196,5 +202,41 @@ func TestRulesRestAsJudged(t *testing.T) {
 		if d.RestsOn == nil || d.RestsOn.Packages != c.packages || !slices.Equal(d.RestsOn.Components, c.components) {
 			t.Errorf("%s rests on %+v, want packages %t and components %v", c.key, d.RestsOn, c.packages, c.components)
 		}
+	}
+}
+
+// A source file is of the module of its own name, but for those built into
+// another, and a header and a file of a component without modules are of none.
+func TestModuleOfAFile(t *testing.T) {
+	filter, _ := ComponentOf("netfilter")
+	for file, want := range map[string]string{
+		"net/netfilter/nf_tables_api.c":           "nf_tables",
+		"net/netfilter/nft_set_pipapo_avx2.c":     "nf_tables",
+		"net/netfilter/nft_ct.c":                  "nft_ct",
+		"net/ipv6/netfilter/nf_conntrack_reasm.c": "nf_defrag_ipv6",
+		"net/netfilter/core.c":                    KernelModule,
+		"net/netfilter/nfnetlink.c":               "nfnetlink",
+		"include/net/netfilter/nf_tables.h":       "",
+	} {
+		if got := filter.Module(file); got != want {
+			t.Errorf("%s is of %q, want %q", file, got, want)
+		}
+	}
+	if got := (Component{}).Module("a/b.c"); got != "" {
+		t.Errorf("a file of a component with no modules is of %q", got)
+	}
+}
+
+// What the registry says of a vulnerability is given for the component it is
+// said of alone, and what FreeBSD's ipfw is asked about is what they need.
+func TestKnownVulnerabilities(t *testing.T) {
+	if k, ok := KnownOf("netfilter", "CVE-2024-1086"); !ok || !k.Names || k.Module != "nf_tables" {
+		t.Errorf("%+v, %t", k, ok)
+	}
+	if k, ok := KnownOf("pf", "CVE-2024-1086"); ok {
+		t.Errorf("said of pf: %+v", k)
+	}
+	if modules, rules := Asked("ipfw"); !slices.Equal(modules, []string{"alias_smedia"}) || !slices.Equal(rules, []string{"tcp-setmss"}) {
+		t.Errorf("ipfw is asked about %q and %q", modules, rules)
 	}
 }

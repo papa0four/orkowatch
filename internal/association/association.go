@@ -13,6 +13,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
+	"github.com/papa0four/orkowatch/internal/vulnrecord"
 )
 
 // Associate returns a and m with each condition of a listing the
@@ -91,7 +92,7 @@ func list(check string, condition audit.ConditionView, m vulnmatch.View) []vulnm
 			for i := range pkg.Vulnerabilities {
 				found := &pkg.Vulnerabilities[i]
 				if ties := tiesOf(condition.RestsOn, m, pkg, *found); len(ties) > 0 {
-					listed = append(listed, m.Associated(pkg, *found, ties))
+					listed = append(listed, bearing(m.Associated(pkg, *found, ties), condition.RestsOn))
 					found.Conditions = append(found.Conditions, conditionOf(check, condition, ties))
 				}
 			}
@@ -135,6 +136,9 @@ func tiesOf(rests []finding.RestsOn, m vulnmatch.View, pkg vulnmatch.PackageMatc
 			ties = packageTied(ties, on.Name)
 		case on.Kind == finding.RestComponent && pkg.System:
 			ties = append(ties, componentTies(on.Name, found)...)
+			if known, ok := registry.KnownOf(on.Name, found.ID); ok && known.Names && !slices.ContainsFunc(ties, func(t vulnmatch.ConditionTie) bool { return t.On == on.Name }) {
+				ties = append(ties, vulnmatch.ConditionTie{Kind: vulnmatch.TieRecord, On: on.Name, By: []string{known.Source}})
+			}
 		}
 	}
 	return ties
@@ -192,6 +196,80 @@ func componentTies(name string, found vulnmatch.Vulnerability) []vulnmatch.Condi
 		ties = append(ties, vulnmatch.ConditionTie{Kind: vulnmatch.TieComponentName, On: name, By: names})
 	}
 	return ties
+}
+
+// bearing is a with what the registry and the host say of its part in each
+// component it is tied to: the parts it is in or needs, with whether the host
+// has each in use, and the words of a source. A kernel that does not run has
+// none of its parts in use, so theirs are not stated.
+func bearing(a vulnmatch.Associated, rests []finding.RestsOn) vulnmatch.Associated {
+	for _, on := range rests {
+		at := slices.IndexFunc(a.Ties, func(t vulnmatch.ConditionTie) bool { return t.On == on.Name })
+		if on.Kind != finding.RestComponent || at < 0 {
+			continue
+		}
+		component, _ := registry.ComponentOf(on.Name)
+		known, stated := registry.KnownOf(on.Name, a.ID)
+		if stated {
+			a.Weakens, a.Says = known.Weakens, &vulnrecord.Text{Text: known.Says, Address: known.Source}
+		}
+		if a.Kernel == "" || a.Kernel == vulnmatch.KernelRunning {
+			a.Parts = append(a.Parts, partsOf(component, known, a.Ties[at], on.InUse)...)
+		}
+	}
+	return a
+}
+
+// partsOf is the parts of a component a vulnerability is in, by the files that
+// tie it, and those the registry says it needs.
+func partsOf(component registry.Component, known registry.Known, tie vulnmatch.ConditionTie, use *finding.InUse) []vulnmatch.Part {
+	modules := []string{known.Module}
+	if tie.Kind == vulnmatch.TieSourcePath {
+		for _, file := range tie.By {
+			modules = append(modules, component.Module(file))
+		}
+	}
+	slices.Sort(modules)
+	var parts []vulnmatch.Part
+	for _, module := range slices.Compact(modules) {
+		if module != "" {
+			parts = append(parts, vulnmatch.Part{Name: module, State: moduleState(module, use)})
+		}
+	}
+	if known.Rule != "" {
+		parts = append(parts, vulnmatch.Part{Name: known.Rule, State: ruleState(known.Rule, use)})
+	}
+	return parts
+}
+
+// moduleState is whether the host has a kernel module in use, empty where that
+// was not read.
+func moduleState(module string, use *finding.InUse) string {
+	switch {
+	case module == registry.KernelModule:
+		return vulnmatch.PartBuiltIn
+	case use == nil:
+		return ""
+	case slices.Contains(use.Loaded, module):
+		return vulnmatch.PartLoaded
+	case slices.Contains(use.BuiltIn, module):
+		return vulnmatch.PartBuiltIn
+	case use.NotRead != "":
+		return ""
+	}
+	return vulnmatch.PartNotLoaded
+}
+
+// ruleState is whether a rule of the host's uses a word, empty where the rules
+// were not read.
+func ruleState(word string, use *finding.InUse) string {
+	switch {
+	case use == nil:
+		return ""
+	case slices.Contains(use.Rules, word):
+		return vulnmatch.PartInRules
+	}
+	return vulnmatch.PartNoRule
 }
 
 // keep is the values has holds, in their order.

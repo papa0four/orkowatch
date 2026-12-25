@@ -151,6 +151,18 @@ func Parse(vector string) (Vector, error) {
 // Version is the version the vector states, 3.1 or 3.0.
 func (v Vector) Version() string { return v.version }
 
+// AttackVector is where a vulnerability is exploited from by a vector of any
+// version, as each writes it, N for the network, A for an adjacent one, L for
+// the host itself, and P for one at hand, or zero for a vector that states none.
+func AttackVector(vector string) byte {
+	for _, part := range strings.Split(vector, "/") {
+		if value, ok := strings.CutPrefix(part, "AV:"); ok && len(value) == 1 {
+			return value[0]
+		}
+	}
+	return 0
+}
+
 func lookup(key string) (metric, bool) {
 	for _, m := range metrics {
 		if m.key == key {
