@@ -151,86 +151,93 @@ func (f *UnixFirewallChecker) Check(ctx context.Context) finding.AuditResult {
 	return r.finish(ctx)
 }
 
+// hostRule is the rule that something filters the host.
+const hostRule registry.FindingKey = "firewall.no_active_manager"
+
+// filtering is what the kernel and the managers together say of the host: the
+// backends that filter it and what a report calls them, the rules that were
+// judged, the managers that filter nothing by their place in the list, and the
+// first that did not say.
+type filtering struct {
+	backends     map[firewallBackend]struct{}
+	by           []string
+	judged       []bsdfilter.Rules
+	stopped      map[int]toolOutcome
+	undetermined toolOutcome
+}
+
 // judge concludes each of tools' rules and the host's from them and from what
 // the kernel says. A host left undetermined by a manager's command that
 // failed is advised to run elevated when the run is not: what was read and
 // not known reads the same elevated.
 func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, kernel kernelFilter, reach finding.Evidence, r *report) {
-	const hostRule registry.FindingKey = "firewall.no_active_manager"
+	host := f.ask(ctx, tools, kernel, r)
+	for i, tool := range tools {
+		if outcome, ok := host.stopped[i]; ok {
+			f.concludeStopped(tool, outcome.stopped, host.by, kernel, reach, r)
+		}
+	}
 
-	enforcing := make(map[firewallBackend]struct{})
-	var filteredBy []string
-	var undetermined toolOutcome
-	stopped := make(map[int]toolOutcome)
-	var judged []bsdfilter.Rules
+	switch {
+	case len(host.backends) > 0:
+		r.pass(hostRule)
+		if len(host.backends) > 1 {
+			r.note(finding.SymbolInfo, "NOTE: %d independent packet filters are enforcing - verify their rule sets do not conflict",
+				len(host.backends))
+		}
+	case host.undetermined.reason != "":
+		r.inconclusive(host.undetermined.result, host.undetermined.reason, hostRule)
+	default:
+		r.observed(hostRule, reach)
+	}
 
-	if len(kernel.chains) > 0 {
-		enforcing[kernel.backend] = struct{}{}
-		filteredBy = append(filteredBy, kernel.name)
+	if len(host.judged) > 0 {
+		arrivals, err := arrivalsThrough(ctx, host.judged)
+		if err != nil {
+			host.undetermined = toolOutcome{result: finding.ResultError, reason: fmt.Sprintf("the host's interfaces and routes could not be read: %v", err)}
+		}
+		kernel.arrivals = arrivals
+	}
+	if kernel.defaultKey != "" {
+		f.concludeDefault(kernel, host.by, host.undetermined, reach, r)
+	}
+}
+
+// ask takes what the kernel says and asks each manager. Where the kernel gave
+// its rules its word is the whole of it, so a manager that did not answer
+// leaves nothing unknown.
+func (f *UnixFirewallChecker) ask(ctx context.Context, tools []firewallTool, kernel kernelFilter, r *report) filtering {
+	host := filtering{backends: make(map[firewallBackend]struct{}), stopped: make(map[int]toolOutcome)}
+	filters := func(name string, backend firewallBackend, program string) {
+		host.backends[backend] = struct{}{}
+		host.by = append(host.by, name)
 		for _, rule := range []registry.FindingKey{hostRule, kernel.defaultKey} {
-			r.restsOnComponent(rule, string(kernel.backend))
+			r.restsOnProgram(rule, program)
+			r.restsOnComponent(rule, string(backend))
 		}
+	}
+	if len(kernel.chains) > 0 {
+		filters(kernel.name, kernel.backend, "")
 		r.note(finding.SymbolOK, "%s filters what arrives at the host:", kernel.name)
-		for _, chain := range kernel.chains {
-			r.lines(chain)
-		}
+		r.lines(kernel.chains...)
 	}
 
 	for i, tool := range tools {
 		outcome := f.reportTool(ctx, tool, kernel, r)
 		switch {
 		case outcome.state == firewallDisabled:
-			stopped[i] = outcome
+			host.stopped[i] = outcome
 		case outcome.state == firewallEnforcing:
-			enforcing[tool.backend] = struct{}{}
-			filteredBy = append(filteredBy, tool.name)
+			filters(tool.name, tool.backend, outcome.program)
 			if outcome.rules != nil {
-				judged = append(judged, outcome.rules)
+				host.judged = append(host.judged, outcome.rules)
 			}
-			for _, rule := range []registry.FindingKey{hostRule, kernel.defaultKey} {
-				r.restsOnProgram(rule, outcome.program)
-				r.restsOnComponent(rule, string(tool.backend))
-			}
-		case outcome.state == firewallUnknown && undetermined.reason == "":
-			undetermined = outcome
+		case outcome.state == firewallUnknown && host.undetermined.reason == "" && !kernel.stated():
+			host.undetermined = outcome
 		}
 	}
-
-	if kernel.stated() {
-		// The kernel's word on what filters the host is the whole of it, so a
-		// manager that did not answer leaves nothing unknown.
-		undetermined = toolOutcome{}
-	}
-	undetermined = f.unread(undetermined, kernel)
-	for i, tool := range tools {
-		if outcome, ok := stopped[i]; ok {
-			f.concludeStopped(tool, outcome.stopped, filteredBy, kernel, reach, r)
-		}
-	}
-
-	switch {
-	case len(enforcing) > 0:
-		r.pass(hostRule)
-		if len(enforcing) > 1 {
-			r.note(finding.SymbolInfo, "NOTE: %d independent packet filters are enforcing - verify their rule sets do not conflict",
-				len(enforcing))
-		}
-	case undetermined.reason != "":
-		r.inconclusive(undetermined.result, undetermined.reason, hostRule)
-	default:
-		r.observed(hostRule, reach)
-	}
-
-	if len(judged) > 0 {
-		arrivals, err := arrivalsThrough(ctx, judged)
-		if err != nil {
-			undetermined = toolOutcome{result: finding.ResultError, reason: fmt.Sprintf("the host's interfaces and routes could not be read: %v", err)}
-		}
-		kernel.arrivals = arrivals
-	}
-	if kernel.defaultKey != "" {
-		f.concludeDefault(kernel, filteredBy, undetermined, reach, r)
-	}
+	host.undetermined = f.unread(host.undetermined, kernel)
+	return host
 }
 
 // concludeDefault concludes the rule on traffic no rule names, which a host

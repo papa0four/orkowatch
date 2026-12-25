@@ -144,17 +144,19 @@ func Listen(t *testing.T, asked io.Writer, answers io.Reader) *Cable {
 		if err != nil {
 			t.Fatal(err)
 		}
-		go func() {
-			for {
-				taken, err := l.Accept()
-				if err != nil {
-					return
-				}
-				taken.Close() //nolint:errcheck,gosec // the connection was only to be opened
-			}
-		}()
+		go open(l)
 	}
 	return c
+}
+
+// open takes each connection and closes it, since it was only to be opened.
+func open(l net.Listener) {
+	for {
+		taken, err := l.Accept()
+		if err != nil || taken.Close() != nil {
+			return
+		}
+	}
 }
 
 // arrived sends every probe, and gives which reached what listens here.

@@ -134,6 +134,14 @@ type jailed struct {
 	device string
 }
 
+// filterTest is how one filter is held to the kernel: the rule sets people
+// write, how others are made, and how one is loaded and read back.
+type filterTest struct {
+	fixed  []string
+	random func(r *rand.Rand, device string) string
+	load   func(t *testing.T, rules string) (Rules, error)
+}
+
 // TestInAJail is what TestKernel runs.
 func TestInAJail(t *testing.T) {
 	if os.Getenv(roleVariable) != "host" {
@@ -149,59 +157,58 @@ func TestInAJail(t *testing.T) {
 	rulesets, seed := number(rulesetsVariable, defaultRulesets), number(seedVariable, int(time.Now().UnixNano()))
 	t.Logf("%s=%d %s=%d", rulesetsVariable, rulesets, seedVariable, seed)
 
-	for name, filter := range map[string]struct {
-		fixed  []string
-		random func(r *rand.Rand, device string) string
-		load   func(t *testing.T, device, rules string) (Rules, error)
-	}{
+	for name, filter := range map[string]filterTest{
 		"pf":   {fixedPF, randomPF, loadPF},
 		"ipfw": {fixedIPFW, randomIPFW, loadIPFW},
 	} {
-		t.Run(name, func(t *testing.T) {
-			random := rand.New(rand.NewPCG(uint64(seed), 0)) // #nosec G404 G115 -- rule sets to test with, not a secret
-			var count arrivaltest.Tally
-			compare := func(text string) bool {
-				rules, err := filter.load(t, j.device, text)
-				if err != nil {
-					count.Refused++
-					t.Logf("not loaded: %v\n%s", err, text)
-					return false
-				}
-				devices, err := arrival.Devices(map[string]bool{j.device: true})
-				if err != nil {
-					t.Fatal(err)
-				}
-				j.Compare(t, "\n"+text, arrival.Fates(devices, rules.Follow), rules.Blocks(), &count)
-				return true
-			}
-			for _, text := range filter.fixed {
-				if !compare(strings.ReplaceAll(text, "DEV", j.device)) {
-					t.Error("a fixed rule set was not loaded")
-				}
-			}
-			if count.Unclear > 0 {
-				t.Errorf("%+v: a fixed rule set is unclear", count)
-			}
-			for i := range rulesets {
-				if i%50 == 49 {
-					t.Logf("%d compared by %s", i+1, time.Now().Format(time.TimeOnly))
-				}
-				if compare(filter.random(random, j.device)); count.Wrong > 10 {
-					t.Fatalf("stopped after %+v", count)
-				}
-			}
-			t.Logf("%+v", count)
-			if count.Refused*5 > rulesets || count.Unclear*5 > count.Right {
-				t.Errorf("%+v: too few rule sets were loaded, or too many answers are unclear, to show anything", count)
-			}
-		})
+		t.Run(name, func(t *testing.T) { j.hold(t, filter, rulesets, seed) })
 	}
+}
+
+// hold compares every fixed rule set, none of which may be unclear, and then
+// random ones.
+func (j jailed) hold(t *testing.T, filter filterTest, rulesets, seed int) {
+	var count arrivaltest.Tally
+	for _, text := range filter.fixed {
+		j.compare(t, filter, strings.ReplaceAll(text, "DEV", j.device), &count)
+	}
+	if count.Refused > 0 || count.Unclear > 0 {
+		t.Errorf("%+v: a fixed rule set was not loaded, or is unclear", count)
+	}
+
+	random := rand.New(rand.NewPCG(uint64(seed), 0)) // #nosec G404 G115 -- rule sets to test with, not a secret
+	for range rulesets {
+		j.compare(t, filter, filter.random(random, j.device), &count)
+		if count.Wrong > 10 {
+			t.Fatalf("stopped after %+v", count)
+		}
+	}
+	t.Logf("%+v", count)
+	if count.Refused*5 > rulesets || count.Unclear*5 > count.Right {
+		t.Errorf("%+v: too few rule sets were loaded, or too many answers are unclear, to show anything", count)
+	}
+}
+
+// compare loads one rule set and holds what the package says to what arrives.
+func (j jailed) compare(t *testing.T, filter filterTest, text string, count *arrivaltest.Tally) {
+	t.Helper()
+	rules, err := filter.load(t, text)
+	if err != nil {
+		count.Refused++
+		t.Logf("not loaded: %v\n%s", err, text)
+		return
+	}
+	devices, err := arrival.Devices(map[string]bool{j.device: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Compare(t, "\n"+text, arrival.Fates(devices, rules.Follow), rules.Blocks(), count)
 }
 
 // loadPF loads rules into pf and reads them back as it prints them. What the
 // host answers is let out ahead of them: a packet let in whose answer is
 // blocked opens no connection, and only the way in is judged.
-func loadPF(t *testing.T, _, rules string) (Rules, error) {
+func loadPF(t *testing.T, rules string) (Rules, error) {
 	t.Helper()
 	at := 0
 	for line := range strings.Lines(rules) {
@@ -233,7 +240,7 @@ func loadPF(t *testing.T, _, rules string) (Rules, error) {
 // as it prints them. A line it refuses is left out, and so is one it asks a
 // name server about, as it does for an address of the other family. What the
 // host answers is let out, as loadPF does.
-func loadIPFW(t *testing.T, _, rules string) (Rules, error) {
+func loadIPFW(t *testing.T, rules string) (Rules, error) {
 	t.Helper()
 	ipv6 := !strings.Contains(rules, "# no ipv6")
 	run := func(args ...string) error {
