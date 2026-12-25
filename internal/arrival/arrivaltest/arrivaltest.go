@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,10 +23,6 @@ import (
 )
 
 const (
-	// The ports packets are sent to, one that no rule set names and a low one.
-	unnamedPort = 40007
-	lowPort     = 617
-
 	// arrives is how long a packet is given to cross the cable.
 	arrives = 40 * time.Millisecond
 
@@ -38,8 +35,11 @@ const (
 	failed = "failed"
 
 	// resends is how often packets said to be let in are sent again before
-	// they are taken not to arrive.
-	resends = 3
+	// they are taken not to arrive, and rests how long is waited before the
+	// first, and longer before each after it. A machine that is busy, or one
+	// that is itself run by another, can stop for longer than a packet takes.
+	resends = 6
+	rests   = 50 * time.Millisecond
 )
 
 // probe is one packet sent: its protocol, its family, and its port.
@@ -48,11 +48,16 @@ type probe struct {
 	port             int
 }
 
+// probed are the ports packets are sent to: some that no rule set names, and
+// the first and last of the ranges they do, with those beside them.
+var probed = []int{1, 19, 20, 21, 22, 23, 24, 52, 53, 54, 67, 79, 80, 81, 90, 91, 99, 100, 150, 200, 201, 443, 444, 617, 999, 1000, 1500, 2000, 2001,
+	7935, 7936, 8000, 8100, 8101, 8191, 8192, 40007, 65500, 65501, 65535}
+
 var probes = func() []probe {
 	var all []probe
 	for _, family := range []string{"IPv4", "IPv6"} {
 		for _, protocol := range []string{"TCP", "UDP"} {
-			for _, port := range []int{unnamedPort, lowPort} {
+			for _, port := range probed {
 				all = append(all, probe{protocol, family, port})
 			}
 		}
@@ -107,10 +112,21 @@ func (p probe) send() string {
 	if err == nil && p.protocol == "UDP" {
 		_, err = c.Write([]byte("x"))
 	}
-	if errors.Join(err, c.Close()) != nil {
+	if errors.Join(err, end(c)) != nil {
 		return failed
 	}
 	return opened
+}
+
+// end closes a connection and leaves nothing of it. One closed as usual is kept
+// by the system for a minute or more, and a run opens more of them in that time
+// than FreeBSD has sockets for.
+func end(c net.Conn) error {
+	var err error
+	if tcp, ok := c.(*net.TCPConn); ok {
+		err = tcp.SetLinger(0)
+	}
+	return errors.Join(err, c.Close())
 }
 
 // Cable is the two networks: the peer that sends, and what listens here.
@@ -153,9 +169,11 @@ func Listen(t *testing.T, asked io.Writer, answers io.Reader) *Cable {
 func open(l net.Listener) {
 	for {
 		taken, err := l.Accept()
-		if err != nil || taken.Close() != nil {
+		if err != nil {
 			return
 		}
+		// One the other end has dropped already is closed with an error.
+		_ = end(taken) //nolint:errcheck // it is done with either way
 	}
 }
 
@@ -174,63 +192,126 @@ func (c *Cable) arrived(t *testing.T) map[probe]bool {
 	if len(fared) != len(probes) {
 		t.Fatalf("the sender answered %q and not how each probe fared", line)
 	}
-	got := make(map[probe]bool)
+	got := make([]bool, len(probes))
+	var waiting sync.WaitGroup
 	for i, answer := range fared {
-		p := probes[i]
-		if p.protocol == "TCP" {
-			got[p] = answer == opened
+		if probes[i].protocol == "TCP" {
+			got[i] = answer == opened
 			continue
 		}
-		if err := c.heard[p].SetReadDeadline(time.Now().Add(arrives / 4)); err != nil {
-			t.Fatal(err)
-		}
-		_, _, err := c.heard[p].ReadFrom(make([]byte, 8))
-		got[p] = err == nil
+		waiting.Go(func() {
+			from := c.heard[probes[i]]
+			err := from.SetReadDeadline(time.Now().Add(arrives / 4))
+			if err == nil {
+				_, _, err = from.ReadFrom(make([]byte, 8))
+			}
+			got[i] = err == nil
+		})
 	}
-	return got
+	waiting.Wait()
+	arrived := make(map[probe]bool)
+	for i, p := range probes {
+		arrived[p] = got[i]
+	}
+	return arrived
 }
 
-// Tally counts how the reader's answers compare. split is the kinds of packet
-// that arrived at one port and not at the other.
-type Tally struct{ Rulesets, Right, Unclear, Wrong, Refused, Split int }
+// Tally counts how the reader's answers compare, one a port.
+type Tally struct{ Rulesets, Right, Unclear, Wrong, Refused int }
+
+// Arrived is which probes reached what listens here, in their order, as a 1 or
+// a 0 each. A recording is of the probes there are, and not of others.
+type Arrived string
 
 // Compare sends the probes through the rules that are loaded and holds what the
-// reader says to what arrives. filtered is whether it says that anything can be
-// blocked. A port that only some rules let by is told apart from the rest by
-// them, so probes that disagree by port are not of a packet no rule names.
-func (c *Cable) Compare(t *testing.T, rules string, said []arrival.Arrival, filtered bool, count *Tally) {
+// reader says to what arrives, which it returns.
+func (c *Cable) Compare(t *testing.T, rules string, said []arrival.Arrival, filtered bool, count *Tally) Arrived {
 	t.Helper()
-	count.Rulesets++
-	if len(said) != 4 {
-		t.Fatalf("%s: %+v, want TCP and UDP over IPv4 and IPv6", rules, said)
-	}
+	fates := fatesOf(t, rules, said)
 	got := c.arrived(t)
-	for range resends {
+	for again := range resends {
 		// One that arrived did, while one that did not may have been late.
-		if !slices.ContainsFunc(said, func(a arrival.Arrival) bool {
-			return a.Fate == arrival.Accepted && !got[probe{a.Protocol.String(), a.Family.String(), unnamedPort}]
-		}) {
+		if !slices.ContainsFunc(probes, func(p probe) bool { return fates[p] == arrival.Accepted && !got[p] }) {
 			break
 		}
+		time.Sleep(rests << again)
 		for p, arrived := range c.arrived(t) {
 			got[p] = got[p] || arrived
 		}
 	}
+	var arrived strings.Builder
+	for _, p := range probes {
+		if got[p] {
+			arrived.WriteByte('1')
+		} else {
+			arrived.WriteByte('0')
+		}
+	}
+	Hold(t, rules, said, filtered, Arrived(arrived.String()), count)
+	return Arrived(arrived.String())
+}
+
+func fatesOf(t *testing.T, rules string, said []arrival.Arrival) map[probe]arrival.Fate {
+	t.Helper()
+	if len(said) != 4 {
+		t.Fatalf("%s: %+v, want TCP and UDP over IPv4 and IPv6", rules, said)
+	}
+	fates := make(map[probe]arrival.Fate)
 	for _, a := range said {
-		high, low := got[probe{a.Protocol.String(), a.Family.String(), unnamedPort}], got[probe{a.Protocol.String(), a.Family.String(), lowPort}]
-		if !high && !filtered {
-			t.Errorf("%s over %s does not arrive, and nothing is said to filter: %s", a.Protocol, a.Family, rules)
+		for _, port := range probed {
+			fates[probe{a.Protocol.String(), a.Family.String(), port}] = fateAt(t, a, port)
+		}
+	}
+	return fates
+}
+
+// Hold holds what the reader says of rules to what arrived through them, now or
+// when it was recorded. filtered is whether it says that anything can be
+// blocked. A packet redirected reaches something else, which is not asked.
+func Hold(t *testing.T, rules string, said []arrival.Arrival, filtered bool, arrived Arrived, count *Tally) {
+	t.Helper()
+	count.Rulesets++
+	if len(arrived) != len(probes) {
+		t.Fatalf("what arrived is of %d probes, and there are %d: record it again", len(arrived), len(probes))
+	}
+	fates := fatesOf(t, rules, said)
+	var wrong []string
+	for i, p := range probes {
+		fate, arrives := fates[p], arrived[i] == '1'
+		if !arrives && !filtered && fate != arrival.Redirected {
+			t.Errorf("%s over %s to %d does not arrive, and nothing is said to filter: %s", p.protocol, p.family, p.port, rules)
 		}
 		switch {
-		case high != low:
-			count.Split++
-		case a.Fate == arrival.Unclear:
+		case fate == arrival.Unclear || fate == arrival.Redirected:
 			count.Unclear++
-		case (a.Fate == arrival.Accepted) == high:
+		case (fate == arrival.Accepted) == arrives:
 			count.Right++
 		default:
 			count.Wrong++
-			t.Errorf("%s over %s arrives: %t, and the reader says %s: %s", a.Protocol, a.Family, high, a.Fate, rules)
+			wrong = append(wrong, fmt.Sprintf("%s over %s to %d arrives: %t, and the reader says %s", p.protocol, p.family, p.port, arrives, fate))
 		}
 	}
+	if len(wrong) > 0 {
+		t.Errorf("%s\n%s", strings.Join(wrong, "\n"), rules)
+	}
+}
+
+// fateAt is what is said of one port. The ranges are to hold every port once,
+// in order.
+func fateAt(t *testing.T, a arrival.Arrival, port int) arrival.Fate {
+	t.Helper()
+	next, fate := 1, arrival.Unclear
+	for _, r := range a.Ports {
+		if int(r.From) != next || r.To < r.From {
+			t.Fatalf("%+v: the ranges leave a port out, or state one twice", a.Ports)
+		}
+		if port >= int(r.From) && port <= int(r.To) {
+			fate = r.Fate
+		}
+		next = int(r.To) + 1
+	}
+	if next != 1<<16 {
+		t.Fatalf("%+v: the ranges end before the last port", a.Ports)
+	}
+	return fate
 }

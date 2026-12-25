@@ -12,25 +12,29 @@ import (
 )
 
 type (
+	// IPFWHost is what the host adds to the rules ipfw prints: whether it
+	// filters each version of IP, which have a switch each, whether its default
+	// rule accepts, and the addresses its tables hold.
+	IPFWHost struct {
+		IPv4, IPv6 bool
+		Accepts    bool
+		HeldTables Tables
+	}
+
 	// firstMatch are the rules of ipfw, in the order of their numbers: the
 	// first that applies and decides ends the search.
 	firstMatch struct {
 		rules []firstMatchRule
-
-		// ipv6 is whether ipfw filters IPv6, which has a switch of its own.
-		ipv6 bool
+		host  IPFWHost
 	}
 
 	// firstMatchRule is one rule: its number, what it does, and the number of
-	// the rule it sends the packet to, for one that does. everything is
-	// whether it is for every packet, with no condition.
+	// the rule it sends the packet to, for one that does.
 	firstMatchRule struct {
 		number     int
 		conditions []condition
 		does       ipfwAction
 		to         int
-		incoming   bool
-		everything bool
 	}
 
 	ipfwAction uint8
@@ -52,7 +56,8 @@ const maxCalls = 16
 
 // ipfwActions are what the first word of a rule does, and how many words after
 // it are its own. An action not listed may do anything: nat, divert, fwd, a
-// pipe, and netgraph hand the packet to something else.
+// pipe, and netgraph hand the packet to something else. reass goes on with one
+// that is whole, as the sample is.
 var ipfwActions = map[string]struct {
 	does    ipfwAction
 	follows int
@@ -60,46 +65,69 @@ var ipfwActions = map[string]struct {
 	"allow": {ipfwAccept, 0}, "accept": {ipfwAccept, 0}, "pass": {ipfwAccept, 0}, "permit": {ipfwAccept, 0},
 	"deny": {ipfwBlock, 0}, "drop": {ipfwBlock, 0}, "reject": {ipfwBlock, 0}, "reset": {ipfwBlock, 0}, "reset6": {ipfwBlock, 0},
 	"unreach": {ipfwBlock, 1}, "unreach6": {ipfwBlock, 1},
-	"count": {ipfwGoOn, 0}, "tee": {ipfwGoOn, 1}, "setfib": {ipfwGoOn, 1}, "setdscp": {ipfwGoOn, 1}, "tcp-setmss": {ipfwGoOn, 1},
+	"abort": {ipfwBlock, 0}, "abort6": {ipfwBlock, 0},
+	"count": {ipfwGoOn, 0}, "reass": {ipfwGoOn, 0}, "tee": {ipfwGoOn, 1}, "ngtee": {ipfwGoOn, 1}, "setmark": {ipfwGoOn, 1}, "setfib": {ipfwGoOn, 1}, "setdscp": {ipfwGoOn, 1}, "tcp-setmss": {ipfwGoOn, 1},
 	"skipto": {ipfwSkip, 1}, "call": {ipfwCall, 1}, "return": {ipfwReturn, 0},
 }
 
-// IPFW reads the rules ipfw list prints, the default rule last. ipv6 is
-// whether it filters IPv6.
-func IPFW(listing string, ipv6 bool) Rules {
-	rules := &firstMatch{ipv6: ipv6}
-	for line := range strings.Lines(listing) {
+// IPFWDefaultRule is the number ipfw(8) reserves for the default rule, which is
+// in every set of rules, and the last.
+const IPFWDefaultRule = "65535"
+
+// IPFW reads the rules ipfw list prints. The default rule is the host's to
+// state, and need not be among them.
+func IPFW(listing string, host IPFWHost) Rules {
+	rules := &firstMatch{host: host}
+	of := reader{tables: host.HeldTables}
+	last := "deny"
+	if host.Accepts {
+		last = "allow"
+	}
+	for line := range strings.Lines(listing + "\n" + IPFWDefaultRule + " " + last + " ip from any to any") {
 		line, _, _ = strings.Cut(line, "//")
 		w := split(line)
 		number, err := strconv.Atoi(w.next())
 		if err != nil {
 			continue
 		}
-		rules.rules = append(rules.rules, readFirstMatch(number, w))
+		rules.rules = append(rules.rules, of.firstMatch(number, w))
 	}
 	return rules
 }
 
-// Blocks reports whether a rule can block a packet on its way in. None after
-// one that lets everything in is met, unless an earlier one sends packets past
-// it.
-func (f *firstMatch) Blocks() bool {
-	past := false
+// Blocks reports whether a rule that applies to the packet can block it. None
+// after one that lets every such packet in is met, unless an earlier one sends
+// packets past it.
+func (f *firstMatch) Blocks(p arrival.Packet) bool {
+	if !f.filters(p.Family) {
+		return false
+	}
+	furthest := 0
 	for _, r := range f.rules {
+		holds, _ := all(r.conditions, p)
 		switch {
-		case r.incoming && (r.does == ipfwBlock || r.does == ipfwUnknown):
+		case holds == never:
+		case r.does == ipfwBlock || r.does == ipfwUnknown:
 			return true
 		case r.does == ipfwSkip || r.does == ipfwCall:
-			past = true
-		case r.does == ipfwAccept && r.everything && !past:
+			furthest = max(furthest, r.to)
+		case r.does == ipfwAccept && holds == always && r.number >= furthest:
 			return false
 		}
 	}
 	return false
 }
 
+// filters reports whether ipfw is on for a version of IP.
+func (f *firstMatch) filters(family arrival.Family) bool {
+	if family == arrival.IPv6 {
+		return f.host.IPv6
+	}
+	return f.host.IPv4
+}
+
 func (f *firstMatch) Follow(p arrival.Packet) (arrival.Fate, bool) {
-	if p.Family == arrival.IPv6 && !f.ipv6 {
+	if !f.filters(p.Family) {
 		return arrival.Accepted, false
 	}
 	w := firstMatchWalk{firstMatch: f, packet: p}
@@ -117,7 +145,7 @@ type firstMatchWalk struct {
 
 // from is the packet's fate from the rule at. calls are the numbers of the
 // rules that called for the ones it is among. The default rule decides every
-// packet, so a listing that ends without one is not whole.
+// packet, so none is left at the end.
 func (w *firstMatchWalk) from(at int, calls []int) arrival.Fate {
 	for ; at < len(w.rules); at++ {
 		if w.steps++; w.steps > maxSteps {
@@ -149,7 +177,8 @@ func (w *firstMatchWalk) take(r firstMatchRule, calls []int) arrival.Fate {
 	case ipfwBlock:
 		return arrival.Blocked
 	case ipfwSkip:
-		return w.from(w.find(r.to), calls)
+		// It never goes back, whatever number it states.
+		return w.from(w.find(max(r.to, r.number+1)), calls)
 	case ipfwCall:
 		if len(calls) == maxCalls {
 			return arrival.Unclear
@@ -167,9 +196,9 @@ func (f *firstMatch) find(number int) int {
 	return at
 }
 
-// readFirstMatch reads one rule after its number.
-func readFirstMatch(number int, w words) firstMatchRule {
-	r := firstMatchRule{number: number, does: ipfwUnknown, incoming: true}
+// firstMatch reads one rule after its number.
+func (of reader) firstMatch(number int, w words) firstMatchRule {
+	r := firstMatchRule{number: number, does: ipfwUnknown}
 	if w.take("set") {
 		w.next()
 	}
@@ -184,19 +213,15 @@ func readFirstMatch(number int, w words) firstMatchRule {
 		return r
 	}
 	r.act(&w)
-	r.everything = len(r.conditions) == 0 && slices.Contains([]string{"ip from any to any", "ip from any to any in"}, strings.Join(w, " "))
 	r.conditions = append(r.conditions, group(&w, ipfwProtocol))
 	if w.take("from") {
-		r.conditions = append(r.conditions, ipfwEnd(&w, true))
+		r.conditions = append(r.conditions, of.ipfwEnd(&w, true))
 	}
 	if w.take("to") {
-		r.conditions = append(r.conditions, ipfwEnd(&w, false))
+		r.conditions = append(r.conditions, of.ipfwEnd(&w, false))
 	}
 	for len(w) > 0 {
-		if w.peek() == "out" {
-			r.incoming = false
-		}
-		r.conditions = append(r.conditions, group(&w, ipfwOption))
+		r.conditions = append(r.conditions, group(&w, of.ipfwOption))
 	}
 	return r
 }
@@ -259,8 +284,8 @@ func ipfwProtocol(_ *words, name string) condition {
 }
 
 // ipfwEnd reads one end of a rule: its addresses, and the ports after them.
-func ipfwEnd(w *words, source bool) condition {
-	conditions := []condition{group(w, func(_ *words, text string) condition { return ipfwAddresses(text, source) })}
+func (of reader) ipfwEnd(w *words, source bool) condition {
+	conditions := []condition{group(w, func(_ *words, text string) condition { return of.ipfwAddresses(text, source) })}
 	inverted := false
 	if len(*w) > 1 && w.peek() == "not" && isPorts((*w)[1]) {
 		w.next()
@@ -272,9 +297,9 @@ func ipfwEnd(w *words, source bool) condition {
 	return func(p arrival.Packet) (applies, bool) { return all(conditions, p) }
 }
 
-// ipfwAddresses reads a list of addresses. A packet from an address in no list
-// is in no table, and is from no address of the host.
-func ipfwAddresses(text string, source bool) condition {
+// ipfwAddresses reads a list of addresses. The packet is from no address of the
+// host.
+func (of reader) ipfwAddresses(text string, source bool) condition {
 	var any []condition
 	for _, one := range strings.Split(text, ",") {
 		switch {
@@ -287,11 +312,11 @@ func ipfwAddresses(text string, source bool) condition {
 			}
 			any = append(any, c)
 		case strings.HasPrefix(one, "table("):
-			if source {
-				any = append(any, constant(never))
-			} else {
-				any = append(any, constant(perhaps))
+			c := constant(perhaps)
+			if name := strings.TrimSuffix(strings.TrimPrefix(one, "table("), ")"); !strings.Contains(name, ",") {
+				c = inTable(of.tables, name, source)
 			}
+			any = append(any, c)
 		default:
 			c, ok := network(one, source)
 			if !ok {
@@ -326,7 +351,7 @@ func ipfwPorts(text string, source bool) condition {
 }
 
 // ipfwOption reads one option after a rule's ends.
-func ipfwOption(w *words, word string) condition {
+func (of reader) ipfwOption(w *words, word string) condition {
 	switch word {
 	case "in":
 		return constant(always)
@@ -370,9 +395,9 @@ func ipfwOption(w *words, word string) condition {
 	case "tcpflags":
 		return ipfwFlags(w.next())
 	case "src-ip", "src-ip6":
-		return ipfwAddresses(w.next(), true)
+		return of.ipfwAddresses(w.next(), true)
 	case "dst-ip", "dst-ip6":
-		return ipfwAddresses(w.next(), false)
+		return of.ipfwAddresses(w.next(), false)
 	case "src-port":
 		return ipfwPorts(w.next(), true)
 	case "dst-port":

@@ -185,6 +185,7 @@ func (r nfRule) can() []action {
 			all = append(all, targetAction(e.of.text(unix.NFTA_TARGET_NAME)))
 		case "reject":
 			all = append(all, action{kind: drop})
+		case "nat", "masq", "redir":
 		default:
 			if !slices.Contains(steps, e.name) {
 				all = append(all, action{kind: unknown})
@@ -226,6 +227,27 @@ func (m *machine) require(met bool) {
 	}
 }
 
+// translate gives a packet another address: the one it is for, which sends it
+// elsewhere, or the one it is from. A rule of a table of both families does so
+// for the one it states, and goes on with a packet of the other.
+func (m *machine) translate(of nfObject) {
+	family := of.number(unix.NFTA_NAT_FAMILY)
+	switch {
+	case family != familyInet && family != uint32(m.packet.family):
+	case of.number(unix.NFTA_NAT_TYPE) == unix.NFT_NAT_SNAT:
+		m.does = action{kind: accept}
+	default:
+		m.does = action{kind: redirect}
+	}
+}
+
+// doubt is where the packet may or may not meet a condition.
+func (m *machine) doubt() {
+	if m.applies == always {
+		m.applies = perhaps
+	}
+}
+
 // step runs one expression. One not known here may do anything.
 func (m *machine) step(t *table, e expression) {
 	switch e.name {
@@ -254,6 +276,10 @@ func (m *machine) step(t *table, e expression) {
 		m.extension(e.of)
 	case "reject":
 		m.does = action{kind: drop}
+	case "nat":
+		m.translate(e.of)
+	case "redir":
+		m.does = action{kind: redirect}
 	case "notrack":
 		m.state.exempt()
 	case "match":
@@ -303,14 +329,9 @@ func (m *machine) at(of nfObject, attribute uint16, length int) []octet {
 }
 
 // load puts a value in the register an attribute names, and one not known
-// where the value is nil. naming is whether it is the packet's address or
-// port.
-func (m *machine) load(of nfObject, attribute uint16, value []byte, naming bool) {
-	loaded := make([]octet, len(value))
-	for i, b := range value {
-		loaded[i] = octet{value: b, known: wholeByte, naming: naming}
-	}
-	m.loadOctets(of, attribute, loaded)
+// where the value is nil.
+func (m *machine) load(of nfObject, attribute uint16, value []byte) {
+	m.loadOctets(of, attribute, known(value))
 }
 
 // loadOctets does as load does, and fills the last word with zeros as the
@@ -336,31 +357,59 @@ func (m *machine) loadOctets(of nfObject, attribute uint16, value []octet) {
 func word(n uint32) []byte { return binary.NativeEndian.AppendUint32(nil, n) }
 
 // numberIn is the number a register's word holds, where all of it is known.
-func numberIn(octets []octet) (uint32, bool) {
+// Kept as a number, it no longer says that it is of the packet's port, so what
+// is asked of it later may change with the next one.
+func (m *machine) numberIn(octets []octet) (uint32, bool) {
 	value, _, known := plain(octets)
 	if !known || len(value) != wordBytes {
 		return 0, false
 	}
+	m.portBeside(octets)
 	return binary.NativeEndian.Uint32(value), true
 }
 
-// plain is the bytes of octets, whether any is of the packet's address or
-// port, and whether all are known.
+// plain is the bytes of octets, whether any is of the packet's address, and
+// whether all are known.
 func plain(octets []octet) (value []byte, naming, known bool) {
 	known = octets != nil
 	for _, o := range octets {
 		value = append(value, o.value)
-		naming = naming || o.naming
+		naming = naming || o.of == ofSource
 		known = known && o.known == wholeByte
 	}
 	return value, naming, known
+}
+
+// portBeside notes at which ports the outcome of comparing octets with each
+// value given changes. Where they hold the port as it is on the wire, that is
+// at the port in the same place of the value, or the one after it, however the
+// two are ordered. Where they hold anything else of the port it may be at the
+// next.
+func (m *machine) portBeside(octets []octet, values ...[]byte) {
+	for i := 0; i < len(octets); i++ {
+		if octets[i].of < ofPortHigh {
+			continue
+		}
+		if octets[i].of != ofPortHigh || i+1 == len(octets) || octets[i+1].of != ofPortLow || len(values) == 0 {
+			m.packet.PortChanges(int(m.packet.Port) + 1)
+			return
+		}
+		for _, v := range values {
+			if len(v) > i+1 {
+				at := int(binary.BigEndian.Uint16(v[i:]))
+				m.packet.PortChanges(at)
+				m.packet.PortChanges(at + 1)
+			}
+		}
+		i++
+	}
 }
 
 func (m *machine) meta(of nfObject) {
 	key := of.number(unix.NFTA_META_KEY)
 	if _, sets := of.attributes[unix.NFTA_META_SREG]; sets {
 		if key == unix.NFT_META_MARK {
-			m.state.mark, m.state.markKnown = numberIn(m.at(of, unix.NFTA_META_SREG, wordBytes))
+			m.state.mark, m.state.markKnown = m.numberIn(m.at(of, unix.NFTA_META_SREG, wordBytes))
 		}
 		return
 	}
@@ -393,7 +442,7 @@ func (m *machine) meta(of nfObject) {
 	case metaSecPath:
 		value = []byte{0}
 	}
-	m.load(of, unix.NFTA_META_DREG, value, false)
+	m.load(of, unix.NFTA_META_DREG, value)
 }
 
 func (m *machine) payload(of nfObject) {
@@ -428,24 +477,23 @@ func (m *machine) connection(of nfObject) {
 	key := of.number(unix.NFTA_CT_KEY)
 	if _, sets := of.attributes[unix.NFTA_CT_SREG]; sets {
 		if key == unix.NFT_CT_MARK && m.state.tracked {
-			m.state.connectionMark, m.state.connectionMarkKnown = numberIn(m.at(of, unix.NFTA_CT_SREG, wordBytes))
+			m.state.connectionMark, m.state.connectionMarkKnown = m.numberIn(m.at(of, unix.NFTA_CT_SREG, wordBytes))
 		}
 		return
 	}
 	switch {
 	case key == unix.NFT_CT_STATE:
-		m.load(of, unix.NFTA_CT_DREG, word(m.state.connection()), false)
+		m.load(of, unix.NFTA_CT_DREG, word(m.state.connection()))
 	case !m.state.tracked || m.state.untracked:
 		m.applies = never
 	case of.number(unix.NFTA_CT_DIRECTION) != 0:
-		m.load(of, unix.NFTA_CT_DREG, nil, false)
+		m.load(of, unix.NFTA_CT_DREG, nil)
 	case key == unix.NFT_CT_STATUS:
 		// Nothing has been settled of a connection at its first packet, but
 		// for whether it was looked at for a translation of its addresses.
 		m.loadOctets(of, unix.NFTA_CT_DREG, unsure(word(statusTranslationDone)))
 	default:
-		value, naming := m.connectionValue(key)
-		m.load(of, unix.NFTA_CT_DREG, value, naming)
+		m.loadOctets(of, unix.NFTA_CT_DREG, m.connectionValue(key))
 	}
 }
 
@@ -460,31 +508,30 @@ func unsure(mask []byte) []octet {
 }
 
 // connectionValue is what connection tracking holds of the packet's
-// connection, nil where that is not known, and whether it is the packet's
-// address or port.
-func (m *machine) connectionValue(key uint32) (value []byte, naming bool) {
+// connection, nil where that is not known.
+func (m *machine) connectionValue(key uint32) []octet {
 	p := m.packet
 	switch key {
 	case unix.NFT_CT_DIRECTION:
-		return []byte{0}, false
+		return known([]byte{0})
 	case unix.NFT_CT_MARK:
 		if m.state.connectionMarkKnown {
-			return word(m.state.connectionMark), false
+			return known(word(m.state.connectionMark))
 		}
 	case unix.NFT_CT_L3PROTOCOL:
-		return []byte{p.family}, false
+		return known([]byte{p.family})
 	case unix.NFT_CT_PROTOCOL:
-		return []byte{p.protocol}, false
+		return known([]byte{p.protocol})
 	case unix.NFT_CT_SRC, unix.NFT_CT_SRC_IP, unix.NFT_CT_SRC_IP6:
-		return p.Source.AsSlice(), true
+		return known(p.Source.AsSlice(), ofSource)
 	case unix.NFT_CT_DST, unix.NFT_CT_DST_IP, unix.NFT_CT_DST_IP6:
-		return p.Target.AsSlice(), false
+		return known(p.Target.AsSlice())
 	case unix.NFT_CT_PROTO_SRC:
-		return binary.BigEndian.AppendUint16(nil, arrival.SourcePort), false
+		return known(binary.BigEndian.AppendUint16(nil, arrival.SourcePort))
 	case unix.NFT_CT_PROTO_DST:
-		return binary.BigEndian.AppendUint16(nil, p.Port), true
+		return p.transport[2:4]
 	}
-	return nil, false
+	return nil
 }
 
 // connection is the state of the packet's connection, as a bit.
@@ -500,11 +547,13 @@ func (s state) connection() uint32 {
 
 func (m *machine) compare(of nfObject) {
 	against, err := of.value(unix.NFTA_CMP_DATA)
-	value, naming, known := plain(m.at(of, unix.NFTA_CMP_SREG, len(against)))
+	held := m.at(of, unix.NFTA_CMP_SREG, len(against))
+	value, naming, known := plain(held)
 	if err != nil || len(against) == 0 || !known {
 		m.applies = perhaps
 		return
 	}
+	m.portBeside(held, against)
 	order := slices.Compare(value, against)
 	operation := of.number(unix.NFTA_CMP_OP)
 	switch operation {
@@ -529,18 +578,20 @@ func (m *machine) compare(of nfObject) {
 func (m *machine) inRange(of nfObject) {
 	from, errFrom := of.value(unix.NFTA_RANGE_FROM_DATA)
 	to, errTo := of.value(unix.NFTA_RANGE_TO_DATA)
-	value, naming, known := plain(m.at(of, unix.NFTA_RANGE_SREG, len(from)))
+	held := m.at(of, unix.NFTA_RANGE_SREG, len(from))
+	value, naming, known := plain(held)
 	if errFrom != nil || errTo != nil || !known || len(from) == 0 || len(from) != len(to) {
 		m.applies = perhaps
 		return
 	}
+	m.portBeside(held, from, to)
 	inverted := of.number(unix.NFTA_RANGE_OP) == unix.NFT_RANGE_NEQ
 	m.require((slices.Compare(value, from) >= 0 && slices.Compare(value, to) <= 0) != inverted)
 	m.named = m.named || naming && !inverted
 }
 
 // bitwise keeps some bits of a value and flips others. A bit not kept is known
-// whatever it was, and a byte with none kept names nothing.
+// whatever it was, and a byte with none kept is of nothing.
 func (m *machine) bitwise(of nfObject) {
 	length := int(of.number(unix.NFTA_BITWISE_LEN))
 	mask, errMask := of.value(unix.NFTA_BITWISE_MASK)
@@ -552,7 +603,13 @@ func (m *machine) bitwise(of nfObject) {
 	}
 	result := make([]octet, length)
 	for i, o := range held {
-		result[i] = octet{value: o.value&mask[i] ^ flip[i], known: o.known | ^mask[i], naming: o.naming && mask[i] != 0}
+		result[i] = octet{value: o.value&mask[i] ^ flip[i], known: o.known | ^mask[i], of: o.of}
+		switch {
+		case mask[i] == 0:
+			result[i].of = ofNothing
+		case o.of >= ofPortHigh && (mask[i] != wholeByte || flip[i] != 0):
+			result[i].of = ofPortWorked
+		}
 	}
 	m.loadOctets(of, unix.NFTA_BITWISE_DREG, result)
 }
@@ -586,7 +643,8 @@ func (m *machine) lookup(t *table, of nfObject) {
 	_, maps := of.attributes[unix.NFTA_LOOKUP_DREG]
 	verdicts := maps && of.number(unix.NFTA_LOOKUP_DREG) == unix.NFT_REG_VERDICT
 
-	value, naming, known := plain(m.at(of, unix.NFTA_LOOKUP_SREG, held.keyLength()))
+	asked := m.at(of, unix.NFTA_LOOKUP_SREG, held.keyLength())
+	value, naming, known := plain(asked)
 	if !known && len(held.elements) > 0 {
 		m.applies = perhaps
 		switch {
@@ -598,6 +656,9 @@ func (m *machine) lookup(t *table, of nfObject) {
 		return
 	}
 
+	for _, e := range held.elements {
+		m.portBeside(asked, e.key, e.end)
+	}
 	data, found := held.find(value)
 	inverted := of.number(unix.NFTA_LOOKUP_FLAGS)&lookupInverted != 0
 	m.require(found != inverted)
@@ -610,7 +671,7 @@ func (m *machine) lookup(t *table, of nfObject) {
 		if err != nil {
 			clear(mapped)
 		}
-		m.load(of, unix.NFTA_LOOKUP_DREG, mapped[unix.NFTA_DATA_VALUE], false)
+		m.load(of, unix.NFTA_LOOKUP_DREG, mapped[unix.NFTA_DATA_VALUE])
 		return
 	}
 	does, ok, err := t.verdict(data)
@@ -630,7 +691,7 @@ func (m *machine) immediate(t *table, of nfObject) {
 	case verdict:
 		m.does = does
 	default:
-		m.load(of, unix.NFTA_IMMEDIATE_DREG, value, false)
+		m.load(of, unix.NFTA_IMMEDIATE_DREG, value)
 	}
 }
 
@@ -653,7 +714,7 @@ func (m *machine) fib(of nfObject) {
 	case result == fibDeviceName:
 		value = d.paddedName()
 	}
-	m.load(of, unix.NFTA_FIB_DREG, value, false)
+	m.load(of, unix.NFTA_FIB_DREG, value)
 }
 
 // extension reads an extension header of IPv6, of which the sample has none,
@@ -664,7 +725,7 @@ func (m *machine) extension(of nfObject) {
 		m.applies = perhaps
 		m.loadOctets(of, unix.NFTA_EXTHDR_DREG, nil)
 	case of.number(exthdrFlags)&exthdrPresent != 0:
-		m.load(of, unix.NFTA_EXTHDR_DREG, []byte{0}, false)
+		m.load(of, unix.NFTA_EXTHDR_DREG, []byte{0})
 	default:
 		m.applies = never
 	}

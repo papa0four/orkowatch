@@ -19,9 +19,13 @@ import (
 
 type (
 	// device is the interface a packet arrives on, with what the kernel's
-	// rules can ask of one: its type, and the group it is in.
+	// rules can ask of one: its type, and the group it is in. under are the
+	// interfaces a packet passes before it, as the ports of a bridge, and
+	// whole whether it passes one as it is, without a tag of its own.
 	device struct {
 		*arrival.Device
+		under      []string
+		whole      bool
 		kind       uint16
 		group      uint32
 		groupKnown bool
@@ -39,14 +43,28 @@ type (
 		transport        header
 	}
 
-	// header is bytes, each with which of its bits are known, and whether it
-	// is of the packet's address or port, which a rule can name.
+	// header is bytes, each with which of its bits are known, and what of the
+	// packet it is, where that is a thing a rule can name.
 	header []octet
 
 	octet struct {
 		value, known byte
-		naming       bool
+		of           origin
 	}
+
+	// origin is what of the packet a byte was read from.
+	origin uint8
+)
+
+// The things of a packet a rule can name: the address it is from, and the two
+// bytes of the port it is to. A byte worked out from the port is no longer
+// either of them.
+const (
+	ofNothing origin = iota
+	ofSource
+	ofPortHigh
+	ofPortLow
+	ofPortWorked
 )
 
 const (
@@ -93,23 +111,23 @@ func newPacket(sample arrival.Packet, d *device) *packet {
 	p := &packet{Packet: sample, family: family, protocol: protocol, device: d}
 
 	p.link = make(header, linkLength)
-	p.link.put(0, []byte{0x02, 0, 0, 0, 0, 0x01}, false)
-	p.link.put(6, []byte{0x02, 0x5e, 0x10, 0x77, 0xa1, 0xb2}, true)
-	p.link.put(12, binary.BigEndian.AppendUint16(nil, p.etherType()), false)
+	p.link.put(0, []byte{0x02, 0, 0, 0, 0, 0x01})
+	p.link.put(6, []byte{0x02, 0x5e, 0x10, 0x77, 0xa1, 0xb2}, ofSource)
+	p.link.put(12, binary.BigEndian.AppendUint16(nil, p.etherType()))
 
 	if family == unix.NFPROTO_IPV4 {
 		p.network = make(header, ipv4Length)
-		p.network.put(0, []byte{0x45, 0}, false)
-		p.network.put(6, []byte{0x40, 0}, false) // not a fragment
-		p.network.put(9, []byte{protocol}, false)
-		p.network.put(12, p.Source.AsSlice(), true)
-		p.network.put(16, p.Target.AsSlice(), false)
+		p.network.put(0, []byte{0x45, 0})
+		p.network.put(6, []byte{0x40, 0}) // not a fragment
+		p.network.put(9, []byte{protocol})
+		p.network.put(12, p.Source.AsSlice(), ofSource)
+		p.network.put(16, p.Target.AsSlice())
 	} else {
 		p.network = make(header, ipv6Length)
-		p.network.put(0, []byte{0x60}, false)
-		p.network.put(6, []byte{protocol}, false)
-		p.network.put(8, p.Source.AsSlice(), true)
-		p.network.put(24, p.Target.AsSlice(), false)
+		p.network.put(0, []byte{0x60})
+		p.network.put(6, []byte{protocol})
+		p.network.put(8, p.Source.AsSlice(), ofSource)
+		p.network.put(24, p.Target.AsSlice())
 	}
 
 	length := tcpLength
@@ -117,19 +135,36 @@ func newPacket(sample arrival.Packet, d *device) *packet {
 		length = udpLength
 	}
 	p.transport = make(header, length)
-	p.transport.put(0, binary.BigEndian.AppendUint16(nil, arrival.SourcePort), false)
-	p.transport.put(2, binary.BigEndian.AppendUint16(nil, p.Port), true)
+	p.transport.put(0, binary.BigEndian.AppendUint16(nil, arrival.SourcePort))
+	if !p.Any {
+		p.transport.put(2, binary.BigEndian.AppendUint16(nil, p.Port), ofPortHigh, ofPortLow)
+	}
 	if protocol == unix.IPPROTO_TCP {
-		p.transport.put(8, make([]byte, 4), false) // acknowledges nothing
-		p.transport.put(13, []byte{flagSYN}, false)
+		p.transport.put(8, make([]byte, 4)) // acknowledges nothing
+		p.transport.put(13, []byte{flagSYN})
 	}
 	return p
 }
 
-func (h header) put(at int, value []byte, naming bool) {
+// put writes known bytes, and what each is of. One origin is of them all.
+func (h header) put(at int, value []byte, of ...origin) {
+	copy(h[at:], known(value, of...))
+}
+
+// known is bytes all of whose bits are known, and what each is of.
+func known(value []byte, of ...origin) []octet {
+	octets := make([]octet, len(value))
 	for i, b := range value {
-		h[at+i] = octet{value: b, known: wholeByte, naming: naming}
+		octets[i] = octet{value: b, known: wholeByte}
+		switch len(of) {
+		case 0:
+		case 1:
+			octets[i].of = of[0]
+		default:
+			octets[i].of = of[i]
+		}
 	}
+	return octets
 }
 
 func (p *packet) etherType() uint16 {
@@ -155,6 +190,9 @@ func readDevices() (map[*arrival.Device]*device, error) {
 		kind, _ := deviceNumber(l.Name, "type")
 		d.kind = uint16(kind) // #nosec G115 -- the kernel holds an interface's type in 16 bits
 		d.group, d.groupKnown = deviceNumber(l.Name, "netdev_group")
+		if err := d.readUnder(); err != nil {
+			return nil, err
+		}
 		devices[l] = d
 	}
 	return devices, nil
@@ -193,6 +231,23 @@ func default6(fields []string) string {
 		return ""
 	}
 	return fields[9]
+}
+
+// readUnder reads the interfaces under a device, which the kernel links to
+// from its own as lower_ and their name. A bridge and a bond hand on what one
+// of them receives as it was; a VLAN takes off a tag.
+func (d *device) readUnder() error {
+	listed, err := os.ReadDir(filepath.Join("/sys/class/net", filepath.Base(d.Name)))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	for _, e := range listed {
+		if name, ok := strings.CutPrefix(e.Name(), "lower_"); ok {
+			d.under = append(d.under, name)
+		}
+		d.whole = d.whole || e.Name() == "bridge" || e.Name() == "bonding"
+	}
+	return err
 }
 
 // deviceNumber is a number the kernel states of an interface.

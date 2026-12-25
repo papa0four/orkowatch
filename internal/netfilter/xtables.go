@@ -114,8 +114,7 @@ func (m *machine) meets(name string, revision uint32, f *fields) (met, known boo
 	case "tcp":
 		return m.meetsTCP(f)
 	case "udp":
-		inverted := f.one(8)
-		return m.meetsPorts(f, inverted), true
+		return m.meetsPorts(f, f.one(8))
 	case "multiport":
 		return m.meetsMultiport(revision, f)
 	case "state":
@@ -135,11 +134,12 @@ func (m *machine) meets(name string, revision uint32, f *fields) (met, known boo
 	case "pkttype":
 		return f.four(0) == packetForHost != (f.four(4) != 0), true
 	case "iprange":
-		return m.meetsAddressRange(f), revision == 1
+		return m.meetsAddressRange(f), revision == 1 && (!p.Any || f.one(rangeFlags)&rangeSource == 0)
 	case "recent":
-		return f.one(8)&recentSet != 0 != f.flag(9), true
+		sets := f.one(8)&recentSet != 0
+		return sets != f.flag(9), sets || !p.Any
 	case "set":
-		return f.one(3)&ipsetInvert != 0, revision > 0
+		return f.one(3)&ipsetInvert != 0, revision > 0 && !p.Any
 	case "rpfilter":
 		return f.one(0)&rpfilterInvert == 0, p.device.Routed
 	}
@@ -148,21 +148,24 @@ func (m *machine) meets(name string, revision uint32, f *fields) (met, known boo
 
 // meetsPorts reads the ranges of the source and the target port that the tcp
 // and udp matches both begin with.
-func (m *machine) meetsPorts(f *fields, inverted uint8) bool {
+func (m *machine) meetsPorts(f *fields, inverted uint8) (met, known bool) {
 	low, high := f.two(4), f.two(6)
-	target := between(m.packet.Port, low, high) != (inverted&portsTargetInvert != 0)
-	if inverted&portsTargetInvert == 0 && target && (low != 0 || high != 1<<16-1) {
-		m.named = true
+	if between(arrival.SourcePort, f.two(0), f.two(2)) == (inverted&portsSourceInvert != 0) {
+		return false, true
 	}
-	return target && between(arrival.SourcePort, f.two(0), f.two(2)) != (inverted&portsSourceInvert != 0)
+	if m.packet.Any && (low != 0 || high != 1<<16-1) {
+		return false, false
+	}
+	return m.packet.PortWithin(low, high) != (inverted&portsTargetInvert != 0), true
 }
 
 func (m *machine) meetsTCP(f *fields) (met, known bool) {
 	option, mask, flags, inverted := f.one(8), f.one(9), f.one(10), f.one(11)
-	if !m.meetsPorts(f, inverted) || flagSYN&mask == flags == (inverted&tcpFlagsInvert != 0) {
+	if flagSYN&mask == flags == (inverted&tcpFlagsInvert != 0) {
 		return false, true
 	}
-	return true, option == 0
+	met, known = m.meetsPorts(f, inverted)
+	return met, known && (option == 0 || !met)
 }
 
 func (m *machine) meetsMultiport(revision uint32, f *fields) (met, known bool) {
@@ -170,7 +173,7 @@ func (m *machine) meetsMultiport(revision uint32, f *fields) (met, known bool) {
 		return false, false
 	}
 	count := min(int(f.one(1)), multiportMost)
-	holds := func(port uint16) bool {
+	holds := func(within func(low, high uint16) bool) bool {
 		for i := 0; i < count; i++ {
 			low := f.two(2 + 2*i)
 			high := low
@@ -178,17 +181,19 @@ func (m *machine) meetsMultiport(revision uint32, f *fields) (met, known bool) {
 				i++
 				high = f.two(2 + 2*i)
 			}
-			if between(port, low, high) {
+			if within(low, high) {
 				return true
 			}
 		}
 		return false
 	}
 	of := f.one(0)
-	source := of != multiportTarget && holds(arrival.SourcePort)
-	target := of != multiportSource && holds(m.packet.Port)
+	source := of != multiportTarget && holds(func(low, high uint16) bool { return between(arrival.SourcePort, low, high) })
+	if m.packet.Any && of != multiportSource && !source {
+		return false, false
+	}
+	target := of != multiportSource && holds(m.packet.PortWithin)
 	inverted := revision == 1 && f.flag(multiportInvert)
-	m.named = m.named || target && !inverted
 	return (source || target) != inverted, true
 }
 
@@ -253,6 +258,10 @@ func targetAction(name string) action {
 	switch {
 	case name == "REJECT":
 		return action{kind: drop}
+	case name == "DNAT", name == "NETMAP", name == "REDIRECT":
+		return action{kind: redirect}
+	case name == "SNAT":
+		return action{kind: accept}
 	case slices.Contains(passingTargets, name):
 		return action{kind: goOn}
 	}

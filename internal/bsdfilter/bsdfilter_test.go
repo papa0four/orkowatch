@@ -5,6 +5,8 @@ package bsdfilter
 import (
 	"math/rand/v2"
 	"net/netip"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +19,21 @@ var host = []*arrival.Device{{
 	Address:   map[arrival.Family]netip.Addr{arrival.IPv4: netip.MustParseAddr("192.0.2.1"), arrival.IPv6: netip.MustParseAddr("2001:db8::1")},
 	Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8::1")},
 }}
+
+// held is what the tables of these tests hold, for both filters, at the top or
+// in an anchor.
+func held(table string, address netip.Addr) (bool, bool) {
+	networks, known := map[string][]string{
+		"b": {"198.51.100.7/32"}, "bad": {"198.51.100.7/32"}, "named": {"198.51.100.7/32", "100.64.0.0/10"}, "world": {"0.0.0.0/0"}, "everyone": {"0.0.0.0/0", "::/0"},
+		"banned": {"0.0.0.0/0"}, "within": {"0.0.0.0/0"}, "1": {"198.51.100.7/32"}, "2": {"0.0.0.0/0"},
+	}[path.Base(table)]
+	return slices.ContainsFunc(networks, func(n string) bool { return netip.MustParsePrefix(n).Contains(address) }), known
+}
+
+func anyPF() PFHost {
+	return PFHost{Since15: true, Groups: map[string][]string{"em0": {"wan"}}, HeldTables: held}
+}
+func anyIPFW() IPFWHost { return IPFWHost{IPv4: true, IPv6: true, HeldTables: held} }
 
 // listings are rules as FreeBSD 15.1 printed them, whether any can block, and
 // the fate of TCP and UDP over IPv4 and then over IPv6 that no rule names, each
@@ -38,45 +55,71 @@ var listings = []struct {
 	{"ipfilter, with groups", IPFilter("block in all head 100\npass in quick proto tcp from any to any group 100\n", true), true, "uu uu"},
 	{"ipfilter, blocking by default", IPFilter("", false), true, "bb bb"},
 
-	{"pf, passing all", PF("pass all flags S/SA keep state\n", nil), false, "aa aa"},
-	{"pf, blocking what comes in", PF("block drop in all\npass out all flags S/SA keep state\n", nil), true, "bb bb"},
-	{"pf, a ban table", PF("block drop in quick from <b> to any\npass all flags S/SA keep state\n", nil), true, "aa aa"},
-	{"pf, a table allowed alone", PF("block drop in quick from ! <b> to any\npass all flags S/SA keep state\n", nil), true, "bb bb"},
-	{"pf, IPv4 alone", PF("block drop in inet all\npass out all flags S/SA keep state\n", nil), true, "bb aa"},
-	{"pf, IPv6 let in", PF("block drop in all\npass in inet6 all flags S/SA keep state\n", nil), true, "bb aa"},
-	{"pf, a network a sample is of", PF("block drop in all\npass in from 203.0.113.0/24 to any flags S/SA keep state\n", nil), true, "bb bb"},
-	{"pf, each half of the addresses", PF("block drop in inet from 0.0.0.0/1 to any\npass in inet from 128.0.0.0/1 to any flags S/SA keep state\n", nil), true, "uu aa"},
-	{"pf, the last that applies", PF("block drop in all\npass in proto tcp all flags S/SA keep state\n", nil), true, "ab ab"},
-	{"pf, quick ends it", PF("block drop in quick all\npass in all flags S/SA keep state\n", nil), true, "bb bb"},
-	{"pf, passing over the interface", PF("block drop all\n", []string{"lo0", "em0"}), true, "aa aa"},
-	{"pf, on another interface", PF("block drop in on ! em0 all\nblock drop in on em1 all\n", nil), true, "aa aa"},
-	{"pf, high ports let in", PF("block drop all\npass in proto tcp from any to any port 1024:65535 flags S/SA keep state\n", nil), true, "bb bb"},
-	{"pf, options in parentheses", PF("block drop in all\npass in quick on em0 proto tcp from any to (em0) port = 22 flags S/SA keep state (source-track rule, max-src-conn 10, overload <bad> flush global)\n", nil), true, "bb bb"},
-	{"pf, a label that looks like a rule", PF("pass in all flags S/SA keep state label \"block in quick all\"\nblock drop out all\n", nil), false, "aa aa"},
-	{"pf, tagged", PF("pass in all flags S/SA keep state tag x\nblock drop in all tagged x\n", nil), true, "bb bb"},
-	{"pf, not tagged", PF("block drop in all ! tagged x\n", nil), true, "bb bb"},
-	{"pf, flags of a packet under way", PF("block drop in proto tcp all flags A/A\n", nil), true, "aa aa"},
-	{"pf, by chance", PF("block drop in all probability 20%\n", nil), true, "uu uu"},
-	{"pf, a word of a later version", PF("block drop in all something-new 3\n", nil), true, "uu uu"},
+	{"pf, passing all", PF("pass all flags S/SA keep state\n", anyPF()), false, "aa aa"},
+	{"pf, blocking what comes in", PF("block drop in all\npass out all flags S/SA keep state\n", anyPF()), true, "bb bb"},
+	{"pf, a ban table", PF("block drop in quick from <b> to any\npass all flags S/SA keep state\n", anyPF()), true, "aa aa"},
+	{"pf, a table allowed alone", PF("block drop in quick from ! <b> to any\npass all flags S/SA keep state\n", anyPF()), true, "bb bb"},
+	{"pf, IPv4 alone", PF("block drop in inet all\npass out all flags S/SA keep state\n", anyPF()), true, "bb aa"},
+	{"pf, IPv6 let in", PF("block drop in all\npass in inet6 all flags S/SA keep state\n", anyPF()), true, "bb aa"},
+	{"pf, a network a sample is of", PF("block drop in all\npass in from 203.0.113.0/24 to any flags S/SA keep state\n", anyPF()), true, "bb bb"},
+	{"pf, each half of the addresses", PF("block drop in inet from 0.0.0.0/1 to any\npass in inet from 128.0.0.0/1 to any flags S/SA keep state\n", anyPF()), true, "uu aa"},
+	{"pf, the last that applies", PF("block drop in all\npass in proto tcp all flags S/SA keep state\n", anyPF()), true, "ab ab"},
+	{"pf, quick ends it", PF("block drop in quick all\npass in all flags S/SA keep state\n", anyPF()), true, "bb bb"},
+	{"pf, passing over the interface", PF("block drop all\n", PFHost{Skipped: []string{"lo0", "em0"}}), false, "aa aa"},
+	{"pf, on another interface", PF("block drop in on ! em0 all\nblock drop in on em1 all\n", anyPF()), false, "aa aa"},
+	{"pf, high ports let in", PF("block drop all\npass in proto tcp from any to any port 1024:65535 flags S/SA keep state\n", anyPF()), true, "ab ab"},
+	{"pf, options in parentheses", PF("block drop in all\npass in quick on em0 proto tcp from any to (em0) port = 22 flags S/SA keep state (source-track rule, max-src-conn 10, overload <bad> flush global)\n", anyPF()), true, "bb bb"},
+	{"pf, a label that looks like a rule", PF("pass in all flags S/SA keep state label \"block in quick all\"\nblock drop out all\n", anyPF()), false, "aa aa"},
+	{"pf, tagged", PF("pass in all flags S/SA keep state tag x\nblock drop in all tagged x\n", anyPF()), true, "bb bb"},
+	{"pf, not tagged", PF("block drop in all ! tagged x\n", anyPF()), true, "bb bb"},
+	{"pf, flags of a packet under way", PF("block drop in proto tcp all flags A/A\n", anyPF()), false, "aa aa"},
+	{"pf, by chance", PF("block drop in all probability 20%\n", anyPF()), true, "uu uu"},
+	{"pf, a word of a later version", PF("block drop in all something-new 3\n", anyPF()), true, "uu uu"},
 	{"pf, anchors", PF("anchor \"f2b/*\" all {\n  anchor \"sshd\" all {\n    block drop in quick inet proto tcp from 198.51.100.9 to any port = 22\n  }\n}\n"+
-		"anchor \"in\" in on em0 proto tcp all {\n  block drop quick all\n}\npass all flags S/SA keep state\n", nil), true, "ba ba"},
-	{"pf, an anchor with nothing in it", PF("anchor \"f2b/*\" all\npass all flags S/SA keep state\n", nil), false, "aa aa"},
+		"anchor \"in\" in on em0 proto tcp all {\n  block drop quick all\n}\npass all flags S/SA keep state\n", anyPF()), true, "ba ba"},
+	{"pf, an anchor with nothing in it", PF("anchor \"f2b/*\" all\npass all flags S/SA keep state\n", anyPF()), false, "aa aa"},
 
-	{"ipfw, allowing all", IPFW("00100 allow ip from any to any\n65535 deny ip from any to any\n", true), false, "aa aa"},
-	{"ipfw, allowing all past a skip", IPFW("00100 skipto 300 udp from any to any\n00200 allow ip from any to any\n00300 deny ip from any to any\n65535 deny ip from any to any\n", true), true, "ab ab"},
-	{"ipfw, the rule skipped to", IPFW("00100 skipto 300 ip from any to any\n00200 allow ip from any to any\n00300 deny tcp from any to any\n00400 allow ip from any to any\n65535 deny ip from any to any\n", true), true, "ba ba"},
-	{"ipfw, of type open", IPFW("00100 allow ip from any to any via lo0\n00200 deny ip from any to 127.0.0.0/8\n00300 deny ip from 127.0.0.0/8 to any\n65000 allow ip from any to any\n65535 deny ip from any to any\n", true), true, "aa aa"},
-	{"ipfw, allowing SSH", IPFW("00100 allow ip from any to any via lo0\n00200 check-state :default\n00300 allow tcp from me to any setup keep-state :default\n00400 allow tcp from any to me 22,80,8000-8100 in setup keep-state :default\n65535 deny ip from any to any\n", true), true, "bb bb"},
-	{"ipfw, IPv6 not filtered", IPFW("00100 allow ip from any to any out\n65535 deny ip from any to any\n", false), true, "bb aa"},
-	{"ipfw, counting", IPFW("00100 count ip from any to any\n65535 allow ip from any to any\n", true), false, "aa aa"},
-	{"ipfw, one of two", IPFW("00100 allow { tcp or udp } from any to { 192.0.2.1 or 192.0.2.9 } // a comment\n65535 deny ip from any to any\n", true), true, "aa bb"},
-	{"ipfw, not a network", IPFW("00100 deny ip from not 10.0.0.0/8 to any in recv em0\n65535 allow ip from any to any\n", true), true, "bb bb"},
-	{"ipfw, not a port", IPFW("00100 deny udp from any to me not 53\n65535 allow ip from any to any\n", true), true, "ab ab"},
-	{"ipfw, call and return", IPFW("00100 call 500 tcp from any to any\n00200 deny ip from any to any\n00500 count ip from any to any\n00600 return ip from any to any\n65535 allow ip from any to any\n", true), true, "bb bb"},
-	{"ipfw, calling round", IPFW("00100 call 100 ip from any to any\n65535 allow ip from any to any\n", true), false, "uu uu"},
-	{"ipfw, by chance", IPFW("00100 prob 0.500000 deny ip from any to any\n65535 allow ip from any to any\n", true), true, "uu uu"},
-	{"ipfw, handed to nat", IPFW("00100 nat 1 ip from any to any in\n65535 allow ip from any to any\n", true), true, "uu uu"},
-	{"ipfw, a listing cut short", IPFW("00100 allow tcp from any to any 22\n", true), false, "uu uu"},
+	{"pf, an anchor marked quick", PF("anchor \"x\" quick on em0 all {\n  pass in all\n}\nblock drop in on em0 all\n", anyPF()), true, "aa aa"},
+	{"pf, an anchor marked quick that nothing applies in", PF("anchor \"x\" quick all {\n  pass in inet proto udp all\n}\nblock drop in all\n", anyPF()), true, "aa aa"},
+	{"pf, the same on 14", PF("anchor \"x\" quick all {\n  pass in inet proto udp all\n}\nblock drop in all\n", PFHost{}), true, "ba bb"},
+	{"pf, an anchor in one marked quick", PF("anchor \"x\" quick all {\n  anchor \"y\" all {\n    pass in all\n  }\n  block drop in all\n}\n", anyPF()), true, "aa aa"},
+	{"pf, no anchor under a name marked quick", PF("anchor \"x/*\" quick all\nblock drop in all\n", anyPF()), true, "bb bb"},
+	{"pf, a table of an anchor", PF("anchor \"f2b/*\" all {\n  anchor \"sshd\" all {\n    block drop in quick proto tcp from <banned> to any port = 22\n    block drop in quick proto udp from <banned> to any\n  }\n}\n", anyPF()), true, "ab aa"},
+	{"pf, an anchor for a tag", PF("anchor \"x\" all tagged foo {\n  block drop in all\n}\npass out all\n", anyPF()), true, "aa aa"},
+	{"pf, an anchor that tags", PF("anchor \"x\" all tag foo\nblock drop in all tagged foo\n", anyPF()), true, "bb bb"},
+	{"pf, match quick on 15", PF("pass in all\nmatch in quick all\nblock drop in all\n", anyPF()), true, "aa aa"},
+	{"pf, match quick on 14", PF("pass in all\nmatch in quick all\nblock drop in all\n", PFHost{}), true, "bb bb"},
+	{"pf, a table of every address", PF("block drop in from ! <world> to any\n", anyPF()), true, "aa bb"},
+	{"pf, blocking a table of every address", PF("block drop in from <world> to any\n", anyPF()), true, "bb aa"},
+	{"pf, a table not known", PF("block drop in from <other> to any\n", anyPF()), true, "uu uu"},
+	{"pf, putting nothing together", PF("no scrub in on lo0 all\npass all\n", anyPF()), false, "aa aa"},
+	{"pf, dropping by default", PF("", PFHost{Drops: true}), true, "bb bb"},
+	{"pf, a group", PF("block drop in on wan all\n", anyPF()), true, "bb bb"},
+	{"pf, a driver, which is no group", PF("block drop in on em all\n", anyPF()), false, "aa aa"},
+	{"pf, to itself", PF("block drop in from any to (self)\n", anyPF()), true, "bb bb"},
+	{"pf, for another address", PF("block drop in inet from any to 192.0.2.9\n", anyPF()), false, "aa aa"},
+	{"ipfilter, a rule skipped", IPFilter("skip 1 in proto udp from any to any\nblock in all\n", true), true, "ba ba"},
+	{"ipfilter, two interfaces", IPFilter("block in on em0,em1 all\n", true), true, "bb bb"},
+
+	{"ipfw, allowing all", IPFW("00100 allow ip from any to any\n65535 deny ip from any to any\n", anyIPFW()), false, "aa aa"},
+	{"ipfw, allowing all past a skip", IPFW("00100 skipto 300 udp from any to any\n00200 allow ip from any to any\n00300 deny ip from any to any\n65535 deny ip from any to any\n", anyIPFW()), true, "ab ab"},
+	{"ipfw, the rule skipped to", IPFW("00100 skipto 300 ip from any to any\n00200 allow ip from any to any\n00300 deny tcp from any to any\n00400 allow ip from any to any\n65535 deny ip from any to any\n", anyIPFW()), true, "ba ba"},
+	{"ipfw, of type open", IPFW("00100 allow ip from any to any via lo0\n00200 deny ip from any to 127.0.0.0/8\n00300 deny ip from 127.0.0.0/8 to any\n65000 allow ip from any to any\n65535 deny ip from any to any\n", anyIPFW()), true, "aa aa"},
+	{"ipfw, allowing SSH", IPFW("00100 allow ip from any to any via lo0\n00200 check-state :default\n00300 allow tcp from me to any setup keep-state :default\n00400 allow tcp from any to me 22,80,8000-8100 in setup keep-state :default\n65535 deny ip from any to any\n", anyIPFW()), true, "bb bb"},
+	{"ipfw, IPv6 not filtered", IPFW("00100 allow ip from any to any out\n65535 deny ip from any to any\n", IPFWHost{IPv4: true}), true, "bb aa"},
+	{"ipfw, counting", IPFW("00100 count ip from any to any\n65535 allow ip from any to any\n", anyIPFW()), false, "aa aa"},
+	{"ipfw, one of two", IPFW("00100 allow { tcp or udp } from any to { 192.0.2.1 or 192.0.2.9 } // a comment\n65535 deny ip from any to any\n", anyIPFW()), true, "aa bb"},
+	{"ipfw, not a network", IPFW("00100 deny ip from not 10.0.0.0/8 to any in recv em0\n65535 allow ip from any to any\n", anyIPFW()), true, "bb bb"},
+	{"ipfw, not a port", IPFW("00100 deny udp from any to me not 53\n65535 allow ip from any to any\n", anyIPFW()), true, "ab ab"},
+	{"ipfw, call and return", IPFW("00100 call 500 tcp from any to any\n00200 deny ip from any to any\n00500 count ip from any to any\n00600 return ip from any to any\n65535 allow ip from any to any\n", anyIPFW()), true, "bb bb"},
+	{"ipfw, calling round", IPFW("00100 call 100 ip from any to any\n65535 allow ip from any to any\n", anyIPFW()), false, "uu uu"},
+	{"ipfw, by chance", IPFW("00100 prob 0.500000 deny ip from any to any\n65535 allow ip from any to any\n", anyIPFW()), true, "uu uu"},
+	{"ipfw, put together first", IPFW("00100 reass ip from any to any in\n65535 deny ip from any to any\n", anyIPFW()), true, "bb bb"},
+	{"ipfw, never back", IPFW("00100 count ip from any to any\n00300 skipto 100 ip from any to any\n00400 allow ip from any to any\n65535 deny ip from any to any\n", anyIPFW()), false, "aa aa"},
+	{"ipfw, a table of every address", IPFW("00100 deny ip from not table(2) to any\n65535 allow ip from any to any\n", anyIPFW()), true, "aa bb"},
+	{"ipfw, IPv6 alone", IPFW("65535 deny ip from any to any\n", IPFWHost{IPv6: true}), true, "aa bb"},
+	{"ipfw, handed to nat", IPFW("00100 nat 1 ip from any to any in\n65535 allow ip from any to any\n", anyIPFW()), true, "uu uu"},
+	{"ipfw, accepting by default", IPFW("00100 deny tcp from any to any 22\n", IPFWHost{IPv4: true, IPv6: true, Accepts: true}), true, "aa aa"},
 }
 
 func TestListings(t *testing.T) {
@@ -88,8 +131,9 @@ func TestListings(t *testing.T) {
 			}
 			fates.WriteString(a.Fate.String()[:1])
 		}
-		if fates.String() != l.fates || l.rules.Blocks() != l.blocks {
-			t.Errorf("%s: %q, blocks %t, want %q and %t", l.name, fates.String(), l.rules.Blocks(), l.fates, l.blocks)
+		blocks := arrival.Any(host, l.rules.Blocks)
+		if fates.String() != l.fates || blocks != l.blocks {
+			t.Errorf("%s: %q, blocks %t, want %q and %t", l.name, fates.String(), blocks, l.fates, l.blocks)
 		}
 	}
 }
@@ -97,7 +141,7 @@ func TestListings(t *testing.T) {
 // One filter that blocks is enough, and one that is unclear leaves what the
 // others let in unclear.
 func TestThrough(t *testing.T) {
-	open, closed, unclear := PF("pass all\n", nil), PF("block drop all\n", nil), PF("block drop all probability 20%\n", nil)
+	open, closed, unclear := PF("pass all\n", anyPF()), PF("block drop all\n", anyPF()), PF("block drop all probability 20%\n", anyPF())
 	for want, filters := range map[arrival.Fate][]Rules{
 		arrival.Accepted: {open, open},
 		arrival.Blocked:  {unclear, open, closed},
@@ -128,8 +172,8 @@ func TestDamagedListings(t *testing.T) {
 				data[at] = junk[random.IntN(len(junk))]
 			}
 		}
-		for _, rules := range []Rules{PF(string(data), nil), IPFilter(string(data), true), IPFW(string(data), true)} {
-			rules.Blocks()
+		for _, rules := range []Rules{PF(string(data), anyPF()), IPFilter(string(data), true), IPFW(string(data), anyIPFW())} {
+			arrival.Any(host, rules.Blocks)
 			arrival.Fates(host, rules.Follow)
 		}
 	}

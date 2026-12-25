@@ -3,27 +3,54 @@
 package bsdfilter
 
 import (
+	"net/netip"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/arrival"
 )
 
 type (
+	// PFHost is what the host adds to the rules pf prints: the interfaces pf
+	// passes over, whether a packet no rule applies to is dropped, whether its
+	// pf is that of FreeBSD 15 or later, which ends the search in more places,
+	// the groups each interface is in, and the addresses its tables hold.
+	PFHost struct {
+		Skipped    []string
+		Drops      bool
+		Since15    bool
+		Groups     map[string][]string
+		HeldTables Tables
+	}
+
+	// Tables says whether a table of a filter holds an address, and whether
+	// that is known. One a rule of an anchor of pf names is given after the
+	// anchor, as f2b/sshd/banned.
+	Tables func(table string, address netip.Addr) (held, known bool)
+
 	// lastMatch are the rules of pf or ipfilter: the last one that applies
 	// decides, unless one marked quick ends the search first.
 	lastMatch struct {
-		rules []lastMatchRule
+		rules []*lastMatchRule
 
 		// skipped are the interfaces pf passes over.
 		skipped []string
 
 		// otherwise is the fate of a packet no rule applies to.
 		otherwise arrival.Fate
+
+		// since15 is whether the rules are followed as pf does since FreeBSD
+		// 15.
+		since15 bool
 	}
 
-	// lastMatchRule is one rule. fate is what it does, for one that decides,
-	// and tag the name it puts on the packet for later rules to ask of.
+	// lastMatchRule is one rule, or an anchor, which holds rules. fate is what
+	// it does, for one that decides, and tag the name it puts on the packet
+	// for later rules to ask of. skips is how many rules after it a packet it
+	// applies to passes over. wildcard is an anchor that stands for those under
+	// a name, and path where it is among them.
 	lastMatchRule struct {
 		conditions []condition
 		decides    bool
@@ -32,47 +59,61 @@ type (
 		tag        string
 		tagged     string
 		untagged   bool
-		incoming   bool
+		skips      int
+		anchor     bool
+		wildcard   bool
+		path       string
+		rules      []*lastMatchRule
+	}
+
+	// reader reads the words of one filter's rules on one host.
+	reader struct {
+		groups map[string][]string
+		tables Tables
+
+		// anchor is the path of the one whose rules are being read.
+		anchor string
 	}
 )
 
 // PF reads the rules pfctl -a '*' -sr prints, which are pf's own and those of
-// each anchor inside the line that calls it. skipped are the interfaces pfctl
-// -vvsI marks as passed over.
-func PF(listing string, skipped []string) Rules {
-	rules := &lastMatch{skipped: skipped, otherwise: arrival.Accepted}
-	var anchors []lastMatchRule
+// each anchor inside the line that calls it.
+func PF(listing string, host PFHost) Rules {
+	rules := &lastMatch{skipped: host.Skipped, otherwise: arrival.Accepted, since15: host.Since15}
+	if host.Drops {
+		rules.otherwise = arrival.Blocked
+	}
+	of := reader{groups: host.Groups, tables: host.HeldTables}
+	into := []*lastMatchRule{{}}
 	for line := range strings.Lines(listing) {
 		line = strings.TrimSpace(line)
 		if line == "}" {
-			if len(anchors) > 0 {
-				anchors = anchors[:len(anchors)-1]
-			}
+			into = into[:max(len(into)-1, 1)]
 			continue
 		}
 		body, opens := strings.CutSuffix(line, "{")
 		w := split(body)
 		kind := w.next()
-		if kind == "" || kind == "scrub" {
+		if kind == "" || kind == "scrub" || kind == "no" && w.peek() == "scrub" {
 			continue
 		}
-		if kind == "anchor" && len(w) > 0 && strings.HasPrefix(w[0], `"`) {
-			w.next()
+		name := ""
+		if kind == "anchor" && strings.HasPrefix(w.peek(), `"`) {
+			name = strings.Trim(w.next(), `"`)
 		}
-		rule := readLastMatch(kind, w)
-		if len(anchors) > 0 {
-			around := anchors[len(anchors)-1]
-			rule.conditions = append(slices.Clone(around.conditions), rule.conditions...)
-			rule.incoming = rule.incoming && around.incoming
+		in := into[len(into)-1]
+		of.anchor = in.path
+		rule := of.lastMatch(kind, w)
+		rule.wildcard, rule.path = strings.HasSuffix(name, "*"), strings.TrimSuffix(path.Join(in.path, name), "*")
+		if kind == "match" && !host.Since15 {
+			rule.quick = false
 		}
-		if kind != "anchor" {
-			rules.rules = append(rules.rules, rule)
-			continue
-		}
+		in.rules = append(in.rules, rule)
 		if opens {
-			anchors = append(anchors, rule)
+			into = append(into, rule)
 		}
 	}
+	rules.rules = into[0].rules
 	return rules
 }
 
@@ -92,16 +133,31 @@ func IPFilter(listing string, passes bool) Rules {
 		if kind == "" || strings.HasPrefix(kind, "#") {
 			continue
 		}
-		rules.rules = append(rules.rules, readLastMatch(kind, w))
+		skips := 0
+		if kind == "skip" {
+			skips, _ = strconv.Atoi(w.next()) //nolint:errcheck // one that is no number skips none, and leaves the rule to be read
+		}
+		rule := reader{}.lastMatch(kind, w)
+		if skips > 0 {
+			rule.decides, rule.skips = false, skips
+		}
+		rules.rules = append(rules.rules, rule)
 	}
 	return rules
 }
 
-// Blocks reports whether a rule can block a packet on its way in, or all are
-// blocked that none lets by.
-func (l *lastMatch) Blocks() bool {
-	return l.otherwise == arrival.Blocked || slices.ContainsFunc(l.rules, func(r lastMatchRule) bool {
-		return r.decides && r.incoming && r.fate != arrival.Accepted
+// Blocks reports whether a rule that applies to the packet can block it, or it
+// is blocked where none lets it by.
+func (l *lastMatch) Blocks(p arrival.Packet) bool {
+	return !slices.Contains(l.skipped, p.Device.Name) && (l.otherwise == arrival.Blocked || canBlock(l.rules, p))
+}
+
+func canBlock(rules []*lastMatchRule, p arrival.Packet) bool {
+	return slices.ContainsFunc(rules, func(r *lastMatchRule) bool {
+		if holds, _ := all(r.conditions, p); holds == never {
+			return false
+		}
+		return r.decides && r.fate != arrival.Accepted || canBlock(r.rules, p)
 	})
 }
 
@@ -109,81 +165,117 @@ func (l *lastMatch) Follow(p arrival.Packet) (arrival.Fate, bool) {
 	if slices.Contains(l.skipped, p.Device.Name) {
 		return arrival.Accepted, false
 	}
-	w := lastMatchWalk{rules: l.rules, packet: p}
-	fate := w.from(0, l.otherwise, "")
+	w := lastMatchWalk{packet: p, since15: l.since15}
+	fate := w.run(l.rules, passed{fate: l.otherwise}, func(so passed) arrival.Fate { return so.fate })
 	return fate, w.named
 }
 
-// lastMatchWalk is one packet's way through the rules.
-type lastMatchWalk struct {
-	rules  []lastMatchRule
-	packet arrival.Packet
-	steps  int
-	named  bool
-}
+type (
+	// lastMatchWalk is one packet's way through the rules.
+	lastMatchWalk struct {
+		packet  arrival.Packet
+		since15 bool
+		steps   int
+		named   bool
+	}
 
-// from is the packet's fate from the rule at. fate and tag are what the rules
-// before it left.
-func (w *lastMatchWalk) from(at int, fate arrival.Fate, tag string) arrival.Fate {
-	for ; at < len(w.rules); at++ {
+	// passed is what the rules a packet has passed left it: a fate, a tag,
+	// whether one of those of the anchor it is in applied to it, and whether
+	// it has met an anchor marked quick.
+	passed struct {
+		fate  arrival.Fate
+		tag   string
+		met   bool
+		quick bool
+	}
+)
+
+// run is the packet's fate through the rules, and then through what comes
+// after them.
+func (w *lastMatchWalk) run(rules []*lastMatchRule, so passed, after func(passed) arrival.Fate) arrival.Fate {
+	for at, r := range rules {
 		if w.steps++; w.steps > maxSteps {
 			return arrival.Unclear
 		}
-		r := w.rules[at]
-		holds, names := r.holds(w.packet, tag)
+		holds, names := r.holds(w.packet, so.tag)
 		if holds == never {
 			continue
 		}
 		w.named = w.named || names
 
-		then, thenTag := r.leaves(fate, tag)
-		ends := r.quick && r.decides
-		if holds == always {
-			if ends {
-				return then
-			}
-			fate, tag = then, thenTag
+		next := func(so passed) arrival.Fate { return w.run(rules[at+1:], so, after) }
+		then := r.leaves(so)
+		var taken arrival.Fate
+		switch {
+		case r.anchor:
+			taken = w.enter(r, then, next)
+		case r.quick:
+			taken = then.fate
+		case r.skips > 0:
+			taken = w.run(rules[min(at+1+r.skips, len(rules)):], then, after)
+		case holds == always:
+			so = then
 			continue
+		default:
+			taken = next(then)
 		}
-		if !ends {
-			then = w.from(at+1, then, thenTag)
-		}
-		if then != w.from(at+1, fate, tag) {
+		if holds == perhaps && taken != next(so) {
 			return arrival.Unclear
 		}
-		return then
+		return taken
 	}
-	return fate
+	return after(so)
+}
+
+// enter follows the packet through an anchor's rules. One marked quick ends
+// the search where a rule in it applied. Since FreeBSD 15 it does so whether
+// one did or not, whatever pf.conf(5) says, as does every anchor the packet
+// leaves after it entered one marked quick. One that stands for the anchors
+// under a name, of which there are none, is not left.
+func (w *lastMatchWalk) enter(anchor *lastMatchRule, so passed, next func(passed) arrival.Fate) arrival.Fate {
+	so.quick = so.quick || w.since15 && anchor.quick
+	if anchor.wildcard && len(anchor.rules) == 0 {
+		return next(so)
+	}
+	outside := so.met
+	so.met = false
+	return w.run(anchor.rules, so, func(so passed) arrival.Fate {
+		if so.quick || anchor.quick && so.met {
+			return so.fate
+		}
+		so.met = so.met || outside
+		return next(so)
+	})
 }
 
 // holds is whether the rule applies to a packet that carries a tag.
-func (r lastMatchRule) holds(p arrival.Packet, tag string) (applies, bool) {
+func (r *lastMatchRule) holds(p arrival.Packet, tag string) (applies, bool) {
 	if r.tagged != "" && (r.tagged == tag) == r.untagged {
 		return never, false
 	}
 	return all(r.conditions, p)
 }
 
-// leaves is the fate and the tag of a packet after the rule applied.
-func (r lastMatchRule) leaves(fate arrival.Fate, tag string) (arrival.Fate, string) {
+// leaves is what the rule leaves a packet it applies to.
+func (r *lastMatchRule) leaves(so passed) passed {
 	if r.decides {
-		fate = r.fate
+		so.fate, so.met = r.fate, true
 	}
 	if r.tag != "" {
-		tag = r.tag
+		so.tag = r.tag
 	}
-	return fate, tag
+	return so
 }
 
-// readLastMatch reads one rule after its first word, which is what it does.
-func readLastMatch(kind string, w words) lastMatchRule {
-	r := lastMatchRule{incoming: true}
+// lastMatch reads one rule after its first word, which is what it does.
+func (of reader) lastMatch(kind string, w words) *lastMatchRule {
+	r := &lastMatchRule{anchor: kind == "anchor"}
 	switch kind {
 	case "pass":
 		r.decides, r.fate = true, arrival.Accepted
 	case "block":
 		r.decides, r.fate = true, arrival.Blocked
-	case "match", "anchor", "log", "count":
+	case "match", "anchor", "log", "count", "skip":
 	default:
 		// What it does is not known, so where it applies the fate is not.
 		r.decides, r.fate = true, arrival.Unclear
@@ -192,7 +284,7 @@ func readLastMatch(kind string, w words) lastMatchRule {
 	for len(w) > 0 {
 		inverted := w.take("!")
 		r.untagged = r.untagged || inverted && w.peek() == "tagged"
-		if c := r.read(&w, w.next()); c != nil {
+		if c := of.condition(r, &w, w.next()); c != nil {
 			r.conditions = append(r.conditions, turned(c, inverted))
 		}
 	}
@@ -204,12 +296,12 @@ func readLastMatch(kind string, w words) lastMatchRule {
 var asides = map[string]int{
 	"all": 0, "drop": 0, "return": 0, "return-rst": 0, "return-icmp": 0, "return-icmp6": 0, "return-icmp-as-dest": 0, "log": 0,
 	"keep": 1, "no": 1, "modulate": 1, "label": 1, "ridentifier": 1, "rtable": 1, "queue": 1, "set": 1, "scrub": 0, "synproxy": 1,
-	"allow-opts": 0, "reply-to": 1, "once": 0, "max-pkt-size": 1, "body": 0, "first": 0, "or-block": 0,
+	"allow-opts": 0, "dnpipe": 1, "dnqueue": 1, "reply-to": 1, "once": 0, "max-pkt-size": 1, "body": 0, "first": 0, "or-block": 0,
 }
 
-// read reads one condition from its first word, or notes what else the word
-// says of the rule and gives none.
-func (r *lastMatchRule) read(w *words, word string) condition {
+// condition reads one condition of the rule from its first word, or notes what
+// else the word says of the rule and gives none.
+func (of reader) condition(r *lastMatchRule, w *words, word string) condition {
 	if follows, aside := asides[wordOnly(word)]; aside {
 		for range follows {
 			w.next()
@@ -223,24 +315,23 @@ func (r *lastMatchRule) read(w *words, word string) condition {
 	case "in":
 		return nil
 	case "out":
-		r.incoming = false
 		return constant(never)
 	case "quick":
 		r.quick = true
 		return nil
 	case "on":
 		inverted := w.take("!")
-		return turned(onDevice(w.next()), inverted)
+		return turned(of.onDevice(w.next()), inverted)
 	case "inet":
 		return family(arrival.IPv4)
 	case "inet6":
 		return family(arrival.IPv6)
 	case "proto":
-		return r.protocols(w)
+		return protocols(w)
 	case "from":
-		return endpoint(w, true)
+		return of.endpoint(w, true)
 	case "to":
-		return endpoint(w, false)
+		return of.endpoint(w, false)
 	case "flags":
 		return flags(w.next())
 	case "tag":
@@ -270,7 +361,7 @@ func wordOnly(word string) string {
 
 // protocols reads the protocol of a rule, of which ipfilter states two as
 // tcp/udp.
-func (r *lastMatchRule) protocols(w *words) condition {
+func protocols(w *words) condition {
 	var any []condition
 	for _, name := range strings.Split(w.next(), "/") {
 		any = append(any, protocol(name))
@@ -299,9 +390,9 @@ func flags(text string) condition {
 }
 
 // endpoint reads one end of a rule: its address, and the port after it.
-func endpoint(w *words, source bool) condition {
+func (of reader) endpoint(w *words, source bool) condition {
 	inverted := w.take("!")
-	conditions := []condition{turned(address(w.next(), source), inverted)}
+	conditions := []condition{turned(of.address(w.next(), source), inverted)}
 	if w.peek() == "-" {
 		// A range of addresses, of which only the first was read.
 		w.next()
@@ -318,9 +409,8 @@ func endpoint(w *words, source bool) condition {
 	return func(p arrival.Packet) (applies, bool) { return all(conditions, p) }
 }
 
-// address reads an address of a rule. A packet from an address in no list is
-// in no table.
-func address(text string, source bool) condition {
+// address reads an address of a rule.
+func (of reader) address(text string, source bool) condition {
 	inner := strings.Trim(text, "()")
 	name, what, _ := strings.Cut(inner, ":")
 	switch {
@@ -329,16 +419,15 @@ func address(text string, source bool) condition {
 	case text == "no-route", text == "urpf-failed":
 		return constant(never)
 	case strings.HasPrefix(text, "<"):
-		if source {
-			return constant(never)
-		}
-		return constant(perhaps)
+		return inTable(of.tables, path.Join(of.anchor, strings.Trim(text, "<>")), source)
 	case strings.HasPrefix(text, "!"):
-		return turned(address(text[1:], source), true)
+		return turned(of.address(text[1:], source), true)
 	case inner != text && source:
 		// An interface's own addresses or network, where the packet is not
 		// from.
 		return constant(never)
+	case inner == "self":
+		return constant(always)
 	case inner != text && (what == "" || what == "0" || what == "network"):
 		return ownsAddress(name)
 	}
@@ -346,6 +435,16 @@ func address(text string, source bool) condition {
 		return c
 	}
 	return constant(perhaps)
+}
+
+// onDevice is a condition on the interface the packet arrives on, by its name
+// or by a group it is in. ipfilter names two, of which the first is the one a
+// packet arrives on.
+func (of reader) onDevice(name string) condition {
+	name, _, _ = strings.Cut(name, ",")
+	return func(p arrival.Packet) (applies, bool) {
+		return holdsIf(name == "any" || name == p.Device.Name || slices.Contains(of.groups[p.Device.Name], name)), false
+	}
 }
 
 // portCondition reads a condition on a port: a comparison, or a range in one

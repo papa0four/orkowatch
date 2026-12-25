@@ -1,4 +1,5 @@
 # Holds rules that stop nothing.
+# protects nothing
 nft -f - <<'E'
 table inet host {
 	chain in {

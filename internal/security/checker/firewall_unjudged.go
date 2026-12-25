@@ -8,9 +8,8 @@ import (
 	"context"
 
 	"github.com/papa0four/orkowatch/internal/arrival"
-	"github.com/papa0four/orkowatch/internal/bsdfilter"
 )
 
-// arrivalsThrough gives none: no manager of these platforms lists rules that
-// are judged. Linux's kernel states its own.
-func arrivalsThrough(context.Context, []bsdfilter.Rules) ([]arrival.Arrival, error) { return nil, nil }
+// hostDevices gives none: no manager of these platforms lists rules that are
+// judged. Linux's kernel states its own, and the interfaces with them.
+func hostDevices(context.Context) ([]*arrival.Device, error) { return nil, nil }

@@ -3,14 +3,17 @@
 // Package arrival holds what judging any host's packet filter needs: the
 // packets that can reach the host from other networks, the interfaces they
 // arrive on, and the fates one can meet. A reader of one platform's rules says
-// what those do with a packet, and this package asks it of each kind and finds
-// the answer for one that no rule names.
+// what those do with a packet, and this package asks it of each kind, at every
+// port.
 package arrival
 
 import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
 )
 
 type (
@@ -24,19 +27,24 @@ type (
 	// Protocol is what a packet carries.
 	Protocol uint8
 
-	// Device is an interface packets from other networks arrive on. Routed is
-	// whether the host's way to other networks is through it. Address is the
-	// one of each family it is reached at, and Addresses are all it has.
+	// Device is an interface packets from other hosts arrive on. Routed is
+	// whether the host's way to other networks is through it, and Outside
+	// whether it is one the host is judged by: each routed one, or every one
+	// on a host with no such way. Address is the one of each family it is
+	// reached at, and Addresses are all it has.
 	Device struct {
 		Name      string
 		Index     int
 		Routed    bool
+		Outside   bool
 		Address   map[Family]netip.Addr
 		Addresses []netip.Addr
 	}
 
 	// Packet is a sample: the first of a new connection to the host, from an
-	// address on another network.
+	// address on another network. Any is set for one that stands for those
+	// from every address to every port, of which a condition on either may
+	// hold.
 	Packet struct {
 		Family   Family
 		Protocol Protocol
@@ -44,23 +52,40 @@ type (
 		Source   netip.Addr
 		Target   netip.Addr
 		Port     uint16
+		Any      bool
+
+		// changes is the lowest port above the packet's at which a condition
+		// asked of it would have answered otherwise.
+		changes *int
 	}
 
-	// Arrival is one kind of packet that can reach the host, and its fate when
-	// no rule names its address or its port.
+	// Range is the ports from one to another, both within it, that share a
+	// fate.
+	Range struct {
+		From, To uint16
+		Fate     Fate
+	}
+
+	// Arrival is one kind of packet that can reach the host: its fate at each
+	// port, from an address no rule names, and the one it meets at most of
+	// them. Outside is whether its interface is one the host is judged by.
 	Arrival struct {
 		Family    Family
 		Protocol  Protocol
 		Interface string
+		Outside   bool
 		Fate      Fate
+		Ports     []Range
 	}
 )
 
-// The fates of a packet.
+// The fates of a packet. One that is redirected is sent to another address or
+// port than it asked for, and does not reach the one it did.
 const (
 	Unclear Fate = iota
 	Blocked
 	Accepted
+	Redirected
 )
 
 // The families a sample is of.
@@ -75,20 +100,25 @@ const (
 	UDP
 )
 
-// SourcePort is the port a sample is sent from, of the range hosts pick one
-// from for a connection they open.
-const SourcePort = 61234
+const (
+	// SourcePort is the port a sample is sent from, of the range hosts pick
+	// one from for a connection they open.
+	SourcePort = 61234
 
-// The addresses and ports a sample is given, tried in turn until one is
-// found that no rule names. The addresses are of networks far apart, and the
-// ports of no service common enough to be let in by itself.
-var (
-	sources = map[Family][]string{
-		IPv4: {"203.0.113.77", "5.45.97.3", "37.120.9.41", "77.91.204.17", "104.28.7.133", "146.70.51.9", "185.33.86.78", "213.152.6.7"},
-		IPv6: {"2001:db8:77::d", "2a02:898:52::7:3", "2606:4700:9::11", "2400:cb00:71::9", "2c0f:fb50:4::5", "2800:3f0:66::21"},
-	}
-	ports = []uint16{40007, 617, 1613, 7919, 23209, 51511}
+	// lastPort is the highest port, and how many there are to send to.
+	lastPort = 1<<16 - 1
+
+	// maxRanges is how many ranges of ports one kind of packet is followed at
+	// before the rest are given up as unclear.
+	maxRanges = 1 << 13
 )
+
+// sources are the addresses a sample is given, tried in turn until one is
+// found that no rule names. They are of networks far apart.
+var sources = map[Family][]string{
+	IPv4: {"203.0.113.77", "5.45.97.3", "37.120.9.41", "77.91.204.17", "104.28.7.133", "146.70.51.9", "185.33.86.78", "213.152.6.7"},
+	IPv6: {"2001:db8:77::d", "2a02:898:52::7:3", "2606:4700:9::11", "2400:cb00:71::9", "2c0f:fb50:4::5", "2800:3f0:66::21"},
+}
 
 // String is the fate as a report states it.
 func (f Fate) String() string {
@@ -97,6 +127,8 @@ func (f Fate) String() string {
 		return "blocked"
 	case Accepted:
 		return "accepted"
+	case Redirected:
+		return "redirected"
 	}
 	return "unclear"
 }
@@ -120,16 +152,37 @@ func (a Arrival) String() string {
 	return fmt.Sprintf("%s over %s on %s", a.Protocol, a.Family, a.Interface)
 }
 
-// Devices lists the interfaces packets from other networks arrive on: those
-// routed names, which a default route leaves by, or, on a host with none,
-// every one that has an address, but never loopback. A host with neither is
-// given one, so its rules are judged as they will stand when it has a network.
+// String is the range as a report states it.
+func (r Range) String() string {
+	if r.From == r.To {
+		return strconv.Itoa(int(r.From))
+	}
+	return fmt.Sprintf("%d-%d", r.From, r.To)
+}
+
+// At is the ranges of ports that meet a fate, as a report lists them, empty
+// where none does.
+func (a Arrival) At(fate Fate) string {
+	var listed []string
+	for _, r := range a.Ports {
+		if r.Fate == fate {
+			listed = append(listed, r.String())
+		}
+	}
+	return strings.Join(listed, ", ")
+}
+
+// Devices lists the interfaces packets from other hosts arrive on, which are
+// those that are up and have an address, but never loopback. routed names
+// those a default route leaves by. A host with none is given one, so its rules
+// are judged as they will stand when it has a network.
 func Devices(routed map[string]bool) ([]*Device, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil, err
 	}
-	var through, up []*Device
+	var up []*Device
+	leaves := false
 	for _, i := range interfaces {
 		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
 			continue
@@ -146,18 +199,16 @@ func Devices(routed map[string]bool) ([]*Device, error) {
 			continue
 		}
 		up = append(up, d)
-		if d.Routed {
-			through = append(through, d)
-		}
+		leaves = leaves || d.Routed
 	}
-	switch {
-	case len(through) > 0:
-		return through, nil
-	case len(up) > 0:
-		return up, nil
+	if len(up) == 0 {
+		only := netip.MustParseAddr("192.0.2.1")
+		up = []*Device{{Name: "eth0", Address: map[Family]netip.Addr{IPv4: only}, Addresses: []netip.Addr{only}}}
 	}
-	only := netip.MustParseAddr("192.0.2.1")
-	return []*Device{{Name: "eth0", Address: map[Family]netip.Addr{IPv4: only}, Addresses: []netip.Addr{only}}}, nil
+	for _, d := range up {
+		d.Outside = d.Routed || !leaves
+	}
+	return up, nil
 }
 
 // add keeps an address, and as the one its family is reached at the first
@@ -178,12 +229,28 @@ func (d *Device) add(a net.Addr) {
 	}
 }
 
-// Fates is the fate of each kind of packet that can reach the host: TCP and
-// UDP, over each family each device has an address of. follow says what the
-// host's rules do with one packet, and whether a rule that names its address
-// or port had a part in it.
-func Fates(devices []*Device, follow func(Packet) (fate Fate, named bool)) []Arrival {
-	var arrivals []Arrival
+// PortWithin reports whether the packet's port is one of those from low to
+// high, and notes where that would change. A reader asks every condition on a
+// port through it, or says by PortChanges where one changes, so that following
+// the packet once settles its fate for every port up to there.
+func (p Packet) PortWithin(low, high uint16) bool {
+	p.PortChanges(int(low))
+	p.PortChanges(int(high) + 1)
+	return p.Port >= low && p.Port <= high
+}
+
+// PortChanges notes that a condition asked of the packet changes its answer at
+// a port, which counts where it is above the packet's own.
+func (p Packet) PortChanges(at int) {
+	if p.changes != nil && at > int(p.Port) {
+		*p.changes = min(*p.changes, at)
+	}
+}
+
+// kinds is every kind of packet that can reach the host: TCP and UDP, over
+// each family each device has an address of.
+func kinds(devices []*Device) []Packet {
+	var all []Packet
 	for _, d := range devices {
 		for _, family := range []Family{IPv4, IPv6} {
 			target, ok := d.Address[family]
@@ -191,32 +258,94 @@ func Fates(devices []*Device, follow func(Packet) (fate Fate, named bool)) []Arr
 				continue
 			}
 			for _, protocol := range []Protocol{TCP, UDP} {
-				kind := Packet{Family: family, Protocol: protocol, Device: d, Target: target}
-				arrivals = append(arrivals, Arrival{Family: family, Protocol: protocol, Interface: d.Name, Fate: unnamed(kind, follow)})
+				all = append(all, Packet{Family: family, Protocol: protocol, Device: d, Target: target})
 			}
 		}
+	}
+	return all
+}
+
+// Any reports whether something asked of rules holds for any new connection to
+// the host, as whether they can block it. Each packet asked about stands for
+// those from every address to every port. Rules that name only other addresses,
+// or packets that open no connection, protect nothing of the host.
+func Any(devices []*Device, asked func(Packet) bool) bool {
+	return slices.ContainsFunc(kinds(devices), func(p Packet) bool {
+		p.Any = true
+		return asked(p)
+	})
+}
+
+// Fates is the fate of each kind of packet that can reach the host. follow
+// says what the host's rules do with one packet, and whether a rule that names
+// its address had a part in it.
+func Fates(devices []*Device, follow func(Packet) (fate Fate, named bool)) []Arrival {
+	var arrivals []Arrival
+	for _, kind := range kinds(devices) {
+		ranges := unnamed(kind, follow)
+		arrivals = append(arrivals, Arrival{
+			Family: kind.Family, Protocol: kind.Protocol, Interface: kind.Device.Name, Outside: kind.Device.Outside,
+			Fate: most(ranges), Ports: ranges,
+		})
 	}
 	return arrivals
 }
 
-// unnamed is the fate of a packet no rule names. Samples are tried until one
-// meets no rule that names its address or port. Where each is named, as where
-// ranges cover every port, what they all meet is the answer.
-func unnamed(kind Packet, follow func(Packet) (Fate, bool)) Fate {
-	met := make(map[Fate]bool)
-	var last Fate
-	for _, source := range sources[kind.Family] {
-		for _, port := range ports {
-			kind.Source, kind.Port = netip.MustParseAddr(source), port
-			fate, named := follow(kind)
-			if !named {
-				return fate
-			}
-			met[fate], last = true, fate
+// unnamed is the fate at each port of a packet from an address no rule names.
+// Where each address tried is named, as where networks cover every one, what
+// they all meet is the answer.
+func unnamed(kind Packet, follow func(Packet) (Fate, bool)) []Range {
+	var met []Range
+	agree := true
+	for i, source := range sources[kind.Family] {
+		kind.Source = netip.MustParseAddr(source)
+		ranges, named := sweep(kind, follow)
+		if !named {
+			return ranges
 		}
+		agree = agree && (i == 0 || slices.Equal(met, ranges))
+		met = ranges
 	}
-	if len(met) == 1 {
-		return last
+	if agree {
+		return met
 	}
-	return Unclear
+	return []Range{{From: 1, To: lastPort, Fate: Unclear}}
+}
+
+// sweep follows a packet at the first port, and again at each port where a
+// condition asked on the way changes its answer, so no port is left out.
+func sweep(p Packet, follow func(Packet) (Fate, bool)) (ranges []Range, named bool) {
+	for port, tries := 1, 0; port <= lastPort; tries++ {
+		changes := lastPort + 1
+		fate := Unclear
+		if tries < maxRanges {
+			p.Port, p.changes = uint16(port), &changes // #nosec G115 -- at most lastPort
+			met, names := follow(p)
+			fate, named = met, named || names
+		}
+		last := uint16(changes - 1) // #nosec G115 -- at most lastPort
+		if n := len(ranges); n > 0 && ranges[n-1].Fate == fate {
+			ranges[n-1].To = last
+		} else {
+			ranges = append(ranges, Range{From: uint16(port), To: last, Fate: fate}) // #nosec G115 -- at most lastPort
+		}
+		port = changes
+	}
+	return ranges, named
+}
+
+// most is the fate met at more than half the ports. Where those let in are
+// fewer, and with those unclear or redirected would not be, it is unclear.
+func most(ranges []Range) Fate {
+	count := make(map[Fate]int)
+	for _, r := range ranges {
+		count[r.Fate] += int(r.To) - int(r.From) + 1
+	}
+	switch {
+	case count[Accepted] > lastPort/2:
+		return Accepted
+	case count[Accepted]+count[Unclear]+count[Redirected] > lastPort/2:
+		return Unclear
+	}
+	return Blocked
 }

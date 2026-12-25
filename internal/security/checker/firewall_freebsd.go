@@ -7,7 +7,6 @@ package checker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"strings"
@@ -26,17 +25,6 @@ const (
 	backendIPFilter firewallBackend = "ipfilter"
 )
 
-// ipfwEnable and ipfwDefaultToAccept are the sysctls that say whether ipfw
-// filters and what its default rule does; any account can read them, where
-// only root can list its rules. ipfwDefaultRule is the number ipfw(8)
-// reserves for the default rule, which every listing ends with.
-const (
-	ipfwEnable          = "net.inet.ip.fw.enable"
-	ipfwEnable6         = "net.inet6.ip6.fw.enable"
-	ipfwDefaultToAccept = "net.inet.ip.fw.default_to_accept"
-	ipfwDefaultRule     = "65535"
-)
-
 // firewallTools lists the managers the check recognizes on FreeBSD. Each is a
 // kernel module, so each says how to tell it is loaded.
 func firewallTools() []firewallTool {
@@ -50,18 +38,18 @@ func firewallTools() []firewallTool {
 			parseState: parsePfState,
 			rulesArgs:  []string{"pfctl", "-a", "*", "-sr"},
 			parseRules: parseListedRules,
-			judge:      judgePf,
+			judge:      bsdfilter.ReadPF,
 		},
 		{
 			name:       "ipfw",
 			program:    "ipfw",
 			backend:    backendIPFW,
 			loaded:     ipfwLoaded,
-			stateArgs:  []string{"sysctl", ipfwEnable, ipfwDefaultToAccept},
+			stateArgs:  []string{"sysctl", "-i", bsdfilter.IPFWEnable4, bsdfilter.IPFWEnable6, bsdfilter.IPFWDefaultToAccept},
 			parseState: parseIpfwState,
 			rulesArgs:  []string{"ipfw", "list"},
 			parseRules: parseIpfwRules,
-			judge:      judgeIpfw,
+			judge:      bsdfilter.ReadIPFW,
 		},
 		{
 			name:       "ipfilter",
@@ -72,7 +60,7 @@ func firewallTools() []firewallTool {
 			parseState: parseIpfState,
 			rulesArgs:  []string{"ipfstat", "-io"},
 			parseRules: parseListedRules,
-			judge:      judgeIPFilter,
+			judge:      bsdfilter.ReadIPFilter,
 		},
 	}
 }
@@ -83,58 +71,9 @@ func readKernelFilter() kernelFilter {
 	return kernelFilter{defaultKey: "firewall.accepts_by_default"}
 }
 
-// judgePf reads pf's rules, with the interfaces it is told to pass over.
-func judgePf(ctx context.Context, listing string) (bsdfilter.Rules, error) {
-	interfaces, err := hostcmd.RunProgram(ctx, "pfctl", "-vvsI")
-	if err != nil {
-		return nil, err
-	}
-	var skipped []string
-	for line := range strings.Lines(interfaces) {
-		if words := strings.Fields(line); len(words) > 1 && words[1] == "(skip)" {
-			skipped = append(skipped, words[0])
-		}
-	}
-	return bsdfilter.PF(listing, skipped), nil
-}
-
-// judgeIpfw reads ipfw's rules, which the listing given leaves the default one
-// out of. Its sysctl says what that one does, and another whether ipfw filters
-// IPv6 at all.
-func judgeIpfw(_ context.Context, listing string) (bsdfilter.Rules, error) {
-	accepts, err := unix.SysctlUint32(ipfwDefaultToAccept)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", ipfwDefaultToAccept, err)
-	}
-	ipv6, err := unix.SysctlUint32(ipfwEnable6)
-	if err != nil && !errors.Is(err, unix.ENOENT) {
-		return nil, fmt.Errorf("%s: %w", ipfwEnable6, err)
-	}
-	last := "deny"
-	if accepts != 0 {
-		last = "allow"
-	}
-	return bsdfilter.IPFW(listing+"\n"+ipfwDefaultRule+" "+last+" ip from any to any", ipv6 != 0), nil
-}
-
-// judgeIPFilter reads ipfilter's rules, with what ipf says it does with a
-// packet none applies to.
-func judgeIPFilter(ctx context.Context, listing string) (bsdfilter.Rules, error) {
-	about, err := hostcmd.RunProgram(ctx, "ipf", "-V")
-	if err != nil {
-		return nil, err
-	}
-	for line := range strings.Lines(about) {
-		if policy, ok := strings.CutPrefix(line, "Default: "); ok {
-			return bsdfilter.IPFilter(listing, strings.HasPrefix(policy, "pass all")), nil
-		}
-	}
-	return nil, errors.New("ipf does not state what it does by default")
-}
-
-// arrivalsThrough is the fate of each kind of packet that can reach the host,
-// through every filter that is on: one that blocks it is enough.
-func arrivalsThrough(ctx context.Context, filters []bsdfilter.Rules) ([]arrival.Arrival, error) {
+// hostDevices lists the interfaces packets arrive on, with those a default
+// route leaves by.
+func hostDevices(ctx context.Context) ([]*arrival.Device, error) {
 	routed := make(map[string]bool)
 	for _, family := range []string{"-4", "-6"} {
 		route, err := hostcmd.RunProgram(ctx, "route", "-n", "get", family, "default")
@@ -151,11 +90,7 @@ func arrivalsThrough(ctx context.Context, filters []bsdfilter.Rules) ([]arrival.
 			}
 		}
 	}
-	devices, err := arrival.Devices(routed)
-	if err != nil {
-		return nil, err
-	}
-	return arrival.Fates(devices, func(p arrival.Packet) (arrival.Fate, bool) { return bsdfilter.Through(filters, p) }), nil
+	return arrival.Devices(routed)
 }
 
 // deviceLoaded reports a filter loaded while its device node exists: the
@@ -172,7 +107,7 @@ func deviceLoaded(path string) func() bool {
 // ipfwLoaded reports ipfw loaded while its sysctl exists. ipfw has no device
 // node, and its sysctl names are unknown until the module loads.
 func ipfwLoaded() bool {
-	_, err := unix.SysctlUint32(ipfwEnable)
+	_, err := unix.SysctlUint32(bsdfilter.IPFWEnable4)
 	return !errors.Is(err, unix.ENOENT)
 }
 
@@ -201,9 +136,9 @@ func parseListedRules(output []byte) []string {
 	return filterLines(output, func(line string) bool { return line != "" })
 }
 
-// parseIpfwState reads the two sysctls. An enabled ipfw whose default rule
-// denies filters without other rules; one whose default rule accepts filters
-// only by the rules ahead of it.
+// parseIpfwState reads the sysctls. ipfw is on where it filters either version
+// of IP. An enabled one whose default rule denies filters without other rules;
+// one whose default rule accepts filters only by the rules ahead of it.
 func parseIpfwState(output []byte) firewallState {
 	values := make(map[string]string)
 	for _, line := range strings.Split(string(output), "\n") {
@@ -212,13 +147,13 @@ func parseIpfwState(output []byte) firewallState {
 		}
 	}
 	switch {
-	case values[ipfwEnable] == "0":
-		return firewallDisabled
-	case values[ipfwEnable] != "1":
+	case values[bsdfilter.IPFWEnable4] == "":
 		return firewallUnknown
-	case values[ipfwDefaultToAccept] == "0":
+	case values[bsdfilter.IPFWEnable4] == "0" && values[bsdfilter.IPFWEnable6] != "1":
+		return firewallDisabled
+	case values[bsdfilter.IPFWDefaultToAccept] == "0":
 		return firewallEnforcing
-	case values[ipfwDefaultToAccept] == "1":
+	case values[bsdfilter.IPFWDefaultToAccept] == "1":
 		return firewallEnabled
 	}
 	return firewallUnknown
@@ -229,7 +164,7 @@ func parseIpfwState(output []byte) firewallState {
 // lists under the same number is not a rule anyone wrote.
 func parseIpfwRules(output []byte) []string {
 	return filterLines(output, func(line string) bool {
-		return line != "" && !strings.HasPrefix(line, ipfwDefaultRule+" ")
+		return line != "" && !strings.HasPrefix(line, bsdfilter.IPFWDefaultRule+" ")
 	})
 }
 

@@ -1,4 +1,5 @@
 # Drops ICMP and lets in the rest.
+# protects nothing
 nft -f - <<'E'
 table inet host {
 	chain in {

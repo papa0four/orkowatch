@@ -20,11 +20,11 @@ import (
 )
 
 type (
-	// Rules are the rules of one filter. Blocks reports whether any of them
-	// can block a packet on its way in, and Follow is what they do with one,
-	// and whether a rule that names its address or port had a part in it.
+	// Rules are the rules of one filter. Blocks reports whether they can block
+	// any packet that p stands for, and Follow is what they do with one, and
+	// whether a rule that names its address had a part in it.
 	Rules interface {
-		Blocks() bool
+		Blocks(p arrival.Packet) bool
 		Follow(p arrival.Packet) (fate arrival.Fate, named bool)
 	}
 
@@ -32,7 +32,7 @@ type (
 	applies uint8
 
 	// condition is one condition of a rule: whether it holds, and whether it
-	// holds because it names the packet's address or port.
+	// holds because it names the packet's address.
 	condition func(p arrival.Packet) (holds applies, named bool)
 
 	// words are the words of a line, read from the front.
@@ -208,7 +208,7 @@ func family(f arrival.Family) condition {
 
 // network is a condition that an address is in a network, or is the one
 // written. source is whether it is the packet's source, which a rule that
-// states one names, but for one that holds every address.
+// states one names, but for one that holds every address of a family.
 func network(text string, source bool) (condition, bool) {
 	prefix, err := netip.ParsePrefix(text)
 	if err != nil {
@@ -220,25 +220,33 @@ func network(text string, source bool) (condition, bool) {
 	}
 	return func(p arrival.Packet) (applies, bool) {
 		address := p.Target
-		if source {
+		switch {
+		case source && prefix.Bits() == 0:
+			return holdsIf(prefix.Addr().Is4() == (p.Family == arrival.IPv4)), false
+		case source && p.Any:
+			return perhaps, false
+		case source:
 			address = p.Source
 		}
-		return holdsIf(prefix.Contains(address.WithZone(""))), source && prefix.Bits() > 0
+		return holdsIf(prefix.Contains(address.WithZone(""))), source
 	}, true
 }
 
-// onDevice is a condition on the interface the packet arrives on, by its name
-// or that of the kind it is of, which is its name without the number.
-func onDevice(name string) condition {
+// inTable is a condition that an address is in a table of the filter's.
+func inTable(tables Tables, name string, source bool) condition {
 	return func(p arrival.Packet) (applies, bool) {
-		switch on := p.Device.Name; {
-		case on == name, strings.TrimRight(on, "0123456789") == name:
-			return always, false
-		case strings.TrimRight(name, "0123456789") == name:
-			// A name with no number is a group's, whose members are not stated.
+		address := p.Target
+		if source {
+			address = p.Source
+		}
+		if tables == nil || source && p.Any {
 			return perhaps, false
 		}
-		return never, false
+		held, known := tables(name, address.WithZone(""))
+		if !known {
+			return perhaps, false
+		}
+		return holdsIf(held), source
 	}
 }
 
@@ -288,14 +296,15 @@ var services = sync.OnceValue(func() map[string]uint16 {
 	return named
 })
 
-// portWithin is a condition that a port is between two others, which names
-// the packet's target port unless every port is.
+// portWithin is a condition that a port is between two others.
 func portWithin(low, high uint16, source bool) condition {
 	return func(p arrival.Packet) (applies, bool) {
-		port := p.Port
-		if source {
-			port = arrival.SourcePort
+		switch {
+		case source:
+			return holdsIf(arrival.SourcePort >= low && arrival.SourcePort <= high), false
+		case p.Any && (low > 0 || high < 1<<16-1):
+			return perhaps, false
 		}
-		return holdsIf(port >= low && port <= high), !source && (low > 0 || high < 1<<16-1)
+		return holdsIf(p.PortWithin(low, high)), false
 	}
 }

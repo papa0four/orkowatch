@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -207,7 +208,7 @@ func legacyChains(family uint8, table string, info, entries []byte) ([]*chain, e
 		if about.four(xtInfoValid)&(1<<number) == 0 {
 			continue
 		}
-		c := &chain{table: table, name: on.name, family: family, hook: on.hook, priority: xtPriorities[table], legacy: true}
+		c := &chain{table: table, name: on.name, family: family, hook: on.hook, priority: xtPriorities[table], legacy: true, translates: table == "nat"}
 		starts[int(about.four(xtInfoEntry+4*number))] = c
 		policies[int(about.four(xtInfoUnderflow+4*number))] = true
 		if on.hook != noHook {
@@ -363,11 +364,14 @@ func (r *xtRule) meetsHead(m *machine) {
 		}
 		return same != (inverted&invert != 0)
 	}
-	m.require(addressed(p.Source.AsSlice(), 0, xtInvertSource) && addressed(p.Target.AsSlice(), size, xtInvertTarget))
-	if inverted&xtInvertSource == 0 {
-		for _, b := range f.bytes(2*size, size) {
-			m.named = m.named || b != 0
-		}
+	m.require(addressed(p.Target.AsSlice(), size, xtInvertTarget))
+	anySource := !slices.ContainsFunc(f.bytes(2*size, size), func(b byte) bool { return b != 0 })
+	switch {
+	case p.Any && !anySource:
+		m.doubt()
+	default:
+		m.require(addressed(p.Source.AsSlice(), 0, xtInvertSource))
+		m.named = m.named || !anySource && inverted&xtInvertSource == 0
 	}
 
 	// A packet on its way in has no interface to leave by.
@@ -386,8 +390,8 @@ func (r *xtRule) meetsHead(m *machine) {
 	if flags&layout.fragment != 0 {
 		m.require(inverted&xtInvertFragment != 0)
 	}
-	if m.applies != never && flags&layout.statesService != 0 {
-		m.applies = perhaps
+	if flags&layout.statesService != 0 {
+		m.doubt()
 	}
 }
 

@@ -97,7 +97,7 @@ func TestFiltersOfListedChains(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"table ip filter, chain INPUT: policy drop, rules: 0", "table ip6 six, chain input: policy drop, rules: 0"}
-	if got := (&Rules{bases: bases}).Filters(); !slices.Equal(got, want) {
+	if got := rulesOn(bases).Filters(); !slices.Equal(got, want) {
 		t.Errorf("filters %q, want %q", got, want)
 	}
 	if _, err := chainsOf(lists{chains: listed(t, nfChains)}, noElements); !errors.Is(err, errNFChanged) {
@@ -130,6 +130,14 @@ func capturedLists(t *testing.T, set string) [3][]byte {
 	return data
 }
 
+// rulesOn is chains on a host with one interface, of an address of each
+// family.
+func rulesOn(bases []*chain) *Rules {
+	d := &arrival.Device{Name: "eth0", Index: 2, Routed: true, Address: map[arrival.Family]netip.Addr{
+		arrival.IPv4: netip.MustParseAddr("192.0.2.1"), arrival.IPv6: netip.MustParseAddr("2001:db8::1")}}
+	return &Rules{bases: bases, devices: map[*arrival.Device]*device{d: {Device: d}}}
+}
+
 // fateOf judges the lists of a rule set, each an answer's bytes.
 func fateOf(data [3][]byte) (arrival.Fate, error) {
 	var parts [3][]nfObject
@@ -145,8 +153,7 @@ func fateOf(data [3][]byte) (arrival.Fate, error) {
 		return arrival.Unclear, err
 	}
 	inOrder(bases)
-	d := &arrival.Device{Name: "eth0", Index: 2, Routed: true, Address: map[arrival.Family]netip.Addr{arrival.IPv4: netip.MustParseAddr("192.0.2.1")}}
-	rules := &Rules{bases: bases, devices: map[*arrival.Device]*device{d: {Device: d}}}
+	rules := rulesOn(bases)
 	rules.Filters()
 	return rules.Arrivals()[0].Fate, nil
 }
@@ -207,9 +214,9 @@ func TestNFObjectsRefuses(t *testing.T) {
 	}
 }
 
-// A condition on ports names the packet where it lets it by for its port, and
-// not where every port is let by or the condition is turned about.
-func TestPortsNameAPacket(t *testing.T) {
+// A condition on ports answers for the packet's port, and says at which higher
+// one its answer changes. One asked of every port may be met unless each is.
+func TestPortsOfAPacket(t *testing.T) {
 	ports := func(low, high uint16, inverted byte) []byte {
 		info := make([]byte, 12)
 		binary.NativeEndian.PutUint16(info[2:], 1<<16-1)
@@ -219,23 +226,77 @@ func TestPortsNameAPacket(t *testing.T) {
 		return info
 	}
 	for name, tc := range map[string]struct {
-		info  []byte
+		info   []byte
+		lets   []arrival.Range
+		anyone condition
+	}{
+		"a port":                {ports(22, 22, 0), []arrival.Range{{From: 22, To: 22}}, perhaps},
+		"a range":               {ports(1024, 65535, 0), []arrival.Range{{From: 1024, To: 65535}}, perhaps},
+		"every port":            {ports(0, 65535, 0), []arrival.Range{{From: 1, To: 65535}}, always},
+		"all but a port":        {ports(22, 22, portsTargetInvert), []arrival.Range{{From: 1, To: 21}, {From: 23, To: 65535}}, perhaps},
+		"a structure too short": {ports(22, 22, 0)[:5], nil, perhaps},
+	} {
+		sample := arrival.Packet{Protocol: arrival.TCP, Target: netip.MustParseAddr("192.0.2.1"), Any: true}
+		m := machine{packet: newPacket(sample, &device{}), applies: always}
+		if m.match("tcp", 0, tc.info); m.applies != tc.anyone {
+			t.Errorf("%s: for every port, applies %d, want %d", name, m.applies, tc.anyone)
+		}
+
+		d := &arrival.Device{Name: "eth0", Address: map[arrival.Family]netip.Addr{arrival.IPv4: sample.Target}}
+		judged := arrival.Fates([]*arrival.Device{d}, func(p arrival.Packet) (arrival.Fate, bool) {
+			m := machine{packet: newPacket(p, &device{Device: d}), applies: always}
+			if m.match("tcp", 0, tc.info); m.applies == always {
+				return arrival.Accepted, false
+			}
+			return arrival.Blocked, false
+		})
+		var lets []arrival.Range
+		for _, r := range judged[0].Ports {
+			if r.Fate == arrival.Accepted {
+				lets = append(lets, arrival.Range{From: r.From, To: r.To})
+			}
+		}
+		if !slices.Equal(lets, tc.lets) {
+			t.Errorf("%s: lets in %v, want %v", name, lets, tc.lets)
+		}
+	}
+}
+
+// A rule that lets a packet by for its address names it, and one that does so
+// for not having another does not. The headers a sample has say what it is.
+func TestHeadersOfAPacket(t *testing.T) {
+	attribute := func(kind uint16, value []byte) []byte {
+		data := binary.NativeEndian.AppendUint16(nil, uint16(4+len(value))) // #nosec G115 -- a few bytes
+		data = append(binary.NativeEndian.AppendUint16(data, kind), value...)
+		return append(data, make([]byte, alignedInt(len(value))-len(value))...)
+	}
+	number := func(n uint32) []byte { return binary.BigEndian.AppendUint32(nil, n) }
+	compared := func(base, at uint32, operation uint32, with ...byte) nfRule {
+		return nfRule{expressions: []expression{
+			{"payload", nfObject{attributes: map[uint16][]byte{unix.NFTA_PAYLOAD_DREG: number(unix.NFT_REG_1), unix.NFTA_PAYLOAD_BASE: number(base),
+				unix.NFTA_PAYLOAD_OFFSET: number(at), unix.NFTA_PAYLOAD_LEN: number(uint32(len(with)))}}}, // #nosec G115 -- a few bytes
+			{"cmp", nfObject{attributes: map[uint16][]byte{unix.NFTA_CMP_SREG: number(unix.NFT_REG_1), unix.NFTA_CMP_OP: number(operation),
+				unix.NFTA_CMP_DATA: attribute(unix.NFTA_DATA_VALUE, with)}}},
+		}}
+	}
+	d := &device{Device: &arrival.Device{Name: "eth0"}}
+	const network, transport = unix.NFT_PAYLOAD_NETWORK_HEADER, unix.NFT_PAYLOAD_TRANSPORT_HEADER
+	for name, tc := range map[string]struct {
+		rule  nfRule
 		met   condition
 		named bool
 	}{
-		"its port":              {ports(40007, 40007, 0), always, true},
-		"a range of it":         {ports(1024, 65535, 0), always, true},
-		"every port":            {ports(0, 65535, 0), always, false},
-		"another port":          {ports(22, 22, 0), never, false},
-		"all but another":       {ports(22, 22, portsTargetInvert), always, false},
-		"all but its port":      {ports(40007, 40007, portsTargetInvert), never, false},
-		"a structure too short": {ports(22, 22, 0)[:5], perhaps, false},
+		"its address":            {compared(network, 12, unix.NFT_CMP_EQ, 203, 0, 113, 77), always, true},
+		"not another address":    {compared(network, 12, unix.NFT_CMP_NEQ, 198, 51, 100, 7), always, false},
+		"TCP in the IPv4 header": {compared(network, 9, unix.NFT_CMP_EQ, unix.IPPROTO_TCP), always, false},
+		"UDP in the IPv4 header": {compared(network, 9, unix.NFT_CMP_EQ, unix.IPPROTO_UDP), never, false},
+		"SYN alone":              {compared(transport, 13, unix.NFT_CMP_EQ, flagSYN), always, false},
+		"no flag":                {compared(transport, 13, unix.NFT_CMP_EQ, 0), never, false},
+		"not known":              {compared(network, 8, unix.NFT_CMP_EQ, 64), perhaps, false},
 	} {
 		sample := arrival.Packet{Protocol: arrival.TCP, Port: 40007, Source: netip.MustParseAddr("203.0.113.77"), Target: netip.MustParseAddr("192.0.2.1")}
-		m := machine{packet: newPacket(sample, &device{}), applies: always}
-		m.match("tcp", 0, tc.info)
-		if m.applies != tc.met || m.applies == always && m.named != tc.named {
-			t.Errorf("%s: applies %d and names it %t, want %d and %t", name, m.applies, m.named, tc.met, tc.named)
+		if met, _, _, named := tc.rule.apply(newPacket(sample, d), state{}); met != tc.met || met == always && named != tc.named {
+			t.Errorf("%s: applies %d and names it %t, want %d and %t", name, met, named, tc.met, tc.named)
 		}
 	}
 }

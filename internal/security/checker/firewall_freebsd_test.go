@@ -35,6 +35,8 @@ func TestFreeBSDFirewallStates(t *testing.T) {
 		{"ipfw default denies", parseIpfwState, "net.inet.ip.fw.enable: 1\nnet.inet.ip.fw.default_to_accept: 0\n", firewallEnforcing},
 		{"ipfw default accepts", parseIpfwState, "net.inet.ip.fw.enable: 1\nnet.inet.ip.fw.default_to_accept: 1\n", firewallEnabled},
 		{"ipfw disabled", parseIpfwState, "net.inet.ip.fw.enable: 0\nnet.inet.ip.fw.default_to_accept: 0\n", firewallDisabled},
+		{"ipfw IPv6 alone", parseIpfwState, "net.inet.ip.fw.enable: 0\nnet.inet6.ip6.fw.enable: 1\nnet.inet.ip.fw.default_to_accept: 0\n", firewallEnforcing},
+		{"ipfw neither", parseIpfwState, "net.inet.ip.fw.enable: 0\nnet.inet6.ip6.fw.enable: 0\nnet.inet.ip.fw.default_to_accept: 0\n", firewallDisabled},
 		{"ipfw enable only", parseIpfwState, "net.inet.ip.fw.enable: 1\n", firewallUnknown},
 		{"ipf running", parseIpfState, "ipf: IP Filter: v5.1.2 (584)\nKernel: IP Filter: v5.1.2               \nRunning: yes\nLog Flags: 0 = none set\nDefault: pass all, Logging: available\n", firewallEnabled},
 		{"ipf not running", parseIpfState, "ipf: IP Filter: v5.1.2 (584)\nKernel: IP Filter: v5.1.2               \nRunning: no\nLog Flags: 0 = none set\n", firewallDisabled},

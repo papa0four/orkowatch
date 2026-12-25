@@ -45,11 +45,11 @@ type (
 
 	// kernelFilter is what the kernel itself says of a packet filter, asked
 	// of no manager: the chains of it that can block what arrives at the
-	// host, described, and what becomes of each kind of packet that no rule
-	// names, or why the rules could not be read. name is what a report calls
-	// the filter. The zero value is a platform whose managers are the only
-	// ones to ask. defaultKey is the rule on what becomes of traffic no rule
-	// names, empty on a platform that defines none.
+	// host, described, and what becomes of each kind of packet at each port,
+	// or why the rules could not be read. name is what a report calls the
+	// filter. The zero value is a platform whose managers are the only ones to
+	// ask. defaultKey is the rule on a filter that lets most ports be reached,
+	// empty on a platform that defines none.
 	kernelFilter struct {
 		name       string
 		backend    firewallBackend
@@ -192,11 +192,11 @@ func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, k
 	}
 
 	if len(host.judged) > 0 {
-		arrivals, err := arrivalsThrough(ctx, host.judged)
+		devices, err := hostDevices(ctx)
 		if err != nil {
-			host.undetermined = toolOutcome{result: finding.ResultError, reason: fmt.Sprintf("the host's interfaces and routes could not be read: %v", err)}
+			host.undetermined = toolOutcome{result: finding.ResultError, reason: noDevices(err)}
 		}
-		kernel.arrivals = arrivals
+		kernel.arrivals = arrival.Fates(devices, func(p arrival.Packet) (arrival.Fate, bool) { return bsdfilter.Through(host.judged, p) })
 	}
 	if kernel.defaultKey != "" {
 		f.concludeDefault(kernel, host.by, host.undetermined, reach, r)
@@ -240,14 +240,56 @@ func (f *UnixFirewallChecker) ask(ctx context.Context, tools []firewallTool, ker
 	return host
 }
 
-// concludeDefault concludes the rule on traffic no rule names, which a host
-// that nothing filters has none of. One kind of packet let in is enough for
-// it to be observed, with each kind that is.
+// noDevices says that the host's interfaces could not be read, and why.
+func noDevices(err error) string {
+	return fmt.Sprintf("the host's interfaces and routes could not be read: %v", err)
+}
+
+// openings records what each interface is reached at: the ports the host's
+// firewall lets new connections in at, for each protocol and version of IP,
+// those it sends elsewhere, and those its rules do not show. It is recorded
+// whatever the rule concludes, since what is open is a fact of the host.
+func openings(arrivals []arrival.Arrival) []finding.Evidence {
+	names := map[arrival.Protocol]map[arrival.Family]finding.FactName{
+		arrival.TCP: {arrival.IPv4: finding.FactTCP4, arrival.IPv6: finding.FactTCP6},
+		arrival.UDP: {arrival.IPv4: finding.FactUDP4, arrival.IPv6: finding.FactUDP6},
+	}
+	var listed []finding.Evidence
+	for i := 0; i < len(arrivals); {
+		var facts []finding.Fact
+		other := make(map[arrival.Fate][]string)
+		on := arrivals[i]
+		for ; i < len(arrivals) && arrivals[i].Interface == on.Interface; i++ {
+			a := arrivals[i]
+			facts = append(facts, fact(names[a.Protocol][a.Family], cmp.Or(a.At(arrival.Accepted), "none")))
+			for _, fate := range []arrival.Fate{arrival.Redirected, arrival.Unclear} {
+				if ports := a.At(fate); ports != "" {
+					other[fate] = append(other[fate], fmt.Sprintf("%s over %s: %s", a.Protocol, a.Family, ports))
+				}
+			}
+		}
+		if !on.Outside {
+			facts = append(facts, fact(finding.FactScope, "not judged, since no default route leaves by it"))
+		}
+		listed = append(listed, evidence(finding.KindInterface, on.Interface, append(facts,
+			fact(finding.FactRedirected, strings.Join(other[arrival.Redirected], "; ")), fact(finding.FactUnclear, strings.Join(other[arrival.Unclear], "; ")))...))
+	}
+	return listed
+}
+
+// concludeDefault concludes the rule on a filter that lets most ports be
+// reached, which a host that nothing filters has none of. One kind of packet
+// let in is enough for it to be observed, with each kind that is. It is judged
+// on the interfaces that lead to other networks: what is let in on another is
+// recorded, and is often meant.
 func (f *UnixFirewallChecker) concludeDefault(kernel kernelFilter, filteredBy []string, undetermined toolOutcome, reach finding.Evidence, r *report) {
 	kinds := make(map[arrival.Fate][]string)
 	for _, a := range kernel.arrivals {
-		kinds[a.Fate] = append(kinds[a.Fate], a.String())
+		if a.Outside {
+			kinds[a.Fate] = append(kinds[a.Fate], a.String())
+		}
 	}
+	open := openings(kernel.arrivals)
 	accepted, unclear := strings.Join(kinds[arrival.Accepted], ", "), strings.Join(kinds[arrival.Unclear], ", ")
 
 	switch {
@@ -261,12 +303,12 @@ func (f *UnixFirewallChecker) concludeDefault(kernel kernelFilter, filteredBy []
 		// Another filter may block what those that answered let in.
 		r.inconclusive(undetermined.result, undetermined.reason, kernel.defaultKey)
 	case accepted != "":
-		r.observed(kernel.defaultKey, reach,
-			evidence(finding.KindManager, cmp.Or(kernel.name, strings.Join(filteredBy, ", ")), fact(finding.FactState, "lets in what no rule names: "+accepted)))
+		r.observed(kernel.defaultKey, append([]finding.Evidence{reach,
+			evidence(finding.KindManager, cmp.Or(kernel.name, strings.Join(filteredBy, ", ")), fact(finding.FactState, "lets most ports be reached: "+accepted))}, open...)...)
 	case unclear != "":
-		r.inconclusive(finding.ResultUnknown, "the rules do not show whether they block what none names: "+unclear, kernel.defaultKey)
+		r.inconclusiveOn(finding.ResultUnknown, "the rules do not show whether they let most ports be reached: "+unclear, open, kernel.defaultKey)
 	default:
-		r.pass(kernel.defaultKey)
+		r.passOn(open, kernel.defaultKey)
 	}
 }
 
@@ -376,7 +418,7 @@ func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, 
 	switch state := tool.parseState(output); state {
 	case firewallEnforcing:
 		if kernel.open() {
-			return notEnforcing(r, tool, "on, with rules that block nothing")
+			return notEnforcing(r, tool, "on, with rules that protect nothing of the host")
 		}
 		rules, err := f.listRules(ctx, tool, output)
 		if err == nil {
@@ -389,7 +431,7 @@ func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, 
 		switch {
 		case err != nil:
 			return failedTool(r, tool, fmt.Sprintf("%s is enabled but its rules could not be listed: %v", tool.name, err))
-		case len(rules) == 0:
+		case len(rules) == 0 && tool.judge == nil:
 			return notEnforcing(r, tool, "enabled, no rules")
 		}
 		return f.enforcing(ctx, tool, rules, r)
@@ -406,11 +448,17 @@ func (f *UnixFirewallChecker) enforcing(ctx context.Context, tool firewallTool, 
 	outcome := toolOutcome{state: firewallEnforcing}
 	if tool.judge != nil {
 		judged, err := tool.judge(ctx, strings.Join(rules, "\n"))
+		if err != nil {
+			return failedTool(r, tool, fmt.Sprintf("%s is enabled but what it filters could not be read: %v", tool.name, err))
+		}
+		devices, err := hostDevices(ctx)
 		switch {
 		case err != nil:
-			return failedTool(r, tool, fmt.Sprintf("%s is enabled but what it filters could not be read: %v", tool.name, err))
-		case !judged.Blocks():
-			return notEnforcing(r, tool, "on, with rules that block nothing")
+			return failedTool(r, tool, fmt.Sprintf("%s is enabled, and %s", tool.name, noDevices(err)))
+		case !arrival.Any(devices, judged.Blocks) && len(rules) == 0:
+			return notEnforcing(r, tool, "enabled, no rules")
+		case !arrival.Any(devices, judged.Blocks):
+			return notEnforcing(r, tool, "on, with rules that protect nothing of the host")
 		}
 		outcome.rules = judged
 	}

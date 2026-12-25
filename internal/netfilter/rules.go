@@ -81,13 +81,17 @@ func readChains() ([]*chain, error) {
 	return bases, nil
 }
 
-// Filters describes each chain that can block a packet on its way in. A host
-// with none is not filtered, whatever other rules it holds: one that only
-// accepts, or counts, stops nothing.
+// Filters describes each chain that can block a new connection to the host. A
+// host with none is not filtered, whatever other rules it holds: one that only
+// accepts, or that is for packets to another address, protects nothing of it.
 func (r *Rules) Filters() []string {
+	holds := func(asked func(p *packet) bool) bool {
+		return arrival.Any(r.listed(), func(p arrival.Packet) bool { return asked(newPacket(p, r.devices[p.Device])) })
+	}
+	marked := slices.ContainsFunc(r.bases, func(c *chain) bool { return holds(c.marks) })
 	var filters []string
 	for _, c := range r.bases {
-		if c.blocks() {
+		if holds(func(p *packet) bool { return c.blocks(p, marked) }) {
 			filters = append(filters, c.String())
 		}
 	}
@@ -114,8 +118,12 @@ func (c *chain) String() string {
 
 // Arrivals is the fate of each kind of packet that can reach the host.
 func (r *Rules) Arrivals() []arrival.Arrival {
-	listed := slices.SortedFunc(maps.Keys(r.devices), func(a, b *arrival.Device) int { return cmp.Compare(a.Index, b.Index) })
-	return arrival.Fates(listed, func(sample arrival.Packet) (arrival.Fate, bool) {
+	return arrival.Fates(r.listed(), func(sample arrival.Packet) (arrival.Fate, bool) {
 		return fate(newPacket(sample, r.devices[sample.Device]), r.bases)
 	})
+}
+
+// listed is the host's interfaces in the kernel's order.
+func (r *Rules) listed() []*arrival.Device {
+	return slices.SortedFunc(maps.Keys(r.devices), func(a, b *arrival.Device) int { return cmp.Compare(a.Index, b.Index) })
 }

@@ -104,8 +104,9 @@ func newCable(t *testing.T) *arrivaltest.Cable {
 	// iptables locks a file of /run, which belongs to the host's root. Mounts
 	// made here are kept from the host first: a new set of mounts still shares
 	// them with the one it was copied from, and one over the host's own /run
-	// would cut its programs off from their sockets.
-	shell(t, "mount --make-rprivate / && ! grep -q ' / / .* shared:' /proc/self/mountinfo && mount -t tmpfs tmpfs /run")
+	// would cut its programs off from their sockets. The kernel states the
+	// interfaces of the network /sys was mounted in, so it is mounted here too.
+	shell(t, "mount --make-rprivate / && ! grep -q ' / / .* shared:' /proc/self/mountinfo && mount -t tmpfs tmpfs /run && mount -t sysfs sysfs /sys")
 
 	peer := exec.Command(os.Args[0]) // #nosec G204 -- this test program itself
 	peer.Env = append(os.Environ(), roleVariable+"=peer")
@@ -146,20 +147,23 @@ for t in iptables ip6tables; do
 done 2>/dev/null || true`
 
 // compare loads a rule set and holds what the package says to what arrives.
-func (c cable) compare(t *testing.T, name, script string, count *arrivaltest.Tally) {
+// It returns whether the package says that anything protects the host.
+func (c cable) compare(t *testing.T, name, script string, count *arrivaltest.Tally) (protects bool) {
 	t.Helper()
 	shell(t, clearRules)
 	if out, err := exec.Command("sh", "-ec", script).CombinedOutput(); err != nil { // #nosec G204 -- a rule set this file states
 		count.Refused++
 		t.Logf("%s: not loaded: %v %.200s", name, err, out)
-		return
+		return false
 	}
 	rules, err := Read()
 	if err != nil {
 		t.Errorf("%s: %v\n%s", name, err, script)
-		return
+		return false
 	}
-	c.Compare(t, name+"\n"+script, rules.Arrivals(), len(rules.Filters()) > 0, count)
+	protects = len(rules.Filters()) > 0
+	c.Compare(t, name+"\n"+script, rules.Arrivals(), protects, count)
+	return protects
 }
 
 // TestInItsOwnNetwork is what TestKernel runs, over one cable.
@@ -168,6 +172,35 @@ func TestInItsOwnNetwork(t *testing.T) {
 	t.Run("rulesets", c.compareRulesets)
 	t.Run("random", c.compareRandom)
 	t.Run("damaged", damagedLegacy)
+	t.Run("bridged", c.compareBridged)
+}
+
+// compareBridged puts the cable under a bridge, which the addresses move to,
+// and holds the package to the kernel on rules that are on the port of it.
+func (c cable) compareBridged(t *testing.T) {
+	shell(t, clearRules+`
+		ip link add br0 address 02:00:00:00:00:01 type bridge || exit 0
+		ip addr flush dev eth0; ip link set eth0 addrgenmode none; ip link set eth0 master br0
+		ip addr add 192.0.2.1/24 dev br0; ip addr add 2001:db8::1/64 dev br0 nodad; ip link set br0 addrgenmode none; ip link set br0 up
+		ip neigh replace 192.0.2.2 lladdr 02:00:00:00:00:02 dev br0; ip neigh replace 2001:db8::2 lladdr 02:00:00:00:00:02 dev br0
+		ip route replace default via 192.0.2.2; ip route replace default via 2001:db8::2`)
+	if _, err := os.Stat("/sys/class/net/br0"); err != nil {
+		t.Skip("no bridges here")
+	}
+	for name, tc := range map[string]struct {
+		rules    string
+		protects bool
+	}{
+		"nothing":            {"true", false},
+		"a port of it":       {"nft 'table netdev t { chain c { type filter hook ingress device eth0 priority 0; policy accept; tcp dport 1000-2000 drop; }; }'", true},
+		"one all is lost at": {"nft 'table netdev t { chain c { type filter hook ingress device eth0 priority 0; policy drop; }; }'", true},
+		"another interface":  {"nft 'table netdev t { chain c { type filter hook ingress device lo priority 0; policy drop; }; }'", false},
+	} {
+		var count arrivaltest.Tally
+		if protects := c.compare(t, name, tc.rules, &count); protects != tc.protects || count.Refused+count.Unclear > 0 {
+			t.Errorf("%s: %+v, and said to protect the host: %t", name, count, protects)
+		}
+	}
 }
 
 // damagedLegacy reads a table of the older form damaged anywhere: it is
@@ -207,8 +240,8 @@ func damagedLegacy(t *testing.T) {
 
 // compareRulesets holds the package to the kernel on the rule sets
 // of testdata/rulesets, each a script that loads one. Those are of the forms
-// people and programs write, and each states in its first line which packets
-// may be unclear, none by default.
+// people and programs write, and each states whether packets may be unclear,
+// none by default, and whether it protects nothing of the host.
 func (c cable) compareRulesets(t *testing.T) {
 	files, err := filepath.Glob("testdata/rulesets/*.sh")
 	if err != nil || len(files) == 0 {
@@ -220,13 +253,16 @@ func (c cable) compareRulesets(t *testing.T) {
 			t.Fatal(err)
 		}
 		var count arrivaltest.Tally
-		c.compare(t, filepath.Base(file), string(script), &count)
+		protects := c.compare(t, filepath.Base(file), string(script), &count)
 		if strings.Contains(string(script), "needs iptables-legacy") && count.Refused > 0 {
 			continue
 		}
-		may, told := strings.HasPrefix(string(script), "# may be unclear"), count.Unclear > 0 || count.Split > 0
+		may, told := strings.HasPrefix(string(script), "# may be unclear"), count.Unclear > 0
 		if count.Refused > 0 || count.Unclear > 0 && !may || may && !told {
 			t.Errorf("%s: %+v, and may be unclear: %t", file, count, may)
+		}
+		if nothing := strings.Contains(string(script), "\n# protects nothing\n"); protects == nothing {
+			t.Errorf("%s: said to protect the host: %t", file, protects)
 		}
 	}
 }
@@ -248,7 +284,7 @@ func (c cable) compareRandom(t *testing.T) {
 	random := rand.New(rand.NewPCG(uint64(seed), 0)) // #nosec G404 G115 -- rule sets to test with, not a secret
 	for i := range rulesets {
 		c.compare(t, fmt.Sprintf("random %d", i), randomRuleset(random), &count)
-		if count.Wrong > 10 {
+		if count.Wrong > 400 {
 			t.Fatalf("stopped after %+v", count)
 		}
 	}
@@ -275,7 +311,8 @@ func randomNft(r *rand.Rand) string {
 			"ip saddr @named", "ip saddr != @named", "ip saddr . tcp dport { 198.51.100.7 . 22, 198.51.100.8 . 80-90 }", "ip saddr . tcp dport != { 198.51.100.7 . 22 }",
 			"ip6 saddr fd00::/8", "ip6 saddr != fd00::/8", "ip daddr 192.0.2.1", "ip6 daddr != 2001:db8::1",
 			"tcp dport 22", "tcp dport != 22", "tcp dport { 22, 80, 8000-8100 }", "tcp dport != { 22, 80 }", "udp dport 53", "udp dport != 53", "th dport { 53, 443 }", "tcp dport 100-200", "tcp dport != 100-200",
-			"tcp dport < 20", "tcp dport > 65500", "tcp flags syn / syn,ack", "tcp flags & (fin|syn) == (fin|syn)", "tcp sport 53", "udp sport != 53",
+			"tcp dport < 20", "tcp dport > 65500", "tcp dport 1000-65535", "udp dport >= 1000", "tcp dport & 0xff00 == 0x1f00", "th dport != { 1-99, 8000-65535 }", "ip saddr . tcp dport { 0.0.0.0/0 . 80-200 }",
+			"ip daddr . tcp dport { 192.0.2.1 . 22, 192.0.2.1 . 1000-2000 }", "ip daddr 192.0.2.9", "ip6 daddr 2001:db8::9", "tcp flags syn / syn,ack", "tcp flags & (fin|syn) == (fin|syn)", "tcp sport 53", "udp sport != 53",
 			`iifname "lo"`, `iifname "eth0"`, `iifname != "lo"`, `iifname "et*"`, `iifname { "eth0", "eth1" }`, `iifname != { "lo", "docker0" }`, `iif "lo"`, `iif != "lo"`, "iiftype ether", "iiftype loopback",
 			"meta l4proto tcp", "meta l4proto != tcp", "meta l4proto { tcp, udp }", "meta l4proto icmp", "ip protocol icmp", "ip protocol udp", "ip6 nexthdr udp",
 			"meta nfproto ipv4", "meta nfproto ipv6", "ct state new", "ct state established,related", "ct state != established", "ct state invalid", "ct state { new, untracked }", "ct state != { established, related }",
@@ -289,7 +326,7 @@ func randomNft(r *rand.Rand) string {
 			return pick(r, "ct state vmap { established : accept, related : accept, new : jump one }", "ct state vmap { invalid : drop, established : accept }",
 				`iifname vmap { "lo" : accept, "eth0" : jump two }`, `iifname vmap { "docker0" : drop, "eth0" : goto one }`, "tcp dport vmap { 22 : accept, 23 : drop, 1000-2000 : jump one }",
 				"meta l4proto vmap { tcp : jump one, udp : goto two, icmp : accept }", "meta nfproto vmap { ipv4 : jump one, ipv6 : drop }", "ip saddr vmap { 10.0.0.0/8 : drop, 198.51.100.0/24 : jump one }",
-				"meta mark set 5", "meta mark set meta mark | 0x10", "ct mark set 7", "meta mark set ct mark", "meta mark set tcp dport map { 22 : 5, 23 : 6 }", "add @seen { ip saddr }", "notrack")
+				"meta mark set 5", "meta mark set meta mark | 0x10", "ct mark set 7", "meta mark set ct mark", "meta mark set tcp dport map { 22 : 5, 23 : 6 }", "meta mark set tcp dport map { 1-99 : 5, 100-200 : 0x10 }", "meta mark set tcp dport", "udp dport vmap { 1-53 : drop, 1000-65535 : accept }", "add @seen { ip saddr }", "notrack")
 		}
 		if r.IntN(3) == 0 {
 			return condition() + " " + condition() + " " + does()
@@ -348,7 +385,7 @@ func randomIptables(r *rand.Rand) string {
 	}
 	condition := func() string {
 		return pick(r, "", "", "-s "+source, "! -s "+source, "-d "+address, "! -d "+address, "-i lo", "! -i lo", "-i eth0", "-i eth+", "-i docker0", "! -i docker0",
-			"-p tcp", "-p udp", "! -p tcp", "-p "+icmp, "! -p "+icmp, "-p tcp --dport 22", "-p tcp ! --dport 22", "-p udp --dport 53", "-p udp ! --dport 53", "-p tcp --dport 100:200", "-p tcp ! --dport 100:200",
+			"-p tcp", "-p udp", "! -p tcp", "-p "+icmp, "! -p "+icmp, "-p tcp --dport 22", "-p tcp ! --dport 22", "-p udp --dport 53", "-p udp ! --dport 53", "-p tcp --dport 100:200", "-p tcp ! --dport 100:200", "-p tcp --dport 1000:", "-p udp ! --dport :99",
 			"-p tcp --syn", "-p tcp ! --syn", "-p tcp --tcp-flags ALL NONE", "-p tcp --sport 53", "-p tcp -m multiport --dports 22,80,8000:8100", "-p tcp -m multiport ! --dports 22,80", "-p udp -m multiport --ports 53,67",
 			"-m conntrack --ctstate NEW", "-m conntrack --ctstate RELATED,ESTABLISHED", "-m conntrack ! --ctstate RELATED,ESTABLISHED", "-m conntrack --ctstate INVALID", "-m conntrack --ctstate NEW,UNTRACKED",
 			"-m state --state NEW", "-m state ! --state NEW", "-m addrtype --dst-type LOCAL", "-m addrtype ! --dst-type LOCAL", "-m addrtype --src-type UNICAST", "-m addrtype --dst-type BROADCAST", "-m addrtype --dst-type MULTICAST",

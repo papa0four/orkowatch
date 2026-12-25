@@ -6,6 +6,7 @@ package bsdfilter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -27,8 +28,9 @@ import (
 // filters, which a host that runs these tests is to be one that can be spared.
 //
 // OWATCH_KERNEL_RULESETS is how many random rule sets of each filter to
-// compare, and OWATCH_KERNEL_SEED the seed they are made from. The tests run
-// only where OWATCH_KERNEL_REQUIRED is set, since they load modules.
+// compare, and OWATCH_KERNEL_SEED the seed they are made from. With
+// OWATCH_KERNEL_RECORD set to a file, what is compared is recorded there, for
+// TestRecorded to hold the package to on every system. The tests run only where OWATCH_KERNEL_REQUIRED is set, since they load modules.
 
 const (
 	roleVariable     = "OWATCH_KERNEL_ROLE"
@@ -36,6 +38,7 @@ const (
 	seedVariable     = "OWATCH_KERNEL_SEED"
 	requiredVariable = "OWATCH_KERNEL_REQUIRED"
 	deviceVariable   = "OWATCH_KERNEL_DEVICE"
+	recordVariable   = "OWATCH_KERNEL_RECORD"
 
 	// The first two files a process is given beside its own three.
 	askedFile   = 3
@@ -132,6 +135,7 @@ func TestKernel(t *testing.T) {
 type jailed struct {
 	*arrivaltest.Cable
 	device string
+	record *json.Encoder
 }
 
 // filterTest is how one filter is held to the kernel: the rule sets people
@@ -139,7 +143,7 @@ type jailed struct {
 type filterTest struct {
 	fixed  []string
 	random func(r *rand.Rand, device string) string
-	load   func(t *testing.T, rules string) (Rules, error)
+	load   func(t *testing.T, rules string) (recording, error)
 }
 
 // TestInAJail is what TestKernel runs.
@@ -147,7 +151,20 @@ func TestInAJail(t *testing.T) {
 	if os.Getenv(roleVariable) != "host" {
 		t.Skip("run by TestKernel")
 	}
-	j := jailed{arrivaltest.Listen(t, os.NewFile(askedFile, "asked"), os.NewFile(answersFile, "answers")), os.Getenv(deviceVariable)}
+	j := jailed{arrivaltest.Listen(t, os.NewFile(askedFile, "asked"), os.NewFile(answersFile, "answers")), os.Getenv(deviceVariable), nil}
+	if file := os.Getenv(recordVariable); file != "" {
+		into, err := os.Create(file) // #nosec G304 -- a file the one who runs the tests names
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := into.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		j.record = json.NewEncoder(into)
+		j.record.SetEscapeHTML(false)
+	}
 	number := func(variable string, otherwise int) int {
 		if n, err := strconv.Atoi(os.Getenv(variable)); err == nil {
 			return n
@@ -170,16 +187,16 @@ func TestInAJail(t *testing.T) {
 func (j jailed) hold(t *testing.T, filter filterTest, rulesets, seed int) {
 	var count arrivaltest.Tally
 	for _, text := range filter.fixed {
-		j.compare(t, filter, strings.ReplaceAll(text, "DEV", j.device), &count)
-	}
-	if count.Refused > 0 || count.Unclear > 0 {
-		t.Errorf("%+v: a fixed rule set was not loaded, or is unclear", count)
+		before := count
+		if j.compare(t, filter, strings.ReplaceAll(text, "DEV", j.device), &count); count.Refused > before.Refused && !strings.Contains(text, "# since 15") || count.Unclear > before.Unclear {
+			t.Errorf("not loaded, or unclear: %s", text)
+		}
 	}
 
 	random := rand.New(rand.NewPCG(uint64(seed), 0)) // #nosec G404 G115 -- rule sets to test with, not a secret
 	for range rulesets {
 		j.compare(t, filter, filter.random(random, j.device), &count)
-		if count.Wrong > 10 {
+		if count.Wrong > 400 {
 			t.Fatalf("stopped after %+v", count)
 		}
 	}
@@ -192,7 +209,7 @@ func (j jailed) hold(t *testing.T, filter filterTest, rulesets, seed int) {
 // compare loads one rule set and holds what the package says to what arrives.
 func (j jailed) compare(t *testing.T, filter filterTest, text string, count *arrivaltest.Tally) {
 	t.Helper()
-	rules, err := filter.load(t, text)
+	read, err := filter.load(t, text)
 	if err != nil {
 		count.Refused++
 		t.Logf("not loaded: %v\n%s", err, text)
@@ -202,55 +219,64 @@ func (j jailed) compare(t *testing.T, filter filterTest, text string, count *arr
 	if err != nil {
 		t.Fatal(err)
 	}
-	j.Compare(t, "\n"+text, arrival.Fates(devices, rules.Follow), rules.Blocks(), count)
+	rules := read.rules()
+	read.Device, read.Arrived = j.device, j.Compare(t, "\n"+text, arrival.Fates(devices, rules.Follow), arrival.Any(devices, rules.Blocks), count)
+	if j.record != nil {
+		if err := j.record.Encode(read); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // loadPF loads rules into pf and reads them back as it prints them. What the
 // host answers is let out ahead of them: a packet let in whose answer is
 // blocked opens no connection, and only the way in is judged.
-func loadPF(t *testing.T, rules string) (Rules, error) {
+func loadPF(t *testing.T, rules string) (recording, error) {
 	t.Helper()
 	at := 0
 	for line := range strings.Lines(rules) {
-		if !strings.HasPrefix(line, "set ") && !strings.HasPrefix(line, "table ") && !strings.HasPrefix(line, "scrub ") {
+		if !strings.HasPrefix(line, "set ") && !strings.HasPrefix(line, "table ") && !strings.HasPrefix(line, "scrub ") && !strings.HasPrefix(line, "no scrub ") {
 			break
 		}
 		at += len(line)
 	}
+	rules, within, _ := strings.Cut(rules, withinAnchor)
 	rules = rules[:at] + "pass out quick all flags any no state\n" + rules[at:]
-	out, err := shell("sysctl net.inet.ip.fw.enable=0 net.inet6.ip6.fw.enable=0 >/dev/null; pfctl -F all >/dev/null 2>&1; pfctl -f - <<'E'\n" + rules + "\nE\npfctl -e 2>/dev/null || true")
+	out, err := shell("sysctl net.inet.ip.fw.enable=0 net.inet6.ip6.fw.enable=0 >/dev/null; pfctl -F all >/dev/null 2>&1; pfctl -f - <<'E'\n" + rules + "\nE\npfctl -a t/one -f - <<'E'\n" + within + "\nE\npfctl -e 2>/dev/null || true")
 	if err != nil {
-		return nil, fmt.Errorf("%w %.300s", err, out)
+		return recording{}, fmt.Errorf("%w %.300s", err, out)
 	}
-	listing, errRules := exec.Command("pfctl", "-a", "*", "-sr").Output()
-	interfaces, errInterfaces := exec.Command("pfctl", "-vvsI").Output()
-	if err := errors.Join(errRules, errInterfaces); err != nil {
+	listing, err := exec.Command("pfctl", "-a", "*", "-sr").Output()
+	if err != nil {
 		t.Fatal(err)
 	}
-	var skipped []string
-	for line := range strings.Lines(string(interfaces)) {
-		if words := strings.Fields(line); len(words) > 1 && words[1] == "(skip)" {
-			skipped = append(skipped, words[0])
-		}
+	of, err := pfHost(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	return PF(string(listing), skipped), nil
+	return recording{Filter: "pf", Listing: string(listing), Skipped: of.Skipped, Groups: of.Groups, Since15: of.Since15, tables: of.HeldTables}, nil
 }
 
 // loadIPFW loads rules into ipfw, each a line of its own, and reads them back
 // as it prints them. A line it refuses is left out, and so is one it asks a
 // name server about, as it does for an address of the other family. What the
 // host answers is let out, as loadPF does.
-func loadIPFW(t *testing.T, rules string) (Rules, error) {
+func loadIPFW(t *testing.T, rules string) (recording, error) {
 	t.Helper()
-	ipv6 := !strings.Contains(rules, "# no ipv6")
+	on := func(family string) string {
+		if strings.Contains(rules, "# no "+family) {
+			return "0"
+		}
+		return "1"
+	}
 	run := func(args ...string) error {
 		// A name server that is asked and not reached answers in minutes.
 		ctx, stop := context.WithTimeout(context.Background(), time.Second)
 		defer stop()
 		return exec.CommandContext(ctx, "ipfw", append([]string{"-q"}, args...)...).Run() // #nosec G204 -- a rule this file states
 	}
-	if out, err := shell("pfctl -d 2>/dev/null || true; ipfw -q -f flush; ipfw -q table 1 create 2>/dev/null || true; ipfw -q table 1 flush; ipfw -q table 1 add 198.51.100.7; ipfw -q add 50 allow ip from any to any out"); err != nil {
-		return nil, fmt.Errorf("%w %.300s", err, out)
+	if out, err := shell("pfctl -d 2>/dev/null || true; ipfw -q -f flush; ipfw -q table 1 create 2>/dev/null || true; ipfw -q table 1 flush; ipfw -q table 1 add 198.51.100.7; ipfw -q table 2 create 2>/dev/null || true; ipfw -q table 2 flush; ipfw -q table 2 add 0.0.0.0/0; ipfw -q add 50 allow ip from any to any out"); err != nil {
+		return recording{}, fmt.Errorf("%w %.300s", err, out)
 	}
 	for line := range strings.Lines(rules) {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
@@ -259,15 +285,23 @@ func loadIPFW(t *testing.T, rules string) (Rules, error) {
 			}
 		}
 	}
-	if out, err := shell("sysctl net.inet.ip.fw.enable=1 net.inet6.ip6.fw.enable=" + map[bool]string{true: "1", false: "0"}[ipv6] + " >/dev/null"); err != nil {
-		return nil, fmt.Errorf("%w %.300s", err, out)
+	if out, err := shell("sysctl net.inet.ip.fw.enable=" + on("ipv4") + " net.inet6.ip6.fw.enable=" + on("ipv6") + " >/dev/null"); err != nil {
+		return recording{}, fmt.Errorf("%w %.300s", err, out)
 	}
 	listing, err := exec.Command("ipfw", "list").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return IPFW(string(listing), ipv6), nil
+	of, err := ipfwHost(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recording{Filter: "ipfw", Listing: string(listing), IPv4: of.IPv4, IPv6: of.IPv6, tables: of.HeldTables}, nil
 }
+
+// withinAnchor stands between the rules of pf's own and those a program loads
+// into the anchor t/one, as fail2ban does into one of its own.
+const withinAnchor = "\n# within\n"
 
 // fixedPF and fixedIPFW are rule sets of the forms people write. DEV stands
 // for the interface.
@@ -288,6 +322,31 @@ var fixedPF = []string{
 	"pass in tag seen\nblock in tagged seen",
 	"scrub in all\nantispoof quick for DEV\npass",
 	"block in proto udp",
+	"anchor \"q\" quick on DEV {\n pass in\n}\nblock in on DEV",
+	"anchor \"q\" quick {\n pass in inet proto udp\n}\nblock in",
+	"anchor \"q\" quick {\n block in quick inet proto udp to port 53\n}\npass in",
+	"anchor \"q\" quick {\n match in tag seen\n}\nblock in",
+	"anchor \"q\" quick {\n anchor \"r\" {\n  pass in\n }\n block in\n}",
+	"anchor \"q\" quick {\n match in tag seen\n}\nanchor \"r\" {\n pass in\n}\nblock in",
+	"anchor \"t/*\"\npass in inet6" + withinAnchor + "table <within> { 0.0.0.0/0 }\nblock in from <within>",
+	"table <world> { 0.0.0.0/0 }\nanchor \"t\" {\n block in from <world>\n}",
+	"anchor \"none/*\" quick\nblock in",
+	"anchor \"none/*\" quick\nanchor \"r\" {\n pass in\n}\nblock in",
+	"anchor \"q\" all tagged seen {\n block in\n}\npass in",
+	"anchor \"q\" all tag seen {\n pass in\n}\nblock in tagged seen",
+	"anchor \"q\" quick {\n anchor \"r\" {\n  pass in proto tcp\n }\n}\nblock in",
+	"pass in\nmatch in quick\nblock in",
+	"pass in\nmatch in quick proto tcp to port 22\nblock in",
+	"table <world> { 0.0.0.0/0 }\nblock in from <world>\npass in inet6",
+	"table <everyone> { 0.0.0.0/0, ::/0 }\nblock in from ! <everyone>",
+	"no scrub in on lo0 all\npass",
+	"block in on epair",
+	"block in on em",
+	"block in from any to self",
+	"block in from any to (self)",
+	"block in inet from any to 192.0.2.9",
+	"block in on any # since 15",
+	"block in proto tcp to port 1025:65535\nblock in proto udp to port >= 1025",
 }
 
 var fixedIPFW = []string{
@@ -303,6 +362,12 @@ var fixedIPFW = []string{
 	"add 100 allow { tcp or udp } from any to me in",
 	"add 100 deny ip from any to any not verrevpath in\nadd 65000 allow ip from any to any",
 	"add 100 deny udp from any to me not 53\nadd 65000 allow ip from any to any",
+	"add 100 reass ip from any to any in\nadd 200 allow tcp from any to me 22,1000-2000",
+	"add 100 count ip from any to any\nadd 300 skipto 100 ip from any to any\nadd 400 allow ip from any to any",
+	"add 100 deny ip from not table(2) to any in\nadd 65000 allow ip from any to any",
+	"add 100 deny ip from table(2) to any in\nadd 65000 allow ip from any to any",
+	"# no ipv4\nadd 100 deny ip from any to any",
+	"add 100 allow tcp from any to me 1025-65535\nadd 200 allow udp from any to me 1025-65535",
 }
 
 func pick(r *rand.Rand, from ...string) string { return from[r.IntN(len(from))] }
@@ -312,14 +377,11 @@ func randomPF(r *rand.Rand, device string) string {
 		does := pick(r, "pass", "pass", "block", "block", "block return", "match")
 		direction := pick(r, " in", " in", " in", "", " out")
 		quick := pick(r, "", "", " quick")
-		if does == "match" {
-			quick = ""
-		}
-		on := pick(r, "", "", "", " on DEV", " on DEV", " on ! DEV", " on lo0", " on ! lo0")
+		on := pick(r, "", "", "", " on DEV", " on DEV", " on ! DEV", " on lo0", " on ! lo0", " on epair", " on ! epair")
 		to := pick(r, "", "", " proto tcp", " proto udp", " proto { tcp, udp }", " inet", " inet6", " inet proto icmp", " inet6 proto ipv6-icmp",
 			" proto tcp to port 22", " proto tcp to port != 22", " proto tcp to port { 22, 80 }", " proto udp to port 53", " proto udp to port != 53", " proto tcp to port 100:200", " proto tcp to port 100 >< 200",
 			" proto tcp to port 100 <> 200", " proto tcp to port < 50", " proto udp to port > 65500", " proto tcp from any port 53", " proto tcp from any port > 1023",
-			" inet from 10.0.0.0/8", " inet from ! 10.0.0.0/8", " inet6 from fd00::/8", " inet6 from ! fd00::/8", " from <named>", " from ! <named>", " inet to 192.0.2.1", " inet to ! 192.0.2.1", " inet6 to 2001:db8::1", " to (DEV)",
+			" inet from 10.0.0.0/8", " inet from ! 10.0.0.0/8", " inet6 from fd00::/8", " inet6 from ! fd00::/8", " from <named>", " from ! <named>", " from <world>", " from ! <world>", " to (self)", " proto tcp to port >= 1000", " proto udp to port 1000:65535", " inet to 192.0.2.1", " inet to ! 192.0.2.1", " inet6 to 2001:db8::1", " to (DEV)",
 			" from no-route", " from urpf-failed", " proto tcp flags S/SA", " proto tcp flags A/A", " proto tcp flags any", " tagged x", " ! tagged x", " tag x", " tag y", " inet proto tcp from ! 10.0.0.0/8 to (DEV) port != 22",
 			" label \"a block in b\"", " probability 50%")
 		text := does + direction + quick + on + to
@@ -332,12 +394,12 @@ func randomPF(r *rand.Rand, device string) string {
 	if r.IntN(12) == 0 {
 		b.WriteString("set skip on DEV\n")
 	}
-	b.WriteString("table <named> { 198.51.100.7, 100.64.0.0/10 }\n")
+	b.WriteString("table <named> { 198.51.100.7, 100.64.0.0/10 }\ntable <world> { 0.0.0.0/0 }\n")
 	for range 1 + r.IntN(6) {
 		if r.IntN(8) == 0 {
-			fmt.Fprintf(&b, "anchor \"a%d\"%s {\n", r.IntN(1000000), pick(r, "", " in", " in proto tcp", " on DEV", " inet"))
+			fmt.Fprintf(&b, "anchor \"a%d\"%s {\n", r.IntN(1000000), pick(r, "", " in", " in proto tcp", " on DEV", " inet", " quick", " in quick", " quick on DEV inet", " all tagged x", " all ! tagged y", " in all tag x", " quick proto udp"))
 			for range 1 + r.IntN(3) {
-				fmt.Fprintf(&b, " %s%s\n", pick(r, "pass", "block"), pick(r, "", " quick", " quick inet from ! 10.0.0.0/8", " from <named>", " quick inet"))
+				fmt.Fprintf(&b, " %s%s\n", pick(r, "pass", "block", "match"), pick(r, "", " quick", " proto tcp", " proto udp to port 53", " tag y", " all tagged x", " quick inet from ! 10.0.0.0/8", " from <named>", " quick inet"))
 			}
 			b.WriteString("}\n")
 			continue
@@ -353,10 +415,10 @@ func randomIPFW(r *rand.Rand, device string) string {
 		b.WriteString("# no ipv6\n")
 	}
 	for i := range 1 + r.IntN(6) {
-		does := pick(r, "allow", "allow", "deny", "deny", "count", "reset", "unreach port", "allow log", "deny log", "skipto 350", "skipto 550", "call 900", "prob 0.5 deny")
+		does := pick(r, "allow", "allow", "deny", "deny", "count", "reset", "unreach port", "reass", "skipto 100", "allow log", "deny log", "skipto 350", "skipto 550", "call 900", "prob 0.5 deny")
 		protocol := pick(r, "ip", "ip", "ip4", "ip6", "tcp", "tcp", "udp", "icmp", "{ tcp or udp }", "not tcp")
-		from := pick(r, "any", "any", "any", "10.0.0.0/8", "not 10.0.0.0/8", "table(1)", "not table(1)", "me", "not me", "10.0.0.0/8,198.51.100.7", "any 53", "any 1024-65535")
-		to := pick(r, "any", "any", "me", "me", "not me", "192.0.2.1", "me 22", "me 22,80,8000-8100", "me not 22", "any not 53", "me6", "{ 192.0.2.1 or 192.0.2.9 }")
+		from := pick(r, "any", "any", "any", "10.0.0.0/8", "not 10.0.0.0/8", "table(1)", "not table(1)", "table(2)", "not table(2)", "me", "not me", "10.0.0.0/8,198.51.100.7", "any 53", "any 1024-65535")
+		to := pick(r, "any", "any", "me", "me", "not me", "192.0.2.1", "me 22", "me 22,80,8000-8100", "me 1000-65535", "any 1-99,8000-65535", "me not 22", "any not 53", "me6", "{ 192.0.2.1 or 192.0.2.9 }")
 		options := pick(r, "", "", " in", " in", " out", " via DEV", " via lo0", " not via lo0", " in recv DEV", " in recv epair*", " setup", " established", " keep-state", " in setup keep-state", " frag", " not frag",
 			" tcpflags syn,!ack", " tcpflags fin", " verrevpath", " not verrevpath in", " antispoof", " dst-port 22", " src-ip 10.0.0.0/8", " not src-ip 10.0.0.0/8", " { via lo0 or via DEV }", " limit src-addr 100", " icmptypes 8", " layer2", " not layer2", " MAC any any")
 		switch keeps := strings.Contains(options, "keep-state") || strings.Contains(options, "limit"); {
@@ -365,8 +427,9 @@ func randomIPFW(r *rand.Rand, device string) string {
 			// does, was seen to leave the kernel of 15.1 answering
 			// nothing, whatever it was asked.
 			options = " in"
-		case options == " established" && !strings.HasPrefix(does, "allow") && does != "count":
-			// A rule that ends a connection already let in is not judged.
+		case options == " established" && !strings.HasPrefix(does, "allow") && does != "count", options == " tcpflags syn,!ack" && strings.HasPrefix(does, "allow"):
+			// A connection let in by its first packet, which another rule then
+			// ends, is not judged.
 			options = " in"
 		}
 		fmt.Fprintf(&b, "add %d %s %s from %s to %s%s\n", 100*(i+1), does, protocol, from, to, options)

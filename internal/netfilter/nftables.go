@@ -65,6 +65,7 @@ const (
 	// Attributes and flags of nf_tables.h that golang.org/x/sys does not
 	// state.
 	hookDevices     = 0x4 // NFTA_HOOK_DEVS
+	devicePrefix    = 0x2 // NFTA_DEVICE_PREFIX
 	elementCatchAll = 0x2 // NFT_SET_ELEM_CATCHALL
 	elementKeyEnd   = 0xa // NFTA_SET_ELEM_KEY_END
 	setConcat       = 0x2 // NFTA_SET_DESC_CONCAT
@@ -161,8 +162,10 @@ func addRules(tables map[tableName]*table, rules []nfObject) error {
 	return nil
 }
 
-// inOrder sorts chains as a packet passes them.
+// inOrder sorts chains as a packet passes them. Of those of one priority the
+// kernel runs the one added last first, and it lists them as they were added.
 func inOrder(bases []*chain) {
+	slices.Reverse(bases)
 	slices.SortStableFunc(bases, func(a, b *chain) int {
 		return cmp.Or(cmp.Compare(a.hook, b.hook), cmp.Compare(a.priority, b.priority))
 	})
@@ -180,6 +183,7 @@ func (c *chain) enter(listed nfObject) error {
 		return err
 	}
 	of := nfObject{attributes: attributes}
+	c.translates = listed.text(unix.NFTA_CHAIN_TYPE) == "nat"
 	c.hook = hookOf(c.family, of.number(unix.NFTA_HOOK_HOOKNUM))
 	c.priority = int32(of.number(unix.NFTA_HOOK_PRIORITY)) // #nosec G115 -- the kernel sends a signed number in four bytes
 	if policy, stated := listed.attributes[unix.NFTA_CHAIN_POLICY]; stated && len(policy) == wordBytes {
@@ -191,6 +195,10 @@ func (c *chain) enter(listed nfObject) error {
 	}
 	several, err := nfAttributeList(attributes[hookDevices])
 	for _, device := range several {
+		if device.kind == devicePrefix {
+			c.prefixes = append(c.prefixes, textOf(device.value))
+			continue
+		}
 		c.devices = append(c.devices, textOf(device.value))
 	}
 	return err
