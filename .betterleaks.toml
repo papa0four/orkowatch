@@ -22,12 +22,13 @@ description = "An address of a private or carrier-grade network, which can be a 
 regex = '''(?:^|[^0-9A-Za-z.-])((?:10|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){2,3})\b'''
 keywords = ["10.", "192.168.", "172.", "100."]
 confidence = "medium"
-# Allowed: versions of three parts, 10.0.0.0/24, the range of Docker's own
-# network, and the addresses Tailscale's published rules name.
+# Allowed: versions of three parts, 10.0.0.0/24, the ranges of Docker's own
+# network and of the one QEMU gives every guest, and the addresses Tailscale's
+# published rules name.
 filter = '''
 (attributes["git.committer_date"] ?? "") != "" && attributes["git.committer_date"] < "2026-12-24T00:00:00Z"
 || !matchesAny(finding.secret, [`^\d+\.\d+\.\d+\.\d+$`])
-|| matchesAny(finding.secret, [`^10\.0\.0\.\d+$`, `^172\.17\.0\.\d+$`, `^100\.64\.0\.[01]$`, `^100\.115\.92\.0$`])
+|| matchesAny(finding.secret, [`^10\.0\.0\.\d+$`, `^172\.17\.0\.\d+$`, `^10\.0\.2\.\d+$`, `^100\.64\.0\.[01]$`, `^100\.115\.92\.0$`])
 || matchesAny(attributes["path"] ?? "", [`(?:^|/)pkgversion/testdata/`])
 '''
 
@@ -43,7 +44,7 @@ expect = [{ secret = "192.168.44.55" }] # betterleaks:allow
 
 [[rules.tests]]
 name = "an example"
-input = "10.0.0.9 and 192.0.2.5 and 100.64.0.0/10 and 172.17.0.2"
+input = "10.0.0.9 and 10.0.2.15 and 192.0.2.5 and 100.64.0.0/10 and 172.17.0.2"
 expect = []
 
 [[rules.tests]]
