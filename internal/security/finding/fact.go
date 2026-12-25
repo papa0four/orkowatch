@@ -72,6 +72,10 @@ const (
 	FactUDP6       FactName = "udp_ipv6"
 	FactRedirected FactName = "redirected"
 	FactUnclear    FactName = "unclear"
+
+	// FactOwnNetwork is the ports let in at from the network the host is on,
+	// where they are more than those let in at from others.
+	FactOwnNetwork FactName = "own_network"
 )
 
 // The values of FactListening: how far the listening sockets of a service, or
@@ -145,6 +149,7 @@ var (
 		FactUDP6:             nil,
 		FactRedirected:       nil,
 		FactUnclear:          nil,
+		FactOwnNetwork:       nil,
 	}
 )
 

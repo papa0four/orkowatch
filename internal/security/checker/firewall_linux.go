@@ -30,6 +30,7 @@ func readKernelFilter() kernelFilter {
 		return filter
 	}
 	filter.chains, filter.arrivals = rules.Filters(), rules.Arrivals()
+	filter.unread = rules.Unread()
 	return filter
 }
 

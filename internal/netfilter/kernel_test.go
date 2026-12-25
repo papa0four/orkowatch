@@ -5,6 +5,7 @@
 package netfilter
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -151,6 +152,7 @@ done 2>/dev/null || true`
 func (c cable) compare(t *testing.T, name, script string, count *arrivaltest.Tally) (protects bool) {
 	t.Helper()
 	shell(t, clearRules)
+	forgetConnections(t)
 	if out, err := exec.Command("sh", "-ec", script).CombinedOutput(); err != nil { // #nosec G204 -- a rule set this file states
 		count.Refused++
 		t.Logf("%s: not loaded: %v %.200s", name, err, out)
@@ -163,7 +165,39 @@ func (c cable) compare(t *testing.T, name, script string, count *arrivaltest.Tal
 	}
 	protects = len(rules.Filters()) > 0
 	c.Compare(t, name+"\n"+script, rules.Arrivals(), protects, count)
+	if unread, may := rules.Unread(), strings.Contains(script, "\n# not read: "); may != (len(unread) > 0) || may && !strings.Contains(script, "\n# not read: "+strings.Join(unread, ", ")+"\n") {
+		t.Errorf("%s: not read %q\n%s", name, unread, script)
+	}
 	return protects
+}
+
+// forgetConnections empties the kernel's list of the connections it tracks. One
+// left from an earlier rule set is known where a later one opens another from
+// the same port, and a rule on new connections then passes it over.
+func forgetConnections(t *testing.T) {
+	t.Helper()
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_NETFILTER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const deletes = unix.NFNL_SUBSYS_CTNETLINK<<8 | 2 // IPCTNL_MSG_CT_DELETE, which with no attribute is of every one
+	request := nfRequest(0, unix.NLM_F_ACK, unix.AF_UNSPEC, nil)
+	binary.NativeEndian.PutUint16(request[4:], deletes)
+	answer := make([]byte, 1<<12)
+	err = unix.Sendto(fd, request, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK})
+	if err == nil {
+		var n int
+		n, _, err = unix.Recvfrom(fd, answer, 0)
+		if err == nil && n >= unix.SizeofNlMsghdr+4 {
+			if code := int32(binary.NativeEndian.Uint32(answer[unix.SizeofNlMsghdr:])); code != 0 { // #nosec G115 -- the kernel sends a signed number in four bytes
+				err = unix.Errno(-code)
+			}
+		}
+	}
+	// A kernel without this part tracks none that could be left.
+	if err = errors.Join(err, unix.Close(fd)); err != nil && !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOENT) {
+		t.Fatal(err)
+	}
 }
 
 // TestInItsOwnNetwork is what TestKernel runs, over one cable.
@@ -297,7 +331,9 @@ func (c cable) compareRandom(t *testing.T) {
 func pick(r *rand.Rand, from ...string) string { return from[r.IntN(len(from))] }
 
 // randomRuleset is a script that loads rules through nft, iptables, or its
-// older form.
+// older form. Each chain on a hook lets by at once every packet of TCP that opens
+// no connection: whether a connection is opened tells of the first packet, which
+// is the one judged, only where the rest of them get through.
 func randomRuleset(r *rand.Rand) string {
 	if r.IntN(5) < 3 {
 		return randomNft(r)
@@ -353,7 +389,7 @@ func randomNft(r *rand.Rand) string {
 	for i := range 1 + r.IntN(2) {
 		name := fmt.Sprintf("base%d", i)
 		hook, priority := pick(r, "input", "input", "input", "prerouting"), pick(r, "0", "0", "-300", "-150", "10")
-		fmt.Fprintf(&chains, " chain %s {\n  type filter hook %s priority %s; policy %s;\n }\n", name, hook, priority, pick(r, "accept", "accept", "drop"))
+		fmt.Fprintf(&chains, " chain %s {\n  type filter hook %s priority %s; policy %s;\n  tcp flags & syn == 0 accept\n }\n", name, hook, priority, pick(r, "accept", "accept", "drop"))
 		for range 1 + r.IntN(5) {
 			add(name, rule(func() string {
 				return pick(r, "accept", "accept", "drop", "drop", "jump one", "goto two", "counter", "reject", "return")
@@ -394,6 +430,9 @@ func randomIptables(r *rand.Rand) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%[1]s -N one\n%[1]s -N two\n", tool)
+	for _, chain := range []string{"INPUT", "PREROUTING -t raw", "PREROUTING -t mangle"} {
+		fmt.Fprintf(&b, "%s -A %s -p tcp ! --syn -j ACCEPT\n", tool, chain)
+	}
 	for _, name := range []string{"one", "two"} {
 		for range r.IntN(4) {
 			fmt.Fprintf(&b, "%s -A %s %s -j %s 2>/dev/null || true\n", tool, name, condition(), pick(r, "ACCEPT", "DROP", "RETURN", "REJECT", "LOG"))

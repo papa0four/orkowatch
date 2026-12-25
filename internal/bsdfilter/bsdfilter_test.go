@@ -138,6 +138,23 @@ func TestListings(t *testing.T) {
 	}
 }
 
+// A rule with a word that is not known is named as it was printed, and one
+// whose words are known is not, though what it does may depend on chance.
+func TestUnread(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rules Rules
+		want  []string
+	}{
+		"pf":       {PF("block drop in all probability 20%\nanchor \"a\" all {\n  block drop in all something-new 3\n}\nsomething-newer in all\n", anyPF()), []string{"block drop in all something-new 3", "something-newer in all"}},
+		"ipfilter": {IPFilter("block in all with short\nblock in from pool/13 to any\n", true), []string{"block in from pool/13 to any"}},
+		"ipfw":     {IPFW("00100 prob 0.5 deny ip from any to any\n00200 nat 1 ip from any to any\n00300 allow ip from any to any something-new\n", anyIPFW()), []string{"00200 nat 1 ip from any to any", "00300 allow ip from any to any something-new"}},
+	} {
+		if got := tc.rules.Unread(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 // One filter that blocks is enough, and one that is unclear leaves what the
 // others let in unclear.
 func TestThrough(t *testing.T) {

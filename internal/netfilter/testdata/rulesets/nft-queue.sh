@@ -1,4 +1,5 @@
 # may be unclear
+# not read: the nftables expression queue
 # Hands what is not SSH to a program.
 nft -f - <<'E'
 table inet host {

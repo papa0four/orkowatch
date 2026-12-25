@@ -142,7 +142,11 @@ func (m *machine) meets(name string, revision uint32, f *fields) (met, known boo
 		return f.one(3)&ipsetInvert != 0, revision > 0 && !p.Any
 	case "rpfilter":
 		return f.one(0)&rpfilterInvert == 0, p.device.Routed
+	case "limit", "hashlimit", "connlimit", "statistic", "time":
+		// Each depends on what came before the packet, or on when it comes.
+		return false, false
 	}
+	p.strange("the iptables match", name)
 	return false, false
 }
 
@@ -292,7 +296,9 @@ func (m *machine) target(name string, revision uint32, info []byte) {
 		s = state{tracked: s.tracked}
 	}
 	m.state = s
-	m.does = targetAction(name)
+	if m.does = targetAction(name); m.does.kind == unknown {
+		m.packet.strange("the iptables target", name)
+	}
 }
 
 // connmark sets the mark of the connection, or copies it to or from that of

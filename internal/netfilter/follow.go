@@ -13,7 +13,7 @@ import (
 
 type (
 	// condition is whether a rule applies to a packet.
-	condition uint8
+	condition = arrival.Applies
 
 	// actionKind is what a rule that applies does with the packet.
 	actionKind uint8
@@ -78,9 +78,9 @@ type (
 )
 
 const (
-	never condition = iota
-	always
-	perhaps
+	never   = arrival.Never
+	always  = arrival.Always
+	perhaps = arrival.Perhaps
 )
 
 const (

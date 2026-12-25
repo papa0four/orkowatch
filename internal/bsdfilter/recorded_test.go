@@ -60,6 +60,9 @@ func TestRecorded(t *testing.T) {
 				}
 				device := []*arrival.Device{{Name: r.Device, Routed: true, Outside: true, Address: host[0].Address, Addresses: host[0].Addresses}}
 				rules := r.rules()
+				if unread := rules.Unread(); len(unread) > 0 {
+					t.Errorf("not read: %q", unread)
+				}
 				arrivaltest.Hold(t, r.Listing, arrival.Fates(device, rules.Follow), arrival.Any(device, rules.Blocks), r.Arrived, &count)
 			}
 			if count.Unclear*20 > count.Right {

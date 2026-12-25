@@ -298,11 +298,13 @@ func (m *machine) step(t *table, e expression) {
 	case "limit", "quota", "connlimit":
 		m.applies = perhaps
 	case "socket", "osf", "xfrm", "tunnel", "rt", "inner", "numgen", "hash":
+		m.packet.strange("the nftables expression", e.name)
 		// Each loads a register by an attribute of its own, or ends the rule,
 		// so nothing loaded before it is relied on.
 		m.applies = perhaps
 		clear(m.registers[:])
 	default:
+		m.packet.strange("the nftables expression", e.name)
 		m.does = action{kind: unknown}
 	}
 }

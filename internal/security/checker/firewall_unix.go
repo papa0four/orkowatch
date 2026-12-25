@@ -47,14 +47,16 @@ type (
 	// of no manager: the chains of it that can block what arrives at the
 	// host, described, and what becomes of each kind of packet at each port,
 	// or why the rules could not be read. name is what a report calls the
-	// filter. The zero value is a platform whose managers are the only ones to
-	// ask. defaultKey is the rule on a filter that lets most ports be reached,
-	// empty on a platform that defines none.
+	// filter, and unread the parts of its rules that are not known here. The
+	// zero value is a platform whose managers are the only ones to ask.
+	// defaultKey is the rule on a filter that lets most ports be reached, empty
+	// on a platform that defines none.
 	kernelFilter struct {
 		name       string
 		backend    firewallBackend
 		chains     []string
 		arrivals   []arrival.Arrival
+		unread     []string
 		err        error
 		defaultKey registry.FindingKey
 	}
@@ -198,6 +200,10 @@ func (f *UnixFirewallChecker) judge(ctx context.Context, tools []firewallTool, k
 		}
 		kernel.arrivals = arrival.Fates(devices, func(p arrival.Packet) (arrival.Fate, bool) { return bsdfilter.Through(host.judged, p) })
 	}
+	for _, rules := range host.judged {
+		kernel.unread = append(kernel.unread, rules.Unread()...)
+	}
+	reportUnread(kernel.unread, r)
 	if kernel.defaultKey != "" {
 		f.concludeDefault(kernel, host.by, host.undetermined, reach, r)
 	}
@@ -245,38 +251,6 @@ func noDevices(err error) string {
 	return fmt.Sprintf("the host's interfaces and routes could not be read: %v", err)
 }
 
-// openings records what each interface is reached at: the ports the host's
-// firewall lets new connections in at, for each protocol and version of IP,
-// those it sends elsewhere, and those its rules do not show. It is recorded
-// whatever the rule concludes, since what is open is a fact of the host.
-func openings(arrivals []arrival.Arrival) []finding.Evidence {
-	names := map[arrival.Protocol]map[arrival.Family]finding.FactName{
-		arrival.TCP: {arrival.IPv4: finding.FactTCP4, arrival.IPv6: finding.FactTCP6},
-		arrival.UDP: {arrival.IPv4: finding.FactUDP4, arrival.IPv6: finding.FactUDP6},
-	}
-	var listed []finding.Evidence
-	for i := 0; i < len(arrivals); {
-		var facts []finding.Fact
-		other := make(map[arrival.Fate][]string)
-		on := arrivals[i]
-		for ; i < len(arrivals) && arrivals[i].Interface == on.Interface; i++ {
-			a := arrivals[i]
-			facts = append(facts, fact(names[a.Protocol][a.Family], cmp.Or(a.At(arrival.Accepted), "none")))
-			for _, fate := range []arrival.Fate{arrival.Redirected, arrival.Unclear} {
-				if ports := a.At(fate); ports != "" {
-					other[fate] = append(other[fate], fmt.Sprintf("%s over %s: %s", a.Protocol, a.Family, ports))
-				}
-			}
-		}
-		if !on.Outside {
-			facts = append(facts, fact(finding.FactScope, "not judged, since no default route leaves by it"))
-		}
-		listed = append(listed, evidence(finding.KindInterface, on.Interface, append(facts,
-			fact(finding.FactRedirected, strings.Join(other[arrival.Redirected], "; ")), fact(finding.FactUnclear, strings.Join(other[arrival.Unclear], "; ")))...))
-	}
-	return listed
-}
-
 // concludeDefault concludes the rule on a filter that lets most ports be
 // reached, which a host that nothing filters has none of. One kind of packet
 // let in is enough for it to be observed, with each kind that is. It is judged
@@ -298,7 +272,7 @@ func (f *UnixFirewallChecker) concludeDefault(kernel kernelFilter, filteredBy []
 	case len(filteredBy) == 0:
 		r.inconclusive(finding.ResultNotApplicable, "no firewall filters the host", kernel.defaultKey)
 	case kernel.err != nil:
-		r.inconclusive(finding.ResultError, f.advised(kernel.unread()), kernel.defaultKey)
+		r.inconclusive(finding.ResultError, f.advised(kernel.unreadable()), kernel.defaultKey)
 	case (accepted+unclear != "" || len(kernel.arrivals) == 0) && undetermined.reason != "":
 		// Another filter may block what those that answered let in.
 		r.inconclusive(undetermined.result, undetermined.reason, kernel.defaultKey)
@@ -316,7 +290,7 @@ func (f *UnixFirewallChecker) concludeDefault(kernel kernelFilter, filteredBy []
 // not say, or the kernel, where its rules could not be read.
 func (f *UnixFirewallChecker) unread(manager toolOutcome, kernel kernelFilter) toolOutcome {
 	if manager.reason == "" && kernel.err != nil {
-		manager = toolOutcome{result: finding.ResultError, reason: kernel.unread(), failed: true}
+		manager = toolOutcome{result: finding.ResultError, reason: kernel.unreadable(), failed: true}
 	}
 	if manager.failed {
 		manager.reason = f.advised(manager.reason)
@@ -330,8 +304,8 @@ func (k kernelFilter) stated() bool { return k.name != "" && k.err == nil }
 // open reports that it did, and that none of them can block.
 func (k kernelFilter) open() bool { return k.stated() && len(k.chains) == 0 }
 
-// unread says that the kernel's rules could not be read, and why.
-func (k kernelFilter) unread() string {
+// unreadable says that the kernel's rules could not be read, and why.
+func (k kernelFilter) unreadable() string {
 	return fmt.Sprintf("the rules %s holds could not be read: %v", k.name, k.err)
 }
 
@@ -355,7 +329,7 @@ func (f *UnixFirewallChecker) concludeStopped(tool firewallTool, state string, f
 		r.pass(tool.disabledKey)
 		r.note(finding.SymbolInfo, "%s: %s; the host is filtered by %s", tool.name, state, strings.Join(filteredBy, ", "))
 	case kernel.err != nil:
-		r.inconclusive(finding.ResultError, f.advised(fmt.Sprintf("%s is %s, and %s", tool.name, state, kernel.unread())), tool.disabledKey)
+		r.inconclusive(finding.ResultError, f.advised(fmt.Sprintf("%s is %s, and %s", tool.name, state, kernel.unreadable())), tool.disabledKey)
 	default:
 		r.observed(tool.disabledKey, evidence(finding.KindManager, tool.name, fact(finding.FactState, state)), reach)
 	}

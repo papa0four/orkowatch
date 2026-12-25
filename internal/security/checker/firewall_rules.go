@@ -9,21 +9,6 @@ import (
 	"strings"
 )
 
-// filterLines returns the trimmed lines of output that keep accepts. Every
-// firewall tool's rule listing is reduced this way; only the predicate
-// differs between them. It is built for the platforms whose firewall check
-// reads a tool's listing.
-func filterLines(output []byte, keep func(string) bool) []string {
-	lines := make([]string, 0)
-	for _, line := range strings.Split(string(output), "\n") {
-		line = strings.TrimSpace(line)
-		if keep(line) {
-			lines = append(lines, line)
-		}
-	}
-	return lines
-}
-
 // after is the words of line that follow key, its leading words, and whether
 // line begins with them, as each firewall tool states a setting by the words
 // that begin its line: "Status: active" is ["active"] after "Status:", and

@@ -22,6 +22,10 @@ type (
 	Rules struct {
 		bases   []*chain
 		devices map[*arrival.Device]*device
+
+		// unread are the parts of the rules a packet met that are not known
+		// here.
+		unread map[string]bool
 	}
 )
 
@@ -44,7 +48,7 @@ func Read() (*Rules, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Rules{bases: bases, devices: devices}, nil
+		return &Rules{bases: bases, devices: devices, unread: make(map[string]bool)}, nil
 	}
 	return nil, errNFChanged
 }
@@ -86,7 +90,7 @@ func readChains() ([]*chain, error) {
 // accepts, or that is for packets to another address, protects nothing of it.
 func (r *Rules) Filters() []string {
 	holds := func(asked func(p *packet) bool) bool {
-		return arrival.Any(r.listed(), func(p arrival.Packet) bool { return asked(newPacket(p, r.devices[p.Device])) })
+		return arrival.Any(r.listed(), func(p arrival.Packet) bool { return asked(r.packet(p)) })
 	}
 	marked := slices.ContainsFunc(r.bases, func(c *chain) bool { return holds(c.marks) })
 	var filters []string
@@ -119,9 +123,20 @@ func (c *chain) String() string {
 // Arrivals is the fate of each kind of packet that can reach the host.
 func (r *Rules) Arrivals() []arrival.Arrival {
 	return arrival.Fates(r.listed(), func(sample arrival.Packet) (arrival.Fate, bool) {
-		return fate(newPacket(sample, r.devices[sample.Device]), r.bases)
+		return fate(r.packet(sample), r.bases)
 	})
 }
+
+// packet is a sample as the rules see it.
+func (r *Rules) packet(sample arrival.Packet) *packet {
+	p := newPacket(sample, r.devices[sample.Device])
+	p.unread = r.unread
+	return p
+}
+
+// Unread lists the parts of the rules the packets followed so far have met that
+// are not known here, whose outcome is unclear.
+func (r *Rules) Unread() []string { return slices.Sorted(maps.Keys(r.unread)) }
 
 // listed is the host's interfaces in the kernel's order.
 func (r *Rules) listed() []*arrival.Device {

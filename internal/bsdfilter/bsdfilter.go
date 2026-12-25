@@ -23,13 +23,16 @@ type (
 	// Rules are the rules of one filter. Blocks reports whether they can block
 	// any packet that p stands for, and Follow is what they do with one, and
 	// whether a rule that names its address had a part in it.
+	// Unread lists the rules with a word that is not known here, whose part in
+	// it is unclear.
 	Rules interface {
+		Unread() []string
 		Blocks(p arrival.Packet) bool
 		Follow(p arrival.Packet) (fate arrival.Fate, named bool)
 	}
 
 	// applies is whether a rule, or one condition of it, holds for a packet.
-	applies uint8
+	applies = arrival.Applies
 
 	// condition is one condition of a rule: whether it holds, and whether it
 	// holds because it names the packet's address.
@@ -40,9 +43,9 @@ type (
 )
 
 const (
-	never applies = iota
-	always
-	perhaps
+	never   = arrival.Never
+	always  = arrival.Always
+	perhaps = arrival.Perhaps
 )
 
 // maxSteps is how many rules one packet is run through before its fate is
@@ -59,7 +62,7 @@ func holdsIf(met bool) applies {
 }
 
 // opposite is whether what does not hold where a does, does.
-func (a applies) opposite() applies {
+func opposite(a applies) applies {
 	switch a {
 	case never:
 		return always
@@ -99,7 +102,7 @@ func turned(c condition, inverted bool) condition {
 	}
 	return func(p arrival.Packet) (applies, bool) {
 		holds, _ := c(p)
-		return holds.opposite(), false
+		return opposite(holds), false
 	}
 }
 

@@ -306,14 +306,14 @@ firewall.all_profiles_disabled:
       id: "CM-6"
 
 firewall.profile_allows_inbound:
-  title: "Windows Firewall lets in connections no rule names"
+  title: "Windows Firewall lets most ports be reached"
   severity: "MEDIUM"
   cvss_score: 6.9
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
   rests_on:
     components: [windows-firewall]
   records:
-    firewall-profile: [state]
+    firewall-profile: [state, tcp_ipv4, tcp_ipv6, udp_ipv4, udp_ipv6, unclear, own_network]
     listening: [listening, addresses]
   environment:
     - metric: MAV
@@ -331,18 +331,20 @@ firewall.profile_allows_inbound:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
-    A profile of Windows Defender Firewall is on, and lets in connections
-    that no rule names: its default for incoming connections is to allow
-    them, or a rule allows every connection from everyone. NIST SP 800-53
-    SC-7(5) states the opposite policy: "Deny network communications traffic
-    by default and allow network communications traffic by exception".
+    A profile of Windows Defender Firewall is on, and lets new connections in
+    at more than half the ports there are: its default for incoming
+    connections is to allow them, or a rule for any program allows them. The
+    evidence states the ports each profile has open to any program. NIST SP
+    800-53 SC-7(5) states the opposite policy: "Deny network communications
+    traffic by default and allow network communications traffic by
+    exception".
   impact: >
-    A service that no rule names is reachable from the network, and so is
+    A service on any of those ports is reachable from the network, and so is
     one started later, without any change to the firewall.
   resolution: >
     Block incoming connections by default: netsh advfirewall set allprofiles
     firewallpolicy blockinbound,allowoutbound. Turn off or narrow a rule that
-    allows everything, which the evidence names, in Windows Defender Firewall
+    allows so much, which the evidence names, in Windows Defender Firewall
     with Advanced Security. Allow the connection you administer the host over
     first.
   references:

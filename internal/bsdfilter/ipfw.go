@@ -24,8 +24,9 @@ type (
 	// firstMatch are the rules of ipfw, in the order of their numbers: the
 	// first that applies and decides ends the search.
 	firstMatch struct {
-		rules []firstMatchRule
-		host  IPFWHost
+		rules  []firstMatchRule
+		host   IPFWHost
+		unread []string
 	}
 
 	// firstMatchRule is one rule: its number, what it does, and the number of
@@ -72,7 +73,10 @@ var ipfwActions = map[string]struct {
 
 // IPFWDefaultRule is the number ipfw(8) reserves for the default rule, which is
 // in every set of rules, and the last.
-const IPFWDefaultRule = "65535"
+const (
+	IPFWDefaultRule = "65535"
+	defaultNumber   = 65535
+)
 
 // IPFW reads the rules ipfw list prints. The default rule is the host's to
 // state, and need not be among them.
@@ -87,10 +91,15 @@ func IPFW(listing string, host IPFWHost) Rules {
 		line, _, _ = strings.Cut(line, "//")
 		w := split(line)
 		number, err := strconv.Atoi(w.next())
-		if err != nil {
+		if err != nil || number == defaultNumber && w.peek() == "count" {
+			// ipfw lists a counter of its own beside the default rule.
 			continue
 		}
+		of.strange = false
 		rules.rules = append(rules.rules, of.firstMatch(number, w))
+		if of.strange {
+			rules.unread = append(rules.unread, strings.TrimSpace(line))
+		}
 	}
 	return rules
 }
@@ -197,7 +206,7 @@ func (f *firstMatch) find(number int) int {
 }
 
 // firstMatch reads one rule after its number.
-func (of reader) firstMatch(number int, w words) firstMatchRule {
+func (of *reader) firstMatch(number int, w words) firstMatchRule {
 	r := firstMatchRule{number: number, does: ipfwUnknown}
 	if w.take("set") {
 		w.next()
@@ -213,6 +222,7 @@ func (of reader) firstMatch(number int, w words) firstMatchRule {
 		return r
 	}
 	r.act(&w)
+	of.strange = r.does == ipfwUnknown
 	r.conditions = append(r.conditions, group(&w, ipfwProtocol))
 	if w.take("from") {
 		r.conditions = append(r.conditions, of.ipfwEnd(&w, true))
@@ -284,7 +294,7 @@ func ipfwProtocol(_ *words, name string) condition {
 }
 
 // ipfwEnd reads one end of a rule: its addresses, and the ports after them.
-func (of reader) ipfwEnd(w *words, source bool) condition {
+func (of *reader) ipfwEnd(w *words, source bool) condition {
 	conditions := []condition{group(w, func(_ *words, text string) condition { return of.ipfwAddresses(text, source) })}
 	inverted := false
 	if len(*w) > 1 && w.peek() == "not" && isPorts((*w)[1]) {
@@ -299,7 +309,7 @@ func (of reader) ipfwEnd(w *words, source bool) condition {
 
 // ipfwAddresses reads a list of addresses. The packet is from no address of the
 // host.
-func (of reader) ipfwAddresses(text string, source bool) condition {
+func (of *reader) ipfwAddresses(text string, source bool) condition {
 	var any []condition
 	for _, one := range strings.Split(text, ",") {
 		switch {
@@ -320,7 +330,7 @@ func (of reader) ipfwAddresses(text string, source bool) condition {
 		default:
 			c, ok := network(one, source)
 			if !ok {
-				c = constant(perhaps)
+				c = of.unknown()
 			}
 			any = append(any, c)
 		}
@@ -351,7 +361,7 @@ func ipfwPorts(text string, source bool) condition {
 }
 
 // ipfwOption reads one option after a rule's ends.
-func (of reader) ipfwOption(w *words, word string) condition {
+func (of *reader) ipfwOption(w *words, word string) condition {
 	switch word {
 	case "in":
 		return constant(always)
@@ -414,8 +424,10 @@ func (of reader) ipfwOption(w *words, word string) condition {
 			return perhaps, false
 		}
 	}
-	return constant(perhaps)
+	return of.unknown()
 }
+
+func (f *firstMatch) Unread() []string { return f.unread }
 
 // ipfwDevice reads an interface: its name, a pattern, or an address it has.
 func ipfwDevice(name string) condition {

@@ -165,15 +165,20 @@ func Listen(t *testing.T, asked io.Writer, answers io.Reader) *Cable {
 	return c
 }
 
-// open takes each connection and closes it, since it was only to be opened.
+// open takes each connection and holds it until the other end drops it. One
+// closed here first could be known to the other end as refused.
 func open(l net.Listener) {
 	for {
 		taken, err := l.Accept()
 		if err != nil {
 			return
 		}
-		// One the other end has dropped already is closed with an error.
-		_ = end(taken) //nolint:errcheck // it is done with either way
+		go func() {
+			// It ends with an error, as it is dropped and not closed.
+			_ = taken.SetReadDeadline(time.Now().Add(answerWait)) //nolint:errcheck // it is done with either way
+			_, _ = taken.Read(make([]byte, 1))                    //nolint:errcheck // as above
+			_ = end(taken)                                        //nolint:errcheck // as above
+		}()
 	}
 }
 

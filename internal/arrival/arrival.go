@@ -21,6 +21,10 @@ type (
 	// do not show.
 	Fate uint8
 
+	// Applies is whether a rule, or one condition of it, holds for a packet.
+	// The zero value is one that does not.
+	Applies uint8
+
 	// Family is the version of IP a packet is of.
 	Family uint8
 
@@ -86,6 +90,13 @@ const (
 	Blocked
 	Accepted
 	Redirected
+)
+
+// Whether a rule holds for a packet.
+const (
+	Never Applies = iota
+	Always
+	Perhaps
 )
 
 // The families a sample is of.

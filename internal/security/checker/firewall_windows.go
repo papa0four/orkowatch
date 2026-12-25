@@ -8,14 +8,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 
 	winreg "golang.org/x/sys/windows/registry"
 
+	"github.com/papa0four/orkowatch/internal/arrival"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
+	"github.com/papa0four/orkowatch/internal/winfilter"
 )
 
 type (
@@ -117,141 +121,263 @@ func (f *WindowsFirewallChecker) Check(ctx context.Context) finding.AuditResult 
 		r.pass(totalRule)
 	}
 
-	open, err := readOpenRules()
-	f.judgeInbound(ctx, profiles, open, err, defaultRule, r)
-	f.reportRules(ctx, r)
+	rules, err := readFirewallRules()
+	f.judgeInbound(ctx, profiles, rules, err, defaultRule, r)
 	return r.finish(ctx)
 }
 
-// judgeInbound concludes the rule on incoming connections no rule names. A
-// profile that is on lets them in by its policy, or by a rule that allows
-// everything from everyone, which is as good as none. open are those rules, and
-// err why they could not be read.
-func (f *WindowsFirewallChecker) judgeInbound(ctx context.Context, profiles []firewallProfile, open []openRule, err error, rule registry.FindingKey, r *report) {
-	var seen []finding.Evidence
-	var unknown []string
+// inbound is what judging each profile found: what is open, what lets most ports
+// be reached, why one could not be judged, and the rules that were not read.
+type inbound struct {
+	open, seen      []finding.Evidence
+	unread, unknown []string
+}
+
+// judgeInbound concludes the rule on a profile that lets most ports be reached,
+// by its policy or by a rule for any program, and records what each profile that
+// is on has open. err is why the rules could not be read.
+func (f *WindowsFirewallChecker) judgeInbound(ctx context.Context, profiles []firewallProfile, rules storedRules, err error, key registry.FindingKey, r *report) {
+	var found inbound
 	for _, profile := range profiles {
-		if !profile.active {
-			continue
+		switch {
+		case !profile.active:
+		case !slices.Contains([]string{inboundAllowed, inboundBlocked, inboundBlockedAlways}, profile.inbound):
+			found.unknown = append(found.unknown, "netsh did not state what "+profile.name+" does with incoming connections")
+		case err == nil:
+			found.judge(profile, rules, r)
+		case profile.inbound == inboundAllowed:
+			found.lets(profile, allowsByDefault)
 		}
-		state := ""
-		switch profile.inbound {
-		case inboundAllowed:
-			state = "allows incoming connections by default"
-		case inboundBlocked:
-			for _, o := range open {
-				if o.applies(profile.name) {
-					state = "allows every incoming connection by the rule " + o.name
-				}
-			}
-		case inboundBlockedAlways:
-		default:
-			unknown = append(unknown, profile.name)
+	}
+
+	reportUnread(found.unread, r)
+	switch {
+	case len(found.seen) > 0:
+		r.observed(key, append(append(found.seen, hostListening(r, f.listeners(ctx))), found.open...)...)
+	case err != nil:
+		r.inconclusive(finding.ResultError, fmt.Sprintf("the firewall's rules could not be read: %v", err), key)
+	case len(found.unknown) > 0:
+		r.inconclusiveOn(finding.ResultUnknown, strings.Join(found.unknown, "; "), found.open, key)
+	default:
+		r.passOn(found.open, key)
+	}
+}
+
+// allowsByDefault is the state of a profile that lets in what no rule names.
+const allowsByDefault = "allows incoming connections by default"
+
+// lets records that a profile lets most ports be reached, and by what.
+func (i *inbound) lets(profile firewallProfile, state string) {
+	i.seen = append(i.seen, evidence(finding.KindProfile, profile.name, fact(finding.FactState, state)))
+}
+
+// judge follows connections through the rules of one profile. Where it blocks
+// whatever its rules allow, it has none.
+func (i *inbound) judge(profile firewallProfile, rules storedRules, r *report) {
+	var texts []string
+	if profile.inbound != inboundBlockedAlways {
+		texts = rules.of(profile.name)
+	}
+	allows := profile.inbound == inboundAllowed
+	read, strange := winfilter.Read(texts, profile.name, allows)
+	for _, text := range strange {
+		if !slices.Contains(i.unread, text) {
+			i.unread = append(i.unread, text)
 		}
-		if state != "" {
-			seen = append(seen, evidence(finding.KindProfile, profile.name, fact(finding.FactState, state)))
-		}
+	}
+	on := profileDevice(profile.name)
+	reached := read.Open(on, winfilter.Afar)
+	i.open = append(i.open, profileOpenings(profile.name, reached, read.Open(on, winfilter.Near)))
+	reportPrograms(profile.name, read, on, r)
+
+	meets := func(fate arrival.Fate) bool {
+		return slices.ContainsFunc(reached, func(a arrival.Arrival) bool { return a.Fate == fate })
 	}
 	switch {
-	case len(seen) > 0:
-		r.observed(rule, append(seen, hostListening(r, f.listeners(ctx)))...)
-	case err != nil:
-		r.inconclusive(finding.ResultError, fmt.Sprintf("the firewall's rules could not be read: %v", err), rule)
-	case len(unknown) > 0:
-		r.inconclusive(finding.ResultUnknown, "netsh did not state what is done with incoming connections: "+strings.Join(unknown, ", "), rule)
-	default:
-		r.pass(rule)
+	case allows:
+		i.lets(profile, allowsByDefault)
+	case meets(arrival.Accepted):
+		i.lets(profile, "lets most ports be reached by the rule "+strings.Join(read.Widest(), ", "))
+	case meets(arrival.Unclear):
+		i.unknown = append(i.unknown, "the rules do not show whether "+profile.name+" lets most ports be reached")
 	}
 }
 
-// openRule is a rule that allows every incoming connection: its name, and the
-// profiles it is for, or none for all of them.
-type openRule struct {
-	name     string
-	profiles []string
+// profileDevice stands for the interfaces a profile is for. Rules are of
+// profiles, and Windows gives an interface one by the network it is on.
+func profileDevice(profile string) *arrival.Device {
+	return &arrival.Device{Name: profile, Routed: true, Outside: true, Address: map[arrival.Family]netip.Addr{
+		arrival.IPv4: netip.MustParseAddr("192.0.2.1"), arrival.IPv6: netip.MustParseAddr("2001:db8::1")}}
 }
 
-func (o openRule) applies(profile string) bool {
-	return len(o.profiles) == 0 || slices.Contains(o.profiles, profile)
-}
-
-// firewallRuleKeys are where Windows keeps the rules of the host itself and
-// those Group Policy gives it.
-var firewallRuleKeys = []string{
-	`SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules`,
-	`SOFTWARE\Policies\Microsoft\WindowsFirewall\FirewallRules`,
-}
-
-// readOpenRules reads the rules that allow every incoming connection. They are
-// read as Windows keeps them, since netsh leaves out the app a rule is for, and
-// words the rest in the host's language.
-func readOpenRules() ([]openRule, error) {
-	var open []openRule
-	for _, path := range firewallRuleKeys {
-		key, err := winreg.OpenKey(winreg.LOCAL_MACHINE, path, winreg.QUERY_VALUE|winreg.WOW64_64KEY)
-		if errors.Is(err, winreg.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		names, err := key.ReadValueNames(0)
-		for _, name := range names {
-			value, _, errValue := key.GetStringValue(name)
-			err = errors.Join(err, errValue)
-			if o, ok := parseOpenRule(value); ok {
-				open = append(open, o)
-			}
-		}
-		if err := errors.Join(err, key.Close()); err != nil {
-			return nil, err
+// profileOpenings records what a profile has open to any program, from other
+// networks, and what more it has from the network the host is on.
+func profileOpenings(profile string, afar, near []arrival.Arrival) finding.Evidence {
+	entry := openings(afar)[0]
+	entry.Kind, entry.Subject = finding.KindProfile, profile
+	var more []string
+	for i, a := range near {
+		if ports := a.At(arrival.Accepted); ports != "" && ports != afar[i].At(arrival.Accepted) {
+			more = append(more, fmt.Sprintf("%s over %s: %s", a.Protocol, a.Family, ports))
 		}
 	}
-	return open, nil
+	if len(more) > 0 {
+		entry.Facts = append(entry.Facts, fact(finding.FactOwnNetwork, strings.Join(more, "; ")))
+	}
+	return entry
 }
 
-// parseOpenRule reads a rule as Windows keeps it, fields of a name and a value
-// between bars, and reports whether it allows every incoming connection: it is
-// on, and has no field that narrows it, as an app, a port, or an address. A
-// field not known here is taken to narrow it.
-func parseOpenRule(text string) (openRule, bool) {
-	var o openRule
-	stated := make(map[string]string)
-	for _, field := range strings.Split(text, "|") {
-		name, value, ok := strings.Cut(field, "=")
-		if !ok {
-			continue
+// reportPrograms lists what a profile has open to one program alone, which is
+// open only while that program listens there. Those with the same ports are on
+// one line.
+func reportPrograms(profile string, rules winfilter.Rules, on *arrival.Device, r *report) {
+	afar, near := rules.Programs(on, winfilter.Afar), rules.Programs(on, winfilter.Near)
+	named := make(map[string][]string)
+	for i, program := range afar {
+		described := programPorts(program)
+		if own := programPorts(near[i]); own != described {
+			described = strings.TrimPrefix(described+"; from its own network: "+own, "; ")
 		}
-		switch name {
-		case "Action", "Active", "Dir", "Protocol":
-			stated[name] = strings.ToLower(value)
-		case "Profile":
-			o.profiles = append(o.profiles, value)
-		case "Name":
-			o.name = value
-		case "Desc", "EmbedCtxt", "Edge":
-		default:
-			return openRule{}, false
+		if described != "" {
+			named[described] = append(named[described], program.Name)
 		}
 	}
-	// A rule for TCP or for UDP, by its number, lets in every one of those.
-	return o, stated["Action"] == "allow" && stated["Active"] == "true" && stated["Dir"] == "in" &&
-		slices.Contains([]string{"", "6", "17"}, stated["Protocol"])
-}
-
-// reportRules lists the rules the firewall holds, which is worth doing only
-// when at least one profile is enforcing them.
-func (f *WindowsFirewallChecker) reportRules(ctx context.Context, r *report) {
-	output, err := hostcmd.RunProgram(ctx, "netsh.exe", "advfirewall", "firewall", "show", "rule", "name=all", "verbose")
-	if err != nil {
-		r.note(finding.SymbolError, "Error enumerating firewall rules: %v", err)
+	if len(named) == 0 {
 		return
 	}
-
-	r.section("Firewall Rules:")
-	for _, rule := range parseWindowsFirewallRules([]byte(output)) {
-		r.lines(" " + rule)
+	r.section(fmt.Sprintf("%s profile, open to one program while it listens:", profile))
+	for _, ports := range slices.Sorted(maps.Keys(named)) {
+		r.lines(" " + ports + ": " + strings.Join(named[ports], ", "))
 	}
+}
+
+// programPorts is what is open to a program, with the versions of IP said once
+// where both are the same.
+func programPorts(program winfilter.Program) string {
+	ports := make(map[arrival.Protocol]map[arrival.Family]string)
+	for _, a := range program.Open {
+		if ports[a.Protocol] == nil {
+			ports[a.Protocol] = make(map[arrival.Family]string)
+		}
+		ports[a.Protocol][a.Family] = strings.Replace(a.At(arrival.Accepted), "1-65535", "any port", 1)
+	}
+	var said []string
+	for _, protocol := range []arrival.Protocol{arrival.TCP, arrival.UDP} {
+		four, six := ports[protocol][arrival.IPv4], ports[protocol][arrival.IPv6]
+		switch {
+		case four == six && four != "":
+			said = append(said, fmt.Sprintf("%s %s", protocol, four))
+		default:
+			for _, family := range []arrival.Family{arrival.IPv4, arrival.IPv6} {
+				if listed := ports[protocol][family]; listed != "" {
+					said = append(said, fmt.Sprintf("%s over %s %s", protocol, family, listed))
+				}
+			}
+		}
+	}
+	return strings.Join(append(said, program.Words...), ", ")
+}
+
+// policyPath is where Windows keeps the settings of the firewall Group Policy
+// gives the host.
+const policyPath = `SOFTWARE\Policies\Microsoft\WindowsFirewall`
+
+// firewallRuleKeys are where Windows keeps the rules of the host itself, those a
+// device manager gives it, and those Group Policy does, each over the one before
+// it for a rule of the same name.
+var firewallRuleKeys = []string{
+	`SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules`,
+	`SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\Mdm\FirewallRules`,
+	policyPath + `\FirewallRules`,
+}
+
+// policyProfiles are the names Windows keeps the profiles by.
+var policyProfiles = map[string]string{"Domain": "DomainProfile", "Private": "StandardProfile", "Public": "PublicProfile"}
+
+// storedRules are the rules Windows holds, those of the host itself apart from
+// the rest, and the profiles for which Group Policy leaves the host's out.
+type storedRules struct {
+	own, given map[string]string
+	givenOnly  map[string]bool
+}
+
+// of is the rules in effect for a profile.
+func (s storedRules) of(profile string) []string {
+	texts := slices.Collect(maps.Values(s.given))
+	if !s.givenOnly[profile] {
+		for name, text := range s.own {
+			if _, over := s.given[name]; !over {
+				texts = append(texts, text)
+			}
+		}
+	}
+	slices.Sort(texts)
+	return texts
+}
+
+// readFirewallRules reads the rules as Windows keeps them, since netsh leaves
+// out the app a rule is for, and words the rest in the host's language.
+func readFirewallRules() (storedRules, error) {
+	rules := storedRules{own: make(map[string]string), given: make(map[string]string), givenOnly: make(map[string]bool)}
+	for i, at := range firewallRuleKeys {
+		into := rules.given
+		if i == 0 {
+			into = rules.own
+		}
+		if err := readRuleKey(at, into); err != nil {
+			return storedRules{}, err
+		}
+	}
+	for profile, name := range policyProfiles {
+		merges, stated, err := policyNumber(policyPath+`\`+name, "AllowLocalPolicyMerge")
+		if err != nil {
+			return storedRules{}, err
+		}
+		rules.givenOnly[profile] = stated && merges == 0
+	}
+	return rules, nil
+}
+
+// readRuleKey reads the rules under a key, by the names Windows gives them. A
+// key that is not there holds none.
+func readRuleKey(at string, into map[string]string) (err error) {
+	key, err := winreg.OpenKey(winreg.LOCAL_MACHINE, at, winreg.QUERY_VALUE|winreg.WOW64_64KEY)
+	if errors.Is(err, winreg.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, key.Close()) }()
+	names, err := key.ReadValueNames(0)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		text, _, err := key.GetStringValue(name)
+		if err != nil {
+			return err
+		}
+		into[strings.ToLower(name)] = text
+	}
+	return nil
+}
+
+// policyNumber reads a number Group Policy sets, and whether it does.
+func policyNumber(at, name string) (value uint64, stated bool, err error) {
+	key, err := winreg.OpenKey(winreg.LOCAL_MACHINE, at, winreg.QUERY_VALUE|winreg.WOW64_64KEY)
+	if errors.Is(err, winreg.ErrNotExist) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { err = errors.Join(err, key.Close()) }()
+	value, _, err = key.GetIntegerValue(name)
+	if errors.Is(err, winreg.ErrNotExist) {
+		return 0, false, nil
+	}
+	return value, err == nil, err
 }
 
 // parseWindowsFirewallStatus reads the per-profile state from netsh output.
@@ -290,14 +416,4 @@ func parseWindowsFirewallStatus(output string) []firewallProfile {
 		}
 	}
 	return profiles
-}
-
-// parseWindowsFirewallRules keeps each rule's name, enabled state, and
-// direction from the verbose rule listing.
-func parseWindowsFirewallRules(output []byte) []string {
-	return filterLines(output, func(line string) bool {
-		return strings.HasPrefix(line, "Rule Name:") ||
-			strings.HasPrefix(line, "Enabled:") ||
-			strings.HasPrefix(line, "Direction:")
-	})
 }

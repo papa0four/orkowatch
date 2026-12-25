@@ -85,61 +85,54 @@ func TestParseWindowsFirewallPolicy(t *testing.T) {
 	}
 }
 
-// A rule allows everything only where it is on, for incoming connections, and
-// narrowed by nothing. The narrowed ones are of the forms Windows 11 holds.
-func TestParseOpenRule(t *testing.T) {
-	const all = "v2.32|Action=Allow|Active=TRUE|Dir=In|"
-	for text, open := range map[string]bool{
-		all + "Name=everything|":                                           true,
-		all + "Protocol=6|Profile=Public|Name=all of TCP|":                 true,
-		all + "Protocol=17|Name=all of UDP|EmbedCtxt=mine|":                true,
-		all + "Protocol=1|Name=ICMP|":                                      false,
-		all + "Protocol=6|LPort=22|Name=sshd|":                             false,
-		all + "App=%SystemRoot%\\system32\\svchost.exe|Name=a program|":    false,
-		all + "AppPkgId=S-1-15-2-1|LUOwn=S-1-5-21-1-2-3-1001|Name=an app|": false,
-		all + "RA4=LocalSubnet|Name=the network it is on|":                 false,
-		all + "SomethingNew=1|Name=of a later version|":                    false,
-		"v2.32|Action=Block|Active=TRUE|Dir=In|Name=a block|":              false,
-		"v2.32|Action=Allow|Active=FALSE|Dir=In|Name=off|":                 false,
-		"v2.32|Action=Allow|Active=TRUE|Dir=Out|Name=outgoing|":            false,
-		"": false,
-	} {
-		if _, got := parseOpenRule(text); got != open {
-			t.Errorf("%s allows everything: %t, want %t", text, got, open)
-		}
+// The rules Group Policy gives a host are in effect over its own of the same
+// name, and alone where it leaves the host's out of a profile.
+func TestStoredRules(t *testing.T) {
+	rules := storedRules{own: map[string]string{"a": "own a", "b": "own b"}, given: map[string]string{"a": "given a"}, givenOnly: map[string]bool{"Public": true}}
+	if got := rules.of("Private"); !slices.Equal(got, []string{"given a", "own b"}) {
+		t.Errorf("a profile both are in effect for has %q", got)
 	}
-	o, _ := parseOpenRule(all + "Profile=Private|Profile=Domain|Name=x|")
-	if !o.applies("Private") || !o.applies("Domain") || o.applies("Public") {
-		t.Errorf("a rule for two profiles applies to %v", o.profiles)
+	if got := rules.of("Public"); !slices.Equal(got, []string{"given a"}) {
+		t.Errorf("a profile Group Policy's alone are in effect for has %q", got)
 	}
 }
 
 // The rule on incoming connections looks at the profiles that are on, by their
-// policy and by the rules that allow everything, and names what lets them in.
+// policy and by the rules for any program, names what lets most ports be
+// reached, and states what is open whatever it concludes.
 func TestJudgeInbound(t *testing.T) {
 	const rule = "firewall.profile_allows_inbound"
 	blocks, always := firewallProfile{"Private", true, inboundBlocked}, firewallProfile{"Public", true, inboundBlockedAlways}
-	everywhere, public := openRule{name: "everything"}, openRule{name: "everything", profiles: []string{"Public"}}
+	const everywhere, public = "v2.32|Action=Allow|Active=TRUE|Dir=In|Name=everything|", "v2.32|Action=Allow|Active=TRUE|Dir=In|Profile=Public|Name=everything|"
+	const ssh, program = "v2.32|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=22|Name=ssh|", `v2.32|Action=Allow|Active=TRUE|Dir=In|App=C:\x.exe|Name=x|`
+	const strange = "v2.32|Action=Allow|Active=TRUE|Dir=In|SomethingNew=1|Name=y|"
 	for name, tc := range map[string]struct {
 		profiles []firewallProfile
-		open     []openRule
+		rules    []string
 		err      error
 		want     finding.Result
 		says     string
 	}{
-		"each blocks":               {[]firewallProfile{blocks, always}, nil, nil, finding.ResultPass, ""},
+		"each blocks":               {[]firewallProfile{blocks, always}, nil, nil, finding.ResultPass, "Subject:Private Facts:[{Name:tcp_ipv4 Value:none}"},
+		"a port is open":            {[]firewallProfile{blocks}, []string{ssh}, nil, finding.ResultPass, "{Name:tcp_ipv4 Value:22}"},
+		"open to one program":       {[]firewallProfile{blocks}, []string{program}, nil, finding.ResultPass, "{Name:tcp_ipv4 Value:none}"},
+		"a rule not read":           {[]firewallProfile{blocks}, []string{strange}, nil, finding.ResultUnknown, "whether Private lets most ports be reached"},
 		"one allows":                {[]firewallProfile{blocks, {"Public", true, inboundAllowed}}, nil, nil, finding.ResultFail, "Public"},
 		"one that is off allows":    {[]firewallProfile{blocks, {"Public", false, inboundAllowed}}, nil, nil, finding.ResultPass, ""},
 		"one does not say":          {[]firewallProfile{{"Public", true, ""}}, nil, nil, finding.ResultUnknown, "Public"},
-		"a rule allows everything":  {[]firewallProfile{blocks}, []openRule{everywhere}, nil, finding.ResultFail, "the rule everything"},
-		"a rule of another profile": {[]firewallProfile{blocks}, []openRule{public}, nil, finding.ResultPass, ""},
-		"a rule that is overridden": {[]firewallProfile{always}, []openRule{everywhere}, nil, finding.ResultPass, ""},
+		"a rule allows everything":  {[]firewallProfile{blocks}, []string{everywhere}, nil, finding.ResultFail, "lets most ports be reached by the rule everything"},
+		"a rule of another profile": {[]firewallProfile{blocks}, []string{public}, nil, finding.ResultPass, ""},
+		"a rule that is overridden": {[]firewallProfile{always}, []string{everywhere}, nil, finding.ResultPass, ""},
 		"the rules were not read":   {[]firewallProfile{blocks}, nil, errors.New("denied"), finding.ResultError, "denied"},
 		"not read, and one allows":  {[]firewallProfile{{"Public", true, inboundAllowed}}, nil, errors.New("denied"), finding.ResultFail, "Public"},
 	} {
 		f := NewFirewallChecker(registry.OSContext{Platform: registry.PlatformWindows}, func(context.Context) Listeners { return Listeners{} })
 		r := newReport(f.checkIdentity)
-		f.judgeInbound(context.Background(), tc.profiles, tc.open, tc.err, rule, r)
+		own := make(map[string]string)
+		for _, text := range tc.rules {
+			own[text] = text
+		}
+		f.judgeInbound(context.Background(), tc.profiles, storedRules{own: own}, tc.err, rule, r)
 		if len(r.result.Conditions) != 1 {
 			t.Fatalf("%s: %+v, want one condition", name, r.result.Conditions)
 		}

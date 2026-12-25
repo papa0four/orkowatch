@@ -38,6 +38,7 @@ type (
 		arrival.Packet
 		family, protocol uint8
 		device           *device
+		unread           map[string]bool
 		link             header
 		network          header
 		transport        header
@@ -144,6 +145,14 @@ func newPacket(sample arrival.Packet, d *device) *packet {
 		p.transport.put(13, []byte{flagSYN})
 	}
 	return p
+}
+
+// strange notes a part of a rule that is not known here, and that leaves what
+// the rule does unclear.
+func (p *packet) strange(what, name string) {
+	if p.unread != nil {
+		p.unread[what+" "+name] = true
+	}
 }
 
 // put writes known bytes, and what each is of. One origin is of them all.

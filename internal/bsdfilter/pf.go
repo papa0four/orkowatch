@@ -41,6 +41,8 @@ type (
 		// otherwise is the fate of a packet no rule applies to.
 		otherwise arrival.Fate
 
+		unread []string
+
 		// since15 is whether the rules are followed as pf does since FreeBSD
 		// 15.
 		since15 bool
@@ -71,10 +73,21 @@ type (
 		groups map[string][]string
 		tables Tables
 
-		// anchor is the path of the one whose rules are being read.
-		anchor string
+		// anchor is the path of the one whose rules are being read, and strange
+		// whether the rule being read has a word that is not known.
+		anchor  string
+		strange bool
 	}
 )
+
+// unknown is a condition written in a word that is not known here, which may or
+// may not hold.
+func (of *reader) unknown() condition {
+	of.strange = true
+	return constant(perhaps)
+}
+
+func (l *lastMatch) Unread() []string { return l.unread }
 
 // PF reads the rules pfctl -a '*' -sr prints, which are pf's own and those of
 // each anchor inside the line that calls it.
@@ -102,8 +115,11 @@ func PF(listing string, host PFHost) Rules {
 			name = strings.Trim(w.next(), `"`)
 		}
 		in := into[len(into)-1]
-		of.anchor = in.path
+		of.anchor, of.strange = in.path, false
 		rule := of.lastMatch(kind, w)
+		if of.strange {
+			rules.unread = append(rules.unread, line)
+		}
 		rule.wildcard, rule.path = strings.HasSuffix(name, "*"), strings.TrimSuffix(path.Join(in.path, name), "*")
 		if kind == "match" && !host.Since15 {
 			rule.quick = false
@@ -137,7 +153,11 @@ func IPFilter(listing string, passes bool) Rules {
 		if kind == "skip" {
 			skips, _ = strconv.Atoi(w.next()) //nolint:errcheck // one that is no number skips none, and leaves the rule to be read
 		}
-		rule := reader{}.lastMatch(kind, w)
+		var of reader
+		rule := of.lastMatch(kind, w)
+		if of.strange {
+			rules.unread = append(rules.unread, strings.TrimSpace(line))
+		}
 		if skips > 0 {
 			rule.decides, rule.skips = false, skips
 		}
@@ -268,7 +288,7 @@ func (r *lastMatchRule) leaves(so passed) passed {
 }
 
 // lastMatch reads one rule after its first word, which is what it does.
-func (of reader) lastMatch(kind string, w words) *lastMatchRule {
+func (of *reader) lastMatch(kind string, w words) *lastMatchRule {
 	r := &lastMatchRule{anchor: kind == "anchor"}
 	switch kind {
 	case "pass":
@@ -278,7 +298,7 @@ func (of reader) lastMatch(kind string, w words) *lastMatchRule {
 	case "match", "anchor", "log", "count", "skip":
 	default:
 		// What it does is not known, so where it applies the fate is not.
-		r.decides, r.fate = true, arrival.Unclear
+		r.decides, r.fate, of.strange = true, arrival.Unclear, true
 	}
 
 	for len(w) > 0 {
@@ -301,7 +321,7 @@ var asides = map[string]int{
 
 // condition reads one condition of the rule from its first word, or notes what
 // else the word says of the rule and gives none.
-func (of reader) condition(r *lastMatchRule, w *words, word string) condition {
+func (of *reader) condition(r *lastMatchRule, w *words, word string) condition {
 	if follows, aside := asides[wordOnly(word)]; aside {
 		for range follows {
 			w.next()
@@ -348,9 +368,13 @@ func (of reader) condition(r *lastMatchRule, w *words, word string) condition {
 	case "with":
 		// Each asks for something wrong with the packet, or an option of it.
 		w.take("not")
+		w.next()
+		return constant(perhaps)
+	case "probability":
+		w.next()
 		return constant(perhaps)
 	}
-	return constant(perhaps)
+	return of.unknown()
 }
 
 // wordOnly is a word without the parentheses that follow it with no space.
@@ -390,7 +414,7 @@ func flags(text string) condition {
 }
 
 // endpoint reads one end of a rule: its address, and the port after it.
-func (of reader) endpoint(w *words, source bool) condition {
+func (of *reader) endpoint(w *words, source bool) condition {
 	inverted := w.take("!")
 	conditions := []condition{turned(of.address(w.next(), source), inverted)}
 	if w.peek() == "-" {
@@ -410,7 +434,7 @@ func (of reader) endpoint(w *words, source bool) condition {
 }
 
 // address reads an address of a rule.
-func (of reader) address(text string, source bool) condition {
+func (of *reader) address(text string, source bool) condition {
 	inner := strings.Trim(text, "()")
 	name, what, _ := strings.Cut(inner, ":")
 	switch {
@@ -434,7 +458,7 @@ func (of reader) address(text string, source bool) condition {
 	if c, ok := network(text, source); ok {
 		return c
 	}
-	return constant(perhaps)
+	return of.unknown()
 }
 
 // onDevice is a condition on the interface the packet arrives on, by its name
