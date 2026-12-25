@@ -13,7 +13,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/arrival/arrivaltest"
 )
 
-// recording is one rule set as FreeBSD printed it back, what the host adds to
+// recording is one rule set as the system printed it back, what the host adds to
 // it, and which packets sent through it arrived. TestKernel writes one for each
 // it compares, where OWATCH_KERNEL_RECORD names a file.
 type recording struct {
@@ -25,7 +25,14 @@ type recording struct {
 	Since15 bool                `json:"since15,omitempty"`
 	IPv4    bool                `json:"ipv4,omitempty"`
 	IPv6    bool                `json:"ipv6,omitempty"`
+	OpenBSD bool                `json:"openbsd,omitempty"`
 	Arrived arrivaltest.Arrived `json:"arrived"`
+
+	// Translations are the rules FreeBSD prints apart.
+	Translations string `json:"translations,omitempty"`
+
+	// Elsewhere is whether a rule sends packets to what does not listen.
+	Elsewhere bool `json:"elsewhere,omitempty"`
 
 	tables Tables
 }
@@ -35,10 +42,10 @@ func (r recording) rules() Rules {
 	if r.Filter == "ipfw" {
 		return IPFW(r.Listing, IPFWHost{IPv4: r.IPv4, IPv6: r.IPv6, HeldTables: r.tables})
 	}
-	return PF(r.Listing, PFHost{Skipped: r.Skipped, Since15: r.Since15, Groups: r.Groups, HeldTables: r.tables})
+	return PF(r.Listing, PFHost{Skipped: r.Skipped, Since15: r.Since15, OpenBSD: r.OpenBSD, Translations: r.Translations, Groups: r.Groups, HeldTables: r.tables})
 }
 
-// TestRecorded holds the package to what FreeBSD did with each rule set of
+// TestRecorded holds the package to what FreeBSD and OpenBSD did with each rule set of
 // testdata/recorded, a file a release, on any system.
 func TestRecorded(t *testing.T) {
 	files, err := filepath.Glob("testdata/recorded/*.jsonl")
@@ -60,6 +67,7 @@ func TestRecorded(t *testing.T) {
 				}
 				device := []*arrival.Device{{Name: r.Device, Routed: true, Outside: true, Address: host[0].Address, Addresses: host[0].Addresses}}
 				rules := r.rules()
+				count.Answered = !r.Elsewhere
 				if unread := rules.Unread(); len(unread) > 0 {
 					t.Errorf("not read: %q", unread)
 				}

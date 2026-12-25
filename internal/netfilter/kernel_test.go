@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,8 +88,12 @@ func TestKernel(t *testing.T) {
 	}
 }
 
-// cable is the two networks, and loads rule sets into this one.
-type cable struct{ *arrivaltest.Cable }
+// cable is the two networks, and loads rule sets into this one. peer is the
+// process in the other.
+type cable struct {
+	*arrivaltest.Cable
+	peer int
+}
 
 func shell(t *testing.T, script string) {
 	t.Helper()
@@ -97,7 +102,7 @@ func shell(t *testing.T, script string) {
 	}
 }
 
-func newCable(t *testing.T) *arrivaltest.Cable {
+func newCable(t *testing.T) cable {
 	t.Helper()
 	if os.Getenv(roleVariable) != "host" {
 		t.Skip("run by TestKernel")
@@ -136,7 +141,7 @@ func newCable(t *testing.T) *arrivaltest.Cable {
 			ip neigh replace 192.0.2.1 lladdr 02:00:00:00:00:01 dev far; ip neigh replace 2001:db8::1 lladdr 02:00:00:00:00:01 dev far'
 		ip route add default via 192.0.2.2; ip route add default via 2001:db8::2`, peer.Process.Pid))
 
-	return arrivaltest.Listen(t, send, answers)
+	return cable{arrivaltest.Listen(t, send, answers), peer.Process.Pid}
 }
 
 // clearRules empties every table a rule set can have filled.
@@ -202,11 +207,69 @@ func forgetConnections(t *testing.T) {
 
 // TestInItsOwnNetwork is what TestKernel runs, over one cable.
 func TestInItsOwnNetwork(t *testing.T) {
-	c := cable{newCable(t)}
+	c := newCable(t)
 	t.Run("rulesets", c.compareRulesets)
 	t.Run("random", c.compareRandom)
 	t.Run("damaged", damagedLegacy)
+	t.Run("loopback", c.compareLoopback)
 	t.Run("bridged", c.compareBridged)
+}
+
+// compareLoopback opens connections from the other network to a port nothing
+// listens at but what rules send elsewhere, with a service that listens on
+// loopback alone, and holds what the package says of loopback to whether one
+// opens. local is whether the kernel is to route to loopback.
+func (c cable) compareLoopback(t *testing.T) {
+	// A program that is handed packets for others asks for them by this option.
+	takes := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
+		var err error
+		if errControl := raw.Control(func(fd uintptr) { err = unix.SetsockoptInt(int(fd), unix.SOL_IP, unix.IP_TRANSPARENT, 1) }); errControl != nil {
+			return errControl
+		}
+		return err
+	}}
+	for _, address := range []string{"127.0.0.1:9001", "[::1]:9001"} {
+		l, err := takes.Listen(t.Context(), "tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() }) //nolint:errcheck // the test is over
+	}
+
+	const prerouting = "table inet t { chain c { type nat hook prerouting priority -100; "
+	for name, tc := range map[string]struct {
+		rules, to string
+		local     bool
+		reached   bool
+	}{
+		"nothing":                       {"true", "192.0.2.1", true, false},
+		"sent to loopback":              {"nft '" + prerouting + "tcp dport 9000 dnat ip to 127.0.0.1:9001; }; }'", "192.0.2.1", true, true},
+		"sent there, not routed":        {"nft '" + prerouting + "tcp dport 9000 dnat ip to 127.0.0.1:9001; }; }'", "192.0.2.1", false, false},
+		"sent there from one address":   {"nft '" + prerouting + "ip saddr 192.0.2.2 tcp dport 9000 dnat ip to 127.0.0.1:9001; }; }'", "192.0.2.1", true, true},
+		"sent where a map says":         {"nft '" + prerouting + "dnat ip to tcp dport map { 9000 : 127.0.0.1 . 9001 }; }; }' || nft '" + prerouting + "dnat ip addr . port to tcp dport map { 9000 : 127.0.0.1 . 9001 }; }; }'", "192.0.2.1", true, true},
+		"sent to another port":          {"nft '" + prerouting + "tcp dport 9000 redirect to :9001; }; }'", "192.0.2.1", true, false},
+		"sent to another host":          {"nft '" + prerouting + "tcp dport 9000 dnat ip to 198.51.100.9:9001; }; }'", "192.0.2.1", true, false},
+		"sent to loopback over IPv6":    {"nft '" + prerouting + "tcp dport 9000 dnat ip6 to [::1]:9001; }; }'", "2001:db8::1", true, false},
+		"by iptables":                   {"iptables -t nat -A PREROUTING -p tcp --dport 9000 -j DNAT --to-destination 127.0.0.1:9001", "192.0.2.1", true, true},
+		"by iptables, to a port":        {"iptables -t nat -A PREROUTING -p tcp --dport 9000 -j REDIRECT --to-ports 9001", "192.0.2.1", true, false},
+		"by iptables, to a host":        {"iptables -t nat -A PREROUTING -p tcp --dport 9000 -j DNAT --to-destination 198.51.100.9", "192.0.2.1", true, false},
+		"handed to a proxy":             {"nft 'table inet t { chain c { type filter hook prerouting priority -150; meta nfproto ipv4 tcp dport 9000 tproxy ip to 127.0.0.1:9001 accept; }; }'", "192.0.2.1", false, true},
+		"handed to a proxy over IPv6":   {"nft 'table inet t { chain c { type filter hook prerouting priority -150; meta nfproto ipv6 tcp dport 9000 tproxy ip6 to [::1]:9001 accept; }; }'", "2001:db8::1", false, true},
+		"handed to a proxy by iptables": {"iptables -t mangle -A PREROUTING -p tcp --dport 9000 -j TPROXY --on-ip 127.0.0.1 --on-port 9001", "192.0.2.1", false, true},
+	} {
+		set := map[bool]string{false: "0", true: "1"}[tc.local]
+		shell(t, clearRules+"\niptables -t nat -F; iptables -t mangle -F; echo "+set+" >/proc/sys/net/ipv4/conf/eth0/route_localnet\n"+tc.rules)
+		forgetConnections(t)
+		rules, err := Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		opens := exec.Command("nsenter", "-t", strconv.Itoa(c.peer), "-n", "timeout", "1", "bash", "-c", "exec 3<>/dev/tcp/"+tc.to+"/9000").Run() == nil // #nosec G204 -- an address this file states
+		if said := rules.ToLoopback(); said != tc.reached || opens != tc.reached {
+			t.Errorf("%s: a connection opens: %t, and the rules are said to send it to loopback: %t, want both %t", name, opens, said, tc.reached)
+		}
+	}
+	shell(t, "echo 0 >/proc/sys/net/ipv4/conf/eth0/route_localnet")
 }
 
 // compareBridged puts the cable under a bridge, which the addresses move to,

@@ -7,8 +7,10 @@ package netfilter
 import (
 	"encoding/binary"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -21,7 +23,8 @@ type (
 	// device is the interface a packet arrives on, with what the kernel's
 	// rules can ask of one: its type, and the group it is in. under are the
 	// interfaces a packet passes before it, as the ports of a bridge, and
-	// whole whether it passes one as it is, without a tag of its own.
+	// whole whether it passes one as it is, without a tag of its own. localnet
+	// is whether packets on it can be sent to loopback's addresses.
 	device struct {
 		*arrival.Device
 		under      []string
@@ -29,6 +32,7 @@ type (
 		kind       uint16
 		group      uint32
 		groupKnown bool
+		localnet   bool
 	}
 
 	// packet is a sample with its headers, as they are on the wire. A byte of
@@ -42,6 +46,10 @@ type (
 		link             header
 		network          header
 		transport        header
+
+		// looped is whether a rule it met sends it to loopback, or to where is
+		// not known.
+		looped bool
 	}
 
 	// header is bytes, each with which of its bits are known, and what of the
@@ -194,8 +202,9 @@ func readDevices() (map[*arrival.Device]*device, error) {
 		return nil, err
 	}
 	devices := make(map[*arrival.Device]*device, len(listed))
+	every := routesLocalnet("all")
 	for _, l := range listed {
-		d := &device{Device: l}
+		d := &device{Device: l, localnet: every || routesLocalnet(l.Name)}
 		kind, _ := deviceNumber(l.Name, "type")
 		d.kind = uint16(kind) // #nosec G115 -- the kernel holds an interface's type in 16 bits
 		d.group, d.groupKnown = deviceNumber(l.Name, "netdev_group")
@@ -205,6 +214,21 @@ func readDevices() (map[*arrival.Device]*device, error) {
 		devices[l] = d
 	}
 	return devices, nil
+}
+
+// routesLocalnet reports whether the kernel routes packets from an interface, or
+// from all of them, to loopback's addresses. Any account can read it.
+func routesLocalnet(name string) bool {
+	set, err := os.ReadFile(filepath.Join("/proc/sys/net/ipv4/conf", name, "route_localnet")) // #nosec G304 -- a setting of an interface the kernel named
+	return err == nil && strings.TrimSpace(string(set)) != "0"
+}
+
+// RoutesLocalnet reports whether the kernel routes packets from any interface to
+// loopback's addresses, without which no rule that gives them another address
+// gets one there.
+func RoutesLocalnet() bool {
+	listed, err := net.Interfaces()
+	return err != nil || routesLocalnet("all") || slices.ContainsFunc(listed, func(i net.Interface) bool { return routesLocalnet(i.Name) })
 }
 
 // routedDevices names the interfaces a default route leaves by.

@@ -8,6 +8,7 @@ package arrivaltest
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -73,15 +74,15 @@ func (p probe) address() string {
 	return net.JoinHostPort(map[string]string{"IPv4": "192.0.2.1", "IPv6": "2001:db8::1"}[p.family], strconv.Itoa(p.port))
 }
 
-// Send sends every probe each time a line is read, and answers how each fared,
-// until there is nothing more to read.
+// Send sends every probe each time a line is read, a datagram with the line and
+// its port in it, and answers how each fared, until there is nothing more to read.
 func Send(asked io.Reader, answers io.Writer) error {
 	lines := bufio.NewScanner(asked)
 	for lines.Scan() {
-		fared := make([]chan string, len(probes))
+		fared, round := make([]chan string, len(probes)), lines.Text()
 		for i, p := range probes {
 			fared[i] = make(chan string, 1)
-			go func() { fared[i] <- p.send() }()
+			go func() { fared[i] <- p.send(round) }()
 		}
 		// Each is bounded, so one that has not fared by now is the system's
 		// doing, and is said so in place of being waited for.
@@ -103,20 +104,24 @@ func Send(asked io.Reader, answers io.Writer) error {
 
 // send sends one probe, and gives whether a connection was opened or the
 // packet was handed on.
-func (p probe) send() string {
+func (p probe) send(round string) string {
 	c, err := net.DialTimeout(p.network(), p.address(), arrives)
 	if err != nil {
 		return failed
 	}
 	err = c.SetDeadline(time.Now().Add(arrives))
 	if err == nil && p.protocol == "UDP" {
-		_, err = c.Write([]byte("x"))
+		_, err = c.Write(p.datagram(round))
 	}
 	if errors.Join(err, end(c)) != nil {
 		return failed
 	}
 	return opened
 }
+
+// datagram is what a probe carries in one round, by which it is told from one
+// of the round before that arrives late, and from one sent to another port.
+func (p probe) datagram(round string) []byte { return []byte(round + " " + strconv.Itoa(p.port)) }
 
 // end closes a connection and leaves nothing of it. One closed as usual is kept
 // by the system for a minute or more, and a run opens more of them in that time
@@ -134,6 +139,9 @@ type Cable struct {
 	send    io.Writer
 	answers chan string
 	heard   map[probe]net.PacketConn
+
+	// round is how often probes were sent.
+	round int
 }
 
 // Listen listens for every probe at the addresses they are sent to. Asked and
@@ -185,7 +193,9 @@ func open(l net.Listener) {
 // arrived sends every probe, and gives which reached what listens here.
 func (c *Cable) arrived(t *testing.T) map[probe]bool {
 	t.Helper()
-	if _, err := fmt.Fprintln(c.send, "send"); err != nil {
+	c.round++
+	round := "round " + strconv.Itoa(c.round)
+	if _, err := fmt.Fprintln(c.send, round); err != nil {
 		t.Fatal(err)
 	}
 	var line string
@@ -207,10 +217,12 @@ func (c *Cable) arrived(t *testing.T) map[probe]bool {
 		waiting.Go(func() {
 			from := c.heard[probes[i]]
 			err := from.SetReadDeadline(time.Now().Add(arrives / 4))
-			if err == nil {
-				_, _, err = from.ReadFrom(make([]byte, 8))
+			want := probes[i].datagram(round)
+			for held := make([]byte, 2*len(want)); err == nil && !got[i]; {
+				var n int
+				n, _, err = from.ReadFrom(held)
+				got[i] = err == nil && bytes.Equal(held[:n], want)
 			}
-			got[i] = err == nil
 		})
 	}
 	waiting.Wait()
@@ -221,8 +233,14 @@ func (c *Cable) arrived(t *testing.T) map[probe]bool {
 	return arrived
 }
 
-// Tally counts how the reader's answers compare, one a port.
-type Tally struct{ Rulesets, Right, Unclear, Wrong, Refused int }
+// Tally counts how the reader's answers compare, one a port. Answered is set
+// while each rule that sends packets elsewhere sends them to what listens here,
+// so that a connection sent there opens.
+type Tally struct {
+	Rulesets, Right, Unclear, Redirected, Wrong, Refused int
+
+	Answered bool
+}
 
 // Arrived is which probes reached what listens here, in their order, as a 1 or
 // a 0 each. A recording is of the probes there are, and not of others.
@@ -272,7 +290,8 @@ func fatesOf(t *testing.T, rules string, said []arrival.Arrival) map[probe]arriv
 
 // Hold holds what the reader says of rules to what arrived through them, now or
 // when it was recorded. filtered is whether it says that anything can be
-// blocked. A packet redirected reaches something else, which is not asked.
+// blocked. A datagram redirected does not reach what it was sent to, and a
+// connection can open to something else.
 func Hold(t *testing.T, rules string, said []arrival.Arrival, filtered bool, arrived Arrived, count *Tally) {
 	t.Helper()
 	count.Rulesets++
@@ -287,8 +306,10 @@ func Hold(t *testing.T, rules string, said []arrival.Arrival, filtered bool, arr
 			t.Errorf("%s over %s to %d does not arrive, and nothing is said to filter: %s", p.protocol, p.family, p.port, rules)
 		}
 		switch {
-		case fate == arrival.Unclear || fate == arrival.Redirected:
+		case fate == arrival.Unclear:
 			count.Unclear++
+		case fate == arrival.Redirected && (p.protocol == "UDP" && !arrives || p.protocol == "TCP" && (arrives || !count.Answered)):
+			count.Redirected++
 		case (fate == arrival.Accepted) == arrives:
 			count.Right++
 		default:

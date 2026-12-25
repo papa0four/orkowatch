@@ -121,6 +121,19 @@ func (c *chain) String() string {
 	return fmt.Sprintf("table %s%s%s, chain %s%s: policy %s, rules: %d", family, c.table, older, c.name, hook, policy, len(c.rules))
 }
 
+// ToLoopback reports whether a rule can send a new connection from another host
+// to an address of loopback, or to one that is not known, so that a service
+// listening there alone is reached.
+func (r *Rules) ToLoopback() bool {
+	return arrival.Any(r.listed(), func(sample arrival.Packet) bool {
+		p := r.packet(sample)
+		sends := func(action, state) bool { return p.looped }
+		return slices.ContainsFunc(r.bases, func(c *chain) bool {
+			return c.takes(p) != never && c.meets(p, c.first(false), make(map[*chain]bool), sends)
+		})
+	})
+}
+
 // Arrivals is the fate of each kind of packet that can reach the host.
 func (r *Rules) Arrivals() []arrival.Arrival {
 	return arrival.Fates(r.listed(), func(sample arrival.Packet) (arrival.Fate, bool) {

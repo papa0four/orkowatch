@@ -1,6 +1,5 @@
-# may be unclear
-# protects nothing
 # Sends one port to another.
+# protects nothing
 nft -f - <<'E'
 table inet t {
  chain pre {

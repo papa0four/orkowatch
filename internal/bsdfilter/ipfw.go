@@ -3,6 +3,7 @@
 package bsdfilter
 
 import (
+	"net/netip"
 	"path"
 	"slices"
 	"strconv"
@@ -36,6 +37,10 @@ type (
 		conditions []condition
 		does       ipfwAction
 		to         int
+
+		// sends is where a rule that forwards packets, or hands them on, sends
+		// them.
+		sends netip.Addr
 	}
 
 	ipfwAction uint8
@@ -125,6 +130,15 @@ func (f *firstMatch) Blocks(p arrival.Packet) bool {
 		}
 	}
 	return false
+}
+
+// ToLoopback reports whether a rule that applies to the packet can forward it
+// to an address of loopback, or hands it to what can send it there.
+func (f *firstMatch) ToLoopback(p arrival.Packet) bool {
+	return f.filters(p.Family) && slices.ContainsFunc(f.rules, func(r firstMatchRule) bool {
+		holds, _ := all(r.conditions, p)
+		return holds != never && r.does == ipfwUnknown && toLoopback(r.sends)
+	})
 }
 
 // filters reports whether ipfw is on for a version of IP.
@@ -238,9 +252,13 @@ func (of *reader) firstMatch(number int, w words) firstMatchRule {
 
 // act reads what the rule does, and the words that are its own.
 func (r *firstMatchRule) act(w *words) {
-	action, known := ipfwActions[w.next()]
+	word := w.next()
+	action, known := ipfwActions[word]
 	if known {
 		r.does = action.does
+	}
+	if word == "fwd" || word == "forward" {
+		r.sends = forwarded(w.peek())
 	}
 	argument := ""
 	for range action.follows {
@@ -259,6 +277,13 @@ func (r *firstMatchRule) act(w *words) {
 	for len(*w) > 0 && !slices.Contains([]string{"ip", "ip4", "ip6", "ipv4", "ipv6", "all", "tcp", "udp", "{", "not"}, w.peek()) && !slices.Contains((*w)[1:min(len(*w), 2)], "from") {
 		w.next()
 	}
+}
+
+// forwarded is the address fwd names, which a port can follow, and which is not
+// valid for one a table holds.
+func forwarded(text string) netip.Addr {
+	address, _, _ := strings.Cut(text, ",")
+	return oneAddress(address)
 }
 
 // group reads one condition with read, or several in braces, of which one is

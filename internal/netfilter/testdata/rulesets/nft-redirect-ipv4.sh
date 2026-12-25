@@ -1,6 +1,5 @@
-# may be unclear
-# protects nothing
 # Sends a port over IPv4 to another host, and leaves it as it is over IPv6.
+# protects nothing
 nft -f - <<'E'
 table inet t {
  chain pre {
