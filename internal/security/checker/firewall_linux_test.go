@@ -6,6 +6,7 @@ package checker
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/papa0four/orkowatch/internal/arrival"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -179,8 +181,8 @@ func TestFirewallRulesHeedEveryFilter(t *testing.T) {
 	}
 	open := []firewallTool{tool("iptables", iptables, firewallDisabled), tool("ufw", ufw, firewallDisabled)}
 	last := []firewallTool{tool("iptables", iptables, firewallDisabled), tool("ufw", ufw, firewallEnforcing)}
-	chain := kernelFilter{name: "nf_tables", backend: backendNetfilter, chains: []kernelChain{{text: "table inet host, chain input: policy drop, rules: 3"}}}
-	unread := kernelFilter{name: "nf_tables", backend: backendNetfilter, err: unix.EPERM}
+	chain := kernelFilter{name: "netfilter", backend: backendNetfilter, chains: []string{"table inet host, chain input: policy drop, rules: 3"}}
+	unread := kernelFilter{name: "netfilter", backend: backendNetfilter, err: unix.EPERM}
 	pass, fail, failed := finding.ResultPass, finding.ResultFail, finding.ResultError
 
 	for _, tc := range []struct {
@@ -189,11 +191,14 @@ func TestFirewallRulesHeedEveryFilter(t *testing.T) {
 		kernel kernelFilter
 		want   map[string]finding.Result
 	}{
-		{"nothing filters", open, kernelFilter{name: "nf_tables", backend: backendNetfilter}, map[string]finding.Result{iptables: fail, ufw: fail, host: fail}},
+		{"nothing filters", open, kernelFilter{name: "netfilter", backend: backendNetfilter}, map[string]finding.Result{iptables: fail, ufw: fail, host: fail}},
 		{"the kernel does", open, chain, map[string]finding.Result{iptables: pass, ufw: pass, host: pass}},
+		{"nothing filters, and a manager does not answer", append(slices.Clone(open), firewallTool{name: "firewalld", program: "sh", backend: backendNetfilter, stateArgs: []string{"false"}}),
+			kernelFilter{name: "netfilter", backend: backendNetfilter}, map[string]finding.Result{iptables: fail, ufw: fail, host: fail}},
 		{"the kernel does, with no manager", nil, chain, map[string]finding.Result{host: pass}},
 		{"the kernel was not read", open, unread, map[string]finding.Result{iptables: failed, ufw: failed, host: failed}},
 		{"the kernel was not read, with no manager", nil, unread, map[string]finding.Result{host: failed}},
+		{"a manager runs with rules that block nothing", last, kernelFilter{name: "netfilter", backend: backendNetfilter}, map[string]finding.Result{iptables: fail, ufw: fail, host: fail}},
 		{"a manager asked last does", last, unread, map[string]finding.Result{iptables: pass, ufw: pass, host: pass}},
 	} {
 		r := newReport(linux)
@@ -209,8 +214,59 @@ func TestFirewallRulesHeedEveryFilter(t *testing.T) {
 		if !maps.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
-		if len(tc.kernel.chains) > 0 && !slices.Contains(r.result.Details, tc.kernel.chains[0].text) {
+		if len(tc.kernel.chains) > 0 && !slices.Contains(r.result.Details, tc.kernel.chains[0]) {
 			t.Errorf("%s: the details %q do not name the chain", tc.name, r.result.Details)
+		}
+	}
+}
+
+// The rule on a filter that lets most ports be reached is observed where any
+// kind of packet is let in at them, and says which. It is not applicable where
+// nothing filters the host, and undetermined where the kernel was not read or
+// its rules do not show it. What is open is stated where it holds too, and an
+// interface that leads to no other network does not decide it.
+func TestFirewallDefaultRule(t *testing.T) {
+	const rule = "firewall.accepts_by_default"
+	linux := checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}}
+	kernel := func(err error, chains int, arrivals ...arrival.Arrival) kernelFilter {
+		return kernelFilter{name: "netfilter", backend: backendNetfilter, chains: slices.Repeat([]string{"a chain"}, chains), arrivals: arrivals, err: err, defaultKey: rule}
+	}
+	ufw := []firewallTool{{name: "ufw", program: "sh", backend: backendNetfilter, stateArgs: []string{"true"}, disabledKey: "firewall.ufw_inactive",
+		parseState: func([]byte) firewallState { return firewallEnforcing }, parseRules: func([]byte) []string { return nil }}}
+	blocked := arrival.Arrival{Family: arrival.IPv4, Protocol: arrival.TCP, Interface: "eth0", Outside: true, Fate: arrival.Blocked, Ports: []arrival.Range{
+		{From: 1, To: 21, Fate: arrival.Blocked}, {From: 22, To: 22, Fate: arrival.Accepted}, {From: 23, To: 79, Fate: arrival.Blocked},
+		{From: 80, To: 80, Fate: arrival.Redirected}, {From: 81, To: 7999, Fate: arrival.Blocked}, {From: 8000, To: 65535, Fate: arrival.Accepted}}}
+	let := arrival.Arrival{Family: arrival.IPv6, Protocol: arrival.TCP, Interface: "eth0", Outside: true, Fate: arrival.Accepted}
+	unclear := arrival.Arrival{Family: arrival.IPv4, Protocol: arrival.UDP, Interface: "eth0", Outside: true, Fate: arrival.Unclear}
+	beside := arrival.Arrival{Family: arrival.IPv6, Protocol: arrival.TCP, Interface: "eth1", Fate: arrival.Accepted}
+
+	for _, tc := range []struct {
+		name   string
+		tools  []firewallTool
+		kernel kernelFilter
+		want   finding.Result
+		says   string
+	}{
+		{"nothing filters", nil, kernel(nil, 0, let), finding.ResultNotApplicable, "no firewall filters the host"},
+		{"nothing read", nil, kernel(unix.EPERM, 0), finding.ResultError, "operation not permitted"},
+		{"a manager runs, nothing read", ufw, kernel(unix.EPERM, 0), finding.ResultError, "operation not permitted"},
+		{"most is blocked", ufw, kernel(nil, 1, blocked), finding.ResultPass, "[{Kind:network-interface Subject:eth0 Facts:[{Name:tcp_ipv4 Value:22, 8000-65535} {Name:redirected Value:TCP over IPv4: 80}]}]"},
+		{"another interface is open", ufw, kernel(nil, 1, blocked, beside), finding.ResultPass, "{Name:scope Value:not judged, since no default route leaves by it}"},
+		{"IPv6 is let in", ufw, kernel(nil, 1, blocked, let), finding.ResultFail, "TCP over IPv6"},
+		{"one is let in and one unclear", nil, kernel(nil, 1, let, unclear), finding.ResultFail, "TCP over IPv6"},
+		{"one is unclear", nil, kernel(nil, 1, blocked, unclear), finding.ResultUnknown, "UDP over IPv4"},
+	} {
+		r := newReport(linux)
+		reach := evidence(finding.KindListening, "host", fact(finding.FactListening, "network"))
+		(&UnixFirewallChecker{}).judge(context.Background(), tc.tools, tc.kernel, reach, r)
+		at := slices.IndexFunc(r.result.Conditions, func(c finding.Condition) bool { return c.Key == rule })
+		if at < 0 {
+			t.Errorf("%s: %s was not concluded", tc.name, rule)
+			continue
+		}
+		got := r.result.Conditions[at]
+		if said := fmt.Sprintf("%s %+v", got.Reason, got.Evidence); got.Result != tc.want || !strings.Contains(said, tc.says) || strings.Contains(said, "reached: TCP over IPv4") {
+			t.Errorf("%s: %s, saying %s, want %s saying %q", tc.name, got.Result, said, tc.want, tc.says)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -31,5 +32,27 @@ func TestAKilledProgramIsNoStatus(t *testing.T) {
 	_, complaint, err := RunWith(context.Background(), []string{"LC_ALL=C"}, helper(t), helperArg, "kill")
 	if got := failure(err, complaint, false); got.Error() != "signal: killed" {
 		t.Errorf("a program given a variable failed with %q", got)
+	}
+}
+
+// A program that runs others by their names finds those of the system's own
+// directories and none of the caller's PATH, and is given nothing else.
+func TestRunWithPath(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("OWATCH_TEST", "seen")
+	sh, err := Find("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs, err := systemDirectories()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := RunWithPath(context.Background(), sh, "-c", `echo "$PATH$OWATCH_TEST" && uname >/dev/null`)
+	if want := strings.Join(dirs, ":") + "\n"; err != nil || got != want {
+		t.Errorf("printed %q, %v, want %q", got, err, want)
+	}
+	if _, err := RunWithPath(context.Background(), sh, "-c", "owatch-no-such-program"); err == nil || strings.Contains(err.Error(), "no environment") {
+		t.Errorf("a program that failed gave %v", err)
 	}
 }

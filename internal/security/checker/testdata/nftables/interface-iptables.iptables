@@ -1,5 +1,0 @@
--P INPUT ACCEPT
--P FORWARD ACCEPT
--P OUTPUT ACCEPT
--A INPUT -m conntrack --ctstate INVALID -j DROP
--A INPUT -i eth0 -j DROP

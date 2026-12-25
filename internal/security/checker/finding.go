@@ -90,8 +90,14 @@ func (r *report) observed(key registry.FindingKey, evidence ...finding.Evidence)
 // concluded otherwise keeps that conclusion. The empty key is ignored, which
 // is how a platform that defines no rule for a condition opts out of it.
 func (r *report) pass(keys ...registry.FindingKey) {
+	r.passOn(nil, keys...)
+}
+
+// passOn is pass with what the check saw that bears on the rules, for a fact
+// of the host worth stating where a rule holds as where it does not.
+func (r *report) passOn(evidence []finding.Evidence, keys ...registry.FindingKey) {
 	for _, key := range keys {
-		r.record(key, finding.Condition{Key: string(key), Result: finding.ResultPass})
+		r.record(key, finding.Condition{Key: string(key), Result: finding.ResultPass, Evidence: evidence})
 	}
 }
 

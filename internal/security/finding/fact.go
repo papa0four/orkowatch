@@ -21,6 +21,7 @@ const (
 	KindDirective EvidenceKind = "sshd-directive"
 	KindManager   EvidenceKind = "firewall-manager"
 	KindProfile   EvidenceKind = "firewall-profile"
+	KindInterface EvidenceKind = "network-interface"
 	KindService   EvidenceKind = "service"
 	KindACL       EvidenceKind = "acl-entry"
 	KindShare     EvidenceKind = "share"
@@ -61,6 +62,20 @@ const (
 	FactVersion          FactName = "version"
 	FactGroup            FactName = "group"
 	FactGrant            FactName = "grant"
+
+	// The ports of an interface that the host's firewall lets new
+	// connections in at, as ranges, for each protocol and version of IP, and
+	// those it sends elsewhere or that its rules do not show.
+	FactTCP4       FactName = "tcp_ipv4"
+	FactTCP6       FactName = "tcp_ipv6"
+	FactUDP4       FactName = "udp_ipv4"
+	FactUDP6       FactName = "udp_ipv6"
+	FactRedirected FactName = "redirected"
+	FactUnclear    FactName = "unclear"
+
+	// FactOwnNetwork is the ports let in at from the network the host is on,
+	// where they are more than those let in at from others.
+	FactOwnNetwork FactName = "own_network"
 )
 
 // The values of FactListening: how far the listening sockets of a service, or
@@ -91,7 +106,7 @@ const (
 var (
 	// evidenceKinds is every kind a checker records.
 	evidenceKinds = []EvidenceKind{
-		KindFile, KindAccount, KindDirective, KindManager, KindProfile,
+		KindFile, KindAccount, KindDirective, KindManager, KindProfile, KindInterface,
 		KindService, KindACL, KindShare, KindSetting, KindListening,
 		KindNSSEntry, KindPAMRule,
 	}
@@ -128,6 +143,13 @@ var (
 		FactVersion:          nil,
 		FactGroup:            nil,
 		FactGrant:            nil,
+		FactTCP4:             nil,
+		FactTCP6:             nil,
+		FactUDP4:             nil,
+		FactUDP6:             nil,
+		FactRedirected:       nil,
+		FactUnclear:          nil,
+		FactOwnNetwork:       nil,
 	}
 )
 

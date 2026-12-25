@@ -305,6 +305,59 @@ firewall.all_profiles_disabled:
     - source: NIST
       id: "CM-6"
 
+firewall.profile_allows_inbound:
+  title: "Windows Firewall lets most ports be reached"
+  severity: "MEDIUM"
+  cvss_score: 6.9
+  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [windows-firewall]
+  records:
+    firewall-profile: [state, tcp_ipv4, tcp_ipv6, udp_ipv4, udp_ipv6, unclear, own_network]
+    listening: [listening, addresses]
+  environment:
+    - metric: MAV
+      kind: listening
+      fact: listening
+      cases:
+        - value: loopback-only
+          set: L
+          guide: mav-exposed-on-localhost-only
+          because: "no socket on the host listens beyond loopback addresses, so what the firewall lets in reaches no service from another host"
+  cwe: "CWE-1188"
+  attack_techniques:
+    - id: "T1686"
+      basis:
+        - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+  description: >
+    A profile of Windows Defender Firewall is on, and lets new connections in
+    at more than half the ports there are: its default for incoming
+    connections is to allow them, or a rule for any program allows them. The
+    evidence states the ports each profile has open to any program. NIST SP
+    800-53 SC-7(5) states the opposite policy: "Deny network communications
+    traffic by default and allow network communications traffic by
+    exception".
+  impact: >
+    A service on any of those ports is reachable from the network, and so is
+    one started later, without any change to the firewall.
+  resolution: >
+    Block incoming connections by default: netsh advfirewall set allprofiles
+    firewallpolicy blockinbound,allowoutbound. Turn off or narrow a rule that
+    allows so much, which the evidence names, in Windows Defender Firewall
+    with Advanced Security. Allow the connection you administer the host over
+    first.
+  references:
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
+    - source: NIST
+      id: "SC-7(5)"
+    - source: NIST
+      id: "CM-6"
+
 # -------------------------
 # User checker findings
 # -------------------------

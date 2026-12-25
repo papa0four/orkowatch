@@ -805,9 +805,9 @@ firewall.no_active_manager:
     depending on how the kernel is configured." and, of
     net.inet.ip.fw.enable, "Setting this variable to 0 lets you run your
     machine without firewall even if compiled in." On FreeBSD 15.1 each of
-    these states admitted a connection to sshd from outside the host. What
-    the rules of a filter that holds them admit is not judged; they are
-    listed in the report.
+    these states admitted a connection to sshd from outside the host. A
+    filter whose rules block nothing, as one whose only rule is pass all,
+    does not filter either.
   impact: >
     Every service bound to a network interface is directly reachable without
     restriction. This eliminates host-based network controls as a
@@ -831,3 +831,59 @@ firewall.no_active_manager:
       version: "v8.1"
       id: "4.4"
       verified: "2026-12-15"
+
+firewall.accepts_by_default:
+  title: "Firewall lets most ports be reached"
+  severity: "MEDIUM"
+  cvss_score: 6.9
+  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [pf, ipfw, ipfilter]
+  records:
+    firewall-manager: [state]
+    network-interface: [tcp_ipv4, tcp_ipv6, udp_ipv4, udp_ipv6, redirected, unclear, scope]
+    listening: [listening, addresses]
+  environment:
+    - metric: MAV
+      kind: listening
+      fact: listening
+      cases:
+        - value: loopback-only
+          set: L
+          guide: mav-exposed-on-localhost-only
+          because: "no socket on the host listens beyond loopback addresses, so what the firewall lets in reaches no service from another host"
+  cwe: "CWE-1188"
+  attack_techniques:
+    - id: "T1686"
+      basis:
+        - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+  description: >
+    A firewall filters what arrives at this host, and lets new connections in
+    at more than half the ports there are. It blocks only what is listed, as
+    a ban list kept by fail2ban does, or it lets in a range that takes in
+    most ports, or it filters IPv4 and leaves IPv6 open. The evidence states
+    the ports each interface is reached at. NIST SP 800-53 SC-7(5) states the
+    opposite policy: "Deny network communications traffic by default and
+    allow network communications traffic by exception".
+  impact: >
+    A service on any of those ports is reachable from the network, and so is
+    one started later, without any change to the firewall.
+  resolution: >
+    Allow the traffic the host needs, starting with the connection you
+    administer it over, and then block the rest. With pf: begin the filter
+    rules with block in all, and pass what is needed after it. With ipfw:
+    end the rules with deny ip from any to any in, and filter IPv6 too with
+    sysctl net.inet6.ip6.fw.enable=1. With ipfilter: begin with block in all.
+  references:
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
+    - source: NIST
+      id: "SC-7(5)"
+    - source: NIST
+      id: "CM-6"
+

@@ -1,8 +1,9 @@
 // internal/hostcmd/hostcmd.go
 
 // Package hostcmd runs the host's own programs by the absolute paths they
-// are installed at, with no environment, so neither PATH nor a variable the
-// caller's environment holds chooses the program or steers what it reports.
+// are installed at, with no environment or one the caller states, so neither
+// PATH nor a variable of owatch's own environment chooses the program or steers
+// what it reports.
 // A program is named by its path, or found by its name in the system's own
 // directories, never through PATH. It is the one place owatch runs a program.
 package hostcmd
@@ -48,6 +49,19 @@ var (
 func Run(ctx context.Context, path string, args ...string) (string, error) {
 	out, complaint, err := RunWith(ctx, nil, path, args...)
 	return string(out), failure(err, complaint, true)
+}
+
+// RunWithPath runs the program at path as Run does, but with PATH naming the
+// system's own directories, for a program that runs others by their names. The
+// caller's own PATH still chooses nothing.
+func RunWithPath(ctx context.Context, path string, args ...string) (string, error) {
+	dirs, err := systemDirectories()
+	if err != nil {
+		return "", fmt.Errorf("hostcmd: the system's directories: %w", err)
+	}
+	variable := "PATH=" + strings.Join(dirs, string(filepath.ListSeparator))
+	out, complaint, err := RunWith(ctx, []string{variable}, path, args...)
+	return string(out), failure(err, complaint, false)
 }
 
 // RunWith runs the program at path with args and only the variables env

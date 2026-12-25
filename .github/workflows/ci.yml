@@ -291,6 +291,20 @@ jobs:
       - name: Run tests with race detector
         run: go test -race -count=1 ./...
 
+      # The firewall reader's answers against packets the kernel lets in, in a
+      # network of its own, which only root may make.
+      - name: Compare the firewall reader with the kernel
+        env:
+          OWATCH_KERNEL_REQUIRED: "1"
+          OWATCH_KERNEL_RULESETS: "1500"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iptables nftables
+          go test -c -o "$RUNNER_TEMP/netfilter.test" ./internal/netfilter
+          cd internal/netfilter
+          sudo --preserve-env=OWATCH_KERNEL_REQUIRED,OWATCH_KERNEL_RULESETS \
+            "$RUNNER_TEMP/netfilter.test" -test.run '^TestKernel$' -test.v
+
   go-security:
     name: Go Security
     runs-on: ubuntu-latest

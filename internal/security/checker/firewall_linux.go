@@ -4,7 +4,11 @@
 
 package checker
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/papa0four/orkowatch/internal/netfilter"
+)
 
 // The packet filter a Linux manager programs. ufw(8) manages a netfilter
 // firewall and iptables(8) sets up the kernel's packet filter rules, so a host
@@ -16,10 +20,22 @@ const backendNetfilter firewallBackend = "netfilter"
 // is not running, NOT_RUNNING in firewalld's own errors.
 const firewalldNotRunning = 252
 
+// readKernelFilter asks the kernel for its rules, whichever tool wrote them,
+// and what they do with each kind of packet that can reach the host.
+func readKernelFilter() kernelFilter {
+	filter := kernelFilter{name: string(backendNetfilter), backend: backendNetfilter, defaultKey: "firewall.accepts_by_default"}
+	rules, err := netfilter.Read()
+	if err != nil {
+		filter.err = err
+		return filter
+	}
+	filter.chains, filter.arrivals = rules.Filters(), rules.Arrivals()
+	filter.unread = rules.Unread()
+	return filter
+}
+
 // firewallTools lists the managers the check recognizes on Linux. nft is not
-// one: what it writes is read from the kernel, by readKernelFilter. iptables
-// is asked all the same, since on a host that keeps its older tables the
-// kernel lists none of them with nf_tables.
+// one: what it writes is read from the kernel, by readKernelFilter.
 func firewallTools() []firewallTool {
 	return []firewallTool{
 		{
@@ -29,7 +45,6 @@ func firewallTools() []firewallTool {
 			stateArgs:   []string{"iptables", "-S"},
 			parseState:  parseIptablesState,
 			parseRules:  parseIptablesRules,
-			byDefault:   parseIptablesDefault,
 			disabledKey: "firewall.iptables_default_accept",
 		},
 		{
@@ -37,6 +52,7 @@ func firewallTools() []firewallTool {
 			program:     "ufw",
 			backend:     backendNetfilter,
 			stateArgs:   []string{"ufw", "status", "verbose"},
+			runsOthers:  true,
 			parseState:  parseUfwState,
 			parseRules:  parseUfwRules,
 			disabledKey: "firewall.ufw_inactive",

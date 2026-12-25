@@ -94,7 +94,7 @@ func TestReportToolEnabledAndNotLoaded(t *testing.T) {
 		},
 	} {
 		r := newReport(checkIdentity{})
-		got := (&UnixFirewallChecker{}).reportTool(context.Background(), tc.tool, r)
+		got := (&UnixFirewallChecker{}).reportTool(context.Background(), tc.tool, kernelFilter{}, r)
 		if got.state != tc.wantState {
 			t.Errorf("%s: state %d, want %d", tc.name, got.state, tc.wantState)
 		}
