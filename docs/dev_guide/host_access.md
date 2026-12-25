@@ -174,7 +174,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `hostcmd.Run`, `RunProgram`, `Find`, `ExitCode` | `internal/security/checker`, `internal/softwarelist`, `internal/account`, `internal/osfingerprint` |
 | `hostcmd.RunWith` | `internal/security/checker/privilege.go`, which adds `LC_ALL=C` to the environment of `sudo`, which needs it to run and be read |
 | `elevation.Elevated` | `internal/report/write.go`, `internal/dataset/store`, `internal/dataset/fetch/fetch.go`, `cmd/commands/refresh/refresh.go`, `internal/security/checker/privilege.go` |
-| `elevation.AdministratorInEffect` | `internal/sockets/read_linux.go`, `internal/sockets/read_windows.go` |
+| `elevation.AdministratorInEffect` | `internal/sockets/read_linux.go`, `internal/sockets/read_freebsd.go`, `internal/sockets/read_windows.go` |
 | `elevation.Unelevated` | `cmd/commands/all.go`, `cmd/commands/security/security.go` |
 | `elevation.InvokingOperator` | `internal/report/write.go`, `internal/report/report_unix.go`, `internal/dataset/store/reading.go` |
 | `elevation.Exposure` | `internal/report/write.go` |

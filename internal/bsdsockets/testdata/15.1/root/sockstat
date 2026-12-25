@@ -1,0 +1,18 @@
+USER COMMAND     PID FD PROTO LOCAL ADDRESS   FOREIGN ADDRESS CONN STATE 
+0    nc         1513  3 udp4  127.0.0.1:50351 127.0.0.1:7005  ??         
+0    nc         1509  3 tcp6  [::1]:41802     [::1]:7004      ESTABLISHED
+0    nc         1507  3 tcp4  127.0.0.1:11528 127.0.0.1:7001  ESTABLISHED
+1001 nc         1504  3 tcp4  *:7010          *:*             LISTEN     
+0    nc         1502  3 sctp4 127.0.0.1:7008  *:*             LISTEN     
+??   ??           ?? ?? ??    10.0.2.15:7008  ??              ??         
+0    nc         1500  3 tcp6  *:7003          *:*             LISTEN     
+0    a b        1495  3 tcp4  127.0.0.1:7007  *:*             LISTEN     
+0    nc         1493  3 udp4  *:7005          *:*             ??         
+0    nc         1491  3 tcp46 *:7006          *:*             LISTEN     
+0    nc         1489  3 tcp6  [::1]:7004      *:*             LISTEN     
+0    nc         1489  4 tcp6  [::1]:7004      [::1]:41802     ESTABLISHED
+0    nc         1487  3 tcp4  *:7002          *:*             LISTEN     
+0    nc         1485  3 tcp4  127.0.0.1:7001  *:*             LISTEN     
+0    nc         1485  4 tcp4  127.0.0.1:7001  127.0.0.1:11528 ESTABLISHED
+0    syslogd    1228  6 udp6  *:514           *:*             ??         
+0    syslogd    1228  7 udp4  *:514           *:*             ??         

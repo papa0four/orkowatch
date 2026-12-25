@@ -402,12 +402,19 @@ func datasetsTab(v *dataset.View, operator *dataset.Operator) tui.Tab {
 	return tab
 }
 
-// socketsTab is the kinds of socket this platform does not read, where there
-// are any, as the first record, then the host's sockets, one record each, in
+// socketsTab is why sockets are missing from the list, where the host kept some
+// from the run or part was not read, and the kinds this platform does not read,
+// each as a record of its own, then the host's sockets, one record each, in
 // the categories and order the text report lists them. A socket whose
 // processes are missing or incomplete says why in its own record.
 func socketsTab(v sockets.View) tui.Tab {
 	var records []tui.Record
+	for _, partial := range []string{v.Hidden, v.Incomplete} {
+		if partial != "" {
+			records = append(records, tui.Record{Title: "not every socket is listed", Subtitle: tui.Plain(partial),
+				Fields: []tui.SummaryLine{{Label: "why", Value: partial}}})
+		}
+	}
 	if len(v.NotRead) > 0 {
 		kinds := render.List(v.NotRead) + " sockets"
 		records = append(records, tui.Record{Title: "not read on this platform", Subtitle: tui.Plain(kinds),
@@ -450,10 +457,15 @@ func socketRecord(s sockets.Socket) tui.Record {
 		add("process", line)
 	}
 	add("not attributed", s.Gap)
+	add("note", s.Note)
 	add("inode", s.Inode)
 	title := s.Local
-	if title == "" {
+	switch {
+	case title != "":
+	case s.Inode != "":
 		title = "unnamed, inode " + s.Inode
+	default:
+		title = "unnamed"
 	}
 	return tui.Record{
 		Title:    title,

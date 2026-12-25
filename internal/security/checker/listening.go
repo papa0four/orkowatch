@@ -25,7 +25,9 @@ type (
 
 // listeningEvidence records how far the listening sockets keep selects can be
 // reached, on a subject named for what they belong to, with their addresses.
-// Sockets that were not read leave it undetermined, and the reason is noted.
+// Sockets that were not read leave it undetermined, and the reason is noted, as
+// do those the host may have kept from the run, unless one that was listed is
+// reached from the network.
 func listeningEvidence(r *report, subject string, l Listeners, keep func(sockets.Socket) bool) finding.Evidence {
 	if l.View == nil {
 		r.note(finding.SymbolWarning, "Where %s listens was not determined: %s", subject, l.Unread)
@@ -43,6 +45,10 @@ func listeningEvidence(r *report, subject string, l Listeners, keep func(sockets
 		case value == finding.ListeningNone:
 			value = finding.ListeningLoopbackOnly
 		}
+	}
+	if l.View.Hidden != "" && value != finding.ListeningNetwork {
+		r.note(finding.SymbolWarning, "Where %s listens was not determined: %s", subject, l.View.Hidden)
+		value = finding.ListeningUndetermined
 	}
 	return evidence(finding.KindListening, subject,
 		fact(finding.FactListening, value), fact(finding.FactAddresses, strings.Join(addresses, ", ")))

@@ -56,7 +56,7 @@ var sections = []struct {
 		heading: "Active UNIX domain sockets",
 		columns: []string{"Proto", "Type", "State", "I-Node", "Path", "User", "PID/Program"},
 		row: func(s Socket, gap string) []string {
-			return []string{s.Protocol, orNone(s.Type), s.State, s.Inode, orNone(s.Local), accounts(s), programs(s, gap)}
+			return []string{s.Protocol, orNone(s.Type), s.State, orNone(s.Inode), orNone(s.Local), accounts(s), programs(s, gap)}
 		},
 	}},
 	{CategoryPacket, section{
@@ -69,7 +69,8 @@ var sections = []struct {
 }
 
 // WriteText writes v as the tables netstat prints, one per category, with a
-// footnote for each reason a socket's processes are missing, a line naming
+// footnote for each reason a socket's processes are missing and each note on
+// how one was read, a line for what the host kept from the run, one naming
 // the categories this platform does not read, and a statement that the
 // report records the remote end of every connection. It is the one text
 // rendering of the sockets, used by every command that shows them.
@@ -85,7 +86,7 @@ func WriteText(w io.Writer, v View) error {
 		tw := tabwriter.NewWriter(ew, columnMinWidth, columnTabWidth, columnPadding, columnPadChar, 0)
 		writeRow(tw, entry.section.columns)
 		for _, s := range group {
-			writeRow(tw, entry.section.row(s, notes.mark(s.Gap)))
+			writeRow(tw, entry.section.row(s, notes.mark(s.Gap)+notes.mark(s.Note)))
 		}
 		if err := tw.Flush(); err != nil {
 			return fmt.Errorf("sockets: write failed: %w", err)
@@ -95,6 +96,11 @@ func WriteText(w io.Writer, v View) error {
 
 	for i, gap := range notes.order {
 		ew.Printf("[%d] %s\n", i+1, gap)
+	}
+	for _, partial := range []string{v.Hidden, v.Incomplete} {
+		if partial != "" {
+			ew.Printf("Not every socket is listed: %s\n", partial)
+		}
 	}
 	if v.Unattributed > 0 {
 		ew.Printf("%s not attributed to a process\n", render.Count(v.Unattributed, "socket", "sockets"))
@@ -138,8 +144,8 @@ type footnotes struct {
 
 func newFootnotes() *footnotes { return &footnotes{number: make(map[string]int)} }
 
-// mark returns the reference a row shows for a gap, assigning the next number
-// to a gap not seen before, and nothing for a socket with no gap.
+// mark returns the reference a row shows for a gap or a note, assigning the next
+// number to one not seen before, and nothing for a socket with none.
 func (f *footnotes) mark(gap string) string {
 	if gap == "" {
 		return ""

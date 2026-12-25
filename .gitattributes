@@ -12,3 +12,4 @@ internal/notices/*.md text eol=lf
 # A dataset's test data is the source's data as it was taken, checked by its
 # SHA-256, so its bytes are never changed on checkout.
 internal/dataset/**/testdata/** -text
+internal/bsdsockets/testdata/** -text

@@ -24,6 +24,11 @@ const (
 	Raw6   = "raw6"
 	Unix   = "unix"
 	Packet = "packet"
+
+	SCTP     = "sctp"
+	SCTP6    = "sctp6"
+	UDPLite  = "udplite"
+	UDPLite6 = "udplite6"
 )
 
 // Categories group sockets under the headings of the host's own tools.
@@ -122,6 +127,10 @@ type (
 		Processes []Process `json:"processes,omitempty" yaml:"processes,omitempty"`
 		Gap       string    `json:"gap,omitempty" yaml:"gap,omitempty"`
 
+		// Note is what a reader is to know of how the socket was read, as that
+		// one of two lists of the host's names it and the other does not.
+		Note string `json:"note,omitempty" yaml:"note,omitempty"`
+
 		// Inode joins a socket to the processes holding it on Linux and is
 		// kept in the report so the join can be checked.
 		Inode string `json:"inode,omitempty" yaml:"inode,omitempty"`
@@ -155,6 +164,14 @@ type (
 		// NotRead names the categories this platform does not read, so an
 		// absent category is not mistaken for a host with no such sockets.
 		NotRead []string `json:"not_read,omitempty" yaml:"not_read,omitempty"`
+
+		// Hidden is why the host kept sockets from this run, which leaves no
+		// sign in what it lists. A socket that is not listed is then not known
+		// not to be there.
+		Hidden string `json:"hidden,omitempty" yaml:"hidden,omitempty"`
+
+		// Incomplete is why part of the listing could not be read.
+		Incomplete string `json:"incomplete,omitempty" yaml:"incomplete,omitempty"`
 	}
 )
 

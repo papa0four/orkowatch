@@ -130,8 +130,8 @@ Some results need privilege: `owatch listeners` names the process holding anothe
 user's socket only when elevated, and a check that cannot read what it judges reports
 `error` with the reason. A report of `owatch audit`, `owatch listeners`, or an `owatch
 all` that runs either says at its top when it was made without that privilege, and how to
-make a complete one. `owatch listeners` reads the sockets of Linux and Windows
-hosts; on macOS and the BSDs it reads none, and says so.
+make a complete one. `owatch listeners` reads the sockets of Linux, Windows, and FreeBSD
+hosts; on macOS, OpenBSD, and NetBSD it reads none, and says so.
 
 ### Narrowing the audit
 

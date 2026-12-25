@@ -492,7 +492,11 @@ report holds no such section: it lists the vulnerabilities in what each conditio
 `owatch listeners` reads every socket the host reports, in every state, from the
 host's own tables, and connects to nothing. On Linux it lists TCP, UDP, raw,
 unix-domain and packet sockets; on Windows, TCP and UDP, and it says the others are
-not read there. On macOS and the BSDs it reads none, and says so. Naming the process that holds another user's socket needs privilege:
+not read there. On FreeBSD it lists TCP, UDP, SCTP, raw, and unix-domain sockets, from the
+kernel's tables and `sockstat` together; one that only one of the two names says which.
+Where a FreeBSD host hides other accounts' sockets from yours, the report says that not
+every socket is listed: run it as root for the rest. On macOS, OpenBSD, and NetBSD it reads
+none, and says so. On Linux and Windows, naming the process that holds another user's socket needs privilege:
 a run without it states, for each socket it could not attribute, that the owner was
 not determined or that reading it was not permitted, with the advice to rerun with
 sudo or from an administrator terminal, that the process ended before it could be
