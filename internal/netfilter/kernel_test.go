@@ -279,7 +279,7 @@ func randomNft(r *rand.Rand) string {
 			`iifname "lo"`, `iifname "eth0"`, `iifname != "lo"`, `iifname "et*"`, `iifname { "eth0", "eth1" }`, `iifname != { "lo", "docker0" }`, `iif "lo"`, `iif != "lo"`, "iiftype ether", "iiftype loopback",
 			"meta l4proto tcp", "meta l4proto != tcp", "meta l4proto { tcp, udp }", "meta l4proto icmp", "ip protocol icmp", "ip protocol udp", "ip6 nexthdr udp",
 			"meta nfproto ipv4", "meta nfproto ipv6", "ct state new", "ct state established,related", "ct state != established", "ct state invalid", "ct state { new, untracked }", "ct state != { established, related }",
-			"meta mark 5", "meta mark != 5", "meta mark & 0xf0 == 0x10", "ct mark 7", "ct mark 0", "ct direction original", "pkttype host", "meta pkttype { broadcast, multicast }",
+			"meta mark 5", "meta mark != 5", "meta mark & 0xf0 == 0x10", "meta mark 1-20", "meta mark != 1-20", "ct mark 7", "ct mark 0", "ct direction original", "pkttype host", "meta pkttype { broadcast, multicast }",
 			"fib daddr type local", "fib daddr type != local", "fib saddr . iif oif missing", "fib saddr . iif oif exists", "ip frag-off & 0x1fff != 0", "ip version 4", "exthdr frag exists", "ip dscp cs1", "limit rate 100/second",
 			"ct original ip saddr 10.0.0.0/8", "meta l4proto tcp ct original proto-dst 22", "ct protocol tcp", "ether type ip", "ether saddr 02:00:00:00:00:99")
 	}

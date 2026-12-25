@@ -46,8 +46,9 @@ const (
 )
 
 // maxSteps is how many rules one packet is run through before its fate is
-// given up as unclear, since a rule that perhaps applies is followed both ways.
-const maxSteps = 1 << 18
+// given up as unclear, since a rule that perhaps applies is followed both ways,
+// and rules can send a packet round.
+const maxSteps = 1 << 16
 
 // holdsIf is always or never.
 func holdsIf(met bool) applies {

@@ -357,16 +357,18 @@ func randomIPFW(r *rand.Rand, device string) string {
 		protocol := pick(r, "ip", "ip", "ip4", "ip6", "tcp", "tcp", "udp", "icmp", "{ tcp or udp }", "not tcp")
 		from := pick(r, "any", "any", "any", "10.0.0.0/8", "not 10.0.0.0/8", "table(1)", "not table(1)", "me", "not me", "10.0.0.0/8,198.51.100.7", "any 53", "any 1024-65535")
 		to := pick(r, "any", "any", "me", "me", "not me", "192.0.2.1", "me 22", "me 22,80,8000-8100", "me not 22", "any not 53", "me6", "{ 192.0.2.1 or 192.0.2.9 }")
-		if does != "allow" && does != "allow log" && does != "count" {
-			// A rule that ends a connection already let in is not judged.
-			does += " "
-		}
 		options := pick(r, "", "", " in", " in", " out", " via DEV", " via lo0", " not via lo0", " in recv DEV", " in recv epair*", " setup", " established", " keep-state", " in setup keep-state", " frag", " not frag",
 			" tcpflags syn,!ack", " tcpflags fin", " verrevpath", " not verrevpath in", " antispoof", " dst-port 22", " src-ip 10.0.0.0/8", " not src-ip 10.0.0.0/8", " { via lo0 or via DEV }", " limit src-addr 100", " icmptypes 8", " layer2", " not layer2", " MAC any any")
-		if options == " established" && strings.HasSuffix(does, " ") {
+		switch keeps := strings.Contains(options, "keep-state") || strings.Contains(options, "limit"); {
+		case keeps && !strings.HasPrefix(does, "allow") && does != "deny":
+			// A rule that remembers a connection and then goes on, as skipto
+			// does, was seen to leave the kernel of 15.1 answering
+			// nothing, whatever it was asked.
+			options = " in"
+		case options == " established" && !strings.HasPrefix(does, "allow") && does != "count":
+			// A rule that ends a connection already let in is not judged.
 			options = " in"
 		}
-		does = strings.TrimSpace(does)
 		fmt.Fprintf(&b, "add %d %s %s from %s to %s%s\n", 100*(i+1), does, protocol, from, to, options)
 	}
 	fmt.Fprintf(&b, "add 900 %s\n", pick(r, "return ip from any to any", "deny ip from any to any", "count ip from any to any"))

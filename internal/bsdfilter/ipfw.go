@@ -22,13 +22,15 @@ type (
 	}
 
 	// firstMatchRule is one rule: its number, what it does, and the number of
-	// the rule it sends the packet to, for one that does.
+	// the rule it sends the packet to, for one that does. everything is
+	// whether it is for every packet, with no condition.
 	firstMatchRule struct {
 		number     int
 		conditions []condition
 		does       ipfwAction
 		to         int
 		incoming   bool
+		everything bool
 	}
 
 	ipfwAction uint8
@@ -43,6 +45,10 @@ const (
 	ipfwReturn
 	ipfwUnknown
 )
+
+// maxCalls is how deep rules are followed that call others, each of which can
+// call the one before it.
+const maxCalls = 16
 
 // ipfwActions are what the first word of a rule does, and how many words after
 // it are its own. An action not listed may do anything: nat, divert, fwd, a
@@ -74,11 +80,22 @@ func IPFW(listing string, ipv6 bool) Rules {
 	return rules
 }
 
-// Blocks reports whether a rule can block a packet on its way in.
+// Blocks reports whether a rule can block a packet on its way in. None after
+// one that lets everything in is met, unless an earlier one sends packets past
+// it.
 func (f *firstMatch) Blocks() bool {
-	return slices.ContainsFunc(f.rules, func(r firstMatchRule) bool {
-		return r.incoming && (r.does == ipfwBlock || r.does == ipfwUnknown)
-	})
+	past := false
+	for _, r := range f.rules {
+		switch {
+		case r.incoming && (r.does == ipfwBlock || r.does == ipfwUnknown):
+			return true
+		case r.does == ipfwSkip || r.does == ipfwCall:
+			past = true
+		case r.does == ipfwAccept && r.everything && !past:
+			return false
+		}
+	}
+	return false
 }
 
 func (f *firstMatch) Follow(p arrival.Packet) (arrival.Fate, bool) {
@@ -134,6 +151,9 @@ func (w *firstMatchWalk) take(r firstMatchRule, calls []int) arrival.Fate {
 	case ipfwSkip:
 		return w.from(w.find(r.to), calls)
 	case ipfwCall:
+		if len(calls) == maxCalls {
+			return arrival.Unclear
+		}
 		return w.from(w.find(r.to), append(slices.Clone(calls), r.number))
 	case ipfwReturn:
 		return w.from(w.find(calls[len(calls)-1]+1), calls[:len(calls)-1])
@@ -164,6 +184,7 @@ func readFirstMatch(number int, w words) firstMatchRule {
 		return r
 	}
 	r.act(&w)
+	r.everything = len(r.conditions) == 0 && slices.Contains([]string{"ip from any to any", "ip from any to any in"}, strings.Join(w, " "))
 	r.conditions = append(r.conditions, group(&w, ipfwProtocol))
 	if w.take("from") {
 		r.conditions = append(r.conditions, ipfwEnd(&w, true))

@@ -6,6 +6,8 @@ package checker
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -113,26 +115,37 @@ func TestParseOpenRule(t *testing.T) {
 }
 
 // The rule on incoming connections looks at the profiles that are on, by their
-// policy and by the rules that allow everything.
+// policy and by the rules that allow everything, and names what lets them in.
 func TestJudgeInbound(t *testing.T) {
 	const rule = "firewall.profile_allows_inbound"
+	blocks, always := firewallProfile{"Private", true, inboundBlocked}, firewallProfile{"Public", true, inboundBlockedAlways}
+	everywhere, public := openRule{name: "everything"}, openRule{name: "everything", profiles: []string{"Public"}}
 	for name, tc := range map[string]struct {
 		profiles []firewallProfile
+		open     []openRule
+		err      error
 		want     finding.Result
+		says     string
 	}{
-		"each blocks":            {[]firewallProfile{{"Private", true, inboundBlocked}, {"Public", true, inboundBlockedAlways}}, finding.ResultPass},
-		"one allows":             {[]firewallProfile{{"Private", true, inboundAllowed}, {"Public", true, inboundBlocked}}, finding.ResultFail},
-		"one that is off allows": {[]firewallProfile{{"Private", false, inboundAllowed}, {"Public", true, inboundBlocked}}, finding.ResultPass},
-		"one does not say":       {[]firewallProfile{{"Public", true, ""}}, finding.ResultUnknown},
+		"each blocks":               {[]firewallProfile{blocks, always}, nil, nil, finding.ResultPass, ""},
+		"one allows":                {[]firewallProfile{blocks, {"Public", true, inboundAllowed}}, nil, nil, finding.ResultFail, "Public"},
+		"one that is off allows":    {[]firewallProfile{blocks, {"Public", false, inboundAllowed}}, nil, nil, finding.ResultPass, ""},
+		"one does not say":          {[]firewallProfile{{"Public", true, ""}}, nil, nil, finding.ResultUnknown, "Public"},
+		"a rule allows everything":  {[]firewallProfile{blocks}, []openRule{everywhere}, nil, finding.ResultFail, "the rule everything"},
+		"a rule of another profile": {[]firewallProfile{blocks}, []openRule{public}, nil, finding.ResultPass, ""},
+		"a rule that is overridden": {[]firewallProfile{always}, []openRule{everywhere}, nil, finding.ResultPass, ""},
+		"the rules were not read":   {[]firewallProfile{blocks}, nil, errors.New("denied"), finding.ResultError, "denied"},
+		"not read, and one allows":  {[]firewallProfile{{"Public", true, inboundAllowed}}, nil, errors.New("denied"), finding.ResultFail, "Public"},
 	} {
-		if open, err := readOpenRules(); err != nil || len(open) > 0 {
-			t.Skipf("this host has rules that allow everything, or %v", err)
-		}
 		f := NewFirewallChecker(registry.OSContext{Platform: registry.PlatformWindows}, func(context.Context) Listeners { return Listeners{} })
 		r := newReport(f.checkIdentity)
-		f.judgeInbound(context.Background(), tc.profiles, rule, r)
-		if len(r.result.Conditions) != 1 || r.result.Conditions[0].Result != tc.want {
-			t.Errorf("%s: %+v, want %s", name, r.result.Conditions, tc.want)
+		f.judgeInbound(context.Background(), tc.profiles, tc.open, tc.err, rule, r)
+		if len(r.result.Conditions) != 1 {
+			t.Fatalf("%s: %+v, want one condition", name, r.result.Conditions)
+		}
+		got := r.result.Conditions[0]
+		if said := fmt.Sprintf("%s %+v", got.Reason, got.Evidence); got.Result != tc.want || !strings.Contains(said, tc.says) {
+			t.Errorf("%s: %s saying %s, want %s saying %q", name, got.Result, said, tc.want, tc.says)
 		}
 	}
 }

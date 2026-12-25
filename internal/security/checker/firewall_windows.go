@@ -117,16 +117,17 @@ func (f *WindowsFirewallChecker) Check(ctx context.Context) finding.AuditResult 
 		r.pass(totalRule)
 	}
 
-	f.judgeInbound(ctx, profiles, defaultRule, r)
+	open, err := readOpenRules()
+	f.judgeInbound(ctx, profiles, open, err, defaultRule, r)
 	f.reportRules(ctx, r)
 	return r.finish(ctx)
 }
 
 // judgeInbound concludes the rule on incoming connections no rule names. A
 // profile that is on lets them in by its policy, or by a rule that allows
-// everything from everyone, which is as good as none.
-func (f *WindowsFirewallChecker) judgeInbound(ctx context.Context, profiles []firewallProfile, rule registry.FindingKey, r *report) {
-	open, err := readOpenRules()
+// everything from everyone, which is as good as none. open are those rules, and
+// err why they could not be read.
+func (f *WindowsFirewallChecker) judgeInbound(ctx context.Context, profiles []firewallProfile, open []openRule, err error, rule registry.FindingKey, r *report) {
 	var seen []finding.Evidence
 	var unknown []string
 	for _, profile := range profiles {

@@ -206,3 +206,36 @@ func TestNFObjectsRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A condition on ports names the packet where it lets it by for its port, and
+// not where every port is let by or the condition is turned about.
+func TestPortsNameAPacket(t *testing.T) {
+	ports := func(low, high uint16, inverted byte) []byte {
+		info := make([]byte, 12)
+		binary.NativeEndian.PutUint16(info[2:], 1<<16-1)
+		binary.NativeEndian.PutUint16(info[4:], low)
+		binary.NativeEndian.PutUint16(info[6:], high)
+		info[11] = inverted
+		return info
+	}
+	for name, tc := range map[string]struct {
+		info  []byte
+		met   condition
+		named bool
+	}{
+		"its port":              {ports(40007, 40007, 0), always, true},
+		"a range of it":         {ports(1024, 65535, 0), always, true},
+		"every port":            {ports(0, 65535, 0), always, false},
+		"another port":          {ports(22, 22, 0), never, false},
+		"all but another":       {ports(22, 22, portsTargetInvert), always, false},
+		"all but its port":      {ports(40007, 40007, portsTargetInvert), never, false},
+		"a structure too short": {ports(22, 22, 0)[:5], perhaps, false},
+	} {
+		sample := arrival.Packet{Protocol: arrival.TCP, Port: 40007, Source: netip.MustParseAddr("203.0.113.77"), Target: netip.MustParseAddr("192.0.2.1")}
+		m := machine{packet: newPacket(sample, &device{}), applies: always}
+		m.match("tcp", 0, tc.info)
+		if m.applies != tc.met || m.applies == always && m.named != tc.named {
+			t.Errorf("%s: applies %d and names it %t, want %d and %t", name, m.applies, m.named, tc.met, tc.named)
+		}
+	}
+}
