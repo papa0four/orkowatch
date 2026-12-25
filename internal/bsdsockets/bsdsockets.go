@@ -1,14 +1,13 @@
 // internal/bsdsockets/bsdsockets.go
 
-// Package bsdsockets reads what FreeBSD states of its sockets: the tables its
-// kernel gives through sysctl, and what sockstat prints of the same tables. It
-// is given their bytes and asks the host for nothing, so what a host answered
-// can be read again anywhere.
+// Package bsdsockets reads what FreeBSD and OpenBSD state of their sockets: the
+// tables each kernel gives through sysctl, and what FreeBSD's sockstat prints of
+// the same tables. It is given their bytes and asks the host for nothing, so
+// what a host answered can be read again anywhere.
 //
-// The tables are structures of the kernel's headers, whose fields have one
-// place on every architecture. Each states its own length, and one of another
-// length than is known here is refused: a field would be read from a place it
-// is not at.
+// The tables are structures of the kernels' headers. One of another length than
+// is known here is refused: a field would be read from a place it is not at.
+// Each of FreeBSD's states its own, and OpenBSD's kernel is asked for it.
 package bsdsockets
 
 import (
@@ -35,7 +34,8 @@ type (
 	}
 
 	// UnixEntry is one unix socket: its type as a SOCK_ number, whether it
-	// listens and is connected, and the path it is bound to.
+	// listens, which OpenBSD does not say, and is connected, and the path it is
+	// bound to.
 	UnixEntry struct {
 		Kernel    uint64
 		Type      int16
@@ -186,20 +186,24 @@ func internet(table []byte, length int, within func(record) (record, int32)) ([]
 	return entries, nil
 }
 
-// end is one end of a socket. A port is in the order of the network. The kernel
-// keeps the interface of a link-local address inside it, where it is taken from.
+// end is one end of a socket. A port is in the order of the network.
 func (e Entry) end(r record, address, port int) netip.AddrPort {
 	number := binary.BigEndian.Uint16(r[port:])
 	if !e.IPv6 {
 		return netip.AddrPortFrom(netip.AddrFrom4([4]byte(r[address+mappedOffset:address+addressLength])), number)
 	}
-	raw := [addressLength]byte(r[address : address+addressLength])
+	return netip.AddrPortFrom(ipv6([addressLength]byte(r[address:address+addressLength])), number)
+}
+
+// ipv6 is an address as the kernels keep one: the interface of a link-local
+// address is inside it, where it is taken from.
+func ipv6(raw [addressLength]byte) netip.Addr {
 	a := netip.AddrFrom16(raw)
 	if zone := binary.BigEndian.Uint16(raw[2:]); a.IsLinkLocalUnicast() && zone != 0 {
 		raw[2], raw[3] = 0, 0
 		a = netip.AddrFrom16(raw).WithZone(fmt.Sprint(zone))
 	}
-	return netip.AddrPortFrom(a, number)
+	return a
 }
 
 // Unix reads net.local.stream.pcblist, or that of dgram or seqpacket.

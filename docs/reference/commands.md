@@ -495,7 +495,10 @@ unix-domain and packet sockets; on Windows, TCP and UDP, and it says the others 
 not read there. On FreeBSD it lists TCP, UDP, SCTP, raw, and unix-domain sockets, from the
 kernel's tables and `sockstat` together; one that only one of the two names says which.
 Where a FreeBSD host hides other accounts' sockets from yours, the report says that not
-every socket is listed: run it as root for the rest. On macOS, OpenBSD, and NetBSD it reads
+every socket is listed: run it as root for the rest. On OpenBSD it lists TCP, UDP, raw,
+divert, and unix-domain sockets, and any account sees all of them. A run without root can't
+always tell which program holds one of several sockets that look the same, and says so.
+OpenBSD doesn't say whether a unix-domain socket is listening. On macOS and NetBSD it reads
 none, and says so. On Linux and Windows, naming the process that holds another user's socket needs privilege:
 a run without it states, for each socket it could not attribute, that the owner was
 not determined or that reading it was not permitted, with the advice to rerun with
