@@ -219,7 +219,7 @@ func (a Associated) Text() string {
 		text += "; " + p.String()
 	}
 	if a.Reached != "" {
-		text += "; exploited " + a.Reached
+		text += "; can be used " + a.Reached
 	}
 	return text
 }
