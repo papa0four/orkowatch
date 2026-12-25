@@ -110,7 +110,10 @@ which packages install the programs a check judged, those programs are left out 
 - `program`: a program the check judged that no package is known to install, by its path.
 - `component`: a part of the system no package of its own provides, such as the
   Linux kernel's packet filter (`netfilter`) or the Windows firewall, with its
-  `title`.
+  `title`. For the packet filters of Linux and FreeBSD, `in_use` says which parts the
+  host had in use when it was checked: the kernel modules loaded (`loaded`) and built in
+  (`built_in`), and the words of rules a known vulnerability needs (`rules`), or why the
+  modules were not read whole (`not_read`).
 
 A rule that judges account data or a file's owner, mode, or access control list, or
 whose control is absent or turned off, rests on nothing and has no `rests_on`.
@@ -123,7 +126,7 @@ rests on and no other, which `owatch all` lists in its Vulnerabilities section. 
 condition lists the
 matched vulnerabilities in what it rests on, whatever it concluded, as `vulnerabilities`
 in JSON and YAML and under "Vulnerabilities in what it rests on" in the text report. A
-vulnerability is tied to a condition in one of three ways, stated as the `kind` of each
+vulnerability is tied to a condition in one of five ways, stated as the `kind` of each
 entry of its `ties`, with what the condition rests on as `on`:
 
 - `package`: the vulnerability is in a package the condition rests on. For a file inside a
@@ -135,10 +138,27 @@ entry of its `ties`, with what the condition rests on as `on`:
   source files of a component the condition rests on, listed as `by`.
 - `component name`: the vulnerability is in a unit of the host's system, and its record
   names a component the condition rests on as its vendor names it, listed as `by`.
+- `advisory`: the vulnerability is in a unit of the host's system, and its advisory is
+  named for a component the condition rests on, as FreeBSD's `SA-26:14.pf` is for pf.
+- `record`: the vulnerability is in a unit of the host's system, and its record places it
+  in a component the condition rests on in words alone. `by` is where they are read.
 
 Each entry gives the vulnerability's `id`, the unit it is in (`package`, `installed`, and
 `system` for a unit of the host's system), its `status`, `fixed` version, and `severity`,
-and what its sources state as `mitigations` and `workarounds`. One of a package inside snaps
+and what its sources state as `mitigations` and `workarounds`. One tied to a part of the
+system also gives:
+
+- `parts`: the kernel modules it is in and the module or word of a rule it needs, each with
+  its `state` when the host was checked: `loaded`, `built into the kernel`, `not loaded
+  now`, `used by a rule`, or `used by no rule now`. A part not in use now does not clear the
+  host, since a local user may be able to have a module loaded. No state is given where the
+  host's modules were not read.
+- `reached`: where it is exploited from, by its CVSS vector.
+- `weakens_firewall`: a source says it lets by what a firewall is to block.
+- `source_says`: the source's own words on that, or on who is affected, and where they are
+  read. owatch holds these for the few vulnerabilities no dataset states it of.
+
+One of a package inside snaps
 also gives the `release` the package is of and each revision that carries it (`carried_by[]`:
 `snap`, `revision`, `disabled`), which the text report and the browser name with the unit,
 as `sudo 1.9.9-1ubuntu2.5, of ubuntu 22.04; in core22 3177`. Every installed kernel is

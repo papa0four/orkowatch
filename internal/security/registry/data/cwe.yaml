@@ -12,9 +12,9 @@
 # Refreshing this file for a new catalog release is a deliberate change: replace it from
 # MITRE's file, then every definition's mapping is re-checked by the registry on load.
 
-version: "5.0"
-catalog_date: "2026-10-28"
-verified: "2026-11-15"
+version: "5.1"
+catalog_date: "2026-12-16"
+verified: "2026-12-25"
 
 weaknesses:
   "CWE-5":
@@ -1296,7 +1296,7 @@ weaknesses:
   "CWE-288":
     name: "Authentication Bypass Using an Alternate Path or Channel"
     abstraction: "Base"
-    usage: "Allowed"
+    usage: "Allowed-with-Review"
     parent: "CWE-306"
   "CWE-289":
     name: "Authentication Bypass by Alternate Name"
@@ -1719,12 +1719,12 @@ weaknesses:
     name: "Creation of Temporary File With Insecure Permissions"
     abstraction: "Base"
     usage: "Allowed"
-    parent: "CWE-377"
+    parent: "CWE-732"
   "CWE-379":
     name: "Creation of Temporary File in Directory with Insecure Permissions"
     abstraction: "Base"
     usage: "Allowed"
-    parent: "CWE-377"
+    parent: "CWE-668"
   "CWE-382":
     name: "J2EE Bad Practices: Use of System.exit()"
     abstraction: "Variant"
@@ -4918,3 +4918,8 @@ weaknesses:
     abstraction: "Base"
     usage: "Allowed"
     parent: "CWE-841"
+  "CWE-1478":
+    name: "Persistence of Data with Incorrect Type"
+    abstraction: "Base"
+    usage: "Allowed"
+    parent: "CWE-664"

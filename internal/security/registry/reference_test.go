@@ -251,7 +251,9 @@ func TestMappedTechniquesReachFindings(t *testing.T) {
 		{linux(DistroDebian), "users.ldap_cert_unchecked", "T1557"},
 		{linux(DistroRHEL), "users.sssd_ldap_cert_unchecked", "T1557"},
 		{linux(DistroDebian), "users.nslcd_password_readable", "T1552.001"},
-		{linux(DistroRHEL), "firewall.firewalld_default_zone_public", "T1133"},
+		{linux(DistroRHEL), "firewall.no_active_manager", "T1133"},
+		{linux(DistroDebian), "firewall.accepts_by_default", "T1210"},
+		{OSContext{Platform: PlatformWindows}, "firewall.profile_inactive", "T1686.003"},
 		{OSContext{Platform: PlatformWindows}, "permissions.unresolved_sid_grant", "T1134.005"},
 		{linux(DistroArch), "users.aur_helper_installed", "T1195.001"},
 		{linux(DistroDebian), "permissions.critical_path_not_root_owned", "T1222.002"},
@@ -375,7 +377,7 @@ func TestTechniqueBasisReachesFinding(t *testing.T) {
 		t.Fatal("no definition")
 	}
 	techs := d.Finding().Techniques
-	if len(techs) != 1 || techs[0].ID != "T1686" || len(techs[0].Basis) == 0 {
+	if len(techs) != 1 || techs[0].ID != "T1686.003" || len(techs[0].Basis) == 0 {
 		t.Fatalf("techniques of an inactive firewall profile: %+v", techs)
 	}
 }
