@@ -1,4 +1,4 @@
-//go:build darwin || openbsd || netbsd
+//go:build darwin || netbsd
 
 // internal/security/checker/firewall_unsupported.go
 

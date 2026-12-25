@@ -406,14 +406,14 @@ func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, 
 		if kernel.open() {
 			return notEnforcing(r, tool, "on, with rules that protect nothing of the host")
 		}
-		rules, err := f.listRules(ctx, tool, output)
+		rules, err := listRules(ctx, tool, output)
 		if err == nil {
 			return f.enforcing(ctx, tool, rules, r)
 		}
 		reportEnforcing(r, tool, rules, err)
 		return toolOutcome{state: state}
 	case firewallEnabled:
-		rules, err := f.listRules(ctx, tool, output)
+		rules, err := listRules(ctx, tool, output)
 		switch {
 		case err != nil:
 			return failedTool(r, tool, fmt.Sprintf("%s is enabled but its rules could not be listed: %v", tool.name, err))
@@ -455,7 +455,7 @@ func (f *UnixFirewallChecker) enforcing(ctx context.Context, tool firewallTool, 
 
 // listRules returns the rules a manager holds. A manager whose state query
 // already produced the listing is not queried twice.
-func (f *UnixFirewallChecker) listRules(ctx context.Context, tool firewallTool, stateOutput []byte) ([]string, error) {
+func listRules(ctx context.Context, tool firewallTool, stateOutput []byte) ([]string, error) {
 	output := stateOutput
 	if len(tool.rulesArgs) > 0 {
 		listed, err := hostcmd.RunProgram(ctx, tool.rulesArgs[0], tool.rulesArgs[1:]...)

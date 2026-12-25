@@ -47,12 +47,13 @@ func TestFindingKeyShape(t *testing.T) {
 
 // A platform defines a check when a key of that check is in one of its
 // definition sets. FreeBSD has the users, SSH, permissions and firewall
-// rules, a Linux family every check through the common set, and a platform
-// with no definitions none.
+// rules, OpenBSD the firewall's alone, a Linux family every check through the
+// common set, and a platform with no definitions none.
 func TestDefines(t *testing.T) {
 	freebsd := OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}
 	linux := OSContext{Platform: PlatformLinux, Families: []Distro{DistroSUSE}}
 	openbsd := OSContext{Platform: PlatformUnix, Families: []Distro{DistroOpenBSD}}
+	netbsd := OSContext{Platform: PlatformUnix, Families: []Distro{DistroNetBSD}}
 
 	cases := []struct {
 		ctx   OSContext
@@ -68,7 +69,9 @@ func TestDefines(t *testing.T) {
 		{linux, "firewall", true},
 		{linux, "permissions", true},
 		{linux, "user", false},
+		{openbsd, "firewall", true},
 		{openbsd, "users", false},
+		{netbsd, "firewall", false},
 	}
 	for _, tc := range cases {
 		if got := Defines(tc.ctx, tc.check); got != tc.want {
@@ -76,8 +79,8 @@ func TestDefines(t *testing.T) {
 		}
 	}
 
-	if !HasDefinitions(freebsd) || HasDefinitions(openbsd) {
-		t.Error("FreeBSD has definitions and OpenBSD has none")
+	if !HasDefinitions(freebsd) || !HasDefinitions(openbsd) || HasDefinitions(netbsd) {
+		t.Error("FreeBSD and OpenBSD have definitions, and NetBSD has none")
 	}
 }
 

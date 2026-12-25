@@ -29,9 +29,6 @@ func TestFreeBSDFirewallStates(t *testing.T) {
 		output string
 		want   firewallState
 	}{
-		{"pf enabled", parsePfState, "Status: Enabled for 0 days 00:00:00           Debug: Urgent\n\nState Table                          Total             Rate\n", firewallEnabled},
-		{"pf disabled", parsePfState, "Status: Disabled for 0 days 00:02:08          Debug: Urgent\n\n", firewallDisabled},
-		{"pf no status", parsePfState, "", firewallUnknown},
 		{"ipfw default denies", parseIpfwState, "net.inet.ip.fw.enable: 1\nnet.inet.ip.fw.default_to_accept: 0\n", firewallEnforcing},
 		{"ipfw default accepts", parseIpfwState, "net.inet.ip.fw.enable: 1\nnet.inet.ip.fw.default_to_accept: 1\n", firewallEnabled},
 		{"ipfw disabled", parseIpfwState, "net.inet.ip.fw.enable: 0\nnet.inet.ip.fw.default_to_accept: 0\n", firewallDisabled},

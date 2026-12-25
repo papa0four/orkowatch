@@ -5,6 +5,7 @@
 package checker
 
 import (
+	"context"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/netfilter"
@@ -36,6 +37,23 @@ func readKernelFilter() kernelFilter {
 	filter.chains, filter.arrivals = rules.Filters(), rules.Arrivals()
 	filter.unread = rules.Unread()
 	return filter
+}
+
+// LoopbackRedirect reports whether the kernel's rules can send a new connection
+// from another host to loopback, or to where is not known. Only root may read
+// them. Another account is told that they do not where no address they give a
+// packet could take it there, which leaves out one handed to a proxy: that is a
+// program which asks the kernel for others' packets, as no service judged by
+// where it listens does.
+func LoopbackRedirect(context.Context) (bool, error) {
+	rules, err := netfilter.Read()
+	if err == nil {
+		return rules.ToLoopback(), nil
+	}
+	if !netfilter.RoutesLocalnet() {
+		return false, nil
+	}
+	return false, err
 }
 
 // firewallTools lists the managers the check recognizes on Linux. nft is not

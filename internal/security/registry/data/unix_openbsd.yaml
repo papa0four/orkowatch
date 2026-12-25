@@ -1,1 +1,143 @@
-# stub: findings for this platform/family are pending implementation
+# OpenBSD finding definitions for the orkowatch registry.
+# Each cvss_vector is the CVSS v4.0 baseline of the condition, scored by FIRST's algorithm,
+# and each cvss_score is the one its vector computes. Severity tiers follow the score
+# ranges of the specification's Table 22. The registry refuses to load a definition where
+# the severity, the score and the vector disagree:
+#   CRITICAL 9.0-10.0 | HIGH 7.0-8.9 | MEDIUM 4.0-6.9 | LOW 0.1-3.9
+# A NIST reference names only the control: its title and release come from the
+# bundled catalog (nist.yaml), which load checks it against. The weakness a
+# definition maps to is its cwe field, and its reference is built from that.
+# The manual pages quoted are those of OpenBSD 8.0, read on 2026-12-25, and each
+# condition was produced there and seen to behave as its definition says. A
+# definition for a condition the FreeBSD file also defines carries the same
+# baseline.
+# The firewall check alone has definitions here: a check with none for the
+# platform is reported as not checked. No CIS benchmark is of OpenBSD.
+
+# -------------------------
+# Firewall checker findings
+# -------------------------
+
+firewall.no_active_manager:
+  title: "No packet filter is filtering"
+  severity: "CRITICAL"
+  cvss_score: 9.3
+  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [pf]
+  records:
+    listening: [listening, addresses]
+  environment:
+    - metric: MAV
+      kind: listening
+      fact: listening
+      cases:
+        - value: loopback-only
+          set: L
+          guide: mav-exposed-on-localhost-only
+          because: "no socket on the host listens beyond loopback addresses, so without a firewall the host is still reached only from itself"
+  cwe: "CWE-923"
+  attack_techniques:
+    - id: "T1686"
+      basis:
+        - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1133"
+      basis:
+        - "NIST SC-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1210"
+      basis:
+        - "CIS Safeguard 4.4 maps to this technique, which 'requires network reachability to the vulnerable service' (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+  description: >
+    pf, OpenBSD's packet filter, is not filtering: it is turned off, holds no
+    rules, or holds rules that block nothing of the host. pfctl(8): "The
+    packet filter is enabled by default." pf.conf(5): "the last matching rule
+    decides what action is taken; if no rule matches the packet, the default
+    action is to pass the packet without creating a state." On OpenBSD 8.0
+    each of these states admitted a connection from outside the host.
+  impact: >
+    Every service bound to a network interface is directly reachable without
+    restriction. This eliminates host-based network controls as a
+    defense-in-depth layer against exploitation, lateral movement, and
+    unauthorized access to internal services.
+  resolution: >
+    Write rules to /etc/pf.conf that block by default and pass what the host
+    needs, starting with the connection you administer it over. Check them
+    with pfctl -nf /etc/pf.conf, load them with pfctl -f /etc/pf.conf, and
+    turn pf on with pfctl -e. Where pf is off since the host started, run
+    rcctl enable pf.
+  references:
+    - source: NIST
+      id: "SC-7"
+    - source: NIST
+      id: "CM-6"
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
+
+firewall.accepts_by_default:
+  title: "Firewall lets most ports be reached"
+  severity: "MEDIUM"
+  cvss_score: 6.9
+  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+    components: [pf]
+  records:
+    firewall-manager: [state]
+    network-interface: [tcp_ipv4, tcp_ipv6, udp_ipv4, udp_ipv6, redirected, unclear, scope]
+    listening: [listening, addresses]
+  environment:
+    - metric: MAV
+      kind: listening
+      fact: listening
+      cases:
+        - value: loopback-only
+          set: L
+          guide: mav-exposed-on-localhost-only
+          because: "no socket on the host listens beyond loopback addresses, so what the firewall lets in reaches no service from another host"
+  cwe: "CWE-1188"
+  attack_techniques:
+    - id: "T1686"
+      basis:
+        - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1133"
+      basis:
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1210"
+      basis:
+        - "CIS Safeguard 4.4 maps to this technique, which 'requires network reachability to the vulnerable service' (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+  description: >
+    pf filters what arrives at this host, and lets new connections in at more
+    than half the ports there are. The rules OpenBSD ships do: they pass
+    everything but TCP ports 6000 to 6010, which X11 uses. The evidence
+    states the ports each interface is reached at. pf.conf(5): "if no rule
+    matches the packet, the default action is to pass the packet without
+    creating a state." NIST SP 800-53 SC-7(5) states the opposite policy:
+    "Deny network communications traffic by default and allow network
+    communications traffic by exception".
+  impact: >
+    A service on any of those ports is reachable from the network, and so is
+    one started later, without any change to the firewall.
+  resolution: >
+    In /etc/pf.conf, pass in only what the host needs, starting with the
+    connection you administer it over, and let the rest be blocked. In the
+    rules OpenBSD ships, change the line pass to pass out, and add a line for
+    each service, such as pass in proto tcp to port ssh. IPv6 finds its
+    neighbors by ICMPv6, so add pass in inet6 proto icmp6 where it is used.
+    Check them with pfctl -nf /etc/pf.conf, and load them with pfctl -f /etc/pf.conf.
+  references:
+    - source: CIS
+      benchmark: "CIS Controls"
+      version: "v8.1"
+      id: "4.4"
+      verified: "2026-12-15"
+    - source: NIST
+      id: "SC-7(5)"
+    - source: NIST
+      id: "CM-6"

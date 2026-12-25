@@ -15,16 +15,14 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/papa0four/orkowatch/internal/arrival"
 	"github.com/papa0four/orkowatch/internal/bsdfilter"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
-// The packet filters FreeBSD ships, each its own enforcement point.
+// The packet filters FreeBSD ships beside pf, each its own enforcement point.
 const (
-	backendPF       firewallBackend = "pf"
 	backendIPFW     firewallBackend = "ipfw"
 	backendIPFilter firewallBackend = "ipfilter"
 )
@@ -32,18 +30,10 @@ const (
 // firewallTools lists the managers the check recognizes on FreeBSD. Each is a
 // kernel module, so each says how to tell it is loaded.
 func firewallTools() []firewallTool {
+	pf := pfTool
+	pf.loaded = deviceLoaded("/dev/pf")
 	return []firewallTool{
-		{
-			name:       "pf",
-			program:    "pfctl",
-			backend:    backendPF,
-			loaded:     deviceLoaded("/dev/pf"),
-			stateArgs:  []string{"pfctl", "-si"},
-			parseState: parsePfState,
-			rulesArgs:  []string{"pfctl", "-a", "*", "-sr"},
-			parseRules: parseListedRules,
-			judge:      bsdfilter.ReadPF,
-		},
+		pf,
 		{
 			name:       "ipfw",
 			program:    "ipfw",
@@ -67,34 +57,6 @@ func firewallTools() []firewallTool {
 			judge:      bsdfilter.ReadIPFilter,
 		},
 	}
-}
-
-// readKernelFilter reads nothing: each packet filter of FreeBSD has a manager
-// of its own, which firewallTools lists, and whose rules are judged.
-func readKernelFilter() kernelFilter {
-	return kernelFilter{defaultKey: "firewall.accepts_by_default"}
-}
-
-// hostDevices lists the interfaces packets arrive on, with those a default
-// route leaves by.
-func hostDevices(ctx context.Context) ([]*arrival.Device, error) {
-	routed := make(map[string]bool)
-	for _, family := range []string{"-4", "-6"} {
-		route, err := hostcmd.RunProgram(ctx, "route", "-n", "get", family, "default")
-		if _, exited := hostcmd.ExitCode(err); exited {
-			// A host with no such route is told so by the status.
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		for line := range strings.Lines(route) {
-			if words := strings.Fields(line); len(words) == 2 && words[0] == "interface:" {
-				routed[words[1]] = true
-			}
-		}
-	}
-	return arrival.Devices(routed)
 }
 
 // inUse is the modules and the words of rules a vulnerability of a filter can
@@ -147,31 +109,6 @@ func deviceLoaded(path string) func() bool {
 func ipfwLoaded() bool {
 	_, err := unix.SysctlUint32(bsdfilter.IPFWEnable4)
 	return !errors.Is(err, unix.ENOENT)
-}
-
-// parsePfState reads the status pfctl -si reports. An enabled pf filters only
-// by its rules: with none, every packet passes.
-func parsePfState(output []byte) firewallState {
-	for _, line := range strings.Split(string(output), "\n") {
-		status, ok := after(line, "Status:")
-		if !ok || len(status) == 0 {
-			continue
-		}
-		switch status[0] {
-		case "Enabled":
-			return firewallEnabled
-		case "Disabled":
-			return firewallDisabled
-		}
-	}
-	return firewallUnknown
-}
-
-// parseListedRules keeps the rules of a listing that prints nothing else, one
-// per line. pfctl -sr and ipfstat -io both do: ipfstat prints an empty list's
-// notice on stderr, which is not read.
-func parseListedRules(output []byte) []string {
-	return filterLines(output, func(line string) bool { return line != "" })
 }
 
 // parseIpfwState reads the sysctls. ipfw is on where it filters either version

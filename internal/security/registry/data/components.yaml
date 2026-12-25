@@ -68,7 +68,7 @@ components:
         nft_chain_route, nf_tables_offload, nft_set_hash, nft_set_bitmap, nft_set_rbtree,
         nft_set_pipapo, nft_set_pipapo_avx2, nft_ct_fast]
   pf:
-    title: "FreeBSD's pf packet filter"
+    title: "The pf packet filter"
     advisories: ["pf"]
   ipfw:
     title: "FreeBSD's ipfw packet filter"
