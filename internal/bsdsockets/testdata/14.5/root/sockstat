@@ -1,0 +1,18 @@
+USER     COMMAND    PID   FD  PROTO     LOCAL ADDRESS                                 FOREIGN ADDRESS                               PATH STATE   CONN STATE  
+0        nc          1013 3   udp4      127.0.0.1:26425                               127.0.0.1:7005
+0        nc          1009 3   tcp6      [::1]:51083                                   [::1]:7004                                                 ESTABLISHED
+0        nc          1007 3   tcp4      127.0.0.1:60010                               127.0.0.1:7001                                             ESTABLISHED
+1001     nc          1004 3   tcp4      *:7010                                        *:*                                                        LISTEN
+0        nc          1002 3   sctp4     127.0.0.1:7008                                *:*                                                        LISTEN
+                                        10.0.2.15:7008                                
+0        nc          1000 3   tcp6      *:7003                                        *:*                                                        LISTEN
+0        a b          995 3   tcp4      127.0.0.1:7007                                *:*                                                        LISTEN
+0        nc           993 3   udp4      *:7005                                        *:*
+0        nc           991 3   tcp46     *:7006                                        *:*                                                        LISTEN
+0        nc           989 3   tcp6      [::1]:7004                                    *:*                                                        LISTEN
+0        nc           989 4   tcp6      [::1]:7004                                    [::1]:51083                                                ESTABLISHED
+0        nc           987 3   tcp4      *:7002                                        *:*                                                        LISTEN
+0        nc           985 3   tcp4      127.0.0.1:7001                                *:*                                                        LISTEN
+0        nc           985 4   tcp4      127.0.0.1:7001                                127.0.0.1:60010                                            ESTABLISHED
+0        syslogd      857 6   udp6      *:514                                         *:*
+0        syslogd      857 7   udp4      *:514                                         *:*

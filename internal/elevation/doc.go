@@ -1,7 +1,8 @@
 // internal/elevation/doc.go
 
 // Package elevation answers what owatch asks about the privilege it runs
-// with: whether the process is elevated, who the operator behind an elevated
+// with: whether the process is elevated, what a report made without it says of
+// itself, who the operator behind an elevated
 // run is, and whether a directory can be changed by anyone other than the
 // system, its administrators and that operator. A privileged process that
 // writes where another user can plant or replace an entry does that user's

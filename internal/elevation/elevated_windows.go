@@ -6,6 +6,9 @@ package elevation
 
 import "golang.org/x/sys/windows"
 
+// elevateAdvice is how to make a complete report here.
+const elevateAdvice = "For a complete report, run it again from an administrator terminal."
+
 // Elevated reports whether the process holds an elevated token, where it can
 // write anywhere and a mistake in what it trusts is a privileged one. It is
 // the question for guarding a write, and errs toward yes: a token restricted

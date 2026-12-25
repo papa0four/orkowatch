@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -64,6 +65,10 @@ type (
 		// fact, so the audit command sets it on its own report and the View
 		// of a Result never does: under all, the run states it once.
 		Operator *dataset.Operator `json:"operator,omitempty" yaml:"operator,omitempty"`
+
+		// Unelevated is the notice of an audit whose run was not elevated. It
+		// is the run's fact, set as Operator is.
+		Unelevated *elevation.Notice `json:"unelevated,omitempty" yaml:"unelevated,omitempty"`
 
 		// Associated is what the match each condition's vulnerabilities
 		// were associated from was made against and left out, or why none

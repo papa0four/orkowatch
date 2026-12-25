@@ -22,6 +22,7 @@ tree.
 | `internal/osfingerprint` | The host's operating system, platform, version, kernel, hostname, and architecture, with what each system states beyond them; the system's projection, its text, and the target that names it |
 | `internal/softwarelist` | The installed software, as each package manager states it; which packages install a file; the repositories APT installs from; and the releases the host's snaps carry packages of |
 | `internal/sockets` | Every socket the host reports, in every state, with the processes holding it or why they are missing; the sockets' projection and text |
+| `internal/bsdsockets` | FreeBSD's socket tables and what `sockstat` prints, read from bytes, and the two put together |
 | `internal/account` | Unix account records as the system holds them, local and from a directory service, and the identifiers the account databases write |
 | `internal/winfolder` | The Windows folders owatch reads or protects, wherever Windows has put them on the host |
 
@@ -187,6 +188,7 @@ nothing.
 |---|---|---|
 | Linux | `/proc/net/{tcp,tcp6,udp,udp6,raw,raw6,unix,packet}`, and each process's descriptors under `/proc/<pid>/fd` to find the processes holding each socket | `read_linux.go` |
 | Windows | `GetExtendedTcpTable` and `GetExtendedUdpTable`, over IPv4 and IPv6, then each owning process | `read_windows.go` |
+| FreeBSD | The kernel's tables through `sysctl` (`net.inet.{tcp,udp,udplite,divert,raw}.pcblist`, `net.local.{stream,dgram,seqpacket}.pcblist`), its list of open files (`kern.file`), and `sockstat` | `read_freebsd.go` |
 | Every other | Nothing: `ErrUnsupported` | `read_unsupported.go` |
 
 Windows' tables hold no unix, raw, or packet sockets, so its view names them in
@@ -195,29 +197,44 @@ it. On Linux a table the kernel does not provide is passed over, and a line of
 a table that does not parse is skipped without a word: the kernel prints these
 tables, and a line of another form is a change the reader does not guess at.
 
+`internal/bsdsockets` reads what FreeBSD answers, from bytes alone, so it runs and is
+tested on every system. The tables are structures of the kernel's headers, alike on
+FreeBSD 14 and 15 and on every architecture. Each states its length, and one of another
+length is refused, never read from a place it may not have. `Holders` ties each socket to
+the processes that hold it, by the kernel's address for it, which no report carries.
+`sockstat` reads the same tables a moment later. `Combine` lists each socket of the two
+once: one only one of them names carries a `Note` saying which, as every SCTP socket
+does, whose table is not read. Where `sockstat` cannot be read, `View.Incomplete` says so
+and the kernel's sockets stand.
+
+FreeBSD can keep the sockets of other accounts from one that is not root
+(`security.bsd.see_other_uids` and `see_other_gids`), and gives no sign of it. The reader
+asks for those settings, and `View.Hidden` says when they apply. The audit then concludes
+that nothing listens, or on loopback alone, for no rule.
+
 Listing the sockets needs no privilege. Naming the processes that hold one needs
 the right to read them, so a socket whose processes are missing or incomplete
 carries a `Gap` saying why, and what was read is kept. Linux gives one of the
 `Gap` constants; Windows gives those and, where a process could not be opened
 or one of its facts read, what the system said of it. A run that is not
 elevated is told to elevate; one that is elevated and still refused,
-`GapUnreadable`, is not, since elevating would not help. Linux judges the run by
-`elevation.Elevated` and Windows by `elevation.AdministratorInEffect`. On Linux
+`GapUnreadable`, is not, since elevating would not help. Both judge the run by
+`elevation.AdministratorInEffect`. On Linux
 a socket no readable process holds is concluded to have no owner only by a root
 run refused nothing, since a run that is not root may not see every process.
 `View.Unattributed` counts the sockets whose processes could not be read.
 
-Linux names the account of a socket and of a process through `account.ByID`,
-each identifier once a read. Windows names the account from the process's
+Linux and FreeBSD name the account of a socket and of a process through
+`account.ByID` (`accounts.go`), each identifier once a read. Windows names the account from the process's
 token, or gives its SID where no name resolves. The states are the `State`
 constants, in netstat's words, which every platform's reader and every rule that
 reads a state share. Sockets are sorted by `compareSockets`, ports in numeric
 order.
 
-`Socket.Listening` is a TCP socket in `LISTEN` or a UDP socket bound with no
+`Socket.Listening` is a TCP or SCTP socket in `LISTEN` or a UDP socket bound with no
 peer, and `View.Listeners` the internet sockets that are, which the audit's
 checks read. `WriteText` (`text.go`) writes the view as the tables netstat
-prints, with a footnote for each gap, how many sockets were not attributed to
+prints, with a footnote for each gap and note, why sockets are missing, how many sockets were not attributed to
 a process, the categories not read, and a closing line that the report records
 the remote end of every connection. Each value, footnote, and category is
 written through `render.HostText`.
@@ -267,7 +284,8 @@ on Windows; on every other system the package holds its `doc.go` alone.
 |---|---|
 | `internal/osfingerprint` | `internal/hostcmd`, `internal/pkgversion`, `internal/radix`, `internal/render`, `internal/softwarelist` |
 | `internal/softwarelist` | `internal/hostcmd`, `internal/render` |
-| `internal/sockets` | `internal/account`, `internal/elevation`, `internal/radix`, `internal/render` |
+| `internal/sockets` | `internal/account`, `internal/bsdsockets`, `internal/elevation`, `internal/hostcmd`, `internal/radix`, `internal/render` |
+| `internal/bsdsockets` | none |
 | `internal/account` | `internal/hostcmd`, `internal/radix` |
 | `internal/winfolder` | none |
 
@@ -291,7 +309,7 @@ is imported by both, so it must stay that way.
 | `softwarelist.WriteText` | `cmd/commands/all.go` |
 | `sockets.Read` | `cmd/commands/all.go` (`collectListeners`), `internal/security/audit/audit.go`, where the caller supplies no sockets |
 | `sockets.WriteText` | `cmd/commands/all.go` |
-| `account` | `internal/elevation`, `internal/sockets/read_linux.go`, `internal/dataset/store/root_unix.go`, `internal/security/checker` |
+| `account` | `internal/elevation`, `internal/sockets/accounts.go`, `internal/dataset/store/root_unix.go`, `internal/security/checker` |
 | `winfolder` | `internal/hostcmd`, `internal/elevation`, `internal/report/report_windows.go`, `internal/dataset/store`, `internal/security/checker/permissions_windows.go`, `internal/security/checker/ssh_windows.go` |
 
 ## How data flows through it
@@ -364,6 +382,8 @@ live run did.
   registry key that exists, fails it when it cannot be read.
 - A socket whose processes are missing states why, and a category a platform
   cannot read is named as not read.
+- A host that keeps sockets from the run is said to, and no rule takes one that is not
+  listed for one that is not there.
 - The projection a report carries is the one each package renders text from.
 - A login in a repository's address is never stated.
 
@@ -394,6 +414,10 @@ live run did.
   own (`TestParseTables`, `TestReadStatesWhyAProcessIsIncomplete`), and the
   text, its footnotes and categories not read among what cannot act on the
   terminal (`text_test.go`).
+- `internal/bsdsockets` tests FreeBSD's tables and `sockstat` as both printed on 14.5 and
+  15.1, kept in `testdata` as root and as an account others are hidden from (`TestHost`,
+  `TestHiddenHost`), and that a table of another form is refused
+  (`TestOtherLayoutsAreRefused`).
 - `internal/account` tests the identifiers on every platform (`id_test.go`), and
   on Unix the passwd and dscacheutil parsers and the lookups on the host, with,
   on macOS, that a lookup ignores the environment

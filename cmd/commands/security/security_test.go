@@ -27,6 +27,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/dataset"
 	"github.com/papa0four/orkowatch/internal/dataset/store"
+	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/audit"
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -37,15 +38,27 @@ import (
 )
 
 // The audit command's report states what its run installed from the
-// operator's store, in its projection, its text, and the browser; the
-// audit's own projection never does, so under all the run states it once.
-func TestAuditReportStatesWhatWasInstalled(t *testing.T) {
+// operator's store and that it was not elevated, in its projection, its text,
+// and the browser; the audit's own projection never does, so under all the run
+// states each once.
+func TestAuditReportStatesWhatItsRunDid(t *testing.T) {
 	operator := &dataset.Operator{Store: "/home/a/store", Installed: []string{"kev"}}
+	notice := &elevation.Notice{Statement: "Not elevated.", Advice: "Elevate."}
 	result := &audit.Result{}
-	if result.View("").Operator != nil {
-		t.Fatal("the audit's own projection states what was installed")
+	if v := result.View(""); v.Operator != nil || v.Unelevated != nil {
+		t.Fatal("the audit's own projection states what its run did")
 	}
-	r := auditReport{c: &auditCmd{audit: &AuditFlags{}}, result: result, operator: operator}
+	r := auditReport{c: &auditCmd{audit: &AuditFlags{}}, result: result, operator: operator, unelevated: notice}
+	if v, ok := r.View().(audit.View); !ok || v.Unelevated != notice || r.Browse("").Notice != notice.Text() {
+		t.Errorf("the report's projection states %+v and its browser %q", v.Unelevated, r.Browse("").Notice)
+	}
+	if made := r.c.report(result, held.New(nil, nil, time.Time{}), hostMatch{}); !reflect.DeepEqual(made.unelevated, elevation.Unelevated()) {
+		t.Errorf("a run's report states %+v", made.unelevated)
+	}
+	var head strings.Builder
+	if err := r.WriteText(&head); err != nil || !strings.HasPrefix(head.String(), "! Not elevated.\n  Elevate.\n\n") {
+		t.Errorf("the report's text begins %.60q, %v", head.String(), err)
+	}
 	if v, ok := r.View().(audit.View); !ok || v.Operator != operator {
 		t.Errorf("the report's projection states %+v", v.Operator)
 	}

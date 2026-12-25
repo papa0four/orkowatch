@@ -137,12 +137,14 @@ is in its row and in `Errors`, the others run, and the command exits 0.
 what the text and the browser are built from, and what `owatch browse` reads back. Each
 module's part is that module's own view, held whole, and `all` adds only what is of the
 run: its time, its duration, the module rows, what an elevated run did with the
-operator's datasets, and the errors. Two things are composed there. The audit's view
+operator's datasets, the notice of a run that was not elevated, and the errors.
+`ScanResult.stateElevation` sets that notice only where the result holds the sockets or an
+audit. Two things are composed there. The audit's view
 leaves out its host where the report has a system section, so the host is stated once,
 and `allResult.associated` ties the audit's conditions to the match's vulnerabilities
 through `association.Associate`.
 
-`writeAllText` writes the module rows, each that failed, was skipped, or does not apply
+`writeAllText` writes the notice, then the module rows, each that failed, was skipped, or does not apply
 with its reason (`moduleRun.outcome`), and then each part under a heading, by that
 part's own writer. A report whose rows name one module, the match aside, is one
 module's: `writeSingleModuleText` writes it with no heading of `all` around it.
@@ -331,6 +333,7 @@ as an argument.
 | `cmd/commands/ask_test.go` | A module's command asking about missing datasets, none of them taking `--yes`, and what `all` reads |
 | `cmd/commands/exploited_test.go`, `matching_test.go`, `snapfiles_test.go` | What `all` composes of its modules, the match, and the audit |
 | `cmd/commands/savedreport_test.go`, `listeners_test.go`, `hostscore_test.go` | A saved report holding the whole projection and showing what the run showed, and the text saying why a module has no data |
+| `cmd/commands/elevation_test.go` | Which results state that their run was not elevated, and the notice in each report's text, browser, and saved file |
 | `cmd/commands/data_test.go`, `data_refresh_test.go` | The four `owatch data` commands |
 | `cmd/commands/delivery/delivery_test.go` | The payload in each format, what the encodings escape, a report or its line that cannot be printed, a report file's directory judged as the flags are read, and a browser closed by a `Leave` |
 

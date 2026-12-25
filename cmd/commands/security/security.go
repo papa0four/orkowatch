@@ -28,6 +28,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/refresh"
 	"github.com/papa0four/orkowatch/internal/association"
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/audit"
@@ -96,8 +97,11 @@ type (
 		c        *auditCmd
 		result   *audit.Result
 		operator *dataset.Operator
-		matched  hostMatch
-		data     *held.Run
+
+		// unelevated is the notice of a run that was not elevated.
+		unelevated *elevation.Notice
+		matched    hostMatch
+		data       *held.Run
 	}
 
 	// hostMatch is the match of the host an audit command's run made: the
@@ -625,7 +629,7 @@ func (c *auditCmd) outputResults(result *audit.Result, data *held.Run, matched h
 // report is the report of a run that read its datasets through data and
 // matched the host as matched, with the refresh its browser offers.
 func (c *auditCmd) report(result *audit.Result, data *held.Run, matched hostMatch) auditReport {
-	return auditReport{c: c, result: result, operator: data.Operator(), matched: matched, data: data}
+	return auditReport{c: c, result: result, operator: data.Operator(), unelevated: elevation.Unelevated(), matched: matched, data: data}
 }
 
 // refreshFor is the refresh the browser of the report offers, for the host
@@ -658,7 +662,7 @@ func (r auditReport) again() *auditRun {
 // of the audit's report: each condition lists what of it bears on it.
 func (r auditReport) view() audit.View {
 	v := r.result.View(r.c.audit.MinSeverity())
-	v.Operator = r.operator
+	v.Operator, v.Unelevated = r.operator, r.unelevated
 	if r.matched.view != nil {
 		v, _ = association.Associate(v, *r.matched.view)
 		v.Associated.PackagesNotRead = r.matched.packagesNotRead
@@ -681,11 +685,14 @@ func (r auditReport) Browse(text string) tui.Report {
 // projection View returns.
 func (r auditReport) WriteText(w io.Writer) error { return WriteAuditText(w, r.view()) }
 
-// WriteAuditText renders an audit report as human-readable text: the system
-// block via osfingerprint.WriteViewText, then the security section via
+// WriteAuditText renders an audit report as human-readable text: the notice
+// of a run that was not elevated, then the system block via osfingerprint.WriteViewText, then the security section via
 // audit.WriteViewText. It renders from the projection a saved report carries,
 // so a live run, and a report reopened by owatch browse, show the same text.
 func WriteAuditText(w io.Writer, v audit.View) error {
+	if err := v.Unelevated.WriteText(w); err != nil {
+		return err
+	}
 	ew := render.NewErrWriter(w)
 	ew.Printf("\nSecurity Audit Report\n")
 	ew.Printf("====================\n\n")

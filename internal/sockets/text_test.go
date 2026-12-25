@@ -22,7 +22,8 @@ func TestWriteText(t *testing.T) {
 		{Protocol: Unix, Type: "stream", State: StateListen, Local: "/run/evil\nforged line", Inode: "12465",
 			Processes: []Process{{PID: 4, User: `NT AUTHORITY\SYSTEM`}}, Gap: GapUnreadable},
 	})
-	v.NotRead = []string{CategoryRaw, CategoryPacket}
+	v.Internet[0].Note = "listed by one alone"
+	v.NotRead, v.Hidden, v.Incomplete = []string{CategoryRaw, CategoryPacket}, "others are hidden", "a list was not read"
 
 	var out strings.Builder
 	if err := WriteText(&out, v); err != nil {
@@ -35,11 +36,15 @@ func TestWriteText(t *testing.T) {
 		"Active Internet connections (tcp, udp)",
 		"Active UNIX domain sockets",
 		"10/sshd,30/sshd",
-		"root  [1]",
-		"[1] " + GapUndetermined,
-		"[2] " + GapNoOwner,
-		"[3] " + GapUnreadable,
-		"4 [3]",
+		"10/sshd,30/sshd [1]",
+		"[1] listed by one alone",
+		"root  [2]",
+		"[2] " + GapUndetermined,
+		"[3] " + GapNoOwner,
+		"[4] " + GapUnreadable,
+		"4 [4]",
+		"Not every socket is listed: others are hidden",
+		"Not every socket is listed: a list was not read",
 		`NT AUTHORITY\SYSTEM`,
 		"2 sockets not attributed to a process",
 		"Not read on this platform: raw, packet sockets",

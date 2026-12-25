@@ -567,8 +567,10 @@ the definition's text, the effective severity, the weakness, the baseline score,
 host score, the techniques, and `KnownExploitedInClass`, the count of known-exploited
 vulnerabilities in the finding's weakness class.
 
-Two fields are not the audit's to set. `View.Operator` is what the run did with the
-operator's datasets, which the command sets on its own report. `View.Associated` and
+Three fields are not the audit's to set. `View.Operator` is what the run did with the
+operator's datasets, and `View.Unelevated` the notice of a run that was not elevated; the
+command sets both on its own report, and under `all` the run states them once.
+`View.Associated` and
 each condition's `Vulnerabilities` are set by `association.Associate`.
 `View.Recounted` gives a copy of a view with the class counts taken from another
 read of the catalog, and `Result.MarkExploited` does the same for a result; neither

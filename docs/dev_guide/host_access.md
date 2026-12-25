@@ -67,9 +67,15 @@ folder of its own under the system folder, as PowerShell is, is named by its pat
 `Elevated` reports whether the process runs as root on Unix (`elevated_unix.go`) or
 holds an elevated token on Windows (`elevated_windows.go`). It is the question for
 guarding a write, and on Windows it errs toward yes: a token restricted from an
-elevated one still reports elevated. `AdministratorInEffect`, on Windows only, is the
-question for advising the user whether elevating would let a run see more, and is
-no when the Administrators group is deny-only or membership cannot be checked.
+elevated one still reports elevated. `AdministratorInEffect` is the question for
+advising the user whether elevating would let a run see more. On Unix it has the same
+answer, and on Windows it is no when the Administrators group is deny-only or membership
+cannot be checked.
+
+`Unelevated` (`notice.go`) is the `Notice` a report carries when its run was not
+elevated, or nil. It holds the words, with the advice for the platform the run was on, so
+a saved report opened on another system still gives its own. `Notice.WriteText` writes it
+at the head of a text report and `Notice.Text` gives it to the browser.
 
 `InvokingOperator` returns the `Operator` an elevated run acts for, with the home
 the run may still act in:
@@ -169,8 +175,9 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `hostcmd.Run`, `RunProgram`, `Find`, `ExitCode` | `internal/security/checker`, `internal/softwarelist`, `internal/account`, `internal/osfingerprint` |
 | `hostcmd.RunWithPath` | `internal/security/checker/firewall_unix.go`, for `ufw`, whose status runs `sysctl` |
 | `hostcmd.RunWith` | `internal/security/checker/privilege.go`, which adds `LC_ALL=C` to the environment of `sudo`, which needs it to run and be read |
-| `elevation.Elevated` | `internal/report/write.go`, `internal/dataset/store`, `internal/dataset/fetch/fetch.go`, `cmd/commands/refresh/refresh.go`, `internal/security/checker/privilege.go`, `internal/sockets/read_linux.go` |
-| `elevation.AdministratorInEffect` | `internal/sockets/read_windows.go` |
+| `elevation.Elevated` | `internal/report/write.go`, `internal/dataset/store`, `internal/dataset/fetch/fetch.go`, `cmd/commands/refresh/refresh.go`, `internal/security/checker/privilege.go` |
+| `elevation.AdministratorInEffect` | `internal/sockets/read_linux.go`, `internal/sockets/read_freebsd.go`, `internal/sockets/read_windows.go` |
+| `elevation.Unelevated` | `cmd/commands/all.go`, `cmd/commands/security/security.go` |
 | `elevation.InvokingOperator` | `internal/report/write.go`, `internal/report/report_unix.go`, `internal/dataset/store/reading.go` |
 | `elevation.Exposure` | `internal/report/write.go` |
 | `elevation.OpenBeyondAdmins` | `internal/dataset/store/protected.go` |
@@ -245,7 +252,7 @@ directories through `treewalk.Run` with its own number of workers (`scanWorkers`
   mode (`TestExposed`, `TestBeyondAdmins`), and `Elevated`, `InvokingOperator`,
   `Operator.Owns`, `Exposure`, and `OpenBeyondAdmins` on the platform the tests run
   on (`elevation_unix_test.go`, `elevation_windows_test.go`, the latter with
-  `AdministratorInEffect`).
+  `AdministratorInEffect`), and what the notice says and when (`notice_test.go`).
 - `internal/fspath` tests that `CreateNew` refuses an existing file and a link and
   keeps its mode, that `OpenRegular` refuses a link, a directory, and a FIFO, that `OpenTarget`
   follows a link to a file and refuses the other two, that

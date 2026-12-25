@@ -210,7 +210,8 @@ When the results open, use the arrow keys to move and `q` to quit. See
 [Moving around the results](#moving-around-the-results) for the rest.
 
 Some settings can only be read by root or an administrator. For the most complete audit,
-run `sudo owatch all`, or use an administrator terminal on Windows.
+run `sudo owatch all`, or use an administrator terminal on Windows. Otherwise, a notice
+at the top of the results says that some details may be missing.
 
 | To do this | Run |
 |---|---|

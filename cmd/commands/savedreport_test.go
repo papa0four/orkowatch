@@ -13,6 +13,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/matching"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/dataset"
+	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/audit"
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -29,17 +30,18 @@ import (
 // and one a saved report did not carry would differ.
 func TestSavedReportHoldsTheWholeProjection(t *testing.T) {
 	want := allResult{
-		Timestamp: "2026-01-02T03:04:05Z",
-		Duration:  "1s",
-		Modules:   []moduleRun{{Name: selection.NameOS, Result: finding.ResultPass}},
-		Operator:  &dataset.Operator{Store: "store", Installed: []string{"wanted"}},
-		System:    &osfingerprint.SystemView{},
-		Software:  &softwarelist.SoftwareView{},
-		Vulns:     &vulnmatch.View{},
-		Sockets:   &sockets.View{},
-		Datasets:  &dataset.View{},
-		Security:  &audit.View{},
-		Errors:    []string{"an error the run recorded"},
+		Timestamp:  "2026-01-02T03:04:05Z",
+		Duration:   "1s",
+		Modules:    []moduleRun{{Name: selection.NameOS, Result: finding.ResultPass}},
+		Operator:   &dataset.Operator{Store: "store", Installed: []string{"wanted"}},
+		Unelevated: &elevation.Notice{Statement: "not elevated", Advice: "elevate"},
+		System:     &osfingerprint.SystemView{},
+		Software:   &softwarelist.SoftwareView{},
+		Vulns:      &vulnmatch.View{},
+		Sockets:    &sockets.View{},
+		Datasets:   &dataset.View{},
+		Security:   &audit.View{},
+		Errors:     []string{"an error the run recorded"},
 	}
 	fields := reflect.ValueOf(want)
 	for i := range fields.NumField() {

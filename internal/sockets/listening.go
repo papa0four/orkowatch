@@ -5,12 +5,12 @@ package sockets
 import "net"
 
 // Listening reports whether s accepts traffic from a peer it has not heard
-// from: a TCP socket in LISTEN, or a UDP socket bound with no peer.
+// from: a TCP or SCTP socket in LISTEN, or a UDP one bound with no peer.
 func (s Socket) Listening() bool {
 	switch s.Protocol {
-	case TCP, TCP6:
+	case TCP, TCP6, SCTP, SCTP6:
 		return s.State == StateListen
-	case UDP, UDP6:
+	case UDP, UDP6, UDPLite, UDPLite6:
 		return s.State == StateUnconnected
 	default:
 		return false

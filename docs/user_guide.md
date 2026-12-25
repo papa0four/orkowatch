@@ -128,8 +128,10 @@ installs there what the account behind the run holds newer. `owatch data refresh
 never runs elevated: refresh as an ordinary account, then run the elevated command.
 Some results need privilege: `owatch listeners` names the process holding another
 user's socket only when elevated, and a check that cannot read what it judges reports
-`error` with the reason. `owatch listeners` reads the sockets of Linux and Windows
-hosts; on macOS and the BSDs it reads none, and says so.
+`error` with the reason. A report of `owatch audit`, `owatch listeners`, or an `owatch
+all` that runs either says at its top when it was made without that privilege, and how to
+make a complete one. `owatch listeners` reads the sockets of Linux, Windows, and FreeBSD
+hosts; on macOS, OpenBSD, and NetBSD it reads none, and says so.
 
 ### Narrowing the audit
 
