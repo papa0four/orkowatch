@@ -322,7 +322,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 
 	r.note(finding.SymbolInfo, "Scanning %s", root)
 	p.checkCriticalPaths(root, r)
-	checkPlatformPermissions(root, r)
+	checkPlatformPermissions(p.osCtx, root, r)
 
 	scan, err := p.scanFilesystem(ctx, root)
 	reportScan(r, scan, err)

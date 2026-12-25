@@ -10,4 +10,4 @@ import "github.com/papa0four/orkowatch/internal/security/registry"
 // every Unix check judges.
 var platformPermissionRules []registry.FindingKey
 
-func checkPlatformPermissions(string, *report) {}
+func checkPlatformPermissions(registry.OSContext, string, *report) {}

@@ -434,7 +434,7 @@ is listed as the word.
 | `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths` and `platformLocations`, and on darwin its `nameServiceKnows` |
 | `scan_mounts.go` | Unix | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
 | `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount |
-| `permissions_ssh_linux.go`, `permissions_plain.go` | linux; the other Unix systems | `checkSSHDirs`, and `platformPermissionRules` with `checkPlatformPermissions`, which are empty on the others |
+| `permissions_ssh_linux.go`, `permissions_selinux_linux.go`, `permissions_plain.go` | linux; linux; the other Unix systems | `checkSSHDirs`; `checkSELinux`; and `platformPermissionRules` with `checkPlatformPermissions`, which are empty on the others |
 | `mounts_unjudged.go` | darwin, openbsd, netbsd | `readMounts` reporting that mounts are not judged |
 | `reach_judge.go` | linux, freebsd | `deniedJudge`, `posixReach`, `rootGroupReach` |
 | `reach_linux.go`, `reach_freebsd.go` | linux, freebsd | How a directory's ACL is read and whether an account other than root is in root's group |
@@ -465,6 +465,10 @@ them, and each file that begins as a private key by whether one can read it. `ex
 takes the directories above into account, so a loose mode behind a shut directory is not
 reported, and `shared` leaves out a group with no other member. A link is not followed, and
 a home on a filesystem the scan keeps off is not entered; both are named.
+
+`checkSELinux` judges a scan of the whole host of a family that defines its rule, by the
+mode the kernel states. A container is `notapplicable`, since its host's kernel confines it,
+and one that shows only that SELinux is on is `unknown`.
 
 What the scan enters is planned first (`planFor`, `planScan`). Each local filesystem
 is walked once; pseudo, network, and FUSE filesystems and mounts hidden under another

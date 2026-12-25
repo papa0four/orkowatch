@@ -13,8 +13,11 @@ import (
 // judges.
 var platformPermissionRules = []registry.FindingKey{ruleSSHDir}
 
-// checkPlatformPermissions concludes them.
-func checkPlatformPermissions(root string, r *report) { checkSSHDirs(root, r) }
+// checkPlatformPermissions concludes them, and those of the host's family.
+func checkPlatformPermissions(osCtx registry.OSContext, root string, r *report) {
+	checkSSHDirs(root, r)
+	checkSELinux(osCtx, root, r)
+}
 
 // platformLocations lists the places Linux adds to the common set: /dev/shm is
 // the tmpfs POSIX shared memory objects live in, as shm_overview(7) describes.
