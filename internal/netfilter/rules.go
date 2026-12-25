@@ -93,9 +93,10 @@ func (r *Rules) Filters() []string {
 		return arrival.Any(r.listed(), func(p arrival.Packet) bool { return asked(r.packet(p)) })
 	}
 	marked := slices.ContainsFunc(r.bases, func(c *chain) bool { return holds(c.marks) })
+	exempted := slices.ContainsFunc(r.bases, func(c *chain) bool { return holds(c.exempts) })
 	var filters []string
 	for _, c := range r.bases {
-		if holds(func(p *packet) bool { return c.blocks(p, marked) }) {
+		if holds(func(p *packet) bool { return c.blocks(p, marked, exempted) }) {
 			filters = append(filters, c.String())
 		}
 	}

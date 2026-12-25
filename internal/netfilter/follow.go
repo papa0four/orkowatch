@@ -202,6 +202,12 @@ func (w *walk) run(c *chain, at int, s state, accepted, left func(state) arrival
 		var taken arrival.Fate
 		switch does.kind {
 		case goOn:
+			if applies == perhaps && after.untracked != s.untracked {
+				// Tracked and not are each a state a rule can ask for, so the
+				// packet is followed in both.
+				taken = w.run(c, at+1, after, accepted, left)
+				break
+			}
 			if applies == perhaps {
 				after = after.orElse(s)
 			}
@@ -234,22 +240,34 @@ func (w *walk) run(c *chain, at int, s state, accepted, left func(state) arrival
 // tracking has met it.
 func (s *state) exempt() { s.untracked = s.untracked || !s.tracked }
 
-// orElse is the state of a packet left in one state or the other.
+// orElse is the state of a packet left in one state or the other, which differ
+// by their marks alone.
 func (s state) orElse(other state) state {
 	s.markKnown = s.markKnown && other.markKnown && s.mark == other.mark
 	s.connectionMarkKnown = s.connectionMarkKnown && other.connectionMarkKnown && s.connectionMark == other.connectionMark
-	s.untracked = s.untracked && other.untracked
 	return s
 }
 
 // blocks reports whether a chain on a hook can block any packet that p stands
 // for: it drops by policy, or a rule of it, or of a chain it leads to, does or
 // may. marked is whether a rule of any chain marks packets, without which one
-// that asks for a mark meets none.
-func (c *chain) blocks(p *packet, marked bool) bool {
-	return c.takes(p) != never && (c.drops || c.meets(p, c.first(!marked), make(map[*chain]bool), func(does action, _ state) bool {
-		return does.kind == drop || does.kind == unknown
-	}))
+// that asks for a mark meets none, and exempted whether one exempts them from
+// tracking, where a packet is asked about both ways.
+func (c *chain) blocks(p *packet, marked, exempted bool) bool {
+	if c.takes(p) == never {
+		return false
+	}
+	stops := func(does action, _ state) bool { return does.kind == drop || does.kind == unknown }
+	tracked := c.first(!marked)
+	untracked := tracked
+	untracked.untracked = true
+	return c.drops || c.meets(p, tracked, make(map[*chain]bool), stops) || exempted && c.meets(p, untracked, make(map[*chain]bool), stops)
+}
+
+// exempts reports whether a rule of the chain, or of one it leads to, exempts a
+// packet that p stands for from tracking.
+func (c *chain) exempts(p *packet) bool {
+	return c.takes(p) != never && c.meets(p, c.first(true), make(map[*chain]bool), func(_ action, after state) bool { return after.untracked })
 }
 
 // marks reports whether a rule of the chain, or of one it leads to, marks a
