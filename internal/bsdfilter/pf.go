@@ -761,7 +761,7 @@ func between(low, high string, source bool) condition {
 		if errFirst != nil || errLast != nil || !address.IsValid() {
 			return perhaps, false
 		}
-		return holdsIf(address.BitLen() == first.BitLen() && first.Compare(address) <= 0 && address.Compare(last) <= 0), source
+		return holdsIf(first.Compare(address) <= 0 && address.Compare(last) <= 0), source
 	}
 }
 

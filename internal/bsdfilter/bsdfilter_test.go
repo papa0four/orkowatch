@@ -155,6 +155,30 @@ func TestUnread(t *testing.T) {
 	}
 }
 
+// The ports OpenBSD's pf treats alike, where a rule sends packets on by how far
+// their port is into a range, where one can put them in another routing domain,
+// and where pfctl prints the rules of an anchor in place of those it follows.
+func TestOpenBSDPorts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rules, want string
+	}{
+		"sent on, then blocked by where to": {"pass all flags S/SA\nmatch in inet proto tcp from any to any port 1000:1999 rdr-to 192.0.2.1 port 3000:3999\nblock drop in proto tcp from any to any port 3500:3599\n",
+			"1-999 accepted, 1000-1499 redirected, 1500-1599 blocked, 1600-1999 redirected, 2000-3499 accepted, 3500-3599 blocked, 3600-65535 accepted"},
+		"sent on in turns": {"pass all flags S/SA\nmatch in inet proto tcp from any to any port 10:15 rdr-to 192.0.2.1 port 80:82\nblock drop in proto tcp from any to any port = 81\n",
+			"1-9 accepted, 10 redirected, 11 blocked, 12-13 redirected, 14 blocked, 15 redirected, 16-80 accepted, 81 blocked, 82-65535 accepted"},
+		"by another table of routes": {"pass all flags S/SA\npass in proto tcp from any to any port = 22 flags S/SA rtable 1\n", "1-21 accepted, 22 unclear, 23-65535 accepted"},
+		"rules in place of others":   {"pass all flags S/SA\nanchor \"t/*\" all {\n  block drop in all\n}\n", "1-65535 unclear"},
+	} {
+		var ports []string
+		for _, r := range arrival.Fates(host, PF(tc.rules, PFHost{OpenBSD: true}).Follow)[0].Ports {
+			ports = append(ports, r.String()+" "+r.Fate.String())
+		}
+		if got := strings.Join(ports, ", "); got != tc.want {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+	}
+}
+
 // Whether rules can send a new connection to loopback, where a service that
 // listens on it alone is then reached, by how each filter prints them. A
 // connection to each marked seen was opened from another host, on OpenBSD 8.0
