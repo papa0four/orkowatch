@@ -94,21 +94,33 @@ func TestPrograms(t *testing.T) {
 		in + "AppPkgId=S-1-15-2-2|PFN=Vendor.Other_id|Name=d|",
 		in + "Protocol=17|LPort=53|IF={2B7E1516-28AE-D2A6-ABF7-158809CF4F3C}|Name=e|",
 		`v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=6|LPort=443|App=C:\b\Browser.exe|Name=f|`,
+		in + "Protocol=6|LPort=443|RA4=198.51.100.0/255.255.255.0|RA4=192.0.2.9|Name=g|",
+		in + `Protocol=6|LPort=3389|RA4=198.51.100.1-198.51.100.9|App=C:\c.exe|Name=h|`,
+		"v2.33|Action=Block|Active=TRUE|Dir=In|RA4=203.0.113.77|Name=i|",
 	}, "Public", false)
 	var got []string
 	for _, p := range rules.Programs(public, Afar) {
 		got = append(got, p.Name+": "+said(p.Open[:2])+strings.Join(p.Words, " "))
 	}
 	want := []string{
+		"any program from 198.51.100.0/255.255.255.0 or 192.0.2.9: 443 / ",
+		"any program from 203.0.113.77:  / ",
 		"any program on the interface {2B7E1516-28AE-D2A6-ABF7-158809CF4F3C}:  / 53",
 		"app Vendor.App: 1-65535 / 1-65535",
 		"app Vendor.Other_id: 1-65535 / 1-65535",
 		"Browser.exe: 1-79, 81-442, 444-65535 / ",
+		"c.exe from 198.51.100.1-198.51.100.9: 3389 / ",
 		"sshd.exe: 22 / ",
 		"svchost.exe (service rpcss):  / RPC",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
+	}
+	shut, _ := Read([]string{in + "Protocol=6|LPort=22|LPort=80|Name=a|", `v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=6|LPort=22|App=C:\x.exe|Name=b|`, in + "App=y.exe|Name=c|"}, "Public", false)
+	for _, p := range shut.Programs(public, Afar) {
+		if got, want := said(p.Shut[:2]), map[string]string{"x.exe": "22 / ", "y.exe": " / "}[p.Name]; got != want {
+			t.Errorf("shut to %s: %q, want %q", p.Name, got, want)
+		}
 	}
 	if wide, _ := Read([]string{in + "Name=everything|", in + "Protocol=6|LPort2_10=1-40000|Name=most|", in + "Protocol=6|LPort=22|Name=a|", in + "App=x.exe|Name=b|"}, "Public", false); !slices.Equal(wide.Widest(), []string{"everything", "most"}) {
 		t.Errorf("the widest are %q", wide.Widest())

@@ -26,7 +26,8 @@ type (
 	}
 
 	// rule is one rule. who is what it is for alone, a program, a service, or an
-	// app, or an interface or an address of the host's, and empty for any. words are the ports it states by a word, as RPC, which
+	// app, on an interface or at an address of the host's, or from addresses of
+	// others, and empty for any. words are the ports it states by a word, as RPC, which
 	// stand for whichever are in use.
 	rule struct {
 		name      string
@@ -49,10 +50,12 @@ type (
 	// host is on.
 	Reach bool
 
-	// Program is what is open to one program alone.
+	// Program is what is open to one program, interface, or address alone, and
+	// what is shut to it that is open to any other.
 	Program struct {
 		Name string
 		Open []arrival.Arrival
+		Shut []arrival.Arrival
 		// Words are the ports stated by a word, with their protocol.
 		Words []string
 	}
@@ -143,7 +146,33 @@ func read(text, profile string) (r rule, here, known bool) {
 	for name, values := range fields {
 		known = r.limit(name, values, fields.is("lom", "true")) && known
 	}
+	r.fromSome(fields)
 	return r, true, known
+}
+
+// addressFields are the fields that state the addresses a connection may come
+// from.
+var addressFields = []string{"ra4", "ra6", "ra42", "ra62"}
+
+// fromSome makes a rule for connections from a few addresses one for those
+// alone, so what it opens is stated with them. One for the host's own network is
+// told apart by where a connection comes from, and one for so many addresses
+// that a stranger is among them is for any.
+func (r *rule) fromSome(fields stated) {
+	wide := slices.ContainsFunc(r.from, func(n netip.Prefix) bool { return n.Bits() <= 1 }) ||
+		slices.ContainsFunc(r.fromRange, func(n [2]netip.Addr) bool { return n[0].IsUnspecified() })
+	if r.anyone || r.near || r.doubt || wide {
+		return
+	}
+	var from []string
+	for _, name := range addressFields {
+		from = append(from, fields[name]...)
+	}
+	if r.who == "" {
+		r.who = "any program"
+	}
+	r.who += " from " + strings.Join(from, " or ")
+	r.anyone = true
 }
 
 // limit reads one field of a rule, and reports whether it is known here.
@@ -158,7 +187,7 @@ func (r *rule) limit(name string, values []string, everywhere bool) (known bool)
 		}
 	case name == "rport", strings.HasPrefix(name, "rport2_"):
 		r.doubt = r.doubt || !slices.ContainsFunc(values, holdsSource)
-	case slices.Contains([]string{"ra4", "ra6", "ra42", "ra62"}, name):
+	case slices.Contains(addressFields, name):
 		if everywhere {
 			return true
 		}
@@ -203,7 +232,7 @@ func only(fields stated) string {
 		at = append(at, "on the interface "+on)
 	}
 	if addresses := append(slices.Clone(fields["la4"]), fields["la6"]...); len(addresses) > 0 {
-		at = append(at, "at "+strings.Join(addresses, ", "))
+		at = append(at, "at "+strings.Join(addresses, " or "))
 	}
 	if len(at) == 0 {
 		return who
@@ -351,21 +380,24 @@ func (rs Rules) Open(on *arrival.Device, reach Reach) []arrival.Arrival {
 	return arrival.Fates([]*arrival.Device{on}, func(p arrival.Packet) (arrival.Fate, bool) { return rs.follow(p, reach, "") })
 }
 
-// Programs is what is open to each program, service, or app that a rule allows
-// and not to any, in order of their names. The ports are open while it listens
-// at them.
+// Programs is what the rules for each program, service, app, interface, or
+// address alone change of what is open to any, in order of their names. The
+// ports are open while it listens at them.
 func (rs Rules) Programs(on *arrival.Device, reach Reach) []Program {
 	words := make(map[string][]string)
 	for _, r := range rs.rules {
-		if r.who == "" || r.blocks {
-			continue
+		switch {
+		case r.who == "":
+		case r.blocks:
+			words[r.who] = slices.Clip(words[r.who])
+		default:
+			words[r.who] = append(words[r.who], r.wordsFrom(reach)...)
 		}
-		words[r.who] = append(words[r.who], r.wordsFrom(reach)...)
 	}
 	var programs []Program
 	for who, stated := range words {
 		slices.Sort(stated)
-		programs = append(programs, Program{Name: who, Words: slices.Compact(stated), Open: rs.alone(on, reach, who)})
+		programs = append(programs, Program{Name: who, Words: slices.Compact(stated), Open: rs.alone(on, reach, who), Shut: rs.shut(on, reach, who)})
 	}
 	slices.SortFunc(programs, func(a, b Program) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return programs
@@ -397,6 +429,18 @@ func (rs Rules) alone(on *arrival.Device, reach Reach, who string) []arrival.Arr
 		}
 	}
 	return open
+}
+
+// shut is what a rule closes to one program that is open to any other, as the
+// ports that are accepted for the others.
+func (rs Rules) shut(on *arrival.Device, reach Reach, who string) []arrival.Arrival {
+	return arrival.Fates([]*arrival.Device{on}, func(p arrival.Packet) (arrival.Fate, bool) {
+		others, named := rs.follow(p, reach, "")
+		if own, _ := rs.follow(p, reach, who); own == arrival.Blocked {
+			return others, named
+		}
+		return arrival.Blocked, named
+	})
 }
 
 // Widest names the rules for any program that let in, from other networks,

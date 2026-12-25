@@ -227,35 +227,48 @@ func profileOpenings(profile string, afar, near []arrival.Arrival) finding.Evide
 	return entry
 }
 
-// reportPrograms lists what a profile has open to one program alone, which is
-// open only while that program listens there. Those with the same ports are on
-// one line.
+// reportPrograms lists what the rules for one program, interface, or address
+// alone change of what a profile has open to any: what more is open to it, while
+// a program listens there, and what is not.
 func reportPrograms(profile string, rules winfilter.Rules, on *arrival.Device, r *report) {
 	afar, near := rules.Programs(on, winfilter.Afar), rules.Programs(on, winfilter.Near)
-	named := make(map[string][]string)
+	open, shut := make(map[string][]string), make(map[string][]string)
 	for i, program := range afar {
-		described := programPorts(program)
-		if own := programPorts(near[i]); own != described {
-			described = strings.TrimPrefix(described+"; from its own network: "+own, "; ")
-		}
-		if described != "" {
-			named[described] = append(named[described], program.Name)
-		}
+		list(open, program.Name, portsOf(program.Open, program.Words), portsOf(near[i].Open, near[i].Words))
+		list(shut, program.Name, portsOf(program.Shut, nil), portsOf(near[i].Shut, nil))
 	}
+	reportPorts(profile+" profile, open to one program, interface, or address alone, while a program listens:", open, r)
+	reportPorts(profile+" profile, closed to one program, interface, or address alone, though open to others:", shut, r)
+}
+
+// list puts a name with others of the same ports: those from other networks,
+// and those from the network the host is on where they differ.
+func list(named map[string][]string, name, afar, near string) {
+	ports := afar
+	if near != afar {
+		ports = strings.TrimPrefix(ports+"; from its own network: "+near, "; ")
+	}
+	if ports != "" {
+		named[ports] = append(named[ports], name)
+	}
+}
+
+// reportPorts lists names under a title, those of the same ports on one line.
+func reportPorts(title string, named map[string][]string, r *report) {
 	if len(named) == 0 {
 		return
 	}
-	r.section(fmt.Sprintf("%s profile, open to one program while it listens:", profile))
+	r.section(title)
 	for _, ports := range slices.Sorted(maps.Keys(named)) {
 		r.lines(" " + ports + ": " + strings.Join(named[ports], ", "))
 	}
 }
 
-// programPorts is what is open to a program, with the versions of IP said once
-// where both are the same.
-func programPorts(program winfilter.Program) string {
+// portsOf is the ports let in at, with the versions of IP said once where both
+// are the same, and then those a rule states by a word.
+func portsOf(arrivals []arrival.Arrival, words []string) string {
 	ports := make(map[arrival.Protocol]map[arrival.Family]string)
-	for _, a := range program.Open {
+	for _, a := range arrivals {
 		if ports[a.Protocol] == nil {
 			ports[a.Protocol] = make(map[arrival.Family]string)
 		}
@@ -263,19 +276,19 @@ func programPorts(program winfilter.Program) string {
 	}
 	var said []string
 	for _, protocol := range []arrival.Protocol{arrival.TCP, arrival.UDP} {
-		four, six := ports[protocol][arrival.IPv4], ports[protocol][arrival.IPv6]
-		switch {
-		case four == six && four != "":
-			said = append(said, fmt.Sprintf("%s %s", protocol, four))
-		default:
-			for _, family := range []arrival.Family{arrival.IPv4, arrival.IPv6} {
-				if listed := ports[protocol][family]; listed != "" {
-					said = append(said, fmt.Sprintf("%s over %s %s", protocol, family, listed))
-				}
+		if four := ports[protocol][arrival.IPv4]; four == ports[protocol][arrival.IPv6] {
+			if four != "" {
+				said = append(said, fmt.Sprintf("%s %s", protocol, four))
+			}
+			continue
+		}
+		for _, family := range []arrival.Family{arrival.IPv4, arrival.IPv6} {
+			if listed := ports[protocol][family]; listed != "" {
+				said = append(said, fmt.Sprintf("%s over %s %s", protocol, family, listed))
 			}
 		}
 	}
-	return strings.Join(append(said, program.Words...), ", ")
+	return strings.Join(append(said, words...), ", ")
 }
 
 // policyPath is where Windows keeps the settings of the firewall Group Policy

@@ -209,24 +209,42 @@ NetBSD in place of macOS). Under `owatch all` the audit module reports that erro
 
 | Rule | Platform | Rating |
 |---|---|---|
-| `firewall.no_active_manager`: no firewall manager is active and nf_tables filters nothing (Linux), or no packet filter is filtering (FreeBSD) | Linux, FreeBSD | CRITICAL |
-| `firewall.accepts_by_default`: a firewall filters the host, and lets in the incoming traffic no rule names, as a ban list alone does, or over IPv6 alone | Linux, FreeBSD | MEDIUM |
+| `firewall.no_active_manager`: no firewall blocks new connections to the host | Linux, FreeBSD | CRITICAL |
+| `firewall.accepts_by_default`: a firewall filters the host and still lets most ports be reached, as a ban list alone does, or over IPv6 alone | Linux, FreeBSD | MEDIUM |
 | `firewall.ufw_inactive`: UFW is installed but not enforcing | Linux | HIGH |
 | `firewall.firewalld_not_running`: firewalld is installed but not running | Linux | HIGH |
 | `firewall.iptables_default_accept`: the iptables INPUT chain accepts by default with no ingress rules | Linux | HIGH |
 | `firewall.profile_inactive`: one or more Windows Firewall profiles are inactive | Windows | CRITICAL |
 | `firewall.all_profiles_disabled`: Windows Firewall is disabled on every profile | Windows | CRITICAL |
-| `firewall.profile_allows_inbound`: a profile that is on lets in connections no rule names, by default or by a rule that allows everything | Windows | MEDIUM |
+| `firewall.profile_allows_inbound`: a profile that is on still lets most ports be reached | Windows | MEDIUM |
 
-On Linux, a firewall set up with any tool counts, `nft` included: owatch reads the rules
-from the kernel, over IPv4 and IPv6, and works out what they do with traffic no rule names.
-`iptables` filters IPv4 alone, so a host set up with it can still be open over IPv6, and
-the finding says so. Where one is filtering, the rules for UFW, firewalld, and iptables pass
-even if those are off. The kernel shows its rules only to root, so run the audit with
-`sudo` to have them read.
+On Linux, FreeBSD, and Windows, the report lists the ports your firewall leaves open, even
+when every rule passes. For example:
 
-On every platform, a firewall that is on but lets everything in doesn't count as one that
-protects the host.
+```
+- eth0  tcp_ipv4=22, 443  udp_ipv4=none  tcp_ipv6=22, 443  udp_ipv6=none
+```
+
+"Open" means the firewall lets a connection in. Something still has to be listening on the
+port for anyone to use it; `owatch listeners` shows what is.
+
+- **Linux:** any tool counts, `nft` included. `iptables` filters IPv4 alone, so a host set
+  up with it can still be open over IPv6, and the finding says so. Where one firewall
+  protects the host, the rules for UFW, firewalld, and iptables pass even if those are off.
+- **FreeBSD:** pf, ipfw, and ipfilter are read.
+- **Windows:** ports are listed for each profile. Those open to one program, network card,
+  or address alone are listed apart.
+- **macOS, OpenBSD, and NetBSD:** the firewall isn't checked yet.
+
+Run the audit with `sudo` on Linux and FreeBSD, since the system shows its rules only to
+root.
+
+A firewall that is on but protects nothing doesn't count. A Docker rule for a container is
+one example.
+
+If owatch meets a kind of rule it can't read, it names the rule and says "unknown" instead
+of guessing. [Open an issue](https://github.com/papa0four/orkowatch/issues) with that line
+to have it added, and take out any address in it first.
 
 ### Users
 
