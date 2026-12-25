@@ -69,7 +69,7 @@ func host(t *testing.T, release, account string) (all []Socket, lines []string) 
 		if remote != "" && s.Local.Port() > 7999 {
 			local = s.Local.Addr().String() // a port the system picked
 		}
-		lines = append(lines, strings.TrimSpace(fmt.Sprintf("%s %s%s state %d%s by %s from %d", s.Protocol, local, remote, s.State, s.Named, strings.Join(by, ","), s.Source)))
+		lines = append(lines, strings.TrimSpace(fmt.Sprintf("%s %s%s of %d state %d%s by %s from %d", s.Protocol, local, remote, s.UID, s.State, s.Named, strings.Join(by, ","), s.Source)))
 	}
 	slices.Sort(lines)
 	return all, lines
@@ -80,11 +80,11 @@ func host(t *testing.T, release, account string) (all []Socket, lines []string) 
 // alone lists.
 func TestHost(t *testing.T) {
 	want := []string{
-		"sctp 127.0.0.1:7008 state 0LISTEN by nc/0 from 2",
-		"tcp 0.0.0.0:7002 state 1 by nc/0 from 0", "tcp 0.0.0.0:7010 state 1 by nc/1001 from 0",
-		"tcp 127.0.0.1 connected state 4 by nc/0 from 0", "tcp 127.0.0.1:7001 connected state 4 by nc/0 from 0", "tcp 127.0.0.1:7001 state 1 by nc/0 from 0", "tcp 127.0.0.1:7007 state 1 by a b/0 from 0",
-		"tcp ::1 connected state 4 by nc/0 from 0", "tcp [::1]:7004 connected state 4 by nc/0 from 0", "tcp [::1]:7004 state 1 by nc/0 from 0", "tcp [::]:7003 state 1 by nc/0 from 0", "tcp [::]:7006 state 1 by nc/0 from 0",
-		"udp 0.0.0.0:514 state 0 by syslogd/0 from 0", "udp 0.0.0.0:7005 state 0 by nc/0 from 0", "udp 127.0.0.1 connected state 0 by nc/0 from 0", "udp [::]:514 state 0 by syslogd/0 from 0",
+		"sctp 127.0.0.1:7008 of 0 state 0LISTEN by nc/0 from 2",
+		"tcp 0.0.0.0:7002 of 0 state 1 by nc/0 from 0", "tcp 0.0.0.0:7010 of 1001 state 1 by nc/1001 from 0",
+		"tcp 127.0.0.1 connected of 0 state 4 by nc/0 from 0", "tcp 127.0.0.1:7001 connected of 0 state 4 by nc/0 from 0", "tcp 127.0.0.1:7001 of 0 state 1 by nc/0 from 0", "tcp 127.0.0.1:7007 of 0 state 1 by a b/0 from 0",
+		"tcp ::1 connected of 0 state 4 by nc/0 from 0", "tcp [::1]:7004 connected of 0 state 4 by nc/0 from 0", "tcp [::1]:7004 of 0 state 1 by nc/0 from 0", "tcp [::]:7003 of 0 state 1 by nc/0 from 0", "tcp [::]:7006 of 0 state 1 by nc/0 from 0",
+		"udp 0.0.0.0:514 of 0 state 0 by syslogd/0 from 0", "udp 0.0.0.0:7005 of 0 state 0 by nc/0 from 0", "udp 127.0.0.1 connected of 0 state 0 by nc/0 from 0", "udp [::]:514 of 0 state 0 by syslogd/0 from 0",
 	}
 	slices.Sort(want)
 	for _, release := range []string{"15.1", "14.5"} {
@@ -97,7 +97,7 @@ func TestHost(t *testing.T) {
 // An account the host hides others from is given its own sockets and no sign
 // that there are more, but for SCTP's, with no process to hold them.
 func TestHiddenHost(t *testing.T) {
-	want := []string{"sctp 127.0.0.1:7008 state 0LISTEN by  from 2", "tcp 0.0.0.0:7010 state 1 by nc/1001 from 0"}
+	want := []string{"sctp 127.0.0.1:7008 of 0 state 0LISTEN by  from 2", "tcp 0.0.0.0:7010 of 1001 state 1 by nc/1001 from 0"}
 	for _, release := range []string{"15.1", "14.5"} {
 		if _, got := host(t, release, "hidden"); !slices.Equal(got, want) {
 			t.Errorf("%s: %q, want %q", release, got, want)
@@ -130,7 +130,7 @@ func TestRawAndUnix(t *testing.T) {
 // written.
 func TestCombine(t *testing.T) {
 	const heading = "USER COMMAND     PID FD PROTO LOCAL ADDRESS   FOREIGN ADDRESS CONN STATE\n"
-	listed, err := Sockstat(heading + "0 sshd 10 3 tcp4 *:22 *:* LISTEN\n0 sshd 11 3 tcp4 *:22 *:* LISTEN\n0 sshd 11 4 tcp4 *:22 *:* LISTEN\n0 x 12 3 udp6 [fe80::1%em0]:53 *:* ??\n?? ?? ?? ?? toe4 192.0.2.1:9 192.0.2.2:80 TIME_WAIT\n")
+	listed, err := Sockstat(heading + "0 sshd 10 3 tcp4 *:22 *:* LISTEN\n0 sshd 11 3 tcp4 *:22 *:* LISTEN\n0 sshd 11 4 tcp4 *:22 *:* LISTEN\n0 x 12 3 udp6 [fe80::1%em0]:53 *:* ??\n0 y 13 3 udplite4 *:9 *:* ??\n?? ?? ?? ?? toe4 192.0.2.1:9 192.0.2.2:80 TIME_WAIT\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,11 +145,28 @@ func TestCombine(t *testing.T) {
 	all, commands := Combine(Of("udp", []Entry{link, {IPv4: true, Local: listed[0].Local, Remote: listed[0].Remote}}, nil), listed)
 	var got []string
 	for _, s := range all {
-		got = append(got, fmt.Sprintf("%s %s %d %d %d", s.Protocol, s.Local, s.State, len(s.Holders), s.Source))
+		got = append(got, fmt.Sprintf("%s %s %d%s %d %d", s.Protocol, s.Local, s.State, s.Named, len(s.Holders), s.Source))
 	}
-	want := []string{"udp [fe80::1%2]:53 0 0 0", "udp 0.0.0.0:22 0 0 1", "tcp 0.0.0.0:22 1 2 2", "tcp 192.0.2.1:9 10 0 2"}
+	want := []string{"udp [fe80::1%2]:53 0 0 0", "udp 0.0.0.0:22 0 0 1", "tcp 0.0.0.0:22 1 2 2", "udplite 0.0.0.0:9 0 1 2", "tcp 192.0.2.1:9 10 0 2"}
 	if !slices.Equal(got, want) || commands[10] != "sshd" {
 		t.Errorf("%q, commands %v, want %q", got, commands, want)
+	}
+}
+
+// An open file that is no socket holds none, whatever the kernel keeps where a
+// socket's address is.
+func TestHoldersAreOfSockets(t *testing.T) {
+	file := func(kind uint16, pid uint32) []byte {
+		f := make([]byte, fileLength)
+		binary.NativeEndian.PutUint64(f, fileLength)
+		binary.NativeEndian.PutUint32(f[filePID:], pid)
+		binary.NativeEndian.PutUint16(f[fileType:], kind)
+		binary.NativeEndian.PutUint64(f[fileData:], 0xabc)
+		return f
+	}
+	held, err := Holders(slices.Concat(file(1, 7), file(typeIsSocket, 8), file(typeIsSocket, 8)))
+	if err != nil || len(held) != 1 || !slices.Equal(held[0xabc], []Holder{{PID: 8}}) {
+		t.Errorf("%v, %v, want the one process that holds a socket, once", held, err)
 	}
 }
 
