@@ -10,7 +10,7 @@ The text inside each fenced block below is the publisher's, reproduced as publis
 
 ## MITRE ATT&CK®
 
-What owatch carries: for each ATT&CK technique that a finding definition cites, its identifier, name and tactics, and the mitigations the technique's page lists, in `internal/security/registry/data/attack.yaml`. They were read from attack.mitre.org on 2026-11-15, where the current release is ATT&CK v20.1, and on 2026-12-15 from that release's STIX data at https://github.com/mitre-attack/attack-stix-data, which every entry was checked against.
+What owatch carries: for each ATT&CK technique that a finding definition cites, its identifier, name and tactics, and the mitigations the technique's page lists, in `internal/security/registry/data/attack.yaml`. They were read from attack.mitre.org on 2026-11-15, where the current release is ATT&CK v20.1, and on 2026-12-15 from that release's STIX data at https://github.com/mitre-attack/attack-stix-data. Every entry was checked on 2026-12-25 against that of v20.2.
 
 Terms of use, from https://attack.mitre.org/resources/legal-and-branding/terms-of-use/
 
@@ -33,7 +33,7 @@ See our FAQ for more information on how to use and represent the ATT&CK name.
 
 ## Common Weakness Enumeration (CWE™)
 
-What owatch carries: the identifier, name, abstraction, mapping usage and parent relations of every weakness in the CWE catalog (CWE 5.0), and the description of each weakness a finding maps to, in the binary and in reports, with links to the catalog at cwe.mitre.org. The license below applies to it.
+What owatch carries: the identifier, name, abstraction, mapping usage and parent relations of every weakness in the CWE catalog (CWE 5.1), and the description of each weakness a finding maps to, in the binary and in reports, with links to the catalog at cwe.mitre.org. The license below applies to it.
 
 Terms of use, from https://cwe.mitre.org/about/termsofuse.html
 

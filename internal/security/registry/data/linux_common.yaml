@@ -276,6 +276,13 @@ firewall.no_active_manager:
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1133"
+      basis:
+        - "NIST SC-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1210"
+      basis:
+        - "CIS Safeguard 4.4 maps to this technique, which 'requires network reachability to the vulnerable service' (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     None of the recognized firewall managers (iptables, ufw or firewalld)
     is active on this system, and the kernel holds no rule that blocks
@@ -447,6 +454,13 @@ firewall.iptables_default_accept:
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1133"
+      basis:
+        - "NIST SC-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1210"
+      basis:
+        - "CIS Safeguard 4.4 maps to this technique, which 'requires network reachability to the vulnerable service' (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     The iptables INPUT chain has a default policy of ACCEPT and holds no
     rules, so every packet arriving at the host is permitted. A secure
@@ -505,6 +519,12 @@ firewall.accepts_by_default:
       basis:
         - "NIST CM-6 maps to this technique, listed there as T1562.004 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1133"
+      basis:
+        - "CIS Safeguard 4.4 maps to this technique (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
+    - id: "T1210"
+      basis:
+        - "CIS Safeguard 4.4 maps to this technique, which 'requires network reachability to the vulnerable service' (Center for Threat-Informed Defense, CIS Controls 8.1.2 to ATT&CK 19.1)"
   description: >
     A firewall filters what arrives at this host, and lets new connections in
     at more than half the ports there are. It blocks only what is listed, as

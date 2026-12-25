@@ -20,13 +20,35 @@ type (
 	// Component is a part of the system no package of its own provides, which
 	// a rule's control can rest on, with what identifies a vulnerability as
 	// being in it: the source paths that are its code, less those under them
-	// that are another's, and the names its vendor gives it. The association
-	// of conditions with matched vulnerabilities reads them.
+	// that are another's, the names its vendor gives it, and the names its
+	// vendor's advisories end in. The association of conditions with matched
+	// vulnerabilities reads them.
 	Component struct {
 		Title          string   `yaml:"title"`
 		SourcePaths    []string `yaml:"source_paths"`
 		NotSourcePaths []string `yaml:"not_source_paths"`
 		VendorNames    []string `yaml:"vendor_names"`
+		Advisories     []string `yaml:"advisories"`
+
+		// Modules is the source files built into a module of another name, by
+		// that name, each without its directory and extension.
+		Modules map[string][]string `yaml:"modules"`
+	}
+
+	// Known is what a source states of a vulnerability that bears on a
+	// component and that no dataset keeps as a field: that it is in the
+	// component (Names), the module or the word of a rule a host needs for it,
+	// or that it weakens what a packet filter blocks. Says is the source's own
+	// words, read at Source.
+	Known struct {
+		ID        string `yaml:"id"`
+		Component string `yaml:"component"`
+		Names     bool   `yaml:"names"`
+		Module    string `yaml:"module"`
+		Rule      string `yaml:"rule"`
+		Weakens   bool   `yaml:"weakens"`
+		Says      string `yaml:"says"`
+		Source    string `yaml:"source"`
 	}
 
 	// componentFile is the bundled components, with the date what identifies
@@ -34,6 +56,8 @@ type (
 	componentFile struct {
 		Verified   string               `yaml:"verified"`
 		Components map[string]Component `yaml:"components"`
+
+		Vulnerabilities []Known `yaml:"vulnerabilities"`
 	}
 
 	// Rests declares what a condition of a definition states its control
@@ -51,15 +75,19 @@ var (
 
 	// components is the bundled set. Definitions are validated against it as
 	// they load, so it is read first.
-	components = mustLoadComponents(componentData)
+	components, knownVulnerabilities = mustLoadComponents(componentData)
 )
 
+// KernelModule is the module Component.Module gives a source file that is part
+// of every kernel with the component, and so of none that can be loaded.
+const KernelModule = "kernel"
+
 // mustLoadComponents decodes the bundled components strictly and panics on
-// one a rule could not rest on, on a vendor name two of them give, or on a
+// one a rule could not rest on, on a vendor or advisory name two of them give, or on a
 // source path of one that is code of another, the same path or one under a
 // directory of the other's it does not exclude: a vulnerability identified by
 // it would be in both.
-func mustLoadComponents(data []byte) map[string]Component {
+func mustLoadComponents(data []byte) (map[string]Component, map[string]Known) {
 	var file componentFile
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
@@ -75,7 +103,7 @@ func mustLoadComponents(data []byte) map[string]Component {
 		if err := file.Components[name].check(); err != nil {
 			panic(fmt.Sprintf("registry: components.yaml: %s: %v", name, err))
 		}
-		for _, id := range file.Components[name].VendorNames {
+		for _, id := range slices.Concat(file.Components[name].VendorNames, file.Components[name].Advisories) {
 			if other, taken := claimed[id]; taken {
 				panic(fmt.Sprintf("registry: components.yaml: %q identifies both %s and %s", id, other, name))
 			}
@@ -89,7 +117,72 @@ func mustLoadComponents(data []byte) map[string]Component {
 			}
 		}
 	}
-	return file.Components
+	known := make(map[string]Known, len(file.Vulnerabilities))
+	for _, k := range file.Vulnerabilities {
+		_, twice := known[k.ID]
+		if err := k.check(file.Components); err != nil || twice {
+			panic(fmt.Sprintf("registry: components.yaml: vulnerability %q: listed twice %t, %v", k.ID, twice, err))
+		}
+		known[k.ID] = k
+	}
+	return file.Components, known
+}
+
+// check reports why k cannot be used: it is of no component, states nothing,
+// or quotes no source.
+func (k Known) check(components map[string]Component) error {
+	_, held := components[k.Component]
+	switch {
+	case k.ID == "" || !held:
+		return fmt.Errorf("no identifier, or a component that is not listed")
+	case !k.Names && !k.Weakens && k.Module == "" && k.Rule == "":
+		return fmt.Errorf("nothing is said of it")
+	case strings.TrimSpace(k.Says) == "" || !strings.HasPrefix(k.Source, "https://"):
+		return fmt.Errorf("no words of a source, or no address of it")
+	}
+	return nil
+}
+
+// KnownOf is what the registry holds of a vulnerability that bears on a
+// component.
+func KnownOf(component, id string) (Known, bool) {
+	k, ok := knownVulnerabilities[id]
+	return k, ok && k.Component == component
+}
+
+// Asked is the modules and the words of rules that the registry asks a host
+// about for a component, each of which a vulnerability needs.
+func Asked(component string) (modules, rules []string) {
+	for _, k := range knownVulnerabilities {
+		if k.Component != component {
+			continue
+		}
+		if k.Module != "" {
+			modules = append(modules, k.Module)
+		}
+		if k.Rule != "" {
+			rules = append(rules, k.Rule)
+		}
+	}
+	slices.Sort(modules)
+	slices.Sort(rules)
+	return slices.Compact(modules), slices.Compact(rules)
+}
+
+// Module is the kernel module a source file of c is built into, and empty for
+// one that is of no one module, as a header is, and for a component whose files
+// are of none.
+func (c Component) Module(file string) string {
+	name, source := strings.CutSuffix(path.Base(file), ".c")
+	if !source || len(c.Modules) == 0 {
+		return ""
+	}
+	for module, files := range c.Modules {
+		if slices.Contains(files, name) {
+			return module
+		}
+	}
+	return name
 }
 
 // sharedPath is a source path of a or b that the other holds as its code,
@@ -107,7 +200,8 @@ func sharedPath(a, b Component) (string, bool) {
 
 // check reports why c cannot be used: it has no title, a source path that is
 // not a clean path within a source tree, a path excluded that is under none
-// of its own, an empty vendor name, or a path or vendor name listed twice.
+// of its own, an empty vendor or advisory name, or a path or a name listed
+// twice.
 func (c Component) check() error {
 	if strings.TrimSpace(c.Title) == "" {
 		return fmt.Errorf("no title")
@@ -126,12 +220,13 @@ func (c Component) check() error {
 			return fmt.Errorf("excluded source path %q is under none of its source paths", p)
 		}
 	}
-	for i, name := range c.VendorNames {
+	names := slices.Concat(c.VendorNames, c.Advisories)
+	for i, name := range names {
 		if strings.TrimSpace(name) == "" {
-			return fmt.Errorf("an empty vendor name")
+			return fmt.Errorf("an empty vendor or advisory name")
 		}
-		if slices.Contains(c.VendorNames[:i], name) {
-			return fmt.Errorf("vendor name %q is listed twice", name)
+		if slices.Contains(names[:i], name) {
+			return fmt.Errorf("vendor or advisory name %q is listed twice", name)
 		}
 	}
 	return nil
@@ -158,6 +253,13 @@ func (c Component) HasFile(file string) bool {
 // HasName reports whether name is one c's vendor gives it.
 func (c Component) HasName(name string) bool {
 	return slices.Contains(c.VendorNames, name)
+}
+
+// HasAdvisory reports whether an advisory is of c, by the name its own ends in,
+// as SA-26:14.pf ends in that of pf.
+func (c Component) HasAdvisory(id string) bool {
+	_, name, named := strings.Cut(id, ".")
+	return named && slices.Contains(c.Advisories, name)
 }
 
 // validateRests confirms d says what its control rests on or why it rests on

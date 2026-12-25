@@ -1,15 +1,31 @@
 # The parts of a system no package of its own provides, which a rule's control
 # can rest on, named by the checker's domain. A component states what
 # identifies a vulnerability as being in it: the source paths that are its
-# code, as a CVE record's programFiles name them, and the names its vendor
-# gives it. A path that ends with a slash is a directory and everything under
-# it. A component that states neither, as FreeBSD's packet filters do,
-# identifies no vulnerability, and a condition resting on it lists none.
+# code, as a CVE record's programFiles name them, the names its vendor gives
+# it, and the names its vendor's advisories end in. A path that ends with a
+# slash is a directory and everything under it. A component that states none of
+# them identifies no vulnerability, and a condition resting on it lists none.
 #
 # netfilter's paths are those the Linux kernel CNA's records name, read on the
 # verified date: 346 records name a file of them. net/netfilter/ipvs/ is the
 # kernel's load balancer, which no firewall manager programs; 38 records name
 # files of it alone.
+#
+# FreeBSD names an advisory by the part of the system it is of, SA-26:14.pf.
+# Each of the 208 entries VuXML had of its kernel on 2026-12-25 names one
+# advisory, 15 of them of a packet filter. libalias translates addresses for
+# ipfw. A CVE record names the part too, as its module, and is not read for it:
+# that of CVE-2026-49421, a fault of unlinkat, says libalias.
+#
+# A source file of netfilter is built into the kernel module of its own name but
+# for those modules lists, by the names of the files without .c, from the
+# Makefiles of the kernel's net/ directories read on 2026-12-25. Those under
+# kernel are part of every kernel with netfilter. A header is of no one module.
+#
+# The vulnerabilities are those a source states something of that no dataset
+# keeps as a field: that it is in a component, where its record names no file or
+# advisory of one; the module or the word of a rule it needs; or that it weakens
+# what the filter blocks. Each is quoted, with the address it is read at.
 #
 # The Windows names are the tag of the vulnerabilities in Microsoft's Security
 # Update Guide for a Windows 11 client, read on the verified date.
@@ -29,12 +45,37 @@ components:
       - "net/ipv6/netfilter.c"
     not_source_paths:
       - "net/netfilter/ipvs/"
+    modules:
+      br_netfilter: [br_netfilter_hooks]
+      ip_set: [ip_set_core, ip_set_getport, pfxlen]
+      kernel: [core, nf_log, nf_queue, nf_sockopt, utils]
+      nf_conntrack: [nf_conntrack_core, nf_conntrack_standalone, nf_conntrack_expect,
+        nf_conntrack_helper, nf_conntrack_proto, nf_conntrack_proto_generic,
+        nf_conntrack_proto_tcp, nf_conntrack_proto_udp, nf_conntrack_proto_icmp,
+        nf_conntrack_extend, nf_conntrack_acct, nf_conntrack_seqadj, nf_conntrack_timeout,
+        nf_conntrack_timestamp, nf_conntrack_ecache, nf_conntrack_labels, nf_conntrack_ovs,
+        nf_conntrack_proto_sctp, nf_conntrack_proto_gre, nf_conntrack_bpf]
+      nf_conntrack_h323: [nf_conntrack_h323_main, nf_conntrack_h323_asn1]
+      nf_defrag_ipv6: [nf_defrag_ipv6_hooks, nf_conntrack_reasm]
+      nf_flow_table: [nf_flow_table_core, nf_flow_table_ip, nf_flow_table_path,
+        nf_flow_table_offload, nf_flow_table_xdp, nf_flow_table_procfs, nf_flow_table_bpf]
+      nf_nat: [nf_nat_core, nf_nat_proto, nf_nat_helper, nf_nat_redirect, nf_nat_masquerade,
+        nf_nat_ovs, nf_nat_bpf]
+      nf_nat_snmp_basic: [nf_nat_snmp_basic_main]
+      nf_tables: [nf_tables_core, nf_tables_api, nft_chain_filter, nf_tables_trace,
+        nft_immediate, nft_cmp, nft_range, nft_bitwise, nft_byteorder, nft_payload, nft_lookup,
+        nft_dynset, nft_meta, nft_rt, nft_exthdr, nft_last, nft_counter, nft_objref, nft_inner,
+        nft_chain_route, nf_tables_offload, nft_set_hash, nft_set_bitmap, nft_set_rbtree,
+        nft_set_pipapo, nft_set_pipapo_avx2, nft_ct_fast]
   pf:
     title: "FreeBSD's pf packet filter"
+    advisories: ["pf"]
   ipfw:
     title: "FreeBSD's ipfw packet filter"
+    advisories: ["ipfw", "libalias"]
   ipfilter:
     title: "FreeBSD's IPFilter packet filter"
+    advisories: ["ipfilter"]
   windows-firewall:
     title: "The Windows firewall, its service and its filtering platform"
     vendor_names:
@@ -63,3 +104,74 @@ components:
     title: "Winlogon"
     vendor_names:
       - "Winlogon"
+vulnerabilities:
+  - id: "CVE-2024-1086"
+    component: netfilter
+    names: true
+    module: nf_tables
+    says: "A use-after-free vulnerability in the Linux kernel's netfilter: nf_tables component can be exploited to achieve local privilege escalation."
+    source: "https://www.cve.org/CVERecord?id=CVE-2024-1086"
+  - id: "CVE-2021-22555"
+    component: netfilter
+    names: true
+    module: x_tables
+    says: "A heap out-of-bounds write affecting Linux since v2.6.19-rc1 was discovered in net/netfilter/x_tables.c."
+    source: "https://www.cve.org/CVERecord?id=CVE-2021-22555"
+  - id: "CVE-2022-2586"
+    component: netfilter
+    names: true
+    module: nf_tables
+    says: "It was discovered that a nft object or expression could reference a nft set on a different nft table, leading to a use-after-free once that table was deleted."
+    source: "https://www.cve.org/CVERecord?id=CVE-2022-2586"
+  - id: "CVE-2022-2663"
+    component: netfilter
+    names: true
+    module: nf_conntrack_irc
+    weakens: true
+    says: "A firewall may be able to be bypassed when users are using unencrypted IRC with nf_conntrack_irc configured."
+    source: "https://www.cve.org/CVERecord?id=CVE-2022-2663"
+  - id: "CVE-2026-139281"
+    component: netfilter
+    weakens: true
+    says: "An unauthenticated remote attacker can bypass firewall rules by making connection tracking and local delivery use different ports."
+    source: "https://ubuntu.com/security/CVE-2026-139281"
+  - id: "CVE-2026-46244"
+    component: netfilter
+    weakens: true
+    says: "enabling transport header forgery and potential firewall bypass"
+    source: "https://www.cve.org/CVERecord?id=CVE-2026-46244"
+  - id: "CVE-2026-72348"
+    component: netfilter
+    weakens: true
+    says: "Set hotdrop to true and drop malformed packets so they cannot bypass rules intended to drop packets with these IPv6 extension headers."
+    source: "https://www.cve.org/CVERecord?id=CVE-2026-72348"
+  - id: "CVE-2026-72320"
+    component: netfilter
+    weakens: true
+    says: "can wrongly match or wrongly skip the catchall element, producing the wrong verdict"
+    source: "https://www.cve.org/CVERecord?id=CVE-2026-72320"
+  - id: "CVE-2024-57947"
+    component: netfilter
+    weakens: true
+    says: "This makes pipapo find an incorrect matching results for sets where first field size is not the largest."
+    source: "https://www.cve.org/CVERecord?id=CVE-2024-57947"
+  - id: "CVE-2024-6640"
+    component: pf
+    weakens: true
+    says: "ICMPv6 packets with identifier value of zero bypass firewall rules written on the assumption that the incoming packets are going to create a state in the state table."
+    source: "https://www.freebsd.org/security/advisories/FreeBSD-SA-24:05.pf.asc"
+  - id: "CVE-2023-4809"
+    component: pf
+    weakens: true
+    says: "IPv6 fragments may bypass firewall rules written on the assumption all fragments have been reassembled and, as a result, be forwarded or processed by the host."
+    source: "https://www.freebsd.org/security/advisories/FreeBSD-SA-23:10.pf.asc"
+  - id: "CVE-2025-14769"
+    component: ipfw
+    rule: tcp-setmss
+    says: "systems that do not use ipfw(4) with the `tcp-setmss` directive are not affected."
+    source: "https://www.freebsd.org/security/advisories/FreeBSD-SA-25:11.ipfw.asc"
+  - id: "CVE-2026-49420"
+    component: ipfw
+    module: alias_smedia
+    says: "Systems using ipfw(4) to implement NAT are affected only if the alias_smedia.ko kernel module is loaded."
+    source: "https://www.freebsd.org/security/advisories/FreeBSD-SA-26:41.libalias.asc"

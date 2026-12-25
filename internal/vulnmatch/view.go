@@ -284,7 +284,7 @@ type System struct {
 
 // The states of a kernel that is a unit of the host's system.
 const (
-	kernelRunning    = "running"
+	KernelRunning    = "running"
 	kernelNotRunning = "installed, not running"
 )
 
@@ -295,7 +295,7 @@ func (s System) KernelState() string {
 	case s.Kernel == "":
 		return ""
 	case s.Running:
-		return kernelRunning
+		return KernelRunning
 	}
 	return kernelNotRunning
 }

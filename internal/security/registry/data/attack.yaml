@@ -16,7 +16,9 @@
 # 2026-12-15 from the release's STIX data, enterprise-attack-20.1.json of
 # https://github.com/mitre-attack/attack-stix-data, and every entry here was
 # checked against that data the same day: each name, each tactic, and the
-# mitigations of each technique's mitigates relationships agree with it.
+# mitigations of each technique's mitigates relationships agree with it. T1210
+# and T1686.003 were read on 2026-12-25 from that of v20.2 (23 December 2026),
+# against which every entry was checked again the same day.
 # A technique with no definition referencing it, a
 # mitigation no technique lists, or a definition naming an id absent here,
 # stops the registry from loading.
@@ -30,7 +32,7 @@
 # system firewalls. The D3FEND knowledge base, which MITRE publishes, marks
 # the earlier T1562.001 and T1562.004 as revoked in their favor.
 
-version: "v20.1"
+version: "v20.2"
 
 mitigations:
   M1013: "Application Developer Guidance"
@@ -38,6 +40,7 @@ mitigations:
   M1016: "Vulnerability Scanning"
   M1017: "User Training"
   M1018: "User Account Management"
+  M1019: "Threat Intelligence Program"
   M1021: "Restrict Web-Based Content"
   M1022: "Restrict File and Directory Permissions"
   M1024: "Restrict Registry Permissions"
@@ -59,6 +62,8 @@ mitigations:
   M1044: "Restrict Library Loading"
   M1045: "Code Signing"
   M1047: "Audit"
+  M1048: "Application Isolation and Sandboxing"
+  M1050: "Exploit Protection"
   M1051: "Update Software"
   M1052: "User Account Control"
   M1054: "Software Configuration"
@@ -108,6 +113,10 @@ techniques:
     name: "Compromise Software Dependencies and Development Tools"
     tactics: ["Initial Access"]
     mitigations: ["M1013", "M1016", "M1033", "M1051"]
+  T1210:
+    name: "Exploitation of Remote Services"
+    tactics: ["Lateral Movement"]
+    mitigations: ["M1048", "M1042", "M1030", "M1026", "M1019", "M1051", "M1016", "M1050"]
   T1222.002:
     name: "Linux and Mac Permissions"
     tactics: ["Defense Impairment"]
@@ -166,5 +175,9 @@ techniques:
     mitigations: ["M1047", "M1042", "M1038", "M1022", "M1024", "M1054", "M1018"]
   T1686:
     name: "Disable or Modify System Firewall"
+    tactics: ["Defense Impairment"]
+    mitigations: ["M1047", "M1022", "M1024", "M1018"]
+  T1686.003:
+    name: "Windows Host Firewall"
     tactics: ["Defense Impairment"]
     mitigations: ["M1047", "M1022", "M1024", "M1018"]

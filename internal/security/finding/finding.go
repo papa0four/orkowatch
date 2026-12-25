@@ -127,7 +127,8 @@ type (
 	// system no package of its own provides, as the registry names it, with
 	// the registry's Title for it. A snap is a package whose File a
 	// distribution package inside it installs, which Inside names once a
-	// match has read what does.
+	// match has read what does. InUse is which parts of a component the host
+	// had in use, where the check read them.
 	RestsOn struct {
 		Kind    RestKind `json:"kind" yaml:"kind"`
 		Name    string   `json:"name" yaml:"name"`
@@ -135,6 +136,19 @@ type (
 		Manager string   `json:"manager,omitempty" yaml:"manager,omitempty"`
 		File    string   `json:"file,omitempty" yaml:"file,omitempty"`
 		Inside  *Inside  `json:"inside,omitempty" yaml:"inside,omitempty"`
+		InUse   *InUse   `json:"in_use,omitempty" yaml:"in_use,omitempty"`
+	}
+
+	// InUse is the parts of a component the host had in use when it was
+	// checked: the kernel modules loaded, those built into the kernel, and the
+	// words of rules a vulnerability can need, of those it is asked about.
+	// NotRead is why the modules were not read whole, so one that is in neither
+	// list is not known to be left out.
+	InUse struct {
+		Loaded  []string `json:"loaded,omitempty" yaml:"loaded,omitempty"`
+		BuiltIn []string `json:"built_in,omitempty" yaml:"built_in,omitempty"`
+		Rules   []string `json:"rules,omitempty" yaml:"rules,omitempty"`
+		NotRead string   `json:"not_read,omitempty" yaml:"not_read,omitempty"`
 	}
 
 	// Inside is the distribution package inside a snap that installs a file:

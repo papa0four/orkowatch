@@ -85,22 +85,44 @@ never one, though a kernel's unit names the packages it is built into, because t
 does not say which of them a vulnerability of the system is in. A condition names a
 package once for each file of it the check judged, and `packageTied` ties it once.
 
-`TieSourcePath` and `TieComponentName` tie a vulnerability of a unit of the host's
-system to a component, and only one whose records gave a `Detail`. `componentTies` reads
-the component through `registry.ComponentOf`. A file the records name that `HasFile`
+`TieAdvisory`, `TieSourcePath`, and `TieComponentName` tie a vulnerability of a unit of
+the host's system to a component, the last two only one whose records gave a `Detail`.
+`componentTies` reads the component through `registry.ComponentOf`. An advisory the
+records refer to that `HasAdvisory` finds named for the component ties it by advisory:
+FreeBSD names each after the part of the system it is of, as `SA-26:14.pf`. A file the records name that `HasFile`
 holds, one of the component's source paths or under one and under none it excludes, ties
 it by source path; the CVE List's `programFiles` give the files. A component name the
 records give that `HasName` finds among the component's vendor names ties it by
 component name; the names come from the tag in Microsoft's Security Update Guide and
 from the CVE List's `modules`. Each tie keeps in `By` the files or names that identify
-it. A component that states neither source paths nor vendor names, as FreeBSD's packet
-filters do, identifies no vulnerability, and a name the registry does not bundle
-identifies nothing.
+it. FreeBSD's filters state no vendor names, though CVE records name them as modules: a
+record can name the wrong one, and each entry VuXML has of the kernel names an advisory. A
+component that states none of the three identifies no vulnerability, and a name the
+registry does not bundle identifies nothing.
+
+`TieRecord` ties one whose record places it in a component in words alone. The registry
+lists those by hand under `vulnerabilities` in `components.yaml` (`registry.Known`), each
+with the words and where they are read, and `KnownOf` gives one for the component it is
+said of. It ties only where nothing else does.
 
 A program rest ties nothing: a program no package is known to install is in no unit.
 
+### What a tie says of the host
+
+`bearing` adds to each vulnerability of a component what the registry and the host say of
+its part in it. `Component.Module` gives the kernel module a source file is built into:
+the one of the file's own name, or the one `modules` in `components.yaml` lists it under,
+from the kernel's Makefiles. `moduleState` and `ruleState` compare it, and what `Known`
+says is needed, with the `finding.InUse` the check recorded on the rest. A part is stated
+only of a kernel that runs, and its state only where the host's lists were read. Nothing
+is left out for a part that is not in use.
+
+On Linux `netfilter.Modules` reads `/proc/modules` and the running kernel's
+`modules.builtin`, ahead of the rules, since reading those can load a module. On FreeBSD
+`inUse` looks in `kldstat -v` and the filter's rules for what `registry.Asked` names.
+
 The registry refuses at load a path one component lists twice, among its source paths
-and those it excludes together, or a vendor name it lists twice; a vendor name two
+and those it excludes together, or a vendor or advisory name it lists twice; a vendor or advisory name two
 components give; and a source path of one component that is another's code, the same
 path or one under a directory of the other's it does not exclude, so no one source path
 or vendor name identifies more than one component. A vulnerability whose records name
@@ -296,8 +318,11 @@ whose order is that manager and whose `Binaries` name the package.
 - A vulnerability lists a condition exactly when the condition lists it, with the same
   ties.
 - A package rest ties only a unit that is not the system's; a component rest ties only a
-  unit of the system with records that gave a `Detail`; a program rest ties nothing.
+  unit of the system; a program rest ties nothing.
 - A package is tied once to a condition however many of its files the check judged.
+- A vulnerability is never left out, or said not to affect the host, for a part that is not
+  in use.
+- What a source is quoted as saying is in the registry with the address it is read at.
 - The host's own vulnerabilities are listed only where its match was made; those of the
   packages inside snaps are listed whether or not it was.
 - A package inside snaps is tied only by the revision and release that hold the file.

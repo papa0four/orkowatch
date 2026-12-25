@@ -82,7 +82,7 @@ identifier, name and tactics, and the mitigations the ATT&CK site lists for it,
 appear under the finding in the text report, in the finding's detail in the
 browser, as an `attack` list on the finding in JSON and YAML, and as the MITRE
 ATT&CK tab. The mapping is static data bundled in the binary, read from the ATT&CK
-site and from MITRE's STIX data of ATT&CK v20.1, against which every entry was
+site and from MITRE's STIX data of ATT&CK v20.2, against which every entry was
 checked, so it needs no flag and no network. It says what an adversary can do
 because of the condition, not that anyone has done it. A technique is attached to a
 finding where its ATT&CK page, or the finding's own impact text, names the host

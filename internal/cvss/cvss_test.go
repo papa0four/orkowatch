@@ -82,3 +82,15 @@ func TestBand(t *testing.T) {
 		}
 	}
 }
+
+// Where a vulnerability is exploited from is read from a vector of any version,
+// and from none where it is not stated as one letter.
+func TestAttackVector(t *testing.T) {
+	for vector, want := range map[string]byte{
+		"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H": 'N', "CVSS:4.0/AV:A/AC:L/AT:N": 'A', "AV:L/AC:L/Au:N/C:P/I:P/A:P": 'L', "medium": 0, "CVSS:3.1/MAV:N": 0, "AV:": 0, "": 0,
+	} {
+		if got := AttackVector(vector); got != want {
+			t.Errorf("%q is exploited from %q, want %q", vector, got, want)
+		}
+	}
+}

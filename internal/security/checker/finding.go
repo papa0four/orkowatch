@@ -22,6 +22,9 @@ type report struct {
 	result finding.AuditResult
 	index  map[registry.FindingKey]int
 	rests  map[registry.FindingKey][]finding.RestsOn
+
+	// uses is the parts of each component the host has in use, by its name.
+	uses map[string]*finding.InUse
 }
 
 func newReport(id checkIdentity) *report {
@@ -33,6 +36,7 @@ func newReport(id checkIdentity) *report {
 		},
 		index: make(map[registry.FindingKey]int),
 		rests: make(map[registry.FindingKey][]finding.RestsOn),
+		uses:  make(map[string]*finding.InUse),
 	}
 }
 
@@ -169,6 +173,9 @@ func (r *report) resolve(ctx context.Context) {
 		for _, on := range r.rests[registry.FindingKey(condition.Key)] {
 			if on.Kind == finding.RestProgram && err != nil {
 				continue
+			}
+			if on.Kind == finding.RestComponent {
+				on.InUse = r.uses[on.Name]
 			}
 			for _, rest := range resolved(on, owners) {
 				if !slices.Contains(condition.RestsOn, rest) {

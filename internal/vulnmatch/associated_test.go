@@ -23,9 +23,9 @@ func TestWriteAssociated(t *testing.T) {
 	listed := []Associated{
 		{ID: "CVE-1", Package: "shadow", Installed: "4.13", Status: StatusFixAvailable, Fixed: "4.14", Severity: Severity{Label: "high", Level: LevelHigh},
 			Ties: []ConditionTie{{Kind: TiePackage, On: "passwd"}, {Kind: TiePackage, On: "uidmap"}}},
-		{ID: "CVE-2", Package: "linux", Installed: "7.0", System: true, Kernel: kernelRunning, Status: StatusUnfixed, Ties: path,
+		{ID: "CVE-2", Package: "linux", Installed: "7.0", System: true, Kernel: KernelRunning, Status: StatusUnfixed, Ties: path,
 			Mitigations: []vulnrecord.Text{{Text: "block the port\n\n  and the address"}}, Workarounds: []vulnrecord.Text{{Text: "unload the module", Cut: true, Address: "https://example.test/a"}}},
-		{ID: "CVE-3", Package: "linux", Installed: "7.0", System: true, Kernel: kernelRunning, Status: StatusFixUpstream, Fixed: "7.1",
+		{ID: "CVE-3", Package: "linux", Installed: "7.0", System: true, Kernel: KernelRunning, Status: StatusFixUpstream, Fixed: "7.1",
 			Ties: []ConditionTie{{Kind: TieComponentName, On: "windows-firewall", By: []string{"Windows Filtering Platform (WFP)"}}}},
 		{ID: "CVE-2", Package: "linux", Installed: "6.8", System: true, Kernel: kernelNotRunning, Status: StatusUnfixed, Ties: path},
 		{ID: "CVE-4", Package: "linux", Installed: "6.8", System: true, Kernel: kernelNotRunning, Status: StatusUnfixed, Ties: path},
