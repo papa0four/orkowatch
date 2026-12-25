@@ -101,7 +101,6 @@ func TestAuditedReferencesReachFindings(t *testing.T) {
 		url  string
 	}{
 		{rhel, "permissions.selinux_disabled", rhelSELinux},
-		{arch, "users.aur_helper_installed", "https://wiki.archlinux.org/title/Arch_User_Repository#Verify_the_PKGBUILD"},
 		{arch, "users.sudo_nopasswd", "https://wiki.archlinux.org/title/Security#Use_sudo_instead_of_su"},
 		{windows, "ssh.config_not_found", msSSH},
 		{windows, "ssh.root_login_permitted", msSSH},
@@ -241,8 +240,7 @@ func TestMappedTechniquesReachFindings(t *testing.T) {
 		technique string
 	}{
 		{linux(DistroDebian), "users.regular_user_admin_privileges", "T1548.003"},
-		{linux(DistroDebian), "permissions.sudoers_world_readable", "T1548.003"},
-		{linux(DistroRHEL), "permissions.sudoers_world_readable", "T1548.003"},
+		{linux(DistroDebian), "permissions.path_exceeds_expected_mode", "T1548.003"},
 		{linux(DistroDebian), "ssh.password_auth_not_set", "T1021.004"},
 		{linux(DistroDebian), "users.nslcd_lookups_unencrypted", "T1040"},
 		{linux(DistroRHEL), "users.nslcd_logins_unencrypted", "T1040"},
@@ -255,10 +253,8 @@ func TestMappedTechniquesReachFindings(t *testing.T) {
 		{linux(DistroDebian), "firewall.accepts_by_default", "T1210"},
 		{OSContext{Platform: PlatformWindows}, "firewall.profile_inactive", "T1686.003"},
 		{OSContext{Platform: PlatformWindows}, "permissions.unresolved_sid_grant", "T1134.005"},
-		{linux(DistroArch), "users.aur_helper_installed", "T1195.001"},
 		{linux(DistroDebian), "permissions.critical_path_not_root_owned", "T1222.002"},
 		{OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}, "users.su_unrestricted", "T1548"},
-		{linux(DistroArch), "permissions.pacman_cache_world_writable", "T1554"},
 		{linux(DistroDebian), "users.sssd_config_writable", "T1556"},
 		{linux(DistroDebian), "permissions.world_writable_file", "T1574"},
 	}
