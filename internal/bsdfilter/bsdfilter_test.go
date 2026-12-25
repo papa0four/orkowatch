@@ -200,18 +200,27 @@ func TestToLoopback(t *testing.T) {
 	}
 }
 
-// One filter that blocks is enough, and one that is unclear leaves what the
-// others let in unclear.
+// One filter that blocks is enough, one that is unclear leaves what the others
+// let in unclear, and one that sends a packet elsewhere has it go there where the
+// others let it in.
 func TestThrough(t *testing.T) {
 	open, closed, unclear := PF("pass all\n", anyPF()), PF("block drop all\n", anyPF()), PF("block drop all probability 20%\n", anyPF())
-	for want, filters := range map[arrival.Fate][]Rules{
-		arrival.Accepted: {open, open},
-		arrival.Blocked:  {unclear, open, closed},
-		arrival.Unclear:  {open, unclear},
+	sent := PF("pass all\npass in all route-to 192.0.2.9\n", anyPF())
+	for _, tc := range []struct {
+		want    arrival.Fate
+		filters []Rules
+	}{
+		{arrival.Accepted, []Rules{open, open}},
+		{arrival.Blocked, []Rules{unclear, open, closed}},
+		{arrival.Unclear, []Rules{open, unclear}},
+		{arrival.Redirected, []Rules{open, sent, open}},
+		{arrival.Blocked, []Rules{sent, closed}},
+		{arrival.Unclear, []Rules{sent, unclear}},
+		{arrival.Unclear, []Rules{unclear, sent}},
 	} {
-		for _, a := range arrival.Fates(host, func(p arrival.Packet) (arrival.Fate, bool) { return Through(filters, p) }) {
-			if a.Fate != want {
-				t.Errorf("%s: %s, want %s", a, a.Fate, want)
+		for _, a := range arrival.Fates(host, func(p arrival.Packet) (arrival.Fate, bool) { return Through(tc.filters, p) }) {
+			if got := a.Ports[0].Fate; got != tc.want {
+				t.Errorf("%s: %s, want %s", a, got, tc.want)
 			}
 		}
 	}

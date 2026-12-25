@@ -77,7 +77,8 @@ func opposite(a applies) applies {
 }
 
 // Through is a packet's fate through several filters, each of which it passes.
-// One that blocks it is enough.
+// One that blocks it is enough, and so is one that sends it elsewhere where it
+// is clear what the others do.
 func Through(filters []Rules, p arrival.Packet) (fate arrival.Fate, named bool) {
 	fate = arrival.Accepted
 	for _, f := range filters {
@@ -88,6 +89,10 @@ func Through(filters []Rules, p arrival.Packet) (fate arrival.Fate, named bool) 
 			return arrival.Blocked, named
 		case arrival.Unclear:
 			fate = arrival.Unclear
+		case arrival.Redirected:
+			if fate == arrival.Accepted {
+				fate = arrival.Redirected
+			}
 		}
 	}
 	return fate, named
