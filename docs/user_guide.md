@@ -130,8 +130,8 @@ Some results need privilege: `owatch listeners` names the process holding anothe
 user's socket only when elevated, and a check that cannot read what it judges reports
 `error` with the reason. A report of `owatch audit`, `owatch listeners`, or an `owatch
 all` that runs either says at its top when it was made without that privilege, and how to
-make a complete one. `owatch listeners` reads the sockets of Linux, Windows, and FreeBSD
-hosts; on macOS, OpenBSD, and NetBSD it reads none, and says so.
+make a complete one. `owatch listeners` reads the sockets of Linux, Windows, FreeBSD,
+and OpenBSD hosts; on macOS and NetBSD it reads none, and says so.
 
 ### Narrowing the audit
 
@@ -317,9 +317,10 @@ where the released beta was run.
   and 32-bit, on Ubuntu 26.04.1, and on Ubuntu 22.04 under WSL 2, and its
   output is compared case by case with the version before it on those three
   and on FreeBSD 15.1. Matching is checked live in the official images of the
-  distributions it covers. macOS, OpenBSD, and NetBSD builds are compiled and
-  linted for every change and have not been run on a host, so their output is
-  unproven.
+  distributions it covers. On OpenBSD 8.0, `owatch osinfo` and
+  `owatch listeners` were run and work, and the other commands say what they can't do
+  there. macOS and NetBSD builds are compiled and linted for every change and have not
+  been run on a host, so their output is unproven.
 - **What is matched.** Installed packages on AlmaLinux, Alpine, CentOS Stream,
   Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle Linux, Red Hat
   Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu; the

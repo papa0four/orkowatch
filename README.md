@@ -297,9 +297,9 @@ The [full key reference](docs/reference/results_browser.md#keys) covers every de
 |---|---|---|---|---|
 | System and its vulnerabilities (`osinfo`) | yes | yes | yes | untested |
 | Software and its vulnerabilities (`software`) | yes | yes | yes | untested |
-| Sockets (`listeners`) | yes | yes | not yet | not yet |
+| Sockets (`listeners`) | yes | yes | yes | not yet |
 | Security audit (`audit`) | yes | yes | yes | not yet |
-| Everything at once (`all`) | yes | yes | yes, without sockets | untested |
+| Everything at once (`all`) | yes | yes | yes | untested |
 
 - **Linux:** the beta was run on Ubuntu 26.04.1, and in containers of Debian 12, Ubuntu
   22.04 and 24.04, AlmaLinux 9, Fedora 43, Arch Linux, openSUSE Leap 15.6 and
@@ -309,7 +309,9 @@ The [full key reference](docs/reference/results_browser.md#keys) covers every de
 - **Windows:** the beta was run on Windows 10 and Windows 11.
 - **FreeBSD:** the beta was run on FreeBSD 15.1.
 - **macOS:** the beta hasn't been run on a Mac yet.
-- **OpenBSD and NetBSD:** owatch can be built from source, but hasn't been run on either.
+- **OpenBSD:** built from source, `osinfo` and `listeners` work on OpenBSD 8.0. The
+  software list and the audit aren't available there yet.
+- **NetBSD:** owatch can be built from source, but hasn't been run there.
 
 The user guide lists [what owatch checks on each system, and what it
 can't](docs/user_guide.md#known-limitations).

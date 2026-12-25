@@ -22,7 +22,7 @@ tree.
 | `internal/osfingerprint` | The host's operating system, platform, version, kernel, hostname, and architecture, with what each system states beyond them; the system's projection, its text, and the target that names it |
 | `internal/softwarelist` | The installed software, as each package manager states it; which packages install a file; the repositories APT installs from; and the releases the host's snaps carry packages of |
 | `internal/sockets` | Every socket the host reports, in every state, with the processes holding it or why they are missing; the sockets' projection and text |
-| `internal/bsdsockets` | FreeBSD's socket tables and what `sockstat` prints, read from bytes, and the two put together |
+| `internal/bsdsockets` | FreeBSD's and OpenBSD's socket tables and what FreeBSD's `sockstat` prints, read from bytes |
 | `internal/account` | Unix account records as the system holds them, local and from a directory service, and the identifiers the account databases write |
 | `internal/winfolder` | The Windows folders owatch reads or protects, wherever Windows has put them on the host |
 
@@ -189,6 +189,7 @@ nothing.
 | Linux | `/proc/net/{tcp,tcp6,udp,udp6,raw,raw6,unix,packet}`, and each process's descriptors under `/proc/<pid>/fd` to find the processes holding each socket | `read_linux.go` |
 | Windows | `GetExtendedTcpTable` and `GetExtendedUdpTable`, over IPv4 and IPv6, then each owning process | `read_windows.go` |
 | FreeBSD | The kernel's tables through `sysctl` (`net.inet.{tcp,udp,udplite,divert,raw}.pcblist`, `net.local.{stream,dgram,seqpacket}.pcblist`), its list of open files (`kern.file`), and `sockstat` | `read_freebsd.go` |
+| OpenBSD | The kernel's table of open files (`kern.file`), asked for every socket and then for every process's files | `read_openbsd.go` |
 | Every other | Nothing: `ErrUnsupported` | `read_unsupported.go` |
 
 Windows' tables hold no unix, raw, or packet sockets, so its view names them in
@@ -197,8 +198,9 @@ it. On Linux a table the kernel does not provide is passed over, and a line of
 a table that does not parse is skipped without a word: the kernel prints these
 tables, and a line of another form is a change the reader does not guess at.
 
-`internal/bsdsockets` reads what FreeBSD answers, from bytes alone, so it runs and is
-tested on every system. The tables are structures of the kernel's headers, alike on
+`internal/bsdsockets` reads what the BSDs answer, from bytes alone, so it runs and is
+tested on every system. `read_bsd.go` holds what the readers of both share. FreeBSD's
+tables are structures of the kernel's headers, alike on
 FreeBSD 14 and 15 and on every architecture. Each states its length, and one of another
 length is refused, never read from a place it may not have. `Holders` ties each socket to
 the processes that hold it, by the kernel's address for it, which no report carries.
@@ -212,6 +214,15 @@ FreeBSD can keep the sockets of other accounts from one that is not root
 asks for those settings, and `View.Hidden` says when they apply. The audit then concludes
 that nothing listens, or on loopback alone, for no rule.
 
+OpenBSD's `netstat` and `fstat` read the same `kern.file`, so neither is run as a second
+source. The kernel refuses to give more bytes of a structure than it has, which is how the
+reader learns that its length is the one known, 632 bytes, or 624 on 386. Every account is
+shown every socket and process, but only root the kernel's addresses. `bsdsockets.OpenBSD`
+ties the two tables by those and by protocol, ends, and path, and names in `Host.Alike` the
+sockets an account cannot tell apart, whose processes are then not determined. OpenBSD
+gives no path of a running program, so a `Process` has its name alone, and does not say
+whether a unix socket listens, so one that may carries a `Note`.
+
 Listing the sockets needs no privilege. Naming the processes that hold one needs
 the right to read them, so a socket whose processes are missing or incomplete
 carries a `Gap` saying why, and what was read is kept. Linux gives one of the
@@ -224,15 +235,15 @@ a socket no readable process holds is concluded to have no owner only by a root
 run refused nothing, since a run that is not root may not see every process.
 `View.Unattributed` counts the sockets whose processes could not be read.
 
-Linux and FreeBSD name the account of a socket and of a process through
+Linux, FreeBSD, and OpenBSD name the accounts of sockets and processes through
 `account.ByID` (`accounts.go`), each identifier once a read. Windows names the account from the process's
 token, or gives its SID where no name resolves. The states are the `State`
 constants, in netstat's words, which every platform's reader and every rule that
 reads a state share. Sockets are sorted by `compareSockets`, ports in numeric
 order.
 
-`Socket.Listening` is a TCP or SCTP socket in `LISTEN` or a UDP socket bound with no
-peer, and `View.Listeners` the internet sockets that are, which the audit's
+`Socket.Listening` is a TCP or SCTP socket in `LISTEN` or a UDP socket bound to a port
+with no peer, and `View.Listeners` the internet sockets that are, which the audit's
 checks read. `WriteText` (`text.go`) writes the view as the tables netstat
 prints, with a footnote for each gap and note, why sockets are missing, how many sockets were not attributed to
 a process, the categories not read, and a closing line that the report records
@@ -417,7 +428,8 @@ live run did.
 - `internal/bsdsockets` tests FreeBSD's tables and `sockstat` as both printed on 14.5 and
   15.1, kept in `testdata` as root and as an account others are hidden from (`TestHost`,
   `TestHiddenHost`), and that a table of another form is refused
-  (`TestOtherLayoutsAreRefused`).
+  (`TestOtherLayoutsAreRefused`). It tests OpenBSD's as 8.0 gave them, to root and to
+  another account (`openfiles_test.go`).
 - `internal/account` tests the identifiers on every platform (`id_test.go`), and
   on Unix the passwd and dscacheutil parsers and the lookups on the host, with,
   on macOS, that a lookup ignores the environment
