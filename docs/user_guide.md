@@ -239,6 +239,11 @@ port for anyone to use it; `owatch listeners` shows what is.
 Run the audit with `sudo` on Linux and FreeBSD, since the system shows its rules only to
 root.
 
+Where owatch holds [vulnerability data](reference/datasets.md#vulnerability-datasets), the
+finding also lists the known flaws in the firewall itself: the fix, who can use it, and on
+Linux and FreeBSD whether this host has the affected part loaded. "Not loaded now" doesn't
+mean safe, since it can often be loaded later. Install the fix either way.
+
 A firewall that is on but protects nothing doesn't count. A Docker rule for a container is
 one example.
 

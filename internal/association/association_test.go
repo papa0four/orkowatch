@@ -273,6 +273,7 @@ func TestBearingOfAVulnerability(t *testing.T) {
 		"lists not read":            {rest: filter(&finding.InUse{NotRead: "no such file"}), found: in("CVE-5", []string{"net/netfilter/xt_recent.c"}, nil), tie: vulnmatch.TieSourcePath, parts: []vulnmatch.Part{part("xt_recent", "")}},
 		"nothing asked":             {rest: filter(nil), found: in("CVE-6", []string{"net/netfilter/xt_recent.c"}, nil), tie: vulnmatch.TieSourcePath, parts: []vulnmatch.Part{part("xt_recent", "")}},
 		"a kernel not running":      {rest: filter(read), found: in("CVE-7", []string{"net/netfilter/nf_tables_api.c"}, nil), stopped: true, tie: vulnmatch.TieSourcePath},
+		"not placed by its record":  {rest: filter(read), found: vulnmatch.Vulnerability{ID: "CVE-2026-46244"}},
 		"placed by its record":      {rest: filter(read), found: vulnmatch.Vulnerability{ID: exploited}, tie: vulnmatch.TieRecord, parts: []vulnmatch.Part{part("nf_tables", vulnmatch.PartLoaded)}, says: true},
 		"a rule it needs":           {rest: finding.RestsOn{Kind: finding.RestComponent, Name: "ipfw", InUse: &finding.InUse{Rules: []string{"tcp-setmss"}}}, found: vulnmatch.Vulnerability{ID: setmss, Advisories: []vulnmatch.Advisory{{References: []vulnrecord.Reference{{ID: "SA-25:11.ipfw"}}}}}, tie: vulnmatch.TieAdvisory, parts: []vulnmatch.Part{part("tcp-setmss", vulnmatch.PartInRules)}, says: true},
 		"a rule it needs, not used": {rest: finding.RestsOn{Kind: finding.RestComponent, Name: "ipfw", InUse: &finding.InUse{}}, found: vulnmatch.Vulnerability{ID: setmss, Advisories: []vulnmatch.Advisory{{References: []vulnrecord.Reference{{ID: "SA-25:11.ipfw"}}}}}, tie: vulnmatch.TieAdvisory, parts: []vulnmatch.Part{part("tcp-setmss", vulnmatch.PartNoRule)}, says: true},
@@ -283,6 +284,9 @@ func TestBearingOfAVulnerability(t *testing.T) {
 		}
 		a, _ := Associate(audited(resting("firewall.no_active_manager", finding.ResultPass, tc.rest)), m)
 		listed := a.Results[0].Conditions[0].Vulnerabilities
+		if tc.tie == "" && len(listed) == 0 {
+			continue
+		}
 		if len(listed) != 1 {
 			t.Errorf("%s: lists %+v, want one", name, listed)
 			continue
