@@ -4,7 +4,17 @@
 
 package checker
 
-import "github.com/papa0four/orkowatch/internal/security/finding"
+import (
+	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/security/registry"
+)
+
+// platformPermissionRules are the rules Linux adds to those every Unix check
+// judges.
+var platformPermissionRules = []registry.FindingKey{ruleSSHDir}
+
+// checkPlatformPermissions concludes them.
+func checkPlatformPermissions(root string, r *report) { checkSSHDirs(root, r) }
 
 // platformLocations lists the places Linux adds to the common set: /dev/shm is
 // the tmpfs POSIX shared memory objects live in, as shm_overview(7) describes.

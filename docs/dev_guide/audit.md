@@ -434,6 +434,7 @@ is listed as the word.
 | `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths` and `platformLocations`, and on darwin its `nameServiceKnows` |
 | `scan_mounts.go` | Unix | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
 | `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount |
+| `permissions_ssh_linux.go`, `permissions_plain.go` | linux; the other Unix systems | `checkSSHDirs`, and `platformPermissionRules` with `checkPlatformPermissions`, which are empty on the others |
 | `mounts_unjudged.go` | darwin, openbsd, netbsd | `readMounts` reporting that mounts are not judged |
 | `reach_judge.go` | linux, freebsd | `deniedJudge`, `posixReach`, `rootGroupReach` |
 | `reach_linux.go`, `reach_freebsd.go` | linux, freebsd | How a directory's ACL is read and whether an account other than root is in root's group |
@@ -457,6 +458,13 @@ entry: a regular file with a set-ID bit (`ruleSetID`), a regular file, or a dire
 without the sticky bit, that every account can write to (`changeableByAll`,
 `ruleWorldWritable`), and an entry whose owner or group no account database knows
 (`ruleUnowned`).
+
+On Linux `checkSSHDirs` judges the `~/.ssh` of each local account whose home lies within
+the root: the directory, `authorized_keys`, and `rc` by whether another account can change
+them, and each file that begins as a private key by whether one can read it. `exposedTo`
+takes the directories above into account, so a loose mode behind a shut directory is not
+reported, and `shared` leaves out a group with no other member. A link is not followed, and
+a home on a filesystem the scan keeps off is not entered; both are named.
 
 What the scan enters is planned first (`planFor`, `planScan`). Each local filesystem
 is walked once; pseudo, network, and FUSE filesystems and mounts hidden under another

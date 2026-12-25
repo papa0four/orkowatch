@@ -311,6 +311,7 @@ to have it added, and take out any address in it first.
 | `permissions.world_writable_file`: every account can write to a file, or to a directory without the sticky bit | Linux, FreeBSD | HIGH |
 | `permissions.suid_sgid_binary`: a SUID or SGID binary was found | Linux, FreeBSD | HIGH |
 | `permissions.unowned_file`: a file has no valid owner or group | Linux, FreeBSD | MEDIUM |
+| `permissions.ssh_dir_permissions`: another account can read a private key in an account's `~/.ssh`, or change what sshd takes from it | Linux | HIGH |
 | `permissions.everyone_full_control`: the Everyone group has full control of a system path | Windows | CRITICAL |
 | `permissions.users_full_control`: the Users group has full control of a system path | Windows | HIGH |
 | `permissions.broad_group_write_access`: a broad group can change a path | Windows | MEDIUM |

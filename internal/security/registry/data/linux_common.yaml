@@ -1595,6 +1595,53 @@ users.no_password_login_shell:
 # Permissions checker findings
 # -------------------------
 
+permissions.ssh_dir_permissions:
+  title: "Another account can use what is in an account's ~/.ssh"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
+  records:
+    file: [description, mode, expected, uid, access]
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1098.004"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1552.004"
+      basis:
+        - "NIST AC-3 maps to its parent technique T1552 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    Another account can read a private key in an account's ~/.ssh, or can
+    change the directory, its authorized_keys, or its rc. The evidence says
+    who. A mode that is loose is not reported where the directories above
+    keep others out. sshd(8) says of authorized_keys that where it, ~/.ssh,
+    or the home directory is writable by other users, sshd "will not allow
+    it to be used unless the StrictModes option has been set to “no”". It
+    asks nothing of the kind of ~/.ssh/rc, which it runs when the account
+    logs in: on Ubuntu 22.04, with StrictModes on, one that another account
+    had written was run as the account whose directory it was in.
+  impact: >
+    Whoever reads a private key that has no passphrase logs in as the account
+    wherever the key is accepted. Whoever can write to ~/.ssh or its rc runs
+    commands as the account the next time it logs in, and with StrictModes
+    off adds a key and logs in at once. Where the account may use sudo, that
+    can lead to root.
+  resolution: >
+    Keep the directory and what is in it to the account: chmod 700 ~/.ssh,
+    chmod 600 for authorized_keys, rc, and each private key, and chown -R
+    <user> ~/.ssh. Replace a private key that others could read: make a new
+    one with ssh-keygen, and remove the old one from each authorized_keys
+    that accepts it. Look for keys and commands no one recognizes in
+    authorized_keys and rc.
+  references:
+    - source: NIST
+      id: "AC-3"
+    - source: NIST
+      id: "IA-5"
+
 permissions.critical_path_not_root_owned:
   title: "Critical system path is not owned by root"
   severity: "HIGH"

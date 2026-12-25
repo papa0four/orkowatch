@@ -121,52 +121,6 @@ users.sudo_nopasswd:
 
 # No checker emits this definition yet. It is kept for the Linux check that
 # will detect the condition.
-permissions.ssh_dir_permissions:
-  title: "SSH directory or authorized_keys has incorrect permissions"
-  severity: "HIGH"
-  cvss_score: 8.5
-  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
-  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
-  records: {}
-  cwe: "CWE-732"
-  attack_techniques:
-    - id: "T1098.004"
-      basis:
-        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
-        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
-    - id: "T1552.004"
-      basis:
-        - "NIST AC-3 maps to its parent technique T1552 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
-        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
-  description: >
-    A user's ~/.ssh directory or ~/.ssh/authorized_keys file has
-    permissions that exceed the expected mode. OpenSSH on RHEL-family
-    systems enforces strict permission requirements via StrictModes and
-    will refuse keys from directories or files with overly permissive
-    modes, but misconfigured permissions also enable unauthorized key
-    injection.
-  impact: >
-    World or group writable ~/.ssh directories allow other local users
-    to inject authorized keys, granting themselves SSH access as the
-    target user without knowing their password. If the target user has
-    wheel or sudo access, this enables full privilege escalation.
-  resolution: >
-    Set correct permissions: chmod 700 ~/.ssh && chmod 600
-    ~/.ssh/authorized_keys. Verify ownership: chown -R <user>:<user>
-    ~/.ssh. Audit authorized_keys contents for unexpected entries.
-    Enable SSH StrictModes in sshd_config if not already set.
-  references:
-    - source: CIS
-      benchmark: "CIS Red Hat Enterprise Linux 9 Benchmark"
-      version: "v1.0.0"
-      id: "5.2.19"
-    - source: NIST
-      id: "AC-3"
-    - source: NIST
-      id: "IA-5"
-
-# No checker emits this definition yet. It is kept for the Linux check that
-# will detect the condition.
 permissions.selinux_disabled:
   title: "SELinux is disabled or set to permissive mode"
   severity: "HIGH"
