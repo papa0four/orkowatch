@@ -47,8 +47,9 @@ The data is under `internal/security/registry/data`, each file embedded with
 | `components.yaml` | Parts of a system no package of its own provides, which a rule's control can rest on |
 | `cvss_guide.yaml` | Passages of FIRST's CVSS v4.0 Consumer Implementation Guide that environmental rules cite |
 
-`darwin.yaml`, `linux_fedora.yaml`, `linux_suse.yaml`, `linux_alpine.yaml`, and
-`unix_openbsd.yaml` hold no definitions yet. There is no file for NetBSD.
+`darwin.yaml`, `linux_fedora.yaml`, `linux_suse.yaml`, and `linux_alpine.yaml` hold no
+definitions yet, and `unix_openbsd.yaml` holds the firewall's alone. There is no file for
+NetBSD.
 
 ## Which definitions apply to a host
 
@@ -75,7 +76,7 @@ Go was built for.
 
 `OSContext.Rules` gives the families whose definitions apply, most specific first:
 each family of the chain that `hasRules` says has definitions, once, and on Linux
-the generic rules last. On OpenBSD and NetBSD it is empty. `definitionsFor` returns
+the generic rules last. On NetBSD it is empty. `definitionsFor` returns
 their definition sets in that order. `Lookup` returns the first definition of a key
 it finds, so a family's definition of a key replaces the common one.
 

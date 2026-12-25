@@ -309,8 +309,9 @@ The [full key reference](docs/reference/results_browser.md#keys) covers every de
 - **Windows:** the beta was run on Windows 10 and Windows 11.
 - **FreeBSD:** the beta was run on FreeBSD 15.1.
 - **macOS:** the beta hasn't been run on a Mac yet.
-- **OpenBSD:** built from source, `osinfo` and `listeners` work on OpenBSD 8.0. The
-  software list and the audit aren't available there yet.
+- **OpenBSD:** built from source, `osinfo` and `listeners` work on OpenBSD 8.0, and
+  `audit` checks the firewall. The software list and the other audit checks aren't
+  available there yet.
 - **NetBSD:** owatch can be built from source, but hasn't been run there.
 
 The user guide lists [what owatch checks on each system, and what it

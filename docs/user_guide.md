@@ -189,11 +189,12 @@ can differ, as [References](reference/citations.md#references) describes.
 
 Linux hosts are judged by the generic Linux rules, with a Debian, Red Hat, or Arch
 family's own wording of some of them where os-release names the family. FreeBSD and
-Windows have rules of their own. macOS, OpenBSD, and NetBSD have no audit rules, so
+Windows have rules of their own. OpenBSD has rules for its firewall alone, and the other
+checks are reported there as not checked. macOS and NetBSD have no audit rules, so
 `owatch audit` fails there, after its questions, with "audit failed: no finding
-definitions for macOS; the audit cannot report findings on this platform" (OpenBSD or
-NetBSD in place of macOS). Under `owatch all` the audit module reports that error as
-`error` while the other modules run.
+definitions for macOS; the audit cannot report findings on this platform" (NetBSD in
+place of macOS). Under `owatch all` the audit module reports that error as `error` while
+the other modules run.
 
 ### SSH
 
@@ -211,8 +212,8 @@ NetBSD in place of macOS). Under `owatch all` the audit module reports that erro
 
 | Rule | Platform | Rating |
 |---|---|---|
-| `firewall.no_active_manager`: no firewall blocks new connections to the host | Linux, FreeBSD | CRITICAL |
-| `firewall.accepts_by_default`: a firewall filters the host and still lets most ports be reached, as a ban list alone does, or over IPv6 alone | Linux, FreeBSD | MEDIUM |
+| `firewall.no_active_manager`: no firewall blocks new connections to the host | Linux, FreeBSD, OpenBSD | CRITICAL |
+| `firewall.accepts_by_default`: a firewall filters the host and still lets most ports be reached, as a ban list alone does, or over IPv6 alone | Linux, FreeBSD, OpenBSD | MEDIUM |
 | `firewall.ufw_inactive`: UFW is installed but not enforcing | Linux | HIGH |
 | `firewall.firewalld_not_running`: firewalld is installed but not running | Linux | HIGH |
 | `firewall.iptables_default_accept`: the iptables INPUT chain accepts by default with no ingress rules | Linux | HIGH |
@@ -220,7 +221,7 @@ NetBSD in place of macOS). Under `owatch all` the audit module reports that erro
 | `firewall.all_profiles_disabled`: Windows Firewall is disabled on every profile | Windows | CRITICAL |
 | `firewall.profile_allows_inbound`: a profile that is on still lets most ports be reached | Windows | MEDIUM |
 
-On Linux, FreeBSD, and Windows, the report lists the ports your firewall leaves open, even
+On Linux, FreeBSD, OpenBSD, and Windows, the report lists the ports your firewall leaves open, even
 when every rule passes. For example:
 
 ```
@@ -236,10 +237,17 @@ port for anyone to use it; `owatch listeners` shows what is.
 - **FreeBSD:** pf, ipfw, and ipfilter are read.
 - **Windows:** ports are listed for each profile. Those open to one program, network card,
   or address alone are listed apart.
-- **macOS, OpenBSD, and NetBSD:** the firewall isn't checked yet.
+- **OpenBSD:** pf is read. The rules OpenBSD comes with block only ports 6000 to 6010, so
+  a new install is reported as letting most ports be reached.
+- **macOS and NetBSD:** the firewall isn't checked yet.
 
-Run the audit with `sudo` on Linux and FreeBSD, since the system shows its rules only to
-root.
+Run the audit as root on Linux, FreeBSD, and OpenBSD, since the system shows its rules
+only to root.
+
+A finding's score is lowered where everything that listens does so on loopback, which only
+the host itself can reach. A firewall can send connections from other hosts there, so where
+yours does, or sends them to an address owatch can't tell, the score isn't lowered and the
+report says `listening=loopback-redirected`.
 
 Where owatch holds [vulnerability data](reference/datasets.md#vulnerability-datasets), the
 finding also lists the known flaws in the firewall itself: the fix, who can use it, and on
@@ -317,9 +325,9 @@ where the released beta was run.
   and 32-bit, on Ubuntu 26.04.1, and on Ubuntu 22.04 under WSL 2, and its
   output is compared case by case with the version before it on those three
   and on FreeBSD 15.1. Matching is checked live in the official images of the
-  distributions it covers. On OpenBSD 8.0, `owatch osinfo` and
-  `owatch listeners` were run and work, and the other commands say what they can't do
-  there. macOS and NetBSD builds are compiled and linted for every change and have not
+  distributions it covers. On OpenBSD 8.0, `owatch osinfo`, `owatch listeners`, and
+  the firewall check of `owatch audit` were run and work, and the other commands say what
+  they can't do there. macOS and NetBSD builds are compiled and linted for every change and have not
   been run on a host, so their output is unproven.
 - **What is matched.** Installed packages on AlmaLinux, Alpine, CentOS Stream,
   Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle Linux, Red Hat
@@ -339,8 +347,10 @@ where the released beta was run.
     kernel is not Ubuntu's, a custom kernel under WSL, and WSL 1, which runs no
     Linux kernel, is stated as not judged, as are a FreeBSD version that names
     no release and patch level, such as `-STABLE`, and a jail's kernel.
-  - macOS, OpenBSD, and NetBSD have no audit rules, so `owatch audit` fails there
-    and `owatch all` reports its audit module as `error`; the other commands run.
+  - macOS and NetBSD have no audit rules, so `owatch audit` fails there and
+    `owatch all` reports its audit module as `error`; the other commands run.
+  - OpenBSD's users, SSH server, and file permissions are not judged, and no dataset
+    covers OpenBSD, so nothing on it is matched with vulnerabilities.
 
 ## Getting help
 

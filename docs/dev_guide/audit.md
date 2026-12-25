@@ -134,13 +134,14 @@ with the function that gives the host's sockets, `checker.NewUserChecker`, and
 `checker.NewPermissionChecker` with `Options.FilePermsPath` and a function that
 forwards the scan's count to `Observer.CheckProgress`. The sockets are the ones
 `Options.Sockets` supplied, or are read once by `sockets.Read` when a check first
-asks (`listenerSource.get`); a read that fails gives the checks the reason.
+asks (`listenerSource.get`); a read that fails gives the checks the reason. With them goes
+`checker.LoopbackRedirect`, asked at most once, and only where nothing a check judges
+listens beyond loopback.
 
 `RunAudit` then:
 
-1. Fails when `registry.HasDefinitions` is false for the host. `darwin.yaml` and
-   `unix_openbsd.yaml` hold no definitions and NetBSD has no file, so the audit ends
-   there on macOS, OpenBSD, and NetBSD.
+1. Fails when `registry.HasDefinitions` is false for the host. `darwin.yaml` holds no
+   definitions and NetBSD has no file, so the audit ends there on macOS and NetBSD.
 2. Resolves `Options.Checks` against the checks it runs (`enabledSet`). A name it
    does not know is an error, and so is an empty set.
 3. Takes the host's identity from `Options.HostInfo`, or reads it with
@@ -227,12 +228,15 @@ checker passes an observation that may not apply without branching.
 | `firewall.go` | every | `FirewallChecker`, `hostListening` |
 | `firewall_unix.go` | Unix | `UnixFirewallChecker`, `firewallTool`, `firewallState`, `kernelFilter`, `filtering`, `ask`, `judge`, `concludeStopped`, `concludeDefault`, `enforcing`, `reportTool`, `queryTool`, `listRules` |
 | `firewall_linux.go` | linux | `readKernelFilter`, which asks `internal/netfilter`, and `firewallTools` for iptables, ufw, and firewalld, and their parsers |
-| `firewall_freebsd.go` | freebsd | `firewallTools` for pf, ipfw, and ipfilter, their parsers, how each is told loaded, and `hostDevices`, the interfaces packets arrive on |
-| `firewall_unjudged.go` | linux, darwin, openbsd, netbsd | `hostDevices` giving none |
-| `firewall_unsupported.go` | darwin, openbsd, netbsd | `firewallTools` returning none |
+| `firewall_bsd.go` | freebsd, openbsd | `pfTool` and its parsers, `hostDevices`, the interfaces packets arrive on, and `LoopbackRedirect` |
+| `firewall_freebsd.go` | freebsd | `firewallTools` for pf, ipfw, and ipfilter, the parsers of the last two, how each is told loaded, and `inUse` |
+| `firewall_openbsd.go` | openbsd | `firewallTools` for pf |
+| `firewall_unjudged.go` | linux, darwin, netbsd | `hostDevices` giving none |
+| `firewall_unsupported.go` | darwin, netbsd | `firewallTools` returning none |
+| `loopback_none.go` | darwin, netbsd, windows | `LoopbackRedirect` giving false |
 | `firewall_open.go` | every | `openings`, the ports each interface is reached at, and `reportUnread`, the rules that were not read |
-| `firewall_rules.go` | linux, freebsd, windows | `after` |
-| `firewall_listing.go` | linux, freebsd | `filterLines` |
+| `firewall_rules.go` | linux, freebsd, openbsd, windows | `after` |
+| `firewall_listing.go` | linux, freebsd, openbsd | `filterLines` |
 | `firewall_windows.go` | windows | `WindowsFirewallChecker`, the netsh parser, `readFirewallRules`, and `judgeInbound` |
 
 On Unix a `firewallTool` is one manager: the backend it programs, the command that
@@ -273,10 +277,10 @@ rule of its own. Where the kernel gives its rules, its word is taken over theirs
 manager can run with rules that protect nothing, and rules written with `nft` belong to
 none of them. `readKernelFilter` asks `internal/netfilter`, below, for the chains that
 can block a new connection to the host and for the fate of each kind of packet. FreeBSD lists
-pf, ipfw, and ipfilter with no rule of their own, so each is narrated. Its kernel is not
-asked: `internal/bsdfilter`, below, judges the rules each prints.
+pf, ipfw, and ipfilter, and OpenBSD pf, with no rule of their own, so each is narrated. Their
+kernels are not asked: `internal/bsdfilter`, below, judges the rules each prints.
 
-`concludeDefault` concludes `firewall.accepts_by_default` on Linux and FreeBSD: whether a
+`concludeDefault` concludes `firewall.accepts_by_default` on Linux and the two BSDs: whether a
 host that is filtered lets new connections in at more than half the ports there are. It
 judges the interfaces a default route leaves by, or every one on a host with no such
 route.
@@ -297,6 +301,15 @@ not judged says so as its `scope`.
 
 A part of a rule that no reader knows is named in the narration, with where to ask for it
 (`reportUnread`). What it decides is `unclear`, never blocked.
+
+A score is lowered where all that listens does so on loopback, and a firewall can send
+other hosts there. `LoopbackRedirect` asks the reader's `ToLoopback` whether a rule can
+send a new connection to loopback, or to an address that is not known. Where one can,
+`listeningEvidence` records `finding.ListeningRedirected`, and where the rules could not be
+read `ListeningUndetermined`; no environmental rule names either. On Linux an address a
+rule gives a packet leads to loopback only over IPv4 and where `route_localnet` is set,
+which any account can read, and one handed to a proxy (`tproxy`) always does. Windows'
+port proxy is a service that listens on the network, so it needs no such question.
 
 #### What a filter does with a packet
 
@@ -323,7 +336,7 @@ same.
 
 | File | Owns |
 |---|---|
-| `rules.go` | `Read`, `Rules.Filters`, and `Rules.Arrivals`, which are all a caller uses |
+| `rules.go` | `Read`, `Rules.Filters`, `Rules.Arrivals`, and `Rules.ToLoopback`, which are all a caller of the rules uses |
 | `packet.go` | What the kernel's rules can ask of an interface, and the headers of a sample |
 | `follow.go` | `walk`, which follows a packet through chains, hooks, jumps, and policies |
 | `nftables.go`, `expressions.go` | The chains and sets of nf_tables, and `machine`, which runs a rule's expressions over the kernel's registers |
@@ -345,13 +358,26 @@ and never make a wrong one.
 What filters outside netfilter, as an XDP or tc program does, is not read. Neither are the
 rules a packet for a container meets on the way through the host.
 
-`internal/bsdfilter` is FreeBSD's reader, of the rules as `pfctl`, `ipfw`, and `ipfstat`
-print them. In pf and ipfilter the last rule that applies decides (`lastMatch`), and in
+`internal/bsdfilter` is the reader of FreeBSD and OpenBSD, of the rules as `pfctl`, `ipfw`,
+and `ipfstat` print them. In pf and ipfilter the last rule that applies decides (`lastMatch`), and in
 ipfw the first (`firstMatch`). A word it does not know leaves a rule that may or may not
 apply. What the filters do on a packet's way out, and with an answer, is not judged.
-`host_freebsd.go` adds what the host holds beside the rules: the addresses of a table,
-which pf and ipfw are asked for, the interfaces pf passes over, the groups they are in, and
-the release, since pf ends its search in more places from FreeBSD 15 on.
+`host_bsd.go` adds what the host holds beside pf's rules: the addresses of a table, which pf
+is asked for, the interfaces it passes over, and the groups and routing domain they are in.
+`host_freebsd.go` adds the release, since pf ends its search in more places from FreeBSD 15
+on, the rules that translate, and what ipfw and ipfilter hold.
+
+A rule of pf can send a packet to another address or port (`sending`), and the rules after
+it then see that one. On FreeBSD such rules come first and the first that applies decides
+(`PFHost.Translations`); from FreeBSD 15 on, and on OpenBSD, a rule that filters can do it
+too. A `match` rule does so at once, and one that passes only once it is the one that
+decided. OpenBSD's pf differs in more:
+
+- A quick anchor ends the search only where the rule that decides so far is the anchor's
+  own, and not one of an anchor within it (`endsAt`). `pf.conf(5)` says otherwise.
+- It changes an address only for a connection it remembers, so not under `no state`.
+- `pfctl` prints the rules of an anchor called as `name/*` in place of those of the anchors
+  under it, where it has any, and pf follows only the latter. What they do is then unclear.
 
 `internal/winfilter` is Windows' reader, of the rules as the registry holds them. It runs
 on every system.
@@ -365,9 +391,10 @@ rule sets made at random (`OWATCH_KERNEL_RULESETS`, `OWATCH_KERNEL_SEED`). CI ru
 every change with `OWATCH_KERNEL_REQUIRED` set, so a host that cannot run it fails. A form
 of rule found to be judged wrongly is added to `testdata/rulesets` or to `randomRuleset`.
 
-On FreeBSD it makes two jails, each with a network of its own, and is run by hand in a
-guest, since it loads the modules of the filters. With `OWATCH_KERNEL_RECORD` set to a file
-it writes there each rule set as FreeBSD printed it and which packets arrived.
+On FreeBSD it makes two jails, each with a network of its own, and on OpenBSD two routing
+domains. It is run by hand in a guest, since it loads the modules of FreeBSD's filters and
+replaces the rules of OpenBSD's. With `OWATCH_KERNEL_RECORD` set to a file it writes there
+each rule set as the system printed it and which packets arrived.
 `TestRecorded` holds the reader to those recordings, a file a release in
 `testdata/recorded`, on every system. A new form of rule, or a new release, is recorded
 again; a change to the reader is not.

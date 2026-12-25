@@ -61,7 +61,8 @@ The baseline (`cvss`) is CVSS-B, a base score for the condition in general, and 
 label says it is not measured on the host. The score on this host (`host_score`) is
 CVSS-BE: where the evidence a checker recorded meets one of the registry's rules,
 the rule sets a Modified Base metric, for example Modified Attack Vector Local for an
-SSH server that listens only on loopback, and the finding shows each metric set with
+SSH server that listens only on loopback, where the host's firewall sends no other host
+there, and the finding shows each metric set with
 the fact behind it, how many of the subjects carried that fact, and the passage of
 FIRST's Implementation Guide the rule rests on. Every metric a rule left at the
 baseline is shown with the reason. Where the evidence modified nothing, or the
