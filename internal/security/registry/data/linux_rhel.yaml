@@ -160,41 +160,6 @@ users.sudo_nopasswd:
     - source: NIST
       id: "AC-6"
 
-# No checker emits this definition yet. It is kept for the Linux check that
-# will detect the condition.
-users.passwd_no_shadow:
-  title: "Password hashes stored in /etc/passwd instead of /etc/shadow"
-  severity: "HIGH"
-  cvss_score: 8.7
-  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
-  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
-  records: {}
-  cwe: "CWE-522"
-  attack_techniques:
-    - id: "T1003.008"
-      basis:
-        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
-  description: >
-    One or more user accounts have password hashes stored directly in
-    /etc/passwd rather than /etc/shadow. The passwd file is world-readable
-    by design, meaning password hashes are exposed to all local users and
-    any process that can read the filesystem.
-  impact: >
-    World-readable password hashes can be extracted by any local user and
-    subjected to offline cracking without any privilege escalation required.
-    Weak or reused passwords will be cracked quickly with modern tooling.
-  resolution: >
-    Run pwconv to migrate password hashes to /etc/shadow and replace
-    passwd field entries with x. Verify with: pwck -r. Ensure /etc/shadow
-    has permissions 000 with root ownership on RHEL-family systems.
-  references:
-    - source: CIS
-      benchmark: "CIS Red Hat Enterprise Linux 9 Benchmark"
-      version: "v1.0.0"
-      id: "6.2.2"
-    - source: NIST
-      id: "IA-5"
-
 # -------------------------
 # Permissions checker findings
 # -------------------------

@@ -559,13 +559,13 @@ firewall.accepts_by_default:
 # -------------------------
 
 users.empty_password_hash:
-  title: "User account has no password set in /etc/shadow"
+  title: "User account has no password set"
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell]
+    account: [uid, shell, source]
   cwe: "CWE-258"
   attack_techniques:
     - id: "T1078.003"
@@ -573,18 +573,21 @@ users.empty_password_hash:
         - "NIST IA-5 maps to its parent technique T1078 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "NIST IA-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
-    One or more user accounts have an empty password hash field in
-    /etc/shadow. An empty hash means the account has no password and
-    can be accessed without any credential on systems where password
-    authentication is permitted.
+    One or more user accounts have an empty password field, in /etc/shadow
+    or, where the evidence says so, in /etc/passwd. passwd(5): "The
+    encrypted password field may be empty, in which case no password is
+    required to authenticate as the specified login name." Whether a
+    service admits the account depends on its PAM policy, which admits it
+    where pam_unix is given nullok.
   impact: >
     Any local or remote attacker can authenticate as this user without
     providing a password. If the account has sudo access or elevated
     privileges, this represents an immediate critical compromise path
     requiring no exploitation.
   resolution: >
-    Set a strong password immediately: passwd <username>. If the account
-    is a service account that should not allow interactive login, lock it:
+    Set a strong password immediately: passwd <username>. Where the empty
+    field is in /etc/passwd, run pwconv first, which moves it to /etc/shadow.
+    If the account is a service account that should not allow interactive login, lock it:
     passwd -l <username> and set the shell to /usr/sbin/nologin in
     /etc/passwd.
   references:
@@ -1475,6 +1478,39 @@ users.sudo_nopasswd:
     - source: NIST
       id: "AC-6"
 
+users.passwd_no_shadow:
+  title: "Password hash is kept in /etc/passwd, which every account can read"
+  severity: "MEDIUM"
+  cvss_score: 6.8
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
+  records:
+    account: [uid, shell]
+  cwe: "CWE-522"
+  attack_techniques:
+    - id: "T1003.008"
+      basis:
+        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    An account's password hash is in the password field of /etc/passwd,
+    where shadow passwords leave an x. passwd(5): "If the password field is
+    a lower-case “x”, then the encrypted password is actually stored in the
+    shadow(5) file instead". The hash is in use: pam_unix looks in
+    /etc/shadow only where the field is an x, and on Ubuntu 22.04 the
+    password it was made of was accepted. A hash that passwd -l locked keeps
+    its characters after an exclamation mark, and is reported too.
+  impact: >
+    Every local account, and every service an attacker takes over, can read
+    the hash and guess the password offline, where no limit on failed logins
+    applies.
+  resolution: >
+    Run pwconv, which moves the passwords to /etc/shadow and leaves an x in
+    their place, and check both files with pwck -r. Set a new password for
+    each account named, since its hash may have been read: passwd <username>.
+  references:
+    - source: NIST
+      id: "IA-5"
+
 users.login_shell_present:
   title: "User account has an interactive login shell"
   severity: "MEDIUM"
@@ -1520,7 +1556,7 @@ users.no_password_login_shell:
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell]
+    account: [uid, shell, source]
   cwe: "CWE-1390"
   attack_techniques:
     - id: "T1078.003"
@@ -1528,8 +1564,9 @@ users.no_password_login_shell:
         - "NIST IA-5 maps to its parent technique T1078 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "NIST IA-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
-    A user account has no password set in /etc/shadow and is assigned
-    an interactive login shell. An account with no password hash and a
+    A user account has no password set, in /etc/shadow or, where the
+    evidence says so, in /etc/passwd, and is assigned an interactive login
+    shell. An account with no password hash and a
     valid shell can be accessed without any credential on systems where
     password authentication is not explicitly required for all accounts.
   impact: >
@@ -1543,7 +1580,7 @@ users.no_password_login_shell:
     shell with a nologin variant: usermod -s /usr/sbin/nologin <username>.
     If the account is no longer needed, lock or remove it: passwd -l
     <username> or userdel <username>. Audit all accounts with empty
-    password fields: awk -F: '$2 == "" ' /etc/shadow.
+    password fields: awk -F: '$2 == ""' /etc/shadow /etc/passwd.
   references:
     - source: CIS
       benchmark: "CIS Distribution Independent Linux Benchmark"

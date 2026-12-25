@@ -26,7 +26,7 @@ users.empty_password_hash:
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell]
+    account: [uid, shell, source]
   cwe: "CWE-258"
   attack_techniques:
     - id: "T1078.003"
@@ -66,7 +66,7 @@ users.no_password_login_shell:
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell]
+    account: [uid, shell, source]
   cwe: "CWE-1390"
   attack_techniques:
     - id: "T1078.003"

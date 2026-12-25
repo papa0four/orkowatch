@@ -90,10 +90,12 @@ func unreadReason(path string, err error) string {
 }
 
 // readCredentials returns the password field of each account in the
-// credential store at path. The error says why the store was not read, and
-// is fs.ErrPermission for one this run lacks the privilege to open.
+// credential store at path, or in the passwd file, whose lines begin alike. Of
+// two lines for one name the first is the one the system looks up. The error
+// says why the store was not read, and is fs.ErrPermission for one this run
+// lacks the privilege to open.
 func readCredentials(path string) (map[string]string, error) {
-	store, err := os.Open(path) // #nosec G304 -- path is the platform's credential store, a constant
+	store, err := os.Open(path) // #nosec G304 -- path is the platform's credential store or its passwd file, each a constant
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +105,10 @@ func readCredentials(path string) (map[string]string, error) {
 	scanner := bufio.NewScanner(store)
 	for scanner.Scan() {
 		line := strings.Split(scanner.Text(), ":")
-		if len(line) >= credentialMinFields {
+		if len(line) < credentialMinFields {
+			continue
+		}
+		if _, seen := fields[line[credentialFieldName]]; !seen {
 			fields[line[credentialFieldName]] = line[credentialFieldPassword]
 		}
 	}
