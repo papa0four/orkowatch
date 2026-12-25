@@ -137,7 +137,11 @@ permissions.selinux_disabled:
     RHEL-family system. SELinux provides mandatory access controls that
     confine processes and users beyond standard POSIX permissions.
     Permissive mode logs policy violations but does not enforce them.
-    Disabled mode provides no MAC enforcement whatsoever.
+    Disabled mode provides no MAC enforcement whatsoever. The evidence states
+    the mode the kernel is in, what /etc/selinux/config sets for the next
+    start, and a kernel argument that overrules the file. On AlmaLinux 9.9 a
+    program confined as a web server was refused /etc/shadow while SELinux
+    enforced, and read it in permissive mode and with SELinux disabled.
   impact: >
     Without SELinux enforcement, process confinement is absent. A
     compromised service running as a confined SELinux type would normally
@@ -146,10 +150,14 @@ permissions.selinux_disabled:
     of its Unix user, significantly expanding the blast radius of any
     exploitation.
   resolution: >
-    Set SELinux to enforcing mode in /etc/selinux/config:
-    SELINUX=enforcing. Apply immediately without reboot: setenforce 1.
-    Resolve any AVC denials before switching to enforcing to avoid
-    service disruption: ausearch -m avc | audit2allow.
+    Set SELINUX=enforcing in /etc/selinux/config, so that the mode holds at
+    the next start. Where the evidence says permissive, enforce at once as
+    well: setenforce 1. Where it says disabled, setenforce cannot turn
+    SELinux on: remove selinux=0 from the kernel command line where the
+    evidence shows it (grubby --update-kernel ALL --remove-args selinux),
+    have the files labeled again as the host starts (fixfiles -F onboot),
+    and restart. Look at what was denied first, so that no service stops:
+    ausearch -m avc.
   references:
     - source: CIS
       benchmark: "CIS Red Hat Enterprise Linux 9 Benchmark"

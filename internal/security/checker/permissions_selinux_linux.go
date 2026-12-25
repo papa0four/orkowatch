@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
@@ -21,12 +22,18 @@ import (
 const ruleSELinux registry.FindingKey = "permissions.selinux_disabled"
 
 // Where the kernel states whether SELinux enforces, where it states the label
-// of the process that asks, and the file that sets the mode at start.
+// of the process that asks, the file that sets the mode at start, and the
+// arguments the kernel was started with, two of which overrule that file.
 const (
 	selinuxEnforce = "/sys/fs/selinux/enforce"
 	selinuxLabel   = "/proc/self/attr/current"
 	selinuxConfig  = "/etc/selinux/config"
+	kernelCmdline  = "/proc/cmdline"
 )
+
+// selinuxArguments are the kernel's arguments that turn SELinux off, or leave
+// it permissive, whatever its file says.
+var selinuxArguments = []string{"selinux=0", "enforcing=0"}
 
 const (
 	selinuxEnforcing  = "enforcing"
@@ -34,11 +41,13 @@ const (
 	selinuxOff        = "disabled"
 )
 
-// selinuxStatus is what the host shows of SELinux: each file, and why it could
-// not be read. container is whether the host is one, whose kernel is another's
-// to set.
+// selinuxStatus is what the host shows of SELinux: each file, and why the
+// kernel's own word could not be read. boot holds the kernel's arguments that
+// overrule the file. container is whether the host is one, whose kernel is
+// another's to set.
 type selinuxStatus struct {
 	enforce, label, config string
+	boot                   []string
 	enforceErr             error
 	container              bool
 }
@@ -54,6 +63,13 @@ func readSELinux() selinuxStatus {
 	config, err := os.ReadFile(selinuxConfig)
 	if err == nil {
 		s.config = configuredMode(string(config))
+	}
+	if cmdline, err := os.ReadFile(kernelCmdline); err == nil {
+		for _, argument := range strings.Fields(string(cmdline)) {
+			if slices.Contains(selinuxArguments, argument) {
+				s.boot = append(s.boot, argument)
+			}
+		}
 	}
 	s.container = osfingerprint.ContainerOf(func(path string) bool {
 		_, err := os.Stat(path)
@@ -76,7 +92,9 @@ func configuredMode(config string) string {
 
 // conclude concludes the rule by the mode the kernel is in. The filesystem it
 // states that in is not there where SELinux is off, nor in most containers,
-// where a label on this process shows that it is on.
+// where a label on this process shows that it is on. A label of SELinux has
+// colons between its parts: a host with SELinux turned off by its file was seen
+// to give the one word kernel, and one turned off by the kernel's argument none.
 func (s selinuxStatus) conclude(r *report) {
 	mode := ""
 	switch {
@@ -101,11 +119,14 @@ func (s selinuxStatus) conclude(r *report) {
 	}
 
 	if mode != selinuxEnforcing {
-		configured := ""
+		var set []string
 		if s.config != "" {
-			configured = "SELINUX=" + s.config + " in " + selinuxConfig
+			set = append(set, "SELINUX="+s.config+" in "+selinuxConfig)
 		}
-		r.observed(ruleSELinux, evidence(finding.KindSetting, "SELinux", fact(finding.FactState, mode), fact(finding.FactValue, configured)))
+		for _, argument := range s.boot {
+			set = append(set, argument+" on the kernel command line")
+		}
+		r.observed(ruleSELinux, evidence(finding.KindSetting, "SELinux", fact(finding.FactState, mode), fact(finding.FactValue, strings.Join(set, "; "))))
 		return
 	}
 	if s.config != "" && s.config != selinuxEnforcing {

@@ -25,15 +25,18 @@ func TestSELinuxConclude(t *testing.T) {
 		want   finding.Result
 		says   string
 	}{
-		"enforcing":                      {selinuxStatus{enforce: "1", config: "enforcing"}, finding.ResultPass, ""},
-		"enforcing until the next start": {selinuxStatus{enforce: "1", config: "permissive"}, finding.ResultPass, "sets it to permissive when the host starts next"},
-		"permissive":                     {selinuxStatus{enforce: "0", config: "enforcing"}, finding.ResultFail, "permissive SELINUX=enforcing in /etc/selinux/config"},
-		"disabled":                       {selinuxStatus{enforceErr: absent, config: "disabled"}, finding.ResultFail, "disabled SELINUX=disabled in /etc/selinux/config"},
-		"disabled, with another's label": {selinuxStatus{enforceErr: absent, label: "docker-default (enforce)"}, finding.ResultFail, "disabled "},
-		"on, and the mode is not shown":  {selinuxStatus{enforceErr: absent, label: "system_u:system_r:container_t:s0:c1,c2"}, finding.ResultUnknown, "does not show whether it enforces"},
-		"a container":                    {selinuxStatus{enforceErr: absent, container: true}, finding.ResultNotApplicable, "container"},
-		"not to be read":                 {selinuxStatus{enforceErr: errors.New("input/output error")}, finding.ResultError, "input/output error"},
-		"a mode there is not":            {selinuxStatus{enforce: "2"}, finding.ResultUnknown, `"2"`},
+		"enforcing":                       {selinuxStatus{enforce: "1", config: "enforcing"}, finding.ResultPass, ""},
+		"enforcing until the next start":  {selinuxStatus{enforce: "1", config: "permissive"}, finding.ResultPass, "sets it to permissive when the host starts next"},
+		"permissive":                      {selinuxStatus{enforce: "0", config: "enforcing"}, finding.ResultFail, "permissive SELINUX=enforcing in /etc/selinux/config"},
+		"disabled":                        {selinuxStatus{enforceErr: absent, config: "disabled"}, finding.ResultFail, "disabled SELINUX=disabled in /etc/selinux/config"},
+		"disabled, with another's label":  {selinuxStatus{enforceErr: absent, label: "docker-default (enforce)"}, finding.ResultFail, "disabled "},
+		"disabled by its file, as seen":   {selinuxStatus{enforceErr: absent, label: "kernel", config: "disabled"}, finding.ResultFail, "disabled SELINUX=disabled in /etc/selinux/config"},
+		"disabled by the kernel, as seen": {selinuxStatus{enforceErr: absent, config: "enforcing", boot: []string{"selinux=0"}}, finding.ResultFail, "disabled SELINUX=enforcing in /etc/selinux/config; selinux=0 on the kernel command line"},
+		"permissive by the kernel":        {selinuxStatus{enforce: "0", config: "enforcing", boot: []string{"enforcing=0"}}, finding.ResultFail, "permissive SELINUX=enforcing in /etc/selinux/config; enforcing=0 on the kernel command line"},
+		"on, and the mode is not shown":   {selinuxStatus{enforceErr: absent, label: "system_u:system_r:container_t:s0:c1,c2"}, finding.ResultUnknown, "does not show whether it enforces"},
+		"a container":                     {selinuxStatus{enforceErr: absent, container: true}, finding.ResultNotApplicable, "container"},
+		"not to be read":                  {selinuxStatus{enforceErr: errors.New("input/output error")}, finding.ResultError, "input/output error"},
+		"a mode there is not":             {selinuxStatus{enforce: "2"}, finding.ResultUnknown, `"2"`},
 	} {
 		r := newReport(checkIdentity{osCtx: rhelContext})
 		tc.status.conclude(r)
