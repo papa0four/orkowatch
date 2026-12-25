@@ -26,6 +26,10 @@ const (
 	// TieComponentName is a vulnerability in the host's system whose records
 	// name a component the condition rests on as its vendor names it.
 	TieComponentName ConditionTieKind = "component name"
+
+	// TieAdvisory is a vulnerability in the host's system whose advisory is
+	// named for a component the condition rests on.
+	TieAdvisory ConditionTieKind = "advisory"
 )
 
 type (
@@ -34,7 +38,7 @@ type (
 
 	// ConditionTie is why a vulnerability bears on a condition: On is what the
 	// condition rests on, the package or the component as the condition
-	// names it, and By the source files or the vendor's names the
+	// names it, and By the source files, the vendor's names, or the advisories the
 	// vulnerability's records give that identify it. A package is its own
 	// identification, so its tie has none.
 	ConditionTie struct {
@@ -109,8 +113,9 @@ func (v View) Associated(pkg PackageMatches, found Vulnerability, ties []Conditi
 	return a
 }
 
-// String is t as every view states it: the package, or the source files or
-// vendor's names that identify the vulnerability as in the component.
+// String is t as every view states it: the package, or the source files,
+// vendor's names, or advisories that identify the vulnerability as in the
+// component.
 func (t ConditionTie) String() string {
 	if len(t.By) == 0 {
 		return string(t.Kind) + " " + t.On

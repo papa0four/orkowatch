@@ -85,22 +85,25 @@ never one, though a kernel's unit names the packages it is built into, because t
 does not say which of them a vulnerability of the system is in. A condition names a
 package once for each file of it the check judged, and `packageTied` ties it once.
 
-`TieSourcePath` and `TieComponentName` tie a vulnerability of a unit of the host's
-system to a component, and only one whose records gave a `Detail`. `componentTies` reads
-the component through `registry.ComponentOf`. A file the records name that `HasFile`
+`TieAdvisory`, `TieSourcePath`, and `TieComponentName` tie a vulnerability of a unit of
+the host's system to a component, the last two only one whose records gave a `Detail`.
+`componentTies` reads the component through `registry.ComponentOf`. An advisory the
+records refer to that `HasAdvisory` finds named for the component ties it by advisory:
+FreeBSD names each after the part of the system it is of, as `SA-26:14.pf`. A file the records name that `HasFile`
 holds, one of the component's source paths or under one and under none it excludes, ties
 it by source path; the CVE List's `programFiles` give the files. A component name the
 records give that `HasName` finds among the component's vendor names ties it by
 component name; the names come from the tag in Microsoft's Security Update Guide and
 from the CVE List's `modules`. Each tie keeps in `By` the files or names that identify
-it. A component that states neither source paths nor vendor names, as FreeBSD's packet
-filters do, identifies no vulnerability, and a name the registry does not bundle
-identifies nothing.
+it. FreeBSD's filters state no vendor names, though CVE records name them as modules: a
+record can name the wrong one, and each entry VuXML has of the kernel names an advisory. A
+component that states none of the three identifies no vulnerability, and a name the
+registry does not bundle identifies nothing.
 
 A program rest ties nothing: a program no package is known to install is in no unit.
 
 The registry refuses at load a path one component lists twice, among its source paths
-and those it excludes together, or a vendor name it lists twice; a vendor name two
+and those it excludes together, or a vendor or advisory name it lists twice; a vendor or advisory name two
 components give; and a source path of one component that is another's code, the same
 path or one under a directory of the other's it does not exclude, so no one source path
 or vendor name identifies more than one component. A vulnerability whose records name

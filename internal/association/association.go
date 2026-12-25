@@ -133,7 +133,7 @@ func tiesOf(rests []finding.RestsOn, m vulnmatch.View, pkg vulnmatch.PackageMatc
 		switch {
 		case on.Kind == finding.RestPackage && m.Installs(pkg, on.Manager, on.Name):
 			ties = packageTied(ties, on.Name)
-		case on.Kind == finding.RestComponent && pkg.System && found.Detail != nil:
+		case on.Kind == finding.RestComponent && pkg.System:
 			ties = append(ties, componentTies(on.Name, found)...)
 		}
 	}
@@ -165,12 +165,26 @@ func packageTied(ties []vulnmatch.ConditionTie, name string) []vulnmatch.Conditi
 }
 
 // componentTies is each way found's records identify it as being in the
-// registry's component name: by the source files they name that are its
-// code, and by the components they name as its vendor names it. A name the
-// registry does not bundle identifies nothing.
+// registry's component name: by an advisory named for it, by the source files
+// they name that are its code, and by the components they name as its vendor
+// names it. A name the registry does not bundle identifies nothing.
 func componentTies(name string, found vulnmatch.Vulnerability) []vulnmatch.ConditionTie {
 	c, _ := registry.ComponentOf(name)
 	var ties []vulnmatch.ConditionTie
+	var advisories []string
+	for _, a := range found.Advisories {
+		for _, ref := range a.References {
+			if c.HasAdvisory(ref.ID) && !slices.Contains(advisories, ref.ID) {
+				advisories = append(advisories, ref.ID)
+			}
+		}
+	}
+	if len(advisories) > 0 {
+		ties = append(ties, vulnmatch.ConditionTie{Kind: vulnmatch.TieAdvisory, On: name, By: advisories})
+	}
+	if found.Detail == nil {
+		return ties
+	}
 	if files := keep(found.Detail.Files, c.HasFile); len(files) > 0 {
 		ties = append(ties, vulnmatch.ConditionTie{Kind: vulnmatch.TieSourcePath, On: name, By: files})
 	}

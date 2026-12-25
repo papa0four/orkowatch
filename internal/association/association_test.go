@@ -207,6 +207,38 @@ func TestComponentNameTie(t *testing.T) {
 	}
 }
 
+// A vulnerability of FreeBSD's system is tied to the packet filter its advisory
+// is named for, whatever its CVE record says: CVE-2026-49421, a fault of
+// unlinkat, is recorded as one of libalias. One named for another filter, for
+// something else, or by no advisory is not, nor is one of an installed package.
+func TestAdvisoryTie(t *testing.T) {
+	advised := func(id, advisory string, components ...string) vulnmatch.Vulnerability {
+		v := vulnmatch.Vulnerability{ID: id, Advisories: []vulnmatch.Advisory{{ID: "an entry", References: []vulnrecord.Reference{{ID: advisory}}}}}
+		if len(components) > 0 {
+			v.Detail = &vulnrecord.Detail{Components: components}
+		}
+		return v
+	}
+	listed := []vulnmatch.Vulnerability{
+		advised("CVE-2026-7164", "SA-26:14.pf", "pf"), advised("CVE-2025-14769", "SA-25:11.ipfw"), advised("CVE-2026-49420", "SA-26:41.libalias", "libalias"),
+		advised("CVE-2026-49421", "SA-26:42.unlinkat", "libalias"), advised("CVE-2017-1081", "SA-17:04.ipfilter"), advised("CVE-1", "pf"), {ID: "CVE-2", Detail: &vulnrecord.Detail{Components: []string{"pf"}}},
+	}
+	for name, want := range map[string][]string{
+		"pf":       {"CVE-2026-7164 15.1 advisory:pf"},
+		"ipfw":     {"CVE-2025-14769 15.1 advisory:ipfw", "CVE-2026-49420 15.1 advisory:ipfw"},
+		"ipfilter": {"CVE-2017-1081 15.1 advisory:ipfilter"},
+	} {
+		m := vulnmatch.View{Packages: []vulnmatch.PackageMatches{
+			{Package: "FreeBSD-kernel", Installed: "15.1", System: true, Vulnerabilities: slices.Clone(listed)},
+			{Package: "a-port", Installed: "1", Vulnerabilities: slices.Clone(listed)},
+		}}
+		a, _ := Associate(audited(resting("firewall.no_active_manager", finding.ResultPass, finding.RestsOn{Kind: finding.RestComponent, Name: name})), m)
+		if got := listedBy(a); !slices.Equal(got, want) {
+			t.Errorf("a condition resting on %s lists %q, want %q", name, got, want)
+		}
+	}
+}
+
 // A view states the data it was associated with, or why no match was made,
 // and then lists nothing. The views given are not changed, and a view
 // associated before lists only what the later match holds.

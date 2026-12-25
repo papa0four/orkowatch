@@ -20,13 +20,15 @@ type (
 	// Component is a part of the system no package of its own provides, which
 	// a rule's control can rest on, with what identifies a vulnerability as
 	// being in it: the source paths that are its code, less those under them
-	// that are another's, and the names its vendor gives it. The association
-	// of conditions with matched vulnerabilities reads them.
+	// that are another's, the names its vendor gives it, and the names its
+	// vendor's advisories end in. The association of conditions with matched
+	// vulnerabilities reads them.
 	Component struct {
 		Title          string   `yaml:"title"`
 		SourcePaths    []string `yaml:"source_paths"`
 		NotSourcePaths []string `yaml:"not_source_paths"`
 		VendorNames    []string `yaml:"vendor_names"`
+		Advisories     []string `yaml:"advisories"`
 	}
 
 	// componentFile is the bundled components, with the date what identifies
@@ -55,7 +57,7 @@ var (
 )
 
 // mustLoadComponents decodes the bundled components strictly and panics on
-// one a rule could not rest on, on a vendor name two of them give, or on a
+// one a rule could not rest on, on a vendor or advisory name two of them give, or on a
 // source path of one that is code of another, the same path or one under a
 // directory of the other's it does not exclude: a vulnerability identified by
 // it would be in both.
@@ -75,7 +77,7 @@ func mustLoadComponents(data []byte) map[string]Component {
 		if err := file.Components[name].check(); err != nil {
 			panic(fmt.Sprintf("registry: components.yaml: %s: %v", name, err))
 		}
-		for _, id := range file.Components[name].VendorNames {
+		for _, id := range slices.Concat(file.Components[name].VendorNames, file.Components[name].Advisories) {
 			if other, taken := claimed[id]; taken {
 				panic(fmt.Sprintf("registry: components.yaml: %q identifies both %s and %s", id, other, name))
 			}
@@ -107,7 +109,8 @@ func sharedPath(a, b Component) (string, bool) {
 
 // check reports why c cannot be used: it has no title, a source path that is
 // not a clean path within a source tree, a path excluded that is under none
-// of its own, an empty vendor name, or a path or vendor name listed twice.
+// of its own, an empty vendor or advisory name, or a path or a name listed
+// twice.
 func (c Component) check() error {
 	if strings.TrimSpace(c.Title) == "" {
 		return fmt.Errorf("no title")
@@ -126,12 +129,13 @@ func (c Component) check() error {
 			return fmt.Errorf("excluded source path %q is under none of its source paths", p)
 		}
 	}
-	for i, name := range c.VendorNames {
+	names := slices.Concat(c.VendorNames, c.Advisories)
+	for i, name := range names {
 		if strings.TrimSpace(name) == "" {
-			return fmt.Errorf("an empty vendor name")
+			return fmt.Errorf("an empty vendor or advisory name")
 		}
-		if slices.Contains(c.VendorNames[:i], name) {
-			return fmt.Errorf("vendor name %q is listed twice", name)
+		if slices.Contains(names[:i], name) {
+			return fmt.Errorf("vendor or advisory name %q is listed twice", name)
 		}
 	}
 	return nil
@@ -158,6 +162,13 @@ func (c Component) HasFile(file string) bool {
 // HasName reports whether name is one c's vendor gives it.
 func (c Component) HasName(name string) bool {
 	return slices.Contains(c.VendorNames, name)
+}
+
+// HasAdvisory reports whether an advisory is of c, by the name its own ends in,
+// as SA-26:14.pf ends in that of pf.
+func (c Component) HasAdvisory(id string) bool {
+	_, name, named := strings.Cut(id, ".")
+	return named && slices.Contains(c.Advisories, name)
 }
 
 // validateRests confirms d says what its control rests on or why it rests on

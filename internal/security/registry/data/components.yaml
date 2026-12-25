@@ -1,15 +1,21 @@
 # The parts of a system no package of its own provides, which a rule's control
 # can rest on, named by the checker's domain. A component states what
 # identifies a vulnerability as being in it: the source paths that are its
-# code, as a CVE record's programFiles name them, and the names its vendor
-# gives it. A path that ends with a slash is a directory and everything under
-# it. A component that states neither, as FreeBSD's packet filters do,
-# identifies no vulnerability, and a condition resting on it lists none.
+# code, as a CVE record's programFiles name them, the names its vendor gives
+# it, and the names its vendor's advisories end in. A path that ends with a
+# slash is a directory and everything under it. A component that states none of
+# them identifies no vulnerability, and a condition resting on it lists none.
 #
 # netfilter's paths are those the Linux kernel CNA's records name, read on the
 # verified date: 346 records name a file of them. net/netfilter/ipvs/ is the
 # kernel's load balancer, which no firewall manager programs; 38 records name
 # files of it alone.
+#
+# FreeBSD names an advisory by the part of the system it is of, SA-26:14.pf.
+# Each of the 208 entries VuXML had of its kernel on 2026-12-25 names one
+# advisory, 15 of them of a packet filter. libalias translates addresses for
+# ipfw. A CVE record names the part too, as its module, and is not read for it:
+# that of CVE-2026-49421, a fault of unlinkat, says libalias.
 #
 # The Windows names are the tag of the vulnerabilities in Microsoft's Security
 # Update Guide for a Windows 11 client, read on the verified date.
@@ -31,10 +37,13 @@ components:
       - "net/netfilter/ipvs/"
   pf:
     title: "FreeBSD's pf packet filter"
+    advisories: ["pf"]
   ipfw:
     title: "FreeBSD's ipfw packet filter"
+    advisories: ["ipfw", "libalias"]
   ipfilter:
     title: "FreeBSD's IPFilter packet filter"
+    advisories: ["ipfilter"]
   windows-firewall:
     title: "The Windows firewall, its service and its filtering platform"
     vendor_names:
