@@ -308,7 +308,7 @@ to have it added, and take out any address in it first.
 |---|---|---|
 | `permissions.critical_path_not_root_owned`: a critical system path is not owned by root | Linux, FreeBSD | HIGH |
 | `permissions.path_exceeds_expected_mode`: a file or directory's mode exceeds the one expected | Linux, FreeBSD | MEDIUM |
-| `permissions.world_writable_file`: a world-writable file is on the scanned filesystem | Linux, FreeBSD | HIGH |
+| `permissions.world_writable_file`: every account can write to a file, or to a directory without the sticky bit | Linux, FreeBSD | HIGH |
 | `permissions.suid_sgid_binary`: a SUID or SGID binary was found | Linux, FreeBSD | HIGH |
 | `permissions.unowned_file`: a file has no valid owner or group | Linux, FreeBSD | MEDIUM |
 | `permissions.everyone_full_control`: the Everyone group has full control of a system path | Windows | CRITICAL |

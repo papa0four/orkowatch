@@ -158,6 +158,21 @@ func TestReportScanSaysWhyRootsGroupWasNotRead(t *testing.T) {
 	}
 }
 
+// Every account can change a file, or what a directory holds, by its mode for
+// others, but for a directory with the sticky bit. A link's mode, a socket's,
+// and a device's do not say so.
+func TestChangeableByAll(t *testing.T) {
+	for mode, want := range map[os.FileMode]bool{
+		0o644: false, 0o666: true, 0o602: true, 0o664: false, os.ModeSticky | 0o666: true,
+		os.ModeDir | 0o755: false, os.ModeDir | 0o775: false, os.ModeDir | 0o777: true, os.ModeDir | os.ModeSticky | 0o777: false,
+		os.ModeSymlink | 0o777: false, os.ModeSocket | 0o777: false, os.ModeDevice | os.ModeCharDevice | 0o666: false, os.ModeNamedPipe | 0o666: false,
+	} {
+		if got := changeableByAll(mode); got != want {
+			t.Errorf("%s: %t, want %t", mode, got, want)
+		}
+	}
+}
+
 // The setuid rule rests on each file the scan found set, and the rules that
 // judge a file's mode and owner rest on nothing.
 func TestReportScanRestsOnTheSetIDFiles(t *testing.T) {

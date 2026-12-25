@@ -640,7 +640,7 @@ permissions.path_exceeds_expected_mode:
       id: "AC-3"
 
 permissions.world_writable_file:
-  title: "World-writable file found on the scanned filesystem"
+  title: "File or directory that every account can write to"
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -662,18 +662,21 @@ permissions.world_writable_file:
       basis:
         - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
-    A regular file grants write to other, the bit chmod(2) defines as
-    "S_IWOTH 0000002 /* W for other */", so every local account can change
-    it whoever owns it. The sticky bit does not protect it: sticky(7) says
-    the bit "is ignored for regular files". FreeBSD 15.1 installs no
-    world-writable regular file on its root filesystem.
+    A regular file, or a directory without the sticky bit, grants write to
+    other, the bit chmod(2) defines as "S_IWOTH 0000002 /* W for other */",
+    so every local account can change the file whoever owns it, or remove
+    and replace what the directory holds. The sticky bit keeps what is in a
+    directory such as /tmp to its owners, and does not protect a file:
+    sticky(7) says the bit "is ignored for regular files". FreeBSD 15.1
+    installs neither kind on its root filesystem.
   impact: >
-    Any local account or process can overwrite the file. If a privileged
-    process runs or reads it, that is a path to the privilege of that
+    Any local account or process can overwrite the file, or put another in
+    the place of one the directory holds. If a privileged process runs or reads it, that is a path to the privilege of that
     process; if it is a configuration file, the service it configures can be
     changed.
   resolution: >
-    Remove write for other: chmod o-w <path>. Find out why it was set and
+    Remove write for other: chmod o-w <path>, or for a directory every
+    account is meant to write to, set the sticky bit: chmod +t <path>. Find out why it was set and
     whether the file was changed, and check what runs or reads it.
   references:
     - source: NIST

@@ -1682,7 +1682,7 @@ permissions.path_exceeds_expected_mode:
       id: "AC-3"
 
 permissions.world_writable_file:
-  title: "World-writable file found on the scanned filesystem"
+  title: "File or directory that every account can write to"
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -1704,19 +1704,24 @@ permissions.world_writable_file:
       basis:
         - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
-    A file with world-writable permissions (mode includes 0002) was found
-    during the filesystem scan. World-writable files can be modified by
-    any local user regardless of ownership, enabling content injection,
-    configuration tampering, or script replacement.
+    A regular file, or a directory without the sticky bit, grants write to
+    every account (mode includes 0002). Any local user can change such a
+    file whoever owns it, and can remove, rename, or replace what is in such
+    a directory whoever owns that. inode(7): "The sticky bit (S_ISVTX) on a
+    directory means that a file in that directory can be renamed or deleted
+    only by the owner of the file, by the owner of the directory, and by a
+    privileged process." A directory that has it, as /tmp does, is not
+    reported.
   impact: >
-    Any local user or process can overwrite the file contents. On executable
-    files or scripts run by privileged processes, this enables direct
-    privilege escalation. On configuration files, this enables service
-    manipulation or credential injection.
+    Any local user or process can change the file, or put another in the
+    place of one the directory holds. Where a privileged process runs what is
+    there, this is direct privilege escalation. Where it is configuration,
+    this enables service manipulation or credential injection.
   resolution: >
-    Remove world-writable permission immediately: chmod o-w <path>.
-    Investigate why the permission was set and whether the file was
-    modified. Audit cron jobs, service scripts, and init files that
+    Remove world-writable permission immediately: chmod o-w <path>. For a
+    directory every account is meant to write to, set the sticky bit
+    instead: chmod +t <path>. Investigate why the permission was set and
+    whether anything was changed. Audit cron jobs, service scripts, and init files that
     reference the affected path.
   references:
     - source: CIS

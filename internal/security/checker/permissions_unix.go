@@ -604,8 +604,8 @@ func (w *fsWalk) readDir(ctx context.Context, dir treewalk.Dir[walkState]) ([]tr
 }
 
 // classify records the entry in found under each category it belongs to.
-// Setuid and world-writable apply to regular files only; ownership applies to
-// every entry.
+// Setuid applies to regular files only, world-writable to those and to
+// directories, and ownership to every entry.
 func (w *fsWalk) classify(ctx context.Context, found *fsScan, path string, info fs.FileInfo, uid, gid uint32, reach reachability) {
 	found.scanned++
 	mode := info.Mode()
@@ -624,18 +624,30 @@ func (w *fsWalk) classify(ctx context.Context, found *fsScan, path string, info 
 		reach:      reach,
 	}
 
-	if mode.IsRegular() {
-		if mode&(os.ModeSetuid|os.ModeSetgid) != 0 {
-			found.suid = append(found.suid, entry)
-		}
-		if mode.Perm()&bitWorldWritable != 0 {
-			found.worldWrite = append(found.worldWrite, entry)
-		}
+	if mode.IsRegular() && mode&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		found.suid = append(found.suid, entry)
+	}
+	if changeableByAll(mode) {
+		found.worldWrite = append(found.worldWrite, entry)
 	}
 
 	if !userKnown || !groupKnown {
 		found.unowned = append(found.unowned, entry)
 	}
+}
+
+// changeableByAll reports whether every account can change a regular file, or
+// remove and replace what a directory holds. The sticky bit keeps what is in a
+// directory to its owners, as in /tmp. The mode of a socket, a device, or a
+// link says nothing of the kind.
+func changeableByAll(mode os.FileMode) bool {
+	switch {
+	case mode.Perm()&bitWorldWritable == 0:
+		return false
+	case mode.IsDir():
+		return mode&os.ModeSticky == 0
+	}
+	return mode.IsRegular()
 }
 
 // conferred returns what dir confers on its contents, given what its own

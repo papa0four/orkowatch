@@ -453,8 +453,9 @@ On Unix the check has two parts. `checkCriticalPaths` judges the paths
 expected one is `ruleExcessMode`, and an owner other than root is `ruleNotRootOwned`.
 With no listed path in scope both rules are `notapplicable`. `scanFilesystem` then
 walks the root with `treewalk.Run` on `scanWorkers` workers and `classify` sorts each
-entry: a regular file with a set-ID bit (`ruleSetID`), a world-writable regular file
-(`ruleWorldWritable`), and an entry whose owner or group no account database knows
+entry: a regular file with a set-ID bit (`ruleSetID`), a regular file, or a directory
+without the sticky bit, that every account can write to (`changeableByAll`,
+`ruleWorldWritable`), and an entry whose owner or group no account database knows
 (`ruleUnowned`).
 
 What the scan enters is planned first (`planFor`, `planScan`). Each local filesystem
