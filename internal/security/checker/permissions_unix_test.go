@@ -139,16 +139,16 @@ func TestCriticalPathGroup(t *testing.T) {
 }
 
 // A group holds the accounts it lists and those whose primary group it is, each
-// once, and a line too short to state a group is passed over.
+// once, whether or not it lists any, and a line too short to state a group is passed over.
 func TestParseHostGroups(t *testing.T) {
-	accounts := []account.Account{{Name: "root", UID: 0, GID: 0}, {Name: "alice", UID: 1000, GID: 100}, {Name: "svc", UID: 99, GID: 42}}
+	accounts := []account.Account{{Name: "root", UID: 0, GID: 0}, {Name: "alice", UID: 1000, GID: 100}, {Name: "svc", UID: 99, GID: 42}, {Name: "bob", UID: 1001, GID: 7}}
 	g := parseHostGroups("root:x:0:\nshadow:x:42:alice,carol\nusers:x:100:alice\nbad:x\nwheel:*:0:root\nempty:x:7\n", accounts)
 	regular := func(uid uint32) bool { return uid >= 1000 }
 	for gid, want := range map[uint32]heldGroup{
 		0:   {gid: 0, name: "root", known: true},
 		42:  {gid: 42, name: "shadow", regular: []string{"alice", "carol"}, known: true},
 		100: {gid: 100, name: "users", regular: []string{"alice"}, known: true},
-		7:   {gid: 7, name: "empty", known: true},
+		7:   {gid: 7, name: "empty", regular: []string{"bob"}, known: true},
 		9:   {gid: 9},
 	} {
 		if got := g.held(gid, regular); !reflect.DeepEqual(got, want) {
