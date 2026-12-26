@@ -148,6 +148,15 @@ func (p *WindowsPermissionChecker) plan() (volumeScan, error) {
 	return planVolumes(mounts, labels, scanRoot, root), nil
 }
 
+// ScanRootAccessible reports why a scan root an operator named cannot be
+// scanned.
+func ScanRootAccessible(_ context.Context, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("path is not accessible: %w", err)
+	}
+	return nil
+}
+
 // effectiveRoot returns the operator's scan root when one was supplied and
 // otherwise the root of the volume Windows is installed on, which the scan of
 // every volume walks first. A supplied root is resolved

@@ -48,6 +48,7 @@ func newRootCmd() *cobra.Command {
 		newVersionCmd(),
 		security.NewCmd(),
 	)
+	root.AddCommand(platformCommands()...)
 	root.Flags().BoolP("version", "V", false, "version for owatch")
 	cliargs.PointToHelp(root)
 

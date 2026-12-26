@@ -32,9 +32,9 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/audit"
+	"github.com/papa0four/orkowatch/internal/security/checker"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/selection"
-	"github.com/papa0four/orkowatch/internal/treewalk"
 	"github.com/papa0four/orkowatch/internal/tui"
 	"github.com/papa0four/orkowatch/internal/vulnmatch"
 )
@@ -433,22 +433,13 @@ func (c *auditCmd) runE(cmd *cobra.Command, _ []string) error {
 }
 
 // validateScanRoot rejects a scan root that cannot be read, before any check
-// starts. No scan root is the whole system, which the checker resolves. A
-// path on a filesystem that has stopped answering is refused like one that is
-// not there, since asking about it would otherwise wait without end.
+// starts. No scan root is the whole system, which the checker resolves.
 func (c *auditCmd) validateScanRoot() error {
 	if c.scanRoot == "" {
 		return nil
 	}
-	err, answered := treewalk.Within(context.Background(), treewalk.ReadBound, func(func()) error {
-		_, err := os.Stat(c.scanRoot)
-		return err
-	})
-	switch {
-	case !answered:
-		return fmt.Errorf("--fperms: path did not answer within %s: %s", treewalk.ReadBound, c.scanRoot)
-	case err != nil:
-		return fmt.Errorf("--fperms: path is not accessible: %w", err)
+	if err := checker.ScanRootAccessible(context.Background(), c.scanRoot); err != nil {
+		return fmt.Errorf("--fperms: %w", err)
 	}
 	return nil
 }

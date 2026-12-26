@@ -35,6 +35,7 @@ type (
 		paths    []criticalPath
 		scanRoot string
 		progress ScanProgress
+		apart    apartReader
 	}
 
 	// criticalPath is a path whose mode must not exceed expected and which
@@ -90,7 +91,9 @@ type (
 
 	// fsScan is the outcome of one filesystem traversal. unasked counts the
 	// entries whose owner or group the name service could not be asked of,
-	// and lookupErr says why for the first.
+	// and lookupErr says why for the first. held is the process that read the
+	// served filesystems, where a read that will not return kept it from
+	// ending.
 	fsScan struct {
 		suid       []scanEntry
 		worldWrite []scanEntry
@@ -102,6 +105,7 @@ type (
 		unasked    int
 		unreadable int
 		scanned    int
+		held       int
 	}
 
 	// scanEntry is one entry the traversal recorded, kept as the facts that
@@ -364,6 +368,7 @@ func NewPermissionChecker(osCtx registry.OSContext, scanRoot string, progress Sc
 		paths:    criticalPaths(osCtx),
 		scanRoot: scanRoot,
 		progress: progress,
+		apart:    readApart,
 	}
 }
 
@@ -392,14 +397,23 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 // was supplied, the filesystem root otherwise. Symlinks are evaluated because
 // the traversal and the critical-path scope both compare against this value,
 // and the walk does not follow a symlinked root, so an unresolved one would
-// scan a single entry instead of the tree it names. Resolving reads the
-// filesystems the path crosses, so it is held to treewalk.ReadBound like the scan.
+// scan a single entry instead of the tree it names. A root on a served
+// filesystem is returned as it was named: this process reads nothing there,
+// and the one that walks it resolves it.
 func (p *UnixPermissionChecker) effectiveRoot(ctx context.Context) (string, error) {
 	root := p.scanRoot
 	if root == "" {
 		root = "/"
 	}
+	if named, served := servedRoot(ctx, root); served {
+		return named, nil
+	}
+	return resolveRoot(ctx, root)
+}
 
+// resolveRoot returns root with every link in it resolved. Resolving reads
+// the filesystems the path crosses, so it is held to the bound like the scan.
+func resolveRoot(ctx context.Context, root string) (string, error) {
 	type resolved struct {
 		path string
 		err  error
@@ -415,6 +429,39 @@ func (p *UnixPermissionChecker) effectiveRoot(ctx context.Context) (string, erro
 		return "", fmt.Errorf("resolve scan root %s: %w", root, got.err)
 	}
 	return got.path, nil
+}
+
+// servedRoot reports whether path, read as it is written and not as its
+// links lead, lies on a served filesystem, and returns it absolute. The mount
+// table is all that is read to say so.
+func servedRoot(ctx context.Context, path string) (string, bool) {
+	named, err := filepath.Abs(path)
+	if err != nil {
+		return path, false
+	}
+	plan, err := planFor(ctx, named)
+	return named, err == nil && plan.rootApart
+}
+
+// ScanRootAccessible reports why a scan root an operator named cannot be
+// scanned: it is not there, or its filesystem does not answer. A root on a
+// served filesystem is not asked about here, since the asking could hold this
+// process for good: the process that walks it finds out, and the scan says.
+func ScanRootAccessible(ctx context.Context, path string) error {
+	if _, served := servedRoot(ctx, path); served {
+		return nil
+	}
+	err, answered := treewalk.Within(ctx, treewalk.ReadBound, func(func()) error {
+		_, err := os.Stat(path)
+		return err
+	})
+	switch {
+	case !answered:
+		return fmt.Errorf("path did not answer within %s: %s", treewalk.ReadBound, path)
+	case err != nil:
+		return fmt.Errorf("path is not accessible: %w", err)
+	}
+	return nil
 }
 
 // checkCriticalPaths evaluates every critical path lying at or beneath root.
@@ -555,7 +602,9 @@ func (s shippedStates) holds(perm os.FileMode, group string) bool {
 // covers the root's filesystem and every local filesystem mounted beneath
 // it, each entered once from its own mount point: pseudo-filesystems and
 // network mounts are out of scope and can be pathologically slow to
-// traverse, and what was left out is kept for the report to name.
+// traverse, and what was left out is kept for the report to name. The
+// filesystems a program serves are walked by another process, which this one
+// can leave behind.
 //
 // Directories are read by scanWorkers workers at once. Each directory carries
 // the reachability its parent conferred, each visit returns what it found,
@@ -563,19 +612,36 @@ func (s shippedStates) holds(perm os.FileMode, group string) bool {
 // report is the same from run to run whatever order the workers finished in.
 func (p *UnixPermissionChecker) scanFilesystem(ctx context.Context, root string) (fsScan, error) {
 	w := newFSWalk()
+	var tableErr error
+	w.plan, tableErr = planFor(ctx, root)
 
-	var scan fsScan
-	w.plan, scan.tableErr = planFor(ctx, root)
-	scan.left = w.plan.left
+	scan, err := p.scanPlanned(ctx, root, w)
+	scan.tableErr = tableErr
+	return scan, err
+}
 
+// scanPlanned makes the scan a walk's plan describes: the points this
+// process walks, then those another does.
+func (p *UnixPermissionChecker) scanPlanned(ctx context.Context, root string, w *fsWalk) (fsScan, error) {
+	scan := fsScan{left: slices.Clone(w.plan.left)}
 	counter := scanCounter{report: p.progress}
-	err := w.walk(ctx, root, append([]string{root}, w.plan.starts...), func(found fsScan) {
+	collect := func(found fsScan) {
 		scan.merge(found)
 		counter.add(found.scanned)
-	})
+	}
+	var err error
+	if here := w.plan.herePoints(root); len(here) > 0 {
+		err = w.walk(ctx, root, here, collect)
+	}
+	scan.reachErr = w.denied.failure()
+	if err == nil && len(w.plan.apartPoints(root)) > 0 {
+		var end apartEnd
+		end, err = p.apart(ctx, root, collect)
+		scan.reachErr = cmp.Or(scan.reachErr, end.reachErr)
+		scan.held = end.held
+	}
 	counter.finish()
 	scan.sort()
-	scan.reachErr = w.denied.failure()
 	return scan, err
 }
 
@@ -1074,6 +1140,11 @@ func reportScan(r *report, scan fsScan, scanErr error) {
 	}
 	if unasked != "" {
 		r.note(finding.SymbolWarning, "%s", unasked)
+	}
+	if scan.held != 0 {
+		r.note(finding.SymbolWarning,
+			"The owatch process that read a filesystem which stopped answering is held by it and could not be ended (process %d); it ends when that filesystem is unmounted",
+			scan.held)
 	}
 	if scan.reachErr != nil {
 		r.note(finding.SymbolWarning,

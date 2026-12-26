@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -42,7 +41,7 @@ type (
 	// names what was left alone, a link or a filesystem the scan keeps off.
 	sshDirs struct {
 		groups hostGroups
-		away   []leftMount
+		plan   scanPlan
 		found  []finding.Evidence
 		passed []string
 		judged int
@@ -74,7 +73,7 @@ func checkSSHDirs(ctx context.Context, root string, r *report) {
 	if err != nil {
 		r.note(finding.SymbolWarning, "Which homes are on a network filesystem was not determined: %v", err)
 	}
-	s := sshDirs{groups: readHostGroups(accounts), away: plan.left}
+	s := sshDirs{groups: readHostGroups(accounts), plan: plan}
 
 	seen := make(map[string]bool)
 	for _, a := range accounts {
@@ -109,7 +108,7 @@ func (s *sshDirs) conclude(root string, r *report) {
 // and the private keys it holds.
 func (s *sshDirs) judge(a account.Account) {
 	dir := filepath.Join(filepath.Clean(a.Home), ".ssh")
-	if slices.ContainsFunc(s.away, func(l leftMount) bool { return l.reason != leftSame && fspath.Within(dir, l.point) }) {
+	if s.plan.keepsOff(dir) {
 		s.passed = append(s.passed, dir)
 		return
 	}

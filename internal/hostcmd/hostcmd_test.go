@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -329,5 +330,58 @@ func TestFind(t *testing.T) {
 		if path, err := Find(refused); err == nil || errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%q found at %q, %v, want it refused", refused, path, err)
 		}
+	}
+}
+
+// A program that is started is read as it prints, with no environment, and
+// has ended once it is left.
+func TestStartReadsAProgramAsItPrints(t *testing.T) {
+	t.Setenv("OWATCH_TEST_VARIABLE", "set by the caller")
+	running, err := Start(helper(t), helperArg, "env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	printed, err := io.ReadAll(running.Out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(printed), "OWATCH_TEST_VARIABLE") || strings.Contains(string(printed), "PATH=") {
+		t.Errorf("the program was given the caller's environment: %q", printed)
+	}
+	if !running.Leave() || running.PID() == 0 || running.Complaint() != "" {
+		t.Errorf("left with pid %d and complaint %q, want it ended and silent", running.PID(), running.Complaint())
+	}
+}
+
+// A program still running when it is left is ended, and what it complained
+// of is there once it has.
+func TestLeaveEndsAProgram(t *testing.T) {
+	began := time.Now()
+	running, err := Start(helper(t), helperArg, "hang", held(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !running.Leave() || time.Since(began) > hangTime/2 {
+		t.Errorf("a hanging program was not ended, after %s", time.Since(began))
+	}
+
+	running, err = Start(helper(t), helperArg, "fail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(running.Out); err != nil {
+		t.Fatal(err)
+	}
+	if got := running.Complaint(); got != "" {
+		t.Errorf("a program not yet left gave its complaint: %q", got)
+	}
+	if !running.Leave() || running.Complaint() != "the reason it failed" {
+		t.Errorf("complaint %q, want the reason it failed", running.Complaint())
+	}
+}
+
+func TestStartRefusesARelativePath(t *testing.T) {
+	if running, err := Start("sh", "-c", "true"); err == nil || running != nil || !strings.Contains(err.Error(), "not an absolute path") {
+		t.Errorf("Start of a bare name = %v, %v", running, err)
 	}
 }

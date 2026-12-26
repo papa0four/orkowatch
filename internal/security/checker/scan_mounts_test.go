@@ -120,7 +120,7 @@ func TestPlanScan(t *testing.T) {
 				"/run/shm: same filesystem as another path, walked at /dev/shm",
 				"/run/user: hidden beneath another mount",
 				"/run/user: same filesystem as another path, walked at /mnt/wslg",
-				"/snap/core22/2139: FUSE filesystem",
+				"/snap/core22/2139: FUSE filesystem that could not be judged local",
 				"/srv/odd: no judgment for the filesystem type",
 				"/tmp/.X11-unix: same filesystem as another path, walked at /mnt/wslg",
 			},
@@ -204,6 +204,63 @@ func TestPlanScan(t *testing.T) {
 
 // The mount walked of several is the same whatever order the table lists
 // them in.
+// A served filesystem is walked like a local one, once, but by another
+// process: it is planned apart, and the root is too where it lies on one.
+func TestPlanScanOfServedFilesystems(t *testing.T) {
+	served := func(point, shows string, fsid uint64) mount {
+		return mount{point: point, fstype: "fuse.snapfuse", shows: shows, fsid: fsid, kind: mountLocal, served: true}
+	}
+	host := []mount{
+		local("/", "/", fsRoot),
+		local("/data", "/", fsDisk),
+		served("/snap/a", "/", fsDev),
+		served("/snap/again", "/", fsDev),
+		local("/snap/a/inner", "/", fsShm),
+		{point: "/home/u/doc", fstype: "fuse.portal", shows: "/", fsid: fsRun, kind: mountPrivate, served: true},
+		{point: "/mnt/far", fstype: "fuse.sshfs", shows: "/", fsid: fsSession, kind: mountNetwork, served: true},
+	}
+
+	plan := planScan("/", host)
+	if !slices.Equal(plan.starts, []string{"/data", "/snap/a/inner"}) || !slices.Equal(plan.apart, []string{"/snap/a"}) || plan.rootApart {
+		t.Errorf("walks %v here and %v apart (root %t), want /data and /snap/a/inner here and /snap/a apart", plan.starts, plan.apart, plan.rootApart)
+	}
+	wantLeft := []string{
+		"/home/u/doc: only the account that mounted it can reach it",
+		"/mnt/far: network filesystem",
+		"/snap/again: same filesystem as another path, walked at /snap/a",
+	}
+	if got := left(plan); !slices.Equal(got, wantLeft) {
+		t.Errorf("left out %q, want %q", got, wantLeft)
+	}
+	if got := plan.herePoints("/"); !slices.Equal(got, []string{"/", "/data", "/snap/a/inner"}) {
+		t.Errorf("this process walks %v, want the root and the two local mounts", got)
+	}
+	if got := plan.apartPoints("/"); !slices.Equal(got, []string{"/snap/a"}) {
+		t.Errorf("another process walks %v, want /snap/a", got)
+	}
+	for path, want := range map[string]bool{
+		"/snap/a/bin": true, "/home/u/doc/x": true, "/mnt/far": true,
+		"/snap/again": false, "/data/x": false, "/home/u": false,
+	} {
+		if got := plan.keepsOff(path); got != want {
+			t.Errorf("keepsOff(%s) = %t, want %t", path, got, want)
+		}
+	}
+
+	// A root an operator named on a served filesystem, of whatever kind, is
+	// walked by the other process, and a local mount beneath it by this one.
+	for _, root := range []string{"/snap/a", "/mnt/far"} {
+		plan = planScan(root, host)
+		if !plan.rootApart || !slices.Equal(plan.apartPoints(root), []string{root}) {
+			t.Errorf("root %s: apart %t walking %v, want it walked apart", root, plan.rootApart, plan.apartPoints(root))
+		}
+	}
+	plan = planScan("/snap/a", host)
+	if got := plan.herePoints("/snap/a"); !slices.Equal(got, []string{"/snap/a/inner"}) {
+		t.Errorf("beneath a served root this process walks %v, want the local mount alone", got)
+	}
+}
+
 func TestPlanScanIsStable(t *testing.T) {
 	mounts := []mount{
 		local("/", "/", fsRoot), local("/b", "/", fsDisk), local("/a", "/", fsDisk), local("/c", "/sub", fsDisk),
