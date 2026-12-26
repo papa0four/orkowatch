@@ -6,8 +6,8 @@ package checker
 
 import (
 	"context"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/papa0four/orkowatch/internal/account"
@@ -23,12 +23,6 @@ const (
 
 	// uidRangeFile configures the range pw(8) assigns to regular accounts.
 	uidRangeFile = pwConfFile
-
-	// pamPolicyDir holds the policy of each service, and suPolicyFile is that
-	// of su. su(1): "This group requirement may be changed by modifying the
-	// pam_group section of /etc/pam.d/su."
-	pamPolicyDir = "/etc/pam.d"
-	suPolicyFile = pamPolicyDir + "/" + suService
 )
 
 // privilegeRules are the rules on administrative access the FreeBSD reader
@@ -70,12 +64,13 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 		return host, err
 	}
 
-	policy := func(service string) ([]byte, error) {
-		return os.ReadFile(filepath.Join(pamPolicyDir, service)) // #nosec G304 -- service is a name suAuthChain has refused path separators in
+	owner := func(info fs.FileInfo) (uint32, uint32, bool) {
+		uid, gid, _, ok := fileIdentity(info)
+		return uid, gid, ok
 	}
 	lookup := func(ctx context.Context, group string) ([]byte, error) {
 		return lookupGroup(ctx, account.GetentProgram, group)
 	}
-	host.applySUGate(ctx, suPolicyFile, readSUGate(policy), lookup)
+	host.applySUGate(ctx, readSUGate(newOpenPAM(os.DirFS("/"), freeBSDPAM, owner)), lookup)
 	return host, nil
 }

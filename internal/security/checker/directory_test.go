@@ -90,7 +90,7 @@ func TestRecordDirectoryClients(t *testing.T) {
 	}
 	clients := directoryClients(linux.Families)
 	nss, _ := readNSSWiring(fsys, linux.Families)
-	stack := readPAMStack(fsys, pamLayoutFor(linux.Families), clientModules(clients))
+	stack := readPAMStack(newLinuxPAM(fsys, pamLayoutFor(linux.Families)), clientModules(clients))
 
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
 	recordDirectoryClients(r, fsys, clients, nss, stack)
@@ -139,7 +139,7 @@ func TestRecordDirectoryClients(t *testing.T) {
 func TestRecordDirectoryClientsUndetermined(t *testing.T) {
 	unknown := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 	r := &report{osCtx: unknown, index: make(map[registry.FindingKey]int)}
-	recordDirectoryClients(r, statFailure{fstest.MapFS{}}, directoryClients(unknown.Families), nssWiring{}, readPAMStack(fstest.MapFS{}, pamLayoutFor(nil), nil))
+	recordDirectoryClients(r, statFailure{fstest.MapFS{}}, directoryClients(unknown.Families), nssWiring{}, readPAMStack(newLinuxPAM(fstest.MapFS{}, pamLayoutFor(nil)), nil))
 	for _, c := range r.finish(context.Background()).Conditions {
 		switch {
 		case c.Key == "users.ldap_configured" && (c.Result != finding.ResultNotChecked || !strings.Contains(c.Reason, "not established")):

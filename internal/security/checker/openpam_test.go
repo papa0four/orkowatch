@@ -1,0 +1,110 @@
+// internal/security/checker/openpam_test.go
+
+package checker
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A policy is split into words as openpam_readword splits it, each form as su
+// read it on FreeBSD 15.1, and a line is numbered where its first word is.
+func TestOpenPAMLines(t *testing.T) {
+	type line = openPAMLine
+	cases := []struct {
+		name, data string
+		want       []line
+		wantErr    bool
+	}{
+		{name: "words and blanks", data: "auth\t required  pam_unix.so\r\n", want: []line{{1, []string{"auth", "required", "pam_unix.so"}}}},
+		{name: "blank lines and comments", data: "\n# note\n  # indented\nauth required a.so # trailing\n",
+			want: []line{{4, []string{"auth", "required", "a.so"}}}},
+		{name: "a hash inside a word", data: "auth required a.so#x b#\n", want: []line{{1, []string{"auth", "required", "a.so#x", "b#"}}}},
+		{name: "brackets are ordinary", data: "auth [a b] c.so [d=\\]e]\n", want: []line{{1, []string{"auth", "[a", "b]", "c.so", "[d=]e]"}}}},
+		{name: "double quotes", data: `a "b c" d"e f"g ""` + "\n", want: []line{{1, []string{"a", "b c", "de fg", ""}}}},
+		{name: "single quotes keep a backslash", data: `a 'b\c "d"'` + "\n", want: []line{{1, []string{"a", `b\c "d"`}}}},
+		{name: "a backslash ending single quotes", data: `x 'a\' b` + "\n", want: []line{{1, []string{"x", `a\`, "b"}}}},
+		{name: "a backslash in double quotes", data: `a "b\"c\\d\ee'f"` + "\n", want: []line{{1, []string{"a", `b"c\d\ee'f`}}}},
+		{name: "an escaped blank", data: "a b\\ c \\#d\n", want: []line{{1, []string{"a", "b c", "#d"}}}},
+		{name: "a joined line", data: "a \\\n b\\\nc\n\nd\n", want: []line{{1, []string{"a", "bc"}}, {5, []string{"d"}}}},
+		{name: "a first word after a joined line", data: "\\\n  a b\n", want: []line{{2, []string{"a", "b"}}}},
+		{name: "a comment does not join", data: "# note \\\na\n", want: []line{{2, []string{"a"}}}},
+		{name: "a quotation over two lines", data: "a \"b\nc\" d\ne\n", want: []line{{1, []string{"a", "b\nc", "d"}}, {3, []string{"e"}}}},
+		{name: "no newline at the end", data: "a b", want: []line{{1, []string{"a", "b"}}}},
+		{name: "a file ending in a backslash between words", data: "a b\n\\", want: []line{{1, []string{"a", "b"}}}},
+		{name: "a quotation never closed", data: "a b\nc \"d\n", want: []line{{1, []string{"a", "b"}}}, wantErr: true},
+		{name: "a word ending in a backslash at the end", data: "a b\\", wantErr: true},
+	}
+	for _, tc := range cases {
+		got, err := openPAMLines([]byte(tc.data))
+		if !reflect.DeepEqual(got, tc.want) || (err != nil) != tc.wantErr {
+			t.Errorf("%s: %+v, %v; want %+v, error %t", tc.name, got, err, tc.want, tc.wantErr)
+		}
+	}
+}
+
+// A service's chain is its own policy, then the other service's for each
+// facility it has no rule of, and every service with a policy is named.
+func TestOpenPAMChain(t *testing.T) {
+	lib := freeBSDHost(map[string]string{
+		"usr/local/etc/pam.d/sudo": "auth include system\naccount include system\n",
+		"etc/pam.conf":             "ftpd auth required pam_unix.so\n",
+	})
+	if got, want := lib.services(), []string{"ftpd", "other", "su", "sudo", "system"}; !slices.Equal(got, want) {
+		t.Errorf("services %q, want %q", got, want)
+	}
+
+	rules := func(service, facility string) []string {
+		entries, why := lib.chain(service, facility)
+		if why != "" {
+			t.Fatalf("%s %s: %s", service, facility, why)
+		}
+		var out []string
+		for _, e := range entries {
+			out = append(out, e.facility+" "+e.target+" "+e.at())
+		}
+		return out
+	}
+	want := []string{
+		"auth pam_unix.so /etc/pam.d/system:7",
+		"account pam_login_access.so /etc/pam.d/system:10",
+		"account pam_unix.so /etc/pam.d/system:11",
+		"password pam_permit.so /etc/pam.d/other:6",
+		"session pam_permit.so /etc/pam.d/other:5",
+	}
+	if got := rules("sudo", ""); !slices.Equal(got, want) {
+		t.Errorf("the chain of sudo:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got, want := rules("ftpd", pamAuth), []string{"auth pam_unix.so /etc/pam.conf:1"}; !slices.Equal(got, want) {
+		t.Errorf("the auth chain of ftpd %q, want %q", got, want)
+	}
+
+	if _, why := lib.chain("../su", pamAuth); why != `"../su" is not the name of a service` {
+		t.Errorf("a service named by a path: %q", why)
+	}
+}
+
+// The rules naming a module are recorded from OpenPAM's chains as from
+// Linux-PAM's, with a service OpenPAM refuses stated.
+func TestReadPAMStackOfOpenPAM(t *testing.T) {
+	lib := freeBSDHost(map[string]string{"etc/pam.d/broken": "Auth required pam_unix.so\n"})
+	stack := readPAMStack(lib, []string{"pam_unix.so"})
+	got := map[string]string{}
+	for _, w := range stack.wiring("pam_unix.so") {
+		got[w.subject+" "+w.line] = w.services
+	}
+	want := map[string]string{
+		"auth pam_unix.so /etc/pam.d/system:7":     "su, system",
+		"account pam_unix.so /etc/pam.d/system:11": "su, system",
+		"auth pam_unix.so /etc/pam.d/other:1":      "other",
+		"account pam_unix.so /etc/pam.d/other:4":   "other",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("wiring %v\nwant %v", got, want)
+	}
+	if want := []string{`OpenPAM refuses the policy of broken, so it admits no one: /etc/pam.d/broken:1 has the facility "Auth"`}; !slices.Equal(stack.problems, want) {
+		t.Errorf("problems %q, want %q", stack.problems, want)
+	}
+}
