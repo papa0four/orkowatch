@@ -58,6 +58,7 @@ type (
 		systemShell     registry.FindingKey
 		nologinPassword registry.FindingKey
 		suMember        registry.FindingKey
+		hashExposed     registry.FindingKey
 		shellExempt     []string
 	}
 
@@ -82,7 +83,9 @@ type (
 	// isAdmin, the entries that ask for no password, and the setting under
 	// which sudo asks for a password that is not the account's. suGroup is
 	// the group by which su admits the account to root, where the reader read
-	// what su requires.
+	// what su requires. passwordIn is the file the password was taken from,
+	// where that is not the credential store, and hashExposed whether a hash of
+	// it stands there for every account to read.
 	userAccount struct {
 		username   string
 		uid        uint32
@@ -97,6 +100,9 @@ type (
 		unprompted []string
 		borrowed   string
 		suGroup    string
+
+		passwordIn  string
+		hashExposed bool
 	}
 
 	// passwordState is what the credential store says about an account.
@@ -170,6 +176,7 @@ var (
 		ruleLoginShell,
 		platformRules.systemShell,
 		platformRules.nologinPassword,
+		platformRules.hashExposed,
 	}
 
 	credentialRules = []registry.FindingKey{
@@ -295,6 +302,10 @@ func judgeAccount(user userAccount, r *report) {
 		r.observed(ruleUIDZero, account)
 	}
 
+	if user.hashExposed {
+		r.observed(platformRules.hashExposed, account)
+	}
+
 	if user.state == accountDisabled {
 		return
 	}
@@ -307,9 +318,10 @@ func judgeAccount(user userAccount, r *report) {
 	// or su for the account. An interactive shell turns that into a
 	// session and is reported on top.
 	if user.password == passwordEmpty {
-		r.observed(ruleEmptyPassword, account)
+		empty := accountEvidence(user, fact(finding.FactSource, user.passwordIn))
+		r.observed(ruleEmptyPassword, empty)
 		if isInteractiveShell(user.shell) {
-			r.observed(ruleNoPasswordShell, account)
+			r.observed(ruleNoPasswordShell, empty)
 		}
 	}
 

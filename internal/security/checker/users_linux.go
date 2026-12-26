@@ -34,8 +34,12 @@ var privilegeRules = sudoRules
 // rests on.
 var privilegePrograms = map[string][]registry.FindingKey{"sudo": sudoRules}
 
+// ruleHashExposed is the rule on a password hash kept where every account can
+// read it.
+const ruleHashExposed registry.FindingKey = "users.passwd_no_shadow"
+
 // platformRules are the rules of platformRuleSet Linux defines.
-var platformRules = platformRuleSet{rootUnlocked: ruleRootUnlocked}
+var platformRules = platformRuleSet{rootUnlocked: ruleRootUnlocked, hashExposed: ruleHashExposed}
 
 // unusablePrefixes begin a shadow password field that passwd -l locked or
 // that was never assigned.
@@ -71,5 +75,34 @@ func regularUIDRange(conf []byte) uidRange {
 // readHostAccounts reads /etc/passwd and, when readable, /etc/shadow, and
 // resolves who is administrative from what the host lets this run see.
 func readHostAccounts(ctx context.Context) (hostAccounts, error) {
-	return readStoredAccounts(ctx)
+	host, err := readStoredAccounts(ctx)
+	if err != nil {
+		return hostAccounts{}, err
+	}
+	fields, err := readCredentials(account.PasswdFile)
+	if err != nil {
+		return hostAccounts{}, err
+	}
+	for i := range host.accounts {
+		if field, ok := fields[host.accounts[i].username]; ok {
+			host.accounts[i].takePasswdField(field)
+		}
+	}
+	return host, nil
+}
+
+// takePasswdField takes the account's password from its line of /etc/passwd,
+// which any account can read. pam_unix looks for it in the credential store
+// only where the field says it is there: by an x, or by two hash signs and the
+// account's name.
+func (u *userAccount) takePasswdField(field string) {
+	if field == "x" || field == "##"+u.username {
+		return
+	}
+	u.password = credentialState(field)
+	u.passwordIn = account.PasswdFile
+
+	// passwd -l puts an exclamation mark ahead of a hash and leaves it there.
+	hash := strings.TrimLeft(field, "!")
+	u.hashExposed = hash != "" && !strings.HasPrefix(hash, "*")
 }

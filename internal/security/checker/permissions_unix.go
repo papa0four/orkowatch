@@ -36,15 +36,34 @@ type (
 
 	// criticalPath is a path whose mode must not exceed expected and which
 	// every supported distribution ships owned by root. expected is the most
-	// permissive acceptable mode rather than the mode any one distribution
-	// ships, because the test admits anything stricter: /etc/shadow is 0640
-	// root:shadow on Debian family and 0000 root:root on RHEL family, and
-	// one expectation of 0640 is correct for both. Ownership carries the
-	// difference a mode cannot express, which is why it is checked too.
+	// access that is accepted, and not the mode any one distribution ships:
+	// anything stricter passes. What it gives the group is accepted only of a
+	// group that holds no regular account, since a mode says nothing of who
+	// its group is. ships is what each family installs the path with, where
+	// that was read on a system of the family. A report states it beside what
+	// is expected, and nothing is judged by it: a distribution can ship more
+	// access than is accepted.
 	criticalPath struct {
 		path        string
 		description string
 		expected    os.FileMode
+		ships       map[registry.Distro][]shipped
+	}
+
+	// shipped is the mode and group a distribution installs a path with, owned
+	// by root.
+	shipped struct {
+		mode  os.FileMode
+		group string
+	}
+
+	// pathJudge is what judging a host's critical paths takes beside the
+	// paths: its groups, which accounts are regular, and its families, by
+	// which what it ships is looked up.
+	pathJudge struct {
+		groups   hostGroups
+		regular  func(uid uint32) bool
+		families []registry.Distro
 	}
 
 	// identityCache reports whether numeric owners and groups resolve to a real
@@ -133,9 +152,7 @@ type (
 // Expected file and directory permission modes: the shared vocabulary every
 // platform's critical paths draw from, declared together so a platform picks an
 // expectation rather than inventing one inline. Not every value is referenced on
-// every platform. permPrivateDir is used by Linux, OpenBSD and NetBSD,
-// permGroupReadDir only by FreeBSD, permReadOnlyDir only by Linux, and a
-// constant no build references compiles away.
+// every platform, and a constant no build references compiles away.
 const (
 	permStandardFile        os.FileMode = 0644
 	permOwnerWriteGroupRead os.FileMode = 0640
@@ -146,9 +163,16 @@ const (
 	permPrivateDir          os.FileMode = 0700
 	permGroupReadDir        os.FileMode = 0750
 	permReadOnlyDir         os.FileMode = 0555
+	permReadOnlyFile        os.FileMode = 0444
+	permGroupEnterDir       os.FileMode = 0550
+	permNoAccess            os.FileMode = 0
 
-	// Permission bit masks
+	// Permission bit masks. A group's bits are those of others, groupShift
+	// bits higher.
 	bitWorldWritable os.FileMode = 0002
+	bitsOther        os.FileMode = 0007
+	bitsGroup        os.FileMode = 0070
+	groupShift                   = 3
 	bitOwnerExecute  os.FileMode = 0100
 	bitGroupExecute  os.FileMode = 0010
 	bitOtherExecute  os.FileMode = 0001
@@ -303,7 +327,7 @@ func NewPermissionChecker(osCtx registry.OSContext, scanRoot string, progress Sc
 			analyzes: "file and directory permissions",
 			osCtx:    osCtx,
 		},
-		paths:    criticalPaths(),
+		paths:    criticalPaths(osCtx),
 		scanRoot: scanRoot,
 		progress: progress,
 	}
@@ -316,12 +340,13 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	root, err := p.effectiveRoot()
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("scan root could not be resolved: %v", err),
-			ruleExcessMode, ruleNotRootOwned, ruleSetID, ruleWorldWritable, ruleUnowned)
+			append([]registry.FindingKey{ruleExcessMode, ruleNotRootOwned, ruleSetID, ruleWorldWritable, ruleUnowned}, platformPermissionRules...)...)
 		return r.finish(ctx)
 	}
 
 	r.note(finding.SymbolInfo, "Scanning %s", root)
 	p.checkCriticalPaths(root, r)
+	checkPlatformPermissions(p.osCtx, root, r)
 
 	scan, err := p.scanFilesystem(ctx, root)
 	reportScan(r, scan, err)
@@ -353,13 +378,14 @@ func (p *UnixPermissionChecker) effectiveRoot() (string, error) {
 // invoked. With no critical path in scope the two rules have nothing to
 // apply to.
 func (p *UnixPermissionChecker) checkCriticalPaths(root string, r *report) {
+	judge := pathJudge{groups: readHostGroups(primaryAccounts()), regular: regularAccount(), families: p.osCtx.Families}
 	var checked int
 	for _, cpath := range p.paths {
 		if !fspath.Within(cpath.path, root) {
 			continue
 		}
 		checked++
-		checkCriticalPath(cpath, r)
+		judge.check(cpath, r)
 	}
 
 	if checked == 0 {
@@ -379,12 +405,15 @@ func (p *UnixPermissionChecker) checkCriticalPaths(root string, r *report) {
 // permissive when it sets any bit the expectation does not, which a
 // greater-than test misses whenever the extra access is numerically smaller,
 // as 0044 is against an expected 0600. A stricter mode is never a finding.
-// Ownership is what makes a permissive-looking mode safe or unsafe:
-// /etc/shadow at 0640 is the Debian design when root owns it and an exposure
-// when an unprivileged account does. The expected mode is rendered with the
-// path's own type so it reads against the observed mode: a directory expected
-// at 0750 is drwxr-x---, not the regular file -rwxr-x---.
-func checkCriticalPath(cp criticalPath, r *report) {
+// Ownership and the group are what make a permissive-looking mode safe or
+// unsafe: /etc/shadow at 0640 is the Debian design when root owns it and its
+// group is shadow, which holds no one, and an exposure when an unprivileged
+// account owns it or its group holds the host's users. So what a mode gives a
+// group that holds a regular account is judged as if it were given to
+// everyone. The expected mode is rendered with the path's own type so it reads
+// against the observed mode: a directory expected at 0750 is drwxr-x---, not
+// the regular file -rwxr-x---.
+func (j pathJudge) check(cp criticalPath, r *report) {
 	info, err := os.Stat(cp.path)
 	switch {
 	case os.IsNotExist(err):
@@ -397,15 +426,25 @@ func checkCriticalPath(cp criticalPath, r *report) {
 	}
 
 	mode := info.Mode()
-	modeOK := mode.Perm()&^cp.expected == 0
+	uid, gid, _, ok := fileIdentity(info)
+	group := j.groups.held(gid, j.regular)
+	ships := cp.shippedTo(j.families, mode.Type())
+	modeOK := mode.Perm()&^accepted(cp.expected, ok && group.trusted()) == 0
 	if !modeOK {
+		// The group is named where it is why: the mode is within what is
+		// expected, of a group that could be trusted.
+		var held string
+		if ok && mode.Perm()&^cp.expected == 0 {
+			held = group.String()
+		}
 		r.observed(ruleExcessMode, evidence(finding.KindFile, cp.path,
 			fact(finding.FactDescription, cp.description),
 			fact(finding.FactMode, formatMode(mode)),
-			fact(finding.FactExpected, formatMode(mode.Type()|cp.expected))))
+			fact(finding.FactExpected, formatMode(mode.Type()|cp.expected)),
+			fact(finding.FactShipped, ships.text),
+			fact(finding.FactGroup, held)))
 	}
 
-	uid, _, _, ok := fileIdentity(info)
 	switch {
 	case !ok:
 		r.inconclusive(finding.ResultError, cp.path+" ownership could not be determined", ruleNotRootOwned)
@@ -417,6 +456,50 @@ func checkCriticalPath(cp criticalPath, r *report) {
 	case modeOK:
 		r.note(finding.SymbolOK, "%s has correct permissions and ownership: %s root", cp.path, formatMode(mode))
 	}
+	if modeOK && ships.text != "" && !ships.holds(mode.Perm(), group.name) {
+		r.note(finding.SymbolInfo, "%s is %s with the group %s, which is within what is expected and is not as %s installs it: %s",
+			cp.path, formatMode(mode), group, ships.family, ships.text)
+	}
+}
+
+// accepted is the most access a path may give. What expected gives the group is
+// accepted of one that is trusted, and any other group is given no more than
+// everyone is.
+func accepted(expected os.FileMode, trusted bool) os.FileMode {
+	if trusted {
+		return expected
+	}
+	return expected&^bitsGroup | expected&bitsOther<<groupShift
+}
+
+// shippedStates is what one family installs a path with, as a report states
+// it, and empty where no family of the host was read.
+type shippedStates struct {
+	family registry.Distro
+	states []shipped
+	text   string
+}
+
+// shippedTo is what the first of a host's families that was read installs the
+// path with. kind is the type of the path, which the modes are stated with.
+func (cp criticalPath) shippedTo(families []registry.Distro, kind os.FileMode) shippedStates {
+	for _, family := range families {
+		states, read := cp.ships[family]
+		if !read {
+			continue
+		}
+		var stated []string
+		for _, s := range states {
+			stated = append(stated, formatMode(kind|s.mode)+" root:"+s.group)
+		}
+		return shippedStates{family: family, states: states, text: strings.Join(stated, " or ")}
+	}
+	return shippedStates{}
+}
+
+// holds reports whether a mode and group are a state the family installs.
+func (s shippedStates) holds(perm os.FileMode, group string) bool {
+	return slices.Contains(s.states, shipped{mode: perm, group: group})
 }
 
 // scanFilesystem reads the tree under the effective root once, collecting
@@ -604,8 +687,8 @@ func (w *fsWalk) readDir(ctx context.Context, dir treewalk.Dir[walkState]) ([]tr
 }
 
 // classify records the entry in found under each category it belongs to.
-// Setuid and world-writable apply to regular files only; ownership applies to
-// every entry.
+// Setuid applies to regular files only, world-writable to those and to
+// directories, and ownership to every entry.
 func (w *fsWalk) classify(ctx context.Context, found *fsScan, path string, info fs.FileInfo, uid, gid uint32, reach reachability) {
 	found.scanned++
 	mode := info.Mode()
@@ -624,18 +707,30 @@ func (w *fsWalk) classify(ctx context.Context, found *fsScan, path string, info 
 		reach:      reach,
 	}
 
-	if mode.IsRegular() {
-		if mode&(os.ModeSetuid|os.ModeSetgid) != 0 {
-			found.suid = append(found.suid, entry)
-		}
-		if mode.Perm()&bitWorldWritable != 0 {
-			found.worldWrite = append(found.worldWrite, entry)
-		}
+	if mode.IsRegular() && mode&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		found.suid = append(found.suid, entry)
+	}
+	if changeableByAll(mode) {
+		found.worldWrite = append(found.worldWrite, entry)
 	}
 
 	if !userKnown || !groupKnown {
 		found.unowned = append(found.unowned, entry)
 	}
+}
+
+// changeableByAll reports whether every account can change a regular file, or
+// remove and replace what a directory holds. The sticky bit keeps what is in a
+// directory to its owners, as in /tmp. The mode of a socket, a device, or a
+// link says nothing of the kind.
+func changeableByAll(mode os.FileMode) bool {
+	switch {
+	case mode.Perm()&bitWorldWritable == 0:
+		return false
+	case mode.IsDir():
+		return mode&os.ModeSticky == 0
+	}
+	return mode.IsRegular()
 }
 
 // conferred returns what dir confers on its contents, given what its own

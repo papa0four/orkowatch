@@ -49,7 +49,8 @@ The data is under `internal/security/registry/data`, each file embedded with
 
 `darwin.yaml`, `linux_fedora.yaml`, `linux_suse.yaml`, and `linux_alpine.yaml` hold no
 definitions yet, and `unix_openbsd.yaml` holds the firewall's alone. There is no file for
-NetBSD.
+NetBSD. `TestEveryDefinitionIsEmitted` fails where no checker names a definition, but for
+the three of Windows that say why.
 
 ## Which definitions apply to a host
 

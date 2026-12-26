@@ -559,13 +559,13 @@ firewall.accepts_by_default:
 # -------------------------
 
 users.empty_password_hash:
-  title: "User account has no password set in /etc/shadow"
+  title: "User account has no password set"
   severity: "CRITICAL"
   cvss_score: 9.3
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell]
+    account: [uid, shell, source]
   cwe: "CWE-258"
   attack_techniques:
     - id: "T1078.003"
@@ -573,18 +573,21 @@ users.empty_password_hash:
         - "NIST IA-5 maps to its parent technique T1078 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "NIST IA-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
-    One or more user accounts have an empty password hash field in
-    /etc/shadow. An empty hash means the account has no password and
-    can be accessed without any credential on systems where password
-    authentication is permitted.
+    One or more user accounts have an empty password field, in /etc/shadow
+    or, where the evidence says so, in /etc/passwd. passwd(5): "The
+    encrypted password field may be empty, in which case no password is
+    required to authenticate as the specified login name." Whether a
+    service admits the account depends on its PAM policy, which admits it
+    where pam_unix is given nullok.
   impact: >
     Any local or remote attacker can authenticate as this user without
     providing a password. If the account has sudo access or elevated
     privileges, this represents an immediate critical compromise path
     requiring no exploitation.
   resolution: >
-    Set a strong password immediately: passwd <username>. If the account
-    is a service account that should not allow interactive login, lock it:
+    Set a strong password immediately: passwd <username>. Where the empty
+    field is in /etc/passwd, run pwconv first, which moves it to /etc/shadow.
+    If the account is a service account that should not allow interactive login, lock it:
     passwd -l <username> and set the shell to /usr/sbin/nologin in
     /etc/passwd.
   references:
@@ -1475,6 +1478,39 @@ users.sudo_nopasswd:
     - source: NIST
       id: "AC-6"
 
+users.passwd_no_shadow:
+  title: "Password hash is kept in /etc/passwd, which every account can read"
+  severity: "MEDIUM"
+  cvss_score: 6.8
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
+  records:
+    account: [uid, shell]
+  cwe: "CWE-522"
+  attack_techniques:
+    - id: "T1003.008"
+      basis:
+        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    An account's password hash is in the password field of /etc/passwd,
+    where shadow passwords leave an x. passwd(5): "If the password field is
+    a lower-case “x”, then the encrypted password is actually stored in the
+    shadow(5) file instead". The hash is in use: pam_unix looks in
+    /etc/shadow only where the field is an x, and on Ubuntu 22.04 the
+    password it was made of was accepted. A hash that passwd -l locked keeps
+    its characters after an exclamation mark, and is reported too.
+  impact: >
+    Every local account, and every service an attacker takes over, can read
+    the hash and guess the password offline, where no limit on failed logins
+    applies.
+  resolution: >
+    Run pwconv, which moves the passwords to /etc/shadow and leaves an x in
+    their place, and check both files with pwck -r. Set a new password for
+    each account named, since its hash may have been read: passwd <username>.
+  references:
+    - source: NIST
+      id: "IA-5"
+
 users.login_shell_present:
   title: "User account has an interactive login shell"
   severity: "MEDIUM"
@@ -1520,7 +1556,7 @@ users.no_password_login_shell:
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell]
+    account: [uid, shell, source]
   cwe: "CWE-1390"
   attack_techniques:
     - id: "T1078.003"
@@ -1528,8 +1564,9 @@ users.no_password_login_shell:
         - "NIST IA-5 maps to its parent technique T1078 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "NIST IA-2 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
-    A user account has no password set in /etc/shadow and is assigned
-    an interactive login shell. An account with no password hash and a
+    A user account has no password set, in /etc/shadow or, where the
+    evidence says so, in /etc/passwd, and is assigned an interactive login
+    shell. An account with no password hash and a
     valid shell can be accessed without any credential on systems where
     password authentication is not explicitly required for all accounts.
   impact: >
@@ -1543,7 +1580,7 @@ users.no_password_login_shell:
     shell with a nologin variant: usermod -s /usr/sbin/nologin <username>.
     If the account is no longer needed, lock or remove it: passwd -l
     <username> or userdel <username>. Audit all accounts with empty
-    password fields: awk -F: '$2 == "" ' /etc/shadow.
+    password fields: awk -F: '$2 == ""' /etc/shadow /etc/passwd.
   references:
     - source: CIS
       benchmark: "CIS Distribution Independent Linux Benchmark"
@@ -1557,6 +1594,53 @@ users.no_password_login_shell:
 # -------------------------
 # Permissions checker findings
 # -------------------------
+
+permissions.ssh_dir_permissions:
+  title: "Another account can use what is in an account's ~/.ssh"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
+  records:
+    file: [description, mode, expected, uid, access]
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1098.004"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1552.004"
+      basis:
+        - "NIST AC-3 maps to its parent technique T1552 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST IA-5 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    Another account can read a private key in an account's ~/.ssh, or can
+    change the directory, its authorized_keys, or its rc. The evidence says
+    who. A mode that is loose is not reported where the directories above
+    keep others out. sshd(8) says of authorized_keys that where it, ~/.ssh,
+    or the home directory is writable by other users, sshd "will not allow
+    it to be used unless the StrictModes option has been set to “no”". It
+    asks nothing of the kind of ~/.ssh/rc, which it runs when the account
+    logs in: on Ubuntu 22.04, with StrictModes on, one that another account
+    had written was run as the account whose directory it was in.
+  impact: >
+    Whoever reads a private key that has no passphrase logs in as the account
+    wherever the key is accepted. Whoever can write to ~/.ssh or its rc runs
+    commands as the account the next time it logs in, and with StrictModes
+    off adds a key and logs in at once. Where the account may use sudo, that
+    can lead to root.
+  resolution: >
+    Keep the directory and what is in it to the account: chmod 700 ~/.ssh,
+    chmod 600 for authorized_keys, rc, and each private key, and chown -R
+    <user> ~/.ssh. Replace a private key that others could read: make a new
+    one with ssh-keygen, and remove the old one from each authorized_keys
+    that accepts it. Look for keys and commands no one recognizes in
+    authorized_keys and rc.
+  references:
+    - source: NIST
+      id: "AC-3"
+    - source: NIST
+      id: "IA-5"
 
 permissions.critical_path_not_root_owned:
   title: "Critical system path is not owned by root"
@@ -1607,7 +1691,7 @@ permissions.path_exceeds_expected_mode:
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
-    file: [description, mode, expected]
+    file: [description, mode, expected, shipped, group]
   cwe: "CWE-732"
   attack_techniques:
     - id: "T1003.008"
@@ -1618,24 +1702,31 @@ permissions.path_exceeds_expected_mode:
         - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-732 relates to CAPEC-122, which CAPEC 3.9 maps to its parent technique T1548"
   description: >
-    A critical system file or directory has permissions that exceed the
-    expected mode defined by CIS benchmarks. Overly permissive settings
-    on files such as /etc/passwd, /etc/shadow, or /etc/sudoers allow
-    unauthorized users to read or modify sensitive system data.
+    A critical system file or directory gives more access than is expected
+    of it. The evidence states its mode, the most that is expected, and
+    what the host's distribution installs it with, where that was read on a
+    system of its family. What a mode gives the path's group is accepted only
+    of a group that holds no regular account: a group with the host's users
+    in it, or one the host's files do not name, is given no more than every
+    account is, and is named as the reason. /etc/shadow readable by its
+    group is as Debian installs it while the group is shadow, which holds no
+    one, and gives every user the password hashes where the group is theirs.
+    A distribution can install more than is expected, as Debian does with
+    /etc/ssh/sshd_config, readable by all: it is reported, and stated to be
+    as installed.
   impact: >
     World-readable shadow files expose password hashes to offline cracking.
     World-writable configuration files allow unauthorized modification of
     authentication, sudo, or service configuration. The specific impact
     depends on which path is affected.
   resolution: >
-    Restore the expected mode with chmod, following the distribution's own
-    convention rather than one fixed value: /etc/passwd 644, /etc/sudoers
-    440, and for /etc/shadow the mode the distribution ships, which is 640
-    where a dedicated shadow group reads it on behalf of unprivileged PAM
-    helpers and more restrictive where root alone reads it. A mode stricter
-    than the expectation is never reported, so tightening further is always
-    safe. Consult the CIS benchmark for the specific distribution before
-    relaxing any path.
+    Restore the mode and group the evidence states as installed, with chmod
+    and chgrp, where that is within what is expected, and the expected mode
+    where it is not: chmod 640 /etc/ssh/sshd_config. Where a group is named
+    as the reason, take the accounts named out of it: gpasswd -d <account>
+    <group>, or give the path the group its distribution installs. A mode
+    stricter than the expectation is never reported, so tightening further
+    is always safe.
   references:
     - source: CIS
       benchmark: "CIS Distribution Independent Linux Benchmark"
@@ -1645,7 +1736,7 @@ permissions.path_exceeds_expected_mode:
       id: "AC-3"
 
 permissions.world_writable_file:
-  title: "World-writable file found on the scanned filesystem"
+  title: "File or directory that every account can write to"
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -1667,19 +1758,24 @@ permissions.world_writable_file:
       basis:
         - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
-    A file with world-writable permissions (mode includes 0002) was found
-    during the filesystem scan. World-writable files can be modified by
-    any local user regardless of ownership, enabling content injection,
-    configuration tampering, or script replacement.
+    A regular file, or a directory without the sticky bit, grants write to
+    every account (mode includes 0002). Any local user can change such a
+    file whoever owns it, and can remove, rename, or replace what is in such
+    a directory whoever owns that. inode(7): "The sticky bit (S_ISVTX) on a
+    directory means that a file in that directory can be renamed or deleted
+    only by the owner of the file, by the owner of the directory, and by a
+    privileged process." A directory that has it, as /tmp does, is not
+    reported.
   impact: >
-    Any local user or process can overwrite the file contents. On executable
-    files or scripts run by privileged processes, this enables direct
-    privilege escalation. On configuration files, this enables service
-    manipulation or credential injection.
+    Any local user or process can change the file, or put another in the
+    place of one the directory holds. Where a privileged process runs what is
+    there, this is direct privilege escalation. Where it is configuration,
+    this enables service manipulation or credential injection.
   resolution: >
-    Remove world-writable permission immediately: chmod o-w <path>.
-    Investigate why the permission was set and whether the file was
-    modified. Audit cron jobs, service scripts, and init files that
+    Remove world-writable permission immediately: chmod o-w <path>. For a
+    directory every account is meant to write to, set the sticky bit
+    instead: chmod +t <path>. Investigate why the permission was set and
+    whether anything was changed. Audit cron jobs, service scripts, and init files that
     reference the affected path.
   references:
     - source: CIS

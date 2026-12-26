@@ -26,7 +26,7 @@ users.empty_password_hash:
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell]
+    account: [uid, shell, source]
   cwe: "CWE-258"
   attack_techniques:
     - id: "T1078.003"
@@ -66,7 +66,7 @@ users.no_password_login_shell:
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell]
+    account: [uid, shell, source]
   cwe: "CWE-1390"
   attack_techniques:
     - id: "T1078.003"
@@ -606,7 +606,7 @@ permissions.path_exceeds_expected_mode:
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
-    file: [description, mode, expected]
+    file: [description, mode, expected, shipped, group]
   cwe: "CWE-732"
   attack_techniques:
     - id: "T1003.008"
@@ -624,6 +624,11 @@ permissions.path_exceeds_expected_mode:
     privileges." pwd_mkdb(8): "The two databases differ in that the secure
     version contains the user's encrypted password and the insecure version
     has an asterisk". A mode stricter than the expected one is not reported.
+    FreeBSD installs each path with the group wheel, which is root's and
+    holds the accounts su admits to root. What a mode gives the group is
+    accepted while it holds no regular account: with one in it, /root and
+    sudo's configuration are read by that account, which is named in the
+    evidence.
   impact: >
     A password file or database readable by other accounts gives them the
     password hashes to crack offline. A configuration file or directory
@@ -634,13 +639,16 @@ permissions.path_exceeds_expected_mode:
     /etc/spwd.db, chmod 644 /etc/passwd /etc/pwd.db /etc/group
     /etc/ssh/sshd_config, chmod 440 /usr/local/etc/sudoers, chmod 750 /root,
     and chmod 755 for /var/log, /home, /boot and /usr/local/etc. Tightening
-    further is never reported.
+    further is never reported. Where the evidence names wheel and an
+    account in it, keep the path to root alone, as chmod 700 /root and
+    chmod 400 /usr/local/etc/sudoers, or take the account out of wheel:
+    pw groupmod wheel -d <account>.
   references:
     - source: NIST
       id: "AC-3"
 
 permissions.world_writable_file:
-  title: "World-writable file found on the scanned filesystem"
+  title: "File or directory that every account can write to"
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -662,18 +670,21 @@ permissions.world_writable_file:
       basis:
         - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
-    A regular file grants write to other, the bit chmod(2) defines as
-    "S_IWOTH 0000002 /* W for other */", so every local account can change
-    it whoever owns it. The sticky bit does not protect it: sticky(7) says
-    the bit "is ignored for regular files". FreeBSD 15.1 installs no
-    world-writable regular file on its root filesystem.
+    A regular file, or a directory without the sticky bit, grants write to
+    other, the bit chmod(2) defines as "S_IWOTH 0000002 /* W for other */",
+    so every local account can change the file whoever owns it, or remove
+    and replace what the directory holds. The sticky bit keeps what is in a
+    directory such as /tmp to its owners, and does not protect a file:
+    sticky(7) says the bit "is ignored for regular files". FreeBSD 15.1
+    installs neither kind on its root filesystem.
   impact: >
-    Any local account or process can overwrite the file. If a privileged
-    process runs or reads it, that is a path to the privilege of that
+    Any local account or process can overwrite the file, or put another in
+    the place of one the directory holds. If a privileged process runs or reads it, that is a path to the privilege of that
     process; if it is a configuration file, the service it configures can be
     changed.
   resolution: >
-    Remove write for other: chmod o-w <path>. Find out why it was set and
+    Remove write for other: chmod o-w <path>, or for a directory every
+    account is meant to write to, set the sticky bit: chmod +t <path>. Find out why it was set and
     whether the file was changed, and check what runs or reads it.
   references:
     - source: NIST

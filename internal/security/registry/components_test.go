@@ -176,7 +176,6 @@ func TestRulesRestAsJudged(t *testing.T) {
 	}{
 		{linux, "firewall.iptables_default_accept", true, []string{"netfilter"}},
 		{linux, "firewall.no_active_manager", true, []string{"netfilter"}},
-		{linux, "firewall.ufw_not_installed", false, nil},
 		{linux, "ssh.root_login_permitted", true, nil},
 		{linux, "permissions.suid_sgid_binary", true, nil},
 		{linux, "users.empty_password_hash", false, nil},

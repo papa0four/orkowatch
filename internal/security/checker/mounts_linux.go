@@ -45,6 +45,8 @@ const (
 // are named by its /proc/filesystems. nfs, nfs4, cifs, smb3 and zfs were not
 // on that host: the names are the ones their sources register, fs/nfs and
 // fs/smb/client in the kernel and zpl_super.c in OpenZFS.
+// rpc_pipefs, through which the kernel's NFS client speaks to its helpers, was
+// mounted on AlmaLinux 9.9 as it is installed.
 //
 // fuse is every FUSE mount but fuseblk, which needs a block device. Whether
 // one is local cannot be read from its type, so none is walked.
@@ -75,6 +77,7 @@ var nodevKinds = map[string]mountKind{
 	"efivarfs":    mountPseudo,
 	"selinuxfs":   mountPseudo,
 	"autofs":      mountPseudo,
+	"rpc_pipefs":  mountPseudo,
 
 	"9p":       mountNetwork,
 	"virtiofs": mountNetwork,

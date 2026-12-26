@@ -20,14 +20,6 @@ import (
 )
 
 const (
-	// /etc/group field indices as defined by POSIX. The identifier sits at
-	// account.IDField, as it does in /etc/passwd. groupMinFields is the fewest an
-	// entry has: FreeBSD's getent ends the entry of a group with no members
-	// at its identifier, where glibc's writes an empty member list.
-	groupFieldName    = 0
-	groupFieldMembers = 3
-	groupMinFields    = 3
-
 	// sudoAdminHeading titles the administrative accounts sudo itself named.
 	sudoAdminHeading = "Accounts sudo admits to a shell as root:"
 )

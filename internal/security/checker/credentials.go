@@ -53,14 +53,11 @@ func readStoredAccounts(ctx context.Context) (hostAccounts, error) {
 	credentials, err := readCredentials(credentialStore)
 	host := hostAccounts{accounts: accounts, credentialsUnread: unreadReason(credentialStore, err)}
 
-	// A missing file leaves the documented defaults, and is the shipped
-	// state where the platform writes the file only when a default changes.
-	conf, err := os.ReadFile(uidRangeFile)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	regular, err := readUIDRange()
+	if err != nil {
 		host.warnings = append(host.warnings, fmt.Sprintf(
 			"%s could not be read, so regular accounts are taken to be those in its default range: %v", uidRangeFile, err))
 	}
-	regular := regularUIDRange(conf)
 
 	for i := range host.accounts {
 		account := &host.accounts[i]
@@ -73,6 +70,24 @@ func readStoredAccounts(ctx context.Context) (hostAccounts, error) {
 
 	host.readPrivilege(ctx, hostPrivilegeSources())
 	return host, nil
+}
+
+// readUIDRange reads the range the platform assigns to regular accounts. A
+// missing file leaves the documented defaults, and is the shipped state where
+// the platform writes the file only when a default changes. One that cannot be
+// read leaves them too, with why.
+func readUIDRange() (uidRange, error) {
+	conf, err := os.ReadFile(uidRangeFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return regularUIDRange(conf), err
+}
+
+// regularAccount says which identifiers are those of regular accounts.
+func regularAccount() func(uid uint32) bool {
+	regular, _ := readUIDRange() //nolint:errcheck // the documented range stands in, as the users check says where it reads it
+	return regular.contains
 }
 
 // unreadReason says why the credential rules have no judgment when reading
@@ -90,10 +105,12 @@ func unreadReason(path string, err error) string {
 }
 
 // readCredentials returns the password field of each account in the
-// credential store at path. The error says why the store was not read, and
-// is fs.ErrPermission for one this run lacks the privilege to open.
+// credential store at path, or in the passwd file, whose lines begin alike. Of
+// two lines for one name the first is the one the system looks up. The error
+// says why the store was not read, and is fs.ErrPermission for one this run
+// lacks the privilege to open.
 func readCredentials(path string) (map[string]string, error) {
-	store, err := os.Open(path) // #nosec G304 -- path is the platform's credential store, a constant
+	store, err := os.Open(path) // #nosec G304 -- path is the platform's credential store or its passwd file, each a constant
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +120,10 @@ func readCredentials(path string) (map[string]string, error) {
 	scanner := bufio.NewScanner(store)
 	for scanner.Scan() {
 		line := strings.Split(scanner.Text(), ":")
-		if len(line) >= credentialMinFields {
+		if len(line) < credentialMinFields {
+			continue
+		}
+		if _, seen := fields[line[credentialFieldName]]; !seen {
 			fields[line[credentialFieldName]] = line[credentialFieldPassword]
 		}
 	}

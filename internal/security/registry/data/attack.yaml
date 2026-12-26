@@ -11,8 +11,8 @@
 # the site's current release is ATT&CK v20.1 (13 October 2026). The id, name
 # and tactics of a technique, and the mitigations its page lists, are as the
 # page gives them; the name of each mitigation was cross-checked against the
-# site's mitigations index. T1133, T1134.005, T1195.001, T1222.002, T1548,
-# T1554, T1556 and T1574, with the mitigations only they list, were read on
+# site's mitigations index. T1133, T1134.005, T1222.002, T1548, T1556
+# and T1574, with the mitigations only they list, were read on
 # 2026-12-15 from the release's STIX data, enterprise-attack-20.1.json of
 # https://github.com/mitre-attack/attack-stix-data, and every entry here was
 # checked against that data the same day: each name, each tactic, and the
@@ -51,7 +51,6 @@ mitigations:
   M1030: "Network Segmentation"
   M1031: "Network Intrusion Prevention"
   M1032: "Multi-factor Authentication"
-  M1033: "Limit Software Installation"
   M1035: "Limit Access to Resource Over Network"
   M1036: "Account Use Policies"
   M1037: "Filter Network Traffic"
@@ -60,7 +59,6 @@ mitigations:
   M1041: "Encrypt Sensitive Information"
   M1042: "Disable or Remove Feature or Program"
   M1044: "Restrict Library Loading"
-  M1045: "Code Signing"
   M1047: "Audit"
   M1048: "Application Isolation and Sandboxing"
   M1050: "Exploit Protection"
@@ -109,10 +107,6 @@ techniques:
     name: "SID-History Injection"
     tactics: ["Stealth", "Privilege Escalation"]
     mitigations: ["M1015"]
-  T1195.001:
-    name: "Compromise Software Dependencies and Development Tools"
-    tactics: ["Initial Access"]
-    mitigations: ["M1013", "M1016", "M1033", "M1051"]
   T1210:
     name: "Exploitation of Remote Services"
     tactics: ["Lateral Movement"]
@@ -145,10 +139,6 @@ techniques:
     name: "Private Keys"
     tactics: ["Credential Access"]
     mitigations: ["M1047", "M1041", "M1027", "M1022"]
-  T1554:
-    name: "Compromise Host Software Binary"
-    tactics: ["Persistence"]
-    mitigations: ["M1045"]
   T1556:
     name: "Modify Authentication Process"
     tactics: ["Defense Impairment", "Persistence", "Credential Access"]

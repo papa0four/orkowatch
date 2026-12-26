@@ -430,10 +430,12 @@ is listed as the word.
 |---|---|---|
 | `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
 | `permissions_unix.go` | Unix | `UnixPermissionChecker`, the five rule keys, `checkCriticalPaths`, `scanFilesystem`, `classify`, `reportScan` |
-| `permissions_common.go` | linux, darwin, openbsd, netbsd | `commonCriticalPaths` |
-| `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths` and `platformLocations`, and on darwin its `nameServiceKnows` |
+| `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
+| `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
+| `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` |
 | `scan_mounts.go` | Unix | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
 | `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount |
+| `permissions_ssh_linux.go`, `permissions_selinux_linux.go`, `permissions_plain.go` | linux; linux; the other Unix systems | `checkSSHDirs`; `checkSELinux`; and `platformPermissionRules` with `checkPlatformPermissions`, which are empty on the others |
 | `mounts_unjudged.go` | darwin, openbsd, netbsd | `readMounts` reporting that mounts are not judged |
 | `reach_judge.go` | linux, freebsd | `deniedJudge`, `posixReach`, `rootGroupReach` |
 | `reach_linux.go`, `reach_freebsd.go` | linux, freebsd | How a directory's ACL is read and whether an account other than root is in root's group |
@@ -451,11 +453,37 @@ still concluded.
 On Unix the check has two parts. `checkCriticalPaths` judges the paths
 `criticalPaths` lists for the platform that lie within the root: a mode beyond the
 expected one is `ruleExcessMode`, and an owner other than root is `ruleNotRootOwned`.
+
+A `criticalPath` holds two things apart. `expected` is the most access that is accepted,
+whatever the distribution. `ships` is the mode and group each family installs the path
+with, read on a system of that family; nothing is judged by it, since a family can install
+more than is accepted, and a finding states it as `shipped` beside `expected`. A path that
+passes and is not as its family installs it is noted. Linux lists every family that was read
+in `permissions_linux.go`, where `TestLinuxShippedStates` holds the list to what was read,
+and FreeBSD its own.
+
+What a mode gives the group is judged by who is in the group (`pathJudge.check`,
+`accepted`). `readHostGroups` reads the host's groups with the accounts in each, by its list
+or as their primary group, and `heldGroup.trusted` is a group that holds no regular account.
+A group that holds one, lists an account the host does not know, or is not in the host's
+files is given no more than every account is, and the evidence names it as `group`.
 With no listed path in scope both rules are `notapplicable`. `scanFilesystem` then
 walks the root with `treewalk.Run` on `scanWorkers` workers and `classify` sorts each
-entry: a regular file with a set-ID bit (`ruleSetID`), a world-writable regular file
-(`ruleWorldWritable`), and an entry whose owner or group no account database knows
+entry: a regular file with a set-ID bit (`ruleSetID`), a regular file, or a directory
+without the sticky bit, that every account can write to (`changeableByAll`,
+`ruleWorldWritable`), and an entry whose owner or group no account database knows
 (`ruleUnowned`).
+
+On Linux `checkSSHDirs` judges the `~/.ssh` of each local account whose home lies within
+the root: the directory, `authorized_keys`, and `rc` by whether another account can change
+them, and each file that begins as a private key by whether one can read it. `exposedTo`
+takes the directories above into account, so a loose mode behind a shut directory is not
+reported, and `shared` leaves out a group with no other member. A link is not followed, and
+a home on a filesystem the scan keeps off is not entered; both are named.
+
+`checkSELinux` judges a scan of the whole host of a family that defines its rule, by the
+mode the kernel states. A container is `notapplicable`, since its host's kernel confines it,
+and one that shows only that SELinux is on is `unknown`.
 
 What the scan enters is planned first (`planFor`, `planScan`). Each local filesystem
 is walked once; pseudo, network, and FUSE filesystems and mounts hidden under another

@@ -9,6 +9,7 @@ import (
 	"errors"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 // platformLocations adds none: macOS keeps home directories under /Users and
@@ -17,13 +18,17 @@ import (
 func platformLocations() []pathLocation { return nil }
 
 // criticalPaths lists the common paths and the ones macOS adds.
-func criticalPaths() []criticalPath {
+func criticalPaths(registry.OSContext) []criticalPath {
 	return append(commonCriticalPaths(),
-		criticalPath{"/private/etc", "System configuration directory", permStandardDir},
-		criticalPath{"/System", "System directory", permStandardDir},
-		criticalPath{"/usr/local/bin", "User-installed binaries", permStandardDir},
+		criticalPath{"/private/etc", "System configuration directory", permStandardDir, nil},
+		criticalPath{"/System", "System directory", permStandardDir, nil},
+		criticalPath{"/usr/local/bin", "User-installed binaries", permStandardDir, nil},
 	)
 }
+
+// primaryAccounts are none: macOS keeps its accounts in Directory Services,
+// which this does not read, so no group is known to be without them.
+func primaryAccounts() []account.Account { return nil }
 
 // nameServiceKnows asks Directory Services about a single identifier. A
 // lookup that failed says nothing of the identifier: it is an error and not

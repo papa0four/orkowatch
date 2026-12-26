@@ -158,6 +158,7 @@ func TestLinuxKind(t *testing.T) {
 		"zfs":           mountLocal,
 		"sysfs":         mountPseudo,
 		"cgroup2":       mountPseudo,
+		"rpc_pipefs":    mountPseudo,
 		"nfs":           mountNetwork,
 		"nfs4":          mountNetwork,
 		"cifs":          mountNetwork,

@@ -37,7 +37,8 @@ func TestUnreadReason(t *testing.T) {
 }
 
 // The account name and password field lead a line of shadow and of
-// master.passwd alike, and a store that cannot be opened is an error that
+// master.passwd alike, the first line of a name is the one that counts, and a
+// store that cannot be opened is an error that
 // says why.
 func TestReadCredentials(t *testing.T) {
 	store := filepath.Join(t.TempDir(), "store")
@@ -45,6 +46,7 @@ func TestReadCredentials(t *testing.T) {
 		"toor:*:0:0::0:0:Bourne-again Superuser:/root:\n" +
 		"alice:$6$salt$hash:19000:0:99999:7:::\n" +
 		"# a comment\n" +
+		"alice::19000:0:99999:7:::\n" +
 		"\n"
 	if err := os.WriteFile(store, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)

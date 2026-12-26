@@ -267,6 +267,7 @@ to have it added, and take out any address in it first.
 |---|---|---|
 | `users.empty_password_hash`: an account has no password set | Linux, FreeBSD | CRITICAL |
 | `users.no_password_login_shell`: an account with no password has a login shell | Linux, FreeBSD | CRITICAL |
+| `users.passwd_no_shadow`: a password hash is kept in `/etc/passwd`, which every account can read | Linux | MEDIUM |
 | `users.uid_zero_non_root`: an account other than root has UID 0 | Linux, FreeBSD | HIGH |
 | `users.regular_user_admin_privileges`: a regular account may run a shell as root through sudo | Linux, FreeBSD | HIGH |
 | `users.sudo_nopasswd`: a sudoers entry permits escalation without a password | Linux, FreeBSD | HIGH |
@@ -306,10 +307,12 @@ to have it added, and take out any address in it first.
 | Rule | Platform | Rating |
 |---|---|---|
 | `permissions.critical_path_not_root_owned`: a critical system path is not owned by root | Linux, FreeBSD | HIGH |
-| `permissions.path_exceeds_expected_mode`: a file or directory's mode exceeds the one expected | Linux, FreeBSD | MEDIUM |
-| `permissions.world_writable_file`: a world-writable file is on the scanned filesystem | Linux, FreeBSD | HIGH |
+| `permissions.path_exceeds_expected_mode`: a critical file or directory gives other accounts, or a group with regular accounts in it, more access than expected | Linux, FreeBSD | MEDIUM |
+| `permissions.world_writable_file`: every account can write to a file, or to a directory without the sticky bit | Linux, FreeBSD | HIGH |
 | `permissions.suid_sgid_binary`: a SUID or SGID binary was found | Linux, FreeBSD | HIGH |
 | `permissions.unowned_file`: a file has no valid owner or group | Linux, FreeBSD | MEDIUM |
+| `permissions.selinux_disabled`: SELinux is off, or permissive | Red Hat family | HIGH |
+| `permissions.ssh_dir_permissions`: another account can read a private key in an account's `~/.ssh`, or change what sshd takes from it | Linux | HIGH |
 | `permissions.everyone_full_control`: the Everyone group has full control of a system path | Windows | CRITICAL |
 | `permissions.users_full_control`: the Users group has full control of a system path | Windows | HIGH |
 | `permissions.broad_group_write_access`: a broad group can change a path | Windows | MEDIUM |
