@@ -511,7 +511,11 @@ and Users: full control by Everyone (`ruleEveryoneFull`) or Users (`ruleUsersFul
 any other full, modify, or write grant to a broad group (`ruleBroadWrite`), and such
 a grant to an account SID that resolves to no account (`ruleUnresolvedSID`). An entry
 with no access control list is `ruleEveryoneFull`. The root and the system's own folders
-are judged on inherited grants too, and every other entry only on grants set on it.
+are judged on inherited grants too, and every other entry only on grants set on it. `aclReader.grants`
+reads a list with `GetNamedSecurityInfo`, which states an entry as inherited wherever `icacls`
+does. `GetFileSecurity` was seen to leave the inherited entries of a descriptor without
+`SE_DACL_AUTO_INHERITED` unmarked, which reported each as set on the path, and
+`TestGrantsOfADescriptorNotAutoInherited` makes such a file and folder.
 Reparse points are not followed. `checkNetworkShares` always runs, whatever the root:
 an administrative share is `ruleAdminShare`, which rests on the component
 `windows-smb-server`.

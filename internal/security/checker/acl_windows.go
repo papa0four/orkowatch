@@ -29,10 +29,6 @@ const (
 	aceInheritOnly = 0x08
 	aceInherited   = 0x10
 
-	// aclInitialBuffer holds the security descriptor of nearly every file
-	// without a second call; the reader grows it when one does not fit.
-	aclInitialBuffer = 1024
-
 	// longPathThreshold is where a path needs the extended-length prefix to
 	// be accepted by the file security call.
 	longPathThreshold = 248
@@ -55,11 +51,11 @@ const (
 )
 
 type (
-	// aclReader reads access control lists into one reused buffer, so a
-	// traversal of a whole volume does not allocate per entry. principals
-	// caches what each account SID resolved to.
+	// aclReader reads access control lists. descriptor is the one last read,
+	// which the grants last returned point into. principals caches what each
+	// account SID resolved to.
 	aclReader struct {
-		buf        []byte
+		descriptor *windows.SECURITY_DESCRIPTOR
 		broad      []broadPrincipal
 		principals map[string]principal
 	}
@@ -86,18 +82,10 @@ type (
 	}
 )
 
-// advapi32 procedure golang.org/x/sys/windows does not wrap.
-// GetNamedSecurityInfo is not used for the traversal because it allocates a
-// descriptor per call.
-var procGetFileSecurity = windows.NewLazySystemDLL("advapi32.dll").NewProc("GetFileSecurityW")
-
 // newACLReader prepares a reader and the well-known SIDs it classifies
 // grants against.
 func newACLReader() (*aclReader, error) {
-	reader := &aclReader{
-		buf:        make([]byte, aclInitialBuffer),
-		principals: make(map[string]principal),
-	}
+	reader := &aclReader{principals: make(map[string]principal)}
 	for _, kind := range []windows.WELL_KNOWN_SID_TYPE{
 		windows.WinWorldSid,
 		windows.WinAuthenticatedUserSid,
@@ -114,36 +102,23 @@ func newACLReader() (*aclReader, error) {
 
 // grants returns the allow entries of path's access control list. open
 // reports a path with no list at all, which grants everyone everything. The
-// returned grants point into the reader's buffer and are valid until the next
-// call.
+// returned grants point into the descriptor the reader holds and are valid
+// until the next call.
+//
+// The list is read with GetNamedSecurityInfo, which states an entry as
+// inherited wherever icacls and the access editor do. GetFileSecurity, which
+// fills a buffer the caller keeps, was seen on Windows 11 to return the
+// inherited entries of a descriptor without SE_DACL_AUTO_INHERITED unmarked,
+// so that each was taken as set on the path. Microsoft documents neither.
 func (a *aclReader) grants(path string) (grants []aclGrant, open bool, err error) {
 	if len(path) >= longPathThreshold && !strings.HasPrefix(path, longPathPrefix) {
 		path = longPathPrefix + path
 	}
-	name, err := windows.UTF16PtrFromString(path)
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return nil, false, err
 	}
-
-	for {
-		var needed uint32
-		ok, _, callErr := procGetFileSecurity.Call(
-			uintptr(unsafe.Pointer(name)), // #nosec G103 -- pointer to a NUL-terminated UTF-16 string for the duration of the call
-			uintptr(windows.DACL_SECURITY_INFORMATION),
-			uintptr(unsafe.Pointer(&a.buf[0])), // #nosec G103 -- buffer the call fills, sized by the next argument
-			uintptr(len(a.buf)),
-			uintptr(unsafe.Pointer(&needed)), // #nosec G103 -- out parameter
-		)
-		if ok != 0 {
-			break
-		}
-		if !errors.Is(callErr, windows.ERROR_INSUFFICIENT_BUFFER) || int(needed) <= len(a.buf) {
-			return nil, false, callErr
-		}
-		a.buf = make([]byte, needed)
-	}
-
-	sd := (*windows.SECURITY_DESCRIPTOR)(unsafe.Pointer(&a.buf[0])) // #nosec G103 -- the call wrote a self-relative security descriptor at the start of the buffer
+	a.descriptor = sd
 	dacl, _, err := sd.DACL()
 	switch {
 	case errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND), err == nil && dacl == nil:
