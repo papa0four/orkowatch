@@ -150,7 +150,8 @@ func suHost(t *testing.T, gate suGate, entry string, lookupErr error, accounts [
 		return []byte(entry), lookupErr
 	}
 	host := hostAccounts{accounts: slices.Clone(accounts)}
-	host.applySUGate(context.Background(), "/etc/pam.d/su", gate, lookup)
+	gate.file = "/etc/pam.d/su"
+	host.applySUGate(context.Background(), gate, lookup)
 	return host
 }
 

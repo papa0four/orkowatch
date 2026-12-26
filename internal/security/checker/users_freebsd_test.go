@@ -32,6 +32,9 @@ var freebsdAccounts = []userAccount{
 	{username: "a_ftp", uid: 1004, gid: 1004, shell: "/usr/sbin/nologin", password: passwordSet},
 }
 
+// suPolicyFile is where the policies judged here are read from.
+const suPolicyFile = "/etc/pam.d/su"
+
 // judgeFreeBSD applies a su policy to the accounts and judges them as the
 // users check does on a host without sudo.
 func judgeFreeBSD(gate suGate, credentialsRead bool) map[registry.FindingKey]finding.Condition {
@@ -47,7 +50,8 @@ func judgeFreeBSD(gate suGate, credentialsRead bool) map[registry.FindingKey]fin
 	src := privilegeSources{elevated: true, installed: func(string) bool { return false }}
 	host.readPrivilege(context.Background(), src)
 	lookup := func(context.Context, string) ([]byte, error) { return []byte("wheel:*:0:root,a_w\n"), nil }
-	host.applySUGate(context.Background(), suPolicyFile, gate, lookup)
+	gate.file = suPolicyFile
+	host.applySUGate(context.Background(), gate, lookup)
 
 	r := newReport(u.checkIdentity)
 	analyzeUsers(host, r)
@@ -124,7 +128,7 @@ func TestFreeBSDSUPolicies(t *testing.T) {
 		t.Errorf("users.su_group_member: %s %q, want notapplicable", c.Result, c.Reason)
 	}
 
-	const reason = "line 9 of the policy of su gives pam_group the option deny"
+	const reason = "/etc/pam.d/su:9 gives pam_group the option deny"
 	got = judgeFreeBSD(suGate{undecided: reason}, true)
 	for _, key := range suRules() {
 		if c := got[key]; c.Result != finding.ResultUnknown || c.Reason != reason {

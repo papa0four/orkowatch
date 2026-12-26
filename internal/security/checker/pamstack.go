@@ -11,27 +11,88 @@ import (
 	"strings"
 )
 
+const (
+	// pamAuth is the management group that decides who is admitted.
+	pamAuth = "auth"
+
+	// pamInclude is the control that puts another file's rules in a stack's
+	// place, and pamOptionalPrefix begins the type of a rule whose module may
+	// be missing.
+	pamInclude        = "include"
+	pamOptionalPrefix = "-"
+
+	// pamModuleSuffix ends a module's file name, ahead of a version where
+	// the name carries one.
+	pamModuleSuffix = ".so"
+)
+
 type (
-	// pamLayout is where a host's libpam takes its configuration. dirs are the
-	// service directories in the order libpam opens a service in them, and
-	// atInclude is set where libpam carries Debian's @include directive, which
-	// also resolves a relative include in the first directory only. Paths are
-	// relative to the root of the file system read.
+	// pamLibrary reads a host's PAM configuration as its PAM library does.
+	// Linux-PAM and OpenPAM split a rule into words, match its names, resolve
+	// an include, find a service's policy and treat a rule they cannot use
+	// each in their own way, so each is written once and both are asked the
+	// same thing.
+	pamLibrary interface {
+		// services names every service the configuration holds a policy
+		// for.
+		services() []string
+
+		// chain returns the rules service runs for facility, or for every
+		// facility when it is empty, in the order the library reads them and
+		// with included policies in place. It returns why instead where the
+		// library uses none of the policy.
+		chain(service, facility string) ([]pamEntry, string)
+
+		// unread states what of the configuration could not be read or
+		// followed.
+		unread() []string
+	}
+
+	// pamEntry is one rule of a chain: the facility it belongs to, as the
+	// library names it, and the file it is in, relative to the root of the
+	// file system read.
+	pamEntry struct {
+		pamRule
+		facility string
+		file     string
+	}
+
+	// pamLayout is where a host's Linux-PAM takes its configuration. dirs are
+	// the service directories in the order libpam opens a service in them,
+	// and atInclude is set where libpam carries Debian's @include directive,
+	// which also resolves a relative include in the first directory only.
+	// Paths are relative to the root of the file system read.
 	pamLayout struct {
 		dirs      []string
 		conf      string
 		atInclude bool
 	}
 
-	// pamStack reads every service's stack and records the rules that name one
-	// of modules, keyed by where the rule is, with the services that reach it.
-	pamStack struct {
+	// linuxPAM is Linux-PAM's reading of a configuration. Its services come
+	// from the service directories when any of them exists and from pam.conf
+	// only when none does (pam_handlers.c, _pam_init_handlers). A rule it
+	// cannot use is passed over and stated, as libpam installs such a rule to
+	// fail and goes on.
+	linuxPAM struct {
 		fsys     fs.FS
 		layout   pamLayout
-		modules  []string
+		names    []string
+		fromConf bool
+		conf     []pamRule
+		reading  includeChain
+		problems pamProblems
+		entries  []pamEntry
+	}
+
+	// pamProblems is what a library could not read or follow, each stated
+	// once however many services or rule types reach it.
+	pamProblems []string
+
+	// pamStack records the rules that name one of the modules it was read
+	// for, keyed by where the rule is, with the services that reach it.
+	pamStack struct {
 		rules    map[pamRuleKey]map[string]bool
 		order    []pamRuleKey
-		reading  includeChain
 		problems []string
 	}
 
@@ -51,9 +112,9 @@ type (
 		services string
 	}
 
-	// pamRule is one rule as libpam reads it: the service field, present only
-	// in pam.conf, then type, control, the module path or included file, and
-	// the arguments the module is given.
+	// pamRule is one rule as its library reads it: the service field, present
+	// only in pam.conf, then type, control, the module or the included
+	// policy, and the arguments the module is given.
 	pamRule struct {
 		line    int
 		service string
@@ -66,40 +127,105 @@ type (
 
 // pamTypes are the management groups pam.conf(5) lists. A rule with any other
 // type is installed by libpam to fail, so it names no module.
-var pamTypes = []string{"account", "auth", "password", "session"}
+var pamTypes = []string{"account", pamAuth, "password", "session"}
 
-// readPAMStack reads the configuration of every service layout names and
-// returns the rules naming one of modules, and what could not be read. libpam
-// reads the service directories when any of them exists and pam.conf only when
-// none does (pam_handlers.c, _pam_init_handlers).
-func readPAMStack(fsys fs.FS, layout pamLayout, modules []string) *pamStack {
-	s := &pamStack{fsys: fsys, layout: layout, modules: modules, rules: map[pamRuleKey]map[string]bool{}}
-	services, found := s.services()
-	if !found {
-		s.readConf()
-		return s
-	}
-	for _, service := range services {
-		if file, ok := s.open(service, false); ok {
-			s.read(file, service, "")
+// at names where the rule is, as path:line.
+func (e pamEntry) at() string {
+	return lineRef("/"+e.file, e.line)
+}
+
+// pamModuleName returns the name a rule's module goes by: its file name
+// without the directory, the .so suffix and a version after it.
+func pamModuleName(target string) string {
+	name := path.Base(target)
+	if cut := strings.LastIndex(name, pamModuleSuffix); cut >= 0 {
+		version := strings.TrimPrefix(name[cut+len(pamModuleSuffix):], ".")
+		if strings.Trim(version, "0123456789") == "" {
+			return name[:cut]
 		}
 	}
+	return name
+}
+
+// readPAMStack reads the chain of every service lib holds and returns the
+// rules naming one of modules, and what could not be read.
+func readPAMStack(lib pamLibrary, modules []string) *pamStack {
+	s := &pamStack{rules: map[pamRuleKey]map[string]bool{}}
+	var unused []string
+	for _, service := range lib.services() {
+		entries, why := lib.chain(service, "")
+		if why != "" {
+			unused = append(unused, why)
+			continue
+		}
+		for _, entry := range entries {
+			module := path.Base(entry.target)
+			if !slices.Contains(modules, module) {
+				continue
+			}
+			key := pamRuleKey{typ: entry.facility, module: module, file: entry.file, line: entry.line}
+			if s.rules[key] == nil {
+				s.rules[key] = map[string]bool{}
+				s.order = append(s.order, key)
+			}
+			s.rules[key][service] = true
+		}
+	}
+	s.problems = slices.Concat(lib.unread(), unused)
 	return s
 }
 
-// services returns the name of every service file in the service
-// directories, and whether any directory exists.
-func (s *pamStack) services() ([]string, bool) {
+// newLinuxPAM returns Linux-PAM's reading of the configuration layout names.
+func newLinuxPAM(fsys fs.FS, layout pamLayout) *linuxPAM {
+	l := &linuxPAM{fsys: fsys, layout: layout}
+	if names, found := l.list(); found {
+		l.names = names
+		return l
+	}
+	l.fromConf = true
+	l.readConf()
+	return l
+}
+
+func (l *linuxPAM) services() []string { return l.names }
+
+func (l *linuxPAM) unread() []string { return l.problems }
+
+// chain returns service's rules of facility. Linux-PAM uses what it can of a
+// stack, so no reason is ever returned in place of the rules.
+func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
+	l.entries = nil
+	switch {
+	case l.fromConf:
+		if leave, ok := l.reading.enter(l.layout.conf); ok {
+			defer leave()
+		}
+		for _, rule := range l.conf {
+			if rule.service == service {
+				l.follow(rule, l.layout.conf, facility)
+			}
+		}
+	default:
+		if file, ok := l.open(service, false); ok {
+			l.read(file, facility)
+		}
+	}
+	return l.entries, ""
+}
+
+// list returns the name of every service file in the service directories,
+// and whether any directory exists.
+func (l *linuxPAM) list() ([]string, bool) {
 	var names []string
 	var found bool
-	for _, dir := range s.layout.dirs {
-		entries, err := fs.ReadDir(s.fsys, dir)
+	for _, dir := range l.layout.dirs {
+		entries, err := fs.ReadDir(l.fsys, dir)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
 			found = true
-			s.problem("%s could not be listed: %v", "/"+dir, err)
+			l.problems.add("%s could not be listed: %v", "/"+dir, err)
 			continue
 		}
 		found = true
@@ -118,20 +244,20 @@ func (s *pamStack) services() ([]string, bool) {
 // service directories holding it, or, for Debian's directives, the first
 // directory only (pam_handlers.c, _pam_open_config_file; Debian patch
 // 031_pam_include).
-func (s *pamStack) open(name string, include bool) (string, bool) {
+func (l *linuxPAM) open(name string, include bool) (string, bool) {
 	var candidates []string
 	switch {
 	case strings.HasPrefix(name, "/"):
 		candidates = []string{strings.TrimPrefix(path.Clean(name), "/")}
-	case include && s.layout.atInclude:
-		candidates = []string{path.Join(s.layout.dirs[0], name)}
+	case include && l.layout.atInclude:
+		candidates = []string{path.Join(l.layout.dirs[0], name)}
 	default:
-		for _, dir := range s.layout.dirs {
+		for _, dir := range l.layout.dirs {
 			candidates = append(candidates, path.Join(dir, name))
 		}
 	}
 	for _, file := range candidates {
-		if _, err := fs.Stat(s.fsys, file); err == nil {
+		if _, err := fs.Stat(l.fsys, file); err == nil {
 			return file, true
 		}
 	}
@@ -139,62 +265,61 @@ func (s *pamStack) open(name string, include bool) (string, bool) {
 }
 
 // readConf reads pam.conf, whose rules each begin with the service they
-// belong to.
-func (s *pamStack) readConf() {
-	data, err := fs.ReadFile(s.fsys, s.layout.conf)
+// belong to, and names its services in the order the file first has them.
+func (l *linuxPAM) readConf() {
+	data, err := fs.ReadFile(l.fsys, l.layout.conf)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return
 	case err != nil:
-		s.problem("%s could not be read: %v", "/"+s.layout.conf, err)
+		l.problems.add("%s could not be read: %v", "/"+l.layout.conf, err)
 		return
 	}
-	rules, err := parsePAMRules(data, true)
+	l.conf, err = parsePAMRules(data, true)
 	if err != nil {
-		s.problem("%s: %v", "/"+s.layout.conf, err)
+		l.problems.add("%s: %v", "/"+l.layout.conf, err)
 	}
-	if leave, ok := s.reading.enter(s.layout.conf); ok {
-		defer leave()
-	}
-	for _, rule := range rules {
-		s.follow(rule, s.layout.conf, rule.service, "")
+	for _, rule := range l.conf {
+		if !slices.Contains(l.names, rule.service) {
+			l.names = append(l.names, rule.service)
+		}
 	}
 }
 
-// read reads one file of service's stack, keeping the rules of typ, or of
-// every type when typ is empty. A file already being read is not read again:
-// libpam would include it without end.
-func (s *pamStack) read(file, service, typ string) {
-	leave, ok := s.reading.enter(file)
+// read reads one file of a stack, keeping the rules of typ, or of every type
+// when typ is empty. A file already being read is not read again: libpam
+// would include it without end.
+func (l *linuxPAM) read(file, typ string) {
+	leave, ok := l.reading.enter(file)
 	if !ok {
-		s.problem("/%s is included from a file it includes; the inclusion was not followed", file)
+		l.problems.add("/%s is included from a file it includes; the inclusion was not followed", file)
 		return
 	}
 	defer leave()
 
-	data, err := fs.ReadFile(s.fsys, file)
+	data, err := fs.ReadFile(l.fsys, file)
 	if err != nil {
-		s.problem("/%s could not be read: %v", file, err)
+		l.problems.add("/%s could not be read: %v", file, err)
 		return
 	}
 	rules, err := parsePAMRules(data, false)
 	if err != nil {
-		s.problem("/%s: %v", file, err)
+		l.problems.add("/%s: %v", file, err)
 	}
 	for _, rule := range rules {
-		s.follow(rule, file, service, typ)
+		l.follow(rule, file, typ)
 	}
 }
 
-// follow records a rule naming one of the modules, or reads the file a rule
+// follow adds a rule to the chain being read, or reads the file a rule
 // includes. A type libpam does not know installs a rule that fails, which
 // names no module; Debian's @include stands in the type field and includes the
 // requested type, or every type at the top of a stack.
-func (s *pamStack) follow(rule pamRule, file, service, typ string) {
-	ruleType := strings.ToLower(strings.TrimPrefix(rule.typ, "-"))
+func (l *linuxPAM) follow(rule pamRule, file, typ string) {
+	ruleType := strings.ToLower(strings.TrimPrefix(rule.typ, pamOptionalPrefix))
 	switch {
-	case ruleType == "@include" && s.layout.atInclude:
-		s.include(rule.control, file, service, typ)
+	case ruleType == "@include" && l.layout.atInclude:
+		l.include(rule.control, file, typ)
 		return
 	case !slices.Contains(pamTypes, ruleType):
 		return
@@ -202,41 +327,33 @@ func (s *pamStack) follow(rule pamRule, file, service, typ string) {
 		return
 	}
 	switch strings.ToLower(rule.control) {
-	case "include", "substack":
-		s.include(rule.target, file, service, ruleType)
+	case pamInclude, "substack":
+		l.include(rule.target, file, ruleType)
 	default:
-		module := path.Base(rule.target)
-		if rule.target == "" || !slices.Contains(s.modules, module) {
-			return
+		if rule.target != "" {
+			l.entries = append(l.entries, pamEntry{pamRule: rule, facility: ruleType, file: file})
 		}
-		key := pamRuleKey{typ: ruleType, module: module, file: file, line: rule.line}
-		if s.rules[key] == nil {
-			s.rules[key] = map[string]bool{}
-			s.order = append(s.order, key)
-		}
-		s.rules[key][service] = true
 	}
 }
 
 // include reads the file name names, as part of the stack file is in.
-func (s *pamStack) include(name, file, service, typ string) {
+func (l *linuxPAM) include(name, file, typ string) {
 	if name == "" {
-		s.problem("/%s includes no file", file)
+		l.problems.add("/%s includes no file", file)
 		return
 	}
-	target, ok := s.open(name, true)
+	target, ok := l.open(name, true)
 	if !ok {
-		s.problem("/%s includes %s, which is not present", file, name)
+		l.problems.add("/%s includes %s, which is not present", file, name)
 		return
 	}
-	s.read(target, service, typ)
+	l.read(target, typ)
 }
 
-// problem records what could not be read or followed, once however many
-// services or rule types reach it.
-func (s *pamStack) problem(format string, args ...any) {
-	if text := fmt.Sprintf(format, args...); !slices.Contains(s.problems, text) {
-		s.problems = append(s.problems, text)
+// add records a problem unless it is already there.
+func (p *pamProblems) add(format string, args ...any) {
+	if text := fmt.Sprintf(format, args...); !slices.Contains(*p, text) {
+		*p = append(*p, text)
 	}
 }
 

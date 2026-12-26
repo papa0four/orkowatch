@@ -60,7 +60,7 @@ func TestReadPAMStack(t *testing.T) {
 		"usr/lib/pam.d/login":   {Data: []byte("auth required pam_krb5.so\n")},
 		"usr/lib/pam.d/vendor":  {Data: []byte("-session optional /usr/lib/security/pam_sss.so\n@include common-auth\n")},
 	}
-	stack := readPAMStack(fsys, debian, modules)
+	stack := readPAMStack(newLinuxPAM(fsys, debian), modules)
 	got := map[string]string{}
 	for _, module := range modules {
 		for _, w := range stack.wiring(module) {
@@ -95,7 +95,7 @@ func TestReadPAMStack(t *testing.T) {
 		"usr/lib/pam.d/system-auth": {Data: []byte("auth sufficient pam_sss.so\n")},
 		"etc/pam.d/common-auth":     {Data: []byte("auth required pam_krb5.so\n")},
 	}
-	stack = readPAMStack(fsys, other, modules)
+	stack = readPAMStack(newLinuxPAM(fsys, other), modules)
 	if w := stack.wiring("pam_krb5.so"); len(w) != 1 || w[0].services != "common-auth" {
 		t.Errorf("@include was followed outside the Debian family: %+v", w)
 	}
@@ -105,12 +105,12 @@ func TestReadPAMStack(t *testing.T) {
 
 	// pam.conf is read only when no service directory exists.
 	fsys = fstest.MapFS{"etc/pam.conf": {Data: []byte("sshd auth required pam_sss.so\nother account required pam_krb5.so\n")}}
-	stack = readPAMStack(fsys, other, modules)
+	stack = readPAMStack(newLinuxPAM(fsys, other), modules)
 	if w := stack.wiring("pam_sss.so"); len(w) != 1 || w[0].line != "/etc/pam.conf:1" || w[0].services != "sshd" {
 		t.Errorf("pam.conf: %+v", w)
 	}
 	fsys["usr/lib/pam.d/login"] = &fstest.MapFile{Data: []byte("auth required pam_unix.so\n")}
-	if w := readPAMStack(fsys, other, modules).wiring("pam_sss.so"); len(w) != 0 {
+	if w := readPAMStack(newLinuxPAM(fsys, other), modules).wiring("pam_sss.so"); len(w) != 0 {
 		t.Errorf("pam.conf was read beside a service directory: %+v", w)
 	}
 }

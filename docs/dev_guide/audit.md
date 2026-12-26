@@ -608,7 +608,7 @@ no rule.
 | `privilege.go`, `sudo.go` | linux, freebsd; every | `readPrivilege`, `privilegedGroups`, `askSudo`, `parseSudoList` |
 | `suaccess.go`, `sugate.go` | linux, freebsd; every | `ruleSUOpen`, `applySUGate`, `readSUGate` |
 | `directory.go`, `directory_linux.go`, `directory_unsupported.go` | every; linux; the other Unix | `checkDirectoryClients`, `directoryClients`, `pamLayoutFor`, `recordDirectoryClients` |
-| `nsswitch.go`, `pamstack.go` | every | `readNSSwitch`, `readPAMStack` |
+| `nsswitch.go`, `pamstack.go`, `openpam.go` | every | `readNSSwitch`, `pamLibrary`, `readPAMStack`, `newLinuxPAM`, `newOpenPAM` |
 | `ldap.go`, `ldapconf.go`, `sssd.go`, `sssdconf.go`, `krb5.go`, `krb5conf.go` | every | The rules and the configuration readers of OpenLDAP and nslcd, SSSD, and Kerberos |
 | `username.go` | Unix | `isSafeUsername` |
 | `users_windows.go` | windows | `WindowsUserChecker`, its six rule keys, `analyzeAccounts`, `checkPasswordPolicy`, `checkUAC`, `judgeUAC` |
@@ -628,9 +628,25 @@ files and the credential store (`readStoredAccounts`) and then who holds privile
 account may run (`askSudo`). With sudo installed and the run not elevated, the sudo
 rules are `error` and the members of the administrative groups are recorded as evidence.
 FreeBSD also reads the PAM policy of `su` (`readSUGate`, `applySUGate`): a policy that
-requires no group of an account asking for root is `ruleSUOpen`. macOS reads accounts
+requires no group of an account asking for root is `ruleSUOpen`, and a policy OpenPAM
+refuses, with which `su` admits no one, leaves both `su` rules `unknown` with the line
+and the reason. macOS reads accounts
 through `dscl`, and OpenBSD and NetBSD read the local files and ask `id` for each
 account's groups; none of the three reads password state.
+
+A PAM configuration is read through `pamLibrary`, which returns the rules a service
+runs for a facility, in order and with included policies in place. Linux-PAM
+(`newLinuxPAM`) and OpenPAM (`newOpenPAM`) each implement it once, because they differ
+in how a rule is split into words, how its names are matched, what an include names,
+where a service's policy is found, and what a rule they cannot use does: Linux-PAM
+passes over such a rule, and OpenPAM uses none of the policy. `readPAMStack` asks
+either which services reach a module, and `readSUGate` asks OpenPAM for the `auth`
+chain of `su`. OpenPAM's reading follows its policy path (`/etc/pam.d`,
+`/etc/pam.conf`, then the same two under `/usr/local/etc`), falls back to the `other`
+service for a facility a service has no rule of, splits words by the shell's quoting
+rules, and refuses a policy or module file that is not root's or that its group or
+every account can write. A new reader of either library's configuration uses these
+and does not follow includes itself.
 
 Directory clients are judged on Linux only. `checkDirectoryClients` reads
 `nsswitch.conf` and the PAM stack to see which clients the host is wired to, and
@@ -861,7 +877,8 @@ the platforms with definitions, linux and freebsd: `ssh_unix_test.go` and
 `users_privilege_test.go`. Tests with no constraint cover the shared code:
 `finding_test.go` for `report`, `ssh_test.go` for the parser and the judgment of a
 configuration, the directory client tests (`directory_test.go`, `sssd_test.go`,
-`ldap_test.go`, `krb5_test.go`, `pamstack_test.go`), and the sudo and su policy tests
-(`sudo_test.go`, `sugate_test.go`). A parser is tested on what the tool printed on a
+`ldap_test.go`, `krb5_test.go`, `pamstack_test.go`, `openpam_test.go`), and the sudo
+and su policy tests (`sudo_test.go`, `sugate_test.go`, whose cases are the policies
+`su` was run with on FreeBSD 15.1). A parser is tested on what the tool printed on a
 host, kept as a constant or under `testdata`, and a platform's table is tested against
 the registry, as `TestLinuxFirewallToolKeysAreDefined` does.

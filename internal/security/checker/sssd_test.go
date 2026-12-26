@@ -300,7 +300,7 @@ func TestSSSDSnippetIsPresence(t *testing.T) {
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 	fsys := fstest.MapFS{"etc/sssd/conf.d/corp.conf": sssdFile("[sssd]\ndomains = corp\n")}
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-	recordDirectoryClients(r, fsys, directoryClients(linux.Families), nssWiring{}, readPAMStack(fsys, pamLayoutFor(nil), nil))
+	recordDirectoryClients(r, fsys, directoryClients(linux.Families), nssWiring{}, readPAMStack(newLinuxPAM(fsys, pamLayoutFor(nil)), nil))
 	for _, c := range r.finish(context.Background()).Conditions {
 		if c.Key != "users.sssd_configured" {
 			continue
