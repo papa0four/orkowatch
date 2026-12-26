@@ -26,7 +26,7 @@ func scanOf(t *testing.T, root string) finding.AuditResult {
 
 	p := NewPermissionChecker(registry.OSContext{Platform: registry.PlatformWindows}, root, nil)
 	r := newReport(p.checkIdentity)
-	p.scanACLs(context.Background(), root, r)
+	p.scanACLs(context.Background(), volumeScan{roots: []string{root}}, r)
 	return r.finish(context.Background())
 }
 
