@@ -52,6 +52,12 @@ beneath another mount, are named as left out. On macOS, OpenBSD
 and NetBSD the scan keeps to the scan root's filesystem and names each directory
 where another filesystem begins.
 
+On Windows the scan with no path covers every local volume, each walked once: fixed
+drives, volumes mounted in folders, and volumes with no drive letter, which are shown by
+their volume path. Removable, optical, and network drives are not walked, and a volume
+whose filesystem keeps no access control lists is reported once. The report names every
+volume left out with the reason.
+
 When output is piped or redirected there is no display and no question, and the
 run proceeds as it would from a script, except that `owatch audit -v` prints a line
 as it starts each task and one for each it skips, unless the report goes to a file.

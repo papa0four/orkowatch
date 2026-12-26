@@ -66,7 +66,8 @@ owatch audit --ssh
 owatch audit --fwall
 owatch audit --users
 
-# Run the permissions check alone: over the whole system, over a directory
+# Run the permissions check alone: over the whole system, which is every
+# local filesystem, or on Windows every local volume; over a directory
 # and everything beneath it, or on one file
 owatch audit --fperms
 owatch audit --fperms /path/to/directory
@@ -98,7 +99,7 @@ With no check flags given, all checks run by default.
 | `--ssh` | Run SSH configuration check | false |
 | `--fwall` | Run firewall configuration check | false |
 | `--users` | Run user accounts check | false |
-| `--fperms [path]` | Run file permissions check: over the whole system with no path, over a directory and everything beneath it, or on one file. `--fperms=path` is the same | false |
+| `--fperms [path]` | Run file permissions check: over the whole system with no path (every local filesystem, on Windows every local volume), over a directory and everything beneath it, or on one file. `--fperms=path` is the same | false |
 | `--skip-checks` | Comma-separated checks to skip (firewall, permissions, ssh, users) | none |
 | `-o, --output` | Format of the full report, wherever it goes (`--plain`, `--report-file`, or `t` in the browser): text, json, yaml. Unspecified, a report file is JSON and anything else is text | text |
 | `--report-file` | Save report to directory; filename is generated automatically | none |

@@ -433,7 +433,7 @@ is listed as the word.
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
 | `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` |
-| `scan_mounts.go` | Unix | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
+| `scan_mounts.go` | every | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
 | `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount |
 | `permissions_ssh_linux.go`, `permissions_selinux_linux.go`, `permissions_plain.go` | linux; linux; the other Unix systems | `checkSSHDirs`; `checkSELinux`; and `platformPermissionRules` with `checkPlatformPermissions`, which are empty on the others |
 | `mounts_unjudged.go` | darwin, openbsd, netbsd | `readMounts` reporting that mounts are not judged |
@@ -441,7 +441,8 @@ is listed as the word.
 | `reach_linux.go`, `reach_freebsd.go` | linux, freebsd | How a directory's ACL is read and whether an account other than root is in root's group |
 | `reach_unsupported.go` | darwin, openbsd, netbsd | A `deniedJudge` that reports `reachUnsupported` |
 | `accountdb.go` | linux, freebsd, openbsd, netbsd | `nameServiceKnows`, which asks the name service for an identifier no local file holds |
-| `permissions_windows.go` | windows | `WindowsPermissionChecker`, its five rule keys, `scanACLs`, `judgeGrants`, `checkNetworkShares` |
+| `permissions_windows.go` | windows | `WindowsPermissionChecker`, its five rule keys, `plan`, `scanACLs`, `judgeGrants`, `checkNetworkShares` |
+| `volumes_windows.go` | windows | `readVolumes`, the kind of each volume, and `planVolumes`, which makes a `volumeScan` of them |
 | `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by |
 | `netapi_windows.go` | windows | The Network Management API calls, shared with the users check: `localShares` here |
 
@@ -505,7 +506,19 @@ filesystem it could not judge. `ruleUnowned` is also `error` when it found none 
 owner or group could not be looked up. `ruleSetID` rests on each set-ID file found. The
 count goes to the observer every `progressStep` entries and once at the end.
 
-On Windows the scan root defaults to the system volume. `scanACLs` walks it the same
+On Windows a scan with no root covers every local volume. `readVolumes` lists the volumes
+with the drive letters and folders each is mounted at, `volume.kind` judges each by what
+Windows calls its drive and whether its filesystem keeps access control lists, and
+`planVolumes` makes the plan with `planScan`, the one the Unix scan uses. A local volume is
+walked once: from its drive letter, from a folder where it has no letter, and from its
+volume path, `\\?\Volume{...}\`, where it has neither, since any process reaches it
+there. With a root, the root and each local volume mounted beneath it are walked. A
+removable, optical, or network drive is left and named, and so is a mount point the plan
+does not hold. A volume without access control lists is not walked: one a path leads to
+is `ruleEveryoneFull` once, and one with only its volume path, as the EFI system partition,
+is named, since Windows was seen to deny it to a process that was not elevated.
+
+`scanACLs` walks the roots the same
 way and `judgeGrants` judges each entry's grants to Everyone, Authenticated Users,
 and Users: full control by Everyone (`ruleEveryoneFull`) or Users (`ruleUsersFull`),
 any other full, modify, or write grant to a broad group (`ruleBroadWrite`), and such
