@@ -145,6 +145,13 @@ owatch all --skip-modules listeners --skip-checks firewall
 The permissions check with no path reads the entire filesystem, and on a terminal
 owatch asks before starting it; `--yes` skips the question.
 
+On Windows that is every local volume, not `C:` alone: each fixed drive, a volume mounted
+in a folder, and a volume with no drive letter, such as a recovery partition, which any
+account can still reach. Removable drives, CD and DVD drives, and network drives aren't
+scanned, and the report names each with the reason. A drive whose filesystem keeps no
+permissions, as FAT32 and exFAT, is reported once as open to every account. To scan one
+drive, name it: `owatch audit --fperms D:\`.
+
 ### Saving and reopening a report
 
 ```bash

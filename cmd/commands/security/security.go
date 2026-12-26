@@ -269,8 +269,9 @@ report of owatch all holds one.
   owatch audit --fwall
   owatch audit --users
 
-  # Run the permissions check alone: over the whole system, over a
-  # directory and everything beneath it, or on one file
+  # Run the permissions check alone: over the whole system, which is every
+  # local filesystem, or on Windows every local volume; over a directory and
+  # everything beneath it; or on one file
   owatch audit --fperms
   owatch audit --fperms /path/to/directory
   owatch audit --fperms /path/to/file
@@ -301,7 +302,7 @@ report of owatch all holds one.
 	cmd.Flags().BoolVar(&c.checkUsers, "users", false,
 		"Run user accounts check")
 	cmd.Flags().BoolFunc("fperms",
-		"Run file permissions check over the whole system, or over the directory or file that follows",
+		"Run file permissions check over the whole system (every local filesystem, on Windows every local volume), or over the directory or file that follows",
 		c.selectFilePerms)
 
 	c.audit = BindAudit(cmd)

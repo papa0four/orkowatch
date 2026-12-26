@@ -1,10 +1,8 @@
-//go:build linux || darwin || freebsd || openbsd || netbsd
-
 // internal/security/checker/scan_mounts.go
 
 // Which filesystems beneath a scan root the permissions scan walks. Each
-// platform reads its mount table and judges every mount; the plan made from
-// those judgments is the same on all of them.
+// platform reads its mount table, or on Windows its volumes, and judges every
+// mount; the plan made from those judgments is the same on all of them.
 
 package checker
 
@@ -71,18 +69,26 @@ const (
 	mountPseudo
 	mountNetwork
 	mountFUSE
+	mountRemovable
+	mountOptical
+	mountOpen
+	mountUnread
 )
 
 const (
 	leftPseudo leftReason = iota
 	leftNetwork
 	leftFUSE
+	leftRemovable
+	leftOptical
+	leftNoACLs
 	leftSame
 	leftHidden
 	leftUnjudgedPlatform
 	leftUnjudged
 	leftUnlisted
 	leftNoTable
+	leftUnread
 )
 
 // leftReasons words each reason as the report states it, and says whether a
@@ -96,12 +102,16 @@ var leftReasons = map[leftReason]struct {
 	leftPseudo:           {"pseudo-filesystem", false},
 	leftNetwork:          {"network filesystem", false},
 	leftFUSE:             {"FUSE filesystem", false},
+	leftRemovable:        {"removable drive", false},
+	leftOptical:          {"CD or DVD drive", false},
+	leftNoACLs:           {"keeps no access control lists", false},
 	leftSame:             {"same filesystem as another path", false},
 	leftHidden:           {"hidden beneath another mount", false},
 	leftUnjudgedPlatform: {"filesystems are not judged on this platform", false},
 	leftUnjudged:         {"no judgment for the filesystem type", true},
 	leftUnlisted:         {"not in the mount table when the scan began", true},
 	leftNoTable:          {"the mount table could not be read", true},
+	leftUnread:           {"the volume could not be read", true},
 }
 
 // reason is why a mount of this kind is left out. A kind that is walked has
@@ -114,6 +124,14 @@ func (k mountKind) reason() leftReason {
 		return leftNetwork
 	case mountFUSE:
 		return leftFUSE
+	case mountRemovable:
+		return leftRemovable
+	case mountOptical:
+		return leftOptical
+	case mountOpen:
+		return leftNoACLs
+	case mountUnread:
+		return leftUnread
 	default:
 		return leftUnjudged
 	}
