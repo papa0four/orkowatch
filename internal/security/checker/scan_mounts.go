@@ -89,12 +89,14 @@ const (
 	leftUnlisted
 	leftNoTable
 	leftUnread
+	leftStalled
 )
 
 // leftReasons words each reason as the report states it, and says whether a
 // mount left out for it means the scan did not see everything it should
 // have. A pseudo-filesystem left out is the scan working as meant; a
-// filesystem nothing could judge is a gap.
+// filesystem nothing could judge is a gap, and so is one the scan gave up on
+// partway, which differs only in that some of it was read.
 var leftReasons = map[leftReason]struct {
 	text string
 	gap  bool
@@ -112,6 +114,7 @@ var leftReasons = map[leftReason]struct {
 	leftUnlisted:         {"not in the mount table when the scan began", true},
 	leftNoTable:          {"the mount table could not be read", true},
 	leftUnread:           {"the volume could not be read", true},
+	leftStalled:          {"stopped answering", true},
 }
 
 // reason is why a mount of this kind is left out. A kind that is walked has
@@ -285,7 +288,7 @@ func reportLeft(r *report, left []leftMount) string {
 		return cmp.Or(cmp.Compare(a.reason, b.reason), strings.Compare(a.point, b.point))
 	})
 
-	var gaps int
+	var unjudged, stalled int
 	for len(left) > 0 {
 		reason := left[0].reason
 		var names []string
@@ -294,16 +297,27 @@ func reportLeft(r *report, left []leftMount) string {
 			left = left[1:]
 		}
 
-		symbol := finding.SymbolInfo
+		symbol, what := finding.SymbolInfo, "Not walked"
 		if leftReasons[reason].gap {
 			symbol = finding.SymbolWarning
-			gaps += len(names)
+			unjudged += len(names)
 		}
-		r.note(symbol, "Not walked, %s: %s", leftReasons[reason].text, strings.Join(names, ", "))
+		// One given up on was walked as far as it answered, and is counted
+		// apart from those that were not walked at all.
+		if reason == leftStalled {
+			what = "Given up on"
+			unjudged -= len(names)
+			stalled += len(names)
+		}
+		r.note(symbol, "%s, %s: %s", what, leftReasons[reason].text, strings.Join(names, ", "))
 	}
 
-	if gaps == 0 {
-		return ""
+	var gaps []string
+	if unjudged > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d filesystems beneath the scan root could not be judged and went unscanned", unjudged))
 	}
-	return fmt.Sprintf("%d filesystems beneath the scan root could not be judged and went unscanned", gaps)
+	if stalled > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d filesystems stopped answering and were scanned only in part", stalled))
+	}
+	return strings.Join(gaps, "; ")
 }

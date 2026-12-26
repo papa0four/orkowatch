@@ -4,10 +4,14 @@
 
 package checker
 
-import "github.com/papa0four/orkowatch/internal/security/registry"
+import (
+	"context"
+
+	"github.com/papa0four/orkowatch/internal/security/registry"
+)
 
 // platformPermissionRules are none: these platforms define no rule beyond those
 // every Unix check judges.
 var platformPermissionRules []registry.FindingKey
 
-func checkPlatformPermissions(registry.OSContext, string, *report) {}
+func checkPlatformPermissions(context.Context, registry.OSContext, string, *report) {}

@@ -5,6 +5,7 @@
 package checker
 
 import (
+	"context"
 	"os"
 	"slices"
 
@@ -17,8 +18,8 @@ import (
 var platformPermissionRules = []registry.FindingKey{ruleSSHDir}
 
 // checkPlatformPermissions concludes them, and those of the host's family.
-func checkPlatformPermissions(osCtx registry.OSContext, root string, r *report) {
-	checkSSHDirs(root, r)
+func checkPlatformPermissions(ctx context.Context, osCtx registry.OSContext, root string, r *report) {
+	checkSSHDirs(ctx, root, r)
 	checkSELinux(osCtx, root, r)
 }
 

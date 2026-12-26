@@ -6,11 +6,13 @@ package checker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -296,17 +298,23 @@ func TestReadDirStopsAtMounts(t *testing.T) {
 		t.Fatal("no filesystem identity for the temporary directory")
 	}
 
-	w := &fsWalk{ids: newIdentityCache(), denied: &deniedJudge{}, plan: scanPlan{
-		stops: map[string]struct{}{filepath.Join(dir, "planned"): {}},
-		stray: leftUnlisted,
-	}}
-	here := treewalk.Dir[walkState]{Path: dir, State: walkState{dev: dev}}
-	subdirs, found := w.readDir(context.Background(), here)
+	w := newFSWalk()
+	w.plan = scanPlan{stops: map[string]struct{}{filepath.Join(dir, "planned"): {}}, stray: leftUnlisted}
+	var answers int
+	alive := func() { answers++ }
+	here := treewalk.Dir[walkState]{Path: dir, State: walkState{from: dir, dev: dev}}
+	subdirs, found := w.readDir(context.Background(), here, alive)
 	if len(subdirs) != 1 || subdirs[0].Path != filepath.Join(dir, "kept") || found.scanned != 2 || len(found.left) != 0 {
 		t.Errorf("read %d entries into %v and left %v, want kept and the file", found.scanned, subdirs, found.left)
 	}
-	if subdirs[0].State.dev != dev {
-		t.Errorf("kept carries device %d, want its filesystem's %d", subdirs[0].State.dev, dev)
+	if subdirs[0].State.dev != dev || subdirs[0].State.from != dir {
+		t.Errorf("kept carries device %d walked from %q, want its filesystem's %d and %q",
+			subdirs[0].State.dev, subdirs[0].State.from, dev, dir)
+	}
+	// The listing and the two entries that were asked about: the mount point
+	// the plan decided is not asked.
+	if answers != 3 {
+		t.Errorf("the walk was told of %d answers, want 3", answers)
 	}
 
 	// Read as though it were on another filesystem, a directory the plan
@@ -314,7 +322,7 @@ func TestReadDirStopsAtMounts(t *testing.T) {
 	// classified all the same: an overlay gives its files the device of the
 	// layer beneath, so a file's device marks no boundary.
 	elsewhere := treewalk.Dir[walkState]{Path: dir, State: walkState{dev: dev + 1}}
-	subdirs, found = w.readDir(context.Background(), elsewhere)
+	subdirs, found = w.readDir(context.Background(), elsewhere, alive)
 	if len(subdirs) != 0 || found.scanned != 1 || len(found.left) != 1 ||
 		found.left[0].point != filepath.Join(dir, "kept") || found.left[0].reason != leftUnlisted {
 		t.Errorf("read %d entries into %v and left %v, want kept left out as unlisted", found.scanned, subdirs, found.left)
@@ -335,16 +343,175 @@ func TestEnterMountPoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w := &fsWalk{ids: newIdentityCache(), denied: &deniedJudge{}}
+	w := newFSWalk()
+	in, err := w.enter(context.Background(), root, point)
+	if err != nil || !in.walk || in.start.Path != point || in.start.State.reach != reachNonRoot ||
+		in.start.State.from != point || in.found.scanned != 1 {
+		t.Errorf("enter(%s) = %+v, %v, want the directory, reachable, walked from itself, 1 scanned", point, in, err)
+	}
+	if in, err := w.enter(context.Background(), root, file); err != nil || in.walk || in.found.scanned != 1 {
+		t.Errorf("a file mount point = %+v, %v, want it classified and not handed to the walk", in, err)
+	}
+	if in, err := w.enter(context.Background(), root, filepath.Join(root, "gone")); err == nil || in.walk {
+		t.Errorf("a missing mount point = %+v, %v, want an error", in, err)
+	}
+}
+
+// A mount point that cannot be entered is counted unreadable and the walk
+// goes on; a scan root that cannot is the walk's failure.
+func TestWalkOfAPointThatCannotBeEntered(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	var scan fsScan
-	start, ok := w.enter(context.Background(), &scan, root, point)
-	if !ok || start.Path != point || start.State.reach != reachNonRoot || scan.scanned != 1 {
-		t.Errorf("enter(%s) = %+v, %v with %d scanned, want the directory, reachable, 1 scanned", point, start, ok, scan.scanned)
+	err := newFSWalk().walk(context.Background(), root, []string{root, filepath.Join(root, "gone")}, scan.merge)
+	if err != nil || scan.unreadable != 1 || scan.scanned != 2 {
+		t.Errorf("walk = %v with %d unreadable and %d scanned, want no error, 1, and 2", err, scan.unreadable, scan.scanned)
 	}
-	if _, ok := w.enter(context.Background(), &scan, root, file); ok || scan.scanned != 2 {
-		t.Errorf("a file mount point was handed to the walk or not classified: %d scanned", scan.scanned)
+
+	gone := filepath.Join(root, "gone")
+	err = newFSWalk().walk(context.Background(), gone, []string{gone}, scan.merge)
+	if err == nil || !strings.Contains(err.Error(), "stat scan root "+gone) {
+		t.Errorf("walk of a missing root = %v, want an error naming it", err)
 	}
-	if _, ok := w.enter(context.Background(), &scan, root, filepath.Join(root, "gone")); ok || scan.unreadable != 1 {
-		t.Errorf("a missing mount point: %d unreadable, want 1", scan.unreadable)
+}
+
+// stalling returns a tree with a root, a filesystem mounted at its mnt whose
+// two directories named stuck never answer, and a walk of both. The reads
+// left waiting end with the test.
+func stalling(t *testing.T) (w *fsWalk, root, point string) {
+	t.Helper()
+	root = t.TempDir()
+	point = filepath.Join(root, "mnt")
+	for _, dir := range []string{filepath.Join(root, "kept"), filepath.Join(point, "stuck"), filepath.Join(point, "stuck too"), filepath.Join(point, "fine")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{filepath.Join(root, "kept", "file"), filepath.Join(point, "fine", "file")} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	w = newFSWalk()
+	w.bound = stallBound
+	w.plan = scanPlan{stops: map[string]struct{}{point: {}}, stray: leftUnlisted}
+	w.list = func(dir string) ([]os.DirEntry, error) {
+		if strings.HasPrefix(filepath.Base(dir), "stuck") {
+			<-release
+		}
+		return os.ReadDir(dir)
+	}
+	return w, root, point
+}
+
+// stallBound is short enough to wait out in a test and long enough that a
+// read of a temporary directory is never taken for one that stopped.
+const stallBound = 200 * time.Millisecond
+
+// A filesystem that stops answering does not hold the walk: it is given up
+// on and named once with where it stopped, and the rest is scanned.
+func TestWalkGivesUpOnAFilesystemThatStopsAnswering(t *testing.T) {
+	w, root, point := stalling(t)
+
+	var scan fsScan
+	began := time.Now()
+	err := w.walk(context.Background(), root, []string{root, point}, scan.merge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(began); waited > 10*stallBound {
+		t.Errorf("the walk took %s with a bound of %s", waited, stallBound)
+	}
+
+	// Two of its directories did not answer, and it is named once, with
+	// whichever of them the walk gave up at first.
+	at := "no answer within " + stallBound.String() + " at " + filepath.Join(point, "stuck")
+	if len(scan.left) != 1 || scan.left[0].point != point || scan.left[0].reason != leftStalled ||
+		!strings.HasPrefix(scan.left[0].detail, at) {
+		t.Errorf("left %+v, want only %s, given up on, with %q", scan.left, point, at)
+	}
+	// root, kept and its file, and mnt with the three directories in it. What
+	// was beneath fine depends on whether it was read before the other gave
+	// up, so it is not counted on.
+	if scan.scanned < 6 {
+		t.Errorf("scanned %d entries, want the root's filesystem whole and the other as far as it answered", scan.scanned)
+	}
+	if !w.quit.has(point) || w.quit.has(root) {
+		t.Errorf("given up on: mount %t, root %t, want the mount alone", w.quit.has(point), w.quit.has(root))
+	}
+}
+
+// Once a filesystem is given up on, a directory of it still waiting is not
+// read, and one of another filesystem is.
+func TestVisitPassesOverAFilesystemGivenUpOn(t *testing.T) {
+	w, root, point := stalling(t)
+	var read []string
+	list := w.list
+	w.list = func(dir string) ([]os.DirEntry, error) {
+		read = append(read, dir)
+		return list(dir)
+	}
+
+	stuck := treewalk.Dir[walkState]{Path: filepath.Join(point, "stuck"), State: walkState{from: point}}
+	if _, found := w.visit(context.Background(), stuck); len(found.left) != 1 {
+		t.Fatalf("the first directory that did not answer left %+v, want the filesystem", found.left)
+	}
+	if _, found := w.visit(context.Background(), stuck); len(found.left) != 0 {
+		t.Errorf("a filesystem given up on was named again: %+v", found.left)
+	}
+
+	read = nil
+	fine := treewalk.Dir[walkState]{Path: filepath.Join(point, "fine"), State: walkState{from: point}}
+	if subdirs, found := w.visit(context.Background(), fine); len(read) != 0 || len(subdirs) != 0 || found.scanned != 0 {
+		t.Errorf("a directory of a filesystem given up on was read: %v", read)
+	}
+	kept := treewalk.Dir[walkState]{Path: filepath.Join(root, "kept"), State: walkState{from: root}}
+	if _, found := w.visit(context.Background(), kept); found.scanned != 1 {
+		t.Errorf("a directory of another filesystem scanned %d entries, want 1", found.scanned)
+	}
+}
+
+// A walk that is canceled while a read waits ends with the cancellation, and
+// does not call the filesystem one that stopped answering.
+func TestWalkCanceledWhileAReadWaits(t *testing.T) {
+	w, root, point := stalling(t)
+	w.bound = time.Hour
+	ctx, cancel := context.WithTimeout(context.Background(), stallBound)
+	defer cancel()
+
+	var scan fsScan
+	err := w.walk(ctx, root, []string{root, point}, scan.merge)
+	if !errors.Is(err, context.DeadlineExceeded) || len(scan.left) != 0 {
+		t.Errorf("walk = %v leaving %+v, want the deadline and nothing given up on", err, scan.left)
+	}
+}
+
+// A filesystem given up on is named apart from those not walked, and leaves
+// each scan rule that found nothing without a pass.
+func TestReportScanNamesWhatWasGivenUpOn(t *testing.T) {
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	r := newReport(checkIdentity{osCtx: linux})
+	reportScan(r, fsScan{scanned: 3, left: []leftMount{
+		{point: "/sys", fstype: "sysfs", reason: leftPseudo},
+		{point: "/srv/odd", fstype: "oddfs", reason: leftUnjudged},
+		{point: "/mnt/slow", detail: "no answer within 30s at /mnt/slow/a", reason: leftStalled},
+	}}, nil)
+
+	details := strings.Join(r.finish(context.Background()).Details, "\n")
+	if want := "[!] Given up on, stopped answering: /mnt/slow (no answer within 30s at /mnt/slow/a)"; !strings.Contains(details, want) {
+		t.Errorf("the report lacks %q:\n%s", want, details)
+	}
+	const reason = "1 filesystems beneath the scan root could not be judged and went unscanned; " +
+		"1 filesystems stopped answering and were scanned only in part"
+	for _, key := range []registry.FindingKey{ruleSetID, ruleWorldWritable, ruleUnowned} {
+		if got := conditions(r)[key]; got.Result != finding.ResultError || got.Reason != reason {
+			t.Errorf("%s = %s (%s), want an error saying %q", key, got.Result, got.Reason, reason)
+		}
 	}
 }

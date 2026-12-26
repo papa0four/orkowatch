@@ -7,6 +7,7 @@ package checker
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/fspath"
@@ -117,20 +119,42 @@ type (
 	// fsWalk is what every worker of one filesystem traversal shares, all of
 	// it either read-only or guarding itself. plan says which mount points
 	// the descent stops at, and denied is the platform's judgment of a
-	// directory whose mode bits deny traversal. What a worker finds is
-	// returned from its visit rather than written here.
+	// directory whose mode bits deny traversal. list reads a directory, bound
+	// is how long one read may go unanswered, and quit holds the filesystems
+	// that let one. What a
+	// worker finds is returned from its visit rather than written here.
 	fsWalk struct {
 		ids    *identityCache
 		plan   scanPlan
 		denied *deniedJudge
+		quit   *givenUp
+		list   func(dir string) ([]os.DirEntry, error)
+		bound  time.Duration
 	}
 
 	// walkState is what a directory hands to its contents: how far the
-	// chain above them can be reached, and the device of the filesystem
-	// being walked, which an entry on another filesystem does not share.
+	// chain above them can be reached, the device of the filesystem being
+	// walked, which an entry on another filesystem does not share, and the
+	// mount point that filesystem is walked from.
 	walkState struct {
+		from  string
 		reach reachability
 		dev   uint64
+	}
+
+	// entered is a point a walk starts from, the scan root or a mount point:
+	// the entry itself classified, and the directory to read where it is one.
+	entered struct {
+		start treewalk.Dir[walkState]
+		found fsScan
+		walk  bool
+	}
+
+	// givenUp is the filesystems a walk stopped reading because one did not
+	// answer, each by the point it is walked from.
+	givenUp struct {
+		mu   sync.Mutex
+		from map[string]struct{}
 	}
 
 	// pathLocation names the kind of place everything beneath prefix is.
@@ -232,6 +256,16 @@ func locationOf(path string) string {
 	}
 	return ""
 }
+
+// readBound is how long one read of a filesystem may go unanswered before the
+// scan gives up on that filesystem. The slowest read measured across whole
+// scans of the reference machines took under a tenth of a second, and a disk
+// that has spun down answers within several, so nothing that is going to
+// answer is given up on.
+const readBound = 30 * time.Second
+
+// errNoIdentity is an entry the platform gave no owner, group, and device for.
+var errNoIdentity = errors.New("no filesystem identity")
 
 // The rules this check concludes: two judged on the critical paths, three on
 // every entry the traversal visits.
@@ -346,7 +380,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 
 	r.note(finding.SymbolInfo, "Scanning %s", root)
 	p.checkCriticalPaths(root, r)
-	checkPlatformPermissions(p.osCtx, root, r)
+	checkPlatformPermissions(ctx, p.osCtx, root, r)
 
 	scan, err := p.scanFilesystem(ctx, root)
 	reportScan(r, scan, err)
@@ -516,40 +550,14 @@ func (s shippedStates) holds(perm os.FileMode, group string) bool {
 // and the results are merged by one goroutine and sorted by path, so the
 // report is the same from run to run whatever order the workers finished in.
 func (p *UnixPermissionChecker) scanFilesystem(ctx context.Context, root string) (fsScan, error) {
-	rootInfo, err := os.Lstat(root)
-	if err != nil {
-		return fsScan{}, fmt.Errorf("stat scan root %s: %w", root, err)
-	}
-	uid, gid, rootDev, ok := fileIdentity(rootInfo)
-	if !ok {
-		return fsScan{}, fmt.Errorf("stat scan root %s: no filesystem identity", root)
-	}
+	w := newFSWalk()
 
-	w := &fsWalk{ids: newIdentityCache(), denied: &deniedJudge{}}
-
-	// The root is an entry too. Nothing above it is examined, so it starts
-	// reachable and confers on its contents whatever its own mode allows.
 	var scan fsScan
-	w.classify(ctx, &scan, root, rootInfo, uid, gid, reachNonRoot)
-	if !rootInfo.IsDir() {
-		return scan, nil
-	}
-	starts := []treewalk.Dir[walkState]{{
-		Path:  root,
-		State: walkState{reach: w.conferred(ctx, root, reachNonRoot, rootInfo.Mode(), uid, gid), dev: rootDev},
-	}}
-
-	w.plan, scan.tableErr = planFor(root)
+	w.plan, scan.tableErr = planFor(ctx, root)
 	scan.left = w.plan.left
-	for _, point := range w.plan.starts {
-		if start, ok := w.enter(ctx, &scan, root, point); ok {
-			starts = append(starts, start)
-		}
-	}
 
 	counter := scanCounter{report: p.progress}
-	counter.add(scan.scanned)
-	err = treewalk.Run(ctx, scanWorkers, starts, w.readDir, func(found fsScan) {
+	err := w.walk(ctx, root, append([]string{root}, w.plan.starts...), func(found fsScan) {
 		scan.merge(found)
 		counter.add(found.scanned)
 	})
@@ -559,49 +567,106 @@ func (p *UnixPermissionChecker) scanFilesystem(ctx context.Context, root string)
 	return scan, err
 }
 
+// newFSWalk returns a walk that reads the host's directories, each read held
+// to readBound.
+func newFSWalk() *fsWalk {
+	return &fsWalk{ids: newIdentityCache(), denied: &deniedJudge{}, quit: &givenUp{}, list: os.ReadDir, bound: readBound}
+}
+
 // planFor reads the host's mount table and plans the scan of root from it. A
 // directory on a filesystem the plan does not name is left out and reported
 // for the reason the plan could not name it: the platform is not judged, the
-// table could not be read, or the mount came after the table was read.
-func planFor(root string) (scanPlan, error) {
-	mounts, judged, err := readMounts()
+// table could not be read, or the mount came after the table was read. A
+// platform may ask a mount about itself to read its table, so the reading is
+// held to readBound like any other.
+func planFor(ctx context.Context, root string) (scanPlan, error) {
+	type table struct {
+		mounts []mount
+		judged bool
+		err    error
+	}
+	read, answered := treewalk.Within(ctx, readBound, func(func()) table {
+		mounts, judged, err := readMounts()
+		return table{mounts, judged, err}
+	})
 	switch {
-	case err != nil:
-		return scanPlan{stray: leftNoTable}, err
-	case !judged:
+	case !answered:
+		return scanPlan{stray: leftNoTable}, cmp.Or(ctx.Err(), fmt.Errorf("no answer within %s", readBound))
+	case read.err != nil:
+		return scanPlan{stray: leftNoTable}, read.err
+	case !read.judged:
 		return scanPlan{stray: leftUnjudgedPlatform}, nil
 	}
-	plan := planScan(root, mounts)
+	plan := planScan(root, read.mounts)
 	plan.stray = leftUnlisted
 	return plan, nil
 }
 
-// enter classifies a mount point the plan walks from and returns it as a
+// walk enters each point and reads the trees beneath them, handing collect
+// what each entry and each directory gave. collect is called by one goroutine
+// at a time. The scan root is the one point that must be read: a walk that
+// cannot enter it has nothing to report and fails.
+func (w *fsWalk) walk(ctx context.Context, root string, points []string, collect func(fsScan)) error {
+	var starts []treewalk.Dir[walkState]
+	for _, point := range points {
+		in, err := w.enter(ctx, root, point)
+		switch {
+		case err == nil:
+		case point == root:
+			return fmt.Errorf("stat scan root %s: %w", root, err)
+		default:
+			in.found.unreadable++
+		}
+		collect(in.found)
+		if in.walk {
+			starts = append(starts, in.start)
+		}
+	}
+	return treewalk.Run(ctx, scanWorkers, starts, w.visit, collect)
+}
+
+// enter classifies a point the walk starts from and returns it as a
 // directory to read. No visit arrives at a mount point, since the descent
 // stops at each, so what its parents confer is read from the chain between
-// the scan root and it. A mount point that cannot be read is counted, and one
-// that is a file is the whole of its mount.
-func (w *fsWalk) enter(ctx context.Context, scan *fsScan, root, point string) (treewalk.Dir[walkState], bool) {
-	info, err := os.Lstat(point)
-	if err != nil {
-		scan.unreadable++
-		return treewalk.Dir[walkState]{}, false
+// the scan root and it, and the root starts reachable, since nothing above it
+// is examined. A point that is a file is the whole of its mount. One that
+// does not answer is given up on before anything beneath it is read.
+func (w *fsWalk) enter(ctx context.Context, root, point string) (entered, error) {
+	type result struct {
+		in  entered
+		err error
 	}
-	uid, gid, dev, ok := fileIdentity(info)
-	if !ok {
-		scan.unreadable++
-		return treewalk.Dir[walkState]{}, false
-	}
+	got, answered := treewalk.Within(ctx, w.bound, func(func()) result {
+		info, err := os.Lstat(point)
+		if err != nil {
+			return result{err: err}
+		}
+		uid, gid, dev, ok := fileIdentity(info)
+		if !ok {
+			return result{err: errNoIdentity}
+		}
 
-	reach := w.reachAbove(ctx, root, point)
-	w.classify(ctx, scan, point, info, uid, gid, reach)
-	if !info.IsDir() {
-		return treewalk.Dir[walkState]{}, false
+		reach := reachNonRoot
+		if point != root {
+			reach = w.reachAbove(ctx, root, point)
+		}
+		in := entered{walk: info.IsDir()}
+		w.classify(ctx, &in.found, point, info, uid, gid, reach)
+		in.start = treewalk.Dir[walkState]{
+			Path:  point,
+			State: walkState{from: point, reach: w.conferred(ctx, point, reach, info.Mode(), uid, gid), dev: dev},
+		}
+		return result{in: in}
+	})
+	switch {
+	case answered:
+		return got.in, got.err
+	case ctx.Err() != nil:
+		return entered{}, ctx.Err()
+	case point == root:
+		return entered{}, fmt.Errorf("no answer within %s", w.bound)
 	}
-	return treewalk.Dir[walkState]{
-		Path:  point,
-		State: walkState{reach: w.conferred(ctx, point, reach, info.Mode(), uid, gid), dev: dev},
-	}, true
+	return entered{found: w.giveUp(point, point)}, nil
 }
 
 // reachAbove returns what the directories from root down to path's parent
@@ -632,14 +697,79 @@ func (w *fsWalk) reachAbove(ctx context.Context, root, path string) reachability
 	}
 }
 
+// visit reads one directory, held to the walk's bound. A directory that does
+// not answer ends the walk of its filesystem: the directories of it still
+// waiting are passed over unread, since each would cost the bound again, and
+// the rest of the scan goes on.
+func (w *fsWalk) visit(ctx context.Context, dir treewalk.Dir[walkState]) ([]treewalk.Dir[walkState], fsScan) {
+	if w.quit.has(dir.State.from) {
+		return nil, fsScan{}
+	}
+
+	type read struct {
+		subdirs []treewalk.Dir[walkState]
+		found   fsScan
+	}
+	got, answered := treewalk.Within(ctx, w.bound, func(alive func()) read {
+		subdirs, found := w.readDir(ctx, dir, alive)
+		return read{subdirs, found}
+	})
+	switch {
+	case answered:
+		return got.subdirs, got.found
+	case ctx.Err() != nil:
+		return nil, fsScan{}
+	}
+	return nil, w.giveUp(dir.State.from, dir.Path)
+}
+
+// giveUp ends the walk of the filesystem walked from point, and returns it
+// as a mount the report names, once however many of its directories did not
+// answer.
+func (w *fsWalk) giveUp(point, at string) fsScan {
+	if !w.quit.add(point) {
+		return fsScan{}
+	}
+	return fsScan{left: []leftMount{{
+		point:  point,
+		detail: fmt.Sprintf("no answer within %s at %s", w.bound, at),
+		reason: leftStalled,
+	}}}
+}
+
+// has reports whether the filesystem walked from point was given up on.
+func (g *givenUp) has(point string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, quit := g.from[point]
+	return quit
+}
+
+// add gives up on the filesystem walked from point, and reports whether this
+// is the first time.
+func (g *givenUp) add(point string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, quit := g.from[point]; quit {
+		return false
+	}
+	if g.from == nil {
+		g.from = make(map[string]struct{})
+	}
+	g.from[point] = struct{}{}
+	return true
+}
+
 // readDir handles one directory: a mount point is passed over because the
 // plan has decided it, an entry that cannot be read or identified is counted,
 // a directory on a filesystem the plan does not name is recorded as left
 // out, and everything else is classified. It runs on several workers at once and
-// keeps what it finds in its own result.
-func (w *fsWalk) readDir(ctx context.Context, dir treewalk.Dir[walkState]) ([]treewalk.Dir[walkState], fsScan) {
+// keeps what it finds in its own result. alive is told of each answer the
+// filesystem gives.
+func (w *fsWalk) readDir(ctx context.Context, dir treewalk.Dir[walkState], alive func()) ([]treewalk.Dir[walkState], fsScan) {
 	var found fsScan
-	entries, err := os.ReadDir(dir.Path)
+	entries, err := w.list(dir.Path)
+	alive()
 	if err != nil {
 		found.unreadable++
 		return nil, found
@@ -657,6 +787,7 @@ func (w *fsWalk) readDir(ctx context.Context, dir treewalk.Dir[walkState]) ([]tr
 		}
 
 		info, err := entry.Info()
+		alive()
 		if err != nil {
 			found.unreadable++
 			continue
@@ -679,7 +810,7 @@ func (w *fsWalk) readDir(ctx context.Context, dir treewalk.Dir[walkState]) ([]tr
 		if entry.IsDir() {
 			subdirs = append(subdirs, treewalk.Dir[walkState]{
 				Path:  path,
-				State: walkState{reach: w.conferred(ctx, path, dir.State.reach, info.Mode(), uid, gid), dev: dev},
+				State: walkState{from: dir.State.from, reach: w.conferred(ctx, path, dir.State.reach, info.Mode(), uid, gid), dev: dev},
 			})
 		}
 	}

@@ -6,6 +6,7 @@ package checker
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -61,7 +62,7 @@ type (
 
 // checkSSHDirs concludes the rule on each local account whose home lies at or
 // beneath root.
-func checkSSHDirs(root string, r *report) {
+func checkSSHDirs(ctx context.Context, root string, r *report) {
 	accounts, err := account.Local()
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("the accounts could not be read: %v", err), ruleSSHDir)
@@ -69,7 +70,7 @@ func checkSSHDirs(root string, r *report) {
 	}
 	// What the scan keeps off, as a server that does not answer, is kept off
 	// here too. A table that cannot be read names none.
-	plan, err := planFor("/")
+	plan, err := planFor(ctx, "/")
 	if err != nil {
 		r.note(finding.SymbolWarning, "Which homes are on a network filesystem was not determined: %v", err)
 	}
