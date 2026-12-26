@@ -754,8 +754,9 @@ again, recounts the class counts, and associates again, and runs no check.
 `vulnmatch`, and `render`. None of the three imports anything under `cmd`, and
 `checker` does not import `audit`.
 
-`cmd/commands/security` imports `audit` and `finding` and never `checker`: the
-command reaches a check only through the audit. It is imported by
+`cmd/commands/security` imports `audit` and `finding` and never `checker`: a
+command reaches a check only through the audit, and the linter refuses `checker`
+anywhere under `cmd`. It is imported by
 `cmd/commands/all.go`, `cmd/commands/browse.go`, and `cmd/commands/root.go`.
 
 ## How data flows through it

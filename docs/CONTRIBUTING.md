@@ -224,6 +224,8 @@ run does not stand in for it.
 
 - Only `internal/hostcmd` runs a program of the host, by its fixed path. The linter
   refuses `os/exec` anywhere else but in tests.
+- A command reaches a check through `internal/security/audit`. The linter refuses
+  `internal/security/checker` anywhere under `cmd`.
 - Only `internal/dataset/fetch` opens a network connection.
   `TestNoCommandOpensANetworkConnection` fails for any other.
 - Everything linked into owatch, and every dataset, is stated in the notices.
