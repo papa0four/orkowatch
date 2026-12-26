@@ -32,7 +32,6 @@ import (
 	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/audit"
-	"github.com/papa0four/orkowatch/internal/security/checker"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/selection"
 	"github.com/papa0four/orkowatch/internal/tui"
@@ -399,7 +398,7 @@ func (c *auditCmd) validateFlags(cmd *cobra.Command) error {
 		return err
 	}
 
-	return c.validateScanRoot()
+	return c.validateScanRoot(cmd.Context())
 }
 
 // runE is the audit command's entry point. Nothing in it differs by platform:
@@ -434,11 +433,11 @@ func (c *auditCmd) runE(cmd *cobra.Command, _ []string) error {
 
 // validateScanRoot rejects a scan root that cannot be read, before any check
 // starts. No scan root is the whole system, which the checker resolves.
-func (c *auditCmd) validateScanRoot() error {
+func (c *auditCmd) validateScanRoot(ctx context.Context) error {
 	if c.scanRoot == "" {
 		return nil
 	}
-	if err := checker.ScanRootAccessible(context.Background(), c.scanRoot); err != nil {
+	if err := audit.ScanRootAccessible(ctx, c.scanRoot); err != nil {
 		return fmt.Errorf("--fperms: %w", err)
 	}
 	return nil
