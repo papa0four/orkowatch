@@ -36,6 +36,7 @@ type (
 		scanRoot string
 		progress ScanProgress
 		apart    apartReader
+		served   func(ctx context.Context, path string) (named string, served bool)
 	}
 
 	// criticalPath is a path whose mode must not exceed expected and which
@@ -369,6 +370,7 @@ func NewPermissionChecker(osCtx registry.OSContext, scanRoot string, progress Sc
 		scanRoot: scanRoot,
 		progress: progress,
 		apart:    readApart,
+		served:   servedRoot,
 	}
 }
 
@@ -405,7 +407,7 @@ func (p *UnixPermissionChecker) effectiveRoot(ctx context.Context) (string, erro
 	if root == "" {
 		root = "/"
 	}
-	if named, served := servedRoot(ctx, root); served {
+	if named, served := p.served(ctx, root); served {
 		return named, nil
 	}
 	return resolveRoot(ctx, root)

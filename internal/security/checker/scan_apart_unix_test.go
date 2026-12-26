@@ -350,3 +350,71 @@ func TestReportScanNamesAReaderLeftBehind(t *testing.T) {
 		t.Errorf("a scan whose reader ended names one left behind:\n%s", details)
 	}
 }
+
+// A scan root on a served filesystem is taken as it was named, with nothing
+// of it read here: a link in it is left for the reader to resolve. Any other
+// root is resolved.
+func TestEffectiveRootOfAServedRoot(t *testing.T) {
+	dir := t.TempDir()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(real, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+
+	for served, want := range map[bool]string{true: link, false: real} {
+		p := &UnixPermissionChecker{scanRoot: link, served: func(_ context.Context, path string) (string, bool) {
+			return path, served
+		}}
+		if got, err := p.effectiveRoot(context.Background()); err != nil || got != want {
+			t.Errorf("served %t: the root is %q, %v, want %q", served, got, err, want)
+		}
+	}
+
+	// What the host's own mount table says of a directory that is not on one.
+	if named, served := servedRoot(context.Background(), real); served || named != real {
+		t.Errorf("servedRoot(%s) = %q, %t, want it not served", real, named, served)
+	}
+}
+
+func TestScanRootAccessible(t *testing.T) {
+	dir := t.TempDir()
+	if err := ScanRootAccessible(context.Background(), dir); err != nil {
+		t.Errorf("a directory that is there: %v", err)
+	}
+	err := ScanRootAccessible(context.Background(), filepath.Join(dir, "gone"))
+	if err == nil || !strings.HasPrefix(err.Error(), "path is not accessible: ") || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a path that is not there: %v, want it named not accessible", err)
+	}
+}
+
+// A FUSE mount nothing could judge leaves each scan rule that found nothing
+// without a pass, and one kept to the account that mounted it does not: no
+// other account, root among them, can reach what is on it.
+func TestReportScanOfFUSEMounts(t *testing.T) {
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	r := newReport(checkIdentity{osCtx: linux})
+	reportScan(r, fsScan{scanned: 1, left: []leftMount{{point: "/run/user/1000/doc", fstype: "fuse.portal", reason: leftPrivate}}}, nil)
+	details := strings.Join(r.finish(context.Background()).Details, "\n")
+	if want := "[*] Not walked, only the account that mounted it can reach it: /run/user/1000/doc (fuse.portal)"; !strings.Contains(details, want) {
+		t.Errorf("the report lacks %q:\n%s", want, details)
+	}
+	if got := conditions(r)[ruleSetID].Result; got != finding.ResultPass {
+		t.Errorf("setuid rule = %s with only a private mount left out, want pass", got)
+	}
+
+	r = newReport(checkIdentity{osCtx: linux})
+	reportScan(r, fsScan{scanned: 1, left: []leftMount{{point: "/mnt/bind", fstype: "fuse", reason: leftFUSE}}}, nil)
+	details = strings.Join(r.finish(context.Background()).Details, "\n")
+	if want := "[!] Not walked, FUSE filesystem that could not be judged local: /mnt/bind (fuse)"; !strings.Contains(details, want) {
+		t.Errorf("the report lacks %q:\n%s", want, details)
+	}
+	for _, key := range []registry.FindingKey{ruleSetID, ruleWorldWritable, ruleUnowned} {
+		if got := conditions(r)[key]; got.Result != finding.ResultError || !strings.Contains(got.Reason, "1 filesystems beneath the scan root could not be judged") {
+			t.Errorf("%s = %s (%s) with a FUSE mount unjudged, want an error", key, got.Result, got.Reason)
+		}
+	}
+}
