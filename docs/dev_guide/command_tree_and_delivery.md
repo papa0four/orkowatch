@@ -35,6 +35,7 @@ notices` prints, in [Notices](notices.md).
 | | `data.go`, `data_refresh.go` | `owatch data` and its four subcommands, over `dataCmd` |
 | | `refresh_browser.go` | The refresh behind `r`, which [Rendering and the results browser](rendering_and_the_results_browser.md) describes |
 | | `version.go`, `notices.go` | `Version` and `owatch version`, and `owatch notices` |
+| | `platform_unix.go`, `platform_windows.go` | `platformCommands`: on Unix the hidden `scan-apart`, which the permissions scan runs owatch as, and none on Windows |
 | `cmd/commands/cliargs` | `cliargs.go` | `NameList`, `Rejoin`, `Timeout`, `None`, `One`, `Parent`, and `PointToHelp` |
 | `cmd/commands/delivery` | `delivery.go` | `Report`, `Browsable`, `Flags` with `Bind`, `Resolve`, and `Deliver`, `Render`, `Encode`, and `Browse` |
 | | `format.go` | `Format`, the table `formats`, and what derives from it |
