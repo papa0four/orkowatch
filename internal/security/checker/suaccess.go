@@ -31,10 +31,11 @@ func suRules() []registry.FindingKey {
 }
 
 // applySUGate sets on each account the group by which su admits it to root,
-// and records what the policy in file leaves without a judgment. A group the
-// policy names and the host does not have is left unknown: who su admits
-// then was not observed.
-func (h *hostAccounts) applySUGate(ctx context.Context, file string, gate suGate, lookup groupLookup) {
+// and records what the policy leaves without a judgment. A group the policy
+// names and the host does not have is left unknown: who su admits then was
+// not observed.
+func (h *hostAccounts) applySUGate(ctx context.Context, gate suGate, lookup groupLookup) {
+	file := gate.file
 	unknown := func(reason string) {
 		h.unjudged = append(h.unjudged, unjudged{rules: suRules(), result: finding.ResultUnknown, reason: reason})
 	}

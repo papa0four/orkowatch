@@ -26,7 +26,7 @@ func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report) 
 	directoryRests(r)
 	clients := directoryClients(u.osCtx.Families)
 	nss, problems := readNSSWiring(root, u.osCtx.Families)
-	stack := readPAMStack(root, pamLayoutFor(u.osCtx.Families), clientModules(clients))
+	stack := readPAMStack(newLinuxPAM(root, pamLayoutFor(u.osCtx.Families)), clientModules(clients))
 	for _, problem := range append(problems, stack.problems...) {
 		r.note(finding.SymbolWarning, "%s", problem)
 	}
