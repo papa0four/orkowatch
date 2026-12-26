@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -128,7 +129,7 @@ type (
 		plan   scanPlan
 		denied *deniedJudge
 		quit   *givenUp
-		list   func(dir string) ([]os.DirEntry, error)
+		list   func(dir string, alive func()) ([]os.DirEntry, error)
 		bound  time.Duration
 	}
 
@@ -581,7 +582,7 @@ func (p *UnixPermissionChecker) scanFilesystem(ctx context.Context, root string)
 // newFSWalk returns a walk that reads the host's directories, each read held
 // to treewalk.ReadBound.
 func newFSWalk() *fsWalk {
-	return &fsWalk{ids: newIdentityCache(), denied: &deniedJudge{}, quit: &givenUp{}, list: os.ReadDir, bound: treewalk.ReadBound}
+	return &fsWalk{ids: newIdentityCache(), denied: &deniedJudge{}, quit: &givenUp{}, list: listDir, bound: treewalk.ReadBound}
 }
 
 // planFor reads the host's mount table and plans the scan of root from it. A
@@ -616,7 +617,9 @@ func planFor(ctx context.Context, root string) (scanPlan, error) {
 // walk enters each point and reads the trees beneath them, handing collect
 // what each entry and each directory gave. collect is called by one goroutine
 // at a time. The scan root is the one point that must be read: a walk that
-// cannot enter it has nothing to report and fails.
+// cannot enter it has nothing to report and fails. A directory that does not
+// answer within the bound ends the walk of its filesystem, and the rest of
+// the scan goes on.
 func (w *fsWalk) walk(ctx context.Context, root string, points []string, collect func(fsScan)) error {
 	var starts []treewalk.Dir[walkState]
 	for _, point := range points {
@@ -633,7 +636,11 @@ func (w *fsWalk) walk(ctx context.Context, root string, points []string, collect
 			starts = append(starts, in.start)
 		}
 	}
-	return treewalk.Run(ctx, scanWorkers, starts, w.visit, collect)
+	bound := treewalk.Bound[walkState, fsScan]{
+		Quiet:  w.bound,
+		GaveUp: func(dir treewalk.Dir[walkState]) fsScan { return w.giveUp(dir.State.from, dir.Path) },
+	}
+	return treewalk.RunBounded(ctx, scanWorkers, starts, bound, w.readDir, collect)
 }
 
 // enter classifies a point the walk starts from and returns it as a
@@ -708,32 +715,6 @@ func (w *fsWalk) reachAbove(ctx context.Context, root, path string) reachability
 	}
 }
 
-// visit reads one directory, held to the walk's bound. A directory that does
-// not answer ends the walk of its filesystem: the directories of it still
-// waiting are passed over unread, since each would cost the bound again, and
-// the rest of the scan goes on.
-func (w *fsWalk) visit(ctx context.Context, dir treewalk.Dir[walkState]) ([]treewalk.Dir[walkState], fsScan) {
-	if w.quit.has(dir.State.from) {
-		return nil, fsScan{}
-	}
-
-	type read struct {
-		subdirs []treewalk.Dir[walkState]
-		found   fsScan
-	}
-	got, answered := treewalk.Within(ctx, w.bound, func(alive func()) read {
-		subdirs, found := w.readDir(ctx, dir, alive)
-		return read{subdirs, found}
-	})
-	switch {
-	case answered:
-		return got.subdirs, got.found
-	case ctx.Err() != nil:
-		return nil, fsScan{}
-	}
-	return nil, w.giveUp(dir.State.from, dir.Path)
-}
-
 // giveUp ends the walk of the filesystem walked from point, and returns it
 // as a mount the report names, once however many of its directories did not
 // answer.
@@ -771,16 +752,49 @@ func (g *givenUp) add(point string) bool {
 	return true
 }
 
+// listBatch is how many entries of a directory are asked for at once: enough
+// that a directory of ordinary size is one call, and few enough that no call
+// can run long for the size of the directory alone.
+const listBatch = 4096
+
+// listDir returns the entries of a directory, read a batch at a time with
+// alive told of each, so that a directory of any size is held to the bound for
+// each batch and not for all of it. One that cannot be read through gives
+// none: a part of a directory is not a listing of it.
+func listDir(dir string, alive func()) (entries []os.DirEntry, err error) {
+	f, err := os.Open(dir) // #nosec G304 -- a directory the walk arrived at, read and never written
+	alive()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+
+	for {
+		batch, err := f.ReadDir(listBatch)
+		alive()
+		entries = append(entries, batch...)
+		switch {
+		case errors.Is(err, io.EOF):
+			return entries, nil
+		case err != nil:
+			return nil, err
+		}
+	}
+}
+
 // readDir handles one directory: a mount point is passed over because the
 // plan has decided it, an entry that cannot be read or identified is counted,
 // a directory on a filesystem the plan does not name is recorded as left
 // out, and everything else is classified. It runs on several workers at once and
 // keeps what it finds in its own result. alive is told of each answer the
-// filesystem gives.
+// filesystem gives. A directory of a filesystem already given up on is passed
+// over unread, since each would cost the bound again.
 func (w *fsWalk) readDir(ctx context.Context, dir treewalk.Dir[walkState], alive func()) ([]treewalk.Dir[walkState], fsScan) {
 	var found fsScan
-	entries, err := w.list(dir.Path)
-	alive()
+	if w.quit.has(dir.State.from) {
+		return nil, found
+	}
+	entries, err := w.list(dir.Path, alive)
 	if err != nil {
 		found.unreadable++
 		return nil, found

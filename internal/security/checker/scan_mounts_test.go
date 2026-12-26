@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -311,10 +312,11 @@ func TestReadDirStopsAtMounts(t *testing.T) {
 		t.Errorf("kept carries device %d walked from %q, want its filesystem's %d and %q",
 			subdirs[0].State.dev, subdirs[0].State.from, dev, dir)
 	}
-	// The listing and the two entries that were asked about: the mount point
-	// the plan decided is not asked.
-	if answers != 3 {
-		t.Errorf("the walk was told of %d answers, want 3", answers)
+	// The directory opened, its one batch, the call that said there were no
+	// more, and the two entries that were asked about: the mount point the
+	// plan decided is not asked.
+	if answers != 5 {
+		t.Errorf("the walk was told of %d answers, want 5", answers)
 	}
 
 	// Read as though it were on another filesystem, a directory the plan
@@ -401,13 +403,47 @@ func stalling(t *testing.T) (w *fsWalk, root, point string) {
 	w = newFSWalk()
 	w.bound = stallBound
 	w.plan = scanPlan{stops: map[string]struct{}{point: {}}, stray: leftUnlisted}
-	w.list = func(dir string) ([]os.DirEntry, error) {
+	w.list = func(dir string, alive func()) ([]os.DirEntry, error) {
 		if strings.HasPrefix(filepath.Base(dir), "stuck") {
 			<-release
 		}
-		return os.ReadDir(dir)
+		return listDir(dir, alive)
 	}
 	return w, root, point
+}
+
+// A directory is listed whole however many batches it takes, with the walk
+// told of each, and one that cannot be opened gives an error and no entries.
+func TestListDirReadsInBatches(t *testing.T) {
+	dir := t.TempDir()
+	const files = 2*listBatch + 1
+	for i := range files {
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var answers int
+	entries, err := listDir(dir, func() { answers++ })
+	if err != nil || len(entries) != files {
+		t.Fatalf("listed %d entries, %v, want %d", len(entries), err, files)
+	}
+	// Opening it, three batches that held entries, and the one that said
+	// there were no more.
+	if answers != 5 {
+		t.Errorf("the walk was told of %d answers, want 5", answers)
+	}
+	names := make(map[string]bool, files)
+	for _, entry := range entries {
+		names[entry.Name()] = true
+	}
+	if len(names) != files {
+		t.Errorf("listed %d distinct names, want %d", len(names), files)
+	}
+
+	if entries, err := listDir(filepath.Join(dir, "gone"), func() {}); err == nil || entries != nil {
+		t.Errorf("a missing directory listed %d entries, %v, want an error and none", len(entries), err)
+	}
 }
 
 // stallBound is short enough to wait out in a test and long enough that a
@@ -448,31 +484,31 @@ func TestWalkGivesUpOnAFilesystemThatStopsAnswering(t *testing.T) {
 }
 
 // Once a filesystem is given up on, a directory of it still waiting is not
-// read, and one of another filesystem is.
-func TestVisitPassesOverAFilesystemGivenUpOn(t *testing.T) {
+// read, one of another filesystem is, and it is named once however many of
+// its directories did not answer.
+func TestReadDirPassesOverAFilesystemGivenUpOn(t *testing.T) {
 	w, root, point := stalling(t)
 	var read []string
 	list := w.list
-	w.list = func(dir string) ([]os.DirEntry, error) {
+	w.list = func(dir string, alive func()) ([]os.DirEntry, error) {
 		read = append(read, dir)
-		return list(dir)
+		return list(dir, alive)
 	}
 
-	stuck := treewalk.Dir[walkState]{Path: filepath.Join(point, "stuck"), State: walkState{from: point}}
-	if _, found := w.visit(context.Background(), stuck); len(found.left) != 1 {
+	if found := w.giveUp(point, filepath.Join(point, "stuck")); len(found.left) != 1 {
 		t.Fatalf("the first directory that did not answer left %+v, want the filesystem", found.left)
 	}
-	if _, found := w.visit(context.Background(), stuck); len(found.left) != 0 {
+	if found := w.giveUp(point, filepath.Join(point, "stuck too")); len(found.left) != 0 {
 		t.Errorf("a filesystem given up on was named again: %+v", found.left)
 	}
 
-	read = nil
+	alive := func() {}
 	fine := treewalk.Dir[walkState]{Path: filepath.Join(point, "fine"), State: walkState{from: point}}
-	if subdirs, found := w.visit(context.Background(), fine); len(read) != 0 || len(subdirs) != 0 || found.scanned != 0 {
+	if subdirs, found := w.readDir(context.Background(), fine, alive); len(read) != 0 || len(subdirs) != 0 || found.scanned != 0 {
 		t.Errorf("a directory of a filesystem given up on was read: %v", read)
 	}
 	kept := treewalk.Dir[walkState]{Path: filepath.Join(root, "kept"), State: walkState{from: root}}
-	if _, found := w.visit(context.Background(), kept); found.scanned != 1 {
+	if _, found := w.readDir(context.Background(), kept, alive); found.scanned != 1 {
 		t.Errorf("a directory of another filesystem scanned %d entries, want 1", found.scanned)
 	}
 }
