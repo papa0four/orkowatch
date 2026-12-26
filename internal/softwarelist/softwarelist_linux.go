@@ -360,23 +360,53 @@ var dpkgLiteral = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`
 
 // platformOwners asks every package manager the host has which packages
 // install each of files. A file under a snap's mount is that revision's,
-// which no other manager knows, so the others are not asked about it.
+// which no other manager knows, so the others are not asked about it. dpkg,
+// apk, and pacman answer with a package's name alone, so their owners are
+// taken from the manager's inventory, where each has its version; rpm answers
+// in the form its inventory is read in.
 func platformOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
 	snaps, _, err := readSnaps(ctx)
 	if err != nil {
 		return nil, err
 	}
 	owners, files := snapOwners(snaps, files)
-	for _, manager := range []func(context.Context, []string) (map[string][]SoftwareEntry, error){dpkgOwners, rpmOwners, apkOwners, pacmanOwners} {
-		found, err := manager(ctx, files)
+	for _, manager := range []struct {
+		owners    func(context.Context, []string) (map[string][]SoftwareEntry, error)
+		inventory func(context.Context) ([]SoftwareEntry, bool, error)
+	}{{dpkgOwners, readDpkg}, {rpmOwners, nil}, {apkOwners, readAPK}, {pacmanOwners, readPacman}} {
+		found, err := manager.owners(ctx, files)
 		if err != nil {
 			return nil, err
+		}
+		if len(found) > 0 && manager.inventory != nil {
+			installed, _, err := manager.inventory(ctx)
+			if err != nil {
+				return nil, err
+			}
+			inventoried(found, installed)
 		}
 		for file, packages := range found {
 			owners[file] = append(owners[file], packages...)
 		}
 	}
 	return owners, nil
+}
+
+// inventoried replaces each owner by the entry installed holds for it: the
+// one of its manager and name, and of its architecture where the owner
+// states one. An owner installed does not hold is left as it was named.
+func inventoried(owners map[string][]SoftwareEntry, installed []SoftwareEntry) {
+	for _, packages := range owners {
+		for i, owner := range packages {
+			at := slices.IndexFunc(installed, func(e SoftwareEntry) bool {
+				return e.Manager == owner.Manager && e.Name == owner.Name &&
+					(owner.Architecture == "" || e.Architecture == owner.Architecture)
+			})
+			if at >= 0 {
+				packages[i] = installed[at]
+			}
+		}
+	}
 }
 
 // snapOwners is, for each of files that lies under the mount of one of

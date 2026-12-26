@@ -392,6 +392,34 @@ func TestNamedOwners(t *testing.T) {
 	}
 }
 
+// An owner named alone is replaced by the entry the inventory holds for it,
+// which states its version: the one of its manager and name, and of its
+// architecture where the owner states one. An owner the inventory does not
+// hold stays as it was named.
+func TestInventoried(t *testing.T) {
+	installed := []SoftwareEntry{
+		{Name: "libpam-modules", Manager: ManagerDpkg, Architecture: "i386", Version: "1.5.2-6"},
+		{Name: "libpam-modules", Manager: ManagerDpkg, Architecture: "amd64", Version: "1.5.2-6+deb12u3", Source: "pam"},
+		{Name: "pam", Manager: ManagerPacman, Version: "1.7.3-1"},
+	}
+	owners := map[string][]SoftwareEntry{
+		"/a": {{Name: "libpam-modules", Manager: ManagerDpkg, Architecture: "amd64"}, {Name: "gone", Manager: ManagerDpkg}},
+		"/b": {{Name: "libpam-modules", Manager: ManagerDpkg}},
+		"/c": {{Name: "pam", Manager: ManagerAPK}},
+	}
+	inventoried(owners, installed)
+	want := map[string][]SoftwareEntry{
+		"/a": {installed[1], {Name: "gone", Manager: ManagerDpkg}},
+		"/b": {installed[0]},
+		"/c": {{Name: "pam", Manager: ManagerAPK}},
+	}
+	for file, packages := range want {
+		if !slices.EqualFunc(owners[file], packages, SoftwareEntry.Equal) {
+			t.Errorf("%s: %+v, want %+v", file, owners[file], packages)
+		}
+	}
+}
+
 // dpkg-query reads a path as a pattern, so one that holds a pattern's
 // characters is written to be read as itself, as /usr/bin/[ is.
 func TestDpkgLiteral(t *testing.T) {
@@ -433,8 +461,8 @@ func TestOwnersOnThisHost(t *testing.T) {
 }
 
 // ownedOnThisHost asks Owners of path, of link, which leads to it, and of
-// none, and reports where pkg is not among the packages of the first two with
-// the file path is, or where one of none has an entry.
+// none, and reports where pkg, with its version, is not among the packages of
+// the first two with the file path is, or where one of none has an entry.
 func ownedOnThisHost(t *testing.T, pkg, path, link string, none ...string) {
 	t.Helper()
 	owners, err := Owners(context.Background(), append([]string{path, link}, none...)...)
@@ -446,8 +474,8 @@ func ownedOnThisHost(t *testing.T, pkg, path, link string, none ...string) {
 		t.Fatal(err)
 	}
 	for _, asked := range []string{path, link} {
-		if !slices.ContainsFunc(owners[asked].Packages, func(e SoftwareEntry) bool { return e.Name == pkg }) {
-			t.Errorf("%s is installed by %+v, want %s among them", asked, owners[asked].Packages, pkg)
+		if !slices.ContainsFunc(owners[asked].Packages, func(e SoftwareEntry) bool { return e.Name == pkg && e.Version != "" }) {
+			t.Errorf("%s is installed by %+v, want %s with its version among them", asked, owners[asked].Packages, pkg)
 		}
 		if owners[asked].File != file {
 			t.Errorf("%s leads to %q, want %q", asked, owners[asked].File, file)
