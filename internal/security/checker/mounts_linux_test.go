@@ -56,6 +56,22 @@ func TestPlanFromUbuntuMountTable(t *testing.T) {
 		t.Errorf("walked from:\n  %s\nwant:\n  %s", strings.Join(plan.starts, "\n  "), strings.Join(wantStarts, "\n  "))
 	}
 
+	// The snap images, which snapfuse serves there and root mounted for every
+	// account, are walked by another process.
+	wantApart := []string{
+		"/snap/bare/5",
+		"/snap/core22/2139",
+		"/snap/core22/2163",
+		"/snap/gtk-common-themes/1535",
+		"/snap/snapd/25577",
+		"/snap/snapd/27738",
+		"/snap/ubuntu-desktop-installer/1284",
+		"/snap/ubuntu-desktop-installer/1286",
+	}
+	if !slices.Equal(plan.apart, wantApart) || plan.rootApart {
+		t.Errorf("walked apart (root %t):\n  %s\nwant:\n  %s", plan.rootApart, strings.Join(plan.apart, "\n  "), strings.Join(wantApart, "\n  "))
+	}
+
 	wantLeft := []string{
 		"/dev/hugepages: pseudo-filesystem",
 		"/dev/mqueue: pseudo-filesystem",
@@ -69,14 +85,6 @@ func TestPlanFromUbuntuMountTable(t *testing.T) {
 		"/run/shm: same filesystem as another path, walked at /dev/shm",
 		"/run/user: hidden beneath another mount",
 		"/run/user: same filesystem as another path, walked at /mnt/wslg",
-		"/snap/bare/5: FUSE filesystem",
-		"/snap/core22/2139: FUSE filesystem",
-		"/snap/core22/2163: FUSE filesystem",
-		"/snap/gtk-common-themes/1535: FUSE filesystem",
-		"/snap/snapd/25577: FUSE filesystem",
-		"/snap/snapd/27738: FUSE filesystem",
-		"/snap/ubuntu-desktop-installer/1284: FUSE filesystem",
-		"/snap/ubuntu-desktop-installer/1286: FUSE filesystem",
 		"/sys/fs/cgroup: pseudo-filesystem",
 		"/sys/fs/fuse/connections: pseudo-filesystem",
 		"/sys/kernel/debug: pseudo-filesystem",
@@ -148,33 +156,93 @@ func TestUnescapeMountInfo(t *testing.T) {
 func TestLinuxKind(t *testing.T) {
 	backed := blockBacked("nodev\tsysfs\nnodev\ttmpfs\n\text4\n\tfuseblk\nnodev\tfuse\n\tbtrfs\n")
 	for fstype, want := range map[string]mountKind{
-		"ext4":          mountLocal,
-		"btrfs":         mountLocal,
-		"fuseblk":       mountLocal,
-		"fuseblk.ntfs":  mountLocal,
-		"tmpfs":         mountLocal,
-		"devtmpfs":      mountLocal,
-		"overlay":       mountLocal,
-		"zfs":           mountLocal,
-		"sysfs":         mountPseudo,
-		"cgroup2":       mountPseudo,
-		"rpc_pipefs":    mountPseudo,
-		"nfs":           mountNetwork,
-		"nfs4":          mountNetwork,
-		"cifs":          mountNetwork,
-		"smb3":          mountNetwork,
-		"9p":            mountNetwork,
-		"fuse":          mountFUSE,
-		"fuse.sshfs":    mountFUSE,
-		"fuse.snapfuse": mountFUSE,
-		"oddfs":         mountUnjudged,
+		"ext4":       mountLocal,
+		"btrfs":      mountLocal,
+		"tmpfs":      mountLocal,
+		"devtmpfs":   mountLocal,
+		"overlay":    mountLocal,
+		"zfs":        mountLocal,
+		"sysfs":      mountPseudo,
+		"cgroup2":    mountPseudo,
+		"rpc_pipefs": mountPseudo,
+		"nfs":        mountNetwork,
+		"nfs4":       mountNetwork,
+		"cifs":       mountNetwork,
+		"smb3":       mountNetwork,
+		"9p":         mountNetwork,
+		"oddfs":      mountUnjudged,
 	} {
-		if got := linuxKind(fstype, backed); got != want {
-			t.Errorf("linuxKind(%q) = %d, want %d", fstype, got, want)
+		if got, served := linuxKind(fstype, "rw", backed); got != want || served {
+			t.Errorf("linuxKind(%q) = %d, served %t, want %d and not served", fstype, got, served, want)
 		}
 	}
-	if got := linuxKind("btrfs", map[string]bool{}); got != mountUnjudged {
+	if got, _ := linuxKind("btrfs", "rw", map[string]bool{}); got != mountUnjudged {
 		t.Errorf("btrfs on a kernel that does not list it = %d, want unjudged", got)
+	}
+}
+
+// A FUSE mount is judged by who mounted it and who is let in, which the
+// kernel records, and by its subtype only where root made the mount. Each
+// line is the type and options of a mount read on a host: the snap image on
+// Ubuntu under WSL, the two session mounts on Ubuntu 26.04, the rest on
+// Debian 13, the last of them a remote share a regular account mounted under
+// the name the snap images carry.
+func TestLinuxKindOfFUSE(t *testing.T) {
+	backed := blockBacked("\tfuseblk\nnodev\tfuse\n\text4\n")
+	tests := []struct {
+		fstype, options string
+		want            mountKind
+	}{
+		{"fuse.snapfuse", "ro,user_id=0,group_id=0,allow_other", mountLocal},
+		{"fuse.squashfuse", "rw,user_id=0,group_id=0", mountLocal},
+		{"fuse.archivemount", "rw,user_id=0,group_id=0,default_permissions", mountLocal},
+		{"fuse.fuse-overlayfs", "rw,user_id=0,group_id=0,default_permissions,allow_other", mountLocal},
+		{"fuse.gocryptfs", "rw,user_id=0,group_id=0,max_read=1048576", mountLocal},
+		{"fuse.encfs", "rw,user_id=0,group_id=0,default_permissions", mountLocal},
+		{"fuse.mergerfs", "rw,user_id=0,group_id=0,default_permissions,allow_other", mountLocal},
+		{"fuse.lxcfs", "rw,user_id=0,group_id=0,allow_other", mountPseudo},
+		{"fuse.sshfs", "rw,user_id=0,group_id=0", mountNetwork},
+		{"fuse.rclone", "rw,user_id=0,group_id=0", mountNetwork},
+
+		// No subtype, as bindfs and ntfs-3g on an image give, and one
+		// nothing here has observed.
+		{"fuse", "rw,user_id=0,group_id=0,default_permissions,allow_other", mountFUSE},
+		{"fuse.oddfs", "rw,user_id=0,group_id=0,allow_other", mountFUSE},
+
+		// Another account's mount, kept to itself and opened to others.
+		{"fuse.portal", "rw,user_id=1000,group_id=1000", mountPrivate},
+		{"fuse.gvfsd-fuse", "rw,user_id=1000,group_id=1000", mountPrivate},
+		{"fuse.snapfuse", "rw,user_id=1000,group_id=1000", mountPrivate},
+		{"fuse.snapfuse", "rw,user_id=1000,group_id=1000,allow_other", mountFUSE},
+		{"fuse", "rw,user_id=1000,group_id=1000,default_permissions,allow_other", mountFUSE},
+
+		// On a block device, which holds the files whatever serves them.
+		{"fuseblk", "rw,user_id=0,group_id=0,allow_other,blksize=4096", mountLocal},
+		{"fuseblk.ntfs", "rw,user_id=0,group_id=0,allow_other", mountLocal},
+		{"fuseblk", "rw,user_id=1000,group_id=1000", mountPrivate},
+		{"fuseblk", "rw,user_id=1000,group_id=1000,allow_other", mountFUSE},
+
+		// No mounter given, or one that is no number: nothing to judge by.
+		{"fuse.snapfuse", "ro,allow_other", mountFUSE},
+		{"fuse.snapfuse", "ro,user_id=root,allow_other", mountFUSE},
+		{"fuse.snapfuse", "", mountFUSE},
+	}
+	for _, tt := range tests {
+		if got, served := linuxKind(tt.fstype, tt.options, backed); got != tt.want || !served {
+			t.Errorf("linuxKind(%q, %q) = %d, served %t, want %d and served", tt.fstype, tt.options, got, served, tt.want)
+		}
+	}
+
+	line, err := parseMountInfoLine(
+		`227 143 0:72 / /snap/bare/5 ro,nodev,relatime shared:55 - fuse.snapfuse snapfuse ro,user_id=0,group_id=0,allow_other`, backed)
+	if err != nil || line.kind != mountLocal || !line.served {
+		t.Errorf("parsed %+v, %v; want a served local mount", line, err)
+	}
+	// The mount's own options, which say nosuid and not who mounted it, are
+	// not the filesystem's.
+	line, err = parseMountInfoLine(`873 535 0:88 / /run/user/1000/doc rw,user_id=0,allow_other - fuse.snapfuse snapfuse rw,user_id=1000,group_id=1000`, backed)
+	if err != nil || line.kind != mountPrivate {
+		t.Errorf("parsed %+v, %v; want a mount kept to its account", line, err)
 	}
 }
 

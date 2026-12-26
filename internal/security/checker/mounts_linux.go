@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/radix"
 )
@@ -30,6 +31,19 @@ const (
 	mountInfoOptional = 6
 	mountInfoEnd      = "-"
 
+	// After the hyphen: the filesystem type, the source, and the options of
+	// the filesystem itself.
+	mountInfoType    = 1
+	mountInfoOptions = 3
+
+	// The two types FUSE registers, and the options the kernel writes for
+	// each of their mounts: the account that mounted it, and whether any
+	// other account is let in.
+	fuseType      = "fuse"
+	fuseBlockType = "fuseblk"
+	fuseMounter   = "user_id="
+	fuseOpen      = "allow_other"
+
 	octalEscape = 3
 	byteBits    = 8
 	deviceBits  = 32
@@ -48,8 +62,7 @@ const (
 // rpc_pipefs, through which the kernel's NFS client speaks to its helpers, was
 // mounted on AlmaLinux 9.9 as it is installed.
 //
-// fuse is every FUSE mount but fuseblk, which needs a block device. Whether
-// one is local cannot be read from its type, so none is walked.
+// FUSE is not here: fuseKind judges its mounts.
 var nodevKinds = map[string]mountKind{
 	"tmpfs":    mountLocal,
 	"devtmpfs": mountLocal,
@@ -85,8 +98,27 @@ var nodevKinds = map[string]mountKind{
 	"nfs4":     mountNetwork,
 	"cifs":     mountNetwork,
 	"smb3":     mountNetwork,
+}
 
-	"fuse": mountFUSE,
+// fuseServers judges the programs that serve a FUSE mount, by the subtype
+// each gives its mounts. Each was mounted and read on a host before it was
+// written here: snapfuse on Ubuntu under WSL, the rest on Debian 13. The ones
+// judged local hold their files on this host, in an image, an archive, or
+// other directories. A subtype is whatever the mounting program says, so the
+// table is asked only of a mount root made.
+var fuseServers = map[string]mountKind{
+	"snapfuse":       mountLocal,
+	"squashfuse":     mountLocal,
+	"archivemount":   mountLocal,
+	"fuse-overlayfs": mountLocal,
+	"gocryptfs":      mountLocal,
+	"encfs":          mountLocal,
+	"mergerfs":       mountLocal,
+
+	"lxcfs": mountPseudo,
+
+	"sshfs":  mountNetwork,
+	"rclone": mountNetwork,
 }
 
 // mountInfoLine is one mount with its place in the mount tree, which is what
@@ -124,14 +156,57 @@ func blockBacked(filesystems string) map[string]bool {
 	return backed
 }
 
-// linuxKind judges a filesystem type, written type or type.subtype. The
-// subtype names the program behind a FUSE mount and changes nothing here.
-func linuxKind(fstype string, backed map[string]bool) mountKind {
-	base, _, _ := strings.Cut(fstype, ".")
-	if backed[base] {
+// linuxKind judges a mount by its filesystem type, written type or
+// type.subtype, and for a FUSE mount by the options of the filesystem too.
+// served reports a FUSE mount, whatever it was judged.
+func linuxKind(fstype, options string, backed map[string]bool) (kind mountKind, served bool) {
+	base, subtype, _ := strings.Cut(fstype, ".")
+	switch {
+	case base == fuseType || base == fuseBlockType:
+		return fuseKind(base, subtype, options), true
+	case backed[base]:
+		return mountLocal, false
+	}
+	return nodevKinds[base], false
+}
+
+// fuseKind judges a FUSE mount by what the kernel itself records of it: who
+// mounted it and whether other accounts are let in. Its subtype and source
+// are text the mounting program chose, and are believed only of a mount root
+// made. A mount another account made and keeps to itself is refused to every
+// other account, root among them, so nothing on it is exposed and nothing
+// could read it. One it opened to others stays unjudged: what it serves is
+// known only on its own word. A mount on a block device holds its files
+// there.
+func fuseKind(base, subtype, options string) mountKind {
+	mounter, open, stated := fuseAccess(options)
+	switch {
+	case !stated:
+		return mountFUSE
+	case mounter != rootUID && !open:
+		return mountPrivate
+	case mounter != rootUID:
+		return mountFUSE
+	case base == fuseBlockType:
 		return mountLocal
 	}
-	return nodevKinds[base]
+	if kind, known := fuseServers[subtype]; known {
+		return kind
+	}
+	return mountFUSE
+}
+
+// fuseAccess reads who mounted a FUSE filesystem and whether other accounts
+// are let in from its options. stated is false where the mounter is not
+// given, which leaves nothing to judge by.
+func fuseAccess(options string) (mounter uint32, open, stated bool) {
+	for _, option := range strings.Split(options, ",") {
+		if id, found := strings.CutPrefix(option, fuseMounter); found {
+			mounter, stated = account.ParseID(id)
+		}
+		open = open || option == fuseOpen
+	}
+	return mounter, open, stated
 }
 
 // parseMountInfo reads a mountinfo table. A line it cannot read fails the
@@ -190,7 +265,12 @@ func parseMountInfoLine(text string, backed map[string]bool) (mountInfoLine, err
 		return malformed("no device")
 	}
 
-	fstype := fields[end+1]
+	fstype := fields[end+mountInfoType]
+	var options string
+	if end+mountInfoOptions < len(fields) {
+		options = fields[end+mountInfoOptions]
+	}
+	kind, served := linuxKind(fstype, options, backed)
 	return mountInfoLine{
 		id:     id,
 		parent: parent,
@@ -199,7 +279,8 @@ func parseMountInfoLine(text string, backed map[string]bool) (mountInfoLine, err
 			fstype: fstype,
 			shows:  unescapeMountInfo(fields[mountInfoRoot]),
 			fsid:   high<<deviceBits | low,
-			kind:   linuxKind(fstype, backed),
+			kind:   kind,
+			served: served,
 		},
 	}, nil
 }

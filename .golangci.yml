@@ -32,6 +32,12 @@ linters:
           deny:
             - pkg: os/exec
               desc: "run a host's program through internal/hostcmd, by its fixed path with no environment"
+        checks-through-the-audit:
+          files:
+            - "**/cmd/**/*.go"
+          deny:
+            - pkg: github.com/papa0four/orkowatch/internal/security/checker
+              desc: "a command reaches a check through internal/security/audit, which owns what a check is run with"
 
     dupl:
       threshold: 80

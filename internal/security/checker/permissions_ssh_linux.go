@@ -6,12 +6,12 @@ package checker
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -41,7 +41,7 @@ type (
 	// names what was left alone, a link or a filesystem the scan keeps off.
 	sshDirs struct {
 		groups hostGroups
-		away   []leftMount
+		plan   scanPlan
 		found  []finding.Evidence
 		passed []string
 		judged int
@@ -61,7 +61,7 @@ type (
 
 // checkSSHDirs concludes the rule on each local account whose home lies at or
 // beneath root.
-func checkSSHDirs(root string, r *report) {
+func checkSSHDirs(ctx context.Context, root string, r *report) {
 	accounts, err := account.Local()
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("the accounts could not be read: %v", err), ruleSSHDir)
@@ -69,11 +69,11 @@ func checkSSHDirs(root string, r *report) {
 	}
 	// What the scan keeps off, as a server that does not answer, is kept off
 	// here too. A table that cannot be read names none.
-	plan, err := planFor("/")
+	plan, err := planFor(ctx, "/")
 	if err != nil {
 		r.note(finding.SymbolWarning, "Which homes are on a network filesystem was not determined: %v", err)
 	}
-	s := sshDirs{groups: readHostGroups(accounts), away: plan.left}
+	s := sshDirs{groups: readHostGroups(accounts), plan: plan}
 
 	seen := make(map[string]bool)
 	for _, a := range accounts {
@@ -108,7 +108,7 @@ func (s *sshDirs) conclude(root string, r *report) {
 // and the private keys it holds.
 func (s *sshDirs) judge(a account.Account) {
 	dir := filepath.Join(filepath.Clean(a.Home), ".ssh")
-	if slices.ContainsFunc(s.away, func(l leftMount) bool { return l.reason != leftSame && fspath.Within(dir, l.point) }) {
+	if s.plan.keepsOff(dir) {
 		s.passed = append(s.passed, dir)
 		return
 	}

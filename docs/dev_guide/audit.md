@@ -429,12 +429,13 @@ is listed as the word.
 | File | Build | Owns |
 |---|---|---|
 | `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
-| `permissions_unix.go` | Unix | `UnixPermissionChecker`, the five rule keys, `checkCriticalPaths`, `scanFilesystem`, `classify`, `reportScan` |
+| `permissions_unix.go` | Unix | `UnixPermissionChecker`, the five rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
+| `scan_apart_unix.go` | Unix | `ApartCommand`, `WalkApart`, and `readApart`: the second owatch process that walks the filesystems a program serves, and what it sends back |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
 | `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` |
 | `scan_mounts.go` | every | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
-| `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount |
+| `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount, on Linux with `fuseKind` and the table `fuseServers` for FUSE mounts |
 | `permissions_ssh_linux.go`, `permissions_selinux_linux.go`, `permissions_plain.go` | linux; linux; the other Unix systems | `checkSSHDirs`; `checkSELinux`; and `platformPermissionRules` with `checkPlatformPermissions`, which are empty on the others |
 | `mounts_unjudged.go` | darwin, openbsd, netbsd | `readMounts` reporting that mounts are not judged |
 | `reach_judge.go` | linux, freebsd | `deniedJudge`, `posixReach`, `rootGroupReach` |
@@ -449,7 +450,8 @@ is listed as the word.
 The path the check scans is `Options.FilePermsPath`, empty for the whole system.
 `effectiveRoot` resolves it. A root that cannot be resolved is `error` on every rule
 on Unix, and on the four access control rules on Windows, where the share rule is
-still concluded.
+still concluded. The audit command asks `audit.ScanRootAccessible` of a root an operator
+named before any check runs, and refuses one that is not there or does not answer.
 
 On Unix the check has two parts. `checkCriticalPaths` judges the paths
 `criticalPaths` lists for the platform that lie within the root: a mode beyond the
@@ -469,7 +471,7 @@ or as their primary group, and `heldGroup.trusted` is a group that holds no regu
 A group that holds one, lists an account the host does not know, or is not in the host's
 files is given no more than every account is, and the evidence names it as `group`.
 With no listed path in scope both rules are `notapplicable`. `scanFilesystem` then
-walks the root with `treewalk.Run` on `scanWorkers` workers and `classify` sorts each
+walks the root with `treewalk.RunBounded` on `scanWorkers` workers and `classify` sorts each
 entry: a regular file with a set-ID bit (`ruleSetID`), a regular file, or a directory
 without the sticky bit, that every account can write to (`changeableByAll`,
 `ruleWorldWritable`), and an entry whose owner or group no account database knows
@@ -487,11 +489,39 @@ mode the kernel states. A container is `notapplicable`, since its host's kernel 
 and one that shows only that SELinux is on is `unknown`.
 
 What the scan enters is planned first (`planFor`, `planScan`). Each local filesystem
-is walked once; pseudo, network, and FUSE filesystems and mounts hidden under another
+is walked once; pseudo and network filesystems and mounts hidden under another
 are left, and the report names each one left with why. Linux judges a mount from
 `/proc/self/mountinfo` and `/proc/filesystems`, FreeBSD from `Getfsstat` and the
 kernel's table of filesystem types. Elsewhere mounts are not judged and the scan says
 so.
+
+A FUSE mount on Linux is judged by what the kernel writes in its options (`fuseKind`):
+the account that mounted it (`user_id=`) and whether other accounts are let in
+(`allow_other`). Its subtype is text the mounting program chose, so it is believed only
+of a mount root made, where `fuseServers` says what each program that was mounted and
+read serves: files held on the host (walked), a pseudo-filesystem, or a network one. A
+mount on a block device (`fuseblk`) that root made is local. A mount another account
+made and keeps to itself is `leftPrivate`, which is not a gap, since the kernel refuses
+it to every other account, root among them. Every other FUSE mount is `leftFUSE`, which
+is a gap.
+
+No read of a filesystem can be interrupted, so each is held to `treewalk.ReadBound`
+with nothing heard: the mount table, resolving the root, entering a mount point, and
+every directory, which `listDir` lists `listBatch` entries at a time so that a large
+directory is not taken for a quiet one. A filesystem that goes quiet is given up on
+once (`giveUp`, `givenUp`), named `leftStalled` with where it stopped, and passed over
+from then on, and the rest of the scan goes on.
+
+A FUSE read the serving program has taken and never answers cannot be ended even by
+ending the process that made it. So the filesystems a program serves (`mount.served`,
+`scanPlan.apart`) are walked by a second owatch process, which `readApart` starts
+through `hostcmd.Start` as the hidden command `scan-apart` and can leave behind:
+`scanPlanned` walks `herePoints` itself and gives `apartPoints` to it. The reader
+writes what it finds as gob-encoded messages (`apartMessage`) and a line every third of the
+bound to show it is alive (`apartSender`); `takeApart` reads them under the same bound.
+A reader that cannot be ended is named in the report with its process, and ends when
+the filesystem is unmounted. A scan root that is itself on a served filesystem is not
+read by the first process at all (`servedRoot`): the reader resolves it.
 
 A file recorded under a directory chain whose mode bits deny everyone but root is
 recorded with `FactReach`. `deniedJudge.reach` decides it from the directory's ACL
@@ -501,8 +531,8 @@ a temporary directory or a home.
 
 `reportScan` concludes each scan rule: observed when the scan found entries, `error`
 when it found none and the scan was incomplete, and pass otherwise. An incomplete scan
-is one that was canceled, could not read a directory, had no mount table, or left a
-filesystem it could not judge. `ruleUnowned` is also `error` when it found none and an
+is one that was canceled, could not read a directory, had no mount table, left a
+filesystem it could not judge, or gave up on one that stopped answering. `ruleUnowned` is also `error` when it found none and an
 owner or group could not be looked up. `ruleSetID` rests on each set-ID file found. The
 count goes to the observer every `progressStep` entries and once at the end.
 
@@ -724,8 +754,9 @@ again, recounts the class counts, and associates again, and runs no check.
 `vulnmatch`, and `render`. None of the three imports anything under `cmd`, and
 `checker` does not import `audit`.
 
-`cmd/commands/security` imports `audit` and `finding` and never `checker`: the
-command reaches a check only through the audit. It is imported by
+`cmd/commands/security` imports `audit` and `finding` and never `checker`: a
+command reaches a check only through the audit, and the linter refuses `checker`
+anywhere under `cmd`. It is imported by
 `cmd/commands/all.go`, `cmd/commands/browse.go`, and `cmd/commands/root.go`.
 
 ## How data flows through it

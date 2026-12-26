@@ -92,7 +92,7 @@ func TestSSHDirsLeavesLinksAlone(t *testing.T) {
 	home := func(name string) account.Account {
 		return account.Account{Name: name, UID: uint32(os.Getuid()), Home: filepath.Join(base, name)} // #nosec G115 -- as above
 	}
-	for _, dir := range []string{"linked", "within/.ssh", "none", "away/.ssh"} {
+	for _, dir := range []string{"linked", "within/.ssh", "none", "away/.ssh", "served/.ssh"} {
 		if err := os.MkdirAll(filepath.Join(base, dir), permPrivateDir); err != nil {
 			t.Fatal(err)
 		}
@@ -106,11 +106,17 @@ func TestSSHDirsLeavesLinksAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := sshDirs{away: []leftMount{{point: filepath.Join(base, "away"), reason: leftNetwork}}}
-	for _, name := range []string{"linked", "within", "none", "away", "file", "absent"} {
+	s := sshDirs{plan: scanPlan{
+		left:  []leftMount{{point: filepath.Join(base, "away"), reason: leftNetwork}},
+		apart: []string{filepath.Join(base, "served")},
+	}}
+	for _, name := range []string{"linked", "within", "none", "away", "served", "file", "absent"} {
 		s.judge(home(name))
 	}
-	want := []string{filepath.Join(base, "linked/.ssh"), filepath.Join(base, "within/.ssh/authorized_keys"), filepath.Join(base, "away/.ssh")}
+	want := []string{
+		filepath.Join(base, "linked/.ssh"), filepath.Join(base, "within/.ssh/authorized_keys"),
+		filepath.Join(base, "away/.ssh"), filepath.Join(base, "served/.ssh"),
+	}
 	if !slices.Equal(s.passed, want) || s.judged != 1 || s.unread != 0 || len(s.found) != 0 {
 		t.Errorf("left alone %q, want %q; judged %d, not read %d, found %+v", s.passed, want, s.judged, s.unread, s.found)
 	}

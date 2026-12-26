@@ -41,14 +41,28 @@ to skip the question, or narrow the scan with `--fperms <path>`.
 
 On Linux and FreeBSD the scan covers the scan root's filesystem and every local
 filesystem mounted beneath it, memory filesystems included, each walked once.
-Pseudo-filesystems, network mounts and FUSE mounts are not walked. The report
+Pseudo-filesystems and network mounts are not walked. The report
 names every mount left out, grouped under the reason it was left out. On Linux,
 overlay and ZFS mounts are walked, while 9p and virtiofs are left out as network
 filesystems. A mount whose filesystem type has no judgment, a mount not in the mount
 table when the scan began, and a mount table that cannot be read are named as
 warnings, and the scan rules that found nothing then report `error` rather than
 `pass`. A mount of a filesystem already walked through another path, and one hidden
-beneath another mount, are named as left out. On macOS, OpenBSD
+beneath another mount, are named as left out.
+
+On Linux a FUSE mount is walked when root mounted it and the program serving it is one
+known to hold its files on the host, as the `snapfuse` and `squashfuse` mounts of snaps
+are. A FUSE mount another account made for itself alone is named as one only that
+account can reach, since Linux refuses it to every other account, root included. Any
+other FUSE mount is named as a warning, as one that could not be judged local, and the
+scan rules that found nothing then report `error`.
+
+A filesystem that gives no answer for 30 seconds is given up on, named with where it
+stopped, and the rest of the scan goes on; the scan rules that found nothing then report
+`error`. A scan root that does not answer is refused the same way. A FUSE mount is read
+by a second owatch process, so that one whose program has stopped cannot hold the scan.
+If Linux cannot end that process, the report names it, and it ends when the filesystem
+is unmounted. On macOS, OpenBSD
 and NetBSD the scan keeps to the scan root's filesystem and names each directory
 where another filesystem begins.
 

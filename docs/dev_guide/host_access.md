@@ -39,6 +39,12 @@ holds open is let go of 2 seconds after it ended, and one the system cannot end,
 waiting on a disk that does not answer, is left after twice that. The programs are kept
 in owatch's own process group, so ctrl+c at a terminal reaches them too.
 
+`Start` (`running.go`) starts a program with an empty environment and returns it as a
+`Running`, for a caller that reads what it prints as it prints it and cannot wait for it
+to end. `Leave` ends it and reports whether it ended, `PID` names one that did not, and
+`Complaint` is what one that ended printed to standard error, which is held to the same
+limit. How long it may go quiet is its caller's to say.
+
 `RunProgram` runs a program by name, at the path `Find` gives. `ExitCode` reads the
 status of a program that exited, for programs that answer by their status; a
 program a signal killed gave none.
@@ -150,6 +156,14 @@ what its parent decided its contents inherit, since workers reach directories in
 order and cannot rebuild it from the path they took. Several roots share the
 workers, so trees bounded apart, as filesystems are, are walked as one.
 
+`RunBounded` is `Run` for reads that may never return. Its caller supplies a `Read`, a
+`Visit` that calls `alive` after each answer the filesystem gives it, and a `Bound`: how
+long a read may go quiet and what is collected in its place. One goroutine watches the
+workers, four times in each bound (`watchChecks`). A read that went quiet is given up
+on: its worker is left where it is, another takes its place, and whatever it returns
+later is dropped. `Within` (`within.go`) holds one read outside a walk to a bound the
+same way, and `ReadBound`, 30 seconds, is the bound owatch gives a filesystem.
+
 ## Imports
 
 These packages sit beneath the rest of owatch. Each imports only the standard
@@ -173,6 +187,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | Symbol | Called from |
 |---|---|
 | `hostcmd.Run`, `RunProgram`, `Find`, `ExitCode` | `internal/security/checker`, `internal/softwarelist`, `internal/account`, `internal/osfingerprint` |
+| `hostcmd.Start` | `internal/security/checker/scan_apart_unix.go`, which runs owatch itself to walk the filesystems a program serves |
 | `hostcmd.RunWithPath` | `internal/security/checker/firewall_unix.go`, for `ufw`, whose status runs `sysctl` |
 | `hostcmd.RunWith` | `internal/security/checker/privilege.go`, which adds `LC_ALL=C` to the environment of `sudo`, which needs it to run and be read |
 | `elevation.Elevated` | `internal/report/write.go`, `internal/dataset/store`, `internal/dataset/fetch/fetch.go`, `cmd/commands/refresh/refresh.go`, `internal/security/checker/privilege.go` |
@@ -186,7 +201,8 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.CreateNew` | `internal/report/write.go`, `internal/dataset/store` |
 | `fspath.OpenRegular` | `internal/dataset/store` |
 | `fspath.OpenTarget` | `internal/security/checker/ssh.go` |
-| `treewalk.Run` | `internal/security/checker/permissions_unix.go`, `permissions_windows.go` |
+| `treewalk.Run` | `internal/security/checker/permissions_windows.go` |
+| `treewalk.RunBounded`, `Within`, `ReadBound` | `internal/security/checker/permissions_unix.go`, `scan_apart_unix.go` |
 
 ## How data flows through it
 
@@ -206,7 +222,8 @@ download never runs with privilege.
 A checker or the inventory runs each program through `hostcmd`, by name or by an
 absolute path. The permissions check resolves its scan root with `fspath.Real`,
 decides which mounts lie beneath that root with `fspath.Within`, and reads
-directories through `treewalk.Run` with its own number of workers (`scanWorkers`).
+directories through `treewalk.Run` on Windows and `treewalk.RunBounded` on Unix, with
+its own number of workers (`scanWorkers`).
 
 ## Extending it
 
@@ -247,7 +264,9 @@ directories through `treewalk.Run` with its own number of workers (`scanWorkers`
   `hostcmd_unix_test.go`, built on every platform but Windows, shows a program a
   signal killed gives no status and says it ran with no environment.
   They also show one that hangs, that waits for another that does, or that prints
-  without end held to its limits, and one left running not waited for.
+  without end held to its limits, and one left running not waited for, and that a
+  program started with `Start` is read as it prints, ended by `Leave`, and refused by a
+  relative path.
 - `internal/elevation` tests the Unix judgments as functions of owner, group, and
   mode (`TestExposed`, `TestBeyondAdmins`), and `Elevated`, `InvokingOperator`,
   `Operator.Owns`, `Exposure`, and `OpenBeyondAdmins` on the platform the tests run
@@ -258,4 +277,6 @@ directories through `treewalk.Run` with its own number of workers (`scanWorkers`
   follows a link to a file and refuses the other two, that
   `Real` resolves links and keeps the system's reason, and that `Within` compares on
   boundaries and, on Windows, without case.
-- `internal/treewalk/treewalk_test.go` walks several roots and none.
+- `internal/treewalk/treewalk_test.go` walks several roots and none, and shows a quiet
+  read given up on, one that answers left alone, a late read dropped, and a walk that
+  ends with its context while a read waits. `within_test.go` shows the same of `Within`.
