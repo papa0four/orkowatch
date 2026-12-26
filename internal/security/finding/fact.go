@@ -37,6 +37,7 @@ const (
 	FactDescription      FactName = "description"
 	FactMode             FactName = "mode"
 	FactExpected         FactName = "expected"
+	FactShipped          FactName = "shipped"
 	FactUID              FactName = "uid"
 	FactGID              FactName = "gid"
 	FactUnresolved       FactName = "unresolved"
@@ -120,6 +121,7 @@ var (
 		FactDescription:      nil,
 		FactMode:             nil,
 		FactExpected:         nil,
+		FactShipped:          nil,
 		FactUID:              nil,
 		FactGID:              nil,
 		FactUnresolved:       nil,

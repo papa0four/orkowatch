@@ -606,7 +606,7 @@ permissions.path_exceeds_expected_mode:
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
-    file: [description, mode, expected]
+    file: [description, mode, expected, shipped, group]
   cwe: "CWE-732"
   attack_techniques:
     - id: "T1003.008"
@@ -624,6 +624,11 @@ permissions.path_exceeds_expected_mode:
     privileges." pwd_mkdb(8): "The two databases differ in that the secure
     version contains the user's encrypted password and the insecure version
     has an asterisk". A mode stricter than the expected one is not reported.
+    FreeBSD installs each path with the group wheel, which is root's and
+    holds the accounts su admits to root. What a mode gives the group is
+    accepted while it holds no regular account: with one in it, /root and
+    sudo's configuration are read by that account, which is named in the
+    evidence.
   impact: >
     A password file or database readable by other accounts gives them the
     password hashes to crack offline. A configuration file or directory
@@ -634,7 +639,10 @@ permissions.path_exceeds_expected_mode:
     /etc/spwd.db, chmod 644 /etc/passwd /etc/pwd.db /etc/group
     /etc/ssh/sshd_config, chmod 440 /usr/local/etc/sudoers, chmod 750 /root,
     and chmod 755 for /var/log, /home, /boot and /usr/local/etc. Tightening
-    further is never reported.
+    further is never reported. Where the evidence names wheel and an
+    account in it, keep the path to root alone, as chmod 700 /root and
+    chmod 400 /usr/local/etc/sudoers, or take the account out of wheel:
+    pw groupmod wheel -d <account>.
   references:
     - source: NIST
       id: "AC-3"

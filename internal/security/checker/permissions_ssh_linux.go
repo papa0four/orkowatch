@@ -24,12 +24,11 @@ import (
 // ruleSSHDir is the rule on what other accounts can do in an account's ~/.ssh.
 const ruleSSHDir registry.FindingKey = "permissions.ssh_dir_permissions"
 
-// What a mode grants others, which a group is granted eight times higher.
+// What a mode grants others, which a group is granted groupShift bits higher.
 const (
 	grantsRead  os.FileMode = 0004
 	grantsWrite os.FileMode = 0002
 	grantsEnter os.FileMode = 0001
-	groupShift              = 3
 )
 
 // keyFileHead is as much of a file as its first line is looked for in, past
@@ -41,12 +40,12 @@ type (
 	// directory could not be examined, judged those whose could, and passed
 	// names what was left alone, a link or a filesystem the scan keeps off.
 	sshDirs struct {
-		members map[uint32][]string
-		away    []leftMount
-		found   []finding.Evidence
-		passed  []string
-		judged  int
-		unread  int
+		groups hostGroups
+		away   []leftMount
+		found  []finding.Evidence
+		passed []string
+		judged int
+		unread int
 	}
 
 	// sshFile is one entry of a ~/.ssh: whose directory it is, what it is, and
@@ -74,7 +73,7 @@ func checkSSHDirs(root string, r *report) {
 	if err != nil {
 		r.note(finding.SymbolWarning, "Which homes are on a network filesystem was not determined: %v", err)
 	}
-	s := sshDirs{members: groupMembers(accounts), away: plan.left}
+	s := sshDirs{groups: readHostGroups(accounts), away: plan.left}
 
 	seen := make(map[string]bool)
 	for _, a := range accounts {
@@ -205,42 +204,10 @@ func (s *sshDirs) exposedTo(f sshFile, mode os.FileMode, uid, gid uint32) string
 		return "every account"
 	case others && uid != f.owner.UID && uid != rootUID:
 		return "its owner, another account,"
-	case group && mode.Perm()&(f.harms<<groupShift) != 0 && s.shared(gid, f.owner.Name):
+	case group && mode.Perm()&(f.harms<<groupShift) != 0 && s.groups.sharedBeyond(gid, f.owner.Name):
 		return "its group"
 	}
 	return ""
-}
-
-// shared reports whether a group has a member other than an account and root.
-// One the host's own files do not name may have any.
-func (s *sshDirs) shared(gid uint32, owner string) bool {
-	members, known := s.members[gid]
-	return !known || slices.ContainsFunc(members, func(name string) bool { return name != owner && name != "root" })
-}
-
-// groupMembers is the accounts in each local group, by its list or as the
-// primary group of one.
-func groupMembers(accounts []account.Account) map[uint32][]string {
-	members := make(map[uint32][]string)
-	data, err := os.ReadFile(unixGroupFile)
-	if err != nil {
-		return members
-	}
-	for line := range strings.Lines(string(data)) {
-		fields := strings.Split(strings.TrimSpace(line), ":")
-		if len(fields) <= groupFieldMembers {
-			continue
-		}
-		if gid, ok := account.ParseID(fields[account.IDField]); ok {
-			members[gid] = append(members[gid], strings.FieldsFunc(fields[groupFieldMembers], func(r rune) bool { return r == ',' })...)
-		}
-	}
-	for _, a := range accounts {
-		if _, local := members[a.GID]; local {
-			members[a.GID] = append(members[a.GID], a.Name)
-		}
-	}
-	return members
 }
 
 // holdsPrivateKey reports whether a file's first line begins a private key, in

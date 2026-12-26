@@ -10,9 +10,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -41,7 +44,7 @@ func TestCriticalPathExpectedModeHasPathType(t *testing.T) {
 		{criticalPath{path: file, description: "file", expected: 0o600}, "-rw-------"},
 	} {
 		r := newReport(checkIdentity{osCtx: linux})
-		checkCriticalPath(tc.cp, r)
+		pathJudge{regular: func(uint32) bool { return true }}.check(tc.cp, r)
 		var expected string
 		for _, e := range conditions(r)[ruleExcessMode].Evidence {
 			for _, f := range e.Facts {
@@ -52,6 +55,113 @@ func TestCriticalPathExpectedModeHasPathType(t *testing.T) {
 		}
 		if expected != tc.want {
 			t.Errorf("%s: expected=%q, want %q", tc.cp.description, expected, tc.want)
+		}
+	}
+}
+
+// What a mode gives a group is accepted of one that is trusted, and of any other
+// only where everyone is given as much.
+func TestAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		expected os.FileMode
+		trusted  bool
+		want     os.FileMode
+	}{
+		{0o640, true, 0o640}, {0o640, false, 0o600}, {0o644, false, 0o644}, {0o750, false, 0o700},
+		{0o775, false, 0o755}, {0o775, true, 0o775}, {0o440, false, 0o400}, {0o555, false, 0o555},
+	} {
+		if got := accepted(tc.expected, tc.trusted); got != tc.want {
+			t.Errorf("%o, trusted %t: %o, want %o", tc.expected, tc.trusted, got, tc.want)
+		}
+	}
+}
+
+// A group's access is judged by who is in the group. One that holds a regular
+// account, lists one the host does not know, or is not named by the host's
+// files is given no more than everyone, and is named as the reason. One that
+// holds no one, or a system account, is trusted. The evidence states what the
+// host's family installs, and a state that passes and is not as installed is
+// said to be.
+func TestCriticalPathGroup(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "shadow")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gid, _, _ := fileIdentity(info)
+	accounts := []account.Account{{Name: "alice", UID: 1000, GID: gid + 1}, {Name: "syslog", UID: 104, GID: gid}}
+	regular := func(uid uint32) bool { return uid >= 1000 }
+	line := func(members string) string { return "shadow:x:" + account.FormatID(gid) + ":" + members + "\n" }
+	ships := map[registry.Distro][]shipped{registry.DistroDebian: {{0o640, "shadow"}}, registry.DistroRHEL: {{0, "root"}}}
+	debian, rhel := []registry.Distro{registry.DistroDebian, registry.DistroGeneric}, []registry.Distro{registry.DistroRHEL, registry.DistroFedora, registry.DistroGeneric}
+
+	for name, tc := range map[string]struct {
+		mode     os.FileMode
+		groups   string
+		families []registry.Distro
+		fails    bool
+		group    string
+		shipped  string
+		noted    string
+	}{
+		"as Debian installs it":         {0o640, line(""), debian, false, "", "", ""},
+		"a system account in the group": {0o640, line("syslog"), debian, false, "", "", ""},
+		"a regular account in it":       {0o640, line("alice"), debian, true, "shadow, which holds alice", "-rw-r----- root:shadow", ""},
+		"an account no file holds":      {0o640, line("carol"), debian, true, "shadow, which holds carol", "-rw-r----- root:shadow", ""},
+		"a group no file names":         {0o640, "", debian, true, "gid " + account.FormatID(gid) + ", which the host's files do not name, so who is in it is not known", "-rw-r----- root:shadow", ""},
+		"more than is expected":         {0o644, line(""), debian, true, "", "-rw-r----- root:shadow", ""},
+		"stricter than expected":        {0o600, line("alice"), debian, false, "", "", "is not as debian installs it: -rw-r----- root:shadow"},
+		"not as Red Hat installs it":    {0o640, line(""), rhel, false, "", "", "is not as rhel installs it: ---------- root:root"},
+		"a family that was not read":    {0o644, line(""), []registry.Distro{registry.DistroGeneric}, true, "", "", ""},
+	} {
+		if err := os.Chmod(file, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}})
+		j := pathJudge{groups: parseHostGroups(tc.groups, accounts), regular: regular, families: tc.families}
+		j.check(criticalPath{path: file, description: "file", expected: 0o640, ships: ships}, r)
+
+		observed := conditions(r)[ruleExcessMode].Evidence
+		if failed := len(observed) == 1; failed != tc.fails {
+			t.Errorf("%s: fails %t, want %t: %+v", name, failed, tc.fails, observed)
+			continue
+		}
+		if tc.fails && (factValue(observed[0], finding.FactGroup) != tc.group || factValue(observed[0], finding.FactShipped) != tc.shipped) {
+			t.Errorf("%s: group %q and shipped %q, want %q and %q", name, factValue(observed[0], finding.FactGroup), factValue(observed[0], finding.FactShipped), tc.group, tc.shipped)
+		}
+		if said := strings.Join(r.result.Details, "\n"); strings.Contains(said, "is not as") != (tc.noted != "") || !strings.Contains(said, tc.noted) {
+			t.Errorf("%s: noted %q, want %q", name, said, tc.noted)
+		}
+	}
+}
+
+// A group holds the accounts it lists and those whose primary group it is, each
+// once, and a line too short to state a group is passed over.
+func TestParseHostGroups(t *testing.T) {
+	accounts := []account.Account{{Name: "root", UID: 0, GID: 0}, {Name: "alice", UID: 1000, GID: 100}, {Name: "svc", UID: 99, GID: 42}}
+	g := parseHostGroups("root:x:0:\nshadow:x:42:alice,carol\nusers:x:100:alice\nbad:x\nwheel:*:0:root\nempty:x:7\n", accounts)
+	regular := func(uid uint32) bool { return uid >= 1000 }
+	for gid, want := range map[uint32]heldGroup{
+		0:   {gid: 0, name: "root", known: true},
+		42:  {gid: 42, name: "shadow", regular: []string{"alice", "carol"}, known: true},
+		100: {gid: 100, name: "users", regular: []string{"alice"}, known: true},
+		7:   {gid: 7, name: "empty", known: true},
+		9:   {gid: 9},
+	} {
+		if got := g.held(gid, regular); !reflect.DeepEqual(got, want) {
+			t.Errorf("gid %d: %+v, want %+v", gid, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		gid   uint32
+		owner string
+		want  bool
+	}{{0, "alice", false}, {42, "alice", true}, {100, "alice", false}, {9, "alice", true}} {
+		if got := g.sharedBeyond(tc.gid, tc.owner); got != tc.want {
+			t.Errorf("gid %d beyond %s: %t, want %t", tc.gid, tc.owner, got, tc.want)
 		}
 	}
 }

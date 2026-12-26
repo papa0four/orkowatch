@@ -1691,7 +1691,7 @@ permissions.path_exceeds_expected_mode:
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
   records:
-    file: [description, mode, expected]
+    file: [description, mode, expected, shipped, group]
   cwe: "CWE-732"
   attack_techniques:
     - id: "T1003.008"
@@ -1702,24 +1702,31 @@ permissions.path_exceeds_expected_mode:
         - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "CWE-732 relates to CAPEC-122, which CAPEC 3.9 maps to its parent technique T1548"
   description: >
-    A critical system file or directory has permissions that exceed the
-    expected mode defined by CIS benchmarks. Overly permissive settings
-    on files such as /etc/passwd, /etc/shadow, or /etc/sudoers allow
-    unauthorized users to read or modify sensitive system data.
+    A critical system file or directory gives more access than is expected
+    of it. The evidence states its mode, the most that is expected, and
+    what the host's distribution installs it with, where that was read on a
+    system of its family. What a mode gives the path's group is accepted only
+    of a group that holds no regular account: a group with the host's users
+    in it, or one the host's files do not name, is given no more than every
+    account is, and is named as the reason. /etc/shadow readable by its
+    group is as Debian installs it while the group is shadow, which holds no
+    one, and gives every user the password hashes where the group is theirs.
+    A distribution can install more than is expected, as Debian does with
+    /etc/ssh/sshd_config, readable by all: it is reported, and stated to be
+    as installed.
   impact: >
     World-readable shadow files expose password hashes to offline cracking.
     World-writable configuration files allow unauthorized modification of
     authentication, sudo, or service configuration. The specific impact
     depends on which path is affected.
   resolution: >
-    Restore the expected mode with chmod, following the distribution's own
-    convention rather than one fixed value: /etc/passwd 644, /etc/sudoers
-    440, and for /etc/shadow the mode the distribution ships, which is 640
-    where a dedicated shadow group reads it on behalf of unprivileged PAM
-    helpers and more restrictive where root alone reads it. A mode stricter
-    than the expectation is never reported, so tightening further is always
-    safe. Consult the CIS benchmark for the specific distribution before
-    relaxing any path.
+    Restore the mode and group the evidence states as installed, with chmod
+    and chgrp, where that is within what is expected, and the expected mode
+    where it is not: chmod 640 /etc/ssh/sshd_config. Where a group is named
+    as the reason, take the accounts named out of it: gpasswd -d <account>
+    <group>, or give the path the group its distribution installs. A mode
+    stricter than the expectation is never reported, so tightening further
+    is always safe.
   references:
     - source: CIS
       benchmark: "CIS Distribution Independent Linux Benchmark"

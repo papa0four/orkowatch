@@ -20,7 +20,14 @@ import (
 // no one else in it, and a public key or a file ssh does not use.
 func TestSSHDirs(t *testing.T) {
 	uid, gid := uint32(os.Getuid()), uint32(os.Getgid()) // #nosec G115 -- the identifiers of the account the test runs as
-	alone, joined := map[uint32][]string{gid: {"alice"}}, map[uint32][]string{gid: {"alice", "bob"}}
+	holding := func(names ...string) hostGroups {
+		g := hostGroups{names: map[uint32]string{gid: "staff"}, members: make(map[uint32][]groupMember)}
+		for _, name := range names {
+			g.add(gid, groupMember{name: name, local: true})
+		}
+		return g
+	}
+	alone, joined, unnamed := holding("alice"), holding("alice", "bob"), hostGroups{}
 	private, public := begins("OPENSSH PRIVATE KEY")+"\nb3BlbnNzaC1rZXk\n", "ssh-ed25519 AAAA alice\n"
 	type file struct {
 		content string
@@ -29,7 +36,7 @@ func TestSSHDirs(t *testing.T) {
 	for name, tc := range map[string]struct {
 		home, dir os.FileMode
 		files     map[string]file
-		members   map[uint32][]string
+		groups    hostGroups
 		owner     uint32
 		want      []string
 	}{
@@ -44,7 +51,7 @@ func TestSSHDirs(t *testing.T) {
 		"a group of two":               {0o755, 0o770, nil, joined, uid, []string{".ssh: its group can change it"}},
 		"a group of two, kept out":     {0o700, 0o770, nil, joined, uid, nil},
 		"a group let in by the way":    {0o750, 0o770, nil, joined, uid, []string{".ssh: its group can change it"}},
-		"a group no file names":        {0o755, 0o770, nil, nil, uid, []string{".ssh: its group can change it"}},
+		"a group no file names":        {0o755, 0o770, nil, unnamed, uid, []string{".ssh: its group can change it"}},
 		"another account's directory":  {0o755, 0o755, nil, alone, uid + 1, []string{".ssh: its owner, another account, can change it"}},
 	} {
 		if uid == rootUID && tc.owner != uid {
@@ -64,7 +71,7 @@ func TestSSHDirs(t *testing.T) {
 		chmod(t, dir, tc.dir)
 		chmod(t, home, tc.home)
 
-		s := sshDirs{members: tc.members}
+		s := sshDirs{groups: tc.groups}
 		s.judge(account.Account{Name: "alice", UID: tc.owner, GID: gid, Home: home})
 		var got []string
 		for _, e := range s.found {

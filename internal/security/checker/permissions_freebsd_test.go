@@ -7,6 +7,8 @@ package checker
 import (
 	"os"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 // FreeBSD judges its own paths at the modes it installs them with: the
@@ -38,6 +40,11 @@ func TestFreeBSDCriticalPaths(t *testing.T) {
 			t.Errorf("%s is a critical path on FreeBSD", cp.path)
 		case cp.expected != mode:
 			t.Errorf("%s: expected %s, want %s", cp.path, formatMode(cp.expected), formatMode(mode))
+		}
+		// Each is installed with the group wheel, but /home, which is made with
+		// the first account and was not read.
+		if got, read := cp.ships[registry.DistroFreeBSD], cp.path != "/home"; read != (len(got) == 1) || read && got[0] != (shipped{mode, "wheel"}) {
+			t.Errorf("%s: installed as %+v", cp.path, got)
 		}
 	}
 }

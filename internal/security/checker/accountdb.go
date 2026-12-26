@@ -30,6 +30,13 @@ func localAccounts() ([]userAccount, error) {
 	return accounts, nil
 }
 
+// primaryAccounts are the local accounts, each of which a group is counted to
+// hold as its primary group. Where they cannot be read, none is counted.
+func primaryAccounts() []account.Account {
+	accounts, _ := account.Local() //nolint:errcheck // a group is then not known to hold them, which is taken as it may
+	return accounts
+}
+
 // nameServiceKnows asks the name service switch about a single identifier.
 // getent reports absence through its not-found status, and an empty result
 // is treated the same way. Any other failure says nothing of the identifier,
