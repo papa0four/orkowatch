@@ -317,7 +317,7 @@ func reportLeft(r *report, left []leftMount) string {
 		gaps = append(gaps, fmt.Sprintf("%d filesystems beneath the scan root could not be judged and went unscanned", unjudged))
 	}
 	if stalled > 0 {
-		gaps = append(gaps, fmt.Sprintf("%d filesystems stopped answering and were scanned only in part", stalled))
+		gaps = append(gaps, fmt.Sprintf("filesystems that stopped answering and were scanned only in part: %d", stalled))
 	}
 	return strings.Join(gaps, "; ")
 }

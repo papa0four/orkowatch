@@ -257,15 +257,14 @@ func locationOf(path string) string {
 	return ""
 }
 
-// readBound is how long one read of a filesystem may go unanswered before the
-// scan gives up on that filesystem. The slowest read measured across whole
-// scans of the reference machines took under a tenth of a second, and a disk
-// that has spun down answers within several, so nothing that is going to
-// answer is given up on.
-const readBound = 30 * time.Second
+var (
+	// errNoIdentity is an entry the platform gave no owner, group, and device for.
+	errNoIdentity = errors.New("no filesystem identity")
 
-// errNoIdentity is an entry the platform gave no owner, group, and device for.
-var errNoIdentity = errors.New("no filesystem identity")
+	// errNoAnswer is a read the scan could not go on without that went
+	// unanswered for the bound.
+	errNoAnswer = fmt.Errorf("no answer within %s", treewalk.ReadBound)
+)
 
 // The rules this check concludes: two judged on the critical paths, three on
 // every entry the traversal visits.
@@ -371,7 +370,7 @@ func NewPermissionChecker(osCtx registry.OSContext, scanRoot string, progress Sc
 func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(p.checkIdentity)
 
-	root, err := p.effectiveRoot()
+	root, err := p.effectiveRoot(ctx)
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("scan root could not be resolved: %v", err),
 			append([]registry.FindingKey{ruleExcessMode, ruleNotRootOwned, ruleSetID, ruleWorldWritable, ruleUnowned}, platformPermissionRules...)...)
@@ -392,17 +391,29 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 // was supplied, the filesystem root otherwise. Symlinks are evaluated because
 // the traversal and the critical-path scope both compare against this value,
 // and the walk does not follow a symlinked root, so an unresolved one would
-// scan a single entry instead of the tree it names.
-func (p *UnixPermissionChecker) effectiveRoot() (string, error) {
+// scan a single entry instead of the tree it names. Resolving reads the
+// filesystems the path crosses, so it is held to treewalk.ReadBound like the scan.
+func (p *UnixPermissionChecker) effectiveRoot(ctx context.Context) (string, error) {
 	root := p.scanRoot
 	if root == "" {
 		root = "/"
 	}
-	resolved, err := fspath.Real(root)
-	if err != nil {
-		return "", fmt.Errorf("resolve scan root %s: %w", root, err)
+
+	type resolved struct {
+		path string
+		err  error
 	}
-	return resolved, nil
+	got, answered := treewalk.Within(ctx, treewalk.ReadBound, func(func()) resolved {
+		path, err := fspath.Real(root)
+		return resolved{path, err}
+	})
+	if !answered {
+		got.err = cmp.Or(ctx.Err(), errNoAnswer)
+	}
+	if got.err != nil {
+		return "", fmt.Errorf("resolve scan root %s: %w", root, got.err)
+	}
+	return got.path, nil
 }
 
 // checkCriticalPaths evaluates every critical path lying at or beneath root.
@@ -568,9 +579,9 @@ func (p *UnixPermissionChecker) scanFilesystem(ctx context.Context, root string)
 }
 
 // newFSWalk returns a walk that reads the host's directories, each read held
-// to readBound.
+// to treewalk.ReadBound.
 func newFSWalk() *fsWalk {
-	return &fsWalk{ids: newIdentityCache(), denied: &deniedJudge{}, quit: &givenUp{}, list: os.ReadDir, bound: readBound}
+	return &fsWalk{ids: newIdentityCache(), denied: &deniedJudge{}, quit: &givenUp{}, list: os.ReadDir, bound: treewalk.ReadBound}
 }
 
 // planFor reads the host's mount table and plans the scan of root from it. A
@@ -578,20 +589,20 @@ func newFSWalk() *fsWalk {
 // for the reason the plan could not name it: the platform is not judged, the
 // table could not be read, or the mount came after the table was read. A
 // platform may ask a mount about itself to read its table, so the reading is
-// held to readBound like any other.
+// held to treewalk.ReadBound like any other.
 func planFor(ctx context.Context, root string) (scanPlan, error) {
 	type table struct {
 		mounts []mount
 		judged bool
 		err    error
 	}
-	read, answered := treewalk.Within(ctx, readBound, func(func()) table {
+	read, answered := treewalk.Within(ctx, treewalk.ReadBound, func(func()) table {
 		mounts, judged, err := readMounts()
 		return table{mounts, judged, err}
 	})
 	switch {
 	case !answered:
-		return scanPlan{stray: leftNoTable}, cmp.Or(ctx.Err(), fmt.Errorf("no answer within %s", readBound))
+		return scanPlan{stray: leftNoTable}, cmp.Or(ctx.Err(), errNoAnswer)
 	case read.err != nil:
 		return scanPlan{stray: leftNoTable}, read.err
 	case !read.judged:
@@ -664,7 +675,7 @@ func (w *fsWalk) enter(ctx context.Context, root, point string) (entered, error)
 	case ctx.Err() != nil:
 		return entered{}, ctx.Err()
 	case point == root:
-		return entered{}, fmt.Errorf("no answer within %s", w.bound)
+		return entered{}, errNoAnswer
 	}
 	return entered{found: w.giveUp(point, point)}, nil
 }

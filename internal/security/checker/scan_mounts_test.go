@@ -508,7 +508,7 @@ func TestReportScanNamesWhatWasGivenUpOn(t *testing.T) {
 		t.Errorf("the report lacks %q:\n%s", want, details)
 	}
 	const reason = "1 filesystems beneath the scan root could not be judged and went unscanned; " +
-		"1 filesystems stopped answering and were scanned only in part"
+		"filesystems that stopped answering and were scanned only in part: 1"
 	for _, key := range []registry.FindingKey{ruleSetID, ruleWorldWritable, ruleUnowned} {
 		if got := conditions(r)[key]; got.Result != finding.ResultError || got.Reason != reason {
 			t.Errorf("%s = %s (%s), want an error saying %q", key, got.Result, got.Reason, reason)

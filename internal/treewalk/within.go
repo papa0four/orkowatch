@@ -8,6 +8,13 @@ import (
 	"time"
 )
 
+// ReadBound is how long one read of a filesystem may go unanswered before its
+// reader gives up on it. The slowest read measured across whole scans of the
+// reference machines took under a tenth of a second, and a disk that has spun
+// down answers within several, so nothing that is going to answer is given
+// up on.
+const ReadBound = 30 * time.Second
+
 // Within runs read and returns what it returned, or reports false when read
 // went quiet for bound or ctx ended first. A read of a filesystem that has
 // stopped answering cannot be interrupted, so it is left running on its own
