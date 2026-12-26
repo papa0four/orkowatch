@@ -135,6 +135,14 @@ func TestPlanVolumesWalksAVolumeOnce(t *testing.T) {
 	}
 }
 
+// The volume Windows is on is walked first, whatever its letter.
+func TestPlanVolumesWalksTheSystemFirst(t *testing.T) {
+	mounts, labels := hostVolumes()
+	if scan := planVolumes(mounts, labels, "", `D:\`); len(scan.roots) < 2 || scan.roots[0] != `D:\` || scan.roots[1] != `C:\` {
+		t.Errorf("roots %q, want D: and then C:", scan.roots)
+	}
+}
+
 func TestVolumeKind(t *testing.T) {
 	for want, v := range map[mountKind]volume{
 		mountLocal:     {drive: windows.DRIVE_FIXED, acls: true},

@@ -106,6 +106,106 @@ func TestScanRootIsResolved(t *testing.T) {
 	}
 }
 
+// A folder a volume is mounted in is entered from the plan or not at all. One
+// the plan holds is passed over without a word, and one it does not hold is
+// named as left out, which leaves the rules that found nothing without a
+// judgment. A junction, which is a reparse point too, is passed over.
+func TestScanMeetsAMountPoint(t *testing.T) {
+	base, err := fspath.Real(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(base, "target")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	shell, err := winfolder.System.Path("cmd.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "root")
+	point := filepath.Join(root, "mounted")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(shell, "/c", "mklink", "/J", point, target).CombinedOutput(); err != nil { // #nosec G204 -- the system's own cmd.exe, on paths this test made
+		t.Fatalf("the reparse point could not be made: %v: %s", err, out)
+	}
+
+	for name, tc := range map[string]struct {
+		mounted bool
+		planned bool
+		named   bool
+	}{
+		"a junction":                     {false, false, false},
+		"a mount point the plan holds":   {true, true, false},
+		"a mount point it does not hold": {true, false, true},
+	} {
+		p := NewPermissionChecker(registry.OSContext{Platform: registry.PlatformWindows}, root, nil)
+		p.mounted = func(string) bool { return tc.mounted }
+		scan := volumeScan{scanPlan: scanPlan{stops: map[string]struct{}{}, stray: leftUnlisted}, roots: []string{root}}
+		if tc.planned {
+			scan.stops[strings.ToLower(point)] = struct{}{}
+		}
+		r := newReport(p.checkIdentity)
+		p.scanACLs(context.Background(), scan, r)
+		result := r.finish(context.Background())
+
+		said := finding.SymbolWarning + " Not walked, not in the mount table when the scan began: " + point
+		if got := slices.Contains(result.Details, said); got != tc.named {
+			t.Errorf("%s: named as left out %t, want %t: %q", name, got, tc.named, result.Details)
+		}
+		for _, condition := range result.Conditions {
+			if errored := condition.Result == finding.ResultError; errored != tc.named {
+				t.Errorf("%s: %s is %s", name, condition.Key, condition.Result)
+			}
+		}
+		if !slices.Contains(result.Details, finding.SymbolInfo+" Scanning "+root) || !slices.Contains(result.Details, finding.SymbolInfo+" Scanned 1 entries") {
+			t.Errorf("%s: the root alone is not said to be scanned: %q", name, result.Details)
+		}
+	}
+}
+
+// A volume without access control lists is reported once, as open to every
+// account, and not walked. With nothing else to walk, nothing is said to be
+// scanned. A volume that could not be judged leaves the rules that found
+// nothing without a judgment.
+func TestScanOfVolumesNotWalked(t *testing.T) {
+	p := NewPermissionChecker(registry.OSContext{Platform: registry.PlatformWindows}, "", nil)
+	open := leftMount{point: `F:\`, fstype: "exFAT", reason: leftNoACLs}
+	r := newReport(p.checkIdentity)
+	p.scanACLs(context.Background(), volumeScan{scanPlan: scanPlan{left: []leftMount{open}}, open: []leftMount{open}}, r)
+	result := r.finish(context.Background())
+
+	for _, detail := range result.Details {
+		if strings.Contains(detail, "Scanning") {
+			t.Errorf("nothing is walked, and the report says %q", detail)
+		}
+	}
+	for _, condition := range result.Conditions {
+		switch registry.FindingKey(condition.Key) {
+		case ruleEveryoneFull:
+			want := "the exFAT filesystem keeps no access control lists"
+			if condition.Result != finding.ResultFail || len(condition.Evidence) != 1 || condition.Evidence[0].Subject != open.point || factValue(condition.Evidence[0], finding.FactScope) != want {
+				t.Errorf("%s: %s on %+v, want it to fail once on %s", condition.Key, condition.Result, condition.Evidence, open.point)
+			}
+		default:
+			if condition.Result != finding.ResultPass {
+				t.Errorf("%s: %s, want it to pass", condition.Key, condition.Result)
+			}
+		}
+	}
+
+	r = newReport(p.checkIdentity)
+	locked := leftMount{point: `L:\`, reason: leftUnread}
+	p.scanACLs(context.Background(), volumeScan{scanPlan: scanPlan{left: []leftMount{locked}}}, r)
+	for _, condition := range r.finish(context.Background()).Conditions {
+		if condition.Result != finding.ResultError || !strings.Contains(condition.Reason, "could not be judged") {
+			t.Errorf("%s: %s %q, want an error that says a volume could not be judged", condition.Key, condition.Result, condition.Reason)
+		}
+	}
+}
+
 func TestScanRootThatIsGone(t *testing.T) {
 	result := scanOf(t, filepath.Join(t.TempDir(), "gone"))
 

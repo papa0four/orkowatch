@@ -37,12 +37,14 @@ const (
 type (
 	// WindowsPermissionChecker implements PermissionChecker for Windows
 	// systems. folders are the system locations judged in full wherever they
-	// fall inside the traversal.
+	// fall inside the traversal. mounted reports whether a folder is where a
+	// volume is mounted.
 	WindowsPermissionChecker struct {
 		checkIdentity
 		folders  []winfolder.Folder
 		scanRoot string
 		progress ScanProgress
+		mounted  func(path string) bool
 	}
 
 	// aclWalk is what every worker of one traversal shares. readers holds one
@@ -50,11 +52,13 @@ type (
 	// puts it back, so no reader, and no buffer or name cache inside one, is
 	// ever used by two workers at once. named holds the paths, folded to
 	// lower case, whose inherited grants are reported too, and plan what the
-	// descent stops at; both are only read.
+	// descent stops at; both are only read. mounted reports whether a folder
+	// is where a volume is mounted.
 	aclWalk struct {
 		readers chan *aclReader
 		named   map[string]bool
 		plan    scanPlan
+		mounted func(path string) bool
 	}
 
 	// aclFound is what one visit found, returned to the traversal rather
@@ -101,6 +105,7 @@ func NewPermissionChecker(osCtx registry.OSContext, scanRoot string, progress Sc
 		},
 		scanRoot: scanRoot,
 		progress: progress,
+		mounted:  isVolumeMountPoint,
 	}
 }
 
@@ -111,10 +116,6 @@ func (p *WindowsPermissionChecker) Check(ctx context.Context) finding.AuditResul
 	if scan, err := p.plan(); err != nil {
 		r.inconclusive(finding.ResultError, "the scan root could not be determined: "+err.Error(), aclRules...)
 	} else {
-		// A root on a volume without access control lists has nothing to walk.
-		if len(scan.roots) > 0 {
-			r.note(finding.SymbolInfo, "Scanning %s", scan.named())
-		}
 		p.scanACLs(ctx, scan, r)
 	}
 
@@ -181,10 +182,15 @@ func (p *WindowsPermissionChecker) effectiveRoot() (string, error) {
 // and only then recorded, so the report is touched by this goroutine alone
 // and reads the same from run to run.
 func (p *WindowsPermissionChecker) scanACLs(ctx context.Context, scan volumeScan, r *report) {
+	// A root on a volume without access control lists leaves nothing to walk.
+	if len(scan.roots) > 0 {
+		r.note(finding.SymbolInfo, "Scanning %s", scan.named())
+	}
 	w := &aclWalk{
 		readers: make(chan *aclReader, scanWorkers),
 		named:   make(map[string]bool),
 		plan:    scan.scanPlan,
+		mounted: p.mounted,
 	}
 	for _, root := range scan.roots {
 		w.named[strings.ToLower(root)] = true
@@ -301,7 +307,7 @@ func (w *aclWalk) readDir(ctx context.Context, dir treewalk.Dir[struct{}]) ([]tr
 		}
 		path := filepath.Join(dir.Path, entry.Name())
 		if isReparsePoint(entry) {
-			if _, planned := w.plan.stops[strings.ToLower(path)]; !planned && isVolumeMountPoint(path) {
+			if _, planned := w.plan.stops[strings.ToLower(path)]; !planned && w.mounted(path) {
 				found.left = append(found.left, leftMount{point: path, reason: w.plan.stray})
 			}
 			continue
