@@ -223,6 +223,8 @@ func planVolumes(mounts []mount, labels map[string]string, scanRoot, system stri
 	p.scan.labels, p.scan.stops, p.scan.stray = labels, make(map[string]struct{}), leftUnlisted
 
 	if scanRoot != "" {
+		// A root the operator named is stated as it was named.
+		p.scan.labels = nil
 		over := mountOver(mounts, scanRoot)
 		if over.kind == mountOpen {
 			over.point = scanRoot

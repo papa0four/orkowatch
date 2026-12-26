@@ -108,6 +108,9 @@ func TestPlanVolumesBeneathARoot(t *testing.T) {
 	} {
 		mounts, labels := hostVolumes()
 		scan := planVolumes(mounts, labels, root, `C:\`)
+		if named := strings.Join(want.roots, ", "); scan.named() != named {
+			t.Errorf("%s: named %q, want %q", root, scan.named(), named)
+		}
 		if !slices.Equal(scan.roots, want.roots) || !slices.Equal(left(scan), want.left) || len(scan.open) != want.open {
 			t.Errorf("%s: roots %q, left %q, reported whole %d; want %q, %q, %d", root, scan.roots, left(scan), len(scan.open), want.roots, want.left, want.open)
 		}
