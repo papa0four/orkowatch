@@ -203,7 +203,8 @@ func isTopLevel(point string) bool {
 }
 
 // volumePlanner plans one scan from the host's mounts. entered is where each
-// volume that is walked is walked from.
+// volume that is walked is walked from, and where one without access control
+// lists is reported.
 type volumePlanner struct {
 	mounts  []mount
 	scan    volumeScan
@@ -268,15 +269,29 @@ func (p *volumePlanner) beneath(root string) {
 	for stop := range plan.stops {
 		p.scan.stops[strings.ToLower(stop)] = struct{}{}
 	}
-	p.scan.left = append(p.scan.left, plan.left...)
+	for _, l := range plan.left {
+		// A volume without access control lists is reported at one path.
+		if m := p.at(l.point); l.reason == leftNoACLs {
+			if at, reported := p.entered[m.fsid]; reported {
+				l.reason, l.detail = leftSame, "reported at "+at
+			}
+			p.entered[m.fsid] = cmp.Or(p.entered[m.fsid], l.point)
+		}
+		p.scan.left = append(p.scan.left, l)
+	}
 	for _, start := range plan.starts {
-		m := p.mounts[slices.IndexFunc(p.mounts, func(m mount) bool { return m.point == start })]
+		m := p.at(start)
 		if at, walked := p.entered[m.fsid]; walked {
 			p.scan.leave(m, leftSame, "walked at "+at)
 			continue
 		}
 		p.walk(m, start)
 	}
+}
+
+// at is the mount at a mount point.
+func (p *volumePlanner) at(point string) mount {
+	return p.mounts[slices.IndexFunc(p.mounts, func(m mount) bool { return m.point == point })]
 }
 
 // tops decides the mounts that lie beneath no other, the drives and the
@@ -299,6 +314,9 @@ func (p *volumePlanner) tops(system string) {
 	for _, m := range tops {
 		at, walked := p.entered[m.fsid]
 		switch {
+		case m.kind == mountOpen && !walked:
+			p.entered[m.fsid] = m.point
+			p.scan.leave(m, leftNoACLs, "")
 		case m.kind != mountLocal:
 			p.scan.leave(m, m.kind.reason(), "")
 		case walked:

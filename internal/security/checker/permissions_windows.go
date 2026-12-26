@@ -111,7 +111,10 @@ func (p *WindowsPermissionChecker) Check(ctx context.Context) finding.AuditResul
 	if scan, err := p.plan(); err != nil {
 		r.inconclusive(finding.ResultError, "the scan root could not be determined: "+err.Error(), aclRules...)
 	} else {
-		r.note(finding.SymbolInfo, "Scanning %s", scan.named())
+		// A root on a volume without access control lists has nothing to walk.
+		if len(scan.roots) > 0 {
+			r.note(finding.SymbolInfo, "Scanning %s", scan.named())
+		}
 		p.scanACLs(ctx, scan, r)
 	}
 

@@ -23,8 +23,8 @@ const (
 
 // hostVolumes is a host with every kind of volume: the system's, a data volume
 // with a letter and a folder, one mounted in a folder alone, a recovery volume
-// and an EFI system partition with neither, a lettered volume without access
-// control lists, a removable drive with a volume mounted in a folder of it, an
+// and an EFI system partition with neither, a volume without access control
+// lists that has a letter and a folder, a removable drive with a volume mounted in a folder of it, an
 // optical drive, a locked volume, and another host's share.
 func hostVolumes() ([]mount, map[string]string) {
 	return volumeMounts([]volume{
@@ -33,7 +33,7 @@ func hostVolumes() ([]mount, map[string]string) {
 		{name: `\\?\Volume{2}\`, points: []string{`C:\mnt\e\`}, drive: windows.DRIVE_FIXED, fstype: "ReFS", acls: true},
 		{name: recoveryVolume, drive: windows.DRIVE_FIXED, label: "Recovery", fstype: "NTFS", acls: true},
 		{name: efiVolume, drive: windows.DRIVE_FIXED, fstype: "FAT32"},
-		{name: `\\?\Volume{5}\`, points: []string{`F:\`}, drive: windows.DRIVE_FIXED, fstype: "exFAT"},
+		{name: `\\?\Volume{5}\`, points: []string{`F:\`, `C:\mnt\f\`}, drive: windows.DRIVE_FIXED, fstype: "exFAT"},
 		{name: `\\?\Volume{6}\`, points: []string{`G:\`}, drive: windows.DRIVE_REMOVABLE, fstype: "FAT32"},
 		{name: `\\?\Volume{7}\`, points: []string{`G:\m\`}, drive: windows.DRIVE_FIXED, fstype: "NTFS", acls: true},
 		{name: `\\?\Volume{8}\`, points: []string{`H:\`}, drive: windows.DRIVE_CDROM},
@@ -65,6 +65,7 @@ func TestPlanVolumesOfTheWholeSystem(t *testing.T) {
 	}
 	wantLeft := []string{
 		`C:\mnt\d same filesystem as another path walked at D:\`,
+		`C:\mnt\f same filesystem as another path reported at F:\`,
 		`F:\ keeps no access control lists`,
 		`G:\ removable drive`,
 		`H:\ CD or DVD drive`,
@@ -98,7 +99,7 @@ func TestPlanVolumesBeneathARoot(t *testing.T) {
 		left  []string
 		open  int
 	}{
-		`C:\mnt`:        {[]string{`C:\mnt`, `C:\mnt\d`, `C:\mnt\e`}, nil, 0},
+		`C:\mnt`:        {[]string{`C:\mnt`, `C:\mnt\d`, `C:\mnt\e`}, []string{`C:\mnt\f keeps no access control lists`}, 1},
 		`C:\Users`:      {[]string{`C:\Users`}, nil, 0},
 		`D:\`:           {[]string{`D:\`}, nil, 0},
 		`G:\`:           {[]string{`G:\`, `G:\m`}, nil, 0},
