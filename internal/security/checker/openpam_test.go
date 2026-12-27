@@ -3,6 +3,7 @@
 package checker
 
 import (
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
@@ -147,5 +148,35 @@ func TestModuleDirectoryNotListed(t *testing.T) {
 	lib.fsys = deniedFS{lib.fsys, []string{"usr/lib"}}
 	if _, why := lib.chain(suService, pamAuth); !strings.Contains(why, "open usr/lib: permission denied") {
 		t.Errorf("the chain of su was decided with its module directory not listed: %q", why)
+	}
+}
+
+// A file whose owner cannot be told is not taken as root's, and is not said
+// to be refused either: what OpenPAM does with it is unknown. A file it
+// refuses whoever owns it is still refused.
+func TestOwnerNotDetermined(t *testing.T) {
+	unowned := func(fs.FileInfo) (uint32, uint32, bool) { return 0, 0, false }
+	const policy = "/etc/pam.d/su could not be examined: its owner could not be determined"
+
+	lib := freeBSDHost(nil)
+	lib.owner = unowned
+	if _, why := lib.chain(suService, pamAuth); why != policy {
+		t.Errorf("a policy with no owner told: %q, want %q", why, policy)
+	}
+	if !slices.Contains(lib.unseen(), policy) {
+		t.Errorf("a policy with no owner told is not among the unseen: %q", lib.unseen())
+	}
+
+	lib = freeBSDHost(nil, func(fsys fstest.MapFS) { fsys["etc/pam.d/su"].Mode = 0o664 })
+	lib.owner = unowned
+	if _, why := lib.chain(suService, pamAuth); why != refusedSU("/etc/pam.d/su can be written by its group or by every account") {
+		t.Errorf("a policy its group can write, with no owner told: %q", why)
+	}
+
+	lib = freeBSDHost(nil)
+	lib.owner = func(info fs.FileInfo) (uint32, uint32, bool) { return 0, 0, info.Name() != "pam_rootok.so.6" }
+	const module = "/etc/pam.d/su:7 names the module pam_rootok.so, which could not be examined: its owner could not be determined"
+	if _, why := lib.chain(suService, pamAuth); why != module {
+		t.Errorf("a module with no owner told: %q, want %q", why, module)
 	}
 }

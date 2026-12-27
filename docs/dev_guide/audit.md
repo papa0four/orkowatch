@@ -649,7 +649,8 @@ no rule of. A file a Linux family ships only for other policies to include
 that a service reaches, and is named where no service does, so the rule is still reported. OpenPAM's reading follows its policy path (`/etc/pam.d`,
 `/etc/pam.conf`, then the same two under `/usr/local/etc`), splits words by the shell's quoting
 rules, and refuses a policy or module file that is not root's or that its group or
-every account can write. A new reader of either library's configuration uses these
+every account can write (`refusal`). A file this run could not examine, or whose owner
+it could not determine, is said to be unexamined and never said to be refused. A new reader of either library's configuration uses these
 and does not follow includes itself. Each library also says whether a rule names a
 module (`namesModule`: Linux-PAM by the file's name, OpenPAM with or without its
 `.so` and the version a path may end in), and keeps what this run could not open (`unseen`) apart from what the library
