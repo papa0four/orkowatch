@@ -649,7 +649,7 @@ rules, and refuses a policy or module file that is not root's or that its group 
 every account can write. A new reader of either library's configuration uses these
 and does not follow includes itself. Each library also says whether a rule names a
 module (`namesModule`: Linux-PAM by the file's name, OpenPAM with or without its
-`.so`), and keeps what this run could not open (`unseen`) apart from what the library
+`.so` and the version a path may end in), and keeps what this run could not open (`unseen`) apart from what the library
 itself cannot use, so a rule that found nothing is `error` only where a file was not
 read.
 
