@@ -101,7 +101,7 @@ func adminMembers(ctx context.Context) (map[string]bool, error) {
 // it, which is the identity a login and a file's owner take. A name dscl
 // lists that resolves to no account is an error and not an account.
 func readAccount(ctx context.Context, username string) (userAccount, error) {
-	if !isSafeUsername(username) {
+	if !account.Askable(username) {
 		return userAccount{}, fmt.Errorf("account %q: name is not safe to pass to dscl", username)
 	}
 

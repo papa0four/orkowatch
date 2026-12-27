@@ -207,7 +207,7 @@ func TestApplySUGate(t *testing.T) {
 	}{
 		"undecided":       {suGate{undecided: "line 9 gives pam_group the option deny"}, "", finding.ResultUnknown, "line 9 gives pam_group the option deny"},
 		"an option name":  {suGate{group: "-s"}, "wheel:*:0:root\n", finding.ResultUnknown, `the group "-s" that /etc/pam.d/su names is not a name passed to getent`},
-		"an unsafe name":  {suGate{group: "a b"}, "wheel:*:0:root\n", finding.ResultUnknown, `the group "a b" that /etc/pam.d/su names is not a name passed to getent`},
+		"an unsafe name":  {suGate{group: "a/b"}, "wheel:*:0:root\n", finding.ResultUnknown, `the group "a/b" that /etc/pam.d/su names is not a name passed to getent`},
 		"a failed lookup": {suGate{group: "wheel"}, "", finding.ResultError, "getent group wheel: exit status 1"},
 	} {
 		var lookupErr error

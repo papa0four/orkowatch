@@ -28,7 +28,7 @@ func TestReadAccountRefusesWhatDoesNotResolve(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "resolves no account") {
 		t.Errorf("readAccount gave %+v, %v, want an error that no account resolves", got, err)
 	}
-	if got, err := readAccount(context.Background(), "a b"); err == nil {
+	if got, err := readAccount(context.Background(), "a/b"); err == nil {
 		t.Errorf("readAccount gave %+v for a name unsafe to ask of", got)
 	}
 }

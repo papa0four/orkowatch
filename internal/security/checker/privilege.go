@@ -184,13 +184,13 @@ func (h *hostAccounts) readPrivilege(ctx context.Context, src privilegeSources) 
 // the rules unknown beside whatever the readable ones admitted.
 func (h *hostAccounts) askSudo(ctx context.Context, run sudoRun) {
 	var names []string
-	for _, account := range h.accounts {
-		if isSafeUsername(account.username) {
-			names = append(names, account.username)
+	for _, held := range h.accounts {
+		if account.Askable(held.username) {
+			names = append(names, held.username)
 			continue
 		}
 		h.warnings = append(h.warnings,
-			fmt.Sprintf("account %q has a name that is not passed to sudo; what sudo grants it is not known", account.username))
+			fmt.Sprintf("account %q has a name that is not passed to sudo; what sudo grants it is not known", held.username))
 	}
 
 	view, err := askSudo(ctx, run, names)

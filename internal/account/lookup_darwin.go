@@ -53,7 +53,7 @@ func GroupByID(ctx context.Context, gid uint32) (Group, error) {
 // GroupByName returns the group named name. A name that cannot be asked of
 // names no group.
 func GroupByName(ctx context.Context, name string) (Group, error) {
-	if !askable(name) {
+	if !Askable(name) {
 		return Group{}, ErrGroupNotFound
 	}
 	return group(ctx, attributeName, name, func(g Group) bool { return g.Name == name })

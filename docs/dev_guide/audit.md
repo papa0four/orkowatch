@@ -611,7 +611,6 @@ no rule.
 | `directory.go`, `directory_linux.go`, `directory_unsupported.go` | every; linux; the other Unix | `checkDirectoryClients`, `directoryClients`, `pamLayoutFor`, `recordDirectoryClients` |
 | `nsswitch.go`, `pamstack.go`, `openpam.go` | every | `readNSSwitch`, `pamLibrary`, `readPAMStack`, `newLinuxPAM`, `newOpenPAM` |
 | `ldap.go`, `ldapconf.go`, `sssd.go`, `sssdconf.go`, `krb5.go`, `krb5conf.go` | every | The rules and the configuration readers of OpenLDAP and nslcd, SSSD, and Kerberos |
-| `username.go` | Unix | `isSafeUsername` |
 | `users_windows.go` | windows | `WindowsUserChecker`, its six rule keys, `analyzeAccounts`, `checkPasswordPolicy`, `checkUAC`, `judgeUAC` |
 | `uac_windows.go` | windows | `uacPolicy` |
 | `netapi_windows.go` | windows | `localAccounts`, `administratorSIDs`, `passwordPolicy` |

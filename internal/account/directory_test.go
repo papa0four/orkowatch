@@ -104,9 +104,9 @@ func TestGroupIn(t *testing.T) {
 // A name that would be read as an option, or that holds a separator, is
 // asked of nothing.
 func TestAskable(t *testing.T) {
-	for name, want := range map[string]bool{"alice": true, "_www": true, "": false, "-q": false, "a:b": false, "a\nb": false} {
-		if askable(name) != want {
-			t.Errorf("askable(%q) = %v, want %v", name, !want, want)
+	for name, want := range map[string]bool{"alice": true, "_www": true, "": false, "-q": false, "a:b": false, "a/b": false, "a\nb": false, "user@example.com": true, "host$": true} {
+		if Askable(name) != want {
+			t.Errorf("Askable(%q) = %v, want %v", name, !want, want)
 		}
 	}
 }

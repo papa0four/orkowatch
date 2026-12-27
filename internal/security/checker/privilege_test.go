@@ -281,13 +281,13 @@ func TestReadPrivilegeWithoutSudo(t *testing.T) {
 // A name that could be read as an option is not passed to sudo, and the
 // report says the account was not asked about.
 func TestReadPrivilegeUnsafeName(t *testing.T) {
-	accounts := []userAccount{{username: "al ice", uid: 1000, gid: 1000, shell: "/bin/bash"}}
+	accounts := []userAccount{{username: "-x", uid: 1000, gid: 1000, shell: "/bin/bash"}}
 	_, details, asked := privilegeHost{elevated: true, programs: []string{"sudo"}, sudo: map[string]sudoReply{}}.judge(accounts)
 
 	if len(asked) != 0 {
 		t.Errorf("sudo was asked %q", asked)
 	}
-	if narrated := strings.Join(details, "\n"); !strings.Contains(narrated, `account "al ice" has a name that is not passed to sudo`) {
+	if narrated := strings.Join(details, "\n"); !strings.Contains(narrated, `account "-x" has a name that is not passed to sudo`) {
 		t.Errorf("the report does not say the account was not asked about:\n%s", narrated)
 	}
 }

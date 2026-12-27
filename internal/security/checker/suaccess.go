@@ -11,7 +11,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -56,7 +55,7 @@ func (h *hostAccounts) applySUGate(ctx context.Context, gate suGate, lookup grou
 	case gate.open:
 		open()
 		return
-	case !isSafeUsername(gate.group) || strings.HasPrefix(gate.group, "-"):
+	case !account.Askable(gate.group):
 		unknown(fmt.Sprintf("the group %q that %s names is not a name passed to %s", gate.group, file, filepath.Base(account.GetentProgram)))
 		return
 	}
