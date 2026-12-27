@@ -629,7 +629,9 @@ files and the credential store (`readStoredAccounts`) and then who holds privile
 account may run (`askSudo`). With sudo installed and the run not elevated, the sudo
 rules are `error` and the members of the administrative groups are recorded as evidence.
 FreeBSD also reads the PAM policy of `su` (`readSUGate`, `applySUGate`): a policy that
-requires no group of an account asking for root is `ruleSUOpen`, and a policy OpenPAM
+requires no group of an account asking for root is `ruleSUOpen`, as is one whose
+`pam_group` rule has `fail_safe` and names a group that does not exist; without
+`fail_safe` such a rule admits no account but root, which is a warning. A policy OpenPAM
 refuses, with which `su` admits no one, leaves both `su` rules `unknown` with the line
 and the reason. macOS reads accounts
 through `dscl`, and OpenBSD and NetBSD read the local files and ask `id` for each

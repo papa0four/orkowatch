@@ -289,7 +289,7 @@ users.su_unrestricted:
   rests_on:
     packages: true
   records:
-    file: []
+    file: [state]
   no_weakness: "No CWE entry describes a su service that asks no group of its applicant; CWE-284, the nearest class, is discouraged by MITRE."
   attack_techniques:
     - id: "T1548"
@@ -297,11 +297,13 @@ users.su_unrestricted:
         - "NIST AC-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
         - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
   description: >
-    The auth chain of /etc/pam.d/su has no pam_group rule, so the su service
-    requires no group of an account that asks for root. pam_group(8): "The
-    group service module for PAM accepts or rejects users based on their
-    membership in a particular file group." FreeBSD ships the rule, naming
-    wheel; with it removed, su admitted an account outside wheel.
+    The su service requires no group of an account that asks for root: the
+    auth chain of /etc/pam.d/su has no pam_group rule, or its rule has
+    fail_safe and names a group that does not exist, which the evidence
+    states. pam_group(8): "The group service module for PAM accepts or rejects
+    users based on their membership in a particular file group." FreeBSD ships
+    the rule, naming wheel; with it removed, or with fail_safe and a group that
+    did not exist, su admitted an account outside wheel.
   impact: >
     Every local account, and every service account an attacker takes over,
     becomes root with su once it has root's password. Nothing limits the
@@ -310,7 +312,8 @@ users.su_unrestricted:
     Restore the rule in /etc/pam.d/su, ahead of the include of the system
     policy: auth requisite pam_group.so no_warn group=wheel root_only
     fail_safe ruser. Name another group where site policy keeps wheel for
-    something else.
+    something else, and create the group the rule names where it does not
+    exist.
   references:
     - source: NIST
       id: "AC-6"

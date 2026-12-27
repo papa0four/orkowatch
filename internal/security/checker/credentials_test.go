@@ -186,6 +186,19 @@ func TestApplySUGate(t *testing.T) {
 		}
 	}
 
+	// A group that does not exist admits every account where the rule has
+	// fail_safe and none but root where it does not, as su did on FreeBSD 15.1.
+	u = suHost(t, suGate{group: "sugroup", failSafe: true}, "", nil, accounts)
+	missing := finding.Fact{Name: finding.FactState, Value: "the group sugroup does not exist, and fail_safe admits every account"}
+	if len(u.hostwide) != 1 || u.hostwide[0].rule != ruleSUOpen || !slices.Contains(u.hostwide[0].evidence.Facts, missing) {
+		t.Errorf("a missing group with fail_safe observed %+v", u.hostwide)
+	}
+	u = suHost(t, suGate{group: "sugroup"}, "", nil, accounts)
+	refused := []string{"the group sugroup that /etc/pam.d/su names does not exist, so su admits no account but root"}
+	if len(u.hostwide) != 0 || len(u.unjudged) != 0 || !slices.Equal(u.warnings, refused) {
+		t.Errorf("a missing group without fail_safe: observed %+v, unjudged %+v, warnings %q", u.hostwide, u.unjudged, u.warnings)
+	}
+
 	for name, tc := range map[string]struct {
 		gate   suGate
 		entry  string
@@ -193,7 +206,6 @@ func TestApplySUGate(t *testing.T) {
 		reason string
 	}{
 		"undecided":       {suGate{undecided: "line 9 gives pam_group the option deny"}, "", finding.ResultUnknown, "line 9 gives pam_group the option deny"},
-		"no such group":   {suGate{group: "sugroup"}, "", finding.ResultUnknown, "the group sugroup that /etc/pam.d/su names does not exist"},
 		"an option name":  {suGate{group: "-s"}, "wheel:*:0:root\n", finding.ResultUnknown, `the group "-s" that /etc/pam.d/su names is not a name passed to getent`},
 		"an unsafe name":  {suGate{group: "a b"}, "wheel:*:0:root\n", finding.ResultUnknown, `the group "a b" that /etc/pam.d/su names is not a name passed to getent`},
 		"a failed lookup": {suGate{group: "wheel"}, "", finding.ResultError, "getent group wheel: exit status 1"},
