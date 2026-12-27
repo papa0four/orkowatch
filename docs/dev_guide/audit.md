@@ -655,10 +655,11 @@ read.
 
 Linux and FreeBSD judge what the policies ask of `pam_unix` (`readPAMUnix`). An `auth`
 rule that gives it `nullok` trips `users.pam_unix_nullok`, with its control and
-arguments, the services that reach it, and whether the family ships its file with the
-option (`nullokShips`); the same services are stated on each account with an empty
-password. How the word is matched is the platform's: Linux-PAM takes an argument that
-begins with it, and OpenPAM the whole word. On Linux a `password` rule that stores by
+arguments, the services that reach it, and whether the family's base system ships its
+file with the option (`nullokShips`); the same services are stated on each account
+with an empty password. How the word is matched is the platform's: Linux-PAM takes an
+argument that begins with it, and OpenPAM the whole word. On Linux a `password` rule
+that stores by
 DES, bigcrypt, or MD5 trips `users.pam_unix_weak_hash` (`applyHashMethod`). The method
 is the rule's last hash argument, then `ENCRYPT_METHOD` of `login.defs`, then the one
 built into the module, and three things of the installed module can change it

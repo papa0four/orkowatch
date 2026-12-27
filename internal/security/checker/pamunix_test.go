@@ -145,7 +145,7 @@ func TestApplyNullok(t *testing.T) {
 			{Name: finding.FactLine, Value: "/etc/pam.d/sshd:1"},
 			{Name: finding.FactValue, Value: "required try_first_pass nullok"},
 			{Name: finding.FactServices, Value: "sshd"},
-			{Name: finding.FactShipped, Value: "debian does not ship this file with nullok"},
+			{Name: finding.FactShipped, Value: "the base system of debian does not ship this file with nullok"},
 		}}},
 	}
 	if !reflect.DeepEqual(host.hostwide, want) || len(host.unjudged) != 0 || host.emptyAdmitted != "common-auth, login, sshd, su" {
@@ -154,7 +154,7 @@ func TestApplyNullok(t *testing.T) {
 
 	// A family that was read and ships none says so of every file, and a
 	// family that was not read says nothing.
-	for family, shipped := range map[registry.Distro]string{registry.DistroSUSE: "suse does not ship this file with nullok", registry.DistroArch: ""} {
+	for family, shipped := range map[registry.Distro]string{registry.DistroSUSE: "the base system of suse does not ship this file with nullok", registry.DistroArch: ""} {
 		host = apply(linuxHost(nil), family)
 		facts := host.hostwide[0].evidence.Facts
 		if got := facts[len(facts)-1]; shipped != "" && got.Value != shipped || shipped == "" && got.Name == finding.FactShipped {

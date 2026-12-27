@@ -80,8 +80,8 @@ users.pam_unix_nullok:
     for the entity being authenticated, then this option will forgo password
     prompting, and silently allow authentication to succeed." Each rule is
     listed with its control and options, the services that reach it, and
-    whether FreeBSD ships its file with the option, as it does the system
-    policy. With the option su admitted an account with an empty password
+    whether FreeBSD's base system ships its file with the option, as it
+    does the system policy. With the option su admitted an account with an empty password
     with no prompt, and refused the account with the option removed.
   impact: >
     An account whose password field is empty, or is emptied by a mistake,

@@ -40,9 +40,10 @@ type (
 		unseen    []string
 	}
 
-	// nullokShips are the policy files a family installs with nullok on an
-	// auth rule naming pam_unix, relative to the root of the file system. A
-	// family with none was read and ships none.
+	// nullokShips are the policy files a family's base system installs with
+	// nullok on an auth rule naming pam_unix, relative to the root of the file
+	// system. A family with none was read and ships none. A file another
+	// package installs was not read, so no more is said of it than that.
 	nullokShips map[registry.Distro][]string
 )
 
@@ -127,7 +128,7 @@ func (ships nullokShips) state(families []registry.Distro, file string) string {
 		case slices.Contains(files, file):
 			return string(family) + " ships this file with " + nullokOption
 		default:
-			return string(family) + " does not ship this file with " + nullokOption
+			return "the base system of " + string(family) + " does not ship this file with " + nullokOption
 		}
 	}
 	return ""

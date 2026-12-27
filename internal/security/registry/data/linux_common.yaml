@@ -621,7 +621,8 @@ users.pam_unix_nullok:
     not permit the user access to a service if their official password is
     blank. The nullok argument overrides this default." Each rule is listed
     with its control and arguments, the services that reach it, and whether
-    the distribution ships its file with the argument, as most do. With the
+    the distribution's base system ships its file with the argument, as
+    most do. With the
     argument su admitted an account with an empty password, with no prompt,
     on every distribution it was tried on, and refused the account with the
     argument removed. Only auth rules are judged: on a password rule the
