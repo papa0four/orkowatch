@@ -4,6 +4,7 @@ package checker
 
 import (
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -93,6 +94,22 @@ func freeBSDHost(files map[string]string, alter ...func(fstest.MapFS)) *openPAM 
 		change(fsys)
 	}
 	return newOpenPAM(fsys, freeBSDPAM, ownerInSys)
+}
+
+// deniedFS refuses to open the files named, as a host does of a file this run
+// lacks the privilege to read. The file is still there to be examined.
+type deniedFS struct {
+	fs.FS
+	denied []string
+}
+
+func (d deniedFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(d.FS, name) }
+
+func (d deniedFS) Open(name string) (fs.File, error) {
+	if slices.Contains(d.denied, name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return d.FS.Open(name)
 }
 
 // ownerInSys takes a file's owner from its Sys, and root where it has none.

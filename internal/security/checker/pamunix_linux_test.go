@@ -334,6 +334,12 @@ func TestReadEncryptMethods(t *testing.T) {
 	if got.plain == nil || !slices.Equal(got.others, dropIns[1:]) || got.unread != "" || got.unreadOthers != "/etc/login.defs.d/b.defs could not be read: open etc/login.defs.d/b.defs: permission denied" {
 		t.Errorf("a drop-in file not read: %+v %+v, unread %q %q", got.plain, got.others, got.unread, got.unreadOthers)
 	}
+
+	// A directory of drop-ins that cannot be listed may hold one.
+	got = readEncryptMethods(deniedFS{files(), []string{"etc/login.defs.d"}})
+	if !slices.Equal(got.others, dropIns[1:]) || got.unreadOthers != "/etc/login.defs.d could not be listed: open etc/login.defs.d: permission denied" {
+		t.Errorf("a drop-in directory not listed: %+v, unread %q", got.others, got.unreadOthers)
+	}
 }
 
 // A module that names libeconf reads login.defs through it, and one that

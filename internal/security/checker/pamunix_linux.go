@@ -288,20 +288,21 @@ func readEncryptMethods(fsys fs.FS) encryptMethods {
 	methods.plain = loginDefsKey(data, loginDefs, encryptMethodKey, false)
 	methods.econf = loginDefsKey(data, loginDefs, encryptMethodKey, true)
 
-	patterns := loginDefsDropIns
-	if absent {
-		patterns = slices.Concat(loginDefsDropIns, loginDefsVendors)
-	}
-	for _, pattern := range patterns {
-		files, err := fs.Glob(fsys, pattern)
+	var others []string
+	for _, pattern := range loginDefsDropIns {
+		files, err := matching(fsys, pattern)
 		if err != nil {
 			unreadOthers = append(unreadOthers, fmt.Sprintf("/%s could not be listed: %v", path.Dir(pattern), err))
 		}
-		for _, file := range files {
-			other, _ := read(file, &unreadOthers)
-			if found := loginDefsKey(other, file, encryptMethodKey, true); found != nil {
-				methods.others = append(methods.others, *found)
-			}
+		others = append(others, files...)
+	}
+	if absent {
+		others = append(others, loginDefsVendors...)
+	}
+	for _, file := range others {
+		other, _ := read(file, &unreadOthers)
+		if found := loginDefsKey(other, file, encryptMethodKey, true); found != nil {
+			methods.others = append(methods.others, *found)
 		}
 	}
 	methods.unread, methods.unreadOthers = strings.Join(unread, "; "), strings.Join(unreadOthers, "; ")

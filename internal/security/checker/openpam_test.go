@@ -139,3 +139,13 @@ func TestModuleNamedWithoutItsSuffix(t *testing.T) {
 		}
 	}
 }
+
+// A module directory that cannot be listed leaves the policy undecided: the
+// module's file may be in it under a name with a version.
+func TestModuleDirectoryNotListed(t *testing.T) {
+	lib := freeBSDHost(nil)
+	lib.fsys = deniedFS{lib.fsys, []string{"usr/lib"}}
+	if _, why := lib.chain(suService, pamAuth); !strings.Contains(why, "open usr/lib: permission denied") {
+		t.Errorf("the chain of su was decided with its module directory not listed: %q", why)
+	}
+}

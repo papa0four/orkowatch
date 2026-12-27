@@ -180,6 +180,27 @@ func pamModuleName(target string) string {
 	return name
 }
 
+// matching returns the files pattern's last element matches in its directory,
+// and the error of a directory that is there and could not be listed, which
+// fs.Glob does not give.
+func matching(fsys fs.FS, pattern string) ([]string, error) {
+	dir, name := path.Split(pattern)
+	entries, err := fs.ReadDir(fsys, path.Clean(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var files []string
+	for _, entry := range entries {
+		switch ok, malformed := path.Match(name, entry.Name()); {
+		case malformed != nil:
+			return nil, malformed
+		case ok:
+			files = append(files, path.Join(dir, entry.Name()))
+		}
+	}
+	return files, err
+}
+
 // readPAMStack reads the chain of every service lib holds and returns the
 // rules naming one of modules, and what could not be read.
 func readPAMStack(lib pamLibrary, modules []string) *pamStack {

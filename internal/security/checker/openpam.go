@@ -423,7 +423,7 @@ func (o *openPAM) findModule(name string) error {
 		name += pamModuleSuffix
 	}
 	for _, dir := range o.layout.modules {
-		versioned, err := fs.Glob(o.fsys, path.Join(dir, name)+".[0-9]*")
+		versioned, err := matching(o.fsys, path.Join(dir, name)+".[0-9]*")
 		if err != nil {
 			return err
 		}
