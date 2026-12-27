@@ -55,6 +55,9 @@ func TestNetworkManagementReadsThisHost(t *testing.T) {
 	if _, err := passwordPolicy(); err != nil {
 		t.Errorf("password policy: %v", err)
 	}
+	if _, err := lockoutPolicy(); err != nil {
+		t.Errorf("lockout policy: %v", err)
+	}
 }
 
 // The shares are the same read with their paths and without: each level's

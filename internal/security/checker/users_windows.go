@@ -137,28 +137,45 @@ func judgeWindowsAccount(account windowsAccount, admins map[string]bool, r *repo
 // length, and no limit on failed logon attempts. The remaining values are
 // narrated; judging them needs a baseline, which is tracked separately.
 func checkPasswordPolicy(r *report) {
-	policy, err := passwordPolicy()
+	r.section("Password Policy:")
+	passwords, err := passwordPolicy()
+	judgePasswordPolicy(r, passwords, err)
+	limits, err := lockoutPolicy()
+	judgeLockoutPolicy(r, limits, err)
+}
+
+// judgePasswordPolicy narrates the password policy and concludes the rule on
+// its minimum length, or leaves that rule alone an error where the policy was
+// not read.
+func judgePasswordPolicy(r *report, policy windowsPasswordPolicy, err error) {
 	if err != nil {
-		r.inconclusive(finding.ResultError, err.Error(), ruleMinLengthZero, ruleLockoutDisabled)
+		r.inconclusive(finding.ResultError, err.Error(), ruleMinLengthZero)
 		return
 	}
-
-	r.section("Password Policy:")
 	r.note(finding.SymbolInfo, "Minimum password length: %d", policy.minLength)
 	r.note(finding.SymbolInfo, "Password history length: %d", policy.historyLength)
 	r.note(finding.SymbolInfo, "Maximum password age: %s", policyAge(policy.maxAge))
 	r.note(finding.SymbolInfo, "Minimum password age: %s", policyAge(policy.minAge))
-	r.note(finding.SymbolInfo, "Lockout threshold: %d", policy.lockoutThreshold)
-	r.note(finding.SymbolInfo, "Lockout duration: %s", policyAge(policy.lockoutDuration))
-	r.note(finding.SymbolInfo, "Lockout observation window: %s", policyAge(policy.lockoutWindow))
 
 	if policy.minLength == 0 {
 		r.observed(ruleMinLengthZero, evidence(finding.KindSetting, "minimum password length", fact(finding.FactValue, "0")))
 	} else {
 		r.pass(ruleMinLengthZero)
 	}
+}
 
-	if policy.lockoutThreshold == 0 {
+// judgeLockoutPolicy does the same of the lockout policy and the rule on its
+// threshold.
+func judgeLockoutPolicy(r *report, policy windowsLockoutPolicy, err error) {
+	if err != nil {
+		r.inconclusive(finding.ResultError, err.Error(), ruleLockoutDisabled)
+		return
+	}
+	r.note(finding.SymbolInfo, "Lockout threshold: %d", policy.threshold)
+	r.note(finding.SymbolInfo, "Lockout duration: %s", policyAge(policy.duration))
+	r.note(finding.SymbolInfo, "Lockout observation window: %s", policyAge(policy.window))
+
+	if policy.threshold == 0 {
 		r.observed(ruleLockoutDisabled, evidence(finding.KindSetting, "lockout threshold", fact(finding.FactValue, "0")))
 	} else {
 		r.pass(ruleLockoutDisabled)

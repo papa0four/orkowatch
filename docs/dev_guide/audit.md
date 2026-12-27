@@ -613,7 +613,7 @@ no rule.
 | `ldap.go`, `ldapconf.go`, `sssd.go`, `sssdconf.go`, `krb5.go`, `krb5conf.go` | every | The rules and the configuration readers of OpenLDAP and nslcd, SSSD, and Kerberos |
 | `users_windows.go` | windows | `WindowsUserChecker`, its six rule keys, `analyzeAccounts`, `checkPasswordPolicy`, `checkUAC`, `judgeUAC` |
 | `uac_windows.go` | windows | `uacPolicy` |
-| `netapi_windows.go` | windows | `localAccounts`, `administratorSIDs`, `passwordPolicy` |
+| `netapi_windows.go` | windows | `localAccounts`, `administratorSIDs`, `passwordPolicy`, `lockoutPolicy` |
 
 On Unix, `Check` reads the host's PAM configuration once (`newHostPAM`), runs
 `checkDirectoryClients`, states the programs the privilege rules rest on, reads the
@@ -690,7 +690,7 @@ definition: `pamLayoutFor`, `openLDAPConfig`, and `krb5VendorConfig` in
 On Windows, `Check` reads the local accounts through the Network Management API
 (`localAccounts`), judges each enabled account (`judgeWindowsAccount`), reads the
 password policy (`checkPasswordPolicy`: a minimum length of zero and a lockout threshold
-of zero are each a rule), and reads the User Account Control policy. `uacPolicy` returns
+of zero are each a rule, and each half is read and judged apart), and reads the User Account Control policy. `uacPolicy` returns
 the `EnableLUA` value and `judgeUAC` passes the enabling value and records any other as
 the value read. `ruleMicrosoftAccount` records a state and is never passed, since a pass
 outranks `notapplicable` and would replace an account that was seen: `analyzeAccounts`

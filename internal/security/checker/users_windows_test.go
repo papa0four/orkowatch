@@ -68,6 +68,33 @@ func TestUACEvidenceStatesTheValueRead(t *testing.T) {
 	}
 }
 
+// Each half of the policy concludes its own rule: one that was not read is an
+// error, and the other is judged by what was read.
+func TestPolicyHalvesAreJudgedApart(t *testing.T) {
+	errUnread := errors.New("read lockout policy: access is denied")
+	results := func(r *report) map[registry.FindingKey]finding.Result {
+		got := map[registry.FindingKey]finding.Result{}
+		for _, c := range r.finish(context.Background()).Conditions {
+			got[registry.FindingKey(c.Key)] = c.Result
+		}
+		return got
+	}
+
+	r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformWindows}})
+	judgePasswordPolicy(r, windowsPasswordPolicy{}, nil)
+	judgeLockoutPolicy(r, windowsLockoutPolicy{}, errUnread)
+	if got := results(r); got[ruleMinLengthZero] != finding.ResultFail || got[ruleLockoutDisabled] != finding.ResultError {
+		t.Errorf("no minimum length with the lockout policy not read: %v", got)
+	}
+
+	r = newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformWindows}})
+	judgePasswordPolicy(r, windowsPasswordPolicy{}, errUnread)
+	judgeLockoutPolicy(r, windowsLockoutPolicy{}, nil)
+	if got := results(r); got[ruleMinLengthZero] != finding.ResultError || got[ruleLockoutDisabled] != finding.ResultFail {
+		t.Errorf("no lockout threshold with the password policy not read: %v", got)
+	}
+}
+
 // The rule on Microsoft accounts is concluded whatever the accounts are: on
 // the account seen, with none seen as not applying and saying so, and as an
 // error beside the others for an account whose identity could not be read.
