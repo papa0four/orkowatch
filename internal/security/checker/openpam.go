@@ -110,10 +110,10 @@ func (o *openPAM) hide(format string, args ...any) {
 }
 
 // namesModule holds with or without the .so a module's file name ends in, which
-// OpenPAM adds where a rule leaves it out (openpam_dynamic).
+// OpenPAM adds where a rule leaves it out (openpam_dynamic), and with a
+// version after it, which a path may give.
 func (o *openPAM) namesModule(target, file string) bool {
-	name := path.Base(target)
-	return name == file || name+pamModuleSuffix == file
+	return pamModuleName(target)+pamModuleSuffix == file
 }
 
 // services names every file in the policy directories and every service a
