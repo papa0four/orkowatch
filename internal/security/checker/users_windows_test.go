@@ -127,3 +127,26 @@ func TestMicrosoftAccountRuleIsAlwaysConcluded(t *testing.T) {
 		}
 	}
 }
+
+// A time with no end is told from one the policy does not set, as the policy
+// calls report each on Windows 10: a lockout that never ends is not a lockout
+// with no duration.
+func TestPolicyTimeWithNoEnd(t *testing.T) {
+	const tenMinutes, sixWeeks, day = 600, 3628800, 86400
+	cases := []struct {
+		seconds uint32
+		want    string
+	}{
+		{policyForever, "until an administrator unlocks the account"},
+		{0, "not set"},
+		{tenMinutes, "10 minutes"},
+		{sixWeeks, "42 days"},
+		{day, "1 day"},
+		{day + 1, "24h0m1s"},
+	}
+	for _, tc := range cases {
+		if got := policyAge(policyDuration(tc.seconds), "until an administrator unlocks the account"); got != tc.want {
+			t.Errorf("%#x seconds reads %q, want %q", tc.seconds, got, tc.want)
+		}
+	}
+}

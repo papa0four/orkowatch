@@ -29,8 +29,12 @@ const (
 	// netPreferAllEntries asks for every entry in one buffer.
 	netPreferAllEntries = 0xFFFFFFFF
 
-	// policyForever is how the policy calls report a limit that is not set.
-	policyForever = 0xFFFFFFFF
+	// policyForever is how the policy calls report a time with no end
+	// (TIMEQ_FOREVER): a password that never expires, and a lockout that
+	// lasts until an administrator ends it. noEnd is that time as a
+	// duration.
+	policyForever               = 0xFFFFFFFF
+	noEnd         time.Duration = -1
 
 	// Account flag bits in USER_INFO_1.usri1_flags.
 	ufAccountDisable = 0x0002
@@ -140,8 +144,8 @@ type (
 	}
 
 	// windowsPasswordPolicy is the local password policy, and
-	// windowsLockoutPolicy the local lockout policy. Ages and durations are
-	// zero when the policy sets none.
+	// windowsLockoutPolicy the local lockout policy. An age or duration is
+	// zero where the policy sets none, and noEnd where it never ends.
 	windowsPasswordPolicy struct {
 		minLength     uint32
 		historyLength uint32
@@ -398,11 +402,11 @@ func enumShares[T any](level uintptr, read func(T) windowsShare) ([]windowsShare
 	}
 }
 
-// policyDuration converts a policy value in seconds, returning zero for a
-// limit the policy does not set.
+// policyDuration converts a policy value in seconds, returning noEnd for one
+// that never ends.
 func policyDuration(seconds uint32) time.Duration {
 	if seconds == policyForever {
-		return 0
+		return noEnd
 	}
 	return time.Duration(seconds) * time.Second
 }

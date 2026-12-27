@@ -698,7 +698,7 @@ definition: `pamLayoutFor`, `openLDAPConfig`, and `krb5VendorConfig` in
 On Windows, `Check` reads the local accounts through the Network Management API
 (`localAccounts`), judges each enabled account (`judgeWindowsAccount`), reads the
 password policy (`checkPasswordPolicy`: a minimum length of zero and a lockout threshold
-of zero are each a rule, and each half is read and judged apart), and reads the User Account Control policy. `uacPolicy` returns
+of zero are each a rule, and each half is read and judged apart; a time the policy calls report as having no end is kept as `noEnd`, apart from one not set, and `policyAge` says what that means for the setting), and reads the User Account Control policy. `uacPolicy` returns
 the `EnableLUA` value and `judgeUAC` passes the enabling value and records any other as
 the value read. `ruleMicrosoftAccount` records a state and is never passed, since a pass
 outranks `notapplicable` and would replace an account that was seen: `analyzeAccounts`
