@@ -53,6 +53,10 @@ type (
 		// library uses none of the policy.
 		chain(service, facility string) ([]pamEntry, string)
 
+		// included reports whether service is a policy file its family ships
+		// only for other policies to include.
+		included(service string) bool
+
 		// namesModule reports whether target, as a rule writes its module, is
 		// the module installed as file.
 		namesModule(target, file string) bool
@@ -85,6 +89,7 @@ type (
 		dirs      []string
 		conf      string
 		atInclude bool
+		included  []string
 	}
 
 	// linuxPAM is Linux-PAM's reading of a configuration. Its services come
@@ -225,6 +230,12 @@ func readPAMStack(lib pamLibrary, modules []string) *pamStack {
 			s.rules[key].services[service] = true
 		}
 	}
+	for _, reached := range s.rules {
+		asked := func(service string) bool { return !lib.included(service) }
+		if slices.ContainsFunc(slices.Collect(maps.Keys(reached.services)), asked) {
+			maps.DeleteFunc(reached.services, func(service string, _ bool) bool { return lib.included(service) })
+		}
+	}
 	s.problems = slices.Concat(lib.unread(), unused)
 	s.unseen = lib.unseen()
 	return s
@@ -243,6 +254,8 @@ func newLinuxPAM(fsys fs.FS, layout pamLayout) *linuxPAM {
 }
 
 func (l *linuxPAM) services() []string { return l.names }
+
+func (l *linuxPAM) included(service string) bool { return slices.Contains(l.layout.included, service) }
 
 func (l *linuxPAM) unread() []string { return l.problems }
 

@@ -119,11 +119,29 @@ func clientModules(clients []directoryClient) []string {
 // builds as /usr/etc (PAM(8)); /etc/pam.conf when none exists. Debian's
 // @include is in the Debian family's libpam alone.
 func pamLayoutFor(families []registry.Distro) pamLayout {
-	return pamLayout{
+	layout := pamLayout{
 		dirs:      []string{"etc/pam.d", "usr/lib/pam.d", "usr/etc/pam.d"},
 		conf:      "etc/pam.conf",
 		atInclude: slices.Contains(families, registry.DistroDebian),
 	}
+	for _, family := range families {
+		layout.included = append(layout.included, pamIncluded[family]...)
+	}
+	return layout
+}
+
+// pamIncluded are the policy files each family was seen to ship only for
+// other policies to include: no installed program held their name.
+var pamIncluded = map[registry.Distro][]string{
+	registry.DistroDebian: {"common-account", "common-auth", "common-password", "common-session", "common-session-noninteractive"},
+	registry.DistroRHEL:   {"password-auth", "postlogin", "system-auth"},
+	registry.DistroFedora: {"password-auth", "postlogin", "system-auth"},
+	registry.DistroSUSE: {"common-account", "common-auth", "common-password", "common-session", "common-session-nonlogin",
+		"postlogin-account", "postlogin-auth", "postlogin-password", "postlogin-session",
+		"common-account-pc", "common-auth-pc", "common-password-pc", "common-session-pc", "common-session-nonlogin-pc",
+		"postlogin-account-pc", "postlogin-auth-pc", "postlogin-password-pc", "postlogin-session-pc"},
+	registry.DistroArch:   {"system-auth", "system-local-login", "system-login", "system-remote-login"},
+	registry.DistroAlpine: {"base-account", "base-auth", "base-password", "base-session", "base-session-noninteractive"},
 }
 
 // readNSSWiring reads the name service switch from /etc/nsswitch.conf, or

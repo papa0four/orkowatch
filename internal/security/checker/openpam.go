@@ -96,6 +96,8 @@ func newOpenPAM(fsys fs.FS, layout openPAMLayout, owner fileOwner) *openPAM {
 
 func (o *openPAM) unread() []string { return o.problems }
 
+func (o *openPAM) included(string) bool { return false }
+
 func (o *openPAM) unseen() []string { return o.hidden }
 
 // hide records what could not be opened, as a problem and as unseen.
