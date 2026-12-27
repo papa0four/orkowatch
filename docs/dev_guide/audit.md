@@ -600,9 +600,10 @@ no rule.
 | File | Build | Owns |
 |---|---|---|
 | `users.go` | every | `UserChecker` |
-| `users_unix.go` | Unix | `UnixUserChecker`, `hostAccounts`, `userAccount`, `platformRuleSet`, the rule keys declared for every Unix, `analyzeUsers`, `judgeAccount`, `concludePrivilege` |
-| `users_linux.go`, `users_freebsd.go` | linux, freebsd | `readHostAccounts`, `platformRules`, `privilegeRules`, `privilegePrograms`, the credential store, and the UID range |
-| `users_darwin.go`, `users_otherbsd.go` | darwin; openbsd, netbsd | `readHostAccounts` |
+| `users_unix.go` | Unix | `UnixUserChecker`, `hostAccounts`, `userAccount`, `platformRuleSet`, the rule keys declared for every Unix, `analyzeUsers`, `judgeAccount`, `hostRules`, `concludePrivilege` |
+| `users_linux.go`, `users_freebsd.go` | linux, freebsd | `readHostAccounts`, `hostPAM`, `newHostPAM`, `platformRules`, `privilegeRules`, `privilegePrograms`, the credential store, and the UID range |
+| `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, and a `hostPAM` that reads nothing |
+| `pamunix.go`, `pamunix_linux.go` | linux, freebsd; linux | `readPAMUnix`, `applyNullok`, `nullokShips`; `applyHashMethod`, `installedPAMUnix`, `readEncryptMethods`, `pamUnixHashes` |
 | `users_group.go` | darwin, openbsd, netbsd | `privilegeRules`, `privilegePrograms`, and `platformRules` for platforms that judge privilege by a group |
 | `credentials.go`, `pwconf.go` | linux, freebsd | `readStoredAccounts`, `readCredentials`, `credentialState` |
 | `privilege.go`, `sudo.go` | linux, freebsd; every | `readPrivilege`, `privilegedGroups`, `askSudo`, `parseSudoList` |
@@ -615,9 +616,9 @@ no rule.
 | `uac_windows.go` | windows | `uacPolicy` |
 | `netapi_windows.go` | windows | `localAccounts`, `administratorSIDs`, `passwordPolicy` |
 
-On Unix, `Check` runs `checkDirectoryClients`, states the programs the privilege
-rules rest on, reads the accounts with `readHostAccounts`, and judges them in
-`analyzeUsers`. `judgeAccount` judges one account against the shared rules and the
+On Unix, `Check` reads the host's PAM configuration once (`newHostPAM`), runs
+`checkDirectoryClients`, states the programs the privilege rules rest on, reads the
+accounts with `readHostAccounts`, and judges them in `analyzeUsers`. `judgeAccount` judges one account against the shared rules and the
 platform's `platformRuleSet`. Accounts that cannot be read are `error` on the account
 and privilege rules, and a credential store that cannot be read is `error` on
 `credentialRules` alone.
@@ -646,7 +647,36 @@ chain of `su`. OpenPAM's reading follows its policy path (`/etc/pam.d`,
 service for a facility a service has no rule of, splits words by the shell's quoting
 rules, and refuses a policy or module file that is not root's or that its group or
 every account can write. A new reader of either library's configuration uses these
-and does not follow includes itself.
+and does not follow includes itself. Each library also says whether a rule names a
+module (`namesModule`: Linux-PAM by the file's name, OpenPAM with or without its
+`.so`), and keeps what this run could not open (`unseen`) apart from what the library
+itself cannot use, so a rule that found nothing is `error` only where a file was not
+read.
+
+Linux and FreeBSD judge what the policies ask of `pam_unix` (`readPAMUnix`). An `auth`
+rule that gives it `nullok` trips `users.pam_unix_nullok`, with its control and
+arguments, the services that reach it, and whether the family ships its file with the
+option (`nullokShips`); the same services are stated on each account with an empty
+password. How the word is matched is the platform's: Linux-PAM takes an argument that
+begins with it, and OpenPAM the whole word. On Linux a `password` rule that stores by
+DES, bigcrypt, or MD5 trips `users.pam_unix_weak_hash` (`applyHashMethod`). The method
+is the rule's last hash argument, then `ENCRYPT_METHOD` of `login.defs`, then the one
+built into the module, and three things of the installed module can change it
+(`installedPAMUnix`): the release decides which words it reads and what is built in,
+before 1.4.0 a module built without libcrypt's salt generator stores MD5 for bcrypt,
+and a libpam built with libeconf reads `login.defs` by other rules. The release comes
+from the package that installs the module and is asked for only where the method
+depends on it, so a rule naming `md5` or `sha512` is judged without it. The salt
+generator and libeconf are read from what the module and the libpam beside it import
+(`linked`, `readsThroughEconf`). A build without libeconf reads `/etc/login.defs`
+alone, matches the key whatever its case, and ends it at a blank or an equals sign.
+One with it matches the key as written, ends it at a blank, takes a quoted value
+without its quotes, and finds no key under a group header (`loginDefsKey`). Such a
+build may also read drop-in files and, with `/etc/login.defs` absent, a vendor file,
+and which of them it reads differs between distributions (`readEncryptMethods`): the
+rule is `error`, naming both, only where the files such a build may read would give
+a weak method and one that is not. A host with no PAM policy has neither rule to
+judge (`notapplicable`).
 
 Directory clients are judged on Linux only. `checkDirectoryClients` reads
 `nsswitch.conf` and the PAM stack to see which clients the host is wired to, and
@@ -877,7 +907,9 @@ the platforms with definitions, linux and freebsd: `ssh_unix_test.go` and
 `users_privilege_test.go`. Tests with no constraint cover the shared code:
 `finding_test.go` for `report`, `ssh_test.go` for the parser and the judgment of a
 configuration, the directory client tests (`directory_test.go`, `sssd_test.go`,
-`ldap_test.go`, `krb5_test.go`, `pamstack_test.go`, `openpam_test.go`), and the sudo
+`ldap_test.go`, `krb5_test.go`, `pamstack_test.go`, `openpam_test.go`), the
+`pam_unix` tests (`pamunix_test.go`, and `pamunix_linux_test.go`, whose cases are the
+settings a password was changed under on each release from 1.1.8 to 1.7.4), and the sudo
 and su policy tests (`sudo_test.go`, `sugate_test.go`, whose cases are the policies
 `su` was run with on FreeBSD 15.1). A parser is tested on what the tool printed on a
 host, kept as a constant or under `testdata`, and a platform's table is tested against

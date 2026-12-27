@@ -166,8 +166,10 @@ Three reads serve the system and the audit rather than the inventory:
   after following a link to the file a manager records, and states that file as
   `Owned.File`, so a caller reads the path the packages were decided by. Linux asks
   every manager the host has, a file under a snap's mount being that revision's
-  alone, and a snap list that cannot be read fails it; FreeBSD asks `pkg which`;
-  other systems name none.
+  alone, and a snap list that cannot be read fails it. dpkg, apk, and pacman answer
+  with a name alone, so each owner is taken from that manager's inventory
+  (`inventoried`), where it has its version. FreeBSD asks `pkg which`; other systems
+  name none.
 - `Repositories` (`repositories.go`) asks `apt-get indextargets` for the
   repositories APT holds the data of. An address that holds a login is kept
   without it, and the repository says a login is stored and where it is
@@ -315,7 +317,7 @@ is imported by both, so it must stay that way.
 | `OSInfo.RunningKernel` | `cmd/commands/matching/matching.go` |
 | The `SystemView` kernel methods and each fact's `Lines` | `osfingerprint.WriteViewText`, `cmd/commands/security/browse.go` |
 | `softwarelist.GetInstalledSoftwareList` | `cmd/commands/matching/inventory.go`, where `Inventory.Read` is nil |
-| `softwarelist.Owners` | `internal/security/checker/finding.go` |
+| `softwarelist.Owners` | `internal/security/checker/finding.go`, `internal/security/checker/pamunix_linux.go` (`moduleRelease`) |
 | `softwarelist.Repositories`, `CarriedReleases` | `internal/osfingerprint/osfingerprint_unix.go` |
 | `softwarelist.WriteText` | `cmd/commands/all.go` |
 | `sockets.Read` | `cmd/commands/all.go` (`collectListeners`), `internal/security/audit/audit.go`, where the caller supplies no sockets |

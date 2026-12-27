@@ -274,6 +274,8 @@ to have it added, and take out any address in it first.
 |---|---|---|
 | `users.empty_password_hash`: an account has no password set | Linux, FreeBSD | CRITICAL |
 | `users.no_password_login_shell`: an account with no password has a login shell | Linux, FreeBSD | CRITICAL |
+| `users.pam_unix_nullok`: a PAM policy has `pam_unix` admit an account whose password is empty | Linux, FreeBSD | HIGH |
+| `users.pam_unix_weak_hash`: a PAM policy has `pam_unix` store new passwords by DES, bigcrypt, or MD5 | Linux | MEDIUM |
 | `users.passwd_no_shadow`: a password hash is kept in `/etc/passwd`, which every account can read | Linux | MEDIUM |
 | `users.uid_zero_non_root`: an account other than root has UID 0 | Linux, FreeBSD | HIGH |
 | `users.regular_user_admin_privileges`: a regular account may run a shell as root through sudo | Linux, FreeBSD | HIGH |
