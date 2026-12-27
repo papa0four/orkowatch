@@ -26,7 +26,7 @@ users.empty_password_hash:
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell, source]
+    account: [uid, shell, source, services]
   cwe: "CWE-258"
   attack_techniques:
     - id: "T1078.003"
@@ -42,7 +42,8 @@ users.empty_password_hash:
     entity being authenticated, then this option will forgo password
     prompting, and silently allow authentication to succeed." The system
     policy FreeBSD ships passes nullok, and su admitted such an account
-    with no prompt.
+    with no prompt. The evidence names the services whose policy passes
+    it.
   impact: >
     Anyone who reaches a service whose policy passes nullok authenticates
     as this account without providing a password. If the account is root,
@@ -58,6 +59,42 @@ users.empty_password_hash:
       id: "IA-5"
     - source: NIST
       id: "IA-2"
+
+users.pam_unix_nullok:
+  title: "PAM admits an account that has an empty password"
+  severity: "HIGH"
+  cvss_score: 7.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    pam-rule: [line, value, services, shipped]
+  cwe: "CWE-258"
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST IA-5 maps to its parent technique T1078 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    An auth rule that a service's PAM policy reaches gives pam_unix the
+    nullok option. pam_unix(8): "If the password database has no password
+    for the entity being authenticated, then this option will forgo password
+    prompting, and silently allow authentication to succeed." Each rule is
+    listed with its control and options, the services that reach it, and
+    whether FreeBSD's base system ships its file with the option, as it
+    does the system policy. With the option su admitted an account with an empty password
+    with no prompt, and refused the account with the option removed.
+  impact: >
+    An account whose password field is empty, or is emptied by a mistake,
+    is open to anyone who reaches one of the services named, with nothing
+    to guess. The services include su wherever its policy reaches the rule,
+    so one such account is a way from any local account to that one.
+  resolution: >
+    Remove nullok from each rule the evidence names. Check first that no
+    account relies on it: an account with an empty password can no longer
+    log in through the services named.
+  references:
+    - source: NIST
+      id: "IA-5"
 
 users.no_password_login_shell:
   title: "Account with no password set has a valid login shell"

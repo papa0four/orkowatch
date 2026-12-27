@@ -55,7 +55,7 @@ func runNslcd(fsys fs.FS) map[registry.FindingKey]finding.Condition {
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroDebian, registry.DistroGeneric}}
 	clients := directoryClients(linux.Families)
 	nss, _ := readNSSWiring(fsys, linux.Families)
-	stack := readPAMStack(fsys, pamLayoutFor(linux.Families), clientModules(clients))
+	stack := readPAMStack(newLinuxPAM(fsys, pamLayoutFor(linux.Families)), clientModules(clients))
 	nslcd := clientFor(clients, ruleNslcdPresent)
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
 	recordNslcd(r, fsys, ownerOf, nslcd.lookups(nss), nslcd.logins(stack))

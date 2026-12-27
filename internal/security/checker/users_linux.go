@@ -6,6 +6,7 @@ package checker
 
 import (
 	"context"
+	"os"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
@@ -39,7 +40,22 @@ var privilegePrograms = map[string][]registry.FindingKey{"sudo": sudoRules}
 const ruleHashExposed registry.FindingKey = "users.passwd_no_shadow"
 
 // platformRules are the rules of platformRuleSet Linux defines.
-var platformRules = platformRuleSet{rootUnlocked: ruleRootUnlocked, hashExposed: ruleHashExposed}
+var platformRules = platformRuleSet{
+	rootUnlocked: ruleRootUnlocked,
+	hashExposed:  ruleHashExposed,
+	nullok:       "users.pam_unix_nullok",
+	weakHash:     "users.pam_unix_weak_hash",
+}
+
+// hostPAM is the PAM configuration the users check reads, as Linux-PAM reads
+// it.
+type hostPAM = *linuxPAM
+
+// newHostPAM returns the reading of the configuration a host of families
+// has.
+func newHostPAM(families []registry.Distro) hostPAM {
+	return newLinuxPAM(os.DirFS("/"), pamLayoutFor(families))
+}
 
 // unusablePrefixes begin a shadow password field that passwd -l locked or
 // that was never assigned.
@@ -72,9 +88,10 @@ func regularUIDRange(conf []byte) uidRange {
 	return regular
 }
 
-// readHostAccounts reads /etc/passwd and, when readable, /etc/shadow, and
-// resolves who is administrative from what the host lets this run see.
-func readHostAccounts(ctx context.Context) (hostAccounts, error) {
+// readHostAccounts reads /etc/passwd and, when readable, /etc/shadow,
+// resolves who is administrative from what the host lets this run see, and
+// reads what the policies of pam ask of pam_unix on a host of families.
+func readHostAccounts(ctx context.Context, pam hostPAM, families []registry.Distro) (hostAccounts, error) {
 	host, err := readStoredAccounts(ctx)
 	if err != nil {
 		return hostAccounts{}, err
@@ -88,6 +105,12 @@ func readHostAccounts(ctx context.Context) (hostAccounts, error) {
 			host.accounts[i].takePasswdField(field)
 		}
 	}
+
+	use := readPAMUnix(pam, pamUnixNullok)
+	host.applyNullok(use, linuxNullokShips, families)
+	build := installedPAMUnix(ctx)
+	host.pamUnixFile = build.module
+	host.applyHashMethod(use, build, readEncryptMethods(os.DirFS("/")))
 	return host, nil
 }
 

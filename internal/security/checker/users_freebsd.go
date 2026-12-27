@@ -6,9 +6,10 @@ package checker
 
 import (
 	"context"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -23,12 +24,6 @@ const (
 
 	// uidRangeFile configures the range pw(8) assigns to regular accounts.
 	uidRangeFile = pwConfFile
-
-	// pamPolicyDir holds the policy of each service, and suPolicyFile is that
-	// of su. su(1): "This group requirement may be changed by modifying the
-	// pam_group section of /etc/pam.d/su."
-	pamPolicyDir = "/etc/pam.d"
-	suPolicyFile = pamPolicyDir + "/" + suService
 )
 
 // privilegeRules are the rules on administrative access the FreeBSD reader
@@ -46,6 +41,7 @@ var platformRules = platformRuleSet{ // #nosec G101 -- rule keys and account nam
 	systemShell:     "users.system_account_login_shell",
 	nologinPassword: "users.nologin_account_password_set",
 	suMember:        "users.su_group_member",
+	nullok:          "users.pam_unix_nullok",
 	shellExempt:     []string{"root", "toor", "uucp"},
 }
 
@@ -61,21 +57,46 @@ func regularUIDRange(conf []byte) uidRange {
 	return pwUIDRange(conf)
 }
 
+// hostPAM is the PAM configuration the users check reads, as OpenPAM reads
+// it.
+type hostPAM = *openPAM
+
+// newHostPAM returns the reading of the host's configuration.
+func newHostPAM([]registry.Distro) hostPAM {
+	owner := func(info fs.FileInfo) (uint32, uint32, bool) {
+		uid, gid, _, ok := fileIdentity(info)
+		return uid, gid, ok
+	}
+	return newOpenPAM(os.DirFS("/"), freeBSDPAM, owner)
+}
+
+// freeBSDNullokShips is where FreeBSD 15.1 ships nullok on an auth rule of
+// pam_unix, and freeBSDPAMUnix where it installs the module.
+var freeBSDNullokShips = nullokShips{registry.DistroFreeBSD: {"etc/pam.d/system"}}
+
+const freeBSDPAMUnix = "/usr/lib/" + pamUnixModule
+
+// pamUnixNullok reports whether pam_unix reads arg as nullok. The module
+// asks OpenPAM for the option, which matches the word alone or with a value
+// after an equals sign (openpam_get_option).
+func pamUnixNullok(arg string) bool {
+	return arg == nullokOption || strings.HasPrefix(arg, nullokOption+"=")
+}
+
 // readHostAccounts reads /etc/passwd and, when readable, /etc/master.passwd,
-// and resolves who may become root from what sudo answers and what su
-// requires.
-func readHostAccounts(ctx context.Context) (hostAccounts, error) {
+// resolves who may become root from what sudo answers and what su requires,
+// and reads what the policies of pam ask of pam_unix.
+func readHostAccounts(ctx context.Context, pam hostPAM, families []registry.Distro) (hostAccounts, error) {
 	host, err := readStoredAccounts(ctx)
 	if err != nil {
 		return host, err
 	}
 
-	policy := func(service string) ([]byte, error) {
-		return os.ReadFile(filepath.Join(pamPolicyDir, service)) // #nosec G304 -- service is a name suAuthChain has refused path separators in
-	}
 	lookup := func(ctx context.Context, group string) ([]byte, error) {
 		return lookupGroup(ctx, account.GetentProgram, group)
 	}
-	host.applySUGate(ctx, suPolicyFile, readSUGate(policy), lookup)
+	host.applySUGate(ctx, readSUGate(pam), lookup)
+	host.pamUnixFile = freeBSDPAMUnix
+	host.applyNullok(readPAMUnix(pam, pamUnixNullok), freeBSDNullokShips, families)
 	return host, nil
 }

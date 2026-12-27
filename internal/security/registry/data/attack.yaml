@@ -18,7 +18,8 @@
 # checked against that data the same day: each name, each tactic, and the
 # mitigations of each technique's mitigates relationships agree with it. T1210
 # and T1686.003 were read on 2026-12-25 from that of v20.2 (23 December 2026),
-# against which every entry was checked again the same day.
+# against which every entry was checked again the same day. T1110.002 was
+# read from the same data on 2026-12-26.
 # A technique with no definition referencing it, a
 # mitigation no technique lists, or a definition naming an id absent here,
 # stops the registry from loading.
@@ -99,6 +100,10 @@ techniques:
     name: "Password Guessing"
     tactics: ["Credential Access"]
     mitigations: ["M1036", "M1032", "M1027", "M1051"]
+  T1110.002:
+    name: "Password Cracking"
+    tactics: ["Credential Access"]
+    mitigations: ["M1027", "M1032"]
   T1133:
     name: "External Remote Services"
     tactics: ["Persistence", "Initial Access"]

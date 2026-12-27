@@ -32,14 +32,19 @@ type (
 	// account being presented as unprivileged. hostwide holds what the reader
 	// observed of the host and of no one account. adminHeading titles the
 	// list of administrative accounts by how the reader decided them.
-	// warnings holds what else the reader could not see, so reduced coverage
-	// is stated in the report rather than read as a complete account list.
+	// emptyAdmitted names the services whose PAM policy admits an account
+	// with an empty password, where the reader read the policies, and
+	// pamUnixFile is the module the rules on that policy rest on. warnings
+	// holds what else the reader could not see, so reduced coverage is stated
+	// in the report rather than read as a complete account list.
 	hostAccounts struct {
 		accounts          []userAccount
 		credentialsUnread string
 		unjudged          []unjudged
 		hostwide          []observation
 		adminHeading      string
+		emptyAdmitted     string
+		pamUnixFile       string
 		warnings          []string
 	}
 
@@ -59,11 +64,14 @@ type (
 		nologinPassword registry.FindingKey
 		suMember        registry.FindingKey
 		hashExposed     registry.FindingKey
+		nullok          registry.FindingKey
+		weakHash        registry.FindingKey
 		shellExempt     []string
 	}
 
-	// unjudged is why rules on administrative access have no judgment, with
-	// what the reader did see that bears on them.
+	// unjudged is why rules on administrative access or on the host's PAM
+	// policy have no judgment, with what the reader did see that bears on
+	// them.
 	unjudged struct {
 		rules    []registry.FindingKey
 		result   finding.Result
@@ -204,16 +212,17 @@ func NewUserChecker(osCtx registry.OSContext) *UnixUserChecker {
 func (u *UnixUserChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(u.checkIdentity)
 
-	u.checkDirectoryClients(ctx, r)
+	pam := newHostPAM(u.osCtx.Families)
+	u.checkDirectoryClients(ctx, r, pam)
 	for program, rules := range privilegePrograms {
 		r.restsOnInstalled(program, rules...)
 	}
 
-	host, err := readHostAccounts(ctx)
+	host, err := readHostAccounts(ctx, pam, u.osCtx.Families)
 	if err != nil {
 		reason := fmt.Sprintf("user accounts could not be read: %v", err)
 		r.inconclusive(finding.ResultError, reason, accountRules...)
-		r.inconclusive(finding.ResultError, reason, privilegeRules...)
+		r.inconclusive(finding.ResultError, reason, hostRules()...)
 		return r.finish(ctx)
 	}
 
@@ -250,7 +259,7 @@ func analyzeUsers(host hostAccounts, r *report) {
 			regularUsers = append(regularUsers, details)
 		}
 
-		judgeAccount(user, r)
+		judgeAccount(user, host.emptyAdmitted, r)
 	}
 
 	if host.credentialsUnread != "" {
@@ -258,6 +267,9 @@ func analyzeUsers(host hostAccounts, r *report) {
 	}
 	for _, seen := range host.hostwide {
 		r.observed(seen.rule, seen.evidence)
+	}
+	for _, rule := range []registry.FindingKey{platformRules.nullok, platformRules.weakHash} {
+		r.restsOnProgram(rule, host.pamUnixFile)
 	}
 	r.pass(accountRules...)
 	concludePrivilege(host.unjudged, r)
@@ -271,9 +283,15 @@ func analyzeUsers(host hostAccounts, r *report) {
 	appendAccountSection(r, "Suspicious Users:", finding.SymbolWarning, suspiciousUsers)
 }
 
-// concludePrivilege concludes the rules on administrative access no account
-// tripped. A rule the reader could not judge takes the reader's result, which
-// pass must not follow: pass outranks a rule that does not apply.
+// hostRules are the rules judged of the host and of no one account: those on
+// administrative access, and those on what its PAM policy asks of pam_unix.
+func hostRules() []registry.FindingKey {
+	return append(slices.Clone(privilegeRules), platformRules.nullok, platformRules.weakHash)
+}
+
+// concludePrivilege concludes the host's rules nothing tripped. A rule the
+// reader could not judge takes the reader's result, which pass must not
+// follow: pass outranks a rule that does not apply.
 func concludePrivilege(gaps []unjudged, r *report) {
 	var undecided []registry.FindingKey
 	for _, gap := range gaps {
@@ -281,7 +299,7 @@ func concludePrivilege(gaps []unjudged, r *report) {
 		undecided = append(undecided, gap.rules...)
 	}
 
-	for _, key := range privilegeRules {
+	for _, key := range hostRules() {
 		if !slices.Contains(undecided, key) {
 			r.pass(key)
 		}
@@ -294,8 +312,9 @@ func concludePrivilege(gaps []unjudged, r *report) {
 // conditions describe how the account can be used, which a disabled account
 // cannot be. root's credential is judged from the same parsed entry as every
 // other account, which is what passwd -S reports without the subprocess or
-// the privilege it demands.
-func judgeAccount(user userAccount, r *report) {
+// the privilege it demands. emptyAdmitted names the services that admit an
+// account with an empty password, and is stated on each such account.
+func judgeAccount(user userAccount, emptyAdmitted string, r *report) {
 	account := accountEvidence(user)
 
 	if user.uid == rootUID && user.username != "root" {
@@ -318,10 +337,10 @@ func judgeAccount(user userAccount, r *report) {
 	// or su for the account. An interactive shell turns that into a
 	// session and is reported on top.
 	if user.password == passwordEmpty {
-		empty := accountEvidence(user, fact(finding.FactSource, user.passwordIn))
-		r.observed(ruleEmptyPassword, empty)
+		source := fact(finding.FactSource, user.passwordIn)
+		r.observed(ruleEmptyPassword, accountEvidence(user, source, fact(finding.FactServices, emptyAdmitted)))
 		if isInteractiveShell(user.shell) {
-			r.observed(ruleNoPasswordShell, empty)
+			r.observed(ruleNoPasswordShell, accountEvidence(user, source))
 		}
 	}
 

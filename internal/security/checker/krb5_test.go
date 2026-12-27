@@ -274,7 +274,7 @@ func TestKerberosVendorConfigIsPresence(t *testing.T) {
 	for family, want := range map[registry.Distro]bool{registry.DistroSUSE: true, registry.DistroAlpine: true, registry.DistroDebian: false} {
 		linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{family, registry.DistroGeneric}}
 		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-		recordDirectoryClients(r, fsys, directoryClients(linux.Families), nssWiring{}, readPAMStack(fsys, pamLayoutFor(nil), nil))
+		recordDirectoryClients(r, fsys, directoryClients(linux.Families), nssWiring{}, readPAMStack(newLinuxPAM(fsys, pamLayoutFor(nil)), nil))
 		for _, c := range r.finish(context.Background()).Conditions {
 			if c.Key == string(ruleKrb5Present) && (len(c.Evidence) == 1) != want {
 				t.Errorf("%s: %+v", family, c)

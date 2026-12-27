@@ -565,7 +565,7 @@ users.empty_password_hash:
   cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
   rests_on_nothing: "The rule judges account data, which is no program or component a vulnerability can be in."
   records:
-    account: [uid, shell, source]
+    account: [uid, shell, source, services]
   cwe: "CWE-258"
   attack_techniques:
     - id: "T1078.003"
@@ -578,7 +578,8 @@ users.empty_password_hash:
     encrypted password field may be empty, in which case no password is
     required to authenticate as the specified login name." Whether a
     service admits the account depends on its PAM policy, which admits it
-    where pam_unix is given nullok.
+    where pam_unix is given nullok. The evidence names the services whose
+    policy does.
   impact: >
     Any local or remote attacker can authenticate as this user without
     providing a password. If the account has sudo access or elevated
@@ -599,6 +600,94 @@ users.empty_password_hash:
       id: "IA-5"
     - source: NIST
       id: "IA-2"
+
+users.pam_unix_nullok:
+  title: "PAM admits an account that has an empty password"
+  severity: "HIGH"
+  cvss_score: 7.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    pam-rule: [line, value, services, shipped]
+  cwe: "CWE-258"
+  attack_techniques:
+    - id: "T1078.003"
+      basis:
+        - "NIST IA-5 maps to its parent technique T1078 (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    An auth rule that a service's PAM policy reaches gives pam_unix the
+    nullok argument. pam_unix(8): "The default action of this module is to
+    not permit the user access to a service if their official password is
+    blank. The nullok argument overrides this default." Each rule is listed
+    with its control and arguments, the services that reach it, and whether
+    the distribution's base system ships its file with the argument, as
+    most do. With the
+    argument su admitted an account with an empty password, with no prompt,
+    on every distribution it was tried on, and refused the account with the
+    argument removed. Only auth rules are judged: on a password rule the
+    argument admitted no one.
+  impact: >
+    An account whose password field is empty, or is emptied by a mistake
+    or by passwd -d, is open to anyone who reaches one of the services
+    named, with nothing to guess. The services include su wherever its
+    policy reaches the rule, so one such account is a way from any local
+    account to that one.
+  resolution: >
+    Remove nullok from each rule the evidence names. Where a tool writes
+    the file, as pam-auth-update does on Debian and Ubuntu and authselect on
+    Fedora and the RHEL family, make the change through the tool, or its
+    next run writes the argument back. Check first that no account relies
+    on it: an account with an empty password can no longer log in through
+    the services named.
+  references:
+    - source: NIST
+      id: "IA-5"
+
+users.pam_unix_weak_hash:
+  title: "New passwords are stored by a weak hash method"
+  severity: "MEDIUM"
+  cvss_score: 5.6
+  cvss_vector: "CVSS:4.0/AV:L/AC:H/AT:P/PR:H/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    pam-rule: [line, value, source, services]
+  cwe: "CWE-916"
+  attack_techniques:
+    - id: "T1110.002"
+      basis:
+        - "NIST IA-5(1) enhances IA-5, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    A password rule has pam_unix store a new password by DES, bigcrypt, or
+    MD5. The module takes the method from the last hash argument on the
+    rule, then from ENCRYPT_METHOD in login.defs, and with neither uses the
+    one built into it, which is DES before Linux-PAM 1.7.3 and SHA512 from
+    it. The evidence gives the method of each rule and what decided it.
+    crypt(5), of MD5: "MD5 is so cheap on modern hardware that it should not
+    be used for new hashes"; of traditional DES: "it is feasible to discover
+    any passphrase hashed with this method"; of bigcrypt: "It should not be
+    used for new hashes." Linux-PAM before 1.4.0 stores MD5 where it is
+    asked for bcrypt and was built without libcrypt's salt generator, which
+    is reported as MD5.
+  impact: >
+    Whoever reads /etc/shadow, by root access, a backup, or a flaw that
+    discloses files, recovers the passwords set under this policy at little
+    cost, and uses them on this host and wherever else they are used. DES
+    keeps only the first eight characters of a password.
+  resolution: >
+    Name a current method on each rule the evidence gives, yescrypt where
+    the installed Linux-PAM reads it and sha512 otherwise, or set
+    ENCRYPT_METHOD in /etc/login.defs where the evidence says the method
+    came from there or was built in. Write the setting as the key in
+    capitals, a blank, and the method, as in ENCRYPT_METHOD SHA512, which
+    every build reads: a build with libeconf does not read the key in lower
+    case or with an equals sign after it. A stored hash changes only when its
+    password is next set: set again the password of each account whose hash
+    in /etc/shadow begins with $1$ or with no $ at all.
+  references:
+    - source: NIST
+      id: "IA-5(1)"
 
 users.uid_zero_non_root:
   title: "Non-root account has UID 0"
