@@ -18,11 +18,6 @@ import (
 )
 
 const (
-	// openPAMOther is the service whose chain a facility takes where the
-	// service asked for has no rule of it. pam.conf(5): "If no entries are
-	// found for the specified service, the other service is used".
-	openPAMOther = "other"
-
 	// openPAMDirMark ends an entry of the policy path that is a directory of
 	// policy files; any other entry is a file in the style of pam.conf.
 	openPAMDirMark = "/"
@@ -185,9 +180,9 @@ func (o *openPAM) chain(service, facility string) ([]pamEntry, string) {
 		if slices.ContainsFunc(policy, func(e pamEntry) bool { return e.facility == fallback }) {
 			continue
 		}
-		switch err := o.load(openPAMOther, fallback, &policy); {
+		switch err := o.load(pamOther, fallback, &policy); {
 		case errors.Is(err, errNoPAMPolicy):
-			return nil, o.refused("no policy of %s or of %s has a rule of %s", service, openPAMOther, fallback).Error()
+			return nil, o.refused("no policy of %s or of %s has a rule of %s", service, pamOther, fallback).Error()
 		case err != nil:
 			return nil, err.Error()
 		}
@@ -203,7 +198,7 @@ func (o *openPAM) chain(service, facility string) ([]pamEntry, string) {
 // of the policy path that holds one for it, or for the other service where
 // none does. It is empty where neither has a policy.
 func (o *openPAM) policyOf(service string) string {
-	for _, name := range []string{service, openPAMOther} {
+	for _, name := range []string{service, pamOther} {
 		for _, place := range o.layout.policies {
 			if dir, isDir := strings.CutSuffix(place, openPAMDirMark); isDir {
 				if _, err := fs.Stat(o.fsys, path.Join(dir, name)); err == nil {

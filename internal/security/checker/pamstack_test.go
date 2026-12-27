@@ -103,6 +103,18 @@ func TestReadPAMStack(t *testing.T) {
 		t.Errorf("a relative include in the vendor directory: %+v", w)
 	}
 
+	// A service takes the rules of other for a group it has no rule of, as it
+	// did on Debian 12, and its own where it has one.
+	fsys = fstest.MapFS{
+		"etc/pam.d/bare":  {Data: []byte("account required pam_permit.so\n")},
+		"etc/pam.d/own":   {Data: []byte("auth required pam_deny.so\n")},
+		"etc/pam.d/other": {Data: []byte("auth required pam_sss.so\n")},
+	}
+	stack = readPAMStack(newLinuxPAM(fsys, debian), modules)
+	if w := stack.wiring("pam_sss.so"); len(w) != 1 || w[0].services != "bare, other" {
+		t.Errorf("the rule of other: %+v", w)
+	}
+
 	// pam.conf is read only when no service directory exists.
 	fsys = fstest.MapFS{"etc/pam.conf": {Data: []byte("sshd auth required pam_sss.so\nother account required pam_krb5.so\n")}}
 	stack = readPAMStack(newLinuxPAM(fsys, other), modules)

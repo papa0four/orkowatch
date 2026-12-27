@@ -19,6 +19,12 @@ const (
 	pamAuth      = "auth"
 	pamChauthtok = "password"
 
+	// pamOther is the service whose rules a management group takes where the
+	// service asked for has no rule of it. pam.conf(5) of OpenPAM: "If no
+	// entries are found for the specified service, the other service is
+	// used", and Linux-PAM was seen to do the same.
+	pamOther = "other"
+
 	// pamInclude is the control that puts another file's rules in a stack's
 	// place, and pamOptionalPrefix begins the type of a rule whose module may
 	// be missing.
@@ -231,10 +237,23 @@ func (l *linuxPAM) hide(format string, args ...any) {
 // rule writes, in its module directory where the rule gives no path.
 func (l *linuxPAM) namesModule(target, file string) bool { return path.Base(target) == file }
 
-// chain returns service's rules of facility. Linux-PAM uses what it can of a
-// stack, so no reason is ever returned in place of the rules.
+// chain returns service's rules of facility, with those of the other service
+// for each management group service has no rule of. Linux-PAM uses what it
+// can of a stack, so no reason is ever returned in place of the rules.
 func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
 	l.entries = nil
+	l.load(service, facility)
+	for _, group := range pamTypes {
+		held := slices.ContainsFunc(l.entries, func(e pamEntry) bool { return e.facility == group })
+		if service != pamOther && !held && (facility == "" || facility == group) {
+			l.load(pamOther, group)
+		}
+	}
+	return l.entries, ""
+}
+
+// load adds service's own rules of facility to the chain being read.
+func (l *linuxPAM) load(service, facility string) {
 	switch {
 	case l.fromConf:
 		if leave, ok := l.reading.enter(l.layout.conf); ok {
@@ -250,7 +269,6 @@ func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
 			l.read(file, facility)
 		}
 	}
-	return l.entries, ""
 }
 
 // list returns the name of every service file in the service directories,

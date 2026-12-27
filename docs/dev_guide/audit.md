@@ -644,9 +644,9 @@ in how a rule is split into words, how its names are matched, what an include na
 where a service's policy is found, and what a rule they cannot use does: Linux-PAM
 passes over such a rule, and OpenPAM uses none of the policy. `readPAMStack` asks
 either which services reach a module, and `readSUGate` asks OpenPAM for the `auth`
-chain of `su`. OpenPAM's reading follows its policy path (`/etc/pam.d`,
-`/etc/pam.conf`, then the same two under `/usr/local/etc`), falls back to the `other`
-service for a facility a service has no rule of, splits words by the shell's quoting
+chain of `su`. Each falls back to the `other` service for a facility a service has
+no rule of. OpenPAM's reading follows its policy path (`/etc/pam.d`,
+`/etc/pam.conf`, then the same two under `/usr/local/etc`), splits words by the shell's quoting
 rules, and refuses a policy or module file that is not root's or that its group or
 every account can write. A new reader of either library's configuration uses these
 and does not follow includes itself. Each library also says whether a rule names a
