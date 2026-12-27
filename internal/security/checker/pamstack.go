@@ -6,14 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"slices"
 	"strings"
 )
 
 const (
-	// pamAuth is the management group that decides who is admitted.
-	pamAuth = "auth"
+	// pamAuth is the management group that decides who is admitted, and
+	// pamChauthtok the one that changes a password, named for the call that
+	// runs it (pam_chauthtok).
+	pamAuth      = "auth"
+	pamChauthtok = "password"
 
 	// pamInclude is the control that puts another file's rules in a stack's
 	// place, and pamOptionalPrefix begins the type of a rule whose module may
@@ -43,9 +47,18 @@ type (
 		// library uses none of the policy.
 		chain(service, facility string) ([]pamEntry, string)
 
+		// namesModule reports whether target, as a rule writes its module, is
+		// the module installed as file.
+		namesModule(target, file string) bool
+
 		// unread states what of the configuration could not be read or
 		// followed.
 		unread() []string
+
+		// unseen states what of it this run could not open, where a rule
+		// may stand that was not read. What the library itself cannot use
+		// is not among it.
+		unseen() []string
 	}
 
 	// pamEntry is one rule of a chain: the facility it belongs to, as the
@@ -81,6 +94,7 @@ type (
 		conf     []pamRule
 		reading  includeChain
 		problems pamProblems
+		hidden   pamProblems
 		entries  []pamEntry
 	}
 
@@ -91,13 +105,20 @@ type (
 	// pamStack records the rules that name one of the modules it was read
 	// for, keyed by where the rule is, with the services that reach it.
 	pamStack struct {
-		rules    map[pamRuleKey]map[string]bool
+		rules    map[pamRuleKey]*pamReached
 		order    []pamRuleKey
 		problems []string
+		unseen   []string
 	}
 
-	// pamRuleKey identifies one rule naming a module: its type, the module's
-	// file name, and the file and line the rule is on.
+	// pamReached is one recorded rule and the services whose chains hold it.
+	pamReached struct {
+		rule     pamEntry
+		services map[string]bool
+	}
+
+	// pamRuleKey identifies one rule naming a module: its type, the file
+	// name the module is installed as, and the file and line the rule is on.
 	pamRuleKey struct {
 		typ    string
 		module string
@@ -105,11 +126,17 @@ type (
 		line   int
 	}
 
-	// pamWire is one rule naming a module, as evidence records it.
+	// pamWire is one rule naming a module, as evidence records it, with the
+	// file it is in, relative to the root of the file system read, and the
+	// control and the arguments the rule gives the module.
 	pamWire struct {
 		subject  string
 		line     string
 		services string
+		file     string
+		facility string
+		control  string
+		args     []string
 	}
 
 	// pamRule is one rule as its library reads it: the service field, present
@@ -127,7 +154,7 @@ type (
 
 // pamTypes are the management groups pam.conf(5) lists. A rule with any other
 // type is installed by libpam to fail, so it names no module.
-var pamTypes = []string{"account", pamAuth, "password", "session"}
+var pamTypes = []string{"account", pamAuth, pamChauthtok, "session"}
 
 // at names where the rule is, as path:line.
 func (e pamEntry) at() string {
@@ -150,7 +177,7 @@ func pamModuleName(target string) string {
 // readPAMStack reads the chain of every service lib holds and returns the
 // rules naming one of modules, and what could not be read.
 func readPAMStack(lib pamLibrary, modules []string) *pamStack {
-	s := &pamStack{rules: map[pamRuleKey]map[string]bool{}}
+	s := &pamStack{rules: map[pamRuleKey]*pamReached{}}
 	var unused []string
 	for _, service := range lib.services() {
 		entries, why := lib.chain(service, "")
@@ -159,19 +186,20 @@ func readPAMStack(lib pamLibrary, modules []string) *pamStack {
 			continue
 		}
 		for _, entry := range entries {
-			module := path.Base(entry.target)
-			if !slices.Contains(modules, module) {
+			at := slices.IndexFunc(modules, func(module string) bool { return lib.namesModule(entry.target, module) })
+			if at < 0 {
 				continue
 			}
-			key := pamRuleKey{typ: entry.facility, module: module, file: entry.file, line: entry.line}
+			key := pamRuleKey{typ: entry.facility, module: modules[at], file: entry.file, line: entry.line}
 			if s.rules[key] == nil {
-				s.rules[key] = map[string]bool{}
+				s.rules[key] = &pamReached{rule: entry, services: map[string]bool{}}
 				s.order = append(s.order, key)
 			}
-			s.rules[key][service] = true
+			s.rules[key].services[service] = true
 		}
 	}
 	s.problems = slices.Concat(lib.unread(), unused)
+	s.unseen = lib.unseen()
 	return s
 }
 
@@ -190,6 +218,18 @@ func newLinuxPAM(fsys fs.FS, layout pamLayout) *linuxPAM {
 func (l *linuxPAM) services() []string { return l.names }
 
 func (l *linuxPAM) unread() []string { return l.problems }
+
+func (l *linuxPAM) unseen() []string { return l.hidden }
+
+// hide records what could not be opened, as a problem and as unseen.
+func (l *linuxPAM) hide(format string, args ...any) {
+	l.problems.add(format, args...)
+	l.hidden.add(format, args...)
+}
+
+// namesModule holds for the file name alone: libpam loads a module by the name a
+// rule writes, in its module directory where the rule gives no path.
+func (l *linuxPAM) namesModule(target, file string) bool { return path.Base(target) == file }
 
 // chain returns service's rules of facility. Linux-PAM uses what it can of a
 // stack, so no reason is ever returned in place of the rules.
@@ -225,7 +265,7 @@ func (l *linuxPAM) list() ([]string, bool) {
 			continue
 		case err != nil:
 			found = true
-			l.problems.add("%s could not be listed: %v", "/"+dir, err)
+			l.hide("%s could not be listed: %v", "/"+dir, err)
 			continue
 		}
 		found = true
@@ -272,7 +312,7 @@ func (l *linuxPAM) readConf() {
 	case errors.Is(err, fs.ErrNotExist):
 		return
 	case err != nil:
-		l.problems.add("%s could not be read: %v", "/"+l.layout.conf, err)
+		l.hide("%s could not be read: %v", "/"+l.layout.conf, err)
 		return
 	}
 	l.conf, err = parsePAMRules(data, true)
@@ -299,7 +339,7 @@ func (l *linuxPAM) read(file, typ string) {
 
 	data, err := fs.ReadFile(l.fsys, file)
 	if err != nil {
-		l.problems.add("/%s could not be read: %v", file, err)
+		l.hide("/%s could not be read: %v", file, err)
 		return
 	}
 	rules, err := parsePAMRules(data, false)
@@ -461,15 +501,15 @@ func (s *pamStack) wiring(module string) []pamWire {
 		if key.module != module {
 			continue
 		}
-		services := make([]string, 0, len(s.rules[key]))
-		for service := range s.rules[key] {
-			services = append(services, service)
-		}
-		slices.Sort(services)
+		reached := s.rules[key]
 		out = append(out, pamWire{
 			subject:  key.typ + " " + key.module,
 			line:     lineRef("/"+key.file, key.line),
-			services: strings.Join(services, ", "),
+			services: strings.Join(slices.Sorted(maps.Keys(reached.services)), ", "),
+			file:     key.file,
+			facility: key.typ,
+			control:  reached.rule.control,
+			args:     reached.rule.args,
 		})
 	}
 	return out

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 // minRegularUID is the first UID adduser assigns to a regular account.
@@ -25,7 +26,7 @@ const minRegularUID = 1000
 // membership that could not be read leaves the rule on administrative access
 // without a judgment, for the first reason met; the account is still
 // reported.
-func readHostAccounts(ctx context.Context) (hostAccounts, error) {
+func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (hostAccounts, error) {
 	accounts, err := localAccounts()
 	if err != nil {
 		return hostAccounts{}, err

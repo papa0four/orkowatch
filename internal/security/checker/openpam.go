@@ -58,6 +58,7 @@ type (
 		reading  includeChain
 		loaded   map[string]error
 		problems pamProblems
+		hidden   pamProblems
 	}
 
 	// openPAMLine is the words of one line and the line its first word is
@@ -100,6 +101,21 @@ func newOpenPAM(fsys fs.FS, layout openPAMLayout, owner fileOwner) *openPAM {
 
 func (o *openPAM) unread() []string { return o.problems }
 
+func (o *openPAM) unseen() []string { return o.hidden }
+
+// hide records what could not be opened, as a problem and as unseen.
+func (o *openPAM) hide(format string, args ...any) {
+	o.problems.add(format, args...)
+	o.hidden.add(format, args...)
+}
+
+// namesModule holds with or without the .so a module's file name ends in, which
+// OpenPAM adds where a rule leaves it out (openpam_dynamic).
+func (o *openPAM) namesModule(target, file string) bool {
+	name := path.Base(target)
+	return name == file || name+pamModuleSuffix == file
+}
+
 // services names every file in the policy directories and every service a
 // pam.conf has a line for.
 func (o *openPAM) services() []string {
@@ -121,7 +137,7 @@ func (o *openPAM) services() []string {
 func (o *openPAM) policyFiles(dir string) []string {
 	entries, err := fs.ReadDir(o.fsys, dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		o.problems.add("/%s could not be listed: %v", dir, err)
+		o.hide("/%s could not be listed: %v", dir, err)
 	}
 	var names []string
 	for _, entry := range entries {
@@ -141,7 +157,7 @@ func (o *openPAM) confLines(file string) []openPAMLine {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		o.problems.add("/%s could not be read: %v", file, err)
+		o.hide("/%s could not be read: %v", file, err)
 		return nil
 	}
 	lines, err := openPAMLines(data)
@@ -273,12 +289,14 @@ func (o *openPAM) open(file string) ([]byte, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, errNoPAMPolicy
 	case err != nil:
+		o.hidden.add("/%s could not be examined: %v", file, err)
 		return nil, fmt.Errorf("/%s could not be examined: %w", file, err)
 	case distrusted != "":
 		return nil, o.refused("%s", distrusted)
 	}
 	data, err := fs.ReadFile(o.fsys, file)
 	if err != nil {
+		o.hidden.add("/%s could not be read: %v", file, err)
 		return nil, fmt.Errorf("/%s could not be read: %w", file, err)
 	}
 	return data, nil

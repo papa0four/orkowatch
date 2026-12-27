@@ -3552,6 +3552,7 @@ weaknesses:
     abstraction: "Base"
     usage: "Allowed"
     parent: "CWE-328"
+    description: "The product generates a hash for a password, but it uses a scheme that does not provide a sufficient level of computational effort that would make password cracking attacks infeasible or expensive."
   "CWE-917":
     name: "Improper Neutralization of Special Elements used in an Expression Language Statement"
     abstraction: "Base"

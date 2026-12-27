@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // A policy is split into words as openpam_readword splits it, each form as su
@@ -106,5 +107,35 @@ func TestReadPAMStackOfOpenPAM(t *testing.T) {
 	}
 	if want := []string{`OpenPAM refuses the policy of broken, so it admits no one: /etc/pam.d/broken:1 has the facility "Auth"`}; !slices.Equal(stack.problems, want) {
 		t.Errorf("problems %q, want %q", stack.problems, want)
+	}
+}
+
+// A rule names a module with the .so its file ends in or without, as OpenPAM
+// loads either, and is recorded under the file's name with its control and
+// options. A name with a version, which OpenPAM does not find, names no
+// module, and Linux-PAM takes the file's name alone.
+func TestModuleNamedWithoutItsSuffix(t *testing.T) {
+	lib := freeBSDHost(map[string]string{"etc/pam.d/ftpd": "auth sufficient pam_unix no_warn nullok\naccount required /usr/lib/pam_unix.so\n"})
+	var got []string
+	for _, w := range readPAMStack(lib, []string{"pam_unix.so"}).wiring("pam_unix.so") {
+		if w.services == "ftpd" {
+			got = append(got, w.subject+" "+w.line+" "+w.control+" "+strings.Join(w.args, ","))
+		}
+	}
+	want := []string{"auth pam_unix.so /etc/pam.d/ftpd:1 sufficient no_warn,nullok", "account pam_unix.so /etc/pam.d/ftpd:2 required "}
+	if !slices.Equal(got, want) {
+		t.Errorf("rules of ftpd %q, want %q", got, want)
+	}
+
+	for target, want := range map[string]bool{"pam_unix.so": true, "pam_unix": true, "/usr/lib/pam_unix.so": true, "pam_unix.so.6": false, "pam_unix2": false} {
+		if got := lib.namesModule(target, "pam_unix.so"); got != want {
+			t.Errorf("OpenPAM: %s names pam_unix.so %v, want %v", target, got, want)
+		}
+	}
+	linux := newLinuxPAM(fstest.MapFS{}, pamLayout{})
+	for target, want := range map[string]bool{"pam_unix.so": true, "/lib/security/pam_unix.so": true, "pam_unix": false} {
+		if got := linux.namesModule(target, "pam_unix.so"); got != want {
+			t.Errorf("Linux-PAM: %s names pam_unix.so %v, want %v", target, got, want)
+		}
 	}
 }

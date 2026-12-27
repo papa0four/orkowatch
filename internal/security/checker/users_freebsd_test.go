@@ -119,6 +119,40 @@ func TestFreeBSDAccountsAsRoot(t *testing.T) {
 
 // A policy with no group rule fails the host and leaves the membership rule
 // without a subject; one the reader does not decide leaves both unknown.
+// OpenPAM gives pam_unix an option by its whole word, alone or with a value,
+// so no other word is nullok to it.
+func TestFreeBSDNullok(t *testing.T) {
+	for arg, want := range map[string]bool{"nullok": true, "nullok=yes": true, "nullok_secure": false, "nullokx": false, "emptyok": false, "": false} {
+		if got := pamUnixNullok(arg); got != want {
+			t.Errorf("%q: %v, want %v", arg, got, want)
+		}
+	}
+}
+
+// The policy FreeBSD ships gives pam_unix nullok in the system policy, which
+// su includes, and the rule is stated as one FreeBSD ships.
+func TestFreeBSDShippedNullok(t *testing.T) {
+	var host hostAccounts
+	host.applyNullok(readPAMUnix(freeBSDHost(nil), pamUnixNullok), freeBSDNullokShips, []registry.Distro{registry.DistroFreeBSD})
+	want := finding.Evidence{Kind: finding.KindPAMRule, Subject: "auth pam_unix.so", Facts: []finding.Fact{
+		{Name: finding.FactLine, Value: "/etc/pam.d/system:7"},
+		{Name: finding.FactValue, Value: "required no_warn try_first_pass nullok"},
+		{Name: finding.FactServices, Value: "su, system"},
+		{Name: finding.FactShipped, Value: "freebsd ships this file with nullok"},
+	}}
+	if len(host.hostwide) != 1 || host.hostwide[0].rule != platformRules.nullok || host.hostwide[0].evidence.Subject != want.Subject ||
+		!slices.Equal(host.hostwide[0].evidence.Facts, want.Facts) || host.emptyAdmitted != "su, system" || len(host.unjudged) != 0 {
+		t.Errorf("shipped: %+v, admitted %q, unjudged %+v", host.hostwide, host.emptyAdmitted, host.unjudged)
+	}
+
+	host = hostAccounts{}
+	host.applyNullok(readPAMUnix(freeBSDHost(map[string]string{"etc/pam.d/system": "auth required pam_unix.so no_warn try_first_pass\naccount required pam_unix.so\n"}), pamUnixNullok),
+		freeBSDNullokShips, []registry.Distro{registry.DistroFreeBSD})
+	if len(host.hostwide) != 0 || len(host.unjudged) != 0 || host.emptyAdmitted != "none: no auth rule gives pam_unix.so nullok" {
+		t.Errorf("without the option: %+v %+v %q", host.hostwide, host.unjudged, host.emptyAdmitted)
+	}
+}
+
 func TestFreeBSDSUPolicies(t *testing.T) {
 	got := judgeFreeBSD(suGate{open: true}, true)
 	if c := got[ruleSUOpen]; c.Result != finding.ResultFail || !slices.Equal(subjects(c), []string{suPolicyFile}) {

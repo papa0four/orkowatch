@@ -13,6 +13,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 const (
@@ -31,7 +32,7 @@ const (
 // rather than dropped in silence, and a failed lookup of the admin group
 // leaves the rule on administrative access without a judgment rather than
 // presenting every account as unprivileged.
-func readHostAccounts(ctx context.Context) (hostAccounts, error) {
+func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (hostAccounts, error) {
 	output, err := hostcmd.RunProgram(ctx, "dscl", ".", "list", "/Users")
 	if err != nil {
 		return hostAccounts{}, fmt.Errorf("failed to get macOS users: %w", err)

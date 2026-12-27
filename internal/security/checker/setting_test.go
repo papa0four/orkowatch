@@ -41,13 +41,17 @@ func TestSettingEvidence(t *testing.T) {
 	}
 }
 
-// A release is its major and minor number, whatever follows them, and text
-// without both is not one.
+// A release is its major and minor number and the patch number a third part
+// begins with, whatever follows them, and text without the first two is not
+// one.
 func TestParseRelease(t *testing.T) {
 	for text, want := range map[string]programRelease{
-		"1.19.2":      {major: 1, minor: 19, text: "1.19.2"},
-		"2.10":        {major: 2, minor: 10, text: "2.10"},
-		"2.9.4-1.el9": {major: 2, minor: 9, text: "2.9.4-1.el9"},
+		"1.19.2":          {major: 1, minor: 19, patch: 2, text: "1.19.2"},
+		"2.10":            {major: 2, minor: 10, text: "2.10"},
+		"2.9.4-1.el9":     {major: 2, minor: 9, patch: 4, text: "2.9.4-1.el9"},
+		"1.5.2-6+deb12u3": {major: 1, minor: 5, patch: 2, text: "1.5.2-6+deb12u3"},
+		"1.7.4+git1-1.1":  {major: 1, minor: 7, patch: 4, text: "1.7.4+git1-1.1"},
+		"1.6.x":           {major: 1, minor: 6, text: "1.6.x"},
 	} {
 		got, ok := parseRelease(text)
 		if !ok || got != want {
@@ -69,6 +73,20 @@ func TestParseRelease(t *testing.T) {
 	} {
 		if got := release.atLeast(tc.major, tc.minor); got != tc.want {
 			t.Errorf("2.10 at least %d.%d: %v", tc.major, tc.minor, got)
+		}
+	}
+	patched := programRelease{major: 1, minor: 7, patch: 3}
+	for _, tc := range []struct {
+		other programRelease
+		want  bool
+	}{
+		{programRelease{major: 1, minor: 7, patch: 3}, true}, {programRelease{major: 1, minor: 7, patch: 2}, true},
+		{programRelease{major: 1, minor: 6, patch: 9}, true}, {programRelease{major: 0, minor: 99, patch: 99}, true},
+		{programRelease{major: 1, minor: 7, patch: 4}, false}, {programRelease{major: 1, minor: 8}, false},
+		{programRelease{major: 2}, false},
+	} {
+		if got := patched.notBefore(tc.other); got != tc.want {
+			t.Errorf("1.7.3 not before %+v: %v", tc.other, got)
 		}
 	}
 	if got := (programRelease{major: 1, minor: 20, text: "1.20.1"}).series(); got != "1.20" {

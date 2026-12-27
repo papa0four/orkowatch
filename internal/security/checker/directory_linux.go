@@ -21,12 +21,12 @@ import (
 // what the name service switch and the PAM stack wire to it, then judges the
 // configuration of the clients whose rules are defined. What could not be read
 // is stated, so reduced coverage is not read as no wiring.
-func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report) {
+func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report, pam hostPAM) {
 	root := os.DirFS("/")
 	directoryRests(r)
 	clients := directoryClients(u.osCtx.Families)
 	nss, problems := readNSSWiring(root, u.osCtx.Families)
-	stack := readPAMStack(newLinuxPAM(root, pamLayoutFor(u.osCtx.Families)), clientModules(clients))
+	stack := readPAMStack(pam, clientModules(clients))
 	for _, problem := range append(problems, stack.problems...) {
 		r.note(finding.SymbolWarning, "%s", problem)
 	}
