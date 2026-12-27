@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -57,7 +58,9 @@ type (
 	// platformRuleSet names the rules only some platforms define, and what a
 	// platform's own accounts are exempt from. An empty key is a rule the
 	// platform does not define: it is neither observed nor passed there.
-	// shellExempt are the system accounts systemShell does not judge.
+	// shellExempt are the system accounts systemShell does not judge, and
+	// shippedNames those the platform ships under a name that would read as
+	// suspicious.
 	platformRuleSet struct {
 		rootUnlocked    registry.FindingKey
 		systemShell     registry.FindingKey
@@ -67,6 +70,7 @@ type (
 		nullok          registry.FindingKey
 		weakHash        registry.FindingKey
 		shellExempt     []string
+		shippedNames    []string
 	}
 
 	// unjudged is why rules on administrative access or on the host's PAM
@@ -195,9 +199,17 @@ var (
 	}
 )
 
-// nologinShell is the name of the shell that refuses a login, wherever the
-// platform installs it.
+// nologinShell is the program that refuses a login.
 const nologinShell = "nologin"
+
+var (
+	// systemBins are the directories a system installs its own programs in.
+	systemBins = []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin"}
+
+	// refusingShells are the programs there that give an account no session,
+	// as the supported systems ship them for a shell.
+	refusingShells = []string{nologinShell, "false", "sync", "halt", "shutdown"}
+)
 
 // NewUserChecker returns the user account checker for Unix-like hosts.
 func NewUserChecker(osCtx registry.OSContext) *UnixUserChecker {
@@ -365,7 +377,7 @@ func judgeAccount(user userAccount, emptyAdmitted string, r *report) {
 	// A shell that refuses a login does not stop a service that asks only
 	// for the password, so a usable one is reported beside it.
 	usable := user.password == passwordSet || user.password == passwordEmpty
-	if usable && strings.HasSuffix(user.shell, nologinShell) {
+	if usable && shellIs(user.shell, nologinShell) {
 		r.observed(platformRules.nologinPassword, account)
 	}
 }
@@ -392,7 +404,14 @@ func appendAccountSection(r *report, title, symbol string, entries []string) {
 	}
 }
 
+// isSuspiciousUser reports whether an account's name is one to look at: a
+// hidden name, one with a dollar sign, or one that reads as a test or
+// temporary account. A system account the platform ships under such a name is
+// not.
 func isSuspiciousUser(user userAccount) bool {
+	if user.isSystem && slices.Contains(platformRules.shippedNames, user.username) {
+		return false
+	}
 	return strings.HasPrefix(user.username, ".") ||
 		strings.Contains(user.username, "$") ||
 		strings.Contains(user.username, "tmp") ||
@@ -400,25 +419,16 @@ func isSuspiciousUser(user userAccount) bool {
 		strings.Contains(user.username, "test")
 }
 
-// isInteractiveShell reports whether shell allows interactive login. Every
-// shell but nologin, false, sync, halt, and shutdown is considered
-// interactive regardless of whether it is considered "secure" -- the analyst
-// decides whether the assignment is intentional.
+// shellIs reports whether shell is one of programs in a system directory. A
+// program of the same name anywhere else is not known to be it.
+func shellIs(shell string, programs ...string) bool {
+	shell = path.Clean(shell)
+	return slices.Contains(systemBins, path.Dir(shell)) && slices.Contains(programs, path.Base(shell))
+}
+
+// isInteractiveShell reports whether shell gives a session. Every shell but a
+// refusing one does, whether or not it is thought secure, and so does an
+// empty field, which is /bin/sh.
 func isInteractiveShell(shell string) bool {
-	nonInteractive := []string{
-		nologinShell,
-		"/bin/false",
-		"/usr/bin/false",
-		"/bin/sync",
-		"/usr/bin/sync",
-		"/sbin/halt",
-		"/sbin/shutdown",
-	}
-	for _, s := range nonInteractive {
-		if strings.HasSuffix(shell, s) {
-			return false
-		}
-	}
-	// empty shell field defaults to /bin/sh which is interactive
-	return true
+	return !shellIs(shell, refusingShells...)
 }

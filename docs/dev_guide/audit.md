@@ -618,7 +618,12 @@ no rule.
 On Unix, `Check` reads the host's PAM configuration once (`newHostPAM`), runs
 `checkDirectoryClients`, states the programs the privilege rules rest on, reads the
 accounts with `readHostAccounts`, and judges them in `analyzeUsers`. `judgeAccount` judges one account against the shared rules and the
-platform's `platformRuleSet`. Accounts that cannot be read are `error` on the account
+platform's `platformRuleSet`. A shell refuses a session only where it is one of
+`refusingShells` in one of `systemBins` (`shellIs`), which is every refusing shell the
+supported systems were measured to ship; a program of the same name anywhere else is
+taken to give a session. The list of suspicious names matches a word anywhere in a
+name, and leaves out a system account the platform ships under such a name
+(`shippedNames`). Accounts that cannot be read are `error` on the account
 and privilege rules, and a credential store that cannot be read is `error` on
 `credentialRules` alone.
 
