@@ -638,7 +638,11 @@ requires no group of an account asking for root is `ruleSUOpen`, as is one whose
 `fail_safe` such a rule admits no account but root, which is a warning. A policy OpenPAM
 refuses, with which `su` admits no one, leaves both `su` rules `unknown` with the line
 and the reason. OpenBSD and NetBSD read the local files and ask `id` for each
-account's groups.
+account's groups. A regular account there is one from UID 1000, where `useradd` starts,
+but `nobody`, whose identifier is 32767 (`unprivilegedUID`): both systems ship it as
+"Unprivileged user", and their `usermgmt.conf(5)` default range of "1000..60000" holds
+that identifier, so no range sets it apart. Read on OpenBSD 8.0 and NetBSD 11.1, where
+it is the only shipped account at or above 1000.
 
 macOS reads every account `dscl . list /Users` names, those under an underscore name
 among them, and resolves all of them with one `dscacheutil` (`account.All`), which took

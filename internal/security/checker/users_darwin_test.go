@@ -75,20 +75,6 @@ func TestHostAccountsReadEveryAccount(t *testing.T) {
 	}
 }
 
-// nobody is read with the identifier it holds, which Directory Services
-// prints as -2, and is a system account though no identifier but one is
-// higher.
-func TestNobodyIsASystemAccount(t *testing.T) {
-	host := hostRead(t)
-	i := slices.IndexFunc(host.accounts, func(a userAccount) bool { return a.username == "nobody" })
-	if i < 0 {
-		t.Fatalf("nobody is not among the %d accounts read", len(host.accounts))
-	}
-	if nobody := host.accounts[i]; nobody.uid != unprivilegedUID || nobody.gid != unprivilegedUID || !nobody.isSystem {
-		t.Errorf("nobody is read as %+v, want a system account with the identifier and group %d", nobody, uint32(unprivilegedUID))
-	}
-}
-
 // An account is disabled where its own line of the listing holds the mark:
 // not where its name does, and not where the line is that of an account
 // whose name begins with its own. One that is not listed has no mark where

@@ -19,13 +19,20 @@ import (
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
-// minRegularUID is the first UID adduser assigns to a regular account.
-const minRegularUID = 1000
+const (
+	// minRegularUID is the first UID useradd assigns to a regular account.
+	minRegularUID = 1000
+
+	// unprivilegedUID is nobody's, the account both systems ship for work
+	// given no privilege. It lies within the range useradd assigns from, so
+	// no range sets it apart.
+	unprivilegedUID = 32767
+)
 
 // regularAccount says which identifiers are those of regular accounts: each
-// from the first adduser assigns to one.
+// from the first useradd assigns to one, but nobody's.
 func regularAccount() func(uid uint32) bool {
-	return func(uid uint32) bool { return uid >= minRegularUID }
+	return func(uid uint32) bool { return uid >= minRegularUID && uid != unprivilegedUID }
 }
 
 // readHostAccounts reads /etc/passwd and resolves administrative membership

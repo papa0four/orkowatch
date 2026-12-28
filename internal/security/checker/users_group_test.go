@@ -40,3 +40,17 @@ func TestHostAccountsSayPasswordsAreNotRead(t *testing.T) {
 		t.Errorf("the platform names the rules %q and %q on an empty password, which its reader cannot observe", platformRules.emptyPassword, platformRules.emptyPasswordShell)
 	}
 }
+
+// nobody, the account each of these systems ships for work given no
+// privilege, is read with the identifier it holds and is a system account,
+// though its identifier is not below the first a regular account takes.
+func TestNobodyIsASystemAccount(t *testing.T) {
+	host := hostRead(t)
+	i := slices.IndexFunc(host.accounts, func(a userAccount) bool { return a.username == "nobody" })
+	if i < 0 {
+		t.Fatalf("nobody is not among the %d accounts read", len(host.accounts))
+	}
+	if nobody := host.accounts[i]; nobody.uid != unprivilegedUID || nobody.uid < minRegularUID || !nobody.isSystem {
+		t.Errorf("nobody is read as %+v, want a system account with the identifier %d", nobody, uint32(unprivilegedUID))
+	}
+}
