@@ -3,6 +3,7 @@
 package checker
 
 import (
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
@@ -112,22 +113,22 @@ func TestReadPAMStackOfOpenPAM(t *testing.T) {
 
 // A rule names a module with the .so its file ends in or without, as OpenPAM
 // loads either, and is recorded under the file's name with its control and
-// options. A name with a version, which OpenPAM does not find, names no
-// module, and Linux-PAM takes the file's name alone.
+// options. A path may end in the module's version, which OpenPAM loads as
+// written, and Linux-PAM takes the file's name alone.
 func TestModuleNamedWithoutItsSuffix(t *testing.T) {
-	lib := freeBSDHost(map[string]string{"etc/pam.d/ftpd": "auth sufficient pam_unix no_warn nullok\naccount required /usr/lib/pam_unix.so\n"})
+	lib := freeBSDHost(map[string]string{"etc/pam.d/ftpd": "auth sufficient pam_unix no_warn nullok\naccount required /usr/lib/pam_unix.so\nauth required /usr/lib/pam_unix.so.6 nullok\n"})
 	var got []string
 	for _, w := range readPAMStack(lib, []string{"pam_unix.so"}).wiring("pam_unix.so") {
 		if w.services == "ftpd" {
 			got = append(got, w.subject+" "+w.line+" "+w.control+" "+strings.Join(w.args, ","))
 		}
 	}
-	want := []string{"auth pam_unix.so /etc/pam.d/ftpd:1 sufficient no_warn,nullok", "account pam_unix.so /etc/pam.d/ftpd:2 required "}
+	want := []string{"auth pam_unix.so /etc/pam.d/ftpd:1 sufficient no_warn,nullok", "account pam_unix.so /etc/pam.d/ftpd:2 required ", "auth pam_unix.so /etc/pam.d/ftpd:3 required nullok"}
 	if !slices.Equal(got, want) {
 		t.Errorf("rules of ftpd %q, want %q", got, want)
 	}
 
-	for target, want := range map[string]bool{"pam_unix.so": true, "pam_unix": true, "/usr/lib/pam_unix.so": true, "pam_unix.so.6": false, "pam_unix2": false} {
+	for target, want := range map[string]bool{"pam_unix.so": true, "pam_unix": true, "/usr/lib/pam_unix.so": true, "/usr/lib/pam_unix.so.6": true, "pam_unix2": false} {
 		if got := lib.namesModule(target, "pam_unix.so"); got != want {
 			t.Errorf("OpenPAM: %s names pam_unix.so %v, want %v", target, got, want)
 		}
@@ -137,5 +138,45 @@ func TestModuleNamedWithoutItsSuffix(t *testing.T) {
 		if got := linux.namesModule(target, "pam_unix.so"); got != want {
 			t.Errorf("Linux-PAM: %s names pam_unix.so %v, want %v", target, got, want)
 		}
+	}
+}
+
+// A module directory that cannot be listed leaves the policy undecided: the
+// module's file may be in it under a name with a version.
+func TestModuleDirectoryNotListed(t *testing.T) {
+	lib := freeBSDHost(nil)
+	lib.fsys = deniedFS{lib.fsys, []string{"usr/lib"}}
+	if _, why := lib.chain(suService, pamAuth); !strings.Contains(why, "open usr/lib: permission denied") {
+		t.Errorf("the chain of su was decided with its module directory not listed: %q", why)
+	}
+}
+
+// A file whose owner cannot be told is not taken as root's, and is not said
+// to be refused either: what OpenPAM does with it is unknown. A file it
+// refuses whoever owns it is still refused.
+func TestOwnerNotDetermined(t *testing.T) {
+	unowned := func(fs.FileInfo) (uint32, uint32, bool) { return 0, 0, false }
+	const policy = "/etc/pam.d/su could not be examined: its owner could not be determined"
+
+	lib := freeBSDHost(nil)
+	lib.owner = unowned
+	if _, why := lib.chain(suService, pamAuth); why != policy {
+		t.Errorf("a policy with no owner told: %q, want %q", why, policy)
+	}
+	if !slices.Contains(lib.unseen(), policy) {
+		t.Errorf("a policy with no owner told is not among the unseen: %q", lib.unseen())
+	}
+
+	lib = freeBSDHost(nil, func(fsys fstest.MapFS) { fsys["etc/pam.d/su"].Mode = 0o664 })
+	lib.owner = unowned
+	if _, why := lib.chain(suService, pamAuth); why != refusedSU("/etc/pam.d/su can be written by its group or by every account") {
+		t.Errorf("a policy its group can write, with no owner told: %q", why)
+	}
+
+	lib = freeBSDHost(nil)
+	lib.owner = func(info fs.FileInfo) (uint32, uint32, bool) { return 0, 0, info.Name() != "pam_rootok.so.6" }
+	const module = "/etc/pam.d/su:7 names the module pam_rootok.so, which could not be examined: its owner could not be determined"
+	if _, why := lib.chain(suService, pamAuth); why != module {
+		t.Errorf("a module with no owner told: %q, want %q", why, module)
 	}
 }

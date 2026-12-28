@@ -4,9 +4,12 @@ package checker
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 // A rule is read as libpam assembles and splits it: comments, joined lines,
@@ -103,6 +106,18 @@ func TestReadPAMStack(t *testing.T) {
 		t.Errorf("a relative include in the vendor directory: %+v", w)
 	}
 
+	// A service takes the rules of other for a group it has no rule of, as it
+	// did on Debian 12, and its own where it has one.
+	fsys = fstest.MapFS{
+		"etc/pam.d/bare":  {Data: []byte("account required pam_permit.so\n")},
+		"etc/pam.d/own":   {Data: []byte("auth required pam_deny.so\n")},
+		"etc/pam.d/other": {Data: []byte("auth required pam_sss.so\n")},
+	}
+	stack = readPAMStack(newLinuxPAM(fsys, debian), modules)
+	if w := stack.wiring("pam_sss.so"); len(w) != 1 || w[0].services != "bare, other" {
+		t.Errorf("the rule of other: %+v", w)
+	}
+
 	// pam.conf is read only when no service directory exists.
 	fsys = fstest.MapFS{"etc/pam.conf": {Data: []byte("sshd auth required pam_sss.so\nother account required pam_krb5.so\n")}}
 	stack = readPAMStack(newLinuxPAM(fsys, other), modules)
@@ -112,5 +127,24 @@ func TestReadPAMStack(t *testing.T) {
 	fsys["usr/lib/pam.d/login"] = &fstest.MapFile{Data: []byte("auth required pam_unix.so\n")}
 	if w := readPAMStack(newLinuxPAM(fsys, other), modules).wiring("pam_sss.so"); len(w) != 0 {
 		t.Errorf("pam.conf was read beside a service directory: %+v", w)
+	}
+}
+
+// A file a family ships only to be included is not named among the services
+// of a rule a service reaches through it, and is where no service does, so
+// that the rule is still reported.
+func TestIncludedFileIsNoService(t *testing.T) {
+	layout := pamLayoutFor([]registry.Distro{registry.DistroDebian})
+	if !slices.Contains(layout.included, "common-auth") || len(pamLayoutFor([]registry.Distro{registry.DistroGeneric}).included) != 0 {
+		t.Fatalf("the files Debian ships to be included: %q", layout.included)
+	}
+	modules := []string{"pam_sss.so"}
+	shared := fstest.MapFS{"etc/pam.d/common-auth": {Data: []byte("auth required pam_sss.so\n")}}
+	if w := readPAMStack(newLinuxPAM(shared, layout), modules).wiring("pam_sss.so"); len(w) != 1 || w[0].services != "common-auth" {
+		t.Errorf("a rule no service reaches: %+v", w)
+	}
+	shared["etc/pam.d/login"] = &fstest.MapFile{Data: []byte("@include common-auth\n")}
+	if w := readPAMStack(newLinuxPAM(shared, layout), modules).wiring("pam_sss.so"); len(w) != 1 || w[0].services != "login" {
+		t.Errorf("a rule a service reaches: %+v", w)
 	}
 }

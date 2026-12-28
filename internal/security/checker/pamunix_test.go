@@ -16,22 +16,6 @@ import (
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
-// deniedFS refuses to open the files named, as a host does of a file this run
-// lacks the privilege to read. The file is still there to be examined.
-type deniedFS struct {
-	fs.FS
-	denied []string
-}
-
-func (d deniedFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(d.FS, name) }
-
-func (d deniedFS) Open(name string) (fs.File, error) {
-	if slices.Contains(d.denied, name) {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
-	}
-	return d.FS.Open(name)
-}
-
 // wholeWord takes nullok for the word alone, so a test of the reader does not
 // rest on how one platform's module matches it.
 func wholeWord(arg string) bool { return arg == nullokOption }
@@ -202,10 +186,10 @@ func TestEmptyPasswordStatesItsServices(t *testing.T) {
 		}
 	}
 	services := finding.Fact{Name: finding.FactServices, Value: "login, su"}
-	if !slices.Contains(facts[string(ruleEmptyPassword)], services) {
-		t.Errorf("the empty password rule states %+v, want %+v among it", facts[string(ruleEmptyPassword)], services)
+	if !slices.Contains(facts[string(platformRules.emptyPassword)], services) {
+		t.Errorf("the empty password rule states %+v, want %+v among it", facts[string(platformRules.emptyPassword)], services)
 	}
-	if shell, tripped := facts[string(ruleNoPasswordShell)]; !tripped || slices.Contains(shell, services) {
+	if shell, tripped := facts[string(platformRules.emptyPasswordShell)]; !tripped || slices.Contains(shell, services) {
 		t.Errorf("the shell rule tripped %v and states %+v, want it tripped without the services", tripped, shell)
 	}
 }

@@ -26,9 +26,11 @@ const (
 
 	// suGroupOption names the group, suGroupDeny reverses the test and
 	// suGroupTarget tests the target account in place of the applicant.
-	suGroupOption = "group="
-	suGroupDeny   = "deny"
-	suGroupTarget = "luser"
+	// suGroupFailSafe admits every applicant where the group does not exist.
+	suGroupOption   = "group="
+	suGroupDeny     = "deny"
+	suGroupTarget   = "luser"
+	suGroupFailSafe = "fail_safe"
 )
 
 var (
@@ -45,11 +47,12 @@ var (
 
 type (
 	// suGate is what the su service requires of an applicant for root: group
-	// is the group pam_group checks, open is set where no rule checks one,
-	// and undecided says why the chain was not decided. file is the policy
-	// file the decision was read in.
+	// is the group pam_group checks, failSafe that the rule has fail_safe,
+	// open is set where no rule checks one, and undecided says why the chain
+	// was not decided. file is the policy file the decision was read in.
 	suGate struct {
 		group     string
+		failSafe  bool
 		open      bool
 		file      string
 		undecided string
@@ -104,6 +107,8 @@ func suGroupRule(rule pamEntry) suGate {
 		switch name, found := strings.CutPrefix(arg, suGroupOption); {
 		case found:
 			gate.group = name
+		case arg == suGroupFailSafe:
+			gate.failSafe = true
 		case arg == suGroupDeny, arg == suGroupTarget:
 			return suGate{undecided: fmt.Sprintf("%s gives %s the option %s", rule.at(), suGroupModule, arg)}
 		}

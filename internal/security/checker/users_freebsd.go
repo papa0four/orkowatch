@@ -37,12 +37,16 @@ var privilegePrograms = map[string][]registry.FindingKey{"sudo": sudoRules, "su"
 // platformRules are the rules of platformRuleSet FreeBSD defines. root's
 // password is what su asks for, so no rule asks for it to be locked. root and
 // toor keep a shell by design, and uucp's is the program its transfers run.
+// tests is the unprivileged account the base system's test suite runs as.
 var platformRules = platformRuleSet{ // #nosec G101 -- rule keys and account names, not credentials
-	systemShell:     "users.system_account_login_shell",
-	nologinPassword: "users.nologin_account_password_set",
-	suMember:        "users.su_group_member",
-	nullok:          "users.pam_unix_nullok",
-	shellExempt:     []string{"root", "toor", "uucp"},
+	emptyPassword:      "users.empty_password_hash",
+	emptyPasswordShell: "users.no_password_login_shell",
+	systemShell:        "users.system_account_login_shell",
+	nologinPassword:    "users.nologin_account_password_set",
+	suMember:           "users.su_group_member",
+	nullok:             "users.pam_unix_nullok",
+	shellExempt:        []string{"root", "toor", "uucp"},
+	shippedNames:       []string{"tests"},
 }
 
 // unusablePrefixes begin a master.passwd password field no one can present.

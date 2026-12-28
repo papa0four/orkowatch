@@ -29,8 +29,12 @@ const (
 	// netPreferAllEntries asks for every entry in one buffer.
 	netPreferAllEntries = 0xFFFFFFFF
 
-	// policyForever is how the policy calls report a limit that is not set.
-	policyForever = 0xFFFFFFFF
+	// policyForever is how the policy calls report a time with no end
+	// (TIMEQ_FOREVER): a password that never expires, and a lockout that
+	// lasts until an administrator ends it. noEnd is that time as a
+	// duration.
+	policyForever               = 0xFFFFFFFF
+	noEnd         time.Duration = -1
 
 	// Account flag bits in USER_INFO_1.usri1_flags.
 	ufAccountDisable = 0x0002
@@ -139,16 +143,19 @@ type (
 		identityErr      error
 	}
 
-	// windowsPasswordPolicy is the local password and lockout policy. Ages
-	// and durations are zero when the policy sets none.
+	// windowsPasswordPolicy is the local password policy, and
+	// windowsLockoutPolicy the local lockout policy. An age or duration is
+	// zero where the policy sets none, and noEnd where it never ends.
 	windowsPasswordPolicy struct {
-		minLength        uint32
-		historyLength    uint32
-		maxAge           time.Duration
-		minAge           time.Duration
-		lockoutThreshold uint32
-		lockoutDuration  time.Duration
-		lockoutWindow    time.Duration
+		minLength     uint32
+		historyLength uint32
+		maxAge        time.Duration
+		minAge        time.Duration
+	}
+	windowsLockoutPolicy struct {
+		threshold uint32
+		duration  time.Duration
+		window    time.Duration
 	}
 )
 
@@ -280,28 +287,32 @@ func administratorSIDs() (map[string]bool, error) {
 	return members, nil
 }
 
-// passwordPolicy reads the local password and lockout policy.
+// passwordPolicy reads the local password policy.
 func passwordPolicy() (windowsPasswordPolicy, error) {
-	var policy windowsPasswordPolicy
-
 	info, err := userModals[userModals0](modalsLevelPassword)
 	if err != nil {
-		return policy, fmt.Errorf("read password policy: %w", err)
+		return windowsPasswordPolicy{}, fmt.Errorf("read password policy: %w", err)
 	}
-	policy.minLength = info.minPasswordLen
-	policy.historyLength = info.passwordHistoryLen
-	policy.maxAge = policyDuration(info.maxPasswordAge)
-	policy.minAge = policyDuration(info.minPasswordAge)
+	return windowsPasswordPolicy{
+		minLength:     info.minPasswordLen,
+		historyLength: info.passwordHistoryLen,
+		maxAge:        policyDuration(info.maxPasswordAge),
+		minAge:        policyDuration(info.minPasswordAge),
+	}, nil
+}
 
+// lockoutPolicy reads the local lockout policy. It is read apart from the
+// password policy so that a failure of one leaves the other judged.
+func lockoutPolicy() (windowsLockoutPolicy, error) {
 	limits, err := userModals[userModals3](modalsLevelLockout)
 	if err != nil {
-		return policy, fmt.Errorf("read lockout policy: %w", err)
+		return windowsLockoutPolicy{}, fmt.Errorf("read lockout policy: %w", err)
 	}
-	policy.lockoutThreshold = limits.lockoutThreshold
-	policy.lockoutDuration = policyDuration(limits.lockoutDuration)
-	policy.lockoutWindow = policyDuration(limits.lockoutObservationWindow)
-
-	return policy, nil
+	return windowsLockoutPolicy{
+		threshold: limits.lockoutThreshold,
+		duration:  policyDuration(limits.lockoutDuration),
+		window:    policyDuration(limits.lockoutObservationWindow),
+	}, nil
 }
 
 // userModals returns a copy of the policy structure for level, whose layout
@@ -391,11 +402,11 @@ func enumShares[T any](level uintptr, read func(T) windowsShare) ([]windowsShare
 	}
 }
 
-// policyDuration converts a policy value in seconds, returning zero for a
-// limit the policy does not set.
+// policyDuration converts a policy value in seconds, returning noEnd for one
+// that never ends.
 func policyDuration(seconds uint32) time.Duration {
 	if seconds == policyForever {
-		return 0
+		return noEnd
 	}
 	return time.Duration(seconds) * time.Second
 }

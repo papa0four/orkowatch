@@ -140,8 +140,8 @@ listens beyond loopback.
 
 `RunAudit` then:
 
-1. Fails when `registry.HasDefinitions` is false for the host. `darwin.yaml` holds no
-   definitions and NetBSD has no file, so the audit ends there on macOS and NetBSD.
+1. Fails when `registry.HasDefinitions` is false for the host. NetBSD has no file of
+   definitions, so the audit ends there on NetBSD.
 2. Resolves `Options.Checks` against the checks it runs (`enabledSet`). A name it
    does not know is an error, and so is an empty set.
 3. Takes the host's identity from `Options.HostInfo`, or reads it with
@@ -602,24 +602,28 @@ no rule.
 | `users.go` | every | `UserChecker` |
 | `users_unix.go` | Unix | `UnixUserChecker`, `hostAccounts`, `userAccount`, `platformRuleSet`, the rule keys declared for every Unix, `analyzeUsers`, `judgeAccount`, `hostRules`, `concludePrivilege` |
 | `users_linux.go`, `users_freebsd.go` | linux, freebsd | `readHostAccounts`, `hostPAM`, `newHostPAM`, `platformRules`, `privilegeRules`, `privilegePrograms`, the credential store, and the UID range |
-| `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, and a `hostPAM` that reads nothing |
+| `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, `regularAccount`, and a `hostPAM` that reads nothing; on darwin `membersOf`, `markedStates`, `statesIn`, and `stateOf` |
 | `pamunix.go`, `pamunix_linux.go` | linux, freebsd; linux | `readPAMUnix`, `applyNullok`, `nullokShips`; `applyHashMethod`, `installedPAMUnix`, `readEncryptMethods`, `pamUnixHashes` |
-| `users_group.go` | darwin, openbsd, netbsd | `privilegeRules`, `privilegePrograms`, and `platformRules` for platforms that judge privilege by a group |
+| `users_group.go` | darwin, openbsd, netbsd | `privilegeRules`, `privilegePrograms`, and `platformRules` for platforms that judge privilege by a group, and `passwordsUnread`, the warning of a reader that takes no password state |
 | `credentials.go`, `pwconf.go` | linux, freebsd | `readStoredAccounts`, `readCredentials`, `credentialState` |
 | `privilege.go`, `sudo.go` | linux, freebsd; every | `readPrivilege`, `privilegedGroups`, `askSudo`, `parseSudoList` |
 | `suaccess.go`, `sugate.go` | linux, freebsd; every | `ruleSUOpen`, `applySUGate`, `readSUGate` |
 | `directory.go`, `directory_linux.go`, `directory_unsupported.go` | every; linux; the other Unix | `checkDirectoryClients`, `directoryClients`, `pamLayoutFor`, `recordDirectoryClients` |
 | `nsswitch.go`, `pamstack.go`, `openpam.go` | every | `readNSSwitch`, `pamLibrary`, `readPAMStack`, `newLinuxPAM`, `newOpenPAM` |
 | `ldap.go`, `ldapconf.go`, `sssd.go`, `sssdconf.go`, `krb5.go`, `krb5conf.go` | every | The rules and the configuration readers of OpenLDAP and nslcd, SSSD, and Kerberos |
-| `username.go` | Unix | `isSafeUsername` |
 | `users_windows.go` | windows | `WindowsUserChecker`, its six rule keys, `analyzeAccounts`, `checkPasswordPolicy`, `checkUAC`, `judgeUAC` |
 | `uac_windows.go` | windows | `uacPolicy` |
-| `netapi_windows.go` | windows | `localAccounts`, `administratorSIDs`, `passwordPolicy` |
+| `netapi_windows.go` | windows | `localAccounts`, `administratorSIDs`, `passwordPolicy`, `lockoutPolicy` |
 
 On Unix, `Check` reads the host's PAM configuration once (`newHostPAM`), runs
 `checkDirectoryClients`, states the programs the privilege rules rest on, reads the
 accounts with `readHostAccounts`, and judges them in `analyzeUsers`. `judgeAccount` judges one account against the shared rules and the
-platform's `platformRuleSet`. Accounts that cannot be read are `error` on the account
+platform's `platformRuleSet`. A shell refuses a session only where it is one of
+`refusingShells` in one of `systemBins` (`shellIs`), which is every refusing shell the
+supported systems were measured to ship; a program of the same name anywhere else is
+taken to give a session. The list of suspicious names matches a word anywhere in a
+name, and leaves out a system account the platform ships under such a name
+(`shippedNames`). Accounts that cannot be read are `error` on the account
 and privilege rules, and a credential store that cannot be read is `error` on
 `credentialRules` alone.
 
@@ -629,11 +633,41 @@ files and the credential store (`readStoredAccounts`) and then who holds privile
 account may run (`askSudo`). With sudo installed and the run not elevated, the sudo
 rules are `error` and the members of the administrative groups are recorded as evidence.
 FreeBSD also reads the PAM policy of `su` (`readSUGate`, `applySUGate`): a policy that
-requires no group of an account asking for root is `ruleSUOpen`, and a policy OpenPAM
+requires no group of an account asking for root is `ruleSUOpen`, as is one whose
+`pam_group` rule has `fail_safe` and names a group that does not exist; without
+`fail_safe` such a rule admits no account but root, which is a warning. A policy OpenPAM
 refuses, with which `su` admits no one, leaves both `su` rules `unknown` with the line
-and the reason. macOS reads accounts
-through `dscl`, and OpenBSD and NetBSD read the local files and ask `id` for each
-account's groups; none of the three reads password state.
+and the reason. OpenBSD and NetBSD read the local files and ask `id` for each
+account's groups. A regular account there is one from UID 1000, where `useradd` starts,
+but `nobody`, whose identifier is 32767 (`unprivilegedUID`): both systems ship it as
+"Unprivileged user", and their `usermgmt.conf(5)` default range of "1000..60000" holds
+that identifier, so no range sets it apart. Read on OpenBSD 8.0 and NetBSD 11.1, where
+it is the only shipped account at or above 1000.
+
+macOS reads every account `dscl . list /Users` names, those under an underscore name
+among them, and resolves all of them with one `dscacheutil` (`account.All`), which took
+0.06 s for the 133 accounts of a Mac where a process for each took 4.7 s. A listed name
+that resolves to no account is named in a warning. `nobody`, whose identifier is
+4294967294 (`unprivilegedUID`), is a system account though it is not below
+`minRegularUID`.
+
+macOS keeps an account from authenticating in two ways, and the reader takes both. The
+first is the group `com.apple.access_disabled` (`disabledGroup`), where `pwpolicy
+-disableuser` puts an account and which any account may read (`membersOf`, which also
+reads the admin group). The second is `DisabledUser` in the record's
+`AuthenticationAuthority`, read with one `dscl . list /Users AuthenticationAuthority`
+(`markedStates`). The directory gives that attribute of every record to root and to any
+other account that of its own record alone, so a run that is not root's leaves an
+account that is not in the group without a state (`stateOf`) and warns `statesUnseen`.
+An account an account policy keeps out, as after failed attempts, is not disabled:
+`pwpolicy -authentication-allowed` answers "account is disabled" for it as for the
+other two, which is why the reader does not ask it. A disabled account is judged for
+UID 0 and for nothing else, so a state anyone can cause with wrong passwords must not
+be read as one. Each of these was produced on an Intel Mac with macOS 15.8.5.
+
+None of the three reads password state. The two rules on an empty password,
+`platformRules.emptyPassword` and `emptyPasswordShell`, are named by Linux and FreeBSD
+alone, and the readers of the three warn `passwordsUnread` in their place.
 
 A PAM configuration is read through `pamLibrary`, which returns the rules a service
 runs for a facility, in order and with included policies in place. Linux-PAM
@@ -642,14 +676,17 @@ in how a rule is split into words, how its names are matched, what an include na
 where a service's policy is found, and what a rule they cannot use does: Linux-PAM
 passes over such a rule, and OpenPAM uses none of the policy. `readPAMStack` asks
 either which services reach a module, and `readSUGate` asks OpenPAM for the `auth`
-chain of `su`. OpenPAM's reading follows its policy path (`/etc/pam.d`,
-`/etc/pam.conf`, then the same two under `/usr/local/etc`), falls back to the `other`
-service for a facility a service has no rule of, splits words by the shell's quoting
+chain of `su`. Each falls back to the `other` service for a facility a service has
+no rule of. A file a Linux family ships only for other policies to include
+(`pamIncluded`, measured on each family's images) is left out of the services of a rule
+that a service reaches, and is named where no service does, so the rule is still reported. OpenPAM's reading follows its policy path (`/etc/pam.d`,
+`/etc/pam.conf`, then the same two under `/usr/local/etc`), splits words by the shell's quoting
 rules, and refuses a policy or module file that is not root's or that its group or
-every account can write. A new reader of either library's configuration uses these
+every account can write (`refusal`). A file this run could not examine, or whose owner
+it could not determine, is said to be unexamined and never said to be refused. A new reader of either library's configuration uses these
 and does not follow includes itself. Each library also says whether a rule names a
 module (`namesModule`: Linux-PAM by the file's name, OpenPAM with or without its
-`.so`), and keeps what this run could not open (`unseen`) apart from what the library
+`.so` and the version a path may end in), and keeps what this run could not open (`unseen`) apart from what the library
 itself cannot use, so a rule that found nothing is `error` only where a file was not
 read.
 
@@ -689,7 +726,7 @@ definition: `pamLayoutFor`, `openLDAPConfig`, and `krb5VendorConfig` in
 On Windows, `Check` reads the local accounts through the Network Management API
 (`localAccounts`), judges each enabled account (`judgeWindowsAccount`), reads the
 password policy (`checkPasswordPolicy`: a minimum length of zero and a lockout threshold
-of zero are each a rule), and reads the User Account Control policy. `uacPolicy` returns
+of zero are each a rule, and each half is read and judged apart; a time the policy calls report as having no end is kept as `noEnd`, apart from one not set, and `policyAge` says what that means for the setting), and reads the User Account Control policy. `uacPolicy` returns
 the `EnableLUA` value and `judgeUAC` passes the enabling value and records any other as
 the value read. `ruleMicrosoftAccount` records a state and is never passed, since a pass
 outranks `notapplicable` and would replace an account that was seen: `analyzeAccounts`

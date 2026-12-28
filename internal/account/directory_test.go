@@ -39,6 +39,21 @@ func TestAccountInReadsAnAnswer(t *testing.T) {
 	}
 }
 
+// An answer for every user gives each account once, in the order answered,
+// though a source that also holds an account answers for it again.
+func TestAccountsInGivesEachNameOnce(t *testing.T) {
+	got, err := accountsIn(userAnswer + nobodyAnswer + userAnswer)
+	if err != nil || len(got) != 2 || got[0].Name != "alice" || got[1].Name != "nobody" {
+		t.Errorf("accountsIn gave %+v, %v, want alice and then nobody", got, err)
+	}
+	if got, err := accountsIn(""); err != nil || len(got) != 0 {
+		t.Errorf("accountsIn gave %+v, %v for no answer", got, err)
+	}
+	if got, err := accountsIn(strings.Replace(userAnswer, "uid: 501", "uid: x", 1)); err == nil {
+		t.Errorf("accountsIn gave %+v for a record with no identifier", got)
+	}
+}
+
 // A home with a space in it is on its attribute's line whole.
 func TestAccountInKeepsAValueWhole(t *testing.T) {
 	answer := strings.Replace(userAnswer, "/Users/alice", "/Volumes/Home Disk/alice", 1)
@@ -104,9 +119,9 @@ func TestGroupIn(t *testing.T) {
 // A name that would be read as an option, or that holds a separator, is
 // asked of nothing.
 func TestAskable(t *testing.T) {
-	for name, want := range map[string]bool{"alice": true, "_www": true, "": false, "-q": false, "a:b": false, "a\nb": false} {
-		if askable(name) != want {
-			t.Errorf("askable(%q) = %v, want %v", name, !want, want)
+	for name, want := range map[string]bool{"alice": true, "_www": true, "": false, "-q": false, "a:b": false, "a/b": false, "a\nb": false, "user@example.com": true, "host$": true} {
+		if Askable(name) != want {
+			t.Errorf("Askable(%q) = %v, want %v", name, !want, want)
 		}
 	}
 }

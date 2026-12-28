@@ -119,7 +119,7 @@ func TestRecordDirectoryClients(t *testing.T) {
 	wantSubjects := []string{
 		"nss-database passwd line=/etc/nsswitch.conf:1 value=files sss",
 		"nss-database group line=/etc/nsswitch.conf:2 value=files sss",
-		"pam-rule auth pam_sss.so line=/etc/pam.d/common-auth:1 services=common-auth, login",
+		"pam-rule auth pam_sss.so line=/etc/pam.d/common-auth:1 services=login",
 	}
 	if sssd.Result != finding.ResultInformational || sssd.Finding == nil || !reflect.DeepEqual(subjects, wantSubjects) {
 		t.Errorf("SSSD wired with no file: %s %v", sssd.Result, subjects)

@@ -18,11 +18,6 @@ import (
 )
 
 const (
-	// openPAMOther is the service whose chain a facility takes where the
-	// service asked for has no rule of it. pam.conf(5): "If no entries are
-	// found for the specified service, the other service is used".
-	openPAMOther = "other"
-
 	// openPAMDirMark ends an entry of the policy path that is a directory of
 	// policy files; any other entry is a file in the style of pam.conf.
 	openPAMDirMark = "/"
@@ -68,6 +63,10 @@ type (
 		words []string
 	}
 
+	// refusal is why OpenPAM does not use a file that is there. Any other
+	// error of examining a file leaves what OpenPAM does with it unknown.
+	refusal string
+
 	// openPAMWords reads a policy word by word.
 	openPAMWords struct {
 		data []byte
@@ -99,7 +98,11 @@ func newOpenPAM(fsys fs.FS, layout openPAMLayout, owner fileOwner) *openPAM {
 	return &openPAM{fsys: fsys, layout: layout, owner: owner, loaded: map[string]error{}}
 }
 
+func (r refusal) Error() string { return string(r) }
+
 func (o *openPAM) unread() []string { return o.problems }
+
+func (o *openPAM) included(string) bool { return false }
 
 func (o *openPAM) unseen() []string { return o.hidden }
 
@@ -110,10 +113,10 @@ func (o *openPAM) hide(format string, args ...any) {
 }
 
 // namesModule holds with or without the .so a module's file name ends in, which
-// OpenPAM adds where a rule leaves it out (openpam_dynamic).
+// OpenPAM adds where a rule leaves it out (openpam_dynamic), and with a
+// version after it, which a path may give.
 func (o *openPAM) namesModule(target, file string) bool {
-	name := path.Base(target)
-	return name == file || name+pamModuleSuffix == file
+	return pamModuleName(target)+pamModuleSuffix == file
 }
 
 // services names every file in the policy directories and every service a
@@ -185,9 +188,9 @@ func (o *openPAM) chain(service, facility string) ([]pamEntry, string) {
 		if slices.ContainsFunc(policy, func(e pamEntry) bool { return e.facility == fallback }) {
 			continue
 		}
-		switch err := o.load(openPAMOther, fallback, &policy); {
+		switch err := o.load(pamOther, fallback, &policy); {
 		case errors.Is(err, errNoPAMPolicy):
-			return nil, o.refused("no policy of %s or of %s has a rule of %s", service, openPAMOther, fallback).Error()
+			return nil, o.refused("no policy of %s or of %s has a rule of %s", service, pamOther, fallback).Error()
 		case err != nil:
 			return nil, err.Error()
 		}
@@ -203,7 +206,7 @@ func (o *openPAM) chain(service, facility string) ([]pamEntry, string) {
 // of the policy path that holds one for it, or for the other service where
 // none does. It is empty where neither has a policy.
 func (o *openPAM) policyOf(service string) string {
-	for _, name := range []string{service, openPAMOther} {
+	for _, name := range []string{service, pamOther} {
 		for _, place := range o.layout.policies {
 			if dir, isDir := strings.CutSuffix(place, openPAMDirMark); isDir {
 				if _, err := fs.Stat(o.fsys, path.Join(dir, name)); err == nil {
@@ -285,14 +288,15 @@ func (o *openPAM) loadFile(service, facility, file string, conf bool, policy *[]
 // open returns the content of a policy file OpenPAM uses, errNoPAMPolicy
 // where the file is not there, and why where OpenPAM does not trust it.
 func (o *openPAM) open(file string) ([]byte, error) {
-	switch distrusted, err := o.distrust(file); {
+	var refused refusal
+	switch err := o.distrust(file); {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, errNoPAMPolicy
+	case errors.As(err, &refused):
+		return nil, o.refused("%s", refused)
 	case err != nil:
 		o.hidden.add("/%s could not be examined: %v", file, err)
 		return nil, fmt.Errorf("/%s could not be examined: %w", file, err)
-	case distrusted != "":
-		return nil, o.refused("%s", distrusted)
 	}
 	data, err := fs.ReadFile(o.fsys, file)
 	if err != nil {
@@ -346,13 +350,17 @@ func (o *openPAM) apply(entry pamEntry, facility string, policy *[]pamEntry) (bo
 		return false, o.refused("%s has the module name %q", entry.at(), entry.target)
 	}
 
+	var refused refusal
 	switch err := o.module(entry.target); {
 	case errors.Is(err, fs.ErrNotExist) && optional:
 		return false, nil
 	case errors.Is(err, fs.ErrNotExist):
 		return false, o.refused("%s names the module %s, which is not installed", entry.at(), entry.target)
+	case errors.As(err, &refused):
+		return false, o.refused("%s names the module %s, and %v", entry.at(), entry.target, refused)
 	case err != nil:
-		return false, o.refused("%s names the module %s, and %v", entry.at(), entry.target, err)
+		o.hidden.add("the module %s could not be examined: %v", entry.target, err)
+		return false, fmt.Errorf("%s names the module %s, which could not be examined: %w", entry.at(), entry.target, err)
 	}
 	*policy = append(*policy, entry)
 	return true, nil
@@ -380,25 +388,28 @@ func (o *openPAM) include(entry pamEntry, optional bool, policy *[]pamEntry) err
 	}
 }
 
-// distrust says why OpenPAM does not use a file that is there: one that is no
-// regular file, belongs to an account other than root, or can be written by
-// its group or by everyone (openpam_check_desc_owner_perms). It is empty for
-// a file OpenPAM uses.
-func (o *openPAM) distrust(file string) (string, error) {
+// distrust is nil for a file OpenPAM uses, and a refusal for one that is
+// there and that it does not use: one that is no regular file, belongs to an
+// account other than root, or can be written by its group or by everyone
+// (openpam_check_desc_owner_perms). A file that passes the rest with an owner
+// that cannot be told is not taken as root's.
+func (o *openPAM) distrust(file string) error {
 	info, err := fs.Stat(o.fsys, file)
 	if err != nil {
-		return "", err
+		return err
 	}
 	uid, _, known := o.owner(info)
 	switch {
 	case !info.Mode().IsRegular():
-		return fmt.Sprintf("/%s is not a regular file", file), nil
+		return refusal(fmt.Sprintf("/%s is not a regular file", file))
 	case known && uid != 0:
-		return fmt.Sprintf("/%s does not belong to root", file), nil
+		return refusal(fmt.Sprintf("/%s does not belong to root", file))
 	case info.Mode().Perm()&unsafeWrite != 0:
-		return fmt.Sprintf("/%s can be written by its group or by every account", file), nil
+		return refusal(fmt.Sprintf("/%s can be written by its group or by every account", file))
+	case !known:
+		return errors.New("its owner could not be determined")
 	}
-	return "", nil
+	return nil
 }
 
 // module reports whether OpenPAM loads the module a rule names: nil where it
@@ -420,34 +431,25 @@ func (o *openPAM) module(name string) error {
 func (o *openPAM) findModule(name string) error {
 	if strings.Contains(name, "/") {
 		if !strings.HasPrefix(name, "/") {
-			return errors.New("a module is named by an absolute path or by no path")
+			return refusal("a module is named by an absolute path or by no path")
 		}
-		return o.usable(strings.TrimPrefix(path.Clean(name), "/"))
+		return o.distrust(strings.TrimPrefix(path.Clean(name), "/"))
 	}
 	if !strings.HasSuffix(name, pamModuleSuffix) {
 		name += pamModuleSuffix
 	}
 	for _, dir := range o.layout.modules {
-		versioned, err := fs.Glob(o.fsys, path.Join(dir, name)+".[0-9]*")
+		versioned, err := matching(o.fsys, path.Join(dir, name)+".[0-9]*")
 		if err != nil {
 			return err
 		}
 		for _, file := range append(versioned, path.Join(dir, name)) {
-			if err := o.usable(file); !errors.Is(err, fs.ErrNotExist) {
+			if err := o.distrust(file); !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
 	}
 	return fs.ErrNotExist
-}
-
-// usable is nil for a module file OpenPAM loads.
-func (o *openPAM) usable(file string) error {
-	distrusted, err := o.distrust(file)
-	if err == nil && distrusted != "" {
-		return errors.New(distrusted)
-	}
-	return err
 }
 
 // portable reports whether name is made of the portable filename characters

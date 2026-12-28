@@ -204,3 +204,14 @@ func TestFreeBSDPasswordFields(t *testing.T) {
 		}
 	}
 }
+
+// The account FreeBSD ships as tests is not listed as suspicious, and an
+// account a person made under that name is.
+func TestShippedNameIsNotSuspicious(t *testing.T) {
+	if isSuspiciousUser(userAccount{username: "tests", uid: 977, isSystem: true}) {
+		t.Error("the tests account FreeBSD ships is suspicious")
+	}
+	if !isSuspiciousUser(userAccount{username: "tests", uid: 1001}) {
+		t.Error("a regular account named tests is not suspicious")
+	}
+}

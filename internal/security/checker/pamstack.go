@@ -19,6 +19,12 @@ const (
 	pamAuth      = "auth"
 	pamChauthtok = "password"
 
+	// pamOther is the service whose rules a management group takes where the
+	// service asked for has no rule of it. pam.conf(5) of OpenPAM: "If no
+	// entries are found for the specified service, the other service is
+	// used", and Linux-PAM was seen to do the same.
+	pamOther = "other"
+
 	// pamInclude is the control that puts another file's rules in a stack's
 	// place, and pamOptionalPrefix begins the type of a rule whose module may
 	// be missing.
@@ -46,6 +52,10 @@ type (
 		// with included policies in place. It returns why instead where the
 		// library uses none of the policy.
 		chain(service, facility string) ([]pamEntry, string)
+
+		// included reports whether service is a policy file its family ships
+		// only for other policies to include.
+		included(service string) bool
 
 		// namesModule reports whether target, as a rule writes its module, is
 		// the module installed as file.
@@ -79,6 +89,7 @@ type (
 		dirs      []string
 		conf      string
 		atInclude bool
+		included  []string
 	}
 
 	// linuxPAM is Linux-PAM's reading of a configuration. Its services come
@@ -174,6 +185,27 @@ func pamModuleName(target string) string {
 	return name
 }
 
+// matching returns the files pattern's last element matches in its directory,
+// and the error of a directory that is there and could not be listed, which
+// fs.Glob does not give.
+func matching(fsys fs.FS, pattern string) ([]string, error) {
+	dir, name := path.Split(pattern)
+	entries, err := fs.ReadDir(fsys, path.Clean(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var files []string
+	for _, entry := range entries {
+		switch ok, malformed := path.Match(name, entry.Name()); {
+		case malformed != nil:
+			return nil, malformed
+		case ok:
+			files = append(files, path.Join(dir, entry.Name()))
+		}
+	}
+	return files, err
+}
+
 // readPAMStack reads the chain of every service lib holds and returns the
 // rules naming one of modules, and what could not be read.
 func readPAMStack(lib pamLibrary, modules []string) *pamStack {
@@ -198,6 +230,12 @@ func readPAMStack(lib pamLibrary, modules []string) *pamStack {
 			s.rules[key].services[service] = true
 		}
 	}
+	for _, reached := range s.rules {
+		asked := func(service string) bool { return !lib.included(service) }
+		if slices.ContainsFunc(slices.Collect(maps.Keys(reached.services)), asked) {
+			maps.DeleteFunc(reached.services, func(service string, _ bool) bool { return lib.included(service) })
+		}
+	}
 	s.problems = slices.Concat(lib.unread(), unused)
 	s.unseen = lib.unseen()
 	return s
@@ -217,6 +255,8 @@ func newLinuxPAM(fsys fs.FS, layout pamLayout) *linuxPAM {
 
 func (l *linuxPAM) services() []string { return l.names }
 
+func (l *linuxPAM) included(service string) bool { return slices.Contains(l.layout.included, service) }
+
 func (l *linuxPAM) unread() []string { return l.problems }
 
 func (l *linuxPAM) unseen() []string { return l.hidden }
@@ -231,10 +271,23 @@ func (l *linuxPAM) hide(format string, args ...any) {
 // rule writes, in its module directory where the rule gives no path.
 func (l *linuxPAM) namesModule(target, file string) bool { return path.Base(target) == file }
 
-// chain returns service's rules of facility. Linux-PAM uses what it can of a
-// stack, so no reason is ever returned in place of the rules.
+// chain returns service's rules of facility, with those of the other service
+// for each management group service has no rule of. Linux-PAM uses what it
+// can of a stack, so no reason is ever returned in place of the rules.
 func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
 	l.entries = nil
+	l.load(service, facility)
+	for _, group := range pamTypes {
+		held := slices.ContainsFunc(l.entries, func(e pamEntry) bool { return e.facility == group })
+		if service != pamOther && !held && (facility == "" || facility == group) {
+			l.load(pamOther, group)
+		}
+	}
+	return l.entries, ""
+}
+
+// load adds service's own rules of facility to the chain being read.
+func (l *linuxPAM) load(service, facility string) {
 	switch {
 	case l.fromConf:
 		if leave, ok := l.reading.enter(l.layout.conf); ok {
@@ -250,7 +303,6 @@ func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
 			l.read(file, facility)
 		}
 	}
-	return l.entries, ""
 }
 
 // list returns the name of every service file in the service directories,

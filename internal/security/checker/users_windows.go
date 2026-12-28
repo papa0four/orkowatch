@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/papa0four/orkowatch/internal/duration"
+	"github.com/papa0four/orkowatch/internal/render"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -137,42 +138,68 @@ func judgeWindowsAccount(account windowsAccount, admins map[string]bool, r *repo
 // length, and no limit on failed logon attempts. The remaining values are
 // narrated; judging them needs a baseline, which is tracked separately.
 func checkPasswordPolicy(r *report) {
-	policy, err := passwordPolicy()
+	r.section("Password Policy:")
+	passwords, err := passwordPolicy()
+	judgePasswordPolicy(r, passwords, err)
+	limits, err := lockoutPolicy()
+	judgeLockoutPolicy(r, limits, err)
+}
+
+// judgePasswordPolicy narrates the password policy and concludes the rule on
+// its minimum length, or leaves that rule alone an error where the policy was
+// not read.
+func judgePasswordPolicy(r *report, policy windowsPasswordPolicy, err error) {
 	if err != nil {
-		r.inconclusive(finding.ResultError, err.Error(), ruleMinLengthZero, ruleLockoutDisabled)
+		r.inconclusive(finding.ResultError, err.Error(), ruleMinLengthZero)
 		return
 	}
-
-	r.section("Password Policy:")
 	r.note(finding.SymbolInfo, "Minimum password length: %d", policy.minLength)
 	r.note(finding.SymbolInfo, "Password history length: %d", policy.historyLength)
-	r.note(finding.SymbolInfo, "Maximum password age: %s", policyAge(policy.maxAge))
-	r.note(finding.SymbolInfo, "Minimum password age: %s", policyAge(policy.minAge))
-	r.note(finding.SymbolInfo, "Lockout threshold: %d", policy.lockoutThreshold)
-	r.note(finding.SymbolInfo, "Lockout duration: %s", policyAge(policy.lockoutDuration))
-	r.note(finding.SymbolInfo, "Lockout observation window: %s", policyAge(policy.lockoutWindow))
+	r.note(finding.SymbolInfo, "Maximum password age: %s", policyAge(policy.maxAge, "passwords never expire"))
+	r.note(finding.SymbolInfo, "Minimum password age: %s", policyAge(policy.minAge, policyNoLimit))
 
 	if policy.minLength == 0 {
 		r.observed(ruleMinLengthZero, evidence(finding.KindSetting, "minimum password length", fact(finding.FactValue, "0")))
 	} else {
 		r.pass(ruleMinLengthZero)
 	}
+}
 
-	if policy.lockoutThreshold == 0 {
+// judgeLockoutPolicy does the same of the lockout policy and the rule on its
+// threshold.
+func judgeLockoutPolicy(r *report, policy windowsLockoutPolicy, err error) {
+	if err != nil {
+		r.inconclusive(finding.ResultError, err.Error(), ruleLockoutDisabled)
+		return
+	}
+	r.note(finding.SymbolInfo, "Lockout threshold: %d", policy.threshold)
+	r.note(finding.SymbolInfo, "Lockout duration: %s", policyAge(policy.duration, "until an administrator unlocks the account"))
+	r.note(finding.SymbolInfo, "Lockout observation window: %s", policyAge(policy.window, policyNoLimit))
+
+	if policy.threshold == 0 {
 		r.observed(ruleLockoutDisabled, evidence(finding.KindSetting, "lockout threshold", fact(finding.FactValue, "0")))
 	} else {
 		r.pass(ruleLockoutDisabled)
 	}
 }
 
-// policyAge renders a policy duration, naming the case where no limit is set.
-// Password ages are whole days, and are shown as such.
-func policyAge(d time.Duration) string {
+// policyNoLimit is a policy time with no end, where the policy gives that no
+// meaning of its own.
+const policyNoLimit = "no limit"
+
+// policyAge renders a policy time: endless for one that never ends, which
+// says what that means for the setting, and whole days or minutes as the
+// policy holds them.
+func policyAge(d time.Duration, endless string) string {
 	switch {
+	case d == noEnd:
+		return endless
 	case d == 0:
 		return "not set"
 	case d%duration.Day == 0:
-		return fmt.Sprintf("%d days", d/duration.Day)
+		return render.Count(int(d/duration.Day), "day", "days")
+	case d%time.Minute == 0:
+		return render.Count(int(d/time.Minute), "minute", "minutes")
 	default:
 		return d.String()
 	}

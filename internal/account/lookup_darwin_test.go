@@ -68,6 +68,29 @@ func TestLookupAsksDirectoryServices(t *testing.T) {
 	}
 }
 
+// Every account is answered for at once, each name once, and each as a
+// lookup by its name answers.
+func TestAllHoldsEveryAccount(t *testing.T) {
+	ctx := context.Background()
+	all, err := All(ctx)
+	if err != nil {
+		t.Fatalf("All: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, a := range all {
+		if seen[a.Name] {
+			t.Errorf("%s is given twice", a.Name)
+		}
+		seen[a.Name] = true
+	}
+	for _, name := range []string{"root", "nobody", "daemon"} {
+		named, err := ByName(ctx, name)
+		if err != nil || !slices.Contains(all, named) {
+			t.Errorf("%s is %+v, %v by its name, and is not among all %d accounts as that", name, named, err, len(all))
+		}
+	}
+}
+
 // The variable that turns Directory Services off in the process that holds
 // it changes no answer, the lookup being asked of a process with no
 // environment.

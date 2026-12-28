@@ -14,12 +14,26 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
-// minRegularUID is the first UID adduser assigns to a regular account.
-const minRegularUID = 1000
+const (
+	// minRegularUID is the first UID useradd assigns to a regular account.
+	minRegularUID = 1000
+
+	// unprivilegedUID is nobody's, the account both systems ship for work
+	// given no privilege. It lies within the range useradd assigns from, so
+	// no range sets it apart.
+	unprivilegedUID = 32767
+)
+
+// regularAccount says which identifiers are those of regular accounts: each
+// from the first useradd assigns to one, but nobody's.
+func regularAccount() func(uid uint32) bool {
+	return func(uid uint32) bool { return uid >= minRegularUID && uid != unprivilegedUID }
+}
 
 // readHostAccounts reads /etc/passwd and resolves administrative membership
 // through each account's group list. It takes no password state. A
@@ -31,12 +45,13 @@ func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (host
 	if err != nil {
 		return hostAccounts{}, err
 	}
-	host := hostAccounts{accounts: accounts, credentialsUnread: "password state is not read on this platform"}
+	host := hostAccounts{accounts: accounts, warnings: []string{passwordsUnread}}
 
+	regular := regularAccount()
 	var unread error
 	for i := range host.accounts {
 		account := &host.accounts[i]
-		account.isSystem = account.uid < minRegularUID
+		account.isSystem = !regular(account.uid)
 
 		switch admin, err := inWheel(ctx, account.username); {
 		case err != nil && unread == nil:
@@ -56,7 +71,7 @@ func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (host
 // administrative access on the BSDs. An error means membership could not be
 // determined, which the caller must not mistake for a non-member.
 func inWheel(ctx context.Context, username string) (bool, error) {
-	if !isSafeUsername(username) {
+	if !account.Askable(username) {
 		return false, fmt.Errorf("account %q: name is not safe to pass to id", username)
 	}
 

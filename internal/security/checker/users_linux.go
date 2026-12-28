@@ -41,10 +41,12 @@ const ruleHashExposed registry.FindingKey = "users.passwd_no_shadow"
 
 // platformRules are the rules of platformRuleSet Linux defines.
 var platformRules = platformRuleSet{
-	rootUnlocked: ruleRootUnlocked,
-	hashExposed:  ruleHashExposed,
-	nullok:       "users.pam_unix_nullok",
-	weakHash:     "users.pam_unix_weak_hash",
+	rootUnlocked:       ruleRootUnlocked,
+	emptyPassword:      "users.empty_password_hash",
+	emptyPasswordShell: "users.no_password_login_shell",
+	hashExposed:        ruleHashExposed,
+	nullok:             "users.pam_unix_nullok",
+	weakHash:           "users.pam_unix_weak_hash",
 }
 
 // hostPAM is the PAM configuration the users check reads, as Linux-PAM reads
