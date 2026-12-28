@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/elevation"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -60,7 +61,8 @@ func TestHostAccountsSayPasswordsAreNotRead(t *testing.T) {
 }
 
 // Every account dscl lists is read, those macOS keeps under an underscore
-// name among them, as system accounts, and each has a state.
+// name among them, as system accounts. Root's run has a state for each, and
+// any other says that it has one for its own account alone.
 func TestHostAccountsReadEveryAccount(t *testing.T) {
 	listing, err := hostcmd.RunProgram(context.Background(), "dscl", ".", "list", "/Users")
 	if err != nil {
@@ -72,10 +74,10 @@ func TestHostAccountsReadEveryAccount(t *testing.T) {
 	if len(host.accounts) != len(listed) {
 		t.Errorf("%d accounts are read of the %d dscl lists; the reader warns %q", len(host.accounts), len(listed), host.warnings)
 	}
-	underscored := 0
+	underscored, stateless := 0, 0
 	for _, account := range host.accounts {
 		if account.state == accountUnknown {
-			t.Errorf("%s has no state", account.username)
+			stateless++
 		}
 		if strings.HasPrefix(account.username, "_") {
 			underscored++
@@ -86,6 +88,9 @@ func TestHostAccountsReadEveryAccount(t *testing.T) {
 	}
 	if underscored == 0 {
 		t.Errorf("no account with an underscore name is among the %d read", len(host.accounts))
+	}
+	if root := elevation.Elevated(); root != (stateless == 0) || root == slices.Contains(host.warnings, statesUnseen) {
+		t.Errorf("a run that is root's: %v; %d accounts have no state, and the reader warns %q", root, stateless, host.warnings)
 	}
 }
 
@@ -105,8 +110,9 @@ func TestNobodyIsASystemAccount(t *testing.T) {
 
 // An account is disabled where its own line of the listing holds the mark:
 // not where its name does, and not where the line is that of an account
-// whose name begins with its own.
-func TestDisabledIn(t *testing.T) {
+// whose name begins with its own. One that is not listed has no mark where
+// every record is seen, and is not known where the run sees its own alone.
+func TestStatesIn(t *testing.T) {
 	listing := strings.Join([]string{
 		"alice       ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>",
 		"bob         ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>",
@@ -117,8 +123,18 @@ func TestDisabledIn(t *testing.T) {
 	}, "\n")
 	names := []string{"alice", "bob", "bob smith", "carol", "DisabledUser", "dave"}
 
-	got := slices.Sorted(maps.Keys(disabledIn(listing, names)))
-	if want := []string{"bob smith", "carol"}; !slices.Equal(got, want) {
-		t.Errorf("disabledIn gave %q, want %q", got, want)
+	got := statesIn(listing, names)
+	want := map[string]accountState{
+		"alice": accountEnabled, "bob": accountEnabled, "bob smith": accountDisabled,
+		"carol": accountDisabled, "DisabledUser": accountEnabled,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("statesIn gave %v, want %v", got, want)
+	}
+	if asRoot, asAnother := stateOf(got, "dave", true), stateOf(got, "dave", false); asRoot != accountEnabled || asAnother != accountUnknown {
+		t.Errorf("an account not listed is %v to root and %v to another, want %v and %v", asRoot, asAnother, accountEnabled, accountUnknown)
+	}
+	if listed := stateOf(got, "carol", false); listed != accountDisabled {
+		t.Errorf("an account listed as disabled is %v to a run that is not root's", listed)
 	}
 }
