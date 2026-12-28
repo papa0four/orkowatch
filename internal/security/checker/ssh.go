@@ -468,7 +468,10 @@ func splitSSHDLine(line string) (keyword string, args []string, err error) {
 // window in which the file can change between the check and the use, and one
 // error already distinguishes absent from unreadable. An absent file fails its
 // own rule and leaves the directive rules unchecked; an unreadable one is an
-// error on all of them. Each directive finding carries where sshd listens,
+// error on all of them. A configuration not read to the end is an error on
+// every directive rule that did not fail: what was not read may set a
+// directive, in a Match block as well as outside one, so no rule holds on the
+// part that was read. Each directive finding carries where sshd listens,
 // which decides how far it can be exploited from. platform says which rules
 // the host's platform defines beyond those every platform has, and what its
 // sshd does with a directive the configuration leaves unset.
@@ -520,6 +523,15 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	if platform.emptyPasswords != "" {
 		j.directive(keywordEmptyPasswords, sshRule{name: directiveEmptyPasswords, unsafe: enabled, unsafeKey: platform.emptyPasswords})
 	}
+	if readErr != nil {
+		r.note(finding.SymbolWarning, "%s", j.unread())
+		r.inconclusive(finding.ResultError, j.unread(), directives...)
+	}
+}
+
+// unread states that the configuration was not read to the end, and why.
+func (j *sshJudge) unread() string {
+	return fmt.Sprintf("OpenSSH configuration could not be read in full: %v", j.readErr)
 }
 
 // sshdListening records where sshd listens: the TCP sockets listening on the
@@ -556,9 +568,9 @@ func (j *sshJudge) observe(key registry.FindingKey, subjects ...finding.Evidence
 // configuration being audited. Where the platform states the default, an
 // absent directive is judged by it and the evidence says the value is the
 // default. A directive not found in a configuration that could not be read to
-// the end is an error rather than an absence: the part that was not read may
-// have set it. A value sshd refuses is not judged, because the server does
-// not start with it. A Match block that sets an unsafe value fails the rule
+// the end is not an absence: the part that was not read may have set it, which
+// checkSSHDConfig states on every rule. A value sshd refuses is not judged,
+// because the server does not start with it. A Match block that sets an unsafe value fails the rule
 // for the connections it matches, whatever the global setting, and its
 // criteria are recorded with the value.
 func (j *sshJudge) directive(keyword string, rule sshRule) {
@@ -566,9 +578,6 @@ func (j *sshJudge) directive(keyword string, rule sshRule) {
 	byDefault, stated := j.platform.defaults[keyword]
 	switch {
 	case !global.found && j.readErr != nil:
-		j.r.inconclusive(finding.ResultError,
-			fmt.Sprintf("OpenSSH configuration could not be read in full: %v", j.readErr),
-			rule.unsafeKey, rule.absentKey)
 	case !global.found && stated && rule.unsafe(byDefault):
 		j.observe(rule.unsafeKey, defaultEvidence(rule.name, byDefault))
 	case !global.found && stated:
@@ -623,7 +632,7 @@ func (j *sshJudge) inForce(keyword, name string) (value string, subject finding.
 	case global.found:
 		return global.value, evidence(finding.KindDirective, name, fact(finding.FactValue, global.value)), "", ""
 	case j.readErr != nil:
-		return "", subject, finding.ResultError, fmt.Sprintf("OpenSSH configuration could not be read in full: %v", j.readErr)
+		return "", subject, finding.ResultError, j.unread()
 	case stated:
 		return byDefault, defaultEvidence(name, byDefault), "", ""
 	default:

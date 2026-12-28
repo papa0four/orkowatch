@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -230,6 +231,44 @@ func TestCheckSSHDConfigJudgesTheAssembledConfiguration(t *testing.T) {
 		}
 		if match != c.wantMatch {
 			t.Errorf("%s: evidence %+v, want the Match criteria %q", name, condition.Evidence, c.wantMatch)
+		}
+	}
+}
+
+// A configuration with a fault below the directives judged is not read to the
+// end, so no rule holds on the part that was read: sshd -T on OpenSSH 9.2
+// refused each of these files at the faulty line. A failure seen above the
+// fault stands, and the fault is stated in the narration whatever the rules
+// conclude.
+func TestCheckSSHDConfigStatesAnUnfinishedRead(t *testing.T) {
+	const fault = "Port notaport\n"
+	cases := map[string]struct {
+		config string
+		want   map[registry.FindingKey]finding.Result
+	}{
+		"safe values above the fault": {"PermitRootLogin no\nPasswordAuthentication no\n" + fault, map[registry.FindingKey]finding.Result{
+			ruleSSHRootLogin: finding.ResultError, ruleSSHPassword: finding.ResultError,
+			ruleSSHRootLoginUnset: finding.ResultError, ruleSSHPasswordUnset: finding.ResultError,
+		}},
+		"an unsafe value above the fault": {"PermitRootLogin yes\nPasswordAuthentication no\n" + fault, map[registry.FindingKey]finding.Result{
+			ruleSSHRootLogin: finding.ResultFail, ruleSSHPassword: finding.ResultError,
+		}},
+		"nothing set above the fault": {fault + "PermitRootLogin yes\n", map[registry.FindingKey]finding.Result{
+			ruleSSHRootLogin: finding.ResultError, ruleSSHRootLoginUnset: finding.ResultError,
+		}},
+	}
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	for name, c := range cases {
+		dir := writeConfig(t, map[string]string{"sshd_config": c.config})
+		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), Listeners{View: loopbackSSHD()})
+		for key, want := range c.want {
+			if condition := r.result.Conditions[r.index[key]]; condition.Result != want {
+				t.Errorf("%s: %s is %s (%s), want %s", name, key, condition.Result, condition.Reason, want)
+			}
+		}
+		if !slices.ContainsFunc(r.result.Details, func(line string) bool { return strings.Contains(line, "could not be read in full") }) {
+			t.Errorf("%s: the narration %q does not state the unfinished read", name, r.result.Details)
 		}
 	}
 }
