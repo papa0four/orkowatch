@@ -602,7 +602,7 @@ no rule.
 | `users.go` | every | `UserChecker` |
 | `users_unix.go` | Unix | `UnixUserChecker`, `hostAccounts`, `userAccount`, `platformRuleSet`, the rule keys declared for every Unix, `analyzeUsers`, `judgeAccount`, `hostRules`, `concludePrivilege` |
 | `users_linux.go`, `users_freebsd.go` | linux, freebsd | `readHostAccounts`, `hostPAM`, `newHostPAM`, `platformRules`, `privilegeRules`, `privilegePrograms`, the credential store, and the UID range |
-| `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, `regularAccount`, and a `hostPAM` that reads nothing; on darwin `accountStates`, `statesIn`, and `stateOf` |
+| `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, `regularAccount`, and a `hostPAM` that reads nothing; on darwin `membersOf`, `markedStates`, `statesIn`, and `stateOf` |
 | `pamunix.go`, `pamunix_linux.go` | linux, freebsd; linux | `readPAMUnix`, `applyNullok`, `nullokShips`; `applyHashMethod`, `installedPAMUnix`, `readEncryptMethods`, `pamUnixHashes` |
 | `users_group.go` | darwin, openbsd, netbsd | `privilegeRules`, `privilegePrograms`, and `platformRules` for platforms that judge privilege by a group, and `passwordsUnread`, the warning of a reader that takes no password state |
 | `credentials.go`, `pwconf.go` | linux, freebsd | `readStoredAccounts`, `readCredentials`, `credentialState` |
@@ -645,11 +645,21 @@ among them, and resolves all of them with one `dscacheutil` (`account.All`), whi
 0.06 s for the 133 accounts of a Mac where a process for each took 4.7 s. A listed name
 that resolves to no account is named in a warning. `nobody`, whose identifier is
 4294967294 (`unprivilegedUID`), is a system account though it is not below
-`minRegularUID`. An account's state comes from one `dscl . list /Users
-AuthenticationAuthority`, which lists a record that has the attribute: one that holds
-`DisabledUser` is disabled. The directory gives that attribute of every record to root
-and to any other account that of its own record alone, so a run that is not root's
-leaves the state of the others unknown (`stateOf`) and warns `statesUnseen`.
+`minRegularUID`.
+
+macOS keeps an account from authenticating in two ways, and the reader takes both. The
+first is the group `com.apple.access_disabled` (`disabledGroup`), where `pwpolicy
+-disableuser` puts an account and which any account may read (`membersOf`, which also
+reads the admin group). The second is `DisabledUser` in the record's
+`AuthenticationAuthority`, read with one `dscl . list /Users AuthenticationAuthority`
+(`markedStates`). The directory gives that attribute of every record to root and to any
+other account that of its own record alone, so a run that is not root's leaves an
+account that is not in the group without a state (`stateOf`) and warns `statesUnseen`.
+An account an account policy keeps out, as after failed attempts, is not disabled:
+`pwpolicy -authentication-allowed` answers "account is disabled" for it as for the
+other two, which is why the reader does not ask it. A disabled account is judged for
+UID 0 and for nothing else, so a state anyone can cause with wrong passwords must not
+be read as one. Each of these was produced on an Intel Mac with macOS 15.8.5.
 
 None of the three reads password state. The two rules on an empty password,
 `platformRules.emptyPassword` and `emptyPasswordShell`, are named by Linux and FreeBSD

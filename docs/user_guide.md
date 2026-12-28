@@ -364,8 +364,10 @@ where the released beta was run.
     `owatch all` reports its audit module as `error`; the other commands run.
   - macOS's SSH server, firewall, and file permissions are not judged, and its users
     check reads no password state, so an account with an empty password is not found
-    there. Run as root to have a disabled account marked: any other account can read
-    that of its own record alone.
+    there. An account disabled with `pwpolicy -disableuser` is marked in any run. One
+    disabled by `DisabledUser` in its own record is marked only in a run as root,
+    since any other account can read that of its own record alone. An account locked
+    out by a password policy is not marked as disabled.
   - OpenBSD's users, SSH server, and file permissions are not judged, and no dataset
     covers OpenBSD, so nothing on it is matched with vulnerabilities.
 
