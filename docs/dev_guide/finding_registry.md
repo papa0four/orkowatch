@@ -47,9 +47,9 @@ The data is under `internal/security/registry/data`, each file embedded with
 | `components.yaml` | Parts of a system no package of its own provides, which a rule's control can rest on |
 | `cvss_guide.yaml` | Passages of FIRST's CVSS v4.0 Consumer Implementation Guide that environmental rules cite |
 
-`darwin.yaml`, `linux_fedora.yaml`, `linux_suse.yaml`, and `linux_alpine.yaml` hold no
-definitions yet, and `unix_openbsd.yaml` holds the firewall's alone. There is no file for
-NetBSD. `TestEveryDefinitionIsEmitted` fails where no checker names a definition, but for
+`linux_fedora.yaml`, `linux_suse.yaml`, and `linux_alpine.yaml` hold no definitions yet,
+`unix_openbsd.yaml` holds the firewall's alone, and `darwin.yaml` those of the users
+check alone. There is no file for NetBSD. `TestEveryDefinitionIsEmitted` fails where no checker names a definition, but for
 the three of Windows that say why.
 
 ## Which definitions apply to a host
