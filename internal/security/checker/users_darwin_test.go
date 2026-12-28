@@ -131,10 +131,17 @@ func TestStatesIn(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("statesIn gave %v, want %v", got, want)
 	}
-	if asRoot, asAnother := stateOf(got, "dave", true), stateOf(got, "dave", false); asRoot != accountEnabled || asAnother != accountUnknown {
+	if asRoot, asAnother := stateOf(false, got, "dave", true), stateOf(false, got, "dave", false); asRoot != accountEnabled || asAnother != accountUnknown {
 		t.Errorf("an account not listed is %v to root and %v to another, want %v and %v", asRoot, asAnother, accountEnabled, accountUnknown)
 	}
-	if listed := stateOf(got, "carol", false); listed != accountDisabled {
+	if listed := stateOf(false, got, "carol", false); listed != accountDisabled {
 		t.Errorf("an account listed as disabled is %v to a run that is not root's", listed)
+	}
+	for _, name := range []string{"alice", "dave"} {
+		for _, seesAll := range []bool{true, false} {
+			if held := stateOf(true, got, name, seesAll); held != accountDisabled {
+				t.Errorf("%s, in the group of disabled accounts, is %v where the run sees every record: %v", name, held, seesAll)
+			}
+		}
 	}
 }

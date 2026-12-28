@@ -6,6 +6,7 @@ package checker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -27,10 +28,15 @@ const (
 	// adminGroup is the group whose members macOS lets administer the host.
 	adminGroup = "admin"
 
+	// disabledGroup is the group macOS holds a disabled account in, which is
+	// where pwpolicy puts one. Any account may read it.
+	disabledGroup = "com.apple.access_disabled"
+
 	// authorityAttribute is the attribute of an account's record that says
 	// how the account authenticates, and disabledMark what it holds for an
-	// account that may not. The directory gives the attribute of every record
-	// to root, and to any other account that of its own record alone.
+	// account disabled in its record, the other way macOS keeps one from
+	// authenticating. The directory gives the attribute of every record to
+	// root, and to any other account that of its own record alone.
 	authorityAttribute = "AuthenticationAuthority"
 	disabledMark       = "DisabledUser"
 )
@@ -45,14 +51,16 @@ func regularAccount() func(uid uint32) bool {
 // macOS keeps under an underscore name among them: a name does not say what
 // an account may do. It resolves each as Directory Services does, which is
 // the identity a login and a file's owner take, administrative membership
-// from the admin group, and account state from each record's
-// AuthenticationAuthority, asking once for all accounts and not once for
-// each. It takes no password state. A listed name that resolves to no
-// account is named in the report rather than dropped in silence, a failed
-// lookup of the admin group leaves the rule on administrative access without
-// a judgment rather than presenting every account as unprivileged, and an
-// account whose state a run that is not root's cannot see has none rather
-// than that of an account that may authenticate.
+// from the admin group, and account state from the group of disabled
+// accounts and each record's AuthenticationAuthority, asking once for all
+// accounts and not once for each. It takes no password state. A listed name
+// that resolves to no account is named in the report rather than dropped in
+// silence, a failed lookup of the admin group leaves the rule on
+// administrative access without a judgment rather than presenting every
+// account as unprivileged, and an account whose record a run that is not
+// root's cannot see, and that the group does not hold, has no state rather
+// than that of an account that may authenticate. An account an account
+// policy keeps out for a time, as after failed attempts, is not disabled.
 func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (hostAccounts, error) {
 	listing, err := hostcmd.RunProgram(ctx, "dscl", ".", "list", "/Users")
 	if err != nil {
@@ -75,16 +83,21 @@ func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (host
 	}
 
 	host := hostAccounts{warnings: []string{passwordsUnread}}
-	admins, err := adminMembers(ctx)
+	admins, err := membersOf(ctx, adminGroup)
 	if err != nil {
 		host.unjudged = append(host.unjudged, groupLookupFailed(err))
 	}
+	disabled, err := membersOf(ctx, disabledGroup)
+	if err != nil && !errors.Is(err, account.ErrGroupNotFound) {
+		host.warnings = append(host.warnings,
+			fmt.Sprintf("the group of disabled accounts could not be read; an account disabled through it is not marked: %v", err))
+	}
 	seesAll := elevation.Elevated()
-	states, err := accountStates(ctx, names)
+	marked, err := markedStates(ctx, names)
 	switch {
 	case err != nil:
 		host.warnings = append(host.warnings,
-			fmt.Sprintf("the accounts' authentication state could not be read; a disabled account among them is not marked: %v", err))
+			fmt.Sprintf("the accounts' records could not be read for the mark of a disabled account; an account disabled by it is not marked: %v", err))
 	case !seesAll:
 		host.warnings = append(host.warnings, statesUnseen)
 	}
@@ -100,9 +113,7 @@ func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (host
 		user := fromAccount(a)
 		user.isSystem = !regular(user.uid)
 		user.isAdmin = admins[name]
-		if err == nil {
-			user.state = stateOf(states, name, seesAll)
-		}
+		user.state = stateOf(disabled[name], marked, name, seesAll && err == nil)
 		host.accounts = append(host.accounts, user)
 	}
 
@@ -115,11 +126,11 @@ func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (host
 	return host, nil
 }
 
-// adminMembers returns the members of the admin group.
-func adminMembers(ctx context.Context) (map[string]bool, error) {
+// membersOf returns the members the group name lists.
+func membersOf(ctx context.Context, name string) (map[string]bool, error) {
 	members := make(map[string]bool)
 
-	group, err := account.GroupByName(ctx, adminGroup)
+	group, err := account.GroupByName(ctx, name)
 	if err != nil {
 		return members, err
 	}
@@ -130,11 +141,12 @@ func adminMembers(ctx context.Context) (map[string]bool, error) {
 }
 
 // statesUnseen is what a report says where the run is not root's.
-const statesUnseen = "not running as root, so the authentication state of this account alone is read; a disabled account among the others is not marked"
+const statesUnseen = "not running as root, so the record of this account alone is read for the mark of a disabled account; " +
+	"another account disabled by that mark, and not through the group " + disabledGroup + ", is not marked"
 
-// accountStates is the state of each of names whose record the directory
+// markedStates is the state of each of names whose record the directory
 // lists with the attribute.
-func accountStates(ctx context.Context, names []string) (map[string]accountState, error) {
+func markedStates(ctx context.Context, names []string) (map[string]accountState, error) {
 	listing, err := hostcmd.RunProgram(ctx, "dscl", ".", "list", "/Users", authorityAttribute)
 	if err != nil {
 		return nil, fmt.Errorf("dscl . list /Users %s: %w", authorityAttribute, err)
@@ -168,13 +180,15 @@ func statesIn(listing string, names []string) map[string]accountState {
 	return states
 }
 
-// stateOf is the state of the account name, given those listed. A record
-// that is not listed has no attribute, and so no mark, where the run sees
-// every record's; where it sees its own alone, what the record holds is not
-// known.
-func stateOf(listed map[string]accountState, name string, seesAll bool) accountState {
+// stateOf is the state of the account name, given whether the group of
+// disabled accounts holds it and the records listed. A record that is not
+// listed has no attribute, and so no mark, where the run sees every
+// record's; where it does not, what the record holds is not known.
+func stateOf(inDisabledGroup bool, listed map[string]accountState, name string, seesAll bool) accountState {
 	state, ok := listed[name]
 	switch {
+	case inDisabledGroup:
+		return accountDisabled
 	case ok:
 		return state
 	case seesAll:
