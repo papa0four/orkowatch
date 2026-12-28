@@ -22,6 +22,12 @@ import (
 // minRegularUID is the first UID adduser assigns to a regular account.
 const minRegularUID = 1000
 
+// regularAccount says which identifiers are those of regular accounts: each
+// from the first adduser assigns to one.
+func regularAccount() func(uid uint32) bool {
+	return func(uid uint32) bool { return uid >= minRegularUID }
+}
+
 // readHostAccounts reads /etc/passwd and resolves administrative membership
 // through each account's group list. It takes no password state. A
 // membership that could not be read leaves the rule on administrative access
@@ -34,10 +40,11 @@ func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (host
 	}
 	host := hostAccounts{accounts: accounts, warnings: []string{passwordsUnread}}
 
+	regular := regularAccount()
 	var unread error
 	for i := range host.accounts {
 		account := &host.accounts[i]
-		account.isSystem = account.uid < minRegularUID
+		account.isSystem = !regular(account.uid)
 
 		switch admin, err := inWheel(ctx, account.username); {
 		case err != nil && unread == nil:

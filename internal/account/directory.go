@@ -72,6 +72,19 @@ func (r record) id(attribute string) (uint32, error) {
 	return id, nil
 }
 
+// account is the account a user record states.
+func (r record) account() (Account, error) {
+	uid, err := r.id(attributeUID)
+	if err != nil {
+		return Account{}, err
+	}
+	gid, err := r.id(attributeGID)
+	if err != nil {
+		return Account{}, err
+	}
+	return Account{Name: r[attributeName], UID: uid, GID: gid, Home: r[attributeHome], Shell: r[attributeShell]}, nil
+}
+
 // accountIn is the account match picks among the user records of
 // dscacheutil's answer. No answer, or none match picks, is ErrNotFound, so an
 // answer for another account is not taken for the one asked for.
@@ -81,20 +94,40 @@ func accountIn(answer string, match func(Account) bool) (Account, error) {
 		return Account{}, err
 	}
 	for _, r := range all {
-		uid, err := r.id(attributeUID)
+		a, err := r.account()
 		if err != nil {
 			return Account{}, err
 		}
-		gid, err := r.id(attributeGID)
-		if err != nil {
-			return Account{}, err
-		}
-		a := Account{Name: r[attributeName], UID: uid, GID: gid, Home: r[attributeHome], Shell: r[attributeShell]}
 		if match(a) {
 			return a, nil
 		}
 	}
 	return Account{}, ErrNotFound
+}
+
+// accountsIn is every account among the user records of dscacheutil's
+// answer, the first of each name. Asked for all of them, dscacheutil answers
+// once for each source that holds an account, and macOS holds most of those
+// it ships in two, so a name comes twice; the first is the one a lookup by
+// that name is answered with.
+func accountsIn(answer string) ([]Account, error) {
+	all, err := records(answer)
+	if err != nil {
+		return nil, err
+	}
+	var accounts []Account
+	seen := make(map[string]bool, len(all))
+	for _, r := range all {
+		a, err := r.account()
+		if err != nil {
+			return nil, err
+		}
+		if !seen[a.Name] {
+			seen[a.Name] = true
+			accounts = append(accounts, a)
+		}
+	}
+	return accounts, nil
 }
 
 // groupIn is the group match picks among the group records of dscacheutil's

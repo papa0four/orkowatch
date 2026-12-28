@@ -6,42 +6,93 @@ package checker
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
-// The reader takes no password state and says so in the report, where a
-// reason no rule carries would be said nowhere.
-func TestHostAccountsSayPasswordsAreNotRead(t *testing.T) {
+// hostRead is what the reader gives of the Mac the test runs on.
+func hostRead(t *testing.T) hostAccounts {
+	t.Helper()
 	host, err := readHostAccounts(context.Background(), hostPAM{}, nil)
 	if err != nil {
 		t.Fatalf("readHostAccounts: %v", err)
 	}
+	return host
+}
+
+// The reader takes no password state and says so in the report, where a
+// reason no rule carries would be said nowhere.
+func TestHostAccountsSayPasswordsAreNotRead(t *testing.T) {
+	host := hostRead(t)
 	if host.credentialsUnread != "" || !slices.Contains(host.warnings, passwordsUnread) {
 		t.Errorf("the reader gives the reason %q to the credential rules and warns %q, want it to warn %q", host.credentialsUnread, host.warnings, passwordsUnread)
 	}
 }
 
-// nobody, whose identifier Directory Services prints as -2, is read with the
-// identifier it holds, and so not with root's.
-func TestReadAccountReadsNobody(t *testing.T) {
-	const nobodyID = 4294967294
+// Every account dscl lists is read, those macOS keeps under an underscore
+// name among them, as system accounts, and each has a state.
+func TestHostAccountsReadEveryAccount(t *testing.T) {
+	listing, err := hostcmd.RunProgram(context.Background(), "dscl", ".", "list", "/Users")
+	if err != nil {
+		t.Fatalf("dscl . list /Users: %v", err)
+	}
+	listed := strings.Split(strings.TrimSpace(listing), "\n")
 
-	nobody, err := readAccount(context.Background(), "nobody")
-	if err != nil || nobody.username != "nobody" || nobody.uid != nobodyID || nobody.gid != nobodyID || nobody.homeDir == "" {
-		t.Fatalf("readAccount(nobody) gave %+v, %v, want the identifier and group %d", nobody, err, nobodyID)
+	host := hostRead(t)
+	if len(host.accounts) != len(listed) {
+		t.Errorf("%d accounts are read of the %d dscl lists; the reader warns %q", len(host.accounts), len(listed), host.warnings)
+	}
+	underscored := 0
+	for _, account := range host.accounts {
+		if account.state == accountUnknown {
+			t.Errorf("%s has no state", account.username)
+		}
+		if strings.HasPrefix(account.username, "_") {
+			underscored++
+			if !account.isSystem {
+				t.Errorf("%s (uid %d) is read as a regular account", account.username, account.uid)
+			}
+		}
+	}
+	if underscored == 0 {
+		t.Errorf("no account with an underscore name is among the %d read", len(host.accounts))
 	}
 }
 
-// A name no account resolves by, and one unsafe to ask of, are errors and
-// never an account with root's identifier.
-func TestReadAccountRefusesWhatDoesNotResolve(t *testing.T) {
-	got, err := readAccount(context.Background(), "no-such-account-owatch")
-	if err == nil || !strings.Contains(err.Error(), "resolves no account") {
-		t.Errorf("readAccount gave %+v, %v, want an error that no account resolves", got, err)
+// nobody is read with the identifier it holds, which Directory Services
+// prints as -2, and is a system account though no identifier but one is
+// higher.
+func TestNobodyIsASystemAccount(t *testing.T) {
+	host := hostRead(t)
+	i := slices.IndexFunc(host.accounts, func(a userAccount) bool { return a.username == "nobody" })
+	if i < 0 {
+		t.Fatalf("nobody is not among the %d accounts read", len(host.accounts))
 	}
-	if got, err := readAccount(context.Background(), "a/b"); err == nil {
-		t.Errorf("readAccount gave %+v for a name unsafe to ask of", got)
+	if nobody := host.accounts[i]; nobody.uid != unprivilegedUID || nobody.gid != unprivilegedUID || !nobody.isSystem {
+		t.Errorf("nobody is read as %+v, want a system account with the identifier and group %d", nobody, uint32(unprivilegedUID))
+	}
+}
+
+// An account is disabled where its own line of the listing holds the mark:
+// not where its name does, and not where the line is that of an account
+// whose name begins with its own.
+func TestDisabledIn(t *testing.T) {
+	listing := strings.Join([]string{
+		"alice       ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>",
+		"bob         ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>",
+		"bob smith   ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2> ;DisabledUser;",
+		"carol       ;DisabledUser;;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>",
+		"DisabledUser ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>",
+		"",
+	}, "\n")
+	names := []string{"alice", "bob", "bob smith", "carol", "DisabledUser", "dave"}
+
+	got := slices.Sorted(maps.Keys(disabledIn(listing, names)))
+	if want := []string{"bob smith", "carol"}; !slices.Equal(got, want) {
+		t.Errorf("disabledIn gave %q, want %q", got, want)
 	}
 }

@@ -14,12 +14,6 @@ import (
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
-// regularAccount says which identifiers are those of regular accounts: each
-// from the first the platform assigns to one.
-func regularAccount() func(uid uint32) bool {
-	return func(uid uint32) bool { return uid >= minRegularUID }
-}
-
 // privilegeRules are the rules on administrative access these readers judge.
 var privilegeRules = []registry.FindingKey{ruleAdminAccount}
 
