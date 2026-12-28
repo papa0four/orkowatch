@@ -12,7 +12,33 @@ import (
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
+	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
+
+// macOS defines each rule its reader can observe, and none on an empty
+// password, which the reader does not see: an account with one trips nothing
+// of it.
+func TestMacJudgesTheRulesItDefines(t *testing.T) {
+	r := newReport(checkIdentity{osCtx: registry.DetectOS()})
+	analyzeUsers(hostAccounts{accounts: []userAccount{
+		{username: "_second", uid: rootUID, shell: "/usr/bin/false", isSystem: true},
+		{username: "alice", uid: minRegularUID, shell: "/bin/zsh", isAdmin: true, password: passwordEmpty},
+	}}, r)
+
+	got := map[registry.FindingKey]finding.Result{}
+	for _, condition := range r.finish(context.Background()).Conditions {
+		got[registry.FindingKey(condition.Key)] = condition.Result
+	}
+	want := map[registry.FindingKey]finding.Result{
+		ruleUIDZero:      finding.ResultFail,
+		ruleLoginShell:   finding.ResultFail,
+		ruleAdminAccount: finding.ResultFail,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the rules concluded are %v, want %v", got, want)
+	}
+}
 
 // hostRead is what the reader gives of the Mac the test runs on.
 func hostRead(t *testing.T) hostAccounts {
