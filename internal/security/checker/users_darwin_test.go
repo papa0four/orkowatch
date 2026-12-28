@@ -6,9 +6,22 @@ package checker
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// The reader takes no password state and says so in the report, where a
+// reason no rule carries would be said nowhere.
+func TestHostAccountsSayPasswordsAreNotRead(t *testing.T) {
+	host, err := readHostAccounts(context.Background(), hostPAM{}, nil)
+	if err != nil {
+		t.Fatalf("readHostAccounts: %v", err)
+	}
+	if host.credentialsUnread != "" || !slices.Contains(host.warnings, passwordsUnread) {
+		t.Errorf("the reader gives the reason %q to the credential rules and warns %q, want it to warn %q", host.credentialsUnread, host.warnings, passwordsUnread)
+	}
+}
 
 // nobody, whose identifier Directory Services prints as -2, is read with the
 // identifier it holds, and so not with root's.

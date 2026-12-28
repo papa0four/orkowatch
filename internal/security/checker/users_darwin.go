@@ -38,7 +38,7 @@ func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (host
 		return hostAccounts{}, fmt.Errorf("failed to get macOS users: %w", err)
 	}
 
-	host := hostAccounts{credentialsUnread: "password state is not read from Directory Services"}
+	host := hostAccounts{warnings: []string{passwordsUnread}}
 	admins, err := adminMembers(ctx)
 	if err != nil {
 		host.unjudged = append(host.unjudged, groupLookupFailed(err))

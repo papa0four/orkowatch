@@ -31,6 +31,11 @@ var privilegePrograms map[string][]registry.FindingKey
 // is named here when a platform's definitions gain it.
 var platformRules platformRuleSet
 
+// passwordsUnread is what a report says where the reader takes no password
+// state: no rule on an empty password is named here, and saying nothing
+// would read as none being found.
+const passwordsUnread = "password state is not read on this platform, so no account is judged for an empty password"
+
 // groupLookupFailed is the gap left when the membership could not be read.
 func groupLookupFailed(err error) unjudged {
 	return unjudged{

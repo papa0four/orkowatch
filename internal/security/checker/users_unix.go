@@ -58,19 +58,22 @@ type (
 	// platformRuleSet names the rules only some platforms define, and what a
 	// platform's own accounts are exempt from. An empty key is a rule the
 	// platform does not define: it is neither observed nor passed there.
-	// shellExempt are the system accounts systemShell does not judge, and
-	// shippedNames those the platform ships under a name that would read as
-	// suspicious.
+	// emptyPassword and emptyPasswordShell are named where the reader takes
+	// password state, without which neither can be observed. shellExempt are
+	// the system accounts systemShell does not judge, and shippedNames those
+	// the platform ships under a name that would read as suspicious.
 	platformRuleSet struct {
-		rootUnlocked    registry.FindingKey
-		systemShell     registry.FindingKey
-		nologinPassword registry.FindingKey
-		suMember        registry.FindingKey
-		hashExposed     registry.FindingKey
-		nullok          registry.FindingKey
-		weakHash        registry.FindingKey
-		shellExempt     []string
-		shippedNames    []string
+		rootUnlocked       registry.FindingKey
+		emptyPassword      registry.FindingKey
+		emptyPasswordShell registry.FindingKey
+		systemShell        registry.FindingKey
+		nologinPassword    registry.FindingKey
+		suMember           registry.FindingKey
+		hashExposed        registry.FindingKey
+		nullok             registry.FindingKey
+		weakHash           registry.FindingKey
+		shellExempt        []string
+		shippedNames       []string
 	}
 
 	// unjudged is why rules on administrative access or on the host's PAM
@@ -159,11 +162,9 @@ const (
 // The rules judged on each account, and those on administrative access, of
 // which each platform's reader names the ones it judges in privilegeRules.
 const (
-	ruleUIDZero         registry.FindingKey = "users.uid_zero_non_root"
-	ruleRootUnlocked    registry.FindingKey = "users.root_account_unlocked"
-	ruleEmptyPassword   registry.FindingKey = "users.empty_password_hash"
-	ruleNoPasswordShell registry.FindingKey = "users.no_password_login_shell"
-	ruleLoginShell      registry.FindingKey = "users.login_shell_present"
+	ruleUIDZero      registry.FindingKey = "users.uid_zero_non_root"
+	ruleRootUnlocked registry.FindingKey = "users.root_account_unlocked"
+	ruleLoginShell   registry.FindingKey = "users.login_shell_present"
 
 	ruleAdminAccount   registry.FindingKey = "users.regular_user_admin_privileges"
 	ruleSudoUnprompted registry.FindingKey = "users.sudo_nopasswd"
@@ -183,8 +184,8 @@ var (
 	accountRules = []registry.FindingKey{
 		ruleUIDZero,
 		platformRules.rootUnlocked,
-		ruleEmptyPassword,
-		ruleNoPasswordShell,
+		platformRules.emptyPassword,
+		platformRules.emptyPasswordShell,
 		ruleLoginShell,
 		platformRules.systemShell,
 		platformRules.nologinPassword,
@@ -193,8 +194,8 @@ var (
 
 	credentialRules = []registry.FindingKey{
 		platformRules.rootUnlocked,
-		ruleEmptyPassword,
-		ruleNoPasswordShell,
+		platformRules.emptyPassword,
+		platformRules.emptyPasswordShell,
 		platformRules.nologinPassword,
 	}
 )
@@ -350,9 +351,9 @@ func judgeAccount(user userAccount, emptyAdmitted string, r *report) {
 	// session and is reported on top.
 	if user.password == passwordEmpty {
 		source := fact(finding.FactSource, user.passwordIn)
-		r.observed(ruleEmptyPassword, accountEvidence(user, source, fact(finding.FactServices, emptyAdmitted)))
+		r.observed(platformRules.emptyPassword, accountEvidence(user, source, fact(finding.FactServices, emptyAdmitted)))
 		if isInteractiveShell(user.shell) {
-			r.observed(ruleNoPasswordShell, accountEvidence(user, source))
+			r.observed(platformRules.emptyPasswordShell, accountEvidence(user, source))
 		}
 	}
 

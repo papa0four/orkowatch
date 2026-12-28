@@ -32,7 +32,7 @@ func readHostAccounts(ctx context.Context, _ hostPAM, _ []registry.Distro) (host
 	if err != nil {
 		return hostAccounts{}, err
 	}
-	host := hostAccounts{accounts: accounts, credentialsUnread: "password state is not read on this platform"}
+	host := hostAccounts{accounts: accounts, warnings: []string{passwordsUnread}}
 
 	var unread error
 	for i := range host.accounts {
