@@ -186,10 +186,10 @@ func TestEmptyPasswordStatesItsServices(t *testing.T) {
 		}
 	}
 	services := finding.Fact{Name: finding.FactServices, Value: "login, su"}
-	if !slices.Contains(facts[string(ruleEmptyPassword)], services) {
-		t.Errorf("the empty password rule states %+v, want %+v among it", facts[string(ruleEmptyPassword)], services)
+	if !slices.Contains(facts[string(platformRules.emptyPassword)], services) {
+		t.Errorf("the empty password rule states %+v, want %+v among it", facts[string(platformRules.emptyPassword)], services)
 	}
-	if shell, tripped := facts[string(ruleNoPasswordShell)]; !tripped || slices.Contains(shell, services) {
+	if shell, tripped := facts[string(platformRules.emptyPasswordShell)]; !tripped || slices.Contains(shell, services) {
 		t.Errorf("the shell rule tripped %v and states %+v, want it tripped without the services", tripped, shell)
 	}
 }

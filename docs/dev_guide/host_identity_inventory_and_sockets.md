@@ -267,7 +267,11 @@ variable.
 - On macOS (`lookup_darwin.go`), `dscacheutil` alone is asked, with no read of
   `/etc/passwd` first, through `hostcmd.RunProgram`, with no environment, since
   a variable of the caller's turns Directory Services off. `GroupByID` and
-  `GroupByName` are macOS's alone.
+  `GroupByName` are macOS's alone, and so is `All`, which asks once for every
+  account. `dscacheutil` then answers for an account once for each source that
+  holds it, and macOS holds those of `/etc/passwd` in the local directory too, so
+  `accountsIn` keeps the first record of a name, which is the one a lookup by
+  that name is answered with.
 
 A name holding a colon or a line break, or beginning with a hyphen, is refused
 before anything is asked. An answer is held to the account asked for, so a reply
@@ -435,6 +439,7 @@ live run did.
 - `internal/account` tests the identifiers on every platform (`id_test.go`), and
   on Unix the passwd and dscacheutil parsers and the lookups on the host, with,
   on macOS, that a lookup ignores the environment
-  (`TestLookupIgnoresTheEnvironment`).
+  (`TestLookupIgnoresTheEnvironment`) and that every account is given once
+  (`TestAllHoldsEveryAccount`).
 - `internal/winfolder` tests that each folder resolves, and to the same place in
   a process whose environment points elsewhere (`TestFoldersIgnoreTheEnvironment`).

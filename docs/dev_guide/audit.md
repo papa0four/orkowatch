@@ -140,8 +140,8 @@ listens beyond loopback.
 
 `RunAudit` then:
 
-1. Fails when `registry.HasDefinitions` is false for the host. `darwin.yaml` holds no
-   definitions and NetBSD has no file, so the audit ends there on macOS and NetBSD.
+1. Fails when `registry.HasDefinitions` is false for the host. NetBSD has no file of
+   definitions, so the audit ends there on NetBSD.
 2. Resolves `Options.Checks` against the checks it runs (`enabledSet`). A name it
    does not know is an error, and so is an empty set.
 3. Takes the host's identity from `Options.HostInfo`, or reads it with
@@ -602,9 +602,9 @@ no rule.
 | `users.go` | every | `UserChecker` |
 | `users_unix.go` | Unix | `UnixUserChecker`, `hostAccounts`, `userAccount`, `platformRuleSet`, the rule keys declared for every Unix, `analyzeUsers`, `judgeAccount`, `hostRules`, `concludePrivilege` |
 | `users_linux.go`, `users_freebsd.go` | linux, freebsd | `readHostAccounts`, `hostPAM`, `newHostPAM`, `platformRules`, `privilegeRules`, `privilegePrograms`, the credential store, and the UID range |
-| `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, and a `hostPAM` that reads nothing |
+| `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, `regularAccount`, and a `hostPAM` that reads nothing; on darwin `membersOf`, `markedStates`, `statesIn`, and `stateOf` |
 | `pamunix.go`, `pamunix_linux.go` | linux, freebsd; linux | `readPAMUnix`, `applyNullok`, `nullokShips`; `applyHashMethod`, `installedPAMUnix`, `readEncryptMethods`, `pamUnixHashes` |
-| `users_group.go` | darwin, openbsd, netbsd | `privilegeRules`, `privilegePrograms`, and `platformRules` for platforms that judge privilege by a group |
+| `users_group.go` | darwin, openbsd, netbsd | `privilegeRules`, `privilegePrograms`, and `platformRules` for platforms that judge privilege by a group, and `passwordsUnread`, the warning of a reader that takes no password state |
 | `credentials.go`, `pwconf.go` | linux, freebsd | `readStoredAccounts`, `readCredentials`, `credentialState` |
 | `privilege.go`, `sudo.go` | linux, freebsd; every | `readPrivilege`, `privilegedGroups`, `askSudo`, `parseSudoList` |
 | `suaccess.go`, `sugate.go` | linux, freebsd; every | `ruleSUOpen`, `applySUGate`, `readSUGate` |
@@ -637,9 +637,33 @@ requires no group of an account asking for root is `ruleSUOpen`, as is one whose
 `pam_group` rule has `fail_safe` and names a group that does not exist; without
 `fail_safe` such a rule admits no account but root, which is a warning. A policy OpenPAM
 refuses, with which `su` admits no one, leaves both `su` rules `unknown` with the line
-and the reason. macOS reads accounts
-through `dscl`, and OpenBSD and NetBSD read the local files and ask `id` for each
-account's groups; none of the three reads password state.
+and the reason. OpenBSD and NetBSD read the local files and ask `id` for each
+account's groups.
+
+macOS reads every account `dscl . list /Users` names, those under an underscore name
+among them, and resolves all of them with one `dscacheutil` (`account.All`), which took
+0.06 s for the 133 accounts of a Mac where a process for each took 4.7 s. A listed name
+that resolves to no account is named in a warning. `nobody`, whose identifier is
+4294967294 (`unprivilegedUID`), is a system account though it is not below
+`minRegularUID`.
+
+macOS keeps an account from authenticating in two ways, and the reader takes both. The
+first is the group `com.apple.access_disabled` (`disabledGroup`), where `pwpolicy
+-disableuser` puts an account and which any account may read (`membersOf`, which also
+reads the admin group). The second is `DisabledUser` in the record's
+`AuthenticationAuthority`, read with one `dscl . list /Users AuthenticationAuthority`
+(`markedStates`). The directory gives that attribute of every record to root and to any
+other account that of its own record alone, so a run that is not root's leaves an
+account that is not in the group without a state (`stateOf`) and warns `statesUnseen`.
+An account an account policy keeps out, as after failed attempts, is not disabled:
+`pwpolicy -authentication-allowed` answers "account is disabled" for it as for the
+other two, which is why the reader does not ask it. A disabled account is judged for
+UID 0 and for nothing else, so a state anyone can cause with wrong passwords must not
+be read as one. Each of these was produced on an Intel Mac with macOS 15.8.5.
+
+None of the three reads password state. The two rules on an empty password,
+`platformRules.emptyPassword` and `emptyPasswordShell`, are named by Linux and FreeBSD
+alone, and the readers of the three warn `passwordsUnread` in their place.
 
 A PAM configuration is read through `pamLibrary`, which returns the rules a service
 runs for a facility, in order and with included policies in place. Linux-PAM

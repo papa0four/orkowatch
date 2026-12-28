@@ -54,9 +54,9 @@ func TestPasswordsInPasswd(t *testing.T) {
 	result := r.finish(context.Background())
 
 	want := map[registry.FindingKey]string{
-		ruleHashExposed:     "hashed ",
-		ruleEmptyPassword:   "blank " + account.PasswdFile,
-		ruleNoPasswordShell: "blank " + account.PasswdFile,
+		ruleHashExposed:                  "hashed ",
+		platformRules.emptyPassword:      "blank " + account.PasswdFile,
+		platformRules.emptyPasswordShell: "blank " + account.PasswdFile,
 	}
 	for _, c := range result.Conditions {
 		subject, expected := want[registry.FindingKey(c.Key)]

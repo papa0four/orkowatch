@@ -196,12 +196,11 @@ can differ, as [References](reference/citations.md#references) describes.
 
 Linux hosts are judged by the generic Linux rules, with a Debian, Red Hat, or Arch
 family's own wording of some of them where os-release names the family. FreeBSD and
-Windows have rules of their own. OpenBSD has rules for its firewall alone, and the other
-checks are reported there as not checked. macOS and NetBSD have no audit rules, so
-`owatch audit` fails there, after its questions, with "audit failed: no finding
-definitions for macOS; the audit cannot report findings on this platform" (NetBSD in
-place of macOS). Under `owatch all` the audit module reports that error as `error` while
-the other modules run.
+Windows have rules of their own. OpenBSD has rules for its firewall alone and macOS for
+its users alone, and the other checks are reported there as not checked. NetBSD has no
+audit rules, so `owatch audit` fails there, after its questions, with "audit failed: no
+finding definitions for NetBSD; the audit cannot report findings on this platform". Under
+`owatch all` the audit module reports that error as `error` while the other modules run.
 
 ### SSH
 
@@ -277,10 +276,10 @@ to have it added, and take out any address in it first.
 | `users.pam_unix_nullok`: a PAM policy has `pam_unix` admit an account whose password is empty | Linux, FreeBSD | HIGH |
 | `users.pam_unix_weak_hash`: a PAM policy has `pam_unix` store new passwords by DES, bigcrypt, or MD5 | Linux | MEDIUM |
 | `users.passwd_no_shadow`: a password hash is kept in `/etc/passwd`, which every account can read | Linux | MEDIUM |
-| `users.uid_zero_non_root`: an account other than root has UID 0 | Linux, FreeBSD | HIGH |
-| `users.regular_user_admin_privileges`: a regular account may run a shell as root through sudo | Linux, FreeBSD | HIGH |
+| `users.uid_zero_non_root`: an account other than root has UID 0 | Linux, FreeBSD, macOS | HIGH |
+| `users.regular_user_admin_privileges`: a regular account may run a shell as root through sudo, or on macOS is in the admin group | Linux, FreeBSD, macOS | HIGH |
 | `users.sudo_nopasswd`: a sudoers entry permits escalation without a password | Linux, FreeBSD | HIGH |
-| `users.login_shell_present`: an account has an interactive login shell | Linux, FreeBSD | MEDIUM |
+| `users.login_shell_present`: an account has an interactive login shell | Linux, FreeBSD, macOS | MEDIUM |
 | `users.root_account_unlocked`: the root account is not locked | Linux | HIGH |
 | `users.ldap_configured`: an OpenLDAP client configuration is present | Linux | informational |
 | `users.ldap_cert_unchecked`: the OpenLDAP client does not check its server's certificate | Linux | CRITICAL |
@@ -339,8 +338,10 @@ where the released beta was run.
   and on FreeBSD 15.1. Matching is checked live in the official images of the
   distributions it covers. On OpenBSD 8.0, `owatch osinfo`, `owatch listeners`, and
   the firewall check of `owatch audit` were run and work, and the other commands say what
-  they can't do there. macOS and NetBSD builds are compiled and linted for every change and have not
-  been run on a host, so their output is unproven.
+  they can't do there. On an Intel Mac with macOS 15.8.5, the install script, `owatch
+  osinfo`, and the users check of `owatch audit` were run and work. NetBSD builds are
+  compiled and linted for every change and have not been run on a host, so their output is
+  unproven.
 - **What is matched.** Installed packages on AlmaLinux, Alpine, CentOS Stream,
   Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle Linux, Red Hat
   Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu; the
@@ -359,8 +360,14 @@ where the released beta was run.
     kernel is not Ubuntu's, a custom kernel under WSL, and WSL 1, which runs no
     Linux kernel, is stated as not judged, as are a FreeBSD version that names
     no release and patch level, such as `-STABLE`, and a jail's kernel.
-  - macOS and NetBSD have no audit rules, so `owatch audit` fails there and
+  - NetBSD has no audit rules, so `owatch audit` fails there and
     `owatch all` reports its audit module as `error`; the other commands run.
+  - macOS's SSH server, firewall, and file permissions are not judged, and its users
+    check reads no password state, so an account with an empty password is not found
+    there. An account disabled with `pwpolicy -disableuser` is marked in any run. One
+    disabled by `DisabledUser` in its own record is marked only in a run as root,
+    since any other account can read that of its own record alone. An account locked
+    out by a password policy is not marked as disabled.
   - OpenBSD's users, SSH server, and file permissions are not judged, and no dataset
     covers OpenBSD, so nothing on it is matched with vulnerabilities.
 

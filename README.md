@@ -140,8 +140,8 @@ right away.
 
 ### macOS
 
-The Linux commands also work on macOS, but this is **experimental**: owatch hasn't been
-tested on a Mac yet, and the security audit doesn't support macOS.
+The Linux commands also work on macOS, but this is **experimental**: the security audit
+checks user accounts on a Mac and nothing else there yet.
 
 ### Supported systems
 
@@ -298,7 +298,7 @@ The [full key reference](docs/reference/results_browser.md#keys) covers every de
 | System and its vulnerabilities (`osinfo`) | yes | yes | yes | untested |
 | Software and its vulnerabilities (`software`) | yes | yes | yes | untested |
 | Sockets (`listeners`) | yes | yes | yes | not yet |
-| Security audit (`audit`) | yes | yes | yes | not yet |
+| Security audit (`audit`) | yes | yes | yes | user accounts only |
 | Everything at once (`all`) | yes | yes | yes | untested |
 
 - **Linux:** the beta was run on Ubuntu 26.04.1, and in containers of Debian 12, Ubuntu
@@ -308,7 +308,9 @@ The [full key reference](docs/reference/results_browser.md#keys) covers every de
   ARM machine yet.
 - **Windows:** the beta was run on Windows 10 and Windows 11.
 - **FreeBSD:** the beta was run on FreeBSD 15.1.
-- **macOS:** the beta hasn't been run on a Mac yet.
+- **macOS:** on an Intel Mac with macOS 15.8.5, the install script works and `audit`
+  checks user accounts. The other audit checks aren't available there yet, and the rest
+  hasn't been run on a Mac.
 - **OpenBSD:** built from source, `osinfo` and `listeners` work on OpenBSD 8.0, and
   `audit` checks the firewall. The software list and the other audit checks aren't
   available there yet.
