@@ -247,41 +247,51 @@ func (p *sshdParser) read(ctx context.Context, file io.Reader, path string, bloc
 	scanner := bufio.NewScanner(file)
 	for line := 1; scanner.Scan(); line++ {
 		keyword, args, err := splitSSHDLine(scanner.Text())
+		if err == nil {
+			block, err = p.apply(ctx, canonicalKeyword(keyword), args, block)
+		}
 		if err != nil {
 			return fmt.Errorf("%s line %d: %w", path, line, err)
 		}
-		switch keyword = canonicalKeyword(keyword); keyword {
-		case "":
-		case keywordMatch:
-			always := slices.ContainsFunc(args, func(arg string) bool { return strings.EqualFold(arg, matchAll) })
-			switch {
-			case len(args) == 0:
-				return fmt.Errorf("%s line %d: Match names no criteria", path, line)
-			case always && len(args) > 1:
-				return fmt.Errorf("%s line %d: Match all takes no other criterion", path, line)
-			}
-			p.config.blocks = append(p.config.blocks, sshMatchBlock{
-				criteria: strings.Join(args, " "), always: always, settings: map[string]sshSetting{},
-			})
-			block = len(p.config.blocks) - 1
-		case keywordInclude:
-			if err := p.include(ctx, args, block); err != nil {
-				return fmt.Errorf("%s line %d: %w", path, line, err)
-			}
-		case keywordPort, keywordListenAddress:
-			if block >= 0 && !p.config.blocks[block].always {
-				return fmt.Errorf("%s line %d: %s is not allowed within a Match block", path, line, keyword)
-			}
-			if err := p.listen(ctx, keyword, args); err != nil {
-				return fmt.Errorf("%s line %d: %w", path, line, err)
-			}
-		default:
-			if _, judged := sshdValues[keyword]; judged {
-				p.set(block, keyword, directiveSetting(keyword, args))
-			}
-		}
 	}
 	return scanner.Err()
+}
+
+// apply acts on one line read in block and returns the block the next line
+// is in, which a Match line changes.
+func (p *sshdParser) apply(ctx context.Context, keyword string, args []string, block int) (int, error) {
+	switch keyword {
+	case "":
+	case keywordMatch:
+		return p.match(args)
+	case keywordInclude:
+		return block, p.include(ctx, args, block)
+	case keywordPort, keywordListenAddress:
+		if block >= 0 && !p.config.blocks[block].always {
+			return block, fmt.Errorf("%s is not allowed within a Match block", keyword)
+		}
+		return block, p.listen(ctx, keyword, args)
+	default:
+		if _, judged := sshdValues[keyword]; judged {
+			p.set(block, keyword, directiveSetting(keyword, args))
+		}
+	}
+	return block, nil
+}
+
+// match begins the block a Match line's criteria name and returns its index.
+func (p *sshdParser) match(args []string) (int, error) {
+	always := slices.ContainsFunc(args, func(arg string) bool { return strings.EqualFold(arg, matchAll) })
+	switch {
+	case len(args) == 0:
+		return 0, errors.New("a Match line names no criteria")
+	case always && len(args) > 1:
+		return 0, errors.New("a Match line names all beside another criterion")
+	}
+	p.config.blocks = append(p.config.blocks, sshMatchBlock{
+		criteria: strings.Join(args, " "), always: always, settings: map[string]sshSetting{},
+	})
+	return len(p.config.blocks) - 1, nil
 }
 
 // canonicalKeyword returns the keyword a deprecated alias stands for, and
