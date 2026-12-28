@@ -48,9 +48,11 @@ type (
 	}
 
 	// sshMatchBlock is one Match block: its criteria as written and the first
-	// value of each keyword set inside it.
+	// value of each keyword set inside it. always is set for Match all, which
+	// every connection matches.
 	sshMatchBlock struct {
 		criteria string
+		always   bool
 		settings map[string]sshSetting
 	}
 
@@ -126,6 +128,10 @@ const (
 	ruleSSHPasswordUnset  registry.FindingKey = "ssh.password_auth_not_set"
 	ruleSSHEmptyPasswords registry.FindingKey = "ssh.empty_passwords_permitted" // #nosec G101 -- a rule key, not a credential
 )
+
+// matchAll is the Match criterion every connection meets. sshd reads it
+// without regard to case and refuses it beside any other criterion.
+const matchAll = "all"
 
 // The keywords the parser acts on, in the lower case it compares them in.
 // keywordChallengeResponse is the deprecated alias of keywordKeyboard and is
@@ -222,9 +228,9 @@ func (p sshdPlatform) directives() []registry.FindingKey {
 // of a keyword is the one used, an included file is read in place with a glob
 // expanded in lexical order, an Include that matches nothing is ignored, and a
 // Match block, including one begun inside an included file, ends at the next
-// Match line or at the end of the file it began in. On a read error what was
-// read is returned with it: a value already found is the one sshd uses whatever
-// follows, and one not yet found is unknown.
+// Match line or at the end of the file it began in. Port and ListenAddress are
+// refused in a Match block other than Match all, where sshd -T on OpenSSH 8.0
+// and 9.2 took them. On a read error what was read is returned with it.
 func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string) (sshConfig, error) {
 	p := &sshdParser{
 		dir:     dir,
@@ -247,17 +253,23 @@ func (p *sshdParser) read(ctx context.Context, file io.Reader, path string, bloc
 		switch keyword = canonicalKeyword(keyword); keyword {
 		case "":
 		case keywordMatch:
-			if len(args) == 0 {
+			always := slices.ContainsFunc(args, func(arg string) bool { return strings.EqualFold(arg, matchAll) })
+			switch {
+			case len(args) == 0:
 				return fmt.Errorf("%s line %d: Match names no criteria", path, line)
+			case always && len(args) > 1:
+				return fmt.Errorf("%s line %d: Match all takes no other criterion", path, line)
 			}
-			p.config.blocks = append(p.config.blocks, sshMatchBlock{criteria: strings.Join(args, " "), settings: map[string]sshSetting{}})
+			p.config.blocks = append(p.config.blocks, sshMatchBlock{
+				criteria: strings.Join(args, " "), always: always, settings: map[string]sshSetting{},
+			})
 			block = len(p.config.blocks) - 1
 		case keywordInclude:
 			if err := p.include(ctx, args, block); err != nil {
 				return fmt.Errorf("%s line %d: %w", path, line, err)
 			}
 		case keywordPort, keywordListenAddress:
-			if block >= 0 {
+			if block >= 0 && !p.config.blocks[block].always {
 				return fmt.Errorf("%s line %d: %s is not allowed within a Match block", path, line, keyword)
 			}
 			if err := p.listen(ctx, keyword, args); err != nil {
@@ -329,6 +341,21 @@ func addressPort(address string) string {
 		return ""
 	}
 	return port
+}
+
+// inEffect returns keyword's setting for a connection no conditional Match
+// block sets it for, the criteria of the block it is from, empty for one
+// outside any, and the blocks that can set it for the connections they match.
+// sshd takes a keyword from the first matching block that sets it and from
+// outside the blocks only when none does, so the first Match all that sets it
+// replaces the global value and shadows every block below it.
+func (c sshConfig) inEffect(keyword string) (setting sshSetting, criteria string, conditional []sshMatchBlock) {
+	for i, block := range c.blocks {
+		if set, ok := block.settings[keyword]; ok && block.always {
+			return set, block.criteria, c.blocks[:i]
+		}
+	}
+	return c.global[keyword], "", c.blocks
 }
 
 // listeningPorts returns the ports sshd listens on: those its ListenAddress
@@ -560,8 +587,9 @@ func (j *sshJudge) observe(key registry.FindingKey, subjects ...finding.Evidence
 	j.r.observed(key, subjects...)
 }
 
-// directive concludes the rules one directive decides, from its global
-// setting and from each Match block that sets it. An absent directive is a
+// directive concludes the rules one directive decides, from its setting in
+// effect and from each Match block that sets it for the connections it
+// matches. An absent directive is a
 // third condition rather than a variant of either value where the platform
 // states no default for it, because sshd applies its own default to what the
 // configuration does not say, and that default is then not visible in the
@@ -574,7 +602,7 @@ func (j *sshJudge) observe(key registry.FindingKey, subjects ...finding.Evidence
 // for the connections it matches, whatever the global setting, and its
 // criteria are recorded with the value.
 func (j *sshJudge) directive(keyword string, rule sshRule) {
-	global := j.config.global[keyword]
+	global, criteria, blocks := j.config.inEffect(keyword)
 	byDefault, stated := j.platform.defaults[keyword]
 	switch {
 	case !global.found && j.readErr != nil:
@@ -593,23 +621,32 @@ func (j *sshJudge) directive(keyword string, rule sshRule) {
 		j.r.inconclusive(finding.ResultUnknown, rejectedReason(rule.name, global), rule.unsafeKey)
 		j.r.pass(rule.absentKey)
 	case rule.unsafe(global.value):
-		j.observe(rule.unsafeKey, evidence(finding.KindDirective, rule.name, fact(finding.FactValue, global.value)))
+		j.observe(rule.unsafeKey, directiveEvidence(rule.name, global.value, criteria))
 		j.r.pass(rule.absentKey)
 	default:
 		j.r.pass(rule.unsafeKey, rule.absentKey)
 	}
 
-	for _, block := range j.config.blocks {
+	for _, block := range blocks {
 		setting, ok := block.settings[keyword]
 		switch {
 		case !ok:
 		case setting.rejected != "":
 			j.r.inconclusive(finding.ResultUnknown, rejectedReason(rule.name, setting)+" (Match "+block.criteria+")", rule.unsafeKey)
 		case rule.unsafe(setting.value):
-			j.observe(rule.unsafeKey, evidence(finding.KindDirective, rule.name,
-				fact(finding.FactValue, setting.value), fact(finding.FactMatch, block.criteria)))
+			j.observe(rule.unsafeKey, directiveEvidence(rule.name, setting.value, block.criteria))
 		}
 	}
+}
+
+// directiveEvidence is the evidence of a directive the configuration sets,
+// with the criteria of the Match block that sets it, empty outside one.
+func directiveEvidence(name, value, criteria string) finding.Evidence {
+	facts := []finding.Fact{fact(finding.FactValue, value)}
+	if criteria != "" {
+		facts = append(facts, fact(finding.FactMatch, criteria))
+	}
+	return evidence(finding.KindDirective, name, facts...)
 }
 
 // defaultEvidence is the evidence of a directive the configuration does not
@@ -618,19 +655,18 @@ func defaultEvidence(name, byDefault string) finding.Evidence {
 	return evidence(finding.KindDirective, name, fact(finding.FactValue, byDefault), fact(finding.FactState, sshdDefaultState))
 }
 
-// inForce returns the value of a directive outside any Match block: the one
-// the configuration sets, or the platform's stated default, with its
-// evidence. When there is none to judge, unjudged is the result that says so
+// inForce returns the value of a directive in effect: the one the
+// configuration sets, or the platform's stated default, with its evidence. When there is none to judge, unjudged is the result that says so
 // and reason why: sshd refuses the value, the configuration was not read to
 // the end, or nothing states the default.
 func (j *sshJudge) inForce(keyword, name string) (value string, subject finding.Evidence, unjudged finding.Result, reason string) {
-	global := j.config.global[keyword]
+	global, criteria, _ := j.config.inEffect(keyword)
 	byDefault, stated := j.platform.defaults[keyword]
 	switch {
 	case global.found && global.rejected != "":
 		return "", subject, finding.ResultUnknown, rejectedReason(name, global)
 	case global.found:
-		return global.value, evidence(finding.KindDirective, name, fact(finding.FactValue, global.value)), "", ""
+		return global.value, directiveEvidence(name, global.value, criteria), "", ""
 	case j.readErr != nil:
 		return "", subject, finding.ResultError, j.unread()
 	case stated:
@@ -648,7 +684,8 @@ func (j *sshJudge) inForce(keyword, name string) (value string, subject finding.
 // PasswordAuthentication or KbdInteractiveAuthentication." With UsePAM no,
 // sshd was seen to offer the method and refuse the password, so nothing is
 // judged then. A Match block that turns the method on for the connections it
-// matches fails the rule with its criteria; UsePAM is not set in one. The
+// matches fails the rule with its criteria; UsePAM is set in none but Match
+// all. The
 // rule's pass is left to the directive that judges PasswordAuthentication,
 // so this only ever adds a way in or says why it could not tell.
 func (j *sshJudge) keyboardPasswords() {
@@ -674,15 +711,15 @@ func (j *sshJudge) keyboardPasswords() {
 		pamShown = true
 	}
 
-	for _, block := range j.config.blocks {
+	_, _, blocks := j.config.inEffect(keywordKeyboard)
+	for _, block := range blocks {
 		setting, ok := block.settings[keywordKeyboard]
 		switch {
 		case !ok:
 		case setting.rejected != "":
 			j.r.inconclusive(finding.ResultUnknown, rejectedReason(directiveKeyboard, setting)+" (Match "+block.criteria+")", ruleSSHPassword)
 		case enabled(setting.value):
-			subjects := []finding.Evidence{evidence(finding.KindDirective, directiveKeyboard,
-				fact(finding.FactValue, setting.value), fact(finding.FactMatch, block.criteria))}
+			subjects := []finding.Evidence{directiveEvidence(directiveKeyboard, setting.value, block.criteria)}
 			if !pamShown {
 				subjects, pamShown = append(subjects, pamSubject), true
 			}

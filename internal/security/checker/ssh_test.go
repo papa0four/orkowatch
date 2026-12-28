@@ -273,6 +273,79 @@ func TestCheckSSHDConfigStatesAnUnfinishedRead(t *testing.T) {
 	}
 }
 
+// Match all is met by every connection, so the first one that sets a keyword
+// replaces the value outside the blocks and shadows every block below it,
+// while a block above it still decides for the connections it matches. Each
+// expectation is what sshd -T printed on OpenSSH 8.0 and 9.2, with -C naming
+// the user where a block names one.
+func TestMatchAllDecidesForEveryConnection(t *testing.T) {
+	const safe = "PasswordAuthentication no\n"
+	cases := map[string]struct {
+		config string
+		want   map[registry.FindingKey]finding.Result
+		match  string
+	}{
+		"set only under Match all": {safe + "Match all\nPermitRootLogin yes\n", map[registry.FindingKey]finding.Result{
+			ruleSSHRootLogin: finding.ResultFail, ruleSSHRootLoginUnset: finding.ResultPass,
+		}, "all"},
+		"Match all replaces an unsafe value outside the blocks": {safe + "PermitRootLogin yes\nMatch ALL\nPermitRootLogin no\n", map[registry.FindingKey]finding.Result{
+			ruleSSHRootLogin: finding.ResultPass, ruleSSHRootLoginUnset: finding.ResultPass,
+		}, ""},
+		"Match all replaces a safe value outside the blocks": {safe + "PermitRootLogin no\nMatch all\nPermitRootLogin yes\n", map[registry.FindingKey]finding.Result{
+			ruleSSHRootLogin: finding.ResultFail,
+		}, "all"},
+		"the first Match all wins": {safe + "Match all\nPermitRootLogin no\nMatch all\nPermitRootLogin yes\n", map[registry.FindingKey]finding.Result{
+			ruleSSHRootLogin: finding.ResultPass,
+		}, ""},
+		"a block below Match all is shadowed": {"PermitRootLogin no\nMatch all\nPasswordAuthentication no\nMatch User alice\nPasswordAuthentication yes\n", map[registry.FindingKey]finding.Result{
+			ruleSSHPassword: finding.ResultPass, ruleSSHPasswordUnset: finding.ResultPass,
+		}, ""},
+		"a block above Match all decides for its connections": {"PermitRootLogin no\nMatch User alice\nPasswordAuthentication yes\nMatch all\nPasswordAuthentication no\n", map[registry.FindingKey]finding.Result{
+			ruleSSHPassword: finding.ResultFail,
+		}, "User alice"},
+	}
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	for name, c := range cases {
+		dir := writeConfig(t, map[string]string{"sshd_config": c.config})
+		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), Listeners{View: loopbackSSHD()})
+		for key, want := range c.want {
+			condition := r.result.Conditions[r.index[key]]
+			if condition.Result != want {
+				t.Errorf("%s: %s is %s (%s), want %s", name, key, condition.Result, condition.Reason, want)
+				continue
+			}
+			var match []string
+			for _, e := range evidenceOfKind(condition, finding.KindDirective) {
+				match = append(match, factValue(e, finding.FactMatch))
+			}
+			if want == finding.ResultFail && !slices.Equal(match, []string{c.match}) {
+				t.Errorf("%s: %s names the criteria %q, want %q alone", name, key, match, c.match)
+			}
+		}
+	}
+}
+
+// sshd takes Port and ListenAddress under Match all and refuses them under
+// any other Match, and refuses all beside another criterion, as sshd -T
+// printed on OpenSSH 8.0 and 9.2.
+func TestMatchAllTakesGlobalDirectives(t *testing.T) {
+	dir := writeConfig(t, map[string]string{"sshd_config": "Match all\nPort 2222\nListenAddress 192.0.2.5\n"})
+	config, err := parseIn(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.listeningPorts(); !slices.Equal(got, []string{"2222"}) {
+		t.Errorf("ports = %q, want 2222", got)
+	}
+	for _, refused := range []string{"Match User alice\nPort 2222\n", "Match all User alice\nPermitRootLogin yes\n", "Match User alice all\nPermitRootLogin yes\n"} {
+		dir := writeConfig(t, map[string]string{"sshd_config": refused})
+		if _, err := parseIn(t, dir); err == nil {
+			t.Errorf("%q: sshd refuses this file and the parser accepted it", refused)
+		}
+	}
+}
+
 // loopbackSSHD is a host whose port 22 is held on loopback only, by systemd
 // rather than sshd, as a socket-activated sshd is, with sockets on port 22
 // that are not listening and a UDP socket on 22 that sshd does not use.
