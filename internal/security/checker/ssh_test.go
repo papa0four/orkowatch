@@ -41,7 +41,13 @@ func parseIn(t *testing.T, dir string) (sshConfig, error) {
 		t.Fatal(err)
 	}
 	defer file.Close() //nolint:errcheck // read-only test file
-	return parseSSHDConfig(context.Background(), file, path, dir)
+	return parseSSHDConfig(context.Background(), file, path, dir, quotingUnknown)
+}
+
+// unreadRelease is a host whose sshd release could not be read, under which a
+// line is read only where every release splits it alike.
+func unreadRelease(context.Context) (programRelease, error) {
+	return programRelease{}, errors.New("no sshd is installed")
 }
 
 // The global value the parser takes is the one sshd uses. Each expectation is
@@ -62,6 +68,7 @@ func TestParseMatchesSSHD(t *testing.T) {
 		"leading white space":            {"   PermitRootLogin yes\n", keywordRootLogin, "yes"},
 		"an indented comment":            {"  # PermitRootLogin yes\nPermitRootLogin no\n", keywordRootLogin, "no"},
 		"CRLF line endings":              {"PasswordAuthentication no\r\n", keywordPasswordAuth, "no"},
+		"a carriage return in the line":  {"PermitRootLogin\rno\n", keywordRootLogin, "no"},
 		"a value in another case":        {"PasswordAuthentication No\n", keywordPasswordAuth, "No"},
 		"a Match value is not global":    {"PermitRootLogin no\nMatch User alice\n  PermitRootLogin yes\n", keywordRootLogin, "no"},
 		"global lines before Match only": {"Match User alice\nPermitRootLogin yes\n", keywordRootLogin, ""},
@@ -73,9 +80,105 @@ func TestParseMatchesSSHD(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		if got := strings.TrimSuffix(config.global[c.keyword].value, "\r"); got != c.want {
-			t.Errorf("%s: %s = %q, want %q", name, c.keyword, got, c.want)
+		if got := config.global[c.keyword]; got.value != c.want || got.rejected != "" {
+			t.Errorf("%s: %s = %+v, want %q", name, c.keyword, got, c.want)
 		}
+	}
+}
+
+// A line is split as the host's release of sshd splits it. Each expectation
+// is what sshd -T did with the line: before 8.7 on OpenSSH 8.0 and 8.2, and
+// from it on 8.9, 9.2, 9.6, and 9.9. The empty value is a line sshd refused.
+// With the release not known, a line the two read alike is read and any
+// other is not.
+func TestLineIsSplitAsTheReleaseSplitsIt(t *testing.T) {
+	const refused = ""
+	cases := map[string]struct{ before, from string }{
+		`no`:          {"no", "no"},
+		`"no"`:        {"no", "no"},
+		`n"o"`:        {"no", "no"},
+		`"no" # c`:    {"no", "no"},
+		"no\r":        {"no", "no"},
+		"no\f":        {"no", "no"},
+		`= no`:        {"no", "no"},
+		`yes extra`:   {refused, refused},
+		`""`:          {refused, refused},
+		`"" no`:       {refused, refused},
+		`no=x`:        {refused, refused},
+		`'no'`:        {refused, "no"},
+		`n'o'`:        {refused, "no"},
+		`''`:          {refused, refused},
+		`'no`:         {refused, refused},
+		`"no`:         {refused, refused},
+		`no#x`:        {"no", refused},
+		`yes#no`:      {"yes", refused},
+		`"no" "#x"`:   {"no", refused},
+		`no ""`:       {"no", refused},
+		`no "" extra`: {"no", refused},
+		`"n"o`:        {refused, "no"},
+		`"no"x`:       {refused, refused},
+		`n\o`:         {refused, refused},
+		`no\ x`:       {refused, refused},
+		`= = no`:      {refused, refused},
+		`==no`:        {refused, refused},
+		`'n o'`:       {refused, refused},
+		`"n o"`:       {refused, refused},
+	}
+	read := func(args string, quoting sshdQuoting) string {
+		dir := writeConfig(t, map[string]string{"sshd_config": "PermitRootLogin " + args + "\n"})
+		path := filepath.Join(dir, "sshd_config")
+		file, err := os.Open(path) // #nosec G304 -- a file the test wrote
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close() //nolint:errcheck // read-only test file
+		config, err := parseSSHDConfig(context.Background(), file, path, dir, quoting)
+		if set := config.global[keywordRootLogin]; err == nil && set.found && set.rejected == "" {
+			return set.value
+		}
+		return refused
+	}
+	for args, want := range cases {
+		before, from := read(args, quotingDouble), read(args, quotingShell)
+		if before != want.before || from != want.from {
+			t.Errorf("PermitRootLogin %s: %q before 8.7 and %q from it, want %q and %q", args, before, from, want.before, want.from)
+		}
+		unknown := refused
+		if want.before == want.from {
+			unknown = want.before
+		}
+		if got := read(args, quotingUnknown); got != unknown {
+			t.Errorf("PermitRootLogin %s: %q with the release not known, want %q", args, got, unknown)
+		}
+	}
+}
+
+// The release is read from what sshd -V printed on each host, and decides
+// how a line is split from 8.7.
+func TestSSHDReleaseDecidesTheSplitting(t *testing.T) {
+	for output, want := range map[string]sshdQuoting{
+		"unknown option -- V\nOpenSSH_8.0p1, OpenSSL 1.1.1k  FIPS 25 Mar 2021\nusage: sshd [-46DdeiqTt]": quotingDouble,
+		"unknown option -- V\nOpenSSH_8.2p1 Ubuntu-4ubuntu0.13, OpenSSL 1.1.1f  31 Mar 2020\n":           quotingDouble,
+		"unknown option -- V\nOpenSSH_8.9p1 Ubuntu-3ubuntu0.18, OpenSSL 3.0.2 15 Mar 2022\n":             quotingShell,
+		"OpenSSH_9.2, OpenSSL 3.0.22 25 Aug 2026\n":                                                      quotingShell,
+		"OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2\n":                                                    quotingShell,
+		"OpenSSH_8.7p1, OpenSSL 3.0.1\n":                                                                 quotingShell,
+		"OpenSSH_8.6p1, OpenSSL 1.1.1k\n":                                                                quotingDouble,
+	} {
+		release, ok := parseSSHDRelease(output)
+		if !ok {
+			t.Errorf("%q: no release read", output)
+			continue
+		}
+		if got := quotingOf(release, nil); got != want {
+			t.Errorf("%q: release %+v splits as %d, want %d", output, release, got, want)
+		}
+	}
+	if _, ok := parseSSHDRelease("usage: sshd [-46DdeiqTt]\n"); ok {
+		t.Error("a release was read from output that names none")
+	}
+	if got := quotingOf(programRelease{}, errors.New("not installed")); got != quotingUnknown {
+		t.Errorf("an unread release splits as %d, want not known", got)
 	}
 }
 
@@ -85,6 +188,7 @@ func TestParseRecordsWhatSSHDRefuses(t *testing.T) {
 	for config, want := range map[string]string{
 		"PermitRootLogin maybe\n":                          "not one sshd accepts",
 		"PasswordAuthentication\n":                         "no value",
+		"PermitRootLogin \"\"\n":                           "no value",
 		"PermitRootLogin \"forced-commands-only\" extra\n": "more than one value",
 	} {
 		dir := writeConfig(t, map[string]string{"sshd_config": config})
@@ -101,7 +205,7 @@ func TestParseRecordsWhatSSHDRefuses(t *testing.T) {
 			t.Errorf("%q: setting %+v, want one refused for %q", config, setting, want)
 		}
 	}
-	for _, config := range []string{"PermitRootLogin \"\"\n", "PermitRootLogin \"no\n", "Match\n"} {
+	for _, config := range []string{"PermitRootLogin \"no\n", "Match\n"} {
 		dir := writeConfig(t, map[string]string{"sshd_config": config})
 		if _, err := parseIn(t, dir); err == nil {
 			t.Errorf("%q: sshd refuses this line and the parser accepted it", config)
@@ -210,7 +314,7 @@ func TestCheckSSHDConfigJudgesTheAssembledConfiguration(t *testing.T) {
 		dir := writeConfig(t, map[string]string{"sshd_config": c.config, "d/50-cloud.conf": "PasswordAuthentication yes\n"})
 		linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), Listeners{View: loopbackSSHD()})
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), unreadRelease, Listeners{View: loopbackSSHD()})
 		condition := r.result.Conditions[r.index[registry.FindingKey(c.key)]]
 		if condition.Result != c.result {
 			t.Errorf("%s: %s is %s (%s), want %s", name, c.key, condition.Result, condition.Reason, c.result)
@@ -261,7 +365,7 @@ func TestCheckSSHDConfigStatesAnUnfinishedRead(t *testing.T) {
 	for name, c := range cases {
 		dir := writeConfig(t, map[string]string{"sshd_config": c.config})
 		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), Listeners{View: loopbackSSHD()})
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), unreadRelease, Listeners{View: loopbackSSHD()})
 		for key, want := range c.want {
 			if condition := r.result.Conditions[r.index[key]]; condition.Result != want {
 				t.Errorf("%s: %s is %s (%s), want %s", name, key, condition.Result, condition.Reason, want)
@@ -308,7 +412,7 @@ func TestMatchAllDecidesForEveryConnection(t *testing.T) {
 	for name, c := range cases {
 		dir := writeConfig(t, map[string]string{"sshd_config": c.config})
 		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), Listeners{View: loopbackSSHD()})
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), unreadRelease, Listeners{View: loopbackSSHD()})
 		for key, want := range c.want {
 			condition := r.result.Conditions[r.index[key]]
 			if condition.Result != want {
@@ -508,7 +612,7 @@ func TestFreeBSDJudgesDefaultsAndKeyboardInteractive(t *testing.T) {
 	for _, c := range cases {
 		dir := writeConfig(t, map[string]string{"sshd_config": c.config})
 		r := &report{osCtx: freebsd, index: make(map[registry.FindingKey]int)}
-		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(freebsd), unread)
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(freebsd), unreadRelease, unread)
 
 		for key, want := range map[registry.FindingKey]finding.Result{
 			ruleSSHRootLogin: c.root, ruleSSHPassword: c.password, ruleSSHEmptyPasswords: c.empty,
@@ -529,7 +633,7 @@ func TestFreeBSDJudgesDefaultsAndKeyboardInteractive(t *testing.T) {
 	// directives let a password in and that neither is set.
 	dir := writeConfig(t, map[string]string{"sshd_config": "Subsystem sftp /usr/libexec/sftp-server\n"})
 	r := &report{osCtx: freebsd, index: make(map[registry.FindingKey]int)}
-	checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(freebsd), unread)
+	checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(freebsd), unreadRelease, unread)
 	way := evidenceOfKind(r.result.Conditions[r.index[ruleSSHPassword]], finding.KindDirective)
 	if len(way) != 2 || way[0].Subject != directiveKeyboard || way[1].Subject != directiveUsePAM {
 		t.Fatalf("the way a password gets in is recorded as %+v", way)
@@ -548,7 +652,7 @@ func TestUnsetDirectiveWithoutAStatedDefault(t *testing.T) {
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 	dir := writeConfig(t, map[string]string{"sshd_config": "KbdInteractiveAuthentication yes\nUsePAM yes\nPermitEmptyPasswords yes\n"})
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-	checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), Listeners{View: loopbackSSHD()})
+	checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), unreadRelease, Listeners{View: loopbackSSHD()})
 
 	for key, want := range map[registry.FindingKey]finding.Result{
 		ruleSSHRootLogin: finding.ResultNotChecked, ruleSSHPassword: finding.ResultNotChecked,

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/sockets"
@@ -67,12 +68,19 @@ type (
 		rejected string
 	}
 
+	// sshdQuoting is how a release of sshd splits a line into words. The zero
+	// value is a release that is not known, under which a line both readings
+	// split alike is read and any other is refused.
+	sshdQuoting int
+
 	// sshdParser reads a configuration the way sshd does. dir is where a
-	// relative Include is resolved, and reading is the chain of files being
-	// read, which is how an Include that leads back to a file already being
-	// read is refused rather than followed forever.
+	// relative Include is resolved, quoting how its release splits a line, and
+	// reading is the chain of files being read, which is how an Include that
+	// leads back to a file already being read is refused rather than followed
+	// forever.
 	sshdParser struct {
 		dir     string
+		quoting sshdQuoting
 		config  sshConfig
 		reading includeChain
 	}
@@ -127,6 +135,33 @@ const (
 	ruleSSHRootLoginUnset registry.FindingKey = "ssh.permit_root_login_not_set"
 	ruleSSHPasswordUnset  registry.FindingKey = "ssh.password_auth_not_set"
 	ruleSSHEmptyPasswords registry.FindingKey = "ssh.empty_passwords_permitted" // #nosec G101 -- a rule key, not a credential
+)
+
+// The two ways sshd splits a line. OpenSSH 8.7 changed it: "both the client
+// and server are now using a stricter configuration file parser. The new
+// parser uses more shell-like rules for quotes, space and escape characters"
+// (OpenSSH 8.7 release notes). quotingDouble is the reading before it, as
+// sshd -T on 8.0 and 8.2 read each line, and quotingShell the one from it, as
+// 8.9, 9.2, 9.6, and 9.9 did.
+const (
+	quotingUnknown sshdQuoting = iota
+	quotingDouble
+	quotingShell
+)
+
+// sshdSpace is what sshd takes as white space around a keyword and at the
+// ends of a line, and sshdLineEnd what it drops from the end besides.
+const (
+	sshdSpace   = " \t\r\n"
+	sshdLineEnd = sshdSpace + "\f"
+)
+
+// sshdReleasePrefix begins the release in what sshd -V prints, as in
+// OpenSSH_9.2p1, and sshdWindowsBuild follows it in Microsoft's build, as in
+// OpenSSH_for_Windows_9.5p2.
+const (
+	sshdReleasePrefix = "OpenSSH_"
+	sshdWindowsBuild  = "for_Windows_"
 )
 
 // matchAll is the Match criterion every connection meets. sshd reads it
@@ -222,18 +257,20 @@ func (p sshdPlatform) directives() []registry.FindingKey {
 }
 
 // parseSSHDConfig reads the configuration in main, read from path, and every
-// file it includes, resolving a relative Include against dir as sshd does. It
-// follows sshd's rules: a keyword is matched without regard to case and may be
-// joined to its value by an equals sign, a value may be quoted, the first value
+// file it includes, resolving a relative Include against dir as sshd does and
+// splitting each line as quoting says its release does. It follows sshd's
+// rules: a keyword is matched without regard to case and may be joined to its
+// value by an equals sign, a value may be quoted, the first value
 // of a keyword is the one used, an included file is read in place with a glob
 // expanded in lexical order, an Include that matches nothing is ignored, and a
 // Match block, including one begun inside an included file, ends at the next
 // Match line or at the end of the file it began in. Port and ListenAddress are
 // refused in a Match block other than Match all, where sshd -T on OpenSSH 8.0
 // and 9.2 took them. On a read error what was read is returned with it.
-func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string) (sshConfig, error) {
+func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string, quoting sshdQuoting) (sshConfig, error) {
 	p := &sshdParser{
 		dir:     dir,
+		quoting: quoting,
 		config:  sshConfig{global: map[string]sshSetting{}},
 		reading: includeChain{filepath.Clean(path)},
 	}
@@ -246,7 +283,7 @@ func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string) (ssh
 func (p *sshdParser) read(ctx context.Context, file io.Reader, path string, block int) error {
 	scanner := bufio.NewScanner(file)
 	for line := 1; scanner.Scan(); line++ {
-		keyword, args, err := splitSSHDLine(scanner.Text())
+		keyword, args, err := splitSSHDLine(scanner.Text(), p.quoting)
 		if err == nil {
 			block, err = p.apply(ctx, canonicalKeyword(keyword), args, block)
 		}
@@ -447,7 +484,7 @@ func includePath(dir, pattern string) string {
 // reason sshd refuses them.
 func directiveSetting(keyword string, args []string) sshSetting {
 	switch {
-	case len(args) == 0:
+	case len(args) == 0 || args[0] == "":
 		return sshSetting{found: true, rejected: "no value is given"}
 	case len(args) > 1:
 		return sshSetting{value: strings.Join(args, " "), found: true, rejected: "more than one value is given"}
@@ -458,45 +495,120 @@ func directiveSetting(keyword string, args []string) sshSetting {
 	}
 }
 
-// splitSSHDLine splits one configuration line as sshd does: the keyword, in
-// lower case, ends at white space or an equals sign, one equals sign may sit
-// between it and the arguments, an argument may be double-quoted, and a word
-// beginning with # ends the line. A blank line or comment has no keyword.
-func splitSSHDLine(line string) (keyword string, args []string, err error) {
-	line = strings.TrimLeft(line, " \t")
+// splitSSHDLine splits one configuration line as a release of sshd does. The
+// keyword, in lower case, ends at white space, an equals sign, or a double
+// quote, and one equals sign may sit between it and the arguments; a blank
+// line or comment has no keyword. How the arguments are split is the
+// release's. With the release not known, a line both readings split alike is
+// read, and one they split differently is an error.
+func splitSSHDLine(line string, quoting sshdQuoting) (keyword string, args []string, err error) {
+	if quoting == quotingUnknown {
+		keyword, args, err = splitSSHDLine(line, quotingDouble)
+		shellKeyword, shellArgs, shellErr := splitSSHDLine(line, quotingShell)
+		if keyword != shellKeyword || !slices.Equal(args, shellArgs) || (err == nil) != (shellErr == nil) {
+			return "", nil, errors.New("OpenSSH before 8.7 and from it read this line differently, and the release of sshd is not known")
+		}
+		return keyword, args, err
+	}
+
+	line = strings.TrimRight(strings.TrimLeft(line, sshdSpace), sshdLineEnd)
 	if line == "" || line[0] == '#' {
 		return "", nil, nil
 	}
-	end := strings.IndexAny(line, " \t=")
-	if end < 0 {
-		return strings.ToLower(line), nil, nil
+	if quoting == quotingDouble {
+		line, _, _ = strings.Cut(line, "#")
 	}
-	keyword = strings.ToLower(line[:end])
-	rest := strings.TrimLeft(line[end:], " \t")
-	rest = strings.TrimLeft(strings.TrimPrefix(rest, "="), " \t")
+	keyword, rest, closed := sshdWord(line)
+	keyword = strings.ToLower(keyword)
+	switch {
+	case !closed:
+		return "", nil, errors.New("a quoted keyword is not closed")
+	case quoting == quotingDouble:
+		return keyword, doubleQuotedArgs(rest), nil
+	case strings.HasPrefix(rest, "="):
+		return keyword, nil, errors.New("more than one equals sign follows the keyword")
+	}
+	args, err = shellArgs(rest)
+	return keyword, args, err
+}
 
-	for rest != "" && rest[0] != '#' {
-		var arg string
-		if rest[0] == '"' {
-			closing := strings.IndexByte(rest[1:], '"')
-			if closing < 0 {
-				return keyword, nil, errors.New("a quoted value is not closed")
-			}
-			arg, rest = rest[1:closing+1], rest[closing+2:]
-			if arg == "" {
-				return keyword, nil, errors.New("a quoted value is empty")
-			}
-		} else {
-			stop := strings.IndexAny(rest, " \t")
-			if stop < 0 {
-				stop = len(rest)
-			}
-			arg, rest = rest[:stop], rest[stop:]
-		}
-		args = append(args, arg)
-		rest = strings.TrimLeft(rest, " \t")
+// sshdWord takes the first word of s as sshd takes a keyword on every
+// release, and every argument before 8.7: it ends at white space or an equals
+// sign, and a double quote in it is dropped and ends it at the next. One
+// equals sign after the white space that ends it is skipped. closed is false
+// for a quote with none to end it.
+func sshdWord(s string) (word, rest string, closed bool) {
+	end := strings.IndexAny(s, sshdSpace+"\"=")
+	switch {
+	case end < 0:
+		return s, "", true
+	case s[end] == '"':
+		quoted, after, ok := strings.Cut(s[end+1:], "\"")
+		return s[:end] + quoted, strings.TrimLeft(after, sshdSpace), ok
 	}
-	return keyword, args, nil
+	rest = strings.TrimLeft(s[end+1:], sshdSpace)
+	if s[end] != '=' {
+		rest = strings.TrimLeft(strings.TrimPrefix(rest, "="), sshdSpace)
+	}
+	return s[:end], rest, true
+}
+
+// doubleQuotedArgs splits arguments as sshd before 8.7 does: word by word,
+// to the first that is empty or whose quote is not closed, where it stops
+// reading the line. An empty first word is kept, as the value it refuses.
+func doubleQuotedArgs(rest string) []string {
+	var args []string
+	for rest != "" {
+		word, after, closed := sshdWord(rest)
+		if !closed || word == "" && len(args) > 0 {
+			break
+		}
+		args, rest = append(args, word), after
+		if word == "" {
+			break
+		}
+	}
+	return args
+}
+
+// shellArgs splits arguments as sshd from 8.7 does: at spaces and tabs
+// outside quotes, with single and double quotes dropped wherever they sit in
+// a word, a backslash taken as itself except before a quote, a backslash, or
+// a space outside quotes, and a word beginning with # ending the line. A
+// quote left open is an error.
+func shellArgs(rest string) ([]string, error) {
+	var args []string
+	for rest = strings.TrimLeft(rest, " \t"); rest != "" && rest[0] != '#'; rest = strings.TrimLeft(rest, " \t") {
+		word, after, closed := shellWord(rest)
+		if !closed {
+			return nil, errors.New("a quoted value is not closed")
+		}
+		args, rest = append(args, word), after
+	}
+	return args, nil
+}
+
+// shellWord takes the first word of s by the rules shellArgs states. closed
+// is false for a quote with none to end it.
+func shellWord(s string) (word, rest string, closed bool) {
+	var out []byte
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && i+1 < len(s) && (strings.IndexByte(`'"\`, s[i+1]) >= 0 || quote == 0 && s[i+1] == ' '):
+			i++
+			out = append(out, s[i])
+		case quote == 0 && (c == ' ' || c == '\t'):
+			return string(out), s[i:], true
+		case quote == 0 && (c == '"' || c == '\''):
+			quote = c
+		case quote != 0 && c == quote:
+			quote = 0
+		default:
+			out = append(out, c)
+		}
+	}
+	return string(out), "", quote == 0
 }
 
 // checkSSHDConfig reads the OpenSSH server configuration at path, with every
@@ -511,8 +623,9 @@ func splitSSHDLine(line string) (keyword string, args []string, err error) {
 // part that was read. Each directive finding carries where sshd listens,
 // which decides how far it can be exploited from. platform says which rules
 // the host's platform defines beyond those every platform has, and what its
-// sshd does with a directive the configuration leaves unset.
-func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, listeners Listeners) {
+// sshd does with a directive the configuration leaves unset. installed gives
+// the release of the host's sshd, which decides how a line is split.
+func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, installed func(context.Context) (programRelease, error), listeners Listeners) {
 	directives := platform.directives()
 
 	file, err := fspath.OpenTarget(path)
@@ -531,7 +644,11 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	r.pass(ruleSSHDNoConfig)
 	r.note(finding.SymbolInfo, "Configuration file: %s", path)
 
-	config, readErr := parseSSHDConfig(ctx, file, path, filepath.Dir(path))
+	release, releaseErr := installed(ctx)
+	if releaseErr != nil {
+		r.note(finding.SymbolWarning, "The sshd release could not be read: %v", releaseErr)
+	}
+	config, readErr := parseSSHDConfig(ctx, file, path, filepath.Dir(path), quotingOf(release, releaseErr))
 	j := &sshJudge{
 		r:        r,
 		config:   config,
@@ -569,6 +686,48 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 // unread states that the configuration was not read to the end, and why.
 func (j *sshJudge) unread() string {
 	return fmt.Sprintf("OpenSSH configuration could not be read in full: %v", j.readErr)
+}
+
+// quotingOf is how the sshd of release splits a line, or quotingUnknown when
+// the release could not be read.
+func quotingOf(release programRelease, err error) sshdQuoting {
+	const major, minor = 8, 7
+	switch {
+	case err != nil:
+		return quotingUnknown
+	case release.atLeast(major, minor):
+		return quotingShell
+	default:
+		return quotingDouble
+	}
+}
+
+// sshdRelease asks the sshd at path, run with the variables env states, for
+// its release. Every release prints it for -V: from 9.2 as the answer, and
+// before it, where the option is not known, above the usage it then exits on.
+func sshdRelease(ctx context.Context, env []string, path string) (programRelease, error) {
+	stdout, stderr, err := hostcmd.RunWith(ctx, env, path, "-V")
+	release, ok := parseSSHDRelease(string(stdout) + string(stderr))
+	switch {
+	case ok:
+		return release, nil
+	case err != nil:
+		return programRelease{}, fmt.Errorf("%s -V: %w", path, err)
+	default:
+		return programRelease{}, fmt.Errorf("%s -V printed no release", path)
+	}
+}
+
+// parseSSHDRelease reads the release in what sshd -V prints, such as
+// "OpenSSH_8.0p1, OpenSSL 1.1.1k" and "OpenSSH_for_Windows_9.5p2, LibreSSL
+// 3.8.2".
+func parseSSHDRelease(output string) (programRelease, bool) {
+	_, text, ok := strings.Cut(output, sshdReleasePrefix)
+	if !ok {
+		return programRelease{}, false
+	}
+	text = strings.TrimPrefix(text, sshdWindowsBuild)
+	return parseRelease(text[:len(text)-len(strings.TrimLeft(text, "0123456789."))])
 }
 
 // sshdListening records where sshd listens: the TCP sockets listening on the
