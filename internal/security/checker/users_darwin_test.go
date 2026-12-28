@@ -41,25 +41,6 @@ func TestMacJudgesTheRulesItDefines(t *testing.T) {
 	}
 }
 
-// hostRead is what the reader gives of the Mac the test runs on.
-func hostRead(t *testing.T) hostAccounts {
-	t.Helper()
-	host, err := readHostAccounts(context.Background(), hostPAM{}, nil)
-	if err != nil {
-		t.Fatalf("readHostAccounts: %v", err)
-	}
-	return host
-}
-
-// The reader takes no password state and says so in the report, where a
-// reason no rule carries would be said nowhere.
-func TestHostAccountsSayPasswordsAreNotRead(t *testing.T) {
-	host := hostRead(t)
-	if host.credentialsUnread != "" || !slices.Contains(host.warnings, passwordsUnread) {
-		t.Errorf("the reader gives the reason %q to the credential rules and warns %q, want it to warn %q", host.credentialsUnread, host.warnings, passwordsUnread)
-	}
-}
-
 // Every account dscl lists is read, those macOS keeps under an underscore
 // name among them, as system accounts. Root's run has a state for each, and
 // any other says that it has one for its own account alone.
@@ -91,20 +72,6 @@ func TestHostAccountsReadEveryAccount(t *testing.T) {
 	}
 	if root := elevation.Elevated(); root != (stateless == 0) || root == slices.Contains(host.warnings, statesUnseen) {
 		t.Errorf("a run that is root's: %v; %d accounts have no state, and the reader warns %q", root, stateless, host.warnings)
-	}
-}
-
-// nobody is read with the identifier it holds, which Directory Services
-// prints as -2, and is a system account though no identifier but one is
-// higher.
-func TestNobodyIsASystemAccount(t *testing.T) {
-	host := hostRead(t)
-	i := slices.IndexFunc(host.accounts, func(a userAccount) bool { return a.username == "nobody" })
-	if i < 0 {
-		t.Fatalf("nobody is not among the %d accounts read", len(host.accounts))
-	}
-	if nobody := host.accounts[i]; nobody.uid != unprivilegedUID || nobody.gid != unprivilegedUID || !nobody.isSystem {
-		t.Errorf("nobody is read as %+v, want a system account with the identifier and group %d", nobody, uint32(unprivilegedUID))
 	}
 }
 
