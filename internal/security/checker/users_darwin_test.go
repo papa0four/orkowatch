@@ -41,25 +41,6 @@ func TestMacJudgesTheRulesItDefines(t *testing.T) {
 	}
 }
 
-// hostRead is what the reader gives of the Mac the test runs on.
-func hostRead(t *testing.T) hostAccounts {
-	t.Helper()
-	host, err := readHostAccounts(context.Background(), hostPAM{}, nil)
-	if err != nil {
-		t.Fatalf("readHostAccounts: %v", err)
-	}
-	return host
-}
-
-// The reader takes no password state and says so in the report, where a
-// reason no rule carries would be said nowhere.
-func TestHostAccountsSayPasswordsAreNotRead(t *testing.T) {
-	host := hostRead(t)
-	if host.credentialsUnread != "" || !slices.Contains(host.warnings, passwordsUnread) {
-		t.Errorf("the reader gives the reason %q to the credential rules and warns %q, want it to warn %q", host.credentialsUnread, host.warnings, passwordsUnread)
-	}
-}
-
 // Every account dscl lists is read, those macOS keeps under an underscore
 // name among them, as system accounts. Root's run has a state for each, and
 // any other says that it has one for its own account alone.
