@@ -407,8 +407,11 @@ func (f *UnixFirewallChecker) queryTool(ctx context.Context, tool firewallTool, 
 			return notEnforcing(r, tool, "on, with rules that protect nothing of the host")
 		}
 		rules, err := listRules(ctx, tool, output)
-		if err == nil {
+		switch {
+		case err == nil:
 			return f.enforcing(ctx, tool, rules, r)
+		case tool.judge != nil:
+			return failedTool(r, tool, fmt.Sprintf("%s is enabled but its rules could not be listed: %v", tool.name, err))
 		}
 		reportEnforcing(r, tool, rules, err)
 		return toolOutcome{state: state}

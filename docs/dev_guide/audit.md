@@ -252,7 +252,7 @@ judged where the kernel does not state its own (`judge`), the rule it is judged 
 | The state command's program is not installed, or the module is not loaded | `notapplicable` |
 | The program could not be looked for, or the command failed | `error` |
 | The command exited with `stoppedStatus`, or the parser reports `firewallDisabled` | Left to `judge`, below |
-| The parser reports `firewallEnforcing` | Pass, and the rules are listed in the narration; left to `judge` where the kernel holds nothing that protects the host |
+| The parser reports `firewallEnforcing` | Pass, and the rules are listed in the narration; left to `judge` where the kernel holds nothing that protects the host; `error` when the rules are judged (`judge`) and cannot be listed, since such a manager enforces only by what they do |
 | The parser reports `firewallEnabled`, a filter that filters only by its rules | Pass with rules that can block; left to `judge` with none, or none that can; `error` when they cannot be listed |
 | The parser does not recognize the output | `unknown` |
 
