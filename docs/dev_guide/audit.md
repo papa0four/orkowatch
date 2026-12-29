@@ -986,6 +986,7 @@ and facts.
 | File | Holds |
 |---|---|
 | `undefined_test.go` | A check with no definitions is not run and its row says so; the checks the audit runs are the checks a run selects |
+| `run_test.go` | `RunAudit` with stand-in checks set on the auditor's checker fields: checks that finish last to first reported in the order of a report, a check that returns after the context ended an error named in `IncompleteChecks`, an unknown or empty set refused before any check starts, and `timeCheck` |
 | `listeners_test.go` | The sockets are supplied or read once, and a failed read gives the reason |
 | `severity_test.go` | The host's severity governs counting, filtering, and display |
 | `view_test.go` | What a condition's view carries of what it rests on, and the files inside snaps |
