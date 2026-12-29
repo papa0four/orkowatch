@@ -452,15 +452,18 @@ func (c sshConfig) listeningPorts() []string {
 }
 
 // include reads every file an Include names, in place. A pattern is expanded
-// and its matches read in lexical order, and one that matches nothing is
-// skipped, as sshd skips it. A file that is matched but cannot be read is an
-// error, because what it sets is unknown.
+// as sshd expands it, a name that begins with a period matched only by a
+// pattern that names the period, and its matches read in lexical order; one
+// that matches nothing is skipped, as sshd skips it. A file that is matched
+// but cannot be read is an error, because what it sets is unknown, and so is
+// a directory that could not be searched: sshd, as root, may find a file
+// there.
 func (p *sshdParser) include(ctx context.Context, patterns []string, block int) error {
 	if len(patterns) == 0 {
 		return errors.New("no file follows the Include keyword")
 	}
 	for _, pattern := range patterns {
-		matches, err := filepath.Glob(includePath(p.dir, pattern))
+		matches, err := fspath.GlobPath(includePath(p.dir, pattern))
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}

@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -290,7 +291,7 @@ func readEncryptMethods(fsys fs.FS) encryptMethods {
 
 	var others []string
 	for _, pattern := range loginDefsDropIns {
-		files, err := matching(fsys, pattern)
+		files, err := fspath.Matching(fsys, pattern)
 		if err != nil {
 			unreadOthers = append(unreadOthers, fmt.Sprintf("/%s could not be listed: %v", path.Dir(pattern), err))
 		}

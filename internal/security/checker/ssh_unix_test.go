@@ -6,6 +6,10 @@ package checker
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
@@ -44,5 +48,25 @@ func TestSSHRulesRestOnTheServer(t *testing.T) {
 	}
 	if err != nil {
 		t.Skipf("this host has no sshd: %v", err)
+	}
+}
+
+// An Include whose directory this account may not search leaves the
+// configuration not read to the end: sshd, as root, reads what is there.
+func TestIncludeFromADirectoryThatCannotBeSearched(t *testing.T) {
+	dir := writeConfig(t, map[string]string{
+		"sshd_config": "Include shut/*.conf\nPermitRootLogin no\n",
+		"shut/a.conf": "PermitRootLogin yes\n",
+	})
+	shut := filepath.Join(dir, "shut")
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shut, 0o700) }) //nolint:errcheck,gosec // the directory is removed with the test whether or not this succeeds
+	if _, err := os.ReadDir(shut); err == nil {
+		t.Skip("this account lists a directory with no permissions, as root does")
+	}
+	if _, err := parseIn(t, dir); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("error %v, want the directory that could not be searched", err)
 	}
 }

@@ -1,0 +1,130 @@
+// internal/fspath/glob.go
+
+package fspath
+
+import (
+	"errors"
+	"io/fs"
+	"path"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// globMeta are the characters that make a pattern's element more than a name.
+const globMeta = `*?[\`
+
+// Glob returns the paths under fsys that pattern matches, as glob(3) matches
+// them: element by element, in the order of their names, with a name that
+// begins with a period matched only by an element that begins with one. A
+// directory that is there and could not be searched is returned as an error
+// beside what was matched, where path/filepath.Glob and io/fs.Glob read it as
+// holding nothing.
+func Glob(fsys fs.FS, pattern string) ([]string, error) {
+	return expand(fsys, pattern, true)
+}
+
+// Matching is Glob for a program that lists a directory and compares each
+// name itself, to which a leading period is a character like any other.
+func Matching(fsys fs.FS, pattern string) ([]string, error) {
+	return expand(fsys, pattern, false)
+}
+
+// GlobPath is Glob for a pattern that is a path of the host. A pattern that
+// is not absolute is taken from the working directory.
+func GlobPath(pattern string) ([]string, error) {
+	pattern, err := filepath.Abs(pattern)
+	if err != nil {
+		return nil, err
+	}
+	root := filepath.VolumeName(pattern) + string(filepath.Separator)
+	within := filepath.ToSlash(strings.TrimPrefix(pattern, root))
+	if within == "" {
+		return []string{root}, nil
+	}
+	matches, err := Glob(Host(root), within)
+	for i, match := range matches {
+		matches[i] = filepath.Join(root, filepath.FromSlash(match))
+	}
+	return matches, err
+}
+
+// expand matches pattern one element at a time. hidden is set where a name
+// that begins with a period needs an element that begins with one.
+func expand(fsys fs.FS, pattern string, hidden bool) ([]string, error) {
+	var unsearched []error
+	dirs := []string{"."}
+	elements := strings.Split(pattern, "/")
+	for i, element := range elements {
+		var found []string
+		for _, dir := range dirs {
+			var names []string
+			var err error
+			switch {
+			case strings.ContainsAny(element, globMeta):
+				names, err = named(fsys, dir, element, hidden)
+			case i < len(elements)-1:
+				names = []string{element}
+			default:
+				names, err = present(fsys, dir, element)
+			}
+			if errors.Is(err, path.ErrBadPattern) {
+				return nil, err
+			}
+			if err != nil {
+				unsearched = append(unsearched, err)
+			}
+			for _, name := range names {
+				found = append(found, path.Join(dir, name))
+			}
+		}
+		dirs = found
+	}
+	return dirs, errors.Join(unsearched...)
+}
+
+// named returns the names in dir that element matches, none where dir is
+// absent or no directory.
+func named(fsys fs.FS, dir, element string, hidden bool) ([]string, error) {
+	info, err := fs.Stat(fsys, dir)
+	switch {
+	case absent(err):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case !info.IsDir():
+		return nil, nil
+	}
+	entries, err := fs.ReadDir(fsys, dir)
+	var names []string
+	for _, entry := range entries {
+		if hidden && strings.HasPrefix(entry.Name(), ".") && !strings.HasPrefix(element, ".") {
+			continue
+		}
+		switch ok, malformed := path.Match(element, entry.Name()); {
+		case malformed != nil:
+			return nil, malformed
+		case ok:
+			names = append(names, entry.Name())
+		}
+	}
+	return names, err
+}
+
+// present returns name where dir holds it.
+func present(fsys fs.FS, dir, name string) ([]string, error) {
+	_, err := fs.Stat(fsys, path.Join(dir, name))
+	switch {
+	case absent(err):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return []string{name}, nil
+}
+
+// absent reports whether err says nothing is at a path: it does not exist,
+// or what should be a directory on the way to it is none.
+func absent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}

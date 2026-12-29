@@ -280,6 +280,25 @@ func TestParseScopesMatchBlocks(t *testing.T) {
 	}
 }
 
+// An Include takes a file whose name begins with a period only where its
+// pattern names the period, as sshd -T did on OpenSSH 8.0 and 9.2.
+func TestIncludeSkipsHiddenFiles(t *testing.T) {
+	for include, want := range map[string]string{"d/*.conf": "no", "d/.*.conf": "yes"} {
+		dir := writeConfig(t, map[string]string{
+			"sshd_config":    "Include " + include + "\nPermitRootLogin no\n",
+			"d/.hidden.conf": "PermitRootLogin yes\n",
+		})
+		config, err := parseIn(t, dir)
+		if err != nil {
+			t.Errorf("Include %s: %v", include, err)
+			continue
+		}
+		if got := config.global[keywordRootLogin].value; got != want {
+			t.Errorf("Include %s: PermitRootLogin = %q, want %q", include, got, want)
+		}
+	}
+}
+
 // An Include that leads back to a file being read is refused, as sshd refuses
 // it, rather than followed without end.
 func TestParseRefusesIncludeLoop(t *testing.T) {

@@ -79,16 +79,15 @@ func directoryRests(r *report) {
 }
 
 // installedLibraries are the files in dirs that names match, one path for
-// each file however many names and links lead to it, in order.
+// each file however many names and links lead to it, in order. A directory
+// that could not be searched gives none and is not reported: what a rule
+// rests on is context for its finding and changes no rule's result.
 func installedLibraries(dirs, names []string) []string {
 	var libraries []string
 	seen := make(map[string]bool)
 	for _, dir := range dirs {
 		for _, name := range names {
-			matches, err := filepath.Glob(filepath.Join(dir, name))
-			if err != nil {
-				continue
-			}
+			matches, _ := fspath.GlobPath(filepath.Join(dir, name)) //nolint:errcheck // see the function's comment
 			for _, match := range matches {
 				file, err := filepath.EvalSymlinks(match)
 				if err != nil || seen[file] {
