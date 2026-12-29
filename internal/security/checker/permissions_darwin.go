@@ -26,9 +26,21 @@ func criticalPaths(registry.OSContext) []criticalPath {
 	)
 }
 
-// primaryAccounts are none: macOS keeps its accounts in Directory Services,
-// which this does not read, so no group is known to be without them.
-func primaryAccounts() []account.Account { return nil }
+// readHostGroups reads the groups and the accounts from Directory Services,
+// which holds members and accounts the files do not, and counts each account
+// in its primary group. Where either cannot be read, who is in any group is not
+// known.
+func readHostGroups(ctx context.Context) hostGroups {
+	accounts, err := account.All(ctx)
+	if err != nil {
+		return hostGroups{unread: err}
+	}
+	groups, err := account.AllGroups(ctx)
+	if err != nil {
+		return hostGroups{unread: err}
+	}
+	return newHostGroups(groups, accounts)
+}
 
 // nameServiceKnows asks Directory Services about a single identifier. A
 // lookup that failed says nothing of the identifier: it is an error and not

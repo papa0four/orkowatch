@@ -385,7 +385,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	}
 
 	r.note(finding.SymbolInfo, "Scanning %s", root)
-	p.checkCriticalPaths(root, r)
+	p.checkCriticalPaths(ctx, root, r)
 	checkPlatformPermissions(ctx, p.osCtx, root, r)
 
 	scan, err := p.scanFilesystem(ctx, root)
@@ -474,8 +474,8 @@ func ScanRootAccessible(ctx context.Context, path string) error {
 // expectation is a property of the path rather than of how the run was
 // invoked. With no critical path in scope the two rules have nothing to
 // apply to.
-func (p *UnixPermissionChecker) checkCriticalPaths(root string, r *report) {
-	judge := pathJudge{groups: readHostGroups(primaryAccounts()), regular: regularAccount(), families: p.osCtx.Families}
+func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root string, r *report) {
+	judge := pathJudge{groups: readHostGroups(ctx), regular: regularAccount(), families: p.osCtx.Families}
 	var checked int
 	for _, cpath := range p.paths {
 		if !fspath.Within(cpath.path, root) {

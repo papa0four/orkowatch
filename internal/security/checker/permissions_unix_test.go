@@ -166,6 +166,25 @@ func TestParseHostGroups(t *testing.T) {
 	}
 }
 
+// Of two records for one group, as Directory Services gives one for each
+// source that holds it, the members of both are counted. Where the groups or
+// the accounts could not be read no group is trusted, and it is said why.
+func TestHostGroupsOfTwoRecordsAndOfNone(t *testing.T) {
+	const admin, alice = 80, 501
+	regular := func(uid uint32) bool { return uid >= alice }
+	g := newHostGroups([]account.Group{{Name: "admin", GID: admin, Members: []string{"root"}}, {Name: "admin", GID: admin, Members: []string{"root", "alice"}}},
+		[]account.Account{{Name: "root"}, {Name: "alice", UID: alice, GID: alice}})
+	if got, want := g.held(admin, regular), (heldGroup{gid: admin, name: "admin", regular: []string{"alice"}, known: true}); !reflect.DeepEqual(got, want) {
+		t.Errorf("admin: %+v, want %+v", got, want)
+	}
+
+	why := errors.New("read /etc/passwd: permission denied")
+	held := hostGroups{unread: why}.held(rootGID, regular)
+	if held.trusted() || !strings.HasSuffix(held.String(), "whose members are not known: "+why.Error()) {
+		t.Errorf("a group of a host whose accounts were not read: trusted %t, %q", held.trusted(), held)
+	}
+}
+
 // A path is recorded as lying in a temporary or home location only when it is
 // at or beneath one, on path boundaries, so a sibling that shares a prefix is
 // not taken for a child.

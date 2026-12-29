@@ -53,6 +53,22 @@ func All(ctx context.Context) ([]Account, error) {
 	return accounts, nil
 }
 
+// AllGroups returns every group record Directory Services lists, from one
+// process. A group two sources hold comes once for each.
+func AllGroups(ctx context.Context) ([]Group, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	answer, err := ask(ctx, categoryGroup)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := groupsIn(answer)
+	if err != nil {
+		return nil, fmt.Errorf("dscacheutil's answer for every group: %w", err)
+	}
+	return groups, nil
+}
+
 // lookup finds the account match picks through Directory Services, asked by
 // attribute, which the caller states: a name made of digits is still a name.
 func lookup(ctx context.Context, attribute, key string, match func(Account) bool) (Account, error) {

@@ -73,7 +73,7 @@ func checkSSHDirs(ctx context.Context, root string, r *report) {
 	if err != nil {
 		r.note(finding.SymbolWarning, "Which homes are on a network filesystem was not determined: %v", err)
 	}
-	s := sshDirs{groups: readHostGroups(accounts), plan: plan}
+	s := sshDirs{groups: fileGroups(accounts, nil), plan: plan}
 
 	seen := make(map[string]bool)
 	for _, a := range accounts {

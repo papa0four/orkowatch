@@ -435,7 +435,7 @@ is listed as the word.
 | `scan_apart_unix.go` | Unix | `ApartCommand`, `WalkApart`, and `readApart`: the second owatch process that walks the filesystems a program serves, and what it sends back |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
-| `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` |
+| `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` and `readHostGroups` |
 | `scan_mounts.go` | every | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
 | `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount, on Linux with `fuseKind` and the table `fuseServers` for FUSE mounts |
 | `permissions_ssh_linux.go`, `permissions_selinux_linux.go`, `permissions_plain.go` | linux; linux; the other Unix systems | `checkSSHDirs`; `checkSELinux`; and `platformPermissionRules` with `checkPlatformPermissions`, which are empty on the others |
@@ -443,7 +443,7 @@ is listed as the word.
 | `reach_judge.go` | linux, freebsd | `deniedJudge`, `posixReach`, `rootGroupReach` |
 | `reach_linux.go`, `reach_freebsd.go` | linux, freebsd | How a directory's ACL is read and whether an account other than root is in root's group |
 | `reach_unsupported.go` | darwin, openbsd, netbsd | A `deniedJudge` that reports `reachUnsupported` |
-| `accountdb.go` | linux, freebsd, openbsd, netbsd | `nameServiceKnows`, which asks the name service for an identifier no local file holds |
+| `accountdb.go` | linux, freebsd, openbsd, netbsd | `nameServiceKnows`, which asks the name service for an identifier no local file holds, and `readHostGroups` and `fileGroups`, which read the group file |
 | `permissions_windows.go` | windows | `WindowsPermissionChecker`, its five rule keys, `plan`, `scanACLs`, `judgeGrants`, `checkNetworkShares` |
 | `volumes_windows.go` | windows | `readVolumes`, the kind of each volume, and `planVolumes`, which makes a `volumeScan` of them |
 | `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by |
@@ -473,6 +473,13 @@ What a mode gives the group is judged by who is in the group (`pathJudge.check`,
 or as their primary group, and `heldGroup.trusted` is a group that holds no regular account.
 A group that holds one, lists an account the host does not know, or is not in the host's
 files is given no more than every account is, and the evidence names it as `group`.
+Linux and the BSDs read `/etc/group` and the local accounts; macOS reads both from Directory
+Services (`account.AllGroups`, `account.All`), which holds members the group file does not.
+Where the groups or the accounts cannot be read no group is trusted, and the evidence says
+why (`hostGroups.unread`). `getent` answers not found for a database whose file it could
+not read, so `nameServiceKnows` takes that answer for an absence only where this run can
+open the file (`databaseUnread`); otherwise the identifier was not looked up, and the
+unowned rule is `error`.
 With no listed path in scope both rules are `notapplicable`. `scanFilesystem` then
 walks the root with `treewalk.RunBounded` on `scanWorkers` workers and `classify` sorts each
 entry: a regular file with a set-ID bit (`ruleSetID`), a regular file, or a directory

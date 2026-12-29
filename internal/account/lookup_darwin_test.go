@@ -91,6 +91,33 @@ func TestAllHoldsEveryAccount(t *testing.T) {
 	}
 }
 
+// Every group is answered for at once, with the members a lookup by its name
+// lists among those its records list.
+func TestAllGroupsHoldsEveryGroup(t *testing.T) {
+	ctx := context.Background()
+	all, err := AllGroups(ctx)
+	if err != nil {
+		t.Fatalf("AllGroups: %v", err)
+	}
+	for _, name := range []string{"wheel", "admin", "staff"} {
+		named, err := GroupByName(ctx, name)
+		if err != nil {
+			t.Fatalf("GroupByName(%s): %v", name, err)
+		}
+		var listed []string
+		for _, g := range all {
+			if g.Name == name && g.GID == named.GID {
+				listed = append(listed, g.Members...)
+			}
+		}
+		for _, member := range named.Members {
+			if !slices.Contains(listed, member) {
+				t.Errorf("%s holds %s by its name, and not among all %d groups: %q", name, member, len(all), listed)
+			}
+		}
+	}
+}
+
 // The variable that turns Directory Services off in the process that holds
 // it changes no answer, the lookup being asked of a process with no
 // environment.

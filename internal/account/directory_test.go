@@ -105,6 +105,12 @@ func TestGroupIn(t *testing.T) {
 		t.Errorf("groupIn gave %+v, %v, want nobody's group with no members", got, err)
 	}
 
+	// Every record is given, a group two sources hold once for each.
+	all, err := groupsIn(groupAnswer + strings.Replace(groupAnswer, "alice", "bob", 1))
+	if err != nil || len(all) != 2 || !slices.Equal(all[1].Members, []string{"root", "bob"}) {
+		t.Errorf("groupsIn gave %+v, %v, want admin twice, the second with root and bob", all, err)
+	}
+
 	for name, answer := range map[string]string{"no answer": "", "another group": groupAnswer} {
 		if got, err := groupIn(answer, func(g Group) bool { return g.GID == 20 }); !errors.Is(err, ErrGroupNotFound) {
 			t.Errorf("%s: groupIn gave %+v, %v, want ErrGroupNotFound", name, got, err)

@@ -11,6 +11,7 @@ package checker
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
@@ -30,11 +31,21 @@ func localAccounts() ([]userAccount, error) {
 	return accounts, nil
 }
 
-// primaryAccounts are the local accounts, each of which a group is counted to
-// hold as its primary group. Where they cannot be read, none is counted.
-func primaryAccounts() []account.Account {
-	accounts, _ := account.Local() //nolint:errcheck // a group is then not known to hold them, which is taken as it may
-	return accounts
+// readHostGroups reads the groups, and counts each local account in its
+// primary group. Where either cannot be read, who is in any group is not known.
+func readHostGroups(context.Context) hostGroups { return fileGroups(account.Local()) }
+
+// fileGroups reads the group file, and counts each of accounts in its primary
+// group. err is why the accounts could not be read.
+func fileGroups(accounts []account.Account, err error) hostGroups {
+	if err != nil {
+		return hostGroups{unread: err}
+	}
+	data, err := os.ReadFile(unixGroupFile)
+	if err != nil {
+		return hostGroups{unread: fmt.Errorf("read %s: %w", unixGroupFile, err)}
+	}
+	return parseHostGroups(string(data), accounts)
 }
 
 // nameServiceKnows asks the name service switch about a single identifier.
@@ -42,16 +53,28 @@ func primaryAccounts() []account.Account {
 // is treated the same way. Any other failure says nothing of the identifier,
 // so it is an error and not an absence.
 func nameServiceKnows(ctx context.Context, kind identityKind, id uint32) (bool, error) {
-	database := "passwd"
+	database, file := "passwd", account.PasswdFile
 	if kind == identityKindGroup {
-		database = "group"
+		database, file = "group", unixGroupFile
 	}
 	out, err := hostcmd.Run(ctx, account.GetentProgram, database, account.FormatID(id))
 	if code, exited := hostcmd.ExitCode(err); exited && code == account.GetentNotFound {
-		return false, nil
+		return false, databaseUnread(file)
 	}
 	if err != nil {
 		return false, fmt.Errorf("getent %s %s: %w", database, account.FormatID(id), err)
 	}
 	return strings.TrimSpace(out) != "", nil
+}
+
+// databaseUnread is why the name service's answer that a database holds no
+// such identifier is no absence: this run cannot read the file the database is
+// kept in, and getent answers the same for a file it could not read.
+func databaseUnread(file string) error {
+	f, err := os.Open(file) // #nosec G304 -- one of the two account databases
+	if err != nil {
+		return fmt.Errorf("getent found nothing, and its file could not be read: %w", err)
+	}
+	defer f.Close() //nolint:errcheck // it was only opened
+	return nil
 }
