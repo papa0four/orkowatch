@@ -306,8 +306,14 @@ about to read what needs attention there. A directory someone who is not an admi
 can change is `ErrOpen`. Locking the store, making it, and `Status` return that error, so
 a store whose own directory is open is not changed or listed. `Store.manifest` wraps it in
 `ErrUnusable`, so an open directory of one dataset makes that dataset unusable and leaves
-the rest readable, and `importOne` gives a `Refused` outcome. A store that is not
-protected is not judged.
+the rest readable, and `importOne` gives a `Refused` outcome.
+
+A store that is not protected is its account's own, so who can change its directories is
+not judged. At the same four places `Store.judged` holds a dataset's directory there to
+being a directory itself (`directories`, by `os.Lstat`): a symbolic link or a junction in
+its place is refused with "is not a directory", wherever it leads, because an install
+deletes every other file it finds beside the dataset. The store's own directory may be a
+link, as a data directory kept on another disk is.
 
 ### Reading
 
@@ -347,8 +353,9 @@ A copy enters the store by one path, `importEntries`, whoever brings it:
    this version does not know is `Refused`. One that does not apply to the host is
    `Skipped`.
 2. A dataset's directory in a protected store that someone who is not an administrator
-   can change is `Refused` with the reason before the copy held there is read, and
-   `recordFailure` writes nothing into such a directory.
+   can change, and one in any other store that is a link or a junction, is `Refused` with
+   the reason before the copy held there is read, and `recordFailure` writes nothing into
+   such a directory.
 3. `check` reads the offered copy as any read does, through the dataset's own `Check`,
    then reads the copy held. A copy that fails is `Refused`. A held copy fetched no
    earlier than the offered one is `Kept`.
@@ -633,6 +640,7 @@ constraint.
 | `store/refresh_test.go` | A refresh's manifest, the copy held given to fetch and keep, a keeper, a shared download, and a refresh stopped as unreachable |
 | `store/adopt_test.go` and its platform files | What an elevated store adopts and refuses, including a link and a file that is not the operator's |
 | `store/protected_test.go`, `protect_windows_test.go` | A protected store is made protected and is never read when open |
+| `store/linked_test.go`, `linked_windows_test.go` | A dataset's directory that is a symbolic link or a junction is refused by import, refresh, and an elevated install, and what it leads to is left as it was |
 | `store/lock_test.go`, `remove_test.go`, `root_test.go`, `progress_test.go` | The lock across processes, removal, the account's root on Unix whatever `HOME` says, and the steps a change reports |
 | `fetch/fetch_test.go` | What a request sends, every way of locating, the bounds, redirects, which failures are tried again, pages in flight, and the refusal of an elevated process, against servers the tests start |
 | `fetch/cvelist_test.go`, `fetch/redhat_test.go` | Two sources' origins located and fetched end to end |

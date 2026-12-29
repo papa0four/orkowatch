@@ -79,10 +79,11 @@ func (s Store) ensure() error {
 // can be changed by anyone but the system and its administrators. It is asked
 // each time the store is read or changed, since a directory that was sound
 // when it was made may not be now. A directory that does not exist yet has
-// nothing to trust, and one of a store that is not protected is not judged.
+// nothing to trust. A store that is not protected is its account's own, so
+// its directories are held only to being directories themselves.
 func (s Store) judged(more ...string) error {
 	if s.protect == nil {
-		return nil
+		return directories(more)
 	}
 	for _, dir := range append(s.own(), more...) {
 		reason, err := s.protect.judge(dir)
@@ -92,6 +93,24 @@ func (s Store) judged(more ...string) error {
 			return fmt.Errorf("judge %s: %w", dir, err)
 		case reason != "":
 			return fmt.Errorf("%w: %s is %s", ErrOpen, dir, reason)
+		}
+	}
+	return nil
+}
+
+// directories refuses a path in dirs that is there and is not a directory
+// itself. A link or a junction is not one, wherever it leads: an install
+// deletes what it finds beside the dataset, which is only safe in a directory
+// the store made.
+func directories(dirs []string) error {
+	for _, dir := range dirs {
+		info, err := os.Lstat(dir)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("judge %s: %w", dir, err)
+		case !info.IsDir():
+			return fmt.Errorf("%s is not a directory", dir)
 		}
 	}
 	return nil

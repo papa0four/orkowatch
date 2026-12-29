@@ -447,7 +447,9 @@ skips one that does not apply to the host, and leaves the held copy when it was
 fetched no earlier. An install that fails because a file is in use is tried
 three times; one that fails for another reason is recorded and shown until the
 dataset is installed. The store keeps one copy of each dataset, and a dataset
-leaves it only through `owatch data remove`.
+leaves it only through `owatch data remove`. A dataset's directory in the
+store that is a symbolic link or a junction is refused, and nothing is
+installed, read, or deleted through it.
 
 ## Datasets Not Held
 

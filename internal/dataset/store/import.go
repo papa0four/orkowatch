@@ -140,7 +140,7 @@ func (s Store) importOne(ctx context.Context, op operation, src Store, e os.DirE
 	}
 
 	// A copy held that cannot be read is replaced, so a directory open to
-	// others is refused before it is read as one.
+	// others, or a link, is refused before it is read as one.
 	if err := s.judged(s.dir(id)); err != nil {
 		return refuse(err.Error())
 	}

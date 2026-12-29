@@ -51,7 +51,8 @@ type (
 
 // recordFailure writes the record of a failed import or refresh of the
 // dataset id, replacing any earlier one. Nothing is written into a directory
-// of a protected store that is open to others.
+// the store refuses: one of a protected store that is open to others, or a
+// link.
 func (s Store) recordFailure(id string, f failure) error {
 	dir := s.dir(id)
 	if err := s.judged(dir); err != nil {
@@ -107,8 +108,9 @@ func readFailure(dir string) (rec failure, found bool, err error) {
 // the empty string when nothing does: an import or a refresh that failed, as
 // its record says, with the command to run again, or an install that did not
 // finish, which leaves a file the dataset's manifest does not name. Nothing
-// is read from a directory of a protected store that is open to others: for
-// a dataset not held that judgment is what needs attention, and for one held
+// is read from a directory the store refuses, one of a protected store that
+// is open to others or a link: for a dataset not held that judgment is what
+// needs attention, and for one held
 // it is already the reason the dataset cannot be used, so it is not said
 // twice. Either
 // command installs, so where the record cannot say which one ran, both are
