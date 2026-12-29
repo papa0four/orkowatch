@@ -34,6 +34,14 @@ func formatMode(mode fs.FileMode) string {
 		out[0] = 'd'
 	case mode&fs.ModeSymlink != 0:
 		out[0] = 'l'
+	case mode&fs.ModeCharDevice != 0:
+		out[0] = 'c'
+	case mode&fs.ModeDevice != 0:
+		out[0] = 'b'
+	case mode&fs.ModeNamedPipe != 0:
+		out[0] = 'p'
+	case mode&fs.ModeSocket != 0:
+		out[0] = 's'
 	}
 
 	perm := mode.Perm()
