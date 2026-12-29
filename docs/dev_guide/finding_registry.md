@@ -233,7 +233,7 @@ which are validated against it.
 | `nist.yaml` | `mustLoadNIST` | No release or verification date; an identifier that is not a control identifier; a control with no title |
 | `cwe.yaml` | `mustLoadWeaknesses`, `checkHierarchy` | No version or verification date; an identifier or a parent `finding.ParseCWE` refuses; no name; a usage or an abstraction outside MITRE's vocabulary; a parent the catalog lacks; a cycle |
 | `attack.yaml` | `mustLoadTechniques` | No version; a malformed technique or mitigation identifier; no name; a technique with no tactic; a mitigation the file does not hold, or listed twice by a technique; a mitigation no technique lists |
-| `components.yaml` | `mustLoadComponents`, `Component.check` | No verification date; no title; a source path or an excluded path that is not a clean relative path; an excluded path under none of its own directories; an empty vendor name; a path or name claimed twice, by two components or by one |
+| `components.yaml` | `mustLoadComponents`, `Component.check`, `Component.checkModules` | No verification date; no title; a source path or an excluded path that is not a clean relative path; an excluded path under none of its own directories; an empty vendor name; a path or name claimed twice, by two components or by one; a module with no name or no files; a module's file that is not a bare name, or that is listed twice |
 | `cvss_guide.yaml` | `mustLoadGuide` | No source, title, or verification date; a passage with no section or text; a metric or value the specification does not give, or the value Not Defined |
 
 Two rules run across the definitions and a catalog. `checkTechniqueUse` panics when
