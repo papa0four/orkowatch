@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
@@ -21,12 +22,15 @@ type (
 	// krb5Config is the [libdefaults] section as the MIT library assembles it
 	// from krb5.conf and every file it includes. Each relation holds its first
 	// value, which is the one the library uses. refused says why the library
-	// does not start with this configuration, and undecided names each relation
-	// whose value in force depends on the release, with the reason.
+	// does not start with this configuration, unread what the library takes
+	// its settings from that was not read, so that those read are not known to
+	// be the ones in force, and undecided names each relation whose value in
+	// force depends on the release, with the reason.
 	krb5Config struct {
 		files       []string
 		libdefaults map[string]setting
 		refused     []string
+		unread      []string
 		undecided   map[string]string
 	}
 
@@ -116,7 +120,7 @@ func (p *krb5Parser) parse(file string, data []byte) {
 		case directive == "include" || directive == "includedir":
 			p.include(directive, strings.TrimSpace(argument), at)
 		case directive == "module":
-			p.refuse("%s takes the configuration from a loadable module, which is not read", at)
+			p.skip("%s takes the configuration from a loadable module, which is not read", at)
 		case text[0] == '[':
 			p.header(&scope, text, at)
 		case text[0] == '}':
@@ -186,7 +190,9 @@ func (p *krb5Parser) set(tag string, first setting) {
 // of alphanumeric characters, dashes, or underscores" and those ending in
 // .conf that do not begin with a dot, "read in alphanumeric order"
 // (krb5.conf(5)), which is the order of their bytes. The library does not
-// start when what is named cannot be read.
+// start when what is named cannot be read. What is named and is no regular
+// file, or is too large to read whole, is not read, and what the library
+// does with it was not observed.
 func (p *krb5Parser) include(directive, name, at string) {
 	target := strings.TrimPrefix(path.Clean(name), "/")
 	if !strings.HasPrefix(name, "/") {
@@ -199,7 +205,7 @@ func (p *krb5Parser) include(directive, name, at string) {
 	}
 	entries, err := fs.ReadDir(p.fsys, target)
 	if err != nil {
-		p.refuse("%s includes the directory %s, which could not be read: %v", at, name, err)
+		p.refuse("%s includes the directory %s, which could not be read: %v", at, name, fspath.Cause(err))
 		return
 	}
 	var names []string
@@ -225,8 +231,12 @@ func (p *krb5Parser) includeFile(file, at string) {
 	defer leave()
 
 	data, err := fs.ReadFile(p.fsys, file)
-	if err != nil {
-		p.refuse("%s includes /%s, which could not be read: %v", at, file, err)
+	switch {
+	case errors.Is(err, fspath.ErrNotRegular) || errors.Is(err, fspath.ErrTooLarge):
+		p.skip("%s includes /%s, which is not read: %v", at, file, fspath.Cause(err))
+		return
+	case err != nil:
+		p.refuse("%s includes /%s, which could not be read: %v", at, file, fspath.Cause(err))
 		return
 	}
 	p.config.files = append(p.config.files, file)
@@ -236,6 +246,11 @@ func (p *krb5Parser) includeFile(file, at string) {
 // refuse records why the library does not start with this configuration.
 func (p *krb5Parser) refuse(format string, args ...any) {
 	p.config.refused = append(p.config.refused, fmt.Sprintf(format, args...))
+}
+
+// skip records what the library takes its settings from that was not read.
+func (p *krb5Parser) skip(format string, args ...any) {
+	p.config.unread = append(p.config.unread, fmt.Sprintf(format, args...))
 }
 
 // krb5Included reports whether an included directory gives the file name.

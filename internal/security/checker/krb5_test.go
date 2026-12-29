@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -123,7 +124,6 @@ func TestReadKrb5ConfigRefusedAndUndecided(t *testing.T) {
 		"a relative include":           "include extra\n[libdefaults]\n",
 		"an indented include":          "[libdefaults]\n include /etc/krb5.conf\n",
 		"a line with no equals sign":   "[libdefaults]\n default_realm MAIN.TEST\n",
-		"a module directive":           "module /usr/lib/profile.so:residual\n",
 		"an include of itself":         "include /etc/krb5.conf\n",
 		"an unclosed section header":   "[libdefaults\n",
 	}
@@ -167,6 +167,81 @@ func TestRecordKerberosWithoutUse(t *testing.T) {
 	if len(present.Evidence) != 1 || present.Evidence[0].Subject != "[libdefaults] default_realm" ||
 		factText(present.Evidence[0]) != "value=ATHENA.MIT.EDU line=/etc/krb5.conf:2" {
 		t.Errorf("default_realm on the presence condition: %+v", present)
+	}
+}
+
+// failing is a file system in which examining or reading the files named
+// fails with the error given, as the host's file system fails them.
+type failing struct {
+	fstest.MapFS
+	stat, read map[string]error
+}
+
+func (f failing) Stat(name string) (fs.FileInfo, error) {
+	if err, ok := f.stat[name]; ok {
+		return nil, &fs.PathError{Op: "stat", Path: "/" + name, Err: err}
+	}
+	return f.MapFS.Stat(name)
+}
+
+func (f failing) ReadFile(name string) ([]byte, error) {
+	if err, ok := f.read[name]; ok {
+		return nil, &fs.PathError{Op: "open", Path: "/" + name, Err: err}
+	}
+	return f.MapFS.ReadFile(name)
+}
+
+// A module line, and an included file that is no regular file, are what the
+// library takes its settings from and were not read: the rules are unknown
+// because the settings in force are not known, and nothing says the library
+// does not start. With a module line that named no file, kinit on MIT
+// Kerberos 1.20.1 started and took no default realm from the file that set
+// one.
+func TestKerberosConfigurationNotReadIsNotARefusal(t *testing.T) {
+	const libdefaults = "[libdefaults]\n default_realm = MAIN.TEST\n allow_weak_crypto = true\n"
+	cases := map[string]fs.FS{
+		"a module line": fstest.MapFS{
+			"etc/krb5.conf":   text("module /usr/lib/profile.so:residual\n" + libdefaults),
+			"etc/krb5.keytab": text(""),
+		},
+		"an included FIFO": failing{
+			MapFS: fstest.MapFS{
+				"etc/krb5.conf":        text("includedir /etc/krb5.conf.d\n" + libdefaults),
+				"etc/krb5.conf.d/pipe": text(""),
+				"etc/krb5.keytab":      text(""),
+			},
+			read: map[string]error{"etc/krb5.conf.d/pipe": fspath.ErrNotRegular},
+		},
+	}
+	for name, fsys := range cases {
+		config, err := readKrb5Config(fsys, []string{"etc/krb5.conf"})
+		if err != nil || len(config.unread) != 1 || len(config.refused) != 0 {
+			t.Errorf("%s: unread %q, refused %q, err %v, want one thing not read and no refusal", name, config.unread, config.refused, err)
+		}
+		for _, key := range krb5Rules {
+			c := runKerberos(fsys, registry.DistroDebian, "1.20.1")[key]
+			if c.Result != finding.ResultUnknown || !strings.Contains(c.Reason, "the settings in force are not known") || strings.Contains(c.Reason, "does not start") {
+				t.Errorf("%s: %s is %s (%s), want unknown for settings not known", name, key, c.Result, c.Reason)
+			}
+		}
+	}
+}
+
+// A keytab that could not be examined is not an absent one: with nothing
+// else showing that the host uses Kerberos, the rules are an error that
+// names the keytab once. A regular account met this for a keytab in a
+// directory only root may enter.
+func TestKeytabThatCannotBeExamined(t *testing.T) {
+	fsys := failing{
+		MapFS: fstest.MapFS{"etc/krb5.conf": text("[libdefaults]\n default_keytab_name = FILE:/secret/k\n")},
+		stat:  map[string]error{"secret/k": fs.ErrPermission},
+	}
+	const want = "the keytab /secret/k could not be examined: permission denied"
+	for _, key := range krb5Rules {
+		c := runKerberos(fsys, registry.DistroDebian, "1.20.1")[key]
+		if c.Result != finding.ResultError || !strings.HasSuffix(c.Reason, want) {
+			t.Errorf("%s is %s (%s), want an error ending %q", key, c.Result, c.Reason, want)
+		}
 	}
 }
 

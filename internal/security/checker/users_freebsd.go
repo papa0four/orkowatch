@@ -7,11 +7,11 @@ package checker
 import (
 	"context"
 	"io/fs"
-	"os"
 	"slices"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
@@ -71,7 +71,7 @@ func newHostPAM([]registry.Distro) hostPAM {
 		uid, gid, _, ok := fileIdentity(info)
 		return uid, gid, ok
 	}
-	return newOpenPAM(os.DirFS("/"), freeBSDPAM, owner)
+	return newOpenPAM(fspath.Host("/"), freeBSDPAM, owner)
 }
 
 // freeBSDNullokShips is where FreeBSD 15.1 ships nullok on an auth rule of

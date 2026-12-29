@@ -12,11 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 const (
@@ -129,7 +130,7 @@ var errNoOSRelease = fmt.Errorf("no os-release at /%s or /%s", osReleasePaths[0]
 // OSRelease is what the host's os-release file assigns, or why it states
 // nothing: the file is at neither of its paths, or could not be read.
 func OSRelease() (map[string]string, error) {
-	release, err := osRelease(os.DirFS("/"))
+	release, err := osRelease(fspath.Host("/"))
 	if err == nil && release == nil {
 		return nil, errNoOSRelease
 	}
@@ -155,11 +156,7 @@ func osRelease(fsys fs.FS) (map[string]string, error) {
 // unreadable is why the file at path, relative to the root, could not be
 // read, named by its absolute path.
 func unreadable(path string, err error) error {
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
-		err = pathErr.Err
-	}
-	return fmt.Errorf("/%s could not be read: %w", path, err)
+	return fmt.Errorf("/%s could not be read: %w", path, fspath.Cause(err))
 }
 
 // linuxPlatform is the distribution of the Linux host whose files fsys holds,

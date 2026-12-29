@@ -36,6 +36,28 @@ func TestReadNSSwitch(t *testing.T) {
 	}
 }
 
+// A line of any length is read and so is every line below it: glibc 2.36
+// read the group line below a comment of 70,000 characters.
+func TestReadNSSwitchReadsBelowALongLine(t *testing.T) {
+	const long = 70000
+	data := "# " + strings.Repeat("x", long) + "\npasswd: files sss\n"
+	got := readNSSwitch([]byte(data), nssDatabases)
+	want := []nssLine{{database: "passwd", line: 2, value: "files sss", services: []string{"files", "sss"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// A name service switch that could not be read is named once in the reason,
+// by its path on the host, without the path the file system put in its error.
+func TestUnreadNSSWiringNamesTheFileOnce(t *testing.T) {
+	fsys := fstest.MapFS{"etc/nsswitch.conf": {Mode: fs.ModeDir}}
+	_, problems := readNSSWiring(fsys, []registry.Distro{registry.DistroDebian})
+	if len(problems) != 1 || strings.Count(problems[0], "etc/nsswitch.conf") != 1 || !strings.HasPrefix(problems[0], "/etc/nsswitch.conf could not be read: ") {
+		t.Errorf("problems %q, want one naming /etc/nsswitch.conf once", problems)
+	}
+}
+
 // The OpenLDAP client is looked for where each family's libldap reads it, and
 // a distribution of no recognized family is not guessed at.
 func TestOpenLDAPConfig(t *testing.T) {

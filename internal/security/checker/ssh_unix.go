@@ -7,6 +7,7 @@ package checker
 import (
 	"context"
 
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -41,6 +42,13 @@ func (s *UnixSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
 	platform := sshdPlatformFor(s.osCtx)
 	r.restsOnInstalled(sshdSubject, append(platform.directives(), ruleSSHDNoConfig)...)
-	checkSSHDConfig(ctx, r, sshdConfigPath, platform, s.listeners(ctx))
+	checkSSHDConfig(ctx, r, sshdConfigPath, platform, hostSSHD(), s.listeners(ctx))
 	return r.finish(ctx)
+}
+
+// hostSSHD is the sshd in the system's own directories, run with no
+// environment.
+func hostSSHD() sshdHost {
+	path, err := hostcmd.Find(sshdSubject)
+	return sshdAt(path, nil, err)
 }

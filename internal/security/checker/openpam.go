@@ -15,6 +15,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 const (
@@ -140,7 +142,7 @@ func (o *openPAM) services() []string {
 func (o *openPAM) policyFiles(dir string) []string {
 	entries, err := fs.ReadDir(o.fsys, dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		o.hide("/%s could not be listed: %v", dir, err)
+		o.hide("/%s could not be listed: %v", dir, fspath.Cause(err))
 	}
 	var names []string
 	for _, entry := range entries {
@@ -160,7 +162,7 @@ func (o *openPAM) confLines(file string) []openPAMLine {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		o.hide("/%s could not be read: %v", file, err)
+		o.hide("/%s could not be read: %v", file, fspath.Cause(err))
 		return nil
 	}
 	lines, err := openPAMLines(data)
@@ -295,13 +297,13 @@ func (o *openPAM) open(file string) ([]byte, error) {
 	case errors.As(err, &refused):
 		return nil, o.refused("%s", refused)
 	case err != nil:
-		o.hidden.add("/%s could not be examined: %v", file, err)
-		return nil, fmt.Errorf("/%s could not be examined: %w", file, err)
+		o.hidden.add("/%s could not be examined: %v", file, fspath.Cause(err))
+		return nil, fmt.Errorf("/%s could not be examined: %w", file, fspath.Cause(err))
 	}
 	data, err := fs.ReadFile(o.fsys, file)
 	if err != nil {
-		o.hidden.add("/%s could not be read: %v", file, err)
-		return nil, fmt.Errorf("/%s could not be read: %w", file, err)
+		o.hidden.add("/%s could not be read: %v", file, fspath.Cause(err))
+		return nil, fmt.Errorf("/%s could not be read: %w", file, fspath.Cause(err))
 	}
 	return data, nil
 }
@@ -439,7 +441,7 @@ func (o *openPAM) findModule(name string) error {
 		name += pamModuleSuffix
 	}
 	for _, dir := range o.layout.modules {
-		versioned, err := matching(o.fsys, path.Join(dir, name)+".[0-9]*")
+		versioned, err := fspath.Matching(o.fsys, path.Join(dir, name)+".[0-9]*")
 		if err != nil {
 			return err
 		}

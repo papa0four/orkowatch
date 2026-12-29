@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -47,7 +48,7 @@ func recordNslcd(r *report, fsys fs.FS, owner fileOwner, lookups, logins []findi
 		r.inconclusive(finding.ResultNotChecked, nslcdConfPath+" is not present", all...)
 		return
 	case err != nil:
-		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be read: %v", nslcdConfPath, err), all...)
+		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be read: %v", nslcdConfPath, fspath.Cause(err)), all...)
 		return
 	}
 	recordNslcdUse(r, config, lookups, logins)
@@ -220,7 +221,7 @@ func recordOpenLDAP(r *report, fsys fs.FS, path string) {
 		r.inconclusive(finding.ResultNotChecked, path+" is not present", ruleLDAPCertificate)
 		return
 	case err != nil:
-		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be read: %v", path, err), ruleLDAPCertificate)
+		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be read: %v", path, fspath.Cause(err)), ruleLDAPCertificate)
 		return
 	}
 

@@ -55,13 +55,22 @@ func Run(ctx context.Context, path string, args ...string) (string, error) {
 // system's own directories, for a program that runs others by their names. The
 // caller's own PATH still chooses nothing.
 func RunWithPath(ctx context.Context, path string, args ...string) (string, error) {
+	variable, err := SystemPath()
+	if err != nil {
+		return "", err
+	}
+	out, complaint, err := RunWith(ctx, []string{variable}, path, args...)
+	return string(out), failure(err, complaint, false)
+}
+
+// SystemPath is the PATH variable naming the system's own directories, for a
+// caller of RunWith whose program needs one.
+func SystemPath() (string, error) {
 	dirs, err := systemDirectories()
 	if err != nil {
 		return "", fmt.Errorf("hostcmd: the system's directories: %w", err)
 	}
-	variable := "PATH=" + strings.Join(dirs, string(filepath.ListSeparator))
-	out, complaint, err := RunWith(ctx, []string{variable}, path, args...)
-	return string(out), failure(err, complaint, false)
+	return "PATH=" + strings.Join(dirs, string(filepath.ListSeparator)), nil
 }
 
 // RunWith runs the program at path with args and only the variables env

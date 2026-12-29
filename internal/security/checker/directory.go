@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -158,7 +159,7 @@ func readNSSWiring(fsys fs.FS, families []registry.Distro) (nssWiring, []string)
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			return nssWiring{}, []string{fmt.Sprintf("/%s could not be read: %v", name, err)}
+			return nssWiring{}, []string{fmt.Sprintf("/%s could not be read: %v", name, fspath.Cause(err))}
 		}
 		return nssWiring{path: "/" + name, lines: readNSSwitch(data, nssDatabases)}, nil
 	}

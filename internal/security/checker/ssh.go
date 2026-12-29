@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/sockets"
@@ -48,9 +49,11 @@ type (
 	}
 
 	// sshMatchBlock is one Match block: its criteria as written and the first
-	// value of each keyword set inside it.
+	// value of each keyword set inside it. always is set for Match all, which
+	// every connection matches.
 	sshMatchBlock struct {
 		criteria string
+		always   bool
 		settings map[string]sshSetting
 	}
 
@@ -65,12 +68,19 @@ type (
 		rejected string
 	}
 
+	// sshdQuoting is how a release of sshd splits a line into words. The zero
+	// value is a release that is not known, under which a line both readings
+	// split alike is read and any other is refused.
+	sshdQuoting int
+
 	// sshdParser reads a configuration the way sshd does. dir is where a
-	// relative Include is resolved, and reading is the chain of files being
-	// read, which is how an Include that leads back to a file already being
-	// read is refused rather than followed forever.
+	// relative Include is resolved, quoting how its release splits a line, and
+	// reading is the chain of files being read, which is how an Include that
+	// leads back to a file already being read is refused rather than followed
+	// forever.
 	sshdParser struct {
 		dir     string
+		quoting sshdQuoting
 		config  sshConfig
 		reading includeChain
 	}
@@ -102,6 +112,22 @@ type (
 		keyboardPasswords bool
 	}
 
+	// sshdHost is what the check asks of the host's sshd: its release, which
+	// decides how a line is split, and whether it accepts the configuration
+	// at a path.
+	sshdHost struct {
+		release func(context.Context) (programRelease, error)
+		accepts func(ctx context.Context, config string) sshdVerdict
+	}
+
+	// sshdVerdict is what sshd -t says of a configuration. The zero value is
+	// one it accepts. refused holds what it printed of a configuration it
+	// does not start with, and undetermined why its answer was not had.
+	sshdVerdict struct {
+		refused      string
+		undetermined string
+	}
+
 	// sshJudge concludes the directive rules of one configuration. reach,
 	// where sshd listens, is recorded once on each finding raised, whichever
 	// directive raises it first.
@@ -126,6 +152,45 @@ const (
 	ruleSSHPasswordUnset  registry.FindingKey = "ssh.password_auth_not_set"
 	ruleSSHEmptyPasswords registry.FindingKey = "ssh.empty_passwords_permitted" // #nosec G101 -- a rule key, not a credential
 )
+
+// The two ways sshd splits a line. OpenSSH 8.7 changed it: "both the client
+// and server are now using a stricter configuration file parser. The new
+// parser uses more shell-like rules for quotes, space and escape characters"
+// (OpenSSH 8.7 release notes). quotingDouble is the reading before it, as
+// sshd -T on 8.0 and 8.2 read each line, and quotingShell the one from it, as
+// 8.9, 9.2, 9.6, and 9.9 did.
+const (
+	quotingUnknown sshdQuoting = iota
+	quotingDouble
+	quotingShell
+)
+
+// sshdSpace is what sshd takes as white space around a keyword and at the
+// ends of a line, and sshdLineEnd what it drops from the end besides.
+const (
+	sshdSpace   = " \t\r\n"
+	sshdLineEnd = sshdSpace + "\f"
+)
+
+// sshdReleasePrefix begins the release in what sshd -V prints, as in
+// OpenSSH_9.2p1, and sshdWindowsBuild follows it in Microsoft's build, as in
+// OpenSSH_for_Windows_9.5p2.
+const (
+	sshdReleasePrefix = "OpenSSH_"
+	sshdWindowsBuild  = "for_Windows_"
+)
+
+// What sshd -t printed on a configuration it accepted and then ended on,
+// having found no host key the account may read: the first on OpenSSH 8.0 to
+// 10.6 on Linux, Windows, and OpenBSD, the second on FreeBSD 15.1.
+var sshdHostKeyComplaints = []string{"no hostkeys available", "No host key files found"}
+
+// What sshd -t prints with a file and line for a keyword it still accepts.
+const sshdDeprecated = "Deprecated option"
+
+// matchAll is the Match criterion every connection meets. sshd reads it
+// without regard to case and refuses it beside any other criterion.
+const matchAll = "all"
 
 // The keywords the parser acts on, in the lower case it compares them in.
 // keywordChallengeResponse is the deprecated alias of keywordKeyboard and is
@@ -216,18 +281,20 @@ func (p sshdPlatform) directives() []registry.FindingKey {
 }
 
 // parseSSHDConfig reads the configuration in main, read from path, and every
-// file it includes, resolving a relative Include against dir as sshd does. It
-// follows sshd's rules: a keyword is matched without regard to case and may be
-// joined to its value by an equals sign, a value may be quoted, the first value
+// file it includes, resolving a relative Include against dir as sshd does and
+// splitting each line as quoting says its release does. It follows sshd's
+// rules: a keyword is matched without regard to case and may be joined to its
+// value by an equals sign, a value may be quoted, the first value
 // of a keyword is the one used, an included file is read in place with a glob
 // expanded in lexical order, an Include that matches nothing is ignored, and a
 // Match block, including one begun inside an included file, ends at the next
-// Match line or at the end of the file it began in. On a read error what was
-// read is returned with it: a value already found is the one sshd uses whatever
-// follows, and one not yet found is unknown.
-func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string) (sshConfig, error) {
+// Match line or at the end of the file it began in. Port and ListenAddress are
+// refused in a Match block other than Match all, where sshd -T on OpenSSH 8.0
+// and 9.2 took them. On a read error what was read is returned with it.
+func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string, quoting sshdQuoting) (sshConfig, error) {
 	p := &sshdParser{
 		dir:     dir,
+		quoting: quoting,
 		config:  sshConfig{global: map[string]sshSetting{}},
 		reading: includeChain{filepath.Clean(path)},
 	}
@@ -240,36 +307,52 @@ func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string) (ssh
 func (p *sshdParser) read(ctx context.Context, file io.Reader, path string, block int) error {
 	scanner := bufio.NewScanner(file)
 	for line := 1; scanner.Scan(); line++ {
-		keyword, args, err := splitSSHDLine(scanner.Text())
+		keyword, args, err := splitSSHDLine(scanner.Text(), p.quoting)
+		if err == nil {
+			block, err = p.apply(ctx, canonicalKeyword(keyword), args, block)
+		}
 		if err != nil {
 			return fmt.Errorf("%s line %d: %w", path, line, err)
 		}
-		switch keyword = canonicalKeyword(keyword); keyword {
-		case "":
-		case keywordMatch:
-			if len(args) == 0 {
-				return fmt.Errorf("%s line %d: Match names no criteria", path, line)
-			}
-			p.config.blocks = append(p.config.blocks, sshMatchBlock{criteria: strings.Join(args, " "), settings: map[string]sshSetting{}})
-			block = len(p.config.blocks) - 1
-		case keywordInclude:
-			if err := p.include(ctx, args, block); err != nil {
-				return fmt.Errorf("%s line %d: %w", path, line, err)
-			}
-		case keywordPort, keywordListenAddress:
-			if block >= 0 {
-				return fmt.Errorf("%s line %d: %s is not allowed within a Match block", path, line, keyword)
-			}
-			if err := p.listen(ctx, keyword, args); err != nil {
-				return fmt.Errorf("%s line %d: %w", path, line, err)
-			}
-		default:
-			if _, judged := sshdValues[keyword]; judged {
-				p.set(block, keyword, directiveSetting(keyword, args))
-			}
-		}
 	}
 	return scanner.Err()
+}
+
+// apply acts on one line read in block and returns the block the next line
+// is in, which a Match line changes.
+func (p *sshdParser) apply(ctx context.Context, keyword string, args []string, block int) (int, error) {
+	switch keyword {
+	case "":
+	case keywordMatch:
+		return p.match(args)
+	case keywordInclude:
+		return block, p.include(ctx, args, block)
+	case keywordPort, keywordListenAddress:
+		if block >= 0 && !p.config.blocks[block].always {
+			return block, fmt.Errorf("%s is not allowed within a Match block", keyword)
+		}
+		return block, p.listen(ctx, keyword, args)
+	default:
+		if _, judged := sshdValues[keyword]; judged {
+			p.set(block, keyword, directiveSetting(keyword, args))
+		}
+	}
+	return block, nil
+}
+
+// match begins the block a Match line's criteria name and returns its index.
+func (p *sshdParser) match(args []string) (int, error) {
+	always := slices.ContainsFunc(args, func(arg string) bool { return strings.EqualFold(arg, matchAll) })
+	switch {
+	case len(args) == 0:
+		return 0, errors.New("a Match line names no criteria")
+	case always && len(args) > 1:
+		return 0, errors.New("a Match line names all beside another criterion")
+	}
+	p.config.blocks = append(p.config.blocks, sshMatchBlock{
+		criteria: strings.Join(args, " "), always: always, settings: map[string]sshSetting{},
+	})
+	return len(p.config.blocks) - 1, nil
 }
 
 // canonicalKeyword returns the keyword a deprecated alias stands for, and
@@ -331,6 +414,21 @@ func addressPort(address string) string {
 	return port
 }
 
+// inEffect returns keyword's setting for a connection no conditional Match
+// block sets it for, the criteria of the block it is from, empty for one
+// outside any, and the blocks that can set it for the connections they match.
+// sshd takes a keyword from the first matching block that sets it and from
+// outside the blocks only when none does, so the first Match all that sets it
+// replaces the global value and shadows every block below it.
+func (c sshConfig) inEffect(keyword string) (setting sshSetting, criteria string, conditional []sshMatchBlock) {
+	for i, block := range c.blocks {
+		if set, ok := block.settings[keyword]; ok && block.always {
+			return set, block.criteria, c.blocks[:i]
+		}
+	}
+	return c.global[keyword], "", c.blocks
+}
+
 // listeningPorts returns the ports sshd listens on: those its ListenAddress
 // entries name, every Port for an entry that names none, and every Port, or
 // the default, when there is no ListenAddress.
@@ -354,15 +452,18 @@ func (c sshConfig) listeningPorts() []string {
 }
 
 // include reads every file an Include names, in place. A pattern is expanded
-// and its matches read in lexical order, and one that matches nothing is
-// skipped, as sshd skips it. A file that is matched but cannot be read is an
-// error, because what it sets is unknown.
+// as sshd expands it, a name that begins with a period matched only by a
+// pattern that names the period, and its matches read in lexical order; one
+// that matches nothing is skipped, as sshd skips it. A file that is matched
+// but cannot be read is an error, because what it sets is unknown, and so is
+// a directory that could not be searched: sshd, as root, may find a file
+// there.
 func (p *sshdParser) include(ctx context.Context, patterns []string, block int) error {
 	if len(patterns) == 0 {
 		return errors.New("no file follows the Include keyword")
 	}
 	for _, pattern := range patterns {
-		matches, err := filepath.Glob(includePath(p.dir, pattern))
+		matches, err := fspath.GlobPath(includePath(p.dir, pattern))
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}
@@ -387,7 +488,7 @@ func (p *sshdParser) includeFile(ctx context.Context, path string, block int) er
 
 	file, err := fspath.OpenTarget(path)
 	if err != nil {
-		return fmt.Errorf("cannot read included %s: %w", path, err)
+		return fmt.Errorf("cannot read included %s: %w", path, fspath.Cause(err))
 	}
 	defer file.Close() //nolint:errcheck // read-only file; close error does not affect scan results
 
@@ -410,7 +511,7 @@ func includePath(dir, pattern string) string {
 // reason sshd refuses them.
 func directiveSetting(keyword string, args []string) sshSetting {
 	switch {
-	case len(args) == 0:
+	case len(args) == 0 || args[0] == "":
 		return sshSetting{found: true, rejected: "no value is given"}
 	case len(args) > 1:
 		return sshSetting{value: strings.Join(args, " "), found: true, rejected: "more than one value is given"}
@@ -421,45 +522,120 @@ func directiveSetting(keyword string, args []string) sshSetting {
 	}
 }
 
-// splitSSHDLine splits one configuration line as sshd does: the keyword, in
-// lower case, ends at white space or an equals sign, one equals sign may sit
-// between it and the arguments, an argument may be double-quoted, and a word
-// beginning with # ends the line. A blank line or comment has no keyword.
-func splitSSHDLine(line string) (keyword string, args []string, err error) {
-	line = strings.TrimLeft(line, " \t")
+// splitSSHDLine splits one configuration line as a release of sshd does. The
+// keyword, in lower case, ends at white space, an equals sign, or a double
+// quote, and one equals sign may sit between it and the arguments; a blank
+// line or comment has no keyword. How the arguments are split is the
+// release's. With the release not known, a line both readings split alike is
+// read, and one they split differently is an error.
+func splitSSHDLine(line string, quoting sshdQuoting) (keyword string, args []string, err error) {
+	if quoting == quotingUnknown {
+		keyword, args, err = splitSSHDLine(line, quotingDouble)
+		shellKeyword, shellArgs, shellErr := splitSSHDLine(line, quotingShell)
+		if keyword != shellKeyword || !slices.Equal(args, shellArgs) || (err == nil) != (shellErr == nil) {
+			return "", nil, errors.New("OpenSSH before 8.7 and from it read this line differently, and the release of sshd is not known")
+		}
+		return keyword, args, err
+	}
+
+	line = strings.TrimRight(strings.TrimLeft(line, sshdSpace), sshdLineEnd)
 	if line == "" || line[0] == '#' {
 		return "", nil, nil
 	}
-	end := strings.IndexAny(line, " \t=")
-	if end < 0 {
-		return strings.ToLower(line), nil, nil
+	if quoting == quotingDouble {
+		line, _, _ = strings.Cut(line, "#")
 	}
-	keyword = strings.ToLower(line[:end])
-	rest := strings.TrimLeft(line[end:], " \t")
-	rest = strings.TrimLeft(strings.TrimPrefix(rest, "="), " \t")
+	keyword, rest, closed := sshdWord(line)
+	keyword = strings.ToLower(keyword)
+	switch {
+	case !closed:
+		return "", nil, errors.New("a quoted keyword is not closed")
+	case quoting == quotingDouble:
+		return keyword, doubleQuotedArgs(rest), nil
+	case strings.HasPrefix(rest, "="):
+		return keyword, nil, errors.New("more than one equals sign follows the keyword")
+	}
+	args, err = shellArgs(rest)
+	return keyword, args, err
+}
 
-	for rest != "" && rest[0] != '#' {
-		var arg string
-		if rest[0] == '"' {
-			closing := strings.IndexByte(rest[1:], '"')
-			if closing < 0 {
-				return keyword, nil, errors.New("a quoted value is not closed")
-			}
-			arg, rest = rest[1:closing+1], rest[closing+2:]
-			if arg == "" {
-				return keyword, nil, errors.New("a quoted value is empty")
-			}
-		} else {
-			stop := strings.IndexAny(rest, " \t")
-			if stop < 0 {
-				stop = len(rest)
-			}
-			arg, rest = rest[:stop], rest[stop:]
-		}
-		args = append(args, arg)
-		rest = strings.TrimLeft(rest, " \t")
+// sshdWord takes the first word of s as sshd takes a keyword on every
+// release, and every argument before 8.7: it ends at white space or an equals
+// sign, and a double quote in it is dropped and ends it at the next. One
+// equals sign after the white space that ends it is skipped. closed is false
+// for a quote with none to end it.
+func sshdWord(s string) (word, rest string, closed bool) {
+	end := strings.IndexAny(s, sshdSpace+"\"=")
+	switch {
+	case end < 0:
+		return s, "", true
+	case s[end] == '"':
+		quoted, after, ok := strings.Cut(s[end+1:], "\"")
+		return s[:end] + quoted, strings.TrimLeft(after, sshdSpace), ok
 	}
-	return keyword, args, nil
+	rest = strings.TrimLeft(s[end+1:], sshdSpace)
+	if s[end] != '=' {
+		rest = strings.TrimLeft(strings.TrimPrefix(rest, "="), sshdSpace)
+	}
+	return s[:end], rest, true
+}
+
+// doubleQuotedArgs splits arguments as sshd before 8.7 does: word by word,
+// to the first that is empty or whose quote is not closed, where it stops
+// reading the line. An empty first word is kept, as the value it refuses.
+func doubleQuotedArgs(rest string) []string {
+	var args []string
+	for rest != "" {
+		word, after, closed := sshdWord(rest)
+		if !closed || word == "" && len(args) > 0 {
+			break
+		}
+		args, rest = append(args, word), after
+		if word == "" {
+			break
+		}
+	}
+	return args
+}
+
+// shellArgs splits arguments as sshd from 8.7 does: at spaces and tabs
+// outside quotes, with single and double quotes dropped wherever they sit in
+// a word, a backslash taken as itself except before a quote, a backslash, or
+// a space outside quotes, and a word beginning with # ending the line. A
+// quote left open is an error.
+func shellArgs(rest string) ([]string, error) {
+	var args []string
+	for rest = strings.TrimLeft(rest, " \t"); rest != "" && rest[0] != '#'; rest = strings.TrimLeft(rest, " \t") {
+		word, after, closed := shellWord(rest)
+		if !closed {
+			return nil, errors.New("a quoted value is not closed")
+		}
+		args, rest = append(args, word), after
+	}
+	return args, nil
+}
+
+// shellWord takes the first word of s by the rules shellArgs states. closed
+// is false for a quote with none to end it.
+func shellWord(s string) (word, rest string, closed bool) {
+	var out []byte
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && i+1 < len(s) && (strings.IndexByte(`'"\`, s[i+1]) >= 0 || quote == 0 && s[i+1] == ' '):
+			i++
+			out = append(out, s[i])
+		case quote == 0 && (c == ' ' || c == '\t'):
+			return string(out), s[i:], true
+		case quote == 0 && (c == '"' || c == '\''):
+			quote = c
+		case quote != 0 && c == quote:
+			quote = 0
+		default:
+			out = append(out, c)
+		}
+	}
+	return string(out), "", quote == 0
 }
 
 // checkSSHDConfig reads the OpenSSH server configuration at path, with every
@@ -468,11 +644,18 @@ func splitSSHDLine(line string) (keyword string, args []string, err error) {
 // window in which the file can change between the check and the use, and one
 // error already distinguishes absent from unreadable. An absent file fails its
 // own rule and leaves the directive rules unchecked; an unreadable one is an
-// error on all of them. Each directive finding carries where sshd listens,
+// error on all of them. A configuration not read to the end is an error on
+// every directive rule that did not fail: what was not read may set a
+// directive, in a Match block as well as outside one, so no rule holds on the
+// part that was read. Each directive finding carries where sshd listens,
 // which decides how far it can be exploited from. platform says which rules
 // the host's platform defines beyond those every platform has, and what its
-// sshd does with a directive the configuration leaves unset.
-func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, listeners Listeners) {
+// sshd does with a directive the configuration leaves unset. A configuration
+// the host's sshd refuses is not judged: the server does not start with it,
+// so every directive rule is unknown with what sshd said. Where sshd gave no
+// answer the narration says why, for its release and for its acceptance each,
+// and the configuration is judged as read.
+func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, host sshdHost, listeners Listeners) {
 	directives := platform.directives()
 
 	file, err := fspath.OpenTarget(path)
@@ -491,7 +674,20 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	r.pass(ruleSSHDNoConfig)
 	r.note(finding.SymbolInfo, "Configuration file: %s", path)
 
-	config, readErr := parseSSHDConfig(ctx, file, path, filepath.Dir(path))
+	release, releaseErr := host.release(ctx)
+	verdict := host.accepts(ctx, path)
+	if verdict.refused != "" {
+		r.inconclusive(finding.ResultUnknown,
+			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, directives...)
+		return
+	}
+	if releaseErr != nil {
+		r.note(finding.SymbolWarning, "The sshd release could not be read: %v", releaseErr)
+	}
+	if verdict.undetermined != "" {
+		r.note(finding.SymbolWarning, "Whether sshd accepts the configuration was not determined: %s", verdict.undetermined)
+	}
+	config, readErr := parseSSHDConfig(ctx, file, path, filepath.Dir(path), quotingOf(release, releaseErr))
 	j := &sshJudge{
 		r:        r,
 		config:   config,
@@ -520,6 +716,118 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	if platform.emptyPasswords != "" {
 		j.directive(keywordEmptyPasswords, sshRule{name: directiveEmptyPasswords, unsafe: enabled, unsafeKey: platform.emptyPasswords})
 	}
+	if readErr != nil {
+		r.note(finding.SymbolWarning, "%s", j.unread())
+		r.inconclusive(finding.ResultError, j.unread(), directives...)
+	}
+}
+
+// unread states that the configuration was not read to the end, and why.
+func (j *sshJudge) unread() string {
+	return fmt.Sprintf("OpenSSH configuration could not be read in full: %v", j.readErr)
+}
+
+// quotingOf is how the sshd of release splits a line, or quotingUnknown when
+// the release could not be read.
+func quotingOf(release programRelease, err error) sshdQuoting {
+	const major, minor = 8, 7
+	switch {
+	case err != nil:
+		return quotingUnknown
+	case release.atLeast(major, minor):
+		return quotingShell
+	default:
+		return quotingDouble
+	}
+}
+
+// sshdAt is the sshd at path, run with the variables env states, or one that
+// gives no answer when err says the program was not found.
+func sshdAt(path string, env []string, err error) sshdHost {
+	if err != nil {
+		return sshdHost{
+			release: func(context.Context) (programRelease, error) { return programRelease{}, err },
+			accepts: func(context.Context, string) sshdVerdict { return sshdVerdict{undetermined: err.Error()} },
+		}
+	}
+	return sshdHost{
+		release: func(ctx context.Context) (programRelease, error) { return sshdRelease(ctx, env, path) },
+		accepts: func(ctx context.Context, config string) sshdVerdict {
+			_, stderr, err := hostcmd.RunWith(ctx, env, path, "-t", "-f", config)
+			return sshdVerdictOf(string(stderr), err)
+		},
+	}
+}
+
+// sshdVerdictOf reads what sshd -t printed to stderr and how it ended.
+// Neither its exit status nor a message naming a file and line tells a
+// refusal alone: FreeBSD's sshd ends an accepted file it has no host key for
+// on the status of a fault, and a deprecated keyword is named with its line
+// in a file sshd accepts. So a refusal is a failed run that names a line for
+// something other than a deprecation, an accepted file a run that succeeded
+// or ended on the host keys, and anything else is no answer.
+func sshdVerdictOf(stderr string, failed error) sshdVerdict {
+	if failed == nil {
+		return sshdVerdict{}
+	}
+	var faults []string
+	last := ""
+	for _, line := range strings.Split(stderr, "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		last = line
+		if namesConfigLine(line) && !strings.Contains(line, sshdDeprecated) {
+			faults = append(faults, line)
+		}
+	}
+	switch {
+	case len(faults) > 0:
+		return sshdVerdict{refused: strings.Join(faults, "; ")}
+	case slices.ContainsFunc(sshdHostKeyComplaints, func(complaint string) bool { return strings.Contains(last, complaint) }):
+		return sshdVerdict{}
+	case last == "":
+		return sshdVerdict{undetermined: failed.Error()}
+	default:
+		return sshdVerdict{undetermined: fmt.Sprintf("%v: %s", failed, last)}
+	}
+}
+
+// namesConfigLine reports whether a message of sshd names a line of a
+// configuration file, as "/etc/ssh/sshd_config line 3: ..." and
+// "/etc/ssh/sshd_config: line 2: ..." do.
+func namesConfigLine(message string) bool {
+	_, after, ok := strings.Cut(message, " line ")
+	digits := len(after) - len(strings.TrimLeft(after, "0123456789"))
+	return ok && digits > 0 && strings.HasPrefix(after[digits:], ":")
+}
+
+// sshdRelease asks the sshd at path, run with the variables env states, for
+// its release. Every release prints it for -V: from 9.2 as the answer, and
+// before it, where the option is not known, above the usage it then exits on.
+func sshdRelease(ctx context.Context, env []string, path string) (programRelease, error) {
+	stdout, stderr, err := hostcmd.RunWith(ctx, env, path, "-V")
+	release, ok := parseSSHDRelease(string(stdout) + string(stderr))
+	switch {
+	case ok:
+		return release, nil
+	case err != nil:
+		return programRelease{}, fmt.Errorf("%s -V: %w", path, err)
+	default:
+		return programRelease{}, fmt.Errorf("%s -V printed no release", path)
+	}
+}
+
+// parseSSHDRelease reads the release in what sshd -V prints, such as
+// "OpenSSH_8.0p1, OpenSSL 1.1.1k" and "OpenSSH_for_Windows_9.5p2, LibreSSL
+// 3.8.2".
+func parseSSHDRelease(output string) (programRelease, bool) {
+	_, text, ok := strings.Cut(output, sshdReleasePrefix)
+	if !ok {
+		return programRelease{}, false
+	}
+	text = strings.TrimPrefix(text, sshdWindowsBuild)
+	return parseRelease(text[:len(text)-len(strings.TrimLeft(text, "0123456789."))])
 }
 
 // sshdListening records where sshd listens: the TCP sockets listening on the
@@ -548,27 +856,25 @@ func (j *sshJudge) observe(key registry.FindingKey, subjects ...finding.Evidence
 	j.r.observed(key, subjects...)
 }
 
-// directive concludes the rules one directive decides, from its global
-// setting and from each Match block that sets it. An absent directive is a
+// directive concludes the rules one directive decides, from its setting in
+// effect and from each Match block that sets it for the connections it
+// matches. An absent directive is a
 // third condition rather than a variant of either value where the platform
 // states no default for it, because sshd applies its own default to what the
 // configuration does not say, and that default is then not visible in the
 // configuration being audited. Where the platform states the default, an
 // absent directive is judged by it and the evidence says the value is the
 // default. A directive not found in a configuration that could not be read to
-// the end is an error rather than an absence: the part that was not read may
-// have set it. A value sshd refuses is not judged, because the server does
-// not start with it. A Match block that sets an unsafe value fails the rule
+// the end is not an absence: the part that was not read may have set it, which
+// checkSSHDConfig states on every rule. A value sshd refuses is not judged,
+// because the server does not start with it. A Match block that sets an unsafe value fails the rule
 // for the connections it matches, whatever the global setting, and its
 // criteria are recorded with the value.
 func (j *sshJudge) directive(keyword string, rule sshRule) {
-	global := j.config.global[keyword]
+	global, criteria, blocks := j.config.inEffect(keyword)
 	byDefault, stated := j.platform.defaults[keyword]
 	switch {
 	case !global.found && j.readErr != nil:
-		j.r.inconclusive(finding.ResultError,
-			fmt.Sprintf("OpenSSH configuration could not be read in full: %v", j.readErr),
-			rule.unsafeKey, rule.absentKey)
 	case !global.found && stated && rule.unsafe(byDefault):
 		j.observe(rule.unsafeKey, defaultEvidence(rule.name, byDefault))
 	case !global.found && stated:
@@ -584,23 +890,32 @@ func (j *sshJudge) directive(keyword string, rule sshRule) {
 		j.r.inconclusive(finding.ResultUnknown, rejectedReason(rule.name, global), rule.unsafeKey)
 		j.r.pass(rule.absentKey)
 	case rule.unsafe(global.value):
-		j.observe(rule.unsafeKey, evidence(finding.KindDirective, rule.name, fact(finding.FactValue, global.value)))
+		j.observe(rule.unsafeKey, directiveEvidence(rule.name, global.value, criteria))
 		j.r.pass(rule.absentKey)
 	default:
 		j.r.pass(rule.unsafeKey, rule.absentKey)
 	}
 
-	for _, block := range j.config.blocks {
+	for _, block := range blocks {
 		setting, ok := block.settings[keyword]
 		switch {
 		case !ok:
 		case setting.rejected != "":
 			j.r.inconclusive(finding.ResultUnknown, rejectedReason(rule.name, setting)+" (Match "+block.criteria+")", rule.unsafeKey)
 		case rule.unsafe(setting.value):
-			j.observe(rule.unsafeKey, evidence(finding.KindDirective, rule.name,
-				fact(finding.FactValue, setting.value), fact(finding.FactMatch, block.criteria)))
+			j.observe(rule.unsafeKey, directiveEvidence(rule.name, setting.value, block.criteria))
 		}
 	}
+}
+
+// directiveEvidence is the evidence of a directive the configuration sets,
+// with the criteria of the Match block that sets it, empty outside one.
+func directiveEvidence(name, value, criteria string) finding.Evidence {
+	facts := []finding.Fact{fact(finding.FactValue, value)}
+	if criteria != "" {
+		facts = append(facts, fact(finding.FactMatch, criteria))
+	}
+	return evidence(finding.KindDirective, name, facts...)
 }
 
 // defaultEvidence is the evidence of a directive the configuration does not
@@ -609,21 +924,20 @@ func defaultEvidence(name, byDefault string) finding.Evidence {
 	return evidence(finding.KindDirective, name, fact(finding.FactValue, byDefault), fact(finding.FactState, sshdDefaultState))
 }
 
-// inForce returns the value of a directive outside any Match block: the one
-// the configuration sets, or the platform's stated default, with its
-// evidence. When there is none to judge, unjudged is the result that says so
+// inForce returns the value of a directive in effect: the one the
+// configuration sets, or the platform's stated default, with its evidence. When there is none to judge, unjudged is the result that says so
 // and reason why: sshd refuses the value, the configuration was not read to
 // the end, or nothing states the default.
 func (j *sshJudge) inForce(keyword, name string) (value string, subject finding.Evidence, unjudged finding.Result, reason string) {
-	global := j.config.global[keyword]
+	global, criteria, _ := j.config.inEffect(keyword)
 	byDefault, stated := j.platform.defaults[keyword]
 	switch {
 	case global.found && global.rejected != "":
 		return "", subject, finding.ResultUnknown, rejectedReason(name, global)
 	case global.found:
-		return global.value, evidence(finding.KindDirective, name, fact(finding.FactValue, global.value)), "", ""
+		return global.value, directiveEvidence(name, global.value, criteria), "", ""
 	case j.readErr != nil:
-		return "", subject, finding.ResultError, fmt.Sprintf("OpenSSH configuration could not be read in full: %v", j.readErr)
+		return "", subject, finding.ResultError, j.unread()
 	case stated:
 		return byDefault, defaultEvidence(name, byDefault), "", ""
 	default:
@@ -639,7 +953,8 @@ func (j *sshJudge) inForce(keyword, name string) (value string, subject finding.
 // PasswordAuthentication or KbdInteractiveAuthentication." With UsePAM no,
 // sshd was seen to offer the method and refuse the password, so nothing is
 // judged then. A Match block that turns the method on for the connections it
-// matches fails the rule with its criteria; UsePAM is not set in one. The
+// matches fails the rule with its criteria; UsePAM is set in none but Match
+// all. The
 // rule's pass is left to the directive that judges PasswordAuthentication,
 // so this only ever adds a way in or says why it could not tell.
 func (j *sshJudge) keyboardPasswords() {
@@ -665,15 +980,15 @@ func (j *sshJudge) keyboardPasswords() {
 		pamShown = true
 	}
 
-	for _, block := range j.config.blocks {
+	_, _, blocks := j.config.inEffect(keywordKeyboard)
+	for _, block := range blocks {
 		setting, ok := block.settings[keywordKeyboard]
 		switch {
 		case !ok:
 		case setting.rejected != "":
 			j.r.inconclusive(finding.ResultUnknown, rejectedReason(directiveKeyboard, setting)+" (Match "+block.criteria+")", ruleSSHPassword)
 		case enabled(setting.value):
-			subjects := []finding.Evidence{evidence(finding.KindDirective, directiveKeyboard,
-				fact(finding.FactValue, setting.value), fact(finding.FactMatch, block.criteria))}
+			subjects := []finding.Evidence{directiveEvidence(directiveKeyboard, setting.value, block.criteria)}
 			if !pamShown {
 				subjects, pamShown = append(subjects, pamSubject), true
 			}

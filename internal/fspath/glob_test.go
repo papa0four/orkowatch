@@ -1,0 +1,58 @@
+// internal/fspath/glob_test.go
+
+package fspath
+
+import (
+	"errors"
+	"path"
+	"slices"
+	"testing"
+	"testing/fstest"
+)
+
+// Glob matches as sshd's Include was seen to on OpenSSH 8.0 and 9.2, which
+// takes its matches from glob(3): a name that begins with a period, a file or
+// a directory, is matched only by an element that begins with one, and a
+// pattern may hold a wildcard in any element. Matching takes every name.
+func TestGlobMatchesAsGlob3Does(t *testing.T) {
+	fsys := fstest.MapFS{
+		"d/a.conf":       {},
+		"d/b.conf":       {},
+		"d/.hidden.conf": {},
+		"d/other":        {},
+		"sub1/x.conf":    {},
+		"sub2/x.conf":    {},
+		".h/x.conf":      {},
+		"file":           {},
+	}
+	cases := map[string]struct{ glob, matching []string }{
+		"d/*.conf":       {[]string{"d/a.conf", "d/b.conf"}, []string{"d/.hidden.conf", "d/a.conf", "d/b.conf"}},
+		"d/.*.conf":      {[]string{"d/.hidden.conf"}, []string{"d/.hidden.conf"}},
+		"*/x.conf":       {[]string{"sub1/x.conf", "sub2/x.conf"}, []string{".h/x.conf", "sub1/x.conf", "sub2/x.conf"}},
+		"sub[2]/x.conf":  {[]string{"sub2/x.conf"}, []string{"sub2/x.conf"}},
+		"sub?/x.conf":    {[]string{"sub1/x.conf", "sub2/x.conf"}, []string{"sub1/x.conf", "sub2/x.conf"}},
+		"sub1/x.conf":    {[]string{"sub1/x.conf"}, []string{"sub1/x.conf"}},
+		"sub1/absent":    {nil, nil},
+		"absent/*.conf":  {nil, nil},
+		"file/*.conf":    {nil, nil},
+		"file/x.conf":    {nil, nil},
+		"d/*.conf/below": {nil, nil},
+	}
+	for pattern, want := range cases {
+		for name, run := range map[string]func() ([]string, error){
+			"Glob":     func() ([]string, error) { return Glob(fsys, pattern) },
+			"Matching": func() ([]string, error) { return Matching(fsys, pattern) },
+		} {
+			expected := want.glob
+			if name == "Matching" {
+				expected = want.matching
+			}
+			if got, err := run(); err != nil || !slices.Equal(got, expected) {
+				t.Errorf("%s(%q) = %q, %v, want %q", name, pattern, got, err, expected)
+			}
+		}
+	}
+	if _, err := Glob(fsys, "d/[.conf"); !errors.Is(err, path.ErrBadPattern) {
+		t.Errorf("a malformed pattern gave %v, want path.ErrBadPattern", err)
+	}
+}

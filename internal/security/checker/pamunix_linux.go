@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
@@ -188,7 +189,7 @@ func installedPAMUnix(ctx context.Context) pamUnixBuild {
 
 	libraries, symbols, err := linked(build.module)
 	if err != nil {
-		unread := fmt.Sprintf("what %s takes from other libraries could not be read: %v", build.module, err)
+		unread := fmt.Sprintf("what %s takes from other libraries could not be read: %v", build.module, fspath.Cause(err))
 		build.unsalted, build.unlinked = unread, unread
 		return build
 	}
@@ -215,7 +216,7 @@ func readsThroughEconf(module string, libraries []string) (bool, string) {
 	libpam := filepath.Join(filepath.Dir(filepath.Dir(module)), libraries[at])
 	needed, _, err := linked(libpam)
 	if err != nil {
-		return false, fmt.Sprintf("what %s takes from other libraries could not be read: %v", libpam, err)
+		return false, fmt.Sprintf("what %s takes from other libraries could not be read: %v", libpam, fspath.Cause(err))
 	}
 	return named(needed, econfLibrary) >= 0, ""
 }
@@ -278,7 +279,7 @@ func readEncryptMethods(fsys fs.FS) encryptMethods {
 	read := func(file string, unread *[]string) (data []byte, absent bool) {
 		data, err := fs.ReadFile(fsys, file)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			*unread = append(*unread, fmt.Sprintf("/%s could not be read: %v", file, err))
+			*unread = append(*unread, fmt.Sprintf("/%s could not be read: %v", file, fspath.Cause(err)))
 		}
 		return data, errors.Is(err, fs.ErrNotExist)
 	}
@@ -290,9 +291,9 @@ func readEncryptMethods(fsys fs.FS) encryptMethods {
 
 	var others []string
 	for _, pattern := range loginDefsDropIns {
-		files, err := matching(fsys, pattern)
+		files, err := fspath.Matching(fsys, pattern)
 		if err != nil {
-			unreadOthers = append(unreadOthers, fmt.Sprintf("/%s could not be listed: %v", path.Dir(pattern), err))
+			unreadOthers = append(unreadOthers, fmt.Sprintf("/%s could not be listed: %v", path.Dir(pattern), fspath.Cause(err)))
 		}
 		others = append(others, files...)
 	}
