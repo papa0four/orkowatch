@@ -603,7 +603,9 @@ a deprecated keyword is named with its line in a file sshd accepts. A refusal is
 failed run that names a line for anything but a deprecation, and then every directive
 rule is `unknown` with what sshd printed, because the server does not start with the
 file. A run that ended on the host keys accepted the file. Any other failure is no
-answer: it is narrated as a warning and the file is judged as read.
+answer: it is narrated as a warning and the file is judged as read. A release that
+was not read and an acceptance that was not determined are each narrated, so a host
+whose sshd cannot be run states both.
 
 `checkSSHDConfig` observes `ruleSSHDNoConfig` when there is no file and marks the
 directive rules `notchecked`. Otherwise it judges `PermitRootLogin` and

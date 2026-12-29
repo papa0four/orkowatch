@@ -549,6 +549,24 @@ func TestCheckSSHDConfigAsksSSHD(t *testing.T) {
 	}
 }
 
+// A host whose sshd cannot be run lacks two answers, and the narration states
+// each: its release, and whether it accepts the file.
+func TestCheckSSHDConfigStatesEachAnswerItLacks(t *testing.T) {
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	dir := writeConfig(t, map[string]string{"sshd_config": "PermitRootLogin yes\nNoSuchKeyword yes\n"})
+	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
+	checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), noSSHD(), Listeners{View: loopbackSSHD()})
+
+	for _, want := range []string{"The sshd release could not be read", "Whether sshd accepts the configuration was not determined"} {
+		if !slices.ContainsFunc(r.result.Details, func(line string) bool { return strings.Contains(line, want) }) {
+			t.Errorf("the narration %q does not state %q", r.result.Details, want)
+		}
+	}
+	if condition := r.result.Conditions[r.index[ruleSSHRootLogin]]; condition.Result != finding.ResultFail {
+		t.Errorf("%s is %s (%s), want it judged as read", ruleSSHRootLogin, condition.Result, condition.Reason)
+	}
+}
+
 // loopbackSSHD is a host whose port 22 is held on loopback only, by systemd
 // rather than sshd, as a socket-activated sshd is, with sockets on port 22
 // that are not listening and a UDP socket on 22 that sshd does not use.

@@ -653,7 +653,8 @@ func shellWord(s string) (word, rest string, closed bool) {
 // sshd does with a directive the configuration leaves unset. A configuration
 // the host's sshd refuses is not judged: the server does not start with it,
 // so every directive rule is unknown with what sshd said. Where sshd gave no
-// answer the narration says why, and the configuration is judged as read.
+// answer the narration says why, for its release and for its acceptance each,
+// and the configuration is judged as read.
 func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, host sshdHost, listeners Listeners) {
 	directives := platform.directives()
 
@@ -674,14 +675,16 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	r.note(finding.SymbolInfo, "Configuration file: %s", path)
 
 	release, releaseErr := host.release(ctx)
-	switch verdict := host.accepts(ctx, path); {
-	case verdict.refused != "":
+	verdict := host.accepts(ctx, path)
+	if verdict.refused != "" {
 		r.inconclusive(finding.ResultUnknown,
 			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, directives...)
 		return
-	case releaseErr != nil:
+	}
+	if releaseErr != nil {
 		r.note(finding.SymbolWarning, "The sshd release could not be read: %v", releaseErr)
-	case verdict.undetermined != "":
+	}
+	if verdict.undetermined != "" {
 		r.note(finding.SymbolWarning, "Whether sshd accepts the configuration was not determined: %s", verdict.undetermined)
 	}
 	config, readErr := parseSSHDConfig(ctx, file, path, filepath.Dir(path), quotingOf(release, releaseErr))
