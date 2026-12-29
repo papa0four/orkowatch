@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -129,8 +130,10 @@ func krb5ReadsVendorFile(families []registry.Distro) bool {
 // families. With no configuration there is nothing to judge. A distribution
 // installs the file with the libraries, so the rules apply only where the
 // host is seen to use Kerberos: it holds a keytab, or SSSD serves a domain
-// that authenticates with the krb5 provider. sssd and sssdErr are the SSSD
-// configuration as readSSSDConfig returned it.
+// that authenticates with the krb5 provider. A keytab that could not be
+// examined is not an absent one: with nothing else showing the use, the rules
+// are an error. sssd and sssdErr are the SSSD configuration as readSSSDConfig
+// returned it.
 func recordKerberos(r *report, fsys fs.FS, families []registry.Distro, host krb5Host, sssd sssdConfig, sssdErr error) {
 	files, err := krb5ConfigFiles(fsys, families)
 	if err == nil && len(files) == 0 {
@@ -146,7 +149,7 @@ func recordKerberos(r *report, fsys fs.FS, families []registry.Distro, host krb5
 		return
 	}
 
-	signals := krb5Use(fsys, config, sssd)
+	signals, keytabErr := krb5Use(fsys, config, sssd)
 	recorded := signals
 	if realm, ok := config.libdefaults["default_realm"]; ok {
 		recorded = append(recorded, settingEvidence(krb5Subject("default_realm"), realm))
@@ -155,6 +158,10 @@ func recordKerberos(r *report, fsys fs.FS, families []registry.Distro, host krb5
 		r.observed(ruleKrb5Present, recorded...)
 	}
 	switch {
+	case len(signals) == 0 && keytabErr != nil:
+		r.inconclusive(finding.ResultError,
+			fmt.Sprintf("whether the host uses Kerberos could not be determined: %v", keytabErr), krb5Rules...)
+		return
 	case len(signals) == 0 && sssdErr != nil && !errors.Is(sssdErr, fs.ErrNotExist):
 		r.inconclusive(finding.ResultError, fmt.Sprintf(
 			"the host has no keytab, and whether an SSSD domain authenticates with krb5 could not be read: %v", sssdErr), krb5Rules...)
@@ -168,6 +175,10 @@ func recordKerberos(r *report, fsys fs.FS, families []registry.Distro, host krb5
 		r.inconclusive(finding.ResultUnknown,
 			strings.Join(config.refused, "; ")+", so the library does not start with this configuration", krb5Rules...)
 		return
+	case len(config.unread) > 0:
+		r.inconclusive(finding.ResultUnknown,
+			strings.Join(config.unread, "; ")+", so the settings in force are not known", krb5Rules...)
+		return
 	}
 
 	release, releaseErr := host.release()
@@ -178,15 +189,20 @@ func recordKerberos(r *report, fsys fs.FS, families []registry.Distro, host krb5
 }
 
 // krb5Use returns the evidence that the host uses Kerberos: its keytab, and
-// each domain SSSD serves that authenticates with the krb5 provider.
-func krb5Use(fsys fs.FS, config krb5Config, sssd sssdConfig) []finding.Evidence {
+// each domain SSSD serves that authenticates with the krb5 provider. The
+// error is a keytab that may be there and could not be examined.
+func krb5Use(fsys fs.FS, config krb5Config, sssd sssdConfig) ([]finding.Evidence, error) {
 	var signals []finding.Evidence
+	var unexamined error
 	keytab := krb5DefaultKeytab
 	if named, ok := config.libdefaults["default_keytab_name"]; ok {
 		keytab = strings.TrimPrefix(strings.TrimPrefix(named.value, "FILE:"), "/")
 	}
-	if _, err := fs.Stat(fsys, keytab); err == nil {
+	switch _, err := fs.Stat(fsys, keytab); {
+	case err == nil:
 		signals = append(signals, evidence(finding.KindFile, "/"+keytab, fact(finding.FactSource, "keytab")))
+	case !errors.Is(err, fs.ErrNotExist):
+		unexamined = fmt.Errorf("the keytab /%s could not be examined: %w", keytab, fspath.Cause(err))
 	}
 	for _, domain := range sssd.domains() {
 		if domain.auth != "krb5" {
@@ -195,7 +211,7 @@ func krb5Use(fsys fs.FS, config krb5Config, sssd sssdConfig) []finding.Evidence 
 		provider, _ := sssd.get(domain.section, "auth_provider")
 		signals = append(signals, settingEvidence("["+domain.section+"] auth_provider", provider))
 	}
-	return signals
+	return signals, unexamined
 }
 
 // krb5Subject names a [libdefaults] relation as its evidence does.
