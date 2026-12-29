@@ -558,7 +558,7 @@ volume path, `\\?\Volume{...}\`, where it has neither, since any process reaches
 there. With a root, the root and each local volume mounted beneath it are walked. A
 removable, optical, or network drive is left and named, and so is a mount point the plan
 does not hold. A volume without access control lists is not walked: one a path leads to
-is `ruleEveryoneFull` once, and one with only its volume path, as the EFI system partition,
+is `ruleEveryoneFull` once, at its first drive letter where it has several, and one with only its volume path, as the EFI system partition,
 is named, since Windows was seen to deny it to a process that was not elevated.
 
 `scanACLs` walks the roots the same

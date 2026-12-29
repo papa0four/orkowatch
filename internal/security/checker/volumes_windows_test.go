@@ -119,19 +119,29 @@ func TestPlanVolumesBeneathARoot(t *testing.T) {
 }
 
 // A volume both lettered twice is walked by its first letter, and one mounted
-// in itself is not walked again from there.
+// in itself is not walked again from there. One without access control lists
+// that is lettered twice is reported at its first letter alone.
 func TestPlanVolumesWalksAVolumeOnce(t *testing.T) {
 	mounts, labels := volumeMounts([]volume{
 		{name: `\\?\Volume{0}\`, points: []string{`C:\`, `C:\self\`}, drive: windows.DRIVE_FIXED, fstype: "NTFS", acls: true},
 		{name: `\\?\Volume{1}\`, points: []string{`E:\`, `D:\`}, drive: windows.DRIVE_FIXED, fstype: "NTFS", acls: true},
+		{name: `\\?\Volume{2}\`, points: []string{`G:\`, `F:\`}, drive: windows.DRIVE_FIXED, fstype: "exFAT"},
 	}, nil)
 	scan := planVolumes(mounts, labels, "", `C:\`)
 	if want := []string{`C:\`, `D:\`}; !slices.Equal(scan.roots, want) {
 		t.Errorf("roots %q, want %q", scan.roots, want)
 	}
-	want := []string{`C:\self same filesystem as another path walked at C:\`, `E:\ same filesystem as another path walked at D:\`}
+	want := []string{
+		`C:\self same filesystem as another path walked at C:\`,
+		`E:\ same filesystem as another path walked at D:\`,
+		`F:\ keeps no access control lists`,
+		`G:\ same filesystem as another path reported at F:\`,
+	}
 	if got := left(scan); !slices.Equal(got, want) {
 		t.Errorf("left %q, want %q", got, want)
+	}
+	if len(scan.open) != 1 || scan.open[0].point != `F:\` {
+		t.Errorf("reported whole: %+v, want F: alone", scan.open)
 	}
 }
 
