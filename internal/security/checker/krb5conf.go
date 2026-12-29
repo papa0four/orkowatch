@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
@@ -199,7 +200,7 @@ func (p *krb5Parser) include(directive, name, at string) {
 	}
 	entries, err := fs.ReadDir(p.fsys, target)
 	if err != nil {
-		p.refuse("%s includes the directory %s, which could not be read: %v", at, name, err)
+		p.refuse("%s includes the directory %s, which could not be read: %v", at, name, fspath.Cause(err))
 		return
 	}
 	var names []string
@@ -226,7 +227,7 @@ func (p *krb5Parser) includeFile(file, at string) {
 
 	data, err := fs.ReadFile(p.fsys, file)
 	if err != nil {
-		p.refuse("%s includes /%s, which could not be read: %v", at, file, err)
+		p.refuse("%s includes /%s, which could not be read: %v", at, file, fspath.Cause(err))
 		return
 	}
 	p.config.files = append(p.config.files, file)

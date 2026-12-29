@@ -515,7 +515,7 @@ func (j pathJudge) check(cp criticalPath, r *report) {
 		r.note(finding.SymbolInfo, "Path does not exist: %s", cp.path)
 		return
 	case err != nil:
-		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be checked: %v", cp.path, err),
+		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be checked: %v", cp.path, fspath.Cause(err)),
 			ruleExcessMode, ruleNotRootOwned)
 		return
 	}

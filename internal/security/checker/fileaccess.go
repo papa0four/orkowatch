@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 )
 
@@ -50,7 +51,7 @@ type (
 func statOwned(fsys fs.FS, name string, owner fileOwner) (ownedFile, string) {
 	info, err := fs.Stat(fsys, name)
 	if err != nil {
-		return ownedFile{}, fmt.Sprintf("/%s could not be checked: %v", name, err)
+		return ownedFile{}, fmt.Sprintf("/%s could not be checked: %v", name, fspath.Cause(err))
 	}
 	uid, gid, ok := owner(info)
 	if !ok {

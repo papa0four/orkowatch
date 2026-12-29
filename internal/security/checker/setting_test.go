@@ -3,7 +3,6 @@
 package checker
 
 import (
-	"errors"
 	"io/fs"
 	"reflect"
 	"testing"
@@ -122,7 +121,7 @@ func TestStatOwned(t *testing.T) {
 		t.Errorf("evidence %+v, want %+v", got, want)
 	}
 
-	if _, unread := statOwned(fsys, "etc/absent.conf", owner); unread != "/etc/absent.conf could not be checked: "+errors.Join(&fs.PathError{Op: "open", Path: "etc/absent.conf", Err: fs.ErrNotExist}).Error() {
+	if _, unread := statOwned(fsys, "etc/absent.conf", owner); unread != "/etc/absent.conf could not be checked: "+fs.ErrNotExist.Error() {
 		t.Errorf("a file that is absent: %q", unread)
 	}
 	unowned := func(fs.FileInfo) (uint32, uint32, bool) { return 0, 0, false }

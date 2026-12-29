@@ -488,7 +488,7 @@ func (p *sshdParser) includeFile(ctx context.Context, path string, block int) er
 
 	file, err := fspath.OpenTarget(path)
 	if err != nil {
-		return fmt.Errorf("cannot read included %s: %w", path, err)
+		return fmt.Errorf("cannot read included %s: %w", path, fspath.Cause(err))
 	}
 	defer file.Close() //nolint:errcheck // read-only file; close error does not affect scan results
 

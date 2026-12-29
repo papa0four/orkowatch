@@ -10,6 +10,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 const (
@@ -296,7 +298,7 @@ func (l *linuxPAM) list() ([]string, bool) {
 			continue
 		case err != nil:
 			found = true
-			l.hide("%s could not be listed: %v", "/"+dir, err)
+			l.hide("%s could not be listed: %v", "/"+dir, fspath.Cause(err))
 			continue
 		}
 		found = true
@@ -343,7 +345,7 @@ func (l *linuxPAM) readConf() {
 	case errors.Is(err, fs.ErrNotExist):
 		return
 	case err != nil:
-		l.hide("%s could not be read: %v", "/"+l.layout.conf, err)
+		l.hide("%s could not be read: %v", "/"+l.layout.conf, fspath.Cause(err))
 		return
 	}
 	l.conf, err = parsePAMRules(data, true)
@@ -370,7 +372,7 @@ func (l *linuxPAM) read(file, typ string) {
 
 	data, err := fs.ReadFile(l.fsys, file)
 	if err != nil {
-		l.hide("/%s could not be read: %v", file, err)
+		l.hide("/%s could not be read: %v", file, fspath.Cause(err))
 		return
 	}
 	rules, err := parsePAMRules(data, false)

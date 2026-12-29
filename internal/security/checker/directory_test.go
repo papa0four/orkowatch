@@ -48,6 +48,16 @@ func TestReadNSSwitchReadsBelowALongLine(t *testing.T) {
 	}
 }
 
+// A name service switch that could not be read is named once in the reason,
+// by its path on the host, without the path the file system put in its error.
+func TestUnreadNSSWiringNamesTheFileOnce(t *testing.T) {
+	fsys := fstest.MapFS{"etc/nsswitch.conf": {Mode: fs.ModeDir}}
+	_, problems := readNSSWiring(fsys, []registry.Distro{registry.DistroDebian})
+	if len(problems) != 1 || strings.Count(problems[0], "etc/nsswitch.conf") != 1 || !strings.HasPrefix(problems[0], "/etc/nsswitch.conf could not be read: ") {
+		t.Errorf("problems %q, want one naming /etc/nsswitch.conf once", problems)
+	}
+}
+
 // The OpenLDAP client is looked for where each family's libldap reads it, and
 // a distribution of no recognized family is not guessed at.
 func TestOpenLDAPConfig(t *testing.T) {

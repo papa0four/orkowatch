@@ -156,11 +156,7 @@ func osRelease(fsys fs.FS) (map[string]string, error) {
 // unreadable is why the file at path, relative to the root, could not be
 // read, named by its absolute path.
 func unreadable(path string, err error) error {
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
-		err = pathErr.Err
-	}
-	return fmt.Errorf("/%s could not be read: %w", path, err)
+	return fmt.Errorf("/%s could not be read: %w", path, fspath.Cause(err))
 }
 
 // linuxPlatform is the distribution of the Linux host whose files fsys holds,
