@@ -235,13 +235,15 @@ func parseMountInfo(table string, backed map[string]bool) ([]mount, error) {
 
 // parseMountInfoLine reads one mount. The device is what stat reports for
 // files on the filesystem, so two mounts of one filesystem share it, and the
-// root is the directory of the filesystem the mount shows.
+// root is the directory of the filesystem the mount shows. The kernel puts one
+// space between fields and escapes a space, a tab, a newline, and a backslash
+// in a path, so any other white space is part of the path it is in.
 func parseMountInfoLine(text string, backed map[string]bool) (mountInfoLine, error) {
 	malformed := func(what string) (mountInfoLine, error) {
 		return mountInfoLine{}, fmt.Errorf("mountinfo: %s in %q", what, text)
 	}
 
-	fields := strings.Fields(text)
+	fields := strings.Split(text, " ")
 	end := mountInfoOptional
 	for end < len(fields) && fields[end] != mountInfoEnd {
 		end++
