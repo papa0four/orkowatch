@@ -567,21 +567,53 @@ an administrative share is `ruleAdminShare`, which rests on the component
 
 | File | Build | Owns |
 |---|---|---|
-| `ssh.go` | every | `SSHChecker`, the parser (`parseSSHDConfig`, `sshdParser`), `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the six rule keys the configuration decides, three on every platform and three a platform names in its `sshdPlatform` |
-| `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath` |
-| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `checkPuTTY` |
+| `ssh.go` | every | `SSHChecker`, the parser (`parseSSHDConfig`, `sshdParser`, `splitSSHDLine`), `sshdHost`, `sshdAt`, `sshdVerdictOf`, `sshdRelease`, `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the six rule keys the configuration decides, three on every platform and three a platform names in its `sshdPlatform` |
+| `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath`, `hostSSHD` |
+| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `sshdBinary`, `hostSSHD`, `checkPuTTY` |
 
 The configuration is read and judged by the same code on every platform.
 `parseSSHDConfig` reads it the way sshd does: the first value of a keyword is the one
 in force, an `Include` is expanded in order, a `Match` block's settings are kept with
-its criteria, and an `Include` that leads back to a file being read is refused.
+its criteria, and an `Include` that leads back to a file being read is refused. An
+`Include` is expanded by `fspath.GlobPath`, as glob(3) expands it for sshd: a name that
+begins with a period is included only where the pattern names the period, and a
+directory that could not be searched ends the read, since sshd as root may find a file
+there. `Match all` is met by every connection, so the first one that sets a keyword
+replaces the value outside the blocks and shadows the blocks below it
+(`sshConfig.inEffect`), and `Port` and `ListenAddress` are taken in such a block and
+refused in any other.
+
+How a line is split into words is the release's (`splitSSHDLine`, `sshdQuoting`).
+OpenSSH 8.7 changed it. Before it only double quotes are read, a `#` anywhere ends the
+line, and reading stops at an empty word; from it single and double quotes are dropped
+wherever they sit in a word, a backslash escapes a quote, a backslash, or a space, and
+a `#` ends the line only where a word begins. Both readings were compared with `sshd
+-T` line by line, on 8.0 and 8.2 for the first and on 8.9, 9.2, 9.6, and 9.9 for the
+second. The release is read from `sshd -V` (`sshdRelease`, `quotingOf`). With no
+release, a line both readings split alike is read and any other ends the read.
+
+`checkSSHDConfig` asks the host's sshd two things through `sshdHost`, which
+`hostSSHD` makes for the platform: its release, and whether it accepts the file
+(`sshd -t -f`, read by `sshdVerdictOf`). On Unix the program is the `sshd` that
+`hostcmd.Find` finds, run with no environment. On Windows it is the one Windows
+installs (`sshdBinary`), run with `PATH` and `ProgramData`, without which it does not
+answer. Neither the exit status nor a message that names a line is a refusal alone:
+an accepted file ends on the status of a fault where the run can read no host key, and
+a deprecated keyword is named with its line in a file sshd accepts. A refusal is a
+failed run that names a line for anything but a deprecation, and then every directive
+rule is `unknown` with what sshd printed, because the server does not start with the
+file. A run that ended on the host keys accepted the file. Any other failure is no
+answer: it is narrated as a warning and the file is judged as read.
+
 `checkSSHDConfig` observes `ruleSSHDNoConfig` when there is no file and marks the
 directive rules `notchecked`. Otherwise it judges `PermitRootLogin` and
 `PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
 platform judges beyond them. Linux has rules for the two directives being unset
 (`rootLoginUnset`, `passwordAuthUnset`). FreeBSD states sshd's defaults there, judges
 `PermitEmptyPasswords`, and judges keyboard-interactive passwords. Every other
-platform has the zero `sshdPlatform`.
+platform has the zero `sshdPlatform`. A configuration that was not read to the end is
+`error` on every directive rule that did not fail (`sshJudge.unread`): what was not
+read may set a directive, so a pass on the part that was read would not hold.
 
 Each directive finding carries how far the server can be reached: `sshdListening`
 keeps the listening TCP sockets on the ports the configuration names and records
@@ -722,6 +754,19 @@ judges the configuration of OpenLDAP, nslcd, SSSD, and Kerberos. Where a file li
 and how PAM includes are written differ by family, and that choice is code and not a
 definition: `pamLayoutFor`, `openLDAPConfig`, and `krb5VendorConfig` in
 `directory.go`, and `krb5ConfigFiles` in `krb5conf.go`.
+
+Every reader takes the host's files through `fspath.Host`, so what is no regular file
+is refused and never waited on, and a file is read whole only up to a bound.
+`readNSSwitch` reads every line whatever its length. The Kerberos reader keeps two
+things apart (`krb5Config`): `refused` is what the library does not start with, and
+`unread` is what the library takes its settings from and owatch did not read, which is
+a `module` line and an included file that is no regular file or is too large. Both
+leave the encryption rules `unknown`, each with its own reason, since with the second
+the settings in force are not known and nothing was seen to be refused. The rules
+apply only where the host is seen to use Kerberos, and a keytab that could not be
+examined is not an absent one (`krb5Use`): with nothing else showing the use, the
+rules are `error`. A reason that names a file states why it could not be read through
+`fspath.Cause`, so the path is printed once.
 
 On Windows, `Check` reads the local accounts through the Network Management API
 (`localAccounts`), judges each enabled account (`judgeWindowsAccount`), reads the

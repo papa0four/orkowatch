@@ -19,7 +19,7 @@ which call into it.
 |---|---|
 | `internal/hostcmd` | Running a program of the host: by an absolute path, found only in the system's own directories, with no environment or one the caller states |
 | `internal/elevation` | Whether the process is elevated, the operator behind an elevated run, and whether a directory can be changed by someone the run should not trust |
-| `internal/fspath` | The real path of a directory, whether one path lies within another, creating a file only where nothing is, and opening a file only when it is a regular file, or a link leads to one |
+| `internal/fspath` | The real path of a directory, whether one path lies within another, creating a file only where nothing is, opening a file only when it is a regular file, or a link leads to one, the file system a reader of the host's own files takes, expanding a pattern as glob(3) does, and why a file system call failed |
 | `internal/treewalk` | Walking directory trees with a bounded set of workers |
 
 ### `internal/hostcmd`
@@ -29,8 +29,9 @@ printed; when the program fails, the error carries what it printed to standard e
 and a program killed by a signal while run with no environment says so, since a program
 that cannot run without one dies that way. `RunWithPath` does the same with `PATH` naming
 the system's own directories, for a program that runs others by their names. `RunWith` runs one with the variables its
-caller states and no other. Both refuse a path that is not absolute, since it would be
-searched for.
+caller states and no other, and `SystemPath` is that `PATH` variable for a caller of
+`RunWith` whose program needs it beside others. All refuse a path that is not absolute,
+since it would be searched for.
 
 Every program is held to `standard`, its `limits`, so none can hold owatch or fill its
 memory: it is killed once it has run 2 minutes, or printed 64 MiB to either output, or
@@ -141,6 +142,20 @@ Two rules judge a directory, and they differ on purpose:
   with `ErrNotRegular` otherwise. It does not follow a link (`O_NOFOLLOW` on Unix,
   `FILE_FLAG_OPEN_REPARSE_POINT` on Windows), does not wait on a FIFO (`O_NONBLOCK`),
   and judges the type from the open file or handle, not from the path a second time.
+- `Host` (`host.go`) is the file system under a root as a reader of the host's own
+  files takes it, in place of `os.DirFS`. A file is opened through `OpenTarget`, so a
+  FIFO or a device in a directory a reader lists, or that an include names, fails with
+  `ErrNotRegular` and is never waited on. A file read whole is read up to 16 MiB
+  (`maxHostFile`, a chosen bound) and fails with `ErrTooLarge` beyond it.
+- `Glob` (`glob.go`) expands a pattern under a file system as glob(3) does: element by
+  element, with a name that begins with a period matched only by an element that
+  begins with one. A directory that is there and could not be searched is returned as
+  an error beside what was matched, where `filepath.Glob` and `fs.Glob` read it as
+  holding nothing. `Matching` is the same for a program that lists a directory and
+  compares each name itself, to which a leading period is a character like any other.
+  `GlobPath` is `Glob` for a pattern that is a path of the host.
+- `Cause` (`cause.go`) is why a file system call failed without the call and the path
+  the file system put before it, for a message that names the file itself.
 
 ### `internal/treewalk`
 
@@ -189,7 +204,8 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `hostcmd.Run`, `RunProgram`, `Find`, `ExitCode` | `internal/security/checker`, `internal/softwarelist`, `internal/account`, `internal/osfingerprint` |
 | `hostcmd.Start` | `internal/security/checker/scan_apart_unix.go`, which runs owatch itself to walk the filesystems a program serves |
 | `hostcmd.RunWithPath` | `internal/security/checker/firewall_unix.go`, for `ufw`, whose status runs `sysctl` |
-| `hostcmd.RunWith` | `internal/security/checker/privilege.go`, which adds `LC_ALL=C` to the environment of `sudo`, which needs it to run and be read |
+| `hostcmd.RunWith` | `internal/security/checker/privilege.go`, which adds `LC_ALL=C` to the environment of `sudo`, which needs it to run and be read; `internal/security/checker/ssh.go`, which asks sshd for its release and whether it accepts a configuration; `internal/bsdfilter/host_bsd.go` |
+| `hostcmd.SystemPath` | `internal/security/checker/ssh_windows.go`, for the sshd of Windows, which needs `PATH` and `ProgramData` |
 | `elevation.Elevated` | `internal/report/write.go`, `internal/dataset/store`, `internal/dataset/fetch/fetch.go`, `cmd/commands/refresh/refresh.go`, `internal/security/checker/privilege.go` |
 | `elevation.AdministratorInEffect` | `internal/sockets/read_linux.go`, `internal/sockets/read_freebsd.go`, `internal/sockets/read_windows.go` |
 | `elevation.Unelevated` | `cmd/commands/all.go`, `cmd/commands/security/security.go` |
@@ -201,6 +217,10 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.CreateNew` | `internal/report/write.go`, `internal/dataset/store` |
 | `fspath.OpenRegular` | `internal/dataset/store` |
 | `fspath.OpenTarget` | `internal/security/checker/ssh.go` |
+| `fspath.Host` | `internal/security/checker` (`directory_linux.go`, `users_linux.go`, `users_freebsd.go`), `internal/osfingerprint` |
+| `fspath.GlobPath` | `internal/security/checker/ssh.go`, for sshd's `Include`, and `directory_linux.go` |
+| `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
+| `fspath.Cause` | `internal/security/checker`, `internal/osfingerprint/linuxrelease.go` |
 | `treewalk.Run` | `internal/security/checker/permissions_windows.go` |
 | `treewalk.RunBounded`, `Within`, `ReadBound` | `internal/security/checker/permissions_unix.go`, `scan_apart_unix.go` |
 
@@ -274,7 +294,10 @@ its own number of workers (`scanWorkers`).
   `AdministratorInEffect`), and what the notice says and when (`notice_test.go`).
 - `internal/fspath` tests that `CreateNew` refuses an existing file and a link and
   keeps its mode, that `OpenRegular` refuses a link, a directory, and a FIFO, that `OpenTarget`
-  follows a link to a file and refuses the other two, that
+  follows a link to a file and refuses the other two, that `Host` reads a regular file
+  within its limit and refuses what is none (`host_test.go`, `host_unix_test.go`), that
+  `Glob` matches as glob(3) does and reports a directory it could not search
+  (`glob_test.go`, `glob_unix_test.go`), what `Cause` returns, that
   `Real` resolves links and keeps the system's reason, and that `Within` compares on
   boundaries and, on Windows, without case.
 - `internal/treewalk/treewalk_test.go` walks several roots and none, and shows a quiet
