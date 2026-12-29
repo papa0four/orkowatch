@@ -138,16 +138,16 @@ func TestProtectedStoreIsNeverReadWhenOpen(t *testing.T) {
 	}
 }
 
-// The account's own store, and a directory to carry, are made as before and
-// judged by nothing.
-func TestUnprotectedStoreIsNotJudged(t *testing.T) {
+// The account's own store, and a directory to carry, are made as before, and
+// a dataset's directory the store made passes its judgment.
+func TestUnprotectedStoreAcceptsItsOwnDirectories(t *testing.T) {
 	s, src := stores(t)
 	put(t, src, wanted, content, now.Add(-time.Hour), nil)
 	if got := importFrom(t, s, src); len(got) != 1 || got[0].Result != Installed {
 		t.Fatalf("outcomes %+v", got)
 	}
 	if err := s.judged(s.dir("wanted")); err != nil {
-		t.Errorf("an unprotected store was judged: %v", err)
+		t.Errorf("an unprotected store refused its own directory: %v", err)
 	}
 }
 

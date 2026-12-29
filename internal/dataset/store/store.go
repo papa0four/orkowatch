@@ -174,9 +174,10 @@ func (s Store) read(d dataset.Dataset, now time.Time, consume func(io.Reader) er
 }
 
 // manifest is the manifest of the dataset d held in the store, validated for
-// d at now. In a protected store the dataset's directory is judged first, with
+// d at now. The dataset's directory is judged first, in a protected store with
 // the store's own, so nothing is read from a directory someone who is not an
-// administrator can change. Whatever refuses it is ErrUnusable.
+// administrator can change, or through a link. Whatever refuses it is
+// ErrUnusable.
 func (s Store) manifest(d dataset.Dataset, now time.Time) (dataset.Manifest, error) {
 	if err := s.judged(s.dir(d.ID())); err != nil {
 		return dataset.Manifest{}, unusable(err)
