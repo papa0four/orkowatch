@@ -326,18 +326,18 @@ func TestReadEncryptMethods(t *testing.T) {
 	// A file that exists and cannot be read is not an absent one, so the
 	// vendor files stay unread beside it.
 	got = readEncryptMethods(deniedFS{files(), []string{"etc/login.defs"}})
-	if got.plain != nil || got.econf != nil || !slices.Equal(got.others, dropIns) || got.unread != "/etc/login.defs could not be read: open etc/login.defs: permission denied" || got.unreadOthers != "" {
+	if got.plain != nil || got.econf != nil || !slices.Equal(got.others, dropIns) || got.unread != "/etc/login.defs could not be read: permission denied" || got.unreadOthers != "" {
 		t.Errorf("login.defs not read: %+v %+v, unread %q %q", got.plain, got.others, got.unread, got.unreadOthers)
 	}
 
 	got = readEncryptMethods(deniedFS{files(), []string{"etc/login.defs.d/b.defs"}})
-	if got.plain == nil || !slices.Equal(got.others, dropIns[1:]) || got.unread != "" || got.unreadOthers != "/etc/login.defs.d/b.defs could not be read: open etc/login.defs.d/b.defs: permission denied" {
+	if got.plain == nil || !slices.Equal(got.others, dropIns[1:]) || got.unread != "" || got.unreadOthers != "/etc/login.defs.d/b.defs could not be read: permission denied" {
 		t.Errorf("a drop-in file not read: %+v %+v, unread %q %q", got.plain, got.others, got.unread, got.unreadOthers)
 	}
 
 	// A directory of drop-ins that cannot be listed may hold one.
 	got = readEncryptMethods(deniedFS{files(), []string{"etc/login.defs.d"}})
-	if !slices.Equal(got.others, dropIns[1:]) || got.unreadOthers != "/etc/login.defs.d could not be listed: open etc/login.defs.d: permission denied" {
+	if !slices.Equal(got.others, dropIns[1:]) || got.unreadOthers != "/etc/login.defs.d could not be listed: permission denied" {
 		t.Errorf("a drop-in directory not listed: %+v, unread %q", got.others, got.unreadOthers)
 	}
 }

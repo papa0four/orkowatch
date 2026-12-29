@@ -94,7 +94,7 @@ func TestEmptyAdmittedWithNoRule(t *testing.T) {
 		{"the option nowhere", linuxHost(without), "none: no auth rule gives pam_unix.so nullok"},
 		{
 			"a file not opened", deniedFS{linuxHost(without), []string{"etc/pam.d/su"}},
-			"not established: part of the PAM configuration could not be read: /etc/pam.d/su could not be read: open etc/pam.d/su: permission denied",
+			"not established: part of the PAM configuration could not be read: /etc/pam.d/su could not be read: permission denied",
 		},
 	} {
 		if got := readPAMUnix(newLinuxPAM(tc.fsys, debianPAM), wholeWord).emptyAdmitted(); got != tc.want {
