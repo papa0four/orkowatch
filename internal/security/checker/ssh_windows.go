@@ -72,7 +72,7 @@ func (s *WindowsSSHChecker) Check(ctx context.Context) finding.AuditResult {
 			r.inconclusive(finding.ResultError, "OpenSSH configuration could not be located: "+err.Error(),
 				ruleSSHDNoConfig, ruleSSHRootLogin, ruleSSHPassword)
 		} else {
-			checkSSHDConfig(ctx, r, config, sshdPlatformFor(s.osCtx), installedSSHD, s.listeners(ctx))
+			checkSSHDConfig(ctx, r, config, sshdPlatformFor(s.osCtx), hostSSHD(), s.listeners(ctx))
 		}
 	}
 	s.checkPuTTY(r)
@@ -124,24 +124,24 @@ func sshdBinary() (string, error) {
 	return winfolder.System.Path("OpenSSH", "sshd.exe")
 }
 
-// installedSSHD asks the sshd Windows ships for its release. A server
-// installed elsewhere is not asked, which leaves the release not known.
-// OpenSSH for Windows 9.5 printed nothing for -V without ProgramData and
-// ended on an access violation without PATH, so it is given both.
-func installedSSHD(ctx context.Context) (programRelease, error) {
+// hostSSHD is the sshd Windows ships. A server installed elsewhere is not
+// asked, which leaves its answers not had. OpenSSH for Windows 9.5 printed
+// nothing for -V without ProgramData and ended on an access violation
+// without PATH, so it is given both.
+func hostSSHD() sshdHost {
 	binary, err := sshdBinary()
 	if err != nil {
-		return programRelease{}, err
+		return sshdAt("", nil, err)
 	}
 	path, err := hostcmd.SystemPath()
 	if err != nil {
-		return programRelease{}, err
+		return sshdAt("", nil, err)
 	}
 	data, err := winfolder.ProgramData.Path()
 	if err != nil {
-		return programRelease{}, err
+		return sshdAt("", nil, err)
 	}
-	return sshdRelease(ctx, []string{path, "ProgramData=" + data}, binary)
+	return sshdAt(binary, []string{path, "ProgramData=" + data}, nil)
 }
 
 // checkPuTTY records PuTTY presence and any saved sessions. Both are context

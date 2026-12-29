@@ -5,6 +5,7 @@ package checker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,10 +45,10 @@ func parseIn(t *testing.T, dir string) (sshConfig, error) {
 	return parseSSHDConfig(context.Background(), file, path, dir, quotingUnknown)
 }
 
-// unreadRelease is a host whose sshd release could not be read, under which a
+// noSSHD is a host with a configuration and no sshd to ask, under which a
 // line is read only where every release splits it alike.
-func unreadRelease(context.Context) (programRelease, error) {
-	return programRelease{}, errors.New("no sshd is installed")
+func noSSHD() sshdHost {
+	return sshdAt("", nil, errors.New("no sshd is installed"))
 }
 
 // The global value the parser takes is the one sshd uses. Each expectation is
@@ -314,7 +315,7 @@ func TestCheckSSHDConfigJudgesTheAssembledConfiguration(t *testing.T) {
 		dir := writeConfig(t, map[string]string{"sshd_config": c.config, "d/50-cloud.conf": "PasswordAuthentication yes\n"})
 		linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), unreadRelease, Listeners{View: loopbackSSHD()})
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), noSSHD(), Listeners{View: loopbackSSHD()})
 		condition := r.result.Conditions[r.index[registry.FindingKey(c.key)]]
 		if condition.Result != c.result {
 			t.Errorf("%s: %s is %s (%s), want %s", name, c.key, condition.Result, condition.Reason, c.result)
@@ -365,7 +366,7 @@ func TestCheckSSHDConfigStatesAnUnfinishedRead(t *testing.T) {
 	for name, c := range cases {
 		dir := writeConfig(t, map[string]string{"sshd_config": c.config})
 		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), unreadRelease, Listeners{View: loopbackSSHD()})
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), noSSHD(), Listeners{View: loopbackSSHD()})
 		for key, want := range c.want {
 			if condition := r.result.Conditions[r.index[key]]; condition.Result != want {
 				t.Errorf("%s: %s is %s (%s), want %s", name, key, condition.Result, condition.Reason, want)
@@ -412,7 +413,7 @@ func TestMatchAllDecidesForEveryConnection(t *testing.T) {
 	for name, c := range cases {
 		dir := writeConfig(t, map[string]string{"sshd_config": c.config})
 		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), unreadRelease, Listeners{View: loopbackSSHD()})
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), noSSHD(), Listeners{View: loopbackSSHD()})
 		for key, want := range c.want {
 			condition := r.result.Conditions[r.index[key]]
 			if condition.Result != want {
@@ -446,6 +447,85 @@ func TestMatchAllTakesGlobalDirectives(t *testing.T) {
 		dir := writeConfig(t, map[string]string{"sshd_config": refused})
 		if _, err := parseIn(t, dir); err == nil {
 			t.Errorf("%q: sshd refuses this file and the parser accepted it", refused)
+		}
+	}
+}
+
+// Each verdict is read from what sshd -t printed and how it ended on the
+// host named: an accepted file as root and as a regular account, a fault, a
+// deprecated keyword in an accepted file, and an end that says nothing of the
+// configuration.
+func TestSSHDVerdictIsReadFromWhatSSHDPrinted(t *testing.T) {
+	const accepted, refused, undetermined = "accepted", "refused", "undetermined"
+	status := func(code int) error { return fmt.Errorf("exit status %d", code) }
+	cases := map[string]struct {
+		stderr string
+		failed error
+		want   string
+	}{
+		"accepted as root":                              {"", nil, accepted},
+		"a deprecated keyword as root":                  {"/etc/ssh/sshd_config line 2: Deprecated option RSAAuthentication\n", nil, accepted},
+		"accepted, regular account, Linux 8.0 to 9.9":   {"sshd: no hostkeys available -- exiting.\n", status(1), accepted},
+		"accepted, regular account, Windows 9.5":        {"sshd: no hostkeys available -- exiting.\r\n", status(1), accepted},
+		"accepted, regular account, FreeBSD 10.0":       {"No host key files found\n", status(255), accepted},
+		"deprecated, regular account, FreeBSD 10.0":     {"/tmp/c line 2: Deprecated option RSAAuthentication\nNo host key files found\n", status(255), accepted},
+		"deprecated, regular account, OpenBSD 10.6":     {"/tmp/c line 2: Deprecated option RSAAuthentication\nsshd: no hostkeys available -- exiting.\n", status(1), accepted},
+		"an unknown keyword":                            {"/etc/ssh/sshd_config: line 2: Bad configuration option: NoSuchKeyword\n/etc/ssh/sshd_config: terminating, 1 bad configuration options\n", status(255), refused},
+		"a value sshd does not take":                    {"/etc/ssh/sshd_config line 1: unsupported option \"maybe\".\n", status(255), refused},
+		"a directive not allowed in a Match block":      {"/etc/ssh/sshd_config line 2: Directive 'UsePAM' is not allowed within a Match block\n", status(255), refused},
+		"a deprecated keyword above a fault":            {"/tmp/c line 1: Deprecated option RSAAuthentication\n/tmp/c line 2: unsupported option \"maybe\".\n", status(255), refused},
+		"no privilege separation directory, Debian 9.2": {"Missing privilege separation directory: /run/sshd\n", status(255), undetermined},
+		"a configuration the account may not read":      {"/etc/ssh/sshd_config: Permission denied\n", status(1), undetermined},
+		"a run that printed nothing":                    {"", status(255), undetermined},
+	}
+	for name, c := range cases {
+		verdict := sshdVerdictOf(c.stderr, c.failed)
+		got := accepted
+		switch {
+		case verdict.refused != "":
+			got = refused
+		case verdict.undetermined != "":
+			got = undetermined
+		}
+		if got != c.want {
+			t.Errorf("%s: %s (%+v), want %s", name, got, verdict, c.want)
+		}
+	}
+}
+
+// A configuration sshd refuses is not judged: every directive rule is
+// unknown with what sshd said, whatever the file sets. One it accepts, and
+// one it gave no answer on, are judged as read, and the narration says when
+// there was no answer.
+func TestCheckSSHDConfigAsksSSHD(t *testing.T) {
+	const config = "PermitRootLogin yes\nPasswordAuthentication no\nNoSuchKeyword yes\n"
+	const said = "/etc/ssh/sshd_config: line 3: Bad configuration option: NoSuchKeyword"
+	release := func(context.Context) (programRelease, error) { return programRelease{major: 9, minor: 2}, nil }
+	cases := map[string]struct {
+		verdict  sshdVerdict
+		want     finding.Result
+		narrated string
+	}{
+		"refused":      {sshdVerdict{refused: said}, finding.ResultUnknown, ""},
+		"accepted":     {sshdVerdict{}, finding.ResultFail, ""},
+		"undetermined": {sshdVerdict{undetermined: "exit status 255: Missing privilege separation directory: /run/sshd"}, finding.ResultFail, "was not determined"},
+	}
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	for name, c := range cases {
+		dir := writeConfig(t, map[string]string{"sshd_config": config})
+		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
+		host := sshdHost{release: release, accepts: func(context.Context, string) sshdVerdict { return c.verdict }}
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), host, Listeners{View: loopbackSSHD()})
+		condition := r.result.Conditions[r.index[ruleSSHRootLogin]]
+		if condition.Result != c.want {
+			t.Errorf("%s: %s is %s (%s), want %s", name, ruleSSHRootLogin, condition.Result, condition.Reason, c.want)
+		}
+		if c.verdict.refused != "" && !strings.Contains(condition.Reason, said) {
+			t.Errorf("%s: the reason %q does not carry what sshd said", name, condition.Reason)
+		}
+		stated := slices.ContainsFunc(r.result.Details, func(line string) bool { return strings.Contains(line, "was not determined") })
+		if stated != (c.narrated != "") {
+			t.Errorf("%s: the narration %q, want no answer stated: %t", name, r.result.Details, c.narrated != "")
 		}
 	}
 }
@@ -612,7 +692,7 @@ func TestFreeBSDJudgesDefaultsAndKeyboardInteractive(t *testing.T) {
 	for _, c := range cases {
 		dir := writeConfig(t, map[string]string{"sshd_config": c.config})
 		r := &report{osCtx: freebsd, index: make(map[registry.FindingKey]int)}
-		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(freebsd), unreadRelease, unread)
+		checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(freebsd), noSSHD(), unread)
 
 		for key, want := range map[registry.FindingKey]finding.Result{
 			ruleSSHRootLogin: c.root, ruleSSHPassword: c.password, ruleSSHEmptyPasswords: c.empty,
@@ -633,7 +713,7 @@ func TestFreeBSDJudgesDefaultsAndKeyboardInteractive(t *testing.T) {
 	// directives let a password in and that neither is set.
 	dir := writeConfig(t, map[string]string{"sshd_config": "Subsystem sftp /usr/libexec/sftp-server\n"})
 	r := &report{osCtx: freebsd, index: make(map[registry.FindingKey]int)}
-	checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(freebsd), unreadRelease, unread)
+	checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(freebsd), noSSHD(), unread)
 	way := evidenceOfKind(r.result.Conditions[r.index[ruleSSHPassword]], finding.KindDirective)
 	if len(way) != 2 || way[0].Subject != directiveKeyboard || way[1].Subject != directiveUsePAM {
 		t.Fatalf("the way a password gets in is recorded as %+v", way)
@@ -652,7 +732,7 @@ func TestUnsetDirectiveWithoutAStatedDefault(t *testing.T) {
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 	dir := writeConfig(t, map[string]string{"sshd_config": "KbdInteractiveAuthentication yes\nUsePAM yes\nPermitEmptyPasswords yes\n"})
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-	checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), unreadRelease, Listeners{View: loopbackSSHD()})
+	checkSSHDConfig(context.Background(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), noSSHD(), Listeners{View: loopbackSSHD()})
 
 	for key, want := range map[registry.FindingKey]finding.Result{
 		ruleSSHRootLogin: finding.ResultNotChecked, ruleSSHPassword: finding.ResultNotChecked,

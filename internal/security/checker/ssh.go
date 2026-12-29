@@ -112,6 +112,22 @@ type (
 		keyboardPasswords bool
 	}
 
+	// sshdHost is what the check asks of the host's sshd: its release, which
+	// decides how a line is split, and whether it accepts the configuration
+	// at a path.
+	sshdHost struct {
+		release func(context.Context) (programRelease, error)
+		accepts func(ctx context.Context, config string) sshdVerdict
+	}
+
+	// sshdVerdict is what sshd -t says of a configuration. The zero value is
+	// one it accepts. refused holds what it printed of a configuration it
+	// does not start with, and undetermined why its answer was not had.
+	sshdVerdict struct {
+		refused      string
+		undetermined string
+	}
+
 	// sshJudge concludes the directive rules of one configuration. reach,
 	// where sshd listens, is recorded once on each finding raised, whichever
 	// directive raises it first.
@@ -163,6 +179,14 @@ const (
 	sshdReleasePrefix = "OpenSSH_"
 	sshdWindowsBuild  = "for_Windows_"
 )
+
+// What sshd -t printed on a configuration it accepted and then ended on,
+// having found no host key the account may read: the first on OpenSSH 8.0 to
+// 10.6 on Linux, Windows, and OpenBSD, the second on FreeBSD 15.1.
+var sshdHostKeyComplaints = []string{"no hostkeys available", "No host key files found"}
+
+// What sshd -t prints with a file and line for a keyword it still accepts.
+const sshdDeprecated = "Deprecated option"
 
 // matchAll is the Match criterion every connection meets. sshd reads it
 // without regard to case and refuses it beside any other criterion.
@@ -623,9 +647,11 @@ func shellWord(s string) (word, rest string, closed bool) {
 // part that was read. Each directive finding carries where sshd listens,
 // which decides how far it can be exploited from. platform says which rules
 // the host's platform defines beyond those every platform has, and what its
-// sshd does with a directive the configuration leaves unset. installed gives
-// the release of the host's sshd, which decides how a line is split.
-func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, installed func(context.Context) (programRelease, error), listeners Listeners) {
+// sshd does with a directive the configuration leaves unset. A configuration
+// the host's sshd refuses is not judged: the server does not start with it,
+// so every directive rule is unknown with what sshd said. Where sshd gave no
+// answer the narration says why, and the configuration is judged as read.
+func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, host sshdHost, listeners Listeners) {
 	directives := platform.directives()
 
 	file, err := fspath.OpenTarget(path)
@@ -644,9 +670,16 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	r.pass(ruleSSHDNoConfig)
 	r.note(finding.SymbolInfo, "Configuration file: %s", path)
 
-	release, releaseErr := installed(ctx)
-	if releaseErr != nil {
+	release, releaseErr := host.release(ctx)
+	switch verdict := host.accepts(ctx, path); {
+	case verdict.refused != "":
+		r.inconclusive(finding.ResultUnknown,
+			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, directives...)
+		return
+	case releaseErr != nil:
 		r.note(finding.SymbolWarning, "The sshd release could not be read: %v", releaseErr)
+	case verdict.undetermined != "":
+		r.note(finding.SymbolWarning, "Whether sshd accepts the configuration was not determined: %s", verdict.undetermined)
 	}
 	config, readErr := parseSSHDConfig(ctx, file, path, filepath.Dir(path), quotingOf(release, releaseErr))
 	j := &sshJudge{
@@ -700,6 +733,67 @@ func quotingOf(release programRelease, err error) sshdQuoting {
 	default:
 		return quotingDouble
 	}
+}
+
+// sshdAt is the sshd at path, run with the variables env states, or one that
+// gives no answer when err says the program was not found.
+func sshdAt(path string, env []string, err error) sshdHost {
+	if err != nil {
+		return sshdHost{
+			release: func(context.Context) (programRelease, error) { return programRelease{}, err },
+			accepts: func(context.Context, string) sshdVerdict { return sshdVerdict{undetermined: err.Error()} },
+		}
+	}
+	return sshdHost{
+		release: func(ctx context.Context) (programRelease, error) { return sshdRelease(ctx, env, path) },
+		accepts: func(ctx context.Context, config string) sshdVerdict {
+			_, stderr, err := hostcmd.RunWith(ctx, env, path, "-t", "-f", config)
+			return sshdVerdictOf(string(stderr), err)
+		},
+	}
+}
+
+// sshdVerdictOf reads what sshd -t printed to stderr and how it ended.
+// Neither its exit status nor a message naming a file and line tells a
+// refusal alone: FreeBSD's sshd ends an accepted file it has no host key for
+// on the status of a fault, and a deprecated keyword is named with its line
+// in a file sshd accepts. So a refusal is a failed run that names a line for
+// something other than a deprecation, an accepted file a run that succeeded
+// or ended on the host keys, and anything else is no answer.
+func sshdVerdictOf(stderr string, failed error) sshdVerdict {
+	if failed == nil {
+		return sshdVerdict{}
+	}
+	var faults []string
+	last := ""
+	for _, line := range strings.Split(stderr, "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		last = line
+		if namesConfigLine(line) && !strings.Contains(line, sshdDeprecated) {
+			faults = append(faults, line)
+		}
+	}
+	switch {
+	case len(faults) > 0:
+		return sshdVerdict{refused: strings.Join(faults, "; ")}
+	case slices.ContainsFunc(sshdHostKeyComplaints, func(complaint string) bool { return strings.Contains(last, complaint) }):
+		return sshdVerdict{}
+	case last == "":
+		return sshdVerdict{undetermined: failed.Error()}
+	default:
+		return sshdVerdict{undetermined: fmt.Sprintf("%v: %s", failed, last)}
+	}
+}
+
+// namesConfigLine reports whether a message of sshd names a line of a
+// configuration file, as "/etc/ssh/sshd_config line 3: ..." and
+// "/etc/ssh/sshd_config: line 2: ..." do.
+func namesConfigLine(message string) bool {
+	_, after, ok := strings.Cut(message, " line ")
+	digits := len(after) - len(strings.TrimLeft(after, "0123456789"))
+	return ok && digits > 0 && strings.HasPrefix(after[digits:], ":")
 }
 
 // sshdRelease asks the sshd at path, run with the variables env states, for

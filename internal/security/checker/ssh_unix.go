@@ -42,15 +42,13 @@ func (s *UnixSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
 	platform := sshdPlatformFor(s.osCtx)
 	r.restsOnInstalled(sshdSubject, append(platform.directives(), ruleSSHDNoConfig)...)
-	checkSSHDConfig(ctx, r, sshdConfigPath, platform, installedSSHD, s.listeners(ctx))
+	checkSSHDConfig(ctx, r, sshdConfigPath, platform, hostSSHD(), s.listeners(ctx))
 	return r.finish(ctx)
 }
 
-// installedSSHD asks the host's sshd for its release.
-func installedSSHD(ctx context.Context) (programRelease, error) {
+// hostSSHD is the sshd in the system's own directories, run with no
+// environment.
+func hostSSHD() sshdHost {
 	path, err := hostcmd.Find(sshdSubject)
-	if err != nil {
-		return programRelease{}, err
-	}
-	return sshdRelease(ctx, nil, path)
+	return sshdAt(path, nil, err)
 }
