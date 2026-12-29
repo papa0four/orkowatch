@@ -453,7 +453,8 @@ The path the check scans is `Options.FilePermsPath`, empty for the whole system.
 `effectiveRoot` resolves it. A root that cannot be resolved is `error` on every rule
 on Unix, and on the four access control rules on Windows, where the share rule is
 still concluded. The audit command asks `audit.ScanRootAccessible` of a root an operator
-named before any check runs, and refuses one that is not there or does not answer.
+named before any check runs, and refuses one that is not there or does not answer; a run
+that ended first is told so and not that the path did not answer.
 
 On Unix the check has two parts. `checkCriticalPaths` judges the paths
 `criticalPaths` lists for the platform that lie within the root: a mode beyond the

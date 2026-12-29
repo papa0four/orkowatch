@@ -446,9 +446,10 @@ func servedRoot(ctx context.Context, path string) (string, bool) {
 }
 
 // ScanRootAccessible reports why a scan root an operator named cannot be
-// scanned: it is not there, or its filesystem does not answer. A root on a
-// served filesystem is not asked about here, since the asking could hold this
-// process for good: the process that walks it finds out, and the scan says.
+// scanned: it is not there, its filesystem does not answer, or the run ended
+// first. A root on a served filesystem is not asked about here, since the
+// asking could hold this process for good: the process that walks it finds
+// out, and the scan says.
 func ScanRootAccessible(ctx context.Context, path string) error {
 	if _, served := servedRoot(ctx, path); served {
 		return nil
@@ -458,6 +459,8 @@ func ScanRootAccessible(ctx context.Context, path string) error {
 		return err
 	})
 	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("path was not examined: %s: %w", path, ctx.Err())
 	case !answered:
 		return fmt.Errorf("path did not answer within %s: %s", treewalk.ReadBound, path)
 	case err != nil:
