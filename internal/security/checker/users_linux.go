@@ -6,10 +6,10 @@ package checker
 
 import (
 	"context"
-	"os"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
@@ -56,7 +56,7 @@ type hostPAM = *linuxPAM
 // newHostPAM returns the reading of the configuration a host of families
 // has.
 func newHostPAM(families []registry.Distro) hostPAM {
-	return newLinuxPAM(os.DirFS("/"), pamLayoutFor(families))
+	return newLinuxPAM(fspath.Host("/"), pamLayoutFor(families))
 }
 
 // unusablePrefixes begin a shadow password field that passwd -l locked or
@@ -112,7 +112,7 @@ func readHostAccounts(ctx context.Context, pam hostPAM, families []registry.Dist
 	host.applyNullok(use, linuxNullokShips, families)
 	build := installedPAMUnix(ctx)
 	host.pamUnixFile = build.module
-	host.applyHashMethod(use, build, readEncryptMethods(os.DirFS("/")))
+	host.applyHashMethod(use, build, readEncryptMethods(fspath.Host("/")))
 	return host, nil
 }
 

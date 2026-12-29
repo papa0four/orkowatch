@@ -8,10 +8,10 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -22,7 +22,7 @@ import (
 // configuration of the clients whose rules are defined. What could not be read
 // is stated, so reduced coverage is not read as no wiring.
 func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report, pam hostPAM) {
-	root := os.DirFS("/")
+	root := fspath.Host("/")
 	directoryRests(r)
 	clients := directoryClients(u.osCtx.Families)
 	nss, problems := readNSSWiring(root, u.osCtx.Families)

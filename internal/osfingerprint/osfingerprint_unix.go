@@ -15,6 +15,7 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 	"golang.org/x/sys/unix"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/softwarelist"
 )
@@ -54,7 +55,7 @@ func platformInformation() (platform, family, version string, err error) {
 	case OSDarwin:
 		return OSDarwin, "", "", nil
 	case OSLinux:
-		return linuxPlatform(os.DirFS("/"))
+		return linuxPlatform(fspath.Host("/"))
 	}
 	platform, version, err = unameSystem(unix.Uname)
 	return platform, "", version, err

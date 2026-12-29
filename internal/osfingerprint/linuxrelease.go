@@ -12,11 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 const (
@@ -129,7 +130,7 @@ var errNoOSRelease = fmt.Errorf("no os-release at /%s or /%s", osReleasePaths[0]
 // OSRelease is what the host's os-release file assigns, or why it states
 // nothing: the file is at neither of its paths, or could not be read.
 func OSRelease() (map[string]string, error) {
-	release, err := osRelease(os.DirFS("/"))
+	release, err := osRelease(fspath.Host("/"))
 	if err == nil && release == nil {
 		return nil, errNoOSRelease
 	}
