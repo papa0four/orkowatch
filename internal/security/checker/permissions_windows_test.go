@@ -59,6 +59,34 @@ func TestScanRootIsADirectoryOrAFile(t *testing.T) {
 	}
 }
 
+// A root that cannot be examined is counted and named, and the others are
+// walked; the rules that found nothing are then an error and not a pass.
+func TestScanWalksTheOtherRootsOfOneItCannotExamine(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(dir, "gone")
+
+	p := NewPermissionChecker(registry.OSContext{Platform: registry.PlatformWindows}, "", nil)
+	r := newReport(p.checkIdentity)
+	p.scanACLs(context.Background(), volumeScan{roots: []string{gone, dir}}, r)
+	result := r.finish(context.Background())
+
+	// The root that is gone, the directory, and the file in it.
+	if want := finding.SymbolInfo + " Scanned 3 entries"; !slices.Contains(result.Details, want) {
+		t.Errorf("details %q lack %q", result.Details, want)
+	}
+	if !slices.ContainsFunc(result.Details, func(line string) bool { return strings.Contains(line, gone+" could not be examined") }) {
+		t.Errorf("details %q do not name %s", result.Details, gone)
+	}
+	for _, condition := range result.Conditions {
+		if slices.Contains(aclRules, registry.FindingKey(condition.Key)) && (condition.Result != finding.ResultError || !strings.HasPrefix(condition.Reason, "1 paths under ")) {
+			t.Errorf("%s is %s (%s), want an error that counts one unreadable path", condition.Key, condition.Result, condition.Reason)
+		}
+	}
+}
+
 // A scan root is resolved to the path Windows records for it, however it was
 // spelled: through a junction, in another case, or with a trailing dot. A
 // file resolves to itself, and a path in extended-length form is refused.

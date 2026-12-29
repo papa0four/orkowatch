@@ -561,7 +561,8 @@ does not hold. A volume without access control lists is not walked: one a path l
 is `ruleEveryoneFull` once, at its first drive letter where it has several, and one with only its volume path, as the EFI system partition,
 is named, since Windows was seen to deny it to a process that was not elevated.
 
-`scanACLs` walks the roots the same
+A root that cannot be examined is counted unreadable and named, and the other roots are
+still walked. `scanACLs` walks the roots the same
 way and `judgeGrants` judges each entry's grants to Everyone, Authenticated Users,
 and Users: full control by Everyone (`ruleEveryoneFull`) or Users (`ruleUsersFull`),
 any other full, modify, or write grant to a broad group (`ruleBroadWrite`), and such

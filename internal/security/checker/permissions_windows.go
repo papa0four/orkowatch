@@ -223,18 +223,21 @@ func (p *WindowsPermissionChecker) scanACLs(ctx context.Context, scan volumeScan
 
 	// A root is an entry too, and the walk only visits what lies under it. A
 	// file as a root is the whole of it: nothing lies under it, and listing it
-	// as a directory would count it unreadable.
+	// as a directory would count it unreadable. A root that cannot be examined
+	// is counted unreadable and named, and the others are walked.
 	var total aclFound
 	var dirs []treewalk.Dir[struct{}]
-	var err error
 	reader := <-w.readers
 	for _, root := range scan.roots {
+		info, err := os.Stat(root)
+		if err != nil {
+			total.scanned++
+			total.unreadable++
+			r.note(finding.SymbolWarning, "%s could not be examined: %v", root, fspath.Cause(err))
+			continue
+		}
 		w.inspect(reader, root, &total)
-		info, statErr := os.Stat(root)
-		switch {
-		case statErr != nil:
-			err = cmp.Or(err, statErr)
-		case info.IsDir():
+		if info.IsDir() {
 			dirs = append(dirs, treewalk.Dir[struct{}]{Path: root})
 		}
 	}
@@ -242,12 +245,10 @@ func (p *WindowsPermissionChecker) scanACLs(ctx context.Context, scan volumeScan
 
 	counter := scanCounter{report: p.progress}
 	counter.add(total.scanned)
-	if err == nil {
-		err = treewalk.Run(ctx, scanWorkers, dirs, w.readDir, func(found aclFound) {
-			total.merge(found)
-			counter.add(found.scanned)
-		})
-	}
+	err := treewalk.Run(ctx, scanWorkers, dirs, w.readDir, func(found aclFound) {
+		total.merge(found)
+		counter.add(found.scanned)
+	})
 	counter.finish()
 
 	// A volume with no access control lists gives every account everything on
