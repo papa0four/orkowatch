@@ -130,19 +130,33 @@ func accountsIn(answer string) ([]Account, error) {
 	return accounts, nil
 }
 
-// groupIn is the group match picks among the group records of dscacheutil's
-// answer, as accountIn picks an account.
-func groupIn(answer string, match func(Group) bool) (Group, error) {
+// groupsIn is every group record of dscacheutil's answer. Asked for all of
+// them, it answers once for each source that holds a group, and the two may
+// list different members, so a group comes once for each.
+func groupsIn(answer string) ([]Group, error) {
 	all, err := records(answer)
 	if err != nil {
-		return Group{}, err
+		return nil, err
 	}
+	groups := make([]Group, 0, len(all))
 	for _, r := range all {
 		gid, err := r.id(attributeGID)
 		if err != nil {
-			return Group{}, err
+			return nil, err
 		}
-		g := Group{Name: r[attributeName], GID: gid, Members: strings.Fields(r[attributeMembers])}
+		groups = append(groups, Group{Name: r[attributeName], GID: gid, Members: strings.Fields(r[attributeMembers])})
+	}
+	return groups, nil
+}
+
+// groupIn is the group match picks among the group records of dscacheutil's
+// answer, as accountIn picks an account.
+func groupIn(answer string, match func(Group) bool) (Group, error) {
+	groups, err := groupsIn(answer)
+	if err != nil {
+		return Group{}, err
+	}
+	for _, g := range groups {
 		if match(g) {
 			return g, nil
 		}

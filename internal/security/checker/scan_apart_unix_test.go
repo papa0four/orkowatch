@@ -389,6 +389,11 @@ func TestScanRootAccessible(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), "path is not accessible: ") || !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a path that is not there: %v, want it named not accessible", err)
 	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := ScanRootAccessible(ended, dir); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "did not answer") {
+		t.Errorf("a run that was canceled: %v, want it to say so and not that the path did not answer", err)
+	}
 }
 
 // A FUSE mount nothing could judge leaves each scan rule that found nothing

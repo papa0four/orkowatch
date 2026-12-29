@@ -73,7 +73,7 @@ func checkSSHDirs(ctx context.Context, root string, r *report) {
 	if err != nil {
 		r.note(finding.SymbolWarning, "Which homes are on a network filesystem was not determined: %v", err)
 	}
-	s := sshDirs{groups: readHostGroups(accounts), plan: plan}
+	s := sshDirs{groups: fileGroups(accounts, nil), plan: plan}
 
 	seen := make(map[string]bool)
 	for _, a := range accounts {
@@ -183,17 +183,23 @@ func (s *sshDirs) expose(f sshFile, info os.FileInfo) {
 
 // exposedTo is who other than the account and root can use a file, by its mode
 // and those of the directories above it, or empty where no one can. A group is
-// no one where it has no other member.
+// no one where it has no other member. A directory that keeps others out and
+// lets its own group in gives that group what the file's mode gives others.
 func (s *sshDirs) exposedTo(f sshFile, mode os.FileMode, uid, gid uint32) string {
-	others, group := true, true
+	others, group, admitted, admits := true, true, true, ""
 	for dir := filepath.Dir(f.path); ; dir = filepath.Dir(dir) {
 		// One that cannot be read is taken to let others by, as a finding too
 		// many is seen and one too few is not.
 		if above, err := os.Stat(dir); err == nil {
 			_, of, _, _ := fileIdentity(above)
 			enter := above.Mode().Perm()&grantsEnter != 0
+			byGroup := above.Mode().Perm()&(grantsEnter<<groupShift) != 0
 			others = others && enter
-			group = group && (enter || of == gid && above.Mode().Perm()&(grantsEnter<<groupShift) != 0)
+			group = group && (enter || of == gid && byGroup)
+			if !enter {
+				admitted = admitted && byGroup && s.groups.sharedBeyond(of, f.owner.Name)
+				admits = dir
+			}
 		}
 		if dir == filepath.Dir(dir) {
 			break
@@ -206,6 +212,8 @@ func (s *sshDirs) exposedTo(f sshFile, mode os.FileMode, uid, gid uint32) string
 		return "its owner, another account,"
 	case group && mode.Perm()&(f.harms<<groupShift) != 0 && s.groups.sharedBeyond(gid, f.owner.Name):
 		return "its group"
+	case !others && admitted && mode.Perm()&f.harms != 0:
+		return "the group of " + admits
 	}
 	return ""
 }

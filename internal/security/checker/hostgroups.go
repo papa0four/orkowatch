@@ -5,7 +5,6 @@
 package checker
 
 import (
-	"os"
 	"slices"
 	"strings"
 
@@ -26,9 +25,11 @@ type (
 	// hostGroups is the host's groups as its own files state them: the name of
 	// each, and the accounts in it, by its list or as their primary group. A
 	// group the files do not state, as one a directory supplies, is not known.
+	// unread is why none is, where the groups or the accounts could not be read.
 	hostGroups struct {
 		names   map[uint32]string
 		members map[uint32][]groupMember
+		unread  error
 	}
 
 	// groupMember is an account in a group. One a group lists and the local
@@ -41,33 +42,20 @@ type (
 
 	// heldGroup is a group as the access a mode gives it is judged: its name,
 	// and the regular accounts in it. known is whether the host's files state
-	// the group.
+	// the group, and unread why they could not be read.
 	heldGroup struct {
 		gid     uint32
 		name    string
 		regular []string
 		known   bool
+		unread  error
 	}
 )
 
-// readHostGroups reads the groups, and counts each of accounts in its primary
-// group. A file that cannot be read leaves every group not known.
-func readHostGroups(accounts []account.Account) hostGroups {
-	data, err := os.ReadFile(unixGroupFile)
-	if err != nil {
-		return hostGroups{}
-	}
-	return parseHostGroups(string(data), accounts)
-}
-
-// parseHostGroups reads the lines of group(5). Of two lines for one identifier
-// the first names the group, and the members of both are counted.
+// parseHostGroups reads the lines of group(5), and counts each of accounts in
+// its primary group.
 func parseHostGroups(data string, accounts []account.Account) hostGroups {
-	g := hostGroups{names: make(map[uint32]string), members: make(map[uint32][]groupMember)}
-	local := make(map[string]account.Account, len(accounts))
-	for _, a := range accounts {
-		local[a.Name] = a
-	}
+	var groups []account.Group
 	for line := range strings.Lines(data) {
 		fields := strings.Split(strings.TrimSpace(line), ":")
 		if len(fields) < groupMinFields {
@@ -77,15 +65,31 @@ func parseHostGroups(data string, accounts []account.Account) hostGroups {
 		if !ok {
 			continue
 		}
-		if _, stated := g.names[gid]; !stated {
-			g.names[gid] = fields[groupFieldName]
+		g := account.Group{Name: fields[groupFieldName], GID: gid}
+		if len(fields) > groupFieldMembers {
+			g.Members = strings.FieldsFunc(fields[groupFieldMembers], func(r rune) bool { return r == ',' })
 		}
-		if len(fields) <= groupFieldMembers {
-			continue
+		groups = append(groups, g)
+	}
+	return newHostGroups(groups, accounts)
+}
+
+// newHostGroups counts in each group the members it lists and each of accounts
+// in its primary group. Of two records for one identifier the first names the
+// group, and the members of both are counted.
+func newHostGroups(groups []account.Group, accounts []account.Account) hostGroups {
+	g := hostGroups{names: make(map[uint32]string), members: make(map[uint32][]groupMember)}
+	local := make(map[string]account.Account, len(accounts))
+	for _, a := range accounts {
+		local[a.Name] = a
+	}
+	for _, group := range groups {
+		if _, stated := g.names[group.GID]; !stated {
+			g.names[group.GID] = group.Name
 		}
-		for _, name := range strings.FieldsFunc(fields[groupFieldMembers], func(r rune) bool { return r == ',' }) {
+		for _, name := range group.Members {
 			a, held := local[name]
-			g.add(gid, groupMember{name: name, uid: a.UID, local: held})
+			g.add(group.GID, groupMember{name: name, uid: a.UID, local: held})
 		}
 	}
 	for _, a := range accounts {
@@ -106,7 +110,7 @@ func (g hostGroups) add(gid uint32, m groupMember) {
 // held is a group with the regular accounts in it, regular saying which
 // identifiers are. An account whose identifier is not known is taken for one.
 func (g hostGroups) held(gid uint32, regular func(uid uint32) bool) heldGroup {
-	h := heldGroup{gid: gid}
+	h := heldGroup{gid: gid, unread: g.unread}
 	h.name, h.known = g.names[gid]
 	for _, m := range g.members[gid] {
 		if !m.local || regular(m.uid) {
@@ -132,6 +136,8 @@ func (h heldGroup) trusted() bool { return h.known && len(h.regular) == 0 }
 // String names the group, and who makes it one that is not trusted.
 func (h heldGroup) String() string {
 	switch {
+	case h.unread != nil:
+		return "gid " + account.FormatID(h.gid) + ", whose members are not known: " + h.unread.Error()
 	case !h.known:
 		return "gid " + account.FormatID(h.gid) + ", which the host's files do not name, so who is in it is not known"
 	case len(h.regular) == 0:

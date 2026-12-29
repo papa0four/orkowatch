@@ -117,6 +117,14 @@ func TestParseMountInfoLine(t *testing.T) {
 		t.Errorf("parsed %+v, %v; want /mnt/c as a 9p network mount on device 0:69", line, err)
 	}
 
+	// White space the kernel leaves as it is belongs to the path.
+	for _, point := range []string{"/mnt/a\rb", "/mnt/c\u00a0d", "/mnt/e\vf"} {
+		line, err = parseMountInfoLine("611 85 0:88 / "+point+" rw,relatime - tmpfs none rw", backed)
+		if err != nil || line.point != point || line.fstype != "tmpfs" {
+			t.Errorf("parsed %+v, %v; want a tmpfs at %q", line, err, point)
+		}
+	}
+
 	for _, text := range []string{
 		`134 85 0:69 / /mnt/c rw,noatime`,
 		`134 85 0:69 / /mnt/c rw,noatime -`,

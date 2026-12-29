@@ -267,8 +267,9 @@ variable.
 - On macOS (`lookup_darwin.go`), `dscacheutil` alone is asked, with no read of
   `/etc/passwd` first, through `hostcmd.RunProgram`, with no environment, since
   a variable of the caller's turns Directory Services off. `GroupByID` and
-  `GroupByName` are macOS's alone, and so is `All`, which asks once for every
-  account. `dscacheutil` then answers for an account once for each source that
+  `GroupByName` are macOS's alone, and so are `All`, which asks once for every
+  account, and `AllGroups`, which asks once for every group and gives a group
+  once for each source that holds it, since the two may list different members. `dscacheutil` then answers for an account once for each source that
   holds it, and macOS holds those of `/etc/passwd` in the local directory too, so
   `accountsIn` keeps the first record of a name, which is the one a lookup by
   that name is answered with.

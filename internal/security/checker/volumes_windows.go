@@ -317,6 +317,8 @@ func (p *volumePlanner) tops(system string) {
 		case m.kind == mountOpen && !walked:
 			p.entered[m.fsid] = m.point
 			p.scan.leave(m, leftNoACLs, "")
+		case m.kind == mountOpen:
+			p.scan.leave(m, leftSame, "reported at "+at)
 		case m.kind != mountLocal:
 			p.scan.leave(m, m.kind.reason(), "")
 		case walked:

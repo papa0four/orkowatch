@@ -203,7 +203,6 @@ const (
 	bitsOther        os.FileMode = 0007
 	bitsGroup        os.FileMode = 0070
 	groupShift                   = 3
-	bitOwnerExecute  os.FileMode = 0100
 	bitGroupExecute  os.FileMode = 0010
 	bitOtherExecute  os.FileMode = 0001
 
@@ -386,7 +385,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	}
 
 	r.note(finding.SymbolInfo, "Scanning %s", root)
-	p.checkCriticalPaths(root, r)
+	p.checkCriticalPaths(ctx, root, r)
 	checkPlatformPermissions(ctx, p.osCtx, root, r)
 
 	scan, err := p.scanFilesystem(ctx, root)
@@ -446,9 +445,10 @@ func servedRoot(ctx context.Context, path string) (string, bool) {
 }
 
 // ScanRootAccessible reports why a scan root an operator named cannot be
-// scanned: it is not there, or its filesystem does not answer. A root on a
-// served filesystem is not asked about here, since the asking could hold this
-// process for good: the process that walks it finds out, and the scan says.
+// scanned: it is not there, its filesystem does not answer, or the run ended
+// first. A root on a served filesystem is not asked about here, since the
+// asking could hold this process for good: the process that walks it finds
+// out, and the scan says.
 func ScanRootAccessible(ctx context.Context, path string) error {
 	if _, served := servedRoot(ctx, path); served {
 		return nil
@@ -458,6 +458,8 @@ func ScanRootAccessible(ctx context.Context, path string) error {
 		return err
 	})
 	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("path was not examined: %s: %w", path, ctx.Err())
 	case !answered:
 		return fmt.Errorf("path did not answer within %s: %s", treewalk.ReadBound, path)
 	case err != nil:
@@ -472,8 +474,8 @@ func ScanRootAccessible(ctx context.Context, path string) error {
 // expectation is a property of the path rather than of how the run was
 // invoked. With no critical path in scope the two rules have nothing to
 // apply to.
-func (p *UnixPermissionChecker) checkCriticalPaths(root string, r *report) {
-	judge := pathJudge{groups: readHostGroups(primaryAccounts()), regular: regularAccount(), families: p.osCtx.Families}
+func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root string, r *report) {
+	judge := pathJudge{groups: readHostGroups(ctx), regular: regularAccount(), families: p.osCtx.Families}
 	var checked int
 	for _, cpath := range p.paths {
 		if !fspath.Within(cpath.path, root) {
@@ -993,8 +995,9 @@ func (s *fsScan) sort() {
 	slices.SortFunc(s.unowned, byPath)
 }
 
-// traversableByNonRoot reports whether mode bits alone let a principal other
-// than root traverse a directory with this mode and ownership. It
+// traversableByNonRoot reports whether mode bits and ownership alone let a
+// principal other than root traverse a directory. An owner other than root
+// does whatever the bits say, since it can set the one it lacks. It
 // over-approximates deliberately: group-execute counts whenever the group is
 // not root's, without asking whether that group has members, because calling
 // a root-only path reachable only adds noise while the reverse hides an
@@ -1004,11 +1007,11 @@ func (s *fsScan) sort() {
 func traversableByNonRoot(mode fs.FileMode, uid, gid uint32) bool {
 	perm := mode.Perm()
 	switch {
+	case uid != rootUID:
+		return true
 	case perm&bitOtherExecute != 0:
 		return true
 	case perm&bitGroupExecute != 0 && gid != rootGID:
-		return true
-	case perm&bitOwnerExecute != 0 && uid != rootUID:
 		return true
 	default:
 		return false

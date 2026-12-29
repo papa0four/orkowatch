@@ -435,7 +435,7 @@ is listed as the word.
 | `scan_apart_unix.go` | Unix | `ApartCommand`, `WalkApart`, and `readApart`: the second owatch process that walks the filesystems a program serves, and what it sends back |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
-| `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` |
+| `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` and `readHostGroups` |
 | `scan_mounts.go` | every | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
 | `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount, on Linux with `fuseKind` and the table `fuseServers` for FUSE mounts |
 | `permissions_ssh_linux.go`, `permissions_selinux_linux.go`, `permissions_plain.go` | linux; linux; the other Unix systems | `checkSSHDirs`; `checkSELinux`; and `platformPermissionRules` with `checkPlatformPermissions`, which are empty on the others |
@@ -443,7 +443,7 @@ is listed as the word.
 | `reach_judge.go` | linux, freebsd | `deniedJudge`, `posixReach`, `rootGroupReach` |
 | `reach_linux.go`, `reach_freebsd.go` | linux, freebsd | How a directory's ACL is read and whether an account other than root is in root's group |
 | `reach_unsupported.go` | darwin, openbsd, netbsd | A `deniedJudge` that reports `reachUnsupported` |
-| `accountdb.go` | linux, freebsd, openbsd, netbsd | `nameServiceKnows`, which asks the name service for an identifier no local file holds |
+| `accountdb.go` | linux, freebsd, openbsd, netbsd | `nameServiceKnows`, which asks the name service for an identifier no local file holds, and `readHostGroups` and `fileGroups`, which read the group file |
 | `permissions_windows.go` | windows | `WindowsPermissionChecker`, its five rule keys, `plan`, `scanACLs`, `judgeGrants`, `checkNetworkShares` |
 | `volumes_windows.go` | windows | `readVolumes`, the kind of each volume, and `planVolumes`, which makes a `volumeScan` of them |
 | `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by |
@@ -453,7 +453,8 @@ The path the check scans is `Options.FilePermsPath`, empty for the whole system.
 `effectiveRoot` resolves it. A root that cannot be resolved is `error` on every rule
 on Unix, and on the four access control rules on Windows, where the share rule is
 still concluded. The audit command asks `audit.ScanRootAccessible` of a root an operator
-named before any check runs, and refuses one that is not there or does not answer.
+named before any check runs, and refuses one that is not there or does not answer; a run
+that ended first is told so and not that the path did not answer.
 
 On Unix the check has two parts. `checkCriticalPaths` judges the paths
 `criticalPaths` lists for the platform that lie within the root: a mode beyond the
@@ -472,6 +473,13 @@ What a mode gives the group is judged by who is in the group (`pathJudge.check`,
 or as their primary group, and `heldGroup.trusted` is a group that holds no regular account.
 A group that holds one, lists an account the host does not know, or is not in the host's
 files is given no more than every account is, and the evidence names it as `group`.
+Linux and the BSDs read `/etc/group` and the local accounts; macOS reads both from Directory
+Services (`account.AllGroups`, `account.All`), which holds members the group file does not.
+Where the groups or the accounts cannot be read no group is trusted, and the evidence says
+why (`hostGroups.unread`). `getent` answers not found for a database whose file it could
+not read, so `nameServiceKnows` takes that answer for an absence only where this run can
+open the file (`databaseUnread`); otherwise the identifier was not looked up, and the
+unowned rule is `error`.
 With no listed path in scope both rules are `notapplicable`. `scanFilesystem` then
 walks the root with `treewalk.RunBounded` on `scanWorkers` workers and `classify` sorts each
 entry: a regular file with a set-ID bit (`ruleSetID`), a regular file, or a directory
@@ -483,7 +491,9 @@ On Linux `checkSSHDirs` judges the `~/.ssh` of each local account whose home lie
 the root: the directory, `authorized_keys`, and `rc` by whether another account can change
 them, and each file that begins as a private key by whether one can read it. `exposedTo`
 takes the directories above into account, so a loose mode behind a shut directory is not
-reported, and `shared` leaves out a group with no other member. A link is not followed, and
+reported, and `sharedBeyond` leaves out a group with no other member. A directory that keeps
+others out and lets its own group in gives that group what the file's mode gives others,
+and the evidence names the directory. A link is not followed, and
 a home on a filesystem the scan keeps off is not entered; both are named.
 
 `checkSELinux` judges a scan of the whole host of a family that defines its rule, by the
@@ -526,7 +536,8 @@ the filesystem is unmounted. A scan root that is itself on a served filesystem i
 read by the first process at all (`servedRoot`): the reader resolves it.
 
 A file recorded under a directory chain whose mode bits deny everyone but root is
-recorded with `FactReach`. `deniedJudge.reach` decides it from the directory's ACL
+recorded with `FactReach`. A directory an account other than root owns denies no one,
+whatever its bits, since its owner can set the one it lacks (`traversableByNonRoot`). `deniedJudge.reach` decides it from the directory's ACL
 and from whether an account other than root is in root's group, on Linux and FreeBSD;
 on the other platforms it records `ReachUnsupported`. `FactLocation` marks a path in
 a temporary directory or a home.
@@ -547,10 +558,11 @@ volume path, `\\?\Volume{...}\`, where it has neither, since any process reaches
 there. With a root, the root and each local volume mounted beneath it are walked. A
 removable, optical, or network drive is left and named, and so is a mount point the plan
 does not hold. A volume without access control lists is not walked: one a path leads to
-is `ruleEveryoneFull` once, and one with only its volume path, as the EFI system partition,
+is `ruleEveryoneFull` once, at its first drive letter where it has several, and one with only its volume path, as the EFI system partition,
 is named, since Windows was seen to deny it to a process that was not elevated.
 
-`scanACLs` walks the roots the same
+A root that cannot be examined is counted unreadable and named, and the other roots are
+still walked. `scanACLs` walks the roots the same
 way and `judgeGrants` judges each entry's grants to Everyone, Authenticated Users,
 and Users: full control by Everyone (`ruleEveryoneFull`) or Users (`ruleUsersFull`),
 any other full, modify, or write grant to a broad group (`ruleBroadWrite`), and such

@@ -166,6 +166,25 @@ func TestParseHostGroups(t *testing.T) {
 	}
 }
 
+// Of two records for one group, as Directory Services gives one for each
+// source that holds it, the members of both are counted. Where the groups or
+// the accounts could not be read no group is trusted, and it is said why.
+func TestHostGroupsOfTwoRecordsAndOfNone(t *testing.T) {
+	const admin, alice = 80, 501
+	regular := func(uid uint32) bool { return uid >= alice }
+	g := newHostGroups([]account.Group{{Name: "admin", GID: admin, Members: []string{"root"}}, {Name: "admin", GID: admin, Members: []string{"root", "alice"}}},
+		[]account.Account{{Name: "root"}, {Name: "alice", UID: alice, GID: alice}})
+	if got, want := g.held(admin, regular), (heldGroup{gid: admin, name: "admin", regular: []string{"alice"}, known: true}); !reflect.DeepEqual(got, want) {
+		t.Errorf("admin: %+v, want %+v", got, want)
+	}
+
+	why := errors.New("read /etc/passwd: permission denied")
+	held := hostGroups{unread: why}.held(rootGID, regular)
+	if held.trusted() || !strings.HasSuffix(held.String(), "whose members are not known: "+why.Error()) {
+		t.Errorf("a group of a host whose accounts were not read: trusted %t, %q", held.trusted(), held)
+	}
+}
+
 // A path is recorded as lying in a temporary or home location only when it is
 // at or beneath one, on path boundaries, so a sibling that shares a prefix is
 // not taken for a child.
@@ -271,6 +290,26 @@ func TestReportScanSaysWhyRootsGroupWasNotRead(t *testing.T) {
 // Every account can change a file, or what a directory holds, by its mode for
 // others, but for a directory with the sticky bit. A link's mode, a socket's,
 // and a device's do not say so.
+// A directory an account other than root owns is reached by it whatever its
+// bits, since it can set the one it lacks, and one root owns that no bit opens
+// is not.
+func TestConferredByADirectoryItsOwnerCanOpen(t *testing.T) {
+	const owner = 1000
+	w, dir := &fsWalk{denied: &deniedJudge{}}, t.TempDir()
+	for _, perm := range []fs.FileMode{permNoAccess, permOwnerReadWrite, permPrivateDir, permGroupEnterDir} {
+		mode := fs.ModeDir | perm
+		if got := w.conferred(context.Background(), dir, reachNonRoot, mode, owner, owner); got != reachNonRoot {
+			t.Errorf("%s of an account other than root confers %d, want %d", formatMode(mode), got, reachNonRoot)
+		}
+		if got := w.conferred(context.Background(), dir, reachNonRoot, mode, owner, rootGID); got != reachNonRoot {
+			t.Errorf("%s of an account other than root and root's group confers %d, want %d", formatMode(mode), got, reachNonRoot)
+		}
+	}
+	if got := w.conferred(context.Background(), dir, reachNonRoot, fs.ModeDir|permPrivateDir, rootUID, rootGID); got == reachNonRoot {
+		t.Errorf("drwx------ of root confers %d, want it kept from other accounts", got)
+	}
+}
+
 func TestChangeableByAll(t *testing.T) {
 	for mode, want := range map[os.FileMode]bool{
 		0o644: false, 0o666: true, 0o602: true, 0o664: false, os.ModeSticky | 0o666: true,
