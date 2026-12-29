@@ -5,6 +5,7 @@ package fspath
 import (
 	"errors"
 	"path"
+	"path/filepath"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -54,5 +55,12 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 	}
 	if _, err := Glob(fsys, "d/[.conf"); !errors.Is(err, path.ErrBadPattern) {
 		t.Errorf("a malformed pattern gave %v, want path.ErrBadPattern", err)
+	}
+}
+
+func TestGlobPathOfARootIsTheRoot(t *testing.T) {
+	root := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	if got, err := GlobPath(root); err != nil || !slices.Equal(got, []string{root}) {
+		t.Errorf("GlobPath(%q) = %q, %v; want the root alone", root, got, err)
 	}
 }

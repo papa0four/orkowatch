@@ -42,3 +42,23 @@ func TestHostRefusesWhatIsNoRegularFile(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkUnderARoot(t *testing.T) {
+	cases := []struct {
+		root, text, want string
+		ok               bool
+	}{
+		{"/", "name", "name", true},
+		{"/", "../dir/name", "../dir/name", true},
+		{"/", "/dir/name", "/dir/name", true},
+		{"/", "/", "/.", true},
+		{"/srv/root", "/srv/root/dir", "/dir", true},
+		{"/srv/root", "/srv/rootless", "", false},
+		{"/srv/root", "/etc/passwd", "", false},
+	}
+	for _, c := range cases {
+		if got, ok := linkUnder(c.root, c.text); got != c.want || ok != c.ok {
+			t.Errorf("linkUnder(%q, %q) = %q, %v; want %q, %v", c.root, c.text, got, ok, c.want, c.ok)
+		}
+	}
+}

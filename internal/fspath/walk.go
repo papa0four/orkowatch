@@ -5,15 +5,12 @@ package fspath
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
-
-// maxLinks is the most links followed on the way to one file, the bound
-// Linux puts on a path (MAXSYMLINKS, include/linux/namei.h). A path that
-// crosses more leads back to itself.
-const maxLinks = 40
 
 // Errors Follow returns for a link that leads to no file.
 var (
@@ -21,7 +18,8 @@ var (
 	// exist. It is fs.ErrNotExist to errors.Is as well.
 	ErrNowhere = errors.New("a link that leads nowhere")
 
-	// ErrLoop means the links on the path lead back to one another.
+	// ErrLoop means the links on the path lead back to one another, or are
+	// more than the system crosses on one path.
 	ErrLoop = errors.New("a link that leads back to itself")
 )
 
@@ -42,17 +40,39 @@ type Trail struct {
 
 // Follow walks name in fsys one element at a time and returns where it leads.
 // A link is read and followed as the system follows it: one that begins with
-// a slash from the root of fsys, any other from the directory holding it.
+// a slash from the root of fsys, any other from the directory holding it,
+// one that holds nothing to no file, and no more of them than the system
+// crosses on one path. An element under what is no directory is refused, a
+// period and two periods as well. The elements walked are those of name and
+// of the links crossed, so their number is bounded by the length of name and
+// by the link limit times the longest text a link holds.
 func Follow(fsys fs.ReadLinkFS, name string) (Trail, error) {
 	if !fs.ValidPath(name) {
 		return Trail{}, &fs.PathError{Op: "follow", Path: name, Err: fs.ErrInvalid}
 	}
+	return follow(fsys, name, elements(name))
+}
+
+// follow walks pending, the elements of name, from the root of fsys.
+func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 	var trail Trail
-	at, links := ".", 0
-	pending := elements(name)
+	fail := func(err error) (Trail, error) {
+		return trail, &fs.PathError{Op: "follow", Path: name, Err: err}
+	}
+	// at is the directory reached, or the file once the last element is
+	// walked. linked counts the elements at the front of pending that a
+	// link's text gave: only one of those, missing, is a link to nowhere.
+	at, isDir, links, linked := ".", true, 0, 0
 	for len(pending) > 0 {
 		element := pending[0]
 		pending = pending[1:]
+		fromLink := linked > 0
+		if fromLink {
+			linked--
+		}
+		if !isDir {
+			return fail(syscall.ENOTDIR)
+		}
 		switch element {
 		case ".":
 			continue
@@ -63,15 +83,15 @@ func Follow(fsys fs.ReadLinkFS, name string) (Trail, error) {
 		next := path.Join(at, element)
 		info, err := fsys.Lstat(next)
 		switch {
-		case err != nil && links > 0 && errors.Is(err, fs.ErrNotExist):
-			return trail, &fs.PathError{Op: "follow", Path: name, Err: nowhere{}}
+		case err != nil && fromLink && errors.Is(err, fs.ErrNotExist):
+			return fail(nowhere{})
 		case err != nil:
 			return trail, err
 		}
 		step := Step{Path: next, Info: info}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			trail.Steps = append(trail.Steps, step)
-			at = next
+			at, isDir = next, info.IsDir()
 			continue
 		}
 		if step.Link, err = fsys.ReadLink(next); err != nil {
@@ -79,26 +99,38 @@ func Follow(fsys fs.ReadLinkFS, name string) (Trail, error) {
 		}
 		trail.Steps = append(trail.Steps, step)
 		if links++; links > maxLinks {
-			return trail, &fs.PathError{Op: "follow", Path: name, Err: ErrLoop}
+			return fail(ErrLoop)
 		}
-		if strings.HasPrefix(step.Link, "/") {
+		text := elements(step.Link)
+		switch {
+		case strings.HasPrefix(step.Link, "/"):
 			at = "."
+		case len(text) == 0:
+			return fail(nowhere{})
 		}
-		pending = append(elements(step.Link), pending...)
+		pending = append(text, pending...)
+		linked += len(text)
 	}
 	trail.File = at
 	return trail, nil
 }
 
 // FollowPath is Follow for a path of the host, with the trail in paths of the
-// host. A path that is not absolute is taken from the working directory.
+// host. A path that is not absolute is taken from the working directory. Two
+// periods in it are read as the system reads them, which path/filepath.Clean
+// does on Windows alone.
 func FollowPath(name string) (Trail, error) {
-	root, within, err := Rooted(name)
-	if err != nil {
-		return Trail{}, err
+	if !filepath.IsAbs(name) {
+		dir, err := os.Getwd()
+		if err != nil {
+			return Trail{}, err
+		}
+		name = dir + string(filepath.Separator) + name
 	}
+	root := filepath.VolumeName(name) + string(filepath.Separator)
 	onHost := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
-	trail, err := Follow(Host(root), within)
+	within := filepath.ToSlash(linkText(strings.TrimPrefix(name, root)))
+	trail, err := follow(Host(root), name, elements(within))
 	for i := range trail.Steps {
 		trail.Steps[i].Path = onHost(trail.Steps[i].Path)
 	}
@@ -109,9 +141,15 @@ func FollowPath(name string) (Trail, error) {
 	return trail, nil
 }
 
-// elements are the names a slash path is made of.
+// elements are the names a slash path is made of. A path that ends in a
+// slash names a directory, so it ends in a period here, which is refused
+// under what is none.
 func elements(name string) []string {
-	return strings.FieldsFunc(name, func(r rune) bool { return r == '/' })
+	names := strings.FieldsFunc(name, func(r rune) bool { return r == '/' })
+	if len(names) > 0 && strings.HasSuffix(name, "/") {
+		names = append(names, ".")
+	}
+	return names
 }
 
 // nowhere is ErrNowhere, and fs.ErrNotExist too, so a reader that passes

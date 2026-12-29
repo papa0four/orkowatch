@@ -21,7 +21,8 @@ var (
 	ErrTooLarge = errors.New("larger than a file read whole may be")
 
 	// ErrOutside means a link leads to a path that is not under the root of
-	// the file system it is read in, another volume on Windows.
+	// the file system it is read in, another volume on Windows, or to one
+	// its text alone does not give.
 	ErrOutside = errors.New("a link that leads outside the file system read")
 )
 
@@ -118,17 +119,33 @@ func (h host) ReadLink(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if filepath.VolumeName(target) == "" && strings.HasPrefix(target, string(filepath.Separator)) {
-		target = filepath.VolumeName(h.root) + target
-	}
-	if !filepath.IsAbs(target) {
-		return filepath.ToSlash(target), nil
-	}
-	within, err := filepath.Rel(h.root, target)
-	if err != nil || !filepath.IsLocal(within) {
+	text, ok := linkUnder(h.root, linkText(target))
+	if !ok {
 		return "", &fs.PathError{Op: "readlink", Path: path, Err: ErrOutside}
 	}
-	return "/" + filepath.ToSlash(within), nil
+	return text, nil
+}
+
+// linkUnder is what a link holds as a name in the file system under root:
+// text that is no whole path as it is, and a whole path from root with a
+// slash before it. It reports false for a path that is not under root, and
+// for a Windows drive with no path from its root, which is taken from that
+// drive's working directory and so is not said by the link.
+func linkUnder(root, text string) (string, bool) {
+	if filepath.VolumeName(text) == "" && strings.HasPrefix(text, string(filepath.Separator)) {
+		text = filepath.VolumeName(root) + text
+	}
+	switch {
+	case !filepath.IsAbs(text) && filepath.VolumeName(text) != "":
+		return "", false
+	case !filepath.IsAbs(text):
+		return filepath.ToSlash(text), true
+	}
+	within, err := filepath.Rel(root, text)
+	if err != nil || !filepath.IsLocal(within) {
+		return "", false
+	}
+	return "/" + filepath.ToSlash(within), true
 }
 
 // Stat describes what name leads to, links followed.

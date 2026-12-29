@@ -4,10 +4,12 @@ package fspath
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"testing/fstest"
 )
@@ -106,6 +108,67 @@ func TestFollowNamesALinkToNowhereAndALinkToItself(t *testing.T) {
 	}
 }
 
+func TestFollowNamesOnlyALinksOwnTextALinkToNowhere(t *testing.T) {
+	// etc/alias is a good link, so a name that is absent below it is absent,
+	// and the link leads somewhere.
+	for _, name := range []string{"etc/alias/absent", "etc/alias/absent/deeper"} {
+		if _, err := Follow(walked, name); !errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNowhere) {
+			t.Errorf("Follow(%q) = %v, want fs.ErrNotExist and not ErrNowhere", name, err)
+		}
+	}
+}
+
+func TestFollowRefusesWhatTheSystemRefuses(t *testing.T) {
+	fsys := fstest.MapFS{
+		"etc/real":    {Data: []byte("rule")},
+		"etc/empty":   link(""),
+		"etc/through": link("real/.."),
+		"etc/under":   link("real/more"),
+		"etc/dot":     link("real/."),
+		"etc/slashed": link("real/"),
+	}
+	cases := []struct {
+		name string
+		want error
+	}{
+		{"etc/empty", ErrNowhere},
+		{"etc/through", syscall.ENOTDIR},
+		{"etc/under", syscall.ENOTDIR},
+		{"etc/dot", syscall.ENOTDIR},
+		{"etc/slashed", syscall.ENOTDIR},
+		{"etc/real/more", syscall.ENOTDIR},
+	}
+	for _, c := range cases {
+		if trail, err := Follow(fsys, c.name); !errors.Is(err, c.want) {
+			t.Errorf("Follow(%q) = %q, %v; want %v", c.name, trail.File, err, c.want)
+		}
+	}
+}
+
+// chain is a tree of count links, each to the next and the last to a file,
+// and the name of the first.
+func chain(count int) (fstest.MapFS, string) {
+	fsys := fstest.MapFS{"file": {Data: []byte("rule")}}
+	target := "file"
+	for i := count; i > 0; i-- {
+		name := fmt.Sprintf("link%d", i)
+		fsys[name] = link(target)
+		target = name
+	}
+	return fsys, target
+}
+
+func TestFollowStopsWhereTheSystemStops(t *testing.T) {
+	fsys, first := chain(maxLinks)
+	if trail, err := Follow(fsys, first); err != nil || trail.File != "file" {
+		t.Errorf("%d links = %q, %v; want the file", maxLinks, trail.File, err)
+	}
+	fsys, first = chain(maxLinks + 1)
+	if _, err := Follow(fsys, first); !errors.Is(err, ErrLoop) {
+		t.Errorf("%d links = %v, want ErrLoop", maxLinks+1, err)
+	}
+}
+
 // planted is a directory of the host holding dir/real.
 func planted(t *testing.T) (root, file string) {
 	t.Helper()
@@ -129,6 +192,34 @@ func symlink(t *testing.T, target, path string) {
 	t.Helper()
 	if err := os.Symlink(target, path); err != nil {
 		t.Skipf("this host does not let a link be made: %v", err)
+	}
+}
+
+// The walk and the system agree on how many links one path may cross. The
+// system is asked, so a limit written down wrong for a platform fails here.
+func TestFollowPathCrossesAsManyLinksAsTheSystem(t *testing.T) {
+	root, file := planted(t)
+	for _, count := range []int{maxLinks, maxLinks + 1} {
+		dir := filepath.Join(root, fmt.Sprintf("chain%d", count))
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		target := file
+		for i := count; i > 0; i-- {
+			name := filepath.Join(dir, fmt.Sprintf("link%d", i))
+			symlink(t, target, name)
+			target = name
+		}
+		_, system := os.Stat(target)
+		trail, err := FollowPath(target)
+		switch {
+		case (system == nil) != (err == nil):
+			t.Errorf("%d links: the system says %v and the walk %v", count, system, err)
+		case err != nil && !errors.Is(err, ErrLoop):
+			t.Errorf("%d links: the walk says %v, want ErrLoop", count, err)
+		case err == nil && trail.File != file:
+			t.Errorf("%d links lead to %q, want %q", count, trail.File, file)
+		}
 	}
 }
 
@@ -163,6 +254,63 @@ func TestFollowPathFollowsTheLinksOfAHost(t *testing.T) {
 	}
 	if _, err := FollowPath(filepath.Join(root, "absent")); !errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNowhere) {
 		t.Errorf("an absent name = %v, want fs.ErrNotExist and not ErrNowhere", err)
+	}
+}
+
+// The walk leads where the system leads, and fails where the system fails,
+// for every shape of link a host was given. The system is asked for each.
+func TestFollowPathAgreesWithTheSystem(t *testing.T) {
+	root, file := planted(t)
+	if err := os.MkdirAll(filepath.Join(root, "sub", "deep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "real"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	links := []struct{ name, text string }{
+		{"beside", filepath.Join("dir", "real")},
+		{"rooted", file},
+		{"alias", "dir"},
+		{"chained", "beside"},
+		{"nowhere", "absent"},
+		{"itself", "itself"},
+		{"dir/back", filepath.Join("..", "dir", "real")},
+		{"through", filepath.Join("dir", "real", "..")},
+		{"under", filepath.Join("dir", "real", "more")},
+		{"dotted", filepath.Join("dir", ".", "real")},
+		{"far", filepath.Join("sub", "deep")},
+		{"slashed", "dir" + string(filepath.Separator) + "real" + string(filepath.Separator)},
+		{"dirslash", "dir" + string(filepath.Separator)},
+		{"climbs", filepath.Join("far", "..", "real")},
+		{"over", filepath.Join("..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "absent")},
+	}
+	for _, l := range links {
+		symlink(t, l.text, filepath.Join(root, filepath.FromSlash(l.name)))
+	}
+	names := []string{
+		"dir/real", "absent", "alias/real", "alias/absent", "dir/real/more",
+		"far/../real", "dir/real/../real", "alias/../dir/real", "./dir/./real",
+		"dir/real/", "dir/", "alias/", "beside/", "dirslash/real",
+	}
+	for _, l := range links {
+		names = append(names, l.name)
+	}
+	for _, name := range names {
+		// The name is joined as written: filepath.Join would reduce it.
+		path := root + string(filepath.Separator) + filepath.FromSlash(name)
+		system, systemErr := os.Stat(path)
+		trail, err := FollowPath(path)
+		if (systemErr == nil) != (err == nil) {
+			t.Errorf("%s: the system says %v and the walk %v", name, systemErr, err)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		walked, statErr := os.Lstat(trail.File)
+		if statErr != nil || !os.SameFile(system, walked) {
+			t.Errorf("%s: the walk leads to %q (%v), which is not what the system opens", name, trail.File, statErr)
+		}
 	}
 }
 
