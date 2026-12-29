@@ -125,7 +125,10 @@ The registry refuses at load a path one component lists twice, among its source 
 and those it excludes together, or a vendor or advisory name it lists twice; a vendor or advisory name two
 components give; and a source path of one component that is another's code, the same
 path or one under a directory of the other's it does not exclude, so no one source path
-or vendor name identifies more than one component. A vulnerability whose records name
+or vendor name identifies more than one component. It refuses a module with no name or
+no files, and a file of a module that is not a bare name, without directory and
+extension, or that the component lists twice, under one module or two, so
+`Component.Module` gives a file one module. A vulnerability whose records name
 files or names of two components is tied to each. `ConditionTie.String` states a tie as
 every view states it: the kind and the package, or the kind, the files or names, and the
 component.
@@ -348,5 +351,5 @@ whose order is that manager and whose `Binaries` name the package.
 | `cmd/commands/refresh_browser_test.go` | `TestSavedRefreshMatchesAgain`: a saved report associated again on refresh |
 | `cmd/commands/security/refresh_test.go` | `TestAuditRefreshMatchesAgain`: a live audit associated again on refresh |
 | `internal/security/checker/finding_test.go`, `finding_linux_test.go` | A rule stating what it was recorded as resting on, once each; a rest its definition does not declare panicking; and, on Linux, a program recorded by a link naming the file it leads to, and one through a snap's link to its revision in use being that snap's, naming the file under the revision's mount |
-| `internal/security/registry/components_test.go` | The netfilter paths; `HasFile` and `HasName`; a malformed components file, a path or vendor name of two components, and one a component lists twice refused, and a path under a directory the other component excludes loading; a definition saying what it rests on or why nothing, and not both; and what the bundled rules declare they rest on |
+| `internal/security/registry/components_test.go` | The netfilter paths; `HasFile` and `HasName`; a malformed components file, a path or vendor name of two components, one a component lists twice, and a malformed module or a file of two modules refused, and a path under a directory the other component excludes loading; a definition saying what it rests on or why nothing, and not both; and what the bundled rules declare they rest on |
 | `internal/security/audit/text_test.go` | What a condition rests on, the vulnerabilities it lists with the lines of `Against` and none without them, and the package inside a snap, in the text of an audit |

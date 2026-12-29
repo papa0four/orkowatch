@@ -200,8 +200,8 @@ func sharedPath(a, b Component) (string, bool) {
 
 // check reports why c cannot be used: it has no title, a source path that is
 // not a clean path within a source tree, a path excluded that is under none
-// of its own, an empty vendor or advisory name, or a path or a name listed
-// twice.
+// of its own, an empty vendor or advisory name, a path or a name listed
+// twice, or modules checkModules refuses.
 func (c Component) check() error {
 	if strings.TrimSpace(c.Title) == "" {
 		return fmt.Errorf("no title")
@@ -227,6 +227,31 @@ func (c Component) check() error {
 		}
 		if slices.Contains(names[:i], name) {
 			return fmt.Errorf("vendor or advisory name %q is listed twice", name)
+		}
+	}
+	return c.checkModules()
+}
+
+// checkModules reports why c's modules cannot be used: one has no name or no
+// files, or a file of one is not a bare name or is listed twice. Module
+// would give a file of two modules either.
+func (c Component) checkModules() error {
+	of := make(map[string]string)
+	for _, module := range slices.Sorted(maps.Keys(c.Modules)) {
+		switch {
+		case strings.TrimSpace(module) == "":
+			return fmt.Errorf("a module with no name")
+		case len(c.Modules[module]) == 0:
+			return fmt.Errorf("module %q lists no files", module)
+		}
+		for _, file := range c.Modules[module] {
+			if path.Base(file) != file || strings.HasSuffix(file, ".c") {
+				return fmt.Errorf("module %q: %q is not a file's name without its directory and extension", module, file)
+			}
+			if other, held := of[file]; held {
+				return fmt.Errorf("file %q is listed twice, under modules %q and %q", file, other, module)
+			}
+			of[file] = module
 		}
 	}
 	return nil

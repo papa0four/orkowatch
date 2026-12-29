@@ -277,6 +277,35 @@ func TestTextMarksAConditionByItsResult(t *testing.T) {
 	}
 }
 
+// A check with no findings is said to have none only where it concluded, as
+// pass or as fail with its findings below the threshold. One that did not
+// conclude has no findings block: its reason says why nothing is known.
+func TestTextStatesNoFindingsOnlyForACheckThatConcluded(t *testing.T) {
+	const stated = "Findings:\n" + finding.SymbolOK + " No findings at or above NONE severity\n"
+	for _, result := range finding.Results() {
+		var out strings.Builder
+		check := CheckView{Name: "SSH", Result: result, Reason: "why", Duration: "1s",
+			Conditions: []ConditionView{{Key: "ssh.a", Result: finding.ResultPass}}}
+		if err := writeCheck(render.NewErrWriter(&out), check, finding.SeverityNone); err != nil {
+			t.Fatal(err)
+		}
+		concluded := result == finding.ResultPass || result == finding.ResultFail
+		if text := out.String(); strings.Contains(text, stated) != concluded || strings.Contains(text, "Findings:") != concluded {
+			t.Errorf("%s: want no findings stated %t:\n%s", result, concluded, text)
+		}
+	}
+
+	var out strings.Builder
+	interrupted := CheckView{Name: "SSH", Result: finding.ResultError, Reason: "check did not complete", Duration: "1s",
+		Conditions: []ConditionView{{Key: "ssh.a", Result: finding.ResultFail, Finding: hostScored()}}}
+	if err := writeCheck(render.NewErrWriter(&out), interrupted, finding.SeverityNone); err != nil {
+		t.Fatal(err)
+	}
+	if text := out.String(); !strings.Contains(text, "Findings:\n"+finding.SymbolWarning) || strings.Contains(text, "No findings") {
+		t.Errorf("a check interrupted after it recorded a finding does not list it:\n%s", text)
+	}
+}
+
 // forged is text a saved report may hold in any field: a line break followed
 // by what would read as a line of the report, and an escape that would act on
 // the terminal.

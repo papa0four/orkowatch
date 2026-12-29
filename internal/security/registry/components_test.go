@@ -83,6 +83,12 @@ func TestComponentsRefused(t *testing.T) {
 		"one with no words":            head + "  a:\n    title: A\nvulnerabilities:\n  - {id: CVE-1, component: a, weakens: true, source: \"https://x\"}\n",
 		"one listed twice":             head + "  a:\n    title: A\nvulnerabilities:\n  - {id: CVE-1, component: a, weakens: true, says: x, source: \"https://x\"}\n  - {id: CVE-1, component: a, weakens: true, says: x, source: \"https://x\"}\n",
 		"under what is not excluded":   head + "  a:\n    title: A\n    source_paths: [\"x/\"]\n    not_source_paths: [\"x/y/z/\"]\n  b:\n    title: B\n    source_paths: [\"x/y/\"]\n",
+		"a module with no name":        head + "  a:\n    title: A\n    modules:\n      \" \": [f]\n",
+		"a module with no files":       head + "  a:\n    title: A\n    modules:\n      m: []\n",
+		"a module file with no name":   head + "  a:\n    title: A\n    modules:\n      m: [\"\"]\n",
+		"a module file in a directory": head + "  a:\n    title: A\n    modules:\n      m: [x/f]\n",
+		"a module file's extension":    head + "  a:\n    title: A\n    modules:\n      m: [f.c]\n",
+		"a file of two modules":        head + "  a:\n    title: A\n    modules:\n      m: [f]\n      n: [g, f]\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -93,8 +99,8 @@ func TestComponentsRefused(t *testing.T) {
 			mustLoadComponents([]byte(data))
 		})
 	}
-	got, _ := mustLoadComponents([]byte(head + "  a:\n    title: A\n    source_paths: [\"x/\", \"y/f.c\"]\n    not_source_paths: [\"x/z/\"]\n  b:\n    title: B\n    source_paths: [\"x/z/\", \"y/g.c\"]\n"))
-	if len(got) != 2 || len(got["a"].SourcePaths) != 2 || len(got["b"].SourcePaths) != 2 {
+	got, _ := mustLoadComponents([]byte(head + "  a:\n    title: A\n    source_paths: [\"x/\", \"y/f.c\"]\n    not_source_paths: [\"x/z/\"]\n    modules:\n      m: [n, f]\n      n: [g]\n  b:\n    title: B\n    source_paths: [\"x/z/\", \"y/g.c\"]\n"))
+	if len(got) != 2 || len(got["a"].SourcePaths) != 2 || len(got["b"].SourcePaths) != 2 || got["a"].Module("x/n.c") != "m" {
 		t.Errorf("a well-formed file loaded as %+v", got)
 	}
 }
@@ -107,6 +113,8 @@ func TestComponentListsEachOnce(t *testing.T) {
 		"source path":          {Title: "A", SourcePaths: []string{"x/", "y/f.c", "x/"}},
 		"exclusion":            {Title: "A", SourcePaths: []string{"x/"}, NotSourcePaths: []string{"x/y/", "x/y/"}},
 		"source path excluded": {Title: "A", SourcePaths: []string{"x/"}, NotSourcePaths: []string{"x/"}},
+		"file of a module":     {Title: "A", Modules: map[string][]string{"m": {"f", "g", "f"}}},
+		"file of two modules":  {Title: "A", Modules: map[string][]string{"m": {"f"}, "n": {"f"}}},
 	} {
 		if err := c.check(); err == nil || !strings.Contains(err.Error(), "listed twice") {
 			t.Errorf("a %s listed twice is refused with %v, want it said to be listed twice", name, err)

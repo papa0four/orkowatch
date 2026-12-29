@@ -82,7 +82,9 @@ func WriteViewText(w io.Writer, v View) error {
 // writeCheck renders one check: its header, then for a check that ran, its
 // duration, findings, the remaining conditions and its narration. A check
 // that did not run, not selected or with no definitions on the platform, ends
-// after the header because it produced nothing else. Result values are shown
+// after the header because it produced nothing else. A check with no findings
+// is said to have none only where its result is pass or fail: any other
+// result judged nothing, and its reason says so. Result values are shown
 // in upper case here; the canonical lowercase spelling belongs to the
 // structured encodings.
 func writeCheck(ew *render.ErrWriter, check CheckView, minSeverity string) error {
@@ -109,9 +111,11 @@ func writeCheck(ew *render.ErrWriter, check CheckView, minSeverity string) error
 		others = append(others, condition)
 	}
 
-	ew.Printf("Findings:\n")
-	if len(findings) == 0 {
-		ew.Printf("%s No findings at or above %s severity\n",
+	switch {
+	case len(findings) > 0:
+		ew.Printf("Findings:\n")
+	case !check.Result.NeedsReason():
+		ew.Printf("Findings:\n%s No findings at or above %s severity\n",
 			finding.SymbolOK, strings.ToUpper(minSeverity))
 	}
 	for _, condition := range findings {
