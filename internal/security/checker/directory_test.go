@@ -36,6 +36,18 @@ func TestReadNSSwitch(t *testing.T) {
 	}
 }
 
+// A line of any length is read and so is every line below it: glibc 2.36
+// read the group line below a comment of 70,000 characters.
+func TestReadNSSwitchReadsBelowALongLine(t *testing.T) {
+	const long = 70000
+	data := "# " + strings.Repeat("x", long) + "\npasswd: files sss\n"
+	got := readNSSwitch([]byte(data), nssDatabases)
+	want := []nssLine{{database: "passwd", line: 2, value: "files sss", services: []string{"files", "sss"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
 // The OpenLDAP client is looked for where each family's libldap reads it, and
 // a distribution of no recognized family is not guessed at.
 func TestOpenLDAPConfig(t *testing.T) {

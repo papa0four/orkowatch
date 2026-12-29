@@ -3,8 +3,6 @@
 package checker
 
 import (
-	"bufio"
-	"bytes"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,19 +21,19 @@ type nssLine struct {
 // databases. nsswitch.conf(5): the first column is the database name, and the
 // remaining columns are services in the order they are queried, each
 // optionally followed by an [STATUS=ACTION] item. Text after # is a comment,
-// as every distribution's own file relies on.
+// as every distribution's own file relies on. A line is read whatever its
+// length, as glibc 2.36 read the lines below one of 70,000 characters.
 func readNSSwitch(data []byte, databases []string) []nssLine {
 	var out []nssLine
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for line := 1; scanner.Scan(); line++ {
-		text, _, _ := strings.Cut(scanner.Text(), "#")
+	for i, raw := range strings.Split(string(data), "\n") {
+		text, _, _ := strings.Cut(raw, "#")
 		database, rest, ok := strings.Cut(text, ":")
 		database = strings.TrimSpace(database)
 		if !ok || !slices.Contains(databases, database) {
 			continue
 		}
 		rest = strings.TrimSpace(rest)
-		out = append(out, nssLine{database: database, line: line, value: rest, services: nssServices(rest)})
+		out = append(out, nssLine{database: database, line: i + 1, value: rest, services: nssServices(rest)})
 	}
 	return out
 }
