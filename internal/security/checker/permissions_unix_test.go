@@ -271,6 +271,26 @@ func TestReportScanSaysWhyRootsGroupWasNotRead(t *testing.T) {
 // Every account can change a file, or what a directory holds, by its mode for
 // others, but for a directory with the sticky bit. A link's mode, a socket's,
 // and a device's do not say so.
+// A directory an account other than root owns is reached by it whatever its
+// bits, since it can set the one it lacks, and one root owns that no bit opens
+// is not.
+func TestConferredByADirectoryItsOwnerCanOpen(t *testing.T) {
+	const owner = 1000
+	w, dir := &fsWalk{denied: &deniedJudge{}}, t.TempDir()
+	for _, perm := range []fs.FileMode{permNoAccess, permOwnerReadWrite, permPrivateDir, permGroupEnterDir} {
+		mode := fs.ModeDir | perm
+		if got := w.conferred(context.Background(), dir, reachNonRoot, mode, owner, owner); got != reachNonRoot {
+			t.Errorf("%s of an account other than root confers %d, want %d", formatMode(mode), got, reachNonRoot)
+		}
+		if got := w.conferred(context.Background(), dir, reachNonRoot, mode, owner, rootGID); got != reachNonRoot {
+			t.Errorf("%s of an account other than root and root's group confers %d, want %d", formatMode(mode), got, reachNonRoot)
+		}
+	}
+	if got := w.conferred(context.Background(), dir, reachNonRoot, fs.ModeDir|permPrivateDir, rootUID, rootGID); got == reachNonRoot {
+		t.Errorf("drwx------ of root confers %d, want it kept from other accounts", got)
+	}
+}
+
 func TestChangeableByAll(t *testing.T) {
 	for mode, want := range map[os.FileMode]bool{
 		0o644: false, 0o666: true, 0o602: true, 0o664: false, os.ModeSticky | 0o666: true,

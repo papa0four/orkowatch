@@ -203,7 +203,6 @@ const (
 	bitsOther        os.FileMode = 0007
 	bitsGroup        os.FileMode = 0070
 	groupShift                   = 3
-	bitOwnerExecute  os.FileMode = 0100
 	bitGroupExecute  os.FileMode = 0010
 	bitOtherExecute  os.FileMode = 0001
 
@@ -996,8 +995,9 @@ func (s *fsScan) sort() {
 	slices.SortFunc(s.unowned, byPath)
 }
 
-// traversableByNonRoot reports whether mode bits alone let a principal other
-// than root traverse a directory with this mode and ownership. It
+// traversableByNonRoot reports whether mode bits and ownership alone let a
+// principal other than root traverse a directory. An owner other than root
+// does whatever the bits say, since it can set the one it lacks. It
 // over-approximates deliberately: group-execute counts whenever the group is
 // not root's, without asking whether that group has members, because calling
 // a root-only path reachable only adds noise while the reverse hides an
@@ -1007,11 +1007,11 @@ func (s *fsScan) sort() {
 func traversableByNonRoot(mode fs.FileMode, uid, gid uint32) bool {
 	perm := mode.Perm()
 	switch {
+	case uid != rootUID:
+		return true
 	case perm&bitOtherExecute != 0:
 		return true
 	case perm&bitGroupExecute != 0 && gid != rootGID:
-		return true
-	case perm&bitOwnerExecute != 0 && uid != rootUID:
 		return true
 	default:
 		return false

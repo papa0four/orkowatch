@@ -527,7 +527,8 @@ the filesystem is unmounted. A scan root that is itself on a served filesystem i
 read by the first process at all (`servedRoot`): the reader resolves it.
 
 A file recorded under a directory chain whose mode bits deny everyone but root is
-recorded with `FactReach`. `deniedJudge.reach` decides it from the directory's ACL
+recorded with `FactReach`. A directory an account other than root owns denies no one,
+whatever its bits, since its owner can set the one it lacks (`traversableByNonRoot`). `deniedJudge.reach` decides it from the directory's ACL
 and from whether an account other than root is in root's group, on Linux and FreeBSD;
 on the other platforms it records `ReachUnsupported`. `FactLocation` marks a path in
 a temporary directory or a home.
