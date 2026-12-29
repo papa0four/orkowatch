@@ -491,7 +491,9 @@ On Linux `checkSSHDirs` judges the `~/.ssh` of each local account whose home lie
 the root: the directory, `authorized_keys`, and `rc` by whether another account can change
 them, and each file that begins as a private key by whether one can read it. `exposedTo`
 takes the directories above into account, so a loose mode behind a shut directory is not
-reported, and `shared` leaves out a group with no other member. A link is not followed, and
+reported, and `sharedBeyond` leaves out a group with no other member. A directory that keeps
+others out and lets its own group in gives that group what the file's mode gives others,
+and the evidence names the directory. A link is not followed, and
 a home on a filesystem the scan keeps off is not entered; both are named.
 
 `checkSELinux` judges a scan of the whole host of a family that defines its rule, by the

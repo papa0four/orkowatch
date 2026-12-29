@@ -84,6 +84,43 @@ func TestSSHDirs(t *testing.T) {
 	}
 }
 
+// A home that keeps others out and lets its group in gives a file's mode for
+// others to that group, whatever the file's own group is, where the group has
+// another member.
+func TestSSHFileInAHomeThatAdmitsAGroup(t *testing.T) {
+	uid, gid := uint32(os.Getuid()), uint32(os.Getgid()) // #nosec G115 -- the identifiers of the account the test runs as
+	home := filepath.Join(openTempDir(t), "alice")
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), permStandardDir); err != nil {
+		t.Fatal(err)
+	}
+	key := sshFile{owner: account.Account{Name: "alice", UID: uid}, path: filepath.Join(home, ".ssh", "id"), harms: grantsRead}
+	held := func(names ...string) hostGroups {
+		g := hostGroups{names: map[uint32]string{gid: "team"}, members: make(map[uint32][]groupMember)}
+		for _, name := range names {
+			g.add(gid, groupMember{name: name, local: true})
+		}
+		return g
+	}
+	const fileGroup = 1
+	for name, tc := range map[string]struct {
+		home   os.FileMode
+		mode   os.FileMode
+		groups hostGroups
+		want   string
+	}{
+		"a group with another member": {permGroupReadDir, permStandardFile, held("alice", "carol"), "the group of " + home},
+		"a group of the account":      {permGroupReadDir, permStandardFile, held("alice"), ""},
+		"a key kept to its owner":     {permGroupReadDir, permOwnerReadWrite, held("alice", "carol"), ""},
+		"a home shut to its group":    {permPrivateDir, permStandardFile, held("alice", "carol"), ""},
+	} {
+		chmod(t, home, tc.home)
+		s := sshDirs{groups: tc.groups}
+		if got := s.exposedTo(key, tc.mode, uid, gid+fileGroup); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 // A link is not followed, whether it is the directory or in it, and is named,
 // as is one on a filesystem the scan keeps off. A home with no ~/.ssh is not
 // judged, and neither is one that is a file.
