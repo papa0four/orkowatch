@@ -291,6 +291,11 @@ func portsOf(arrivals []arrival.Arrival, words []string) string {
 	return strings.Join(append(said, words...), ", ")
 }
 
+// LoopbackRedirect gives false. What Windows forwards with netsh interface
+// portproxy is taken by a service that listens on the network, and so is listed
+// as one.
+func LoopbackRedirect(context.Context) (bool, error) { return false, nil }
+
 // policyPath is where Windows keeps the settings of the firewall Group Policy
 // gives the host.
 const policyPath = `SOFTWARE\Policies\Microsoft\WindowsFirewall`
