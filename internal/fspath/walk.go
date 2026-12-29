@@ -1,0 +1,124 @@
+// internal/fspath/walk.go
+
+package fspath
+
+import (
+	"errors"
+	"io/fs"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+// maxLinks is the most links followed on the way to one file, the bound
+// Linux puts on a path (MAXSYMLINKS, include/linux/namei.h). A path that
+// crosses more leads back to itself.
+const maxLinks = 40
+
+// Errors Follow returns for a link that leads to no file.
+var (
+	// ErrNowhere means a link on the path points to a name that does not
+	// exist. It is fs.ErrNotExist to errors.Is as well.
+	ErrNowhere = errors.New("a link that leads nowhere")
+
+	// ErrLoop means the links on the path lead back to one another.
+	ErrLoop = errors.New("a link that leads back to itself")
+)
+
+// Step is one element met on the way to a file: its path, what it is itself,
+// and, for a link, what the link holds.
+type Step struct {
+	Path string
+	Info fs.FileInfo
+	Link string
+}
+
+// Trail is the file a path leads to and every directory, link, and file met
+// on the way to it, in the order they were met.
+type Trail struct {
+	File  string
+	Steps []Step
+}
+
+// Follow walks name in fsys one element at a time and returns where it leads.
+// A link is read and followed as the system follows it: one that begins with
+// a slash from the root of fsys, any other from the directory holding it.
+func Follow(fsys fs.ReadLinkFS, name string) (Trail, error) {
+	if !fs.ValidPath(name) {
+		return Trail{}, &fs.PathError{Op: "follow", Path: name, Err: fs.ErrInvalid}
+	}
+	var trail Trail
+	at, links := ".", 0
+	pending := elements(name)
+	for len(pending) > 0 {
+		element := pending[0]
+		pending = pending[1:]
+		switch element {
+		case ".":
+			continue
+		case "..":
+			at = path.Dir(at)
+			continue
+		}
+		next := path.Join(at, element)
+		info, err := fsys.Lstat(next)
+		switch {
+		case err != nil && links > 0 && errors.Is(err, fs.ErrNotExist):
+			return trail, &fs.PathError{Op: "follow", Path: name, Err: nowhere{}}
+		case err != nil:
+			return trail, err
+		}
+		step := Step{Path: next, Info: info}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			trail.Steps = append(trail.Steps, step)
+			at = next
+			continue
+		}
+		if step.Link, err = fsys.ReadLink(next); err != nil {
+			return trail, err
+		}
+		trail.Steps = append(trail.Steps, step)
+		if links++; links > maxLinks {
+			return trail, &fs.PathError{Op: "follow", Path: name, Err: ErrLoop}
+		}
+		if strings.HasPrefix(step.Link, "/") {
+			at = "."
+		}
+		pending = append(elements(step.Link), pending...)
+	}
+	trail.File = at
+	return trail, nil
+}
+
+// FollowPath is Follow for a path of the host, with the trail in paths of the
+// host. A path that is not absolute is taken from the working directory.
+func FollowPath(name string) (Trail, error) {
+	root, within, err := Rooted(name)
+	if err != nil {
+		return Trail{}, err
+	}
+	onHost := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+	trail, err := Follow(Host(root), within)
+	for i := range trail.Steps {
+		trail.Steps[i].Path = onHost(trail.Steps[i].Path)
+	}
+	if err != nil {
+		return trail, err
+	}
+	trail.File = onHost(trail.File)
+	return trail, nil
+}
+
+// elements are the names a slash path is made of.
+func elements(name string) []string {
+	return strings.FieldsFunc(name, func(r rune) bool { return r == '/' })
+}
+
+// nowhere is ErrNowhere, and fs.ErrNotExist too, so a reader that passes
+// over a file that is not there passes over a link to none unless it asks.
+type nowhere struct{}
+
+func (nowhere) Error() string { return ErrNowhere.Error() }
+func (nowhere) Is(target error) bool {
+	return target == ErrNowhere || target == fs.ErrNotExist
+}

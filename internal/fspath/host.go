@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // maxHostFile is the most of a host's file that is read whole. It is a
@@ -15,8 +16,14 @@ import (
 // file, and small enough to hold in memory.
 const maxHostFile = 16 << 20
 
-// ErrTooLarge means a file holds more than is read whole.
-var ErrTooLarge = errors.New("larger than a file read whole may be")
+var (
+	// ErrTooLarge means a file holds more than is read whole.
+	ErrTooLarge = errors.New("larger than a file read whole may be")
+
+	// ErrOutside means a link leads to a path that is not under the root of
+	// the file system it is read in, another volume on Windows.
+	ErrOutside = errors.New("a link that leads outside the file system read")
+)
 
 // host is the file system under root, with limit the most of a file read
 // whole.
@@ -29,8 +36,9 @@ type host struct {
 // takes it. A file is read only when it is a regular file, links followed,
 // so a directory entry or an include that names a FIFO or a device is
 // refused with ErrNotRegular and never waited on, and one too large to read
-// whole fails with ErrTooLarge. os.DirFS does neither.
-func Host(root string) fs.FS {
+// whole fails with ErrTooLarge. os.DirFS does neither. A link is described
+// and read as itself for Follow.
+func Host(root string) fs.ReadLinkFS {
 	return host{root: root, limit: maxHostFile}
 }
 
@@ -87,6 +95,40 @@ func (h host) ReadDir(name string) ([]fs.DirEntry, error) {
 		return nil, err
 	}
 	return os.ReadDir(path)
+}
+
+// Lstat describes what name is itself, a link not followed.
+func (h host) Lstat(name string) (fs.FileInfo, error) {
+	path, err := h.path("lstat", name)
+	if err != nil {
+		return nil, err
+	}
+	return lstat(path)
+}
+
+// ReadLink returns what the link name holds, in the slashes of fs.FS. A link
+// that holds an absolute path of the host is given from the root, with a
+// slash before it, and one that leads out from under the root is ErrOutside.
+func (h host) ReadLink(name string) (string, error) {
+	path, err := h.path("readlink", name)
+	if err != nil {
+		return "", err
+	}
+	target, err := os.Readlink(path)
+	if err != nil {
+		return "", err
+	}
+	if filepath.VolumeName(target) == "" && strings.HasPrefix(target, string(filepath.Separator)) {
+		target = filepath.VolumeName(h.root) + target
+	}
+	if !filepath.IsAbs(target) {
+		return filepath.ToSlash(target), nil
+	}
+	within, err := filepath.Rel(h.root, target)
+	if err != nil || !filepath.IsLocal(within) {
+		return "", &fs.PathError{Op: "readlink", Path: path, Err: ErrOutside}
+	}
+	return "/" + filepath.ToSlash(within), nil
 }
 
 // Stat describes what name leads to, links followed.
