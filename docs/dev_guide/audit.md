@@ -232,12 +232,11 @@ checker passes an observation that may not apply without branching.
 | `firewall_freebsd.go` | freebsd | `firewallTools` for pf, ipfw, and ipfilter, the parsers of the last two, how each is told loaded, and `inUse` |
 | `firewall_openbsd.go` | openbsd | `firewallTools` for pf |
 | `firewall_unjudged.go` | linux, darwin, netbsd | `hostDevices` giving none |
-| `firewall_unsupported.go` | darwin, netbsd | `firewallTools` returning none |
-| `loopback_none.go` | darwin, netbsd, windows | `LoopbackRedirect` giving false |
+| `firewall_unsupported.go` | darwin, netbsd | `firewallTools` returning none, and `LoopbackRedirect` giving `errFilterNotRead` |
 | `firewall_open.go` | every | `openings`, the ports each interface is reached at, and `reportUnread`, the rules that were not read |
 | `firewall_rules.go` | linux, freebsd, openbsd, windows | `after` |
 | `firewall_listing.go` | linux, freebsd, openbsd | `filterLines` |
-| `firewall_windows.go` | windows | `WindowsFirewallChecker`, the netsh parser, `readFirewallRules`, and `judgeInbound` |
+| `firewall_windows.go` | windows | `WindowsFirewallChecker`, the netsh parser, `readFirewallRules`, `judgeInbound`, and `LoopbackRedirect` giving false |
 
 On Unix a `firewallTool` is one manager: the backend it programs, the command that
 reports its state and the parser for it, the status the state command exits with to
@@ -309,7 +308,10 @@ send a new connection to loopback, or to an address that is not known. Where one
 read `ListeningUndetermined`; no environmental rule names either. On Linux an address a
 rule gives a packet leads to loopback only over IPv4 and where `route_localnet` is set,
 which any account can read, and one handed to a proxy (`tproxy`) always does. Windows'
-port proxy is a service that listens on the network, so it needs no such question.
+port proxy is a service that listens on the network, so it needs no such question. macOS
+and NetBSD, whose packet filters are not read, answer with an error (`errFilterNotRead`),
+which leaves a service that listens on loopback alone `ListeningUndetermined`; their sockets
+are not read either, so today only a caller that supplies them reaches it.
 
 #### What a filter does with a packet
 
