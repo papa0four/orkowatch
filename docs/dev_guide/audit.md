@@ -828,6 +828,9 @@ run installed from the operator's store, the rules applied, the data behind the 
 counts and the associated vulnerabilities, each check, the suppression notice, and the
 summary. A check is written as its header, then `Findings`, `Other Conditions`, and `Raw
 Diagnostic Output` (`writeCheck`); a check with no duration ends after its header. A
+check with no findings to list says "No findings at or above" the threshold only where
+its result is pass or fail; under any other result `Findings` is left out, since the
+check judged nothing and its reason says why. A
 condition under `Other Conditions` carries the mark `finding.ResultMark` gives its
 result (`writeCondition`), the mark the results browser and the progress display give
 it. Text read from the host passes through `render.HostText`. The system block is not
@@ -987,7 +990,7 @@ and facts.
 | `severity_test.go` | The host's severity governs counting, filtering, and display |
 | `view_test.go` | What a condition's view carries of what it rests on, and the files inside snaps |
 | `rules_test.go` | The rules applied and a host not identified, in the report |
-| `text_test.go` | The text of techniques, scores, lineage, rests, and associated vulnerabilities |
+| `text_test.go` | The text of techniques, scores, lineage, rests, and associated vulnerabilities; no findings stated only under a check that concluded |
 | `exploited_test.go` | The class counts in a result, a view, the text, and a recount |
 
 `cmd/commands/security`:

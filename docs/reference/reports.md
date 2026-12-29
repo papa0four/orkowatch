@@ -85,6 +85,9 @@ for the host's platform is `notchecked`.
 A condition whose rule defines a finding states it (title, severity, description,
 and the rest) in JSON and YAML whatever the result; it is a finding, counted and
 listed under "Findings:" in the text report, only where the condition failed. A
+check with none to list says "No findings at or above" the threshold when its result
+is `pass` or `fail`; under any other result the text report has no "Findings:" block
+for it, because the check judged nothing. A
 finding carries the rule key, the registry description, and the evidence that caused
 it: the files, accounts, or settings the rule failed on, each with the facts observed
 about it. In JSON and YAML the evidence sits inside its condition. A finding whose
