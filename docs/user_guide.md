@@ -315,6 +315,7 @@ to have it added, and take out any address in it first.
 | Rule | Platform | Rating |
 |---|---|---|
 | `permissions.critical_path_not_root_owned`: a critical system path is not owned by root | Linux, FreeBSD | HIGH |
+| `permissions.path_controlled`: a path component of a critical system path (the root directory, a parent directory, or a link) is owned by an account other than root, or is writable by everyone or by a group with regular accounts in it | Linux, FreeBSD | HIGH |
 | `permissions.path_exceeds_expected_mode`: a critical file or directory gives other accounts, or a group with regular accounts in it, more access than expected | Linux, FreeBSD | MEDIUM |
 | `permissions.world_writable_file`: every account can write to a file, or to a directory without the sticky bit | Linux, FreeBSD | HIGH |
 | `permissions.suid_sgid_binary`: a SUID or SGID binary was found | Linux, FreeBSD | HIGH |

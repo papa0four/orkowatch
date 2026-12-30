@@ -431,7 +431,8 @@ is listed as the word.
 | File | Build | Owns |
 |---|---|---|
 | `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
-| `permissions_unix.go` | Unix | `UnixPermissionChecker`, the five rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
+| `permissions_unix.go` | Unix | `UnixPermissionChecker`, the six rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
+| `pathcontrol.go` | Unix | `pathControl`, which judges who controls a component of a path, `controlledPaths`, which gathers each such component once, and `hostOwner` |
 | `scan_apart_unix.go` | Unix | `ApartCommand`, `WalkApart`, and `readApart`: the second owatch process that walks the filesystems a program serves, and what it sends back |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
@@ -461,6 +462,16 @@ that ended first is told so and not that the path did not answer.
 On Unix the check has two parts. `checkCriticalPaths` judges the paths
 `criticalPaths` lists for the platform that lie within the root: a mode beyond the
 expected one is `ruleExcessMode`, and an owner other than root is `ruleNotRootOwned`.
+Each path is walked through one `fspath.HostPaths`, and each component above the file
+it leads to, the root directory first, is given to `controlledPaths`: one that an
+account other than root controls is `rulePathControlled`, with the paths read through it
+as `source`. `pathControl.of` counts an owner other than root, write given to a group
+that holds a regular account, and write given to everyone. The write bits of a directory
+with the sticky bit are not counted, since an account there removes and replaces only
+what it owns, and a link is judged by its owner alone. A component whose owner cannot be
+read leaves the rule `error`. A critical path that is a link to nothing, or to itself, is
+not an absent path: the mode and owner rules are `error` and name the link
+(`Trail.Dead`).
 
 A `criticalPath` holds two things apart. `expected` is the most access that is accepted,
 whatever the distribution. `ships` is the mode and group each family installs the path
@@ -802,7 +813,8 @@ definition: `pamLayoutFor`, `openLDAPConfig`, and `krb5VendorConfig` in
 `directory.go`, and `krb5ConfigFiles` in `krb5conf.go`.
 
 Every reader takes the host's files through `fspath.Host`, so what is no regular file
-is refused and never waited on, and a file is read whole only up to a bound. The
+is refused and never waited on, a file is read whole only up to a bound, and each read
+is held to `treewalk.ReadBound` and ends with the run. The
 Kerberos and SSSD readers find each file through `fspath.Files`, so a setting in a
 file reached under two names is recorded at the file that holds it, and the file is
 named once among those read. An SSSD snippet that is a link to no file is passed over

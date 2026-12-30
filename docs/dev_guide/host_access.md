@@ -148,14 +148,31 @@ Two rules judge a directory, and they differ on purpose:
   `ErrNotRegular` and is never waited on. A file read whole is read up to 16 MiB
   (`maxHostFile`, a chosen bound) and fails with `ErrTooLarge` beyond it. A link is
   described and read as itself (`Lstat`, `ReadLink`), and a Windows junction as the
-  link it is, for `Follow`.
+  link it is, for `Follow`. `Host` takes the run's context and returns the file system
+  under `bounded` (`bounded.go`): each read, and each read of a file it opened, is held
+  to `treewalk.ReadBound` and ends with the context. A name that did not answer fails
+  from then on with `treewalk.ErrNoAnswer`, as does every name under it, without being
+  asked (`quietNames`), and every other name is read as before. Only the names are kept.
+  A file with a read left running is closed without being waited for. Both rest on what
+  was measured on a mount whose server was stopped, on Linux, Windows 11, FreeBSD 15.1,
+  OpenBSD 8.0, and NetBSD 11.1: the mount point and everything under it gave no answer
+  while its parent did, and on Linux and Windows the close of a file waited for the read
+  of it.
 - `Follow` (`walk.go`) walks a name one element at a time and returns a `Trail`: the
-  file the name leads to and every directory, link, and file met on the way. A link
+  file the name leads to and every directory, link, and file met on the way, the root
+  of the file system first. A link
   is followed as the system follows it, and no more of them than the system crosses
   on one path (`maxLinks`, each platform's own). A link that points to a name that is
   not there is `ErrNowhere`, which is also `fs.ErrNotExist` to `errors.Is`; links that
   lead back to one another are `ErrLoop`; and one that leads out from under the root
-  read is `ErrOutside`. `FollowPath` is `Follow` for a path of the host.
+  read is `ErrOutside`. `Trail.Dead` is the link a walk ended at with `ErrNowhere` or
+  `ErrLoop`, which is the one whose text names what is not there and not always the
+  last link met, and `Trail.Reached` describes what the trail leads to.
+- `HostPaths` (`hostpaths.go`, made by `OnHost` with the run's context) walks paths of
+  the host for one reader: `Follow` and `Glob` take a path of the host and answer in
+  paths of the host. Each volume is read through one `Host` for as long as the
+  `HostPaths` is used, so a path that stopped answering is waited for once however many
+  paths lead through it. A `HostPaths` is for one goroutine.
 - `Files` (`files.go`, made by `In`) finds and reads the files of one file system for
   one reader. `Find` walks a name once and keeps where it led, a failure as well, and
   names the file by the file itself: on a host by its volume and file number, as
@@ -173,9 +190,8 @@ Two rules judge a directory, and they differ on purpose:
   holding nothing. `Matching` is the same for a program that lists a directory and
   compares each name itself, to which a leading period is a character like any other.
   An element with no wildcard matches a link that leads to no file, since glob(3) asks
-  what the name is and follows no link. `GlobPath` is `Glob` for a pattern that is a
-  path of the host, and `Rooted` splits such a path into the root of its volume and
-  the name under it.
+  what the name is and follows no link. `Rooted` splits a path of the host into the
+  root of its volume and the name under it.
 - `Cause` (`cause.go`) is why a file system call failed without the call and the path
   the file system put before it, for a message that names the file itself.
 
@@ -200,6 +216,8 @@ workers, four times in each bound (`watchChecks`). A read that went quiet is giv
 on: its worker is left where it is, another takes its place, and whatever it returns
 later is dropped. `Within` (`within.go`) holds one read outside a walk to a bound the
 same way, and `ReadBound`, 30 seconds, is the bound owatch gives a filesystem.
+`ErrNoAnswer` is the error of a read that went unanswered for it, which the scan and
+`fspath.Host` both return.
 
 ## Imports
 
@@ -239,15 +257,14 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.CreateNew` | `internal/report/write.go`, `internal/dataset/store` |
 | `fspath.OpenRegular` | `internal/dataset/store` |
 | `fspath.OpenTarget` | `internal/security/checker/ssh.go` |
-| `fspath.Host` | `internal/security/checker` (`directory_linux.go`, `users_linux.go`, `users_freebsd.go`), `internal/osfingerprint` |
+| `fspath.Host` | `internal/security/checker` (`directory_linux.go`, `users_linux.go`, `users_freebsd.go`, `permissions_links_linux.go`, `permissions_links_freebsd.go`, `ssh.go`), `internal/osfingerprint` |
 | `fspath.In`, `Files` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`, `sssdconf.go`, `pamunix_linux.go`, `ssh.go`) |
-| `fspath.FollowPath` | `internal/security/checker/directory_linux.go`, `internal/softwarelist` (`owners.go`, `softwarelist_linux.go`) |
+| `fspath.OnHost`, `HostPaths` | `internal/security/checker` (`directory_linux.go`, `permissions_unix.go`), `internal/softwarelist` (`owners.go`, `softwarelist_linux.go`) |
 | `fspath.Glob`, `Rooted` | `internal/security/checker/ssh.go`, for sshd's `Include` |
-| `fspath.GlobPath` | `internal/security/checker/directory_linux.go` |
 | `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
 | `fspath.Cause` | `internal/security/checker`, `internal/osfingerprint/linuxrelease.go` |
 | `treewalk.Run` | `internal/security/checker/permissions_windows.go` |
-| `treewalk.RunBounded`, `Within`, `ReadBound` | `internal/security/checker/permissions_unix.go`, `scan_apart_unix.go` |
+| `treewalk.RunBounded`, `Within`, `ReadBound`, `ErrNoAnswer` | `internal/security/checker/permissions_unix.go`, `scan_apart_unix.go`, `internal/fspath/bounded.go` |
 
 ## How data flows through it
 
@@ -325,7 +342,9 @@ its own number of workers (`scanWorkers`).
   follows a link to a file and refuses the other two, that `Host` reads a regular file
   within its limit and refuses what is none (`host_test.go`, `host_unix_test.go`), that
   `Follow` leads where each system leads and names a link to nowhere and a loop
-  (`walk_test.go`, `walk_windows_test.go`), that `Files` knows a file by each of its
+  (`walk_test.go`, `walk_windows_test.go`), that a read that does not answer is given
+  up on at the bound, refused with every name under it from then on, and its file closed
+  without being waited for, while other names are read (`bounded_test.go`), that `Files` knows a file by each of its
   names, walks a name once, and refuses a file replaced since it was found
   (`files_test.go`), that
   `Glob` matches as glob(3) does and reports a directory it could not search
