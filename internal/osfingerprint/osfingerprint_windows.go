@@ -5,6 +5,7 @@
 package osfingerprint
 
 import (
+	"context"
 	"debug/pe"
 	"errors"
 	"fmt"
@@ -63,7 +64,7 @@ func kernelVersion() (string, error) {
 // revision, which Microsoft's fixed builds are ordered by, and the release,
 // edition, and installation type, which gopsutil does not read, and on
 // Windows 10 version 22H2 the license of each year of its ESU program.
-func platformDetails(o *OSInfo, _ string) error {
+func platformDetails(_ context.Context, o *OSInfo, _ string) error {
 	arch, err := nativeArchitecture()
 	if err != nil {
 		return err

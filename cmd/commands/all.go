@@ -360,7 +360,7 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 	// time is not the scan's.
 	result.Duration = time.Since(startTime)
 	offered := func() tui.Refresher {
-		return liveRefreshFor(refresh.OnHost(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
+		return liveRefreshFor(cmd.Context(), refresh.OnHost(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
 	}
 	if err := c.out.Deliver(allReport{title: "owatch all", minSeverity: c.audit.MinSeverity(), result: result, refresh: offered}, mask); err != nil {
 		return err

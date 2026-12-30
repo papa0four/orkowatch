@@ -59,7 +59,7 @@ func TestDataRefresh(t *testing.T) {
 // route for a host with no network, with this host's target for --for.
 func TestDataRefreshWithNoNetwork(t *testing.T) {
 	d, _, origins := refreshing(t, false, "")
-	d.host = func() (*osfingerprint.OSInfo, error) {
+	d.host = func(context.Context) (*osfingerprint.OSInfo, error) {
 		return &osfingerprint.OSInfo{OS: "linux", Platform: "debian", PlatformVersion: "12"}, nil
 	}
 	origins.Fails["wanted"] = refreshtest.Unreachable{}
@@ -142,7 +142,7 @@ func TestDataRefreshForAnotherHost(t *testing.T) {
 		t.Fatalf("refresh --to --for printed %q, %v", out, err)
 	}
 
-	d.host = func() (*osfingerprint.OSInfo, error) {
+	d.host = func(context.Context) (*osfingerprint.OSInfo, error) {
 		return &osfingerprint.OSInfo{OS: "linux", Platform: "debian"}, nil
 	}
 	out, err = run(d, "import", carried)

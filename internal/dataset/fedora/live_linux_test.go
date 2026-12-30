@@ -42,7 +42,7 @@ func liveHost(t *testing.T) (*osfingerprint.OSInfo, []softwarelist.SoftwareEntry
 	if _, err := exec.LookPath("dnf5"); file == "" || err != nil {
 		t.Skip("FEDORA_UPDATEINFO and dnf5 are needed")
 	}
-	host, err := osfingerprint.GetOSFingerprint()
+	host, err := osfingerprint.GetOSFingerprint(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

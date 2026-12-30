@@ -397,7 +397,7 @@ func TestAuditCommandMatchesTheHost(t *testing.T) {
 	reads := 0
 	c, _ := newAuditCmd()
 	c.matching = matching.Matching{
-		Host:     func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil },
+		Host:     func(context.Context) (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil },
 		Matched:  []held.Source{records},
 		Coverage: "Debian",
 	}

@@ -245,7 +245,7 @@ func (sa *SecurityAuditor) RunAudit(ctx context.Context) (*Result, error) {
 	fingerprint := sa.options.HostInfo
 	var fingerprintErr error
 	if fingerprint == nil {
-		fingerprint, fingerprintErr = osfingerprint.GetOSFingerprint()
+		fingerprint, fingerprintErr = osfingerprint.GetOSFingerprint(ctx)
 	}
 
 	result := &Result{

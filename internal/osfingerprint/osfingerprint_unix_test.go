@@ -54,7 +54,7 @@ func TestGetOSFingerprintArchitecture(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	o, err := GetOSFingerprint()
+	o, err := GetOSFingerprint(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestProductEndAt(t *testing.T) {
 // A Linux host APT manages is fingerprinted with the repositories APT installs
 // from, and every other host with none: the fingerprint asks APT itself.
 func TestFingerprintAsksAPT(t *testing.T) {
-	host, err := GetOSFingerprint()
+	host, err := GetOSFingerprint(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestFingerprintAsksAPT(t *testing.T) {
 // the snaps themselves give them, and its target names each: the fingerprint
 // reads the snaps itself.
 func TestFingerprintReadsTheSnaps(t *testing.T) {
-	host, err := GetOSFingerprint()
+	host, err := GetOSFingerprint(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestFingerprintReadsTheSnaps(t *testing.T) {
 // whole and the running kernel is the release uname -r gives, which
 // gopsutil lowercases.
 func TestFingerprintReadsFreeBSDBase(t *testing.T) {
-	host, err := GetOSFingerprint()
+	host, err := GetOSFingerprint(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

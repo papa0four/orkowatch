@@ -33,7 +33,7 @@ import (
 // they cover, those the packages inside its snaps are, and the one the files
 // inside its snaps are named from, nil for none.
 type Matching struct {
-	Host     func() (*osfingerprint.OSInfo, error)
+	Host     func(context.Context) (*osfingerprint.OSInfo, error)
 	Matched  []held.Source
 	Snaps    []held.SnapSource
 	Files    held.SnapFiles
@@ -141,7 +141,7 @@ func (m Matching) Run(ctx context.Context, data *held.Run, what Judged) *vulnmat
 	host := what.System
 	if host == nil {
 		var err error
-		if host, err = m.Host(); err != nil {
+		if host, err = m.Host(ctx); err != nil {
 			return NotDone("", "the host could not be identified: "+err.Error())
 		}
 	}

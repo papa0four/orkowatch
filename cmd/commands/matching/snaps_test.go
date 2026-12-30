@@ -115,7 +115,7 @@ func snapsHeld(t *testing.T, host *osfingerprint.OSInfo, kept ...string) (Matchi
 	if len(kept) > 0 {
 		put(osv.Snaps{}, snapsHost(host.Platform, host.PlatformVersion, kept...))
 	}
-	m := Matching{Host: func() (*osfingerprint.OSInfo, error) { return host, nil }, Matched: held.Matched(), Snaps: held.SnapSources(), Coverage: "what is covered"}
+	m := Matching{Host: func(context.Context) (*osfingerprint.OSInfo, error) { return host, nil }, Matched: held.Matched(), Snaps: held.SnapSources(), Coverage: "what is covered"}
 	return m, matchingtest.HeldIn(s, held.Known()...), s
 }
 

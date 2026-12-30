@@ -33,7 +33,7 @@ type dataCmd struct {
 	known       []dataset.Dataset
 	open        func(context.Context) (store.Store, error)
 	run         func() *held.Run
-	host        func() (*osfingerprint.OSInfo, error)
+	host        func(context.Context) (*osfingerprint.OSInfo, error)
 	now         func() time.Time
 	interactive func() bool
 	in          io.Reader
@@ -220,7 +220,7 @@ func (d *dataCmd) collectStatus(ctx context.Context, data *held.Run, result *Sca
 // status reads what the run's store holds of the known datasets. What an
 // elevated run installed on opening it is the run's to report.
 func (d *dataCmd) status(ctx context.Context, data *held.Run) (dataset.View, error) {
-	host, err := d.host()
+	host, err := d.host(ctx)
 	if err != nil {
 		return dataset.View{}, fmt.Errorf("identify the host: %w", err)
 	}
@@ -266,7 +266,7 @@ func (d *dataCmd) runImport(ctx context.Context, out io.Writer, from string) err
 	if err != nil {
 		return err
 	}
-	host, err := d.host()
+	host, err := d.host(ctx)
 	if err != nil {
 		return fmt.Errorf("identify the host: %w", err)
 	}

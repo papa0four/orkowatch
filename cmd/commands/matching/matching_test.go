@@ -39,7 +39,7 @@ func matching(t *testing.T) (Matching, *held.Run, store.Store) {
 	t.Helper()
 	records, data, s := matchingtest.Held(t)
 	return Matching{
-		Host:     func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil },
+		Host:     func(context.Context) (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil },
 		Matched:  []held.Source{records},
 		Coverage: "Debian",
 	}, data, s
@@ -128,7 +128,7 @@ func (rockyRecords) AppliesTo(host *osfingerprint.OSInfo) bool { return host.Pla
 // reads; and a host of another family reads none.
 func TestMatchingDetailsFromRedHatsStatements(t *testing.T) {
 	records, data, s := matchingtest.Held(t)
-	m := Matching{Host: func() (*osfingerprint.OSInfo, error) { return rocky, nil }, Matched: []held.Source{rockyRecords{records}}, Coverage: "Rocky Linux"}
+	m := Matching{Host: func(context.Context) (*osfingerprint.OSInfo, error) { return rocky, nil }, Matched: []held.Source{rockyRecords{records}}, Coverage: "Rocky Linux"}
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
 
 	v := m.Run(context.Background(), data, collected(rocky, matchingtest.Installed("3.0.11-1")))
@@ -224,7 +224,7 @@ func TestMatchingNotDone(t *testing.T) {
 			datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "records"}, "not the test dataset\n", matchingtest.Now.Add(-time.Hour), nil)
 		}, matchingtest.Debian, "records cannot be used"},
 		"no host": {func(m *Matching, _ **held.Run, _ store.Store) {
-			m.Host = func() (*osfingerprint.OSInfo, error) { return nil, errors.New("no host") }
+			m.Host = func(context.Context) (*osfingerprint.OSInfo, error) { return nil, errors.New("no host") }
 		}, nil, "the host could not be identified: no host"},
 		"no store": {func(_ *Matching, data **held.Run, _ store.Store) {
 			*data = held.New(func(context.Context, []dataset.Dataset, *osfingerprint.OSInfo, time.Time) (store.Store, store.Adoption, error) {
@@ -928,7 +928,7 @@ func TestFreeBSDBaseSystemIsMatched(t *testing.T) {
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	source := baseRecords{datasettest.Dataset{Name: "base", Applies: true}}
 	datasettest.Put(t, s.Root(), datasettest.Dataset{Name: "base"}, datasettest.Content, matchingtest.Now.Add(-time.Hour), nil)
-	m := Matching{Host: func() (*osfingerprint.OSInfo, error) { return nil, errors.New("not asked") }, Matched: []held.Source{source}, Coverage: "FreeBSD"}
+	m := Matching{Host: func(context.Context) (*osfingerprint.OSInfo, error) { return nil, errors.New("not asked") }, Matched: []held.Source{source}, Coverage: "FreeBSD"}
 	host := func(b osfingerprint.FreeBSDBase) *osfingerprint.OSInfo {
 		return &osfingerprint.OSInfo{OS: "freebsd", Platform: "freebsd", PlatformVersion: "15.1-release", KernelVersion: "15.1-release", FreeBSD: &b}
 	}

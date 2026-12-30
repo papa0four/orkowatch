@@ -643,7 +643,7 @@ func (r auditReport) refreshFor() tui.Refresher {
 		return nil
 	}
 	offered := r.c.refresh()
-	offered.Run, offered.Rematch, offered.Host = r.data, r.again().rematch, host
+	offered.Run, offered.Rematch, offered.Host = r.data, r.again().rematch, func(context.Context) (*osfingerprint.OSInfo, error) { return host() }
 	return &offered
 }
 
