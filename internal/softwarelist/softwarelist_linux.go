@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
@@ -511,7 +512,7 @@ func unmerged(file string) (string, bool) {
 	if !under {
 		return "", false
 	}
-	if to, err := filepath.EvalSymlinks(alias); err != nil || to != file {
+	if to, err := fspath.FollowPath(alias); err != nil || to.File != file {
 		return "", false
 	}
 	return alias, true

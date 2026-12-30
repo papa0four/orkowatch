@@ -33,20 +33,29 @@ func Matching(fsys fs.FS, pattern string) ([]string, error) {
 // GlobPath is Glob for a pattern that is a path of the host. A pattern that
 // is not absolute is taken from the working directory.
 func GlobPath(pattern string) ([]string, error) {
-	pattern, err := filepath.Abs(pattern)
+	root, within, err := Rooted(pattern)
 	if err != nil {
 		return nil, err
-	}
-	root := filepath.VolumeName(pattern) + string(filepath.Separator)
-	within := filepath.ToSlash(strings.TrimPrefix(pattern, root))
-	if within == "" {
-		return []string{root}, nil
 	}
 	matches, err := Glob(Host(root), within)
 	for i, match := range matches {
 		matches[i] = filepath.Join(root, filepath.FromSlash(match))
 	}
 	return matches, err
+}
+
+// Rooted splits a path of the host into the root of its volume and its name
+// in Host(root), which is a period for the root itself. A path that is not
+// absolute is taken from the working directory.
+func Rooted(path string) (root, name string, err error) {
+	if path, err = filepath.Abs(path); err != nil {
+		return "", "", err
+	}
+	root = filepath.VolumeName(path) + string(filepath.Separator)
+	if name = filepath.ToSlash(strings.TrimPrefix(path, root)); name == "" {
+		name = "."
+	}
+	return root, name, nil
 }
 
 // expand matches pattern one element at a time. hidden is set where a name
@@ -111,9 +120,11 @@ func named(fsys fs.FS, dir, element string, hidden bool) ([]string, error) {
 	return names, err
 }
 
-// present returns name where dir holds it.
+// present returns name where dir holds it, a link that leads to no file
+// among what it holds: glob(3) asks what the name is and follows no link, so
+// sshd was seen to refuse a configuration whose Include names such a link.
 func present(fsys fs.FS, dir, name string) ([]string, error) {
-	_, err := fs.Stat(fsys, path.Join(dir, name))
+	_, err := fs.Lstat(fsys, path.Join(dir, name))
 	switch {
 	case absent(err):
 		return nil, nil

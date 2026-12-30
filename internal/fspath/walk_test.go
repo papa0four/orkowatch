@@ -1,0 +1,324 @@
+// internal/fspath/walk_test.go
+
+package fspath
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"testing"
+	"testing/fstest"
+)
+
+// link is a MapFS entry that is a link holding target.
+func link(target string) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink}
+}
+
+// walked is a tree with one file, and every kind of link that leads to it,
+// to nothing, and back to itself.
+var walked = fstest.MapFS{
+	"etc/pam.d/real":     {Data: []byte("rule")},
+	"etc/pam.d/beside":   link("real"),
+	"etc/pam.d/chained":  link("beside"),
+	"etc/pam.d/rooted":   link("/etc/pam.d/real"),
+	"etc/pam.d/climbs":   link("../pam.d/./real"),
+	"etc/alias":          link("pam.d"),
+	"etc/pam.d/nowhere":  link("absent"),
+	"etc/pam.d/far":      link("../absent/real"),
+	"etc/pam.d/itself":   link("itself"),
+	"etc/pam.d/one":      link("other"),
+	"etc/pam.d/other":    link("one"),
+	"etc/pam.d/overroot": link("../../../etc/pam.d/real"),
+}
+
+func TestFollowReturnsTheFileEveryNameLeadsTo(t *testing.T) {
+	const file = "etc/pam.d/real"
+	names := []string{
+		file, "etc/pam.d/beside", "etc/pam.d/chained", "etc/pam.d/rooted", "etc/pam.d/climbs",
+		"etc/alias/real", "etc/alias/chained", "etc/pam.d/overroot",
+	}
+	for _, name := range names {
+		trail, err := Follow(walked, name)
+		if err != nil || trail.File != file {
+			t.Errorf("Follow(%q) = %q, %v; want %q", name, trail.File, err, file)
+		}
+	}
+}
+
+func TestFollowRecordsEachElementMet(t *testing.T) {
+	trail, err := Follow(walked, "etc/alias/chained")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type met struct {
+		path, link string
+		isLink     bool
+	}
+	var got []met
+	for _, step := range trail.Steps {
+		got = append(got, met{step.Path, step.Link, step.Info.Mode()&fs.ModeSymlink != 0})
+	}
+	want := []met{
+		{"etc", "", false},
+		{"etc/alias", "pam.d", true},
+		{"etc/pam.d", "", false},
+		{"etc/pam.d/chained", "beside", true},
+		{"etc/pam.d/beside", "real", true},
+		{"etc/pam.d/real", "", false},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("steps = %v, want %v", got, want)
+	}
+}
+
+func TestFollowNamesALinkToNowhereAndALinkToItself(t *testing.T) {
+	cases := []struct {
+		name    string
+		is, not []error
+	}{
+		{"etc/pam.d/nowhere", []error{ErrNowhere, fs.ErrNotExist}, []error{ErrLoop}},
+		{"etc/pam.d/far", []error{ErrNowhere, fs.ErrNotExist}, []error{ErrLoop}},
+		{"etc/pam.d/itself", []error{ErrLoop}, []error{ErrNowhere, fs.ErrNotExist}},
+		{"etc/pam.d/one", []error{ErrLoop}, []error{ErrNowhere, fs.ErrNotExist}},
+		{"etc/pam.d/absent", []error{fs.ErrNotExist}, []error{ErrNowhere, ErrLoop}},
+		{"etc/absent/real", []error{fs.ErrNotExist}, []error{ErrNowhere, ErrLoop}},
+		{"../etc", []error{fs.ErrInvalid}, []error{fs.ErrNotExist}},
+	}
+	for _, c := range cases {
+		trail, err := Follow(walked, c.name)
+		if err == nil {
+			t.Errorf("Follow(%q) = %q, want an error", c.name, trail.File)
+			continue
+		}
+		for _, want := range c.is {
+			if !errors.Is(err, want) {
+				t.Errorf("Follow(%q) = %v, want it to be %v", c.name, err, want)
+			}
+		}
+		for _, other := range c.not {
+			if errors.Is(err, other) {
+				t.Errorf("Follow(%q) = %v, which is not to be %v", c.name, err, other)
+			}
+		}
+	}
+}
+
+func TestFollowNamesOnlyALinksOwnTextALinkToNowhere(t *testing.T) {
+	// etc/alias is a good link, so a name that is absent below it is absent,
+	// and the link leads somewhere.
+	for _, name := range []string{"etc/alias/absent", "etc/alias/absent/deeper"} {
+		if _, err := Follow(walked, name); !errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNowhere) {
+			t.Errorf("Follow(%q) = %v, want fs.ErrNotExist and not ErrNowhere", name, err)
+		}
+	}
+}
+
+func TestFollowRefusesWhatTheSystemRefuses(t *testing.T) {
+	fsys := fstest.MapFS{
+		"etc/real":    {Data: []byte("rule")},
+		"etc/empty":   link(""),
+		"etc/through": link("real/.."),
+		"etc/under":   link("real/more"),
+		"etc/dot":     link("real/."),
+		"etc/slashed": link("real/"),
+	}
+	cases := []struct {
+		name string
+		want error
+	}{
+		{"etc/empty", ErrNowhere},
+		{"etc/through", syscall.ENOTDIR},
+		{"etc/under", syscall.ENOTDIR},
+		{"etc/dot", syscall.ENOTDIR},
+		{"etc/slashed", syscall.ENOTDIR},
+		{"etc/real/more", syscall.ENOTDIR},
+	}
+	for _, c := range cases {
+		if trail, err := Follow(fsys, c.name); !errors.Is(err, c.want) {
+			t.Errorf("Follow(%q) = %q, %v; want %v", c.name, trail.File, err, c.want)
+		}
+	}
+}
+
+// chain is a tree of count links, each to the next and the last to a file,
+// and the name of the first.
+func chain(count int) (fstest.MapFS, string) {
+	fsys := fstest.MapFS{"file": {Data: []byte("rule")}}
+	target := "file"
+	for i := count; i > 0; i-- {
+		name := fmt.Sprintf("link%d", i)
+		fsys[name] = link(target)
+		target = name
+	}
+	return fsys, target
+}
+
+func TestFollowStopsWhereTheSystemStops(t *testing.T) {
+	fsys, first := chain(maxLinks)
+	if trail, err := Follow(fsys, first); err != nil || trail.File != "file" {
+		t.Errorf("%d links = %q, %v; want the file", maxLinks, trail.File, err)
+	}
+	fsys, first = chain(maxLinks + 1)
+	if _, err := Follow(fsys, first); !errors.Is(err, ErrLoop) {
+		t.Errorf("%d links = %v, want ErrLoop", maxLinks+1, err)
+	}
+}
+
+// planted is a directory of the host holding dir/real.
+func planted(t *testing.T) (root, file string) {
+	t.Helper()
+	root, err := Real(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file = filepath.Join(root, "dir", "real")
+	if err := os.Mkdir(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(plantedRule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return root, file
+}
+
+// symlink makes a link at path holding target, or skips the test where the
+// host does not let one be made.
+func symlink(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("this host does not let a link be made: %v", err)
+	}
+}
+
+// The walk and the system agree on how many links one path may cross. The
+// system is asked, so a limit written down wrong for a platform fails here.
+func TestFollowPathCrossesAsManyLinksAsTheSystem(t *testing.T) {
+	root, file := planted(t)
+	for _, count := range []int{maxLinks, maxLinks + 1} {
+		dir := filepath.Join(root, fmt.Sprintf("chain%d", count))
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		target := file
+		for i := count; i > 0; i-- {
+			name := filepath.Join(dir, fmt.Sprintf("link%d", i))
+			symlink(t, target, name)
+			target = name
+		}
+		_, system := os.Stat(target)
+		trail, err := FollowPath(target)
+		switch {
+		case (system == nil) != (err == nil):
+			t.Errorf("%d links: the system says %v and the walk %v", count, system, err)
+		case err != nil && !errors.Is(err, ErrLoop):
+			t.Errorf("%d links: the walk says %v, want ErrLoop", count, err)
+		case err == nil && trail.File != file:
+			t.Errorf("%d links lead to %q, want %q", count, trail.File, file)
+		}
+	}
+}
+
+func TestFollowPathFollowsTheLinksOfAHost(t *testing.T) {
+	root, file := planted(t)
+	for name, target := range map[string]string{
+		"beside":   filepath.Join("dir", "real"),
+		"rooted":   file,
+		"alias":    "dir",
+		"nowhere":  "absent",
+		"itself":   "itself",
+		"dir/back": filepath.Join("..", "dir", "real"),
+	} {
+		symlink(t, target, filepath.Join(root, filepath.FromSlash(name)))
+	}
+
+	for _, name := range []string{"beside", "rooted", "alias/real", "dir/back", "dir/real"} {
+		trail, err := FollowPath(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil || trail.File != file {
+			t.Errorf("FollowPath(%s) = %q, %v; want %q", name, trail.File, err, file)
+			continue
+		}
+		if last := trail.Steps[len(trail.Steps)-1].Path; last != file {
+			t.Errorf("FollowPath(%s) ends its steps at %q, want %q", name, last, file)
+		}
+	}
+	if _, err := FollowPath(filepath.Join(root, "nowhere")); !errors.Is(err, ErrNowhere) {
+		t.Errorf("a link to nothing = %v, want ErrNowhere", err)
+	}
+	if _, err := FollowPath(filepath.Join(root, "itself")); !errors.Is(err, ErrLoop) {
+		t.Errorf("a link to itself = %v, want ErrLoop", err)
+	}
+	if _, err := FollowPath(filepath.Join(root, "absent")); !errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNowhere) {
+		t.Errorf("an absent name = %v, want fs.ErrNotExist and not ErrNowhere", err)
+	}
+}
+
+// The walk leads where the system leads, and fails where the system fails,
+// for every shape of link a host was given. The system is asked for each.
+func TestFollowPathAgreesWithTheSystem(t *testing.T) {
+	root, file := planted(t)
+	if err := os.MkdirAll(filepath.Join(root, "sub", "deep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "real"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	links := []struct{ name, text string }{
+		{"beside", filepath.Join("dir", "real")},
+		{"rooted", file},
+		{"alias", "dir"},
+		{"chained", "beside"},
+		{"nowhere", "absent"},
+		{"itself", "itself"},
+		{"dir/back", filepath.Join("..", "dir", "real")},
+		{"through", filepath.Join("dir", "real", "..")},
+		{"under", filepath.Join("dir", "real", "more")},
+		{"dotted", filepath.Join("dir", ".", "real")},
+		{"far", filepath.Join("sub", "deep")},
+		{"slashed", "dir" + string(filepath.Separator) + "real" + string(filepath.Separator)},
+		{"dirslash", "dir" + string(filepath.Separator)},
+		{"climbs", filepath.Join("far", "..", "real")},
+		{"over", filepath.Join("..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "absent")},
+	}
+	for _, l := range links {
+		symlink(t, l.text, filepath.Join(root, filepath.FromSlash(l.name)))
+	}
+	names := []string{
+		"dir/real", "absent", "alias/real", "alias/absent", "dir/real/more",
+		"far/../real", "dir/real/../real", "alias/../dir/real", "./dir/./real",
+		"dir/real/", "dir/", "alias/", "beside/", "dirslash/real",
+	}
+	for _, l := range links {
+		names = append(names, l.name)
+	}
+	for _, name := range names {
+		// The name is joined as written: filepath.Join would reduce it.
+		path := root + string(filepath.Separator) + filepath.FromSlash(name)
+		system, systemErr := os.Stat(path)
+		trail, err := FollowPath(path)
+		if (systemErr == nil) != (err == nil) {
+			t.Errorf("%s: the system says %v and the walk %v", name, systemErr, err)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		walked, statErr := os.Lstat(trail.File)
+		if statErr != nil || !os.SameFile(system, walked) {
+			t.Errorf("%s: the walk leads to %q (%v), which is not what the system opens", name, trail.File, statErr)
+		}
+	}
+}
+
+func TestHostRefusesALinkThatLeadsOutFromUnderItsRoot(t *testing.T) {
+	_, file := planted(t)
+	inside, _ := planted(t)
+	symlink(t, file, filepath.Join(inside, "out"))
+	if _, err := Follow(Host(inside), "out"); !errors.Is(err, ErrOutside) {
+		t.Errorf("a link out of the root = %v, want ErrOutside", err)
+	}
+}

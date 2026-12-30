@@ -3,12 +3,15 @@
 package checker
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
@@ -146,5 +149,61 @@ func TestIncludedFileIsNoService(t *testing.T) {
 	shared["etc/pam.d/login"] = &fstest.MapFile{Data: []byte("@include common-auth\n")}
 	if w := readPAMStack(newLinuxPAM(shared, layout), modules).wiring("pam_sss.so"); len(w) != 1 || w[0].services != "login" {
 		t.Errorf("a rule a service reaches: %+v", w)
+	}
+}
+
+// A policy reached by a link is the file the link leads to: its rule is
+// recorded once, where the file is, with the link among its services, and
+// the file is read once however many stacks reach it. A link that leads to
+// no file is stated and is no policy, so its service takes the rules of
+// other.
+func TestReadPAMStackThroughLinks(t *testing.T) {
+	const shared = "etc/pam.d/common-auth"
+	debian := pamLayout{dirs: []string{"etc/pam.d", "usr/lib/pam.d"}, conf: "etc/pam.conf", atInclude: true}
+	fsys := opened{times: map[string]int{}, ReadLinkFS: fstest.MapFS{
+		shared:            text("auth required pam_sss.so\n"),
+		"etc/pam.d/alias": linkTo("common-auth"),
+		"etc/pam.d/login": text("@include alias\n"),
+		"etc/pam.d/su":    text("@include common-auth\n"),
+		"etc/pam.d/gone":  linkTo("absent"),
+		"etc/pam.d/self":  linkTo("self"),
+		"etc/pam.d/other": text("account required pam_sss.so\n"),
+	}}
+	stack := readPAMStack(newLinuxPAM(fsys, debian), []string{"pam_sss.so"})
+	got := map[string]string{}
+	for _, w := range stack.wiring("pam_sss.so") {
+		got[w.subject+" "+w.line] = w.services
+	}
+	want := map[string]string{
+		"auth pam_sss.so /etc/pam.d/common-auth:1": "alias, common-auth, login, su",
+		"account pam_sss.so /etc/pam.d/other:1":    "alias, common-auth, gone, login, other, self, su",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("wiring %v\nwant %v", got, want)
+	}
+	for _, problem := range []string{"/etc/pam.d/gone is a link that leads nowhere", "/etc/pam.d/self is a link that leads back to itself"} {
+		if !slices.Contains(stack.problems, problem) {
+			t.Errorf("problems %q lack %q", stack.problems, problem)
+		}
+	}
+	if fsys.times[shared] != 1 {
+		t.Errorf("the file four services reach was opened %d times, want once", fsys.times[shared])
+	}
+}
+
+// A hard link is another name of the file, and the rule in it is one rule.
+func TestReadPAMStackKnowsAHardLink(t *testing.T) {
+	dir := writeConfig(t, map[string]string{
+		"etc/pam.d/common-auth": "auth required pam_sss.so\n",
+		"etc/pam.d/login":       "@include hard\n",
+	})
+	policies := filepath.Join(dir, "etc", "pam.d")
+	if err := os.Link(filepath.Join(policies, "common-auth"), filepath.Join(policies, "hard")); err != nil {
+		t.Skipf("this host does not let a hard link be made: %v", err)
+	}
+	debian := pamLayout{dirs: []string{"etc/pam.d"}, conf: "etc/pam.conf", atInclude: true}
+	wires := readPAMStack(newLinuxPAM(fspath.Host(dir), debian), []string{"pam_sss.so"}).wiring("pam_sss.so")
+	if len(wires) != 1 || wires[0].line != "/etc/pam.d/common-auth:1" || wires[0].services != "common-auth, hard, login" {
+		t.Errorf("the rule of a file with two names: %+v", wires)
 	}
 }

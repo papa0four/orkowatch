@@ -48,7 +48,9 @@ type (
 	// openPAM is OpenPAM's reading of a configuration, as a program running
 	// as root is given it.
 	openPAM struct {
-		fsys     fs.FS
+		fsys     fs.ReadLinkFS
+		files    *fspath.Files
+		policies *splitPolicies[openPAMLine]
 		layout   openPAMLayout
 		owner    fileOwner
 		service  string
@@ -96,8 +98,9 @@ var (
 )
 
 // newOpenPAM returns OpenPAM's reading of the configuration layout names.
-func newOpenPAM(fsys fs.FS, layout openPAMLayout, owner fileOwner) *openPAM {
-	return &openPAM{fsys: fsys, layout: layout, owner: owner, loaded: map[string]error{}}
+func newOpenPAM(fsys fs.ReadLinkFS, layout openPAMLayout, owner fileOwner) *openPAM {
+	files := fspath.In(fsys)
+	return &openPAM{fsys: fsys, files: files, policies: newSplitPolicies(files, openPAMLines), layout: layout, owner: owner, loaded: map[string]error{}}
 }
 
 func (r refusal) Error() string { return string(r) }
@@ -211,8 +214,8 @@ func (o *openPAM) policyOf(service string) string {
 	for _, name := range []string{service, pamOther} {
 		for _, place := range o.layout.policies {
 			if dir, isDir := strings.CutSuffix(place, openPAMDirMark); isDir {
-				if _, err := fs.Stat(o.fsys, path.Join(dir, name)); err == nil {
-					return path.Join(dir, name)
+				if found, err := o.files.Find(path.Join(dir, name)); err == nil {
+					return found.File
 				}
 				continue
 			}
@@ -250,13 +253,13 @@ func (o *openPAM) load(service, facility string, policy *[]pamEntry) error {
 	return errNoPAMPolicy
 }
 
-// loadFile adds the rules of service and facility that file holds and
-// returns how many it holds itself, apart from those it includes
-// (openpam_load_file and openpam_parse_chain). A policy that leads back to a
-// file being read is not followed: pam.conf(5) warns that "there is currently
-// no loop detection in place".
-func (o *openPAM) loadFile(service, facility, file string, conf bool, policy *[]pamEntry) (int, error) {
-	data, err := o.open(file)
+// loadFile adds the rules of service and facility that the file name leads
+// to holds and returns how many it holds itself, apart from those it
+// includes (openpam_load_file and openpam_parse_chain). A policy that leads
+// back to a file being read is not followed: pam.conf(5) warns that "there is
+// currently no loop detection in place".
+func (o *openPAM) loadFile(service, facility, name string, conf bool, policy *[]pamEntry) (int, error) {
+	file, split, err := o.open(name)
 	if err != nil {
 		return 0, err
 	}
@@ -266,9 +269,8 @@ func (o *openPAM) loadFile(service, facility, file string, conf bool, policy *[]
 	}
 	defer leave()
 
-	lines, unfinished := openPAMLines(data)
 	var found int
-	for _, line := range lines {
+	for _, line := range split.lines {
 		entry, ok := openPAMEntry(line, service, file, conf)
 		if !ok {
 			continue
@@ -281,31 +283,46 @@ func (o *openPAM) loadFile(service, facility, file string, conf bool, policy *[]
 			found++
 		}
 	}
-	if unfinished != nil {
-		return 0, o.refused("/%s %v", file, unfinished)
+	if split.unfinished != nil {
+		return 0, o.refused("/%s %v", file, split.unfinished)
 	}
 	return found, nil
 }
 
-// open returns the content of a policy file OpenPAM uses, errNoPAMPolicy
-// where the file is not there, and why where OpenPAM does not trust it.
-func (o *openPAM) open(file string) ([]byte, error) {
+// open returns the policy file name leads to and its lines where OpenPAM
+// uses it, errNoPAMPolicy where the file is not there, and why where OpenPAM
+// does not trust it. OpenPAM opens a policy with links followed and goes on
+// to the next place only where the system says nothing is there
+// (openpam_load_chain): a link that leads nowhere is stated and is no
+// policy, and one that leads back to itself fails the open, which refuses
+// the policy.
+func (o *openPAM) open(name string) (string, splitPolicy[openPAMLine], error) {
+	var none splitPolicy[openPAMLine]
+	found, err := o.files.Find(name)
+	if err == nil {
+		err = o.distrust(found.File)
+	}
 	var refused refusal
-	switch err := o.distrust(file); {
+	switch {
+	case errors.Is(err, fspath.ErrLoop):
+		return "", none, o.refused("/%s is %v", name, fspath.Cause(err))
+	case errors.Is(err, fspath.ErrNowhere):
+		o.problems.add("/%s is %v", name, fspath.Cause(err))
+		return "", none, errNoPAMPolicy
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, errNoPAMPolicy
+		return "", none, errNoPAMPolicy
 	case errors.As(err, &refused):
-		return nil, o.refused("%s", refused)
+		return "", none, o.refused("%s", refused)
 	case err != nil:
-		o.hidden.add("/%s could not be examined: %v", file, fspath.Cause(err))
-		return nil, fmt.Errorf("/%s could not be examined: %w", file, fspath.Cause(err))
+		o.hidden.add("/%s could not be examined: %v", name, fspath.Cause(err))
+		return "", none, fmt.Errorf("/%s could not be examined: %w", name, fspath.Cause(err))
 	}
-	data, err := fs.ReadFile(o.fsys, file)
-	if err != nil {
-		o.hidden.add("/%s could not be read: %v", file, fspath.Cause(err))
-		return nil, fmt.Errorf("/%s could not be read: %w", file, fspath.Cause(err))
+	policy := o.policies.of(found)
+	if policy.unread != nil {
+		o.hidden.add("/%s could not be read: %v", name, fspath.Cause(policy.unread))
+		return "", none, fmt.Errorf("/%s could not be read: %w", name, fspath.Cause(policy.unread))
 	}
-	return data, nil
+	return found.File, policy, nil
 }
 
 // openPAMEntry returns the rule a line of file holds for service. A line of

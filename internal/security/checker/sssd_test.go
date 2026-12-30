@@ -7,10 +7,12 @@ import (
 	"errors"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -25,7 +27,7 @@ func sssdFile(content string) *fstest.MapFile {
 
 // runSSSD judges the SSSD configuration in fsys on a host with the given
 // release installed, or with none readable when release is empty.
-func runSSSD(fsys fs.FS, release string) map[registry.FindingKey]finding.Condition {
+func runSSSD(fsys fs.ReadLinkFS, release string) map[registry.FindingKey]finding.Condition {
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
 	config, err := readSSSDConfig(fsys)
@@ -308,5 +310,52 @@ func TestSSSDSnippetIsPresence(t *testing.T) {
 		if c.Finding == nil || len(c.Evidence) != 1 || c.Evidence[0].Subject != "/etc/sssd/conf.d/corp.conf" {
 			t.Errorf("snippet with no sssd.conf: %+v", c)
 		}
+	}
+}
+
+// A snippet that is a link is the file it leads to, applied where the link
+// stands and named once. A snippet that is a link to no file is passed over
+// and stated, and the rest is used. sssd.conf as a link to nowhere is no
+// file, and as a link to itself is an error.
+func TestReadSSSDConfigThroughLinks(t *testing.T) {
+	fsys := fstest.MapFS{
+		"etc/sssd/sssd.conf":           sssdFile("[sssd]\ndomains = corp\n[domain/corp]\ncache_credentials = true\n"),
+		"etc/sssd/conf.d/10-real.conf": sssdFile("[domain/corp]\ncache_credentials = false\n"),
+		"etc/sssd/conf.d/20-link.conf": linkTo("10-real.conf"),
+		"etc/sssd/conf.d/30-gone.conf": linkTo("absent.conf"),
+		"etc/sssd/conf.d/40-self.conf": linkTo("40-self.conf"),
+	}
+	config, err := readSSSDConfig(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"etc/sssd/sssd.conf", "etc/sssd/conf.d/10-real.conf"}; !slices.Equal(config.files, want) {
+		t.Errorf("files %v, want %v", config.files, want)
+	}
+	if set, _ := config.get("domain/corp", "cache_credentials"); set.value != "false" || set.file != "etc/sssd/conf.d/10-real.conf" || set.line != 2 {
+		t.Errorf("the setting of a linked snippet: %+v", set)
+	}
+	skipped := []string{
+		"/etc/sssd/conf.d/30-gone.conf is a link that leads nowhere",
+		"/etc/sssd/conf.d/40-self.conf is a link that leads back to itself",
+	}
+	if !slices.Equal(config.skipped, skipped) {
+		t.Errorf("skipped %q, want %q", config.skipped, skipped)
+	}
+
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
+	recordSSSD(r, fsys, sssdHost{version: func() (programRelease, error) { return parseSSSDVersion("2.9.9") }, owner: ownerOf}, config, nil)
+	for _, entry := range skipped {
+		if note := finding.SymbolWarning + " " + entry + ", and SSSD passes over it"; !slices.Contains(r.result.Details, note) {
+			t.Errorf("details %q lack %q", r.result.Details, note)
+		}
+	}
+
+	if _, err := readSSSDConfig(fstest.MapFS{"etc/sssd/sssd.conf": linkTo("absent")}); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("sssd.conf as a link to nowhere: %v, want fs.ErrNotExist", err)
+	}
+	if _, err := readSSSDConfig(fstest.MapFS{"etc/sssd/sssd.conf": linkTo("sssd.conf")}); !errors.Is(err, fspath.ErrLoop) {
+		t.Errorf("sssd.conf as a link to itself: %v, want ErrLoop", err)
 	}
 }

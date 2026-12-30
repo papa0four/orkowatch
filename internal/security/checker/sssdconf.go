@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 // Where SSSD reads its configuration, relative to the root of the file
@@ -22,26 +24,34 @@ const (
 type (
 	// sssdConfig is the configuration SSSD assembles from sssd.conf and the
 	// snippets in conf.d (sssd.conf(5)). files are the files read, in the
-	// order SSSD applies them. Each option holds every setting of it in that
-	// order, so the last is the one in force and the earlier ones show which
-	// files disagree. malformed says why a file could not be read as the
-	// manual describes, in which case what SSSD takes from it is not known.
+	// order SSSD first applies them, each once however many names lead to
+	// it. Each option holds every setting of it in the order applied, so the
+	// last is the one in force and the earlier ones show which files
+	// disagree. malformed says why a file could not be read as the manual
+	// describes, in which case what SSSD takes from it is not known. skipped
+	// names each snippet that is a link to no file, which SSSD passes over.
 	sssdConfig struct {
 		files     []string
 		sections  map[string]map[string][]setting
 		malformed []string
+		skipped   []string
 	}
 )
 
 // readSSSDConfig reads sssd.conf and then every snippet in conf.d whose name
 // ends in .conf and does not begin with a dot, in the order of their names: a
 // snippet overrides sssd.conf, and a later snippet an earlier one
-// (sssd.conf(5)). It returns fs.ErrNotExist when there is neither a file nor a
-// snippet.
-func readSSSDConfig(fsys fs.FS) (sssdConfig, error) {
+// (sssd.conf(5)). A name that leads to a file another name led to is applied
+// again where it stands, and what it sets is recorded at that file. A snippet
+// that is a link to no file is passed over, as SSSD was seen to pass over it
+// and use the rest. It returns fs.ErrNotExist when there is neither a file
+// nor a snippet that is read.
+func readSSSDConfig(fsys fs.ReadLinkFS) (sssdConfig, error) {
 	config := sssdConfig{sections: map[string]map[string][]setting{}}
-	if _, err := fs.Stat(fsys, sssdConfFile); err == nil {
-		config.files = append(config.files, sssdConfFile)
+	files := fspath.In(fsys)
+	var names []string
+	if _, err := files.Find(sssdConfFile); err == nil {
+		names = append(names, sssdConfFile)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return config, err
 	}
@@ -50,17 +60,26 @@ func readSSSDConfig(fsys fs.FS) (sssdConfig, error) {
 	if err != nil {
 		return config, err
 	}
-	config.files = append(config.files, snippets...)
-	if len(config.files) == 0 {
-		return config, fs.ErrNotExist
-	}
-
-	for _, file := range config.files {
-		data, err := fs.ReadFile(fsys, file)
+	for _, name := range append(names, snippets...) {
+		found, err := files.Find(name)
+		if name != sssdConfFile && (errors.Is(err, fspath.ErrNowhere) || errors.Is(err, fspath.ErrLoop)) {
+			config.skipped = append(config.skipped, fmt.Sprintf("/%s is %v", name, fspath.Cause(err)))
+			continue
+		}
 		if err != nil {
 			return config, err
 		}
-		config.malformed = append(config.malformed, parseSSSDFile(config.sections, file, data)...)
+		data, err := files.Read(found)
+		if err != nil {
+			return config, err
+		}
+		if !slices.Contains(config.files, found.File) {
+			config.files = append(config.files, found.File)
+		}
+		config.malformed = append(config.malformed, parseSSSDFile(config.sections, found.File, data)...)
+	}
+	if len(config.files) == 0 {
+		return config, fs.ErrNotExist
 	}
 	return config, nil
 }

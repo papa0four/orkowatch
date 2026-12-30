@@ -51,7 +51,7 @@ func conditions(r *report) map[registry.FindingKey]finding.Condition {
 
 // runNslcd judges the nslcd configuration in fsys, with the wiring read from
 // its name service switch and PAM stack.
-func runNslcd(fsys fs.FS) map[registry.FindingKey]finding.Condition {
+func runNslcd(fsys fs.ReadLinkFS) map[registry.FindingKey]finding.Condition {
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroDebian, registry.DistroGeneric}}
 	clients := directoryClients(linux.Families)
 	nss, _ := readNSSWiring(fsys, linux.Families)

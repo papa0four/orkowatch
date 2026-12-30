@@ -63,6 +63,9 @@ type (
 // config and err are the configuration as readSSSDConfig returned it.
 func recordSSSD(r *report, fsys fs.FS, host sssdHost, config sssdConfig, err error) {
 	all := slices.Concat(sssdFileRules, sssdContentRules)
+	for _, skipped := range config.skipped {
+		r.note(finding.SymbolWarning, "%s, and SSSD passes over it", skipped)
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.inconclusive(finding.ResultNotChecked,

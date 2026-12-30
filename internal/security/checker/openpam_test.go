@@ -180,3 +180,62 @@ func TestOwnerNotDetermined(t *testing.T) {
 		t.Errorf("a module with no owner told: %q, want %q", why, module)
 	}
 }
+
+// A policy that is a link, as FreeBSD ships ftp for ftpd, is the file it
+// leads to, and its rule is one rule. A link that leads to no file is stated
+// and is no policy; one that leads back to itself fails the open, which
+// OpenPAM refuses the policy for.
+func TestOpenPAMPolicyThroughLinks(t *testing.T) {
+	lib := freeBSDHost(map[string]string{"etc/pam.d/ftpd": "auth required pam_unix.so\n"}, func(fsys fstest.MapFS) {
+		fsys["etc/pam.d/ftp"] = linkTo("ftpd")
+		fsys["etc/pam.d/gone"] = linkTo("absent")
+		fsys["etc/pam.d/self"] = linkTo("self")
+	})
+	stack := readPAMStack(lib, []string{"pam_unix.so"})
+	got := map[string]string{}
+	for _, w := range stack.wiring("pam_unix.so") {
+		got[w.subject+" "+w.line] = w.services
+	}
+	want := map[string]string{
+		"auth pam_unix.so /etc/pam.d/ftpd:1":       "ftp, ftpd",
+		"auth pam_unix.so /etc/pam.d/system:7":     "su, system",
+		"account pam_unix.so /etc/pam.d/system:11": "su, system",
+		"auth pam_unix.so /etc/pam.d/other:1":      "gone, other",
+		"account pam_unix.so /etc/pam.d/other:4":   "ftp, ftpd, gone, other",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("wiring %v\nwant %v", got, want)
+	}
+	wantProblems := []string{
+		"/etc/pam.d/gone is a link that leads nowhere",
+		"OpenPAM refuses the policy of self, so it admits no one: /etc/pam.d/self is a link that leads back to itself",
+	}
+	if !slices.Equal(stack.problems, wantProblems) {
+		t.Errorf("problems %q, want %q", stack.problems, wantProblems)
+	}
+	if got := lib.policyOf("ftp"); got != "etc/pam.d/ftpd" {
+		t.Errorf("the policy of ftp is taken from %q, want the file its link leads to", got)
+	}
+}
+
+// A policy many services include is read once.
+func TestOpenPAMReadsAPolicyOnce(t *testing.T) {
+	const (
+		shared   = "etc/pam.d/system"
+		includes = "auth include system\naccount include system\nsession include system\npassword include system\n"
+	)
+	policy := func(content string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(content), Mode: 0o644} }
+	fsys := opened{times: map[string]int{}, ReadLinkFS: fstest.MapFS{
+		"usr/lib/pam_permit.so": {Mode: 0o444},
+		shared:                  policy("auth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\npassword required pam_permit.so\n"),
+		"etc/pam.d/login":       policy(includes),
+		"etc/pam.d/su":          policy(includes),
+	}}
+	stack := readPAMStack(newOpenPAM(fsys, freeBSDPAM, ownerInSys), []string{"pam_permit.so"})
+	if len(stack.problems) != 0 || len(stack.wiring("pam_permit.so")) != len(pamTypes) {
+		t.Fatalf("problems %q, wiring %+v", stack.problems, stack.wiring("pam_permit.so"))
+	}
+	if fsys.times[shared] != 1 {
+		t.Errorf("the policy two services include for each facility was opened %d times, want once", fsys.times[shared])
+	}
+}

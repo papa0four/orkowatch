@@ -89,11 +89,11 @@ func installedLibraries(dirs, names []string) []string {
 		for _, name := range names {
 			matches, _ := fspath.GlobPath(filepath.Join(dir, name)) //nolint:errcheck // see the function's comment
 			for _, match := range matches {
-				file, err := filepath.EvalSymlinks(match)
-				if err != nil || seen[file] {
+				trail, err := fspath.FollowPath(match)
+				if err != nil || seen[trail.File] {
 					continue
 				}
-				seen[file] = true
+				seen[trail.File] = true
 				libraries = append(libraries, match)
 			}
 		}
