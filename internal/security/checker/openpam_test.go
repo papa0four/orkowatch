@@ -239,3 +239,15 @@ func TestOpenPAMReadsAPolicyOnce(t *testing.T) {
 		t.Errorf("the policy two services include for each facility was opened %d times, want once", fsys.times[shared])
 	}
 }
+
+// A policy that is a link back up to a directory is refused as no regular
+// file, as OpenPAM refuses the directory it opens.
+func TestOpenPAMRefusesAPolicyThatLeadsToADirectory(t *testing.T) {
+	lib := newOpenPAM(fstest.MapFS{
+		"etc/pam.d/su":          linkTo(".."),
+		"usr/lib/pam_permit.so": {Mode: 0o444},
+	}, freeBSDPAM, ownerInSys)
+	if _, why := lib.chain("su", pamAuth); !strings.Contains(why, "/etc is not a regular file") {
+		t.Errorf("the chain of a policy that leads to a directory: %q, want it refused as no regular file", why)
+	}
+}

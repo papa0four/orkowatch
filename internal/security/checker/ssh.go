@@ -79,14 +79,12 @@ type (
 	// reading is the chain of files being read, which is how an Include that
 	// leads back to a file already being read is refused rather than followed
 	// forever. root is the volume the configuration is on, and files its
-	// files, each known by the file itself. paths is given the way to each
-	// file read.
+	// files, each known by the file itself.
 	sshdParser struct {
 		dir     string
 		root    string
 		fsys    fs.ReadLinkFS
 		files   *fspath.Files
-		paths   sshdPaths
 		quoting sshdQuoting
 		config  sshConfig
 		reading includeChain
@@ -293,10 +291,9 @@ func (p sshdPlatform) directives() []registry.FindingKey {
 // openSSHDConfig finds the configuration at path and reads it whole, through
 // the file system every file it includes is read through: the path is walked
 // once, and the file read is the one the walk met. A relative Include is
-// resolved against dir, as sshd resolves it. The way to each file read is
-// given to paths.
-func openSSHDConfig(ctx context.Context, path, dir string, paths sshdPaths) (*sshdParser, []byte, error) {
-	p := &sshdParser{dir: dir, paths: paths, config: sshConfig{global: map[string]sshSetting{}}}
+// resolved against dir, as sshd resolves it.
+func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte, error) {
+	p := &sshdParser{dir: dir, config: sshConfig{global: map[string]sshSetting{}}}
 	root, name, err := fspath.Rooted(path)
 	if err != nil {
 		return p, nil, err
@@ -304,7 +301,6 @@ func openSSHDConfig(ctx context.Context, path, dir string, paths sshdPaths) (*ss
 	p.root, p.fsys = root, fspath.Host(ctx, root)
 	p.files = fspath.In(p.fsys)
 	found, err := p.files.Find(name)
-	paths.add(path, found.Trail.OnHost(root))
 	if err != nil {
 		return p, nil, err
 	}
@@ -497,7 +493,7 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}
-		p.judgeIncludeDir(pattern, within)
+		p.walkIncludeDir(within)
 		matches, err := fspath.Glob(p.fsys, within)
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
@@ -512,14 +508,12 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 	return nil
 }
 
-// judgeIncludeDir gives paths the way to the directory the matches of an
-// Include pattern are found in, which is within on the parser's volume.
-// Whoever controls it decides what sshd includes, whether or not the pattern
-// matches a file now. A directory that is not there is judged as far as the
-// way to it goes.
-func (p *sshdParser) judgeIncludeDir(pattern, within string) {
-	found, _ := p.files.Find(fspath.GlobDir(within)) //nolint:errcheck // the trail is judged as far as it goes; the pattern's own read reports what cannot be read
-	p.paths.add(includePath(p.dir, pattern), found.Trail.OnHost(p.root))
+// walkIncludeDir walks the directory the matches of an Include pattern are
+// found in, which is within on the parser's volume, so it is among what the
+// parser's files walked. Whoever controls it decides what sshd includes,
+// whether or not the pattern matches a file now.
+func (p *sshdParser) walkIncludeDir(within string) {
+	p.files.Walk(fspath.GlobDir(within))
 }
 
 // includeFile reads the file name leads to on the parser's volume as one
@@ -529,7 +523,6 @@ func (p *sshdParser) judgeIncludeDir(pattern, within string) {
 func (p *sshdParser) includeFile(ctx context.Context, name string, block int) error {
 	onHost := func(name string) string { return filepath.Join(p.root, filepath.FromSlash(name)) }
 	found, err := p.files.Find(name)
-	p.paths.add(onHost(name), found.Trail.OnHost(p.root))
 	if err != nil {
 		return fmt.Errorf("cannot read included %s: %w", onHost(name), fspath.Cause(err))
 	}
@@ -712,10 +705,8 @@ func shellWord(s string) (word, rest string, closed bool) {
 func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, host sshdHost, listeners Listeners) {
 	directives := platform.directives()
 	all := append(platform.directives(), platform.pathControlled)
-	paths := newSSHDPaths(ctx, platform.pathControlled)
-	defer paths.conclude(r)
-
-	p, main, err := openSSHDConfig(ctx, path, filepath.Dir(path), paths)
+	p, main, err := openSSHDConfig(ctx, path, filepath.Dir(path))
+	defer func() { newSSHDPaths(ctx, platform.pathControlled).conclude(r, p.files, p.root) }()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.observed(ruleSSHDNoConfig, evidence(finding.KindFile, path))

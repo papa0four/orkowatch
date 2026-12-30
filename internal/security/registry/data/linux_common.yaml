@@ -740,6 +740,58 @@ users.pam_unix_weak_hash:
     - source: NIST
       id: "IA-5(1)"
 
+users.pam_path_controlled:
+  title: "Insecure ownership or permissions on a PAM policy file, a PAM module, or a path component of one"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    file: [description, mode, uid, group, access, source]
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1556.003"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1222.002"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    Linux-PAM reads, as root for a service that authenticates through it, the
+    service's policy file, every file that policy includes, and the module
+    each rule names. To open each one the system goes through the root
+    directory, each directory named in the path, and, where one of them is a
+    symbolic link, each directory the link leads through. Linux-PAM was seen
+    on Debian 13 to use a policy file a regular account owns and a module in a
+    regular account's directory. One of these, or a file itself, is not owned
+    by root, or is world-writable, or is group-writable by a group that holds
+    a regular account. The evidence names each such directory, link, or file,
+    which of the three it is, and the policy files and modules it is a
+    component of. A policy directory and a module directory are judged whether
+    or not they hold a file, since a file put there is read. A directory with
+    the sticky bit that everyone can write is not reported for that: on Linux
+    an account can remove, rename, or replace only what it owns there, so each
+    entry is judged by its own owner.
+  impact: >
+    The account that controls a file can rewrite it, and the account that
+    controls a directory can rename what is in it and put its own file or
+    link under the same name. The policy or the module a service then
+    authenticates by is that account's: it can admit any account, root
+    included, with no password, or record each password that is entered,
+    the next time a program authenticates through PAM.
+  resolution: >
+    Give the directory, link, or file back to root and take write access
+    from the group and from everyone: chown root <path> and chmod go-w
+    <path>. Where a policy file or a module is a link into a directory
+    that belongs to an account, or a rule names a module there, put the
+    file back in the system's own directory and remove the link or correct
+    the rule. Find out how the state came about first, since it is either
+    a mistaken administrative action or a sign of unauthorized access.
+  references:
+    - source: NIST
+      id: "AC-3"
+
 users.uid_zero_non_root:
   title: "Non-root account has UID 0"
   severity: "HIGH"

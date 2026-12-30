@@ -43,7 +43,7 @@ func parseIn(t *testing.T, dir string) (sshConfig, error) {
 func parseAs(t *testing.T, dir string, quoting sshdQuoting) (sshConfig, error) {
 	t.Helper()
 	path := filepath.Join(dir, "sshd_config")
-	p, main, err := openSSHDConfig(t.Context(), path, dir, newSSHDPaths(t.Context(), ""))
+	p, main, err := openSSHDConfig(t.Context(), path, dir)
 	if err != nil {
 		return p.config, err
 	}

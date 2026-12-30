@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/fstest"
 )
@@ -180,5 +181,37 @@ func TestFilesReadOnlyARegularFileWithinTheLimit(t *testing.T) {
 	files.limit--
 	if _, err := files.Read(found); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a file over the limit gave %v, want ErrTooLarge", err)
+	}
+}
+
+// Every name asked for is yielded once with the trail its walk took, in the
+// order first asked, a name that led to no file with as much as was walked.
+func TestFilesYieldTheirWalks(t *testing.T) {
+	files := In(fstest.MapFS{
+		"etc/real": {Data: []byte(plantedRule)},
+		"etc/link": link("real"),
+	})
+	asked := []string{"etc/link", "etc/real", "absent/file", "etc/link"}
+	for _, name := range asked {
+		files.Walk(name)
+	}
+	want := map[string][]string{
+		"etc/link":    {".", "etc", "etc/link", "etc/real"},
+		"etc/real":    {".", "etc", "etc/real"},
+		"absent/file": {"."},
+	}
+	var order []string
+	for name, trail := range files.Walks() {
+		order = append(order, name)
+		var steps []string
+		for _, step := range trail.Steps {
+			steps = append(steps, step.Path)
+		}
+		if !slices.Equal(steps, want[name]) {
+			t.Errorf("%s was walked through %q, want %q", name, steps, want[name])
+		}
+	}
+	if !slices.Equal(order, asked[:len(want)]) {
+		t.Errorf("the walks are of %q, want %q", order, asked[:len(want)])
 	}
 }

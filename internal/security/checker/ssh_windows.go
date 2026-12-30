@@ -133,9 +133,7 @@ type sshdPaths struct{}
 // newSSHDPaths returns the judgment that judges nothing.
 func newSSHDPaths(context.Context, registry.FindingKey) sshdPaths { return sshdPaths{} }
 
-func (sshdPaths) add(string, fspath.Trail) {}
-
-func (sshdPaths) conclude(*report) {}
+func (sshdPaths) conclude(*report, *fspath.Files, string) {}
 
 // hostSSHD is the sshd Windows ships. A server installed elsewhere is not
 // asked, which leaves its answers not had. OpenSSH for Windows 9.5 printed

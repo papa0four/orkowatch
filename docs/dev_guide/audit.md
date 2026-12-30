@@ -659,11 +659,13 @@ was not read and an acceptance that was not determined are each narrated, so a h
 whose sshd cannot be run states both.
 
 `checkSSHDConfig` observes `ruleSSHDNoConfig` when there is no file and marks the
-directive rules `notchecked`. On Linux and FreeBSD (`sshdPlatform.pathControlled`) the way
-to the configuration, to each file it includes, and to the directory each `Include`
-pattern matches in (`fspath.GlobDir`, judged whether or not it holds a file) is given to
-`sshdPaths`, which holds a `controlledPaths`: a component another account controls is
-`ruleSSHPathControlled`, the file itself included. A configuration that was not read to
+directive rules `notchecked`. On Linux and FreeBSD (`sshdPlatform.pathControlled`)
+`sshdPaths` judges every path the parser's `fspath.Files` walked (`Files.Walks`,
+`controlledPaths.addWalked`): the configuration, each file it includes, and the
+directory each `Include` pattern matches in (`fspath.GlobDir`, walked whether or not it
+holds a file). A component another account controls is
+`ruleSSHPathControlled`, the file itself included. A reader never hands a path to the
+judgment itself, so no file it found is left out. A configuration that was not read to
 the end, or that sshd refuses, may include files that were not seen, so the rule is not
 passed on it. Windows judges nothing here. Otherwise it judges `PermitRootLogin` and
 `PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
@@ -694,7 +696,7 @@ no rule.
 | `users_unix.go` | Unix | `UnixUserChecker`, `hostAccounts`, `userAccount`, `platformRuleSet`, the rule keys declared for every Unix, `analyzeUsers`, `judgeAccount`, `hostRules`, `concludePrivilege` |
 | `users_linux.go`, `users_freebsd.go` | linux, freebsd | `readHostAccounts`, `hostPAM`, `newHostPAM`, `platformRules`, `privilegeRules`, `privilegePrograms`, the credential store, and the UID range |
 | `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, `regularAccount`, and a `hostPAM` that reads nothing; on darwin `membersOf`, `markedStates`, `statesIn`, and `stateOf` |
-| `pamunix.go`, `pamunix_linux.go` | linux, freebsd; linux | `readPAMUnix`, `applyNullok`, `nullokShips`; `applyHashMethod`, `installedPAMUnix`, `readEncryptMethods`, `pamUnixHashes` |
+| `pamunix.go`, `pamunix_linux.go` | linux, freebsd; linux | `checkPAMPaths`, `rulePAMPaths`, `readPAMUnix`, `applyNullok`, `nullokShips`; `applyHashMethod`, `installedPAMUnix`, `readEncryptMethods`, `pamUnixHashes` |
 | `users_group.go` | darwin, openbsd, netbsd | `privilegeRules`, `privilegePrograms`, and `platformRules` for platforms that judge privilege by a group, and `passwordsUnread`, the warning of a reader that takes no password state |
 | `credentials.go`, `pwconf.go` | linux, freebsd | `readStoredAccounts`, `readCredentials`, `credentialState` |
 | `privilege.go`, `sudo.go` | linux, freebsd; every | `readPrivilege`, `privilegedGroups`, `askSudo`, `parseSudoList` |
@@ -785,6 +787,19 @@ module (`namesModule`: Linux-PAM by the file's name, OpenPAM with or without its
 `.so` and the version a path may end in), and keeps what this run could not open (`unseen`) apart from what the library
 itself cannot use, so a rule that found nothing is `error` only where a file was not
 read.
+
+On Linux and FreeBSD `checkPAMPaths` records `users.pam_path_controlled`: it reads every
+chain and judges each path the library's `fspath.Files` walked, as the SSH check does
+its own. Each library therefore walks what its PAM opens and nothing else. Linux-PAM's
+reader walks each service directory that is there, each module directory the host has
+(`pamLayout.modules`, the one list `installedPAMUnix` also finds `pam_unix` by), a
+module named by a path as written, and any other module in each module directory
+whether or not it is there (`walkModule`). What libpam puts in place of `$ISA` is not
+read, so such a path is stated (`unjudged`) and leaves the rule in `error`. OpenPAM's
+reader judges a policy or a module by the file its walk met (`distrust`, `examine`) and
+asks for it no second time, and reads a `pam.conf` once through the same files. A part
+of the configuration that could not be opened leaves the rule in `error`, and a host
+with no policy and nothing found is `notapplicable`.
 
 Linux and FreeBSD judge what the policies ask of `pam_unix` (`readPAMUnix`). An `auth`
 rule that gives it `nullok` trips `users.pam_unix_nullok`, with its control and

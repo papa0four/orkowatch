@@ -5,8 +5,10 @@
 package checker
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -56,6 +58,11 @@ type (
 func hostOwner(info fs.FileInfo) (uid, gid uint32, ok bool) {
 	uid, gid, _, ok = fileIdentity(info)
 	return uid, gid, ok
+}
+
+// hostPathControl judges by the host's own groups and accounts.
+func hostPathControl(ctx context.Context) pathControl {
+	return pathControl{groups: readHostGroups(ctx), regular: regularAccount(), owner: hostOwner}
 }
 
 // newControlledPaths returns no component yet, judged by control.
@@ -114,6 +121,14 @@ func (c *controlledPaths) add(reading string, trail fspath.Trail) {
 			fact(finding.FactUID, account.FormatID(uid)),
 			fact(finding.FactGroup, group),
 			fact(finding.FactAccess, strings.Join(how, ", ")))
+	}
+}
+
+// addWalked judges every path files walked under root, a volume of the host:
+// each name a reader asked for, whether or not it led to a file.
+func (c *controlledPaths) addWalked(files *fspath.Files, root string) {
+	for name, trail := range files.Walks() {
+		c.add(filepath.Join(root, filepath.FromSlash(name)), trail.OnHost(root))
 	}
 }
 

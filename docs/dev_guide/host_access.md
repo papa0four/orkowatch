@@ -183,8 +183,11 @@ Two rules judge a directory, and they differ on purpose:
   reached it led. A name asked again costs a lookup, and the first sight of a path a
   comparison with each file found before it. `Read` reads the file whole within the
   bound, refuses what is no regular file, and fails with `ErrChanged` where the file
-  opened is not the one the walk met. No content is kept, and a `Files` is for one
-  goroutine.
+  opened is not the one the walk met. `Walks` yields each name asked for with the
+  trail its walk took, in the order first asked, a name that led to no file with as
+  much as was walked: a check that judges who controls what a reader trusted takes
+  the paths from there, so none the reader found is left out. No content is kept, and
+  a `Files` is for one goroutine.
 - `Glob` (`glob.go`) expands a pattern under a file system as glob(3) does: element by
   element, with a name that begins with a period matched only by an element that
   begins with one. A directory that is there and could not be searched is returned as

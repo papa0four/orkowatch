@@ -47,6 +47,7 @@ var platformRules = platformRuleSet{
 	hashExposed:        ruleHashExposed,
 	nullok:             "users.pam_unix_nullok",
 	weakHash:           "users.pam_unix_weak_hash",
+	pamPaths:           rulePAMPaths,
 }
 
 // hostPAM is the PAM configuration the users check reads, as Linux-PAM reads
@@ -110,7 +111,7 @@ func readHostAccounts(ctx context.Context, pam hostPAM, families []registry.Dist
 
 	use := readPAMUnix(pam, pamUnixNullok)
 	host.applyNullok(use, linuxNullokShips, families)
-	build := installedPAMUnix(ctx)
+	build := installedPAMUnix(ctx, pam.layout.modules)
 	host.pamUnixFile = build.module
 	host.applyHashMethod(use, build, readEncryptMethods(fspath.Host(ctx, "/")))
 	return host, nil

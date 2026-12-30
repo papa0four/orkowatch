@@ -124,11 +124,23 @@ func pamLayoutFor(families []registry.Distro) pamLayout {
 		dirs:      []string{"etc/pam.d", "usr/lib/pam.d", "usr/etc/pam.d"},
 		conf:      "etc/pam.conf",
 		atInclude: slices.Contains(families, registry.DistroDebian),
+		modules:   linuxPAMModules,
 	}
 	for _, family := range families {
 		layout.included = append(layout.included, pamIncluded[family]...)
 	}
 	return layout
+}
+
+// linuxPAMModules are the directories a libpam was seen to load a module
+// from: security in the directory that holds the library, which is /usr/lib
+// on Arch and Alpine, /usr/lib64 on AlmaLinux 9 and openSUSE Tumbleweed, and
+// a directory of /usr/lib named for the architecture on Debian 13, or the
+// same under /lib on Debian 11 and Ubuntu 22.04. Debian's libpam looks in
+// security of /usr/lib or /lib after it, which no release read ships.
+var linuxPAMModules = []string{
+	"usr/lib/security", "usr/lib64/security", "usr/lib/*/security",
+	"lib/security", "lib64/security", "lib/*/security",
 }
 
 // pamIncluded are the policy files each family was seen to ship only for

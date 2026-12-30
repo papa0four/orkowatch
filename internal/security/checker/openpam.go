@@ -111,6 +111,9 @@ func (o *openPAM) included(string) bool { return false }
 
 func (o *openPAM) unseen() []string { return o.hidden }
 
+// unjudged is empty: OpenPAM names every file it loads, so each was walked.
+func (o *openPAM) unjudged() []string { return nil }
+
 // hide records what could not be opened, as a problem and as unseen.
 func (o *openPAM) hide(format string, args ...any) {
 	o.problems.add(format, args...)
@@ -141,8 +144,10 @@ func (o *openPAM) services() []string {
 	return slices.Compact(names)
 }
 
-// policyFiles names the files of a policy directory.
+// policyFiles names the files of a policy directory, which is walked whether
+// or not it holds one.
 func (o *openPAM) policyFiles(dir string) []string {
+	o.files.Walk(dir)
 	entries, err := fs.ReadDir(o.fsys, dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		o.hide("/%s could not be listed: %v", dir, fspath.Cause(err))
@@ -160,7 +165,12 @@ func (o *openPAM) policyFiles(dir string) []string {
 // be read. A file that ends inside a quotation is refused where a service is
 // loaded from it; its lines before that are returned.
 func (o *openPAM) confLines(file string) []openPAMLine {
-	data, err := fs.ReadFile(o.fsys, file)
+	found, err := o.files.Find(file)
+	var policy splitPolicy[openPAMLine]
+	if err == nil {
+		policy = o.policies.of(found)
+		err = policy.unread
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
@@ -168,11 +178,10 @@ func (o *openPAM) confLines(file string) []openPAMLine {
 		o.hide("/%s could not be read: %v", file, fspath.Cause(err))
 		return nil
 	}
-	lines, err := openPAMLines(data)
-	if err != nil {
-		o.problems.add("/%s %v", file, err)
+	if policy.unfinished != nil {
+		o.problems.add("/%s %v", file, policy.unfinished)
 	}
-	return lines
+	return policy.lines
 }
 
 // chain returns service's rules of facility as openpam_configure assembles
@@ -300,7 +309,7 @@ func (o *openPAM) open(name string) (string, splitPolicy[openPAMLine], error) {
 	var none splitPolicy[openPAMLine]
 	found, err := o.files.Find(name)
 	if err == nil {
-		err = o.distrust(found.File)
+		err = o.distrust(found.File, found)
 	}
 	var refused refusal
 	switch {
@@ -411,12 +420,12 @@ func (o *openPAM) include(entry pamEntry, optional bool, policy *[]pamEntry) err
 // there and that it does not use: one that is no regular file, belongs to an
 // account other than root, or can be written by its group or by everyone
 // (openpam_check_desc_owner_perms). A file that passes the rest with an owner
-// that cannot be told is not taken as root's.
-func (o *openPAM) distrust(file string) error {
-	info, err := fs.Stat(o.fsys, file)
-	if err != nil {
-		return err
-	}
+// that cannot be told is not taken as root's. The file is judged as the walk
+// that found it met it, and named as file. Where the walk went back up to a
+// directory, the last element it met is a link or a directory, and is
+// refused as the directory is.
+func (o *openPAM) distrust(file string, found fspath.Found) error {
+	info, _ := found.Trail.Reached()
 	uid, _, known := o.owner(info)
 	switch {
 	case !info.Mode().IsRegular():
@@ -452,7 +461,7 @@ func (o *openPAM) findModule(name string) error {
 		if !strings.HasPrefix(name, "/") {
 			return refusal("a module is named by an absolute path or by no path")
 		}
-		return o.distrust(strings.TrimPrefix(path.Clean(name), "/"))
+		return o.examine(strings.TrimPrefix(path.Clean(name), "/"))
 	}
 	if !strings.HasSuffix(name, pamModuleSuffix) {
 		name += pamModuleSuffix
@@ -463,12 +472,22 @@ func (o *openPAM) findModule(name string) error {
 			return err
 		}
 		for _, file := range append(versioned, path.Join(dir, name)) {
-			if err := o.distrust(file); !errors.Is(err, fs.ErrNotExist) {
+			if err := o.examine(file); !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
 	}
 	return fs.ErrNotExist
+}
+
+// examine walks file and reports whether OpenPAM uses what is there, as
+// distrust says it.
+func (o *openPAM) examine(file string) error {
+	found, err := o.files.Find(file)
+	if err != nil {
+		return err
+	}
+	return o.distrust(file, found)
 }
 
 // portable reports whether name is made of the portable filename characters

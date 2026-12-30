@@ -44,6 +44,7 @@ var platformRules = platformRuleSet{ // #nosec G101 -- rule keys and account nam
 	nologinPassword:    "users.nologin_account_password_set",
 	suMember:           "users.su_group_member",
 	nullok:             "users.pam_unix_nullok",
+	pamPaths:           rulePAMPaths,
 	shellExempt:        []string{"root", "toor", "uucp"},
 	shippedNames:       []string{"tests"},
 }

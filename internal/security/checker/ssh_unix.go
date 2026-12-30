@@ -17,8 +17,8 @@ import (
 // Unix-like platform; macOS resolves it through the /private symlink.
 const sshdConfigPath = "/etc/ssh/sshd_config"
 
-// sshdPaths judges who controls each component of the way to the files sshd
-// reads, where the platform defines the rule that reports it.
+// sshdPaths judges who controls each component of the path to every file
+// sshd reads, where the platform defines the rule that reports it.
 type sshdPaths struct {
 	rule registry.FindingKey
 	held *controlledPaths
@@ -30,22 +30,19 @@ func newSSHDPaths(ctx context.Context, rule registry.FindingKey) sshdPaths {
 	if rule == "" {
 		return sshdPaths{}
 	}
-	control := pathControl{groups: readHostGroups(ctx), regular: regularAccount(), owner: hostOwner}
-	return sshdPaths{rule: rule, held: newControlledPaths(control)}
+	return sshdPaths{rule: rule, held: newControlledPaths(hostPathControl(ctx))}
 }
 
-// add judges each component of the trail that reading led through.
-func (s sshdPaths) add(reading string, trail fspath.Trail) {
-	if s.held != nil {
-		s.held.add(reading, trail)
+// conclude records the rule by every path files walked under root. files is
+// nil where the configuration was on no volume that could be read.
+func (s sshdPaths) conclude(r *report, files *fspath.Files, root string) {
+	if s.held == nil {
+		return
 	}
-}
-
-// conclude records the rule by what was held.
-func (s sshdPaths) conclude(r *report) {
-	if s.held != nil {
-		s.held.conclude(r, s.rule)
+	if files != nil {
+		s.held.addWalked(files, root)
 	}
+	s.held.conclude(r, s.rule)
 }
 
 // UnixSSHChecker implements SSHChecker for Unix-like systems. listeners

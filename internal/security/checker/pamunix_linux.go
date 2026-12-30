@@ -150,13 +150,6 @@ var (
 	loginDefsDropIns = []string{"etc/login.defs.d/*.defs", "usr/etc/login.defs.d/*.defs"}
 	loginDefsVendors = []string{"usr/etc/login.defs", "usr/share/login.defs"}
 
-	// pamModuleDirs are the directories the Linux families install a PAM
-	// module in.
-	pamModuleDirs = []string{
-		"/usr/lib/security", "/usr/lib64/security", "/usr/lib/*/security",
-		"/lib/security", "/lib64/security", "/lib/*/security",
-	}
-
 	// linuxNullokShips is where each family was seen to ship nullok on an
 	// auth rule of pam_unix: Debian 11 and 12 and Ubuntu 20.04 and 22.04,
 	// AlmaLinux 8 and 9, Fedora 41, Arch, Alpine 3.20 with its linux-pam
@@ -181,11 +174,16 @@ func pamUnixNullok(arg string) bool {
 // installedPAMUnix reads what of the installed pam_unix its method depends
 // on: its release, from the package that installs the module, whether it was
 // built with the salt generator, and whether the libpam beside it reads
-// login.defs through libeconf.
-func installedPAMUnix(ctx context.Context) pamUnixBuild {
-	modules := installedLibraries(ctx, pamModuleDirs, []string{pamUnixModule})
+// login.defs through libeconf. dirs are the patterns of the directories
+// libpam loads a module from, relative to the root of the file system.
+func installedPAMUnix(ctx context.Context, dirs []string) pamUnixBuild {
+	onHost := make([]string, len(dirs))
+	for i, dir := range dirs {
+		onHost[i] = "/" + dir
+	}
+	modules := installedLibraries(ctx, onHost, []string{pamUnixModule})
 	if len(modules) == 0 {
-		missing := pamUnixModule + " was not found in " + strings.Join(pamModuleDirs, ", ")
+		missing := pamUnixModule + " was not found in " + strings.Join(onHost, ", ")
 		return pamUnixBuild{unknown: missing, unsalted: missing, unlinked: missing}
 	}
 	build := pamUnixBuild{module: modules[0]}

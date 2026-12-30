@@ -72,6 +72,7 @@ type (
 		hashExposed        registry.FindingKey
 		nullok             registry.FindingKey
 		weakHash           registry.FindingKey
+		pamPaths           registry.FindingKey
 		shellExempt        []string
 		shippedNames       []string
 	}
@@ -226,6 +227,7 @@ func (u *UnixUserChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(u.checkIdentity)
 
 	pam := newHostPAM(ctx, u.osCtx.Families)
+	checkPAMPaths(ctx, r, pam)
 	u.checkDirectoryClients(ctx, r, pam)
 	for program, rules := range privilegePrograms {
 		r.restsOnInstalled(program, rules...)
@@ -281,7 +283,7 @@ func analyzeUsers(host hostAccounts, r *report) {
 	for _, seen := range host.hostwide {
 		r.observed(seen.rule, seen.evidence)
 	}
-	for _, rule := range []registry.FindingKey{platformRules.nullok, platformRules.weakHash} {
+	for _, rule := range []registry.FindingKey{platformRules.nullok, platformRules.weakHash, platformRules.pamPaths} {
 		r.restsOnProgram(rule, host.pamUnixFile)
 	}
 	r.pass(accountRules...)

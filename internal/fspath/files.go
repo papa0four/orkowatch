@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"iter"
 	"os"
 )
 
@@ -18,12 +19,13 @@ type (
 	// knows each by the file itself, so two names of one file, a link or a
 	// hard link, are one file to the reader. A name is walked once and where
 	// it led is kept, a failure as well, so the reader has one account of
-	// the file system however often it asks. No content is kept. It is for
-	// one goroutine.
+	// the file system however often it asks. asked is each name in the order
+	// it was first asked for. No content is kept. It is for one goroutine.
 	Files struct {
 		fsys   fs.ReadLinkFS
 		limit  int64
 		walked map[string]walk
+		asked  []string
 		names  map[string]string
 		known  []knownFile
 	}
@@ -62,12 +64,41 @@ func In(fsys fs.ReadLinkFS) *Files {
 // file system that states no such thing, as one made for a test, has its
 // files known by where their names lead.
 func (f *Files) Find(name string) (Found, error) {
-	if was, asked := f.walked[name]; asked {
-		return was.found, was.err
+	was := f.led(name)
+	return was.found, was.err
+}
+
+// Walk walks name for its trail alone, so the path to it is among Walks
+// whether or not a file is there. Whoever reads the file reports what cannot
+// be read of it.
+func (f *Files) Walk(name string) {
+	f.led(name)
+}
+
+// led is where name led, walked the first time it is asked for.
+func (f *Files) led(name string) walk {
+	was, asked := f.walked[name]
+	if !asked {
+		found, err := f.find(name)
+		was = walk{found: found, err: err}
+		f.walked[name] = was
+		f.asked = append(f.asked, name)
 	}
-	found, err := f.find(name)
-	f.walked[name] = walk{found: found, err: err}
-	return found, err
+	return was
+}
+
+// Walks yields each name asked for with the trail its walk took, in the
+// order the names were first asked for. The trail of a name that led to no
+// file is as much of it as was walked. Whoever judges what a reader trusted
+// takes it from here, so no file the reader found is left out.
+func (f *Files) Walks() iter.Seq2[string, Trail] {
+	return func(yield func(string, Trail) bool) {
+		for _, name := range f.asked {
+			if !yield(name, f.walked[name].found.Trail) {
+				return
+			}
+		}
+	}
 }
 
 // find walks name and names the file it leads to.

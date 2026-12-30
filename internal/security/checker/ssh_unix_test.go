@@ -116,10 +116,10 @@ func TestSSHConfigPathControlled(t *testing.T) {
 		held[e.Subject] = e
 	}
 	for path, want := range map[string]struct{ kind, source string }{
-		open:     {"directory", filepath.Join(open, "*.conf") + ", " + included},
+		open:     {"directory", open + ", " + included},
 		included: {"file", included},
 		main:     {"file", main},
-		empty:    {"directory", filepath.Join(empty, "*.conf")},
+		empty:    {"directory", empty},
 	} {
 		e, ok := held[path]
 		if !ok || !strings.Contains(factValue(e, finding.FactAccess), controlEveryone) ||

@@ -6,8 +6,11 @@ package checker
 
 import (
 	"context"
+	"io/fs"
+	"maps"
 	"slices"
 	"testing"
+	"testing/fstest"
 
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -213,5 +216,47 @@ func TestShippedNameIsNotSuspicious(t *testing.T) {
 	}
 	if !isSuspiciousUser(userAccount{username: "tests", uid: 1001}) {
 		t.Error("a regular account named tests is not suspicious")
+	}
+}
+
+// The rule on who controls PAM's files passes on a host as installed and
+// fails for a module in an account's directory, which OpenPAM itself uses:
+// the file is root's, and OpenPAM checks nothing on the path to it.
+func TestPAMPathControlled(t *testing.T) {
+	trusted := func(data string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(data), Mode: 0o444, Sys: byRoot}
+	}
+	installed := fstest.MapFS{
+		"etc/pam.d/su":          trusted("auth required pam_permit.so\n"),
+		"etc/pam.d/other":       trusted(openPAMOther),
+		"usr/lib/pam_permit.so": trusted(""),
+	}
+	planted := maps.Clone(installed)
+	planted["etc/pam.d/su"] = trusted("auth required /home/alice/pam_own.so\n")
+	planted["home/alice"] = &fstest.MapFile{Mode: fs.ModeDir | 0o755, Sys: byAlice}
+	planted["home/alice/pam_own.so"] = trusted("")
+
+	for name, tc := range map[string]struct {
+		fsys    fstest.MapFS
+		want    finding.Result
+		subject string
+	}{
+		"as installed":                       {fsys: installed, want: finding.ResultPass},
+		"a module in an account's directory": {fsys: planted, want: finding.ResultFail, subject: "/home/alice"},
+	} {
+		freebsd := registry.OSContext{Platform: registry.PlatformUnix, Families: []registry.Distro{registry.DistroFreeBSD}}
+		r := &report{osCtx: freebsd, index: make(map[registry.FindingKey]int)}
+		judgePAMPaths(r, newOpenPAM(rootOwned(tc.fsys), freeBSDPAM, ownerOf), testControl())
+		at, concluded := r.index[rulePAMPaths]
+		if !concluded {
+			t.Fatalf("%s: %s was not concluded: %+v", name, rulePAMPaths, r.result.Conditions)
+		}
+		got := r.result.Conditions[at]
+		if got.Result != tc.want {
+			t.Errorf("%s: %s (%s), want %s", name, got.Result, got.Reason, tc.want)
+		}
+		if tc.subject != "" && (len(got.Evidence) != 1 || got.Evidence[0].Subject != tc.subject) {
+			t.Errorf("%s: evidence %+v, want %s alone", name, got.Evidence, tc.subject)
+		}
 	}
 }

@@ -5,6 +5,8 @@
 package checker
 
 import (
+	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -452,7 +454,7 @@ func TestLinuxNullok(t *testing.T) {
 // package states, and what it and its libpam take from other libraries is
 // read.
 func TestInstalledPAMUnixOnThisHost(t *testing.T) {
-	build := installedPAMUnix(t.Context())
+	build := installedPAMUnix(t.Context(), linuxPAMModules)
 	if build.module == "" {
 		t.Skip("no pam_unix.so on this host: " + build.unknown)
 	}
@@ -531,6 +533,74 @@ func TestEncryptMethodThroughLinks(t *testing.T) {
 		host.applyHashMethod(readPAMUnix(newLinuxPAM(linuxHost(nil), debianPAM), pamUnixNullok), tc.build, methods)
 		if len(host.hostwide) != tc.weak || len(host.unjudged) != 0 || !slices.Equal(host.warnings, tc.warned) {
 			t.Errorf("%s: %d findings, unjudged %+v, warnings %q", tc.name, len(host.hostwide), host.unjudged, host.warnings)
+		}
+	}
+}
+
+// pamPathsOf is what the rule on who controls PAM's files concludes of a
+// host with the files of fsys.
+func pamPathsOf(t *testing.T, fsys fs.ReadLinkFS) finding.Condition {
+	t.Helper()
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
+	judgePAMPaths(r, newLinuxPAM(fsys, pamLayoutFor(nil)), testControl())
+	at, concluded := r.index[rulePAMPaths]
+	if !concluded {
+		t.Fatalf("%s was not concluded: %+v", rulePAMPaths, r.result.Conditions)
+	}
+	return r.result.Conditions[at]
+}
+
+// The rule passes on a host as installed, fails with the component an
+// account controls, is in error where a policy could not be opened or a
+// module's file could not be told, and does not apply to a host with no
+// policy.
+func TestPAMPathControlled(t *testing.T) {
+	policy := func(rules string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(rules), Mode: 0o644, Sys: byRoot}
+	}
+	installed := func(extra fstest.MapFS) fstest.MapFS {
+		fsys := fstest.MapFS{"etc/pam.d/su": policy("auth required pam_unix.so\n"), "usr/lib/security/pam_unix.so": rootFile()}
+		maps.Copy(fsys, extra)
+		return rootOwned(fsys)
+	}
+	for name, tc := range map[string]struct {
+		fsys    fs.ReadLinkFS
+		want    finding.Result
+		subject string
+	}{
+		"as installed": {fsys: installed(nil), want: finding.ResultPass},
+		"a module in an account's directory": {
+			fsys: installed(fstest.MapFS{
+				"etc/pam.d/login":       policy("auth required /home/alice/pam_own.so\n"),
+				"home/alice":            {Mode: fs.ModeDir | 0o755, Sys: byAlice},
+				"home/alice/pam_own.so": rootFile(),
+			}),
+			want: finding.ResultFail, subject: "/home/alice",
+		},
+		"a policy that is an account's link": {
+			fsys: installed(fstest.MapFS{"etc/pam.d/login": ownedLink("su", byAlice)}),
+			want: finding.ResultFail, subject: "/etc/pam.d/login",
+		},
+		"a policy that could not be opened": {
+			fsys: deniedFS{installed(nil), []string{"etc/pam.d/su"}}, want: finding.ResultError,
+		},
+		"a module path that holds $ISA": {
+			fsys: installed(fstest.MapFS{"etc/pam.d/login": policy("auth required /lib/security/$ISA/pam_unix.so\n")}),
+			want: finding.ResultError,
+		},
+		"no policy": {fsys: rootOwned(fstest.MapFS{"etc/passwd": rootFile()}), want: finding.ResultNotApplicable},
+		"no policy in an account's directory": {
+			fsys: rootOwned(fstest.MapFS{"etc/pam.d": {Mode: fs.ModeDir | 0o755, Sys: byAlice}}),
+			want: finding.ResultFail, subject: "/etc/pam.d",
+		},
+	} {
+		got := pamPathsOf(t, tc.fsys)
+		if got.Result != tc.want {
+			t.Errorf("%s: %s (%s), want %s", name, got.Result, got.Reason, tc.want)
+		}
+		if tc.subject != "" && (len(got.Evidence) != 1 || got.Evidence[0].Subject != tc.subject) {
+			t.Errorf("%s: evidence %+v, want %s alone", name, got.Evidence, tc.subject)
 		}
 	}
 }

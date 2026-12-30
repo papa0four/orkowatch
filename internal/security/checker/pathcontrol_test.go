@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -302,5 +303,135 @@ func TestCriticalPathComponents(t *testing.T) {
 	}
 	if !held {
 		t.Errorf("the directory everyone can write is not reported for %s: %+v", linked, got.Evidence)
+	}
+}
+
+// controlledBy is how each component the library's files walked is
+// controlled, by the path of the component, and the paths read through it.
+func controlledBy(files *fspath.Files) (access, source map[string]string) {
+	controlled := newControlledPaths(testControl())
+	controlled.addWalked(files, "/")
+	access, source = map[string]string{}, map[string]string{}
+	for _, e := range controlled.evidence() {
+		access[e.Subject], source[e.Subject] = factValue(e, finding.FactAccess), factValue(e, finding.FactSource)
+	}
+	return access, source
+}
+
+// Linux-PAM's reader walks what libpam opens: each service directory that is
+// there, though it holds no file, each module directory, a module named by a
+// path as written, and any other in each module directory whether or not it
+// is there. What an account controls of them is held, and nothing else.
+func TestLinuxPAMWalksWhatLibpamLoads(t *testing.T) {
+	const multiarch = "usr/lib/x86_64-linux-gnu/security"
+	fsys := rootOwned(fstest.MapFS{
+		"etc/pam.d/su":                 {Data: []byte("auth required pam_unix.so\nauth required /home/alice/pam_own.so\nauth required pam_absent.so\n"), Mode: 0o644, Sys: byRoot},
+		"usr/lib/security/pam_unix.so": rootFile(),
+		multiarch:                      {Mode: fs.ModeDir | 0o777, Sys: byRoot},
+		"usr/etc/pam.d":                {Mode: fs.ModeDir | 0o755, Sys: byAlice},
+		"home/alice":                   {Mode: fs.ModeDir | 0o755, Sys: byAlice},
+		"home/alice/pam_own.so":        rootFile(),
+	})
+	lib := newLinuxPAM(fsys, pamLayoutFor(nil))
+	if stack := readPAMStack(lib, nil); len(stack.problems) != 0 || len(lib.unjudged()) != 0 {
+		t.Fatalf("problems %q, unjudged %q", stack.problems, lib.unjudged())
+	}
+	access, source := controlledBy(lib.files)
+	want := map[string]string{"/usr/etc/pam.d": controlOwner, "/" + multiarch: controlEveryone, "/home/alice": controlOwner}
+	if !maps.Equal(access, want) {
+		t.Errorf("held %v, want %v", access, want)
+	}
+	for _, read := range []string{"/" + multiarch, "/" + multiarch + "/pam_unix.so", "/" + multiarch + "/pam_absent.so"} {
+		if !slices.Contains(strings.Split(source["/"+multiarch], ", "), read) {
+			t.Errorf("the module directory is a component of %q, which lacks %s", source["/"+multiarch], read)
+		}
+	}
+	if source["/home/alice"] != "/home/alice/pam_own.so" {
+		t.Errorf("the account's directory is a component of %q, want the module in it", source["/home/alice"])
+	}
+}
+
+// A module path that holds $ISA is walked as written and stated: what libpam
+// reads in its place was not established.
+func TestLinuxPAMStatesAModulePathItCannotResolve(t *testing.T) {
+	fsys := rootOwned(fstest.MapFS{
+		"etc/pam.d/su": {Data: []byte("auth required /lib/security/$ISA/pam_unix.so\n"), Mode: 0o644, Sys: byRoot},
+	})
+	lib := newLinuxPAM(fsys, pamLayoutFor(nil))
+	readPAMStack(lib, nil)
+	if got := lib.unjudged(); len(got) != 1 || !strings.Contains(got[0], "/etc/pam.d/su:1") || !strings.Contains(got[0], pamISA) {
+		t.Errorf("unjudged %q, want the rule at /etc/pam.d/su:1 and %s", got, pamISA)
+	}
+}
+
+// statCounted counts how often each name is asked for through Stat, which a
+// reader that judges the file its walk met does not call for that file.
+type statCounted struct {
+	fs.ReadLinkFS
+	stats map[string]int
+}
+
+func (s statCounted) Stat(name string) (fs.FileInfo, error) {
+	s.stats[name]++
+	return fs.Stat(s.ReadLinkFS, name)
+}
+
+// openPAMOther is a policy of the other service with a rule of every
+// facility, which OpenPAM needs for a service that has none of its own.
+const openPAMOther = "auth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\npassword required pam_permit.so\n"
+
+// OpenPAM's reader judges each policy and module by the file its walk met and
+// asks for neither a second time, and walks what OpenPAM opens: a module
+// named by a path, which OpenPAM accepts as root's file whatever directory
+// holds it, and a policy directory that holds no file.
+func TestOpenPAMWalksWhatItLoads(t *testing.T) {
+	const policy, permit = "etc/pam.d/su", "usr/lib/pam_permit.so"
+	trusted := func(data string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(data), Mode: 0o444, Sys: byRoot}
+	}
+	fsys := statCounted{stats: map[string]int{}, ReadLinkFS: rootOwned(fstest.MapFS{
+		policy:                  trusted("auth required /home/alice/pam_own.so\n"),
+		"etc/pam.d/other":       trusted(openPAMOther),
+		permit:                  trusted(""),
+		"usr/local/etc/pam.d":   {Mode: fs.ModeDir | 0o755, Sys: byAlice},
+		"home/alice":            {Mode: fs.ModeDir | 0o755, Sys: byAlice},
+		"home/alice/pam_own.so": trusted(""),
+	})}
+	lib := newOpenPAM(fsys, freeBSDPAM, ownerOf)
+	stack := readPAMStack(lib, []string{"pam_own.so"})
+	if len(stack.problems) != 0 || len(stack.wiring("pam_own.so")) != 1 {
+		t.Fatalf("problems %q, wiring %+v: OpenPAM uses root's module in an account's directory", stack.problems, stack.wiring("pam_own.so"))
+	}
+	for _, file := range []string{policy, permit, "home/alice/pam_own.so"} {
+		if fsys.stats[file] != 0 {
+			t.Errorf("%s was asked for %d times beside its walk, want none", file, fsys.stats[file])
+		}
+	}
+	access, _ := controlledBy(lib.files)
+	if want := map[string]string{"/usr/local/etc/pam.d": controlOwner, "/home/alice": controlOwner}; !maps.Equal(access, want) {
+		t.Errorf("held %v, want %v", access, want)
+	}
+}
+
+// A pam.conf is read once however often its services are asked for, and the
+// path to it is among what was walked.
+func TestOpenPAMReadsPAMConfOnce(t *testing.T) {
+	const conf = "etc/pam.conf"
+	fsys := opened{times: map[string]int{}, ReadLinkFS: rootOwned(fstest.MapFS{
+		conf:                    {Data: []byte("login auth required pam_permit.so\n"), Mode: 0o644, Sys: byAlice},
+		"usr/lib/pam_permit.so": {Mode: 0o444, Sys: byRoot},
+	})}
+	lib := newOpenPAM(fsys, freeBSDPAM, ownerOf)
+	for range pamTypes {
+		if got := lib.services(); !slices.Equal(got, []string{"login"}) {
+			t.Fatalf("services %q, want login", got)
+		}
+		lib.policyOf("login")
+	}
+	if fsys.times[conf] != 1 {
+		t.Errorf("%s was opened %d times, want once", conf, fsys.times[conf])
+	}
+	if access, _ := controlledBy(lib.files); access["/"+conf] != controlOwner {
+		t.Errorf("held %v, want the account's %s", access, conf)
 	}
 }
