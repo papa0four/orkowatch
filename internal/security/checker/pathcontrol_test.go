@@ -66,6 +66,25 @@ func testControl() pathControl {
 	}
 }
 
+// A service account owns its directory and what is under it, and nothing
+// beside it; an account that is not it owns nothing there, and neither does
+// an account that was not found, whose identifier is not one.
+func TestServiceOwner(t *testing.T) {
+	const serviceUID = 990
+	service := serviceOwner{uid: serviceUID, dir: "/etc/sssd", known: true}
+	for path, want := range map[string]bool{"/etc/sssd": true, "/etc/sssd/conf.d": true, "/etc": false, "/etc/sssd.d": false} {
+		if got := service.owns(path, serviceUID); got != want {
+			t.Errorf("the service account owns %s: %v, want %v", path, got, want)
+		}
+	}
+	if service.owns("/etc/sssd", aliceUID) {
+		t.Error("another account owns the service's directory")
+	}
+	if (serviceOwner{dir: "/etc/sssd"}).owns("/etc/sssd", 0) {
+		t.Error("an account that was not found owns the directory")
+	}
+}
+
 // Each component another account controls is held with how, and nothing else
 // is: what a system installs, a group that holds no regular account, and the
 // write bits of a sticky directory, whose entries are judged by their owners.
@@ -362,18 +381,6 @@ func TestLinuxPAMStatesAModulePathItCannotResolve(t *testing.T) {
 	if got := lib.unjudged(); len(got) != 1 || !strings.Contains(got[0], "/etc/pam.d/su:1") || !strings.Contains(got[0], pamISA) {
 		t.Errorf("unjudged %q, want the rule at /etc/pam.d/su:1 and %s", got, pamISA)
 	}
-}
-
-// statCounted counts how often each name is asked for through Stat, which a
-// reader that judges the file its walk met does not call for that file.
-type statCounted struct {
-	fs.ReadLinkFS
-	stats map[string]int
-}
-
-func (s statCounted) Stat(name string) (fs.FileInfo, error) {
-	s.stats[name]++
-	return fs.Stat(s.ReadLinkFS, name)
 }
 
 // openPAMOther is a policy of the other service with a rule of every

@@ -1154,6 +1154,53 @@ users.nslcd_password_readable:
     - source: NIST
       id: "IA-5"
 
+users.nslcd_config_path_controlled:
+  title: "Insecure ownership or permissions on nslcd.conf or a path component of it"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    file: [description, mode, uid, group, access, source]
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1556"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1222.002"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    nslcd reads /etc/nslcd.conf as root when it starts. To open it the system
+    goes through the root directory, /etc, and, where the file or a directory
+    is a symbolic link, each directory the link leads through. One of these,
+    or the file itself, is not owned by root, or is world-writable, or is
+    group-writable by a group that holds a regular account. The evidence
+    names each such directory, link, or file, and which of the three it is.
+    nslcd 0.9.13 was seen on Debian 13 to start with a configuration file a
+    regular account owns, and with one that is a link to a file in a regular
+    account's directory. The path is judged whether or not the host is wired
+    to nslcd. A directory with the sticky bit that everyone can write is not
+    reported for that: on Linux an account can remove, rename, or replace
+    only what it owns there, so each entry is judged by its own owner.
+  impact: >
+    The account that controls the file can rewrite it, and the account that
+    controls a directory can rename what is in it and put its own file or
+    link under the same name. The configuration nslcd then starts with is
+    that account's: it names the directory servers the host looks accounts
+    up in and authenticates them against, and so who can log in and as whom.
+  resolution: >
+    Give the directory, link, or file back to root and take write access
+    from the group and from everyone: chown root <path> and chmod go-w
+    <path>. Where the file is a link into a directory that belongs to an
+    account, put the file back in /etc and remove the link. Find out how the
+    state came about first, since it is either a mistaken administrative
+    action or a sign of unauthorized access.
+  references:
+    - source: NIST
+      id: "AC-3"
+
 users.nslcd_ignorecase:
   title: "nslcd matches account names without regard to case"
   severity: "LOW"
@@ -1420,6 +1467,55 @@ users.sssd_config_writable:
     Before SSSD 2.10.0: chown root:root and chmod 0600 the file. From
     2.10.0: give it to root or the sssd user, allow group access to the sssd
     group at most, and remove all access for others.
+  references:
+    - source: NIST
+      id: "AC-3"
+
+users.sssd_config_path_controlled:
+  title: "Insecure ownership or permissions on a path component of the SSSD configuration"
+  severity: "MEDIUM"
+  cvss_score: 6.8
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    file: [description, mode, uid, group, access, source]
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1222.002"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    SSSD reads /etc/sssd/sssd.conf and each snippet in /etc/sssd/conf.d when
+    it starts. To open each one the system goes through the root directory,
+    /etc, /etc/sssd, and, where one of them or a file is a symbolic link,
+    each directory the link leads through. One of these, or a file itself, is
+    not owned by root, or is world-writable, or is group-writable by a group
+    that holds a regular account. The evidence names each such directory,
+    link, or file, which of the three it is, and the files it is a component
+    of. /etc/sssd and what is under it may belong to the account SSSD runs
+    as, which is how AlmaLinux 9 ships the directory; nothing outside it may.
+    /etc/sssd/conf.d is judged whether or not it holds a snippet, since one
+    put there is read. SSSD 2.9.9 and 2.10.1 were seen to refuse a
+    configuration file a regular account owns, read directly or through a
+    link, and to accept a link in a regular account's directory that leads
+    to a file root owns. The path is judged whether or not SSSD is in use.
+  impact: >
+    The account that controls a directory can rename or remove what is in
+    it and put a link under the same name. SSSD 2.9.9 and 2.10.1 were seen
+    not to start where the configuration was removed, where it was a link
+    to nothing, and where it was a link to another file root owns. The
+    accounts the host takes from the directory can then no longer be
+    looked up or log in. A file the account owns itself is refused by
+    those releases, so it does not choose what SSSD is configured with.
+  resolution: >
+    Give the directory, link, or file back to root, or under /etc/sssd to
+    root or the sssd user, and take write access from the group and from
+    everyone: chown root <path> and chmod go-w <path>. Where a file is a
+    link into a directory that belongs to an account, put the file back in
+    /etc/sssd and remove the link. Find out how the state came about first,
+    since it is either a mistaken administrative action or a sign of
+    unauthorized access.
   references:
     - source: NIST
       id: "AC-3"

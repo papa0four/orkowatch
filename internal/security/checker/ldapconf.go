@@ -9,6 +9,8 @@ import (
 	"net"
 	"slices"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 // nslcdConfFile is where nslcd reads its configuration on every supported
@@ -17,6 +19,10 @@ import (
 const (
 	nslcdConfFile = "etc/nslcd.conf"
 	nslcdConfPath = "/" + nslcdConfFile
+
+	// nslcdAbsent is why a rule on the configuration was not checked on a
+	// host with none.
+	nslcdAbsent = nslcdConfPath + " is not present"
 )
 
 // How a client reaches the server a URI names.
@@ -62,10 +68,13 @@ type (
 	// nslcdConfig is nslcd.conf as nslcd reads it. refused says why nslcd
 	// does not start with the file, as far as the options judged show: an
 	// unknown keyword also stops it, and which keywords it knows differs by
-	// release, so that is not read.
+	// release, so that is not read. found is the file as its walk met it,
+	// and walked every path the reader walked.
 	nslcdConfig struct {
 		options ldapOptions
 		refused []string
+		found   fspath.Found
+		walked  *fspath.Files
 	}
 )
 
@@ -95,14 +104,23 @@ func (o ldapOptions) last(option string) (setting, bool) {
 	return settings[len(settings)-1], true
 }
 
-// readNslcdConfig reads nslcd.conf and notes what nslcd refuses in it.
-func readNslcdConfig(fsys fs.FS) (nslcdConfig, error) {
-	data, err := fs.ReadFile(fsys, nslcdConfFile)
+// readNslcdConfig reads nslcd.conf and notes what nslcd refuses in it. The
+// file is found by a walk and read as the file the walk met, and what was
+// walked is returned with an error as well.
+func readNslcdConfig(fsys fs.ReadLinkFS) (nslcdConfig, error) {
+	files := fspath.In(fsys)
+	config := nslcdConfig{walked: files}
+	found, err := files.Find(nslcdConfFile)
 	if err != nil {
-		return nslcdConfig{}, err
+		return config, err
 	}
-	options := readLDAPOptions(nslcdConfFile, data)
-	return nslcdConfig{options: options, refused: nslcdRefusals(options)}, nil
+	data, err := files.Read(found)
+	if err != nil {
+		return config, err
+	}
+	config.found, config.options = found, readLDAPOptions(nslcdConfFile, data)
+	config.refused = nslcdRefusals(config.options)
+	return config, nil
 }
 
 // nslcdRefusals returns each line of the options judged that nslcd was seen

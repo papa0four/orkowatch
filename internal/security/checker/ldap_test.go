@@ -20,6 +20,10 @@ type unreadable struct{ fstest.MapFS }
 
 func (unreadable) ReadFile(string) ([]byte, error) { return nil, fs.ErrPermission }
 
+func (unreadable) Open(name string) (fs.File, error) {
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+}
+
 // ownerOf returns the owner a test file system records for a file.
 func ownerOf(info fs.FileInfo) (uint32, uint32, bool) {
 	o, ok := info.Sys().(owned)
@@ -58,7 +62,8 @@ func runNslcd(fsys fs.ReadLinkFS) map[registry.FindingKey]finding.Condition {
 	stack := readPAMStack(newLinuxPAM(fsys, pamLayoutFor(linux.Families)), clientModules(clients))
 	nslcd := clientFor(clients, ruleNslcdPresent)
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-	recordNslcd(r, fsys, ownerOf, nslcd.lookups(nss), nslcd.logins(stack))
+	config, err := readNslcdConfig(fsys)
+	recordNslcd(r, ownerOf, config, err, nslcd.lookups(nss), nslcd.logins(stack))
 	return conditions(r)
 }
 
@@ -441,7 +446,8 @@ func TestRecordNslcdOrder(t *testing.T) {
 		linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 		r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
 		lookups := []finding.Evidence{evidence(finding.KindNSSEntry, "passwd", fact(finding.FactLine, "/etc/nsswitch.conf:1"))}
-		recordNslcd(r, fsys, ownerOf, lookups, nil)
+		config, err := readNslcdConfig(fsys)
+		recordNslcd(r, ownerOf, config, err, lookups, nil)
 		var got []string
 		for _, c := range r.finish(context.Background()).Conditions {
 			got = append(got, c.Key)

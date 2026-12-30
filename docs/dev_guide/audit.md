@@ -52,7 +52,7 @@ The files every check shares:
 | `identity.go` | every | `checkIdentity`, which gives a checker its `Name` and `Description` |
 | `listening.go` | every | `Listeners`, `ListenersFunc`, and `listeningEvidence` |
 | `rests_unix.go` | Unix | `restsOnInstalled`, a rule resting on a program found by name |
-| `setting.go`, `includes.go`, `fileaccess.go`, `filemode.go` | every | Evidence of a setting (`settingEvidence`, `unsetEvidence`), the chain of files being read (`includeChain`), a file's owner and excess mode (`statOwned`, `fileExcess`), and `formatMode` |
+| `setting.go`, `includes.go`, `fileaccess.go`, `filemode.go` | every | Evidence of a setting (`settingEvidence`, `unsetEvidence`), the chain of files being read (`includeChain`), a file's owner and excess mode (`ownedFileOf`, `fileExcess`), and `formatMode` |
 
 Unix here is `linux || darwin || freebsd || openbsd || netbsd`. The files of each
 check are listed under the check below.
@@ -465,7 +465,7 @@ expected one is `ruleExcessMode`, and an owner other than root is `ruleNotRootOw
 Each path is walked through one `fspath.HostPaths`, and each component above the file
 it leads to, the root directory first, is given to `controlledPaths`: one that an
 account other than root controls is `rulePathControlled`, with the paths read through it
-as `source`. `pathControl.of` counts an owner other than root, write given to a group
+as `source`. `pathControl.of` counts an owner that is not trusted (root, and for a check that names one the service account in its own directory), write given to a group
 that holds a regular account, and write given to everyone. The write bits of a directory
 with the sticky bit are not counted, since an account there removes and replaces only
 what it owns, and a link is judged by its owner alone. A component whose owner cannot be
@@ -842,7 +842,21 @@ is held to `treewalk.ReadBound` and ends with the run. The
 Kerberos and SSSD readers find each file through `fspath.Files`, so a setting in a
 file reached under two names is recorded at the file that holds it, and the file is
 named once among those read. An SSSD snippet that is a link to no file is passed over
-and noted, as SSSD passes over it.
+and noted, as SSSD passes over it. The nslcd reader finds and reads its file the same
+way, and the rules on a file's owner and mode judge it as its walk met it
+(`ownedFileOf`), so no file is asked for a second time.
+
+`recordClientPaths` records `users.nslcd_config_path_controlled` and
+`users.sssd_config_path_controlled` from each path the reader of that client walked
+(`nslcdConfig.walked`, `sssdConfig.walked`), as the SSH and PAM checks judge theirs.
+The SSSD reader walks `conf.d` whether or not it holds a snippet. A host with no
+configuration and nothing an account controls is `notchecked`, and a configuration
+that could not be read is `error` where nothing is found. For SSSD's rule
+`pathControl.service` is the `sssd` account of the host's own account files
+(`sssdOwner`), which `serviceOwner.owns` accepts as the owner of `/etc/sssd` and what
+is under it and of nothing else: AlmaLinux 9 ships the directory and `conf.d` as that
+account's. The two rules are scored apart because the two daemons differ: nslcd was
+seen to start with a configuration a regular account owns, and SSSD to refuse one.
 `readNSSwitch` reads every line whatever its length. The Kerberos reader keeps two
 things apart (`krb5Config`): `refused` is what the library does not start with, and
 `unread` is what the library takes its settings from and owatch did not read, which is

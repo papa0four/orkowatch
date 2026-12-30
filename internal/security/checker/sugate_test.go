@@ -117,6 +117,18 @@ func linkTo(target string) *fstest.MapFile {
 	return &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink}
 }
 
+// statCounted counts how often each name is asked for through Stat, which a
+// reader that judges the file its walk met does not call for that file.
+type statCounted struct {
+	fs.ReadLinkFS
+	stats map[string]int
+}
+
+func (s statCounted) Stat(name string) (fs.FileInfo, error) {
+	s.stats[name]++
+	return fs.Stat(s.ReadLinkFS, name)
+}
+
 // opened counts how often each name of a file system is opened, to show a
 // reader that reads a file once.
 type opened struct {

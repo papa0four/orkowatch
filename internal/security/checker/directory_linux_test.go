@@ -6,11 +6,13 @@ package checker
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -118,4 +120,135 @@ func statedFiles(t *testing.T, condition finding.Condition) []string {
 		}
 	}
 	return stated
+}
+
+// The sssd account of the hosts below, and a file that gives it to them.
+const (
+	sssdUID      = 990
+	sssdAccounts = "root:x:0:0::/root:/bin/sh\nsssd:x:990:990::/:/sbin/nologin\n"
+)
+
+var bySSSD = owned{uid: sssdUID, gid: sssdUID}
+
+// clientPaths is what the path rule of each directory client concluded on
+// fsys, judged as checkDirectoryClients judges them.
+func clientPaths(t *testing.T, fsys fs.ReadLinkFS) (nslcd, sssd finding.Condition) {
+	t.Helper()
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
+	control := testControl()
+	nslcdConf, nslcdErr := readNslcdConfig(fsys)
+	recordClientPaths(r, ruleNslcdPaths, nslcdConf.walked, nslcdErr, nslcdAbsent, control)
+	sssdConf, sssdErr := readSSSDConfig(fsys)
+	control.service = sssdOwner(fsys)
+	recordClientPaths(r, ruleSSSDPaths, sssdConf.walked, sssdErr, sssdAbsent, control)
+	got := conditions(r)
+	for _, rule := range []registry.FindingKey{ruleNslcdPaths, ruleSSSDPaths} {
+		if _, concluded := got[rule]; !concluded {
+			t.Fatalf("%s was not concluded: %+v", rule, got)
+		}
+	}
+	return got[ruleNslcdPaths], got[ruleSSSDPaths]
+}
+
+// subjects are the components a condition names, in order.
+func subjects(c finding.Condition) []string {
+	var names []string
+	for _, e := range c.Evidence {
+		names = append(names, e.Subject)
+	}
+	return names
+}
+
+// The path rule of nslcd passes on a configuration as installed, fails with
+// the component an account controls, the file itself and the directory a
+// link leads through among them, was not checked on a host with no
+// configuration, fails there where an account controls where it would be,
+// and is in error where the file could not be read.
+func TestNslcdConfigPathControlled(t *testing.T) {
+	conf := func(by owned) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte("uri ldap://dir.example.com/\n"), Mode: 0o640, Sys: by}
+	}
+	for name, tc := range map[string]struct {
+		fsys     fs.ReadLinkFS
+		want     finding.Result
+		subjects []string
+		reason   string
+	}{
+		"as installed":      {fsys: rootOwned(fstest.MapFS{nslcdConfFile: conf(byRoot)}), want: finding.ResultPass},
+		"an account's file": {fsys: rootOwned(fstest.MapFS{nslcdConfFile: conf(byAlice)}), want: finding.ResultFail, subjects: []string{nslcdConfPath}},
+		"a link to root's file in an account's directory": {
+			fsys: rootOwned(fstest.MapFS{
+				nslcdConfFile:           ownedLink("/home/alice/nslcd.conf", byRoot),
+				"home/alice":            {Mode: fs.ModeDir | 0o755, Sys: byAlice},
+				"home/alice/nslcd.conf": conf(byRoot),
+			}),
+			want: finding.ResultFail, subjects: []string{"/home/alice"},
+		},
+		"no configuration": {fsys: rootOwned(fstest.MapFS{"etc/passwd": rootFile()}), want: finding.ResultNotChecked, reason: nslcdAbsent},
+		"no configuration in an account's directory": {
+			fsys: fstest.MapFS{".": rootDir(), "etc": {Mode: fs.ModeDir | 0o755, Sys: byAlice}},
+			want: finding.ResultFail, subjects: []string{"/etc"},
+		},
+		"a file that cannot be read": {
+			fsys: unreadable{rootOwned(fstest.MapFS{nslcdConfFile: conf(byRoot)})},
+			want: finding.ResultError, reason: fs.ErrPermission.Error(),
+		},
+	} {
+		got, _ := clientPaths(t, tc.fsys)
+		if got.Result != tc.want || !slices.Equal(subjects(got), tc.subjects) || !strings.Contains(got.Reason, tc.reason) {
+			t.Errorf("%s: %s %q naming %q, want %s %q naming %q", name, got.Result, got.Reason, subjects(got), tc.want, tc.reason, tc.subjects)
+		}
+	}
+}
+
+// The path rule of SSSD accepts the account SSSD runs as for its own
+// directory and what is under it, as AlmaLinux 9 ships them, and for nothing
+// outside it, and for nothing on a host with no such account. conf.d is
+// judged though it holds no snippet, and a host with no configuration and
+// nothing an account controls was not checked, which is AlmaLinux 9 with
+// the package installed and nothing configured.
+func TestSSSDConfigPathControlled(t *testing.T) {
+	dir := func(by owned) *fstest.MapFile { return &fstest.MapFile{Mode: fs.ModeDir | 0o711, Sys: by} }
+	accounts := &fstest.MapFile{Data: []byte(sssdAccounts), Mode: 0o644, Sys: byRoot}
+	conf := &fstest.MapFile{Data: []byte("[sssd]\n"), Mode: 0o600, Sys: byRoot}
+	for name, tc := range map[string]struct {
+		fsys     fstest.MapFS
+		want     finding.Result
+		subjects []string
+	}{
+		"as root installs it": {
+			fsys: fstest.MapFS{"etc/passwd": accounts, sssdConfFile: conf, sssdSnippetDir: rootDir()},
+			want: finding.ResultPass,
+		},
+		"the directory and conf.d are the service account's and hold no file": {
+			fsys: fstest.MapFS{"etc/passwd": accounts, sssdConfDir: dir(bySSSD), sssdSnippetDir: dir(bySSSD)},
+			want: finding.ResultNotChecked,
+		},
+		"the directory, conf.d, and the file are the service account's": {
+			fsys: fstest.MapFS{
+				"etc/passwd": accounts, sssdConfDir: dir(bySSSD), sssdSnippetDir: dir(bySSSD),
+				sssdConfFile: {Data: conf.Data, Mode: 0o600, Sys: bySSSD},
+			},
+			want: finding.ResultPass,
+		},
+		"a directory outside its own is the service account's": {
+			fsys: fstest.MapFS{"etc/passwd": accounts, "etc": dir(bySSSD), sssdConfFile: conf},
+			want: finding.ResultFail, subjects: []string{"/etc"},
+		},
+		"the host has no such account": {
+			fsys: fstest.MapFS{sssdConfDir: dir(bySSSD), sssdConfFile: conf},
+			want: finding.ResultFail, subjects: []string{"/" + sssdConfDir},
+		},
+		"conf.d is an account's and holds no snippet": {
+			fsys: fstest.MapFS{"etc/passwd": accounts, sssdConfFile: conf, sssdSnippetDir: dir(byAlice)},
+			want: finding.ResultFail, subjects: []string{"/" + sssdSnippetDir},
+		},
+		"no configuration": {fsys: fstest.MapFS{"etc/passwd": accounts}, want: finding.ResultNotChecked},
+	} {
+		_, got := clientPaths(t, rootOwned(tc.fsys))
+		if got.Result != tc.want || !slices.Equal(subjects(got), tc.subjects) {
+			t.Errorf("%s: %s %q naming %q, want %s naming %q", name, got.Result, got.Reason, subjects(got), tc.want, tc.subjects)
+		}
+	}
 }

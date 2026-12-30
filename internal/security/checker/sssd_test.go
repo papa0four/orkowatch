@@ -25,6 +25,15 @@ func sssdFile(content string) *fstest.MapFile {
 	return &fstest.MapFile{Data: []byte(content), Mode: 0o600, Sys: owned{}}
 }
 
+// sssdFilesRead names the files config was read from, in order.
+func sssdFilesRead(config sssdConfig) []string {
+	var names []string
+	for _, file := range config.files {
+		names = append(names, file.File)
+	}
+	return names
+}
+
 // runSSSD judges the SSSD configuration in fsys on a host with the given
 // release installed, or with none readable when release is empty.
 func runSSSD(fsys fs.ReadLinkFS, release string) map[registry.FindingKey]finding.Condition {
@@ -65,8 +74,8 @@ func TestReadSSSDConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFiles := []string{"etc/sssd/sssd.conf", "etc/sssd/conf.d/10-first.conf", "etc/sssd/conf.d/20-second.conf", "etc/sssd/conf.d/B.conf", "etc/sssd/conf.d/a.conf"}
-	if !reflect.DeepEqual(config.files, wantFiles) {
-		t.Errorf("files %v, want %v", config.files, wantFiles)
+	if got := sssdFilesRead(config); !slices.Equal(got, wantFiles) {
+		t.Errorf("files %v, want %v", got, wantFiles)
 	}
 	if set, _ := config.get("domain/corp", "cache_credentials"); set.value != "true" || set.file != "etc/sssd/conf.d/20-second.conf" || set.line != 2 {
 		t.Errorf("the later snippet is not in force: %+v", set)
@@ -329,8 +338,8 @@ func TestReadSSSDConfigThroughLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"etc/sssd/sssd.conf", "etc/sssd/conf.d/10-real.conf"}; !slices.Equal(config.files, want) {
-		t.Errorf("files %v, want %v", config.files, want)
+	if want := []string{"etc/sssd/sssd.conf", "etc/sssd/conf.d/10-real.conf"}; !slices.Equal(sssdFilesRead(config), want) {
+		t.Errorf("files %v, want %v", sssdFilesRead(config), want)
 	}
 	if set, _ := config.get("domain/corp", "cache_credentials"); set.value != "false" || set.file != "etc/sssd/conf.d/10-real.conf" || set.line != 2 {
 		t.Errorf("the setting of a linked snippet: %+v", set)

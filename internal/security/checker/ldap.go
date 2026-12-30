@@ -25,6 +25,7 @@ const (
 	ruleNslcdCertificate registry.FindingKey = "users.nslcd_cert_unchecked"
 	ruleNslcdCase        registry.FindingKey = "users.nslcd_ignorecase"
 	ruleNslcdReadable    registry.FindingKey = "users.nslcd_password_readable"
+	ruleNslcdPaths       registry.FindingKey = "users.nslcd_config_path_controlled"
 )
 
 var (
@@ -35,24 +36,24 @@ var (
 	nslcdPasswords = []string{"bindpw", "rootpwmodpw"}
 )
 
-// recordNslcd judges /etc/nslcd.conf under fsys. Every distribution packages
+// recordNslcd judges /etc/nslcd.conf, which is config and err as
+// readNslcdConfig returned them. Every distribution packages
 // the file naming a server on the host itself, so what it sets is judged only
 // where the host is wired to nslcd: lookups are the name service lines naming
 // its service and logins the PAM rules naming its module. A password in the
 // file is judged for who can read it whether or not nslcd is used.
-func recordNslcd(r *report, fsys fs.FS, owner fileOwner, lookups, logins []finding.Evidence) {
+func recordNslcd(r *report, owner fileOwner, config nslcdConfig, err error, lookups, logins []finding.Evidence) {
 	all := append(slices.Clone(nslcdUseRules), ruleNslcdReadable)
-	config, err := readNslcdConfig(fsys)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		r.inconclusive(finding.ResultNotChecked, nslcdConfPath+" is not present", all...)
+		r.inconclusive(finding.ResultNotChecked, nslcdAbsent, all...)
 		return
 	case err != nil:
 		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be read: %v", nslcdConfPath, fspath.Cause(err)), all...)
 		return
 	}
 	recordNslcdUse(r, config, lookups, logins)
-	recordNslcdPassword(r, fsys, owner, config)
+	recordNslcdPassword(r, owner, config)
 }
 
 // recordNslcdUse concludes the rules on what nslcd.conf sets, where the host
@@ -91,7 +92,7 @@ func recordNslcdUse(r *report, config nslcdConfig, lookups, logins []finding.Evi
 // nslcd.conf(5), under bindpw and rootpwmodpw: "If you set this option you
 // should consider changing the permissions of the nslcd.conf file to only
 // grant access to the root user." The password is not recorded.
-func recordNslcdPassword(r *report, fsys fs.FS, owner fileOwner, config nslcdConfig) {
+func recordNslcdPassword(r *report, owner fileOwner, config nslcdConfig) {
 	var passwords []finding.Evidence
 	for _, option := range nslcdPasswords {
 		for _, set := range config.options[option] {
@@ -105,7 +106,7 @@ func recordNslcdPassword(r *report, fsys fs.FS, owner fileOwner, config nslcdCon
 		return
 	}
 
-	conf, unread := statOwned(fsys, nslcdConfFile, owner)
+	conf, unread := ownedFileOf(config.found, owner)
 	if unread != "" {
 		r.inconclusive(finding.ResultError, unread, ruleNslcdReadable)
 		return

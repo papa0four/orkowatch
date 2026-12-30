@@ -17,21 +17,29 @@ import (
 // Where SSSD reads its configuration, relative to the root of the file
 // system read.
 const (
-	sssdConfFile   = "etc/sssd/sssd.conf"
-	sssdSnippetDir = "etc/sssd/conf.d"
+	sssdConfDir    = "etc/sssd"
+	sssdConfFile   = sssdConfDir + "/sssd.conf"
+	sssdSnippetDir = sssdConfDir + "/conf.d"
+
+	// sssdAbsent is why a rule on the configuration was not checked on a
+	// host with none.
+	sssdAbsent = "neither /" + sssdConfFile + " nor a snippet in /" + sssdSnippetDir + " is present"
 )
 
 type (
 	// sssdConfig is the configuration SSSD assembles from sssd.conf and the
-	// snippets in conf.d (sssd.conf(5)). files are the files read, in the
-	// order SSSD first applies them, each once however many names lead to
-	// it. Each option holds every setting of it in the order applied, so the
+	// snippets in conf.d (sssd.conf(5)). files are the files read, each as
+	// its walk met it, in the order SSSD first applies them and once however
+	// many names lead to it. Each option holds every setting of it in the order applied, so the
 	// last is the one in force and the earlier ones show which files
 	// disagree. malformed says why a file could not be read as the manual
 	// describes, in which case what SSSD takes from it is not known. skipped
 	// names each snippet that is a link to no file, which SSSD passes over.
+	// walked is every path the reader walked, conf.d among them whether or
+	// not it holds a snippet.
 	sssdConfig struct {
-		files     []string
+		files     []fspath.Found
+		walked    *fspath.Files
 		sections  map[string]map[string][]setting
 		malformed []string
 		skipped   []string
@@ -47,8 +55,9 @@ type (
 // and use the rest. It returns fs.ErrNotExist when there is neither a file
 // nor a snippet that is read.
 func readSSSDConfig(fsys fs.ReadLinkFS) (sssdConfig, error) {
-	config := sssdConfig{sections: map[string]map[string][]setting{}}
 	files := fspath.In(fsys)
+	config := sssdConfig{sections: map[string]map[string][]setting{}, walked: files}
+	files.Walk(sssdSnippetDir)
 	var names []string
 	if _, err := files.Find(sssdConfFile); err == nil {
 		names = append(names, sssdConfFile)
@@ -73,8 +82,8 @@ func readSSSDConfig(fsys fs.ReadLinkFS) (sssdConfig, error) {
 		if err != nil {
 			return config, err
 		}
-		if !slices.Contains(config.files, found.File) {
-			config.files = append(config.files, found.File)
+		if !slices.ContainsFunc(config.files, func(read fspath.Found) bool { return read.File == found.File }) {
+			config.files = append(config.files, found)
 		}
 		config.malformed = append(config.malformed, parseSSSDFile(config.sections, found.File, data)...)
 	}

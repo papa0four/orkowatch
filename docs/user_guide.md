@@ -290,6 +290,7 @@ to have it added, and take out any address in it first.
 | `users.nslcd_logins_unencrypted`: nslcd sends login passwords over unencrypted LDAP | Linux | CRITICAL |
 | `users.nslcd_cert_unchecked`: nslcd does not check its LDAP server's certificate | Linux | CRITICAL |
 | `users.nslcd_password_readable`: nslcd.conf holds a password other accounts can read | Linux | MEDIUM |
+| `users.nslcd_config_path_controlled`: nslcd.conf or a path component of it is owned by an account other than root, or is writable by everyone or by a group with regular accounts in it | Linux | HIGH |
 | `users.nslcd_ignorecase`: nslcd matches account names without regard to case | Linux | LOW |
 | `users.kerberos_configured`: Kerberos configuration or wiring is present | Linux | informational |
 | `users.krb5_weak_enctypes`: the Kerberos client uses a weak encryption type | Linux | CRITICAL |
@@ -297,6 +298,7 @@ to have it added, and take out any address in it first.
 | `users.sssd_configured`: SSSD configuration or wiring is present | Linux | informational |
 | `users.sssd_config_readable`: SSSD's configuration can be read by other accounts | Linux | MEDIUM |
 | `users.sssd_config_writable`: SSSD's configuration can be changed by other accounts | Linux | HIGH |
+| `users.sssd_config_path_controlled`: a path component of SSSD's configuration is owned by an account other than root, or the `sssd` account under `/etc/sssd`, or is writable by everyone or by a group with regular accounts in it | Linux | MEDIUM |
 | `users.sssd_ldap_id_unencrypted`: SSSD looks up identities over unencrypted LDAP | Linux | HIGH |
 | `users.sssd_ldap_cert_unchecked`: SSSD does not check its LDAP server's certificate | Linux | CRITICAL |
 | `users.sssd_credentials_cached`: SSSD caches password hashes on the host | Linux | MEDIUM |

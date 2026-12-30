@@ -34,6 +34,16 @@ type (
 		groups  hostGroups
 		regular func(uid uint32) bool
 		owner   fileOwner
+		service serviceOwner
+	}
+
+	// serviceOwner is the account a program runs as, whose own
+	// configuration directory, and what is under it, a system ships as that
+	// account's. It controls nothing there that it was not given.
+	serviceOwner struct {
+		uid   uint32
+		dir   string
+		known bool
 	}
 
 	// controlledPaths gathers the components another account controls over
@@ -65,6 +75,12 @@ func hostPathControl(ctx context.Context) pathControl {
 	return pathControl{groups: readHostGroups(ctx), regular: regularAccount(), owner: hostOwner}
 }
 
+// owns reports whether uid is the service account and path its directory or
+// under it.
+func (s serviceOwner) owns(path string, uid uint32) bool {
+	return s.known && uid == s.uid && fspath.Within(path, s.dir)
+}
+
 // newControlledPaths returns no component yet, judged by control.
 func newControlledPaths(control pathControl) *controlledPaths {
 	return &controlledPaths{control: control, held: map[string]*controlledComponent{}}
@@ -74,14 +90,15 @@ func newControlledPaths(control pathControl) *controlledPaths {
 // owner, naming the group where it is by the group, and nothing where none
 // does.
 //
-// The owner of anything can change its mode, so an owner other than root has
-// it whatever the mode. A group has what the mode gives it only where it
+// The owner of anything can change its mode, so an owner that is not trusted,
+// which is any but root and the service account in its own directory, has it
+// whatever the mode. A group has what the mode gives it only where it
 // holds a regular account. The write bits of a directory with the sticky bit
 // are not counted: there an account removes, renames, and replaces only what
 // it owns, so each entry is judged by its own owner. A link has no mode of
 // its own to judge.
-func (c pathControl) of(mode fs.FileMode, uid, gid uint32) (how []string, group string) {
-	if uid != rootUID {
+func (c pathControl) of(mode fs.FileMode, trusted bool, gid uint32) (how []string, group string) {
+	if !trusted {
 		how = append(how, controlOwner)
 	}
 	if mode&fs.ModeSymlink != 0 || mode.IsDir() && mode&fs.ModeSticky != 0 {
@@ -111,7 +128,8 @@ func (c *controlledPaths) add(reading string, trail fspath.Trail) {
 			}
 			continue
 		}
-		how, group := c.control.of(step.Info.Mode(), uid, gid)
+		trusted := uid == rootUID || c.control.service.owns(step.Path, uid)
+		how, group := c.control.of(step.Info.Mode(), trusted, gid)
 		if len(how) == 0 {
 			continue
 		}

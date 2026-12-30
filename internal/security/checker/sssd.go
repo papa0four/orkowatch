@@ -24,6 +24,7 @@ const (
 	ruleSSSDCertificate registry.FindingKey = "users.sssd_ldap_cert_unchecked"
 	ruleSSSDCached      registry.FindingKey = "users.sssd_credentials_cached"
 	ruleSSSDTicket      registry.FindingKey = "users.sssd_krb5_tgt_unvalidated"
+	ruleSSSDPaths       registry.FindingKey = "users.sssd_config_path_controlled"
 )
 
 // sssdAccountName is the user and group SSSD 2.10.0 and later runs as.
@@ -68,8 +69,7 @@ func recordSSSD(r *report, fsys fs.FS, host sssdHost, config sssdConfig, err err
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		r.inconclusive(finding.ResultNotChecked,
-			"neither /"+sssdConfFile+" nor a snippet in /"+sssdSnippetDir+" is present", all...)
+		r.inconclusive(finding.ResultNotChecked, sssdAbsent, all...)
 		return
 	case err != nil:
 		r.inconclusive(finding.ResultError, fmt.Sprintf("the SSSD configuration could not be read: %v", err), all...)
@@ -137,8 +137,8 @@ func (d sssdDomain) foreign() bool {
 // judged only where both readings agree.
 func recordSSSDFiles(r *report, fsys fs.FS, config sssdConfig, host sssdHost, version programRelease, versionErr error) {
 	service := lookupLocalAccount(fsys, sssdAccountName)
-	for _, name := range config.files {
-		file, unread := statOwned(fsys, name, host.owner)
+	for _, found := range config.files {
+		file, unread := ownedFileOf(found, host.owner)
 		if unread != "" {
 			r.inconclusive(finding.ResultError, unread, sssdFileRules...)
 			continue

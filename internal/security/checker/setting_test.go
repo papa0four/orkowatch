@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 )
 
@@ -93,14 +94,25 @@ func TestParseRelease(t *testing.T) {
 	}
 }
 
-// A file is read with who owns it, and the reason it could not be is the
-// one every rule on a file's ownership reports. Its evidence carries its mode
-// and owner as the account databases write them, and what was expected.
-func TestStatOwned(t *testing.T) {
-	fsys := fstest.MapFS{"etc/secret.conf": {Data: []byte("x"), Mode: 0o640}}
+// A file is judged as the walk that found it met it, with who owns it, and
+// is not asked for again. A link is judged as the file it leads to, under
+// that file's name. Its evidence carries its mode and owner as the account
+// databases write them, and what was expected.
+func TestOwnedFileOf(t *testing.T) {
+	fsys := statCounted{stats: map[string]int{}, ReadLinkFS: fstest.MapFS{
+		"etc/secret.conf": {Data: []byte("x"), Mode: 0o640},
+		"etc/linked.conf": linkTo("secret.conf"),
+	}}
 	owner := func(fs.FileInfo) (uint32, uint32, bool) { return 0, 42, true }
+	found, err := fspath.In(fsys).Find("etc/linked.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	file, unread := statOwned(fsys, "etc/secret.conf", owner)
+	file, unread := ownedFileOf(found, owner)
+	if len(fsys.stats) != 0 {
+		t.Errorf("the file was asked for beside its walk: %v", fsys.stats)
+	}
 	if unread != "" {
 		t.Fatalf("a file that is there: %q", unread)
 	}
@@ -121,11 +133,8 @@ func TestStatOwned(t *testing.T) {
 		t.Errorf("evidence %+v, want %+v", got, want)
 	}
 
-	if _, unread := statOwned(fsys, "etc/absent.conf", owner); unread != "/etc/absent.conf could not be checked: "+fs.ErrNotExist.Error() {
-		t.Errorf("a file that is absent: %q", unread)
-	}
 	unowned := func(fs.FileInfo) (uint32, uint32, bool) { return 0, 0, false }
-	if _, unread := statOwned(fsys, "etc/secret.conf", unowned); unread != "/etc/secret.conf ownership could not be determined" {
+	if _, unread := ownedFileOf(found, unowned); unread != "/etc/secret.conf ownership could not be determined" {
 		t.Errorf("a file with no owner recorded: %q", unread)
 	}
 }

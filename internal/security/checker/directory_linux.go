@@ -6,7 +6,9 @@ package checker
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 
@@ -31,9 +33,14 @@ func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report, 
 	}
 	recordDirectoryClients(r, root, clients, nss, stack)
 	nslcd := clientFor(clients, ruleNslcdPresent)
-	recordNslcd(r, root, hostOwner, nslcd.lookups(nss), nslcd.logins(stack))
+	nslcdConf, nslcdErr := readNslcdConfig(root)
+	recordNslcd(r, hostOwner, nslcdConf, nslcdErr, nslcd.lookups(nss), nslcd.logins(stack))
+	control := hostPathControl(ctx)
+	recordClientPaths(r, ruleNslcdPaths, nslcdConf.walked, nslcdErr, nslcdAbsent, control)
 	recordOpenLDAP(r, root, clientFor(clients, ruleLDAPPresent).path)
 	sssd, sssdErr := readSSSDConfig(root)
+	control.service = sssdOwner(root)
+	recordClientPaths(r, ruleSSSDPaths, sssd.walked, sssdErr, sssdAbsent, control)
 	recordSSSD(r, root, sssdHost{
 		version: func() (programRelease, error) { return installedSSSD(ctx) },
 		owner:   hostOwner,
@@ -41,6 +48,33 @@ func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report, 
 	recordKerberos(r, root, u.osCtx.Families, krb5Host{
 		release: func() (programRelease, error) { return installedKerberos(ctx) },
 	}, sssd, sssdErr)
+}
+
+// sssdOwner is the account SSSD runs as on the host under fsys, where it has
+// one, in the directory its configuration is kept in. AlmaLinux 9 ships that
+// directory and conf.d as the account's, and SSSD 2.10.0 and later accepts a
+// configuration file that is.
+func sssdOwner(fsys fs.FS) serviceOwner {
+	service := lookupLocalAccount(fsys, sssdAccountName)
+	return serviceOwner{uid: service.uid, dir: "/" + sssdConfDir, known: service.user}
+}
+
+// recordClientPaths records rule by who controls each component of every
+// path the reader of a directory client's configuration walked. readErr is
+// what the reader returned: a host with no configuration and nothing found
+// was not checked, for the reason absent gives, and a configuration that
+// could not be read leaves the rule in error where nothing is found.
+func recordClientPaths(r *report, rule registry.FindingKey, files *fspath.Files, readErr error, absent string, control pathControl) {
+	controlled := newControlledPaths(control)
+	controlled.addWalked(files, "/")
+	switch missing := errors.Is(readErr, fs.ErrNotExist); {
+	case missing && len(controlled.evidence()) == 0:
+		r.inconclusive(finding.ResultNotChecked, absent, rule)
+		return
+	case readErr != nil && !missing:
+		r.inconclusive(finding.ResultError, fmt.Sprintf("the configuration could not be read: %v", fspath.Cause(readErr)), rule)
+	}
+	controlled.conclude(r, rule)
 }
 
 // The directories the Linux families install a shared library in: Arch and
@@ -59,8 +93,8 @@ var (
 // library reads on that library, which the package of the client's commands
 // does not install on most families.
 func directoryRests(ctx context.Context, r *report) {
-	r.restsOnInstalled("sssd", slices.Concat([]registry.FindingKey{ruleSSSDPresent}, sssdFileRules, sssdContentRules)...)
-	r.restsOnInstalled("nslcd", slices.Concat([]registry.FindingKey{ruleNslcdPresent, ruleNslcdReadable}, nslcdUseRules)...)
+	r.restsOnInstalled("sssd", slices.Concat([]registry.FindingKey{ruleSSSDPresent, ruleSSSDPaths}, sssdFileRules, sssdContentRules)...)
+	r.restsOnInstalled("nslcd", slices.Concat([]registry.FindingKey{ruleNslcdPresent, ruleNslcdReadable, ruleNslcdPaths}, nslcdUseRules)...)
 	for _, library := range installedLibraries(ctx, libraryDirs, krb5Libraries) {
 		for _, rule := range append([]registry.FindingKey{ruleKrb5Present}, krb5Rules...) {
 			r.restsOnProgram(rule, library)
