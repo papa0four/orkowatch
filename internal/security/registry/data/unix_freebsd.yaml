@@ -639,6 +639,53 @@ permissions.critical_path_not_root_owned:
     - source: NIST
       id: "AC-3"
 
+permissions.path_controlled:
+  title: "Insecure ownership or permissions on a path component of a critical system path"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
+  records:
+    file: [description, mode, uid, group, access, source]
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1222.002"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1556"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    To open a path the system goes through the root directory, each
+    directory named in the path, and, where one of them is a symbolic link,
+    each directory the link leads through. One of these, for a path the
+    system relies on for accounts, privilege, or service configuration, is
+    not owned by root, or is world-writable, or is group-writable by a group
+    that holds a regular account. The evidence names each such directory,
+    link, or file, which of the three it is, and the critical paths it is a
+    component of. A directory with the
+    sticky bit that everyone can write, as /tmp is, is not reported for
+    that: on FreeBSD an account can remove, rename, or replace only what it
+    owns there, so each entry is judged by its own owner.
+  impact: >
+    The account that controls a directory can rename what is in it and put
+    its own file or link under the same name, and the owner of a link's
+    target directory decides what the link leads to. The file the system
+    then reads as root is that account's, whatever the owner and mode of
+    the original. For the password files or the sudo configuration this is
+    a path to root; for a service configuration it lets the service be
+    redirected or disabled.
+  resolution: >
+    Give the directory, link, or file back to root and take write access
+    from the group and from everyone: chown root <path> and chmod go-w
+    <path>. Where a critical path is a link into a directory that belongs
+    to an account, put the file back in its own place and remove the link.
+    Find out how the state came about first, since it is either a
+    mistaken administrative action or a sign of unauthorized access.
+  references:
+    - source: NIST
+      id: "AC-3"
+
 permissions.path_exceeds_expected_mode:
   title: "File or directory permissions exceed expected mode"
   severity: "MEDIUM"

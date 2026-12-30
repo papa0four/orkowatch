@@ -108,7 +108,7 @@ func TestFreeBSDSSHRules(t *testing.T) {
 	}
 }
 
-// The FreeBSD file defines the five permissions rules, each scored as Linux
+// The FreeBSD file defines the six permissions rules, each scored as Linux
 // scores the same condition.
 func TestFreeBSDPermissionsRules(t *testing.T) {
 	freebsd := OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}
@@ -117,6 +117,7 @@ func TestFreeBSDPermissionsRules(t *testing.T) {
 	for _, key := range []FindingKey{
 		"permissions.path_exceeds_expected_mode",
 		"permissions.critical_path_not_root_owned",
+		"permissions.path_controlled",
 		"permissions.suid_sgid_binary",
 		"permissions.world_writable_file",
 		"permissions.unowned_file",

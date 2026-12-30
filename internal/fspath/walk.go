@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -32,10 +33,14 @@ type Step struct {
 }
 
 // Trail is the file a path leads to and every directory, link, and file met
-// on the way to it, in the order they were met.
+// on the way to it, in the order they were met, the root of the file system
+// first: whoever controls the root controls every name under it. Dead is the
+// link the walk ended at with ErrNowhere or ErrLoop, which is the one whose
+// text names what is not there and not always the last link met.
 type Trail struct {
 	File  string
 	Steps []Step
+	Dead  string
 }
 
 // Follow walks name in fsys one element at a time and returns where it leads.
@@ -62,13 +67,26 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 	// at is the directory reached, or the file once the last element is
 	// walked. linked counts the elements at the front of pending that a
 	// link's text gave: only one of those, missing, is a link to nowhere.
+	// from is the step of the link that gave each of them.
 	at, isDir, links, linked := ".", true, 0, 0
+	var from []int
+	dead := func(link int, err error) (Trail, error) {
+		trail.Dead = trail.Steps[link].Path
+		return fail(err)
+	}
+	root, err := fsys.Lstat(at)
+	if err != nil {
+		return trail, err
+	}
+	trail.Steps = append(trail.Steps, Step{Path: at, Info: root})
 	for len(pending) > 0 {
 		element := pending[0]
 		pending = pending[1:]
 		fromLink := linked > 0
+		var gave int
 		if fromLink {
 			linked--
+			gave, from = from[0], from[1:]
 		}
 		if !isDir {
 			return fail(syscall.ENOTDIR)
@@ -84,7 +102,7 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 		info, err := fsys.Lstat(next)
 		switch {
 		case err != nil && fromLink && errors.Is(err, fs.ErrNotExist):
-			return fail(nowhere{})
+			return dead(gave, nowhere{})
 		case err != nil:
 			return trail, err
 		}
@@ -98,17 +116,19 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 			return trail, err
 		}
 		trail.Steps = append(trail.Steps, step)
+		link := len(trail.Steps) - 1
 		if links++; links > maxLinks {
-			return fail(ErrLoop)
+			return dead(link, ErrLoop)
 		}
 		text := elements(step.Link)
 		switch {
 		case strings.HasPrefix(step.Link, "/"):
 			at = "."
 		case len(text) == 0:
-			return fail(nowhere{})
+			return dead(link, nowhere{})
 		}
 		pending = append(text, pending...)
+		from = append(slices.Repeat([]int{link}, len(text)), from...)
 		linked += len(text)
 	}
 	trail.File = at
@@ -133,6 +153,9 @@ func FollowPath(name string) (Trail, error) {
 	trail, err := follow(Host(root), name, elements(within))
 	for i := range trail.Steps {
 		trail.Steps[i].Path = onHost(trail.Steps[i].Path)
+	}
+	if trail.Dead != "" {
+		trail.Dead = onHost(trail.Dead)
 	}
 	if err != nil {
 		return trail, err

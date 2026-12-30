@@ -44,7 +44,7 @@ func TestCriticalPathExpectedModeHasPathType(t *testing.T) {
 		{criticalPath{path: file, description: "file", expected: 0o600}, "-rw-------"},
 	} {
 		r := newReport(checkIdentity{osCtx: linux})
-		pathJudge{regular: func(uint32) bool { return true }}.check(tc.cp, r)
+		pathJudge{regular: func(uint32) bool { return true }}.check(tc.cp, newControlledPaths(pathControl{owner: hostOwner}), r)
 		var expected string
 		for _, e := range conditions(r)[ruleExcessMode].Evidence {
 			for _, f := range e.Facts {
@@ -122,7 +122,7 @@ func TestCriticalPathGroup(t *testing.T) {
 		}
 		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}})
 		j := pathJudge{groups: parseHostGroups(tc.groups, accounts), regular: regular, families: tc.families}
-		j.check(criticalPath{path: file, description: "file", expected: 0o640, ships: ships}, r)
+		j.check(criticalPath{path: file, description: "file", expected: 0o640, ships: ships}, newControlledPaths(pathControl{groups: j.groups, regular: regular, owner: hostOwner}), r)
 
 		observed := conditions(r)[ruleExcessMode].Evidence
 		if failed := len(observed) == 1; failed != tc.fails {

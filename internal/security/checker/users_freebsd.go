@@ -6,7 +6,6 @@ package checker
 
 import (
 	"context"
-	"io/fs"
 	"slices"
 	"strings"
 
@@ -67,11 +66,7 @@ type hostPAM = *openPAM
 
 // newHostPAM returns the reading of the host's configuration.
 func newHostPAM([]registry.Distro) hostPAM {
-	owner := func(info fs.FileInfo) (uint32, uint32, bool) {
-		uid, gid, _, ok := fileIdentity(info)
-		return uid, gid, ok
-	}
-	return newOpenPAM(fspath.Host("/"), freeBSDPAM, owner)
+	return newOpenPAM(fspath.Host("/"), freeBSDPAM, hostOwner)
 }
 
 // freeBSDNullokShips is where FreeBSD 15.1 ships nullok on an auth rule of

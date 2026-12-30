@@ -1,0 +1,164 @@
+//go:build linux || darwin || freebsd || openbsd || netbsd
+
+// internal/security/checker/pathcontrol.go
+
+package checker
+
+import (
+	"fmt"
+	"io/fs"
+	"slices"
+	"strings"
+
+	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/security/finding"
+)
+
+// How another account controls a component of a path, as evidence states it.
+const (
+	controlOwner    = "not owned by root"
+	controlGroup    = "group-writable"
+	controlEveryone = "world-writable"
+)
+
+type (
+	// pathControl judges whether an account other than root controls a
+	// component of a path: the root directory, each directory and link met
+	// from there, and the file. Whoever controls one decides what a program
+	// that reads the path as root is given, whatever the file itself allows.
+	pathControl struct {
+		groups  hostGroups
+		regular func(uid uint32) bool
+		owner   fileOwner
+	}
+
+	// controlledPaths gathers the components another account controls over
+	// the paths one check reads, each component once however many paths pass
+	// through it.
+	controlledPaths struct {
+		control pathControl
+		order   []string
+		held    map[string]*controlledComponent
+		unknown []string
+	}
+
+	// controlledComponent is one component, how it is controlled, and the
+	// paths read through it.
+	controlledComponent struct {
+		facts []finding.Fact
+		reads []string
+	}
+)
+
+// hostOwner is who owns a file of the host.
+func hostOwner(info fs.FileInfo) (uid, gid uint32, ok bool) {
+	uid, gid, _, ok = fileIdentity(info)
+	return uid, gid, ok
+}
+
+// newControlledPaths returns no component yet, judged by control.
+func newControlledPaths(control pathControl) *controlledPaths {
+	return &controlledPaths{control: control, held: map[string]*controlledComponent{}}
+}
+
+// of reports how an account other than root controls what has this mode and
+// owner, naming the group where it is by the group, and nothing where none
+// does.
+//
+// The owner of anything can change its mode, so an owner other than root has
+// it whatever the mode. A group has what the mode gives it only where it
+// holds a regular account. The write bits of a directory with the sticky bit
+// are not counted: there an account removes, renames, and replaces only what
+// it owns, so each entry is judged by its own owner. A link has no mode of
+// its own to judge.
+func (c pathControl) of(mode fs.FileMode, uid, gid uint32) (how []string, group string) {
+	if uid != rootUID {
+		how = append(how, controlOwner)
+	}
+	if mode&fs.ModeSymlink != 0 || mode.IsDir() && mode&fs.ModeSticky != 0 {
+		return how, ""
+	}
+	if mode.Perm()&groupWrite != 0 {
+		if held := c.groups.held(gid, c.regular); !held.trusted() {
+			how, group = append(how, controlGroup), held.String()
+		}
+	}
+	if mode.Perm()&otherWrite != 0 {
+		how = append(how, controlEveryone)
+	}
+	return how, group
+}
+
+// add judges each component of the trail that reading led through. A trail
+// that ends at a link to nothing is judged as far as it goes: the components
+// that are there decide who can put a file where the link points. A
+// component whose owner cannot be read is named as unread and not judged.
+func (c *controlledPaths) add(reading string, trail fspath.Trail) {
+	for _, step := range trail.Steps {
+		uid, gid, ok := c.control.owner(step.Info)
+		if !ok {
+			if !slices.Contains(c.unknown, step.Path) {
+				c.unknown = append(c.unknown, step.Path)
+			}
+			continue
+		}
+		how, group := c.control.of(step.Info.Mode(), uid, gid)
+		if len(how) == 0 {
+			continue
+		}
+		c.hold(step.Path, reading,
+			fact(finding.FactDescription, componentKind(step)),
+			fact(finding.FactMode, formatMode(step.Info.Mode())),
+			fact(finding.FactUID, account.FormatID(uid)),
+			fact(finding.FactGroup, group),
+			fact(finding.FactAccess, strings.Join(how, ", ")))
+	}
+}
+
+// hold records a component, or one more path read through one already held.
+func (c *controlledPaths) hold(path, reading string, facts ...finding.Fact) {
+	component, held := c.held[path]
+	if !held {
+		component = &controlledComponent{facts: facts}
+		c.held[path] = component
+		c.order = append(c.order, path)
+	}
+	if !slices.Contains(component.reads, reading) {
+		component.reads = append(component.reads, reading)
+	}
+}
+
+// evidence is each component held, in the order met, with the paths it is a
+// component of.
+func (c *controlledPaths) evidence() []finding.Evidence {
+	var entries []finding.Evidence
+	for _, path := range c.order {
+		component := c.held[path]
+		facts := append(component.facts[:len(component.facts):len(component.facts)],
+			fact(finding.FactSource, strings.Join(component.reads, ", ")))
+		entries = append(entries, evidence(finding.KindFile, path, facts...))
+	}
+	return entries
+}
+
+// unread says which components had an owner that could not be read, and is
+// empty where every one was.
+func (c *controlledPaths) unread() string {
+	if len(c.unknown) == 0 {
+		return ""
+	}
+	return "the owner could not be determined of " + strings.Join(c.unknown, ", ")
+}
+
+// componentKind names what a component is, a link with what it holds.
+func componentKind(step fspath.Step) string {
+	switch mode := step.Info.Mode(); {
+	case mode&fs.ModeSymlink != 0:
+		return fmt.Sprintf("link to %s", step.Link)
+	case mode.IsDir():
+		return "directory"
+	default:
+		return "file"
+	}
+}

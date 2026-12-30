@@ -79,7 +79,7 @@ func (f *Files) find(name string) (Found, error) {
 	known, seen := f.names[trail.File]
 	if !seen {
 		known = trail.File
-		if info, ok := trail.reached(); ok && ofHost(info) {
+		if info, ok := trail.Reached(); ok && ofHost(info) {
 			known = f.knownAs(info, trail.File)
 		}
 		f.names[trail.File] = known
@@ -114,7 +114,7 @@ func (f *Files) knownAs(info fs.FileInfo, name string) string {
 // ErrNotRegular and a file over the limit with ErrTooLarge.
 func (f *Files) Read(found Found) ([]byte, error) {
 	path := found.Trail.File
-	walked, ok := found.Trail.reached()
+	walked, ok := found.Trail.Reached()
 	if !ok || !walked.Mode().IsRegular() {
 		return nil, &fs.PathError{Op: "read", Path: path, Err: ErrNotRegular}
 	}
@@ -148,9 +148,9 @@ func readWhole(file io.Reader, path string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// reached describes what the trail leads to. It reports false where the last
+// Reached describes what the trail leads to. It reports false where the last
 // element walked is not that, as when the path ends in two periods.
-func (t Trail) reached() (fs.FileInfo, bool) {
+func (t Trail) Reached() (fs.FileInfo, bool) {
 	if len(t.Steps) == 0 {
 		return nil, false
 	}

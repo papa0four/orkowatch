@@ -271,14 +271,15 @@ var (
 	errNoAnswer = fmt.Errorf("no answer within %s", treewalk.ReadBound)
 )
 
-// The rules this check concludes: two judged on the critical paths, three on
+// The rules this check concludes: three judged on the critical paths, three on
 // every entry the traversal visits.
 const (
-	ruleExcessMode    registry.FindingKey = "permissions.path_exceeds_expected_mode"
-	ruleNotRootOwned  registry.FindingKey = "permissions.critical_path_not_root_owned"
-	ruleSetID         registry.FindingKey = "permissions.suid_sgid_binary"
-	ruleWorldWritable registry.FindingKey = "permissions.world_writable_file"
-	ruleUnowned       registry.FindingKey = "permissions.unowned_file"
+	ruleExcessMode     registry.FindingKey = "permissions.path_exceeds_expected_mode"
+	ruleNotRootOwned   registry.FindingKey = "permissions.critical_path_not_root_owned"
+	rulePathControlled registry.FindingKey = "permissions.path_controlled"
+	ruleSetID          registry.FindingKey = "permissions.suid_sgid_binary"
+	ruleWorldWritable  registry.FindingKey = "permissions.world_writable_file"
+	ruleUnowned        registry.FindingKey = "permissions.unowned_file"
 )
 
 // newIdentityCache seeds the cache from the local account databases. Anything
@@ -380,7 +381,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	root, err := p.effectiveRoot(ctx)
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("scan root could not be resolved: %v", err),
-			append([]registry.FindingKey{ruleExcessMode, ruleNotRootOwned, ruleSetID, ruleWorldWritable, ruleUnowned}, platformPermissionRules(p.osCtx)...)...)
+			append([]registry.FindingKey{ruleExcessMode, ruleNotRootOwned, rulePathControlled, ruleSetID, ruleWorldWritable, ruleUnowned}, platformPermissionRules(p.osCtx)...)...)
 		return r.finish(ctx)
 	}
 
@@ -472,28 +473,37 @@ func ScanRootAccessible(ctx context.Context, path string) error {
 // A supplied scan root narrows which paths are in scope; it never removes the
 // expectation from a path that is in scope, because a mode and ownership
 // expectation is a property of the path rather than of how the run was
-// invoked. With no critical path in scope the two rules have nothing to
-// apply to.
+// invoked. With no critical path in scope the three rules have nothing to
+// apply to. A path is judged by the file it leads to, and by each component
+// met from the root on, since whoever controls one decides what the path
+// leads to.
 func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root string, r *report) {
 	judge := pathJudge{groups: readHostGroups(ctx), regular: regularAccount(), families: p.osCtx.Families}
+	controlled := newControlledPaths(pathControl{groups: judge.groups, regular: judge.regular, owner: hostOwner})
 	var checked int
 	for _, cpath := range p.paths {
 		if !fspath.Within(cpath.path, root) {
 			continue
 		}
 		checked++
-		judge.check(cpath, r)
+		judge.check(cpath, controlled, r)
 	}
 
 	if checked == 0 {
 		r.inconclusive(finding.ResultNotApplicable, "no critical system paths lie within "+root,
-			ruleExcessMode, ruleNotRootOwned)
+			ruleExcessMode, ruleNotRootOwned, rulePathControlled)
 		return
 	}
-	r.pass(ruleExcessMode, ruleNotRootOwned)
+	if held := controlled.evidence(); len(held) > 0 {
+		r.observed(rulePathControlled, held...)
+	}
+	if unread := controlled.unread(); unread != "" {
+		r.inconclusive(finding.ResultError, unread, rulePathControlled)
+	}
+	r.pass(ruleExcessMode, ruleNotRootOwned, rulePathControlled)
 }
 
-// checkCriticalPath records every way cp departs from what a critical system
+// check records every way cp departs from what a critical system
 // path must be. Both conditions are evaluated: a path can be both too
 // permissive and wrongly owned, and recording only the first would hide the
 // second.
@@ -510,12 +520,31 @@ func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root str
 // everyone. The expected mode is rendered with the path's own type so it reads
 // against the observed mode: a directory expected at 0750 is drwxr-x---, not
 // the regular file -rwxr-x---.
-func (j pathJudge) check(cp criticalPath, r *report) {
-	info, err := os.Stat(cp.path)
+//
+// The path is walked one component at a time and each above the file it
+// leads to is given to controlled: the file itself is judged here, by what
+// is expected of it. A path that is a link to nothing, or to itself, is not
+// an absent path: what was meant to be there is not known, so the two rules
+// have no judgment and say which link it is.
+func (j pathJudge) check(cp criticalPath, controlled *controlledPaths, r *report) {
+	trail, err := fspath.FollowPath(cp.path)
+	info, reached := trail.Reached()
+	above := trail
+	if err == nil && reached {
+		above.Steps = trail.Steps[:len(trail.Steps)-1]
+	}
+	controlled.add(cp.path, above)
 	switch {
-	case os.IsNotExist(err):
+	case errors.Is(err, fspath.ErrNowhere), errors.Is(err, fspath.ErrLoop):
+		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be checked: %s is %v", cp.path, trail.Dead, fspath.Cause(err)),
+			ruleExcessMode, ruleNotRootOwned)
+		return
+	case errors.Is(err, fs.ErrNotExist):
 		r.note(finding.SymbolInfo, "Path does not exist: %s", cp.path)
 		return
+	case err == nil && !reached:
+		err = errors.New("it does not name a file")
+		fallthrough
 	case err != nil:
 		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be checked: %v", cp.path, fspath.Cause(err)),
 			ruleExcessMode, ruleNotRootOwned)

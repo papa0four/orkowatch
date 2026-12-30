@@ -64,6 +64,7 @@ func TestFollowRecordsEachElementMet(t *testing.T) {
 		got = append(got, met{step.Path, step.Link, step.Info.Mode()&fs.ModeSymlink != 0})
 	}
 	want := []met{
+		{".", "", false},
 		{"etc", "", false},
 		{"etc/alias", "pam.d", true},
 		{"etc/pam.d", "", false},
@@ -245,9 +246,12 @@ func TestFollowPathFollowsTheLinksOfAHost(t *testing.T) {
 		if last := trail.Steps[len(trail.Steps)-1].Path; last != file {
 			t.Errorf("FollowPath(%s) ends its steps at %q, want %q", name, last, file)
 		}
+		if first, want := trail.Steps[0].Path, filepath.VolumeName(root)+string(filepath.Separator); first != want {
+			t.Errorf("FollowPath(%s) begins its steps at %q, want %q", name, first, want)
+		}
 	}
-	if _, err := FollowPath(filepath.Join(root, "nowhere")); !errors.Is(err, ErrNowhere) {
-		t.Errorf("a link to nothing = %v, want ErrNowhere", err)
+	if trail, err := FollowPath(filepath.Join(root, "nowhere")); !errors.Is(err, ErrNowhere) || trail.Dead != filepath.Join(root, "nowhere") {
+		t.Errorf("a link to nothing = %v at %q, want ErrNowhere at the link", err, trail.Dead)
 	}
 	if _, err := FollowPath(filepath.Join(root, "itself")); !errors.Is(err, ErrLoop) {
 		t.Errorf("a link to itself = %v, want ErrLoop", err)
@@ -320,5 +324,29 @@ func TestHostRefusesALinkThatLeadsOutFromUnderItsRoot(t *testing.T) {
 	symlink(t, file, filepath.Join(inside, "out"))
 	if _, err := Follow(Host(inside), "out"); !errors.Is(err, ErrOutside) {
 		t.Errorf("a link out of the root = %v, want ErrOutside", err)
+	}
+}
+
+// The link a walk ends at for nothing is the one whose text names what is not
+// there, which is not the last link met where that text passes through
+// another link first.
+func TestFollowNamesTheLinkThatLeadsNowhere(t *testing.T) {
+	fsys := fstest.MapFS{
+		"etc/pam.d/real":   {Data: []byte("rule")},
+		"etc/alias":        link("pam.d"),
+		"etc/through":      link("alias/absent"),
+		"etc/direct":       link("/absent/file"),
+		"etc/chain":        link("direct"),
+		"etc/pam.d/itself": link("itself"),
+		"etc/empty":        link(""),
+	}
+	for name, want := range map[string]string{
+		"etc/through": "etc/through", "etc/direct": "etc/direct", "etc/chain": "etc/direct",
+		"etc/pam.d/itself": "etc/pam.d/itself", "etc/empty": "etc/empty",
+		"etc/alias/real": "", "etc/absent": "",
+	} {
+		if trail, err := Follow(fsys, name); trail.Dead != want {
+			t.Errorf("Follow(%q) ends at the link %q, want %q (%v)", name, trail.Dead, want, err)
+		}
 	}
 }

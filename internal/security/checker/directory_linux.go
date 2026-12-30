@@ -7,7 +7,6 @@ package checker
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"slices"
 
@@ -31,17 +30,13 @@ func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report, 
 		r.note(finding.SymbolWarning, "%s", problem)
 	}
 	recordDirectoryClients(r, root, clients, nss, stack)
-	owner := func(info fs.FileInfo) (uint32, uint32, bool) {
-		uid, gid, _, ok := fileIdentity(info)
-		return uid, gid, ok
-	}
 	nslcd := clientFor(clients, ruleNslcdPresent)
-	recordNslcd(r, root, owner, nslcd.lookups(nss), nslcd.logins(stack))
+	recordNslcd(r, root, hostOwner, nslcd.lookups(nss), nslcd.logins(stack))
 	recordOpenLDAP(r, root, clientFor(clients, ruleLDAPPresent).path)
 	sssd, sssdErr := readSSSDConfig(root)
 	recordSSSD(r, root, sssdHost{
 		version: func() (programRelease, error) { return installedSSSD(ctx) },
-		owner:   owner,
+		owner:   hostOwner,
 	}, sssd, sssdErr)
 	recordKerberos(r, root, u.osCtx.Families, krb5Host{
 		release: func() (programRelease, error) { return installedKerberos(ctx) },
