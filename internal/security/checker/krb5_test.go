@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -393,5 +394,18 @@ func TestReadKrb5ConfigThroughLinks(t *testing.T) {
 	}
 	if wantFiles := []string{"usr/etc/krb5.conf", "etc/krb5.conf.d/z-real"}; !reflect.DeepEqual(config.files, wantFiles) {
 		t.Errorf("files %v, want %v", config.files, wantFiles)
+	}
+
+	// The library does not start with an included entry that is a link to no
+	// file, as klist of Kerberos 1.21.3 refused each on Debian 13.
+	for target, why := range map[string]string{"absent": "a link that leads nowhere", "gone": "a link that leads back to itself"} {
+		broken, err := readKrb5Config(fstest.MapFS{
+			"etc/krb5.conf":        text("includedir /etc/krb5.conf.d\n[libdefaults]\n"),
+			"etc/krb5.conf.d/gone": linkTo(target),
+		}, []string{"etc/krb5.conf"})
+		want := "/etc/krb5.conf:1 includes /etc/krb5.conf.d/gone, which could not be read: " + why
+		if err != nil || !slices.Equal(broken.refused, []string{want}) {
+			t.Errorf("an entry that is a link to %s: refused %q, %v; want %q", target, broken.refused, err, want)
+		}
 	}
 }
