@@ -480,12 +480,16 @@ func (c sshConfig) listeningPorts() []string {
 // that matches nothing is skipped, as sshd skips it. A file that is matched
 // but cannot be read is an error, because what it sets is unknown, and so is
 // a directory that could not be searched: sshd, as root, may find a file
-// there.
+// there. So is a pattern that begins with a tilde, which sshd was seen to
+// take from its working directory and not from a home directory.
 func (p *sshdParser) include(ctx context.Context, patterns []string, block int) error {
 	if len(patterns) == 0 {
 		return errors.New("no file follows the Include keyword")
 	}
 	for _, pattern := range patterns {
+		if strings.HasPrefix(pattern, "~") {
+			return fmt.Errorf("included pattern %s: sshd looks for it under the directory it was started in, which is not known", pattern)
+		}
 		root, within, err := fspath.Rooted(includePath(p.dir, pattern))
 		if err == nil && !strings.EqualFold(root, p.root) {
 			err = fmt.Errorf("it is not on %s, where the configuration is", p.root)

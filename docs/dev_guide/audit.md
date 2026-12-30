@@ -636,7 +636,8 @@ that leads to no file ends the read, as sshd refuses the configuration for it.
 `includePath` resolves a pattern as sshd does and reduces nothing of it. On Windows a
 drive after the leading slash (`/C:/...`) is that drive, and two slashes begin a network
 path: the configuration's own volume is the only one read, so an `Include` on another
-drive or on a share is stated and ends the read. `Match all` is met by every connection, so the first one that sets a keyword
+drive or on a share is stated and ends the read. So is one that begins with a tilde,
+which sshd takes from the directory it was started in. `Match all` is met by every connection, so the first one that sets a keyword
 replaces the value outside the blocks and shadows the blocks below it
 (`sshConfig.inEffect`), and `Port` and `ListenAddress` are taken in such a block and
 refused in any other.

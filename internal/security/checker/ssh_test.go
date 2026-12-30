@@ -247,6 +247,20 @@ func TestParseFollowsInclude(t *testing.T) {
 	}
 }
 
+// An Include that begins with a tilde leaves the configuration unread to its
+// end: sshd was seen to take it from the directory it was started in, so the
+// file of that name beside the configuration is not the one it reads.
+func TestIncludeWithATildeIsNotRead(t *testing.T) {
+	dir := writeConfig(t, map[string]string{"sshd_config": "Include ~/x.conf\nPermitRootLogin no\n", "~/x.conf": "PermitRootLogin yes\n"})
+	config, err := parseIn(t, dir)
+	if err == nil || !strings.Contains(err.Error(), "included pattern ~/x.conf: sshd looks for it under the directory it was started in") {
+		t.Errorf("error %v, want the pattern stated as not read", err)
+	}
+	if set := config.global[keywordRootLogin]; set.found {
+		t.Errorf("PermitRootLogin was read as %q", set.value)
+	}
+}
+
 // A Match block holds what is set under it, an Include inside it, and a Match
 // begun in an included file ends with that file. Only the first value in a
 // block is kept.
