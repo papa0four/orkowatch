@@ -70,7 +70,7 @@ func judgePAMPaths(r *report, pam hostPAM, control pathControl) {
 	stack := readPAMStack(pam, nil)
 	controlled := newControlledPaths(control)
 	controlled.addWalked(pam.files, "/")
-	if len(pam.services()) == 0 && len(controlled.evidence()) == 0 {
+	if len(pam.services()) == 0 && len(controlled.evidence()) == 0 && controlled.unread() == "" {
 		r.inconclusive(finding.ResultNotApplicable, noPAMPolicy, rule)
 		return
 	}

@@ -469,7 +469,10 @@ as `source`. `pathControl.of` counts an owner that is not trusted (root, and for
 that holds a regular account, and write given to everyone. The write bits of a directory
 with the sticky bit are not counted, since an account there removes and replaces only
 what it owns, and a link is judged by its owner alone. A component whose owner cannot be
-read leaves the rule `error`. A critical path that is a link to nothing, or to itself, is
+read leaves the rule `error`, and so does a path whose walk was cut short
+(`fspath.Unfinished`), named with why: under a directory this run cannot enter there are
+components it did not see. The rules on the SSH, PAM, nslcd, and SSSD paths are concluded
+the same way (`controlledPaths.conclude`). A critical path that is a link to nothing, or to itself, is
 not an absent path: the mode and owner rules are `error` and name the link
 (`Trail.Dead`).
 
@@ -798,8 +801,8 @@ whether or not it is there (`walkModule`). What libpam puts in place of `$ISA` i
 read, so such a path is stated (`unjudged`) and leaves the rule in `error`. OpenPAM's
 reader judges a policy or a module by the file its walk met (`distrust`, `examine`) and
 asks for it no second time, and reads a `pam.conf` once through the same files. A part
-of the configuration that could not be opened leaves the rule in `error`, and a host
-with no policy and nothing found is `notapplicable`.
+of the configuration that could not be opened or examined leaves the rule in `error`,
+and a host with no policy, nothing found, and every path walked is `notapplicable`.
 
 Linux and FreeBSD judge what the policies ask of `pam_unix` (`readPAMUnix`). An `auth`
 rule that gives it `nullok` trips `users.pam_unix_nullok`, with its control and
@@ -851,7 +854,8 @@ way, and the rules on a file's owner and mode judge it as its walk met it
 (`nslcdConfig.walked`, `sssdConfig.walked`), as the SSH and PAM checks judge theirs.
 The SSSD reader walks `conf.d` whether or not it holds a snippet. A host with no
 configuration and nothing an account controls is `notchecked`, and a configuration
-that could not be read is `error` where nothing is found. For SSSD's rule
+that could not be read, or a path not walked to its end, is `error` where nothing is
+found. For SSSD's rule
 `pathControl.service` is the `sssd` account of the host's own account files
 (`sssdOwner`), which `serviceOwner.owns` accepts as the owner of `/etc/sssd` and what
 is under it and of nothing else: AlmaLinux 9 ships the directory and `conf.d` as that

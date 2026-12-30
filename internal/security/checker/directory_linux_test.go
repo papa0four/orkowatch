@@ -214,6 +214,7 @@ func TestSSSDConfigPathControlled(t *testing.T) {
 	conf := &fstest.MapFile{Data: []byte("[sssd]\n"), Mode: 0o600, Sys: byRoot}
 	for name, tc := range map[string]struct {
 		fsys     fstest.MapFS
+		unseen   string
 		want     finding.Result
 		subjects []string
 	}{
@@ -245,8 +246,11 @@ func TestSSSDConfigPathControlled(t *testing.T) {
 			want: finding.ResultFail, subjects: []string{"/" + sssdSnippetDir},
 		},
 		"no configuration": {fsys: fstest.MapFS{"etc/passwd": accounts}, want: finding.ResultNotChecked},
+		"no configuration, and conf.d could not be examined": {
+			fsys: fstest.MapFS{"etc/passwd": accounts, sssdConfDir: rootDir()}, unseen: sssdSnippetDir, want: finding.ResultError,
+		},
 	} {
-		_, got := clientPaths(t, rootOwned(tc.fsys))
+		_, got := clientPaths(t, refusing{MapFS: rootOwned(tc.fsys), unseen: tc.unseen})
 		if got.Result != tc.want || !slices.Equal(subjects(got), tc.subjects) {
 			t.Errorf("%s: %s %q naming %q, want %s naming %q", name, got.Result, got.Reason, subjects(got), tc.want, tc.subjects)
 		}

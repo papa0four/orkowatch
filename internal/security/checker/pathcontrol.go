@@ -47,12 +47,15 @@ type (
 
 	// controlledPaths gathers the components another account controls over
 	// the paths one check reads, each component once however many paths pass
-	// through it.
+	// through it. unknown is each component whose owner could not be read,
+	// and cut each path whose walk was cut short with why: neither is judged
+	// in full, so neither lets the rule pass.
 	controlledPaths struct {
 		control pathControl
 		order   []string
 		held    map[string]*controlledComponent
 		unknown []string
+		cut     []string
 	}
 
 	// controlledComponent is one component, how it is controlled, and the
@@ -114,11 +117,16 @@ func (c pathControl) of(mode fs.FileMode, trusted bool, gid uint32) (how []strin
 	return how, group
 }
 
-// add judges each component of the trail that reading led through. A trail
-// that ends at a link to nothing is judged as far as it goes: the components
-// that are there decide who can put a file where the link points. A
-// component whose owner cannot be read is named as unread and not judged.
-func (c *controlledPaths) add(reading string, trail fspath.Trail) {
+// add judges each component of the trail that reading led through, whose
+// walk ended with err. A trail that ends where nothing is, or at a link to
+// nothing, is judged as far as it goes: the components that are there decide
+// who can put a file there. One cut short by anything else has components
+// that were not seen, so the path is named as not walked. A component whose
+// owner cannot be read is named as unread and not judged.
+func (c *controlledPaths) add(reading string, trail fspath.Trail, err error) {
+	if fspath.Unfinished(err) {
+		c.cut = append(c.cut, fmt.Sprintf("%s (%v)", reading, fspath.Cause(err)))
+	}
 	for _, step := range trail.Steps {
 		uid, gid, ok := c.control.owner(step.Info)
 		if !ok {
@@ -144,8 +152,8 @@ func (c *controlledPaths) add(reading string, trail fspath.Trail) {
 // addWalked judges every path files walked under root, a volume of the host:
 // each name a reader asked for, whether or not it led to a file.
 func (c *controlledPaths) addWalked(files *fspath.Files, root string) {
-	for name, trail := range files.Walks() {
-		c.add(fspath.HostPath(root, name), trail.OnHost(root))
+	for walked := range files.Walks() {
+		c.add(fspath.HostPath(root, walked.Name), walked.Trail.OnHost(root), walked.Err)
 	}
 }
 
@@ -176,8 +184,8 @@ func (c *controlledPaths) evidence() []finding.Evidence {
 }
 
 // conclude records rule by what was held: a finding where another account
-// controls a component, an error where an owner could not be read, and a
-// pass where neither is so.
+// controls a component, an error where an owner could not be read or a path
+// was not walked to its end, and a pass where none is so.
 func (c *controlledPaths) conclude(r *report, rule registry.FindingKey) {
 	if held := c.evidence(); len(held) > 0 {
 		r.observed(rule, held...)
@@ -188,13 +196,18 @@ func (c *controlledPaths) conclude(r *report, rule registry.FindingKey) {
 	r.pass(rule)
 }
 
-// unread says which components had an owner that could not be read, and is
-// empty where every one was.
+// unread says which components had an owner that could not be read and
+// which paths were not walked to their end, and is empty where there is
+// neither.
 func (c *controlledPaths) unread() string {
-	if len(c.unknown) == 0 {
-		return ""
+	var unread []string
+	if len(c.unknown) > 0 {
+		unread = append(unread, "the owner could not be determined of "+strings.Join(c.unknown, ", "))
 	}
-	return "the owner could not be determined of " + strings.Join(c.unknown, ", ")
+	if len(c.cut) > 0 {
+		unread = append(unread, "not walked to its end: "+strings.Join(c.cut, ", "))
+	}
+	return strings.Join(unread, "; ")
 }
 
 // componentKind names what a component is, a link with what it holds.

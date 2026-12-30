@@ -45,6 +45,14 @@ type (
 		Trail Trail
 	}
 
+	// Walked is one name asked for: the trail its walk took, as much of it
+	// as was walked, and the error the walk ended with.
+	Walked struct {
+		Name  string
+		Trail Trail
+		Err   error
+	}
+
 	// knownFile is a file of a host and the name it is known by.
 	knownFile struct {
 		info fs.FileInfo
@@ -87,14 +95,16 @@ func (f *Files) led(name string) walk {
 	return was
 }
 
-// Walks yields each name asked for with the trail its walk took, in the
-// order the names were first asked for. The trail of a name that led to no
-// file is as much of it as was walked. Whoever judges what a reader trusted
-// takes it from here, so no file the reader found is left out.
-func (f *Files) Walks() iter.Seq2[string, Trail] {
-	return func(yield func(string, Trail) bool) {
+// Walks yields each name asked for with the trail its walk took and the
+// error it ended with, in the order the names were first asked for. Whoever
+// judges what a reader trusted takes it from here, so no file the reader
+// found is left out, and no name whose walk was cut short is taken as
+// walked.
+func (f *Files) Walks() iter.Seq[Walked] {
+	return func(yield func(Walked) bool) {
 		for _, name := range f.asked {
-			if !yield(name, f.walked[name].found.Trail) {
+			was := f.walked[name]
+			if !yield(Walked{Name: name, Trail: was.found.Trail, Err: was.err}) {
 				return
 			}
 		}

@@ -5,6 +5,7 @@
 package checker
 
 import (
+	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -183,8 +184,8 @@ func TestControlledPaths(t *testing.T) {
 		fsys := rootOwned(tc.fsys)
 		held := newControlledPaths(testControl())
 		for _, read := range tc.reads {
-			trail, _ := fspath.Follow(fsys, read) //nolint:errcheck // a walk that ends for nothing is among the cases, and is judged as far as it went
-			held.add("/"+read, trail)
+			trail, err := fspath.Follow(fsys, read)
+			held.add("/"+read, trail, err)
 		}
 		got := map[string]string{}
 		var group string
@@ -214,8 +215,7 @@ func TestControlledPathsHoldAComponentOnce(t *testing.T) {
 	held := newControlledPaths(testControl())
 	for _, read := range []string{"etc/passwd", "etc/group", "etc/passwd", "etc/shadow"} {
 		trail, err := fspath.Follow(fsys, read)
-		_ = err
-		held.add("/"+read, trail)
+		held.add("/"+read, trail, err)
 	}
 	got := held.evidence()
 	if len(got) != 2 || got[0].Subject != "etc" || got[1].Subject != "etc/shadow" {
@@ -244,13 +244,52 @@ func TestControlledPathsOwnerNotKnown(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		held.add("/etc/app/conf", trail)
+		held.add("/etc/app/conf", trail, nil)
 	}
 	if got := held.evidence(); len(got) != 0 {
 		t.Errorf("evidence %+v, want none", got)
 	}
 	if unread := held.unread(); unread != "the owner could not be determined of etc/app" {
 		t.Errorf("unread %q", unread)
+	}
+}
+
+// A path whose walk was cut short is named with why, and one that ends where
+// nothing is or at a link to nothing is not: that one was walked as far as it
+// goes.
+func TestControlledPathsNameAWalkCutShort(t *testing.T) {
+	fsys := rootOwned(fstest.MapFS{"etc/app/conf": rootFile(), "etc/gone": ownedLink("absent", byRoot)})
+	refused := &fs.PathError{Op: "lstat", Path: "etc/app/conf", Err: fs.ErrPermission}
+	held := newControlledPaths(testControl())
+	for _, read := range []string{"etc/absent", "etc/gone", "etc/app/conf/under"} {
+		trail, err := fspath.Follow(fsys, read)
+		if err == nil {
+			t.Fatalf("%s was walked to a file", read)
+		}
+		held.add("/"+read, trail, err)
+	}
+	if unread := held.unread(); unread != "" {
+		t.Errorf("walks that went as far as there is: %q", unread)
+	}
+	held.add("/etc/app/conf", fspath.Trail{}, refused)
+	if unread := held.unread(); unread != "not walked to its end: /etc/app/conf (permission denied)" {
+		t.Errorf("unread %q", unread)
+	}
+}
+
+// A critical path under a directory the run cannot enter is not walked to
+// its end, which leaves the rule on its components in error and not passed.
+// The directory is root's own on the host, which a run that is not root's
+// cannot enter and whose components are all root's: a directory the test
+// makes is the test's, and is reported for that.
+func TestCriticalPathNotWalkedToItsEnd(t *testing.T) {
+	const under = "/root/file-under-a-directory-not-entered"
+	if _, err := os.Lstat(under); !errors.Is(err, fs.ErrPermission) {
+		t.Skipf("this run is not refused under /root: %v", err)
+	}
+	got := conditions(judgedCritical(t, "/", under))[rulePathControlled]
+	if want := "not walked to its end: " + under + " (permission denied)"; got.Result != finding.ResultError || !strings.Contains(got.Reason, want) {
+		t.Errorf("%s (%s), want an error holding %q", got.Result, got.Reason, want)
 	}
 }
 

@@ -136,6 +136,14 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 	return trail, nil
 }
 
+// Unfinished reports whether err ended a walk with more of its path left
+// that may be there: a refusal, a read that failed, or a name that cannot be
+// walked. A path that ends where nothing is, at a link to nowhere, or at
+// links that lead back to one another was walked as far as it goes.
+func Unfinished(err error) bool {
+	return err != nil && !absent(err) && !errors.Is(err, ErrLoop)
+}
+
 // elements are the names a slash path is made of. A path that ends in a
 // slash names a directory, so it ends in a period here, which is refused
 // under what is none.

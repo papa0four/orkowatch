@@ -201,10 +201,14 @@ func TestFilesYieldTheirWalks(t *testing.T) {
 		"absent/file": {"."},
 	}
 	var order []string
-	for name, trail := range files.Walks() {
+	for walked := range files.Walks() {
+		name := walked.Name
 		order = append(order, name)
+		if absent := name == "absent/file"; errors.Is(walked.Err, fs.ErrNotExist) != absent || Unfinished(walked.Err) {
+			t.Errorf("%s ended with %v", name, walked.Err)
+		}
 		var steps []string
-		for _, step := range trail.Steps {
+		for _, step := range walked.Trail.Steps {
 			steps = append(steps, step.Path)
 		}
 		if !slices.Equal(steps, want[name]) {

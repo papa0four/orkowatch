@@ -368,3 +368,20 @@ func TestFollowWalksPeriods(t *testing.T) {
 		}
 	}
 }
+
+// A walk is unfinished where it was refused or its name cannot be walked,
+// and not where it ended at nothing, under what is no directory, at a link
+// to nothing, or at links that lead back to one another.
+func TestUnfinished(t *testing.T) {
+	fsys := fstest.MapFS{"etc/real": {}, "etc/gone": link("absent"), "etc/self": link("self")}
+	for name, want := range map[string]bool{
+		"etc/real": false, "etc/absent": false, "etc/real/under": false, "etc/gone": false, "etc/self": false, "": true,
+	} {
+		if _, err := Follow(fsys, name); Unfinished(err) != want {
+			t.Errorf("%q ended with %v, unfinished %t, want %t", name, err, !want, want)
+		}
+	}
+	if refused := (&fs.PathError{Op: "lstat", Path: "etc", Err: fs.ErrPermission}); !Unfinished(refused) {
+		t.Errorf("%v is not unfinished", refused)
+	}
+}

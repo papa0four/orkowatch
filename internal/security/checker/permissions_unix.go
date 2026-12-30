@@ -523,7 +523,7 @@ func (j pathJudge) check(paths *fspath.HostPaths, cp criticalPath, controlled *c
 	if err == nil && reached {
 		above.Steps = trail.Steps[:len(trail.Steps)-1]
 	}
-	controlled.add(cp.path, above)
+	controlled.add(cp.path, above, err)
 	switch {
 	case errors.Is(err, fspath.ErrNowhere), errors.Is(err, fspath.ErrLoop):
 		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be checked: %s is %v", cp.path, trail.Dead, fspath.Cause(err)),

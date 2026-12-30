@@ -568,6 +568,7 @@ func TestPAMPathControlled(t *testing.T) {
 		fsys    fs.ReadLinkFS
 		want    finding.Result
 		subject string
+		reason  string
 	}{
 		"as installed": {fsys: installed(nil), want: finding.ResultPass},
 		"a module in an account's directory": {
@@ -585,6 +586,18 @@ func TestPAMPathControlled(t *testing.T) {
 		"a policy that could not be opened": {
 			fsys: deniedFS{installed(nil), []string{"etc/pam.d/su"}}, want: finding.ResultError,
 		},
+		"a policy that could not be examined": {
+			fsys: refusing{MapFS: installed(nil), unseen: "etc/pam.d/su"}, want: finding.ResultError,
+			reason: "/etc/pam.d/su could not be examined: permission denied",
+		},
+		"a module that could not be examined": {
+			fsys: refusing{MapFS: installed(nil), unseen: "usr/lib/security/pam_unix.so"}, want: finding.ResultError,
+			reason: "not walked to its end: /usr/lib/security/pam_unix.so (permission denied)",
+		},
+		"no policy, and a policy directory that could not be examined": {
+			fsys: refusing{MapFS: rootOwned(fstest.MapFS{"etc/passwd": rootFile()}), unseen: "etc/pam.d"}, want: finding.ResultError,
+			reason: "not walked to its end: /etc/pam.d (permission denied)",
+		},
 		"a module path that holds $ISA": {
 			fsys: installed(fstest.MapFS{"etc/pam.d/login": policy("auth required /lib/security/$ISA/pam_unix.so\n")}),
 			want: finding.ResultError,
@@ -596,8 +609,8 @@ func TestPAMPathControlled(t *testing.T) {
 		},
 	} {
 		got := pamPathsOf(t, tc.fsys)
-		if got.Result != tc.want {
-			t.Errorf("%s: %s (%s), want %s", name, got.Result, got.Reason, tc.want)
+		if got.Result != tc.want || !strings.Contains(got.Reason, tc.reason) {
+			t.Errorf("%s: %s (%s), want %s (%s)", name, got.Result, got.Reason, tc.want, tc.reason)
 		}
 		if tc.subject != "" && (len(got.Evidence) != 1 || got.Evidence[0].Subject != tc.subject) {
 			t.Errorf("%s: evidence %+v, want %s alone", name, got.Evidence, tc.subject)

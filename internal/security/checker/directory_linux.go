@@ -62,13 +62,14 @@ func sssdOwner(fsys fs.FS) serviceOwner {
 // recordClientPaths records rule by who controls each component of every
 // path the reader of a directory client's configuration walked. readErr is
 // what the reader returned: a host with no configuration and nothing found
-// was not checked, for the reason absent gives, and a configuration that
-// could not be read leaves the rule in error where nothing is found.
+// was not checked, for the reason absent gives, unless part of a path was
+// not seen, which leaves the rule in error as a configuration that could not
+// be read does.
 func recordClientPaths(r *report, rule registry.FindingKey, files *fspath.Files, readErr error, absent string, control pathControl) {
 	controlled := newControlledPaths(control)
 	controlled.addWalked(files, "/")
 	switch missing := errors.Is(readErr, fs.ErrNotExist); {
-	case missing && len(controlled.evidence()) == 0:
+	case missing && len(controlled.evidence()) == 0 && controlled.unread() == "":
 		r.inconclusive(finding.ResultNotChecked, absent, rule)
 		return
 	case readErr != nil && !missing:

@@ -402,7 +402,8 @@ func (l *linuxPAM) list() ([]string, bool) {
 // directory only (pam_handlers.c, _pam_open_config_file; Debian patch
 // 031_pam_include). A link that leads nowhere or back to itself is stated
 // and passed over: libpam was seen to go on as it does where the name is
-// absent.
+// absent. A name that could not be walked for any other cause is not known
+// to be absent, and is stated as unseen.
 func (l *linuxPAM) open(name string, include bool) (fspath.Found, bool) {
 	var candidates []string
 	switch {
@@ -422,6 +423,8 @@ func (l *linuxPAM) open(name string, include bool) (fspath.Found, bool) {
 			return found, true
 		case errors.Is(err, fspath.ErrNowhere) || errors.Is(err, fspath.ErrLoop):
 			l.problems.add("/%s is %v", file, fspath.Cause(err))
+		case fspath.Unfinished(err):
+			l.hide("/%s could not be examined: %v", file, fspath.Cause(err))
 		}
 	}
 	return fspath.Found{}, false

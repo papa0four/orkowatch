@@ -89,3 +89,31 @@ func TestRootedReducesNothing(t *testing.T) {
 		t.Errorf("Rooted of a path that is not absolute = %q, %v; want it under %s, as written", name, err, held)
 	}
 }
+
+// A name under a directory the run cannot enter is yielded among the walks
+// with the refusal, and the trail as far as that directory.
+func TestFilesYieldAWalkTheHostRefused(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root enters every directory")
+	}
+	dir := t.TempDir()
+	closed := filepath.Join(dir, "closed")
+	if err := os.Mkdir(closed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(closed, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) }) //nolint:errcheck // the temporary directory is removed either way
+	files := In(Host(t.Context(), dir))
+	files.Walk("closed/file")
+	for walked := range files.Walks() {
+		last := walked.Trail.Steps[len(walked.Trail.Steps)-1].Path
+		if !errors.Is(walked.Err, fs.ErrPermission) || !Unfinished(walked.Err) || last != "closed" {
+			t.Errorf("%s ended at %s with %v, want a refusal at closed", walked.Name, last, walked.Err)
+		}
+	}
+}
