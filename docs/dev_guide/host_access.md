@@ -19,7 +19,7 @@ which call into it.
 |---|---|
 | `internal/hostcmd` | Running a program of the host: by an absolute path, found only in the system's own directories, with no environment or one the caller states |
 | `internal/elevation` | Whether the process is elevated, the operator behind an elevated run, and whether a directory can be changed by someone the run should not trust |
-| `internal/fspath` | The real path of a directory, whether one path lies within another, creating a file only where nothing is, opening a file only when it is a regular file, or a link leads to one, the file system a reader of the host's own files takes, expanding a pattern as glob(3) does, and why a file system call failed |
+| `internal/fspath` | The real path of a directory, whether one path lies within another, creating a file only where nothing is, opening a file only when it is a regular file, or a link leads to one, the file system a reader of the host's own files takes, the file a path leads to with every link met on the way, a reader's files each known by the file itself, expanding a pattern as glob(3) does, and why a file system call failed |
 | `internal/treewalk` | Walking directory trees with a bounded set of workers |
 
 ### `internal/hostcmd`
@@ -146,14 +146,36 @@ Two rules judge a directory, and they differ on purpose:
   files takes it, in place of `os.DirFS`. A file is opened through `OpenTarget`, so a
   FIFO or a device in a directory a reader lists, or that an include names, fails with
   `ErrNotRegular` and is never waited on. A file read whole is read up to 16 MiB
-  (`maxHostFile`, a chosen bound) and fails with `ErrTooLarge` beyond it.
+  (`maxHostFile`, a chosen bound) and fails with `ErrTooLarge` beyond it. A link is
+  described and read as itself (`Lstat`, `ReadLink`), and a Windows junction as the
+  link it is, for `Follow`.
+- `Follow` (`walk.go`) walks a name one element at a time and returns a `Trail`: the
+  file the name leads to and every directory, link, and file met on the way. A link
+  is followed as the system follows it, and no more of them than the system crosses
+  on one path (`maxLinks`, each platform's own). A link that points to a name that is
+  not there is `ErrNowhere`, which is also `fs.ErrNotExist` to `errors.Is`; links that
+  lead back to one another are `ErrLoop`; and one that leads out from under the root
+  read is `ErrOutside`. `FollowPath` is `Follow` for a path of the host.
+- `Files` (`files.go`, made by `In`) finds and reads the files of one file system for
+  one reader. `Find` walks a name once and keeps where it led, a failure as well, and
+  names the file by the file itself: on a host by its volume and file number, as
+  `os.SameFile` compares them, read at the walk and never kept beyond the run. A link
+  and a hard link are so the file they lead to, known by where the first name that
+  reached it led. A name asked again costs a lookup, and the first sight of a path a
+  comparison with each file found before it. `Read` reads the file whole within the
+  bound, refuses what is no regular file, and fails with `ErrChanged` where the file
+  opened is not the one the walk met. No content is kept, and a `Files` is for one
+  goroutine.
 - `Glob` (`glob.go`) expands a pattern under a file system as glob(3) does: element by
   element, with a name that begins with a period matched only by an element that
   begins with one. A directory that is there and could not be searched is returned as
   an error beside what was matched, where `filepath.Glob` and `fs.Glob` read it as
   holding nothing. `Matching` is the same for a program that lists a directory and
   compares each name itself, to which a leading period is a character like any other.
-  `GlobPath` is `Glob` for a pattern that is a path of the host.
+  An element with no wildcard matches a link that leads to no file, since glob(3) asks
+  what the name is and follows no link. `GlobPath` is `Glob` for a pattern that is a
+  path of the host, and `Rooted` splits such a path into the root of its volume and
+  the name under it.
 - `Cause` (`cause.go`) is why a file system call failed without the call and the path
   the file system put before it, for a message that names the file itself.
 
@@ -218,7 +240,10 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.OpenRegular` | `internal/dataset/store` |
 | `fspath.OpenTarget` | `internal/security/checker/ssh.go` |
 | `fspath.Host` | `internal/security/checker` (`directory_linux.go`, `users_linux.go`, `users_freebsd.go`), `internal/osfingerprint` |
-| `fspath.GlobPath` | `internal/security/checker/ssh.go`, for sshd's `Include`, and `directory_linux.go` |
+| `fspath.In`, `Files` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`, `sssdconf.go`, `pamunix_linux.go`, `ssh.go`) |
+| `fspath.FollowPath` | `internal/security/checker/directory_linux.go`, `internal/softwarelist` (`owners.go`, `softwarelist_linux.go`) |
+| `fspath.Glob`, `Rooted` | `internal/security/checker/ssh.go`, for sshd's `Include` |
+| `fspath.GlobPath` | `internal/security/checker/directory_linux.go` |
 | `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
 | `fspath.Cause` | `internal/security/checker`, `internal/osfingerprint/linuxrelease.go` |
 | `treewalk.Run` | `internal/security/checker/permissions_windows.go` |
@@ -272,6 +297,9 @@ its own number of workers (`scanWorkers`).
   only when it is a regular file, judged from the open file.
 - A link is judged as a link: `CreateNew`, `OpenRegular`, and `OpenBeyondAdmins`
   refuse one, and `Real` resolves one, so a rule about a place judges where it leads.
+- A configuration file is known by the file itself and not by its name (`Files`), so
+  a file reached under two names is read as one, and a file put in its place after it
+  was found is not read as it.
 - On Windows, a path is compared without regard to case, and a directory's identity
   comes from Windows rather than from an environment variable.
 
@@ -296,6 +324,10 @@ its own number of workers (`scanWorkers`).
   keeps its mode, that `OpenRegular` refuses a link, a directory, and a FIFO, that `OpenTarget`
   follows a link to a file and refuses the other two, that `Host` reads a regular file
   within its limit and refuses what is none (`host_test.go`, `host_unix_test.go`), that
+  `Follow` leads where each system leads and names a link to nowhere and a loop
+  (`walk_test.go`, `walk_windows_test.go`), that `Files` knows a file by each of its
+  names, walks a name once, and refuses a file replaced since it was found
+  (`files_test.go`), that
   `Glob` matches as glob(3) does and reports a directory it could not search
   (`glob_test.go`, `glob_unix_test.go`), what `Cause` returns, that
   `Real` resolves links and keeps the system's reason, and that `Within` compares on

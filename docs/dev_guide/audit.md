@@ -589,10 +589,12 @@ The configuration is read and judged by the same code on every platform.
 `parseSSHDConfig` reads it the way sshd does: the first value of a keyword is the one
 in force, an `Include` is expanded in order, a `Match` block's settings are kept with
 its criteria, and an `Include` that leads back to a file being read is refused. An
-`Include` is expanded by `fspath.GlobPath`, as glob(3) expands it for sshd: a name that
-begins with a period is included only where the pattern names the period, and a
-directory that could not be searched ends the read, since sshd as root may find a file
-there. `Match all` is met by every connection, so the first one that sets a keyword
+`Include` is expanded by `fspath.Glob` on the volume the configuration is on, as glob(3)
+expands it for sshd: a name that begins with a period is included only where the
+pattern names the period, and a directory that could not be searched ends the read,
+since sshd as root may find a file there. An included file is found through
+`fspath.Files`, so one reached by a link is the file the link leads to, and a link
+that leads to no file ends the read, as sshd refuses the configuration for it. `Match all` is met by every connection, so the first one that sets a keyword
 replaces the value outside the blocks and shadows the blocks below it
 (`sshConfig.inEffect`), and `Port` and `ListenAddress` are taken in such a block and
 refused in any other.
@@ -722,7 +724,12 @@ runs for a facility, in order and with included policies in place. Linux-PAM
 (`newLinuxPAM`) and OpenPAM (`newOpenPAM`) each implement it once, because they differ
 in how a rule is split into words, how its names are matched, what an include names,
 where a service's policy is found, and what a rule they cannot use does: Linux-PAM
-passes over such a rule, and OpenPAM uses none of the policy. `readPAMStack` asks
+passes over such a rule, and OpenPAM uses none of the policy. Both find a policy
+through `fspath.Files` and read and split each file once (`splitPolicies`), so a rule
+in a file reached under two names, a link or a hard link, is one rule, reported where
+the file is with each name among its services. A policy that is a link to no file is
+stated and is no policy to either; one that leads back to itself is the same to
+Linux-PAM, and to OpenPAM a policy it refuses. `readPAMStack` asks
 either which services reach a module, and `readSUGate` asks OpenPAM for the `auth`
 chain of `su`. Each falls back to the `other` service for a facility a service has
 no rule of. A file a Linux family ships only for other policies to include
@@ -761,7 +768,9 @@ without its quotes, and finds no key under a group header (`loginDefsKey`). Such
 build may also read drop-in files and, with `/etc/login.defs` absent, a vendor file,
 and which of them it reads differs between distributions (`readEncryptMethods`): the
 rule is `error`, naming both, only where the files such a build may read would give
-a weak method and one that is not. A host with no PAM policy has neither rule to
+a weak method and one that is not. A drop-in file that is a link to no file fails
+libeconf's whole reading, so such a build stores by its built-in method, and the link
+is warned of whether the rule passes or not. A host with no PAM policy has neither rule to
 judge (`notapplicable`).
 
 Directory clients are judged on Linux only. `checkDirectoryClients` reads
@@ -772,7 +781,11 @@ definition: `pamLayoutFor`, `openLDAPConfig`, and `krb5VendorConfig` in
 `directory.go`, and `krb5ConfigFiles` in `krb5conf.go`.
 
 Every reader takes the host's files through `fspath.Host`, so what is no regular file
-is refused and never waited on, and a file is read whole only up to a bound.
+is refused and never waited on, and a file is read whole only up to a bound. The
+Kerberos and SSSD readers find each file through `fspath.Files`, so a setting in a
+file reached under two names is recorded at the file that holds it, and the file is
+named once among those read. An SSSD snippet that is a link to no file is passed over
+and noted, as SSSD passes over it.
 `readNSSwitch` reads every line whatever its length. The Kerberos reader keeps two
 things apart (`krb5Config`): `refused` is what the library does not start with, and
 `unread` is what the library takes its settings from and owatch did not read, which is
