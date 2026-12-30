@@ -167,10 +167,16 @@ Two rules judge a directory, and they differ on purpose:
   lead back to one another are `ErrLoop`; and one that leads out from under the root
   read is `ErrOutside`. `Trail.Dead` is the link a walk ended at with `ErrNowhere` or
   `ErrLoop`, which is the one whose text names what is not there and not always the
-  last link met, and `Trail.Reached` describes what the trail leads to.
+  last link met, and `Trail.Reached` describes what the trail leads to. Two periods in
+  a name or in what a link holds go up from where the walk has led, never above the
+  root, and a period stays where it is. Nothing is reduced before the walk on Unix,
+  where two periods after a link go up from where the link leads; on Windows, which
+  takes them from the names before them, the text is reduced first (`linkText`,
+  `absolute`). A test asks the system where each shape of name and link leads and
+  compares.
 - `HostPaths` (`hostpaths.go`, made by `OnHost` with the run's context) walks paths of
   the host for one reader: `Follow` and `Glob` take a path of the host and answer in
-  paths of the host. Each volume is read through one `Host` for as long as the
+  paths of the host, split by `Rooted`. Each volume is read through one `Host` for as long as the
   `HostPaths` is used, so a path that stopped answering is waited for once however many
   paths lead through it. A `HostPaths` is for one goroutine. `Trail.OnHost` gives the
   trail of a walk in `Host(root)` in paths of the host, for a reader that walks through
@@ -195,9 +201,13 @@ Two rules judge a directory, and they differ on purpose:
   holding nothing. `Matching` is the same for a program that lists a directory and
   compares each name itself, to which a leading period is a character like any other.
   An element with no wildcard matches a link that leads to no file, since glob(3) asks
-  what the name is and follows no link. `GlobDir` is the directory every match of a
-  pattern is found under, and `Rooted` splits a path of the host into the root of its
-  volume and the name under it.
+  what the name is and follows no link. Each directory searched is walked to with
+  `Follow` first, so a pattern that goes up after a link is searched where the system
+  goes, and a match is named as the pattern is written. `GlobDir` is the directory
+  every match of a pattern is found under. `Rooted` is the one place a path of the host
+  is split into the root of its volume and the name under it: from the working
+  directory where it is not absolute, as written on Unix, and as Windows resolves it
+  there (`filepath.Abs`). `HostPath` puts the two together again, as written.
 - `Cause` (`cause.go`) is why a file system call failed without the call and the path
   the file system put before it, for a message that names the file itself.
 
@@ -266,6 +276,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.In`, `Files` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`, `sssdconf.go`, `pamunix_linux.go`, `ssh.go`) |
 | `fspath.OnHost`, `HostPaths` | `internal/security/checker` (`directory_linux.go`, `permissions_unix.go`), `internal/softwarelist` (`owners.go`, `softwarelist_linux.go`) |
 | `fspath.Glob`, `GlobDir`, `Rooted`, `Trail.OnHost` | `internal/security/checker/ssh.go`, for sshd's `Include` |
+| `fspath.HostPath` | `internal/security/checker` (`pathcontrol.go`, `ssh.go`) |
 | `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
 | `fspath.Cause` | `internal/security/checker`, `internal/osfingerprint/linuxrelease.go` |
 | `treewalk.Run` | `internal/security/checker/permissions_windows.go` |

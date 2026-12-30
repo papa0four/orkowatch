@@ -88,7 +88,8 @@ func TestFollowNamesALinkToNowhereAndALinkToItself(t *testing.T) {
 		{"etc/pam.d/one", []error{ErrLoop}, []error{ErrNowhere, fs.ErrNotExist}},
 		{"etc/pam.d/absent", []error{fs.ErrNotExist}, []error{ErrNowhere, ErrLoop}},
 		{"etc/absent/real", []error{fs.ErrNotExist}, []error{ErrNowhere, ErrLoop}},
-		{"../etc", []error{fs.ErrInvalid}, []error{fs.ErrNotExist}},
+		{"", []error{fs.ErrInvalid}, []error{fs.ErrNotExist}},
+		{"/etc", []error{fs.ErrInvalid}, []error{fs.ErrNotExist}},
 	}
 	for _, c := range cases {
 		trail, err := Follow(walked, c.name)
@@ -286,6 +287,8 @@ func TestHostPathsFollowAgreesWithTheSystem(t *testing.T) {
 		{"slashed", "dir" + string(filepath.Separator) + "real" + string(filepath.Separator)},
 		{"dirslash", "dir" + string(filepath.Separator)},
 		{"climbs", filepath.Join("far", "..", "real")},
+		// A whole path that goes up after a link: the link is crossed first.
+		{"rootedclimbs", root + string(filepath.Separator) + "far" + string(filepath.Separator) + ".." + string(filepath.Separator) + "real"},
 		{"over", filepath.Join("..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "absent")},
 	}
 	for _, l := range links {
@@ -347,6 +350,21 @@ func TestFollowNamesTheLinkThatLeadsNowhere(t *testing.T) {
 	} {
 		if trail, err := Follow(fsys, name); trail.Dead != want {
 			t.Errorf("Follow(%q) ends at the link %q, want %q (%v)", name, trail.Dead, want, err)
+		}
+	}
+}
+
+// Two periods go up from where the walk has led and stop at the root, and a
+// period stays where it is, as the system takes both.
+func TestFollowWalksPeriods(t *testing.T) {
+	for name, want := range map[string]string{
+		"../etc":                    "etc",
+		"etc/../etc/pam.d/real":     "etc/pam.d/real",
+		"etc/pam.d/./real":          "etc/pam.d/real",
+		"etc/pam.d/../../../../etc": "etc",
+	} {
+		if trail, err := Follow(walked, name); err != nil || trail.File != want {
+			t.Errorf("Follow(%q) = %q, %v; want %q", name, trail.File, err, want)
 		}
 	}
 }

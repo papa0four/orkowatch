@@ -101,3 +101,34 @@ func TestLinkUnderARootOnWindows(t *testing.T) {
 		}
 	}
 }
+
+// Windows takes a path from the drive in use where it names none, from the
+// directory in use on the drive it names where it gives no path from the
+// root, and reads a slash as a separator. The walk leads where Windows
+// opens each.
+func TestHostPathsFollowReadsAPathAsWindowsDoes(t *testing.T) {
+	root, file := planted(t)
+	t.Chdir(root)
+	volume := filepath.VolumeName(root)
+	for name, path := range map[string]string{
+		"slashes":                 filepath.ToSlash(file),
+		"no drive":                file[len(volume):],
+		"a drive and no root":     volume + filepath.Join("dir", "real"),
+		"not absolute":            filepath.Join("dir", "real"),
+		"two periods":             filepath.Join(root, "absent", "..", "dir", "real"),
+		"a separator after a dir": filepath.Dir(file) + string(filepath.Separator),
+	} {
+		system, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("%s: Windows does not open %q: %v", name, path, err)
+		}
+		trail, err := OnHost(t.Context()).Follow(path)
+		if err != nil {
+			t.Errorf("%s: HostPaths.Follow(%q): %v", name, path, err)
+			continue
+		}
+		if walked, err := os.Lstat(trail.File); err != nil || !os.SameFile(system, walked) {
+			t.Errorf("%s: HostPaths.Follow(%q) leads to %q (%v), which is not what Windows opens", name, path, trail.File, err)
+		}
+	}
+}

@@ -20,13 +20,13 @@ const globMeta = `*?[\`
 // directory that is there and could not be searched is returned as an error
 // beside what was matched, where path/filepath.Glob and io/fs.Glob read it as
 // holding nothing.
-func Glob(fsys fs.FS, pattern string) ([]string, error) {
+func Glob(fsys fs.ReadLinkFS, pattern string) ([]string, error) {
 	return expand(fsys, pattern, true)
 }
 
 // Matching is Glob for a program that lists a directory and compares each
 // name itself, to which a leading period is a character like any other.
-func Matching(fsys fs.FS, pattern string) ([]string, error) {
+func Matching(fsys fs.ReadLinkFS, pattern string) ([]string, error) {
 	return expand(fsys, pattern, false)
 }
 
@@ -36,35 +36,76 @@ func Matching(fsys fs.FS, pattern string) ([]string, error) {
 // pattern matches, whether or not it matches anything now. It is a period
 // for the root of the file system.
 func GlobDir(pattern string) string {
-	elements := strings.Split(pattern, "/")
+	elements := patternElements(pattern)
 	for i, element := range elements {
 		if strings.ContainsAny(element, globMeta) {
-			return path.Join(append([]string{"."}, elements[:i]...)...)
+			return under(elements[:i]...)
 		}
 	}
-	return path.Dir(pattern)
+	return under(elements[:len(elements)-1]...)
+}
+
+// patternElements are the elements of pattern, a period alone for a pattern
+// that names the root. None is reduced: two periods after a link go up from
+// where the link leads, which the text alone does not say.
+func patternElements(pattern string) []string {
+	elements := strings.FieldsFunc(pattern, func(r rune) bool { return r == '/' })
+	if len(elements) == 0 {
+		return []string{"."}
+	}
+	return elements
+}
+
+// under is the name elements make as they are written, and a period where
+// there is none. path.Join would take two periods from the name before them.
+func under(elements ...string) string {
+	if len(elements) == 0 {
+		return "."
+	}
+	return strings.Join(elements, "/")
+}
+
+// below is name in dir, as written.
+func below(dir, name string) string {
+	if dir == "." {
+		return name
+	}
+	return dir + "/" + name
 }
 
 // Rooted splits a path of the host into the root of its volume and its name
 // in Host(root), which is a period for the root itself. A path that is not
-// absolute is taken from the working directory.
+// absolute is taken from the working directory. Two periods in it are read
+// as the system reads them, so on Unix the name still holds them, for the
+// walk to take from where a link before them leads.
 func Rooted(path string) (root, name string, err error) {
-	if path, err = filepath.Abs(path); err != nil {
+	if path, err = absolute(path); err != nil {
 		return "", "", err
 	}
-	root = filepath.VolumeName(path) + string(filepath.Separator)
-	if name = filepath.ToSlash(strings.TrimPrefix(path, root)); name == "" {
+	volume := filepath.VolumeName(path)
+	name = strings.TrimLeft(filepath.ToSlash(path[len(volume):]), "/")
+	if name == "" {
 		name = "."
 	}
-	return root, name, nil
+	return volume + string(filepath.Separator), name, nil
+}
+
+// HostPath is the path of the host that name is in Host(root), as written.
+func HostPath(root, name string) string {
+	if name == "." {
+		return root
+	}
+	return root + filepath.FromSlash(name)
 }
 
 // expand matches pattern one element at a time. hidden is set where a name
-// that begins with a period needs an element that begins with one.
-func expand(fsys fs.FS, pattern string, hidden bool) ([]string, error) {
+// that begins with a period needs an element that begins with one. Each
+// directory searched is walked to first, so the walks made are as many as
+// the directories the pattern's elements match.
+func expand(fsys fs.ReadLinkFS, pattern string, hidden bool) ([]string, error) {
 	var unsearched []error
 	dirs := []string{"."}
-	elements := strings.Split(pattern, "/")
+	elements := patternElements(pattern)
 	for i, element := range elements {
 		var found []string
 		for _, dir := range dirs {
@@ -85,7 +126,7 @@ func expand(fsys fs.FS, pattern string, hidden bool) ([]string, error) {
 				unsearched = append(unsearched, err)
 			}
 			for _, name := range names {
-				found = append(found, path.Join(dir, name))
+				found = append(found, below(dir, name))
 			}
 		}
 		dirs = found
@@ -93,19 +134,29 @@ func expand(fsys fs.FS, pattern string, hidden bool) ([]string, error) {
 	return dirs, errors.Join(unsearched...)
 }
 
-// named returns the names in dir that element matches, none where dir is
-// absent or no directory.
-func named(fsys fs.FS, dir, element string, hidden bool) ([]string, error) {
-	info, err := fs.Stat(fsys, dir)
+// searched is the directory dir leads to, and false where it is absent or no
+// directory. What it is comes from the walk and is not asked for again: a
+// walk that ends by going up ends at a directory.
+func searched(fsys fs.ReadLinkFS, dir string) (string, bool, error) {
+	trail, err := Follow(fsys, dir)
 	switch {
 	case absent(err):
-		return nil, nil
+		return "", false, nil
 	case err != nil:
-		return nil, err
-	case !info.IsDir():
-		return nil, nil
+		return "", false, err
 	}
-	entries, err := fs.ReadDir(fsys, dir)
+	info, reached := trail.Reached()
+	return trail.File, !reached || info.IsDir(), nil
+}
+
+// named returns the names in dir that element matches, none where dir is
+// absent or no directory.
+func named(fsys fs.ReadLinkFS, dir, element string, hidden bool) ([]string, error) {
+	at, isDir, err := searched(fsys, dir)
+	if err != nil || !isDir {
+		return nil, err
+	}
+	entries, err := fs.ReadDir(fsys, at)
 	var names []string
 	for _, entry := range entries {
 		if hidden && strings.HasPrefix(entry.Name(), ".") && !strings.HasPrefix(element, ".") {
@@ -124,8 +175,18 @@ func named(fsys fs.FS, dir, element string, hidden bool) ([]string, error) {
 // present returns name where dir holds it, a link that leads to no file
 // among what it holds: glob(3) asks what the name is and follows no link, so
 // sshd was seen to refuse a configuration whose Include names such a link.
-func present(fsys fs.FS, dir, name string) ([]string, error) {
-	_, err := fs.Lstat(fsys, path.Join(dir, name))
+//
+// A period or two periods is present in a directory and names no entry of
+// it.
+func present(fsys fs.ReadLinkFS, dir, name string) ([]string, error) {
+	at, isDir, err := searched(fsys, dir)
+	switch {
+	case err != nil || !isDir:
+		return nil, err
+	case name == "." || name == "..":
+		return []string{name}, nil
+	}
+	_, err = fsys.Lstat(path.Join(at, name))
 	switch {
 	case absent(err):
 		return nil, nil

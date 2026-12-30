@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -146,7 +145,7 @@ func (c *controlledPaths) add(reading string, trail fspath.Trail) {
 // each name a reader asked for, whether or not it led to a file.
 func (c *controlledPaths) addWalked(files *fspath.Files, root string) {
 	for name, trail := range files.Walks() {
-		c.add(filepath.Join(root, filepath.FromSlash(name)), trail.OnHost(root))
+		c.add(fspath.HostPath(root, name), trail.OnHost(root))
 	}
 }
 

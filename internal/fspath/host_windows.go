@@ -57,7 +57,22 @@ func linkText(text string) string {
 	if text == "" {
 		return text
 	}
-	reduced := filepath.Clean(text)
+	return endedAs(text, filepath.Clean(text))
+}
+
+// absolute is path as Windows resolves it: from the working directory, from
+// the drive in use, or from the directory in use on the drive it names, and
+// reduced as linkText reduces. path/filepath.Abs asks Windows for it.
+func absolute(path string) (string, error) {
+	full, err := filepath.Abs(path)
+	if err != nil || path == "" {
+		return full, err
+	}
+	return endedAs(path, full), nil
+}
+
+// endedAs is reduced with a separator at its end where text has one.
+func endedAs(text, reduced string) string {
 	if os.IsPathSeparator(text[len(text)-1]) && !os.IsPathSeparator(reduced[len(reduced)-1]) {
 		reduced += string(filepath.Separator)
 	}

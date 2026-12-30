@@ -521,7 +521,7 @@ func (p *sshdParser) walkIncludeDir(within string) {
 // already being read would be read again without end, which sshd also
 // refuses.
 func (p *sshdParser) includeFile(ctx context.Context, name string, block int) error {
-	onHost := func(name string) string { return filepath.Join(p.root, filepath.FromSlash(name)) }
+	onHost := func(name string) string { return fspath.HostPath(p.root, name) }
 	found, err := p.files.Find(name)
 	if err != nil {
 		return fmt.Errorf("cannot read included %s: %w", onHost(name), fspath.Cause(err))

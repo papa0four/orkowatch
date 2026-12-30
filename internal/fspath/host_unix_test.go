@@ -55,10 +55,37 @@ func TestLinkUnderARoot(t *testing.T) {
 		{"/srv/root", "/srv/root/dir", "/dir", true},
 		{"/srv/root", "/srv/rootless", "", false},
 		{"/srv/root", "/etc/passwd", "", false},
+		{"/", "/var/link/../conf", "/var/link/../conf", true},
+		{"/srv/root", "/srv/root/link/../conf", "/link/../conf", true},
+		{"/srv/root", "/srv/root", "/.", true},
 	}
 	for _, c := range cases {
 		if got, ok := linkUnder(c.root, c.text); got != c.want || ok != c.ok {
 			t.Errorf("linkUnder(%q, %q) = %q, %v; want %q, %v", c.root, c.text, got, ok, c.want, c.ok)
 		}
+	}
+}
+
+// A path of a Unix host is split with nothing of it reduced.
+func TestRootedReducesNothing(t *testing.T) {
+	for path, want := range map[string]string{
+		"/":                 ".",
+		"/etc/ssh":          "etc/ssh",
+		"//etc/ssh":         "etc/ssh",
+		"/etc/ssh/":         "etc/ssh/",
+		"/var/link/../conf": "var/link/../conf",
+	} {
+		if root, name, err := Rooted(path); err != nil || root != "/" || name != want {
+			t.Errorf("Rooted(%q) = %q, %q, %v; want /, %q", path, root, name, err, want)
+		}
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	held, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, name, err := Rooted("link/../conf"); err != nil || name != held[1:]+"/link/../conf" {
+		t.Errorf("Rooted of a path that is not absolute = %q, %v; want it under %s, as written", name, err, held)
 	}
 }

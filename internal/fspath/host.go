@@ -128,6 +128,12 @@ func (h host) ReadLink(name string) (string, error) {
 // slash before it. It reports false for a path that is not under root, and
 // for a Windows drive with no path from its root, which is taken from that
 // drive's working directory and so is not said by the link.
+//
+// The text is compared with root as written and nothing of it is reduced,
+// since two periods after a link go up from where the link leads. Under the
+// root of a volume, which is every root a host is read from, the walk stops
+// them at the root as the system does. Under any other root they may lead
+// above it, which only a tree made for a test can show.
 func linkUnder(root, text string) (string, bool) {
 	if filepath.VolumeName(text) == "" && strings.HasPrefix(text, string(filepath.Separator)) {
 		text = filepath.VolumeName(root) + text
@@ -138,11 +144,19 @@ func linkUnder(root, text string) (string, bool) {
 	case !filepath.IsAbs(text):
 		return filepath.ToSlash(text), true
 	}
-	within, err := filepath.Rel(root, text)
-	if err != nil || !filepath.IsLocal(within) {
+	base := strings.TrimRight(root, string(filepath.Separator))
+	if len(text) < len(base) || fold(text[:len(base)]) != fold(base) {
 		return "", false
 	}
-	return "/" + filepath.ToSlash(within), true
+	rest := text[len(base):]
+	if rest != "" && !os.IsPathSeparator(rest[0]) {
+		return "", false
+	}
+	within := strings.TrimLeft(filepath.ToSlash(rest), "/")
+	if within == "" {
+		within = "."
+	}
+	return "/" + within, true
 }
 
 // Stat describes what name leads to, links followed.

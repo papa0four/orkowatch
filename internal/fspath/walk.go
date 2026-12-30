@@ -45,12 +45,15 @@ type Trail struct {
 // A link is read and followed as the system follows it: one that begins with
 // a slash from the root of fsys, any other from the directory holding it,
 // one that holds nothing to no file, and no more of them than the system
-// crosses on one path. An element under what is no directory is refused, a
-// period and two periods as well. The elements walked are those of name and
-// of the links crossed, so their number is bounded by the length of name and
-// by the link limit times the longest text a link holds.
+// crosses on one path. A period in name stays where it is and two periods go
+// up from where the walk has led, never above the root, as the system takes
+// them; fs.ValidPath refuses both, and reducing them beforehand would pass
+// over a link. An element under what is no directory is refused, a period
+// and two periods as well. The elements walked are those of name and of the
+// links crossed, so their number is bounded by the length of name and by the
+// link limit times the longest text a link holds.
 func Follow(fsys fs.ReadLinkFS, name string) (Trail, error) {
-	if !fs.ValidPath(name) {
+	if name == "" || strings.HasPrefix(name, "/") {
 		return Trail{}, &fs.PathError{Op: "follow", Path: name, Err: fs.ErrInvalid}
 	}
 	return follow(fsys, name, elements(name))

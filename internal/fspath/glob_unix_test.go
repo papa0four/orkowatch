@@ -48,3 +48,35 @@ func TestGlobReportsADirectoryItCouldNotSearch(t *testing.T) {
 		}
 	}
 }
+
+// A pattern that goes up after a link is searched where the system goes,
+// and each match leads to the file the system opens by that name.
+func TestHostPathsGlobGoesUpFromWhereALinkLeads(t *testing.T) {
+	root, _ := planted(t)
+	if err := os.MkdirAll(filepath.Join(root, "sub", "deep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "real"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, filepath.Join("sub", "deep"), filepath.Join(root, "far"))
+
+	written := root + "/far/../real"
+	for _, pattern := range []string{root + "/far/../re*", written} {
+		got, err := OnHost(t.Context()).Glob(pattern)
+		if err != nil || !slices.Equal(got, []string{written}) {
+			t.Fatalf("HostPaths.Glob(%q) = %q, %v; want %q", pattern, got, err, written)
+		}
+	}
+	system, err := os.Stat(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trail, err := OnHost(t.Context()).Follow(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if walked, err := os.Lstat(trail.File); err != nil || !os.SameFile(system, walked) {
+		t.Errorf("the match leads to %q (%v), which is not what the system opens", trail.File, err)
+	}
+}

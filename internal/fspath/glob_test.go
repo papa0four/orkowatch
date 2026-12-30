@@ -27,11 +27,14 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 		"file":           {},
 		"d/gone.link":    link("absent"),
 		"d/self.link":    link("self.link"),
+		"deep/y.conf":    {},
+		"deep/in/x.conf": {},
+		"to":             link("deep/in"),
 	}
 	cases := map[string]struct{ glob, matching []string }{
 		"d/*.conf":       {[]string{"d/a.conf", "d/b.conf"}, []string{"d/.hidden.conf", "d/a.conf", "d/b.conf"}},
 		"d/.*.conf":      {[]string{"d/.hidden.conf"}, []string{"d/.hidden.conf"}},
-		"*/x.conf":       {[]string{"sub1/x.conf", "sub2/x.conf"}, []string{".h/x.conf", "sub1/x.conf", "sub2/x.conf"}},
+		"*/x.conf":       {[]string{"sub1/x.conf", "sub2/x.conf", "to/x.conf"}, []string{".h/x.conf", "sub1/x.conf", "sub2/x.conf", "to/x.conf"}},
 		"sub[2]/x.conf":  {[]string{"sub2/x.conf"}, []string{"sub2/x.conf"}},
 		"sub?/x.conf":    {[]string{"sub1/x.conf", "sub2/x.conf"}, []string{"sub1/x.conf", "sub2/x.conf"}},
 		"sub1/x.conf":    {[]string{"sub1/x.conf"}, []string{"sub1/x.conf"}},
@@ -43,6 +46,15 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 		"file/*.conf":    {nil, nil},
 		"file/x.conf":    {nil, nil},
 		"d/*.conf/below": {nil, nil},
+		// Two periods after a link go up from where the link leads, and a
+		// match is named as the pattern is written.
+		"to/../*.conf": {[]string{"to/../y.conf"}, []string{"to/../y.conf"}},
+		"to/../y.conf": {[]string{"to/../y.conf"}, []string{"to/../y.conf"}},
+		"sub1/../d/b*": {[]string{"sub1/../d/b.conf"}, []string{"sub1/../d/b.conf"}},
+		"d/..":         {[]string{"d/.."}, []string{"d/.."}},
+		"file/..":      {nil, nil},
+		"d//b.conf/":   {[]string{"d/b.conf"}, []string{"d/b.conf"}},
+		"../d/b.conf":  {[]string{"../d/b.conf"}, []string{"../d/b.conf"}},
 	}
 	for pattern, want := range cases {
 		for name, run := range map[string]func() ([]string, error){
@@ -80,6 +92,10 @@ func TestGlobDir(t *testing.T) {
 		"etc/ss[hx]/extra.conf":        "etc",
 		"*.conf":                       ".",
 		"extra.conf":                   ".",
+		"etc/link/../x.d/*.conf":       "etc/link/../x.d",
+		"etc/link/../x.conf":           "etc/link/..",
+		"etc//ssh/":                    "etc",
+		".":                            ".",
 	} {
 		if got := GlobDir(pattern); got != want {
 			t.Errorf("GlobDir(%q) = %q, want %q", pattern, got, want)

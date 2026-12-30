@@ -5,9 +5,6 @@ package fspath
 import (
 	"context"
 	"io/fs"
-	"os"
-	"path/filepath"
-	"strings"
 )
 
 // HostPaths walks paths of the host for one reader. Each volume is read
@@ -36,19 +33,12 @@ func (p *HostPaths) volume(root string) fs.ReadLinkFS {
 }
 
 // Follow is Follow for a path of the host, with the trail in paths of the
-// host. A path that is not absolute is taken from the working directory. Two
-// periods in it are read as the system reads them, which path/filepath.Clean
-// does on Windows alone.
+// host, split as Rooted splits it.
 func (p *HostPaths) Follow(name string) (Trail, error) {
-	if !filepath.IsAbs(name) {
-		dir, err := os.Getwd()
-		if err != nil {
-			return Trail{}, err
-		}
-		name = dir + string(filepath.Separator) + name
+	root, within, err := Rooted(name)
+	if err != nil {
+		return Trail{}, err
 	}
-	root := filepath.VolumeName(name) + string(filepath.Separator)
-	within := filepath.ToSlash(linkText(strings.TrimPrefix(name, root)))
 	trail, err := follow(p.volume(root), name, elements(within))
 	return trail.OnHost(root), err
 }
@@ -60,7 +50,7 @@ func (t Trail) OnHost(root string) Trail {
 		if name == "" {
 			return ""
 		}
-		return filepath.Join(root, filepath.FromSlash(name))
+		return HostPath(root, name)
 	}
 	on := Trail{File: onHost(t.File), Dead: onHost(t.Dead), Steps: make([]Step, len(t.Steps))}
 	for i, step := range t.Steps {
@@ -79,7 +69,7 @@ func (p *HostPaths) Glob(pattern string) ([]string, error) {
 	}
 	matches, err := Glob(p.volume(root), within)
 	for i, match := range matches {
-		matches[i] = filepath.Join(root, filepath.FromSlash(match))
+		matches[i] = HostPath(root, match)
 	}
 	return matches, err
 }
