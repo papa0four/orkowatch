@@ -99,17 +99,36 @@ func freeBSDHost(files map[string]string, alter ...func(fstest.MapFS)) *openPAM 
 // deniedFS refuses to open the files named, as a host does of a file this run
 // lacks the privilege to read. The file is still there to be examined.
 type deniedFS struct {
-	fs.FS
+	fs.ReadLinkFS
 	denied []string
 }
 
-func (d deniedFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(d.FS, name) }
+func (d deniedFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(d.ReadLinkFS, name) }
 
 func (d deniedFS) Open(name string) (fs.File, error) {
 	if slices.Contains(d.denied, name) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
 	}
-	return d.FS.Open(name)
+	return d.ReadLinkFS.Open(name)
+}
+
+// linkTo is a link that holds target.
+func linkTo(target string) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink}
+}
+
+// opened counts how often each name of a file system is opened, to show a
+// reader that reads a file once.
+type opened struct {
+	fs.ReadLinkFS
+	times map[string]int
+}
+
+func (o opened) Stat(name string) (fs.FileInfo, error) { return fs.Stat(o.ReadLinkFS, name) }
+
+func (o opened) Open(name string) (fs.File, error) {
+	o.times[name]++
+	return o.ReadLinkFS.Open(name)
 }
 
 // ownerInSys takes a file's owner from its Sys, and root where it has none.

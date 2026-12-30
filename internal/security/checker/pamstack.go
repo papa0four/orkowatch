@@ -74,8 +74,9 @@ type (
 	}
 
 	// pamEntry is one rule of a chain: the facility it belongs to, as the
-	// library names it, and the file it is in, relative to the root of the
-	// file system read.
+	// library names it, and the file that holds it, relative to the root of
+	// the file system read. A rule reached under another name of its file is
+	// in the file as it was first found.
 	pamEntry struct {
 		pamRule
 		facility string
@@ -100,15 +101,36 @@ type (
 	// cannot use is passed over and stated, as libpam installs such a rule to
 	// fail and goes on.
 	linuxPAM struct {
-		fsys     fs.FS
+		fsys     fs.ReadLinkFS
+		files    *fspath.Files
 		layout   pamLayout
 		names    []string
 		fromConf bool
 		conf     []pamRule
+		confFile string
+		policies *splitPolicies[pamRule]
 		reading  includeChain
 		problems pamProblems
 		hidden   pamProblems
 		entries  []pamEntry
+	}
+
+	// splitPolicies keeps what each file of a PAM configuration was split
+	// into, so a file many stacks reach is read and split once. L is a line
+	// as the library splits one.
+	splitPolicies[L any] struct {
+		files *fspath.Files
+		split func([]byte) ([]L, error)
+		kept  map[string]splitPolicy[L]
+	}
+
+	// splitPolicy is the lines of one file. unfinished is why the split ended
+	// before the file did, and unread why the file could not be read, which
+	// leaves it no line.
+	splitPolicy[L any] struct {
+		lines      []L
+		unfinished error
+		unread     error
 	}
 
 	// pamProblems is what a library could not read or follow, each stated
@@ -223,8 +245,9 @@ func readPAMStack(lib pamLibrary, modules []string) *pamStack {
 }
 
 // newLinuxPAM returns Linux-PAM's reading of the configuration layout names.
-func newLinuxPAM(fsys fs.FS, layout pamLayout) *linuxPAM {
-	l := &linuxPAM{fsys: fsys, layout: layout}
+func newLinuxPAM(fsys fs.ReadLinkFS, layout pamLayout) *linuxPAM {
+	l := &linuxPAM{fsys: fsys, files: fspath.In(fsys), layout: layout}
+	l.policies = newSplitPolicies(l.files, func(data []byte) ([]pamRule, error) { return parsePAMRules(data, false) })
 	if names, found := l.list(); found {
 		l.names = names
 		return l
@@ -271,12 +294,12 @@ func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
 func (l *linuxPAM) load(service, facility string) {
 	switch {
 	case l.fromConf:
-		if leave, ok := l.reading.enter(l.layout.conf); ok {
+		if leave, ok := l.reading.enter(l.confFile); ok {
 			defer leave()
 		}
 		for _, rule := range l.conf {
 			if rule.service == service {
-				l.follow(rule, l.layout.conf, facility)
+				l.follow(rule, l.confFile, facility)
 			}
 		}
 	default:
@@ -316,8 +339,10 @@ func (l *linuxPAM) list() ([]string, bool) {
 // An absolute name is read as written. A relative one is the first of the
 // service directories holding it, or, for Debian's directives, the first
 // directory only (pam_handlers.c, _pam_open_config_file; Debian patch
-// 031_pam_include).
-func (l *linuxPAM) open(name string, include bool) (string, bool) {
+// 031_pam_include). A link that leads nowhere or back to itself is stated
+// and passed over: libpam was seen to go on as it does where the name is
+// absent.
+func (l *linuxPAM) open(name string, include bool) (fspath.Found, bool) {
 	var candidates []string
 	switch {
 	case strings.HasPrefix(name, "/"):
@@ -330,19 +355,28 @@ func (l *linuxPAM) open(name string, include bool) (string, bool) {
 		}
 	}
 	for _, file := range candidates {
-		if _, err := fs.Stat(l.fsys, file); err == nil {
-			return file, true
+		found, err := l.files.Find(file)
+		switch {
+		case err == nil:
+			return found, true
+		case errors.Is(err, fspath.ErrNowhere) || errors.Is(err, fspath.ErrLoop):
+			l.problems.add("/%s is %v", file, fspath.Cause(err))
 		}
 	}
-	return "", false
+	return fspath.Found{}, false
 }
 
 // readConf reads pam.conf, whose rules each begin with the service they
 // belong to, and names its services in the order the file first has them.
 func (l *linuxPAM) readConf() {
-	data, err := fs.ReadFile(l.fsys, l.layout.conf)
+	found, err := l.files.Find(l.layout.conf)
+	var data []byte
+	if err == nil {
+		l.confFile = found.File
+		data, err = l.files.Read(found)
+	}
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fspath.ErrNowhere):
 		return
 	case err != nil:
 		l.hide("%s could not be read: %v", "/"+l.layout.conf, fspath.Cause(err))
@@ -359,10 +393,11 @@ func (l *linuxPAM) readConf() {
 	}
 }
 
-// read reads one file of a stack, keeping the rules of typ, or of every type
-// when typ is empty. A file already being read is not read again: libpam
-// would include it without end.
-func (l *linuxPAM) read(file, typ string) {
+// read reads the file found as one file of a stack, keeping the rules of
+// typ, or of every type when typ is empty. A file already being read is not
+// read again: libpam would include it without end.
+func (l *linuxPAM) read(found fspath.Found, typ string) {
+	file := found.File
 	leave, ok := l.reading.enter(file)
 	if !ok {
 		l.problems.add("/%s is included from a file it includes; the inclusion was not followed", file)
@@ -370,18 +405,22 @@ func (l *linuxPAM) read(file, typ string) {
 	}
 	defer leave()
 
-	data, err := fs.ReadFile(l.fsys, file)
-	if err != nil {
-		l.hide("/%s could not be read: %v", file, fspath.Cause(err))
-		return
-	}
-	rules, err := parsePAMRules(data, false)
-	if err != nil {
-		l.problems.add("/%s: %v", file, err)
-	}
-	for _, rule := range rules {
+	for _, rule := range l.rulesOf(found) {
 		l.follow(rule, file, typ)
 	}
+}
+
+// rulesOf returns the rules of the file found. A file that could not be read
+// is stated and has none.
+func (l *linuxPAM) rulesOf(found fspath.Found) []pamRule {
+	policy := l.policies.of(found)
+	if policy.unread != nil {
+		l.hide("/%s could not be read: %v", found.File, fspath.Cause(policy.unread))
+	}
+	if policy.unfinished != nil {
+		l.problems.add("/%s: %v", found.File, policy.unfinished)
+	}
+	return policy.lines
 }
 
 // follow adds a rule to the chain being read, or reads the file a rule
@@ -421,6 +460,26 @@ func (l *linuxPAM) include(name, file, typ string) {
 		return
 	}
 	l.read(target, typ)
+}
+
+// newSplitPolicies returns the files of a configuration, none read yet, each
+// to be split by split.
+func newSplitPolicies[L any](files *fspath.Files, split func([]byte) ([]L, error)) *splitPolicies[L] {
+	return &splitPolicies[L]{files: files, split: split, kept: map[string]splitPolicy[L]{}}
+}
+
+// of returns the file found as it was split the first time it was asked for.
+func (s *splitPolicies[L]) of(found fspath.Found) splitPolicy[L] {
+	if policy, kept := s.kept[found.File]; kept {
+		return policy
+	}
+	var policy splitPolicy[L]
+	data, err := s.files.Read(found)
+	if policy.unread = err; err == nil {
+		policy.lines, policy.unfinished = s.split(data)
+	}
+	s.kept[found.File] = policy
+	return policy
 }
 
 // add records a problem unless it is already there.

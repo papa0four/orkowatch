@@ -134,7 +134,7 @@ func krb5ReadsVendorFile(families []registry.Distro) bool {
 // examined is not an absent one: with nothing else showing the use, the rules
 // are an error. sssd and sssdErr are the SSSD configuration as readSSSDConfig
 // returned it.
-func recordKerberos(r *report, fsys fs.FS, families []registry.Distro, host krb5Host, sssd sssdConfig, sssdErr error) {
+func recordKerberos(r *report, fsys fs.ReadLinkFS, families []registry.Distro, host krb5Host, sssd sssdConfig, sssdErr error) {
 	files, err := krb5ConfigFiles(fsys, families)
 	if err == nil && len(files) == 0 {
 		r.inconclusive(finding.ResultNotChecked, "no Kerberos configuration file is present", krb5Rules...)

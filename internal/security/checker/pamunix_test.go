@@ -87,7 +87,7 @@ func TestEmptyAdmittedWithNoRule(t *testing.T) {
 	without := map[string]string{"etc/pam.d/common-auth": "auth required pam_unix.so\n"}
 	for _, tc := range []struct {
 		name string
-		fsys fs.FS
+		fsys fs.ReadLinkFS
 		want string
 	}{
 		{"no policy", fstest.MapFS{}, "none: no PAM policy is installed on this host"},
@@ -110,7 +110,7 @@ func TestEmptyAdmittedWithNoRule(t *testing.T) {
 // file could not be.
 func TestApplyNullok(t *testing.T) {
 	ships := nullokShips{registry.DistroDebian: {"etc/pam.d/common-auth"}, registry.DistroSUSE: {}}
-	apply := func(fsys fs.FS, families ...registry.Distro) hostAccounts {
+	apply := func(fsys fs.ReadLinkFS, families ...registry.Distro) hostAccounts {
 		var host hostAccounts
 		host.applyNullok(readPAMUnix(newLinuxPAM(fsys, debianPAM), wholeWord), ships, families)
 		return host

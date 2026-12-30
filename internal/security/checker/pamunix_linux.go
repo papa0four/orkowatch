@@ -102,13 +102,17 @@ type (
 	// absent. others are the settings of the drop-in files, and with loginDefs
 	// absent of the vendor files, which only a build with libeconf reads.
 	// unread says why loginDefs could not be read, and unreadOthers which of
-	// the others could not.
+	// the others could not. broken names each drop-in file that is a link to
+	// no file: libeconf fails the whole reading on one (check_conf_dir), and
+	// pam_unix then takes its method from no file, as passwd stored by the
+	// built-in method on AlmaLinux 9 and openSUSE Tumbleweed.
 	encryptMethods struct {
 		plain        *setting
 		econf        *setting
 		others       []setting
 		unread       string
 		unreadOthers string
+		broken       string
 	}
 )
 
@@ -273,40 +277,64 @@ func linked(file string) (libraries, symbols []string, err error) {
 }
 
 // readEncryptMethods reads ENCRYPT_METHOD from each file a build of pam_unix
-// may take it from, each way a build reads it.
-func readEncryptMethods(fsys fs.FS) encryptMethods {
+// may take it from, each way a build reads it. A file is read once however
+// many names lead to it, and its setting is at the file that holds it.
+func readEncryptMethods(fsys fs.ReadLinkFS) encryptMethods {
 	var methods encryptMethods
-	read := func(file string, unread *[]string) (data []byte, absent bool) {
-		data, err := fs.ReadFile(fsys, file)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			*unread = append(*unread, fmt.Sprintf("/%s could not be read: %v", file, fspath.Cause(err)))
+	files := fspath.In(fsys)
+	read := func(name string) (string, []byte, error) {
+		found, err := files.Find(name)
+		if err != nil {
+			return "", nil, err
 		}
-		return data, errors.Is(err, fs.ErrNotExist)
+		data, err := files.Read(found)
+		return found.File, data, err
+	}
+	absent := func(err error) bool { return errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fspath.ErrNowhere) }
+	unreadable := func(name string, err error) string {
+		return fmt.Sprintf("/%s could not be read: %v", name, fspath.Cause(err))
 	}
 
-	var unread, unreadOthers []string
-	data, absent := read(loginDefs, &unread)
-	methods.plain = loginDefsKey(data, loginDefs, encryptMethodKey, false)
-	methods.econf = loginDefsKey(data, loginDefs, encryptMethodKey, true)
+	var unread, unreadOthers, broken []string
+	file, data, mainErr := read(loginDefs)
+	if mainErr != nil && !absent(mainErr) {
+		unread = append(unread, unreadable(loginDefs, mainErr))
+	}
+	methods.plain = loginDefsKey(data, file, encryptMethodKey, false)
+	methods.econf = loginDefsKey(data, file, encryptMethodKey, true)
 
-	var others []string
+	var dropIns []string
 	for _, pattern := range loginDefsDropIns {
-		files, err := fspath.Matching(fsys, pattern)
+		matches, err := fspath.Matching(fsys, pattern)
 		if err != nil {
 			unreadOthers = append(unreadOthers, fmt.Sprintf("/%s could not be listed: %v", path.Dir(pattern), fspath.Cause(err)))
 		}
-		others = append(others, files...)
+		dropIns = append(dropIns, matches...)
 	}
-	if absent {
-		others = append(others, loginDefsVendors...)
+	others := dropIns
+	if absent(mainErr) {
+		others = slices.Concat(dropIns, loginDefsVendors)
 	}
-	for _, file := range others {
-		other, _ := read(file, &unreadOthers)
+	taken := map[string]bool{}
+	for i, name := range others {
+		file, other, err := read(name)
+		switch {
+		case i < len(dropIns) && (errors.Is(err, fspath.ErrNowhere) || errors.Is(err, fspath.ErrLoop)):
+			broken = append(broken, fmt.Sprintf("/%s is %v", name, fspath.Cause(err)))
+			continue
+		case err != nil && !absent(err):
+			unreadOthers = append(unreadOthers, unreadable(name, err))
+			continue
+		case err != nil || taken[file]:
+			continue
+		}
+		taken[file] = true
 		if found := loginDefsKey(other, file, encryptMethodKey, true); found != nil {
 			methods.others = append(methods.others, *found)
 		}
 	}
 	methods.unread, methods.unreadOthers = strings.Join(unread, "; "), strings.Join(unreadOthers, "; ")
+	methods.broken = strings.Join(broken, "; ")
 	return methods
 }
 
@@ -380,8 +408,17 @@ func (b pamUnixBuild) chosen(args []string, methods encryptMethods) hashChoice {
 // login.defs names, or the built-in one. A build without libeconf reads
 // loginDefs alone. One with it reads other files too, and which of them
 // differs between builds: where they would have it store by a weak method
-// and by one that is not, the method is not told.
+// and by one that is not, the method is not told. With a drop-in file broken
+// a build with libeconf reads no file and stores by its built-in method, and
+// one whose reading was not seen may.
 func (b pamUnixBuild) configured(methods encryptMethods) hashChoice {
+	fails := methods.broken != "" && b.mayReadThroughEconf()
+	unconfigured := func() hashChoice {
+		return b.builtIn(fmt.Sprintf("no hash argument, and %s, on which libeconf fails, so that no file's %s is read", methods.broken, encryptMethodKey))
+	}
+	if fails && b.econf {
+		return unconfigured()
+	}
 	mains, others, unread := b.readings(methods)
 	if unread != "" {
 		return hashChoice{undecided: unread}
@@ -392,6 +429,9 @@ func (b pamUnixBuild) configured(methods encryptMethods) hashChoice {
 	}
 	for _, other := range others {
 		choices = append(choices, b.named(&other))
+	}
+	if fails {
+		choices = append(choices, unconfigured())
 	}
 	for _, choice := range choices {
 		switch {
@@ -406,13 +446,23 @@ func (b pamUnixBuild) configured(methods encryptMethods) hashChoice {
 	return choices[0]
 }
 
+// mayReadThroughEconf reports whether the build reads login.defs through
+// libeconf, or could not be seen not to.
+func (b pamUnixBuild) mayReadThroughEconf() bool {
+	return b.econf || b.unlinked != ""
+}
+
 // readings are the settings the build may take its method from: loginDefs's
 // as the build reads it, or each way where how it reads was not read, the
 // other files a build with libeconf may read, and what of them could not be
-// read.
+// read. With a drop-in file broken libeconf reads none of them, which leaves
+// a build whose reading was not seen loginDefs's setting as one without
+// libeconf reads it. Every build has a reading of loginDefs.
 func (b pamUnixBuild) readings(methods encryptMethods) (mains []*setting, others []setting, unread string) {
 	both := strings.Join(slices.DeleteFunc([]string{methods.unread, methods.unreadOthers}, func(s string) bool { return s == "" }), "; ")
 	switch {
+	case methods.broken != "" && b.unlinked != "":
+		return []*setting{methods.plain}, nil, methods.unread
 	case b.unlinked != "":
 		return []*setting{methods.plain, methods.econf}, methods.others, both
 	case b.econf:
@@ -442,7 +492,12 @@ func (b pamUnixBuild) named(method *setting) hashChoice {
 		}
 		source += ", which names no method this pam_unix knows"
 	}
+	return b.builtIn(source)
+}
 
+// builtIn is the method built into pam_unix, which it stores by where source
+// gives it no other.
+func (b pamUnixBuild) builtIn(source string) hashChoice {
 	switch {
 	case b.unknown != "":
 		return hashChoice{undecided: fmt.Sprintf("with %s the method is the one built into pam_unix, which depends on its release: %s", source, b.unknown)}
@@ -484,12 +539,18 @@ func (c hashChoice) weak() bool {
 // applyHashMethod records the password rules that have pam_unix store by a
 // weak method. A weak rule is reported whatever else could not be told; with
 // none, a rule whose method could not be told or a file that could not be
-// opened leaves the rule without a judgment.
+// opened leaves the rule without a judgment. A drop-in file libeconf fails on
+// is warned of whatever the rule concludes, since a rule that passes by the
+// built-in method names no file.
 func (h *hostAccounts) applyHashMethod(use pamUnixUse, build pamUnixBuild, methods encryptMethods) {
 	rule := []registry.FindingKey{platformRules.weakHash}
 	if !use.policies {
 		h.unjudged = append(h.unjudged, unjudged{rules: rule, result: finding.ResultNotApplicable, reason: noPAMPolicy})
 		return
+	}
+	if methods.broken != "" && build.mayReadThroughEconf() {
+		h.warnings = append(h.warnings, fmt.Sprintf(
+			"%s, on which libeconf fails, so that pam_unix reads no file's %s", methods.broken, encryptMethodKey))
 	}
 
 	var weak bool

@@ -783,3 +783,30 @@ func TestUnsetDirectiveWithoutAStatedDefault(t *testing.T) {
 		t.Error("the empty password rule was concluded on Linux, which does not define it")
 	}
 }
+
+// An included file reached by a link is read as the file the link leads to,
+// so a line sshd refuses is named there, and an Include that is a link to no
+// file is named as that, with a wildcard and without, as sshd -T refused the
+// configuration for either on OpenSSH for Ubuntu.
+func TestParseFollowsAnIncludeThatIsALink(t *testing.T) {
+	dir := writeConfig(t, map[string]string{
+		"sshd_config": "Include link.conf\n",
+		"real.conf":   "PermitRootLogin \"no\n",
+	})
+	if err := os.Symlink("real.conf", filepath.Join(dir, "link.conf")); err != nil {
+		t.Skipf("this host does not let a link be made: %v", err)
+	}
+	if _, err := parseIn(t, dir); err == nil || !strings.Contains(err.Error(), "real.conf line 1") {
+		t.Errorf("error %v, want the refused line named in real.conf", err)
+	}
+
+	for _, include := range []string{"gone.conf", "gon*.conf"} {
+		dir = writeConfig(t, map[string]string{"sshd_config": "Include " + include + "\n"})
+		if err := os.Symlink("absent.conf", filepath.Join(dir, "gone.conf")); err != nil {
+			t.Skipf("this host does not let a link be made: %v", err)
+		}
+		if _, err := parseIn(t, dir); err == nil || !strings.Contains(err.Error(), "gone.conf: a link that leads nowhere") {
+			t.Errorf("Include %s: error %v, want the link named as one that leads nowhere", include, err)
+		}
+	}
+}

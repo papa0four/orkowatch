@@ -39,7 +39,8 @@ type (
 	// a file already being read is refused. closed is set once a [libdefaults]
 	// section marked final has ended.
 	krb5Parser struct {
-		fsys    fs.FS
+		fsys    fs.ReadLinkFS
+		files   *fspath.Files
 		config  krb5Config
 		reading includeChain
 		closed  bool
@@ -85,21 +86,33 @@ func krb5ConfigFiles(fsys fs.FS, families []registry.Distro) ([]string, error) {
 // rules of krb5.conf(5) and, where it is silent, as the library was seen to
 // behave: the first value of a relation is the one used, an include is read
 // where it is written, and a value runs to the end of its line.
-func readKrb5Config(fsys fs.FS, files []string) (krb5Config, error) {
-	p := &krb5Parser{fsys: fsys, config: krb5Config{
-		files:       files,
+func readKrb5Config(fsys fs.ReadLinkFS, files []string) (krb5Config, error) {
+	p := &krb5Parser{fsys: fsys, files: fspath.In(fsys), config: krb5Config{
 		libdefaults: map[string]setting{},
 		undecided:   map[string]string{},
 	}}
-	for _, file := range files {
-		data, err := fs.ReadFile(fsys, file)
+	for _, name := range files {
+		found, err := p.files.Find(name)
 		if err != nil {
 			return p.config, err
 		}
-		p.reading = includeChain{file}
-		p.parse(file, data)
+		data, err := p.files.Read(found)
+		if err != nil {
+			return p.config, err
+		}
+		p.reading = includeChain{found.File}
+		p.read(found.File, data)
 	}
 	return p.config, nil
+}
+
+// read parses data as the content of file, which is named once among the
+// files read however many names led to it.
+func (p *krb5Parser) read(file string, data []byte) {
+	if !slices.Contains(p.config.files, file) {
+		p.config.files = append(p.config.files, file)
+	}
+	p.parse(file, data)
 }
 
 // parse reads one file. A line is a comment, a directive at its very
@@ -220,27 +233,32 @@ func (p *krb5Parser) include(directive, name, at string) {
 	}
 }
 
-// includeFile reads one included file. It is syntactically independent of the
-// file including it, so it starts outside any section.
-func (p *krb5Parser) includeFile(file, at string) {
-	leave, ok := p.reading.enter(file)
+// includeFile reads the file name leads to as one included file. It is
+// syntactically independent of the file including it, so it starts outside
+// any section. What it sets is recorded at the file that holds it.
+func (p *krb5Parser) includeFile(name, at string) {
+	found, err := p.files.Find(name)
+	if err != nil {
+		p.refuse("%s includes /%s, which could not be read: %v", at, name, fspath.Cause(err))
+		return
+	}
+	leave, ok := p.reading.enter(found.File)
 	if !ok {
-		p.refuse("%s includes /%s, which leads back to a file already being read", at, file)
+		p.refuse("%s includes /%s, which leads back to a file already being read", at, name)
 		return
 	}
 	defer leave()
 
-	data, err := fs.ReadFile(p.fsys, file)
+	data, err := p.files.Read(found)
 	switch {
 	case errors.Is(err, fspath.ErrNotRegular) || errors.Is(err, fspath.ErrTooLarge):
-		p.skip("%s includes /%s, which is not read: %v", at, file, fspath.Cause(err))
+		p.skip("%s includes /%s, which is not read: %v", at, name, fspath.Cause(err))
 		return
 	case err != nil:
-		p.refuse("%s includes /%s, which could not be read: %v", at, file, fspath.Cause(err))
+		p.refuse("%s includes /%s, which could not be read: %v", at, name, fspath.Cause(err))
 		return
 	}
-	p.config.files = append(p.config.files, file)
-	p.parse(file, data)
+	p.read(found.File, data)
 }
 
 // refuse records why the library does not start with this configuration.

@@ -465,3 +465,72 @@ func TestInstalledPAMUnixOnThisHost(t *testing.T) {
 		t.Errorf("build of %s not read: %q %q", build.module, build.unsalted, build.unlinked)
 	}
 }
+
+// A drop-in file reached under two names is read once. One that is a link to
+// no file fails libeconf's whole reading, as passwd stored by the built-in
+// method on AlmaLinux 9 and openSUSE Tumbleweed: a build with libeconf then
+// takes its method from no file, one without it reads /etc/login.defs as
+// before, and one whose reading was not seen is told only where both agree.
+func TestEncryptMethodThroughLinks(t *testing.T) {
+	fsys := fstest.MapFS{
+		loginDefs:                 text("ENCRYPT_METHOD SHA512\n"),
+		"etc/login.defs.d/a.defs": text("ENCRYPT_METHOD MD5\n"),
+		"etc/login.defs.d/b.defs": linkTo("a.defs"),
+	}
+	whole := readEncryptMethods(fsys)
+	if want := []setting{{value: "MD5", file: "etc/login.defs.d/a.defs", line: 1}}; !slices.Equal(whole.others, want) || whole.broken != "" {
+		t.Errorf("a drop-in under two names: %+v, broken %q", whole.others, whole.broken)
+	}
+
+	fsys["etc/login.defs.d/c.defs"] = linkTo("absent")
+	fsys["etc/login.defs.d/d.defs"] = linkTo("d.defs")
+	methods := readEncryptMethods(fsys)
+	const broken = "/etc/login.defs.d/c.defs is a link that leads nowhere; /etc/login.defs.d/d.defs is a link that leads back to itself"
+	if methods.broken != broken || methods.unreadOthers != "" {
+		t.Fatalf("broken %q, unread %q; want %q and none", methods.broken, methods.unreadOthers, broken)
+	}
+
+	alma, tumbleweed := built("1.5.1-29.el9", true), built("1.7.4+git1-1.1", true)
+	for _, tc := range []struct {
+		name  string
+		build pamUnixBuild
+		want  string
+	}{
+		{"libeconf before SHA512 was built in", throughEconf(alma), hashDES},
+		{"libeconf with SHA512 built in", throughEconf(tumbleweed), hashSHA512},
+		{"no libeconf", alma, hashSHA512},
+	} {
+		if got := tc.build.chosen(nil, methods); got.undecided != "" || got.method != tc.want {
+			t.Errorf("%s: %+v, want %s", tc.name, got, tc.want)
+		}
+	}
+	if got := throughEconf(alma).chosen(nil, methods); !strings.Contains(got.source, broken) {
+		t.Errorf("the source %q does not name the links", got.source)
+	}
+	if got := unlinked(alma).chosen(nil, methods); got.undecided == "" {
+		t.Errorf("a build whose reading was not seen, where the two disagree: %+v", got)
+	}
+	if got := unlinked(tumbleweed).chosen(nil, methods); got.undecided != "" || got.method != hashSHA512 {
+		t.Errorf("a build whose reading was not seen, where the two agree: %+v", got)
+	}
+
+	// The links are warned of where libeconf may read them, whether the rule
+	// passes or not, and not where it does not.
+	warning := broken + ", on which libeconf fails, so that pam_unix reads no file's ENCRYPT_METHOD"
+	for _, tc := range []struct {
+		name   string
+		build  pamUnixBuild
+		weak   int
+		warned []string
+	}{
+		{"a weak built-in method", throughEconf(alma), 1, []string{warning}},
+		{"a built-in method that passes", throughEconf(tumbleweed), 0, []string{warning}},
+		{"no libeconf", alma, 0, nil},
+	} {
+		var host hostAccounts
+		host.applyHashMethod(readPAMUnix(newLinuxPAM(linuxHost(nil), debianPAM), pamUnixNullok), tc.build, methods)
+		if len(host.hostwide) != tc.weak || len(host.unjudged) != 0 || !slices.Equal(host.warnings, tc.warned) {
+			t.Errorf("%s: %d findings, unjudged %+v, warnings %q", tc.name, len(host.hostwide), host.unjudged, host.warnings)
+		}
+	}
+}

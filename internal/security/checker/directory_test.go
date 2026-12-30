@@ -94,11 +94,13 @@ func TestReadNSSWiring(t *testing.T) {
 	}
 }
 
-// statFailure fails every Stat with a permission error, as a directory the
-// auditing user cannot search does.
+// statFailure fails every Stat and Lstat with a permission error, as a
+// directory the auditing user cannot search does.
 type statFailure struct{ fstest.MapFS }
 
 func (statFailure) Stat(string) (fs.FileInfo, error) { return nil, fs.ErrPermission }
+
+func (statFailure) Lstat(string) (fs.FileInfo, error) { return nil, fs.ErrPermission }
 
 // Each client records its file and its wiring when either is present, and the
 // reason when neither is. Being recorded is a fact, never a finding.

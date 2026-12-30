@@ -4,10 +4,12 @@ package checker
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -77,9 +79,13 @@ type (
 	// relative Include is resolved, quoting how its release splits a line, and
 	// reading is the chain of files being read, which is how an Include that
 	// leads back to a file already being read is refused rather than followed
-	// forever.
+	// forever. root is the volume the configuration is on, and files its
+	// files, each known by the file itself.
 	sshdParser struct {
 		dir     string
+		root    string
+		fsys    fs.ReadLinkFS
+		files   *fspath.Files
 		quoting sshdQuoting
 		config  sshConfig
 		reading includeChain
@@ -292,14 +298,19 @@ func (p sshdPlatform) directives() []registry.FindingKey {
 // refused in a Match block other than Match all, where sshd -T on OpenSSH 8.0
 // and 9.2 took them. On a read error what was read is returned with it.
 func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string, quoting sshdQuoting) (sshConfig, error) {
-	p := &sshdParser{
-		dir:     dir,
-		quoting: quoting,
-		config:  sshConfig{global: map[string]sshSetting{}},
-		reading: includeChain{filepath.Clean(path)},
+	p := &sshdParser{dir: dir, quoting: quoting, config: sshConfig{global: map[string]sshSetting{}}}
+	root, name, err := fspath.Rooted(path)
+	if err != nil {
+		return p.config, err
 	}
-	err := p.read(ctx, main, path, -1)
-	return p.config, err
+	p.root, p.fsys = root, fspath.Host(root)
+	p.files = fspath.In(p.fsys)
+	found, err := p.files.Find(name)
+	if err != nil {
+		return p.config, err
+	}
+	p.reading = includeChain{found.File}
+	return p.config, p.read(ctx, main, path, -1)
 }
 
 // read parses one file's lines into block, the index of the Match block the
@@ -463,13 +474,20 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 		return errors.New("no file follows the Include keyword")
 	}
 	for _, pattern := range patterns {
-		matches, err := fspath.GlobPath(includePath(p.dir, pattern))
+		root, within, err := fspath.Rooted(includePath(p.dir, pattern))
+		if err == nil && root != p.root {
+			err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
+		}
+		if err != nil {
+			return fmt.Errorf("included pattern %s: %w", pattern, err)
+		}
+		matches, err := fspath.Glob(p.fsys, within)
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}
 		slices.Sort(matches)
 		for _, match := range matches {
-			if err := p.includeFile(ctx, filepath.Clean(match), block); err != nil {
+			if err := p.includeFile(ctx, match, block); err != nil {
 				return err
 			}
 		}
@@ -477,22 +495,27 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 	return nil
 }
 
-// includeFile reads one included file. A file already being read would be
-// read again without end, which sshd also refuses.
-func (p *sshdParser) includeFile(ctx context.Context, path string, block int) error {
-	leave, ok := p.reading.enter(path)
+// includeFile reads the file name leads to on the parser's volume as one
+// included file, whose settings are at the file that holds them. A file
+// already being read would be read again without end, which sshd also
+// refuses.
+func (p *sshdParser) includeFile(ctx context.Context, name string, block int) error {
+	onHost := func(name string) string { return filepath.Join(p.root, filepath.FromSlash(name)) }
+	found, err := p.files.Find(name)
+	if err != nil {
+		return fmt.Errorf("cannot read included %s: %w", onHost(name), fspath.Cause(err))
+	}
+	leave, ok := p.reading.enter(found.File)
 	if !ok {
-		return fmt.Errorf("including %s leads back to a file already being read", path)
+		return fmt.Errorf("including %s leads back to a file already being read", onHost(name))
 	}
 	defer leave()
 
-	file, err := fspath.OpenTarget(path)
+	data, err := p.files.Read(found)
 	if err != nil {
-		return fmt.Errorf("cannot read included %s: %w", path, fspath.Cause(err))
+		return fmt.Errorf("cannot read included %s: %w", onHost(name), fspath.Cause(err))
 	}
-	defer file.Close() //nolint:errcheck // read-only file; close error does not affect scan results
-
-	return p.read(ctx, file, path, block)
+	return p.read(ctx, bytes.NewReader(data), onHost(found.File), block)
 }
 
 // includePath resolves an Include pattern as sshd does: a pattern beginning

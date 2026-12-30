@@ -22,7 +22,7 @@ func text(content string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(
 // runKerberos judges the Kerberos configuration in fsys on a host of family
 // with the given release installed, or with none readable when release is
 // empty.
-func runKerberos(fsys fs.FS, family registry.Distro, release string) map[registry.FindingKey]finding.Condition {
+func runKerberos(fsys fs.ReadLinkFS, family registry.Distro, release string) map[registry.FindingKey]finding.Condition {
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{family, registry.DistroGeneric}}
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
 	sssd, sssdErr := readSSSDConfig(fsys)
@@ -184,11 +184,11 @@ func (f failing) Stat(name string) (fs.FileInfo, error) {
 	return f.MapFS.Stat(name)
 }
 
-func (f failing) ReadFile(name string) ([]byte, error) {
+func (f failing) Open(name string) (fs.File, error) {
 	if err, ok := f.read[name]; ok {
 		return nil, &fs.PathError{Op: "open", Path: "/" + name, Err: err}
 	}
-	return f.MapFS.ReadFile(name)
+	return f.MapFS.Open(name)
 }
 
 // A module line, and an included file that is no regular file, are what the
@@ -199,7 +199,7 @@ func (f failing) ReadFile(name string) ([]byte, error) {
 // one.
 func TestKerberosConfigurationNotReadIsNotARefusal(t *testing.T) {
 	const libdefaults = "[libdefaults]\n default_realm = MAIN.TEST\n allow_weak_crypto = true\n"
-	cases := map[string]fs.FS{
+	cases := map[string]fs.ReadLinkFS{
 		"a module line": fstest.MapFS{
 			"etc/krb5.conf":   text("module /usr/lib/profile.so:residual\n" + libdefaults),
 			"etc/krb5.keytab": text(""),
@@ -368,5 +368,30 @@ func TestParseKrb5Release(t *testing.T) {
 		if _, err := parseKrb5Release(output); err == nil {
 			t.Errorf("%q was read as a release", output)
 		}
+	}
+}
+
+// A file reached by a link is the file the link leads to: what it sets is
+// recorded there, and it is named once among the files read though the
+// directory holds it under two names.
+func TestReadKrb5ConfigThroughLinks(t *testing.T) {
+	config, err := readKrb5Config(fstest.MapFS{
+		"etc/krb5.conf":          linkTo("../usr/etc/krb5.conf"),
+		"usr/etc/krb5.conf":      text("includedir /etc/krb5.conf.d\n[libdefaults]\n default_realm = MAIN.TEST\n"),
+		"etc/krb5.conf.d/a-link": linkTo("z-real"),
+		"etc/krb5.conf.d/z-real": text("[libdefaults]\n ticket_lifetime = real\n"),
+	}, []string{"etc/krb5.conf"})
+	if err != nil || len(config.refused) != 0 {
+		t.Fatalf("%v refused %v", err, config.refused)
+	}
+	want := map[string]setting{
+		"ticket_lifetime": {"real", "etc/krb5.conf.d/z-real", 2},
+		"default_realm":   {"MAIN.TEST", "usr/etc/krb5.conf", 3},
+	}
+	if !reflect.DeepEqual(config.libdefaults, want) {
+		t.Errorf("got  %+v\nwant %+v", config.libdefaults, want)
+	}
+	if wantFiles := []string{"usr/etc/krb5.conf", "etc/krb5.conf.d/z-real"}; !reflect.DeepEqual(config.files, wantFiles) {
+		t.Errorf("files %v, want %v", config.files, wantFiles)
 	}
 }

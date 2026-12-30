@@ -7,7 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 // Owned is the file a path leads to and the packages that install it.
@@ -25,13 +26,14 @@ func Owners(ctx context.Context, paths ...string) (map[string]Owned, error) {
 	asked := make(map[string][]string, len(paths))
 	var files []string
 	for _, path := range paths {
-		file, err := filepath.EvalSymlinks(path)
+		trail, err := fspath.FollowPath(path)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
 			return nil, fmt.Errorf("owner of %s: %w", path, err)
 		}
+		file := trail.File
 		if _, seen := asked[file]; !seen {
 			files = append(files, file)
 		}
