@@ -120,9 +120,11 @@ func named(fsys fs.FS, dir, element string, hidden bool) ([]string, error) {
 	return names, err
 }
 
-// present returns name where dir holds it.
+// present returns name where dir holds it, a link that leads to no file
+// among what it holds: glob(3) asks what the name is and follows no link, so
+// sshd was seen to refuse a configuration whose Include names such a link.
 func present(fsys fs.FS, dir, name string) ([]string, error) {
-	_, err := fs.Stat(fsys, path.Join(dir, name))
+	_, err := fs.Lstat(fsys, path.Join(dir, name))
 	switch {
 	case absent(err):
 		return nil, nil

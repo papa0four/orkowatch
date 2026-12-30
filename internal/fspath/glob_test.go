@@ -25,6 +25,8 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 		"sub2/x.conf":    {},
 		".h/x.conf":      {},
 		"file":           {},
+		"d/gone.link":    link("absent"),
+		"d/self.link":    link("self.link"),
 	}
 	cases := map[string]struct{ glob, matching []string }{
 		"d/*.conf":       {[]string{"d/a.conf", "d/b.conf"}, []string{"d/.hidden.conf", "d/a.conf", "d/b.conf"}},
@@ -34,6 +36,9 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 		"sub?/x.conf":    {[]string{"sub1/x.conf", "sub2/x.conf"}, []string{"sub1/x.conf", "sub2/x.conf"}},
 		"sub1/x.conf":    {[]string{"sub1/x.conf"}, []string{"sub1/x.conf"}},
 		"sub1/absent":    {nil, nil},
+		"d/gone.link":    {[]string{"d/gone.link"}, []string{"d/gone.link"}},
+		"d/self.link":    {[]string{"d/self.link"}, []string{"d/self.link"}},
+		"d/*.link":       {[]string{"d/gone.link", "d/self.link"}, []string{"d/gone.link", "d/self.link"}},
 		"absent/*.conf":  {nil, nil},
 		"file/*.conf":    {nil, nil},
 		"file/x.conf":    {nil, nil},
