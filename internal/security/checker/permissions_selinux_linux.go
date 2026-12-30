@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -43,13 +42,11 @@ const (
 
 // selinuxStatus is what the host shows of SELinux: each file, and why the
 // kernel's own word could not be read. boot holds the kernel's arguments that
-// overrule the file. container is whether the host is one, whose kernel is
-// another's to set.
+// overrule the file.
 type selinuxStatus struct {
 	enforce, label, config string
 	boot                   []string
 	enforceErr             error
-	container              bool
 }
 
 func readSELinux() selinuxStatus {
@@ -71,10 +68,6 @@ func readSELinux() selinuxStatus {
 			}
 		}
 	}
-	s.container = osfingerprint.ContainerOf(func(path string) bool {
-		_, err := os.Stat(path)
-		return err == nil
-	}) != nil
 	return s
 }
 
@@ -98,9 +91,6 @@ func configuredMode(config string) string {
 func (s selinuxStatus) conclude(r *report) {
 	mode := ""
 	switch {
-	case s.container:
-		r.inconclusive(finding.ResultNotApplicable, "a container is confined by its host's kernel, whose SELinux mode is the host's to set", ruleSELinux)
-		return
 	case errors.Is(s.enforceErr, fs.ErrNotExist) && strings.Count(s.label, ":") > 1:
 		r.inconclusive(finding.ResultUnknown, "SELinux is on, and the host does not show whether it enforces", ruleSELinux)
 		return
@@ -135,15 +125,12 @@ func (s selinuxStatus) conclude(r *report) {
 	r.pass(ruleSELinux)
 }
 
-// checkSELinux concludes the rule on a host of a family that defines it. The
-// mode is the whole host's, so a scan narrowed to one tree does not judge it.
+// checkSELinux concludes the rule on a host of a family that defines it.
 func checkSELinux(osCtx registry.OSContext, root string, r *report) {
 	if _, defined := registry.Lookup(osCtx, ruleSELinux); !defined {
 		return
 	}
-	if root != "/" {
-		r.inconclusive(finding.ResultNotApplicable, "the SELinux mode is the whole host's, and the scan is of "+root, ruleSELinux)
-		return
+	if judgesKernel(root, guestKernel(), "SELinux mode", r, ruleSELinux) {
+		readSELinux().conclude(r)
 	}
-	readSELinux().conclude(r)
 }

@@ -1,4 +1,4 @@
-//go:build darwin || freebsd || openbsd || netbsd
+//go:build darwin || openbsd || netbsd
 
 // internal/security/checker/permissions_plain.go
 
@@ -12,6 +12,6 @@ import (
 
 // platformPermissionRules are none: these platforms define no rule beyond those
 // every Unix check judges.
-var platformPermissionRules []registry.FindingKey
+func platformPermissionRules(registry.OSContext) []registry.FindingKey { return nil }
 
 func checkPlatformPermissions(context.Context, registry.OSContext, string, *report) {}

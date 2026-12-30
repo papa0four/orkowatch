@@ -19,7 +19,7 @@
 # mitigations of each technique's mitigates relationships agree with it. T1210
 # and T1686.003 were read on 2026-12-25 from that of v20.2 (23 December 2026),
 # against which every entry was checked again the same day. T1110.002 was
-# read from the same data on 2026-12-26.
+# read from the same data on 2026-12-26, and T1068 on 2026-12-29.
 # A technique with no definition referencing it, a
 # mitigation no technique lists, or a definition naming an id absent here,
 # stops the registry from loading.
@@ -88,6 +88,10 @@ techniques:
     name: "Network Sniffing"
     tactics: ["Credential Access", "Discovery"]
     mitigations: ["M1041", "M1032", "M1030", "M1018"]
+  T1068:
+    name: "Exploitation for Privilege Escalation"
+    tactics: ["Privilege Escalation"]
+    mitigations: ["M1051", "M1050", "M1048", "M1019", "M1038"]
   T1078.003:
     name: "Local Accounts"
     tactics: ["Stealth", "Persistence", "Privilege Escalation", "Initial Access"]

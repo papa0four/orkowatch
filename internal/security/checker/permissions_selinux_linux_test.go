@@ -7,6 +7,7 @@ package checker
 import (
 	"errors"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,7 +35,6 @@ func TestSELinuxConclude(t *testing.T) {
 		"disabled by the kernel, as seen": {selinuxStatus{enforceErr: absent, config: "enforcing", boot: []string{"selinux=0"}}, finding.ResultFail, "disabled SELINUX=enforcing in /etc/selinux/config; selinux=0 on the kernel command line"},
 		"permissive by the kernel":        {selinuxStatus{enforce: "0", config: "enforcing", boot: []string{"enforcing=0"}}, finding.ResultFail, "permissive SELINUX=enforcing in /etc/selinux/config; enforcing=0 on the kernel command line"},
 		"on, and the mode is not shown":   {selinuxStatus{enforceErr: absent, label: "system_u:system_r:container_t:s0:c1,c2"}, finding.ResultUnknown, "does not show whether it enforces"},
-		"a container":                     {selinuxStatus{enforceErr: absent, container: true}, finding.ResultNotApplicable, "container"},
 		"not to be read":                  {selinuxStatus{enforceErr: errors.New("input/output error")}, finding.ResultError, "input/output error"},
 		"a mode there is not":             {selinuxStatus{enforce: "2"}, finding.ResultUnknown, `"2"`},
 	} {
@@ -64,9 +64,26 @@ func TestSELinuxIsJudgedWhereItIsDefined(t *testing.T) {
 	}
 	r = newReport(checkIdentity{osCtx: rhelContext})
 	checkSELinux(rhelContext, "/home", r)
-	if got := r.finish(t.Context()).Conditions; len(got) != 1 || got[0].Result != finding.ResultNotApplicable {
+	if got := r.finish(t.Context()).Conditions; len(got) != 1 || got[0].Result != finding.ResultNotApplicable || got[0].Reason != "the SELinux mode is the whole host's, and the scan is of /home" {
 		t.Errorf("of one tree: %+v, want it not to apply", got)
 	}
+}
+
+// In a container the mode is the host's to set, as on a scan of one tree.
+func TestSELinuxIsNotJudgedOnAnothersKernel(t *testing.T) {
+	r := newReport(checkIdentity{osCtx: rhelContext})
+	if judgesKernel("/", guestContainer, "SELinux mode", r, ruleSELinux) {
+		t.Fatal("judged in a container")
+	}
+	want := "a container is confined by its host's kernel, whose SELinux mode is the host's to set"
+	if got := r.finish(t.Context()).Conditions; len(got) != 1 || got[0].Result != finding.ResultNotApplicable || got[0].Reason != want {
+		t.Errorf("%+v, want it not to apply and to say %q", got, want)
+	}
+}
+
+// sameKeys reports whether got is the rules want names, in order.
+func sameKeys(got []registry.FindingKey, want []string) bool {
+	return slices.EqualFunc(got, want, func(key registry.FindingKey, name string) bool { return string(key) == name })
 }
 
 func TestConfiguredMode(t *testing.T) {

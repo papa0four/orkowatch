@@ -4,7 +4,21 @@
 
 package checker
 
-import "github.com/papa0four/orkowatch/internal/security/registry"
+import (
+	"context"
+
+	"github.com/papa0four/orkowatch/internal/security/registry"
+)
+
+// platformPermissionRules are the rule FreeBSD adds to those every Unix check
+// judges.
+func platformPermissionRules(registry.OSContext) []registry.FindingKey {
+	return []registry.FindingKey{ruleHardLinks}
+}
+
+func checkPlatformPermissions(_ context.Context, _ registry.OSContext, root string, r *report) {
+	checkHardLinks(root, r)
+}
 
 // platformLocations adds none: hier(7) puts home directories under /home and
 // root's under /root, and temporary files under /tmp and /var/tmp, which the
