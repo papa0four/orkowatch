@@ -380,7 +380,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	root, err := p.effectiveRoot(ctx)
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("scan root could not be resolved: %v", err),
-			append([]registry.FindingKey{ruleExcessMode, ruleNotRootOwned, ruleSetID, ruleWorldWritable, ruleUnowned}, platformPermissionRules...)...)
+			append([]registry.FindingKey{ruleExcessMode, ruleNotRootOwned, ruleSetID, ruleWorldWritable, ruleUnowned}, platformPermissionRules(p.osCtx)...)...)
 		return r.finish(ctx)
 	}
 

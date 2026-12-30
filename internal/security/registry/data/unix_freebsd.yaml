@@ -811,6 +811,54 @@ permissions.unowned_file:
     - source: NIST
       id: "AC-3"
 
+permissions.hard_links_unprotected:
+  title: "The kernel lets an account make a hard link to a file it does not own"
+  severity: "HIGH"
+  cvss_score: 7.3
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The control is turned off, so there is nothing of it in force for a vulnerability to be in."
+  records:
+    setting: [state, value, line, match]
+  cwe: "CWE-62"
+  attack_techniques:
+    - id: "T1068"
+      basis:
+        - "NIST AC-6(1) enhances AC-6, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    The kernel states security.bsd.hardlink_check_uid as 0, so it does not
+    refuse a hard link to a file of another account. The setting's own
+    description: "Unprivileged processes cannot create hard links to files
+    owned by other users". FreeBSD 15.1 installs it, and
+    security.bsd.hardlink_check_gid, at 0. The evidence states both values,
+    then each line of /etc/sysctl.conf and /etc/sysctl.conf.local that sets
+    either; the second file is read after the first. On FreeBSD 15.1 with
+    both at 0, an account without root made hard links in /tmp to files of
+    root with modes 600 and 644. With hardlink_check_uid at 1 every such
+    link was refused. With hardlink_check_gid alone at 1, an account in the
+    group wheel still linked to a file of root and wheel with mode 600, so
+    that setting does not pass the rule.
+  impact: >
+    An account can put a name of its own, in a directory it can write to, on
+    a file it can neither read nor write. A privileged program that follows
+    the name acts on that file, and a set-user-ID file linked this way stays
+    on the disk after the administrator replaces it with a corrected one.
+  resolution: >
+    Turn the check on now: sysctl security.bsd.hardlink_check_uid=1. So that
+    it holds at the next start, add security.bsd.hardlink_check_uid=1 to
+    /etc/sysctl.conf, and correct or remove a line of /etc/sysctl.conf.local
+    that the evidence shows setting it to 0.
+  references:
+    - source: NIST
+      id: "AC-6(1)"
+    - source: NIST
+      id: "CM-6"
+    - source: URL
+      title: "FreeBSD source: sys/kern/vfs_syscalls.c, security.bsd.hardlink_check_uid and can_hardlink"
+      url: "https://cgit.freebsd.org/src/tree/sys/kern/vfs_syscalls.c?h=releng/15.1#n1655"
+      version: "FreeBSD 15.1-RELEASE"
+      verified: "2026-12-29"
+
 # -------------------------
 # Firewall checker findings
 # -------------------------

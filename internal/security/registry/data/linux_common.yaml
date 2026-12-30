@@ -1958,3 +1958,100 @@ permissions.unowned_file:
       id: "6.1.13, §6.1.14"
     - source: NIST
       id: "AC-3"
+
+permissions.hard_links_unprotected:
+  title: "The kernel lets an account make a hard link to a file it does not own"
+  severity: "HIGH"
+  cvss_score: 7.3
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The control is turned off, so there is nothing of it in force for a vulnerability to be in."
+  records:
+    setting: [state, value, line, match]
+  cwe: "CWE-62"
+  attack_techniques:
+    - id: "T1068"
+      basis:
+        - "NIST AC-6(1) enhances AC-6, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    The kernel states fs.protected_hardlinks as 0. Its documentation: "When
+    set to "0", hardlink creation behavior is unrestricted. When set to "1"
+    hardlinks cannot be created by users if they do not already own the
+    source file, or do not have read/write access to it." The kernel's own
+    default is 0, and a host has 1 where a file its distribution installs
+    sets it. The evidence states the value the kernel has now, then each
+    line of /etc/sysctl.conf and of a sysctl.d directory that sets it, with
+    the pattern where the line names it by one. Which line holds at the next
+    start is for the program that reads them to decide. On Ubuntu with the
+    setting at 0, an account without root made a hard link in /tmp to
+    /etc/shadow, and with it at 1 was refused.
+  impact: >
+    An account can put a name of its own, in a directory it can write to, on
+    a file it can neither read nor write. The kernel's documentation names
+    what that gives: a privileged program that follows the name crosses a
+    privilege boundary, and a set-user-ID file linked this way stays on the
+    disk after the administrator replaces it with a corrected one.
+  resolution: >
+    Turn the protection on now: sysctl -w fs.protected_hardlinks=1. So that
+    it holds at the next start, correct or remove each line the evidence
+    shows setting it to 0, set fs.protected_hardlinks = 1 in a file under
+    /etc/sysctl.d, and read the value again after the host has started.
+  references:
+    - source: NIST
+      id: "AC-6(1)"
+    - source: NIST
+      id: "CM-6"
+    - source: URL
+      title: "The Linux Kernel documentation: Documentation for /proc/sys/fs/, protected_hardlinks"
+      url: "https://docs.kernel.org/admin-guide/sysctl/fs.html#protected-hardlinks"
+      version: "Linux 7.4"
+      verified: "2026-12-29"
+
+permissions.symlinks_unprotected:
+  title: "The kernel follows another account's symbolic link in a shared sticky directory"
+  severity: "HIGH"
+  cvss_score: 7.3
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The control is turned off, so there is nothing of it in force for a vulnerability to be in."
+  records:
+    setting: [state, value, line, match]
+  cwe: "CWE-61"
+  attack_techniques:
+    - id: "T1068"
+      basis:
+        - "NIST AC-6(1) enhances AC-6, which maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    The kernel states fs.protected_symlinks as 0. Its documentation: "When
+    set to "0", symlink following behavior is unrestricted. When set to "1"
+    symlinks are permitted to be followed only when outside a sticky
+    world-writable directory, or when the uid of the symlink and follower
+    match, or when the directory owner matches the symlink's owner." The
+    kernel's own default is 0, and a host has 1 where a file its
+    distribution installs sets it. The evidence states the value the kernel
+    has now, then each line of /etc/sysctl.conf and of a sysctl.d directory
+    that sets it, with the pattern where the line names it by one. Which
+    line holds at the next start is for the program that reads them to
+    decide. On Ubuntu with the setting at 0, root followed a symbolic link
+    an account without root made in /tmp, and with it at 1 was refused.
+  impact: >
+    An account can leave a symbolic link in /tmp, or another directory every
+    account writes to, under a name a privileged program is about to open,
+    and the program then reads or writes the file the link leads to as its
+    own user. The kernel's documentation calls this "a long-standing class
+    of security issues".
+  resolution: >
+    Turn the protection on now: sysctl -w fs.protected_symlinks=1. So that
+    it holds at the next start, correct or remove each line the evidence
+    shows setting it to 0, set fs.protected_symlinks = 1 in a file under
+    /etc/sysctl.d, and read the value again after the host has started.
+  references:
+    - source: NIST
+      id: "AC-6(1)"
+    - source: NIST
+      id: "CM-6"
+    - source: URL
+      title: "The Linux Kernel documentation: Documentation for /proc/sys/fs/, protected_symlinks"
+      url: "https://docs.kernel.org/admin-guide/sysctl/fs.html#protected-symlinks"
+      version: "Linux 7.4"
+      verified: "2026-12-29"

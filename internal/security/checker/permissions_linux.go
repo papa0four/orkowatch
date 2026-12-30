@@ -9,18 +9,42 @@ import (
 	"os"
 	"slices"
 
+	"github.com/papa0four/orkowatch/internal/osfingerprint"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 // platformPermissionRules are the rules Linux adds to those every Unix check
-// judges.
-var platformPermissionRules = []registry.FindingKey{ruleSSHDir}
+// judges, with the one only some families define on a host of such a family.
+func platformPermissionRules(osCtx registry.OSContext) []registry.FindingKey {
+	rules := []registry.FindingKey{ruleSSHDir, ruleHardLinks, ruleSymlinks}
+	if _, defined := registry.Lookup(osCtx, ruleSELinux); defined {
+		rules = append(rules, ruleSELinux)
+	}
+	return rules
+}
 
 // checkPlatformPermissions concludes them, and those of the host's family.
 func checkPlatformPermissions(ctx context.Context, osCtx registry.OSContext, root string, r *report) {
 	checkSSHDirs(ctx, root, r)
 	checkSELinux(osCtx, root, r)
+	checkLinkProtections(root, r)
+}
+
+// guestContainer is what a host that runs another's kernel is named as.
+const guestContainer = "container"
+
+// guestKernel names what the host is where it runs another's kernel, a
+// container, and is empty for a host with its own.
+func guestKernel() string {
+	container := osfingerprint.ContainerOf(func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	})
+	if container == nil {
+		return ""
+	}
+	return guestContainer
 }
 
 // platformLocations lists the places Linux adds to the common set: /dev/shm is
