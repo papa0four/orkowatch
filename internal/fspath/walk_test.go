@@ -180,7 +180,7 @@ func planted(t *testing.T) (root, file string) {
 	if err := os.Mkdir(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, []byte("rule"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(plantedRule), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return root, file

@@ -1,0 +1,159 @@
+// internal/fspath/files.go
+
+package fspath
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+)
+
+// ErrChanged means the file opened is not the one the walk to it met: what
+// is at the path was replaced between the two.
+var ErrChanged = errors.New("replaced while it was read")
+
+type (
+	// Files finds and reads the files of one file system for one reader, and
+	// knows each by the file itself, so two names of one file, a link or a
+	// hard link, are one file to the reader. A name is walked once and where
+	// it led is kept, a failure as well, so the reader has one account of
+	// the file system however often it asks. No content is kept. It is for
+	// one goroutine.
+	Files struct {
+		fsys   fs.ReadLinkFS
+		limit  int64
+		walked map[string]walk
+		names  map[string]string
+		known  []knownFile
+	}
+
+	// walk is where a name led, or why it led to no file.
+	walk struct {
+		found Found
+		err   error
+	}
+
+	// Found is the file a name led to. File is the name the file is known
+	// by for as long as the Files that found it is used: where the first
+	// name that reached it led. Trail is the way this name took, and leads
+	// to another name where the file has more than one.
+	Found struct {
+		File  string
+		Trail Trail
+	}
+
+	// knownFile is a file of a host and the name it is known by.
+	knownFile struct {
+		info fs.FileInfo
+		name string
+	}
+)
+
+// In returns the files of fsys, none of them found yet.
+func In(fsys fs.ReadLinkFS) *Files {
+	return &Files{fsys: fsys, limit: maxHostFile, walked: map[string]walk{}, names: map[string]string{}}
+}
+
+// Find returns the file name leads to, with the error of Follow where it
+// leads to none. A file of a host is known by its volume and file number, as
+// os.SameFile compares them, so the first sight of a path costs a comparison
+// with each file found before it and a name asked again costs a lookup. A
+// file system that states no such thing, as one made for a test, has its
+// files known by where their names lead.
+func (f *Files) Find(name string) (Found, error) {
+	if was, asked := f.walked[name]; asked {
+		return was.found, was.err
+	}
+	found, err := f.find(name)
+	f.walked[name] = walk{found: found, err: err}
+	return found, err
+}
+
+// find walks name and names the file it leads to.
+func (f *Files) find(name string) (Found, error) {
+	trail, err := Follow(f.fsys, name)
+	if err != nil {
+		return Found{Trail: trail}, err
+	}
+	known, seen := f.names[trail.File]
+	if !seen {
+		known = trail.File
+		if info, ok := trail.reached(); ok && ofHost(info) {
+			known = f.knownAs(info, trail.File)
+		}
+		f.names[trail.File] = known
+	}
+	return Found{File: known, Trail: trail}, nil
+}
+
+// ofHost reports whether info describes a file of a host, the only kind
+// os.SameFile holds for. On Windows os reads a file's volume and index at the
+// first comparison and not as it describes the file, so this is also where
+// they are read: at the walk, and not from what is at the path later.
+func ofHost(info fs.FileInfo) bool {
+	return os.SameFile(info, info)
+}
+
+// knownAs returns the name the file of a host info describes is known by,
+// which is name where it was not found before.
+func (f *Files) knownAs(info fs.FileInfo, name string) string {
+	for _, file := range f.known {
+		if os.SameFile(file.info, info) {
+			return file.name
+		}
+	}
+	f.known = append(f.known, knownFile{info: info, name: name})
+	return name
+}
+
+// Read reads whole the regular file found leads to. A file of a host, which
+// is one os.SameFile holds for, is compared as opened with the one the walk
+// met, so a file put in its place between the two fails with ErrChanged and
+// is not read as the one found. Anything but a regular file fails with
+// ErrNotRegular and a file over the limit with ErrTooLarge.
+func (f *Files) Read(found Found) ([]byte, error) {
+	path := found.Trail.File
+	walked, ok := found.Trail.reached()
+	if !ok || !walked.Mode().IsRegular() {
+		return nil, &fs.PathError{Op: "read", Path: path, Err: ErrNotRegular}
+	}
+	file, err := f.fsys.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close() //nolint:errcheck // read-only file; close error does not affect what was read
+
+	opened, err := file.Stat()
+	switch {
+	case err != nil:
+		return nil, err
+	case !opened.Mode().IsRegular():
+		return nil, &fs.PathError{Op: "read", Path: path, Err: ErrNotRegular}
+	case ofHost(opened) && !os.SameFile(walked, opened):
+		return nil, &fs.PathError{Op: "read", Path: path, Err: ErrChanged}
+	}
+	return readWhole(file, path, f.limit)
+}
+
+// readWhole reads file, which is at path, up to limit.
+func readWhole(file io.Reader, path string, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	switch {
+	case err != nil:
+		return nil, err
+	case int64(len(data)) > limit:
+		return nil, &fs.PathError{Op: "read", Path: path, Err: ErrTooLarge}
+	}
+	return data, nil
+}
+
+// reached describes what the trail leads to. It reports false where the last
+// element walked is not that, as when the path ends in two periods.
+func (t Trail) reached() (fs.FileInfo, bool) {
+	if len(t.Steps) == 0 {
+		return nil, false
+	}
+	last := t.Steps[len(t.Steps)-1]
+	return last.Info, last.Path == t.File && last.Info.Mode()&fs.ModeSymlink == 0
+}

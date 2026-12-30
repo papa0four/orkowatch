@@ -4,7 +4,6 @@ package fspath
 
 import (
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -79,14 +78,7 @@ func (h host) ReadFile(name string) ([]byte, error) {
 	}
 	defer file.Close() //nolint:errcheck // read-only file; close error does not affect what was read
 
-	data, err := io.ReadAll(io.LimitReader(file, h.limit+1))
-	switch {
-	case err != nil:
-		return nil, err
-	case int64(len(data)) > h.limit:
-		return nil, &fs.PathError{Op: "read", Path: path, Err: ErrTooLarge}
-	}
-	return data, nil
+	return readWhole(file, path, h.limit)
 }
 
 // ReadDir lists a directory in the order of its names.
