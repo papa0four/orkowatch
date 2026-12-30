@@ -13,7 +13,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/winfolder"
 )
 
-func TestFollowPathFollowsAJunction(t *testing.T) {
+func TestHostPathsFollowFollowsAJunction(t *testing.T) {
 	root, file := planted(t)
 	junction := filepath.Join(root, "junction")
 	shell, err := winfolder.System.Path("cmd.exe")
@@ -24,9 +24,9 @@ func TestFollowPathFollowsAJunction(t *testing.T) {
 	if out, err := exec.Command(shell, "/c", "mklink", "/J", junction, filepath.Dir(file)).CombinedOutput(); err != nil {
 		t.Fatalf("mklink /J: %v: %s", err, out)
 	}
-	trail, err := FollowPath(filepath.Join(junction, "real"))
+	trail, err := OnHost(t.Context()).Follow(filepath.Join(junction, "real"))
 	if err != nil || trail.File != file {
-		t.Fatalf("FollowPath through a junction = %q, %v; want %q", trail.File, err, file)
+		t.Fatalf("HostPaths.Follow through a junction = %q, %v; want %q", trail.File, err, file)
 	}
 	for _, step := range trail.Steps {
 		if step.Path == junction && step.Link == "" {
@@ -38,7 +38,7 @@ func TestFollowPathFollowsAJunction(t *testing.T) {
 // A link made with text that goes up after going through another link is
 // resolved by Windows on the names alone, where a Unix system follows the
 // other link first. The system is asked.
-func TestFollowPathReadsLinkTextAsWindowsDoes(t *testing.T) {
+func TestHostPathsFollowReadsLinkTextAsWindowsDoes(t *testing.T) {
 	root, _ := planted(t)
 	shell, err := winfolder.System.Path("cmd.exe")
 	if err != nil {
@@ -67,7 +67,7 @@ func TestFollowPathReadsLinkTextAsWindowsDoes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the system does not open the link: %v", err)
 	}
-	trail, err := FollowPath(climbs)
+	trail, err := OnHost(t.Context()).Follow(climbs)
 	if err != nil {
 		t.Fatalf("the walk: %v", err)
 	}

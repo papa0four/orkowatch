@@ -28,7 +28,7 @@ func platformPermissionRules(osCtx registry.OSContext) []registry.FindingKey {
 func checkPlatformPermissions(ctx context.Context, osCtx registry.OSContext, root string, r *report) {
 	checkSSHDirs(ctx, root, r)
 	checkSELinux(osCtx, root, r)
-	checkLinkProtections(root, r)
+	checkLinkProtections(ctx, root, r)
 }
 
 // guestContainer is what a host that runs another's kernel is named as.

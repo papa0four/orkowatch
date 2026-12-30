@@ -22,7 +22,7 @@ import (
 // none does, whatever the rule concluded; on a host without it the rules
 // rest on nothing.
 func TestSSHRulesRestOnTheServer(t *testing.T) {
-	osCtx := registry.DetectOS()
+	osCtx := registry.DetectOS(t.Context())
 	result := NewSSHChecker(osCtx, func(context.Context) Listeners { return Listeners{} }).Check(context.Background())
 	if len(result.Conditions) == 0 {
 		t.Fatal("no conditions")

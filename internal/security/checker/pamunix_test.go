@@ -172,7 +172,7 @@ func TestApplyNullok(t *testing.T) {
 // An account with an empty password states the services that admit it, and
 // the rule on its shell does not.
 func TestEmptyPasswordStatesItsServices(t *testing.T) {
-	r := newReport(checkIdentity{osCtx: registry.DetectOS()})
+	r := newReport(checkIdentity{osCtx: registry.DetectOS(t.Context())})
 	host := hostAccounts{
 		accounts:      []userAccount{{username: "alice", uid: 1001, shell: "/bin/sh", password: passwordEmpty}},
 		emptyAdmitted: "login, su",

@@ -262,14 +262,8 @@ func locationOf(path string) string {
 	return ""
 }
 
-var (
-	// errNoIdentity is an entry the platform gave no owner, group, and device for.
-	errNoIdentity = errors.New("no filesystem identity")
-
-	// errNoAnswer is a read the scan could not go on without that went
-	// unanswered for the bound.
-	errNoAnswer = fmt.Errorf("no answer within %s", treewalk.ReadBound)
-)
+// errNoIdentity is an entry the platform gave no owner, group, and device for.
+var errNoIdentity = errors.New("no filesystem identity")
 
 // The rules this check concludes: three judged on the critical paths, three on
 // every entry the traversal visits.
@@ -425,7 +419,7 @@ func resolveRoot(ctx context.Context, root string) (string, error) {
 		return resolved{path, err}
 	})
 	if !answered {
-		got.err = cmp.Or(ctx.Err(), errNoAnswer)
+		got.err = cmp.Or(ctx.Err(), treewalk.ErrNoAnswer)
 	}
 	if got.err != nil {
 		return "", fmt.Errorf("resolve scan root %s: %w", root, got.err)
@@ -480,13 +474,14 @@ func ScanRootAccessible(ctx context.Context, path string) error {
 func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root string, r *report) {
 	judge := pathJudge{groups: readHostGroups(ctx), regular: regularAccount(), families: p.osCtx.Families}
 	controlled := newControlledPaths(pathControl{groups: judge.groups, regular: judge.regular, owner: hostOwner})
+	paths := fspath.OnHost(ctx)
 	var checked int
 	for _, cpath := range p.paths {
 		if !fspath.Within(cpath.path, root) {
 			continue
 		}
 		checked++
-		judge.check(cpath, controlled, r)
+		judge.check(paths, cpath, controlled, r)
 	}
 
 	if checked == 0 {
@@ -526,8 +521,8 @@ func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root str
 // is expected of it. A path that is a link to nothing, or to itself, is not
 // an absent path: what was meant to be there is not known, so the two rules
 // have no judgment and say which link it is.
-func (j pathJudge) check(cp criticalPath, controlled *controlledPaths, r *report) {
-	trail, err := fspath.FollowPath(cp.path)
+func (j pathJudge) check(paths *fspath.HostPaths, cp criticalPath, controlled *controlledPaths, r *report) {
+	trail, err := paths.Follow(cp.path)
 	info, reached := trail.Reached()
 	above := trail
 	if err == nil && reached {
@@ -702,7 +697,7 @@ func planFor(ctx context.Context, root string) (scanPlan, error) {
 	})
 	switch {
 	case !answered:
-		return scanPlan{stray: leftNoTable}, cmp.Or(ctx.Err(), errNoAnswer)
+		return scanPlan{stray: leftNoTable}, cmp.Or(ctx.Err(), treewalk.ErrNoAnswer)
 	case read.err != nil:
 		return scanPlan{stray: leftNoTable}, read.err
 	case !read.judged:
@@ -781,7 +776,7 @@ func (w *fsWalk) enter(ctx context.Context, root, point string) (entered, error)
 	case ctx.Err() != nil:
 		return entered{}, ctx.Err()
 	case point == root:
-		return entered{}, errNoAnswer
+		return entered{}, treewalk.ErrNoAnswer
 	}
 	return entered{found: w.giveUp(point, point)}, nil
 }

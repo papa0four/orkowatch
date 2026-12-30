@@ -202,7 +202,7 @@ func TestReadPAMStackKnowsAHardLink(t *testing.T) {
 		t.Skipf("this host does not let a hard link be made: %v", err)
 	}
 	debian := pamLayout{dirs: []string{"etc/pam.d"}, conf: "etc/pam.conf", atInclude: true}
-	wires := readPAMStack(newLinuxPAM(fspath.Host(dir), debian), []string{"pam_sss.so"}).wiring("pam_sss.so")
+	wires := readPAMStack(newLinuxPAM(fspath.Host(t.Context(), dir), debian), []string{"pam_sss.so"}).wiring("pam_sss.so")
 	if len(wires) != 1 || wires[0].line != "/etc/pam.d/common-auth:1" || wires[0].services != "common-auth, hard, login" {
 		t.Errorf("the rule of a file with two names: %+v", wires)
 	}

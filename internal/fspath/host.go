@@ -3,11 +3,14 @@
 package fspath
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/treewalk"
 )
 
 // maxHostFile is the most of a host's file that is read whole. It is a
@@ -37,9 +40,11 @@ type host struct {
 // so a directory entry or an include that names a FIFO or a device is
 // refused with ErrNotRegular and never waited on, and one too large to read
 // whole fails with ErrTooLarge. os.DirFS does neither. A link is described
-// and read as itself for Follow.
-func Host(root string) fs.ReadLinkFS {
-	return host{root: root, limit: maxHostFile}
+// and read as itself for Follow. Each read is held to treewalk.ReadBound and
+// ends with ctx. A path that went unanswered fails from then on with
+// treewalk.ErrNoAnswer, as does every path under it, without being asked.
+func Host(ctx context.Context, root string) fs.ReadLinkFS {
+	return bounded{ctx: ctx, fsys: host{root: root, limit: maxHostFile}, bound: treewalk.ReadBound, quiet: new(quietNames)}
 }
 
 // path is where name is on the host, or why name names nothing.

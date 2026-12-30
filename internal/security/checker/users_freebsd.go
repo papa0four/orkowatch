@@ -65,8 +65,8 @@ func regularUIDRange(conf []byte) uidRange {
 type hostPAM = *openPAM
 
 // newHostPAM returns the reading of the host's configuration.
-func newHostPAM([]registry.Distro) hostPAM {
-	return newOpenPAM(fspath.Host("/"), freeBSDPAM, hostOwner)
+func newHostPAM(ctx context.Context, _ []registry.Distro) hostPAM {
+	return newOpenPAM(fspath.Host(ctx, "/"), freeBSDPAM, hostOwner)
 }
 
 // freeBSDNullokShips is where FreeBSD 15.1 ships nullok on an auth rule of

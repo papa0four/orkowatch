@@ -29,7 +29,7 @@ func TestHostRefusesWhatIsNoRegularFile(t *testing.T) {
 	for _, name := range []string{"fifo", "endless"} {
 		done := make(chan error, 1)
 		go func() {
-			_, err := fs.ReadFile(Host(dir), name)
+			_, err := fs.ReadFile(Host(t.Context(), dir), name)
 			done <- err
 		}()
 		select {

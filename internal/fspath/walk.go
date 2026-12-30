@@ -5,9 +5,7 @@ package fspath
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -132,35 +130,6 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 		linked += len(text)
 	}
 	trail.File = at
-	return trail, nil
-}
-
-// FollowPath is Follow for a path of the host, with the trail in paths of the
-// host. A path that is not absolute is taken from the working directory. Two
-// periods in it are read as the system reads them, which path/filepath.Clean
-// does on Windows alone.
-func FollowPath(name string) (Trail, error) {
-	if !filepath.IsAbs(name) {
-		dir, err := os.Getwd()
-		if err != nil {
-			return Trail{}, err
-		}
-		name = dir + string(filepath.Separator) + name
-	}
-	root := filepath.VolumeName(name) + string(filepath.Separator)
-	onHost := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
-	within := filepath.ToSlash(linkText(strings.TrimPrefix(name, root)))
-	trail, err := follow(Host(root), name, elements(within))
-	for i := range trail.Steps {
-		trail.Steps[i].Path = onHost(trail.Steps[i].Path)
-	}
-	if trail.Dead != "" {
-		trail.Dead = onHost(trail.Dead)
-	}
-	if err != nil {
-		return trail, err
-	}
-	trail.File = onHost(trail.File)
 	return trail, nil
 }
 

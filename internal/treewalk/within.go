@@ -4,6 +4,7 @@ package treewalk
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"time"
 )
@@ -14,6 +15,9 @@ import (
 // down answers within several, so nothing that is going to answer is given
 // up on.
 const ReadBound = 30 * time.Second
+
+// ErrNoAnswer means a read went unanswered for ReadBound.
+var ErrNoAnswer = fmt.Errorf("no answer within %s", ReadBound)
 
 // Within runs read and returns what it returned, or reports false when read
 // went quiet for bound or ctx ended first. A read of a filesystem that has

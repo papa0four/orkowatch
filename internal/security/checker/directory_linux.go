@@ -21,8 +21,8 @@ import (
 // configuration of the clients whose rules are defined. What could not be read
 // is stated, so reduced coverage is not read as no wiring.
 func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report, pam hostPAM) {
-	root := fspath.Host("/")
-	directoryRests(r)
+	root := fspath.Host(ctx, "/")
+	directoryRests(ctx, r)
 	clients := directoryClients(u.osCtx.Families)
 	nss, problems := readNSSWiring(root, u.osCtx.Families)
 	stack := readPAMStack(pam, clientModules(clients))
@@ -58,15 +58,15 @@ var (
 // daemon's rules on the daemon, and the rules that judge a configuration a
 // library reads on that library, which the package of the client's commands
 // does not install on most families.
-func directoryRests(r *report) {
+func directoryRests(ctx context.Context, r *report) {
 	r.restsOnInstalled("sssd", slices.Concat([]registry.FindingKey{ruleSSSDPresent}, sssdFileRules, sssdContentRules)...)
 	r.restsOnInstalled("nslcd", slices.Concat([]registry.FindingKey{ruleNslcdPresent, ruleNslcdReadable}, nslcdUseRules)...)
-	for _, library := range installedLibraries(libraryDirs, krb5Libraries) {
+	for _, library := range installedLibraries(ctx, libraryDirs, krb5Libraries) {
 		for _, rule := range append([]registry.FindingKey{ruleKrb5Present}, krb5Rules...) {
 			r.restsOnProgram(rule, library)
 		}
 	}
-	for _, library := range installedLibraries(libraryDirs, ldapLibraries) {
+	for _, library := range installedLibraries(ctx, libraryDirs, ldapLibraries) {
 		for _, rule := range []registry.FindingKey{ruleLDAPPresent, ruleLDAPCertificate} {
 			r.restsOnProgram(rule, library)
 		}
@@ -77,14 +77,15 @@ func directoryRests(r *report) {
 // each file however many names and links lead to it, in order. A directory
 // that could not be searched gives none and is not reported: what a rule
 // rests on is context for its finding and changes no rule's result.
-func installedLibraries(dirs, names []string) []string {
+func installedLibraries(ctx context.Context, dirs, names []string) []string {
 	var libraries []string
 	seen := make(map[string]bool)
+	paths := fspath.OnHost(ctx)
 	for _, dir := range dirs {
 		for _, name := range names {
-			matches, _ := fspath.GlobPath(filepath.Join(dir, name)) //nolint:errcheck // see the function's comment
+			matches, _ := paths.Glob(filepath.Join(dir, name)) //nolint:errcheck // see the function's comment
 			for _, match := range matches {
-				trail, err := fspath.FollowPath(match)
+				trail, err := paths.Follow(match)
 				if err != nil || seen[trail.File] {
 					continue
 				}

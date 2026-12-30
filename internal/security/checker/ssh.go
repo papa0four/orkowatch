@@ -303,7 +303,7 @@ func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string, quot
 	if err != nil {
 		return p.config, err
 	}
-	p.root, p.fsys = root, fspath.Host(root)
+	p.root, p.fsys = root, fspath.Host(ctx, root)
 	p.files = fspath.In(p.fsys)
 	found, err := p.files.Find(name)
 	if err != nil {

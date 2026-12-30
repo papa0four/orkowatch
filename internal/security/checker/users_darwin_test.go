@@ -21,7 +21,7 @@ import (
 // password, which the reader does not see: an account with one trips nothing
 // of it.
 func TestMacJudgesTheRulesItDefines(t *testing.T) {
-	r := newReport(checkIdentity{osCtx: registry.DetectOS()})
+	r := newReport(checkIdentity{osCtx: registry.DetectOS(t.Context())})
 	analyzeUsers(hostAccounts{accounts: []userAccount{
 		{username: "_second", uid: rootUID, shell: "/usr/bin/false", isSystem: true},
 		{username: "alice", uid: minRegularUID, shell: "/bin/zsh", isAdmin: true, password: passwordEmpty},

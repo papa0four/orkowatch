@@ -55,8 +55,8 @@ type hostPAM = *linuxPAM
 
 // newHostPAM returns the reading of the configuration a host of families
 // has.
-func newHostPAM(families []registry.Distro) hostPAM {
-	return newLinuxPAM(fspath.Host("/"), pamLayoutFor(families))
+func newHostPAM(ctx context.Context, families []registry.Distro) hostPAM {
+	return newLinuxPAM(fspath.Host(ctx, "/"), pamLayoutFor(families))
 }
 
 // unusablePrefixes begin a shadow password field that passwd -l locked or
@@ -112,7 +112,7 @@ func readHostAccounts(ctx context.Context, pam hostPAM, families []registry.Dist
 	host.applyNullok(use, linuxNullokShips, families)
 	build := installedPAMUnix(ctx)
 	host.pamUnixFile = build.module
-	host.applyHashMethod(use, build, readEncryptMethods(fspath.Host("/")))
+	host.applyHashMethod(use, build, readEncryptMethods(fspath.Host(ctx, "/")))
 	return host, nil
 }
 

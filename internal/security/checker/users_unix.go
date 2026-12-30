@@ -225,7 +225,7 @@ func NewUserChecker(osCtx registry.OSContext) *UnixUserChecker {
 func (u *UnixUserChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(u.checkIdentity)
 
-	pam := newHostPAM(u.osCtx.Families)
+	pam := newHostPAM(ctx, u.osCtx.Families)
 	u.checkDirectoryClients(ctx, r, pam)
 	for program, rules := range privilegePrograms {
 		r.restsOnInstalled(program, rules...)

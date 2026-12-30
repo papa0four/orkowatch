@@ -183,7 +183,7 @@ func pamUnixNullok(arg string) bool {
 // built with the salt generator, and whether the libpam beside it reads
 // login.defs through libeconf.
 func installedPAMUnix(ctx context.Context) pamUnixBuild {
-	modules := installedLibraries(pamModuleDirs, []string{pamUnixModule})
+	modules := installedLibraries(ctx, pamModuleDirs, []string{pamUnixModule})
 	if len(modules) == 0 {
 		missing := pamUnixModule + " was not found in " + strings.Join(pamModuleDirs, ", ")
 		return pamUnixBuild{unknown: missing, unsalted: missing, unlinked: missing}

@@ -50,12 +50,12 @@ var productPlatforms = []string{"sles", "opensuse-leap"}
 // linuxPlatform reads the release files at their fixed paths. On the BSDs
 // gopsutil gives no error on OpenBSD and NetBSD when the system's name or
 // release cannot be read, so they are what uname states.
-func platformInformation() (platform, family, version string, err error) {
+func platformInformation(ctx context.Context) (platform, family, version string, err error) {
 	switch runtime.GOOS {
 	case OSDarwin:
 		return OSDarwin, "", "", nil
 	case OSLinux:
-		return linuxPlatform(fspath.Host("/"))
+		return linuxPlatform(fspath.Host(ctx, "/"))
 	}
 	platform, version, err = unameSystem(unix.Uname)
 	return platform, "", version, err

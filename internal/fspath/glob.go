@@ -30,20 +30,6 @@ func Matching(fsys fs.FS, pattern string) ([]string, error) {
 	return expand(fsys, pattern, false)
 }
 
-// GlobPath is Glob for a pattern that is a path of the host. A pattern that
-// is not absolute is taken from the working directory.
-func GlobPath(pattern string) ([]string, error) {
-	root, within, err := Rooted(pattern)
-	if err != nil {
-		return nil, err
-	}
-	matches, err := Glob(Host(root), within)
-	for i, match := range matches {
-		matches[i] = filepath.Join(root, filepath.FromSlash(match))
-	}
-	return matches, err
-}
-
 // Rooted splits a path of the host into the root of its volume and its name
 // in Host(root), which is a period for the root itself. A path that is not
 // absolute is taken from the working directory.

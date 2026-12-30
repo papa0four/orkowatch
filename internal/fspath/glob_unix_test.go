@@ -36,7 +36,7 @@ func TestGlobReportsADirectoryItCouldNotSearch(t *testing.T) {
 	}
 
 	for _, pattern := range []string{"*/*.conf", "*/x.conf"} {
-		got, err := GlobPath(filepath.Join(dir, filepath.FromSlash(pattern)))
+		got, err := OnHost(t.Context()).Glob(filepath.Join(dir, filepath.FromSlash(pattern)))
 		if !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("%s: error %v, want the directory that could not be searched", pattern, err)
 		}

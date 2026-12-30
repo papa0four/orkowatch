@@ -36,7 +36,7 @@ func TestFilesKnowAHostFileByEveryName(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "dir", "another"), []byte(plantedRule), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	files := In(Host(root))
+	files := In(Host(t.Context(), root))
 
 	first, err := files.Find("dir/hard")
 	if err != nil || first.File != "dir/hard" {
@@ -65,7 +65,7 @@ func TestFilesKnowAHostFileThroughItsLinks(t *testing.T) {
 		t.Skipf("this host does not let a hard link be made: %v", err)
 	}
 	symlink(t, "hard", filepath.Join(root, "dir", "softhard"))
-	files := In(Host(root))
+	files := In(Host(t.Context(), root))
 
 	for _, name := range []string{"dir/real", "dir/soft", "dir/hard", "dir/softhard"} {
 		if found, err := files.Find(name); err != nil || found.File != "dir/real" {
@@ -132,7 +132,7 @@ func TestFilesWalkANameOnce(t *testing.T) {
 // A file put at the path after the walk is not read as the file found.
 func TestFilesRefuseAFileReplacedSinceItWasFound(t *testing.T) {
 	root, file := planted(t)
-	files := In(Host(root))
+	files := In(Host(t.Context(), root))
 	found, err := files.Find("dir/real")
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestFilesRefuseAFileReplacedSinceItWasFound(t *testing.T) {
 // one at the limit is read.
 func TestFilesReadOnlyARegularFileWithinTheLimit(t *testing.T) {
 	root, _ := planted(t)
-	files := In(Host(root))
+	files := In(Host(t.Context(), root))
 
 	dir, err := files.Find("dir")
 	if err != nil {

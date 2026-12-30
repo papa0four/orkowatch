@@ -43,13 +43,13 @@ func TestInstalledLibraries(t *testing.T) {
 		}
 	}
 	dirs := []string{lib, lib64, filepath.Join(lib, "*")}
-	if got, want := installedLibraries(dirs, ldapLibraries), []string{filepath.Join(lib64, "libldap.so.2"), filepath.Join(arch, "libldap-2.5.so.0")}; !slices.Equal(got, want) {
+	if got, want := installedLibraries(t.Context(), dirs, ldapLibraries), []string{filepath.Join(lib64, "libldap.so.2"), filepath.Join(arch, "libldap-2.5.so.0")}; !slices.Equal(got, want) {
 		t.Errorf("the LDAP libraries are %q, want %q", got, want)
 	}
-	if got, want := installedLibraries(dirs, krb5Libraries), []string{filepath.Join(lib, "libkrb5.so.3")}; !slices.Equal(got, want) {
+	if got, want := installedLibraries(t.Context(), dirs, krb5Libraries), []string{filepath.Join(lib, "libkrb5.so.3")}; !slices.Equal(got, want) {
 		t.Errorf("the Kerberos libraries are %q, want %q", got, want)
 	}
-	if got := installedLibraries(dirs, []string{"libnone.so.1"}); got != nil {
+	if got := installedLibraries(t.Context(), dirs, []string{"libnone.so.1"}); got != nil {
 		t.Errorf("a library that is not installed is found as %q", got)
 	}
 }
@@ -59,10 +59,10 @@ func TestInstalledLibraries(t *testing.T) {
 // leads to, whatever they concluded, and on nothing where the host has
 // neither.
 func TestDirectoryRulesRestOnDaemonAndLibrary(t *testing.T) {
-	result := NewUserChecker(registry.DetectOS()).Check(context.Background())
+	result := NewUserChecker(registry.DetectOS(t.Context())).Check(context.Background())
 	judged := 0
 	for _, condition := range result.Conditions {
-		files, directory := directoryInstalls(condition.Key)
+		files, directory := directoryInstalls(t.Context(), condition.Key)
 		if !directory {
 			continue
 		}
@@ -81,7 +81,7 @@ func TestDirectoryRulesRestOnDaemonAndLibrary(t *testing.T) {
 
 // directoryInstalls is the files on this host that a directory rule rests
 // on, and whether key is one.
-func directoryInstalls(key string) ([]string, bool) {
+func directoryInstalls(ctx context.Context, key string) ([]string, bool) {
 	for prefix, program := range map[string]string{"users.sssd_": "sssd", "users.nslcd_": "nslcd"} {
 		if strings.HasPrefix(key, prefix) {
 			if path, err := hostcmd.Find(program); err == nil {
@@ -92,9 +92,9 @@ func directoryInstalls(key string) ([]string, bool) {
 	}
 	switch {
 	case strings.HasPrefix(key, "users.ldap_"):
-		return installedLibraries(libraryDirs, ldapLibraries), true
+		return installedLibraries(ctx, libraryDirs, ldapLibraries), true
 	case strings.HasPrefix(key, "users.krb5_"), strings.HasPrefix(key, "users.kerberos_"):
-		return installedLibraries(libraryDirs, krb5Libraries), true
+		return installedLibraries(ctx, libraryDirs, krb5Libraries), true
 	}
 	return nil, false
 }

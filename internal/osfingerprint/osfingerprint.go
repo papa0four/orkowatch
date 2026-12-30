@@ -568,7 +568,7 @@ func GetOSFingerprint(ctx context.Context) (*OSInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: hostname: %w", err)
 	}
-	platform, family, version, err := platformInformation()
+	platform, family, version, err := platformInformation(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: platform: %w", err)
 	}

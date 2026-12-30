@@ -715,7 +715,7 @@ func incompleteDetail(result *ScanResult) string {
 // fingerprint module skipped, has the support of its release stated as that
 // module states it.
 func (c *allCmd) runSecurityAuditModule(ctx context.Context, data *held.Run, mask selection.CheckMask, hostInfo *osfingerprint.OSInfo, hostSockets *sockets.View, reporter tui.Reporter) (*audit.Result, error) {
-	auditor := audit.NewSecurityAuditor(audit.Options{
+	auditor := audit.NewSecurityAuditor(ctx, audit.Options{
 		Observer:       security.Observe(reporter),
 		Checks:         selection.EnabledChecks(mask),
 		Unselected:     c.audit.Unselected(mask),

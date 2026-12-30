@@ -167,8 +167,8 @@ type (
 )
 
 // NewSecurityAuditor creates a new security auditor based on the OS
-func NewSecurityAuditor(opts Options) *SecurityAuditor {
-	osCtx := registry.DetectOS()
+func NewSecurityAuditor(ctx context.Context, opts Options) *SecurityAuditor {
+	osCtx := registry.DetectOS(ctx)
 
 	auditor := &SecurityAuditor{
 		observer:  opts.Observer,

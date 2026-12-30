@@ -63,9 +63,9 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 	}
 }
 
-func TestGlobPathOfARootIsTheRoot(t *testing.T) {
+func TestHostPathsGlobOfARootIsTheRoot(t *testing.T) {
 	root := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
-	if got, err := GlobPath(root); err != nil || !slices.Equal(got, []string{root}) {
-		t.Errorf("GlobPath(%q) = %q, %v; want the root alone", root, got, err)
+	if got, err := OnHost(t.Context()).Glob(root); err != nil || !slices.Equal(got, []string{root}) {
+		t.Errorf("HostPaths.Glob(%q) = %q, %v; want the root alone", root, got, err)
 	}
 }

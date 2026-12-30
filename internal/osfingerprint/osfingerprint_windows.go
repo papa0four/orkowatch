@@ -51,7 +51,7 @@ type values interface {
 
 // platformInformation is the host's platform, family, and version as
 // gopsutil reads them from the system's own calls and registry.
-func platformInformation() (platform, family, version string, err error) {
+func platformInformation(context.Context) (platform, family, version string, err error) {
 	return host.PlatformInformation()
 }
 
