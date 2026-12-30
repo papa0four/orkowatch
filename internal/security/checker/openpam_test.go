@@ -251,3 +251,23 @@ func TestOpenPAMRefusesAPolicyThatLeadsToADirectory(t *testing.T) {
 		t.Errorf("the chain of a policy that leads to a directory: %q, want it refused as no regular file", why)
 	}
 }
+
+// Two periods in a module's path go up from where a link before them leads,
+// as OpenPAM was seen to open it on FreeBSD 15.1, and a slash at the end of a
+// file's path opens nothing.
+func TestOpenPAMModuleGoesUpFromWhereALinkLeads(t *testing.T) {
+	fsys := fstest.MapFS{
+		"srv/lnk":        linkTo("/opt/far/in"),
+		"opt/far/in/x":   {Mode: 0o444},
+		"opt/far/own.so": {Mode: 0o444},
+		"srv/decoy.so":   {Mode: 0o444},
+	}
+	lib := newOpenPAM(fsys, freeBSDPAM, ownerInSys)
+	for name, opens := range map[string]bool{
+		"/srv/lnk/../own.so": true, "//opt//far//own.so": true, "/srv/lnk/../decoy.so": false, "/opt/far/own.so/": false,
+	} {
+		if err := lib.module(name); (err == nil) != opens {
+			t.Errorf("%s: %v, opened %t, want %t", name, err, !opens, opens)
+		}
+	}
+}

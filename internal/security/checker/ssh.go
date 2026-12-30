@@ -487,7 +487,7 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 	}
 	for _, pattern := range patterns {
 		root, within, err := fspath.Rooted(includePath(p.dir, pattern))
-		if err == nil && root != p.root {
+		if err == nil && !strings.EqualFold(root, p.root) {
 			err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
 		}
 		if err != nil {
@@ -541,14 +541,25 @@ func (p *sshdParser) includeFile(ctx context.Context, name string, block int) er
 
 // includePath resolves an Include pattern as sshd does: a pattern beginning
 // with a slash is absolute, and any other is relative to dir, the directory
-// holding the main configuration. Windows sshd follows the same rule, so a
-// pattern beginning with a drive letter is joined to dir there and matches
-// nothing, and a leading slash names a path on dir's drive.
+// holding the main configuration. Nothing of it is reduced, for the walk to
+// read two periods as the system does.
+//
+// Windows sshd follows the same rule, so a pattern beginning with a drive
+// letter is relative to dir and matches nothing. After the slash it was seen
+// to take a drive with a path from its root, and two slashes as the start of
+// a network path; any other names a path on dir's drive.
 func includePath(dir, pattern string) string {
-	if strings.HasPrefix(pattern, "/") {
-		return filepath.FromSlash(filepath.VolumeName(dir) + pattern)
+	if !strings.HasPrefix(pattern, "/") {
+		return dir + string(filepath.Separator) + filepath.FromSlash(pattern)
 	}
-	return filepath.Join(dir, pattern)
+	absolute := filepath.FromSlash(pattern)
+	switch onDrive := absolute[1:]; {
+	case filepath.VolumeName(absolute) != "":
+		return absolute
+	case filepath.VolumeName(onDrive) != "" && filepath.IsAbs(onDrive):
+		return onDrive
+	}
+	return filepath.VolumeName(dir) + absolute
 }
 
 // directiveSetting is the setting a judged directive's arguments make, or the

@@ -47,13 +47,14 @@ func GlobDir(pattern string) string {
 
 // patternElements are the elements of pattern, a period alone for a pattern
 // that names the root. None is reduced: two periods after a link go up from
-// where the link leads, which the text alone does not say.
+// where the link leads, which the text alone does not say. A pattern that
+// ends in a slash ends in a period, as a name does, so it matches a directory
+// and no file: sshd was seen to read no file an Include names with one.
 func patternElements(pattern string) []string {
-	elements := strings.FieldsFunc(pattern, func(r rune) bool { return r == '/' })
-	if len(elements) == 0 {
-		return []string{"."}
+	if names := elements(pattern); len(names) > 0 {
+		return names
 	}
-	return elements
+	return []string{"."}
 }
 
 // under is the name elements make as they are written, and a period where
@@ -65,12 +66,25 @@ func under(elements ...string) string {
 	return strings.Join(elements, "/")
 }
 
-// below is name in dir, as written.
-func below(dir, name string) string {
+// Below is the name of what a program opens as dir, a slash, and name, with
+// nothing of either reduced: two periods in name go up from where a link
+// before them leads. path.Join takes them from the text, which names another
+// file.
+func Below(dir, name string) string {
 	if dir == "." {
 		return name
 	}
-	return dir + "/" + name
+	return strings.TrimRight(dir, "/") + "/" + name
+}
+
+// FromRoot is the name in Host("/") of a slash path that begins at the root,
+// as written, which Follow then walks as the system does. It is a period for
+// the root itself.
+func FromRoot(path string) string {
+	if name := strings.TrimLeft(path, "/"); name != "" {
+		return name
+	}
+	return "."
 }
 
 // Rooted splits a path of the host into the root of its volume and its name
@@ -83,11 +97,7 @@ func Rooted(path string) (root, name string, err error) {
 		return "", "", err
 	}
 	volume := filepath.VolumeName(path)
-	name = strings.TrimLeft(filepath.ToSlash(path[len(volume):]), "/")
-	if name == "" {
-		name = "."
-	}
-	return volume + string(filepath.Separator), name, nil
+	return volume + string(filepath.Separator), FromRoot(filepath.ToSlash(path[len(volume):])), nil
 }
 
 // HostPath is the path of the host that name is in Host(root), as written.
@@ -126,7 +136,7 @@ func expand(fsys fs.ReadLinkFS, pattern string, hidden bool) ([]string, error) {
 				unsearched = append(unsearched, err)
 			}
 			for _, name := range names {
-				found = append(found, below(dir, name))
+				found = append(found, Below(dir, name))
 			}
 		}
 		dirs = found

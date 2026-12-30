@@ -5,6 +5,8 @@
 package fspath
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -129,6 +131,17 @@ func TestHostPathsFollowReadsAPathAsWindowsDoes(t *testing.T) {
 		}
 		if walked, err := os.Lstat(trail.File); err != nil || !os.SameFile(system, walked) {
 			t.Errorf("%s: HostPaths.Follow(%q) leads to %q (%v), which is not what Windows opens", name, path, trail.File, err)
+		}
+	}
+}
+
+// A name Windows holds no file by is one that is not there, below a
+// directory and as the directory of another name.
+func TestFollowTakesANameWindowsRefusesAsAbsent(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{`C:\x.conf`, `a<b`, `a|b\x.conf`} {
+		if _, err := OnHost(t.Context()).Follow(dir + `\` + name); !errors.Is(err, fs.ErrNotExist) || Unfinished(err) {
+			t.Errorf("%s: %v, want fs.ErrNotExist", name, err)
 		}
 	}
 }

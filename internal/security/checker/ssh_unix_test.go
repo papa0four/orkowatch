@@ -146,3 +146,35 @@ func TestSSHConfigPathNotPassedOnAPartialRead(t *testing.T) {
 		t.Errorf("the rule passes on a configuration that was not read in full: %+v", got)
 	}
 }
+
+// Two periods in an Include go up from where a link before them leads, as
+// sshd was seen to read them on Linux and FreeBSD, whether the pattern is
+// relative or absolute. The file their text alone names is not the one read,
+// and neither is a file an Include names with a slash at its end.
+func TestIncludeGoesUpFromWhereALinkLeads(t *testing.T) {
+	dir := writeConfig(t, map[string]string{
+		"far/x.conf":   "PermitRootLogin yes\n",
+		"far/in/.keep": "",
+		"x.conf":       "PermitRootLogin forced-commands-only\n",
+	})
+	if err := os.Symlink("far/in", filepath.Join(dir, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	for include, want := range map[string]string{
+		"lnk/../x.conf":         "yes",
+		"lnk/../x.c*":           "yes",
+		dir + "/lnk/../x.conf":  "yes",
+		dir + "//far//x.conf":   "yes",
+		dir + "/far/x.conf/":    "no",
+		"far/in/../../x.conf":   "forced-commands-only",
+		dir + "/absent/../x.c*": "no",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "sshd_config"), []byte("Include "+include+"\nPermitRootLogin no\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config, err := parseIn(t, dir)
+		if got := config.global[keywordRootLogin].value; err != nil || got != want {
+			t.Errorf("Include %s: PermitRootLogin = %q, %v, want %q", include, got, err, want)
+		}
+	}
+}

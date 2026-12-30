@@ -461,7 +461,7 @@ func (o *openPAM) findModule(name string) error {
 		if !strings.HasPrefix(name, "/") {
 			return refusal("a module is named by an absolute path or by no path")
 		}
-		return o.examine(strings.TrimPrefix(path.Clean(name), "/"))
+		return o.examine(fspath.FromRoot(name))
 	}
 	if !strings.HasSuffix(name, pamModuleSuffix) {
 		name += pamModuleSuffix

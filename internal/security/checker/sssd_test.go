@@ -324,8 +324,9 @@ func TestSSSDSnippetIsPresence(t *testing.T) {
 
 // A snippet that is a link is the file it leads to, applied where the link
 // stands and named once. A snippet that is a link to no file is passed over
-// and stated, and the rest is used. sssd.conf as a link to nowhere is no
-// file, and as a link to itself is an error.
+// and stated, and the rest is used. sssd.conf as a link to nowhere is stated
+// and is no file, as SSSD 2.9 was seen to take it, and as a link to itself is
+// an error.
 func TestReadSSSDConfigThroughLinks(t *testing.T) {
 	fsys := fstest.MapFS{
 		"etc/sssd/sssd.conf":           sssdFile("[sssd]\ndomains = corp\n[domain/corp]\ncache_credentials = true\n"),
@@ -361,8 +362,13 @@ func TestReadSSSDConfigThroughLinks(t *testing.T) {
 		}
 	}
 
-	if _, err := readSSSDConfig(fstest.MapFS{"etc/sssd/sssd.conf": linkTo("absent")}); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("sssd.conf as a link to nowhere: %v, want fs.ErrNotExist", err)
+	gone, err := readSSSDConfig(fstest.MapFS{"etc/sssd/sssd.conf": linkTo("absent")})
+	if want := []string{"/etc/sssd/sssd.conf is a link that leads nowhere"}; !errors.Is(err, fs.ErrNotExist) || !slices.Equal(gone.skipped, want) {
+		t.Errorf("sssd.conf as a link to nowhere: %v, skipped %q, want fs.ErrNotExist and %q", err, gone.skipped, want)
+	}
+	absent, err := readSSSDConfig(fstest.MapFS{"etc/passwd": text("")})
+	if !errors.Is(err, fs.ErrNotExist) || len(absent.skipped) != 0 {
+		t.Errorf("no sssd.conf: %v, skipped %q, want fs.ErrNotExist and nothing", err, absent.skipped)
 	}
 	if _, err := readSSSDConfig(fstest.MapFS{"etc/sssd/sssd.conf": linkTo("sssd.conf")}); !errors.Is(err, fspath.ErrLoop) {
 		t.Errorf("sssd.conf as a link to itself: %v, want ErrLoop", err)

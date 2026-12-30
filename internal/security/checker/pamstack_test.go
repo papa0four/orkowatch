@@ -207,3 +207,22 @@ func TestReadPAMStackKnowsAHardLink(t *testing.T) {
 		t.Errorf("the rule of a file with two names: %+v", wires)
 	}
 }
+
+// Debian's @include goes up from where a link leads as well, by a path and by
+// a name under the first service directory, as libpam 1.7 was seen to open
+// both on Debian 13.
+func TestDebianIncludeGoesUpFromWhereALinkLeads(t *testing.T) {
+	debian := pamLayout{dirs: []string{"etc/pam.d", "usr/lib/pam.d"}, conf: "etc/pam.conf", atInclude: true}
+	for _, include := range []string{"/srv/lnk/../rules", "../../srv/lnk/../rules"} {
+		stack := readPAMStack(newLinuxPAM(fstest.MapFS{
+			"etc/pam.d/su":  text("@include " + include + "\n"),
+			"srv/lnk":       linkTo("/opt/far/in"),
+			"srv/rules":     text("auth required pam_decoy.so\n"),
+			"opt/far/in/x":  {},
+			"opt/far/rules": text("auth required pam_real.so\n"),
+		}, debian), []string{"pam_real.so", "pam_decoy.so"})
+		if real, decoy := stack.wiring("pam_real.so"), stack.wiring("pam_decoy.so"); len(real) != 1 || len(decoy) != 0 {
+			t.Errorf("@include %s: wiring %+v and %+v, want the rule of the file the link leads to; problems %q", include, real, decoy, stack.problems)
+		}
+	}
+}

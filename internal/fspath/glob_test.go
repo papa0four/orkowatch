@@ -53,8 +53,12 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 		"sub1/../d/b*": {[]string{"sub1/../d/b.conf"}, []string{"sub1/../d/b.conf"}},
 		"d/..":         {[]string{"d/.."}, []string{"d/.."}},
 		"file/..":      {nil, nil},
-		"d//b.conf/":   {[]string{"d/b.conf"}, []string{"d/b.conf"}},
-		"../d/b.conf":  {[]string{"../d/b.conf"}, []string{"../d/b.conf"}},
+		"d//b.conf":    {[]string{"d/b.conf"}, []string{"d/b.conf"}},
+		// A slash at the end asks for a directory.
+		"d/b.conf/":   {nil, nil},
+		"d/b.c*/":     {nil, nil},
+		"sub1/":       {[]string{"sub1/."}, []string{"sub1/."}},
+		"../d/b.conf": {[]string{"../d/b.conf"}, []string{"../d/b.conf"}},
 	}
 	for pattern, want := range cases {
 		for name, run := range map[string]func() ([]string, error){
@@ -94,11 +98,33 @@ func TestGlobDir(t *testing.T) {
 		"extra.conf":                   ".",
 		"etc/link/../x.d/*.conf":       "etc/link/../x.d",
 		"etc/link/../x.conf":           "etc/link/..",
-		"etc//ssh/":                    "etc",
+		"etc//ssh/":                    "etc/ssh",
 		".":                            ".",
 	} {
 		if got := GlobDir(pattern); got != want {
 			t.Errorf("GlobDir(%q) = %q, want %q", pattern, got, want)
+		}
+	}
+}
+
+// A name is made of what a program opens with nothing reduced, so the walk
+// is what reads two periods in it.
+func TestNamesAsWritten(t *testing.T) {
+	for path, want := range map[string]string{
+		"/etc/link/../x": "etc/link/../x", "//etc//x": "etc//x", "/etc/x/": "etc/x/", "/": ".",
+	} {
+		if got := FromRoot(path); got != want {
+			t.Errorf("FromRoot(%q) = %q, want %q", path, got, want)
+		}
+	}
+	for _, tc := range []struct{ dir, name, want string }{
+		{"etc/pam.d", "su", "etc/pam.d/su"},
+		{"etc/pam.d", "../link/../x", "etc/pam.d/../link/../x"},
+		{"etc/krb5.conf.d/", "x", "etc/krb5.conf.d/x"},
+		{".", "etc", "etc"},
+	} {
+		if got := Below(tc.dir, tc.name); got != tc.want {
+			t.Errorf("Below(%q, %q) = %q, want %q", tc.dir, tc.name, got, tc.want)
 		}
 	}
 }

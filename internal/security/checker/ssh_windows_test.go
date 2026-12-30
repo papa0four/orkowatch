@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -82,5 +83,44 @@ func TestWindowsSSHRulesRestOnTheServer(t *testing.T) {
 	}
 	if rules != 4 {
 		t.Errorf("%d ssh rules concluded, want 4: %+v", rules, result.Conditions)
+	}
+}
+
+// Each form of an Include is read where OpenSSH 9.5 on Windows was seen to
+// read it, and the forms it matches nothing with set nothing. One on a
+// network path, which sshd reads, is not read here and leaves the
+// configuration unread to its end.
+func TestIncludeFormsOfWindows(t *testing.T) {
+	dir := writeConfig(t, map[string]string{"x.conf": "PermitRootLogin yes\n", "d/.keep": ""})
+	volume := filepath.VolumeName(dir)
+	from := filepath.ToSlash(dir[len(volume):])
+	read := func(include string) (string, error) {
+		if err := os.WriteFile(filepath.Join(dir, "sshd_config"), []byte("Include "+include+"\nPermitRootLogin no\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config, err := parseIn(t, dir)
+		return config.global[keywordRootLogin].value, err
+	}
+	for include, want := range map[string]string{
+		"x.conf":                                       "yes",
+		from + "/x.conf":                               "yes",
+		from + "//x.conf":                              "yes",
+		from + "/d/../x.conf":                          "yes",
+		from + "/absent/../x.conf":                     "yes",
+		"/" + volume + from + "/x.conf":                "yes",
+		"/" + strings.ToLower(volume) + from + "/x.c*": "yes",
+		from + "/x.conf/":                              "no",
+		from + "/x.c*/":                                "no",
+		"/" + volume + from + "/x.conf/":               "no",
+		volume + from + "/x.conf":                      "no",
+		"/" + volume + "x.conf":                        "no",
+	} {
+		if got, err := read(include); err != nil || got != want {
+			t.Errorf("Include %s: PermitRootLogin = %q, %v, want %q", include, got, err, want)
+		}
+	}
+	const share = "//server.example/share/x.conf"
+	if _, err := read(share); err == nil || !strings.Contains(err.Error(), share) || !strings.Contains(err.Error(), "it is not on ") {
+		t.Errorf("Include %s: %v, want it stated as not read", share, err)
 	}
 }

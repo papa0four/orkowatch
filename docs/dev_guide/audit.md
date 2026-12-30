@@ -632,7 +632,11 @@ expands it for sshd: a name that begins with a period is included only where the
 pattern names the period, and a directory that could not be searched ends the read,
 since sshd as root may find a file there. An included file is found through
 `fspath.Files`, so one reached by a link is the file the link leads to, and a link
-that leads to no file ends the read, as sshd refuses the configuration for it. `Match all` is met by every connection, so the first one that sets a keyword
+that leads to no file ends the read, as sshd refuses the configuration for it.
+`includePath` resolves a pattern as sshd does and reduces nothing of it. On Windows a
+drive after the leading slash (`/C:/...`) is that drive, and two slashes begin a network
+path: the configuration's own volume is the only one read, so an `Include` on another
+drive or on a share is stated and ends the read. `Match all` is met by every connection, so the first one that sets a keyword
 replaces the value outside the blocks and shadows the blocks below it
 (`sshConfig.inEffect`), and `Port` and `ListenAddress` are taken in such a block and
 refused in any other.
@@ -852,7 +856,8 @@ way, and the rules on a file's owner and mode judge it as its walk met it
 `recordClientPaths` records `users.nslcd_config_path_controlled` and
 `users.sssd_config_path_controlled` from each path the reader of that client walked
 (`nslcdConfig.walked`, `sssdConfig.walked`), as the SSH and PAM checks judge theirs.
-The SSSD reader walks `conf.d` whether or not it holds a snippet. A host with no
+The SSSD reader walks `conf.d` whether or not it holds a snippet, and states an
+`sssd.conf` or a snippet that is a link to nothing, which SSSD passes over. A host with no
 configuration and nothing an account controls is `notchecked`, and a configuration
 that could not be read, or a path not walked to its end, is `error` where nothing is
 found. For SSSD's rule

@@ -5,11 +5,14 @@
 package fspath
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 // volumePrefix begins what a junction holds when it mounts a volume, which
@@ -33,9 +36,14 @@ func (m mounted) IsDir() bool       { return true }
 // lstat describes what path is itself. os.Lstat reports a junction as
 // irregular, and os.Readlink reads what it holds: one to a directory is a
 // link, and one a volume is mounted at is a directory. One that cannot be
-// read is left a directory, for the system to follow or refuse.
+// read is left a directory, for the system to follow or refuse. A name that
+// Windows refuses as none, as one with a colon where no drive is, names no
+// file, which os.Lstat does not say is one that does not exist.
 func lstat(path string) (fs.FileInfo, error) {
 	info, err := os.Lstat(path)
+	if errors.Is(err, windows.ERROR_INVALID_NAME) {
+		return nil, &fs.PathError{Op: "lstat", Path: path, Err: fs.ErrNotExist}
+	}
 	if err != nil || info.Mode()&fs.ModeIrregular == 0 {
 		return info, err
 	}

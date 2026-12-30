@@ -211,6 +211,10 @@ Two rules judge a directory, and they differ on purpose:
   is split into the root of its volume and the name under it: from the working
   directory where it is not absolute, as written on Unix, and as Windows resolves it
   there (`filepath.Abs`). `HostPath` puts the two together again, as written.
+  `FromRoot` and `Below` name what a configuration names, by a path from the root or by
+  a name in a directory, with nothing reduced: a reader that used `path.Clean` or
+  `path.Join` on such text would name another file where a link comes before two
+  periods. A pattern that ends in a slash matches a directory and no file.
 - `Cause` (`cause.go`) is why a file system call failed without the call and the path
   the file system put before it, for a message that names the file itself.
 
@@ -279,6 +283,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.In`, `Files` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`, `sssdconf.go`, `pamunix_linux.go`, `ssh.go`) |
 | `fspath.OnHost`, `HostPaths` | `internal/security/checker` (`directory_linux.go`, `permissions_unix.go`), `internal/softwarelist` (`owners.go`, `softwarelist_linux.go`) |
 | `fspath.Glob`, `GlobDir`, `Rooted`, `Trail.OnHost` | `internal/security/checker/ssh.go`, for sshd's `Include` |
+| `fspath.FromRoot`, `Below` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`) |
 | `fspath.HostPath` | `internal/security/checker` (`pathcontrol.go`, `ssh.go`) |
 | `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
 | `fspath.Cause` | `internal/security/checker`, `internal/osfingerprint/linuxrelease.go` |

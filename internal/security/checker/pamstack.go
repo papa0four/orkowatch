@@ -316,11 +316,11 @@ func (l *linuxPAM) walkModule(entry pamEntry) {
 		l.unresolved.add("%s names the module %s, and what libpam reads %s as was not established", entry.at(), entry.target, pamISA)
 	}
 	if strings.HasPrefix(entry.target, "/") {
-		l.files.Walk(strings.TrimPrefix(path.Clean(entry.target), "/"))
+		l.files.Walk(fspath.FromRoot(entry.target))
 		return
 	}
 	for _, dir := range l.moduleDirs {
-		l.files.Walk(path.Join(dir, entry.target))
+		l.files.Walk(fspath.Below(dir, entry.target))
 	}
 }
 
@@ -408,12 +408,12 @@ func (l *linuxPAM) open(name string, include bool) (fspath.Found, bool) {
 	var candidates []string
 	switch {
 	case strings.HasPrefix(name, "/"):
-		candidates = []string{strings.TrimPrefix(path.Clean(name), "/")}
+		candidates = []string{fspath.FromRoot(name)}
 	case include && l.layout.atInclude:
-		candidates = []string{path.Join(l.layout.dirs[0], name)}
+		candidates = []string{fspath.Below(l.layout.dirs[0], name)}
 	default:
 		for _, dir := range l.layout.dirs {
-			candidates = append(candidates, path.Join(dir, name))
+			candidates = append(candidates, fspath.Below(dir, name))
 		}
 	}
 	for _, file := range candidates {

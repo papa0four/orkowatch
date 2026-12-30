@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path"
 	"slices"
 	"strings"
 
@@ -207,16 +206,20 @@ func (p *krb5Parser) set(tag string, first setting) {
 // file, or is too large to read whole, is not read, and what the library
 // does with it was not observed.
 func (p *krb5Parser) include(directive, name, at string) {
-	target := strings.TrimPrefix(path.Clean(name), "/")
 	if !strings.HasPrefix(name, "/") {
 		p.refuse("%s includes %q, which is not an absolute path", at, name)
 		return
 	}
+	target := fspath.FromRoot(name)
 	if directive == "include" {
 		p.includeFile(target, at)
 		return
 	}
-	entries, err := fs.ReadDir(p.fsys, target)
+	var entries []fs.DirEntry
+	dir, err := p.files.Find(target)
+	if err == nil {
+		entries, err = fs.ReadDir(p.fsys, dir.Trail.File)
+	}
 	if err != nil {
 		p.refuse("%s includes the directory %s, which could not be read: %v", at, name, fspath.Cause(err))
 		return
@@ -229,7 +232,7 @@ func (p *krb5Parser) include(directive, name, at string) {
 	}
 	slices.Sort(names)
 	for _, entry := range names {
-		p.includeFile(path.Join(target, entry), at)
+		p.includeFile(fspath.Below(target, entry), at)
 	}
 }
 

@@ -409,6 +409,39 @@ func TestLinuxPAMWalksWhatLibpamLoads(t *testing.T) {
 	}
 }
 
+// Two periods in a module's path or an included name go up from where a link
+// before them leads, as libpam was seen to open both, so the account that
+// controls what is there is reported and the file their text alone names is
+// not read.
+func TestLinuxPAMGoesUpFromWhereALinkLeads(t *testing.T) {
+	const own = "/srv/mod/../own.so"
+	policy := func(rules string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(rules), Mode: 0o644, Sys: byRoot}
+	}
+	for name, module := range map[string]string{"absolute": own, "relative": "../../.." + own} {
+		lib := newLinuxPAM(rootOwned(fstest.MapFS{
+			"etc/pam.d/su":            policy("auth required " + module + "\nauth include /srv/lnk/../rules\naccount include ../../srv/lnk/../rules\n"),
+			"usr/lib/security/pam.so": rootFile(),
+			"srv/lnk":                 ownedLink("/opt/far/in", byRoot),
+			"srv/own.so":              rootFile(),
+			"srv/rules":               policy("auth required pam_decoy.so\n"),
+			"srv/mod":                 ownedLink("/home/alice/in", byRoot),
+			"home/alice":              {Mode: fs.ModeDir | 0o755, Sys: byAlice},
+			"home/alice/in":           rootDir(),
+			"home/alice/own.so":       rootFile(),
+			"opt/far/in":              rootDir(),
+			"opt/far/rules":           policy("auth required pam_real.so\naccount required pam_real.so\n"),
+		}), pamLayoutFor(nil))
+		stack := readPAMStack(lib, []string{"pam_real.so", "pam_decoy.so"})
+		if real, decoy := stack.wiring("pam_real.so"), stack.wiring("pam_decoy.so"); len(real) != 2 || len(decoy) != 0 {
+			t.Errorf("%s: wiring %+v and %+v, want two rules from the file the link leads to; problems %q", name, real, decoy, stack.problems)
+		}
+		if access, _ := controlledBy(lib.files); access["/home/alice"] != controlOwner {
+			t.Errorf("%s: held %v, want the directory of the account that holds the module", name, access)
+		}
+	}
+}
+
 // A module path that holds $ISA is walked as written and stated: what libpam
 // reads in its place was not established.
 func TestLinuxPAMStatesAModulePathItCannotResolve(t *testing.T) {

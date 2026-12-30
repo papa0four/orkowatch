@@ -51,8 +51,8 @@ type (
 // snippet overrides sssd.conf, and a later snippet an earlier one
 // (sssd.conf(5)). A name that leads to a file another name led to is applied
 // again where it stands, and what it sets is recorded at that file. A snippet
-// that is a link to no file is passed over, as SSSD was seen to pass over it
-// and use the rest. It returns fs.ErrNotExist when there is neither a file
+// or an sssd.conf that is a link to no file is passed over, as SSSD was seen
+// to pass over it and use the rest. It returns fs.ErrNotExist when there is neither a file
 // nor a snippet that is read.
 func readSSSDConfig(fsys fs.ReadLinkFS) (sssdConfig, error) {
 	files := fspath.In(fsys)
@@ -63,6 +63,8 @@ func readSSSDConfig(fsys fs.ReadLinkFS) (sssdConfig, error) {
 		names = append(names, sssdConfFile)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return config, err
+	} else if errors.Is(err, fspath.ErrNowhere) {
+		config.skipped = append(config.skipped, fmt.Sprintf("/%s is %v", sssdConfFile, fspath.Cause(err)))
 	}
 
 	snippets, err := sssdSnippets(fsys)

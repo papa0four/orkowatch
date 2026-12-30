@@ -409,3 +409,25 @@ func TestReadKrb5ConfigThroughLinks(t *testing.T) {
 		}
 	}
 }
+
+// Two periods in what a directive names go up from where a link before them
+// leads, as the library was seen to read both, and a file named with a slash
+// at its end is refused as the library refuses it.
+func TestReadKrb5ConfigGoesUpFromWhereALinkLeads(t *testing.T) {
+	realm := func(name string) *fstest.MapFile { return text("[libdefaults]\n default_realm = " + name + "\n") }
+	fsys := fstest.MapFS{
+		"srv/lnk": linkTo("/opt/far/in"), "opt/far/in/x": {},
+		"opt/far/k": realm("REAL.TEST"), "opt/far/d/one": realm("REAL.TEST"),
+		"srv/k": realm("DECOY.TEST"), "srv/d/one": realm("DECOY.TEST"),
+	}
+	for line, want := range map[string]string{
+		"include /srv/lnk/../k": "REAL.TEST", "includedir /srv/lnk/../d": "REAL.TEST", "includedir /srv/lnk/../d/": "REAL.TEST",
+		"include /opt/far/k/": "", "includedir /opt/far/k": "",
+	} {
+		fsys["etc/krb5.conf"] = text(line + "\n")
+		config, err := readKrb5Config(fsys, []string{"etc/krb5.conf"})
+		if got := config.libdefaults["default_realm"].value; err != nil || got != want || (len(config.refused) > 0) != (want == "") {
+			t.Errorf("%s: realm %q, refused %q, %v, want %q", line, got, config.refused, err, want)
+		}
+	}
+}

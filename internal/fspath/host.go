@@ -152,11 +152,7 @@ func linkUnder(root, text string) (string, bool) {
 	if rest != "" && !os.IsPathSeparator(rest[0]) {
 		return "", false
 	}
-	within := strings.TrimLeft(filepath.ToSlash(rest), "/")
-	if within == "" {
-		within = "."
-	}
-	return "/" + within, true
+	return "/" + FromRoot(filepath.ToSlash(rest)), true
 }
 
 // Stat describes what name leads to, links followed.
