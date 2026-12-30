@@ -438,7 +438,9 @@ is listed as the word.
 | `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` and `readHostGroups` |
 | `scan_mounts.go` | every | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
 | `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount, on Linux with `fuseKind` and the table `fuseServers` for FUSE mounts |
-| `permissions_ssh_linux.go`, `permissions_selinux_linux.go`, `permissions_plain.go` | linux; linux; the other Unix systems | `checkSSHDirs`; `checkSELinux`; and `platformPermissionRules` with `checkPlatformPermissions`, which are empty on the others |
+| `permissions_ssh_linux.go`, `permissions_selinux_linux.go`, `permissions_plain.go` | linux; linux; darwin, openbsd, netbsd | `checkSSHDirs`; `checkSELinux`; and `platformPermissionRules` with `checkPlatformPermissions`, which are empty there and which `permissions_linux.go` and `permissions_freebsd.go` hold for their platforms |
+| `kernelsetting.go`, `sysctlconf.go` | linux, freebsd | `judgesKernel`, which keeps a rule on a setting of the kernel to a scan of the whole host with a kernel of its own, and `kernelValueEvidence`; `readSysctlFiles`, the lines of a platform's `sysctlPlaces` that set a value |
+| `permissions_links_linux.go`, `permissions_links_freebsd.go` | linux; freebsd | `checkLinkProtections` with `linkProtection` and `sysctlDAssignment`; `checkHardLinks` with `hardLinkChecks` and `sysctlConfAssignment` |
 | `mounts_unjudged.go` | darwin, openbsd, netbsd | `readMounts` reporting that mounts are not judged |
 | `reach_judge.go` | linux, freebsd | `deniedJudge`, `posixReach`, `rootGroupReach` |
 | `reach_linux.go`, `reach_freebsd.go` | linux, freebsd | How a directory's ACL is read and whether an account other than root is in root's group |
@@ -499,6 +501,25 @@ a home on a filesystem the scan keeps off is not entered; both are named.
 `checkSELinux` judges a scan of the whole host of a family that defines its rule, by the
 mode the kernel states. A container is `notapplicable`, since its host's kernel confines it,
 and one that shows only that SELinux is on is `unknown`.
+
+`judgesKernel` is the gate every rule on a setting of the kernel goes through: a scan of one
+tree, a container on Linux (`guestKernel`), and a jail on FreeBSD are `notapplicable`, each
+with its reason. `checkLinkProtections` then concludes `permissions.hard_links_unprotected`
+and `permissions.symlinks_unprotected` by what `/proc/sys/fs/protected_hardlinks` and
+`protected_symlinks` state: 1 passes, 0 is the finding, and a value the kernel does not state
+or does not document is `unknown`. `checkHardLinks` concludes the first of the two rules on
+FreeBSD by `security.bsd.hardlink_check_uid`, the check that refuses every file of another
+account; `security.bsd.hardlink_check_gid` is stated and does not pass the rule alone.
+
+The evidence is the kernel's value, then each line that sets it in the files
+`readSysctlFiles` reads: `/etc/sysctl.conf` and the `sysctl.d` directories on Linux,
+`/etc/sysctl.conf` and `/etc/sysctl.conf.local` on FreeBSD, each file once however many
+names lead to it. No line is chosen as the one that holds at the next start: systemd-sysctl,
+procps, and Alpine's start script order the files differently, and where no file sets a
+value the kernel's built-in default applies, which a running host does not show. A line
+that sets 0 while the kernel has 1 is a warning. Each platform reads a line as its own
+programs do (`sysctlDAssignment`, `sysctlConfAssignment`), and only Linux takes a name as
+a pattern.
 
 What the scan enters is planned first (`planFor`, `planScan`). Each local filesystem
 is walked once; pseudo and network filesystems and mounts hidden under another

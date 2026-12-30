@@ -320,6 +320,8 @@ to have it added, and take out any address in it first.
 | `permissions.suid_sgid_binary`: a SUID or SGID binary was found | Linux, FreeBSD | HIGH |
 | `permissions.unowned_file`: a file has no valid owner or group | Linux, FreeBSD | MEDIUM |
 | `permissions.selinux_disabled`: SELinux is off, or permissive | Red Hat family | HIGH |
+| `permissions.hard_links_unprotected`: the kernel lets an account make a hard link to a file it does not own | Linux, FreeBSD | HIGH |
+| `permissions.symlinks_unprotected`: the kernel follows another account's symbolic link in a sticky directory every account can write to | Linux | HIGH |
 | `permissions.ssh_dir_permissions`: another account can read a private key in an account's `~/.ssh`, or change what sshd takes from it | Linux | HIGH |
 | `permissions.everyone_full_control`: the Everyone group has full control of a system path | Windows | CRITICAL |
 | `permissions.users_full_control`: the Users group has full control of a system path | Windows | HIGH |
