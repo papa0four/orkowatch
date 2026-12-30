@@ -30,6 +30,21 @@ func Matching(fsys fs.FS, pattern string) ([]string, error) {
 	return expand(fsys, pattern, false)
 }
 
+// GlobDir is the directory every match of pattern is found under: the
+// elements before the first that is more than a name, and before the last
+// where every element is a name. Whoever can write there decides what the
+// pattern matches, whether or not it matches anything now. It is a period
+// for the root of the file system.
+func GlobDir(pattern string) string {
+	elements := strings.Split(pattern, "/")
+	for i, element := range elements {
+		if strings.ContainsAny(element, globMeta) {
+			return path.Join(append([]string{"."}, elements[:i]...)...)
+		}
+	}
+	return path.Dir(pattern)
+}
+
 // Rooted splits a path of the host into the root of its volume and its name
 // in Host(root), which is a period for the root itself. A path that is not
 // absolute is taken from the working directory.

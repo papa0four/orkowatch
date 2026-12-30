@@ -36,13 +36,18 @@ func writeConfig(t *testing.T, files map[string]string) string {
 // parseIn parses sshd_config in dir, resolving includes against dir.
 func parseIn(t *testing.T, dir string) (sshConfig, error) {
 	t.Helper()
+	return parseAs(t, dir, quotingUnknown)
+}
+
+// parseAs is parseIn for a release that splits a line as quoting says.
+func parseAs(t *testing.T, dir string, quoting sshdQuoting) (sshConfig, error) {
+	t.Helper()
 	path := filepath.Join(dir, "sshd_config")
-	file, err := os.Open(path) // #nosec G304 -- a file the test wrote
+	p, main, err := openSSHDConfig(t.Context(), path, dir, newSSHDPaths(t.Context(), ""))
 	if err != nil {
-		t.Fatal(err)
+		return p.config, err
 	}
-	defer file.Close() //nolint:errcheck // read-only test file
-	return parseSSHDConfig(context.Background(), file, path, dir, quotingUnknown)
+	return p.parse(t.Context(), main, path, quoting)
 }
 
 // noSSHD is a host with a configuration and no sshd to ask, under which a
@@ -127,13 +132,7 @@ func TestLineIsSplitAsTheReleaseSplitsIt(t *testing.T) {
 	}
 	read := func(args string, quoting sshdQuoting) string {
 		dir := writeConfig(t, map[string]string{"sshd_config": "PermitRootLogin " + args + "\n"})
-		path := filepath.Join(dir, "sshd_config")
-		file, err := os.Open(path) // #nosec G304 -- a file the test wrote
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer file.Close() //nolint:errcheck // read-only test file
-		config, err := parseSSHDConfig(context.Background(), file, path, dir, quoting)
+		config, err := parseAs(t, dir, quoting)
 		if set := config.global[keywordRootLogin]; err == nil && set.found && set.rejected == "" {
 			return set.value
 		}

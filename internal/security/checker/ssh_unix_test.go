@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
@@ -68,5 +69,80 @@ func TestIncludeFromADirectoryThatCannotBeSearched(t *testing.T) {
 	}
 	if _, err := parseIn(t, dir); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("error %v, want the directory that could not be searched", err)
+	}
+}
+
+// sshPathsOf is what the rule on who controls sshd's files concludes of the
+// configuration in dir on Linux.
+func sshPathsOf(t *testing.T, dir string) finding.Condition {
+	t.Helper()
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
+	checkSSHDConfig(t.Context(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), noSSHD(), Listeners{View: loopbackSSHD()})
+	at, concluded := r.index[ruleSSHPathControlled]
+	if !concluded {
+		t.Fatalf("%s was not concluded: %+v", ruleSSHPathControlled, r.result.Conditions)
+	}
+	return r.result.Conditions[at]
+}
+
+// A directory everyone can write that an included file is read from is
+// reported with the file read through it, and not with the configuration
+// that includes it, which is read through no part of it. The configuration
+// and the included file, which everyone can write, are each reported for
+// themselves, and a directory an Include is to match in is reported though
+// it holds no file: whoever can write there can put one in it.
+func TestSSHConfigPathControlled(t *testing.T) {
+	dir := writeConfig(t, map[string]string{
+		"sshd_config":      "Include open/*.conf\nInclude empty/*.conf\nPermitRootLogin no\nPasswordAuthentication no\n",
+		"open/50-own.conf": "PasswordAuthentication no\n",
+	})
+	open, included, main := filepath.Join(dir, "open"), filepath.Join(dir, "open", "50-own.conf"), filepath.Join(dir, "sshd_config")
+	empty := filepath.Join(dir, "empty")
+	if err := os.Mkdir(empty, fs.ModePerm); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{open, included, main, empty} {
+		if err := os.Chmod(path, fs.ModePerm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := sshPathsOf(t, dir)
+	if got.Result != finding.ResultFail {
+		t.Fatalf("result %s (%s), want fail", got.Result, got.Reason)
+	}
+	held := map[string]finding.Evidence{}
+	for _, e := range got.Evidence {
+		held[e.Subject] = e
+	}
+	for path, want := range map[string]struct{ kind, source string }{
+		open:     {"directory", filepath.Join(open, "*.conf") + ", " + included},
+		included: {"file", included},
+		main:     {"file", main},
+		empty:    {"directory", filepath.Join(empty, "*.conf")},
+	} {
+		e, ok := held[path]
+		if !ok || !strings.Contains(factValue(e, finding.FactAccess), controlEveryone) ||
+			factValue(e, finding.FactSource) != want.source || factValue(e, finding.FactDescription) != want.kind {
+			t.Errorf("%s is recorded as %+v, want a %s everyone can write that %s is read through", path, e, want.kind, want.source)
+		}
+	}
+}
+
+// A configuration that was not read to the end may include files that were
+// not seen, so the rule does not pass on it, where one read in full does. It
+// is run as root: the files any other account writes are its own, which the
+// rule reports whatever was read.
+func TestSSHConfigPathNotPassedOnAPartialRead(t *testing.T) {
+	if os.Geteuid() != rootUID {
+		t.Skip("the files of an account other than root are a finding of the rule")
+	}
+	whole := writeConfig(t, map[string]string{"sshd_config": "PermitRootLogin no\nPasswordAuthentication no\n"})
+	if got := sshPathsOf(t, whole); got.Result != finding.ResultPass {
+		t.Fatalf("the rule on a configuration read in full: %s (%s) %+v", got.Result, got.Reason, got.Evidence)
+	}
+	dir := writeConfig(t, map[string]string{"sshd_config": "PermitRootLogin no\nInclude\n"})
+	if got := sshPathsOf(t, dir); got.Result == finding.ResultPass {
+		t.Errorf("the rule passes on a configuration that was not read in full: %+v", got)
 	}
 }

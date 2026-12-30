@@ -207,6 +207,7 @@ finding definitions for NetBSD; the audit cannot report findings on this platfor
 | Rule | Linux | FreeBSD | Windows | Rating |
 |---|---|---|---|---|
 | `ssh.config_not_found`: no sshd configuration file was found | yes | yes | yes | MEDIUM |
+| `ssh.config_path_controlled`: the sshd configuration, a file it includes, or a path component of either is owned by an account other than root, or is writable by everyone or by a group with regular accounts in it | yes | yes | | HIGH |
 | `ssh.root_login_permitted`: PermitRootLogin is not disabled | yes | yes | yes | CRITICAL |
 | `ssh.password_auth_enabled`: password authentication is enabled | yes | yes | yes | HIGH |
 | `ssh.permit_root_login_not_set`: PermitRootLogin is absent | yes | | | HIGH |

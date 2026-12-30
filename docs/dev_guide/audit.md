@@ -613,12 +613,15 @@ an administrative share is `ruleAdminShare`, which rests on the component
 
 | File | Build | Owns |
 |---|---|---|
-| `ssh.go` | every | `SSHChecker`, the parser (`parseSSHDConfig`, `sshdParser`, `splitSSHDLine`), `sshdHost`, `sshdAt`, `sshdVerdictOf`, `sshdRelease`, `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the six rule keys the configuration decides, three on every platform and three a platform names in its `sshdPlatform` |
-| `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath`, `hostSSHD` |
-| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `sshdBinary`, `hostSSHD`, `checkPuTTY` |
+| `ssh.go` | every | `SSHChecker`, the parser (`openSSHDConfig`, `sshdParser` and its `parse`, `splitSSHDLine`), `sshdHost`, `sshdAt`, `sshdVerdictOf`, `sshdRelease`, `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the seven rule keys the configuration decides, three on every platform and four a platform names in its `sshdPlatform` |
+| `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath`, `hostSSHD`, `sshdPaths` |
+| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `sshdBinary`, `hostSSHD`, `checkPuTTY`, and the `sshdPaths` that judges nothing |
 
 The configuration is read and judged by the same code on every platform.
-`parseSSHDConfig` reads it the way sshd does: the first value of a keyword is the one
+`openSSHDConfig` walks the path once through `fspath.Files` and reads the file the walk
+met, so the main file is read as each included file is: within the bound on a read,
+and refused where it was replaced between the two. `sshdParser.parse` reads it the way
+sshd does: the first value of a keyword is the one
 in force, an `Include` is expanded in order, a `Match` block's settings are kept with
 its criteria, and an `Include` that leads back to a file being read is refused. An
 `Include` is expanded by `fspath.Glob` on the volume the configuration is on, as glob(3)
@@ -656,7 +659,13 @@ was not read and an acceptance that was not determined are each narrated, so a h
 whose sshd cannot be run states both.
 
 `checkSSHDConfig` observes `ruleSSHDNoConfig` when there is no file and marks the
-directive rules `notchecked`. Otherwise it judges `PermitRootLogin` and
+directive rules `notchecked`. On Linux and FreeBSD (`sshdPlatform.pathControlled`) the way
+to the configuration, to each file it includes, and to the directory each `Include`
+pattern matches in (`fspath.GlobDir`, judged whether or not it holds a file) is given to
+`sshdPaths`, which holds a `controlledPaths`: a component another account controls is
+`ruleSSHPathControlled`, the file itself included. A configuration that was not read to
+the end, or that sshd refuses, may include files that were not seen, so the rule is not
+passed on it. Windows judges nothing here. Otherwise it judges `PermitRootLogin` and
 `PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
 platform judges beyond them. Linux has rules for the two directives being unset
 (`rootLoginUnset`, `passwordAuthUnset`). FreeBSD states sshd's defaults there, judges

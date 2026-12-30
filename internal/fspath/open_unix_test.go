@@ -21,7 +21,7 @@ func TestAFIFOIsRefusedAtOnce(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Skipf("no FIFO can be made here: %v", err)
 	}
-	for name, open := range map[string]func(string) (*os.File, error){"OpenRegular": OpenRegular, "OpenTarget": OpenTarget} {
+	for name, open := range map[string]func(string) (*os.File, error){"OpenRegular": OpenRegular, "openTarget": openTarget} {
 		done := make(chan error, 1)
 		go func() {
 			_, err := open(fifo)
@@ -46,7 +46,7 @@ func TestOpenTargetFollowsALink(t *testing.T) {
 	if err := errors.Join(os.WriteFile(file, []byte("text"), 0o600), os.Symlink(file, link), os.Symlink(dir, toDir)); err != nil {
 		t.Fatal(err)
 	}
-	f, err := OpenTarget(link)
+	f, err := openTarget(link)
 	if err != nil {
 		t.Fatalf("a link to a file gave %v", err)
 	}
@@ -56,10 +56,10 @@ func TestOpenTargetFollowsALink(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Error(err)
 	}
-	if _, err := OpenTarget(toDir); !errors.Is(err, ErrNotRegular) {
+	if _, err := openTarget(toDir); !errors.Is(err, ErrNotRegular) {
 		t.Errorf("a link to a directory gave %v, want ErrNotRegular", err)
 	}
-	if _, err := OpenTarget(filepath.Join(dir, "none")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := openTarget(filepath.Join(dir, "none")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a file that is not there gave %v", err)
 	}
 }

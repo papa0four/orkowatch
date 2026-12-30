@@ -7,6 +7,7 @@ package checker
 import (
 	"context"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -15,6 +16,37 @@ import (
 // sshdConfigPath is where OpenSSH reads its server configuration on every
 // Unix-like platform; macOS resolves it through the /private symlink.
 const sshdConfigPath = "/etc/ssh/sshd_config"
+
+// sshdPaths judges who controls each component of the way to the files sshd
+// reads, where the platform defines the rule that reports it.
+type sshdPaths struct {
+	rule registry.FindingKey
+	held *controlledPaths
+}
+
+// newSSHDPaths returns the judgment recorded under rule, or one that judges
+// nothing where rule is empty.
+func newSSHDPaths(ctx context.Context, rule registry.FindingKey) sshdPaths {
+	if rule == "" {
+		return sshdPaths{}
+	}
+	control := pathControl{groups: readHostGroups(ctx), regular: regularAccount(), owner: hostOwner}
+	return sshdPaths{rule: rule, held: newControlledPaths(control)}
+}
+
+// add judges each component of the trail that reading led through.
+func (s sshdPaths) add(reading string, trail fspath.Trail) {
+	if s.held != nil {
+		s.held.add(reading, trail)
+	}
+}
+
+// conclude records the rule by what was held.
+func (s sshdPaths) conclude(r *report) {
+	if s.held != nil {
+		s.held.conclude(r, s.rule)
+	}
+}
 
 // UnixSSHChecker implements SSHChecker for Unix-like systems. listeners
 // returns the host's sockets, from which where sshd listens is recorded.
@@ -41,7 +73,7 @@ func NewSSHChecker(osCtx registry.OSContext, listeners ListenersFunc) *UnixSSHCh
 func (s *UnixSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
 	platform := sshdPlatformFor(s.osCtx)
-	r.restsOnInstalled(sshdSubject, append(platform.directives(), ruleSSHDNoConfig)...)
+	r.restsOnInstalled(sshdSubject, append(platform.directives(), ruleSSHDNoConfig, platform.pathControlled)...)
 	checkSSHDConfig(ctx, r, sshdConfigPath, platform, hostSSHD(), s.listeners(ctx))
 	return r.finish(ctx)
 }

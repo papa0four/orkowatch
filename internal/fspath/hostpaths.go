@@ -48,20 +48,26 @@ func (p *HostPaths) Follow(name string) (Trail, error) {
 		name = dir + string(filepath.Separator) + name
 	}
 	root := filepath.VolumeName(name) + string(filepath.Separator)
-	onHost := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 	within := filepath.ToSlash(linkText(strings.TrimPrefix(name, root)))
 	trail, err := follow(p.volume(root), name, elements(within))
-	for i := range trail.Steps {
-		trail.Steps[i].Path = onHost(trail.Steps[i].Path)
+	return trail.OnHost(root), err
+}
+
+// OnHost is the trail of a walk in Host(root), in paths of the host. A trail
+// that led to no file names none.
+func (t Trail) OnHost(root string) Trail {
+	onHost := func(name string) string {
+		if name == "" {
+			return ""
+		}
+		return filepath.Join(root, filepath.FromSlash(name))
 	}
-	if trail.Dead != "" {
-		trail.Dead = onHost(trail.Dead)
+	on := Trail{File: onHost(t.File), Dead: onHost(t.Dead), Steps: make([]Step, len(t.Steps))}
+	for i, step := range t.Steps {
+		step.Path = onHost(step.Path)
+		on.Steps[i] = step
 	}
-	if err != nil {
-		return trail, err
-	}
-	trail.File = onHost(trail.File)
-	return trail, nil
+	return on
 }
 
 // Glob is Glob for a pattern that is a path of the host. A pattern that is

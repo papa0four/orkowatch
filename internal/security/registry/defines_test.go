@@ -91,7 +91,7 @@ func TestFreeBSDSSHRules(t *testing.T) {
 	freebsd := OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}
 	linux := OSContext{Platform: PlatformLinux, Families: []Distro{DistroGeneric}}
 
-	for _, key := range []FindingKey{"ssh.config_not_found", "ssh.root_login_permitted", "ssh.password_auth_enabled"} {
+	for _, key := range []FindingKey{"ssh.config_not_found", "ssh.root_login_permitted", "ssh.password_auth_enabled", "ssh.config_path_controlled"} {
 		here, ok := Lookup(freebsd, key)
 		there, _ := Lookup(linux, key)
 		if !ok || here.CVSSVector != there.CVSSVector || here.CWE != there.CWE {

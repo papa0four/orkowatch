@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 	winreg "golang.org/x/sys/windows/registry"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -123,6 +124,18 @@ func (s *WindowsSSHChecker) reportSSHDPresence(r *report) (bool, error) {
 func sshdBinary() (string, error) {
 	return winfolder.System.Path("OpenSSH", "sshd.exe")
 }
+
+// sshdPaths judges nothing on Windows, where no rule on who controls the way
+// to sshd's files is defined: an access control list is judged by the rights
+// it grants, which the judgment of a mode does not read.
+type sshdPaths struct{}
+
+// newSSHDPaths returns the judgment that judges nothing.
+func newSSHDPaths(context.Context, registry.FindingKey) sshdPaths { return sshdPaths{} }
+
+func (sshdPaths) add(string, fspath.Trail) {}
+
+func (sshdPaths) conclude(*report) {}
 
 // hostSSHD is the sshd Windows ships. A server installed elsewhere is not
 // asked, which leaves its answers not had. OpenSSH for Windows 9.5 printed

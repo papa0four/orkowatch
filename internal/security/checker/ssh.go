@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -80,12 +79,14 @@ type (
 	// reading is the chain of files being read, which is how an Include that
 	// leads back to a file already being read is refused rather than followed
 	// forever. root is the volume the configuration is on, and files its
-	// files, each known by the file itself.
+	// files, each known by the file itself. paths is given the way to each
+	// file read.
 	sshdParser struct {
 		dir     string
 		root    string
 		fsys    fs.ReadLinkFS
 		files   *fspath.Files
+		paths   sshdPaths
 		quoting sshdQuoting
 		config  sshConfig
 		reading includeChain
@@ -114,6 +115,7 @@ type (
 		rootLoginUnset    registry.FindingKey
 		passwordAuthUnset registry.FindingKey
 		emptyPasswords    registry.FindingKey
+		pathControlled    registry.FindingKey
 		defaults          map[string]string
 		keyboardPasswords bool
 	}
@@ -152,6 +154,7 @@ type (
 // by, where it defines them.
 const (
 	ruleSSHDNoConfig      registry.FindingKey = "ssh.config_not_found"
+	ruleSSHPathControlled registry.FindingKey = "ssh.config_path_controlled"
 	ruleSSHRootLogin      registry.FindingKey = "ssh.root_login_permitted"
 	ruleSSHPassword       registry.FindingKey = "ssh.password_auth_enabled"
 	ruleSSHRootLoginUnset registry.FindingKey = "ssh.permit_root_login_not_set"
@@ -259,10 +262,11 @@ var sshdValues = map[string][]string{
 func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 	switch {
 	case osCtx.Platform == registry.PlatformLinux:
-		return sshdPlatform{rootLoginUnset: ruleSSHRootLoginUnset, passwordAuthUnset: ruleSSHPasswordUnset}
+		return sshdPlatform{rootLoginUnset: ruleSSHRootLoginUnset, passwordAuthUnset: ruleSSHPasswordUnset, pathControlled: ruleSSHPathControlled}
 	case osCtx.Platform == registry.PlatformUnix && slices.Contains(osCtx.Families, registry.DistroFreeBSD):
 		return sshdPlatform{
 			emptyPasswords: ruleSSHEmptyPasswords,
+			pathControlled: ruleSSHPathControlled,
 			defaults: map[string]string{
 				keywordRootLogin:      "no",
 				keywordPasswordAuth:   "no",
@@ -286,8 +290,30 @@ func (p sshdPlatform) directives() []registry.FindingKey {
 	}
 }
 
-// parseSSHDConfig reads the configuration in main, read from path, and every
-// file it includes, resolving a relative Include against dir as sshd does and
+// openSSHDConfig finds the configuration at path and reads it whole, through
+// the file system every file it includes is read through: the path is walked
+// once, and the file read is the one the walk met. A relative Include is
+// resolved against dir, as sshd resolves it. The way to each file read is
+// given to paths.
+func openSSHDConfig(ctx context.Context, path, dir string, paths sshdPaths) (*sshdParser, []byte, error) {
+	p := &sshdParser{dir: dir, paths: paths, config: sshConfig{global: map[string]sshSetting{}}}
+	root, name, err := fspath.Rooted(path)
+	if err != nil {
+		return p, nil, err
+	}
+	p.root, p.fsys = root, fspath.Host(ctx, root)
+	p.files = fspath.In(p.fsys)
+	found, err := p.files.Find(name)
+	paths.add(path, found.Trail.OnHost(root))
+	if err != nil {
+		return p, nil, err
+	}
+	p.reading = includeChain{found.File}
+	main, err := p.files.Read(found)
+	return p, main, err
+}
+
+// parse reads main, the configuration at path, and every file it includes,
 // splitting each line as quoting says its release does. It follows sshd's
 // rules: a keyword is matched without regard to case and may be joined to its
 // value by an equals sign, a value may be quoted, the first value
@@ -297,20 +323,10 @@ func (p sshdPlatform) directives() []registry.FindingKey {
 // Match line or at the end of the file it began in. Port and ListenAddress are
 // refused in a Match block other than Match all, where sshd -T on OpenSSH 8.0
 // and 9.2 took them. On a read error what was read is returned with it.
-func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string, quoting sshdQuoting) (sshConfig, error) {
-	p := &sshdParser{dir: dir, quoting: quoting, config: sshConfig{global: map[string]sshSetting{}}}
-	root, name, err := fspath.Rooted(path)
-	if err != nil {
-		return p.config, err
-	}
-	p.root, p.fsys = root, fspath.Host(ctx, root)
-	p.files = fspath.In(p.fsys)
-	found, err := p.files.Find(name)
-	if err != nil {
-		return p.config, err
-	}
-	p.reading = includeChain{found.File}
-	return p.config, p.read(ctx, main, path, -1)
+func (p *sshdParser) parse(ctx context.Context, main []byte, path string, quoting sshdQuoting) (sshConfig, error) {
+	p.quoting = quoting
+	err := p.read(ctx, bytes.NewReader(main), path, -1)
+	return p.config, err
 }
 
 // read parses one file's lines into block, the index of the Match block the
@@ -481,6 +497,7 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}
+		p.judgeIncludeDir(pattern, within)
 		matches, err := fspath.Glob(p.fsys, within)
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
@@ -495,6 +512,16 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 	return nil
 }
 
+// judgeIncludeDir gives paths the way to the directory the matches of an
+// Include pattern are found in, which is within on the parser's volume.
+// Whoever controls it decides what sshd includes, whether or not the pattern
+// matches a file now. A directory that is not there is judged as far as the
+// way to it goes.
+func (p *sshdParser) judgeIncludeDir(pattern, within string) {
+	found, _ := p.files.Find(fspath.GlobDir(within)) //nolint:errcheck // the trail is judged as far as it goes; the pattern's own read reports what cannot be read
+	p.paths.add(includePath(p.dir, pattern), found.Trail.OnHost(p.root))
+}
+
 // includeFile reads the file name leads to on the parser's volume as one
 // included file, whose settings are at the file that holds them. A file
 // already being read would be read again without end, which sshd also
@@ -502,6 +529,7 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 func (p *sshdParser) includeFile(ctx context.Context, name string, block int) error {
 	onHost := func(name string) string { return filepath.Join(p.root, filepath.FromSlash(name)) }
 	found, err := p.files.Find(name)
+	p.paths.add(onHost(name), found.Trail.OnHost(p.root))
 	if err != nil {
 		return fmt.Errorf("cannot read included %s: %w", onHost(name), fspath.Cause(err))
 	}
@@ -662,12 +690,15 @@ func shellWord(s string) (word, rest string, closed bool) {
 }
 
 // checkSSHDConfig reads the OpenSSH server configuration at path, with every
-// file it includes, and concludes the rules its directives decide. It opens
-// the file directly rather than stat-then-open: the two-call form leaves a
-// window in which the file can change between the check and the use, and one
-// error already distinguishes absent from unreadable. An absent file fails its
-// own rule and leaves the directive rules unchecked; an unreadable one is an
-// error on all of them. A configuration not read to the end is an error on
+// file it includes, and concludes the rules its directives decide. The path
+// is walked once and the file read is the one the walk met, so nothing can
+// be put in its place between the two, and one error distinguishes absent
+// from unreadable. An absent file fails its own rule and leaves the directive
+// rules unchecked; an unreadable one is an error on all of them. Where the
+// platform defines the rule, each component of the way to the configuration
+// and to every file it includes is judged for who controls it; a
+// configuration not read to the end, or one sshd refuses, may include files
+// that were not seen, so the rule does not pass on it. A configuration not read to the end is an error on
 // every directive rule that did not fail: what was not read may set a
 // directive, in a Match block as well as outside one, so no rule holds on the
 // part that was read. Each directive finding carries where sshd listens,
@@ -680,19 +711,21 @@ func shellWord(s string) (word, rest string, closed bool) {
 // and the configuration is judged as read.
 func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, host sshdHost, listeners Listeners) {
 	directives := platform.directives()
+	all := append(platform.directives(), platform.pathControlled)
+	paths := newSSHDPaths(ctx, platform.pathControlled)
+	defer paths.conclude(r)
 
-	file, err := fspath.OpenTarget(path)
+	p, main, err := openSSHDConfig(ctx, path, filepath.Dir(path), paths)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist):
 		r.observed(ruleSSHDNoConfig, evidence(finding.KindFile, path))
 		r.inconclusive(finding.ResultNotChecked, "OpenSSH configuration file not found: "+path, directives...)
 		return
 	case err != nil:
-		r.inconclusive(finding.ResultError, fmt.Sprintf("cannot read OpenSSH configuration: %v", err),
-			append(directives, ruleSSHDNoConfig)...)
+		r.inconclusive(finding.ResultError, fmt.Sprintf("cannot read OpenSSH configuration %s: %v", path, fspath.Cause(err)),
+			append(all, ruleSSHDNoConfig)...)
 		return
 	}
-	defer file.Close() //nolint:errcheck // read-only file; close error does not affect scan results
 
 	r.pass(ruleSSHDNoConfig)
 	r.note(finding.SymbolInfo, "Configuration file: %s", path)
@@ -701,7 +734,7 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	verdict := host.accepts(ctx, path)
 	if verdict.refused != "" {
 		r.inconclusive(finding.ResultUnknown,
-			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, directives...)
+			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, all...)
 		return
 	}
 	if releaseErr != nil {
@@ -710,7 +743,7 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	if verdict.undetermined != "" {
 		r.note(finding.SymbolWarning, "Whether sshd accepts the configuration was not determined: %s", verdict.undetermined)
 	}
-	config, readErr := parseSSHDConfig(ctx, file, path, filepath.Dir(path), quotingOf(release, releaseErr))
+	config, readErr := p.parse(ctx, main, path, quotingOf(release, releaseErr))
 	j := &sshJudge{
 		r:        r,
 		config:   config,
@@ -741,7 +774,7 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	}
 	if readErr != nil {
 		r.note(finding.SymbolWarning, "%s", j.unread())
-		r.inconclusive(finding.ResultError, j.unread(), directives...)
+		r.inconclusive(finding.ResultError, j.unread(), all...)
 	}
 }
 

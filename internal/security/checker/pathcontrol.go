@@ -13,6 +13,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
 // How another account controls a component of a path, as evidence states it.
@@ -140,6 +141,19 @@ func (c *controlledPaths) evidence() []finding.Evidence {
 		entries = append(entries, evidence(finding.KindFile, path, facts...))
 	}
 	return entries
+}
+
+// conclude records rule by what was held: a finding where another account
+// controls a component, an error where an owner could not be read, and a
+// pass where neither is so.
+func (c *controlledPaths) conclude(r *report, rule registry.FindingKey) {
+	if held := c.evidence(); len(held) > 0 {
+		r.observed(rule, held...)
+	}
+	if unread := c.unread(); unread != "" {
+		r.inconclusive(finding.ResultError, unread, rule)
+	}
+	r.pass(rule)
 }
 
 // unread says which components had an owner that could not be read, and is

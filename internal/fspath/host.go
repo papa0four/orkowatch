@@ -61,7 +61,7 @@ func (h host) Open(name string) (fs.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	file, err := OpenTarget(path)
+	file, err := openTarget(path)
 	if info, statErr := os.Stat(path); errors.Is(err, ErrNotRegular) && statErr == nil && info.IsDir() {
 		return os.Open(path) // #nosec G304 -- a directory of the host, to list
 	}
@@ -77,7 +77,7 @@ func (h host) ReadFile(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	file, err := OpenTarget(path)
+	file, err := openTarget(path)
 	if err != nil {
 		return nil, err
 	}

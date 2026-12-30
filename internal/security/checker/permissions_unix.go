@@ -489,13 +489,8 @@ func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root str
 			ruleExcessMode, ruleNotRootOwned, rulePathControlled)
 		return
 	}
-	if held := controlled.evidence(); len(held) > 0 {
-		r.observed(rulePathControlled, held...)
-	}
-	if unread := controlled.unread(); unread != "" {
-		r.inconclusive(finding.ResultError, unread, rulePathControlled)
-	}
-	r.pass(ruleExcessMode, ruleNotRootOwned, rulePathControlled)
+	r.pass(ruleExcessMode, ruleNotRootOwned)
+	controlled.conclude(r, rulePathControlled)
 }
 
 // check records every way cp departs from what a critical system

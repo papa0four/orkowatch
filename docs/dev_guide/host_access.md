@@ -135,7 +135,7 @@ Two rules judge a directory, and they differ on purpose:
   `O_EXCL` on Unix (`create_unix.go`), and with `CREATE_NEW` and
   `FILE_FLAG_OPEN_REPARSE_POINT` on Windows (`create_windows.go`), where the mode is
   not used since a file takes its access from its directory.
-- `OpenTarget` opens the regular file a path leads to, links followed, for a file an
+- `openTarget` opens the regular file a path leads to, links followed, for a file an
   administrator may keep behind a link, as sshd's configuration. It does not wait on a
   FIFO.
 - `OpenRegular` opens a file for reading only when it is a regular file, and fails
@@ -143,7 +143,7 @@ Two rules judge a directory, and they differ on purpose:
   `FILE_FLAG_OPEN_REPARSE_POINT` on Windows), does not wait on a FIFO (`O_NONBLOCK`),
   and judges the type from the open file or handle, not from the path a second time.
 - `Host` (`host.go`) is the file system under a root as a reader of the host's own
-  files takes it, in place of `os.DirFS`. A file is opened through `OpenTarget`, so a
+  files takes it, in place of `os.DirFS`. A file is opened through `openTarget`, so a
   FIFO or a device in a directory a reader lists, or that an include names, fails with
   `ErrNotRegular` and is never waited on. A file read whole is read up to 16 MiB
   (`maxHostFile`, a chosen bound) and fails with `ErrTooLarge` beyond it. A link is
@@ -172,7 +172,9 @@ Two rules judge a directory, and they differ on purpose:
   the host for one reader: `Follow` and `Glob` take a path of the host and answer in
   paths of the host. Each volume is read through one `Host` for as long as the
   `HostPaths` is used, so a path that stopped answering is waited for once however many
-  paths lead through it. A `HostPaths` is for one goroutine.
+  paths lead through it. A `HostPaths` is for one goroutine. `Trail.OnHost` gives the
+  trail of a walk in `Host(root)` in paths of the host, for a reader that walks through
+  its own `Files`.
 - `Files` (`files.go`, made by `In`) finds and reads the files of one file system for
   one reader. `Find` walks a name once and keeps where it led, a failure as well, and
   names the file by the file itself: on a host by its volume and file number, as
@@ -190,8 +192,9 @@ Two rules judge a directory, and they differ on purpose:
   holding nothing. `Matching` is the same for a program that lists a directory and
   compares each name itself, to which a leading period is a character like any other.
   An element with no wildcard matches a link that leads to no file, since glob(3) asks
-  what the name is and follows no link. `Rooted` splits a path of the host into the
-  root of its volume and the name under it.
+  what the name is and follows no link. `GlobDir` is the directory every match of a
+  pattern is found under, and `Rooted` splits a path of the host into the root of its
+  volume and the name under it.
 - `Cause` (`cause.go`) is why a file system call failed without the call and the path
   the file system put before it, for a message that names the file itself.
 
@@ -256,11 +259,10 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.Real`, `Within` | `internal/report`, `internal/security/checker` |
 | `fspath.CreateNew` | `internal/report/write.go`, `internal/dataset/store` |
 | `fspath.OpenRegular` | `internal/dataset/store` |
-| `fspath.OpenTarget` | `internal/security/checker/ssh.go` |
 | `fspath.Host` | `internal/security/checker` (`directory_linux.go`, `users_linux.go`, `users_freebsd.go`, `permissions_links_linux.go`, `permissions_links_freebsd.go`, `ssh.go`), `internal/osfingerprint` |
 | `fspath.In`, `Files` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`, `sssdconf.go`, `pamunix_linux.go`, `ssh.go`) |
 | `fspath.OnHost`, `HostPaths` | `internal/security/checker` (`directory_linux.go`, `permissions_unix.go`), `internal/softwarelist` (`owners.go`, `softwarelist_linux.go`) |
-| `fspath.Glob`, `Rooted` | `internal/security/checker/ssh.go`, for sshd's `Include` |
+| `fspath.Glob`, `GlobDir`, `Rooted`, `Trail.OnHost` | `internal/security/checker/ssh.go`, for sshd's `Include` |
 | `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
 | `fspath.Cause` | `internal/security/checker`, `internal/osfingerprint/linuxrelease.go` |
 | `treewalk.Run` | `internal/security/checker/permissions_windows.go` |
@@ -338,7 +340,7 @@ its own number of workers (`scanWorkers`).
   on (`elevation_unix_test.go`, `elevation_windows_test.go`, the latter with
   `AdministratorInEffect`), and what the notice says and when (`notice_test.go`).
 - `internal/fspath` tests that `CreateNew` refuses an existing file and a link and
-  keeps its mode, that `OpenRegular` refuses a link, a directory, and a FIFO, that `OpenTarget`
+  keeps its mode, that `OpenRegular` refuses a link, a directory, and a FIFO, that `openTarget`
   follows a link to a file and refuses the other two, that `Host` reads a regular file
   within its limit and refuses what is none (`host_test.go`, `host_unix_test.go`), that
   `Follow` leads where each system leads and names a link to nowhere and a loop

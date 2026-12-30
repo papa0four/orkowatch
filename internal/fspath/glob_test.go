@@ -69,3 +69,20 @@ func TestHostPathsGlobOfARootIsTheRoot(t *testing.T) {
 		t.Errorf("HostPaths.Glob(%q) = %q, %v; want the root alone", root, got, err)
 	}
 }
+
+// The directory of a pattern is where its first element that is more than a
+// name is looked for, and the directory of the name where none is.
+func TestGlobDir(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"etc/ssh/sshd_config.d/*.conf": "etc/ssh/sshd_config.d",
+		"etc/*/x.conf":                 "etc",
+		"etc/ssh/extra.conf":           "etc/ssh",
+		"etc/ss[hx]/extra.conf":        "etc",
+		"*.conf":                       ".",
+		"extra.conf":                   ".",
+	} {
+		if got := GlobDir(pattern); got != want {
+			t.Errorf("GlobDir(%q) = %q, want %q", pattern, got, want)
+		}
+	}
+}
