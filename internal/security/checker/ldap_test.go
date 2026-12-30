@@ -217,9 +217,21 @@ func TestRecordNslcdRules(t *testing.T) {
 			nssLine + "|ssl state=not set|uri value=ldap://b.example.com/ line=/etc/nslcd.conf:1"},
 		"second uri line in clear": {nslcdHost(true, false, "uri ldaps://a.example.com/", "URI LDAP://b.example.com/"), ruleNslcdLookups, finding.ResultFail,
 			nssLine + "|ssl state=not set|uri value=LDAP://b.example.com/ line=/etc/nslcd.conf:2"},
-		"packaged server on the host":  {nslcdHost(true, true, "uri ldap://127.0.0.1/"), ruleNslcdLogins, finding.ResultPass, ""},
-		"socket and loopback servers":  {nslcdHost(true, true, "uri ldapi:/// ldap://localhost/ ldap://[::1]/ ldap:///"), ruleNslcdLookups, finding.ResultPass, ""},
-		"loopback beside another host": {nslcdHost(true, true, "uri ldap://127.0.0.1/", "uri ldap://dir.example.com/"), ruleNslcdLookups, finding.ResultFail, nssLine + "|ssl state=not set|uri value=ldap://dir.example.com/ line=/etc/nslcd.conf:2"},
+		"packaged server on the host": {nslcdHost(true, true, "uri ldap://127.0.0.1/"), ruleNslcdLogins, finding.ResultPass, ""},
+		// A server on the host can refer nslcd to another one, as nslcd 0.9.10
+		// was seen to follow with each of these settings.
+		"lookups by a server on the host":             {nslcdHost(true, true, "uri ldap://127.0.0.1/"), ruleNslcdLookups, finding.ResultUnknown, "/etc/nslcd.conf:1 names a server on the host, nslcd follows a referral"},
+		"lookups by a socket":                         {nslcdHost(true, true, "uri ldapi:///"), ruleNslcdLookups, finding.ResultUnknown, "referral"},
+		"referrals off":                               {nslcdHost(true, true, "uri ldapi:/// ldap://localhost/ ldap://[::1]/ ldap:///", "referrals OFF"), ruleNslcdLookups, finding.ResultPass, ""},
+		"referrals on after off":                      {nslcdHost(true, true, "uri ldap://localhost/", "referrals no", "referrals yes"), ruleNslcdLookups, finding.ResultUnknown, "referral"},
+		"referrals off after on":                      {nslcdHost(true, true, "uri ldap://localhost/", "referrals yes", "referrals no"), ruleNslcdLookups, finding.ResultPass, ""},
+		"referrals nslcd refuses":                     {nslcdHost(true, true, "uri ldap://localhost/", "referrals maybe"), ruleNslcdLookups, finding.ResultUnknown, `/etc/nslcd.conf:2 sets referrals to "maybe", which nslcd does not accept`},
+		"server on the host with start_tls":           {nslcdHost(true, true, "uri ldap://localhost/", "ssl start_tls"), ruleNslcdLookups, finding.ResultPass, ""},
+		"logins searched with a filter":               {nslcdHost(true, true, "uri ldap://localhost/", "pam_authc_search (uid=$username)"), ruleNslcdLogins, finding.ResultUnknown, "referral"},
+		"logins searched with a filter, referrals no": {nslcdHost(true, true, "uri ldap://localhost/", "pam_authc_search (uid=$username)", "referrals no"), ruleNslcdLogins, finding.ResultPass, ""},
+		"logins searched with BASE after a filter":    {nslcdHost(true, true, "uri ldap://localhost/", "pam_authc_search (uid=$username)", "pam_authc_search base"), ruleNslcdLogins, finding.ResultPass, ""},
+		"logins not searched":                         {nslcdHost(true, true, "uri ldap://localhost/", "pam_authc_search NONE"), ruleNslcdLogins, finding.ResultPass, ""},
+		"loopback beside another host":                {nslcdHost(true, true, "uri ldap://127.0.0.1/", "uri ldap://dir.example.com/"), ruleNslcdLookups, finding.ResultFail, nssLine + "|ssl state=not set|uri value=ldap://dir.example.com/ line=/etc/nslcd.conf:2"},
 		"servers found in DNS": {nslcdHost(true, false, "uri dns:example.com"), ruleNslcdLookups, finding.ResultFail,
 			nssLine + "|ssl state=not set|uri value=dns:example.com line=/etc/nslcd.conf:1"},
 		"servers found in DNS for ldaps": {nslcdHost(true, true, "uri DNSLDAPS"), ruleNslcdLookups, finding.ResultPass, ""},
@@ -260,6 +272,14 @@ func TestRecordNslcdRules(t *testing.T) {
 		if got != c.want || !strings.Contains(text, c.text) || c.want == finding.ResultFail && text != c.text {
 			t.Errorf("%s: %s %q, want %s %q", name, got, text, c.want, c.text)
 		}
+	}
+}
+
+// A line that names several servers on the host is named once.
+func TestNslcdNamesALineOnce(t *testing.T) {
+	_, reason := outcome(runNslcd(nslcdHost(true, false, "uri ldapi:/// ldap://localhost/", "uri ldap:///"))[ruleNslcdLookups])
+	if want := "/etc/nslcd.conf:1, /etc/nslcd.conf:2 names a server on the host"; !strings.HasPrefix(reason, want) {
+		t.Errorf("reason %q, want it to begin %q", reason, want)
 	}
 }
 

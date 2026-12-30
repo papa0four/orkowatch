@@ -1003,8 +1003,10 @@ users.nslcd_lookups_unencrypted:
     for ssl: "Specifies whether to use SSL/TLS or not (the default is not
     to)". nslcd uses every server every uri line names, so one such server is
     enough, and a later ssl off does not undo an earlier on or start_tls. A
-    server on a loopback address, localhost or an ldapi socket is not counted:
-    that connection does not leave the host.
+    connection to a server on a loopback address, localhost, or an ldapi
+    socket does not leave the host, but such a server can refer nslcd to
+    another one, which nslcd follows in clear unless referrals is off: with
+    referrals followed the rule is unknown there, and otherwise it passes.
   impact: >
     An attacker on the network path between the host and the server can read
     the account data the host looks up, and can alter the answers: the user
@@ -1048,9 +1050,12 @@ users.nslcd_logins_unencrypted:
     nslcd.conf(5), for ssl: "Specifies whether to use SSL/TLS or not (the
     default is not to)". nslcd authenticates a user by binding to the server
     as that user with the password given at login, and was seen to send that
-    bind in clear under this configuration. A server on a loopback address,
-    localhost or an ldapi socket is not counted: that connection does not
-    leave the host.
+    bind in clear under this configuration. A connection to a server on a
+    loopback address, localhost, or an ldapi socket does not leave the host.
+    Where pam_authc_search is a filter, nslcd searches with the user's
+    password after the login and was seen to send it in clear to a server the
+    first one referred it to, so the rule is unknown there unless referrals is
+    off.
   impact: >
     An attacker on the network path between the host and the server can read
     the password of every user who logs in through the services whose PAM
@@ -1538,8 +1543,10 @@ users.sssd_ldap_id_unencrypted:
   description: >
     A domain SSSD serves takes its identities from an LDAP server off the
     host, named with an ldap:// URI, while ldap_id_use_start_tls is false. A
-    server on a loopback address or localhost is not counted: that connection
-    does not leave the host. sssd-ldap(5) says the
+    connection to a server on a loopback address or localhost does not leave
+    the host, but such a server can refer SSSD to another one, which SSSD
+    follows in clear unless ldap_referrals is false: with referrals followed
+    the rule is unknown there, and otherwise it passes. sssd-ldap(5) says the
     option "Specifies that the id_provider connection must also use tls to
     protect the channel", that true "is strongly recommended for security
     reasons", and that "Even if the LDAP server is used only as an identity

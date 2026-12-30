@@ -143,6 +143,7 @@ func nslcdRefusals(options ldapOptions) []string {
 		},
 		"tls_reqcert": func(value string) bool { _, ok := nslcdReqcert[value]; return ok },
 		"ignorecase":  func(value string) bool { return slices.Contains(slices.Concat(nslcdTrue, nslcdFalse), value) },
+		"referrals":   func(value string) bool { return slices.Contains(slices.Concat(nslcdTrue, nslcdFalse), value) },
 	}
 	for name, settings := range options {
 		accepts, judged := single[name]
@@ -195,6 +196,24 @@ func (c nslcdConfig) encrypted() (setting, bool) {
 	return setting{}, false
 }
 
+// follows reports whether nslcd follows a referral, by which a server sends a
+// client to another one: the last referrals line is the one in force, and
+// "The default behaviour is to chase referrals" (nslcd.conf(5)).
+func (c nslcdConfig) follows() bool {
+	set, ok := c.options.last("referrals")
+	return !ok || slices.Contains(nslcdTrue, strings.ToLower(set.value))
+}
+
+// searchesAfterLogin reports whether nslcd searches the directory as the user
+// once a login is accepted, where a referral takes the password given at the
+// login to the server it names. BASE, the default, looks up the user's own
+// entry and NONE nothing, and neither was seen to send it (nslcd.conf(5), for
+// pam_authc_search).
+func (c nslcdConfig) searchesAfterLogin() bool {
+	set, ok := c.options.last("pam_authc_search")
+	return ok && !strings.EqualFold(set.value, "BASE") && !strings.EqualFold(set.value, "NONE")
+}
+
 // nslcdReach is how nslcd reaches a server one uri argument names. DNS, alone
 // or followed by a domain, has it look the servers up and was seen to give
 // ldap:// ones. DNSLDAPS gives ldaps:// ones from the release whose
@@ -215,7 +234,8 @@ func nslcdReach(server string) ldapReach {
 // names: over TLS for ldaps, and for ldap in clear unless the client asks for
 // TLS itself. An ldapi socket, a loopback address, localhost and an ldap URI
 // with no host, which the library was seen to take as the host itself, do not
-// leave the host. The scheme is read without regard to case, as the library
+// leave the host, though a server there can refer the client to one that is
+// not on it. The scheme is read without regard to case, as the library
 // reads it.
 func ldapReachOf(uri string) ldapReach {
 	scheme, rest, ok := strings.Cut(uri, "://")

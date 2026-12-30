@@ -867,6 +867,13 @@ found. For SSSD's rule
 is under it and of nothing else: AlmaLinux 9 ships the directory and `conf.d` as that
 account's. The two rules are scored apart because the two daemons differ: nslcd was
 seen to start with a configuration a regular account owns, and SSSD to refuse one.
+A directory server on the host itself (`ldapOnHost`) is not reached over the network, but
+it can refer the client to another server, and nslcd and SSSD were each seen to follow
+it in clear. Whether it does is not in the configuration, so the rule on lookups is
+`unknown` there unless the client is set not to follow (`nslcdConfig.follows`,
+`sssdJudge.referred`). nslcd's rule on logins is `unknown` only where
+`pam_authc_search` is a filter (`searchesAfterLogin`), the one setting seen to take the
+login password along.
 `readNSSwitch` reads every line whatever its length. The Kerberos reader keeps two
 things apart (`krb5Config`): `refused` is what the library does not start with, and
 `unread` is what the library takes its settings from and owatch did not read, which is

@@ -229,8 +229,11 @@ func (j sssdJudge) undecided(section, key string) string {
 
 // ldapClear judges whether a domain's identity lookups reach an LDAP server
 // unencrypted: a server named ldap:// with ldap_id_use_start_tls false, which
-// is the default before SSSD 2.10.0 (sssd-ldap(5)). A server on the host
-// itself is not counted. With no server named SSSD discovers them, and with a
+// is the default before SSSD 2.10.0 (sssd-ldap(5)). A connection to a server
+// on the host itself does not leave it, but SSSD was seen to follow a referral
+// from one to another server in clear, which it does unless ldap_referrals is
+// false, and whether a server gives one is not in the configuration. With no
+// server named SSSD discovers them, and with a
 // SASL mechanism the security layer it negotiates may protect the connection;
 // neither is read from this configuration.
 func (j sssdJudge) ldapClear(d sssdDomain) bool {
@@ -255,7 +258,7 @@ func (j sssdJudge) ldapClear(d sssdDomain) bool {
 	}
 
 	var servers []string
-	var inClear bool
+	var inClear, onHost bool
 	for _, option := range []string{"ldap_uri", "ldap_backup_uri"} {
 		if j.config.undecided(d.section, option) {
 			j.r.inconclusive(finding.ResultUnknown, j.undecided(d.section, option), ruleSSSDLDAPClear)
@@ -265,7 +268,9 @@ func (j sssdJudge) ldapClear(d sssdDomain) bool {
 		for _, uri := range strings.Split(set.value, ",") {
 			if uri = strings.TrimSpace(uri); uri != "" {
 				servers = append(servers, uri)
-				inClear = inClear || ldapReachOf(uri) == ldapInClear
+				reach := ldapReachOf(uri)
+				inClear = inClear || reach == ldapInClear
+				onHost = onHost || reach == ldapOnHost
 			}
 		}
 	}
@@ -275,6 +280,8 @@ func (j sssdJudge) ldapClear(d sssdDomain) bool {
 		j.r.inconclusive(finding.ResultUnknown, fmt.Sprintf(
 			"[%s] names no ldap_uri, so SSSD discovers its servers and how it connects to them is not in the configuration", d.section),
 			ruleSSSDLDAPClear)
+	case !inClear && onHost:
+		j.referred(d)
 	case !inClear:
 		j.r.pass(ruleSSSDLDAPClear)
 	case sasl:
@@ -287,6 +294,22 @@ func (j sssdJudge) ldapClear(d sssdDomain) bool {
 		j.r.observed(ruleSSSDLDAPClear, use, j.setting(d.section, "ldap_uri"), j.setting(d.section, "ldap_backup_uri"))
 	}
 	return true
+}
+
+// referred concludes the rule on lookups in clear for a domain whose server is
+// on the host, by whether SSSD follows a referral from it.
+func (j sssdJudge) referred(d sssdDomain) {
+	follows, known, reason := j.boolean(d.section, "ldap_referrals", true)
+	switch {
+	case !known:
+		j.r.inconclusive(finding.ResultUnknown, reason, ruleSSSDLDAPClear)
+	case follows:
+		j.r.inconclusive(finding.ResultUnknown, fmt.Sprintf(
+			"[%s] names a server on the host, SSSD follows a referral from it to another server in clear unless ldap_referrals is false, and whether the server gives one is not in the configuration",
+			d.section), ruleSSSDLDAPClear)
+	default:
+		j.r.pass(ruleSSSDLDAPClear)
+	}
 }
 
 // certificate judges whether a domain checks its LDAP server's certificate:
