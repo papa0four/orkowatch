@@ -205,7 +205,9 @@ Two rules judge a directory, and they differ on purpose:
   element, with a name that begins with a period matched only by an element that
   begins with one. A directory that is there and could not be searched is returned as
   an error beside what was matched, where `filepath.Glob` and `fs.Glob` read it as
-  holding nothing. `Matching` is the same for a program that lists a directory and
+  holding nothing. A caller passes the errors its program goes on past, as sshd does
+  `ErrLoop` before OpenSSH 10.7; a plain name past such a loop is not there to any
+  caller. `Matching` is the same for a program that lists a directory and
   compares each name itself, to which a leading period is a character like any other.
   An element with no wildcard matches a link that leads to no file, since glob(3) asks
   what the name is and follows no link. Each directory searched is walked to first, so a
@@ -381,7 +383,7 @@ its own number of workers (`scanWorkers`).
   names, walks a name once, lists a directory where a link to it leads, and refuses a
   file replaced since it was found
   (`files_test.go`), that
-  `Glob` matches as glob(3) does, records where it looked, and reports a directory it could not search
+  `Glob` matches as glob(3) does, records where it looked, reports a directory it could not search, and passes over a loop only when told to
   (`glob_test.go`, `glob_unix_test.go`), what `Cause` returns, that
   `Real` resolves links and keeps the system's reason, and that `Within` compares on
   boundaries and, on Windows, without case.

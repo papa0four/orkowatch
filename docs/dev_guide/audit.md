@@ -640,7 +640,14 @@ since sshd as root may find a file there. An included file is found through
 that leads to no file ends the read, as sshd refuses the configuration for it. A
 directory an `Include` matches sets nothing where the platform's sshd takes one for an
 empty file (`sshdPlatform.emptyDirectory`: Linux and FreeBSD), and ends the read on
-Windows, as sshd ends on one there.
+Windows, as sshd ends on one there. A link that leads back to itself, or more links than
+the system crosses, is nothing where a name is looked for past it, and leaves the read
+unfinished where it is the file. Where a wildcard has to list it, the release decides
+(`sshdLoops`): up to 10.6 sshd passes over it, and OpenSSH 10.7, which gives glob(3) an
+error function, refuses the configuration. From 10.7, and where the release is not known,
+such an `Include` ends the read and says which. `sshd -t` is asked before any line is
+read, so a refusal it gives is stated in its own words and the release decides only where
+it gave none.
 `includePath` resolves a pattern as sshd does and reduces nothing of it. On Windows a
 drive after the leading slash (`/C:/...`) is that drive, and two slashes begin a network
 path: the configuration's own volume is the only one read, so an `Include` on another
@@ -656,7 +663,7 @@ line, and reading stops at an empty word; from it single and double quotes are d
 wherever they sit in a word, a backslash escapes a quote, a backslash, or a space, and
 a `#` ends the line only where a word begins. Both readings were compared with `sshd
 -T` line by line, on 8.0 and 8.2 for the first and on 8.9, 9.2, 9.6, and 9.9 for the
-second. The release is read from `sshd -V` (`sshdRelease`, `quotingOf`). With no
+second. The release is read from `sshd -V` (`sshdRelease`, `readingOf`). With no
 release, a line both readings split alike is read and any other ends the read.
 
 `checkSSHDConfig` asks the host's sshd two things through `sshdHost`, which

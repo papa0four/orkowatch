@@ -36,18 +36,18 @@ func writeConfig(t *testing.T, files map[string]string) string {
 // parseIn parses sshd_config in dir, resolving includes against dir.
 func parseIn(t *testing.T, dir string) (sshConfig, error) {
 	t.Helper()
-	return parseAs(t, dir, quotingUnknown)
+	return parseAs(t, dir, sshdReading{})
 }
 
-// parseAs is parseIn for a release that splits a line as quoting says.
-func parseAs(t *testing.T, dir string, quoting sshdQuoting) (sshConfig, error) {
+// parseAs is parseIn for a release that reads as release says.
+func parseAs(t *testing.T, dir string, release sshdReading) (sshConfig, error) {
 	t.Helper()
 	path := filepath.Join(dir, "sshd_config")
 	p, main, err := openSSHDConfig(t.Context(), path, dir)
 	if err != nil {
 		return p.config, err
 	}
-	return p.parse(t.Context(), main, path, quoting)
+	return p.parse(t.Context(), main, path, release)
 }
 
 // noSSHD is a host with a configuration and no sshd to ask, under which a
@@ -132,7 +132,7 @@ func TestLineIsSplitAsTheReleaseSplitsIt(t *testing.T) {
 	}
 	read := func(args string, quoting sshdQuoting) string {
 		dir := writeConfig(t, map[string]string{"sshd_config": "PermitRootLogin " + args + "\n"})
-		config, err := parseAs(t, dir, quoting)
+		config, err := parseAs(t, dir, sshdReading{quoting: quoting})
 		if set := config.global[keywordRootLogin]; err == nil && set.found && set.rejected == "" {
 			return set.value
 		}
@@ -154,31 +154,33 @@ func TestLineIsSplitAsTheReleaseSplitsIt(t *testing.T) {
 }
 
 // The release is read from what sshd -V printed on each host, and decides
-// how a line is split from 8.7.
-func TestSSHDReleaseDecidesTheSplitting(t *testing.T) {
-	for output, want := range map[string]sshdQuoting{
-		"unknown option -- V\nOpenSSH_8.0p1, OpenSSL 1.1.1k  FIPS 25 Mar 2021\nusage: sshd [-46DdeiqTt]": quotingDouble,
-		"unknown option -- V\nOpenSSH_8.2p1 Ubuntu-4ubuntu0.13, OpenSSL 1.1.1f  31 Mar 2020\n":           quotingDouble,
-		"unknown option -- V\nOpenSSH_8.9p1 Ubuntu-3ubuntu0.18, OpenSSL 3.0.2 15 Mar 2022\n":             quotingShell,
-		"OpenSSH_9.2, OpenSSL 3.0.22 25 Aug 2026\n":                                                      quotingShell,
-		"OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2\n":                                                    quotingShell,
-		"OpenSSH_8.7p1, OpenSSL 3.0.1\n":                                                                 quotingShell,
-		"OpenSSH_8.6p1, OpenSSL 1.1.1k\n":                                                                quotingDouble,
+// how a line is split from 8.7 and what a loop is to an Include from 10.7.
+func TestSSHDReleaseDecidesTheReading(t *testing.T) {
+	for output, want := range map[string]sshdReading{
+		"unknown option -- V\nOpenSSH_8.0p1, OpenSSL 1.1.1k  FIPS 25 Mar 2021\nusage: sshd [-46DdeiqTt]": {quotingDouble, loopsPassed},
+		"unknown option -- V\nOpenSSH_8.2p1 Ubuntu-4ubuntu0.13, OpenSSL 1.1.1f  31 Mar 2020\n":           {quotingDouble, loopsPassed},
+		"unknown option -- V\nOpenSSH_8.9p1 Ubuntu-3ubuntu0.18, OpenSSL 3.0.2 15 Mar 2022\n":             {quotingShell, loopsPassed},
+		"OpenSSH_9.2, OpenSSL 3.0.22 25 Aug 2026\n":                                                      {quotingShell, loopsPassed},
+		"OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2\n":                                                    {quotingShell, loopsPassed},
+		"OpenSSH_8.7p1, OpenSSL 3.0.1\n":                                                                 {quotingShell, loopsPassed},
+		"OpenSSH_10.6p2, OpenSSL 3.5.10 1 Dec 2026\n":                                                    {quotingShell, loopsPassed},
+		"OpenSSH_10.7p2, OpenSSL 3.5.10 1 Dec 2026\n":                                                    {quotingShell, loopsRefused},
+		"OpenSSH_8.6p1, OpenSSL 1.1.1k\n":                                                                {quotingDouble, loopsPassed},
 	} {
 		release, ok := parseSSHDRelease(output)
 		if !ok {
 			t.Errorf("%q: no release read", output)
 			continue
 		}
-		if got := quotingOf(release, nil); got != want {
-			t.Errorf("%q: release %+v splits as %d, want %d", output, release, got, want)
+		if got := readingOf(release, nil); got != want {
+			t.Errorf("%q: release %+v reads as %+v, want %+v", output, release, got, want)
 		}
 	}
 	if _, ok := parseSSHDRelease("usage: sshd [-46DdeiqTt]\n"); ok {
 		t.Error("a release was read from output that names none")
 	}
-	if got := quotingOf(programRelease{}, errors.New("not installed")); got != quotingUnknown {
-		t.Errorf("an unread release splits as %d, want not known", got)
+	if got := readingOf(programRelease{}, errors.New("not installed")); got != (sshdReading{}) {
+		t.Errorf("an unread release reads as %+v, want not known", got)
 	}
 }
 
@@ -821,6 +823,67 @@ func TestAnIncludeThatMatchesADirectory(t *testing.T) {
 			checkSSHDConfig(t.Context(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(osCtx), noSSHD(), Listeners{View: loopbackSSHD()})
 			if got := conditions(r)[ruleSSHRootLogin]; got.Result != tc.want {
 				t.Errorf("Include %s on %s %s: %s (%s), want %s", include, tc.platform, tc.family, got.Result, got.Reason, tc.want)
+			}
+		}
+	}
+}
+
+// A link that leads back to itself holds nothing to an Include that looks for
+// a name past it, in every release. One a wildcard has to list holds nothing
+// up to 10.6, as sshd -T on 9.5, 9.9, 10.0, and 10.6 went on past it, and
+// leaves the configuration unread from 10.7, which refused it, and where the
+// release is not known. One where the file is was refused by each. Another
+// file that is matched is judged beside a loop that is passed over.
+func TestAnIncludeThatMeetsALoop(t *testing.T) {
+	dir := writeConfig(t, map[string]string{
+		"good/x.conf":  "PermitRootLogin yes\n",
+		"other/x.conf": "PasswordAuthentication no\n",
+		"file/x.conf":  "PasswordAuthentication no\n",
+	})
+	for _, link := range []string{"good/self", "other/self", "file/self.conf"} {
+		if err := os.Symlink(filepath.Base(link), filepath.Join(dir, filepath.FromSlash(link))); err != nil {
+			t.Skipf("this host does not let a link be made: %v", err)
+		}
+	}
+	const refused, unknown = "sshd from OpenSSH 10.7 does not start", "its release is not known"
+	type outcome struct {
+		result finding.Result
+		reason string
+	}
+	pass, fail := outcome{result: finding.ResultPass}, outcome{result: finding.ResultFail}
+	unread := func(reason string) outcome { return outcome{finding.ResultError, reason} }
+	for include, want := range map[string]struct{ before, from, unknown outcome }{
+		"other/*/y.conf good/x.conf": {fail, fail, fail},
+		"other/self/y.conf":          {pass, pass, pass},
+		"other/*/*.conf good/x.conf": {fail, unread(refused), unread(unknown)},
+		"other/self/*.conf":          {pass, unread(refused), unread(unknown)},
+		"other/self/*/y.conf":        {pass, unread(refused), unread(unknown)},
+		"file/*.conf":                {unread("self.conf"), unread("self.conf"), unread("self.conf")},
+		"file/self.conf":             {unread("self.conf"), unread("self.conf"), unread("self.conf")},
+	} {
+		config := filepath.Join(dir, "sshd_config")
+		if err := os.WriteFile(config, []byte("Include "+include+"\nPermitRootLogin no\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name    string
+			release programRelease
+			err     error
+			want    outcome
+		}{
+			{"10.6", programRelease{major: 10, minor: 6}, nil, want.before},
+			{"10.7", programRelease{major: 10, minor: 7}, nil, want.from},
+			{"an unknown release", programRelease{}, errors.New("not read"), want.unknown},
+		} {
+			host := sshdHost{
+				release: func(context.Context) (programRelease, error) { return tc.release, tc.err },
+				accepts: func(context.Context, string) sshdVerdict { return sshdVerdict{undetermined: "not asked"} },
+			}
+			osCtx := registry.OSContext{Platform: registry.PlatformLinux}
+			r := newReport(checkIdentity{osCtx: osCtx})
+			checkSSHDConfig(t.Context(), r, config, sshdPlatformFor(osCtx), host, Listeners{View: loopbackSSHD()})
+			if got := conditions(r)[ruleSSHRootLogin]; got.Result != tc.want.result || !strings.Contains(got.Reason, tc.want.reason) {
+				t.Errorf("Include %s on %s: %s (%s), want %s (%s)", include, tc.name, got.Result, got.Reason, tc.want.result, tc.want.reason)
 			}
 		}
 	}

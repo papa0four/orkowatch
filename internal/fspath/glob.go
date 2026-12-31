@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -23,7 +24,7 @@ func Glob(fsys fs.ReadLinkFS, pattern string) ([]string, error) {
 // Matching is Glob for a program that lists a directory and compares each
 // name itself, to which a leading period is a character like any other.
 func Matching(fsys fs.ReadLinkFS, pattern string) ([]string, error) {
-	return In(fsys).expand(pattern, false)
+	return In(fsys).expand(pattern, false, nil)
 }
 
 // Glob returns the paths pattern matches, as glob(3) matches them: element
@@ -31,13 +32,14 @@ func Matching(fsys fs.ReadLinkFS, pattern string) ([]string, error) {
 // period matched only by an element that begins with one. A directory that is
 // there and could not be searched is returned as an error beside what was
 // matched, where path/filepath.Glob and io/fs.Glob read it as holding
-// nothing.
+// nothing. One that failed with an error among passed holds nothing here too,
+// for a program that was seen to go on past it.
 //
 // Each directory a wildcard is matched in, and each name looked for in what
 // a wildcard matched, is among Walks, whether or not anything is there:
 // whoever can add to one of them decides what the pattern matches.
-func (f *Files) Glob(pattern string) ([]string, error) {
-	return f.expand(pattern, true)
+func (f *Files) Glob(pattern string, passed ...error) ([]string, error) {
+	return f.expand(pattern, true, passed)
 }
 
 // patternElements are the elements of pattern, a period alone for a pattern
@@ -95,11 +97,12 @@ func HostPath(root, name string) string {
 }
 
 // expand matches pattern one element at a time. hidden is set where a name
-// that begins with a period needs an element that begins with one. A name
-// between two wildcards is walked with what follows it, so a pattern costs a
-// listing for each directory a wildcard is matched in and a walk for each
-// path its last name is looked for by.
-func (f *Files) expand(pattern string, hidden bool) ([]string, error) {
+// that begins with a period needs an element that begins with one, and a
+// directory that failed with one of passed holds nothing. A name between
+// two wildcards is walked with what follows it, so a pattern costs a listing
+// for each directory a wildcard is matched in and a walk for each path its
+// last name is looked for by.
+func (f *Files) expand(pattern string, hidden bool, passed []error) ([]string, error) {
 	var unsearched []error
 	dirs := []string{"."}
 	elements := patternElements(pattern)
@@ -122,7 +125,7 @@ func (f *Files) expand(pattern string, hidden bool) ([]string, error) {
 			if errors.Is(err, path.ErrBadPattern) {
 				return nil, err
 			}
-			if err != nil {
+			if err != nil && !slices.ContainsFunc(passed, func(p error) bool { return errors.Is(err, p) }) {
 				unsearched = append(unsearched, err)
 			}
 			for _, name := range names {
@@ -161,7 +164,9 @@ func (f *Files) named(dir, element string, sought Sought, hidden bool) ([]string
 // follows no link, so sshd was seen to refuse a configuration whose Include
 // names such a link. A walk that led somewhere, or ended at a name that no
 // link gave and is not there, has answered. Any other may have ended before
-// name or at the link name is, so dir is asked for it.
+// name or at the link name is, so dir is asked for it. It holds nothing where
+// its links lead back to one another: sshd was seen to go on past one there,
+// in the releases that refuse to list it as well.
 func (f *Files) present(dir, name string) ([]string, error) {
 	switch err := f.led(Below(dir, name)).err; {
 	case err == nil:
@@ -174,7 +179,7 @@ func (f *Files) present(dir, name string) ([]string, error) {
 		_, err = f.fsys.Lstat(path.Join(trail.File, name))
 	}
 	switch {
-	case absent(err):
+	case absent(err) || errors.Is(err, ErrLoop):
 		return nil, nil
 	case err != nil:
 		return nil, err

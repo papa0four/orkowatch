@@ -4,6 +4,7 @@ package fspath
 
 import (
 	"errors"
+	"io/fs"
 	"maps"
 	"path"
 	"path/filepath"
@@ -47,6 +48,10 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 		"file/*.conf":    {nil, nil},
 		"file/x.conf":    {nil, nil},
 		"d/*.conf/below": {nil, nil},
+		// A name looked for past a loop is not there, as every sshd went on
+		// past one.
+		"d/self.link/x": {nil, nil},
+		"d/*.link/x":    {nil, nil},
 		// Two periods after a link go up from where the link leads, and a
 		// match is named as the pattern is written.
 		"to/../*.conf": {[]string{"to/../y.conf"}, []string{"to/../y.conf"}},
@@ -77,6 +82,32 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 	}
 	if _, err := Glob(fsys, "d/[.conf"); !errors.Is(err, path.ErrBadPattern) {
 		t.Errorf("a malformed pattern gave %v, want path.ErrBadPattern", err)
+	}
+}
+
+// A directory a wildcard has to list whose links lead back to one another is
+// an error beside what was matched, and holds nothing to a caller that passes
+// the error over. Passing one over leaves every other an error.
+func TestGlobPassesOverALoop(t *testing.T) {
+	fsys := fstest.MapFS{
+		"w/good/x.conf": {},
+		"w/self":        link("self"),
+		"w/a":           link("b"),
+		"w/b":           link("a"),
+	}
+	for pattern, want := range map[string][]string{"w/*/*.conf": {"w/good/x.conf"}, "w/self/*.conf": nil, "w/self/*/x.conf": nil} {
+		for name, run := range map[string]func() ([]string, error){
+			"Glob":                   func() ([]string, error) { return Glob(fsys, pattern) },
+			"Matching":               func() ([]string, error) { return Matching(fsys, pattern) },
+			"Glob past other errors": func() ([]string, error) { return In(fsys).Glob(pattern, fs.ErrPermission) },
+		} {
+			if got, err := run(); !errors.Is(err, ErrLoop) || !slices.Equal(got, want) {
+				t.Errorf("%s(%q) = %q, %v, want %q and ErrLoop", name, pattern, got, err, want)
+			}
+		}
+		if got, err := In(fsys).Glob(pattern, ErrLoop); err != nil || !slices.Equal(got, want) {
+			t.Errorf("Glob(%q) past loops = %q, %v, want %q", pattern, got, err, want)
+		}
 	}
 }
 

@@ -74,8 +74,22 @@ type (
 	// split alike is read and any other is refused.
 	sshdQuoting int
 
+	// sshdLoops is what a release of sshd does with a directory it lists for
+	// an Include whose links lead back to one another. The zero value is a
+	// release that is not known, under which the configuration is not read
+	// past one.
+	sshdLoops int
+
+	// sshdReading is how a release of sshd reads a configuration, in what
+	// releases were seen to differ in. The zero value is a release that is
+	// not known.
+	sshdReading struct {
+		quoting sshdQuoting
+		loops   sshdLoops
+	}
+
 	// sshdParser reads a configuration the way sshd does. dir is where a
-	// relative Include is resolved, quoting how its release splits a line, and
+	// relative Include is resolved, release how its release reads, and
 	// reading is the chain of files being read, which is how an Include that
 	// leads back to a file already being read is refused rather than followed
 	// forever. root is the volume the configuration is on, and files its
@@ -85,7 +99,7 @@ type (
 		dir     string
 		root    string
 		files   *fspath.Files
-		quoting sshdQuoting
+		release sshdReading
 		config  sshConfig
 		reading includeChain
 
@@ -176,6 +190,24 @@ const (
 	quotingUnknown sshdQuoting = iota
 	quotingDouble
 	quotingShell
+)
+
+// What sshd does with a directory it has to list for an Include and cannot,
+// since its links lead back to one another. Up to 10.6 sshd passes over it, as
+// glob(3) does for a caller that asks for no errors, and 9.5, 9.9, 10.0, and
+// 10.6 were seen to. OpenSSH 10.7 gives glob(3) a function that ends it on
+// any error but of a name that is not there or is no directory
+// (include_glob_error in misc.c), and was seen to refuse the configuration.
+const (
+	loopsUnknown sshdLoops = iota
+	loopsPassed
+	loopsRefused
+)
+
+// The releases sshd's reading of a configuration changed in.
+var (
+	sshdShellQuoting = programRelease{major: 8, minor: 7}
+	sshdRefusesLoops = programRelease{major: 10, minor: 7}
 )
 
 // sshdSpace is what sshd takes as white space around a keyword and at the
@@ -320,17 +352,16 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 }
 
 // parse reads main, the configuration at path, and every file it includes,
-// splitting each line as quoting says its release does. It follows sshd's
-// rules: a keyword is matched without regard to case and may be joined to its
-// value by an equals sign, a value may be quoted, the first value
-// of a keyword is the one used, an included file is read in place with a glob
+// as release says its sshd reads. It follows sshd's rules: a keyword is
+// matched without regard to case and may be joined to its value by an equals
+// sign, a value may be quoted, the first value of a keyword is the one used, an included file is read in place with a glob
 // expanded in lexical order, an Include that matches nothing is ignored, and a
 // Match block, including one begun inside an included file, ends at the next
 // Match line or at the end of the file it began in. Port and ListenAddress are
 // refused in a Match block other than Match all, where sshd -T on OpenSSH 8.0
 // and 9.2 took them. On a read error what was read is returned with it.
-func (p *sshdParser) parse(ctx context.Context, main []byte, path string, quoting sshdQuoting) (sshConfig, error) {
-	p.quoting = quoting
+func (p *sshdParser) parse(ctx context.Context, main []byte, path string, release sshdReading) (sshConfig, error) {
+	p.release = release
 	err := p.read(ctx, bytes.NewReader(main), path, -1)
 	return p.config, err
 }
@@ -340,7 +371,7 @@ func (p *sshdParser) parse(ctx context.Context, main []byte, path string, quotin
 func (p *sshdParser) read(ctx context.Context, file io.Reader, path string, block int) error {
 	scanner := bufio.NewScanner(file)
 	for line := 1; scanner.Scan(); line++ {
-		keyword, args, err := splitSSHDLine(scanner.Text(), p.quoting)
+		keyword, args, err := splitSSHDLine(scanner.Text(), p.release.quoting)
 		if err == nil {
 			block, err = p.apply(ctx, canonicalKeyword(keyword), args, block)
 		}
@@ -490,8 +521,10 @@ func (c sshConfig) listeningPorts() []string {
 // that matches nothing is skipped, as sshd skips it. A file that is matched
 // but cannot be read is an error, because what it sets is unknown, and so is
 // a directory that could not be searched: sshd, as root, may find a file
-// there. So is a pattern that begins with a tilde, which sshd was seen to
-// take from its working directory and not from a home directory.
+// there. One whose links lead back to one another holds nothing to any
+// release that passes over it. A pattern that begins with a tilde is an error
+// as well: sshd was seen to take it from its working directory and not from a
+// home directory.
 func (p *sshdParser) include(ctx context.Context, patterns []string, block int) error {
 	if len(patterns) == 0 {
 		return errors.New("no file follows the Include keyword")
@@ -507,9 +540,9 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}
-		matches, err := p.files.Glob(within)
+		matches, err := p.files.Glob(within, p.release.loops.passed()...)
 		if err != nil {
-			return fmt.Errorf("included pattern %s: %w", pattern, err)
+			return fmt.Errorf("included pattern %s: %w", pattern, p.release.loops.explain(err))
 		}
 		slices.Sort(matches)
 		for _, match := range matches {
@@ -769,7 +802,7 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 		r.note(finding.SymbolWarning, "Whether sshd accepts the configuration was not determined: %s", verdict.undetermined)
 	}
 	p.emptyDirectory = platform.emptyDirectory
-	config, readErr := p.parse(ctx, main, path, quotingOf(release, releaseErr))
+	config, readErr := p.parse(ctx, main, path, readingOf(release, releaseErr))
 	j := &sshJudge{
 		r:        r,
 		config:   config,
@@ -809,17 +842,41 @@ func (j *sshJudge) unread() string {
 	return fmt.Sprintf("OpenSSH configuration could not be read in full: %v", j.readErr)
 }
 
-// quotingOf is how the sshd of release splits a line, or quotingUnknown when
-// the release could not be read.
-func quotingOf(release programRelease, err error) sshdQuoting {
-	const major, minor = 8, 7
+// readingOf is how the sshd of release reads a configuration, or the zero
+// value when the release could not be read.
+func readingOf(release programRelease, err error) sshdReading {
+	if err != nil {
+		return sshdReading{}
+	}
+	reading := sshdReading{quoting: quotingDouble, loops: loopsPassed}
+	if release.notBefore(sshdShellQuoting) {
+		reading.quoting = quotingShell
+	}
+	if release.notBefore(sshdRefusesLoops) {
+		reading.loops = loopsRefused
+	}
+	return reading
+}
+
+// passed are the errors of a directory sshd goes on past as one that holds
+// nothing.
+func (l sshdLoops) passed() []error {
+	if l == loopsPassed {
+		return []error{fspath.ErrLoop}
+	}
+	return nil
+}
+
+// explain says before err, which ended the expansion of an Include, what sshd
+// does there where it is of a directory whose links lead back to one another.
+func (l sshdLoops) explain(err error) error {
 	switch {
-	case err != nil:
-		return quotingUnknown
-	case release.atLeast(major, minor):
-		return quotingShell
+	case !errors.Is(err, fspath.ErrLoop):
+		return err
+	case l == loopsRefused:
+		return fmt.Errorf("sshd from OpenSSH 10.7 does not start where an Include lists a directory it cannot read: %w", err)
 	default:
-		return quotingDouble
+		return fmt.Errorf("sshd before OpenSSH 10.7 passes over a directory it cannot read, from 10.7 it does not start, and its release is not known: %w", err)
 	}
 }
 
