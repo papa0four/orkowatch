@@ -116,6 +116,22 @@ func TestReadKrb5Config(t *testing.T) {
 	}
 }
 
+// The library follows an include however deep it is, as it was seen to 400
+// deep, and a file is read once however many includes lead to it: files that
+// each include the next one three times come to an end, and what the last of
+// them is refused for is said once.
+func TestReadKrb5ConfigReadsAFileOnce(t *testing.T) {
+	const deep, times = 40, 3
+	fsys := fstest.MapFS{"etc/krb5.conf": text("include /etc/k/1\n")}
+	for name, content := range includeLadder("etc/k/", deep, times, "include /etc/k/%s\n", "[libdefaults]\n default_realm = DEEP.TEST\ninclude /etc/absent\n") {
+		fsys[name] = text(content)
+	}
+	config, err := readKrb5Config(fsys, []string{"etc/krb5.conf"})
+	if err != nil || config.libdefaults["default_realm"].value != "DEEP.TEST" || len(config.refused) != 1 || len(config.files) != 1+deep {
+		t.Errorf("realm %+v, refused %v, %d files, %v", config.libdefaults["default_realm"], config.refused, len(config.files), err)
+	}
+}
+
 // What the library refuses is recorded, and a relation first set after a
 // section marked final is left undecided.
 func TestReadKrb5ConfigRefusedAndUndecided(t *testing.T) {

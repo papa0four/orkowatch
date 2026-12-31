@@ -46,7 +46,10 @@ type (
 	}
 
 	// openPAM is OpenPAM's reading of a configuration, as a program running
-	// as root is given it.
+	// as root is given it. reading is the services whose policies are being
+	// read, each once for each facility its rules are taken of: a rule
+	// includes a service and no file, and a pam.conf holds the policies of
+	// many. OpenPAM has no limit on how deep they go.
 	openPAM struct {
 		fsys     fs.ReadLinkFS
 		files    *fspath.Files
@@ -54,7 +57,7 @@ type (
 		layout   openPAMLayout
 		owner    fileOwner
 		service  string
-		reading  includeChain
+		reading  includeChain[string]
 		loaded   map[string]error
 		problems pamProblems
 		hidden   pamProblems
@@ -191,7 +194,7 @@ func (o *openPAM) chain(service, facility string) ([]pamEntry, string) {
 	if !portable(service, "") {
 		return nil, fmt.Sprintf("%q is not the name of a service", service)
 	}
-	o.service = service
+	o.service, o.reading = service, includeChain[string]{}
 
 	var policy []pamEntry
 	if err := o.load(service, "", &policy); err != nil && !errors.Is(err, errNoPAMPolicy) {
@@ -240,11 +243,28 @@ func (o *openPAM) refused(format string, args ...any) error {
 	return fmt.Errorf("OpenPAM refuses the policy of %s, so it admits no one: %s", o.service, fmt.Sprintf(format, args...))
 }
 
-// load adds service's rules of facility from the first place of the policy
+// load adds service's rules of facility, once: a rule stands where the policy
+// first has it. A policy that leads back to a service being read is not
+// followed: pam.conf(5) warns that "there is currently no loop detection in
+// place".
+func (o *openPAM) load(service, facility string, policy *[]pamEntry) error {
+	leave, step := o.reading.enter(service, facility)
+	switch step {
+	case includeLoop:
+		return fmt.Errorf("the policy of %s is included from a policy it includes", service)
+	case includeRead:
+		return nil
+	}
+	err := o.search(service, facility, policy)
+	leave(err == nil)
+	return err
+}
+
+// search adds service's rules of facility from the first place of the policy
 // path that has them (openpam_load_chain). A policy file in a directory is
 // taken though it holds no such rule; a pam.conf is taken only where it
 // holds one.
-func (o *openPAM) load(service, facility string, policy *[]pamEntry) error {
+func (o *openPAM) search(service, facility string, policy *[]pamEntry) error {
 	for _, place := range o.layout.policies {
 		file, conf := place, true
 		if strings.HasSuffix(place, openPAMDirMark) {
@@ -263,20 +283,12 @@ func (o *openPAM) load(service, facility string, policy *[]pamEntry) error {
 
 // loadFile adds the rules of service and facility that the file name leads
 // to holds and returns how many it holds itself, apart from those it
-// includes (openpam_load_file and openpam_parse_chain). A policy that leads
-// back to a file being read is not followed: pam.conf(5) warns that "there is
-// currently no loop detection in place".
+// includes (openpam_load_file and openpam_parse_chain).
 func (o *openPAM) loadFile(service, facility, name string, conf bool, policy *[]pamEntry) (int, error) {
 	file, split, err := o.open(name)
 	if err != nil {
 		return 0, err
 	}
-	leave, ok := o.reading.enter(file)
-	if !ok {
-		return 0, fmt.Errorf("/%s is included from a policy it includes", file)
-	}
-	defer leave()
-
 	var found int
 	for _, line := range split.lines {
 		entry, ok := openPAMEntry(line, service, file, conf)

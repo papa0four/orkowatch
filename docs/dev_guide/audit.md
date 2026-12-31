@@ -52,7 +52,7 @@ The files every check shares:
 | `identity.go` | every | `checkIdentity`, which gives a checker its `Name` and `Description` |
 | `listening.go` | every | `Listeners`, `ListenersFunc`, and `listeningEvidence` |
 | `rests_unix.go` | Unix | `restsOnInstalled`, a rule resting on a program found by name |
-| `setting.go`, `includes.go`, `fileaccess.go`, `filemode.go` | every | Evidence of a setting (`settingEvidence`, `unsetEvidence`), the chain of files being read (`includeChain`), a file's owner and excess mode (`ownedFileOf`, `fileExcess`), and `formatMode` |
+| `setting.go`, `includes.go`, `fileaccess.go`, `filemode.go` | every | Evidence of a setting (`settingEvidence`, `unsetEvidence`), how a reader follows includes (`includeChain`), a file's owner and excess mode (`ownedFileOf`, `fileExcess`), and `formatMode` |
 
 Unix here is `linux || darwin || freebsd || openbsd || netbsd`. The files of each
 check are listed under the check below.
@@ -631,7 +631,10 @@ met, so the main file is read as each included file is: within the bound on a re
 and refused where it was replaced between the two. `sshdParser.parse` reads it the way
 sshd does: the first value of a keyword is the one
 in force, an `Include` is expanded in order, a `Match` block's settings are kept with
-its criteria, and an `Include` that leads back to a file being read is refused. An
+its criteria, an `Include` that leads back to a file being read is refused, and so is
+one more than 16 deep (`sshdIncludeLimit`). A file is read once for each block it is
+included from, and a `Match` line begins one block however often it is read
+(`sshdParser.matched`), since a value set again in a block changes nothing. An
 `Include` is expanded by `Files.Glob` on the volume the configuration is on, as glob(3)
 expands it for sshd: a name that begins with a period is included only where the
 pattern names the period, and a directory that could not be searched ends the read,
@@ -677,7 +680,8 @@ installs (`sshdBinary`), run with `PATH` and `ProgramData`, without which it doe
 answer. Neither the exit status nor a message that names a line is a refusal alone:
 an accepted file ends on the status of a fault where the run can read no host key, and
 a deprecated keyword is named with its line in a file sshd accepts. A refusal is a
-failed run that names a line for anything but a deprecation, and then every directive
+failed run that names a line for anything but a deprecation, or that says one of
+`sshdRefusals`, which name no file (`refusesConfig`), and then every directive
 rule is `unknown` with what sshd printed, because the server does not start with the
 file. A run that ended on the host keys accepted the file. Any other failure is no
 answer: it is narrated as a warning and the file is judged as read. A release that
@@ -834,6 +838,17 @@ module (`namesModule`: Linux-PAM by the file's name, OpenPAM with or without its
 `.so` and the version a path may end in), and keeps what this run could not open (`unseen`) apart from what the library
 itself cannot use, so a rule that found nothing is `error` only where a file was not
 read.
+
+Every reader that follows includes, sshd's, both PAM libraries', and Kerberos's, enters
+each file through `includeChain`. A file is read once for each place it is included
+from, as far as the place decides what reading it sets: the block for sshd, the facility
+for PAM, and nothing for Kerberos. Files that each include the next one more than once
+would otherwise be read a number of times that multiplies with each. The chain also
+knows how deep the includes go. sshd and Linux-PAM have a limit, stated in their source
+and in no manual, and OpenPAM and MIT Kerberos have none. Linux-PAM's covers substacks
+in every release and includes from 1.6.0 (`pamIncludeLimit`), and its release is not
+read, so what is deeper is followed and stated. OpenPAM's chain is of services and not
+of files, since a rule there includes a service and one `pam.conf` holds many.
 
 On Linux and FreeBSD `checkPAMPaths` records `users.pam_path_controlled`: it reads every
 chain and judges each path the library's `fspath.Files` walked, as the SSH check does

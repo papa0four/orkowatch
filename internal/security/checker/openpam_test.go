@@ -47,6 +47,19 @@ func TestOpenPAMLines(t *testing.T) {
 	}
 }
 
+// OpenPAM follows an include however deep it is, as it was seen to 400 deep,
+// and a policy is read once for each facility, so policies that each include
+// the next one three times come to an end and each rule stands once.
+func TestOpenPAMReadsAnIncludedPolicyOnce(t *testing.T) {
+	const deep, times = 40, 3
+	files := includeLadder("etc/pam.d/t", deep, times, "auth include t%s\n", "auth required pam_unix.so\naccount required pam_unix.so\n")
+	files["etc/pam.d/sudo"] = "auth include t1\naccount required pam_unix.so\n"
+	entries, why := freeBSDHost(files).chain("sudo", pamAuth)
+	if why != "" || len(entries) != 1 || entries[0].file != "etc/pam.d/t40" {
+		t.Errorf("%+v, %s", entries, why)
+	}
+}
+
 // A service's chain is its own policy, then the other service's for each
 // facility it has no rule of, and every service with a policy is named.
 func TestOpenPAMChain(t *testing.T) {

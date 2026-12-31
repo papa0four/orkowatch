@@ -37,6 +37,12 @@ const (
 	// the name carries one.
 	pamModuleSuffix = ".so"
 
+	// pamIncludeLimit is how many includes deep libpam goes from a service's
+	// policy (pam_private.h, PAM_SUBSTACK_MAX_LEVEL, which counts the policy).
+	// A rule that includes deeper fails: a substack in every release, and an
+	// include from release 1.6.0. No manual states it.
+	pamIncludeLimit = 15
+
 	// pamISA stands in a module's path for a directory libpam was built
 	// with, which it puts in its place where the path as written loads
 	// nothing (pam_handlers.c, _pam_load_module).
@@ -123,7 +129,7 @@ type (
 		conf       []pamRule
 		confFile   string
 		policies   *splitPolicies[pamRule]
-		reading    includeChain
+		reading    includeChain[string]
 		problems   pamProblems
 		hidden     pamProblems
 		unresolved pamProblems
@@ -336,15 +342,21 @@ func (l *linuxPAM) namesModule(target, file string) bool { return path.Base(targ
 
 // chain returns service's rules of facility, with those of the other service
 // for each management group service has no rule of. Linux-PAM uses what it
-// can of a stack, so no reason is ever returned in place of the rules.
+// can of a stack, so no reason is ever returned in place of the rules. A file
+// is read once for each group its rules are taken of, and a rule stands where
+// the stack first has it. One that includes deeper than pamIncludeLimit is
+// followed and stated, since the release of libpam is not read.
 func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
-	l.entries = nil
+	l.entries, l.reading = nil, includeChain[string]{limit: pamIncludeLimit}
 	l.load(service, facility)
 	for _, group := range pamTypes {
 		held := slices.ContainsFunc(l.entries, func(e pamEntry) bool { return e.facility == group })
 		if service != pamOther && !held && (facility == "" || facility == group) {
 			l.load(pamOther, group)
 		}
+	}
+	if l.reading.past {
+		l.problems.add("the policy of %s goes more than %d includes deep, where libpam fails a rule that includes a substack, and from release 1.6.0 any that includes", service, pamIncludeLimit)
 	}
 	return l.entries, ""
 }
@@ -353,9 +365,10 @@ func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
 func (l *linuxPAM) load(service, facility string) {
 	switch {
 	case l.fromConf:
-		if leave, ok := l.reading.enter(l.confFile); ok {
-			defer leave()
-		}
+		// No file is being read here, so this one is always to read, and it
+		// is never read to its end: it holds other services' rules as well.
+		leave, _ := l.reading.enter(l.confFile, facility)
+		defer leave(false)
 		for _, rule := range l.conf {
 			if rule.service == service {
 				l.follow(rule, l.confFile, facility)
@@ -461,12 +474,15 @@ func (l *linuxPAM) readConf() {
 // read again: libpam would include it without end.
 func (l *linuxPAM) read(found fspath.Found, typ string) {
 	file := found.File
-	leave, ok := l.reading.enter(file)
-	if !ok {
+	leave, step := l.reading.enter(file, typ)
+	switch step {
+	case includeLoop:
 		l.problems.add("/%s is included from a file it includes; the inclusion was not followed", file)
 		return
+	case includeRead:
+		return
 	}
-	defer leave()
+	defer leave(true)
 
 	for _, rule := range l.rulesOf(found) {
 		l.follow(rule, file, typ)

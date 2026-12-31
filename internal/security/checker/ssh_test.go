@@ -350,6 +350,79 @@ func TestAnIncludeInAMatchIsConditional(t *testing.T) {
 	}
 }
 
+// The configuration is read as deep as sshd follows an Include, 16 deep, and
+// no deeper, whether or not a connection meets the block it is in, as each
+// sshd measured accepted the first and refused the second. A file is read once
+// for each block, so files that each include the next one three times come to
+// an end, and what they set is set once.
+func TestIncludesGoAsDeepAsSSHDFollows(t *testing.T) {
+	const times = 3
+	for name, tc := range map[string]struct {
+		main, line string
+		deep       int
+		refused    bool
+		blocks     int
+	}{
+		"as deep as sshd follows":            {"Include f1\n", "Include f%s\n", sshdIncludeLimit, false, 0},
+		"one deeper":                         {"Include f1\n", "Include f%s\n", sshdIncludeLimit + 1, true, 0},
+		"one deeper in a Match":              {"Match User alice\nInclude f1\n", "Include f%s\n", sshdIncludeLimit + 1, true, 1},
+		"each in a Match of its own":         {"Include f1\n", "Match all\nInclude f%s\n", sshdIncludeLimit, false, times * (sshdIncludeLimit - 1)},
+		"each in a Match some do not meet":   {"Include f1\n", "Match User bob\nInclude f%s\n", sshdIncludeLimit, false, times * (sshdIncludeLimit - 1)},
+		"a Match some do not meet, one deep": {"Match User alice\nInclude f1\n", "Match User bob\nInclude f%s\n", 2, false, 1 + times},
+	} {
+		files := includeLadder("f", tc.deep, times, tc.line, "PermitRootLogin no\n")
+		files["sshd_config"] = tc.main
+		config, err := parseIn(t, writeConfig(t, files))
+		if refused := err != nil && strings.Contains(err.Error(), "more than 16 includes deep"); refused != tc.refused || !refused && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if len(config.blocks) != tc.blocks {
+			t.Errorf("%s: %d blocks, want %d", name, len(config.blocks), tc.blocks)
+		}
+	}
+
+	files := includeLadder("f", sshdIncludeLimit, times, "Include f%s\n", "Port 2222\n")
+	files["sshd_config"] = "Include f1\n"
+	if config, err := parseIn(t, writeConfig(t, files)); err != nil || !slices.Equal(config.ports, []string{"2222"}) {
+		t.Errorf("a Port in a file included again and again: %v, %v", config.ports, err)
+	}
+}
+
+// A file included from two blocks sets what it sets in each, and one included
+// both from a block some connections do not match and from outside any decides
+// for every connection.
+func TestAFileIncludedFromTwoPlaces(t *testing.T) {
+	const set = "PasswordAuthentication yes\n"
+	config, err := parseIn(t, writeConfig(t, map[string]string{
+		"sshd_config": "Match User alice\nInclude a\nMatch User bob\nInclude a\nInclude b\n", "a": set, "b": "Include a\n",
+	}))
+	if err != nil || len(config.blocks) != 2 {
+		t.Fatalf("%+v, %v", config.blocks, err)
+	}
+	for _, block := range config.blocks {
+		if got := block.settings[keywordPasswordAuth].value; got != "yes" {
+			t.Errorf("Match %s: PasswordAuthentication %q, want yes", block.criteria, got)
+		}
+	}
+
+	config, err = parseIn(t, writeConfig(t, map[string]string{
+		"sshd_config": "Include b\nInclude a\n", "b": "Match User alice\nInclude a\n", "a": "Match Address 192.0.2.0/24\n" + set + "Match all\n" + set,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if setting, _, _ := config.inEffect(keywordPasswordAuth); setting.value != "yes" {
+		t.Errorf("PasswordAuthentication for every connection is %q, want yes from the file included outside any block", setting.value)
+	}
+	var criteria []string
+	for _, block := range config.blocks {
+		criteria = append(criteria, block.criteria)
+	}
+	if want := []string{"User alice", "User alice and Address 192.0.2.0/24", "Address 192.0.2.0/24", "all"}; !slices.Equal(criteria, want) {
+		t.Errorf("blocks %q, want %q", criteria, want)
+	}
+}
+
 // An Include takes a file whose name begins with a period only where its
 // pattern names the period, as sshd -T did on OpenSSH 8.0 and 9.2.
 func TestIncludeSkipsHiddenFiles(t *testing.T) {
@@ -565,6 +638,10 @@ func TestSSHDVerdictIsReadFromWhatSSHDPrinted(t *testing.T) {
 		"a deprecated keyword above a fault":            {"/tmp/c line 1: Deprecated option RSAAuthentication\n/tmp/c line 2: unsupported option \"maybe\".\n", status(255), refused},
 		"no privilege separation directory, Debian 9.2": {"Missing privilege separation directory: /run/sshd\n", status(255), undetermined},
 		"a configuration the account may not read":      {"/etc/ssh/sshd_config: Permission denied\n", status(1), undetermined},
+		"includes deeper than sshd follows":             {"Too many recursive configuration includes\n", status(255), refused},
+		"an address that does not resolve":              {"bad addr or host: no.such.host.invalid (Name or service not known)\n", status(255), refused},
+		"a Match on an address with too long a mask":    {"Invalid Match address argument '192.0.2.1/33' at line 1\n", status(255), refused},
+		"the same of the server's address":              {"Invalid Match localaddress argument '192.0.2.1/33' at line 1\n", status(255), refused},
 		"a run that printed nothing":                    {"", status(255), undetermined},
 	}
 	for name, c := range cases {

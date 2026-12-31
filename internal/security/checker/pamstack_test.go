@@ -51,6 +51,42 @@ func TestParsePAMRules(t *testing.T) {
 	}
 }
 
+// A file is read once for each group its rules are taken of, so files that each
+// include the next one three times come to an end. libpam was seen to go 15
+// includes deep, 1.7.0 with either control and 1.5.2 with substack, and to fail
+// the rule that goes deeper; 1.5.2 followed an include 40 deep, so what is
+// deeper is followed and stated.
+func TestLinuxPAMGoesAsDeepAsItsIncludes(t *testing.T) {
+	const times = 3
+	for deep, stated := range map[int]bool{pamIncludeLimit: false, pamIncludeLimit + 1: true, 2 * pamIncludeLimit: true} {
+		fsys := fstest.MapFS{"etc/pam.d/su": {Data: []byte("auth include t1\naccount include t1\n")}}
+		for name, content := range includeLadder("etc/pam.d/t", deep, times, "auth include t%[1]s\naccount substack t%[1]s\n", "auth required pam_unix.so\naccount required pam_unix.so\n") {
+			fsys[name] = &fstest.MapFile{Data: []byte(content)}
+		}
+		lib := newLinuxPAM(fsys, pamLayout{dirs: []string{"etc/pam.d"}, conf: "etc/pam.conf"})
+		entries, _ := lib.chain("su", "")
+		if len(entries) != 2 {
+			t.Errorf("%d deep: %d rules, want one of each group", deep, len(entries))
+		}
+		problems := strings.Join(lib.unread(), "; ")
+		if got := strings.Contains(problems, "the policy of su goes more than 15 includes deep"); got != stated {
+			t.Errorf("%d deep: problems %q", deep, problems)
+		}
+	}
+}
+
+// The services of a pam.conf are read from one file, and each keeps its own
+// rules and those of the other service.
+func TestLinuxPAMReadsEachServiceOfPAMConf(t *testing.T) {
+	lib := newLinuxPAM(fstest.MapFS{"etc/pam.conf": {Data: []byte("su auth required pam_unix.so\nother auth required pam_deny.so\nother account required pam_deny.so\n")}},
+		pamLayout{dirs: []string{"etc/pam.d"}, conf: "etc/pam.conf"})
+	for facility, want := range map[string]string{pamAuth: "pam_unix.so", "account": "pam_deny.so"} {
+		if entries, _ := lib.chain("su", facility); len(entries) != 1 || entries[0].target != want {
+			t.Errorf("the %s rules of su: %+v, want %s", facility, entries, want)
+		}
+	}
+}
+
 // The stack is followed through include, substack and, on the Debian family,
 // @include; each service comes from the first directory holding it; a rule is
 // recorded once with every service that reaches it.

@@ -34,13 +34,15 @@ type (
 	}
 
 	// krb5Parser reads a configuration the way the library does. reading is
-	// the chain of files being read, which is how an include that leads back to
-	// a file already being read is refused. closed is set once a [libdefaults]
-	// section marked final has ended.
+	// the files being read, each once: a file begins outside any section
+	// wherever it is included, and the first value of a relation is the one
+	// used, so a second reading sets nothing. The library has no limit on how
+	// deep includes go. closed is set once a [libdefaults] section marked
+	// final has ended.
 	krb5Parser struct {
 		files   *fspath.Files
 		config  krb5Config
-		reading includeChain
+		reading includeChain[struct{}]
 		closed  bool
 	}
 
@@ -98,8 +100,10 @@ func readKrb5Config(fsys fs.ReadLinkFS, files []string) (krb5Config, error) {
 		if err != nil {
 			return p.config, err
 		}
-		p.reading = includeChain{found.File}
-		p.read(found.File, data)
+		if leave, step := p.reading.enter(found.File, struct{}{}); step == includeUnread {
+			p.read(found.File, data)
+			leave(true)
+		}
 	}
 	return p.config, nil
 }
@@ -240,12 +244,15 @@ func (p *krb5Parser) includeFile(name, at string) {
 		p.refuse("%s includes /%s, which could not be read: %v", at, name, fspath.Cause(err))
 		return
 	}
-	leave, ok := p.reading.enter(found.File)
-	if !ok {
+	leave, step := p.reading.enter(found.File, struct{}{})
+	switch step {
+	case includeLoop:
 		p.refuse("%s includes /%s, which leads back to a file already being read", at, name)
 		return
+	case includeRead:
+		return
 	}
-	defer leave()
+	defer leave(true)
 
 	data, err := p.files.Read(found)
 	switch {

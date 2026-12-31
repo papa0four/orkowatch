@@ -91,18 +91,19 @@ type (
 
 	// sshdParser reads a configuration the way sshd does. dir is where a
 	// relative Include is resolved, release how its release reads, and
-	// reading is the chain of files being read, which is how an Include that
-	// leads back to a file already being read is refused rather than followed
-	// forever. root is the volume the configuration is on, and files its
-	// files, each known by the file itself. emptyDirectory is the
-	// platform's.
+	// reading the files being read, each once for each block it is included
+	// from: the first value in a block is the one used, so a second reading
+	// sets nothing. matched is the block of each Match line read. root is the
+	// volume the configuration is on, and files its files, each known by the
+	// file itself. emptyDirectory is the platform's.
 	sshdParser struct {
 		dir     string
 		root    string
 		files   *fspath.Files
 		release sshdReading
 		config  sshConfig
-		reading includeChain
+		reading includeChain[int]
+		matched map[sshdMatch]int
 
 		emptyDirectory bool
 	}
@@ -114,6 +115,15 @@ type (
 		file     string
 		number   int
 		included int
+	}
+
+	// sshdMatch is a Match line and whether its file was included from a
+	// block that some connections do not match. Its block is the same
+	// however often the file is included in either way.
+	sshdMatch struct {
+		file        string
+		number      int
+		conditional bool
 	}
 
 	// sshRule pairs a directive with the rules it decides. absentKey is empty
@@ -240,6 +250,19 @@ const (
 // 10.6 on Linux, Windows, and OpenBSD, the second on FreeBSD 15.1.
 var sshdHostKeyComplaints = []string{"no hostkeys available", "No host key files found"}
 
+// sshdRefusals begin the messages in which sshd refuses a configuration and
+// names no line as namesConfigLine reads one: includes deeper than it
+// follows, a ListenAddress whose host it cannot resolve, and a Match on an
+// address whose mask is longer than the address, which 8.2 accepted. The
+// others in servconf.c are for more than two billion entries, and for a lack
+// of memory.
+var sshdRefusals = []string{
+	"Too many recursive configuration includes",
+	"bad addr or host: ",
+	"Invalid Match address argument ",
+	"Invalid Match localaddress argument ",
+}
+
 // What sshd -t prints with a file and line for a keyword it still accepts.
 const sshdDeprecated = "Deprecated option"
 
@@ -249,6 +272,11 @@ const matchAll = "all"
 
 // outsideMatch is the block of a line in no Match block.
 const outsideMatch = -1
+
+// sshdIncludeLimit is how many includes deep sshd follows (servconf.c,
+// SERVCONF_MAX_DEPTH). It refuses a configuration that goes deeper, in a Match
+// block no connection meets as well. No manual states it.
+const sshdIncludeLimit = 16
 
 // The keywords the parser acts on, in the lower case it compares them in.
 // keywordChallengeResponse is the deprecated alias of keywordKeyboard and is
@@ -349,7 +377,12 @@ func (p sshdPlatform) directives() []registry.FindingKey {
 // once, and the file read is the one the walk met. A relative Include is
 // resolved against dir, as sshd resolves it.
 func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte, error) {
-	p := &sshdParser{dir: dir, config: sshConfig{global: map[string]sshSetting{}}}
+	p := &sshdParser{
+		dir:     dir,
+		config:  sshConfig{global: map[string]sshSetting{}},
+		reading: includeChain[int]{limit: sshdIncludeLimit},
+		matched: map[sshdMatch]int{},
+	}
 	root, name, err := fspath.Rooted(path)
 	if err != nil {
 		return p, nil, err
@@ -359,7 +392,7 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 	if err != nil {
 		return p, nil, err
 	}
-	p.reading = includeChain{found.File}
+	p.reading.enter(found.File, outsideMatch)
 	main, err := p.files.Read(found)
 	return p, main, err
 }
@@ -421,7 +454,8 @@ func (p *sshdParser) apply(ctx context.Context, at sshdLine, keyword string, arg
 
 // match begins the block the criteria of the Match line at name and returns
 // its index. In a file included from a block a connection has to match both,
-// so Match all there is that block still.
+// so Match all there is that block still. A line read again begins no other
+// block: what it sets is set, under the first criteria it was met with.
 func (p *sshdParser) match(at sshdLine, args []string) (int, error) {
 	always := slices.ContainsFunc(args, func(arg string) bool { return strings.EqualFold(arg, matchAll) })
 	switch {
@@ -431,14 +465,20 @@ func (p *sshdParser) match(at sshdLine, args []string) (int, error) {
 		return 0, errors.New("a Match line names all beside another criterion")
 	}
 	criteria := strings.Join(args, " ")
+	line := sshdMatch{file: at.file, number: at.number}
 	if at.included != outsideMatch {
 		if from := p.config.blocks[at.included]; !from.always {
 			if always {
 				return at.included, nil
 			}
 			criteria = from.criteria + " and " + criteria
+			line.conditional = true
 		}
 	}
+	if block, read := p.matched[line]; read {
+		return block, nil
+	}
+	p.matched[line] = len(p.config.blocks)
 	p.config.blocks = append(p.config.blocks, sshMatchBlock{criteria: criteria, always: always, settings: map[string]sshSetting{}})
 	return len(p.config.blocks) - 1, nil
 }
@@ -592,7 +632,7 @@ func (p *sshdParser) within(pattern string) (string, error) {
 // cannot read, which the rule on the paths does not pass on, and asks for each
 // pattern and reads each file once.
 func (p *sshdParser) walkIncludes(main []byte, release sshdReading) {
-	met, asked := map[string]bool{p.reading[0]: true}, map[string]bool{}
+	met, asked := map[string]bool{p.reading.open[0].file: true}, map[string]bool{}
 	var pending []string
 	ask := func(data []byte) {
 		for pattern := range release.includes(data) {
@@ -680,11 +720,16 @@ func (p *sshdParser) includeFile(ctx context.Context, name string, block int) er
 	if p.emptyDirectory && found.Trail.ToDirectory() {
 		return nil
 	}
-	leave, ok := p.reading.enter(found.File)
-	if !ok {
+	leave, step := p.reading.enter(found.File, block)
+	switch {
+	case step == includeLoop:
 		return fmt.Errorf("including %s leads back to a file already being read", onHost(name))
+	case p.reading.past:
+		return fmt.Errorf("including %s goes more than %d includes deep, and sshd refuses that", onHost(name), sshdIncludeLimit)
+	case step == includeRead:
+		return nil
 	}
-	defer leave()
+	defer leave(true)
 
 	data, err := p.files.Read(found)
 	if err != nil {
@@ -1007,8 +1052,9 @@ func sshdAt(path string, env []string, err error) sshdHost {
 // refusal alone: FreeBSD's sshd ends an accepted file it has no host key for
 // on the status of a fault, and a deprecated keyword is named with its line
 // in a file sshd accepts. So a refusal is a failed run that names a line for
-// something other than a deprecation, an accepted file a run that succeeded
-// or ended on the host keys, and anything else is no answer.
+// something other than a deprecation or says one of sshdRefusals, an accepted
+// file a run that succeeded or ended on the host keys, and anything else is
+// no answer.
 func sshdVerdictOf(stderr string, failed error) sshdVerdict {
 	if failed == nil {
 		return sshdVerdict{}
@@ -1020,7 +1066,7 @@ func sshdVerdictOf(stderr string, failed error) sshdVerdict {
 			continue
 		}
 		last = line
-		if namesConfigLine(line) && !strings.Contains(line, sshdDeprecated) {
+		if refusesConfig(line) {
 			faults = append(faults, line)
 		}
 	}
@@ -1034,6 +1080,15 @@ func sshdVerdictOf(stderr string, failed error) sshdVerdict {
 	default:
 		return sshdVerdict{undetermined: fmt.Sprintf("%v: %s", failed, last)}
 	}
+}
+
+// refusesConfig reports whether a message of a failed run says what of the
+// configuration sshd refused.
+func refusesConfig(message string) bool {
+	if namesConfigLine(message) {
+		return !strings.Contains(message, sshdDeprecated)
+	}
+	return slices.ContainsFunc(sshdRefusals, func(refusal string) bool { return strings.HasPrefix(message, refusal) })
 }
 
 // namesConfigLine reports whether a message of sshd names a line of a
