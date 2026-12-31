@@ -22,7 +22,7 @@ Developed under Project Orko by security researcher
 
 <img src="images/demo.webp" width="720" alt="Running sudo owatch all --yes on a server, then looking through the results: a critical SSH finding and how to fix it, a vulnerability in sudo that is known to be exploited and the version that fixes it, the installed software, the open sockets, the datasets used, and the MITRE ATT&amp;CK techniques">
 
-*A scan of a server we made up for this demo, with its vulnerability data already
+*A scan of a server made up for this demo, with its vulnerability data already
 downloaded.*
 
 - **Finds risky settings.** owatch checks SSH, the firewall, user accounts, and file
@@ -349,8 +349,7 @@ can't](docs/user_guide.md#known-limitations).
 
 Bug reports, ideas, and pull requests are welcome. Start with the
 [contributing guide](docs/CONTRIBUTING.md). For a large change, please open an
-[issue](https://github.com/papa0four/orkowatch/issues) first so we can agree on the
-approach.
+[issue](https://github.com/papa0four/orkowatch/issues) first to agree on the approach.
 
 ---
 

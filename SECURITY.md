@@ -13,7 +13,7 @@ the report can read it. Please do not open a public issue for it.
 Say, as far as you can:
 
 - The version, as `owatch --version` prints it, and the operating system
-- What an attacker can do, and what they need first
+- What an attacker can do, and what the attack needs first
 - The steps, or a file, that show it
 
 Leave out what identifies your own machine. A report owatch made of it names its

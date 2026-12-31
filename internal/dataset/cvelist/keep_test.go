@@ -516,17 +516,17 @@ func TestCheckRefusesWhatKeepingCurrentDid(t *testing.T) {
 		lines []string
 		what  string
 	}{
-		"current with no word":   {[]string{current, xz, end(1)}, "is current to " + hourly + " and read whole from cve_2026-12-11_0100Z, and does not say what keeping it current did"},
-		"whole with a word":      {[]string{head, xz, did(since, "1", "0", "0", "1", "0", "0", "0")}, "is said to be kept current to " + hourly + " from a copy of " + since + ", the whole list read from " + hourly},
-		"over no release":        {[]string{current, xz, did("yesterday", "1", "0", "0", "1", "0", "0", "0")}, "kept current from a copy of a release that is none"},
-		"over itself":            {[]string{current, xz, did(hourly, "1", "0", "0", "1", "0", "0", "0")}, "is said to be kept current to " + hourly + " from a copy of " + hourly},
-		"over a later release":   {[]string{current, xz, did("cve_2026-12-12_0400Z", "1", "0", "0", "1", "0", "0", "0")}, "from a copy of cve_2026-12-12_0400Z"},
-		"over one before whole":  {[]string{current, xz, did("cve_2026-12-11_0000Z", "1", "0", "0", "1", "0", "0", "0")}, "from a copy of cve_2026-12-11_0000Z, the whole list read from cve_2026-12-11_0100Z"},
-		"fewer than none":        {[]string{current, xz, did(since, "1", "0", "0", "2", "-1", "0", "-1")}, "counts fewer than no CVEs in what keeping it current did"},
-		"changes not accounted":  {[]string{current, xz, did(since, "3", "0", "0", "1", "0", "1", "0")}, "counts 3 CVEs that changed, and 2 by what became of them"},
-		"CVEs not accounted":     {[]string{current, xz, did(since, "1", "0", "0", "1", "0", "0", "1")}, "counts 1 CVEs, and 2 left, held, replaced, or added by keeping it current"},
-		"a word on a CVE":        {[]string{current, strings.Replace(xz, `{"id"`, `{"refresh":{"over":"`+since+`","given":0,"same":0,"replaced":0,"added":0,"removed":0,"not_kept":0,"untouched":1},"id"`, 1), end(1)}, "it is more than one kind of line"},
-		"a word member not ours": {[]string{current, xz, strings.Replace(did(since, "1", "0", "0", "1", "0", "0", "0"), `"given"`, `"more":1,"given"`, 1)}, "cannot be read"},
+		"current with no word":    {[]string{current, xz, end(1)}, "is current to " + hourly + " and read whole from cve_2026-12-11_0100Z, and does not say what keeping it current did"},
+		"whole with a word":       {[]string{head, xz, did(since, "1", "0", "0", "1", "0", "0", "0")}, "is said to be kept current to " + hourly + " from a copy of " + since + ", the whole list read from " + hourly},
+		"over no release":         {[]string{current, xz, did("yesterday", "1", "0", "0", "1", "0", "0", "0")}, "kept current from a copy of a release that is none"},
+		"over itself":             {[]string{current, xz, did(hourly, "1", "0", "0", "1", "0", "0", "0")}, "is said to be kept current to " + hourly + " from a copy of " + hourly},
+		"over a later release":    {[]string{current, xz, did("cve_2026-12-12_0400Z", "1", "0", "0", "1", "0", "0", "0")}, "from a copy of cve_2026-12-12_0400Z"},
+		"over one before whole":   {[]string{current, xz, did("cve_2026-12-11_0000Z", "1", "0", "0", "1", "0", "0", "0")}, "from a copy of cve_2026-12-11_0000Z, the whole list read from cve_2026-12-11_0100Z"},
+		"fewer than none":         {[]string{current, xz, did(since, "1", "0", "0", "2", "-1", "0", "-1")}, "counts fewer than no CVEs in what keeping it current did"},
+		"changes not accounted":   {[]string{current, xz, did(since, "3", "0", "0", "1", "0", "1", "0")}, "counts 3 CVEs that changed, and 2 by what became of them"},
+		"CVEs not accounted":      {[]string{current, xz, did(since, "1", "0", "0", "1", "0", "0", "1")}, "counts 1 CVEs, and 2 left, held, replaced, or added by keeping it current"},
+		"a word on a CVE":         {[]string{current, strings.Replace(xz, `{"id"`, `{"refresh":{"over":"`+since+`","given":0,"same":0,"replaced":0,"added":0,"removed":0,"not_kept":0,"untouched":1},"id"`, 1), end(1)}, "it is more than one kind of line"},
+		"a word member not known": {[]string{current, xz, strings.Replace(did(since, "1", "0", "0", "1", "0", "0", "0"), `"given"`, `"more":1,"given"`, 1)}, "cannot be read"},
 	} {
 		if _, err := (List{}).Check(bytes.NewReader(gzipped(t, tt.lines...)), nil); err == nil || !strings.Contains(err.Error(), tt.what) {
 			t.Errorf("%s gave %v, want it refused: %s", name, err, tt.what)
