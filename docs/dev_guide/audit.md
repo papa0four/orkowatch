@@ -690,9 +690,12 @@ directory a wildcard is matched in, and every path the rest of the name is asked
 What is looked for in a directory, files or directories, is recorded with it, since
 Windows gives the right to add each apart. A component another account controls is
 `ruleSSHPathControlled`, the file itself included. A reader never hands a path to the
-judgment itself, so no file it found is left out. A configuration that was not read to
-the end, or that sshd refuses, may include files that were not seen, so the rule is not
-passed on it. Otherwise it judges `PermitRootLogin` and
+judgment itself, so no file it found is left out. Where the configuration was not read to
+the end, or sshd refuses it, `sshdParser.walkIncludes` follows its `Include` lines for
+this rule alone, past the line that is refused: who controls a file does not turn on
+what is in it now, and sshd takes the configuration again once the line is gone. Such a
+configuration may still include files that were not seen, so the rule is not passed on
+it. Otherwise `checkSSHDConfig` judges `PermitRootLogin` and
 `PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
 platform judges beyond them. Linux has rules for the two directives being unset
 (`rootLoginUnset`, `passwordAuthUnset`). FreeBSD states sshd's defaults there, judges

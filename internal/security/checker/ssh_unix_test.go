@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -125,6 +126,51 @@ func TestSSHConfigPathControlled(t *testing.T) {
 		if !ok || !strings.Contains(factValue(e, finding.FactAccess), controlEveryone) ||
 			factValue(e, finding.FactSource) != want.source || factValue(e, finding.FactDescription) != want.kind {
 			t.Errorf("%s is recorded as %+v, want a %s everyone can write that %s is read through", path, e, want.kind, want.source)
+		}
+	}
+}
+
+// A directory everyone can write is reported where sshd refuses what includes
+// it and where reading stopped before the Include, as sshd was seen on Linux
+// and FreeBSD to take the configuration again once the line was gone. The
+// rules on what is set stay without a judgment.
+func TestSSHConfigPathControlledWhereSSHDRefusesIt(t *testing.T) {
+	refused := sshdHost{
+		release: func(context.Context) (programRelease, error) { return programRelease{major: 10}, nil },
+		accepts: func(context.Context, string) sshdVerdict { return sshdVerdict{refused: "line 1: said"} },
+	}
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	for name, tc := range map[string]struct {
+		host sshdHost
+		want finding.Result
+	}{
+		"refused by sshd":    {refused, finding.ResultUnknown},
+		"reading it stopped": {noSSHD(), finding.ResultError},
+	} {
+		for _, mode := range []fs.FileMode{fs.ModePerm, 0o755} {
+			dir := writeConfig(t, map[string]string{"sshd_config": "PermitRootLogin \"no\nInclude open/*.conf\n", "open/x.conf": ""})
+			open := filepath.Join(dir, "open")
+			if err := os.Chmod(open, mode); err != nil {
+				t.Fatal(err)
+			}
+			r := newReport(checkIdentity{osCtx: linux})
+			checkSSHDConfig(t.Context(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(linux), tc.host, Listeners{View: loopbackSSHD()})
+			got := conditions(r)
+			if login := got[ruleSSHRootLogin]; login.Result != tc.want {
+				t.Errorf("%s: %s is %s (%s), want %s", name, ruleSSHRootLogin, login.Result, login.Reason, tc.want)
+			}
+			rule := got[ruleSSHPathControlled]
+			everyone := slices.ContainsFunc(rule.Evidence, func(e finding.Evidence) bool {
+				return e.Subject == open && strings.Contains(factValue(e, finding.FactAccess), controlEveryone)
+			})
+			switch open := mode == fs.ModePerm; {
+			case open && (rule.Result != finding.ResultFail || !everyone):
+				t.Errorf("%s: a directory everyone can write is %s (%s) %+v", name, rule.Result, rule.Reason, rule.Evidence)
+			case !open && (rule.Result == finding.ResultPass || everyone):
+				t.Errorf("%s: a directory only its owner writes is %s %+v", name, rule.Result, rule.Evidence)
+			case !open && os.Geteuid() == rootUID && rule.Result != tc.want:
+				t.Errorf("%s: with nobody in control the rule is %s (%s), want %s", name, rule.Result, rule.Reason, tc.want)
+			}
 		}
 	}
 }

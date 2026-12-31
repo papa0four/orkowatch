@@ -5,6 +5,7 @@
 package checker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -430,12 +431,23 @@ func TestWindowsSSHDConfigPath(t *testing.T) {
 	}
 	h.dir("shared", users(windows.FILE_APPEND_DATA))
 	h.file("shared/held", users(0))
-	for name, tc := range map[string]struct{ config, at string }{
-		"a directory an Include lists": {"ssh/sshd_config", "ssh/conf.d"},
-		"no directory yet":             {"shared/ssh/sshd_config", "shared"},
+	asked := func(verdict sshdVerdict) sshdHost {
+		return sshdHost{
+			release: func(context.Context) (programRelease, error) { return programRelease{major: 9, minor: 5}, nil },
+			accepts: func(context.Context, string) sshdVerdict { return verdict },
+		}
+	}
+	accepted, refused := asked(sshdVerdict{}), asked(sshdVerdict{refused: "line 1: said"})
+	for name, tc := range map[string]struct {
+		config, at string
+		host       sshdHost
+	}{
+		"a directory an Include lists":   {"ssh/sshd_config", "ssh/conf.d", accepted},
+		"one sshd refuses to start with": {"ssh/sshd_config", "ssh/conf.d", refused},
+		"no directory yet":               {"shared/ssh/sshd_config", "shared", accepted},
 	} {
 		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformWindows}})
-		checkSSHDConfig(t.Context(), r, h.at(tc.config), platform, sshdAt("", nil, errors.New("not asked")), Listeners{})
+		checkSSHDConfig(t.Context(), r, h.at(tc.config), platform, tc.host, Listeners{})
 		got := conditions(r)[ruleSSHPathControlled]
 		var found bool
 		for _, e := range got.Evidence {

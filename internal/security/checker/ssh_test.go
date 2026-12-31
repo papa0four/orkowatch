@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/sockets"
@@ -885,6 +886,61 @@ func TestAnIncludeThatMeetsALoop(t *testing.T) {
 			if got := conditions(r)[ruleSSHRootLogin]; got.Result != tc.want.result || !strings.Contains(got.Reason, tc.want.reason) {
 				t.Errorf("Include %s on %s: %s (%s), want %s (%s)", include, tc.name, got.Result, got.Reason, tc.want.result, tc.want.reason)
 			}
+		}
+	}
+}
+
+// Where sshd refuses the configuration, or reading it stopped at a line, every
+// path its Include lines name is still walked, those after the line and those
+// of the files included among them, and files that include one another, or a
+// file that includes itself, come to an end.
+func TestIncludesAreWalkedWhereReadingStopped(t *testing.T) {
+	const include = "Include a/*.conf b/one.conf\nInclude ~/x none/*.conf\n"
+	files := map[string]string{
+		"a/x.conf":   "NoSuchKeyword yes\nInclude c/*.conf\nInclude a/*.conf\n",
+		"a/z":        "Include e/*.conf\n",
+		"b/one.conf": "Include d/two.conf\n",
+		"c/y.conf":   "PermitRootLogin \"no\nInclude b/one.conf\nInclude c/gone.conf a/*\n",
+		"d/two.conf": "Include b/one.conf\n",
+	}
+	want := []string{"a", "a/x.conf", "a/z", "b/one.conf", "c", "c/gone.conf", "c/y.conf", "d/two.conf", "e", "none"}
+	refused := sshdHost{
+		release: func(context.Context) (programRelease, error) { return programRelease{major: 9, minor: 2}, nil },
+		accepts: func(context.Context, string) sshdVerdict { return sshdVerdict{refused: "line 1: said"} },
+	}
+	for name, tc := range map[string]struct {
+		config string
+		host   sshdHost
+	}{
+		"refused":                     {include, refused},
+		"refused for a line before":   {"PermitRootLogin \"no\n" + include, refused},
+		"stopped with no sshd to ask": {"PermitRootLogin \"no\n" + include, noSSHD()},
+		"stopped in an included file": {include, noSSHD()},
+	} {
+		files["sshd_config"] = tc.config
+		dir := writeConfig(t, files)
+		path := filepath.Join(dir, "sshd_config")
+		p, main, err := openSSHDConfig(t.Context(), path, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, releaseErr := tc.host.release(t.Context())
+		reading := readingOf(release, releaseErr)
+		if tc.host.accepts(t.Context(), path).refused == "" {
+			if _, err := p.parse(t.Context(), main, path, reading); err == nil {
+				t.Errorf("%s: read to its end", name)
+			}
+		}
+		p.walkIncludes(main, reading)
+		var got []string
+		for walked := range p.files.Walks() {
+			if at, err := filepath.Rel(dir, fspath.HostPath(p.root, walked.Name)); err == nil && at != "sshd_config" {
+				got = append(got, filepath.ToSlash(at))
+			}
+		}
+		slices.Sort(got)
+		if got = slices.Compact(got); !slices.Equal(got, want) {
+			t.Errorf("%s: walked %q, want %q", name, got, want)
 		}
 	}
 }

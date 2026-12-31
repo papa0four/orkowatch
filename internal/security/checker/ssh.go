@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"net"
 	"path/filepath"
 	"slices"
@@ -354,12 +355,13 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 // parse reads main, the configuration at path, and every file it includes,
 // as release says its sshd reads. It follows sshd's rules: a keyword is
 // matched without regard to case and may be joined to its value by an equals
-// sign, a value may be quoted, the first value of a keyword is the one used, an included file is read in place with a glob
-// expanded in lexical order, an Include that matches nothing is ignored, and a
-// Match block, including one begun inside an included file, ends at the next
-// Match line or at the end of the file it began in. Port and ListenAddress are
-// refused in a Match block other than Match all, where sshd -T on OpenSSH 8.0
-// and 9.2 took them. On a read error what was read is returned with it.
+// sign, a value may be quoted, the first value of a keyword is the one used,
+// an included file is read in place with a glob expanded in lexical order, an
+// Include that matches nothing is ignored, and a Match block, including one
+// begun inside an included file, ends at the next Match line or at the end of
+// the file it began in. Port and ListenAddress are refused in a Match block
+// other than Match all, where sshd -T on OpenSSH 8.0 and 9.2 took them. On a
+// read error what was read is returned with it.
 func (p *sshdParser) parse(ctx context.Context, main []byte, path string, release sshdReading) (sshConfig, error) {
 	p.release = release
 	err := p.read(ctx, bytes.NewReader(main), path, -1)
@@ -522,21 +524,13 @@ func (c sshConfig) listeningPorts() []string {
 // but cannot be read is an error, because what it sets is unknown, and so is
 // a directory that could not be searched: sshd, as root, may find a file
 // there. One whose links lead back to one another holds nothing to any
-// release that passes over it. A pattern that begins with a tilde is an error
-// as well: sshd was seen to take it from its working directory and not from a
-// home directory.
+// release that passes over it.
 func (p *sshdParser) include(ctx context.Context, patterns []string, block int) error {
 	if len(patterns) == 0 {
 		return errors.New("no file follows the Include keyword")
 	}
 	for _, pattern := range patterns {
-		if strings.HasPrefix(pattern, "~") {
-			return fmt.Errorf("included pattern %s: sshd looks for it under the directory it was started in, which is not known", pattern)
-		}
-		root, within, err := fspath.Rooted(includePath(p.dir, pattern))
-		if err == nil && !strings.EqualFold(root, p.root) {
-			err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
-		}
+		within, err := p.within(pattern)
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}
@@ -552,6 +546,88 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 		}
 	}
 	return nil
+}
+
+// within is the pattern of an Include on the parser's volume. One on another
+// volume is an error, and so is one that begins with a tilde, which sshd was
+// seen to take from its working directory and not from a home directory.
+func (p *sshdParser) within(pattern string) (string, error) {
+	if strings.HasPrefix(pattern, "~") {
+		return "", errors.New("sshd looks for it under the directory it was started in, which is not known")
+	}
+	root, within, err := fspath.Rooted(includePath(p.dir, pattern))
+	if err == nil && !strings.EqualFold(root, p.root) {
+		err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
+	}
+	return within, err
+}
+
+// walkIncludes walks what the Include lines of main name, and those of each
+// file they lead to, for judgePaths, where parse did not read to the end: who
+// controls a file does not turn on whether sshd accepts what is in it now,
+// and an account that writes one could otherwise keep itself from being
+// named with a line sshd refuses. It takes no setting, goes on past what it
+// cannot read, which the rule on the paths does not pass on, and asks for each
+// pattern and reads each file once.
+func (p *sshdParser) walkIncludes(main []byte, release sshdReading) {
+	met, asked := map[string]bool{p.reading[0]: true}, map[string]bool{}
+	var pending []string
+	ask := func(data []byte) {
+		for pattern := range release.includes(data) {
+			if !asked[pattern] {
+				asked[pattern] = true
+				pending = append(pending, pattern)
+			}
+		}
+	}
+	for ask(main); len(pending) > 0; {
+		pattern := pending[0]
+		pending = pending[1:]
+		for _, found := range p.included(pattern) {
+			if met[found.File] {
+				continue
+			}
+			met[found.File] = true
+			if data, err := p.files.Read(found); err == nil {
+				ask(data)
+			}
+		}
+	}
+}
+
+// includes yields each pattern the Include lines of data name, past a line
+// the release does not split.
+func (r sshdReading) includes(data []byte) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for line := range bytes.Lines(data) {
+			keyword, patterns, err := splitSSHDLine(string(line), r.quoting)
+			if err != nil || keyword != keywordInclude {
+				continue
+			}
+			for _, pattern := range patterns {
+				if !yield(pattern) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// included are the files a pattern of an Include leads to, without those that
+// could not be found.
+func (p *sshdParser) included(pattern string) []fspath.Found {
+	within, err := p.within(pattern)
+	if err != nil {
+		return nil
+	}
+	matches, _ := p.files.Glob(within) //nolint:errcheck // see walkIncludes: the files keep what was not walked
+	var files []fspath.Found
+	for _, match := range matches {
+		if found, err := p.files.Find(match); err == nil {
+			files = append(files, found)
+		}
+	}
+	return files
 }
 
 // judgePaths records rule, where the platform defines it, by who controls
@@ -757,11 +833,12 @@ func shellWord(s string) (word, rest string, closed bool) {
 // rules unchecked; an unreadable one is an error on all of them. Where the
 // platform defines the rule, each component of the way to the configuration
 // and to every file it includes is judged for who controls it; a
-// configuration not read to the end, or one sshd refuses, may include files
-// that were not seen, so the rule does not pass on it. A configuration not read to the end is an error on
-// every directive rule that did not fail: what was not read may set a
-// directive, in a Match block as well as outside one, so no rule holds on the
-// part that was read. Each directive finding carries where sshd listens,
+// configuration not read to the end, or one sshd refuses, has its Include
+// lines followed for that alone, and may include files that were not seen, so
+// the rule does not pass on it. A configuration not read to the end is an
+// error on every directive rule that did not fail: what was not read may set
+// a directive, in a Match block as well as outside one, so no rule holds on
+// the part that was read. Each directive finding carries where sshd listens,
 // which decides how far it can be exploited from. platform says which rules
 // the host's platform defines beyond those every platform has, and what its
 // sshd does with a directive the configuration leaves unset. A configuration
@@ -789,8 +866,10 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	r.note(finding.SymbolInfo, "Configuration file: %s", path)
 
 	release, releaseErr := host.release(ctx)
+	reading := readingOf(release, releaseErr)
 	verdict := host.accepts(ctx, path)
 	if verdict.refused != "" {
+		p.walkIncludes(main, reading)
 		r.inconclusive(finding.ResultUnknown,
 			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, all...)
 		return
@@ -802,7 +881,10 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 		r.note(finding.SymbolWarning, "Whether sshd accepts the configuration was not determined: %s", verdict.undetermined)
 	}
 	p.emptyDirectory = platform.emptyDirectory
-	config, readErr := p.parse(ctx, main, path, readingOf(release, releaseErr))
+	config, readErr := p.parse(ctx, main, path, reading)
+	if readErr != nil {
+		p.walkIncludes(main, reading)
+	}
 	j := &sshJudge{
 		r:        r,
 		config:   config,
