@@ -436,7 +436,7 @@ Text for a report is written through an `ErrWriter`, and a count through `render
 | `internal/tui/browser_test.go`, `sources_test.go` | The left pane and its scrolling, the tab opened on, the search, the folds, an empty list saying why, the banner, and the rules |
 | `internal/tui/notice_test.go` | The notice on every tab and over the full report, and the frame held to the window with a notice of any length |
 | `internal/tui/footer_test.go` | Every key the footer offers acting, with content larger and smaller than its pane, the keys that move offered where they do, `r` exactly where it refreshes, quit kept in a narrow window, the footer while a refresh asks, and the summary beside another tab |
-| `internal/tui/filters_test.go` | Filters, their counts, bands, a band a filter spares, the switch, and a note wrapped |
+| `internal/tui/filters_test.go` | Filters, their counts, bands, every band narrowed, the switch, and a note wrapped |
 | `internal/tui/references_test.go` | What `Report.Check` refuses, following a reference and going back, to a record shown whole or not, a hidden record shown, and the cursor reaching every reference |
 | `internal/tui/refresh_test.go` | The plan asked first, the report replaced, a refresh that fails, is canceled, quits, or leaves, and the key that leaves a failure doing nothing else |
 | `internal/tui/safe_test.go` | Every string of what the package is given made safe, names still matching, and nothing drawn that acts on the terminal |

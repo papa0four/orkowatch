@@ -92,12 +92,12 @@ func TestEverythingGivenIsMadeSafe(t *testing.T) {
 }
 
 // Names matched against each other still match once made safe: a record
-// falls under the option of its filter, its band is the one alerted and
-// spared, and a reference leads to its record.
+// falls under the option of its filter, its band is the one
+// alerted, and a reference leads to its record.
 func TestSafeNamesStillMatch(t *testing.T) {
 	report := Report{Start: acting, Tabs: []Tab{{
 		ID: acting, Name: "Shelves", Alert: acting,
-		Filters: []Filter{{Name: "shelf", Options: []string{acting}, Start: acting, Spares: acting}},
+		Filters: []Filter{{Name: "shelf", Options: []string{acting}, Start: acting}},
 		Records: []Record{{
 			Title: "atlas", Key: acting, Band: acting, Filters: [][]string{{acting}},
 			References: []ReferenceGroup{{Label: "see", References: []Reference{{Text: "itself", Tab: acting, Key: acting}}}},
@@ -110,8 +110,8 @@ func TestSafeNamesStillMatch(t *testing.T) {
 		t.Errorf("the tab %q is opened as %q and referred to as %q, its record %q as %q", tab.ID, report.Start, ref.Tab, record.Key, ref.Key)
 	case filter.Options[0] != record.Filters[0][0], filter.Start != filter.Options[0]:
 		t.Errorf("the option %q starts as %q and holds a record under %q", filter.Options[0], filter.Start, record.Filters[0][0])
-	case record.Band != tab.Alert, record.Band != filter.Spares:
-		t.Errorf("the band %q is alerted as %q and spared as %q", record.Band, tab.Alert, filter.Spares)
+	case record.Band != tab.Alert:
+		t.Errorf("the band %q is alerted as %q", record.Band, tab.Alert)
 	}
 	if err := report.Check(); err != nil {
 		t.Errorf("the report made safe is refused: %v", err)

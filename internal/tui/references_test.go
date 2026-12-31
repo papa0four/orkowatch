@@ -508,11 +508,6 @@ func TestAdmitWithoutAll(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `"Book book01"`) || !strings.Contains(err.Error(), `"binding"`) {
 		t.Errorf("a keyed record no option shows gave %v", err)
 	}
-	report.Tabs[1].Filters[0].Spares = "rare"
-	report.Tabs[1].Records[1].Band = "rare"
-	if err := report.Check(); err != nil {
-		t.Errorf("a record of the band the filter spares is refused: %v", err)
-	}
 }
 
 // Backspace returns to the record a reference was followed from, with the

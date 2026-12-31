@@ -283,16 +283,15 @@ func TestCountedLabel(t *testing.T) {
 	}
 }
 
-// A filter does not narrow the band it spares: its records stay listed
-// whichever option is chosen, and the other filters still narrow them.
-func TestFilterSparesABand(t *testing.T) {
+// A filter narrows every band, the one drawn as the alert among them.
+func TestFilterNarrowsEveryBand(t *testing.T) {
 	record := func(title, band, status, severity string) Record {
 		return Record{Title: title, Band: band, Filters: [][]string{{status}, {severity}}}
 	}
 	report := Report{Title: "owatch software", Tabs: []Tab{
-		{ID: TabVulnerabilities, Name: "Vulnerabilities",
+		{ID: TabVulnerabilities, Name: "Vulnerabilities", Alert: "exploited",
 			Filters: []Filter{
-				{Name: "status", Options: []string{All, "fix available", "unfixed"}, Start: "fix available", Spares: "exploited"},
+				{Name: "status", Options: []string{All, "fix available", "unfixed"}, Start: "fix available"},
 				{Name: "severity", Options: []string{All, "high", "low"}, Start: All},
 			},
 			Records: []Record{record("alpha", "exploited", "unfixed", "high"), record("bravo", "exploited", "fix available", "low"),
@@ -300,12 +299,12 @@ func TestFilterSparesABand(t *testing.T) {
 		{ID: TabSystem, Name: "System", Note: "system note"},
 	}}
 	b := sized(newBrowser(report), 120, 40)
-	if got := strings.Join(visibleTitles(b), ","); got != "alpha,bravo,charlie" {
-		t.Errorf("opened on fix available the list is %q, want the spared band whole and the rest narrowed", got)
+	if got := strings.Join(visibleTitles(b), ","); got != "bravo,charlie" {
+		t.Errorf("opened on fix available the list is %q, want both bands narrowed", got)
 	}
 	b = apply(b, 5)
 	if got := strings.Join(visibleTitles(b), ","); got != "bravo" {
-		t.Errorf("with low chosen the list is %q, want the severity to narrow the spared band too", got)
+		t.Errorf("with low chosen the list is %q, want both filters to narrow it", got)
 	}
 }
 
