@@ -71,6 +71,11 @@ A Windows release without `IsWow64Process2` is asked through `IsWow64Process`,
 where a process WOW64 runs is on an amd64 host and any other runs natively. A
 machine owatch does not name fails the fingerprint.
 
+`OSInfo.WindowsRelease` names a Windows host's product, as `Windows 11`, by its build,
+or a server's by the year in its platform's name, with the release `DisplayVersion`
+states. Each is empty where the host does not state it. The ESU license is read by it,
+and `nvd-applications` judges by it.
+
 Reads differ in what a failure does. The hostname, platform, kernel version,
 architecture, the Windows `CurrentVersion` key, and the macOS release fail the
 fingerprint. The WSL package, the repositories, the snaps' releases, the ESU

@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"runtime"
 	"strconv"
-	"strings"
 
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/yusufpapurcu/wmi"
@@ -28,7 +27,7 @@ const currentVersionKey = `SOFTWARE\Microsoft\Windows NT\CurrentVersion`
 // shownValues are the values of currentVersionKey shown as they are stated.
 // Windows releases before DisplayVersion was introduced do not hold it, so a
 // shown value that is absent is left out rather than refused.
-var shownValues = []string{"DisplayVersion", "EditionID", InstallationType}
+var shownValues = []string{displayVersion, "EditionID", InstallationType}
 
 // nativeMachines names the machines IsWow64Process2 reports as Go names
 // their architectures. It names no 32-bit ARM machine: Go has no windows/arm
@@ -85,19 +84,12 @@ func platformDetails(_ context.Context, o *OSInfo, _ string) error {
 	return nil
 }
 
-// firstWindows11Build is the first build of Windows 11, whose versions have no ESU.
-const firstWindows11Build = 22000
-
 // esuCovered reports whether o is Windows 10 version 22H2, as its version and
 // its own DisplayVersion state, the version Microsoft states the Windows 10
 // ESU program covers.
 func esuCovered(o *OSInfo) bool {
-	parts := strings.Split(o.PlatformVersion, ".")
-	if len(parts) < 3 || parts[0] != "10" || parts[1] != "0" {
-		return false
-	}
-	build, err := strconv.Atoi(parts[2])
-	return err == nil && build < firstWindows11Build && o.AdditionalInfo["DisplayVersion"] == "22H2"
+	product, release := o.WindowsRelease()
+	return product == windows10 && release == "22H2"
 }
 
 // softwareLicensingProduct is a product of Windows' licensing as WMI gives
