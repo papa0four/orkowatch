@@ -36,7 +36,7 @@ func TestGlobReportsADirectoryItCouldNotSearch(t *testing.T) {
 	}
 
 	for _, pattern := range []string{"*/*.conf", "*/x.conf"} {
-		got, err := GlobPath(filepath.Join(dir, filepath.FromSlash(pattern)))
+		got, err := OnHost(t.Context()).Glob(filepath.Join(dir, filepath.FromSlash(pattern)))
 		if !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("%s: error %v, want the directory that could not be searched", pattern, err)
 		}
@@ -46,5 +46,37 @@ func TestGlobReportsADirectoryItCouldNotSearch(t *testing.T) {
 		if plain, err := filepath.Glob(filepath.Join(dir, filepath.FromSlash(pattern))); err != nil || len(plain) != 1 {
 			t.Errorf("%s: path/filepath.Glob gave %q, %v, where it was expected to say nothing of the directory", pattern, plain, err)
 		}
+	}
+}
+
+// A pattern that goes up after a link is searched where the system goes,
+// and each match leads to the file the system opens by that name.
+func TestHostPathsGlobGoesUpFromWhereALinkLeads(t *testing.T) {
+	root, _ := planted(t)
+	if err := os.MkdirAll(filepath.Join(root, "sub", "deep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "real"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, filepath.Join("sub", "deep"), filepath.Join(root, "far"))
+
+	written := root + "/far/../real"
+	for _, pattern := range []string{root + "/far/../re*", written} {
+		got, err := OnHost(t.Context()).Glob(pattern)
+		if err != nil || !slices.Equal(got, []string{written}) {
+			t.Fatalf("HostPaths.Glob(%q) = %q, %v; want %q", pattern, got, err, written)
+		}
+	}
+	system, err := os.Stat(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trail, err := OnHost(t.Context()).Follow(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if walked, err := os.Lstat(trail.File); err != nil || !os.SameFile(system, walked) {
+		t.Errorf("the match leads to %q (%v), which is not what the system opens", trail.File, err)
 	}
 }

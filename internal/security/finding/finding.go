@@ -55,7 +55,8 @@ const (
 	// lacks the privilege to gather what it needs.
 	ResultError Result = "error"
 	// ResultUnknown means the evaluation ran and its outcome could not be
-	// interpreted, as when no parser recognizes a tool's output.
+	// interpreted, as when no parser recognizes a tool's output, or what was
+	// read does not decide it, as when it rests on what a server does.
 	ResultUnknown Result = "unknown"
 	// ResultNotApplicable means the condition does not apply to the subject
 	// it was evaluated against.

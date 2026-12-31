@@ -37,7 +37,7 @@ func TestAuditNamesThePackageInsideASnap(t *testing.T) {
 	if err := c.out.Resolve(cmd); err != nil {
 		t.Fatal(err)
 	}
-	c.matching = matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Coverage: "nothing"}
+	c.matching = matching.Matching{Host: func(context.Context) (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Coverage: "nothing"}
 	c.installed = matching.Inventory{Read: func(context.Context) ([]softwarelist.SoftwareEntry, error) {
 		return []softwarelist.SoftwareEntry{matchingtest.Core22}, nil
 	}}

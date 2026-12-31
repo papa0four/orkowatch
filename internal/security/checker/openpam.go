@@ -46,7 +46,10 @@ type (
 	}
 
 	// openPAM is OpenPAM's reading of a configuration, as a program running
-	// as root is given it.
+	// as root is given it. reading is the services whose policies are being
+	// read, each once for each facility its rules are taken of: a rule
+	// includes a service and no file, and a pam.conf holds the policies of
+	// many. OpenPAM has no limit on how deep they go.
 	openPAM struct {
 		fsys     fs.ReadLinkFS
 		files    *fspath.Files
@@ -54,7 +57,7 @@ type (
 		layout   openPAMLayout
 		owner    fileOwner
 		service  string
-		reading  includeChain
+		reading  includeChain[string]
 		loaded   map[string]error
 		problems pamProblems
 		hidden   pamProblems
@@ -111,6 +114,9 @@ func (o *openPAM) included(string) bool { return false }
 
 func (o *openPAM) unseen() []string { return o.hidden }
 
+// unjudged is empty: OpenPAM names every file it loads, so each was walked.
+func (o *openPAM) unjudged() []string { return nil }
+
 // hide records what could not be opened, as a problem and as unseen.
 func (o *openPAM) hide(format string, args ...any) {
 	o.problems.add(format, args...)
@@ -141,9 +147,10 @@ func (o *openPAM) services() []string {
 	return slices.Compact(names)
 }
 
-// policyFiles names the files of a policy directory.
+// policyFiles names the files of a policy directory, which is walked whether
+// or not it holds one.
 func (o *openPAM) policyFiles(dir string) []string {
-	entries, err := fs.ReadDir(o.fsys, dir)
+	entries, err := o.files.List(dir, fspath.SeeksFile)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		o.hide("/%s could not be listed: %v", dir, fspath.Cause(err))
 	}
@@ -160,7 +167,12 @@ func (o *openPAM) policyFiles(dir string) []string {
 // be read. A file that ends inside a quotation is refused where a service is
 // loaded from it; its lines before that are returned.
 func (o *openPAM) confLines(file string) []openPAMLine {
-	data, err := fs.ReadFile(o.fsys, file)
+	found, err := o.files.Find(file)
+	var policy splitPolicy[openPAMLine]
+	if err == nil {
+		policy = o.policies.of(found)
+		err = policy.unread
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
@@ -168,11 +180,10 @@ func (o *openPAM) confLines(file string) []openPAMLine {
 		o.hide("/%s could not be read: %v", file, fspath.Cause(err))
 		return nil
 	}
-	lines, err := openPAMLines(data)
-	if err != nil {
-		o.problems.add("/%s %v", file, err)
+	if policy.unfinished != nil {
+		o.problems.add("/%s %v", file, policy.unfinished)
 	}
-	return lines
+	return policy.lines
 }
 
 // chain returns service's rules of facility as openpam_configure assembles
@@ -183,7 +194,7 @@ func (o *openPAM) chain(service, facility string) ([]pamEntry, string) {
 	if !portable(service, "") {
 		return nil, fmt.Sprintf("%q is not the name of a service", service)
 	}
-	o.service = service
+	o.service, o.reading = service, includeChain[string]{}
 
 	var policy []pamEntry
 	if err := o.load(service, "", &policy); err != nil && !errors.Is(err, errNoPAMPolicy) {
@@ -232,11 +243,28 @@ func (o *openPAM) refused(format string, args ...any) error {
 	return fmt.Errorf("OpenPAM refuses the policy of %s, so it admits no one: %s", o.service, fmt.Sprintf(format, args...))
 }
 
-// load adds service's rules of facility from the first place of the policy
+// load adds service's rules of facility, once: a rule stands where the policy
+// first has it. A policy that leads back to a service being read is not
+// followed: pam.conf(5) warns that "there is currently no loop detection in
+// place".
+func (o *openPAM) load(service, facility string, policy *[]pamEntry) error {
+	leave, step := o.reading.enter(service, facility)
+	switch step {
+	case includeLoop:
+		return fmt.Errorf("the policy of %s is included from a policy it includes", service)
+	case includeRead:
+		return nil
+	}
+	err := o.search(service, facility, policy)
+	leave(err == nil)
+	return err
+}
+
+// search adds service's rules of facility from the first place of the policy
 // path that has them (openpam_load_chain). A policy file in a directory is
 // taken though it holds no such rule; a pam.conf is taken only where it
 // holds one.
-func (o *openPAM) load(service, facility string, policy *[]pamEntry) error {
+func (o *openPAM) search(service, facility string, policy *[]pamEntry) error {
 	for _, place := range o.layout.policies {
 		file, conf := place, true
 		if strings.HasSuffix(place, openPAMDirMark) {
@@ -255,20 +283,12 @@ func (o *openPAM) load(service, facility string, policy *[]pamEntry) error {
 
 // loadFile adds the rules of service and facility that the file name leads
 // to holds and returns how many it holds itself, apart from those it
-// includes (openpam_load_file and openpam_parse_chain). A policy that leads
-// back to a file being read is not followed: pam.conf(5) warns that "there is
-// currently no loop detection in place".
+// includes (openpam_load_file and openpam_parse_chain).
 func (o *openPAM) loadFile(service, facility, name string, conf bool, policy *[]pamEntry) (int, error) {
 	file, split, err := o.open(name)
 	if err != nil {
 		return 0, err
 	}
-	leave, ok := o.reading.enter(file)
-	if !ok {
-		return 0, fmt.Errorf("/%s is included from a policy it includes", file)
-	}
-	defer leave()
-
 	var found int
 	for _, line := range split.lines {
 		entry, ok := openPAMEntry(line, service, file, conf)
@@ -300,7 +320,7 @@ func (o *openPAM) open(name string) (string, splitPolicy[openPAMLine], error) {
 	var none splitPolicy[openPAMLine]
 	found, err := o.files.Find(name)
 	if err == nil {
-		err = o.distrust(found.File)
+		err = o.distrust(found.File, found)
 	}
 	var refused refusal
 	switch {
@@ -411,12 +431,12 @@ func (o *openPAM) include(entry pamEntry, optional bool, policy *[]pamEntry) err
 // there and that it does not use: one that is no regular file, belongs to an
 // account other than root, or can be written by its group or by everyone
 // (openpam_check_desc_owner_perms). A file that passes the rest with an owner
-// that cannot be told is not taken as root's.
-func (o *openPAM) distrust(file string) error {
-	info, err := fs.Stat(o.fsys, file)
-	if err != nil {
-		return err
-	}
+// that cannot be told is not taken as root's. The file is judged as the walk
+// that found it met it, and named as file. Where the walk went back up to a
+// directory, the last element it met is a link or a directory, and is
+// refused as the directory is.
+func (o *openPAM) distrust(file string, found fspath.Found) error {
+	info, _ := found.Trail.Reached()
 	uid, _, known := o.owner(info)
 	switch {
 	case !info.Mode().IsRegular():
@@ -452,7 +472,7 @@ func (o *openPAM) findModule(name string) error {
 		if !strings.HasPrefix(name, "/") {
 			return refusal("a module is named by an absolute path or by no path")
 		}
-		return o.distrust(strings.TrimPrefix(path.Clean(name), "/"))
+		return o.examine(fspath.FromRoot(name))
 	}
 	if !strings.HasSuffix(name, pamModuleSuffix) {
 		name += pamModuleSuffix
@@ -463,12 +483,22 @@ func (o *openPAM) findModule(name string) error {
 			return err
 		}
 		for _, file := range append(versioned, path.Join(dir, name)) {
-			if err := o.distrust(file); !errors.Is(err, fs.ErrNotExist) {
+			if err := o.examine(file); !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
 	}
 	return fs.ErrNotExist
+}
+
+// examine walks file and reports whether OpenPAM uses what is there, as
+// distrust says it.
+func (o *openPAM) examine(file string) error {
+	found, err := o.files.Find(file)
+	if err != nil {
+		return err
+	}
+	return o.distrust(file, found)
 }
 
 // portable reports whether name is made of the portable filename characters

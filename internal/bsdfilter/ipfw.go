@@ -4,12 +4,12 @@ package bsdfilter
 
 import (
 	"net/netip"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/arrival"
+	"github.com/papa0four/orkowatch/internal/wildcard"
 )
 
 type (
@@ -460,7 +460,7 @@ func ipfwDevice(name string) condition {
 		if strings.HasPrefix(name, "table(") {
 			return perhaps, false
 		}
-		if matched, err := path.Match(name, p.Device.Name); err == nil && matched {
+		if wildcard.FreeBSDKernel.Match(name, p.Device.Name) {
 			return always, false
 		}
 		for _, a := range p.Device.Addresses {

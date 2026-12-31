@@ -167,8 +167,8 @@ type (
 )
 
 // NewSecurityAuditor creates a new security auditor based on the OS
-func NewSecurityAuditor(opts Options) *SecurityAuditor {
-	osCtx := registry.DetectOS()
+func NewSecurityAuditor(ctx context.Context, opts Options) *SecurityAuditor {
+	osCtx := registry.DetectOS(ctx)
 
 	auditor := &SecurityAuditor{
 		observer:  opts.Observer,
@@ -245,7 +245,7 @@ func (sa *SecurityAuditor) RunAudit(ctx context.Context) (*Result, error) {
 	fingerprint := sa.options.HostInfo
 	var fingerprintErr error
 	if fingerprint == nil {
-		fingerprint, fingerprintErr = osfingerprint.GetOSFingerprint()
+		fingerprint, fingerprintErr = osfingerprint.GetOSFingerprint(ctx)
 	}
 
 	result := &Result{

@@ -207,6 +207,7 @@ finding definitions for NetBSD; the audit cannot report findings on this platfor
 | Rule | Linux | FreeBSD | Windows | Rating |
 |---|---|---|---|---|
 | `ssh.config_not_found`: no sshd configuration file was found | yes | yes | yes | MEDIUM |
+| `ssh.config_path_controlled`: the sshd configuration, a file it includes, or a path component (parent directory) of either is owned by an account other than root, or is writable by everyone or by a group with regular accounts in it; on Windows, an account other than SYSTEM, Administrators, and TrustedInstaller owns or can change one, or can create one that is missing | yes | yes | yes | HIGH |
 | `ssh.root_login_permitted`: PermitRootLogin is not disabled | yes | yes | yes | CRITICAL |
 | `ssh.password_auth_enabled`: password authentication is enabled | yes | yes | yes | HIGH |
 | `ssh.permit_root_login_not_set`: PermitRootLogin is absent | yes | | | HIGH |
@@ -275,6 +276,7 @@ to have it added, and take out any address in it first.
 | `users.no_password_login_shell`: an account with no password has a login shell | Linux, FreeBSD | CRITICAL |
 | `users.pam_unix_nullok`: a PAM policy has `pam_unix` admit an account whose password is empty | Linux, FreeBSD | HIGH |
 | `users.pam_unix_weak_hash`: a PAM policy has `pam_unix` store new passwords by DES, bigcrypt, or MD5 | Linux | MEDIUM |
+| `users.pam_path_controlled`: a PAM policy file, a PAM module, or a path component (parent directory) of either is owned by an account other than root, or is writable by everyone or by a group with regular accounts in it | Linux, FreeBSD | HIGH |
 | `users.passwd_no_shadow`: a password hash is kept in `/etc/passwd`, which every account can read | Linux | MEDIUM |
 | `users.uid_zero_non_root`: an account other than root has UID 0 | Linux, FreeBSD, macOS | HIGH |
 | `users.regular_user_admin_privileges`: a regular account may run a shell as root through sudo, or on macOS is in the admin group | Linux, FreeBSD, macOS | HIGH |
@@ -288,6 +290,7 @@ to have it added, and take out any address in it first.
 | `users.nslcd_logins_unencrypted`: nslcd sends login passwords over unencrypted LDAP | Linux | CRITICAL |
 | `users.nslcd_cert_unchecked`: nslcd does not check its LDAP server's certificate | Linux | CRITICAL |
 | `users.nslcd_password_readable`: nslcd.conf holds a password other accounts can read | Linux | MEDIUM |
+| `users.nslcd_config_path_controlled`: nslcd.conf or a path component (parent directory) of it is owned by an account other than root, or is writable by everyone or by a group with regular accounts in it | Linux | HIGH |
 | `users.nslcd_ignorecase`: nslcd matches account names without regard to case | Linux | LOW |
 | `users.kerberos_configured`: Kerberos configuration or wiring is present | Linux | informational |
 | `users.krb5_weak_enctypes`: the Kerberos client uses a weak encryption type | Linux | CRITICAL |
@@ -295,6 +298,7 @@ to have it added, and take out any address in it first.
 | `users.sssd_configured`: SSSD configuration or wiring is present | Linux | informational |
 | `users.sssd_config_readable`: SSSD's configuration can be read by other accounts | Linux | MEDIUM |
 | `users.sssd_config_writable`: SSSD's configuration can be changed by other accounts | Linux | HIGH |
+| `users.sssd_config_path_controlled`: a path component (parent directory) of SSSD's configuration is owned by an account other than root, or the `sssd` account under `/etc/sssd`, or is writable by everyone or by a group with regular accounts in it | Linux | MEDIUM |
 | `users.sssd_ldap_id_unencrypted`: SSSD looks up identities over unencrypted LDAP | Linux | HIGH |
 | `users.sssd_ldap_cert_unchecked`: SSSD does not check its LDAP server's certificate | Linux | CRITICAL |
 | `users.sssd_credentials_cached`: SSSD caches password hashes on the host | Linux | MEDIUM |
@@ -315,6 +319,7 @@ to have it added, and take out any address in it first.
 | Rule | Platform | Rating |
 |---|---|---|
 | `permissions.critical_path_not_root_owned`: a critical system path is not owned by root | Linux, FreeBSD | HIGH |
+| `permissions.path_controlled`: a path component (parent directory) of a critical system path, the root directory and a link among them, is owned by an account other than root, or is writable by everyone or by a group with regular accounts in it | Linux, FreeBSD | HIGH |
 | `permissions.path_exceeds_expected_mode`: a critical file or directory gives other accounts, or a group with regular accounts in it, more access than expected | Linux, FreeBSD | MEDIUM |
 | `permissions.world_writable_file`: every account can write to a file, or to a directory without the sticky bit | Linux, FreeBSD | HIGH |
 | `permissions.suid_sgid_binary`: a SUID or SGID binary was found | Linux, FreeBSD | HIGH |

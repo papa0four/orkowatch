@@ -30,7 +30,8 @@ tree.
 
 `GetOSFingerprint` (`osfingerprint.go`) reads the hostname, the platform, its
 family and version, and the kernel's version, then the architecture and what
-each system states beyond them. It reads only the fields owatch reports, and not
+each system states beyond them. It takes the run's context, which every file it
+reads and every command it runs ends with. It reads only the fields owatch reports, and not
 gopsutil's whole host record, whose other reads would fail the fingerprint on a
 host where they cannot be made. The parts each system reads differently are
 `platformInformation`, `kernelVersion`, and `platformDetails`:

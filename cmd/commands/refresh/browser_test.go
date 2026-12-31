@@ -27,7 +27,7 @@ func TestBrowserMatchesAgainThroughANewRun(t *testing.T) {
 		Open:    d.open,
 		NewRun:  func() *held.Run { return fresh },
 		Run:     built,
-		Host:    func() (*osfingerprint.OSInfo, error) { return host, nil },
+		Host:    func(context.Context) (*osfingerprint.OSInfo, error) { return host, nil },
 		Rematch: func(_ context.Context, data *held.Run, of *osfingerprint.OSInfo) (tui.Report, error) {
 			through, judged = data, of
 			return tui.Report{Title: "matched again"}, nil

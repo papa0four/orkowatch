@@ -41,7 +41,7 @@ func testData(t *testing.T, interactive bool, answer string) (*dataCmd, store.St
 	d := &dataCmd{
 		known:       []dataset.Dataset{datasettest.Dataset{Name: "wanted", Applies: true}},
 		open:        func(context.Context) (store.Store, error) { return s, nil },
-		host:        func() (*osfingerprint.OSInfo, error) { return &osfingerprint.OSInfo{}, nil },
+		host:        func(context.Context) (*osfingerprint.OSInfo, error) { return &osfingerprint.OSInfo{}, nil },
 		now:         func() time.Time { return dataNow },
 		interactive: func() bool { return interactive },
 		in:          strings.NewReader(answer),

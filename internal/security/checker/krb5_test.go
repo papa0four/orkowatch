@@ -116,6 +116,22 @@ func TestReadKrb5Config(t *testing.T) {
 	}
 }
 
+// The library follows an include however deep it is, as it was seen to 400
+// deep, and a file is read once however many includes lead to it: files that
+// each include the next one three times come to an end, and what the last of
+// them is refused for is said once.
+func TestReadKrb5ConfigReadsAFileOnce(t *testing.T) {
+	const deep, times = 40, 3
+	fsys := fstest.MapFS{"etc/krb5.conf": text("include /etc/k/1\n")}
+	for name, content := range includeLadder("etc/k/", deep, times, "include /etc/k/%s\n", "[libdefaults]\n default_realm = DEEP.TEST\ninclude /etc/absent\n") {
+		fsys[name] = text(content)
+	}
+	config, err := readKrb5Config(fsys, []string{"etc/krb5.conf"})
+	if err != nil || config.libdefaults["default_realm"].value != "DEEP.TEST" || len(config.refused) != 1 || len(config.files) != 1+deep {
+		t.Errorf("realm %+v, refused %v, %d files, %v", config.libdefaults["default_realm"], config.refused, len(config.files), err)
+	}
+}
+
 // What the library refuses is recorded, and a relation first set after a
 // section marked final is left undecided.
 func TestReadKrb5ConfigRefusedAndUndecided(t *testing.T) {
@@ -406,6 +422,28 @@ func TestReadKrb5ConfigThroughLinks(t *testing.T) {
 		want := "/etc/krb5.conf:1 includes /etc/krb5.conf.d/gone, which could not be read: " + why
 		if err != nil || !slices.Equal(broken.refused, []string{want}) {
 			t.Errorf("an entry that is a link to %s: refused %q, %v; want %q", target, broken.refused, err, want)
+		}
+	}
+}
+
+// Two periods in what a directive names go up from where a link before them
+// leads, as the library was seen to read both, and a file named with a slash
+// at its end is refused as the library refuses it.
+func TestReadKrb5ConfigGoesUpFromWhereALinkLeads(t *testing.T) {
+	realm := func(name string) *fstest.MapFile { return text("[libdefaults]\n default_realm = " + name + "\n") }
+	fsys := fstest.MapFS{
+		"srv/lnk": linkTo("/opt/far/in"), "opt/far/in/x": {},
+		"opt/far/k": realm("REAL.TEST"), "opt/far/d/one": realm("REAL.TEST"),
+		"srv/k": realm("DECOY.TEST"), "srv/d/one": realm("DECOY.TEST"),
+	}
+	for line, want := range map[string]string{
+		"include /srv/lnk/../k": "REAL.TEST", "includedir /srv/lnk/../d": "REAL.TEST", "includedir /srv/lnk/../d/": "REAL.TEST",
+		"include /opt/far/k/": "", "includedir /opt/far/k": "",
+	} {
+		fsys["etc/krb5.conf"] = text(line + "\n")
+		config, err := readKrb5Config(fsys, []string{"etc/krb5.conf"})
+		if got := config.libdefaults["default_realm"].value; err != nil || got != want || (len(config.refused) > 0) != (want == "") {
+			t.Errorf("%s: realm %q, refused %q, %v, want %q", line, got, config.refused, err, want)
 		}
 	}
 }

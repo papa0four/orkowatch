@@ -36,6 +36,17 @@ const (
 	// pamModuleSuffix ends a module's file name, ahead of a version where
 	// the name carries one.
 	pamModuleSuffix = ".so"
+
+	// pamIncludeLimit is how many includes deep libpam goes from a service's
+	// policy (pam_private.h, PAM_SUBSTACK_MAX_LEVEL, which counts the policy).
+	// A rule that includes deeper fails: a substack in every release, and an
+	// include from release 1.6.0. No manual states it.
+	pamIncludeLimit = 15
+
+	// pamISA stands in a module's path for a directory libpam was built
+	// with, which it puts in its place where the path as written loads
+	// nothing (pam_handlers.c, _pam_load_module).
+	pamISA = "$ISA"
 )
 
 type (
@@ -71,6 +82,10 @@ type (
 		// may stand that was not read. What the library itself cannot use
 		// is not among it.
 		unseen() []string
+
+		// unjudged states the files the library loads that this run could
+		// not tell, so that who controls them was not judged.
+		unjudged() []string
 	}
 
 	// pamEntry is one rule of a chain: the facility it belongs to, as the
@@ -87,32 +102,39 @@ type (
 	// the service directories in the order libpam opens a service in them,
 	// and atInclude is set where libpam carries Debian's @include directive,
 	// which also resolves a relative include in the first directory only.
-	// Paths are relative to the root of the file system read.
+	// modules are patterns of the directories libpam loads a module named
+	// without a path from. Paths are relative to the root of the file system
+	// read.
 	pamLayout struct {
 		dirs      []string
 		conf      string
 		atInclude bool
 		included  []string
+		modules   []string
 	}
 
 	// linuxPAM is Linux-PAM's reading of a configuration. Its services come
 	// from the service directories when any of them exists and from pam.conf
 	// only when none does (pam_handlers.c, _pam_init_handlers). A rule it
 	// cannot use is passed over and stated, as libpam installs such a rule to
-	// fail and goes on.
+	// fail and goes on. moduleDirs are the module directories the host has,
+	// and unresolved the modules and directories whose files could not be
+	// told.
 	linuxPAM struct {
-		fsys     fs.ReadLinkFS
-		files    *fspath.Files
-		layout   pamLayout
-		names    []string
-		fromConf bool
-		conf     []pamRule
-		confFile string
-		policies *splitPolicies[pamRule]
-		reading  includeChain
-		problems pamProblems
-		hidden   pamProblems
-		entries  []pamEntry
+		fsys       fs.ReadLinkFS
+		files      *fspath.Files
+		layout     pamLayout
+		names      []string
+		fromConf   bool
+		conf       []pamRule
+		confFile   string
+		policies   *splitPolicies[pamRule]
+		reading    includeChain[string]
+		problems   pamProblems
+		hidden     pamProblems
+		unresolved pamProblems
+		moduleDirs []string
+		entries    []pamEntry
 	}
 
 	// splitPolicies keeps what each file of a PAM configuration was split
@@ -144,6 +166,7 @@ type (
 		order    []pamRuleKey
 		problems []string
 		unseen   []string
+		unjudged []string
 	}
 
 	// pamReached is one recorded rule and the services whose chains hold it.
@@ -241,6 +264,7 @@ func readPAMStack(lib pamLibrary, modules []string) *pamStack {
 	}
 	s.problems = slices.Concat(lib.unread(), unused)
 	s.unseen = lib.unseen()
+	s.unjudged = lib.unjudged()
 	return s
 }
 
@@ -248,6 +272,7 @@ func readPAMStack(lib pamLibrary, modules []string) *pamStack {
 func newLinuxPAM(fsys fs.ReadLinkFS, layout pamLayout) *linuxPAM {
 	l := &linuxPAM{fsys: fsys, files: fspath.In(fsys), layout: layout}
 	l.policies = newSplitPolicies(l.files, func(data []byte) ([]pamRule, error) { return parsePAMRules(data, false) })
+	l.moduleDirs = l.modulesIn()
 	if names, found := l.list(); found {
 		l.names = names
 		return l
@@ -265,6 +290,46 @@ func (l *linuxPAM) unread() []string { return l.problems }
 
 func (l *linuxPAM) unseen() []string { return l.hidden }
 
+// unjudged states the modules whose file could not be told and the module
+// directories that could not be searched.
+func (l *linuxPAM) unjudged() []string { return l.unresolved }
+
+// modulesIn walks each directory the layout's patterns match and returns
+// them.
+func (l *linuxPAM) modulesIn() []string {
+	var dirs []string
+	for _, pattern := range l.layout.modules {
+		matches, err := fspath.Glob(l.fsys, pattern)
+		if err != nil {
+			l.unresolved.add("/%s could not be searched: %v", pattern, fspath.Cause(err))
+		}
+		for _, dir := range matches {
+			l.files.Search(dir, fspath.SeeksFile)
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// walkModule walks the file libpam loads for a rule's module: a path that
+// begins with a slash as written, and any other name in the module
+// directories (pam_handlers.c, _pam_add_handler). A name is walked in each
+// directory whether or not it is there, since a file put there is loaded.
+// What libpam puts in the place of pamISA is not read, so a path holding it
+// is walked as written and stated as unresolved.
+func (l *linuxPAM) walkModule(entry pamEntry) {
+	if strings.Contains(entry.target, pamISA) {
+		l.unresolved.add("%s names the module %s, and what libpam reads %s as was not established", entry.at(), entry.target, pamISA)
+	}
+	if strings.HasPrefix(entry.target, "/") {
+		l.files.Walk(fspath.FromRoot(entry.target))
+		return
+	}
+	for _, dir := range l.moduleDirs {
+		l.files.Walk(fspath.Below(dir, entry.target))
+	}
+}
+
 // hide records what could not be opened, as a problem and as unseen.
 func (l *linuxPAM) hide(format string, args ...any) {
 	l.problems.add(format, args...)
@@ -277,15 +342,21 @@ func (l *linuxPAM) namesModule(target, file string) bool { return path.Base(targ
 
 // chain returns service's rules of facility, with those of the other service
 // for each management group service has no rule of. Linux-PAM uses what it
-// can of a stack, so no reason is ever returned in place of the rules.
+// can of a stack, so no reason is ever returned in place of the rules. A file
+// is read once for each group its rules are taken of, and a rule stands where
+// the stack first has it. One that includes deeper than pamIncludeLimit is
+// followed and stated, since the release of libpam is not read.
 func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
-	l.entries = nil
+	l.entries, l.reading = nil, includeChain[string]{limit: pamIncludeLimit}
 	l.load(service, facility)
 	for _, group := range pamTypes {
 		held := slices.ContainsFunc(l.entries, func(e pamEntry) bool { return e.facility == group })
 		if service != pamOther && !held && (facility == "" || facility == group) {
 			l.load(pamOther, group)
 		}
+	}
+	if l.reading.past {
+		l.problems.add("the policy of %s goes more than %d includes deep, where libpam fails a rule that includes a substack, and from release 1.6.0 any that includes", service, pamIncludeLimit)
 	}
 	return l.entries, ""
 }
@@ -294,9 +365,10 @@ func (l *linuxPAM) chain(service, facility string) ([]pamEntry, string) {
 func (l *linuxPAM) load(service, facility string) {
 	switch {
 	case l.fromConf:
-		if leave, ok := l.reading.enter(l.confFile); ok {
-			defer leave()
-		}
+		// No file is being read here, so this one is always to read, and it
+		// is never read to its end: it holds other services' rules as well.
+		leave, _ := l.reading.enter(l.confFile, facility)
+		defer leave(false)
 		for _, rule := range l.conf {
 			if rule.service == service {
 				l.follow(rule, l.confFile, facility)
@@ -310,12 +382,13 @@ func (l *linuxPAM) load(service, facility string) {
 }
 
 // list returns the name of every service file in the service directories,
-// and whether any directory exists.
+// and whether any directory exists. Each directory is walked, whether or not
+// it is there or could be listed.
 func (l *linuxPAM) list() ([]string, bool) {
 	var names []string
 	var found bool
 	for _, dir := range l.layout.dirs {
-		entries, err := fs.ReadDir(l.fsys, dir)
+		entries, err := l.files.List(dir, fspath.SeeksFile)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
@@ -341,17 +414,18 @@ func (l *linuxPAM) list() ([]string, bool) {
 // directory only (pam_handlers.c, _pam_open_config_file; Debian patch
 // 031_pam_include). A link that leads nowhere or back to itself is stated
 // and passed over: libpam was seen to go on as it does where the name is
-// absent.
+// absent. A name that could not be walked for any other cause is not known
+// to be absent, and is stated as unseen.
 func (l *linuxPAM) open(name string, include bool) (fspath.Found, bool) {
 	var candidates []string
 	switch {
 	case strings.HasPrefix(name, "/"):
-		candidates = []string{strings.TrimPrefix(path.Clean(name), "/")}
+		candidates = []string{fspath.FromRoot(name)}
 	case include && l.layout.atInclude:
-		candidates = []string{path.Join(l.layout.dirs[0], name)}
+		candidates = []string{fspath.Below(l.layout.dirs[0], name)}
 	default:
 		for _, dir := range l.layout.dirs {
-			candidates = append(candidates, path.Join(dir, name))
+			candidates = append(candidates, fspath.Below(dir, name))
 		}
 	}
 	for _, file := range candidates {
@@ -361,6 +435,8 @@ func (l *linuxPAM) open(name string, include bool) (fspath.Found, bool) {
 			return found, true
 		case errors.Is(err, fspath.ErrNowhere) || errors.Is(err, fspath.ErrLoop):
 			l.problems.add("/%s is %v", file, fspath.Cause(err))
+		case fspath.Unfinished(err):
+			l.hide("/%s could not be examined: %v", file, fspath.Cause(err))
 		}
 	}
 	return fspath.Found{}, false
@@ -398,12 +474,15 @@ func (l *linuxPAM) readConf() {
 // read again: libpam would include it without end.
 func (l *linuxPAM) read(found fspath.Found, typ string) {
 	file := found.File
-	leave, ok := l.reading.enter(file)
-	if !ok {
+	leave, step := l.reading.enter(file, typ)
+	switch step {
+	case includeLoop:
 		l.problems.add("/%s is included from a file it includes; the inclusion was not followed", file)
 		return
+	case includeRead:
+		return
 	}
-	defer leave()
+	defer leave(true)
 
 	for _, rule := range l.rulesOf(found) {
 		l.follow(rule, file, typ)
@@ -443,7 +522,9 @@ func (l *linuxPAM) follow(rule pamRule, file, typ string) {
 		l.include(rule.target, file, ruleType)
 	default:
 		if rule.target != "" {
-			l.entries = append(l.entries, pamEntry{pamRule: rule, facility: ruleType, file: file})
+			entry := pamEntry{pamRule: rule, facility: ruleType, file: file}
+			l.walkModule(entry)
+			l.entries = append(l.entries, entry)
 		}
 	}
 }

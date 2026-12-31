@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 	"github.com/papa0four/orkowatch/internal/sockets"
@@ -36,13 +37,18 @@ func writeConfig(t *testing.T, files map[string]string) string {
 // parseIn parses sshd_config in dir, resolving includes against dir.
 func parseIn(t *testing.T, dir string) (sshConfig, error) {
 	t.Helper()
+	return parseAs(t, dir, sshdReading{})
+}
+
+// parseAs is parseIn for a release that reads as release says.
+func parseAs(t *testing.T, dir string, release sshdReading) (sshConfig, error) {
+	t.Helper()
 	path := filepath.Join(dir, "sshd_config")
-	file, err := os.Open(path) // #nosec G304 -- a file the test wrote
+	p, main, err := openSSHDConfig(t.Context(), path, dir)
 	if err != nil {
-		t.Fatal(err)
+		return p.config, err
 	}
-	defer file.Close() //nolint:errcheck // read-only test file
-	return parseSSHDConfig(context.Background(), file, path, dir, quotingUnknown)
+	return p.parse(t.Context(), main, path, release)
 }
 
 // noSSHD is a host with a configuration and no sshd to ask, under which a
@@ -127,13 +133,7 @@ func TestLineIsSplitAsTheReleaseSplitsIt(t *testing.T) {
 	}
 	read := func(args string, quoting sshdQuoting) string {
 		dir := writeConfig(t, map[string]string{"sshd_config": "PermitRootLogin " + args + "\n"})
-		path := filepath.Join(dir, "sshd_config")
-		file, err := os.Open(path) // #nosec G304 -- a file the test wrote
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer file.Close() //nolint:errcheck // read-only test file
-		config, err := parseSSHDConfig(context.Background(), file, path, dir, quoting)
+		config, err := parseAs(t, dir, sshdReading{quoting: quoting})
 		if set := config.global[keywordRootLogin]; err == nil && set.found && set.rejected == "" {
 			return set.value
 		}
@@ -155,31 +155,33 @@ func TestLineIsSplitAsTheReleaseSplitsIt(t *testing.T) {
 }
 
 // The release is read from what sshd -V printed on each host, and decides
-// how a line is split from 8.7.
-func TestSSHDReleaseDecidesTheSplitting(t *testing.T) {
-	for output, want := range map[string]sshdQuoting{
-		"unknown option -- V\nOpenSSH_8.0p1, OpenSSL 1.1.1k  FIPS 25 Mar 2021\nusage: sshd [-46DdeiqTt]": quotingDouble,
-		"unknown option -- V\nOpenSSH_8.2p1 Ubuntu-4ubuntu0.13, OpenSSL 1.1.1f  31 Mar 2020\n":           quotingDouble,
-		"unknown option -- V\nOpenSSH_8.9p1 Ubuntu-3ubuntu0.18, OpenSSL 3.0.2 15 Mar 2022\n":             quotingShell,
-		"OpenSSH_9.2, OpenSSL 3.0.22 25 Aug 2026\n":                                                      quotingShell,
-		"OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2\n":                                                    quotingShell,
-		"OpenSSH_8.7p1, OpenSSL 3.0.1\n":                                                                 quotingShell,
-		"OpenSSH_8.6p1, OpenSSL 1.1.1k\n":                                                                quotingDouble,
+// how a line is split from 8.7 and what a loop is to an Include from 10.7.
+func TestSSHDReleaseDecidesTheReading(t *testing.T) {
+	for output, want := range map[string]sshdReading{
+		"unknown option -- V\nOpenSSH_8.0p1, OpenSSL 1.1.1k  FIPS 25 Mar 2021\nusage: sshd [-46DdeiqTt]": {quotingDouble, loopsPassed},
+		"unknown option -- V\nOpenSSH_8.2p1 Ubuntu-4ubuntu0.13, OpenSSL 1.1.1f  31 Mar 2020\n":           {quotingDouble, loopsPassed},
+		"unknown option -- V\nOpenSSH_8.9p1 Ubuntu-3ubuntu0.18, OpenSSL 3.0.2 15 Mar 2022\n":             {quotingShell, loopsPassed},
+		"OpenSSH_9.2, OpenSSL 3.0.22 25 Aug 2026\n":                                                      {quotingShell, loopsPassed},
+		"OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2\n":                                                    {quotingShell, loopsPassed},
+		"OpenSSH_8.7p1, OpenSSL 3.0.1\n":                                                                 {quotingShell, loopsPassed},
+		"OpenSSH_10.6p2, OpenSSL 3.5.10 1 Dec 2026\n":                                                    {quotingShell, loopsPassed},
+		"OpenSSH_10.7p2, OpenSSL 3.5.10 1 Dec 2026\n":                                                    {quotingShell, loopsRefused},
+		"OpenSSH_8.6p1, OpenSSL 1.1.1k\n":                                                                {quotingDouble, loopsPassed},
 	} {
 		release, ok := parseSSHDRelease(output)
 		if !ok {
 			t.Errorf("%q: no release read", output)
 			continue
 		}
-		if got := quotingOf(release, nil); got != want {
-			t.Errorf("%q: release %+v splits as %d, want %d", output, release, got, want)
+		if got := readingOf(release, nil); got != want {
+			t.Errorf("%q: release %+v reads as %+v, want %+v", output, release, got, want)
 		}
 	}
 	if _, ok := parseSSHDRelease("usage: sshd [-46DdeiqTt]\n"); ok {
 		t.Error("a release was read from output that names none")
 	}
-	if got := quotingOf(programRelease{}, errors.New("not installed")); got != quotingUnknown {
-		t.Errorf("an unread release splits as %d, want not known", got)
+	if got := readingOf(programRelease{}, errors.New("not installed")); got != (sshdReading{}) {
+		t.Errorf("an unread release reads as %+v, want not known", got)
 	}
 }
 
@@ -248,6 +250,20 @@ func TestParseFollowsInclude(t *testing.T) {
 	}
 }
 
+// An Include that begins with a tilde leaves the configuration unread to its
+// end: sshd was seen to take it from the directory it was started in, so the
+// file of that name beside the configuration is not the one it reads.
+func TestIncludeWithATildeIsNotRead(t *testing.T) {
+	dir := writeConfig(t, map[string]string{"sshd_config": "Include ~/x.conf\nPermitRootLogin no\n", "~/x.conf": "PermitRootLogin yes\n"})
+	config, err := parseIn(t, dir)
+	if err == nil || !strings.Contains(err.Error(), "included pattern ~/x.conf: sshd looks for it under the directory it was started in") {
+		t.Errorf("error %v, want the pattern stated as not read", err)
+	}
+	if set := config.global[keywordRootLogin]; set.found {
+		t.Errorf("PermitRootLogin was read as %q", set.value)
+	}
+}
+
 // A Match block holds what is set under it, an Include inside it, and a Match
 // begun in an included file ends with that file. Only the first value in a
 // block is kept.
@@ -280,6 +296,139 @@ func TestParseScopesMatchBlocks(t *testing.T) {
 	}
 }
 
+// A file included from a Match block sets nothing for a connection the block
+// does not match (sshd_config(5), "conditional inclusion"), whatever the file's
+// own Match lines say, as sshd -T was seen to answer for each case here on
+// Linux, FreeBSD, and Windows.
+func TestAnIncludeInAMatchIsConditional(t *testing.T) {
+	const open, closed = "PasswordAuthentication yes\nPermitRootLogin no\n", "PasswordAuthentication no\n"
+	for name, tc := range map[string]struct {
+		files    map[string]string
+		want     finding.Result
+		criteria string
+	}{
+		"Match all where the block matches some": {map[string]string{
+			"sshd_config": open + "Match User alice\nInclude a\n", "a": "Match all\n" + closed,
+		}, finding.ResultFail, ""},
+		"a file further in": {map[string]string{
+			"sshd_config": open + "Match User alice\nInclude a\n", "a": "Match all\nInclude b\n", "b": "Match all\n" + closed,
+		}, finding.ResultFail, ""},
+		"a block below another": {map[string]string{
+			"sshd_config": open + "Match all\nX11Forwarding no\nMatch User alice\nInclude a\n", "a": "Match all\n" + closed,
+		}, finding.ResultFail, ""},
+		"Match all where the block is Match all": {map[string]string{
+			"sshd_config": open + "Match all\nInclude a\n", "a": "Match all\n" + closed,
+		}, finding.ResultPass, ""},
+		"both criteria are named": {map[string]string{
+			"sshd_config": "PermitRootLogin no\n" + closed + "Match User alice\nInclude a\n", "a": "Match Address 192.0.2.0/24\nPasswordAuthentication yes\n",
+		}, finding.ResultFail, "User alice and Address 192.0.2.0/24"},
+		"the block's own value is first": {map[string]string{
+			"sshd_config": "PermitRootLogin no\n" + closed + "Match User alice\n" + closed + "Include a\n", "a": "Match all\nPasswordAuthentication yes\n",
+		}, finding.ResultPass, ""},
+		"an earlier criterion under Match all": {map[string]string{
+			"sshd_config": "PermitRootLogin no\n" + closed + "Match all\nInclude a\n", "a": "Match User alice\nPasswordAuthentication yes\nMatch all\n" + closed,
+		}, finding.ResultFail, "User alice"},
+		"a block in the file is read before a line below the Include": {map[string]string{
+			"sshd_config": "PermitRootLogin no\nMatch all\nInclude a\n" + closed, "a": "Match User alice\nPasswordAuthentication yes\n",
+		}, finding.ResultFail, "User alice"},
+		"and after a line above it": {map[string]string{
+			"sshd_config": "PermitRootLogin no\nMatch all\n" + closed + "Include a\n", "a": "Match User alice\nPasswordAuthentication yes\n",
+		}, finding.ResultPass, ""},
+	} {
+		dir := writeConfig(t, tc.files)
+		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}})
+		checkSSHDConfig(t.Context(), r, filepath.Join(dir, "sshd_config"), sshdPlatform{}, noSSHD(), Listeners{View: loopbackSSHD()})
+		got := conditions(r)[ruleSSHPassword]
+		if got.Result != tc.want {
+			t.Errorf("%s: %s (%s), want %s", name, got.Result, got.Reason, tc.want)
+		}
+		if tc.want != finding.ResultFail {
+			continue
+		}
+		if !slices.ContainsFunc(got.Evidence, func(e finding.Evidence) bool { return factValue(e, finding.FactMatch) == tc.criteria }) {
+			t.Errorf("%s: no evidence set for %q in %+v", name, tc.criteria, got.Evidence)
+		}
+	}
+
+	dir := writeConfig(t, map[string]string{"sshd_config": "Match User alice\nInclude a\n", "a": "Match all\nPort 2222\n"})
+	if _, err := parseIn(t, dir); err == nil || !strings.Contains(err.Error(), "not allowed within a Match block") {
+		t.Errorf("a Port under Match all in a file included from a Match block: %v, want it refused", err)
+	}
+}
+
+// The configuration is read as deep as sshd follows an Include, 16 deep, and
+// no deeper, whether or not a connection meets the block it is in, as each
+// sshd measured accepted the first and refused the second. A file is read once
+// for each block, so files that each include the next one three times come to
+// an end, and what they set is set once.
+func TestIncludesGoAsDeepAsSSHDFollows(t *testing.T) {
+	const times = 3
+	for name, tc := range map[string]struct {
+		main, line string
+		deep       int
+		refused    bool
+		blocks     int
+	}{
+		"as deep as sshd follows":            {"Include f1\n", "Include f%s\n", sshdIncludeLimit, false, 0},
+		"one deeper":                         {"Include f1\n", "Include f%s\n", sshdIncludeLimit + 1, true, 0},
+		"one deeper in a Match":              {"Match User alice\nInclude f1\n", "Include f%s\n", sshdIncludeLimit + 1, true, 1},
+		"each in a Match of its own":         {"Include f1\n", "Match all\nInclude f%s\n", sshdIncludeLimit, false, times * (sshdIncludeLimit - 1)},
+		"each in a Match some do not meet":   {"Include f1\n", "Match User bob\nInclude f%s\n", sshdIncludeLimit, false, times * (sshdIncludeLimit - 1)},
+		"a Match some do not meet, one deep": {"Match User alice\nInclude f1\n", "Match User bob\nInclude f%s\n", 2, false, 1 + times},
+	} {
+		files := includeLadder("f", tc.deep, times, tc.line, "PermitRootLogin no\n")
+		files["sshd_config"] = tc.main
+		config, err := parseIn(t, writeConfig(t, files))
+		if refused := err != nil && strings.Contains(err.Error(), "more than 16 includes deep"); refused != tc.refused || !refused && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if len(config.blocks) != tc.blocks {
+			t.Errorf("%s: %d blocks, want %d", name, len(config.blocks), tc.blocks)
+		}
+	}
+
+	files := includeLadder("f", sshdIncludeLimit, times, "Include f%s\n", "Port 2222\n")
+	files["sshd_config"] = "Include f1\n"
+	if config, err := parseIn(t, writeConfig(t, files)); err != nil || !slices.Equal(config.ports, []string{"2222"}) {
+		t.Errorf("a Port in a file included again and again: %v, %v", config.ports, err)
+	}
+}
+
+// A file included from two blocks sets what it sets in each, and one included
+// both from a block some connections do not match and from outside any decides
+// for every connection.
+func TestAFileIncludedFromTwoPlaces(t *testing.T) {
+	const set = "PasswordAuthentication yes\n"
+	config, err := parseIn(t, writeConfig(t, map[string]string{
+		"sshd_config": "Match User alice\nInclude a\nMatch User bob\nInclude a\nInclude b\n", "a": set, "b": "Include a\n",
+	}))
+	if err != nil || len(config.blocks) != 2 {
+		t.Fatalf("%+v, %v", config.blocks, err)
+	}
+	for _, block := range config.blocks {
+		if got := block.settings[keywordPasswordAuth].value; got != "yes" {
+			t.Errorf("Match %s: PasswordAuthentication %q, want yes", block.criteria, got)
+		}
+	}
+
+	config, err = parseIn(t, writeConfig(t, map[string]string{
+		"sshd_config": "Include b\nInclude a\n", "b": "Match User alice\nInclude a\n", "a": "Match Address 192.0.2.0/24\n" + set + "Match all\n" + set,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if setting, _, _ := config.inEffect(keywordPasswordAuth); setting.value != "yes" {
+		t.Errorf("PasswordAuthentication for every connection is %q, want yes from the file included outside any block", setting.value)
+	}
+	var criteria []string
+	for _, block := range config.blocks {
+		criteria = append(criteria, block.criteria)
+	}
+	if want := []string{"User alice", "User alice and Address 192.0.2.0/24", "Address 192.0.2.0/24", "all"}; !slices.Equal(criteria, want) {
+		t.Errorf("blocks %q, want %q", criteria, want)
+	}
+}
+
 // An Include takes a file whose name begins with a period only where its
 // pattern names the period, as sshd -T did on OpenSSH 8.0 and 9.2.
 func TestIncludeSkipsHiddenFiles(t *testing.T) {
@@ -295,6 +444,23 @@ func TestIncludeSkipsHiddenFiles(t *testing.T) {
 		}
 		if got := config.global[keywordRootLogin].value; got != want {
 			t.Errorf("Include %s: PermitRootLogin = %q, want %q", include, got, want)
+		}
+	}
+}
+
+// An Include with an exclamation mark between brackets takes every file but
+// those named, and a circumflex there names itself, as sshd was seen to read
+// both on Linux, FreeBSD, and Windows.
+func TestIncludeLeavesOutWhatABracketNames(t *testing.T) {
+	for include, want := range map[string]string{"d/[!a].conf": "yes", "d/[^a].conf": "no"} {
+		dir := writeConfig(t, map[string]string{
+			"sshd_config": "Include " + include + "\nPermitRootLogin prohibit-password\n",
+			"d/a.conf":    "PermitRootLogin no\n",
+			"d/b.conf":    "PermitRootLogin yes\n",
+		})
+		config, err := parseIn(t, dir)
+		if got := config.global[keywordRootLogin].value; err != nil || got != want {
+			t.Errorf("Include %s: PermitRootLogin = %q, %v, want %q", include, got, err, want)
 		}
 	}
 }
@@ -495,6 +661,10 @@ func TestSSHDVerdictIsReadFromWhatSSHDPrinted(t *testing.T) {
 		"a deprecated keyword above a fault":            {"/tmp/c line 1: Deprecated option RSAAuthentication\n/tmp/c line 2: unsupported option \"maybe\".\n", status(255), refused},
 		"no privilege separation directory, Debian 9.2": {"Missing privilege separation directory: /run/sshd\n", status(255), undetermined},
 		"a configuration the account may not read":      {"/etc/ssh/sshd_config: Permission denied\n", status(1), undetermined},
+		"includes deeper than sshd follows":             {"Too many recursive configuration includes\n", status(255), refused},
+		"an address that does not resolve":              {"bad addr or host: no.such.host.invalid (Name or service not known)\n", status(255), refused},
+		"a Match on an address with too long a mask":    {"Invalid Match address argument '192.0.2.1/33' at line 1\n", status(255), refused},
+		"the same of the server's address":              {"Invalid Match localaddress argument '192.0.2.1/33' at line 1\n", status(255), refused},
 		"a run that printed nothing":                    {"", status(255), undetermined},
 	}
 	for name, c := range cases {
@@ -781,6 +951,151 @@ func TestUnsetDirectiveWithoutAStatedDefault(t *testing.T) {
 	}
 	if _, ok := r.index[ruleSSHEmptyPasswords]; ok {
 		t.Error("the empty password rule was concluded on Linux, which does not define it")
+	}
+}
+
+// An Include that matches a directory sets nothing where the platform's sshd
+// takes one for an empty file, as 9.9, 10.0, and 10.6 were seen to on Linux
+// and 10.0 on FreeBSD. It leaves the configuration unread where its sshd was
+// seen to end on one, as 9.5 did on Windows.
+func TestAnIncludeThatMatchesADirectory(t *testing.T) {
+	for _, include := range []string{"*.conf", "d.conf", "d.conf/"} {
+		dir := writeConfig(t, map[string]string{
+			"sshd_config":   "Include " + include + "\nPermitRootLogin no\nPasswordAuthentication no\n",
+			"d.conf/x.conf": "PermitRootLogin yes\n",
+		})
+		for _, tc := range []struct {
+			platform registry.Platform
+			family   registry.Distro
+			want     finding.Result
+		}{
+			{registry.PlatformLinux, registry.DistroGeneric, finding.ResultPass},
+			{registry.PlatformUnix, registry.DistroFreeBSD, finding.ResultPass},
+			{registry.PlatformWindows, registry.DistroGeneric, finding.ResultError},
+		} {
+			osCtx := registry.OSContext{Platform: tc.platform, Families: []registry.Distro{tc.family}}
+			r := newReport(checkIdentity{osCtx: osCtx})
+			checkSSHDConfig(t.Context(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(osCtx), noSSHD(), Listeners{View: loopbackSSHD()})
+			if got := conditions(r)[ruleSSHRootLogin]; got.Result != tc.want {
+				t.Errorf("Include %s on %s %s: %s (%s), want %s", include, tc.platform, tc.family, got.Result, got.Reason, tc.want)
+			}
+		}
+	}
+}
+
+// A link that leads back to itself holds nothing to an Include that looks for
+// a name past it, in every release. One a wildcard has to list holds nothing
+// up to 10.6, as sshd -T on 9.5, 9.9, 10.0, and 10.6 went on past it, and
+// leaves the configuration unread from 10.7, which refused it, and where the
+// release is not known. One where the file is was refused by each. Another
+// file that is matched is judged beside a loop that is passed over.
+func TestAnIncludeThatMeetsALoop(t *testing.T) {
+	dir := writeConfig(t, map[string]string{
+		"good/x.conf":  "PermitRootLogin yes\n",
+		"other/x.conf": "PasswordAuthentication no\n",
+		"file/x.conf":  "PasswordAuthentication no\n",
+	})
+	for _, link := range []string{"good/self", "other/self", "file/self.conf"} {
+		if err := os.Symlink(filepath.Base(link), filepath.Join(dir, filepath.FromSlash(link))); err != nil {
+			t.Skipf("this host does not let a link be made: %v", err)
+		}
+	}
+	const refused, unknown = "sshd from OpenSSH 10.7 does not start", "its release is not known"
+	type outcome struct {
+		result finding.Result
+		reason string
+	}
+	pass, fail := outcome{result: finding.ResultPass}, outcome{result: finding.ResultFail}
+	unread := func(reason string) outcome { return outcome{finding.ResultError, reason} }
+	for include, want := range map[string]struct{ before, from, unknown outcome }{
+		"other/*/y.conf good/x.conf": {fail, fail, fail},
+		"other/self/y.conf":          {pass, pass, pass},
+		"other/*/*.conf good/x.conf": {fail, unread(refused), unread(unknown)},
+		"other/self/*.conf":          {pass, unread(refused), unread(unknown)},
+		"other/self/*/y.conf":        {pass, unread(refused), unread(unknown)},
+		"file/*.conf":                {unread("self.conf"), unread("self.conf"), unread("self.conf")},
+		"file/self.conf":             {unread("self.conf"), unread("self.conf"), unread("self.conf")},
+	} {
+		config := filepath.Join(dir, "sshd_config")
+		if err := os.WriteFile(config, []byte("Include "+include+"\nPermitRootLogin no\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name    string
+			release programRelease
+			err     error
+			want    outcome
+		}{
+			{"10.6", programRelease{major: 10, minor: 6}, nil, want.before},
+			{"10.7", programRelease{major: 10, minor: 7}, nil, want.from},
+			{"an unknown release", programRelease{}, errors.New("not read"), want.unknown},
+		} {
+			host := sshdHost{
+				release: func(context.Context) (programRelease, error) { return tc.release, tc.err },
+				accepts: func(context.Context, string) sshdVerdict { return sshdVerdict{undetermined: "not asked"} },
+			}
+			osCtx := registry.OSContext{Platform: registry.PlatformLinux}
+			r := newReport(checkIdentity{osCtx: osCtx})
+			checkSSHDConfig(t.Context(), r, config, sshdPlatformFor(osCtx), host, Listeners{View: loopbackSSHD()})
+			if got := conditions(r)[ruleSSHRootLogin]; got.Result != tc.want.result || !strings.Contains(got.Reason, tc.want.reason) {
+				t.Errorf("Include %s on %s: %s (%s), want %s (%s)", include, tc.name, got.Result, got.Reason, tc.want.result, tc.want.reason)
+			}
+		}
+	}
+}
+
+// Where sshd refuses the configuration, or reading it stopped at a line, every
+// path its Include lines name is still walked, those after the line and those
+// of the files included among them, and files that include one another, or a
+// file that includes itself, come to an end.
+func TestIncludesAreWalkedWhereReadingStopped(t *testing.T) {
+	const include = "Include a/*.conf b/one.conf\nInclude ~/x none/*.conf\n"
+	files := map[string]string{
+		"a/x.conf":   "NoSuchKeyword yes\nInclude c/*.conf\nInclude a/*.conf\n",
+		"a/z":        "Include e/*.conf\n",
+		"b/one.conf": "Include d/two.conf\n",
+		"c/y.conf":   "PermitRootLogin \"no\nInclude b/one.conf\nInclude c/gone.conf a/*\n",
+		"d/two.conf": "Include b/one.conf\n",
+	}
+	want := []string{"a", "a/x.conf", "a/z", "b/one.conf", "c", "c/gone.conf", "c/y.conf", "d/two.conf", "e", "none"}
+	refused := sshdHost{
+		release: func(context.Context) (programRelease, error) { return programRelease{major: 9, minor: 2}, nil },
+		accepts: func(context.Context, string) sshdVerdict { return sshdVerdict{refused: "line 1: said"} },
+	}
+	for name, tc := range map[string]struct {
+		config string
+		host   sshdHost
+	}{
+		"refused":                     {include, refused},
+		"refused for a line before":   {"PermitRootLogin \"no\n" + include, refused},
+		"stopped with no sshd to ask": {"PermitRootLogin \"no\n" + include, noSSHD()},
+		"stopped in an included file": {include, noSSHD()},
+	} {
+		files["sshd_config"] = tc.config
+		dir := writeConfig(t, files)
+		path := filepath.Join(dir, "sshd_config")
+		p, main, err := openSSHDConfig(t.Context(), path, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, releaseErr := tc.host.release(t.Context())
+		reading := readingOf(release, releaseErr)
+		if tc.host.accepts(t.Context(), path).refused == "" {
+			if _, err := p.parse(t.Context(), main, path, reading); err == nil {
+				t.Errorf("%s: read to its end", name)
+			}
+		}
+		p.walkIncludes(main, reading)
+		var got []string
+		for walked := range p.files.Walks() {
+			if at, err := filepath.Rel(dir, fspath.HostPath(p.root, walked.Name)); err == nil && at != "sshd_config" {
+				got = append(got, filepath.ToSlash(at))
+			}
+		}
+		slices.Sort(got)
+		if got = slices.Compact(got); !slices.Equal(got, want) {
+			t.Errorf("%s: walked %q, want %q", name, got, want)
+		}
 	}
 }
 

@@ -40,7 +40,7 @@ func (r *Inventory) Get(ctx context.Context) ([]softwarelist.SoftwareEntry, erro
 // packages its base system is installed as. An inventory that could not be
 // read does not fail it: the system says why it has neither.
 func (r *Inventory) System(ctx context.Context) (*osfingerprint.OSInfo, error) {
-	host, err := osfingerprint.GetOSFingerprint()
+	host, err := osfingerprint.GetOSFingerprint(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@
 package checker
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -22,6 +23,10 @@ const (
 
 	// nullokOption has pam_unix admit an account whose password is empty.
 	nullokOption = "nullok"
+
+	// rulePAMPaths is the rule on who controls a policy file, a module, or a
+	// component of the path to one.
+	rulePAMPaths registry.FindingKey = "users.pam_path_controlled"
 
 	// noPAMPolicy is why a rule on pam_unix does not apply to a host with no
 	// policy: what admits an account there is not PAM.
@@ -46,6 +51,41 @@ type (
 	// package installs was not read, so no more is said of it than that.
 	nullokShips map[registry.Distro][]string
 )
+
+// clear reports whether every component was judged and none is controlled by
+// another account.
+func (j controlJudgment) clear() bool {
+	return len(j.held) == 0 && j.unread == ""
+}
+
+// checkPAMPaths records the rule on who controls the files the host's PAM
+// library reads. Every chain is read, which walks each policy file and each
+// module a rule names, and each component of each walk is judged: the
+// library opens them as root for every service that authenticates. What
+// could not be opened, or could not be told to be the file loaded, leaves
+// the rule in error where nothing else is found. A host with no policy and
+// nothing found has nothing the rule applies to.
+func checkPAMPaths(ctx context.Context, r *report, pam hostPAM) {
+	judgePAMPaths(r, pam, hostPathControl(ctx))
+}
+
+// judgePAMPaths is checkPAMPaths with who controls a component judged by
+// control.
+func judgePAMPaths(r *report, pam hostPAM, control pathControl) {
+	rule := platformRules.pamPaths
+	stack := readPAMStack(pam, nil)
+	controlled := newControlledPaths(control)
+	controlled.addWalked(pam.files, "/")
+	judged := controlled.judge()
+	if len(pam.services()) == 0 && judged.clear() {
+		r.inconclusive(finding.ResultNotApplicable, noPAMPolicy, rule)
+		return
+	}
+	if unjudged := slices.Concat(stack.unseen, stack.unjudged); len(unjudged) > 0 {
+		r.inconclusive(finding.ResultError, "part of the PAM configuration could not be judged: "+strings.Join(unjudged, "; "), rule)
+	}
+	judged.conclude(r, rule)
+}
 
 // readPAMUnix reads what lib's policies ask of pam_unix. admits reports
 // whether an argument is nullok as the platform's module reads it.

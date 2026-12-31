@@ -5,6 +5,7 @@
 package checker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -83,7 +84,7 @@ var linkProtections = []linkProtection{
 }
 
 // checkLinkProtections concludes both rules by the values the kernel states.
-func checkLinkProtections(root string, r *report) {
+func checkLinkProtections(ctx context.Context, root string, r *report) {
 	if !judgesKernel(root, guestKernel(), "link protection", r, ruleHardLinks, ruleSymlinks) {
 		return
 	}
@@ -91,7 +92,7 @@ func checkLinkProtections(root string, r *report) {
 	for _, p := range linkProtections {
 		names = append(names, p.name)
 	}
-	files := readSysctlFiles(fspath.Host("/"), linuxSysctlPlaces, names...)
+	files := readSysctlFiles(fspath.Host(ctx, "/"), linuxSysctlPlaces, names...)
 	for _, why := range files.unread {
 		r.note(finding.SymbolWarning, "%s", why)
 	}

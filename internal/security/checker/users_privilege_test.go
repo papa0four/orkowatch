@@ -18,7 +18,7 @@ import (
 // host, naming the file its path leads to, whatever the rule concluded, and on nothing where the host does not
 // have it; no other rule of the users check states a program.
 func TestPrivilegeRulesRestOnTheirProgram(t *testing.T) {
-	result := NewUserChecker(registry.DetectOS()).Check(context.Background())
+	result := NewUserChecker(registry.DetectOS(t.Context())).Check(context.Background())
 	enforcedBy := make(map[string]string)
 	for program, rules := range privilegePrograms {
 		for _, rule := range rules {
@@ -67,5 +67,5 @@ func TestConcludePrivilegeRefusesAGapWithNoReason(t *testing.T) {
 			t.Error("a gap with no reason was recorded")
 		}
 	}()
-	concludePrivilege([]unjudged{{rules: []registry.FindingKey{ruleAdminAccount}, result: finding.ResultError}}, newReport(checkIdentity{osCtx: registry.DetectOS()}))
+	concludePrivilege([]unjudged{{rules: []registry.FindingKey{ruleAdminAccount}, result: finding.ResultError}}, newReport(checkIdentity{osCtx: registry.DetectOS(t.Context())}))
 }

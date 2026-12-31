@@ -84,7 +84,7 @@ func newModuleCmd(m standaloneModule, module inventory, name string, data func()
 			offered := func() tui.Refresher {
 				on := refresh.OnHost()
 				on.NewRun = data
-				return liveRefreshFor(on, matching.ForHost(), run, result, title, "", out)
+				return liveRefreshFor(cmd.Context(), on, matching.ForHost(), run, result, title, "", out)
 			}
 			return out.Deliver(allReport{title: title, result: result, refresh: offered}, module.mask)
 		},

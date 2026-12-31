@@ -47,6 +47,19 @@ func TestOpenPAMLines(t *testing.T) {
 	}
 }
 
+// OpenPAM follows an include however deep it is, as it was seen to 400 deep,
+// and a policy is read once for each facility, so policies that each include
+// the next one three times come to an end and each rule stands once.
+func TestOpenPAMReadsAnIncludedPolicyOnce(t *testing.T) {
+	const deep, times = 40, 3
+	files := includeLadder("etc/pam.d/t", deep, times, "auth include t%s\n", "auth required pam_unix.so\naccount required pam_unix.so\n")
+	files["etc/pam.d/sudo"] = "auth include t1\naccount required pam_unix.so\n"
+	entries, why := freeBSDHost(files).chain("sudo", pamAuth)
+	if why != "" || len(entries) != 1 || entries[0].file != "etc/pam.d/t40" {
+		t.Errorf("%+v, %s", entries, why)
+	}
+}
+
 // A service's chain is its own policy, then the other service's for each
 // facility it has no rule of, and every service with a policy is named.
 func TestOpenPAMChain(t *testing.T) {
@@ -237,5 +250,37 @@ func TestOpenPAMReadsAPolicyOnce(t *testing.T) {
 	}
 	if fsys.times[shared] != 1 {
 		t.Errorf("the policy two services include for each facility was opened %d times, want once", fsys.times[shared])
+	}
+}
+
+// A policy that is a link back up to a directory is refused as no regular
+// file, as OpenPAM refuses the directory it opens.
+func TestOpenPAMRefusesAPolicyThatLeadsToADirectory(t *testing.T) {
+	lib := newOpenPAM(fstest.MapFS{
+		"etc/pam.d/su":          linkTo(".."),
+		"usr/lib/pam_permit.so": {Mode: 0o444},
+	}, freeBSDPAM, ownerInSys)
+	if _, why := lib.chain("su", pamAuth); !strings.Contains(why, "/etc is not a regular file") {
+		t.Errorf("the chain of a policy that leads to a directory: %q, want it refused as no regular file", why)
+	}
+}
+
+// Two periods in a module's path go up from where a link before them leads,
+// as OpenPAM was seen to open it on FreeBSD 15.1, and a slash at the end of a
+// file's path opens nothing.
+func TestOpenPAMModuleGoesUpFromWhereALinkLeads(t *testing.T) {
+	fsys := fstest.MapFS{
+		"srv/lnk":        linkTo("/opt/far/in"),
+		"opt/far/in/x":   {Mode: 0o444},
+		"opt/far/own.so": {Mode: 0o444},
+		"srv/decoy.so":   {Mode: 0o444},
+	}
+	lib := newOpenPAM(fsys, freeBSDPAM, ownerInSys)
+	for name, opens := range map[string]bool{
+		"/srv/lnk/../own.so": true, "//opt//far//own.so": true, "/srv/lnk/../decoy.so": false, "/opt/far/own.so/": false,
+	} {
+		if err := lib.module(name); (err == nil) != opens {
+			t.Errorf("%s: %v, opened %t, want %t", name, err, !opens, opens)
+		}
 	}
 }

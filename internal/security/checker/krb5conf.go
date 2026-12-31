@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path"
 	"slices"
 	"strings"
 
@@ -35,14 +34,15 @@ type (
 	}
 
 	// krb5Parser reads a configuration the way the library does. reading is
-	// the chain of files being read, which is how an include that leads back to
-	// a file already being read is refused. closed is set once a [libdefaults]
-	// section marked final has ended.
+	// the files being read, each once: a file begins outside any section
+	// wherever it is included, and the first value of a relation is the one
+	// used, so a second reading sets nothing. The library has no limit on how
+	// deep includes go. closed is set once a [libdefaults] section marked
+	// final has ended.
 	krb5Parser struct {
-		fsys    fs.ReadLinkFS
 		files   *fspath.Files
 		config  krb5Config
-		reading includeChain
+		reading includeChain[struct{}]
 		closed  bool
 	}
 
@@ -87,7 +87,7 @@ func krb5ConfigFiles(fsys fs.FS, families []registry.Distro) ([]string, error) {
 // behave: the first value of a relation is the one used, an include is read
 // where it is written, and a value runs to the end of its line.
 func readKrb5Config(fsys fs.ReadLinkFS, files []string) (krb5Config, error) {
-	p := &krb5Parser{fsys: fsys, files: fspath.In(fsys), config: krb5Config{
+	p := &krb5Parser{files: fspath.In(fsys), config: krb5Config{
 		libdefaults: map[string]setting{},
 		undecided:   map[string]string{},
 	}}
@@ -100,8 +100,10 @@ func readKrb5Config(fsys fs.ReadLinkFS, files []string) (krb5Config, error) {
 		if err != nil {
 			return p.config, err
 		}
-		p.reading = includeChain{found.File}
-		p.read(found.File, data)
+		if leave, step := p.reading.enter(found.File, struct{}{}); step == includeUnread {
+			p.read(found.File, data)
+			leave(true)
+		}
 	}
 	return p.config, nil
 }
@@ -207,16 +209,16 @@ func (p *krb5Parser) set(tag string, first setting) {
 // file, or is too large to read whole, is not read, and what the library
 // does with it was not observed.
 func (p *krb5Parser) include(directive, name, at string) {
-	target := strings.TrimPrefix(path.Clean(name), "/")
 	if !strings.HasPrefix(name, "/") {
 		p.refuse("%s includes %q, which is not an absolute path", at, name)
 		return
 	}
+	target := fspath.FromRoot(name)
 	if directive == "include" {
 		p.includeFile(target, at)
 		return
 	}
-	entries, err := fs.ReadDir(p.fsys, target)
+	entries, err := p.files.List(target, fspath.SeeksFile)
 	if err != nil {
 		p.refuse("%s includes the directory %s, which could not be read: %v", at, name, fspath.Cause(err))
 		return
@@ -229,7 +231,7 @@ func (p *krb5Parser) include(directive, name, at string) {
 	}
 	slices.Sort(names)
 	for _, entry := range names {
-		p.includeFile(path.Join(target, entry), at)
+		p.includeFile(fspath.Below(target, entry), at)
 	}
 }
 
@@ -242,12 +244,15 @@ func (p *krb5Parser) includeFile(name, at string) {
 		p.refuse("%s includes /%s, which could not be read: %v", at, name, fspath.Cause(err))
 		return
 	}
-	leave, ok := p.reading.enter(found.File)
-	if !ok {
+	leave, step := p.reading.enter(found.File, struct{}{})
+	switch step {
+	case includeLoop:
 		p.refuse("%s includes /%s, which leads back to a file already being read", at, name)
 		return
+	case includeRead:
+		return
 	}
-	defer leave()
+	defer leave(true)
 
 	data, err := p.files.Read(found)
 	switch {

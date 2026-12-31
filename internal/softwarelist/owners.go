@@ -25,8 +25,9 @@ type Owned struct {
 func Owners(ctx context.Context, paths ...string) (map[string]Owned, error) {
 	asked := make(map[string][]string, len(paths))
 	var files []string
+	host := fspath.OnHost(ctx)
 	for _, path := range paths {
-		trail, err := fspath.FollowPath(path)
+		trail, err := host.Follow(path)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue

@@ -20,7 +20,7 @@ import (
 // define.
 func TestCheckWithoutDefinitionsIsNotRun(t *testing.T) {
 	undefined := []string{"firewall"}
-	sa := NewSecurityAuditor(Options{
+	sa := NewSecurityAuditor(t.Context(), Options{
 		Checks:     undefined,
 		Unselected: map[string]string{"users": "left out by the caller"},
 		HostInfo:   &osfingerprint.OSInfo{},
@@ -69,7 +69,7 @@ func TestCheckWithoutDefinitionsIsNotRun(t *testing.T) {
 // refuses a key by.
 func TestCheckNamesAreKeyPrefixes(t *testing.T) {
 	var names []string
-	for _, runner := range NewSecurityAuditor(Options{}).checkRunners() {
+	for _, runner := range NewSecurityAuditor(t.Context(), Options{}).checkRunners() {
 		names = append(names, runner.name)
 	}
 	if got, want := strings.Join(names, ", "), selection.ValidNamesFor(selection.CategoryCheck); got != want {
@@ -79,7 +79,7 @@ func TestCheckNamesAreKeyPrefixes(t *testing.T) {
 		{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}},
 		{Platform: registry.PlatformWindows},
 	}
-	for _, runner := range NewSecurityAuditor(Options{}).checkRunners() {
+	for _, runner := range NewSecurityAuditor(t.Context(), Options{}).checkRunners() {
 		for _, ctx := range complete {
 			if !registry.Defines(ctx, runner.name) {
 				t.Errorf("%s: no definition's key begins with %q", ctx.DisplayLabel(), runner.name+".")

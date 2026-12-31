@@ -110,6 +110,7 @@ var listings = []struct {
 	{"ipfw, counting", IPFW("00100 count ip from any to any\n65535 allow ip from any to any\n", anyIPFW()), false, "aa aa"},
 	{"ipfw, one of two", IPFW("00100 allow { tcp or udp } from any to { 192.0.2.1 or 192.0.2.9 } // a comment\n65535 deny ip from any to any\n", anyIPFW()), true, "aa bb"},
 	{"ipfw, not a network", IPFW("00100 deny ip from not 10.0.0.0/8 to any in recv em0\n65535 allow ip from any to any\n", anyIPFW()), true, "bb bb"},
+	{"ipfw, every interface but some", IPFW("00100 deny ip from any to any via em[!1-9]\n65535 allow ip from any to any\n", anyIPFW()), true, "bb bb"},
 	{"ipfw, not a port", IPFW("00100 deny udp from any to me not 53\n65535 allow ip from any to any\n", anyIPFW()), true, "ab ab"},
 	{"ipfw, call and return", IPFW("00100 call 500 tcp from any to any\n00200 deny ip from any to any\n00500 count ip from any to any\n00600 return ip from any to any\n65535 allow ip from any to any\n", anyIPFW()), true, "bb bb"},
 	{"ipfw, calling round", IPFW("00100 call 100 ip from any to any\n65535 allow ip from any to any\n", anyIPFW()), false, "uu uu"},

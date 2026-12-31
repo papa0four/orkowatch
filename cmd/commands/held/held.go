@@ -482,7 +482,7 @@ func (r *Run) Ask(ctx context.Context, reads Reads, interactive bool, in io.Read
 	if reads == nil {
 		return nil
 	}
-	host, err := osfingerprint.GetOSFingerprint()
+	host, err := osfingerprint.GetOSFingerprint(ctx)
 	if err != nil {
 		host = nil
 	}

@@ -117,6 +117,18 @@ func linkTo(target string) *fstest.MapFile {
 	return &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink}
 }
 
+// statCounted counts how often each name is asked for through Stat, which a
+// reader that judges the file its walk met does not call for that file.
+type statCounted struct {
+	fs.ReadLinkFS
+	stats map[string]int
+}
+
+func (s statCounted) Stat(name string) (fs.FileInfo, error) {
+	s.stats[name]++
+	return fs.Stat(s.ReadLinkFS, name)
+}
+
 // opened counts how often each name of a file system is opened, to show a
 // reader that reads a file once.
 type opened struct {
@@ -222,9 +234,20 @@ func TestReadSUGate(t *testing.T) {
 		{name: "no policy of other for a facility su has no rule of", files: map[string]string{"etc/pam.d/other": absent},
 			undecided: refusedSU("no policy of su or of other has a rule of password")},
 		{name: "a policy that includes itself", su: "auth include su\n" + rest,
-			undecided: su + " is included from a policy it includes"},
+			undecided: "the policy of su is included from a policy it includes"},
+		{name: "a policy in pam.conf that includes another there",
+			files: map[string]string{"etc/pam.d/su": absent, "etc/pam.conf": "su auth include staff\nstaff auth requisite pam_group.so group=staff\n"},
+			want:  suGate{group: "staff", file: "/etc/pam.conf"}},
+		{name: "two policies in pam.conf that include each other",
+			files:     map[string]string{"etc/pam.d/su": absent, "etc/pam.conf": "su auth include staff\nstaff auth include su\n"},
+			undecided: "the policy of su is included from a policy it includes"},
+		{name: "an absent policy included again without the optional prefix", su: "-auth include local\nauth include local\n" + group + rest,
+			undecided: refusedSU(su + ":2 includes the policy of local, which is not present")},
+		{name: "a policy with the group rule included twice", su: "auth include staff\nauth include staff\n" + rest,
+			files: map[string]string{"etc/pam.d/staff": "auth requisite pam_group.so group=staff\n"},
+			want:  suGate{group: "staff", file: "/etc/pam.d/staff"}},
 		{name: "two policies that include each other", su: system + rest, system: "auth include su\n",
-			undecided: su + " is included from a policy it includes"},
+			undecided: "the policy of su is included from a policy it includes"},
 
 		// Words, as openpam_readword splits them.
 		{name: "an option in quotes", su: grouped(`"group=staff"`), want: suGate{group: "staff", file: su}},

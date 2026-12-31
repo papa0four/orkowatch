@@ -29,7 +29,7 @@ import (
 type allRun struct {
 	matching matching.Matching
 	all      allResult
-	host     func() (*osfingerprint.OSInfo, error)
+	host     func(context.Context) (*osfingerprint.OSInfo, error)
 	title    func() string
 	format   delivery.Format
 	on       refresh.Browser
@@ -38,9 +38,9 @@ type allRun struct {
 // liveRefreshFor is the refresh the browser of result offers, through on,
 // or nil when its match was made against no dataset a refresh fetches. run
 // is the run's own data, which says what an elevated run is to do instead.
-func liveRefreshFor(on refresh.Browser, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
+func liveRefreshFor(ctx context.Context, on refresh.Browser, m matching.Matching, run *held.Run, result *ScanResult, title, minSeverity string, out *delivery.Flags) tui.Refresher {
 	live := liveRun(on, m, result, title, minSeverity, out.Format())
-	if !live.offered() {
+	if !live.offered(ctx) {
 		return nil
 	}
 	return live.browser(run)
@@ -50,11 +50,11 @@ func liveRefreshFor(on refresh.Browser, m matching.Matching, run *held.Run, resu
 // host the run fingerprinted, or this host as m identifies it where the run
 // fingerprinted none, titled as the run's report is.
 func liveRun(on refresh.Browser, m matching.Matching, result *ScanResult, title, minSeverity string, format delivery.Format) *allRun {
-	host := func() (*osfingerprint.OSInfo, error) {
+	host := func(ctx context.Context) (*osfingerprint.OSInfo, error) {
 		if result.OSInfo != nil {
 			return result.OSInfo, nil
 		}
-		return m.Host()
+		return m.Host(ctx)
 	}
 	return &allRun{matching: m, all: toAllResult(result, minSeverity), host: host, title: func() string { return title }, format: format, on: on}
 }
@@ -68,9 +68,9 @@ const savedMatchedTime = "2006-01-02 15:04 UTC"
 // fetches. Which host the report came from is judged by the dataset and
 // release it was matched against, which a report of owatch software alone,
 // with no system section, names too.
-func savedRefreshFor(on refresh.Browser, m matching.Matching, run *held.Run, path string, all allResult, view delivery.Format) tui.Refresher {
+func savedRefreshFor(ctx context.Context, on refresh.Browser, m matching.Matching, run *held.Run, path string, all allResult, view delivery.Format) tui.Refresher {
 	saved := savedRun(on, m, path, all, view)
-	if !saved.offered() {
+	if !saved.offered(ctx) {
 		return nil
 	}
 	offered := saved.browser(run)
@@ -91,8 +91,8 @@ func savedRun(on refresh.Browser, m matching.Matching, path string, all allResul
 
 // offered reports whether r's match was made against a dataset a refresh
 // fetches.
-func (r *allRun) offered() bool {
-	return r.matching.Refreshed(r.all.Vulns, r.host)
+func (r *allRun) offered(ctx context.Context) bool {
+	return r.matching.Refreshed(r.all.Vulns, func() (*osfingerprint.OSInfo, error) { return r.host(ctx) })
 }
 
 // browser is the refresh that matches r again, of a report whose run read

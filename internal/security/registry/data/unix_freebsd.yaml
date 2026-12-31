@@ -96,6 +96,61 @@ users.pam_unix_nullok:
     - source: NIST
       id: "IA-5"
 
+users.pam_path_controlled:
+  title: "Insecure ownership or permissions on a PAM policy file, a PAM module, or a path component (parent directory) of one"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    file: [description, mode, uid, group, access, source]
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1556.003"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1222.002"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    OpenPAM reads, as root for a service that authenticates through it, the
+    service's policy file, every policy that one includes, and the module each
+    rule names. To open each one the system goes through the root directory,
+    each directory named in the path, and, where one of them is a symbolic
+    link, each directory the link leads through. OpenPAM refuses a policy file
+    or a module that is not root's, or that its group or everyone can write,
+    and checks nothing on the path to it: on FreeBSD 15.1 su used a module in
+    a regular account's directory. One of these, or a file itself, is not
+    owned by root, or is world-writable, or is group-writable by a group that
+    holds a regular account. The evidence names each such directory, link, or
+    file, which of the three it is, and the policy files and modules it is a
+    component of. A policy directory and a module directory are judged whether
+    or not they hold a file, since a file put there is read. A directory with
+    the sticky bit that everyone can write is not reported for that: on
+    FreeBSD an account can remove, rename, or replace only what it owns there,
+    so each entry is judged by its own owner. Where a file is looked for in
+    one, or a name is missing from it, it is reported, since any account can
+    add one.
+  impact: >
+    The account that controls a file can rewrite it, and the account that
+    controls a directory can rename what is in it and put its own file or
+    link under the same name. The policy or the module a service then
+    authenticates by is that account's: it can admit any account, root
+    included, with no password, or record each password that is entered,
+    the next time a program authenticates through PAM.
+  resolution: >
+    Give the directory, link, or file back to root and take write access
+    from the group and from everyone: chown root <path> and chmod go-w
+    <path>. Where a policy file or a module is a link into a directory
+    that belongs to an account, or a rule names a module there, put the
+    file back in the system's own directory and remove the link or correct
+    the rule. Find out how the state came about first, since it is either
+    a mistaken administrative action or a sign of unauthorized access.
+  references:
+    - source: NIST
+      id: "AC-3"
+
 users.no_password_login_shell:
   title: "Account with no password set has a valid login shell"
   severity: "CRITICAL"
@@ -449,6 +504,58 @@ ssh.config_not_found:
     - source: NIST
       id: "CM-6"
 
+ssh.config_path_controlled:
+  title: "Insecure ownership or permissions on the OpenSSH server configuration or a path component (parent directory) of it"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    file: [description, mode, uid, group, access, source]
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1222.002"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1556"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    sshd reads sshd_config and every file an Include directive names, as
+    root, and checks neither their owner nor their mode. To open each one
+    the system goes through the root directory, each directory named in
+    the path, and, where one of them is a symbolic link, each directory
+    the link leads through. One of these, or a file itself, is not owned
+    by root, or is world-writable, or is group-writable by a group that
+    holds a regular account. The evidence names each such directory, link,
+    or file, which of the three it is, and the configuration files it is a
+    component of. Each directory an Include directive is looked for in,
+    every one a wildcard in a directory name matches among them, is judged
+    whether or not it holds a file, since one put there is read. A directory
+    with the sticky bit that everyone can write is not reported for that: on FreeBSD an account can remove, rename, or
+    replace only what it owns there, so each entry is judged by its own
+    owner. Where a file is looked for in one, or a name is missing from it,
+    it is reported, since any account can add one.
+  impact: >
+    The account that controls a file can rewrite it, and the account that
+    controls a directory can rename what is in it and put its own file or
+    link under the same name. The configuration sshd then reads as root is
+    that account's: it can permit root login, name its own file of
+    authorized keys for every account, or have sshd run a command of its
+    choosing, the next time the server starts or reloads.
+  resolution: >
+    Give the directory, link, or file back to root and take write access
+    from the group and from everyone: chown root <path> and chmod go-w
+    <path>. Where the configuration or an included file is a link into a
+    directory that belongs to an account, put the file back under
+    /etc/ssh and remove the link. Find out how the state came about first,
+    since it is either a mistaken administrative action or a sign of
+    unauthorized access.
+  references:
+    - source: NIST
+      id: "AC-3"
+
 ssh.root_login_permitted:
   title: "SSH PermitRootLogin is not disabled"
   severity: "CRITICAL"
@@ -635,6 +742,55 @@ permissions.critical_path_not_root_owned:
     paths owned by root:wheel. Find out how the ownership changed before
     restoring it, since the change is either a mistaken administrative
     action or a sign of unauthorized access.
+  references:
+    - source: NIST
+      id: "AC-3"
+
+permissions.path_controlled:
+  title: "Insecure ownership or permissions on a path component (parent directory) of a critical system path"
+  severity: "HIGH"
+  cvss_score: 8.5
+  cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges a file's owner, mode, or access control list, which is no program or component a vulnerability can be in."
+  records:
+    file: [description, mode, uid, group, access, source]
+  cwe: "CWE-732"
+  attack_techniques:
+    - id: "T1222.002"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1556"
+      basis:
+        - "NIST AC-3 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    To open a path the system goes through the root directory, each
+    directory named in the path, and, where one of them is a symbolic link,
+    each directory the link leads through. One of these, for a path the
+    system relies on for accounts, privilege, or service configuration, is
+    not owned by root, or is world-writable, or is group-writable by a group
+    that holds a regular account. The evidence names each such directory,
+    link, or file, which of the three it is, and the critical paths it is a
+    component of. A directory with the
+    sticky bit that everyone can write, as /tmp is, is not reported for
+    that: on FreeBSD an account can remove, rename, or replace only what it
+    owns there, so each entry is judged by its own
+    owner. Where a name is missing from one, it is reported, since any
+    account can add it.
+  impact: >
+    The account that controls a directory can rename what is in it and put
+    its own file or link under the same name, and the owner of a link's
+    target directory decides what the link leads to. The file the system
+    then reads as root is that account's, whatever the owner and mode of
+    the original. For the password files or the sudo configuration this is
+    a path to root; for a service configuration it lets the service be
+    redirected or disabled.
+  resolution: >
+    Give the directory, link, or file back to root and take write access
+    from the group and from everyone: chown root <path> and chmod go-w
+    <path>. Where a critical path is a link into a directory that belongs
+    to an account, put the file back in its own place and remove the link.
+    Find out how the state came about first, since it is either a
+    mistaken administrative action or a sign of unauthorized access.
   references:
     - source: NIST
       id: "AC-3"

@@ -25,6 +25,7 @@ const (
 	ruleNslcdCertificate registry.FindingKey = "users.nslcd_cert_unchecked"
 	ruleNslcdCase        registry.FindingKey = "users.nslcd_ignorecase"
 	ruleNslcdReadable    registry.FindingKey = "users.nslcd_password_readable"
+	ruleNslcdPaths       registry.FindingKey = "users.nslcd_config_path_controlled"
 )
 
 var (
@@ -35,24 +36,24 @@ var (
 	nslcdPasswords = []string{"bindpw", "rootpwmodpw"}
 )
 
-// recordNslcd judges /etc/nslcd.conf under fsys. Every distribution packages
+// recordNslcd judges /etc/nslcd.conf, which is config and err as
+// readNslcdConfig returned them. Every distribution packages
 // the file naming a server on the host itself, so what it sets is judged only
 // where the host is wired to nslcd: lookups are the name service lines naming
 // its service and logins the PAM rules naming its module. A password in the
 // file is judged for who can read it whether or not nslcd is used.
-func recordNslcd(r *report, fsys fs.FS, owner fileOwner, lookups, logins []finding.Evidence) {
+func recordNslcd(r *report, owner fileOwner, config nslcdConfig, err error, lookups, logins []finding.Evidence) {
 	all := append(slices.Clone(nslcdUseRules), ruleNslcdReadable)
-	config, err := readNslcdConfig(fsys)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		r.inconclusive(finding.ResultNotChecked, nslcdConfPath+" is not present", all...)
+		r.inconclusive(finding.ResultNotChecked, nslcdAbsent, all...)
 		return
 	case err != nil:
 		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be read: %v", nslcdConfPath, fspath.Cause(err)), all...)
 		return
 	}
 	recordNslcdUse(r, config, lookups, logins)
-	recordNslcdPassword(r, fsys, owner, config)
+	recordNslcdPassword(r, owner, config)
 }
 
 // recordNslcdUse concludes the rules on what nslcd.conf sets, where the host
@@ -77,12 +78,16 @@ func recordNslcdUse(r *report, config nslcdConfig, lookups, logins []finding.Evi
 			judge.clear = append(judge.clear, settingEvidence("uri", server))
 		case ldapOverTLS:
 			judge.tls = append(judge.tls, settingEvidence("uri", server))
+		case ldapOnHost:
+			if at := server.at(); !slices.Contains(judge.onHost, at) {
+				judge.onHost = append(judge.onHost, at)
+			}
 		case ldapUnrecognized:
 			judge.unrecognized = append(judge.unrecognized, fmt.Sprintf("%s names %q", server.at(), server.value))
 		}
 	}
-	judge.unencrypted(ruleNslcdLookups, lookups, "the name service switch does not name ldap")
-	judge.unencrypted(ruleNslcdLogins, logins, "no PAM rule names pam_ldap.so")
+	judge.unencrypted(ruleNslcdLookups, lookups, "the name service switch does not name ldap", true)
+	judge.unencrypted(ruleNslcdLogins, logins, "no PAM rule names pam_ldap.so", config.searchesAfterLogin())
 	judge.certificate()
 	judge.ignorecase()
 }
@@ -91,7 +96,7 @@ func recordNslcdUse(r *report, config nslcdConfig, lookups, logins []finding.Evi
 // nslcd.conf(5), under bindpw and rootpwmodpw: "If you set this option you
 // should consider changing the permissions of the nslcd.conf file to only
 // grant access to the root user." The password is not recorded.
-func recordNslcdPassword(r *report, fsys fs.FS, owner fileOwner, config nslcdConfig) {
+func recordNslcdPassword(r *report, owner fileOwner, config nslcdConfig) {
 	var passwords []finding.Evidence
 	for _, option := range nslcdPasswords {
 		for _, set := range config.options[option] {
@@ -105,7 +110,7 @@ func recordNslcdPassword(r *report, fsys fs.FS, owner fileOwner, config nslcdCon
 		return
 	}
 
-	conf, unread := statOwned(fsys, nslcdConfFile, owner)
+	conf, unread := ownedFileOf(config.found, owner)
 	if unread != "" {
 		r.inconclusive(finding.ResultError, unread, ruleNslcdReadable)
 		return
@@ -119,13 +124,15 @@ func recordNslcdPassword(r *report, fsys fs.FS, owner fileOwner, config nslcdCon
 
 // nslcdJudge concludes the rules that read what nslcd.conf sets. clear are
 // the servers reached in clear unless ssl says otherwise, tls those reached
-// over TLS whatever it says, and unrecognized the uri arguments that are
-// neither a URI of the library nor a DNS lookup.
+// over TLS whatever it says, onHost where a server on the host is named, and
+// unrecognized the uri arguments that are neither a URI of the library nor a
+// DNS lookup.
 type nslcdJudge struct {
 	r            *report
 	config       nslcdConfig
 	clear        []finding.Evidence
 	tls          []finding.Evidence
+	onHost       []string
 	unrecognized []string
 }
 
@@ -145,12 +152,21 @@ func (j nslcdJudge) unknown(key registry.FindingKey) bool {
 // ssl line of on or start_tls. nslcd.conf(5): "Specifies whether to use
 // SSL/TLS or not (the default is not to)". A rule with no wiring is not
 // applicable, for the reason unwired gives.
-func (j nslcdJudge) unencrypted(key registry.FindingKey, wiring []finding.Evidence, unwired string) {
+//
+// referable says a referral takes what the rule covers to the server it
+// names. A server on the host was seen to send nslcd to another one in clear,
+// and whether one does is not in the configuration. With ssl on or start_tls,
+// or a server reached by ldaps, nslcd was seen to send nothing in clear.
+func (j nslcdJudge) unencrypted(key registry.FindingKey, wiring []finding.Evidence, unwired string, referable bool) {
 	_, encrypted := j.config.encrypted()
 	switch {
 	case len(wiring) == 0:
 		j.r.inconclusive(finding.ResultNotApplicable, unwired, key)
 	case j.unknown(key):
+	case !encrypted && len(j.clear) == 0 && len(j.onHost) > 0 && referable && j.config.follows():
+		j.r.inconclusive(finding.ResultUnknown, fmt.Sprintf(
+			"%s names a server on the host, nslcd follows referrals since referrals is not off, one that names an ldap:// server is followed in clear, and whether the server gives one is not in the configuration",
+			strings.Join(j.onHost, ", ")), key)
 	case encrypted || len(j.clear) == 0:
 		j.r.pass(key)
 	default:

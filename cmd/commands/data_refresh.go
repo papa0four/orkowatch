@@ -116,7 +116,7 @@ refreshed.`,
 // runRefresh fetches the datasets that apply to the host into the store, or
 // into the directory to.
 func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, forHost string, yes bool) error {
-	host, err := d.refreshHost(to, forHost)
+	host, err := d.refreshHost(ctx, to, forHost)
 	if err != nil {
 		return err
 	}
@@ -164,12 +164,12 @@ func (d *dataCmd) runRefresh(ctx context.Context, out, prompt io.Writer, to, for
 // refreshHost settles which host is fetched for: the host --for names, which
 // needs --to, since its datasets have no use in this host's store, or this
 // host.
-func (d *dataCmd) refreshHost(to, forHost string) (*osfingerprint.OSInfo, error) {
+func (d *dataCmd) refreshHost(ctx context.Context, to, forHost string) (*osfingerprint.OSInfo, error) {
 	switch {
 	case forHost != "" && to == "":
 		return nil, errors.New("--for names another host, whose datasets have no use in this host's store; name a directory to carry them in with --to")
 	case forHost == "":
-		return d.host()
+		return d.host(ctx)
 	}
 	host, err := osfingerprint.ParseTarget(forHost)
 	if err != nil {

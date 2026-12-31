@@ -6,7 +6,6 @@ package checker
 
 import (
 	"context"
-	"io/fs"
 	"slices"
 	"strings"
 
@@ -45,6 +44,7 @@ var platformRules = platformRuleSet{ // #nosec G101 -- rule keys and account nam
 	nologinPassword:    "users.nologin_account_password_set",
 	suMember:           "users.su_group_member",
 	nullok:             "users.pam_unix_nullok",
+	pamPaths:           rulePAMPaths,
 	shellExempt:        []string{"root", "toor", "uucp"},
 	shippedNames:       []string{"tests"},
 }
@@ -66,12 +66,8 @@ func regularUIDRange(conf []byte) uidRange {
 type hostPAM = *openPAM
 
 // newHostPAM returns the reading of the host's configuration.
-func newHostPAM([]registry.Distro) hostPAM {
-	owner := func(info fs.FileInfo) (uint32, uint32, bool) {
-		uid, gid, _, ok := fileIdentity(info)
-		return uid, gid, ok
-	}
-	return newOpenPAM(fspath.Host("/"), freeBSDPAM, owner)
+func newHostPAM(ctx context.Context, _ []registry.Distro) hostPAM {
+	return newOpenPAM(fspath.Host(ctx, "/"), freeBSDPAM, hostOwner)
 }
 
 // freeBSDNullokShips is where FreeBSD 15.1 ships nullok on an auth rule of

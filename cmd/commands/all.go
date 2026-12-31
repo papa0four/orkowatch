@@ -360,7 +360,7 @@ func (c *allCmd) runAllScans(cmd *cobra.Command, args []string) error {
 	// time is not the scan's.
 	result.Duration = time.Since(startTime)
 	offered := func() tui.Refresher {
-		return liveRefreshFor(refresh.OnHost(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
+		return liveRefreshFor(cmd.Context(), refresh.OnHost(), matching.ForHost(), data, result, "owatch all", c.audit.MinSeverity(), c.out)
 	}
 	if err := c.out.Deliver(allReport{title: "owatch all", minSeverity: c.audit.MinSeverity(), result: result, refresh: offered}, mask); err != nil {
 		return err
@@ -715,7 +715,7 @@ func incompleteDetail(result *ScanResult) string {
 // fingerprint module skipped, has the support of its release stated as that
 // module states it.
 func (c *allCmd) runSecurityAuditModule(ctx context.Context, data *held.Run, mask selection.CheckMask, hostInfo *osfingerprint.OSInfo, hostSockets *sockets.View, reporter tui.Reporter) (*audit.Result, error) {
-	auditor := audit.NewSecurityAuditor(audit.Options{
+	auditor := audit.NewSecurityAuditor(ctx, audit.Options{
 		Observer:       security.Observe(reporter),
 		Checks:         selection.EnabledChecks(mask),
 		Unselected:     c.audit.Unselected(mask),

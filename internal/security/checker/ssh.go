@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -42,17 +42,18 @@ type (
 	//
 	// ports holds every Port, all of which apply, and listenPorts the port of
 	// each ListenAddress, empty for one that names none and so takes every
-	// Port.
+	// Port. kept counts the settings in global and blocks.
 	sshConfig struct {
 		global      map[string]sshSetting
 		blocks      []sshMatchBlock
 		ports       []string
 		listenPorts []string
+		kept        int
 	}
 
-	// sshMatchBlock is one Match block: its criteria as written and the first
-	// value of each keyword set inside it. always is set for Match all, which
-	// every connection matches.
+	// sshMatchBlock is one Match block: its criteria as written, after those
+	// of the block its file was included from, and the first value of each
+	// keyword set inside it. always is set for one every connection matches.
 	sshMatchBlock struct {
 		criteria string
 		always   bool
@@ -63,11 +64,13 @@ type (
 	// distinguishes an explicit setting from an absent one, which warrant
 	// different conclusions because sshd applies its own default to what the
 	// configuration does not say. rejected states why sshd refuses the line,
-	// in which case the server does not start with this configuration.
+	// in which case the server does not start with this configuration. order
+	// is how many settings were kept before it, which decides between blocks.
 	sshSetting struct {
 		value    string
 		found    bool
 		rejected string
+		order    int
 	}
 
 	// sshdQuoting is how a release of sshd splits a line into words. The zero
@@ -75,20 +78,55 @@ type (
 	// split alike is read and any other is refused.
 	sshdQuoting int
 
+	// sshdLoops is what a release of sshd does with a directory it lists for
+	// an Include whose links lead back to one another. The zero value is a
+	// release that is not known, under which the configuration is not read
+	// past one.
+	sshdLoops int
+
+	// sshdReading is how a release of sshd reads a configuration, in what
+	// releases were seen to differ in. The zero value is a release that is
+	// not known.
+	sshdReading struct {
+		quoting sshdQuoting
+		loops   sshdLoops
+	}
+
 	// sshdParser reads a configuration the way sshd does. dir is where a
-	// relative Include is resolved, quoting how its release splits a line, and
-	// reading is the chain of files being read, which is how an Include that
-	// leads back to a file already being read is refused rather than followed
-	// forever. root is the volume the configuration is on, and files its
-	// files, each known by the file itself.
+	// relative Include is resolved, release how its release reads, and
+	// reading the files being read, each once for each block it is included
+	// from: the first value in a block is the one used, so a second reading
+	// sets nothing. matched is the block of each Match line read. root is the
+	// volume the configuration is on, and files its files, each known by the
+	// file itself. emptyDirectory is the platform's.
 	sshdParser struct {
 		dir     string
 		root    string
-		fsys    fs.ReadLinkFS
 		files   *fspath.Files
-		quoting sshdQuoting
+		release sshdReading
 		config  sshConfig
-		reading includeChain
+		reading includeChain[int]
+		matched map[sshdMatch]int
+
+		emptyDirectory bool
+	}
+
+	// sshdLine is where a line of a configuration is: its file, its number
+	// there, and the block the file was included from, which is an index of
+	// the Match blocks or outsideMatch.
+	sshdLine struct {
+		file     string
+		number   int
+		included int
+	}
+
+	// sshdMatch is a Match line and whether its file was included from a
+	// block that some connections do not match. Its block is the same
+	// however often the file is included in either way.
+	sshdMatch struct {
+		file        string
+		number      int
+		conditional bool
 	}
 
 	// sshRule pairs a directive with the rules it decides. absentKey is empty
@@ -108,14 +146,19 @@ type (
 	// states: an unset directive with one is judged by it, where one without
 	// is reported as unset. keyboardPasswords is set where its sshd was seen
 	// to accept a password through keyboard-interactive authentication that
-	// PAM answers. The zero value is a platform that defines only the rules
-	// every platform has.
+	// PAM answers. emptyDirectory is set where its sshd takes a directory an
+	// Include matches for an empty file, which rests on the system refusing
+	// to read one: sshd was seen to end on one on Windows, and on NetBSD to
+	// read the directory's own bytes and refuse them. The zero value is a
+	// platform that defines only the rules every platform has.
 	sshdPlatform struct {
 		rootLoginUnset    registry.FindingKey
 		passwordAuthUnset registry.FindingKey
 		emptyPasswords    registry.FindingKey
+		pathControlled    registry.FindingKey
 		defaults          map[string]string
 		keyboardPasswords bool
+		emptyDirectory    bool
 	}
 
 	// sshdHost is what the check asks of the host's sshd: its release, which
@@ -152,6 +195,7 @@ type (
 // by, where it defines them.
 const (
 	ruleSSHDNoConfig      registry.FindingKey = "ssh.config_not_found"
+	ruleSSHPathControlled registry.FindingKey = "ssh.config_path_controlled"
 	ruleSSHRootLogin      registry.FindingKey = "ssh.root_login_permitted"
 	ruleSSHPassword       registry.FindingKey = "ssh.password_auth_enabled"
 	ruleSSHRootLoginUnset registry.FindingKey = "ssh.permit_root_login_not_set"
@@ -169,6 +213,24 @@ const (
 	quotingUnknown sshdQuoting = iota
 	quotingDouble
 	quotingShell
+)
+
+// What sshd does with a directory it has to list for an Include and cannot,
+// since its links lead back to one another. Up to 10.6 sshd passes over it, as
+// glob(3) does for a caller that asks for no errors, and 9.5, 9.9, 10.0, and
+// 10.6 were seen to. OpenSSH 10.7 gives glob(3) a function that ends it on
+// any error but of a name that is not there or is no directory
+// (include_glob_error in misc.c), and was seen to refuse the configuration.
+const (
+	loopsUnknown sshdLoops = iota
+	loopsPassed
+	loopsRefused
+)
+
+// The releases sshd's reading of a configuration changed in.
+var (
+	sshdShellQuoting = programRelease{major: 8, minor: 7}
+	sshdRefusesLoops = programRelease{major: 10, minor: 7}
 )
 
 // sshdSpace is what sshd takes as white space around a keyword and at the
@@ -191,12 +253,33 @@ const (
 // 10.6 on Linux, Windows, and OpenBSD, the second on FreeBSD 15.1.
 var sshdHostKeyComplaints = []string{"no hostkeys available", "No host key files found"}
 
+// sshdRefusals begin the messages in which sshd refuses a configuration and
+// names no line as namesConfigLine reads one: includes deeper than it
+// follows, a ListenAddress whose host it cannot resolve, and a Match on an
+// address whose mask is longer than the address, which 8.2 accepted. The
+// others in servconf.c are for more than two billion entries, and for a lack
+// of memory.
+var sshdRefusals = []string{
+	"Too many recursive configuration includes",
+	"bad addr or host: ",
+	"Invalid Match address argument ",
+	"Invalid Match localaddress argument ",
+}
+
 // What sshd -t prints with a file and line for a keyword it still accepts.
 const sshdDeprecated = "Deprecated option"
 
 // matchAll is the Match criterion every connection meets. sshd reads it
 // without regard to case and refuses it beside any other criterion.
 const matchAll = "all"
+
+// outsideMatch is the block of a line in no Match block.
+const outsideMatch = -1
+
+// sshdIncludeLimit is how many includes deep sshd follows (servconf.c,
+// SERVCONF_MAX_DEPTH). It refuses a configuration that goes deeper, in a Match
+// block no connection meets as well. No manual states it.
+const sshdIncludeLimit = 16
 
 // The keywords the parser acts on, in the lower case it compares them in.
 // keywordChallengeResponse is the deprecated alias of keywordKeyboard and is
@@ -255,14 +338,17 @@ var sshdValues = map[string][]string{
 // KbdInteractiveAuthentication and UsePAM, and sshd -T on FreeBSD 15.1
 // reported those for the file as shipped, which sets none of them; with them
 // sshd there admitted an account by its password through
-// keyboard-interactive authentication.
+// keyboard-interactive authentication. A directory an Include matches was
+// seen to set nothing on Linux and FreeBSD.
 func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 	switch {
 	case osCtx.Platform == registry.PlatformLinux:
-		return sshdPlatform{rootLoginUnset: ruleSSHRootLoginUnset, passwordAuthUnset: ruleSSHPasswordUnset}
+		return sshdPlatform{rootLoginUnset: ruleSSHRootLoginUnset, passwordAuthUnset: ruleSSHPasswordUnset,
+			pathControlled: ruleSSHPathControlled, emptyDirectory: true}
 	case osCtx.Platform == registry.PlatformUnix && slices.Contains(osCtx.Families, registry.DistroFreeBSD):
 		return sshdPlatform{
 			emptyPasswords: ruleSSHEmptyPasswords,
+			pathControlled: ruleSSHPathControlled,
 			defaults: map[string]string{
 				keywordRootLogin:      "no",
 				keywordPasswordAuth:   "no",
@@ -271,7 +357,10 @@ func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 				keywordEmptyPasswords: "no",
 			},
 			keyboardPasswords: true,
+			emptyDirectory:    true,
 		}
+	case osCtx.Platform == registry.PlatformWindows:
+		return sshdPlatform{pathControlled: ruleSSHPathControlled}
 	default:
 		return sshdPlatform{}
 	}
@@ -286,60 +375,75 @@ func (p sshdPlatform) directives() []registry.FindingKey {
 	}
 }
 
-// parseSSHDConfig reads the configuration in main, read from path, and every
-// file it includes, resolving a relative Include against dir as sshd does and
-// splitting each line as quoting says its release does. It follows sshd's
-// rules: a keyword is matched without regard to case and may be joined to its
-// value by an equals sign, a value may be quoted, the first value
-// of a keyword is the one used, an included file is read in place with a glob
-// expanded in lexical order, an Include that matches nothing is ignored, and a
-// Match block, including one begun inside an included file, ends at the next
-// Match line or at the end of the file it began in. Port and ListenAddress are
-// refused in a Match block other than Match all, where sshd -T on OpenSSH 8.0
-// and 9.2 took them. On a read error what was read is returned with it.
-func parseSSHDConfig(ctx context.Context, main io.Reader, path, dir string, quoting sshdQuoting) (sshConfig, error) {
-	p := &sshdParser{dir: dir, quoting: quoting, config: sshConfig{global: map[string]sshSetting{}}}
+// openSSHDConfig finds the configuration at path and reads it whole, through
+// the file system every file it includes is read through: the path is walked
+// once, and the file read is the one the walk met. A relative Include is
+// resolved against dir, as sshd resolves it.
+func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte, error) {
+	p := &sshdParser{
+		dir:     dir,
+		config:  sshConfig{global: map[string]sshSetting{}},
+		reading: includeChain[int]{limit: sshdIncludeLimit},
+		matched: map[sshdMatch]int{},
+	}
 	root, name, err := fspath.Rooted(path)
 	if err != nil {
-		return p.config, err
+		return p, nil, err
 	}
-	p.root, p.fsys = root, fspath.Host(root)
-	p.files = fspath.In(p.fsys)
+	p.root, p.files = root, fspath.In(fspath.Host(ctx, root))
 	found, err := p.files.Find(name)
 	if err != nil {
-		return p.config, err
+		return p, nil, err
 	}
-	p.reading = includeChain{found.File}
-	return p.config, p.read(ctx, main, path, -1)
+	p.reading.enter(found.File, outsideMatch)
+	main, err := p.files.Read(found)
+	return p, main, err
 }
 
-// read parses one file's lines into block, the index of the Match block the
-// file was included from, or -1 for the global section.
-func (p *sshdParser) read(ctx context.Context, file io.Reader, path string, block int) error {
+// parse reads main, the configuration at path, and every file it includes,
+// as release says its sshd reads. It follows sshd's rules: a keyword is
+// matched without regard to case and may be joined to its value by an equals
+// sign, a value may be quoted, the first value of a keyword is the one used,
+// an included file is read in place with a glob expanded in lexical order, an
+// Include that matches nothing is ignored, and a Match block, including one
+// begun inside an included file, ends at the next Match line or at the end of
+// the file it began in. A file included from a Match block sets nothing for a
+// connection the block does not match. Port and ListenAddress are refused in
+// a Match block other than Match all, where sshd -T on OpenSSH 8.0 and 9.2
+// took them. On a read error what was read is returned with it.
+func (p *sshdParser) parse(ctx context.Context, main []byte, path string, release sshdReading) (sshConfig, error) {
+	p.release = release
+	err := p.read(ctx, bytes.NewReader(main), path, outsideMatch)
+	return p.config, err
+}
+
+// read parses one file's lines into the block the file was included from.
+func (p *sshdParser) read(ctx context.Context, file io.Reader, path string, included int) error {
 	scanner := bufio.NewScanner(file)
-	for line := 1; scanner.Scan(); line++ {
-		keyword, args, err := splitSSHDLine(scanner.Text(), p.quoting)
+	block := included
+	for at := (sshdLine{file: path, number: 1, included: included}); scanner.Scan(); at.number++ {
+		keyword, args, err := splitSSHDLine(scanner.Text(), p.release.quoting)
 		if err == nil {
-			block, err = p.apply(ctx, canonicalKeyword(keyword), args, block)
+			block, err = p.apply(ctx, at, canonicalKeyword(keyword), args, block)
 		}
 		if err != nil {
-			return fmt.Errorf("%s line %d: %w", path, line, err)
+			return fmt.Errorf("%s line %d: %w", at.file, at.number, err)
 		}
 	}
 	return scanner.Err()
 }
 
-// apply acts on one line read in block and returns the block the next line
-// is in, which a Match line changes.
-func (p *sshdParser) apply(ctx context.Context, keyword string, args []string, block int) (int, error) {
+// apply acts on the line at, read in block, and returns the block the next
+// line is in, which a Match line changes.
+func (p *sshdParser) apply(ctx context.Context, at sshdLine, keyword string, args []string, block int) (int, error) {
 	switch keyword {
 	case "":
 	case keywordMatch:
-		return p.match(args)
+		return p.match(at, args)
 	case keywordInclude:
 		return block, p.include(ctx, args, block)
 	case keywordPort, keywordListenAddress:
-		if block >= 0 && !p.config.blocks[block].always {
+		if block != outsideMatch && !p.config.blocks[block].always {
 			return block, fmt.Errorf("%s is not allowed within a Match block", keyword)
 		}
 		return block, p.listen(ctx, keyword, args)
@@ -351,8 +455,11 @@ func (p *sshdParser) apply(ctx context.Context, keyword string, args []string, b
 	return block, nil
 }
 
-// match begins the block a Match line's criteria name and returns its index.
-func (p *sshdParser) match(args []string) (int, error) {
+// match begins the block the criteria of the Match line at name and returns
+// its index. In a file included from a block a connection has to match both,
+// so Match all there is that block still. A line read again begins no other
+// block: what it sets is set, under the first criteria it was met with.
+func (p *sshdParser) match(at sshdLine, args []string) (int, error) {
 	always := slices.ContainsFunc(args, func(arg string) bool { return strings.EqualFold(arg, matchAll) })
 	switch {
 	case len(args) == 0:
@@ -360,9 +467,22 @@ func (p *sshdParser) match(args []string) (int, error) {
 	case always && len(args) > 1:
 		return 0, errors.New("a Match line names all beside another criterion")
 	}
-	p.config.blocks = append(p.config.blocks, sshMatchBlock{
-		criteria: strings.Join(args, " "), always: always, settings: map[string]sshSetting{},
-	})
+	criteria := strings.Join(args, " ")
+	line := sshdMatch{file: at.file, number: at.number}
+	if at.included != outsideMatch {
+		if from := p.config.blocks[at.included]; !from.always {
+			if always {
+				return at.included, nil
+			}
+			criteria = from.criteria + " and " + criteria
+			line.conditional = true
+		}
+	}
+	if block, read := p.matched[line]; read {
+		return block, nil
+	}
+	p.matched[line] = len(p.config.blocks)
+	p.config.blocks = append(p.config.blocks, sshMatchBlock{criteria: criteria, always: always, settings: map[string]sshSetting{}})
 	return len(p.config.blocks) - 1, nil
 }
 
@@ -380,11 +500,13 @@ func canonicalKeyword(keyword string) string {
 // uses the first value it obtains.
 func (p *sshdParser) set(block int, keyword string, setting sshSetting) {
 	settings := p.config.global
-	if block >= 0 {
+	if block != outsideMatch {
 		settings = p.config.blocks[block].settings
 	}
 	if _, ok := settings[keyword]; !ok {
+		setting.order = p.config.kept
 		settings[keyword] = setting
+		p.config.kept++
 	}
 }
 
@@ -427,17 +549,25 @@ func addressPort(address string) string {
 
 // inEffect returns keyword's setting for a connection no conditional Match
 // block sets it for, the criteria of the block it is from, empty for one
-// outside any, and the blocks that can set it for the connections they match.
-// sshd takes a keyword from the first matching block that sets it and from
-// outside the blocks only when none does, so the first Match all that sets it
-// replaces the global value and shadows every block below it.
+// outside any, and the blocks that set it for the connections they match.
+// sshd takes a keyword from the first line it reads in a block the connection
+// matches, and from outside the blocks only when none sets it, so a Match all
+// replaces the global value and hides what is set after it. That is not every
+// block that begins below it: one begun in an included file sets its own
+// before the block around it goes on.
 func (c sshConfig) inEffect(keyword string) (setting sshSetting, criteria string, conditional []sshMatchBlock) {
-	for i, block := range c.blocks {
-		if set, ok := block.settings[keyword]; ok && block.always {
-			return set, block.criteria, c.blocks[:i]
+	setting, before := c.global[keyword], c.kept
+	for _, block := range c.blocks {
+		if set, ok := block.settings[keyword]; ok && block.always && set.order < before {
+			setting, criteria, before = set, block.criteria, set.order
 		}
 	}
-	return c.global[keyword], "", c.blocks
+	for _, block := range c.blocks {
+		if set, ok := block.settings[keyword]; ok && set.order < before {
+			conditional = append(conditional, block)
+		}
+	}
+	return setting, criteria, conditional
 }
 
 // listeningPorts returns the ports sshd listens on: those its ListenAddress
@@ -468,22 +598,20 @@ func (c sshConfig) listeningPorts() []string {
 // that matches nothing is skipped, as sshd skips it. A file that is matched
 // but cannot be read is an error, because what it sets is unknown, and so is
 // a directory that could not be searched: sshd, as root, may find a file
-// there.
+// there. One whose links lead back to one another holds nothing to any
+// release that passes over it.
 func (p *sshdParser) include(ctx context.Context, patterns []string, block int) error {
 	if len(patterns) == 0 {
 		return errors.New("no file follows the Include keyword")
 	}
 	for _, pattern := range patterns {
-		root, within, err := fspath.Rooted(includePath(p.dir, pattern))
-		if err == nil && root != p.root {
-			err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
-		}
+		within, err := p.within(pattern)
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}
-		matches, err := fspath.Glob(p.fsys, within)
+		matches, err := p.files.Glob(within, p.release.loops.passed()...)
 		if err != nil {
-			return fmt.Errorf("included pattern %s: %w", pattern, err)
+			return fmt.Errorf("included pattern %s: %w", pattern, p.release.loops.explain(err))
 		}
 		slices.Sort(matches)
 		for _, match := range matches {
@@ -495,21 +623,126 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 	return nil
 }
 
+// within is the pattern of an Include on the parser's volume. One on another
+// volume is an error, and so is one that begins with a tilde, which sshd was
+// seen to take from its working directory and not from a home directory.
+func (p *sshdParser) within(pattern string) (string, error) {
+	if strings.HasPrefix(pattern, "~") {
+		return "", errors.New("sshd looks for it under the directory it was started in, which is not known")
+	}
+	root, within, err := fspath.Rooted(includePath(p.dir, pattern))
+	if err == nil && !strings.EqualFold(root, p.root) {
+		err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
+	}
+	return within, err
+}
+
+// walkIncludes walks what the Include lines of main name, and those of each
+// file they lead to, for judgePaths, where parse did not read to the end: who
+// controls a file does not turn on whether sshd accepts what is in it now,
+// and an account that writes one could otherwise keep itself from being
+// named with a line sshd refuses. It takes no setting, goes on past what it
+// cannot read, which the rule on the paths does not pass on, and asks for each
+// pattern and reads each file once.
+func (p *sshdParser) walkIncludes(main []byte, release sshdReading) {
+	met, asked := map[string]bool{p.reading.open[0].file: true}, map[string]bool{}
+	var pending []string
+	ask := func(data []byte) {
+		for pattern := range release.includes(data) {
+			if !asked[pattern] {
+				asked[pattern] = true
+				pending = append(pending, pattern)
+			}
+		}
+	}
+	for ask(main); len(pending) > 0; {
+		pattern := pending[0]
+		pending = pending[1:]
+		for _, found := range p.included(pattern) {
+			if met[found.File] {
+				continue
+			}
+			met[found.File] = true
+			if data, err := p.files.Read(found); err == nil {
+				ask(data)
+			}
+		}
+	}
+}
+
+// includes yields each pattern the Include lines of data name, past a line
+// the release does not split.
+func (r sshdReading) includes(data []byte) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for line := range bytes.Lines(data) {
+			keyword, patterns, err := splitSSHDLine(string(line), r.quoting)
+			if err != nil || keyword != keywordInclude {
+				continue
+			}
+			for _, pattern := range patterns {
+				if !yield(pattern) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// included are the files a pattern of an Include leads to, without those that
+// could not be found.
+func (p *sshdParser) included(pattern string) []fspath.Found {
+	within, err := p.within(pattern)
+	if err != nil {
+		return nil
+	}
+	matches, _ := p.files.Glob(within) //nolint:errcheck // see walkIncludes: the files keep what was not walked
+	var files []fspath.Found
+	for _, match := range matches {
+		if found, err := p.files.Find(match); err == nil {
+			files = append(files, found)
+		}
+	}
+	return files
+}
+
+// judgePaths records rule, where the platform defines it, by who controls
+// each component of every path the parser walked. Nothing was walked where
+// the configuration was on no volume that could be read.
+func (p *sshdParser) judgePaths(ctx context.Context, r *report, rule registry.FindingKey) {
+	if rule == "" {
+		return
+	}
+	controlled := newControlledPaths(hostPathControl(ctx))
+	if p.files != nil {
+		controlled.addWalked(p.files, p.root)
+	}
+	controlled.judge().conclude(r, rule)
+}
+
 // includeFile reads the file name leads to on the parser's volume as one
 // included file, whose settings are at the file that holds them. A file
 // already being read would be read again without end, which sshd also
-// refuses.
+// refuses. A directory sets nothing where the platform's sshd takes one for
+// an empty file, and is not read anywhere else.
 func (p *sshdParser) includeFile(ctx context.Context, name string, block int) error {
-	onHost := func(name string) string { return filepath.Join(p.root, filepath.FromSlash(name)) }
+	onHost := func(name string) string { return fspath.HostPath(p.root, name) }
 	found, err := p.files.Find(name)
 	if err != nil {
 		return fmt.Errorf("cannot read included %s: %w", onHost(name), fspath.Cause(err))
 	}
-	leave, ok := p.reading.enter(found.File)
-	if !ok {
-		return fmt.Errorf("including %s leads back to a file already being read", onHost(name))
+	if p.emptyDirectory && found.Trail.ToDirectory() {
+		return nil
 	}
-	defer leave()
+	leave, step := p.reading.enter(found.File, block)
+	switch {
+	case step == includeLoop:
+		return fmt.Errorf("including %s leads back to a file already being read", onHost(name))
+	case p.reading.past:
+		return fmt.Errorf("including %s goes more than %d includes deep, and sshd refuses that", onHost(name), sshdIncludeLimit)
+	case step == includeRead:
+		return nil
+	}
+	defer leave(true)
 
 	data, err := p.files.Read(found)
 	if err != nil {
@@ -520,14 +753,25 @@ func (p *sshdParser) includeFile(ctx context.Context, name string, block int) er
 
 // includePath resolves an Include pattern as sshd does: a pattern beginning
 // with a slash is absolute, and any other is relative to dir, the directory
-// holding the main configuration. Windows sshd follows the same rule, so a
-// pattern beginning with a drive letter is joined to dir there and matches
-// nothing, and a leading slash names a path on dir's drive.
+// holding the main configuration. Nothing of it is reduced, for the walk to
+// read two periods as the system does.
+//
+// Windows sshd follows the same rule, so a pattern beginning with a drive
+// letter is relative to dir and matches nothing. After the slash it was seen
+// to take a drive with a path from its root, and two slashes as the start of
+// a network path; any other names a path on dir's drive.
 func includePath(dir, pattern string) string {
-	if strings.HasPrefix(pattern, "/") {
-		return filepath.FromSlash(filepath.VolumeName(dir) + pattern)
+	if !strings.HasPrefix(pattern, "/") {
+		return dir + string(filepath.Separator) + filepath.FromSlash(pattern)
 	}
-	return filepath.Join(dir, pattern)
+	absolute := filepath.FromSlash(pattern)
+	switch onDrive := absolute[1:]; {
+	case filepath.VolumeName(absolute) != "":
+		return absolute
+	case filepath.VolumeName(onDrive) != "" && filepath.IsAbs(onDrive):
+		return onDrive
+	}
+	return filepath.VolumeName(dir) + absolute
 }
 
 // directiveSetting is the setting a judged directive's arguments make, or the
@@ -662,15 +906,19 @@ func shellWord(s string) (word, rest string, closed bool) {
 }
 
 // checkSSHDConfig reads the OpenSSH server configuration at path, with every
-// file it includes, and concludes the rules its directives decide. It opens
-// the file directly rather than stat-then-open: the two-call form leaves a
-// window in which the file can change between the check and the use, and one
-// error already distinguishes absent from unreadable. An absent file fails its
-// own rule and leaves the directive rules unchecked; an unreadable one is an
-// error on all of them. A configuration not read to the end is an error on
-// every directive rule that did not fail: what was not read may set a
-// directive, in a Match block as well as outside one, so no rule holds on the
-// part that was read. Each directive finding carries where sshd listens,
+// file it includes, and concludes the rules its directives decide. The path
+// is walked once and the file read is the one the walk met, so nothing can
+// be put in its place between the two, and one error distinguishes absent
+// from unreadable. An absent file fails its own rule and leaves the directive
+// rules unchecked; an unreadable one is an error on all of them. Where the
+// platform defines the rule, each path component of the configuration and of
+// every file it includes is judged for who controls it; a
+// configuration not read to the end, or one sshd refuses, has its Include
+// lines followed for that alone, and may include files that were not seen, so
+// the rule does not pass on it. A configuration not read to the end is an
+// error on every directive rule that did not fail: what was not read may set
+// a directive, in a Match block as well as outside one, so no rule holds on
+// the part that was read. Each directive finding carries where sshd listens,
 // which decides how far it can be exploited from. platform says which rules
 // the host's platform defines beyond those every platform has, and what its
 // sshd does with a directive the configuration leaves unset. A configuration
@@ -680,28 +928,30 @@ func shellWord(s string) (word, rest string, closed bool) {
 // and the configuration is judged as read.
 func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, host sshdHost, listeners Listeners) {
 	directives := platform.directives()
-
-	file, err := fspath.OpenTarget(path)
+	all := append(platform.directives(), platform.pathControlled)
+	p, main, err := openSSHDConfig(ctx, path, filepath.Dir(path))
+	defer func() { p.judgePaths(ctx, r, platform.pathControlled) }()
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist):
 		r.observed(ruleSSHDNoConfig, evidence(finding.KindFile, path))
 		r.inconclusive(finding.ResultNotChecked, "OpenSSH configuration file not found: "+path, directives...)
 		return
 	case err != nil:
-		r.inconclusive(finding.ResultError, fmt.Sprintf("cannot read OpenSSH configuration: %v", err),
-			append(directives, ruleSSHDNoConfig)...)
+		r.inconclusive(finding.ResultError, fmt.Sprintf("cannot read OpenSSH configuration %s: %v", path, fspath.Cause(err)),
+			append(all, ruleSSHDNoConfig)...)
 		return
 	}
-	defer file.Close() //nolint:errcheck // read-only file; close error does not affect scan results
 
 	r.pass(ruleSSHDNoConfig)
 	r.note(finding.SymbolInfo, "Configuration file: %s", path)
 
 	release, releaseErr := host.release(ctx)
+	reading := readingOf(release, releaseErr)
 	verdict := host.accepts(ctx, path)
 	if verdict.refused != "" {
+		p.walkIncludes(main, reading)
 		r.inconclusive(finding.ResultUnknown,
-			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, directives...)
+			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, all...)
 		return
 	}
 	if releaseErr != nil {
@@ -710,7 +960,11 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	if verdict.undetermined != "" {
 		r.note(finding.SymbolWarning, "Whether sshd accepts the configuration was not determined: %s", verdict.undetermined)
 	}
-	config, readErr := parseSSHDConfig(ctx, file, path, filepath.Dir(path), quotingOf(release, releaseErr))
+	p.emptyDirectory = platform.emptyDirectory
+	config, readErr := p.parse(ctx, main, path, reading)
+	if readErr != nil {
+		p.walkIncludes(main, reading)
+	}
 	j := &sshJudge{
 		r:        r,
 		config:   config,
@@ -741,7 +995,7 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	}
 	if readErr != nil {
 		r.note(finding.SymbolWarning, "%s", j.unread())
-		r.inconclusive(finding.ResultError, j.unread(), directives...)
+		r.inconclusive(finding.ResultError, j.unread(), all...)
 	}
 }
 
@@ -750,17 +1004,41 @@ func (j *sshJudge) unread() string {
 	return fmt.Sprintf("OpenSSH configuration could not be read in full: %v", j.readErr)
 }
 
-// quotingOf is how the sshd of release splits a line, or quotingUnknown when
-// the release could not be read.
-func quotingOf(release programRelease, err error) sshdQuoting {
-	const major, minor = 8, 7
+// readingOf is how the sshd of release reads a configuration, or the zero
+// value when the release could not be read.
+func readingOf(release programRelease, err error) sshdReading {
+	if err != nil {
+		return sshdReading{}
+	}
+	reading := sshdReading{quoting: quotingDouble, loops: loopsPassed}
+	if release.notBefore(sshdShellQuoting) {
+		reading.quoting = quotingShell
+	}
+	if release.notBefore(sshdRefusesLoops) {
+		reading.loops = loopsRefused
+	}
+	return reading
+}
+
+// passed are the errors of a directory sshd goes on past as one that holds
+// nothing.
+func (l sshdLoops) passed() []error {
+	if l == loopsPassed {
+		return []error{fspath.ErrLoop}
+	}
+	return nil
+}
+
+// explain says before err, which ended the expansion of an Include, what sshd
+// does there where it is of a directory whose links lead back to one another.
+func (l sshdLoops) explain(err error) error {
 	switch {
-	case err != nil:
-		return quotingUnknown
-	case release.atLeast(major, minor):
-		return quotingShell
+	case !errors.Is(err, fspath.ErrLoop):
+		return err
+	case l == loopsRefused:
+		return fmt.Errorf("sshd from OpenSSH 10.7 does not start where an Include lists a directory it cannot read: %w", err)
 	default:
-		return quotingDouble
+		return fmt.Errorf("sshd before OpenSSH 10.7 passes over a directory it cannot read, from 10.7 it does not start, and its release is not known: %w", err)
 	}
 }
 
@@ -787,8 +1065,9 @@ func sshdAt(path string, env []string, err error) sshdHost {
 // refusal alone: FreeBSD's sshd ends an accepted file it has no host key for
 // on the status of a fault, and a deprecated keyword is named with its line
 // in a file sshd accepts. So a refusal is a failed run that names a line for
-// something other than a deprecation, an accepted file a run that succeeded
-// or ended on the host keys, and anything else is no answer.
+// something other than a deprecation or says one of sshdRefusals, an accepted
+// file a run that succeeded or ended on the host keys, and anything else is
+// no answer.
 func sshdVerdictOf(stderr string, failed error) sshdVerdict {
 	if failed == nil {
 		return sshdVerdict{}
@@ -800,7 +1079,7 @@ func sshdVerdictOf(stderr string, failed error) sshdVerdict {
 			continue
 		}
 		last = line
-		if namesConfigLine(line) && !strings.Contains(line, sshdDeprecated) {
+		if refusesConfig(line) {
 			faults = append(faults, line)
 		}
 	}
@@ -814,6 +1093,15 @@ func sshdVerdictOf(stderr string, failed error) sshdVerdict {
 	default:
 		return sshdVerdict{undetermined: fmt.Sprintf("%v: %s", failed, last)}
 	}
+}
+
+// refusesConfig reports whether a message of a failed run says what of the
+// configuration sshd refused.
+func refusesConfig(message string) bool {
+	if namesConfigLine(message) {
+		return !strings.Contains(message, sshdDeprecated)
+	}
+	return slices.ContainsFunc(sshdRefusals, func(refusal string) bool { return strings.HasPrefix(message, refusal) })
 }
 
 // namesConfigLine reports whether a message of sshd names a line of a
@@ -920,9 +1208,8 @@ func (j *sshJudge) directive(keyword string, rule sshRule) {
 	}
 
 	for _, block := range blocks {
-		setting, ok := block.settings[keyword]
+		setting := block.settings[keyword]
 		switch {
-		case !ok:
 		case setting.rejected != "":
 			j.r.inconclusive(finding.ResultUnknown, rejectedReason(rule.name, setting)+" (Match "+block.criteria+")", rule.unsafeKey)
 		case rule.unsafe(setting.value):
@@ -1005,9 +1292,8 @@ func (j *sshJudge) keyboardPasswords() {
 
 	_, _, blocks := j.config.inEffect(keywordKeyboard)
 	for _, block := range blocks {
-		setting, ok := block.settings[keywordKeyboard]
+		setting := block.settings[keywordKeyboard]
 		switch {
-		case !ok:
 		case setting.rejected != "":
 			j.r.inconclusive(finding.ResultUnknown, rejectedReason(directiveKeyboard, setting)+" (Match "+block.criteria+")", ruleSSHPassword)
 		case enabled(setting.value):

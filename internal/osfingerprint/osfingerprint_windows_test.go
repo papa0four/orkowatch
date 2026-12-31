@@ -186,7 +186,7 @@ var fullBuild = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$`)
 // This host's fingerprint carries its full build, its edition, not gopsutil's
 // platform family, its own machine, and no ProductName, which Platform holds.
 func TestGetOSFingerprintWindows(t *testing.T) {
-	o, err := GetOSFingerprint()
+	o, err := GetOSFingerprint(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestESUCovered(t *testing.T) {
 // holds no ESU license product, as one not running Windows 10 22H2, each
 // year's product is read as not held, with no error.
 func TestLicenseStatusReadsWMI(t *testing.T) {
-	host, err := GetOSFingerprint()
+	host, err := GetOSFingerprint(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

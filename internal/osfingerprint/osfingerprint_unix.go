@@ -50,12 +50,12 @@ var productPlatforms = []string{"sles", "opensuse-leap"}
 // linuxPlatform reads the release files at their fixed paths. On the BSDs
 // gopsutil gives no error on OpenBSD and NetBSD when the system's name or
 // release cannot be read, so they are what uname states.
-func platformInformation() (platform, family, version string, err error) {
+func platformInformation(ctx context.Context) (platform, family, version string, err error) {
 	switch runtime.GOOS {
 	case OSDarwin:
 		return OSDarwin, "", "", nil
 	case OSLinux:
-		return linuxPlatform(fspath.Host("/"))
+		return linuxPlatform(fspath.Host(ctx, "/"))
 	}
 	platform, version, err = unameSystem(unix.Uname)
 	return platform, "", version, err
@@ -93,7 +93,7 @@ func unameSystem(uname func(*unix.Utsname) error) (name, release string, err err
 // where APT manages the host, the releases its snaps list packages of, and on a SUSE host the end of its product's
 // life, and on FreeBSD what its base system states of its release and patch
 // level.
-func platformDetails(o *OSInfo, family string) error {
+func platformDetails(ctx context.Context, o *OSInfo, family string) error {
 	arch, err := nativeArchitecture()
 	if err != nil {
 		return err
@@ -103,7 +103,7 @@ func platformDetails(o *OSInfo, family string) error {
 	switch runtime.GOOS {
 	case OSDarwin:
 		o.AdditionalInfo["ProductName"] = "MacOS"
-		release, build, err := macOSRelease(context.Background(), hostcmd.Run)
+		release, build, err := macOSRelease(ctx, hostcmd.Run)
 		if err != nil {
 			return err
 		}
@@ -115,9 +115,9 @@ func platformDetails(o *OSInfo, family string) error {
 			o.KernelBuild = KernelBuildOf(signatureAt(versionSignature))
 		}
 		o.WSL = WSLOf(o.KernelVersion, exists)
-		o.WSL.ReadPackage(context.Background(), hostcmd.Run, o.Container)
-		o.Repositories = RepositoriesOf(context.Background(), softwarelist.Repositories)
-		o.Snaps = SnapReleasesOf(context.Background(), softwarelist.CarriedReleases)
+		o.WSL.ReadPackage(ctx, hostcmd.Run, o.Container)
+		o.Repositories = RepositoriesOf(ctx, softwarelist.Repositories)
+		o.Snaps = SnapReleasesOf(ctx, softwarelist.CarriedReleases)
 		if slices.Contains(productPlatforms, o.Platform) {
 			if end := productEndAt(baseProduct); end != "" {
 				o.AdditionalInfo[ProductEndOfLife] = end
@@ -125,7 +125,7 @@ func platformDetails(o *OSInfo, family string) error {
 		}
 	case OSFreeBSD:
 		o.AdditionalInfo["ProductName"] = "FreeBSD"
-		o.FreeBSD = FreeBSDBaseOf(context.Background(), hostcmd.Run)
+		o.FreeBSD = FreeBSDBaseOf(ctx, hostcmd.Run)
 	default:
 		o.AdditionalInfo["ProductName"] = "Unknown"
 	}

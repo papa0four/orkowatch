@@ -51,6 +51,42 @@ func TestParsePAMRules(t *testing.T) {
 	}
 }
 
+// A file is read once for each group its rules are taken of, so files that each
+// include the next one three times come to an end. libpam was seen to go 15
+// includes deep, 1.7.0 with either control and 1.5.2 with substack, and to fail
+// the rule that goes deeper; 1.5.2 followed an include 40 deep, so what is
+// deeper is followed and stated.
+func TestLinuxPAMGoesAsDeepAsItsIncludes(t *testing.T) {
+	const times = 3
+	for deep, stated := range map[int]bool{pamIncludeLimit: false, pamIncludeLimit + 1: true, 2 * pamIncludeLimit: true} {
+		fsys := fstest.MapFS{"etc/pam.d/su": {Data: []byte("auth include t1\naccount include t1\n")}}
+		for name, content := range includeLadder("etc/pam.d/t", deep, times, "auth include t%[1]s\naccount substack t%[1]s\n", "auth required pam_unix.so\naccount required pam_unix.so\n") {
+			fsys[name] = &fstest.MapFile{Data: []byte(content)}
+		}
+		lib := newLinuxPAM(fsys, pamLayout{dirs: []string{"etc/pam.d"}, conf: "etc/pam.conf"})
+		entries, _ := lib.chain("su", "")
+		if len(entries) != 2 {
+			t.Errorf("%d deep: %d rules, want one of each group", deep, len(entries))
+		}
+		problems := strings.Join(lib.unread(), "; ")
+		if got := strings.Contains(problems, "the policy of su goes more than 15 includes deep"); got != stated {
+			t.Errorf("%d deep: problems %q", deep, problems)
+		}
+	}
+}
+
+// The services of a pam.conf are read from one file, and each keeps its own
+// rules and those of the other service.
+func TestLinuxPAMReadsEachServiceOfPAMConf(t *testing.T) {
+	lib := newLinuxPAM(fstest.MapFS{"etc/pam.conf": {Data: []byte("su auth required pam_unix.so\nother auth required pam_deny.so\nother account required pam_deny.so\n")}},
+		pamLayout{dirs: []string{"etc/pam.d"}, conf: "etc/pam.conf"})
+	for facility, want := range map[string]string{pamAuth: "pam_unix.so", "account": "pam_deny.so"} {
+		if entries, _ := lib.chain("su", facility); len(entries) != 1 || entries[0].target != want {
+			t.Errorf("the %s rules of su: %+v, want %s", facility, entries, want)
+		}
+	}
+}
+
 // The stack is followed through include, substack and, on the Debian family,
 // @include; each service comes from the first directory holding it; a rule is
 // recorded once with every service that reaches it.
@@ -202,8 +238,27 @@ func TestReadPAMStackKnowsAHardLink(t *testing.T) {
 		t.Skipf("this host does not let a hard link be made: %v", err)
 	}
 	debian := pamLayout{dirs: []string{"etc/pam.d"}, conf: "etc/pam.conf", atInclude: true}
-	wires := readPAMStack(newLinuxPAM(fspath.Host(dir), debian), []string{"pam_sss.so"}).wiring("pam_sss.so")
+	wires := readPAMStack(newLinuxPAM(fspath.Host(t.Context(), dir), debian), []string{"pam_sss.so"}).wiring("pam_sss.so")
 	if len(wires) != 1 || wires[0].line != "/etc/pam.d/common-auth:1" || wires[0].services != "common-auth, hard, login" {
 		t.Errorf("the rule of a file with two names: %+v", wires)
+	}
+}
+
+// Debian's @include goes up from where a link leads as well, by a path and by
+// a name under the first service directory, as libpam 1.7 was seen to open
+// both on Debian 13.
+func TestDebianIncludeGoesUpFromWhereALinkLeads(t *testing.T) {
+	debian := pamLayout{dirs: []string{"etc/pam.d", "usr/lib/pam.d"}, conf: "etc/pam.conf", atInclude: true}
+	for _, include := range []string{"/srv/lnk/../rules", "../../srv/lnk/../rules"} {
+		stack := readPAMStack(newLinuxPAM(fstest.MapFS{
+			"etc/pam.d/su":  text("@include " + include + "\n"),
+			"srv/lnk":       linkTo("/opt/far/in"),
+			"srv/rules":     text("auth required pam_decoy.so\n"),
+			"opt/far/in/x":  {},
+			"opt/far/rules": text("auth required pam_real.so\n"),
+		}, debian), []string{"pam_real.so", "pam_decoy.so"})
+		if real, decoy := stack.wiring("pam_real.so"), stack.wiring("pam_decoy.so"); len(real) != 1 || len(decoy) != 0 {
+			t.Errorf("@include %s: wiring %+v and %+v, want the rule of the file the link leads to; problems %q", include, real, decoy, stack.problems)
+		}
 	}
 }

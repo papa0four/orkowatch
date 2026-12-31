@@ -5,6 +5,7 @@
 package checker
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ type hardLinkChecks struct {
 }
 
 // checkHardLinks concludes the rule by the two settings the kernel states.
-func checkHardLinks(root string, r *report) {
+func checkHardLinks(ctx context.Context, root string, r *report) {
 	in, err := unix.SysctlUint32(jailedSetting)
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("%s could not be read: %v", jailedSetting, err), ruleHardLinks)
@@ -77,7 +78,7 @@ func checkHardLinks(root string, r *report) {
 			return
 		}
 	}
-	files := readSysctlFiles(fspath.Host("/"), freebsdSysctlPlaces, hardlinkCheckUID, hardlinkCheckGID)
+	files := readSysctlFiles(fspath.Host(ctx, "/"), freebsdSysctlPlaces, hardlinkCheckUID, hardlinkCheckGID)
 	for _, why := range files.unread {
 		r.note(finding.SymbolWarning, "%s", why)
 	}

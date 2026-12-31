@@ -52,7 +52,7 @@ The files every check shares:
 | `identity.go` | every | `checkIdentity`, which gives a checker its `Name` and `Description` |
 | `listening.go` | every | `Listeners`, `ListenersFunc`, and `listeningEvidence` |
 | `rests_unix.go` | Unix | `restsOnInstalled`, a rule resting on a program found by name |
-| `setting.go`, `includes.go`, `fileaccess.go`, `filemode.go` | every | Evidence of a setting (`settingEvidence`, `unsetEvidence`), the chain of files being read (`includeChain`), a file's owner and excess mode (`statOwned`, `fileExcess`), and `formatMode` |
+| `setting.go`, `includes.go`, `fileaccess.go`, `filemode.go` | every | Evidence of a setting (`settingEvidence`, `unsetEvidence`), how a reader follows includes (`includeChain`), a file's owner and excess mode (`ownedFileOf`, `fileExcess`), and `formatMode` |
 
 Unix here is `linux || darwin || freebsd || openbsd || netbsd`. The files of each
 check are listed under the check below.
@@ -104,7 +104,7 @@ that most demands attention:
 |---|---|
 | `ResultFail` | The rule was evaluated and does not hold |
 | `ResultError` | The evaluation could not complete |
-| `ResultUnknown` | The evaluation ran and its outcome could not be interpreted |
+| `ResultUnknown` | The evaluation ran and its outcome could not be interpreted, or what was read does not decide it |
 | `ResultPass` | The rule was evaluated and holds |
 | `ResultInformational` | The condition records a fact and judges nothing |
 | `ResultNotApplicable` | The rule does not apply to what it was evaluated against |
@@ -431,7 +431,9 @@ is listed as the word.
 | File | Build | Owns |
 |---|---|---|
 | `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
-| `permissions_unix.go` | Unix | `UnixPermissionChecker`, the five rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
+| `permissions_unix.go` | Unix | `UnixPermissionChecker`, the six rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
+| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, and `controlJudgment`, what they came to |
+| `pathcontrol_unix.go`, `pathcontrol_windows.go` | Unix; windows | `pathControl`, which judges a component by its owner and mode, with `hostOwner`; `aclControl`, which judges it by its access control list |
 | `scan_apart_unix.go` | Unix | `ApartCommand`, `WalkApart`, and `readApart`: the second owatch process that walks the filesystems a program serves, and what it sends back |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
@@ -448,7 +450,7 @@ is listed as the word.
 | `accountdb.go` | linux, freebsd, openbsd, netbsd | `nameServiceKnows`, which asks the name service for an identifier no local file holds, and `readHostGroups` and `fileGroups`, which read the group file |
 | `permissions_windows.go` | windows | `WindowsPermissionChecker`, its five rule keys, `plan`, `scanACLs`, `judgeGrants`, `checkNetworkShares` |
 | `volumes_windows.go` | windows | `readVolumes`, the kind of each volume, and `planVolumes`, which makes a `volumeScan` of them |
-| `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by |
+| `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by, and `aclRightsOf`, what a descriptor lets each account do |
 | `netapi_windows.go` | windows | The Network Management API calls, shared with the users check: `localShares` here |
 
 The path the check scans is `Options.FilePermsPath`, empty for the whole system.
@@ -461,6 +463,23 @@ that ended first is told so and not that the path did not answer.
 On Unix the check has two parts. `checkCriticalPaths` judges the paths
 `criticalPaths` lists for the platform that lie within the root: a mode beyond the
 expected one is `ruleExcessMode`, and an owner other than root is `ruleNotRootOwned`.
+Each path is walked through one `fspath.HostPaths`, and each component above the file
+it leads to, the root directory first, is given to `controlledPaths`: one that an
+account other than root controls is `rulePathControlled`, with the paths read through it
+as `source`. `pathControl.of` counts an owner that is not trusted (root, and for a check that names one the service account in its own directory), write given to a group
+that holds a regular account, and write given to everyone. The write bits of a directory
+with the sticky bit are not counted, since an account there removes and replaces only
+what it owns, unless something is looked for in it (`Walked.Sought`) or a name is missing
+from it (`Trail.Absent`), which any account can then add. A link is judged by its owner alone. A
+file met where the path needs a directory is no component there, since its owner can put
+nothing in its place (`fileCanLeadOn`), and neither is a directory met where a reader
+wanted a file. A component whose owner cannot be
+read leaves the rule `error`, and so does a path whose walk was cut short
+(`fspath.Unfinished`), named with why: under a directory this run cannot enter there are
+components it did not see. The rules on the SSH, PAM, nslcd, and SSSD paths are concluded
+the same way (`controlJudgment.conclude`). A critical path that is a link to nothing, or to itself, is
+not an absent path: the mode and owner rules are `error` and name the link
+(`Trail.Dead`).
 
 A `criticalPath` holds two things apart. `expected` is the most access that is accepted,
 whatever the distribution. `ships` is the mode and group each family installs the path
@@ -602,23 +621,50 @@ an administrative share is `ruleAdminShare`, which rests on the component
 
 | File | Build | Owns |
 |---|---|---|
-| `ssh.go` | every | `SSHChecker`, the parser (`parseSSHDConfig`, `sshdParser`, `splitSSHDLine`), `sshdHost`, `sshdAt`, `sshdVerdictOf`, `sshdRelease`, `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the six rule keys the configuration decides, three on every platform and three a platform names in its `sshdPlatform` |
+| `ssh.go` | every | `SSHChecker`, the parser (`openSSHDConfig`, `sshdParser` and its `parse`, `splitSSHDLine`), `sshdHost`, `sshdAt`, `sshdVerdictOf`, `sshdRelease`, `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the seven rule keys the configuration decides, three on every platform and four a platform names in its `sshdPlatform` |
 | `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath`, `hostSSHD` |
 | `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `sshdBinary`, `hostSSHD`, `checkPuTTY` |
 
 The configuration is read and judged by the same code on every platform.
-`parseSSHDConfig` reads it the way sshd does: the first value of a keyword is the one
+`openSSHDConfig` walks the path once through `fspath.Files` and reads the file the walk
+met, so the main file is read as each included file is: within the bound on a read,
+and refused where it was replaced between the two. `sshdParser.parse` reads it the way
+sshd does: the first value of a keyword is the one
 in force, an `Include` is expanded in order, a `Match` block's settings are kept with
-its criteria, and an `Include` that leads back to a file being read is refused. An
-`Include` is expanded by `fspath.Glob` on the volume the configuration is on, as glob(3)
+its criteria, an `Include` that leads back to a file being read is refused, and so is
+one more than 16 deep (`sshdIncludeLimit`). A file is read once for each block it is
+included from, and a `Match` line begins one block however often it is read
+(`sshdParser.matched`), since a value set again in a block changes nothing. An
+`Include` is expanded by `Files.Glob` on the volume the configuration is on, as glob(3)
 expands it for sshd: a name that begins with a period is included only where the
-pattern names the period, and a directory that could not be searched ends the read,
+pattern names the period, what is between brackets is read as OpenSSH reads it
+(`wildcard.OpenSSH`), and a directory that could not be searched ends the read,
 since sshd as root may find a file there. An included file is found through
 `fspath.Files`, so one reached by a link is the file the link leads to, and a link
-that leads to no file ends the read, as sshd refuses the configuration for it. `Match all` is met by every connection, so the first one that sets a keyword
-replaces the value outside the blocks and shadows the blocks below it
-(`sshConfig.inEffect`), and `Port` and `ListenAddress` are taken in such a block and
-refused in any other.
+that leads to no file ends the read, as sshd refuses the configuration for it. A
+directory an `Include` matches sets nothing where the platform's sshd takes one for an
+empty file (`sshdPlatform.emptyDirectory`: Linux and FreeBSD), and ends the read on
+Windows, as sshd ends on one there. A link that leads back to itself, or more links than
+the system crosses, is nothing where a name is looked for past it, and leaves the read
+unfinished where it is the file. Where a wildcard has to list it, the release decides
+(`sshdLoops`): up to 10.6 sshd passes over it, and OpenSSH 10.7, which gives glob(3) an
+error function, refuses the configuration. From 10.7, and where the release is not known,
+such an `Include` ends the read and says which. `sshd -t` is asked before any line is
+read, so a refusal it gives is stated in its own words and the release decides only where
+it gave none.
+`includePath` resolves a pattern as sshd does and reduces nothing of it. On Windows a
+drive after the leading slash (`/C:/...`) is that drive, and two slashes begin a network
+path: the configuration's own volume is the only one read, so an `Include` on another
+drive or on a share is stated and ends the read. So is one that begins with a tilde,
+which sshd takes from the directory it was started in. `Match all` is met by every
+connection, so the first one that sets a keyword replaces the value outside the blocks
+and hides what any block sets after it (`sshConfig.inEffect`, by the order the
+settings were read in, since a block begun in an included file sets its own before the
+block around it goes on), and `Port` and `ListenAddress`
+are taken in such a block and refused in any other. A file included from a `Match` block
+is read for the connections the block matches and no other, which `sshd_config(5)` calls
+conditional inclusion: a `Match` line in it adds its criteria to the block's, and
+`Match all` in it adds none (`sshdParser.match`).
 
 How a line is split into words is the release's (`splitSSHDLine`, `sshdQuoting`).
 OpenSSH 8.7 changed it. Before it only double quotes are read, a `#` anywhere ends the
@@ -626,7 +672,7 @@ line, and reading stops at an empty word; from it single and double quotes are d
 wherever they sit in a word, a backslash escapes a quote, a backslash, or a space, and
 a `#` ends the line only where a word begins. Both readings were compared with `sshd
 -T` line by line, on 8.0 and 8.2 for the first and on 8.9, 9.2, 9.6, and 9.9 for the
-second. The release is read from `sshd -V` (`sshdRelease`, `quotingOf`). With no
+second. The release is read from `sshd -V` (`sshdRelease`, `readingOf`). With no
 release, a line both readings split alike is read and any other ends the read.
 
 `checkSSHDConfig` asks the host's sshd two things through `sshdHost`, which
@@ -637,7 +683,8 @@ installs (`sshdBinary`), run with `PATH` and `ProgramData`, without which it doe
 answer. Neither the exit status nor a message that names a line is a refusal alone:
 an accepted file ends on the status of a fault where the run can read no host key, and
 a deprecated keyword is named with its line in a file sshd accepts. A refusal is a
-failed run that names a line for anything but a deprecation, and then every directive
+failed run that names a line for anything but a deprecation, or that says one of
+`sshdRefusals`, which name no file (`refusesConfig`), and then every directive
 rule is `unknown` with what sshd printed, because the server does not start with the
 file. A run that ended on the host keys accepted the file. Any other failure is no
 answer: it is narrated as a warning and the file is judged as read. A release that
@@ -645,7 +692,20 @@ was not read and an acceptance that was not determined are each narrated, so a h
 whose sshd cannot be run states both.
 
 `checkSSHDConfig` observes `ruleSSHDNoConfig` when there is no file and marks the
-directive rules `notchecked`. Otherwise it judges `PermitRootLogin` and
+directive rules `notchecked`. On Linux, FreeBSD, and Windows (`sshdPlatform.pathControlled`)
+`sshdParser.judgePaths` judges every path the parser's `fspath.Files` walked (`Files.Walks`,
+`controlledPaths.addWalked`): the configuration, each file it includes, and the
+places each `Include` pattern is looked for in, whether or not anything is there: every
+directory a wildcard is matched in, and every path the rest of the name is asked for by.
+What is looked for in a directory, files or directories, is recorded with it, since
+Windows gives the right to add each apart. A component another account controls is
+`ruleSSHPathControlled`, the file itself included. A reader never hands a path to the
+judgment itself, so no file it found is left out. Where the configuration was not read to
+the end, or sshd refuses it, `sshdParser.walkIncludes` follows its `Include` lines for
+this rule alone, past the line that is refused: who controls a file does not turn on
+what is in it now, and sshd takes the configuration again once the line is gone. Such a
+configuration may still include files that were not seen, so the rule is not passed on
+it. Otherwise `checkSSHDConfig` judges `PermitRootLogin` and
 `PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
 platform judges beyond them. Linux has rules for the two directives being unset
 (`rootLoginUnset`, `passwordAuthUnset`). FreeBSD states sshd's defaults there, judges
@@ -653,6 +713,22 @@ platform judges beyond them. Linux has rules for the two directives being unset
 platform has the zero `sshdPlatform`. A configuration that was not read to the end is
 `error` on every directive rule that did not fail (`sshJudge.unread`): what was not
 read may set a directive, so a pass on the part that was read would not hold.
+
+On Windows `aclControl.of` judges each component by its owner and by what its access
+control list gives an account other than SYSTEM, Administrators, and TrustedInstaller.
+`aclRightsOf` reads the list as Windows decides it: in order, the first entry to grant
+or deny a right being the one that holds, with an owner able to change the permissions
+unless an entry for OWNER RIGHTS says otherwise. A test compares it with `AccessCheck`.
+The rights to delete the component, change its permissions, or take ownership of it
+count on any (`rightsOnAny`), writing or appending data on a file, and deleting what is
+in it on a directory. On a link or a junction the rights that write what it holds count
+as well (`rightsToRedirect`): a standard account on Windows 10 used each of them to have
+one lead to its own directory. Windows gives every account the right to add a directory
+to the root of the volume and to `C:\ProgramData`, and neither replaces what is there,
+so adding counts only where what is added would be found (`controlRights`): a file in a
+directory an `Include` lists, and the file or directory a path lacks. Where such a
+directory is empty it can be made a junction itself, so the rights that do that count
+too. An entry that holds under a condition is not evaluated and leaves the rule `error`.
 
 Each directive finding carries how far the server can be reached: `sshdListening`
 keeps the listening TCP sockets on the ports the configuration names and records
@@ -674,7 +750,7 @@ no rule.
 | `users_unix.go` | Unix | `UnixUserChecker`, `hostAccounts`, `userAccount`, `platformRuleSet`, the rule keys declared for every Unix, `analyzeUsers`, `judgeAccount`, `hostRules`, `concludePrivilege` |
 | `users_linux.go`, `users_freebsd.go` | linux, freebsd | `readHostAccounts`, `hostPAM`, `newHostPAM`, `platformRules`, `privilegeRules`, `privilegePrograms`, the credential store, and the UID range |
 | `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, `regularAccount`, and a `hostPAM` that reads nothing; on darwin `membersOf`, `markedStates`, `statesIn`, and `stateOf` |
-| `pamunix.go`, `pamunix_linux.go` | linux, freebsd; linux | `readPAMUnix`, `applyNullok`, `nullokShips`; `applyHashMethod`, `installedPAMUnix`, `readEncryptMethods`, `pamUnixHashes` |
+| `pamunix.go`, `pamunix_linux.go` | linux, freebsd; linux | `checkPAMPaths`, `rulePAMPaths`, `readPAMUnix`, `applyNullok`, `nullokShips`; `applyHashMethod`, `installedPAMUnix`, `readEncryptMethods`, `pamUnixHashes` |
 | `users_group.go` | darwin, openbsd, netbsd | `privilegeRules`, `privilegePrograms`, and `platformRules` for platforms that judge privilege by a group, and `passwordsUnread`, the warning of a reader that takes no password state |
 | `credentials.go`, `pwconf.go` | linux, freebsd | `readStoredAccounts`, `readCredentials`, `credentialState` |
 | `privilege.go`, `sudo.go` | linux, freebsd; every | `readPrivilege`, `privilegedGroups`, `askSudo`, `parseSudoList` |
@@ -766,6 +842,30 @@ module (`namesModule`: Linux-PAM by the file's name, OpenPAM with or without its
 itself cannot use, so a rule that found nothing is `error` only where a file was not
 read.
 
+Every reader that follows includes, sshd's, both PAM libraries', and Kerberos's, enters
+each file through `includeChain`. A file is read once for each place it is included
+from, as far as the place decides what reading it sets: the block for sshd, the facility
+for PAM, and nothing for Kerberos. Files that each include the next one more than once
+would otherwise be read a number of times that multiplies with each. The chain also
+knows how deep the includes go. sshd and Linux-PAM have a limit, stated in their source
+and in no manual, and OpenPAM and MIT Kerberos have none. Linux-PAM's covers substacks
+in every release and includes from 1.6.0 (`pamIncludeLimit`), and its release is not
+read, so what is deeper is followed and stated. OpenPAM's chain is of services and not
+of files, since a rule there includes a service and one `pam.conf` holds many.
+
+On Linux and FreeBSD `checkPAMPaths` records `users.pam_path_controlled`: it reads every
+chain and judges each path the library's `fspath.Files` walked, as the SSH check does
+its own. Each library therefore walks what its PAM opens and nothing else. Linux-PAM's
+reader walks each service directory that is there, each module directory the host has
+(`pamLayout.modules`, the one list `installedPAMUnix` also finds `pam_unix` by), a
+module named by a path as written, and any other module in each module directory
+whether or not it is there (`walkModule`). What libpam puts in place of `$ISA` is not
+read, so such a path is stated (`unjudged`) and leaves the rule in `error`. OpenPAM's
+reader judges a policy or a module by the file its walk met (`distrust`, `examine`) and
+asks for it no second time, and reads a `pam.conf` once through the same files. A part
+of the configuration that could not be opened or examined leaves the rule in `error`,
+and a host with no policy, nothing found, and every path walked is `notapplicable`.
+
 Linux and FreeBSD judge what the policies ask of `pam_unix` (`readPAMUnix`). An `auth`
 rule that gives it `nullok` trips `users.pam_unix_nullok`, with its control and
 arguments, the services that reach it, and whether the family's base system ships its
@@ -802,11 +902,37 @@ definition: `pamLayoutFor`, `openLDAPConfig`, and `krb5VendorConfig` in
 `directory.go`, and `krb5ConfigFiles` in `krb5conf.go`.
 
 Every reader takes the host's files through `fspath.Host`, so what is no regular file
-is refused and never waited on, and a file is read whole only up to a bound. The
+is refused and never waited on, a file is read whole only up to a bound, and each read
+is held to `treewalk.ReadBound` and ends with the run. The
 Kerberos and SSSD readers find each file through `fspath.Files`, so a setting in a
 file reached under two names is recorded at the file that holds it, and the file is
 named once among those read. An SSSD snippet that is a link to no file is passed over
-and noted, as SSSD passes over it.
+and noted, as SSSD passes over it. The nslcd reader finds and reads its file the same
+way, and the rules on a file's owner and mode judge it as its walk met it
+(`ownedFileOf`), so no file is asked for a second time.
+
+`recordClientPaths` records `users.nslcd_config_path_controlled` and
+`users.sssd_config_path_controlled` from each path the reader of that client walked
+(`nslcdConfig.walked`, `sssdConfig.walked`), as the SSH and PAM checks judge theirs.
+The SSSD reader walks `conf.d` whether or not it holds a snippet, and states an
+`sssd.conf` or a snippet that is a link to nothing, which SSSD passes over. A host with no
+configuration and nothing an account controls is `notchecked`, and a configuration
+that could not be read, or a path not walked to its end, is `error` where nothing is
+found. For SSSD's rule
+`pathControl.service` is the `sssd` account of the host's own account files
+(`sssdOwner`), which `serviceOwner.owns` accepts as the owner of `/etc/sssd` and what
+is under it and of nothing else: AlmaLinux 9 ships the directory and `conf.d` as that
+account's. The two rules are scored apart because the two daemons differ: nslcd was
+seen to start with a configuration a regular account owns, and SSSD to refuse one.
+A directory server on the host itself (`ldapOnHost`) is not reached over the network, but
+it can refer the client to another server, and nslcd and SSSD were each seen to follow a
+referral to an ldap:// server in clear. SSSD was seen to do so from an ldaps:// server as
+well, with StartTLS on or off. Whether a server gives one is not in the configuration, so
+the rule on lookups is `unknown` there unless the client is set not to follow
+(`nslcdConfig.follows`, `sssdJudge.referred`). It is `unknown` too where SSSD discovers
+its servers, with none named or `_srv_` among them. nslcd's rule on logins is `unknown` only where
+`pam_authc_search` is a filter (`searchesAfterLogin`), the one setting seen to take the
+login password along.
 `readNSSwitch` reads every line whatever its length. The Kerberos reader keeps two
 things apart (`krb5Config`): `refused` is what the library does not start with, and
 `unread` is what the library takes its settings from and owatch did not read, which is

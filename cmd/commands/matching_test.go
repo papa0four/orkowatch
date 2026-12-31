@@ -44,7 +44,7 @@ func debianMatching(t *testing.T) (matching.Matching, *held.Run, store.Store) {
 	t.Helper()
 	records, data, s := matchingtest.Held(t)
 	return matching.Matching{
-		Host:     func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil },
+		Host:     func(context.Context) (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil },
 		Matched:  []held.Source{records},
 		Coverage: "Debian",
 	}, data, s

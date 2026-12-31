@@ -5,6 +5,8 @@
 package fspath
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +15,7 @@ import (
 	"github.com/papa0four/orkowatch/internal/winfolder"
 )
 
-func TestFollowPathFollowsAJunction(t *testing.T) {
+func TestHostPathsFollowFollowsAJunction(t *testing.T) {
 	root, file := planted(t)
 	junction := filepath.Join(root, "junction")
 	shell, err := winfolder.System.Path("cmd.exe")
@@ -24,13 +26,13 @@ func TestFollowPathFollowsAJunction(t *testing.T) {
 	if out, err := exec.Command(shell, "/c", "mklink", "/J", junction, filepath.Dir(file)).CombinedOutput(); err != nil {
 		t.Fatalf("mklink /J: %v: %s", err, out)
 	}
-	trail, err := FollowPath(filepath.Join(junction, "real"))
+	trail, err := OnHost(t.Context()).Follow(filepath.Join(junction, "real"))
 	if err != nil || trail.File != file {
-		t.Fatalf("FollowPath through a junction = %q, %v; want %q", trail.File, err, file)
+		t.Fatalf("HostPaths.Follow through a junction = %q, %v; want %q", trail.File, err, file)
 	}
 	for _, step := range trail.Steps {
-		if step.Path == junction && step.Link == "" {
-			t.Errorf("the junction is a step that holds no link: %+v", step)
+		if step.Path == junction && step.Link != filepath.Dir(file) {
+			t.Errorf("the junction is a step that holds %q, want %q", step.Link, filepath.Dir(file))
 		}
 	}
 }
@@ -38,7 +40,7 @@ func TestFollowPathFollowsAJunction(t *testing.T) {
 // A link made with text that goes up after going through another link is
 // resolved by Windows on the names alone, where a Unix system follows the
 // other link first. The system is asked.
-func TestFollowPathReadsLinkTextAsWindowsDoes(t *testing.T) {
+func TestHostPathsFollowReadsLinkTextAsWindowsDoes(t *testing.T) {
 	root, _ := planted(t)
 	shell, err := winfolder.System.Path("cmd.exe")
 	if err != nil {
@@ -67,7 +69,7 @@ func TestFollowPathReadsLinkTextAsWindowsDoes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the system does not open the link: %v", err)
 	}
-	trail, err := FollowPath(climbs)
+	trail, err := OnHost(t.Context()).Follow(climbs)
 	if err != nil {
 		t.Fatalf("the walk: %v", err)
 	}
@@ -98,6 +100,48 @@ func TestLinkUnderARootOnWindows(t *testing.T) {
 	for _, c := range cases {
 		if got, ok := linkUnder(`C:\`, c.text); got != c.want || ok != c.ok {
 			t.Errorf("linkUnder(%q) = %q, %v; want %q, %v", c.text, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// Windows takes a path from the drive in use where it names none, from the
+// directory in use on the drive it names where it gives no path from the
+// root, and reads a slash as a separator. The walk leads where Windows
+// opens each.
+func TestHostPathsFollowReadsAPathAsWindowsDoes(t *testing.T) {
+	root, file := planted(t)
+	t.Chdir(root)
+	volume := filepath.VolumeName(root)
+	for name, path := range map[string]string{
+		"slashes":                 filepath.ToSlash(file),
+		"no drive":                file[len(volume):],
+		"a drive and no root":     volume + filepath.Join("dir", "real"),
+		"not absolute":            filepath.Join("dir", "real"),
+		"two periods":             filepath.Join(root, "absent", "..", "dir", "real"),
+		"a separator after a dir": filepath.Dir(file) + string(filepath.Separator),
+	} {
+		system, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("%s: Windows does not open %q: %v", name, path, err)
+		}
+		trail, err := OnHost(t.Context()).Follow(path)
+		if err != nil {
+			t.Errorf("%s: HostPaths.Follow(%q): %v", name, path, err)
+			continue
+		}
+		if walked, err := os.Lstat(trail.File); err != nil || !os.SameFile(system, walked) {
+			t.Errorf("%s: HostPaths.Follow(%q) leads to %q (%v), which is not what Windows opens", name, path, trail.File, err)
+		}
+	}
+}
+
+// A name Windows holds no file by is one that is not there, below a
+// directory and as the directory of another name.
+func TestFollowTakesANameWindowsRefusesAsAbsent(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{`C:\x.conf`, `a<b`, `a|b\x.conf`} {
+		if _, err := OnHost(t.Context()).Follow(dir + `\` + name); !errors.Is(err, fs.ErrNotExist) || Unfinished(err) {
+			t.Errorf("%s: %v, want fs.ErrNotExist", name, err)
 		}
 	}
 }

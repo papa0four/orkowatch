@@ -563,12 +563,12 @@ func snapReleasesOf(part string) (snaps *SnapReleases, named bool) {
 // host where they cannot be read. What gopsutil cannot read exactly is read by
 // platformInformation, kernelVersion, and platformDetails, which each build
 // of owatch defines for the systems it runs on.
-func GetOSFingerprint() (*OSInfo, error) {
+func GetOSFingerprint(ctx context.Context) (*OSInfo, error) {
 	hostname, err := os.Hostname()
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: hostname: %w", err)
 	}
-	platform, family, version, err := platformInformation()
+	platform, family, version, err := platformInformation(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("osfingerprint: platform: %w", err)
 	}
@@ -585,7 +585,7 @@ func GetOSFingerprint() (*OSInfo, error) {
 		Hostname:        hostname,
 		AdditionalInfo:  make(map[string]string),
 	}
-	if err := platformDetails(osInfo, family); err != nil {
+	if err := platformDetails(ctx, osInfo, family); err != nil {
 		return nil, err
 	}
 	return osInfo, nil

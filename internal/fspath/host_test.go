@@ -4,6 +4,7 @@ package fspath
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -33,11 +34,6 @@ func TestHostReadsRegularFilesWithinTheLimit(t *testing.T) {
 	if info, err := fs.Stat(fsys, "etc/conf.d"); err != nil || !info.IsDir() {
 		t.Errorf("the directory was described as %v, %v", info, err)
 	}
-	if file, err := fsys.Open("etc"); err != nil {
-		t.Errorf("the directory did not open: %v", err)
-	} else if err := file.Close(); err != nil {
-		t.Error(err)
-	}
 
 	if _, err := fs.ReadFile(fsys, "etc/conf.d"); !errors.Is(err, ErrNotRegular) {
 		t.Errorf("a directory read as a file gave %v, want ErrNotRegular", err)
@@ -52,5 +48,40 @@ func TestHostReadsRegularFilesWithinTheLimit(t *testing.T) {
 		if _, err := fs.ReadFile(fsys, name); !errors.Is(err, fs.ErrInvalid) {
 			t.Errorf("%q gave %v, want fs.ErrInvalid", name, err)
 		}
+	}
+}
+
+// Open gives a file to read and a directory to list, by a link as well.
+func TestHostOpensAFileAndADirectory(t *testing.T) {
+	root, _ := planted(t)
+	symlink(t, "dir", filepath.Join(root, "to"))
+	fsys := host{root: root, limit: maxHostFile}
+
+	for _, name := range []string{"dir", "to"} {
+		file, err := fsys.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir, ok := file.(fs.ReadDirFile)
+		if !ok {
+			t.Fatalf("%s was opened as %T, which cannot be listed", name, file)
+		}
+		if entries, err := dir.ReadDir(-1); err != nil || len(entries) != 1 || entries[0].Name() != "real" {
+			t.Errorf("%s was listed as %v, %v", name, entries, err)
+		}
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+
+	file, err := fsys.Open("to/real")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, err := io.ReadAll(file); err != nil || string(text) != plantedRule {
+		t.Errorf("the file read as %q, %v", text, err)
+	}
+	if err := file.Close(); err != nil {
+		t.Error(err)
 	}
 }

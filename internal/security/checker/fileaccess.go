@@ -3,7 +3,6 @@
 package checker
 
 import (
-	"fmt"
 	"io/fs"
 	"strings"
 
@@ -46,18 +45,19 @@ type (
 	}
 )
 
-// statOwned returns the file called name under fsys with who owns it, or
-// why that could not be determined.
-func statOwned(fsys fs.FS, name string, owner fileOwner) (ownedFile, string) {
-	info, err := fs.Stat(fsys, name)
-	if err != nil {
-		return ownedFile{}, fmt.Sprintf("/%s could not be checked: %v", name, fspath.Cause(err))
+// ownedFileOf returns the file found, as the walk that found it met it, with
+// who owns it, or why that could not be determined. The file is the one its
+// reader read, and is not asked for again.
+func ownedFileOf(found fspath.Found, owner fileOwner) (ownedFile, string) {
+	info, known := found.Trail.Reached()
+	var uid, gid uint32
+	if known {
+		uid, gid, known = owner(info)
 	}
-	uid, gid, ok := owner(info)
-	if !ok {
-		return ownedFile{}, "/" + name + " ownership could not be determined"
+	if !known {
+		return ownedFile{}, "/" + found.File + " ownership could not be determined"
 	}
-	return ownedFile{path: "/" + name, mode: info.Mode(), uid: uid, gid: gid}, ""
+	return ownedFile{path: "/" + found.File, mode: info.Mode(), uid: uid, gid: gid}, ""
 }
 
 // excess reports whether an account other than root and service can read

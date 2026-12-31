@@ -43,7 +43,7 @@ type Browser struct {
 	Open    func(context.Context) (store.Store, error)
 	NewRun  func() *held.Run
 	Run     *held.Run
-	Host    func() (*osfingerprint.OSInfo, error)
+	Host    func(context.Context) (*osfingerprint.OSInfo, error)
 	Check   func(host *osfingerprint.OSInfo) error
 	Rematch func(ctx context.Context, data *held.Run, host *osfingerprint.OSInfo) (tui.Report, error)
 
@@ -55,7 +55,7 @@ type Browser struct {
 // nothing: it leaves the browser with what a run that does not hold its
 // datasets is told to run, and then this command again.
 func (r *Browser) Plan(ctx context.Context) ([]string, error) {
-	host, err := r.Host()
+	host, err := r.Host(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("the host could not be identified: %w", err)
 	}

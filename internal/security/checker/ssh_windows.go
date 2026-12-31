@@ -56,23 +56,24 @@ func NewSSHChecker(osCtx registry.OSContext, listeners ListenersFunc) *WindowsSS
 // Where the server is installed, its rules rest on it.
 func (s *WindowsSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
+	platform := sshdPlatformFor(s.osCtx)
+	configured := append(platform.directives(), ruleSSHDNoConfig, platform.pathControlled)
+	server := append(configured[:len(configured):len(configured)], ruleSSHDNotRunning)
 
 	present, err := s.reportSSHDPresence(r)
 	switch {
 	case err != nil:
-		r.inconclusive(finding.ResultError, err.Error(), ruleSSHDNotRunning, ruleSSHDNoConfig, ruleSSHRootLogin, ruleSSHPassword)
+		r.inconclusive(finding.ResultError, err.Error(), server...)
 	case !present:
-		r.inconclusive(finding.ResultNotApplicable, "OpenSSH Server is not installed",
-			ruleSSHDNotRunning, ruleSSHDNoConfig, ruleSSHRootLogin, ruleSSHPassword)
+		r.inconclusive(finding.ResultNotApplicable, "OpenSSH Server is not installed", server...)
 	default:
-		for _, rule := range []registry.FindingKey{ruleSSHDNotRunning, ruleSSHDNoConfig, ruleSSHRootLogin, ruleSSHPassword} {
+		for _, rule := range server {
 			r.restsOnComponent(rule, componentOpenSSH)
 		}
 		if config, err := winfolder.ProgramData.Path("ssh", "sshd_config"); err != nil {
-			r.inconclusive(finding.ResultError, "OpenSSH configuration could not be located: "+err.Error(),
-				ruleSSHDNoConfig, ruleSSHRootLogin, ruleSSHPassword)
+			r.inconclusive(finding.ResultError, "OpenSSH configuration could not be located: "+err.Error(), configured...)
 		} else {
-			checkSSHDConfig(ctx, r, config, sshdPlatformFor(s.osCtx), hostSSHD(), s.listeners(ctx))
+			checkSSHDConfig(ctx, r, config, platform, hostSSHD(), s.listeners(ctx))
 		}
 	}
 	s.checkPuTTY(r)

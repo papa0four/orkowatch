@@ -43,7 +43,7 @@ func audited(t *testing.T) (auditReport, tui.Refresher, *auditCmd, store.Store, 
 	if err := c.out.Resolve(cmd); err != nil {
 		t.Fatal(err)
 	}
-	c.matching = matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return nil, errors.New("the host is read again") }, Matched: records, Coverage: "Debian"}
+	c.matching = matching.Matching{Host: func(context.Context) (*osfingerprint.OSInfo, error) { return nil, errors.New("the host is read again") }, Matched: records, Coverage: "Debian"}
 	c.installed = matching.Inventory{Read: func(context.Context) ([]softwarelist.SoftwareEntry, error) {
 		return matchingtest.Installed("3.0.11-1"), nil
 	}}

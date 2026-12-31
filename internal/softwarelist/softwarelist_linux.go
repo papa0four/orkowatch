@@ -457,9 +457,10 @@ func owned(ctx context.Context, program string, args ...string) (printed string,
 func dpkgOwners(ctx context.Context, files []string) (map[string][]SoftwareEntry, error) {
 	var args []string
 	aliases := make(map[string]string)
+	paths := fspath.OnHost(ctx)
 	for _, file := range files {
 		args = append(args, dpkgLiteral.Replace(file))
-		if alias, ok := unmerged(file); ok {
+		if alias, ok := unmerged(paths, file); ok {
 			aliases[file] = alias
 			args = append(args, dpkgLiteral.Replace(alias))
 		}
@@ -507,12 +508,12 @@ func batches(args []string, limit int) [][]string {
 // unmerged is file as dpkg records it when its package installed it before
 // /bin, /sbin, and /lib became links into /usr: the path without the /usr it
 // is now under, where that path still leads to it.
-func unmerged(file string) (string, bool) {
+func unmerged(paths *fspath.HostPaths, file string) (string, bool) {
 	alias, under := strings.CutPrefix(file, usrDir)
 	if !under {
 		return "", false
 	}
-	if to, err := fspath.FollowPath(alias); err != nil || to.File != file {
+	if to, err := paths.Follow(alias); err != nil || to.File != file {
 		return "", false
 	}
 	return alias, true

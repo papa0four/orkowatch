@@ -105,7 +105,7 @@ it; a saved report of owatch all holds one.
 	return cmd
 }
 
-func (c *browseCmd) runE(_ *cobra.Command, args []string) error {
+func (c *browseCmd) runE(cmd *cobra.Command, args []string) error {
 	named, err := c.namedFormat()
 	if err != nil {
 		return err
@@ -135,7 +135,7 @@ func (c *browseCmd) runE(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if saved.isAll() {
-		report.Refresh = savedRefreshFor(refresh.OnHost(), matching.ForHost(), held.ForHost(), path, saved.all, view)
+		report.Refresh = savedRefreshFor(cmd.Context(), refresh.OnHost(), matching.ForHost(), held.ForHost(), path, saved.all, view)
 	}
 	return delivery.Browse(report)
 }

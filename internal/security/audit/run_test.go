@@ -77,7 +77,7 @@ func standInAuditor(t *testing.T, observer Observer, checks map[string]standIn) 
 	before := runtime.GOMAXPROCS(len(canonical))
 	t.Cleanup(func() { runtime.GOMAXPROCS(before) })
 
-	sa := NewSecurityAuditor(Options{
+	sa := NewSecurityAuditor(t.Context(), Options{
 		Checks:   slices.Sorted(maps.Keys(checks)),
 		Observer: observer,
 		HostInfo: &osfingerprint.OSInfo{},
@@ -208,7 +208,7 @@ func TestRunAuditRefusesAnUnknownOrEmptySet(t *testing.T) {
 		}
 	}
 
-	enabled, err := enabledSet(NewSecurityAuditor(Options{}).checkRunners(), []string{selection.NameSSH, selection.NameSSH})
+	enabled, err := enabledSet(NewSecurityAuditor(t.Context(), Options{}).checkRunners(), []string{selection.NameSSH, selection.NameSSH})
 	if err != nil || len(enabled) != 1 || !enabled[selection.NameSSH] {
 		t.Errorf("a check named twice enables %v, %v", enabled, err)
 	}

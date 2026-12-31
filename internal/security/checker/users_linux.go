@@ -47,6 +47,7 @@ var platformRules = platformRuleSet{
 	hashExposed:        ruleHashExposed,
 	nullok:             "users.pam_unix_nullok",
 	weakHash:           "users.pam_unix_weak_hash",
+	pamPaths:           rulePAMPaths,
 }
 
 // hostPAM is the PAM configuration the users check reads, as Linux-PAM reads
@@ -55,8 +56,8 @@ type hostPAM = *linuxPAM
 
 // newHostPAM returns the reading of the configuration a host of families
 // has.
-func newHostPAM(families []registry.Distro) hostPAM {
-	return newLinuxPAM(fspath.Host("/"), pamLayoutFor(families))
+func newHostPAM(ctx context.Context, families []registry.Distro) hostPAM {
+	return newLinuxPAM(fspath.Host(ctx, "/"), pamLayoutFor(families))
 }
 
 // unusablePrefixes begin a shadow password field that passwd -l locked or
@@ -110,9 +111,9 @@ func readHostAccounts(ctx context.Context, pam hostPAM, families []registry.Dist
 
 	use := readPAMUnix(pam, pamUnixNullok)
 	host.applyNullok(use, linuxNullokShips, families)
-	build := installedPAMUnix(ctx)
+	build := installedPAMUnix(ctx, pam.layout.modules)
 	host.pamUnixFile = build.module
-	host.applyHashMethod(use, build, readEncryptMethods(fspath.Host("/")))
+	host.applyHashMethod(use, build, readEncryptMethods(fspath.Host(ctx, "/")))
 	return host, nil
 }
 

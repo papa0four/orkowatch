@@ -480,7 +480,7 @@ func (c *auditCmd) runAuditWithTimeout(cmd *cobra.Command, mask selection.CheckM
 	ending, runErr := tui.Run(ctx, c.progressOptions(mask, interactive), func(ctx context.Context, reporter tui.Reporter) error {
 		var host *osfingerprint.OSInfo
 		host, matched = c.matchHost(ctx, data, reporter)
-		auditor := audit.NewSecurityAuditor(audit.Options{
+		auditor := audit.NewSecurityAuditor(ctx, audit.Options{
 			Observer:       Observe(reporter),
 			FilePermsPath:  c.scanRoot,
 			Checks:         selection.EnabledChecks(mask),
@@ -643,7 +643,7 @@ func (r auditReport) refreshFor() tui.Refresher {
 		return nil
 	}
 	offered := r.c.refresh()
-	offered.Run, offered.Rematch, offered.Host = r.data, r.again().rematch, host
+	offered.Run, offered.Rematch, offered.Host = r.data, r.again().rematch, func(context.Context) (*osfingerprint.OSInfo, error) { return host() }
 	return &offered
 }
 

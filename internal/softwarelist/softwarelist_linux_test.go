@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 )
 
@@ -770,10 +771,10 @@ const maxArguments = 6 << 20
 // it; one that is not under /usr, or whose other path leads elsewhere, is
 // not.
 func TestUnmerged(t *testing.T) {
-	if alias, ok := unmerged("/etc/passwd"); ok {
+	if alias, ok := unmerged(fspath.OnHost(t.Context()), "/etc/passwd"); ok {
 		t.Errorf("/etc/passwd has the unmerged path %q", alias)
 	}
-	if alias, ok := unmerged("/usr/no/such/file"); ok {
+	if alias, ok := unmerged(fspath.OnHost(t.Context()), "/usr/no/such/file"); ok {
 		t.Errorf("a file that is not there has the unmerged path %q", alias)
 	}
 	sh, err := filepath.EvalSymlinks("/usr/bin/sh")
@@ -786,7 +787,7 @@ func TestUnmerged(t *testing.T) {
 	if !strings.HasPrefix(sh, "/usr/bin/") {
 		t.Skipf("/usr/bin/sh leads to %s", sh)
 	}
-	if alias, ok := unmerged(sh); !ok || alias != strings.TrimPrefix(sh, "/usr") {
+	if alias, ok := unmerged(fspath.OnHost(t.Context()), sh); !ok || alias != strings.TrimPrefix(sh, "/usr") {
 		t.Errorf("%s has the unmerged path %q, %t", sh, alias, ok)
 	}
 }

@@ -80,6 +80,42 @@ type (
 		mask  uint32
 		flags uint8
 	}
+
+	// aclEntry is one entry of an access control list, of the kind its header
+	// states.
+	aclEntry struct {
+		aclGrant
+		kind uint8
+	}
+
+	// aclRights is what a descriptor lets each account do, as Windows decides
+	// it. open is set where there is no list, which grants everyone
+	// everything, and ownerNamed where an entry for OWNER RIGHTS applies,
+	// which takes from the owner what an owner otherwise has.
+	aclRights struct {
+		owner      *windows.SID
+		held       []aclRight
+		open       bool
+		ownerNamed bool
+	}
+
+	// aclRight is what one entry gives a SID, less what an entry before it
+	// denies. conditional is set where the entry holds under a condition.
+	aclRight struct {
+		sid         *windows.SID
+		mask        uint32
+		conditional bool
+	}
+)
+
+// The kinds of entry that carry a mask and a SID and nothing between them.
+// Those with a condition are given for x/sys/windows, which lacks them, from
+// winnt.h.
+const (
+	aceAllowed            = windows.ACCESS_ALLOWED_ACE_TYPE
+	aceDenied             = windows.ACCESS_DENIED_ACE_TYPE
+	aceAllowedConditional = 0x9
+	aceDeniedConditional  = 0xA
 )
 
 // newACLReader prepares a reader and the well-known SIDs it classifies
@@ -111,14 +147,33 @@ func newACLReader() (*aclReader, error) {
 // inherited entries of a descriptor without SE_DACL_AUTO_INHERITED unmarked,
 // so that each was taken as set on the path. Microsoft documents neither.
 func (a *aclReader) grants(path string) (grants []aclGrant, open bool, err error) {
-	if len(path) >= longPathThreshold && !strings.HasPrefix(path, longPathPrefix) {
-		path = longPathPrefix + path
-	}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := securityOf(path, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return nil, false, err
 	}
 	a.descriptor = sd
+	entries, open, err := aclEntries(sd)
+	for _, entry := range entries {
+		if entry.kind == aceAllowed {
+			grants = append(grants, entry.aclGrant)
+		}
+	}
+	return grants, open, err
+}
+
+// securityOf reads what is asked for of path's descriptor. A path that is a
+// link is read for itself and not for what it leads to.
+func securityOf(path string, parts windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+	if len(path) >= longPathThreshold && !strings.HasPrefix(path, longPathPrefix) {
+		path = longPathPrefix + path
+	}
+	return windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, parts)
+}
+
+// aclEntries are the entries of sd's access control list in their order, which
+// point into it, and those of a kind not named above without a SID. open
+// reports that there is no list.
+func aclEntries(sd *windows.SECURITY_DESCRIPTOR) (entries []aclEntry, open bool, err error) {
 	dacl, _, err := sd.DACL()
 	switch {
 	case errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND), err == nil && dacl == nil:
@@ -126,22 +181,72 @@ func (a *aclReader) grants(path string) (grants []aclGrant, open bool, err error
 	case err != nil:
 		return nil, false, err
 	}
-
+	entries = make([]aclEntry, 0, dacl.AceCount)
 	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
 			return nil, false, fmt.Errorf("read access control entry %d: %w", i, err)
 		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+		entry := aclEntry{kind: ace.Header.AceType, aclGrant: aclGrant{flags: ace.Header.AceFlags}}
+		switch entry.kind {
+		case aceAllowed, aceDenied, aceAllowedConditional, aceDeniedConditional:
+			entry.mask = uint32(ace.Mask)
+			entry.sid = (*windows.SID)(unsafe.Pointer(&ace.SidStart)) // #nosec G103 -- SID embedded in an entry GetAce validated
+		}
+		entries = append(entries, entry)
+	}
+	return entries, false, nil
+}
+
+// aclRightsOf decides sd's entries as Windows does: in their order, the first
+// to grant or deny a right being the one that holds. A denial is applied to
+// the SID it names and, where it names everyone, to all of them. One that
+// names another group is not, since who is in the group is not read, so a
+// right may be given here that Windows denies and none is left out. A
+// conditional denial is not applied for the same reason. An entry that
+// applies only to what is made beneath gives nothing here, and neither does
+// one for CREATOR OWNER, which only stands for whoever makes that. One for
+// OWNER RIGHTS is the owner's. An entry of a kind Windows does not put on a
+// file is an error.
+func aclRightsOf(sd *windows.SECURITY_DESCRIPTOR) (aclRights, error) {
+	owner, _, err := sd.Owner()
+	switch {
+	case err != nil:
+		return aclRights{}, err
+	case owner == nil:
+		return aclRights{}, errors.New("it has no owner")
+	}
+	entries, open, err := aclEntries(sd)
+	if err != nil {
+		return aclRights{}, err
+	}
+	rights := aclRights{owner: owner, open: open}
+	denied := map[string]uint32{}
+	var deniedAll uint32
+	for _, entry := range entries {
+		if entry.flags&aceInheritOnly != 0 {
 			continue
 		}
-		grants = append(grants, aclGrant{
-			sid:   (*windows.SID)(unsafe.Pointer(&ace.SidStart)), // #nosec G103 -- SID embedded in an entry GetAce validated
-			mask:  uint32(ace.Mask),
-			flags: ace.Header.AceFlags,
-		})
+		if entry.sid == nil {
+			return aclRights{}, fmt.Errorf("an access control entry of type %d, which is not read", entry.kind)
+		}
+		if entry.sid.IsWellKnown(windows.WinCreatorOwnerRightsSid) {
+			rights.ownerNamed, entry.sid = true, owner
+		}
+		switch entry.kind {
+		case aceDenied:
+			denied[entry.sid.String()] |= entry.mask
+			if entry.sid.IsWellKnown(windows.WinWorldSid) {
+				deniedAll |= entry.mask
+			}
+		case aceAllowed, aceAllowedConditional:
+			left := entry.mask &^ (denied[entry.sid.String()] | deniedAll)
+			if left != 0 && !entry.sid.IsWellKnown(windows.WinCreatorOwnerSid) {
+				rights.held = append(rights.held, aclRight{sid: entry.sid, mask: left, conditional: entry.kind == aceAllowedConditional})
+			}
+		}
 	}
-	return grants, false, nil
+	return rights, nil
 }
 
 // broadGroup reports which well-known broad group sid is, if any.
@@ -154,25 +259,30 @@ func (a *aclReader) broadGroup(sid *windows.SID) (windows.WELL_KNOWN_SID_TYPE, b
 	return 0, false
 }
 
-// resolve returns what sid resolves to, asking the system once per SID. A
-// lookup that fails for any reason other than the SID being unmapped is
-// treated as resolved, so an unreachable domain controller does not turn
-// every domain account into an orphan.
+// resolve returns what sid resolves to, asking the system once per SID.
 func (a *aclReader) resolve(sid *windows.SID) principal {
 	key := sid.String()
 	if known, seen := a.principals[key]; seen {
 		return known
 	}
+	resolved := principalOf(sid)
+	a.principals[key] = resolved
+	return resolved
+}
 
+// principalOf asks the system what sid resolves to. A lookup that fails for
+// any reason other than the SID being unmapped is treated as resolved, so an
+// unreachable domain controller does not turn every domain account into an
+// orphan.
+func principalOf(sid *windows.SID) principal {
 	account, domain, _, err := sid.LookupAccount("")
-	resolved := principal{name: key, resolved: !errors.Is(err, windows.ERROR_NONE_MAPPED)}
+	resolved := principal{name: sid.String(), resolved: !errors.Is(err, windows.ERROR_NONE_MAPPED)}
 	if err == nil {
 		resolved.name = account
 		if domain != "" {
 			resolved.name = domain + `\` + account
 		}
 	}
-	a.principals[key] = resolved
 	return resolved
 }
 

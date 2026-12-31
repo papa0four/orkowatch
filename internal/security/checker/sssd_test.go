@@ -25,6 +25,15 @@ func sssdFile(content string) *fstest.MapFile {
 	return &fstest.MapFile{Data: []byte(content), Mode: 0o600, Sys: owned{}}
 }
 
+// sssdFilesRead names the files config was read from, in order.
+func sssdFilesRead(config sssdConfig) []string {
+	var names []string
+	for _, file := range config.files {
+		names = append(names, file.File)
+	}
+	return names
+}
+
 // runSSSD judges the SSSD configuration in fsys on a host with the given
 // release installed, or with none readable when release is empty.
 func runSSSD(fsys fs.ReadLinkFS, release string) map[registry.FindingKey]finding.Condition {
@@ -65,8 +74,8 @@ func TestReadSSSDConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFiles := []string{"etc/sssd/sssd.conf", "etc/sssd/conf.d/10-first.conf", "etc/sssd/conf.d/20-second.conf", "etc/sssd/conf.d/B.conf", "etc/sssd/conf.d/a.conf"}
-	if !reflect.DeepEqual(config.files, wantFiles) {
-		t.Errorf("files %v, want %v", config.files, wantFiles)
+	if got := sssdFilesRead(config); !slices.Equal(got, wantFiles) {
+		t.Errorf("files %v, want %v", got, wantFiles)
 	}
 	if set, _ := config.get("domain/corp", "cache_credentials"); set.value != "true" || set.file != "etc/sssd/conf.d/20-second.conf" || set.line != 2 {
 		t.Errorf("the later snippet is not in force: %+v", set)
@@ -217,12 +226,28 @@ func TestRecordSSSDRules(t *testing.T) {
 		"start_tls unset, release unknown": {domain("id_provider = ldap", "ldap_uri = ldap://a"), "", ruleSSSDLDAPClear, finding.ResultUnknown, "the release could not be read"},
 		"start_tls false from 2.10.0": {domain("id_provider = ldap", "ldap_backup_uri = LDAP://b", "ldap_id_use_start_tls = False"), "2.10.2", ruleSSSDLDAPClear, finding.ResultFail,
 			"[domain/corp] ldap_id_use_start_tls value=False line=/etc/sssd/sssd.conf:8 version=2.10.2|[domain/corp] ldap_uri state=not set|[domain/corp] ldap_backup_uri value=LDAP://b line=/etc/sssd/sssd.conf:7"},
-		"start_tls true":      {domain("id_provider = ldap", "ldap_uri = ldap://a", "ldap_id_use_start_tls = true"), "2.9.9", ruleSSSDLDAPClear, finding.ResultPass, ""},
-		"ldaps servers only":  {domain("id_provider = ldap", "ldap_uri = ldaps://a, ldaps://b"), "2.9.9", ruleSSSDLDAPClear, finding.ResultPass, ""},
-		"servers on the host": {domain("id_provider = ldap", "ldap_uri = ldap://127.0.0.1, LDAP://localhost:389", "ldap_backup_uri = ldap://[::1]/"), "2.9.9", ruleSSSDLDAPClear, finding.ResultPass, ""},
+		"start_tls true":                            {domain("id_provider = ldap", "ldap_uri = ldap://a", "ldap_id_use_start_tls = true"), "2.9.9", ruleSSSDLDAPClear, finding.ResultPass, ""},
+		"ldaps servers only":                        {domain("id_provider = ldap", "ldap_uri = ldaps://a, ldaps://b"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "SSSD follows referrals for [domain/corp]"},
+		"servers on the host":                       {domain("id_provider = ldap", "ldap_uri = ldap://127.0.0.1, LDAP://localhost:389", "ldap_backup_uri = ldap://[::1]/"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "SSSD follows referrals for [domain/corp]"},
+		"a server on the host, referrals false":     {domain("id_provider = ldap", "ldap_uri = ldapi:///", "ldap_referrals = False"), "2.9.9", ruleSSSDLDAPClear, finding.ResultPass, ""},
+		"a server on the host, referrals true":      {domain("id_provider = ldap", "ldap_uri = ldapi:///", "ldap_referrals = true"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "referral"},
+		"a server on the host, referrals undecided": {domain("id_provider = ldap", "ldap_uri = ldapi:///", "ldap_referrals = maybe"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "neither true nor false"},
+		"ldaps, start_tls true":                     {domain("id_provider = ldap", "ldap_uri = ldaps://a", "ldap_id_use_start_tls = true"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "referrals"},
+		"ldaps from 2.10.0":                         {domain("id_provider = ldap", "ldap_uri = ldap://a, ldaps://b"), "2.13.2", ruleSSSDLDAPClear, finding.ResultUnknown, "referrals"},
+		"ldaps, referrals false":                    {domain("id_provider = ldap", "ldap_uri = ldaps://a", "ldap_referrals = false"), "2.9.9", ruleSSSDLDAPClear, finding.ResultPass, ""},
+		"ldaps, start_tls true, no referrals":       {domain("id_provider = ldap", "ldap_uri = ldaps://a", "ldap_id_use_start_tls = true", "ldap_referrals = false"), "2.9.9", ruleSSSDLDAPClear, finding.ResultPass, ""},
+		"_srv_ beside ldaps, referrals false":       {domain("id_provider = ldap", "ldap_uri = _srv_, ldaps://a", "ldap_referrals = false"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "discover its servers"},
+		"_srv_ beside a server in clear": {domain("id_provider = ldap", "ldap_uri = _srv_, ldap://a"), "2.9.9", ruleSSSDLDAPClear, finding.ResultFail,
+			"[domain/corp] ldap_id_use_start_tls state=not set version=2.9.9|[domain/corp] ldap_uri value=_srv_, ldap://a line=/etc/sssd/sssd.conf:7|[domain/corp] ldap_backup_uri state=not set"},
+		"_srv_ with start_tls": {domain("id_provider = ldap", "ldap_uri = _srv_", "ldap_id_use_start_tls = true"), "2.9.9", ruleSSSDLDAPClear, finding.ResultPass, ""},
+		"a scheme not given beside one in clear": {domain("id_provider = ldap", "ldap_uri = cldap://a, ldap://b"), "2.9.9", ruleSSSDLDAPClear, finding.ResultFail,
+			"[domain/corp] ldap_id_use_start_tls state=not set version=2.9.9|[domain/corp] ldap_uri value=cldap://a, ldap://b line=/etc/sssd/sssd.conf:7|[domain/corp] ldap_backup_uri state=not set"},
+		"a scheme not given, start_tls true":   {domain("id_provider = ldap", "ldap_uri = cldap://a", "ldap_id_use_start_tls = true"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, `names the server "cldap://a"`},
+		"a scheme the manual does not give":    {domain("id_provider = ldap", "ldap_uri = cldap://a", "ldap_referrals = false"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, `names the server "cldap://a"`},
+		"a server on the host, start_tls true": {domain("id_provider = ldap", "ldap_uri = ldap://localhost", "ldap_id_use_start_tls = true"), "2.9.9", ruleSSSDLDAPClear, finding.ResultPass, ""},
 		"one server off the host": {domain("id_provider = ldap", "ldap_uri = ldap://127.0.0.1, ldap://a"), "2.9.9", ruleSSSDLDAPClear, finding.ResultFail,
 			"[domain/corp] ldap_id_use_start_tls state=not set version=2.9.9|[domain/corp] ldap_uri value=ldap://127.0.0.1, ldap://a line=/etc/sssd/sssd.conf:7|[domain/corp] ldap_backup_uri state=not set"},
-		"servers discovered":       {domain("id_provider = ldap"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "discovers its servers"},
+		"servers discovered":       {domain("id_provider = ldap"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "discover its servers"},
 		"SASL mechanism":           {domain("id_provider = ldap", "ldap_uri = ldap://a", "ldap_sasl_mech = GSSAPI"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "SASL security layer"},
 		"start_tls not a boolean":  {domain("id_provider = ldap", "ldap_uri = ldap://a", "ldap_id_use_start_tls = yes"), "2.9.9", ruleSSSDLDAPClear, finding.ResultUnknown, "neither true nor false"},
 		"identities not from ldap": {domain("id_provider = files", "auth_provider = krb5"), "2.9.9", ruleSSSDLDAPClear, finding.ResultNotApplicable, "no active domain takes its identities from the ldap provider"},
@@ -315,8 +340,9 @@ func TestSSSDSnippetIsPresence(t *testing.T) {
 
 // A snippet that is a link is the file it leads to, applied where the link
 // stands and named once. A snippet that is a link to no file is passed over
-// and stated, and the rest is used. sssd.conf as a link to nowhere is no
-// file, and as a link to itself is an error.
+// and stated, and the rest is used. sssd.conf as a link to nowhere is stated
+// and is no file, as SSSD 2.9 was seen to take it, and as a link to itself is
+// an error.
 func TestReadSSSDConfigThroughLinks(t *testing.T) {
 	fsys := fstest.MapFS{
 		"etc/sssd/sssd.conf":           sssdFile("[sssd]\ndomains = corp\n[domain/corp]\ncache_credentials = true\n"),
@@ -329,8 +355,8 @@ func TestReadSSSDConfigThroughLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"etc/sssd/sssd.conf", "etc/sssd/conf.d/10-real.conf"}; !slices.Equal(config.files, want) {
-		t.Errorf("files %v, want %v", config.files, want)
+	if want := []string{"etc/sssd/sssd.conf", "etc/sssd/conf.d/10-real.conf"}; !slices.Equal(sssdFilesRead(config), want) {
+		t.Errorf("files %v, want %v", sssdFilesRead(config), want)
 	}
 	if set, _ := config.get("domain/corp", "cache_credentials"); set.value != "false" || set.file != "etc/sssd/conf.d/10-real.conf" || set.line != 2 {
 		t.Errorf("the setting of a linked snippet: %+v", set)
@@ -352,8 +378,13 @@ func TestReadSSSDConfigThroughLinks(t *testing.T) {
 		}
 	}
 
-	if _, err := readSSSDConfig(fstest.MapFS{"etc/sssd/sssd.conf": linkTo("absent")}); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("sssd.conf as a link to nowhere: %v, want fs.ErrNotExist", err)
+	gone, err := readSSSDConfig(fstest.MapFS{"etc/sssd/sssd.conf": linkTo("absent")})
+	if want := []string{"/etc/sssd/sssd.conf is a link that leads nowhere"}; !errors.Is(err, fs.ErrNotExist) || !slices.Equal(gone.skipped, want) {
+		t.Errorf("sssd.conf as a link to nowhere: %v, skipped %q, want fs.ErrNotExist and %q", err, gone.skipped, want)
+	}
+	absent, err := readSSSDConfig(fstest.MapFS{"etc/passwd": text("")})
+	if !errors.Is(err, fs.ErrNotExist) || len(absent.skipped) != 0 {
+		t.Errorf("no sssd.conf: %v, skipped %q, want fs.ErrNotExist and nothing", err, absent.skipped)
 	}
 	if _, err := readSSSDConfig(fstest.MapFS{"etc/sssd/sssd.conf": linkTo("sssd.conf")}); !errors.Is(err, fspath.ErrLoop) {
 		t.Errorf("sssd.conf as a link to itself: %v, want ErrLoop", err)

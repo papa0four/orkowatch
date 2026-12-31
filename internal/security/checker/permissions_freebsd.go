@@ -16,8 +16,8 @@ func platformPermissionRules(registry.OSContext) []registry.FindingKey {
 	return []registry.FindingKey{ruleHardLinks}
 }
 
-func checkPlatformPermissions(_ context.Context, _ registry.OSContext, root string, r *report) {
-	checkHardLinks(root, r)
+func checkPlatformPermissions(ctx context.Context, _ registry.OSContext, root string, r *report) {
+	checkHardLinks(ctx, root, r)
 }
 
 // platformLocations adds none: hier(7) puts home directories under /home and

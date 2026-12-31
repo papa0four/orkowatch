@@ -9,6 +9,7 @@ package registry
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -270,10 +271,10 @@ func familyIndex(platform Platform) (familyRegistry, bool) {
 // from ID and ID_LIKE, chooses which registry files apply to the host,
 // which the fingerprint's single family does not say, and where none but
 // the generic rules apply the context says why.
-func DetectOS() OSContext {
+func DetectOS(ctx context.Context) OSContext {
 	switch platform := detectPlatform(); platform {
 	case PlatformLinux:
-		release, err := osfingerprint.OSRelease()
+		release, err := osfingerprint.OSRelease(ctx)
 		families, fallback := linuxFamilies(release, err)
 		return OSContext{
 			Platform: PlatformLinux,

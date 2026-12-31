@@ -34,7 +34,7 @@ func listed(t *testing.T) (matching.Matching, *held.Run, *held.Run) {
 	s := store.At(filepath.Join(t.TempDir(), "store"))
 	lists := matchingtest.Files{Dataset: datasettest.Dataset{Name: "lists", Applies: true}}
 	datasettest.Put(t, s.Root(), lists, datasettest.PartContent, matchingtest.Now.Add(-time.Hour), nil)
-	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Coverage: "nothing"}
+	m := matching.Matching{Host: func(context.Context) (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Coverage: "nothing"}
 	return m, matchingtest.HeldIn(s, lists), matchingtest.HeldIn(store.At(filepath.Join(t.TempDir(), "empty")), lists)
 }
 
@@ -188,7 +188,7 @@ func snapAudited(t *testing.T) (matching.Matching, *held.Run, *ScanResult) {
 	t.Helper()
 	lists := matchingtest.Files{Dataset: datasettest.Dataset{Name: "lists", Applies: true}}
 	records := matchingtest.Snaps{Dataset: datasettest.Dataset{Name: "snap-records", Applies: true}}
-	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Snaps: []held.SnapSource{records}, Coverage: "nothing"}
+	m := matching.Matching{Host: func(context.Context) (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Snaps: []held.SnapSource{records}, Coverage: "nothing"}
 	both, alone := store.At(filepath.Join(t.TempDir(), "both")), store.At(filepath.Join(t.TempDir(), "records"))
 	datasettest.Put(t, both.Root(), lists, datasettest.PartContent, matchingtest.Now.Add(-time.Hour), nil)
 	for _, s := range []store.Store{both, alone} {
@@ -266,7 +266,7 @@ func TestAllListsTheVulnerabilitiesOfThePackageInsideASnap(t *testing.T) {
 func TestAllSaysASnapAConditionRestsOnWasNotJudged(t *testing.T) {
 	lists := matchingtest.Files{Dataset: datasettest.Dataset{Name: "lists", Applies: true}}
 	records := matchingtest.Snaps{Dataset: datasettest.Dataset{Name: "snap-records", Applies: true}}
-	m := matching.Matching{Host: func() (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Snaps: []held.SnapSource{records}, Coverage: "nothing"}
+	m := matching.Matching{Host: func(context.Context) (*osfingerprint.OSInfo, error) { return matchingtest.Debian, nil }, Files: lists, Snaps: []held.SnapSource{records}, Coverage: "nothing"}
 	s := store.At(filepath.Join(t.TempDir(), "lists"))
 	datasettest.Put(t, s.Root(), lists, datasettest.PartContent, matchingtest.Now.Add(-time.Hour), nil)
 	data := matchingtest.HeldIn(s, lists, records)

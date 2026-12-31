@@ -9,6 +9,8 @@ import (
 	"net"
 	"slices"
 	"strings"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 // nslcdConfFile is where nslcd reads its configuration on every supported
@@ -17,6 +19,10 @@ import (
 const (
 	nslcdConfFile = "etc/nslcd.conf"
 	nslcdConfPath = "/" + nslcdConfFile
+
+	// nslcdAbsent is why a rule on the configuration was not checked on a
+	// host with none.
+	nslcdAbsent = nslcdConfPath + " is not present"
 )
 
 // How a client reaches the server a URI names.
@@ -62,10 +68,13 @@ type (
 	// nslcdConfig is nslcd.conf as nslcd reads it. refused says why nslcd
 	// does not start with the file, as far as the options judged show: an
 	// unknown keyword also stops it, and which keywords it knows differs by
-	// release, so that is not read.
+	// release, so that is not read. found is the file as its walk met it,
+	// and walked every path the reader walked.
 	nslcdConfig struct {
 		options ldapOptions
 		refused []string
+		found   fspath.Found
+		walked  *fspath.Files
 	}
 )
 
@@ -95,14 +104,23 @@ func (o ldapOptions) last(option string) (setting, bool) {
 	return settings[len(settings)-1], true
 }
 
-// readNslcdConfig reads nslcd.conf and notes what nslcd refuses in it.
-func readNslcdConfig(fsys fs.FS) (nslcdConfig, error) {
-	data, err := fs.ReadFile(fsys, nslcdConfFile)
+// readNslcdConfig reads nslcd.conf and notes what nslcd refuses in it. The
+// file is found by a walk and read as the file the walk met, and what was
+// walked is returned with an error as well.
+func readNslcdConfig(fsys fs.ReadLinkFS) (nslcdConfig, error) {
+	files := fspath.In(fsys)
+	config := nslcdConfig{walked: files}
+	found, err := files.Find(nslcdConfFile)
 	if err != nil {
-		return nslcdConfig{}, err
+		return config, err
 	}
-	options := readLDAPOptions(nslcdConfFile, data)
-	return nslcdConfig{options: options, refused: nslcdRefusals(options)}, nil
+	data, err := files.Read(found)
+	if err != nil {
+		return config, err
+	}
+	config.found, config.options = found, readLDAPOptions(nslcdConfFile, data)
+	config.refused = nslcdRefusals(config.options)
+	return config, nil
 }
 
 // nslcdRefusals returns each line of the options judged that nslcd was seen
@@ -125,6 +143,7 @@ func nslcdRefusals(options ldapOptions) []string {
 		},
 		"tls_reqcert": func(value string) bool { _, ok := nslcdReqcert[value]; return ok },
 		"ignorecase":  func(value string) bool { return slices.Contains(slices.Concat(nslcdTrue, nslcdFalse), value) },
+		"referrals":   func(value string) bool { return slices.Contains(slices.Concat(nslcdTrue, nslcdFalse), value) },
 	}
 	for name, settings := range options {
 		accepts, judged := single[name]
@@ -177,6 +196,24 @@ func (c nslcdConfig) encrypted() (setting, bool) {
 	return setting{}, false
 }
 
+// follows reports whether nslcd follows a referral, by which a server sends a
+// client to another one: the last referrals line is the one in force, and
+// "The default behaviour is to chase referrals" (nslcd.conf(5)).
+func (c nslcdConfig) follows() bool {
+	set, ok := c.options.last("referrals")
+	return !ok || slices.Contains(nslcdTrue, strings.ToLower(set.value))
+}
+
+// searchesAfterLogin reports whether nslcd searches the directory as the user
+// once a login is accepted, where a referral takes the password given at the
+// login to the server it names. BASE, the default, looks up the user's own
+// entry and NONE nothing, and neither was seen to send it (nslcd.conf(5), for
+// pam_authc_search).
+func (c nslcdConfig) searchesAfterLogin() bool {
+	set, ok := c.options.last("pam_authc_search")
+	return ok && !strings.EqualFold(set.value, "BASE") && !strings.EqualFold(set.value, "NONE")
+}
+
 // nslcdReach is how nslcd reaches a server one uri argument names. DNS, alone
 // or followed by a domain, has it look the servers up and was seen to give
 // ldap:// ones. DNSLDAPS gives ldaps:// ones from the release whose
@@ -197,7 +234,8 @@ func nslcdReach(server string) ldapReach {
 // names: over TLS for ldaps, and for ldap in clear unless the client asks for
 // TLS itself. An ldapi socket, a loopback address, localhost and an ldap URI
 // with no host, which the library was seen to take as the host itself, do not
-// leave the host. The scheme is read without regard to case, as the library
+// leave the host, though a server there can refer the client to one that is
+// not on it. The scheme is read without regard to case, as the library
 // reads it.
 func ldapReachOf(uri string) ldapReach {
 	scheme, rest, ok := strings.Cut(uri, "://")
