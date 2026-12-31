@@ -139,13 +139,13 @@ Two rules judge a directory, and they differ on purpose:
   not used since a file takes its access from its directory.
 - `openTarget` opens the regular file a path leads to, links followed, for a file an
   administrator may keep behind a link, as sshd's configuration. It does not wait on a
-  FIFO.
+  FIFO. `openListed` opens a directory as well, for `Host.Open`. Both judge the open file.
 - `OpenRegular` opens a file for reading only when it is a regular file, and fails
   with `ErrNotRegular` otherwise. It does not follow a link (`O_NOFOLLOW` on Unix,
   `FILE_FLAG_OPEN_REPARSE_POINT` on Windows), does not wait on a FIFO (`O_NONBLOCK`),
   and judges the type from the open file or handle, not from the path a second time.
 - `Host` (`host.go`) is the file system under a root as a reader of the host's own
-  files takes it, in place of `os.DirFS`. A file is opened through `openTarget`, so a
+  files takes it, in place of `os.DirFS`. A file is read through `openTarget`, so a
   FIFO or a device in a directory a reader lists, or that an include names, fails with
   `ErrNotRegular` and is never waited on. A file read whole is read up to 16 MiB
   (`maxHostFile`, a chosen bound) and fails with `ErrTooLarge` beyond it. A link is

@@ -21,7 +21,9 @@ func TestAFIFOIsRefusedAtOnce(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Skipf("no FIFO can be made here: %v", err)
 	}
-	for name, open := range map[string]func(string) (*os.File, error){"OpenRegular": OpenRegular, "openTarget": openTarget} {
+	for name, open := range map[string]func(string) (*os.File, error){
+		"OpenRegular": OpenRegular, "openTarget": openTarget, "openListed": openListed,
+	} {
 		done := make(chan error, 1)
 		go func() {
 			_, err := open(fifo)
