@@ -296,6 +296,60 @@ func TestParseScopesMatchBlocks(t *testing.T) {
 	}
 }
 
+// A file included from a Match block sets nothing for a connection the block
+// does not match (sshd_config(5), "conditional inclusion"), whatever the file's
+// own Match lines say, as sshd -T was seen to answer for each case here on
+// Linux, FreeBSD, and Windows.
+func TestAnIncludeInAMatchIsConditional(t *testing.T) {
+	const open, closed = "PasswordAuthentication yes\nPermitRootLogin no\n", "PasswordAuthentication no\n"
+	for name, tc := range map[string]struct {
+		files    map[string]string
+		want     finding.Result
+		criteria string
+	}{
+		"Match all where the block matches some": {map[string]string{
+			"sshd_config": open + "Match User alice\nInclude a\n", "a": "Match all\n" + closed,
+		}, finding.ResultFail, ""},
+		"a file further in": {map[string]string{
+			"sshd_config": open + "Match User alice\nInclude a\n", "a": "Match all\nInclude b\n", "b": "Match all\n" + closed,
+		}, finding.ResultFail, ""},
+		"a block below another": {map[string]string{
+			"sshd_config": open + "Match all\nX11Forwarding no\nMatch User alice\nInclude a\n", "a": "Match all\n" + closed,
+		}, finding.ResultFail, ""},
+		"Match all where the block is Match all": {map[string]string{
+			"sshd_config": open + "Match all\nInclude a\n", "a": "Match all\n" + closed,
+		}, finding.ResultPass, ""},
+		"both criteria are named": {map[string]string{
+			"sshd_config": "PermitRootLogin no\n" + closed + "Match User alice\nInclude a\n", "a": "Match Address 192.0.2.0/24\nPasswordAuthentication yes\n",
+		}, finding.ResultFail, "User alice and Address 192.0.2.0/24"},
+		"the block's own value is first": {map[string]string{
+			"sshd_config": "PermitRootLogin no\n" + closed + "Match User alice\n" + closed + "Include a\n", "a": "Match all\nPasswordAuthentication yes\n",
+		}, finding.ResultPass, ""},
+		"an earlier criterion under Match all": {map[string]string{
+			"sshd_config": "PermitRootLogin no\n" + closed + "Match all\nInclude a\n", "a": "Match User alice\nPasswordAuthentication yes\nMatch all\n" + closed,
+		}, finding.ResultFail, "User alice"},
+	} {
+		dir := writeConfig(t, tc.files)
+		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}})
+		checkSSHDConfig(t.Context(), r, filepath.Join(dir, "sshd_config"), sshdPlatform{}, noSSHD(), Listeners{View: loopbackSSHD()})
+		got := conditions(r)[ruleSSHPassword]
+		if got.Result != tc.want {
+			t.Errorf("%s: %s (%s), want %s", name, got.Result, got.Reason, tc.want)
+		}
+		if tc.want != finding.ResultFail {
+			continue
+		}
+		if !slices.ContainsFunc(got.Evidence, func(e finding.Evidence) bool { return factValue(e, finding.FactMatch) == tc.criteria }) {
+			t.Errorf("%s: no evidence set for %q in %+v", name, tc.criteria, got.Evidence)
+		}
+	}
+
+	dir := writeConfig(t, map[string]string{"sshd_config": "Match User alice\nInclude a\n", "a": "Match all\nPort 2222\n"})
+	if _, err := parseIn(t, dir); err == nil || !strings.Contains(err.Error(), "not allowed within a Match block") {
+		t.Errorf("a Port under Match all in a file included from a Match block: %v, want it refused", err)
+	}
+}
+
 // An Include takes a file whose name begins with a period only where its
 // pattern names the period, as sshd -T did on OpenSSH 8.0 and 9.2.
 func TestIncludeSkipsHiddenFiles(t *testing.T) {

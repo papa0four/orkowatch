@@ -50,9 +50,9 @@ type (
 		listenPorts []string
 	}
 
-	// sshMatchBlock is one Match block: its criteria as written and the first
-	// value of each keyword set inside it. always is set for Match all, which
-	// every connection matches.
+	// sshMatchBlock is one Match block: its criteria as written, after those
+	// of the block its file was included from, and the first value of each
+	// keyword set inside it. always is set for one every connection matches.
 	sshMatchBlock struct {
 		criteria string
 		always   bool
@@ -105,6 +105,15 @@ type (
 		reading includeChain
 
 		emptyDirectory bool
+	}
+
+	// sshdLine is where a line of a configuration is: its file, its number
+	// there, and the block the file was included from, which is an index of
+	// the Match blocks or outsideMatch.
+	sshdLine struct {
+		file     string
+		number   int
+		included int
 	}
 
 	// sshRule pairs a directive with the rules it decides. absentKey is empty
@@ -238,6 +247,9 @@ const sshdDeprecated = "Deprecated option"
 // without regard to case and refuses it beside any other criterion.
 const matchAll = "all"
 
+// outsideMatch is the block of a line in no Match block.
+const outsideMatch = -1
+
 // The keywords the parser acts on, in the lower case it compares them in.
 // keywordChallengeResponse is the deprecated alias of keywordKeyboard and is
 // read as it.
@@ -359,42 +371,43 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 // an included file is read in place with a glob expanded in lexical order, an
 // Include that matches nothing is ignored, and a Match block, including one
 // begun inside an included file, ends at the next Match line or at the end of
-// the file it began in. Port and ListenAddress are refused in a Match block
-// other than Match all, where sshd -T on OpenSSH 8.0 and 9.2 took them. On a
-// read error what was read is returned with it.
+// the file it began in. A file included from a Match block sets nothing for a
+// connection the block does not match. Port and ListenAddress are refused in
+// a Match block other than Match all, where sshd -T on OpenSSH 8.0 and 9.2
+// took them. On a read error what was read is returned with it.
 func (p *sshdParser) parse(ctx context.Context, main []byte, path string, release sshdReading) (sshConfig, error) {
 	p.release = release
-	err := p.read(ctx, bytes.NewReader(main), path, -1)
+	err := p.read(ctx, bytes.NewReader(main), path, outsideMatch)
 	return p.config, err
 }
 
-// read parses one file's lines into block, the index of the Match block the
-// file was included from, or -1 for the global section.
-func (p *sshdParser) read(ctx context.Context, file io.Reader, path string, block int) error {
+// read parses one file's lines into the block the file was included from.
+func (p *sshdParser) read(ctx context.Context, file io.Reader, path string, included int) error {
 	scanner := bufio.NewScanner(file)
-	for line := 1; scanner.Scan(); line++ {
+	block := included
+	for at := (sshdLine{file: path, number: 1, included: included}); scanner.Scan(); at.number++ {
 		keyword, args, err := splitSSHDLine(scanner.Text(), p.release.quoting)
 		if err == nil {
-			block, err = p.apply(ctx, canonicalKeyword(keyword), args, block)
+			block, err = p.apply(ctx, at, canonicalKeyword(keyword), args, block)
 		}
 		if err != nil {
-			return fmt.Errorf("%s line %d: %w", path, line, err)
+			return fmt.Errorf("%s line %d: %w", at.file, at.number, err)
 		}
 	}
 	return scanner.Err()
 }
 
-// apply acts on one line read in block and returns the block the next line
-// is in, which a Match line changes.
-func (p *sshdParser) apply(ctx context.Context, keyword string, args []string, block int) (int, error) {
+// apply acts on the line at, read in block, and returns the block the next
+// line is in, which a Match line changes.
+func (p *sshdParser) apply(ctx context.Context, at sshdLine, keyword string, args []string, block int) (int, error) {
 	switch keyword {
 	case "":
 	case keywordMatch:
-		return p.match(args)
+		return p.match(at, args)
 	case keywordInclude:
 		return block, p.include(ctx, args, block)
 	case keywordPort, keywordListenAddress:
-		if block >= 0 && !p.config.blocks[block].always {
+		if block != outsideMatch && !p.config.blocks[block].always {
 			return block, fmt.Errorf("%s is not allowed within a Match block", keyword)
 		}
 		return block, p.listen(ctx, keyword, args)
@@ -406,8 +419,10 @@ func (p *sshdParser) apply(ctx context.Context, keyword string, args []string, b
 	return block, nil
 }
 
-// match begins the block a Match line's criteria name and returns its index.
-func (p *sshdParser) match(args []string) (int, error) {
+// match begins the block the criteria of the Match line at name and returns
+// its index. In a file included from a block a connection has to match both,
+// so Match all there is that block still.
+func (p *sshdParser) match(at sshdLine, args []string) (int, error) {
 	always := slices.ContainsFunc(args, func(arg string) bool { return strings.EqualFold(arg, matchAll) })
 	switch {
 	case len(args) == 0:
@@ -415,9 +430,16 @@ func (p *sshdParser) match(args []string) (int, error) {
 	case always && len(args) > 1:
 		return 0, errors.New("a Match line names all beside another criterion")
 	}
-	p.config.blocks = append(p.config.blocks, sshMatchBlock{
-		criteria: strings.Join(args, " "), always: always, settings: map[string]sshSetting{},
-	})
+	criteria := strings.Join(args, " ")
+	if at.included != outsideMatch {
+		if from := p.config.blocks[at.included]; !from.always {
+			if always {
+				return at.included, nil
+			}
+			criteria = from.criteria + " and " + criteria
+		}
+	}
+	p.config.blocks = append(p.config.blocks, sshMatchBlock{criteria: criteria, always: always, settings: map[string]sshSetting{}})
 	return len(p.config.blocks) - 1, nil
 }
 
@@ -435,7 +457,7 @@ func canonicalKeyword(keyword string) string {
 // uses the first value it obtains.
 func (p *sshdParser) set(block int, keyword string, setting sshSetting) {
 	settings := p.config.global
-	if block >= 0 {
+	if block != outsideMatch {
 		settings = p.config.blocks[block].settings
 	}
 	if _, ok := settings[keyword]; !ok {
