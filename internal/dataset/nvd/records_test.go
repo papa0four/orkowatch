@@ -130,7 +130,7 @@ func TestKeptRecords(t *testing.T) {
 		{Vendor: "other", Product: "kite", Target: "android", Versions: []span{{Version: "3.0"}}},
 		{Vendor: "other", Product: "kite", Versions: []span{{Version: "9.0"}}},
 	}}
-	records := k.records(osfingerprint.OSWindows)
+	records := k.records(systemOf(windows))
 	if len(records) != 2 || records[0].ID != k.ID || records[1].ID != k.ID || records[0].Claim != vulnrecord.Affects || records[1].Claim != vulnrecord.NoVersion ||
 		!slices.Equal(records[0].Scores, scores) || !slices.Equal(records[1].Scores, scores) || records[0].Advisory != Detail(k.ID) || records[1].Advisory != Detail(k.ID) {
 		t.Fatalf("records %+v", records)
@@ -147,13 +147,13 @@ func TestKeptRecords(t *testing.T) {
 		{Vendor: "Acme", Product: "Rocket", Versions: []stated{{Version: "1.0", Status: "affected"}, {Version: "n/a", Status: "affected"}}},
 		{Vendor: "Acme", Product: "Finch"},
 	}}
-	records = stated.records(osfingerprint.OSDarwin)
+	records = stated.records(systemOf(mac))
 	if len(records) != 2 || len(records[0].Affected) != 1 || records[0].Affected[0].Package != "Rocket" || !reflect.DeepEqual(written(records[0].Affected[0].Ranges), []string{"exactly 1.0"}) ||
 		len(records[1].Affected) != 2 || records[1].Affected[0].Package != "Rocket" || records[1].Affected[1].Package != "Finch" {
 		t.Errorf("stated records %+v", records)
 	}
 	elsewhere := kept{ID: "CVE-2020-0003", Applications: []application{{Vendor: "acme", Product: "kite", Target: "wordpress", Versions: []span{{Version: "1.0"}}}}}
-	if records := elsewhere.records(osfingerprint.OSWindows); records != nil {
+	if records := elsewhere.records(systemOf(windows)); records != nil {
 		t.Errorf("a CVE of another target gave %+v", records)
 	}
 }

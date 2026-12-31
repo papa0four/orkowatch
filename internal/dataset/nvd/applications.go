@@ -43,7 +43,7 @@ const (
 
 	// keptFormat is the form Keep keeps the data in. Data kept in another
 	// is refused until it is refreshed.
-	keptFormat = 4
+	keptFormat = 5
 
 	// whyUnnamed and whyUnstated are why a CVE is left out: its
 	// configurations name no application, or it has no configuration and no
@@ -175,14 +175,17 @@ type (
 	// application is an application NVD marks vulnerable, by the vendor and
 	// product of its CPE names and, where they name them, its edition, as
 	// the name's edition and software edition state it, and what it runs
-	// on, with the versions they cover.
+	// on, with the versions they cover. RunsOn is the systems its
+	// configuration joins it to, where it does: the host must be one of each
+	// list.
 	application struct {
-		Vendor    string `json:"vendor"`
-		Product   string `json:"product"`
-		Edition   string `json:"edition,omitempty"`
-		SWEdition string `json:"sw_edition,omitempty"`
-		Target    string `json:"target,omitempty"`
-		Versions  []span `json:"versions"`
+		Vendor    string          `json:"vendor"`
+		Product   string          `json:"product"`
+		Edition   string          `json:"edition,omitempty"`
+		SWEdition string          `json:"sw_edition,omitempty"`
+		Target    string          `json:"target,omitempty"`
+		RunsOn    [][]namedSystem `json:"runs_on,omitempty"`
+		Versions  []span          `json:"versions"`
 	}
 
 	// span is versions one CPE match covers: the version and update it
@@ -710,28 +713,20 @@ func lineOf(c CVE) (line, error) {
 }
 
 // applicationsOf are the applications c's configurations mark vulnerable,
-// each vendor, product, edition, and target once with every differing span of
-// versions its matches cover. A name that is no CPE name, and one whose text
-// cannot be kept, are refused: a match depends on them.
+// each vendor, product, edition, target, and systems it runs on once with
+// every differing span of versions its matches cover. A name that is no CPE
+// name, and one whose text cannot be kept, are refused: a match depends on
+// them.
 func applicationsOf(c CVE) ([]application, error) {
-	var apps []application
-	for _, m := range c.matches() {
-		app, s, ok, err := m.application()
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		at := slices.IndexFunc(apps, func(a application) bool {
-			return a.Vendor == app.Vendor && a.Product == app.Product && a.Edition == app.Edition && a.SWEdition == app.SWEdition && a.Target == app.Target
-		})
-		if at < 0 {
-			at = len(apps)
-			apps = append(apps, app)
-		}
-		if !slices.Contains(apps[at].Versions, s) {
-			apps[at].Versions = append(apps[at].Versions, s)
+	var (
+		apps []application
+		err  error
+	)
+	for _, configuration := range c.Configurations {
+		for _, set := range configuration.joined() {
+			if apps, err = withSet(apps, set); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, app := range apps {
@@ -742,16 +737,44 @@ func applicationsOf(c CVE) ([]application, error) {
 	return apps, nil
 }
 
-// matches are the CPE matches of every node of c's configurations, in
-// order.
-func (c CVE) matches() []Match {
-	var matches []Match
-	for _, configuration := range c.Configurations {
-		for _, node := range configuration.Nodes {
-			matches = append(matches, node.Matches...)
+// withSet is apps with the applications set marks vulnerable, each on the
+// systems set names. A name that is no CPE name is refused.
+func withSet(apps []application, set []alternatives) ([]application, error) {
+	on := runsOn(set)
+	for _, of := range set {
+		for _, m := range of.matches {
+			app, s, ok, err := m.application()
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				app.RunsOn = on
+				apps = withSpan(apps, app, s)
+			}
 		}
 	}
-	return matches
+	return apps, nil
+}
+
+// withSpan is apps with s among the versions of app, which is added where
+// apps does not hold it.
+func withSpan(apps []application, app application, s span) []application {
+	at := slices.IndexFunc(apps, app.sameName)
+	if at < 0 {
+		at = len(apps)
+		apps = append(apps, app)
+	}
+	if !slices.Contains(apps[at].Versions, s) {
+		apps[at].Versions = append(apps[at].Versions, s)
+	}
+	return apps
+}
+
+// sameName reports whether a and b are one application but for the versions
+// of each.
+func (a application) sameName(b application) bool {
+	return a.Vendor == b.Vendor && a.Product == b.Product && a.Edition == b.Edition && a.SWEdition == b.SWEdition && a.Target == b.Target &&
+		slices.EqualFunc(a.RunsOn, b.RunsOn, slices.Equal[[]namedSystem])
 }
 
 // application is the application m marks vulnerable and the span of its
@@ -836,6 +859,17 @@ func (a application) valid() error {
 	if err := errors.Join(dataset.CheckText("its vendor", a.Vendor), dataset.CheckText("its product", a.Product),
 		optional("its edition", a.Edition), optional("its software edition", a.SWEdition), optional("its target", a.Target)); err != nil {
 		return err
+	}
+	for _, systems := range a.RunsOn {
+		if len(systems) == 0 {
+			return errors.New("an application of it runs on one of no systems")
+		}
+		for _, s := range systems {
+			if err := errors.Join(dataset.CheckText("the vendor of a system it runs on", s.Vendor), dataset.CheckText("a system it runs on", s.Product),
+				optional("the version of a system it runs on", s.Version)); err != nil {
+				return err
+			}
+		}
 	}
 	if len(a.Versions) == 0 {
 		return errors.New("an application of it names no versions")

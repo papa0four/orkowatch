@@ -106,11 +106,20 @@ type (
 	}
 
 	// Configuration is a set of products NVD's analysts state a CVE applies
-	// to, as nodes of CPE matches.
+	// to, as nodes of CPE matches, joined by its operator where it states
+	// one. Negate says it is of what its nodes are not.
 	Configuration struct {
-		Nodes []struct {
-			Matches []Match `json:"cpeMatch"`
-		} `json:"nodes"`
+		Operator string `json:"operator"`
+		Negate   bool   `json:"negate"`
+		Nodes    []Node `json:"nodes"`
+	}
+
+	// Node is CPE matches joined by an operator, one of which holds under
+	// OR and each under AND. Negate says it is of what they are not.
+	Node struct {
+		Operator string  `json:"operator"`
+		Negate   bool    `json:"negate"`
+		Matches  []Match `json:"cpeMatch"`
 	}
 
 	// Match is a CPE name NVD states of a CVE, with the bounds of the
