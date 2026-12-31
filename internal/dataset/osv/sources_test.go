@@ -492,8 +492,8 @@ func TestCarriedRecordsJudgeABinaryByItsSource(t *testing.T) {
 	want := map[string][]string{
 		"libreoffice-calc 1:7.3.4-0ubuntu1":            {calcNew, unfixed, calcOld},
 		"libreoffice-calc " + officeFix:                {unfixed},
-		"fonts-opensymbol 2:102.11+LibO7.3.4-0ubuntu1": {fontsNew, unfixed, "UBUNTU-CVE-2026-1003: no affected version stated"},
-		"fonts-opensymbol " + fontsFix:                 {unfixed, "UBUNTU-CVE-2026-1003: no affected version stated"},
+		"fonts-opensymbol 2:102.11+LibO7.3.4-0ubuntu1": {fontsNew, unfixed, "UBUNTU-CVE-2026-1003: unconfirmed"},
+		"fonts-opensymbol " + fontsFix:                 {unfixed, "UBUNTU-CVE-2026-1003: unconfirmed"},
 	}
 	for unit, w := range want {
 		slices.Sort(w)

@@ -1410,6 +1410,7 @@ func TestWriteTextStatedExploited(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "\n2 vulnerabilities known to be exploited, by kev, 2026.11.23, data of 2026-11-23, current:\n" +
+		"  confirmed:\n" +
 		"  critical        CVE-2026-3           openssl 3.0.2-1, unfixed; added 2026-11-21, ransomware use Unknown\n" +
 		"  medium          CVE-2026-10          bash 5.1, fixed in 5.2; added 2026-11-19, ransomware use Unknown\n" +
 		"  Attributed as the catalog asks.\n" +
@@ -1456,6 +1457,33 @@ func TestWriteTextStatedExploited(t *testing.T) {
 	}
 }
 
+// The text heads those known to be exploited by how sure it is that the
+// version installed is affected, the surest first whatever the severity.
+func TestWriteTextKnownExploitedByCertainty(t *testing.T) {
+	critical := Severity{Label: "critical", Level: LevelCritical, Basis: "CVSS v3.1 base 9.8"}
+	low := Severity{Label: "low", Level: LevelLow, Basis: "CVSS v3.1 base 3.1"}
+	v := View{Packages: []PackageMatches{{Package: "bash", Installed: "5.1", Vulnerabilities: []Vulnerability{
+		{ID: "CVE-2026-1", Status: StatusTracked, Severity: critical},
+		{ID: "CVE-2026-2", Status: StatusUnconfirmed, Severity: critical},
+		{ID: "CVE-2026-3", Status: StatusUnfixed, Severity: low},
+	}}}}
+	listed := kev.Entry{Added: "2026-11-20", Ransomware: "Known"}
+	v.MarkExploited(catalog{"CVE-2026-1": listed, "CVE-2026-2": listed, "CVE-2026-3": listed}, kevData)
+	var b strings.Builder
+	if err := WriteText(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	want := "  confirmed:\n" +
+		"  low             CVE-2026-3           bash 5.1, unfixed; added 2026-11-20, ransomware use Known\n" +
+		"  unconfirmed: product named, no version given:\n" +
+		"  critical        CVE-2026-2           bash 5.1, unconfirmed; added 2026-11-20, ransomware use Known\n" +
+		"  undetermined:\n" +
+		"  critical        CVE-2026-1           bash 5.1, tracking bug open; added 2026-11-20, ransomware use Known\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("the text lacks\n%s\nin\n%s", want, b.String())
+	}
+}
+
 // The text lists every vulnerability known to be exploited first and apart,
 // fixed or not, the most severe first, with the records that name it where it
 // has any, the catalog's data and attribution, and leaves them out of the list
@@ -1476,6 +1504,7 @@ func TestWriteTextKnownExploited(t *testing.T) {
 	}
 	text := b.String()
 	want := "\n3 vulnerabilities known to be exploited, by kev, 2026.11.23, data of 2026-11-23, current:\n" +
+		"  confirmed:\n" +
 		"  critical        CVE-2026-3           openssl 3.0.2-1, unfixed; named by UBUNTU-CVE-2026-3; added 2026-11-21, ransomware use Unknown\n" +
 		"  medium          CVE-2026-10          bash 5.1, fixed in 5.2; added 2026-11-19, ransomware use Unknown\n" +
 		"  low             CVE-2026-2           openssl 3.0.2-1, fixed in 3.0.2-2; named by USN-2-1; added 2026-11-20, ransomware use Known\n" +
@@ -1996,7 +2025,7 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 				fix("CVE-2026-21", exploited), fix("CVE-2026-27", nil), {ID: "CVE-2026-22", Status: StatusUnfixed, Severity: Severity{Level: LevelNone}, StatedExploitedBy: []string{"Microsoft"}},
 				{ID: "CVE-2026-23", Status: StatusTracked, Severity: Severity{Level: LevelNone}},
 				{ID: "CVE-2026-26", Status: StatusUnversioned, Severity: Severity{Level: LevelNone}},
-				{ID: "CVE-2026-28", Status: StatusNoVersion, Severity: Severity{Level: LevelNone}}}},
+				{ID: "CVE-2026-28", Status: StatusUnconfirmed, Severity: Severity{Level: LevelNone}}}},
 			{Package: "linux", Installed: "7.0.0-44.44", System: true, Vulnerabilities: []Vulnerability{fix("CVE-2026-24", exploited)}},
 			{Package: "bash", Installed: "5.2-1", Vulnerabilities: []Vulnerability{fix("CVE-2026-25", nil)}},
 		}}
@@ -2008,7 +2037,7 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 	}
 	text := b.String()
 	for _, want := range []string{
-		"The system, linux 7.0.0-43.43, kernel installed, not running: 2 vulnerabilities with a fix available, 1 unfixed, 1 tracking bug open, 1 with no fixed version stated, 1 with no affected version stated, 1 known exploited, 1 stated as exploited by its publisher\n",
+		"The system, linux 7.0.0-43.43, kernel installed, not running: 2 vulnerabilities with a fix available, 1 unfixed, 1 tracking bug open, 1 with no fixed version stated, 1 unconfirmed, 1 known exploited, 1 stated as exploited by its publisher\n",
 		"The system, linux 7.0.0-44.44, kernel running: 1 vulnerability with a fix available, 0 unfixed\n",
 		"\n1 vulnerability known to be exploited, by kev",
 		"\n1 vulnerability stated as exploited by its publisher,",
@@ -2021,7 +2050,7 @@ func TestTextCountsAKernelNotRunning(t *testing.T) {
 			t.Errorf("the text lacks %q:\n%s", want, text)
 		}
 	}
-	for _, not := range []string{"CVE-2026-21", "CVE-2026-22", "CVE-2026-23", "CVE-2026-26", "CVE-2026-27", "CVE-2026-28", "Unfixed, by package", "Tracking bugs open", "No fixed version stated", "No affected version stated"} {
+	for _, not := range []string{"CVE-2026-21", "CVE-2026-22", "CVE-2026-23", "CVE-2026-26", "CVE-2026-27", "CVE-2026-28", "Unfixed, by package", "Tracking bugs open", "No fixed version stated", "Unconfirmed"} {
 		if strings.Contains(text, not) {
 			t.Errorf("the text lists %q of the kernel not running:\n%s", not, text)
 		}
@@ -2522,29 +2551,40 @@ func TestWriteTextDescribes(t *testing.T) {
 
 // A package a source names at no version names the snaps that carry it, as
 // every line that counts a package's vulnerabilities does.
-func TestNoVersionNamesItsSnaps(t *testing.T) {
+func TestUnconfirmedNamesItsSnaps(t *testing.T) {
 	v := View{Packages: []PackageMatches{{Package: "sudo", Installed: "1.9.9", CarriedBy: []Carrier{{Snap: "core22", Revision: "3177"}},
-		Vulnerabilities: []Vulnerability{{ID: "CVE-2026-1", Status: StatusNoVersion}}}}}
+		Vulnerabilities: []Vulnerability{{ID: "CVE-2026-1", Status: StatusUnconfirmed}}}}}
 	v.count()
 	var b strings.Builder
-	writeNoVersion(render.NewErrWriter(&b), v)
+	writeUnconfirmed(render.NewErrWriter(&b), v)
 	if want := "  sudo 1.9.9: 1; in core22 3177\n"; !strings.HasSuffix(b.String(), want) {
 		t.Errorf("wrote %q, want it to end %q", b.String(), want)
 	}
 }
 
 // Each status a match gives has a place in the one order and is counted in
-// a place of its own.
+// a place of its own, and only one no claim gives is confirmed.
 func TestEveryStatusIsTalliedApart(t *testing.T) {
 	statuses := []string{StatusUnfixed}
 	for _, f := range fixStatuses {
 		statuses = append(statuses, f.status)
 	}
+	claimed := map[string]bool{}
 	for _, c := range claimStatuses {
-		statuses = append(statuses, c.status)
+		statuses, claimed[c.status] = append(statuses, c.status), true
 	}
 	counted := map[string]string{}
 	for _, status := range statuses {
+		want := Confirmed
+		switch {
+		case status == StatusUnconfirmed:
+			want = Unconfirmed
+		case claimed[status]:
+			want = Undetermined
+		}
+		if got := (Vulnerability{Status: status}).Certainty(); got != want {
+			t.Errorf("%q is taken as %s, want %s", status, got.Heading(), want.Heading())
+		}
 		if _, ok := statusOrder[status]; !ok {
 			t.Errorf("%q has no place in the order", status)
 		}
@@ -2586,7 +2626,7 @@ func TestClaimsRankByWhatTheySay(t *testing.T) {
 		}{
 			"no version, then a fix": {[]vulnrecord.Record{atNoVersion, fix}, "no fixed version stated  NVD-1,MS-1"},
 			"a fix, then no version": {[]vulnrecord.Record{fix, atNoVersion}, "no fixed version stated  MS-1,NVD-1"},
-			"a bug and no version":   {[]vulnrecord.Record{bug, atNoVersion}, "no affected version stated  rhbz#1,NVD-1"},
+			"a bug and no version":   {[]vulnrecord.Record{bug, atNoVersion}, "unconfirmed  rhbz#1,NVD-1"},
 		} {
 			if got := statuses(combined(t, combining, entries, tt.records...))["zstd CVE-2026-1"]; got != tt.want {
 				t.Errorf("%v, %s: %q, want %q", combining, name, got, tt.want)

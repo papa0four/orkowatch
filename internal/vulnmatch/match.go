@@ -623,7 +623,7 @@ func (m *Matcher) held() View {
 // the release carries first.
 var statusOrder = map[string]string{
 	StatusFixAvailable: "0", StatusFixSubscription: "1", StatusFixUnstated: "2", StatusFixUpstream: "3", StatusFixNotReleased: "4",
-	StatusUnfixed: "5", StatusTracked: "6", StatusUnversioned: "7", StatusNoVersion: "8",
+	StatusUnfixed: "5", StatusTracked: "6", StatusUnversioned: "7", StatusUnconfirmed: "8",
 }
 
 // fixStatuses are the statuses of a vulnerability with a fix above its
@@ -653,14 +653,15 @@ var claimStatuses = []struct {
 	status string
 }{
 	{vulnrecord.FixUnversioned, StatusUnversioned},
-	{vulnrecord.NoVersion, StatusNoVersion},
+	{vulnrecord.NoVersion, StatusUnconfirmed},
 	{vulnrecord.Tracks, StatusTracked},
 }
 
 // vulnerabilityOrder is the one order every view lists vulnerabilities in,
 // within a package and across packages. Those known to be exploited come
 // first, since a vulnerability exploited now outranks its score; then, in
-// each part alike, the most severe first, the likeliest to be exploited
+// each part alike, the surest, since a severity says nothing of a version not
+// known to be affected; then the most severe first, the likeliest to be exploited
 // first by its EPSS score, one with no score after every one with a score, a
 // fix available ahead of the unfixed, and the identifier.
 func vulnerabilityOrder(a, b Vulnerability) int {
@@ -678,6 +679,7 @@ func vulnerabilityOrder(a, b Vulnerability) int {
 	}
 	return cmp.Or(
 		cmp.Compare(known(a), known(b)),
+		cmp.Compare(a.Certainty(), b.Certainty()),
 		cmp.Compare(a.Severity.rank(), b.Severity.rank()),
 		cmp.Compare(score(b), score(a)),
 		strings.Compare(statusOrder[a.Status], statusOrder[b.Status]),

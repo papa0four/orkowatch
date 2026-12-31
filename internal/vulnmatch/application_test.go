@@ -221,7 +221,7 @@ func noVersion(cve, vendor, product string) vulnrecord.Record {
 // installed outranks it, and a fix another record gives that the version has
 // reached clears it. The text report counts such vulnerabilities for each
 // package and lists none.
-func TestNoAffectedVersionStated(t *testing.T) {
+func TestUnconfirmed(t *testing.T) {
 	entries := []softwarelist.SoftwareEntry{application("Kite Atlas", "1.4.0", "Kite"), application("Kite Notes", "3.0", "Kite"), application("Kite Sheets", "2.0", "Kite")}
 	v := applicationsMatched(t, softwarelist.ManagerWindows, entries, nil,
 		noVersion("CVE-2026-0001", "kite", "atlas"),
@@ -235,12 +235,12 @@ func TestNoAffectedVersionStated(t *testing.T) {
 		ofVendor("CVE-2026-0007", "kite", "notes", events("introduced", "0")),
 	)
 	want := map[string]string{
-		"Kite Atlas CVE-2026-0001":  "no affected version stated  CVE-2026-0001",
+		"Kite Atlas CVE-2026-0001":  "unconfirmed  CVE-2026-0001",
 		"Kite Atlas CVE-2026-0002":  "fix available 1.5.0 CVE-2026-0002",
 		"Kite Atlas CVE-2026-0004":  "unfixed  CVE-2026-0004",
 		"Kite Notes CVE-2026-0007":  "unfixed  CVE-2026-0007",
-		"Kite Sheets CVE-2026-0005": "no affected version stated  CVE-2026-0005",
-		"Kite Sheets CVE-2026-0006": "no affected version stated  CVE-2026-0006",
+		"Kite Sheets CVE-2026-0005": "unconfirmed  CVE-2026-0005",
+		"Kite Sheets CVE-2026-0006": "unconfirmed  CVE-2026-0006",
 	}
 	if got := statuses(v); !reflect.DeepEqual(got, want) {
 		t.Errorf("statuses %v, want %v", got, want)
@@ -249,10 +249,10 @@ func TestNoAffectedVersionStated(t *testing.T) {
 		t.Errorf("the last of %s is %s, want the one with no version stated", v.Packages[0].Package, last.ID)
 	}
 	c := v.Counts
-	if c.NoVersion != 3 || c.PackagesWithNoVersion != 2 || c.Unfixed != 2 || c.FixAvailable != 1 || c.Unversioned != 0 || c.Tracked != 0 {
+	if c.Unconfirmed != 3 || c.PackagesWithUnconfirmed != 2 || c.Unfixed != 2 || c.FixAvailable != 1 || c.Unversioned != 0 || c.Tracked != 0 {
 		t.Errorf("counts %+v", c)
 	}
-	if tally := v.Packages[2].Tally(); tally.NoVersion != 2 || tally.Unfixed != 0 {
+	if tally := v.Packages[2].Tally(); tally.Unconfirmed != 2 || tally.Unfixed != 0 {
 		t.Errorf("tally %+v", tally)
 	}
 
@@ -262,7 +262,7 @@ func TestNoAffectedVersionStated(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"\nNo affected version stated, by package; the source names the package and no version of it, which does not say whether the one installed is affected:\n" +
+		"\nUnconfirmed, by package; " + unconfirmedMeans + ":\n" +
 			"  Kite Atlas 1.4.0: 1\n  Kite Sheets 2.0: 2\n",
 		"Unfixed, by package:\n  Kite Atlas 1.4.0: 1 unfixed\n",
 	} {
@@ -275,18 +275,21 @@ func TestNoAffectedVersionStated(t *testing.T) {
 			t.Errorf("the text holds %q:\n%s", not, b.String())
 		}
 	}
-	if got := v.Summary(); got != "matched against msrc-windows: 1 vulnerability with a fix available, 2 unfixed, 3 with no affected version stated" {
+	if got := v.Summary(); got != "matched against msrc-windows: 1 vulnerability with a fix available, 2 unfixed, 3 unconfirmed" {
 		t.Errorf("summary %q", got)
 	}
 
+	if raw, err := json.Marshal(v); err != nil || strings.Count(string(raw), `"unconfirmed_means":`) != 1 || strings.Count(string(raw), `"status":"unconfirmed"`) != 3 {
+		t.Errorf("the view is written %s, %v", raw, err)
+	}
 	raw, err := json.Marshal(v.Counts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"no_affected_version_stated":3,"packages_with_no_affected_version_stated":2`) {
+	if !strings.Contains(string(raw), `"unconfirmed":3,"packages_with_unconfirmed":2`) {
 		t.Errorf("counts are written %s", raw)
 	}
-	if raw, err = json.Marshal(Counts{}); err != nil || strings.Contains(string(raw), "no_affected_version_stated") {
+	if raw, err = json.Marshal(Counts{}); err != nil || strings.Contains(string(raw), "unconfirmed") {
 		t.Errorf("counts of none are written %s, %v", raw, err)
 	}
 }
@@ -351,7 +354,7 @@ func TestApplicationsReport(t *testing.T) {
 		"  Sled 3.12.3 (64-bit) 3.12.3: upstream version match, as sled sled, vendor confirmed by its publisher; its entry states version 3.12.3150.0",
 		"Unfixed, by application:",
 		"Fixed upstream, by application:",
-		"No affected version stated, by application; the source names the application and no version of it, which does not say whether the one installed is affected:",
+		"Unconfirmed, by application; " + unconfirmedMeans + ":",
 	} {
 		if !strings.Contains(b.String(), line+"\n") {
 			t.Errorf("the text lacks %q:\n%s", line, b.String())

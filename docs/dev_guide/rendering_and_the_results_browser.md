@@ -286,10 +286,10 @@ and scores, the registry's text, its techniques, what it rests on, and its evide
 vulnerabilities are references where the report holds a match that was made and a field
 otherwise, as in the audit's own report.
 
-**Vulnerabilities.** Where the catalog of known-exploited vulnerabilities was read, the
-list is in two bands, those the catalog lists first, in the known-exploited tone and
-listed whichever status is chosen. The tab opens on those with a fix available, or on
-all where none of the host's own has one. It filters by status and severity, and by
+**Vulnerabilities.** The list is in a band for each `vulnmatch.Certainty`, named by
+`bandOf`, and where the catalog of known-exploited vulnerabilities was read, those it
+lists come first in bands of their own, the confirmed in the known-exploited tone. The
+tab opens on all, so none known to be exploited is hidden until a filter is chosen. It filters by status and severity, and by
 known exploitation, exploitation stated by a publisher, and what carries the package,
 each only where it applies. A record leads back to the audit conditions it bears on.
 
