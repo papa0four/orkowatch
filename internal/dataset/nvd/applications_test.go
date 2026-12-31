@@ -420,7 +420,7 @@ func TestApplicationsKeepAndCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := strings.ToLower(sumOf(expanded(t, changes(t, freshRejected, fresh, kiteChanged, bugzillaBefore, sledRejected).data)))
-	want := `{"format":4,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + sum + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}` + "\n" +
+	want := `{"format":5,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + sum + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}` + "\n" +
 		keptBugzilla + "\n" + leftSystem + "\n" + with(keptRocket, `"left_stated":2`) + "\n" + leftNothing + "\n" + with(keptPlugin, `"undescribed":true`) + "\n" +
 		with(keptKiteChanged, `"as_modified":true`) + "\n" + with(keptFresh, `"as_modified":true`) + "\n" + keptEnd + "\n"
 	if got := expanded(t, out.Bytes()); got != want {
@@ -458,7 +458,7 @@ func TestApplicationsKeepWhereTheNewestYearHasNoFeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := `{"format":4,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + strings.ToLower(sumOf(expanded(t, modified.data))) + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}`
+	head := `{"format":5,"feed":{"written":"2003-12-09T20:00:08-05:00","sha256":"` + strings.ToLower(sumOf(expanded(t, modified.data))) + `"},"whole":{"written":"2003-12-09T20:00:08-05:00","why":"none"}}`
 	end := `{"end":{"records":3,"by_source":1,"modified":2,"unnamed":0,"unstated":0,"left_stated":2}}`
 	want := head + "\n" + keptBugzilla + "\n" + with(keptRocket, `"as_modified":true,"left_stated":2`) + "\n" + with(keptFresh, `"as_modified":true`) + "\n" + end + "\n"
 	if got := expanded(t, kept.Bytes()); got != want {
@@ -547,7 +547,7 @@ func TestApplicationsKeepRefuses(t *testing.T) {
 // is not as Keep keeps it, or with a CVE left out that is not as Keep writes
 // one.
 func TestApplicationsCheckRefuses(t *testing.T) {
-	feed := `{"format":4,"feed":{"written":"2026-12-10T10:00:08-05:00","sha256":"` + strings.Repeat("ab", 32) + `"},"whole":`
+	feed := `{"format":5,"feed":{"written":"2026-12-10T10:00:08-05:00","sha256":"` + strings.Repeat("ab", 32) + `"},"whole":`
 	head := feed + `{"written":"2026-12-10T10:00:08-05:00","why":"older"}}`
 	// since is the header of a copy kept current, and did what closes one.
 	since := feed + `{"written":"2026-12-03T10:00:08-05:00"}}`
@@ -592,10 +592,10 @@ func TestApplicationsCheckRefuses(t *testing.T) {
 		says  string
 	}{
 		"a Linux host":               {[]string{head, cve(app), end(1, 0)}, linux, "nvd-applications is for Windows and macOS hosts"},
-		"the form before":            {[]string{`{"format":3}`, cve(app), end(1, 0)}, windows, "kept in form 3, where this version of owatch reads 4"},
-		"another form":               {[]string{strings.Replace(head, `"format":4`, `"format":5`, 1), cve(app), end(1, 0)}, windows, "kept in form 5, where this version of owatch reads 4"},
-		"a header Keep never made":   {[]string{strings.Replace(head, `"format":4`, `"format":4,"from":"nvd"`, 1), cve(app), end(1, 0)}, windows, "not NVD's data kept"},
-		"no feed stated":             {[]string{`{"format":4}`, cve(app), end(1, 0)}, windows, `not NVD's data kept: its feed is said to be written at ""`},
+		"the form before":            {[]string{`{"format":4}`, cve(app), end(1, 0)}, windows, "kept in form 4, where this version of owatch reads 5"},
+		"another form":               {[]string{strings.Replace(head, `"format":5`, `"format":6`, 1), cve(app), end(1, 0)}, windows, "kept in form 6, where this version of owatch reads 5"},
+		"a header Keep never made":   {[]string{strings.Replace(head, `"format":5`, `"format":5,"from":"nvd"`, 1), cve(app), end(1, 0)}, windows, "not NVD's data kept"},
+		"no feed stated":             {[]string{`{"format":5}`, cve(app), end(1, 0)}, windows, `not NVD's data kept: its feed is said to be written at ""`},
 		"no whole fetch stated":      {[]string{feed + `{}}`, cve(app), end(1, 0)}, windows, `not NVD's data kept: its yearly feeds are said to be read at ""`},
 		"read with no offset":        {[]string{feed + `{"written":"2026-12-10T10:00:08","why":"none"}}`, cve(app), end(1, 0)}, windows, "its yearly feeds are said to be read at \"2026-12-10T10:00:08\", which is not a time with its offset"},
 		"read after its feed":        {[]string{feed + `{"written":"2026-12-10T10:00:09-05:00"}}`, cve(app), end(1, 0)}, windows, "its yearly feeds are said to be read at 2026-12-10T10:00:09-05:00, after the feed it is current to was written"},
@@ -655,6 +655,10 @@ func TestApplicationsCheckRefuses(t *testing.T) {
 		"affecting both ways":        {[]string{head, cve(app + "," + said), end(1, 1)}, windows, "does not state what it affects one way"},
 		"an application unnamed":     {[]string{head, cve(`"applications":[{"vendor":"v","product":"","versions":[{}]}]`), end(1, 0)}, windows, "its product is empty"},
 		"no versions":                {[]string{head, cve(`"applications":[{"vendor":"v","product":"p","versions":[]}]`), end(1, 0)}, windows, "names no versions"},
+		"on one of no systems":       {[]string{head, cve(`"applications":[{"vendor":"v","product":"p","runs_on":[[]],"versions":[{}]}]`), end(1, 0)}, windows, "runs on one of no systems"},
+		"on a system unnamed":        {[]string{head, cve(`"applications":[{"vendor":"v","product":"p","runs_on":[[{"vendor":"v","product":""}]],"versions":[{}]}]`), end(1, 0)}, windows, "a system it runs on is empty"},
+		"on a system of no vendor":   {[]string{head, cve(`"applications":[{"vendor":"v","product":"p","runs_on":[[{"vendor":"","product":"s"}]],"versions":[{}]}]`), end(1, 0)}, windows, "the vendor of a system it runs on is empty"},
+		"a system a terminal acts":   {[]string{head, cve(`"applications":[{"vendor":"v","product":"p","runs_on":[[{"vendor":"v","product":"s","version":"1\u001b"}]],"versions":[{}]}]`), end(1, 0)}, windows, "the version of a system it runs on holds a control character"},
 		"an edition too long":        {[]string{head, cve(`"applications":[{"vendor":"v","product":"p","edition":"` + strings.Repeat("A", dataset.MaxText+1) + `","versions":[{}]}]`), end(1, 0)}, windows, "its edition is longer"},
 		"a software edition acts":    {[]string{head, cve(`"applications":[{"vendor":"v","product":"p","sw_edition":"a\u001bb","versions":[{}]}]`), end(1, 0)}, windows, "its software edition holds a control character"},
 		"a target a terminal acts":   {[]string{head, cve(`"applications":[{"vendor":"v","product":"p","target":"a\u001bb","versions":[{}]}]`), end(1, 0)}, windows, "its target holds a control character"},
@@ -755,7 +759,7 @@ func TestApplicationsKeptCurrent(t *testing.T) {
 		t.Fatalf("with no size stated the feeds are %q, of %d bytes, %v", feeds.Pages, feeds.Size, err)
 	}
 	current := keptFrom(t, over(refreshAt(later, sum, true, modified), held))
-	head := `{"format":4,"feed":{"written":"` + later + `","sha256":"` + strings.ToLower(sum) + `"},"whole":{"written":"` + stamped + `"}}`
+	head := `{"format":5,"feed":{"written":"` + later + `","sha256":"` + strings.ToLower(sum) + `"},"whole":{"written":"` + stamped + `"}}`
 	end := `{"end":{"records":5,"by_source":0,"modified":5,"unnamed":1,"unstated":1,"left_stated":1},` +
 		`"refresh":{"over":"` + stamped + `","given":8,"same":2,"replaced":1,"added":2,"removed":2,"not_kept":1,"untouched":1}}`
 	want := head + "\n" + keptBugzillaLater + "\n" + keptSystemNamed + "\n" + leftNothing + "\n" + leftPlugin + "\n" +
@@ -783,7 +787,7 @@ func TestApplicationsKeptCurrent(t *testing.T) {
 	again := changes(t, newerRejected, strings.Replace(nothing, "2026-11-12T02:00:01.5", "2026-12-12T02:00:01", 1))
 	againSum := sumOf(expanded(t, again.data))
 	wantAgain := strings.Split(want, "\n")
-	wantAgain[0] = `{"format":4,"feed":{"written":"` + latest + `","sha256":"` + strings.ToLower(againSum) + `"},"whole":{"written":"` + stamped + `"}}`
+	wantAgain[0] = `{"format":5,"feed":{"written":"` + latest + `","sha256":"` + strings.ToLower(againSum) + `"},"whole":{"written":"` + stamped + `"}}`
 	wantAgain[3] = strings.Replace(leftNothing, "2026-11-12T02:00:01Z", "2026-12-12T02:00:01Z", 1)
 	wantAgain[8] = `{"end":{"records":5,"by_source":0,"modified":5,"unnamed":1,"unstated":1,"left_stated":1},` +
 		`"refresh":{"over":"` + later + `","given":2,"same":0,"replaced":0,"added":0,"removed":0,"not_kept":2,"untouched":5}}`

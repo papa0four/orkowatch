@@ -61,6 +61,17 @@ var snapRelease = regexp.MustCompile(`^([a-z0-9._-]+):([a-z0-9._-]+)$`)
 // installation type under: Client, Server, or Server Core.
 const InstallationType = "InstallationType"
 
+// displayVersion is the key of AdditionalInfo a Windows host states its
+// release under, as 22H2.
+const displayVersion = "DisplayVersion"
+
+// windows10 is the product of a Windows 10 host.
+const windows10 = "Windows 10"
+
+// firstWindows11Build is the first build of Windows 11, which states itself
+// as version 10.0 as Windows 10 does.
+const firstWindows11Build = 22000
+
 // The installation types a Windows host is taken for where it states none.
 const (
 	InstallationClient = "Client"
@@ -459,6 +470,34 @@ func (o *OSInfo) Installation() string {
 		return InstallationServer
 	}
 	return InstallationClient
+}
+
+// WindowsRelease is the product a Windows host runs, as Windows 11 or Windows
+// Server 2022, and the release of it the host states, as 24H2. Each is empty
+// where the host does not state it: a server's product is read from its
+// platform's name, and no release before 20H2 states itself.
+func (o *OSInfo) WindowsRelease() (product, release string) {
+	parts := strings.Split(o.PlatformVersion, ".")
+	if len(parts) < 3 || parts[0] != "10" || parts[1] != "0" {
+		return "", ""
+	}
+	build, err := strconv.Atoi(parts[2])
+	if err != nil {
+		return "", ""
+	}
+	release = o.AdditionalInfo[displayVersion]
+	switch {
+	case strings.Contains(o.Installation(), InstallationServer):
+		_, after, _ := strings.Cut(o.Platform, InstallationServer+" ")
+		year, _, _ := strings.Cut(after, " ")
+		if _, err := strconv.Atoi(year); err != nil {
+			return "", release
+		}
+		return "Windows " + InstallationServer + " " + year, release
+	case build < firstWindows11Build:
+		return windows10, release
+	}
+	return "Windows 11", release
 }
 
 // Target returns o named as os/platform/version/architecture, and after them

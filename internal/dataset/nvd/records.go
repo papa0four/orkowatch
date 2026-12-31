@@ -93,8 +93,9 @@ func (d Applications) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 	if each == nil {
 		return d.Check(data, host)
 	}
+	system := systemOf(host)
 	return d.read(data, host, func(k kept) error {
-		for _, r := range k.records(host.OS) {
+		for _, r := range k.records(system) {
 			if err := each(r); err != nil {
 				return err
 			}
@@ -103,22 +104,34 @@ func (d Applications) Records(data io.Reader, host *osfingerprint.OSInfo, each f
 	})
 }
 
-// records are k as the matcher reads it on system: a record of the products
-// it names with the versions of them it affects, and one of those it names
-// at no version, which claims only that. A product is of the vendor NVD or
-// the CVE's source names, and one that runs on another system or with other
-// software is in neither.
-func (k kept) records(system string) []vulnrecord.Record {
-	var affected, unversioned products
+// records are k as the matcher reads it on host: a record of the products
+// it names with the versions of them it affects, one of each product it names
+// so on other releases of its system alone, which states those releases, and
+// one of the products it names at no version, which claims only that. A
+// product is of the vendor NVD or the CVE's source names, and one that runs
+// on another system or with other software is in none. One named on other
+// releases at no version is in none either: nothing then says that what the
+// host has is affected. The matcher takes what a record states from the first
+// that holds of a pair, so the releases are stated only where no record of
+// the host's own release does.
+func (k kept) records(host hostSystem) []vulnrecord.Record {
+	var affected, unversioned, released products
+	named := map[string][]namedSystem{}
 	for _, a := range k.Applications {
-		if !a.on(system) {
+		if !a.on(host.os) {
 			continue
 		}
+		at, releases := host.toAll(a.RunsOn)
 		for _, s := range a.Versions {
-			if bounds, ok := s.bounds(); ok {
+			bounds, stated := s.bounds()
+			switch {
+			case at == sameSystem && stated:
 				affected.add(a.Vendor, a.Product, bounds)
-			} else {
+			case at == sameSystem:
 				unversioned.add(a.Vendor, a.Product, everyVersion)
+			case at == otherRelease && stated:
+				released.add(a.Vendor, a.Product, bounds)
+				named[a.Vendor+":"+a.Product] = append(named[a.Vendor+":"+a.Product], releases...)
 			}
 		}
 	}
@@ -136,6 +149,12 @@ func (k kept) records(system string) []vulnrecord.Record {
 	if len(affected) > 0 {
 		r := base
 		r.Affected = affected
+		out = append(out, r)
+	}
+	for _, a := range released {
+		r := base
+		r.Affected = products{a}
+		r.Detail.Configurations = []vulnrecord.Text{ofReleases(k.ID, named[a.Vendor+":"+a.Package])}
 		out = append(out, r)
 	}
 	if len(unversioned) > 0 {

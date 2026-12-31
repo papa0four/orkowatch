@@ -1164,3 +1164,32 @@ func TestInstallation(t *testing.T) {
 		}
 	}
 }
+
+// A Windows host's product is told by its build, and a server's by its
+// platform's name, with the release it states; what it does not state is
+// empty.
+func TestWindowsRelease(t *testing.T) {
+	for _, tt := range []struct {
+		platform, version, release string
+		product, stated            string
+	}{
+		{"Microsoft Windows 10 Pro", "10.0.19045.6456", "22H2", "Windows 10", "22H2"},
+		{"Microsoft Windows 10 Pro", "10.0.17763.1", "", "Windows 10", ""},
+		{"Microsoft Windows 10 Pro", "10.0.21999", "", "Windows 10", ""},
+		{"Microsoft Windows 11 Home", "10.0.22000.1", "21H2", "Windows 11", "21H2"},
+		{"Microsoft Windows Server 2022 Standard", "10.0.20348.1", "21H2", "Windows Server 2022", "21H2"},
+		{"Microsoft Windows Server 2019", "10.0.17763.1", "", "Windows Server 2019", ""},
+		{"Microsoft Hyper-V Server", "10.0.17763.1", "", "", ""},
+		{"Microsoft Windows 8.1", "6.3.9600", "22H2", "", ""},
+		{"Microsoft Windows 10 Pro", "10.0", "22H2", "", ""},
+		{"Microsoft Windows 10 Pro", "10.0.build", "22H2", "", ""},
+	} {
+		o := &OSInfo{OS: OSWindows, Platform: tt.platform, PlatformVersion: tt.version, AdditionalInfo: map[string]string{}}
+		if tt.release != "" {
+			o.AdditionalInfo["DisplayVersion"] = tt.release
+		}
+		if product, stated := o.WindowsRelease(); product != tt.product || stated != tt.stated {
+			t.Errorf("%s %s: %q %q, want %q %q", tt.platform, tt.version, product, stated, tt.product, tt.stated)
+		}
+	}
+}

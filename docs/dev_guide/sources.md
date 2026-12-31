@@ -498,9 +498,10 @@ NVD's CVE API as a place other sources name.
 
 | File | Owns |
 |---|---|
-| `nvd.go` | The API: `Place`, `Read`, `Detail`, the types of a CVE as NVD writes one (`Page`, `Entry`, `CVE`, `Configuration`, `Match`, `Metric`, `Stated`, `Product`, `Version`), `CVE.Times`, `CVE.Description`, `CVE.Scores`, and the terms (`License`, `Attribution`) |
+| `nvd.go` | The API: `Place`, `Read`, `Detail`, the types of a CVE as NVD writes one (`Page`, `Entry`, `CVE`, `Configuration`, `Node`, `Match`, `Metric`, `Stated`, `Product`, `Version`), `CVE.Times`, `CVE.Description`, `CVE.Scores`, and the terms (`License`, `Attribution`) |
 | `feed.go` | The feeds and their META files: `readMetas`, `listMetas`, `listFeeds`, `newestYear`, `wholeFeeds`, and `readFeed` |
 | `applications.go` | `Applications`, `choose`, `Keep` (`keepWhole`, `keepCurrent`), the kept form, CPE names read (`cpeFields`, `Match.application`), `scan`, and each `valid` |
+| `systems.go` | The systems a configuration joins an application to (`Configuration.joined`, `systemsOf`, `runsOn`), and how a host stands to them (`systemOf`, `hostSystem.toAll`) |
 | `records.go` | The dataset as a `held.Source`: `Records`, `kept.records`, and how versions as NVD and its sources write them become bounds |
 
 ### `nvd.Applications`, `nvd-applications`
@@ -533,7 +534,11 @@ checksum its META file states.
 with configurations is kept with its applications (`applicationsOf`): each vulnerable
 match whose CPE name is of an application, as an `application` (vendor, product,
 edition, software edition, and target) with a `span` for each version or range of
-versions. One with no configuration is kept by what its own source states it affects
+versions. Where a configuration joins the application by AND to nodes that name
+operating systems alone, `RunsOn` holds those systems, a list for each node, and the
+same application on other systems is another `application`. A node with software or
+hardware in it, and one NVD negates, is not kept, and the application is matched
+without it. One with no configuration is kept by what its own source states it affects
 (`statedOf`), each product as a `statement`. A CVE that names no application, or
 states nothing that can be kept, is written as a `leftOut` with the reason, so a later
 refresh knows the copy held it. The description is the first in English, addressed to
@@ -553,12 +558,27 @@ after it through `dataset.Lines`. `header.valid`, `kept.valid`, `leftOut.valid`,
 `application.valid`, and `statement.valid` refuse what `Keep` would not write, and
 `counts.check` and `tally.valid` refuse counts that are not of the lines read.
 
-`kept.records` gives up to two records of a CVE: one of the products with ranges of
-versions, and one, with the claim `vulnrecord.NoVersion`, of those named at no
-version. Each `Affected` names the product and its vendor in the ecosystem
+`kept.records` gives a CVE as up to one record of the products with ranges of
+versions, one of each product it names so on other releases of the host's system
+alone, and one, with the claim `vulnrecord.NoVersion`, of those named at no version, in
+that order. Each `Affected` names the product and its vendor in the ecosystem
 `applicationsRelease`. `application.on` passes over an application that states a
 target that is not the host's system, whether another system's or no system's at
 all, or an edition `cpeSystems` names for another system.
+
+`hostSystem.toAll` judges the systems in `RunsOn`, of which the host must be one of each
+list. `OSInfo.WindowsRelease` gives a Windows host's product and release.
+
+| The record names | At a version or a range | At no version |
+|---|---|---|
+| The host's system, or none | Matched | Matched, claiming no version |
+| Other releases of the host's system alone | Matched in a record of its own, whose `Detail.Configurations` states those releases | No record |
+| Systems of another kind alone | No record | No record |
+
+A record names the releases there were when it was written, so an installed version in
+its range is matched on a later one. A release the host does not state, and a system
+NVD names with a range of versions, are taken as the host's own.
+
 `span.bounds` and `statement.ranges` read versions into bounds: NVD's four range
 members, a version with its update, a wildcard (`wildcards`), a comparison written
 into the version (`comparisons`), a range written as a sentence (`sentence`), and the
@@ -1229,7 +1249,7 @@ names are present.
 | `fedora/fedora_test.go`, `tracking_test.go` | The index located and refused, the excerpt's records, matching as dnf does, the expansion bound, the tracking bugs' pages and gate, and an inactive release |
 | `fedora/live_linux_test.go` | On a Fedora host, the same answers as its own tools by advisory and by CVE |
 | `oracle/oracle_test.go` | Advisories kept, the criteria judged as stated, epochs and repository lines, a damaged file, and the bound on what expands |
-| `nvd/nvd_test.go`, `applications_test.go`, `records_test.go` | The API as a place and its pages, the feeds and META files, keeping whole and current and from the copy held, each refusal, and the bounds a statement of versions becomes |
+| `nvd/nvd_test.go`, `applications_test.go`, `records_test.go`, `systems_test.go` | The API as a place and its pages, the feeds and META files, keeping whole and current and from the copy held, each refusal, the bounds a statement of versions becomes, and how a host stands to the systems a record names |
 | `msrc/msrc_test.go`, `cvrf_test.go`, `statement_test.go` | The host's product, the listing and lead, updates as records and their builds, fixes judged by the end of servicing, titles, the monthly documents keeping what the guide keeps, and each refusal |
 | `msrc/wsl_test.go`, `wslnvd_test.go` | The rows of the Subsystem for Linux, its units, matching by version, NVD as the second place, and each refusal |
 | `apple/macos_test.go` | The advisories listed, a CSAF file and a page read, the oldest fix of the host's major release, the reach of the data, NVD's CVEs of macOS, and each refusal |

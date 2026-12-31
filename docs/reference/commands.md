@@ -252,6 +252,10 @@ applications, not packages; the JSON and YAML keys are the same on every system.
   (`counts.applications_of_system`) and judged as the system.
 - A CVE that names a product at no version is shown with the application as "no
   affected version stated" and is not counted as affected.
+- A CVE that names a product only on other systems, as Linux for a Windows host, is not
+  matched. One that names it only on other releases of the host's system is matched
+  where the installed version is in the range it states, and its detail then lists the
+  releases NVD names under `configuration`; at no version it is not matched.
 - A pair whose versions cannot be ordered is listed as not matched, with the reason.
 
 `owatch all` on these systems reads both datasets: the match is of the applications'
