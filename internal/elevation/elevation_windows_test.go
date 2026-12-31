@@ -127,11 +127,11 @@ func TestOperatorOwns(t *testing.T) {
 	}
 }
 
-// A directory owned by the administrators, which the system and they alone
-// may change, is not open beyond them. One the account made and owns is, as
-// is one Everyone may change, and a file is not a directory. Giving a
-// directory to the administrators takes an elevated process; where the test
-// is not one, that part is skipped and says so.
+// A directory owned by the administrators, which only the system and
+// the administrators may change, is not open beyond them. One the account
+// made and owns is, as is one Everyone may change, and a file is not a
+// directory. Giving a directory to the administrators takes an elevated
+// process; where the test is not one, that part is skipped and says so.
 func TestOpenBeyondAdmins(t *testing.T) {
 	icacls := func(args ...string) ([]byte, error) {
 		return exec.Command(systemProgram(t, "icacls.exe"), args...).CombinedOutput()

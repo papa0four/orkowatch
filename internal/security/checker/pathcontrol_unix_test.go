@@ -22,7 +22,7 @@ import (
 )
 
 // The accounts and groups of the host the cases below are judged on: alice is
-// a regular account, shared holds her, and staff holds no one.
+// a regular account and a member of shared, and staff holds no one.
 const (
 	aliceUID  = 1000
 	sharedGID = 50

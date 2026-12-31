@@ -284,7 +284,7 @@ func (p Plan) fetch(ctx context.Context, chosen []planned, now time.Time, progre
 }
 
 // Asking is who a refresh asks about a large download: whether a person is
-// at the terminal, and where their answer is read.
+// at the terminal, and where the answer is read.
 type Asking struct {
 	Interactive func() bool
 	In          io.Reader
