@@ -328,6 +328,12 @@ func TestAnIncludeInAMatchIsConditional(t *testing.T) {
 		"an earlier criterion under Match all": {map[string]string{
 			"sshd_config": "PermitRootLogin no\n" + closed + "Match all\nInclude a\n", "a": "Match User alice\nPasswordAuthentication yes\nMatch all\n" + closed,
 		}, finding.ResultFail, "User alice"},
+		"a block in the file is read before a line below the Include": {map[string]string{
+			"sshd_config": "PermitRootLogin no\nMatch all\nInclude a\n" + closed, "a": "Match User alice\nPasswordAuthentication yes\n",
+		}, finding.ResultFail, "User alice"},
+		"and after a line above it": {map[string]string{
+			"sshd_config": "PermitRootLogin no\nMatch all\n" + closed + "Include a\n", "a": "Match User alice\nPasswordAuthentication yes\n",
+		}, finding.ResultPass, ""},
 	} {
 		dir := writeConfig(t, tc.files)
 		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}})

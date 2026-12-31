@@ -42,12 +42,13 @@ type (
 	//
 	// ports holds every Port, all of which apply, and listenPorts the port of
 	// each ListenAddress, empty for one that names none and so takes every
-	// Port.
+	// Port. kept counts the settings in global and blocks.
 	sshConfig struct {
 		global      map[string]sshSetting
 		blocks      []sshMatchBlock
 		ports       []string
 		listenPorts []string
+		kept        int
 	}
 
 	// sshMatchBlock is one Match block: its criteria as written, after those
@@ -63,11 +64,13 @@ type (
 	// distinguishes an explicit setting from an absent one, which warrant
 	// different conclusions because sshd applies its own default to what the
 	// configuration does not say. rejected states why sshd refuses the line,
-	// in which case the server does not start with this configuration.
+	// in which case the server does not start with this configuration. order
+	// is how many settings were kept before it, which decides between blocks.
 	sshSetting struct {
 		value    string
 		found    bool
 		rejected string
+		order    int
 	}
 
 	// sshdQuoting is how a release of sshd splits a line into words. The zero
@@ -501,7 +504,9 @@ func (p *sshdParser) set(block int, keyword string, setting sshSetting) {
 		settings = p.config.blocks[block].settings
 	}
 	if _, ok := settings[keyword]; !ok {
+		setting.order = p.config.kept
 		settings[keyword] = setting
+		p.config.kept++
 	}
 }
 
@@ -544,17 +549,25 @@ func addressPort(address string) string {
 
 // inEffect returns keyword's setting for a connection no conditional Match
 // block sets it for, the criteria of the block it is from, empty for one
-// outside any, and the blocks that can set it for the connections they match.
-// sshd takes a keyword from the first matching block that sets it and from
-// outside the blocks only when none does, so the first Match all that sets it
-// replaces the global value and shadows every block below it.
+// outside any, and the blocks that set it for the connections they match.
+// sshd takes a keyword from the first line it reads in a block the connection
+// matches, and from outside the blocks only when none sets it, so a Match all
+// replaces the global value and hides what is set after it. That is not every
+// block that begins below it: one begun in an included file sets its own
+// before the block around it goes on.
 func (c sshConfig) inEffect(keyword string) (setting sshSetting, criteria string, conditional []sshMatchBlock) {
-	for i, block := range c.blocks {
-		if set, ok := block.settings[keyword]; ok && block.always {
-			return set, block.criteria, c.blocks[:i]
+	setting, before := c.global[keyword], c.kept
+	for _, block := range c.blocks {
+		if set, ok := block.settings[keyword]; ok && block.always && set.order < before {
+			setting, criteria, before = set, block.criteria, set.order
 		}
 	}
-	return c.global[keyword], "", c.blocks
+	for _, block := range c.blocks {
+		if set, ok := block.settings[keyword]; ok && set.order < before {
+			conditional = append(conditional, block)
+		}
+	}
+	return setting, criteria, conditional
 }
 
 // listeningPorts returns the ports sshd listens on: those its ListenAddress
@@ -1195,9 +1208,8 @@ func (j *sshJudge) directive(keyword string, rule sshRule) {
 	}
 
 	for _, block := range blocks {
-		setting, ok := block.settings[keyword]
+		setting := block.settings[keyword]
 		switch {
-		case !ok:
 		case setting.rejected != "":
 			j.r.inconclusive(finding.ResultUnknown, rejectedReason(rule.name, setting)+" (Match "+block.criteria+")", rule.unsafeKey)
 		case rule.unsafe(setting.value):
@@ -1280,9 +1292,8 @@ func (j *sshJudge) keyboardPasswords() {
 
 	_, _, blocks := j.config.inEffect(keywordKeyboard)
 	for _, block := range blocks {
-		setting, ok := block.settings[keywordKeyboard]
+		setting := block.settings[keywordKeyboard]
 		switch {
-		case !ok:
 		case setting.rejected != "":
 			j.r.inconclusive(finding.ResultUnknown, rejectedReason(directiveKeyboard, setting)+" (Match "+block.criteria+")", ruleSSHPassword)
 		case enabled(setting.value):

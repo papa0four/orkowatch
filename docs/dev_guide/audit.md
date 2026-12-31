@@ -658,7 +658,9 @@ path: the configuration's own volume is the only one read, so an `Include` on an
 drive or on a share is stated and ends the read. So is one that begins with a tilde,
 which sshd takes from the directory it was started in. `Match all` is met by every
 connection, so the first one that sets a keyword replaces the value outside the blocks
-and shadows the blocks below it (`sshConfig.inEffect`), and `Port` and `ListenAddress`
+and hides what any block sets after it (`sshConfig.inEffect`, by the order the
+settings were read in, since a block begun in an included file sets its own before the
+block around it goes on), and `Port` and `ListenAddress`
 are taken in such a block and refused in any other. A file included from a `Match` block
 is read for the connections the block matches and no other, which `sshd_config(5)` calls
 conditional inclusion: a `Match` line in it adds its criteria to the block's, and
