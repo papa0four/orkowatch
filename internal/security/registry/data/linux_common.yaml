@@ -53,7 +53,7 @@ ssh.config_not_found:
       id: "CM-6"
 
 ssh.config_path_controlled:
-  title: "Insecure ownership or permissions on the OpenSSH server configuration or a path component of it"
+  title: "Insecure ownership or permissions on the OpenSSH server configuration or a path component (parent directory) of it"
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -742,7 +742,7 @@ users.pam_unix_weak_hash:
       id: "IA-5(1)"
 
 users.pam_path_controlled:
-  title: "Insecure ownership or permissions on a PAM policy file, a PAM module, or a path component of one"
+  title: "Insecure ownership or permissions on a PAM policy file, a PAM module, or a path component (parent directory) of one"
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -1163,7 +1163,7 @@ users.nslcd_password_readable:
       id: "IA-5"
 
 users.nslcd_config_path_controlled:
-  title: "Insecure ownership or permissions on nslcd.conf or a path component of it"
+  title: "Insecure ownership or permissions on nslcd.conf or a path component (parent directory) of it"
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -1482,7 +1482,7 @@ users.sssd_config_writable:
       id: "AC-3"
 
 users.sssd_config_path_controlled:
-  title: "Insecure ownership or permissions on a path component of the SSSD configuration"
+  title: "Insecure ownership or permissions on a path component (parent directory) of the SSSD configuration"
   severity: "MEDIUM"
   cvss_score: 6.8
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N"
@@ -1988,7 +1988,7 @@ permissions.critical_path_not_root_owned:
       id: "AC-3"
 
 permissions.path_controlled:
-  title: "Insecure ownership or permissions on a path component of a critical system path"
+  title: "Insecure ownership or permissions on a path component (parent directory) of a critical system path"
   severity: "HIGH"
   cvss_score: 8.5
   cvss_vector: "CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"

@@ -911,8 +911,8 @@ func shellWord(s string) (word, rest string, closed bool) {
 // be put in its place between the two, and one error distinguishes absent
 // from unreadable. An absent file fails its own rule and leaves the directive
 // rules unchecked; an unreadable one is an error on all of them. Where the
-// platform defines the rule, each component of the way to the configuration
-// and to every file it includes is judged for who controls it; a
+// platform defines the rule, each path component of the configuration and of
+// every file it includes is judged for who controls it; a
 // configuration not read to the end, or one sshd refuses, has its Include
 // lines followed for that alone, and may include files that were not seen, so
 // the rule does not pass on it. A configuration not read to the end is an
