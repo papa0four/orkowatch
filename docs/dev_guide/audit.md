@@ -637,7 +637,8 @@ included from, and a `Match` line begins one block however often it is read
 (`sshdParser.matched`), since a value set again in a block changes nothing. An
 `Include` is expanded by `Files.Glob` on the volume the configuration is on, as glob(3)
 expands it for sshd: a name that begins with a period is included only where the
-pattern names the period, and a directory that could not be searched ends the read,
+pattern names the period, what is between brackets is read as OpenSSH reads it
+(`wildcard.OpenSSH`), and a directory that could not be searched ends the read,
 since sshd as root may find a file there. An included file is found through
 `fspath.Files`, so one reached by a link is the file the link leads to, and a link
 that leads to no file ends the read, as sshd refuses the configuration for it. A

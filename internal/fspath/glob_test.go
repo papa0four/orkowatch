@@ -6,8 +6,8 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
-	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -23,6 +23,8 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 		"d/b.conf":       {},
 		"d/.hidden.conf": {},
 		"d/other":        {},
+		"d/[a.conf":      {},
+		"[d/a.conf]":     {},
 		"sub1/x.conf":    {},
 		"sub2/x.conf":    {},
 		".h/x.conf":      {},
@@ -34,11 +36,17 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 		"to":             link("deep/in"),
 	}
 	cases := map[string]struct{ glob, matching []string }{
-		"d/*.conf":       {[]string{"d/a.conf", "d/b.conf"}, []string{"d/.hidden.conf", "d/a.conf", "d/b.conf"}},
+		"d/*.conf":       {[]string{"d/[a.conf", "d/a.conf", "d/b.conf"}, []string{"d/.hidden.conf", "d/[a.conf", "d/a.conf", "d/b.conf"}},
 		"d/.*.conf":      {[]string{"d/.hidden.conf"}, []string{"d/.hidden.conf"}},
 		"*/x.conf":       {[]string{"sub1/x.conf", "sub2/x.conf", "to/x.conf"}, []string{".h/x.conf", "sub1/x.conf", "sub2/x.conf", "to/x.conf"}},
 		"sub[2]/x.conf":  {[]string{"sub2/x.conf"}, []string{"sub2/x.conf"}},
 		"sub?/x.conf":    {[]string{"sub1/x.conf", "sub2/x.conf"}, []string{"sub1/x.conf", "sub2/x.conf"}},
+		"d/[!a].conf":    {[]string{"d/b.conf"}, []string{"d/b.conf"}},
+		"sub[!1]/x.conf": {[]string{"sub2/x.conf"}, []string{"sub2/x.conf"}},
+		"d/\\.*.conf":    {[]string{"d/.hidden.conf"}, []string{"d/.hidden.conf"}},
+		"d/\\a.conf":     {[]string{"d/a.conf"}, []string{"d/a.conf"}},
+		"d/[a.conf":      {[]string{"d/[a.conf"}, []string{"d/[a.conf"}},
+		"[d/a.conf]":     {nil, nil},
 		"sub1/x.conf":    {[]string{"sub1/x.conf"}, []string{"sub1/x.conf"}},
 		"sub1/absent":    {nil, nil},
 		"d/gone.link":    {[]string{"d/gone.link"}, []string{"d/gone.link"}},
@@ -80,8 +88,33 @@ func TestGlobMatchesAsGlob3Does(t *testing.T) {
 			}
 		}
 	}
-	if _, err := Glob(fsys, "d/[.conf"); !errors.Is(err, path.ErrBadPattern) {
-		t.Errorf("a malformed pattern gave %v, want path.ErrBadPattern", err)
+}
+
+// Paths are in the order of their whole text, where a hyphen and a period
+// come before a slash: sshd was seen to take the value in a-b/x.conf over the
+// one in a/x.conf.
+func TestGlobOrdersWholePaths(t *testing.T) {
+	fsys := fstest.MapFS{"a/x.conf": {}, "a-b/x.conf": {}, "a.b/x.conf": {}, "B/x.conf": {}}
+	want := []string{"B/x.conf", "a-b/x.conf", "a.b/x.conf", "a/x.conf"}
+	if got, err := Glob(fsys, "*/x.conf"); err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %q, %v, want %q", got, err, want)
+	}
+}
+
+// A wildcard after a period reaches the directory itself and the one it is in
+// where a listing holds them, as sshd was seen to read all three files on Linux
+// and the last alone on Windows. One that names no period reaches neither.
+func TestGlobReachesWhatADirectoryListsOfItself(t *testing.T) {
+	fsys := fstest.MapFS{"x.conf": {}, "d/x.conf": {}, "d/.h/x.conf": {}, "d/v/x.conf": {}}
+	want := []string{"d/../x.conf", "d/./x.conf", "d/.h/x.conf"}
+	if runtime.GOOS == "windows" {
+		want = want[2:]
+	}
+	if got, err := Glob(fsys, "d/.*/x.conf"); err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %q, %v, want %q", got, err, want)
+	}
+	if got, err := Glob(fsys, "d/[.]*/x.conf"); err != nil || len(got) != 0 {
+		t.Errorf("a bracket reached %q, %v", got, err)
 	}
 }
 

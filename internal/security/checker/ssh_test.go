@@ -442,6 +442,23 @@ func TestIncludeSkipsHiddenFiles(t *testing.T) {
 	}
 }
 
+// An Include with an exclamation mark between brackets takes every file but
+// those named, and a circumflex there names itself, as sshd was seen to read
+// both on Linux, FreeBSD, and Windows.
+func TestIncludeLeavesOutWhatABracketNames(t *testing.T) {
+	for include, want := range map[string]string{"d/[!a].conf": "yes", "d/[^a].conf": "no"} {
+		dir := writeConfig(t, map[string]string{
+			"sshd_config": "Include " + include + "\nPermitRootLogin prohibit-password\n",
+			"d/a.conf":    "PermitRootLogin no\n",
+			"d/b.conf":    "PermitRootLogin yes\n",
+		})
+		config, err := parseIn(t, dir)
+		if got := config.global[keywordRootLogin].value; err != nil || got != want {
+			t.Errorf("Include %s: PermitRootLogin = %q, %v, want %q", include, got, err, want)
+		}
+	}
+}
+
 // An Include that leads back to a file being read is refused, as sshd refuses
 // it, rather than followed without end.
 func TestParseRefusesIncludeLoop(t *testing.T) {

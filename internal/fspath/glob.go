@@ -10,10 +10,9 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-)
 
-// globMeta are the characters that make a pattern's element more than a name.
-const globMeta = `*?[\`
+	"github.com/papa0four/orkowatch/internal/wildcard"
+)
 
 // Glob returns the paths under fsys that pattern matches, as Files.Glob does,
 // for a caller to whom the directories searched are nothing more.
@@ -28,30 +27,20 @@ func Matching(fsys fs.ReadLinkFS, pattern string) ([]string, error) {
 }
 
 // Glob returns the paths pattern matches, as glob(3) matches them: element
-// by element, in the order of their names, with a name that begins with a
-// period matched only by an element that begins with one. A directory that is
-// there and could not be searched is returned as an error beside what was
-// matched, where path/filepath.Glob and io/fs.Glob read it as holding
-// nothing. One that failed with an error among passed holds nothing here too,
-// for a program that was seen to go on past it.
+// by element, in the order of the whole paths, with a name that begins with a
+// period matched only by an element that begins with one. What is between
+// brackets is read as sshd reads it (wildcard.OpenSSH), whose Include is the
+// one pattern here that a host's files give; the others are owatch's own. A
+// directory that is there and could not be searched is returned as an error
+// beside what was matched, where path/filepath.Glob and io/fs.Glob read it as
+// holding nothing. One that failed with an error among passed holds nothing
+// here too, for a program that was seen to go on past it.
 //
 // Each directory a wildcard is matched in, and each name looked for in what
 // a wildcard matched, is among Walks, whether or not anything is there:
 // whoever can add to one of them decides what the pattern matches.
 func (f *Files) Glob(pattern string, passed ...error) ([]string, error) {
 	return f.expand(pattern, true, passed)
-}
-
-// patternElements are the elements of pattern, a period alone for a pattern
-// that names the root. None is reduced: two periods after a link go up from
-// where the link leads, which the text alone does not say. A pattern that
-// ends in a slash ends in a period, as a name does, so it matches a directory
-// and no file: sshd was seen to read no file an Include names with one.
-func patternElements(pattern string) []string {
-	if names := elements(pattern); len(names) > 0 {
-		return names
-	}
-	return []string{"."}
 }
 
 // Below is the name of what a program opens as dir, a slash, and name, with
@@ -96,8 +85,11 @@ func HostPath(root, name string) string {
 	return root + filepath.FromSlash(name)
 }
 
-// expand matches pattern one element at a time. hidden is set where a name
-// that begins with a period needs an element that begins with one, and a
+// expand matches pattern one element at a time. None is reduced: two periods
+// after a link go up from where the link leads, which the text alone does not
+// say. A pattern that ends in a slash matches a directory and no file: sshd
+// was seen to read no file an Include names with one. hidden is set where a
+// name that begins with a period needs an element that begins with one, and a
 // directory that failed with one of passed holds nothing. A name between
 // two wildcards is walked with what follows it, so a pattern costs a listing
 // for each directory a wildcard is matched in and a walk for each path its
@@ -105,25 +97,26 @@ func HostPath(root, name string) string {
 func (f *Files) expand(pattern string, hidden bool, passed []error) ([]string, error) {
 	var unsearched []error
 	dirs := []string{"."}
-	elements := patternElements(pattern)
+	elements, possible := wildcard.OpenSSH.Path(pattern)
+	if !possible {
+		return nil, nil
+	}
 	for i, element := range elements {
-		wild, last := strings.ContainsAny(element, globMeta), i == len(elements)-1
+		name, literal := element.Literal()
+		last := i == len(elements)-1
 		var found []string
 		for _, dir := range dirs {
 			var names []string
 			var err error
 			switch {
-			case wild && last:
+			case !literal && last:
 				names, err = f.named(dir, element, SeeksFile, hidden)
-			case wild:
+			case !literal:
 				names, err = f.named(dir, element, SeeksDirectory, hidden)
 			case last:
-				names, err = f.present(dir, element)
+				names, err = f.present(dir, name)
 			default:
-				names = []string{element}
-			}
-			if errors.Is(err, path.ErrBadPattern) {
-				return nil, err
+				names = []string{name}
 			}
 			if err != nil && !slices.ContainsFunc(passed, func(p error) bool { return errors.Is(err, p) }) {
 				unsearched = append(unsearched, err)
@@ -134,25 +127,32 @@ func (f *Files) expand(pattern string, hidden bool, passed []error) ([]string, e
 		}
 		dirs = found
 	}
+	slices.Sort(dirs)
 	return dirs, errors.Join(unsearched...)
 }
 
 // named searches dir for sought and returns the names in it that element
-// matches, none where dir is absent or no directory.
-func (f *Files) named(dir, element string, sought Sought, hidden bool) ([]string, error) {
+// matches, none where dir is absent or no directory. The directory itself and
+// the one it is in are among them where the system lists them: sshd was seen
+// to read ../x for .*/x.
+func (f *Files) named(dir string, element wildcard.Pattern, sought Sought, hidden bool) ([]string, error) {
 	entries, err := f.List(dir, sought)
 	if absent(err) {
 		return nil, nil
 	}
 	var names []string
+	if err == nil && hidden && element.Dotted() {
+		for _, itself := range listedOfItself {
+			if element.Match(itself) {
+				names = append(names, itself)
+			}
+		}
+	}
 	for _, entry := range entries {
-		if hidden && strings.HasPrefix(entry.Name(), ".") && !strings.HasPrefix(element, ".") {
+		if hidden && strings.HasPrefix(entry.Name(), ".") && !element.Dotted() {
 			continue
 		}
-		switch ok, malformed := path.Match(element, entry.Name()); {
-		case malformed != nil:
-			return nil, malformed
-		case ok:
+		if element.Match(entry.Name()) {
 			names = append(names, entry.Name())
 		}
 	}

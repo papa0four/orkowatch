@@ -2,10 +2,11 @@
 
 [README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
 
-owatch reads a host it does not trust, often with root or an elevated token. Four
+owatch reads a host it does not trust, often with root or an elevated token. Five
 packages hold the rules that keep that safe: how a program of the host is run, how
 the privilege of the run is judged, how a path that may have been tampered with is
-resolved, opened, and created, and how a directory tree is walked. Each is the one
+resolved, opened, and created, how a directory tree is walked, and which names a
+pattern in the host's configuration takes in. Each is the one
 place its rule lives, so no two parts of owatch can apply it differently.
 
 The subsystem decides how to run, open, create, and walk. It does not decide what
@@ -21,6 +22,7 @@ which call into it.
 | `internal/elevation` | Whether the process is elevated, the operator behind an elevated run, and whether a directory can be changed by someone the run should not trust |
 | `internal/fspath` | The real path of a directory, whether one path lies within another, creating a file only where nothing is, opening a file only when it is a regular file, or a link leads to one, the file system a reader of the host's own files takes, the file a path leads to with every link met on the way, a reader's files each known by the file itself, expanding a pattern as glob(3) does, and why a file system call failed |
 | `internal/treewalk` | Walking directory trees with a bounded set of workers |
+| `internal/wildcard` | Matching a name with a pattern as the program that reads the pattern does |
 
 ### `internal/hostcmd`
 
@@ -203,7 +205,11 @@ Two rules judge a directory, and they differ on purpose:
   `Files` is for one goroutine.
 - `Files.Glob` (`glob.go`) expands a pattern as glob(3) does: element by
   element, with a name that begins with a period matched only by an element that
-  begins with one. A directory that is there and could not be searched is returned as
+  begins with one, and in the order of the whole paths, so `a-b/x` comes before `a/x`.
+  An element that begins with a period also reaches the directory itself and the one it
+  is in, except on Windows (`listedOfItself`). An element is matched by
+  `wildcard.OpenSSH`, since sshd's `Include` is the only pattern a host's files give it;
+  the others are written in owatch. A directory that is there and could not be searched is returned as
   an error beside what was matched, where `filepath.Glob` and `fs.Glob` read it as
   holding nothing. A caller passes the errors its program goes on past, as sshd does
   `ErrLoop` before OpenSSH 10.7; a plain name past such a loop is not there to any
@@ -225,6 +231,25 @@ Two rules judge a directory, and they differ on purpose:
   periods. A pattern that ends in a slash matches a directory and no file.
 - `Cause` (`cause.go`) is why a file system call failed without the call and the path
   the file system put before it, for a message that names the file itself.
+
+### `internal/wildcard`
+
+A pattern in a host's configuration means what the program that reads it takes it for,
+and that is not what Go's `path.Match` takes it for: `[!a]` is any character but `a` to
+every one of those programs, and an exclamation mark or an `a` to `path.Match`. So a
+pattern of a host's is matched by a `Dialect` of this package (`wildcard.go`), and
+`path.Match` and `filepath.Match` are not used for one.
+
+| Dialect | Reads | `[^a]` | `[[:alpha:]]` |
+|---|---|---|---|
+| `OpenSSH` | sshd's `Include`, by OpenSSH's own glob on every platform | `^` or `a` | a letter |
+| `Glibc` | `sysctl.d`, by procps and systemd | any but `a` | a letter |
+| `FreeBSDKernel` | an interface in a rule of ipfw | any but `a` | no class |
+
+In all three a bracket that is not closed stands for itself, so no pattern is malformed.
+`Path` reads a pattern into its elements once, for a caller that matches many names, and
+says when nothing could match it. `Match` takes a pattern and one name. A match takes
+time at most in the product of the two lengths, however many asterisks there are.
 
 ### `internal/treewalk`
 
@@ -259,8 +284,9 @@ library, `golang.org/x/sys/windows` where a Windows file needs it, and:
 |---|---|
 | `internal/hostcmd` | `internal/winfolder`, on Windows |
 | `internal/elevation` | `internal/account`, on Unix; `internal/winfolder`, on Windows |
-| `internal/fspath` | none |
+| `internal/fspath` | `internal/treewalk`, `internal/wildcard` |
 | `internal/treewalk` | none |
+| `internal/wildcard` | none |
 
 `internal/account` imports `internal/hostcmd`, so `internal/hostcmd` must never import
 `internal/account` or `internal/elevation`.
@@ -297,6 +323,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.FromRoot`, `Below` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`) |
 | `fspath.HostPath` | `internal/security/checker` (`pathcontrol.go`, `ssh.go`) |
 | `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
+| `wildcard` | `internal/fspath/glob.go`, `internal/security/checker/sysctlconf.go`, `internal/bsdfilter/ipfw.go` |
 | `fspath.Cause` | `internal/security/checker`, `internal/osfingerprint/linuxrelease.go` |
 | `treewalk.Run` | `internal/security/checker/permissions_windows.go` |
 | `treewalk.RunBounded`, `Within`, `ReadBound`, `ErrNoAnswer` | `internal/security/checker/permissions_unix.go`, `scan_apart_unix.go`, `internal/fspath/bounded.go` |
@@ -383,10 +410,12 @@ its own number of workers (`scanWorkers`).
   names, walks a name once, lists a directory where a link to it leads, and refuses a
   file replaced since it was found
   (`files_test.go`), that
-  `Glob` matches as glob(3) does, records where it looked, reports a directory it could not search, and passes over a loop only when told to
+  `Glob` matches as glob(3) does, orders whole paths, records where it looked, reports a directory it could not search, and passes over a loop only when told to
   (`glob_test.go`, `glob_unix_test.go`), what `Cause` returns, that
   `Real` resolves links and keeps the system's reason, and that `Within` compares on
   boundaries and, on Windows, without case.
+- `internal/wildcard/wildcard_test.go` compares each dialect with what its program
+  matched, asked of the program itself.
 - `internal/treewalk/treewalk_test.go` walks several roots and none, and shows a quiet
   read given up on, one that answers left alone, a late read dropped, and a walk that
   ends with its context while a read waits. `within_test.go` shows the same of `Within`.

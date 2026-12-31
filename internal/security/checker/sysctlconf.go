@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/wildcard"
 )
 
 type (
@@ -124,6 +125,5 @@ func (read *sysctlFiles) take(places sysctlPlaces, file, text string, names []st
 // a wildcard stays within one part of a name.
 func sysctlPatternTakes(key, name string) bool {
 	slashed := func(dotted string) string { return strings.ReplaceAll(dotted, ".", "/") }
-	matched, err := path.Match(slashed(key), slashed(name))
-	return err == nil && matched
+	return wildcard.Glibc.Match(slashed(key), slashed(name))
 }

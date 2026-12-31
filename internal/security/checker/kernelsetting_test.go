@@ -55,7 +55,7 @@ func TestReadSysctlFiles(t *testing.T) {
 	fsys := fstest.MapFS{
 		"etc/sysctl.conf":                {Data: []byte("fs.other=5\nfs.asked=0\n")},
 		"etc/sysctl.d/20-b.conf":         {Data: []byte("fs.asked=1\nfs.asked=0\n")},
-		"etc/sysctl.d/10-a.conf":         {Data: []byte("fs.unasked=0\nfs.as*=2\n")},
+		"etc/sysctl.d/10-a.conf":         {Data: []byte("fs.unasked=0\nfs.as*=2\nfs.[!o]sked=3\n")},
 		"etc/sysctl.d/30-link.conf":      linkTo("../sysctl.conf"),
 		"etc/sysctl.d/40-gone.conf":      linkTo("absent"),
 		"etc/sysctl.d/50-self.conf":      linkTo("50-self.conf"),
@@ -82,6 +82,7 @@ func TestReadSysctlFiles(t *testing.T) {
 	want := []string{
 		"/etc/sysctl.conf:2 0 ",
 		"/etc/sysctl.d/10-a.conf:2 2 fs.as*",
+		"/etc/sysctl.d/10-a.conf:3 3 fs.[!o]sked",
 		"/etc/sysctl.d/20-b.conf:1 1 ",
 		"/etc/sysctl.d/20-b.conf:2 0 ",
 		"/usr/lib/sysctl.d/50-v.conf:1 1 ",
