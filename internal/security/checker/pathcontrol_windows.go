@@ -75,12 +75,18 @@ var (
 	}
 )
 
+// fileCanLeadOn is whether an account that owns or writes a file can make it
+// lead on to a directory. An empty file was made a symbolic link to one and
+// read through. A standard account was refused for want of the privilege to
+// make links, which a policy can give it.
+const fileCanLeadOn = true
+
 // hostPathControl judges by the host's own access control lists.
 func hostPathControl(ctx context.Context) aclControl { return aclControl{ctx: ctx} }
 
 // of implements componentControl. The reads are held to the bound of the walk
 // that met the component, a lookup of an account's name among them.
-func (c aclControl) of(step fspath.Step, sought soughtIn) ([]finding.Fact, error) {
+func (c aclControl) of(step fspath.Step, sought fspath.Sought) ([]finding.Fact, error) {
 	judged, answered := treewalk.Within(c.ctx, treewalk.ReadBound, func(func()) aclJudged {
 		sd, err := securityOf(step.Path, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
@@ -101,7 +107,7 @@ func (c aclControl) of(step fspath.Step, sought soughtIn) ([]finding.Fact, error
 // for OWNER RIGHTS says what it can do instead. Any other account has what
 // the list gives it. An entry that holds only under a condition is not
 // evaluated, which is an error where what it gives would be control.
-func judgeACL(sd *windows.SECURITY_DESCRIPTOR, step fspath.Step, sought soughtIn) ([]finding.Fact, error) {
+func judgeACL(sd *windows.SECURITY_DESCRIPTOR, step fspath.Step, sought fspath.Sought) ([]finding.Fact, error) {
 	rights, err := aclRightsOf(sd)
 	if err != nil {
 		return nil, err
@@ -144,7 +150,7 @@ func judgeACL(sd *windows.SECURITY_DESCRIPTOR, step fspath.Step, sought soughtIn
 // would be found. Whether a directory is empty is asked where a right held
 // turns on it, which only one something is looked for in can be: any other
 // holds the next component.
-func controlRights(step fspath.Step, sought soughtIn, held []aclRight) ([]accessRight, error) {
+func controlRights(step fspath.Step, sought fspath.Sought, held []aclRight) ([]accessRight, error) {
 	switch mode := step.Info.Mode(); {
 	case mode&fs.ModeSymlink != 0:
 		return append(rightsOnAny[:len(rightsOnAny):len(rightsOnAny)], rightsToRedirect...), nil
@@ -168,10 +174,10 @@ func controlRights(step fspath.Step, sought soughtIn, held []aclRight) ([]access
 		}
 		break
 	}
-	if sought&seeksFile != 0 {
+	if sought&fspath.SeeksFile != 0 {
 		counted = append(counted, rightAddFile)
 	}
-	if sought&seeksDirectory != 0 {
+	if sought&fspath.SeeksDirectory != 0 {
 		counted = append(counted, rightAddDirectory)
 	}
 	return counted, nil

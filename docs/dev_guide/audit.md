@@ -432,7 +432,7 @@ is listed as the word.
 |---|---|---|
 | `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
 | `permissions_unix.go` | Unix | `UnixPermissionChecker`, the six rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
-| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`soughtIn`), `componentControl`, a platform's judgment of one, and `controlJudgment`, what they came to |
+| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, and `controlJudgment`, what they came to |
 | `pathcontrol_unix.go`, `pathcontrol_windows.go` | Unix; windows | `pathControl`, which judges a component by its owner and mode, with `hostOwner`; `aclControl`, which judges it by its access control list |
 | `scan_apart_unix.go` | Unix | `ApartCommand`, `WalkApart`, and `readApart`: the second owatch process that walks the filesystems a program serves, and what it sends back |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
@@ -469,8 +469,11 @@ account other than root controls is `rulePathControlled`, with the paths read th
 as `source`. `pathControl.of` counts an owner that is not trusted (root, and for a check that names one the service account in its own directory), write given to a group
 that holds a regular account, and write given to everyone. The write bits of a directory
 with the sticky bit are not counted, since an account there removes and replaces only
-what it owns, unless a file is looked for in it or a name is missing from it
-(`Trail.Absent`), which any account can then add. A link is judged by its owner alone. A component whose owner cannot be
+what it owns, unless something is looked for in it (`Walked.Sought`) or a name is missing
+from it (`Trail.Absent`), which any account can then add. A link is judged by its owner alone. A
+file met where the path needs a directory is no component there, since its owner can put
+nothing in its place (`fileCanLeadOn`), and neither is a directory met where a reader
+wanted a file. A component whose owner cannot be
 read leaves the rule `error`, and so does a path whose walk was cut short
 (`fspath.Unfinished`), named with why: under a directory this run cannot enter there are
 components it did not see. The rules on the SSH, PAM, nslcd, and SSSD paths are concluded
@@ -629,12 +632,15 @@ and refused where it was replaced between the two. `sshdParser.parse` reads it t
 sshd does: the first value of a keyword is the one
 in force, an `Include` is expanded in order, a `Match` block's settings are kept with
 its criteria, and an `Include` that leads back to a file being read is refused. An
-`Include` is expanded by `fspath.Glob` on the volume the configuration is on, as glob(3)
+`Include` is expanded by `Files.Glob` on the volume the configuration is on, as glob(3)
 expands it for sshd: a name that begins with a period is included only where the
 pattern names the period, and a directory that could not be searched ends the read,
 since sshd as root may find a file there. An included file is found through
 `fspath.Files`, so one reached by a link is the file the link leads to, and a link
-that leads to no file ends the read, as sshd refuses the configuration for it.
+that leads to no file ends the read, as sshd refuses the configuration for it. A
+directory an `Include` matches sets nothing where the platform's sshd takes one for an
+empty file (`sshdPlatform.emptyDirectory`: Linux and FreeBSD), and ends the read on
+Windows, as sshd ends on one there.
 `includePath` resolves a pattern as sshd does and reduces nothing of it. On Windows a
 drive after the leading slash (`/C:/...`) is that drive, and two slashes begin a network
 path: the configuration's own volume is the only one read, so an `Include` on another
@@ -672,8 +678,10 @@ whose sshd cannot be run states both.
 directive rules `notchecked`. On Linux, FreeBSD, and Windows (`sshdPlatform.pathControlled`)
 `sshdParser.judgePaths` judges every path the parser's `fspath.Files` walked (`Files.Walks`,
 `controlledPaths.addWalked`): the configuration, each file it includes, and the
-directory each `Include` pattern matches in (`fspath.GlobDir`, walked whether or not it
-holds a file). A component another account controls is
+places each `Include` pattern is looked for in, whether or not anything is there: every
+directory a wildcard is matched in, and every path the rest of the name is asked for by.
+What is looked for in a directory, files or directories, is recorded with it, since
+Windows gives the right to add each apart. A component another account controls is
 `ruleSSHPathControlled`, the file itself included. A reader never hands a path to the
 judgment itself, so no file it found is left out. A configuration that was not read to
 the end, or that sshd refuses, may include files that were not seen, so the rule is not

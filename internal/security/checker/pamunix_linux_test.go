@@ -596,7 +596,7 @@ func TestPAMPathControlled(t *testing.T) {
 		},
 		"no policy, and a policy directory that could not be examined": {
 			fsys: refusing{MapFS: rootOwned(fstest.MapFS{"etc/passwd": rootFile()}), unseen: "etc/pam.d"}, want: finding.ResultError,
-			reason: "not walked to its end: /etc/pam.d (permission denied)",
+			reason: "/etc/pam.d could not be listed: permission denied",
 		},
 		"a module path that holds $ISA": {
 			fsys: installed(fstest.MapFS{"etc/pam.d/login": policy("auth required /lib/security/$ISA/pam_unix.so\n")}),

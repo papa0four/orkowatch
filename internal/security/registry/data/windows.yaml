@@ -116,8 +116,9 @@ ssh.config_path_controlled:
     itself, or its access control list lets such an account delete it, change
     its permissions, take ownership of it, write to it, or delete what is in
     it. The right to add to a directory is reported only where what is added
-    would be read: a directory an Include directive matches files in, and one
-    that lacks the name the path goes on with. If C:\ProgramData\ssh does not
+    would be read: a directory an Include directive is looked for in, every
+    one a wildcard in a directory name matches among them, and one that lacks
+    the name the path goes on with. If C:\ProgramData\ssh does not
     exist, any account can create it, since Windows lets every account add a
     directory to C:\ProgramData, and on Windows 10 the sshd service was seen
     to start with the configuration a standard account had put there. The

@@ -111,16 +111,16 @@ func TestFollowNamesALinkToNowhereAndALinkToItself(t *testing.T) {
 }
 
 // A walk that ends for want of a name says which directory it was looked for
-// in and whether the path goes on from it, for a name of the path and one a
+// in and what would be found there, for a name of the path and one a
 // link gives, and says nothing where it ends otherwise.
 func TestFollowSaysWhereANameIsAbsent(t *testing.T) {
 	for name, want := range map[string]Absent{
-		"etc/pam.d/absent":        {In: "etc/pam.d"},
-		"etc/alias/absent/deeper": {In: "etc/pam.d", Directory: true},
-		"etc/absent/":             {In: "etc", Directory: true},
-		"absent":                  {In: "."},
-		"etc/pam.d/nowhere":       {In: "etc/pam.d"},
-		"etc/pam.d/far":           {In: "etc", Directory: true},
+		"etc/pam.d/absent":        {In: "etc/pam.d", Sought: SeeksFile},
+		"etc/alias/absent/deeper": {In: "etc/pam.d", Sought: SeeksDirectory},
+		"etc/absent/":             {In: "etc", Sought: SeeksDirectory},
+		"absent":                  {In: ".", Sought: SeeksFile},
+		"etc/pam.d/nowhere":       {In: "etc/pam.d", Sought: SeeksFile},
+		"etc/pam.d/far":           {In: "etc", Sought: SeeksDirectory},
 		"etc/pam.d/real":          {},
 		"etc/pam.d/real/more":     {},
 		"etc/pam.d/itself":        {},
@@ -129,7 +129,7 @@ func TestFollowSaysWhereANameIsAbsent(t *testing.T) {
 			t.Errorf("Follow(%q) is absent %+v, want %+v; %v", name, trail.Absent, want, err)
 		}
 	}
-	if on := (Trail{Absent: Absent{In: "etc", Directory: true}}).OnHost("/"); on.Absent.In != HostPath("/", "etc") || !on.Absent.Directory {
+	if on := (Trail{Absent: Absent{In: "etc", Sought: SeeksDirectory}}).OnHost("/"); on.Absent.In != HostPath("/", "etc") || on.Absent.Sought != SeeksDirectory {
 		t.Errorf("on the host %+v", on.Absent)
 	}
 }

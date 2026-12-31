@@ -57,7 +57,7 @@ type (
 func readSSSDConfig(fsys fs.ReadLinkFS) (sssdConfig, error) {
 	files := fspath.In(fsys)
 	config := sssdConfig{sections: map[string]map[string][]setting{}, walked: files}
-	files.Walk(sssdSnippetDir)
+	snippets, snippetsErr := sssdSnippets(files.List(sssdSnippetDir, fspath.SeeksFile))
 	var names []string
 	if _, err := files.Find(sssdConfFile); err == nil {
 		names = append(names, sssdConfFile)
@@ -67,9 +67,8 @@ func readSSSDConfig(fsys fs.ReadLinkFS) (sssdConfig, error) {
 		config.skipped = append(config.skipped, fmt.Sprintf("/%s is %v", sssdConfFile, fspath.Cause(err)))
 	}
 
-	snippets, err := sssdSnippets(fsys)
-	if err != nil {
-		return config, err
+	if snippetsErr != nil {
+		return config, snippetsErr
 	}
 	for _, name := range append(names, snippets...) {
 		found, err := files.Find(name)
@@ -95,11 +94,11 @@ func readSSSDConfig(fsys fs.ReadLinkFS) (sssdConfig, error) {
 	return config, nil
 }
 
-// sssdSnippets returns the snippets SSSD reads from conf.d, in the order of
-// their names: "Any file placed in conf.d that ends in ".conf" and does not
-// begin with a dot" (sssd.conf(5)). A host with no conf.d has none.
-func sssdSnippets(fsys fs.FS) ([]string, error) {
-	entries, err := fs.ReadDir(fsys, sssdSnippetDir)
+// sssdSnippets returns the snippets SSSD reads from conf.d, of the entries and
+// the error listing it gave, in the order of their names: "Any file placed in
+// conf.d that ends in ".conf" and does not begin with a dot" (sssd.conf(5)). A
+// host with no conf.d has none.
+func sssdSnippets(entries []fs.DirEntry, err error) ([]string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}

@@ -22,6 +22,11 @@ const (
 	controlEveryone = "world-writable"
 )
 
+// fileCanLeadOn is whether an account that owns or writes a file can make it
+// lead on to a directory. The owner of one was refused each way of putting a
+// link or a directory in its place in a directory it cannot write.
+const fileCanLeadOn = false
+
 // errOwnerUnknown is why a component whose owner cannot be read is not
 // judged.
 var errOwnerUnknown = errors.New("its owner could not be read")
@@ -73,7 +78,7 @@ func (s serviceOwner) owns(path string, uid uint32) bool {
 // write bits are not counted and each entry is judged by its own owner. It
 // can still add a name there, so they are counted where one is looked for. A
 // link has no mode of its own to judge.
-func (c pathControl) of(step fspath.Step, sought soughtIn) ([]finding.Fact, error) {
+func (c pathControl) of(step fspath.Step, sought fspath.Sought) ([]finding.Fact, error) {
 	uid, gid, ok := c.owner(step.Info)
 	if !ok {
 		return nil, errOwnerUnknown

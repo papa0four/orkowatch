@@ -147,8 +147,7 @@ func (o *openPAM) services() []string {
 // policyFiles names the files of a policy directory, which is walked whether
 // or not it holds one.
 func (o *openPAM) policyFiles(dir string) []string {
-	o.files.Walk(dir)
-	entries, err := fs.ReadDir(o.fsys, dir)
+	entries, err := o.files.List(dir, fspath.SeeksFile)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		o.hide("/%s could not be listed: %v", dir, fspath.Cause(err))
 	}

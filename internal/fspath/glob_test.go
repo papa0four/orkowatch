@@ -4,6 +4,7 @@ package fspath
 
 import (
 	"errors"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -86,23 +87,68 @@ func TestHostPathsGlobOfARootIsTheRoot(t *testing.T) {
 	}
 }
 
-// The directory of a pattern is where its first element that is more than a
-// name is looked for, and the directory of the name where none is.
-func TestGlobDir(t *testing.T) {
-	for pattern, want := range map[string]string{
-		"etc/ssh/sshd_config.d/*.conf": "etc/ssh/sshd_config.d",
-		"etc/*/x.conf":                 "etc",
-		"etc/ssh/extra.conf":           "etc/ssh",
-		"etc/ss[hx]/extra.conf":        "etc",
-		"*.conf":                       ".",
-		"extra.conf":                   ".",
-		"etc/link/../x.d/*.conf":       "etc/link/../x.d",
-		"etc/link/../x.conf":           "etc/link/..",
-		"etc//ssh/":                    "etc/ssh",
-		".":                            ".",
+// What a pattern is matched against is among the walks: each directory a
+// wildcard is matched in, with what a name there would have to be, and each
+// path the last name is looked for by, with the directory it is missing from.
+func TestGlobRecordsWhereItLooked(t *testing.T) {
+	fsys := fstest.MapFS{
+		"w/a/other":   {},
+		"w/b/x.conf":  {},
+		"w/b/in/y":    {},
+		"w/.h/x.conf": {},
+		"w/file":      {},
+		"w/gone":      link("../far/absent"),
+		"w/to":        link("../own"),
+		"own/other":   {},
+		"far/other":   {},
+	}
+	type looked struct {
+		sought Sought
+		absent Absent
+	}
+	missing := func(dir string, sought Sought) looked { return looked{absent: Absent{In: dir, Sought: sought}} }
+	for pattern, want := range map[string]map[string]looked{
+		"w/*/x.conf": {
+			"w":             {sought: SeeksDirectory},
+			"w/a/x.conf":    missing("w/a", SeeksFile),
+			"w/b/x.conf":    {},
+			"w/file/x.conf": {},
+			"w/gone/x.conf": missing("far", SeeksDirectory),
+			"w/to/x.conf":   missing("own", SeeksFile),
+		},
+		"w/[ab]/*.conf": {
+			"w":   {sought: SeeksDirectory},
+			"w/a": {sought: SeeksFile},
+			"w/b": {sought: SeeksFile},
+		},
+		"w/[ab]/in/y": {
+			"w":        {sought: SeeksDirectory},
+			"w/a/in/y": missing("w/a", SeeksDirectory),
+			"w/b/in/y": {},
+		},
+		"w/[ab]/*/y": {
+			"w":        {sought: SeeksDirectory},
+			"w/a":      {sought: SeeksDirectory},
+			"w/b":      {sought: SeeksDirectory},
+			"w/b/in/y": {},
+			// A file that is matched is asked for what is under it.
+			"w/a/other/y":  {},
+			"w/b/x.conf/y": {},
+		},
+		"w/none/*.conf": {"w/none": {sought: SeeksFile, absent: Absent{In: "w", Sought: SeeksDirectory}}},
+		"w/none/x.conf": {"w/none/x.conf": missing("w", SeeksDirectory)},
+		"w/none":        {"w/none": missing("w", SeeksFile)},
 	} {
-		if got := GlobDir(pattern); got != want {
-			t.Errorf("GlobDir(%q) = %q, want %q", pattern, got, want)
+		files := In(fsys)
+		if _, err := files.Glob(pattern); err != nil {
+			t.Errorf("%s: %v", pattern, err)
+		}
+		got := map[string]looked{}
+		for walked := range files.Walks() {
+			got[walked.Name] = looked{walked.Sought, walked.Trail.Absent}
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s was looked for in %+v, want %+v", pattern, got, want)
 		}
 	}
 }

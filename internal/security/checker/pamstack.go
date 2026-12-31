@@ -298,7 +298,7 @@ func (l *linuxPAM) modulesIn() []string {
 			l.unresolved.add("/%s could not be searched: %v", pattern, fspath.Cause(err))
 		}
 		for _, dir := range matches {
-			l.files.Walk(dir)
+			l.files.Search(dir, fspath.SeeksFile)
 			dirs = append(dirs, dir)
 		}
 	}
@@ -375,8 +375,7 @@ func (l *linuxPAM) list() ([]string, bool) {
 	var names []string
 	var found bool
 	for _, dir := range l.layout.dirs {
-		l.files.Walk(dir)
-		entries, err := fs.ReadDir(l.fsys, dir)
+		entries, err := l.files.List(dir, fspath.SeeksFile)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue

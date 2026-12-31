@@ -57,7 +57,8 @@ func directoryClients(families []registry.Distro) []directoryClient {
 		{label: "OpenLDAP client", key: ruleLDAPPresent, path: openLDAPConfig(families)},
 		{label: "nslcd", key: ruleNslcdPresent, path: nslcdConfPath, nss: "ldap", module: "pam_ldap.so"},
 		{label: "Kerberos", key: ruleKrb5Present, path: "/etc/krb5.conf", module: "pam_krb5.so", snippets: krb5VendorConfig(families)},
-		{label: "SSSD", key: ruleSSSDPresent, path: "/etc/sssd/sssd.conf", nss: "sss", module: "pam_sss.so", snippets: sssdSnippets},
+		{label: "SSSD", key: ruleSSSDPresent, path: "/etc/sssd/sssd.conf", nss: "sss", module: "pam_sss.so",
+			snippets: func(fsys fs.FS) ([]string, error) { return sssdSnippets(fs.ReadDir(fsys, sssdSnippetDir)) }},
 	}
 }
 

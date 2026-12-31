@@ -38,7 +38,6 @@ type (
 	// a file already being read is refused. closed is set once a [libdefaults]
 	// section marked final has ended.
 	krb5Parser struct {
-		fsys    fs.ReadLinkFS
 		files   *fspath.Files
 		config  krb5Config
 		reading includeChain
@@ -86,7 +85,7 @@ func krb5ConfigFiles(fsys fs.FS, families []registry.Distro) ([]string, error) {
 // behave: the first value of a relation is the one used, an include is read
 // where it is written, and a value runs to the end of its line.
 func readKrb5Config(fsys fs.ReadLinkFS, files []string) (krb5Config, error) {
-	p := &krb5Parser{fsys: fsys, files: fspath.In(fsys), config: krb5Config{
+	p := &krb5Parser{files: fspath.In(fsys), config: krb5Config{
 		libdefaults: map[string]setting{},
 		undecided:   map[string]string{},
 	}}
@@ -215,11 +214,7 @@ func (p *krb5Parser) include(directive, name, at string) {
 		p.includeFile(target, at)
 		return
 	}
-	var entries []fs.DirEntry
-	dir, err := p.files.Find(target)
-	if err == nil {
-		entries, err = fs.ReadDir(p.fsys, dir.Trail.File)
-	}
+	entries, err := p.files.List(target, fspath.SeeksFile)
 	if err != nil {
 		p.refuse("%s includes the directory %s, which could not be read: %v", at, name, fspath.Cause(err))
 		return

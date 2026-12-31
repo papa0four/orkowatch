@@ -3,40 +3,25 @@
 package checker
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
-// What a program looks for in a directory it goes through, beyond the next
-// component of the path, which is there. Whoever can add a name decides what
-// the program finds.
-const (
-	// seeksFile is set where a new file would be read: the program lists the
-	// directory for files, or a file of the name it asks for is not there.
-	seeksFile soughtIn = 1 << iota
-
-	// seeksDirectory is set where a directory of the name the path goes on
-	// from is not there.
-	seeksDirectory
-)
-
 type (
-	// soughtIn is what a program looks for in a directory.
-	soughtIn uint8
-
 	// componentControl is a platform's judgment of who controls a component
 	// of a path. of returns the facts that say how an account the system does
 	// not trust controls step, in which sought is looked for, and none where
 	// no such account does. Its error is why part of that is not known, which
 	// may stand beside the facts of what is.
 	componentControl interface {
-		of(step fspath.Step, sought soughtIn) ([]finding.Fact, error)
+		of(step fspath.Step, sought fspath.Sought) ([]finding.Fact, error)
 	}
 
 	// controlledPaths gathers the components of the paths one check reads:
@@ -52,10 +37,12 @@ type (
 	}
 
 	// pathComponent is one component, what is looked for in it, and the
-	// paths read through it.
+	// paths read through it, one again for each time it was: an account can
+	// make names without end for a pattern to match, and each is read through
+	// the root, so none is looked for among the others until it is stated.
 	pathComponent struct {
 		step   fspath.Step
-		sought soughtIn
+		sought fspath.Sought
 		reads  []string
 	}
 
@@ -77,43 +64,47 @@ func newControlledPaths(control componentControl) *controlledPaths {
 // walk ended with err. A trail that ends where nothing is, or at a link to
 // nothing, goes as far as there is, and the directory the name is not in is
 // one it is looked for in. One cut short by anything else has components
-// that were not seen, so the path is named as not walked.
+// that were not seen, so the path is named as not walked. A file where the
+// path needs a directory is a component only where it can be made to lead to
+// one.
 func (c *controlledPaths) add(reading string, trail fspath.Trail, err error) {
 	if fspath.Unfinished(err) {
 		c.cut = append(c.cut, fmt.Sprintf("%s (%v)", reading, fspath.Cause(err)))
 	}
 	for _, step := range trail.Steps {
+		if mode := step.Info.Mode(); !fileCanLeadOn && errors.Is(err, syscall.ENOTDIR) && !mode.IsDir() && mode&fs.ModeSymlink == 0 {
+			continue
+		}
 		component, met := c.met[step.Path]
 		if !met {
 			component = &pathComponent{step: step}
 			c.met[step.Path] = component
 			c.order = append(c.order, step.Path)
 		}
-		if !slices.Contains(component.reads, reading) {
-			component.reads = append(component.reads, reading)
-		}
+		component.reads = append(component.reads, reading)
 	}
-	if absent := trail.Absent; absent.Directory {
-		c.seek(absent.In, seeksDirectory)
-	} else {
-		c.seek(absent.In, seeksFile)
-	}
+	c.seek(trail.Absent.In, trail.Absent.Sought)
 }
 
 // addWalked gathers every path files walked under root, a volume of the host:
-// each name a reader asked for, whether or not it led to a file. A reader
-// asks for a directory to look for files in it.
+// each name a reader asked for and each directory it searched, whether or not
+// anything was there. A directory a name led to, where the reader wanted a
+// file, is no component: the account that owned one was seen to change
+// nothing sshd read.
 func (c *controlledPaths) addWalked(files *fspath.Files, root string) {
 	for walked := range files.Walks() {
 		trail := walked.Trail.OnHost(root)
+		if info, reached := trail.Reached(); reached && info.IsDir() && walked.Sought == 0 {
+			trail.Steps = trail.Steps[:len(trail.Steps)-1]
+		}
 		c.add(fspath.HostPath(root, walked.Name), trail, walked.Err)
-		c.seek(trail.File, seeksFile)
+		c.seek(trail.File, walked.Sought)
 	}
 }
 
 // seek records what is looked for in the component at path, where it is a
 // directory.
-func (c *controlledPaths) seek(path string, sought soughtIn) {
+func (c *controlledPaths) seek(path string, sought fspath.Sought) {
 	if component, met := c.met[path]; met && component.step.Info.IsDir() {
 		component.sought |= sought
 	}
@@ -133,7 +124,7 @@ func (c *controlledPaths) judge() controlJudgment {
 			continue
 		}
 		facts = append([]finding.Fact{fact(finding.FactDescription, componentKind(component.step))}, facts...)
-		facts = append(facts, fact(finding.FactSource, strings.Join(component.reads, ", ")))
+		facts = append(facts, fact(finding.FactSource, strings.Join(distinct(component.reads), ", ")))
 		judged.held = append(judged.held, evidence(finding.KindFile, path, facts...))
 	}
 	var unread []string
@@ -158,6 +149,19 @@ func (j controlJudgment) conclude(r *report, rule registry.FindingKey) {
 		r.inconclusive(finding.ResultError, j.unread, rule)
 	}
 	r.pass(rule)
+}
+
+// distinct returns each of paths once, in the order they first come.
+func distinct(paths []string) []string {
+	seen := make(map[string]bool, len(paths))
+	var once []string
+	for _, path := range paths {
+		if !seen[path] {
+			seen[path] = true
+			once = append(once, path)
+		}
+	}
+	return once
 }
 
 // componentKind names what a component is, a link with what it holds.

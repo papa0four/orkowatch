@@ -43,13 +43,29 @@ type Trail struct {
 	Absent Absent
 }
 
+// Sought is what a program looks for in a directory it goes through, beyond
+// the next name of the path, which is there. Whoever can add what is sought
+// decides what the program finds.
+type Sought uint8
+
+const (
+	// SeeksFile is set where a new file would be read: the program lists the
+	// directory for files, or a file of the name it asks for is not there.
+	SeeksFile Sought = 1 << iota
+
+	// SeeksDirectory is set where a new directory would be gone through: the
+	// program lists the directory for directories, or one of the name the
+	// path goes on from is not there.
+	SeeksDirectory
+)
+
 // Absent is a name a walk did not find: In is the directory it was looked for
-// in, which is among the steps, and Directory is set where the path goes on
-// from it, so that only a directory of that name leads any further. The zero
-// value is a walk that ended for no such reason.
+// in, which is among the steps, and Sought what would be found there, a
+// directory where the path goes on from the name and a file where it ends
+// with it. The zero value is a walk that ended for no such reason.
 type Absent struct {
-	In        string
-	Directory bool
+	In     string
+	Sought Sought
 }
 
 // Follow walks name in fsys one element at a time and returns where it leads.
@@ -154,7 +170,10 @@ func absentIn(at string, pending []string, err error) Absent {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return Absent{}
 	}
-	return Absent{In: at, Directory: len(pending) > 0}
+	if len(pending) > 0 {
+		return Absent{In: at, Sought: SeeksDirectory}
+	}
+	return Absent{In: at, Sought: SeeksFile}
 }
 
 // Unfinished reports whether err ended a walk with more of its path left

@@ -20,20 +20,27 @@ type (
 	// hard link, are one file to the reader. A name is walked once and where
 	// it led is kept, a failure as well, so the reader has one account of
 	// the file system however often it asks. asked is each name in the order
-	// it was first asked for. No content is kept. It is for one goroutine.
+	// it was first asked for, and searched each directory something was looked
+	// for in, which is apart from walked: a name can be asked for as a file
+	// and searched as a directory. No content is kept. It is for one
+	// goroutine.
 	Files struct {
-		fsys   fs.ReadLinkFS
-		limit  int64
-		walked map[string]walk
-		asked  []string
-		names  map[string]string
-		known  []knownFile
+		fsys     fs.ReadLinkFS
+		limit    int64
+		walked   map[string]*walk
+		searched map[string]*walk
+		asked    []*walk
+		names    map[string]string
+		known    []knownFile
 	}
 
-	// walk is where a name led, or why it led to no file.
+	// walk is where a name led, or why it led to no file, and what was looked
+	// for in the directory it led to.
 	walk struct {
-		found Found
-		err   error
+		name   string
+		found  Found
+		err    error
+		sought Sought
 	}
 
 	// Found is the file a name led to. File is the name the file is known
@@ -46,11 +53,13 @@ type (
 	}
 
 	// Walked is one name asked for: the trail its walk took, as much of it
-	// as was walked, and the error the walk ended with.
+	// as was walked, the error the walk ended with, and what was looked for
+	// in the directory it led to, nothing where the name was not searched.
 	Walked struct {
-		Name  string
-		Trail Trail
-		Err   error
+		Name   string
+		Trail  Trail
+		Err    error
+		Sought Sought
 	}
 
 	// knownFile is a file of a host and the name it is known by.
@@ -62,7 +71,7 @@ type (
 
 // In returns the files of fsys, none of them found yet.
 func In(fsys fs.ReadLinkFS) *Files {
-	return &Files{fsys: fsys, limit: maxHostFile, walked: map[string]walk{}, names: map[string]string{}}
+	return &Files{fsys: fsys, limit: maxHostFile, walked: map[string]*walk{}, searched: map[string]*walk{}, names: map[string]string{}}
 }
 
 // Find returns the file name leads to, with the error of Follow where it
@@ -83,28 +92,59 @@ func (f *Files) Walk(name string) {
 	f.led(name)
 }
 
+// Search walks dir as a directory sought is looked for in, so the path to it
+// and what a new name there would decide are among Walks whether or not the
+// directory is there. Whoever reads what is in it reports what cannot be.
+func (f *Files) Search(dir string, sought Sought) {
+	f.search(dir, sought)
+}
+
+// List searches dir for sought and returns what it holds, in the order of
+// the names. It fails with the error of Follow where dir leads nowhere, and
+// with ENOTDIR where it leads to what is no directory. What was listed before
+// a read failed is returned with the error.
+func (f *Files) List(dir string, sought Sought) ([]fs.DirEntry, error) {
+	was := f.search(dir, sought)
+	if was.err != nil {
+		return nil, was.err
+	}
+	return fs.ReadDir(f.fsys, was.found.Trail.File)
+}
+
+// search is where dir led, walked the first time it is searched.
+func (f *Files) search(dir string, sought Sought) *walk {
+	was, searched := f.searched[dir]
+	if !searched {
+		trail, err := Follow(f.fsys, Below(dir, "."))
+		was = &walk{name: dir, found: Found{Trail: trail}, err: err}
+		f.searched[dir] = was
+		f.asked = append(f.asked, was)
+	}
+	was.sought |= sought
+	return was
+}
+
 // led is where name led, walked the first time it is asked for.
-func (f *Files) led(name string) walk {
+func (f *Files) led(name string) *walk {
 	was, asked := f.walked[name]
 	if !asked {
 		found, err := f.find(name)
-		was = walk{found: found, err: err}
+		was = &walk{name: name, found: found, err: err}
 		f.walked[name] = was
-		f.asked = append(f.asked, name)
+		f.asked = append(f.asked, was)
 	}
 	return was
 }
 
-// Walks yields each name asked for with the trail its walk took and the
-// error it ended with, in the order the names were first asked for. Whoever
-// judges what a reader trusted takes it from here, so no file the reader
-// found is left out, and no name whose walk was cut short is taken as
-// walked.
+// Walks yields each name asked for and each directory searched, with the
+// trail its walk took and the error it ended with, in the order they were
+// first asked for. Whoever judges what a reader trusted takes it from here,
+// so no file the reader found is left out, and no name whose walk was cut
+// short is taken as walked.
 func (f *Files) Walks() iter.Seq[Walked] {
 	return func(yield func(Walked) bool) {
-		for _, name := range f.asked {
-			was := f.walked[name]
-			if !yield(Walked{Name: name, Trail: was.found.Trail, Err: was.err}) {
+		for _, was := range f.asked {
+			if !yield(Walked{Name: was.name, Trail: was.found.Trail, Err: was.err, Sought: was.sought}) {
 				return
 			}
 		}
@@ -197,4 +237,12 @@ func (t Trail) Reached() (fs.FileInfo, bool) {
 	}
 	last := t.Steps[len(t.Steps)-1]
 	return last.Info, last.Path == t.File && last.Info.Mode()&fs.ModeSymlink == 0
+}
+
+// ToDirectory reports whether the trail of a walk that ended without an
+// error leads to a directory. One that ends in two periods does: they go up
+// from one directory to another.
+func (t Trail) ToDirectory() bool {
+	info, reached := t.Reached()
+	return !reached || info.IsDir()
 }

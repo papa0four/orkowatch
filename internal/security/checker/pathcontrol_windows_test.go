@@ -214,17 +214,20 @@ func (h aclHost) junction(name, target, list string) {
 }
 
 // controlled is how each component under the host's directory is controlled
-// where a reader asks for name, and what could not be judged.
-func (h aclHost) controlled(names ...string) (access map[string]string, unread string) {
+// where a reader asks for what each pattern matches, and what could not be
+// judged.
+func (h aclHost) controlled(patterns ...string) (access map[string]string, unread string) {
 	h.t.Helper()
 	held := newControlledPaths(hostPathControl(h.t.Context()))
-	for _, name := range names {
-		root, within, err := fspath.Rooted(h.at(name))
+	for _, pattern := range patterns {
+		root, within, err := fspath.Rooted(h.at(pattern))
 		if err != nil {
 			h.t.Fatal(err)
 		}
 		files := fspath.In(fspath.Host(h.t.Context(), root))
-		files.Walk(within)
+		if _, err := files.Glob(within); err != nil {
+			h.t.Fatal(err)
+		}
 		held.addWalked(files, root)
 	}
 	judged := held.judge()
@@ -297,15 +300,28 @@ func TestWindowsComponentsAnAccountControls(t *testing.T) {
 		{"attributes/absent", "", ""},
 
 		// A directory files are looked for in.
-		{"onlyfiles", "onlyfiles", "add a file"},
-		{"onlydirs", "", ""},
-		{"attributes", "", ""},
+		{"onlyfiles/*.conf", "onlyfiles", "add a file"},
+		{"onlydirs/*.conf", "", ""},
+		{"attributes/*.conf", "", ""},
+
+		// One directories are looked for in, and one a wildcard matches.
+		{"onlyfiles/*/conf", "", ""},
+		{"onlydirs/*/conf", "onlydirs", "add a directory"},
+		{"onlyfile*/absent", "onlyfiles", "add a file"},
+		{"onlyfile*/absent/conf", "", ""},
+		{"onlydir*/absent", "", ""},
+		{"onlydir*/absent/conf", "onlydirs", "add a directory"},
+		{"onlydir*/*/conf", "onlydirs", "add a directory"},
+		{"onlyfile*/*.conf", "onlyfiles", "add a file"},
+
+		// A file where a directory is needed can be made a link to one.
+		{"plain/writte*/conf", "plain/written", "write data"},
 
 		// One that is empty can be made a junction.
-		{"empty", "empty", "write attributes"},
+		{"empty/*", "empty", "write attributes"},
 		{"empty/absent", "empty", "write attributes"},
-		{"emptydirs", "emptydirs", "add a directory"},
-		{"emptyread", "", ""},
+		{"emptydirs/*", "emptydirs", "add a directory"},
+		{"emptyread/*", "", ""},
 
 		{"junction/conf", "", ""},
 		{"junctionwd/conf", "junctionwd", "add a file"},

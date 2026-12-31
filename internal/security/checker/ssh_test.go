@@ -797,6 +797,35 @@ func TestUnsetDirectiveWithoutAStatedDefault(t *testing.T) {
 	}
 }
 
+// An Include that matches a directory sets nothing where the platform's sshd
+// takes one for an empty file, as 9.9, 10.0, and 10.6 were seen to on Linux
+// and 10.0 on FreeBSD. It leaves the configuration unread where its sshd was
+// seen to end on one, as 9.5 did on Windows.
+func TestAnIncludeThatMatchesADirectory(t *testing.T) {
+	for _, include := range []string{"*.conf", "d.conf", "d.conf/"} {
+		dir := writeConfig(t, map[string]string{
+			"sshd_config":   "Include " + include + "\nPermitRootLogin no\nPasswordAuthentication no\n",
+			"d.conf/x.conf": "PermitRootLogin yes\n",
+		})
+		for _, tc := range []struct {
+			platform registry.Platform
+			family   registry.Distro
+			want     finding.Result
+		}{
+			{registry.PlatformLinux, registry.DistroGeneric, finding.ResultPass},
+			{registry.PlatformUnix, registry.DistroFreeBSD, finding.ResultPass},
+			{registry.PlatformWindows, registry.DistroGeneric, finding.ResultError},
+		} {
+			osCtx := registry.OSContext{Platform: tc.platform, Families: []registry.Distro{tc.family}}
+			r := newReport(checkIdentity{osCtx: osCtx})
+			checkSSHDConfig(t.Context(), r, filepath.Join(dir, "sshd_config"), sshdPlatformFor(osCtx), noSSHD(), Listeners{View: loopbackSSHD()})
+			if got := conditions(r)[ruleSSHRootLogin]; got.Result != tc.want {
+				t.Errorf("Include %s on %s %s: %s (%s), want %s", include, tc.platform, tc.family, got.Result, got.Reason, tc.want)
+			}
+		}
+	}
+}
+
 // An included file reached by a link is read as the file the link leads to,
 // so a line sshd refuses is named there, and an Include that is a link to no
 // file is named as that, with a wildcard and without, as sshd -T refused the

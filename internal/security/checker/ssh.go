@@ -79,15 +79,17 @@ type (
 	// reading is the chain of files being read, which is how an Include that
 	// leads back to a file already being read is refused rather than followed
 	// forever. root is the volume the configuration is on, and files its
-	// files, each known by the file itself.
+	// files, each known by the file itself. emptyDirectory is the
+	// platform's.
 	sshdParser struct {
 		dir     string
 		root    string
-		fsys    fs.ReadLinkFS
 		files   *fspath.Files
 		quoting sshdQuoting
 		config  sshConfig
 		reading includeChain
+
+		emptyDirectory bool
 	}
 
 	// sshRule pairs a directive with the rules it decides. absentKey is empty
@@ -107,8 +109,11 @@ type (
 	// states: an unset directive with one is judged by it, where one without
 	// is reported as unset. keyboardPasswords is set where its sshd was seen
 	// to accept a password through keyboard-interactive authentication that
-	// PAM answers. The zero value is a platform that defines only the rules
-	// every platform has.
+	// PAM answers. emptyDirectory is set where its sshd takes a directory an
+	// Include matches for an empty file, which rests on the system refusing
+	// to read one: sshd was seen to end on one on Windows, and on NetBSD to
+	// read the directory's own bytes and refuse them. The zero value is a
+	// platform that defines only the rules every platform has.
 	sshdPlatform struct {
 		rootLoginUnset    registry.FindingKey
 		passwordAuthUnset registry.FindingKey
@@ -116,6 +121,7 @@ type (
 		pathControlled    registry.FindingKey
 		defaults          map[string]string
 		keyboardPasswords bool
+		emptyDirectory    bool
 	}
 
 	// sshdHost is what the check asks of the host's sshd: its release, which
@@ -256,11 +262,13 @@ var sshdValues = map[string][]string{
 // KbdInteractiveAuthentication and UsePAM, and sshd -T on FreeBSD 15.1
 // reported those for the file as shipped, which sets none of them; with them
 // sshd there admitted an account by its password through
-// keyboard-interactive authentication.
+// keyboard-interactive authentication. A directory an Include matches was
+// seen to set nothing on Linux and FreeBSD.
 func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 	switch {
 	case osCtx.Platform == registry.PlatformLinux:
-		return sshdPlatform{rootLoginUnset: ruleSSHRootLoginUnset, passwordAuthUnset: ruleSSHPasswordUnset, pathControlled: ruleSSHPathControlled}
+		return sshdPlatform{rootLoginUnset: ruleSSHRootLoginUnset, passwordAuthUnset: ruleSSHPasswordUnset,
+			pathControlled: ruleSSHPathControlled, emptyDirectory: true}
 	case osCtx.Platform == registry.PlatformUnix && slices.Contains(osCtx.Families, registry.DistroFreeBSD):
 		return sshdPlatform{
 			emptyPasswords: ruleSSHEmptyPasswords,
@@ -273,6 +281,7 @@ func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 				keywordEmptyPasswords: "no",
 			},
 			keyboardPasswords: true,
+			emptyDirectory:    true,
 		}
 	case osCtx.Platform == registry.PlatformWindows:
 		return sshdPlatform{pathControlled: ruleSSHPathControlled}
@@ -300,8 +309,7 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 	if err != nil {
 		return p, nil, err
 	}
-	p.root, p.fsys = root, fspath.Host(ctx, root)
-	p.files = fspath.In(p.fsys)
+	p.root, p.files = root, fspath.In(fspath.Host(ctx, root))
 	found, err := p.files.Find(name)
 	if err != nil {
 		return p, nil, err
@@ -499,8 +507,7 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}
-		p.walkIncludeDir(within)
-		matches, err := fspath.Glob(p.fsys, within)
+		matches, err := p.files.Glob(within)
 		if err != nil {
 			return fmt.Errorf("included pattern %s: %w", pattern, err)
 		}
@@ -512,14 +519,6 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 		}
 	}
 	return nil
-}
-
-// walkIncludeDir walks the directory the matches of an Include pattern are
-// found in, which is within on the parser's volume, so it is among what the
-// parser's files walked. Whoever controls it decides what sshd includes,
-// whether or not the pattern matches a file now.
-func (p *sshdParser) walkIncludeDir(within string) {
-	p.files.Walk(fspath.GlobDir(within))
 }
 
 // judgePaths records rule, where the platform defines it, by who controls
@@ -539,12 +538,16 @@ func (p *sshdParser) judgePaths(ctx context.Context, r *report, rule registry.Fi
 // includeFile reads the file name leads to on the parser's volume as one
 // included file, whose settings are at the file that holds them. A file
 // already being read would be read again without end, which sshd also
-// refuses.
+// refuses. A directory sets nothing where the platform's sshd takes one for
+// an empty file, and is not read anywhere else.
 func (p *sshdParser) includeFile(ctx context.Context, name string, block int) error {
 	onHost := func(name string) string { return fspath.HostPath(p.root, name) }
 	found, err := p.files.Find(name)
 	if err != nil {
 		return fmt.Errorf("cannot read included %s: %w", onHost(name), fspath.Cause(err))
+	}
+	if p.emptyDirectory && found.Trail.ToDirectory() {
+		return nil
 	}
 	leave, ok := p.reading.enter(found.File)
 	if !ok {
@@ -765,6 +768,7 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	if verdict.undetermined != "" {
 		r.note(finding.SymbolWarning, "Whether sshd accepts the configuration was not determined: %s", verdict.undetermined)
 	}
+	p.emptyDirectory = platform.emptyDirectory
 	config, readErr := p.parse(ctx, main, path, quotingOf(release, releaseErr))
 	j := &sshJudge{
 		r:        r,

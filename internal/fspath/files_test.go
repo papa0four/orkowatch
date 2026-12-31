@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"testing/fstest"
 )
@@ -217,5 +218,50 @@ func TestFilesYieldTheirWalks(t *testing.T) {
 	}
 	if !slices.Equal(order, asked[:len(want)]) {
 		t.Errorf("the walks are of %q, want %q", order, asked[:len(want)])
+	}
+}
+
+// A directory is listed where a link to it leads, one that is not there and
+// a file in its place are each told, and it is among the walks once, with
+// all that was looked for in it, apart from the name asked for as a file.
+func TestFilesListADirectory(t *testing.T) {
+	files := In(fstest.MapFS{
+		"etc/d/b":  {},
+		"etc/d/a":  {},
+		"etc/to":   link("d"),
+		"etc/file": {},
+	})
+	for _, sought := range []Sought{SeeksFile, SeeksDirectory} {
+		entries, err := files.List("etc/to", sought)
+		if err != nil || len(entries) != 2 || entries[0].Name() != "a" || entries[1].Name() != "b" {
+			t.Errorf("the directory holds %v, %v", entries, err)
+		}
+	}
+	if _, err := files.List("etc/file", SeeksFile); !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("a file was listed: %v", err)
+	}
+	if _, err := files.List("etc/none", SeeksFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a directory that is not there: %v", err)
+	}
+	if _, err := files.Find("etc/none"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a file that is not there: %v", err)
+	}
+
+	type looked struct {
+		name           string
+		sought, absent Sought
+	}
+	var got []looked
+	for walked := range files.Walks() {
+		got = append(got, looked{walked.Name, walked.Sought, walked.Trail.Absent.Sought})
+	}
+	want := []looked{
+		{"etc/to", SeeksFile | SeeksDirectory, 0},
+		{"etc/file", SeeksFile, 0},
+		{"etc/none", SeeksFile, SeeksDirectory},
+		{"etc/none", 0, SeeksFile},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("walked %+v, want %+v", got, want)
 	}
 }

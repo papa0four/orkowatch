@@ -167,8 +167,9 @@ Two rules judge a directory, and they differ on purpose:
   lead back to one another are `ErrLoop`; and one that leads out from under the root
   read is `ErrOutside`. `Trail.Dead` is the link a walk ended at with `ErrNowhere` or
   `ErrLoop`, which is the one whose text names what is not there and not always the
-  last link met, `Trail.Absent` is the directory a name was not found in and whether the
-  path goes on from it, and `Trail.Reached` describes what the trail leads to. Two periods in
+  last link met, `Trail.Absent` is the directory a name was not found in and what would be
+  found there (`Sought`), a directory where the path goes on from it and a file where it
+  ends, and `Trail.Reached` describes what the trail leads to. Two periods in
   a name or in what a link holds go up from where the walk has led, never above the
   root, and a period stays where it is. Nothing is reduced before the walk on Unix,
   where two periods after a link go up from where the link leads; on Windows, which
@@ -190,25 +191,29 @@ Two rules judge a directory, and they differ on purpose:
   reached it led. A name asked again costs a lookup, and the first sight of a path a
   comparison with each file found before it. `Read` reads the file whole within the
   bound, refuses what is no regular file, and fails with `ErrChanged` where the file
-  opened is not the one the walk met. `Walks` yields each name asked for (`Walked`)
-  with the trail its walk took, as much of it as was walked, and the error it ended
-  with, in the order first asked: a check that judges who controls what a reader
+  opened is not the one the walk met. `List` lists a directory for what is sought in it,
+  files or directories, and `Search` records the same of one that is not listed. `Walks`
+  yields each name asked for and each directory searched (`Walked`)
+  with the trail its walk took, as much of it as was walked, the error it ended
+  with, and what was sought there, in the order first asked: a check that judges who controls what a reader
   trusted takes the paths from there, so none the reader found is left out.
   `Unfinished` tells a walk that was cut short, by a refusal or a read that failed,
   from one that went as far as there is, which ends where nothing is, at a link to
   nowhere, or at links that lead back to one another. No content is kept, and a
   `Files` is for one goroutine.
-- `Glob` (`glob.go`) expands a pattern under a file system as glob(3) does: element by
+- `Files.Glob` (`glob.go`) expands a pattern as glob(3) does: element by
   element, with a name that begins with a period matched only by an element that
   begins with one. A directory that is there and could not be searched is returned as
   an error beside what was matched, where `filepath.Glob` and `fs.Glob` read it as
   holding nothing. `Matching` is the same for a program that lists a directory and
   compares each name itself, to which a leading period is a character like any other.
   An element with no wildcard matches a link that leads to no file, since glob(3) asks
-  what the name is and follows no link. Each directory searched is walked to with
-  `Follow` first, so a pattern that goes up after a link is searched where the system
-  goes, and a match is named as the pattern is written. `GlobDir` is the directory
-  every match of a pattern is found under. `Rooted` is the one place a path of the host
+  what the name is and follows no link. Each directory searched is walked to first, so a
+  pattern that goes up after a link is searched where the system
+  goes, and a match is named as the pattern is written. Each directory a wildcard is
+  matched in and each path the last name is asked for by is among `Walks`, so a check
+  judges the places a pattern is looked for in and not only what it matched. `Glob` is
+  the same for a caller that keeps no `Files`. `Rooted` is the one place a path of the host
   is split into the root of its volume and the name under it: from the working
   directory where it is not absolute, as written on Unix, and as Windows resolves it
   there (`filepath.Abs`). `HostPath` puts the two together again, as written.
@@ -283,7 +288,10 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `fspath.Host` | `internal/security/checker` (`directory_linux.go`, `users_linux.go`, `users_freebsd.go`, `permissions_links_linux.go`, `permissions_links_freebsd.go`, `ssh.go`), `internal/osfingerprint` |
 | `fspath.In`, `Files` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`, `sssdconf.go`, `pamunix_linux.go`, `ssh.go`) |
 | `fspath.OnHost`, `HostPaths` | `internal/security/checker` (`directory_linux.go`, `permissions_unix.go`), `internal/softwarelist` (`owners.go`, `softwarelist_linux.go`) |
-| `fspath.Glob`, `GlobDir`, `Rooted`, `Trail.OnHost` | `internal/security/checker/ssh.go`, for sshd's `Include` |
+| `Files.Glob`, `Rooted` | `internal/security/checker/ssh.go`, for sshd's `Include` |
+| `fspath.Glob` | `internal/security/checker/pamstack.go`, for the module directories |
+| `Files.List`, `Search` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`, `sssdconf.go`) |
+| `Trail.OnHost` | `internal/security/checker/pathcontrol.go` |
 | `fspath.FromRoot`, `Below` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`) |
 | `fspath.HostPath` | `internal/security/checker` (`pathcontrol.go`, `ssh.go`) |
 | `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
@@ -370,9 +378,10 @@ its own number of workers (`scanWorkers`).
   (`walk_test.go`, `walk_windows_test.go`), that a read that does not answer is given
   up on at the bound, refused with every name under it from then on, and its file closed
   without being waited for, while other names are read (`bounded_test.go`), that `Files` knows a file by each of its
-  names, walks a name once, and refuses a file replaced since it was found
+  names, walks a name once, lists a directory where a link to it leads, and refuses a
+  file replaced since it was found
   (`files_test.go`), that
-  `Glob` matches as glob(3) does and reports a directory it could not search
+  `Glob` matches as glob(3) does, records where it looked, and reports a directory it could not search
   (`glob_test.go`, `glob_unix_test.go`), what `Cause` returns, that
   `Real` resolves links and keeps the system's reason, and that `Within` compares on
   boundaries and, on Windows, without case.

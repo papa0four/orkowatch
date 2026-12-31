@@ -530,10 +530,10 @@ ssh.config_path_controlled:
     by root, or is world-writable, or is group-writable by a group that
     holds a regular account. The evidence names each such directory, link,
     or file, which of the three it is, and the configuration files it is a
-    component of. The directory an Include directive matches files in is
-    judged whether or not it holds one, since a file put there is read. A
-    directory with the sticky bit that everyone can write
-    is not reported for that: on FreeBSD an account can remove, rename, or
+    component of. Each directory an Include directive is looked for in,
+    every one a wildcard in a directory name matches among them, is judged
+    whether or not it holds a file, since one put there is read. A directory
+    with the sticky bit that everyone can write is not reported for that: on FreeBSD an account can remove, rename, or
     replace only what it owns there, so each entry is judged by its own
     owner. Where a file is looked for in one, or a name is missing from it,
     it is reported, since any account can add one.

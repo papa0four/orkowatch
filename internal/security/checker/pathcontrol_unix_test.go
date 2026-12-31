@@ -404,7 +404,53 @@ func TestAWalkedStickyDirectoryIsListed(t *testing.T) {
 	} {
 		files := fspath.In(rootOwned(fstest.MapFS{"tmp": sticky, "tmp/conf": rootFile()}))
 		for _, asked := range tc.asked {
-			files.Walk(asked)
+			if asked == "tmp" {
+				files.Search(asked, fspath.SeeksFile)
+			} else {
+				files.Walk(asked)
+			}
+		}
+		if access, _ := controlledBy(files); !maps.Equal(access, tc.want) {
+			t.Errorf("%s: held %v, want %v", name, access, tc.want)
+		}
+	}
+}
+
+// Whoever can add to a directory a pattern is looked for in decides what it
+// matches, which an account was seen to do with sshd's Include in each of
+// these: the directory is held before anything is there. What it owns of the
+// wrong kind for the pattern gave it nothing and is not held.
+func TestWhereAPatternLooksIsControlled(t *testing.T) {
+	dir := func(mode fs.FileMode, owner owned) *fstest.MapFile {
+		return &fstest.MapFile{Mode: fs.ModeDir | mode, Sys: owner}
+	}
+	for name, tc := range map[string]struct {
+		pattern string
+		host    fstest.MapFS
+		want    map[string]string
+	}{
+		"a matched directory without the file": {"w/*/x.conf",
+			fstest.MapFS{"w/a/x.conf": rootFile(), "w/b": dir(0o777, byRoot)}, map[string]string{"/w/b": controlEveryone}},
+		"a sticky one": {"w/*/x.conf",
+			fstest.MapFS{"w/b": dir(fs.ModeSticky|0o777, byRoot)}, map[string]string{"/w/b": controlEveryone}},
+		"a link that is matched": {"w/*/x.conf",
+			fstest.MapFS{"w/l": ownedLink("../own", byRoot), "own": dir(0o755, byAlice)},
+			map[string]string{"/own": controlOwner}},
+		"two wildcards":              {"w/*/*/x.conf", fstest.MapFS{"w/a": dir(0o777, byRoot)}, map[string]string{"/w/a": controlEveryone}},
+		"a name after the wildcard":  {"w/*/in/x.conf", fstest.MapFS{"w/a": dir(0o777, byRoot)}, map[string]string{"/w/a": controlEveryone}},
+		"wildcards in both":          {"w/*/*.conf", fstest.MapFS{"w/a": dir(0o777, byRoot)}, map[string]string{"/w/a": controlEveryone}},
+		"the wildcard's directory":   {"w/*/x.conf", fstest.MapFS{"w": dir(0o777, byRoot)}, map[string]string{"/w": controlEveryone}},
+		"none an account can add to": {"w/*/x.conf", fstest.MapFS{"w/a": dir(0o755, byRoot)}, map[string]string{}},
+		"a file for a directory":     {"w/*/x.conf", fstest.MapFS{"w/f": {Mode: 0o666, Sys: byAlice}}, map[string]string{}},
+		"a directory for a file":     {"w/*.conf", fstest.MapFS{"w/d.conf": dir(0o777, byAlice)}, map[string]string{}},
+	} {
+		files := fspath.In(rootOwned(tc.host))
+		matches, err := files.Glob(tc.pattern)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, match := range matches {
+			files.Walk(match)
 		}
 		if access, _ := controlledBy(files); !maps.Equal(access, tc.want) {
 			t.Errorf("%s: held %v, want %v", name, access, tc.want)
