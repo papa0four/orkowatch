@@ -19,8 +19,8 @@
 # mitigations of each technique's mitigates relationships agree with it. T1210
 # and T1686.003 were read on 2026-12-25 from that of v20.2 (23 December 2026),
 # against which every entry was checked again the same day. T1110.002 was
-# read from the same data on 2026-12-26, T1068 on 2026-12-29, and T1556.003
-# on 2026-12-30.
+# read from the same data on 2026-12-26, T1068 on 2026-12-29, and T1222.001
+# and T1556.003 on 2026-12-30.
 # A technique with no definition referencing it, a
 # mitigation no technique lists, or a definition naming an id absent here,
 # stops the registry from loading.
@@ -121,6 +121,10 @@ techniques:
     name: "Exploitation of Remote Services"
     tactics: ["Lateral Movement"]
     mitigations: ["M1048", "M1042", "M1030", "M1026", "M1019", "M1051", "M1016", "M1050"]
+  T1222.001:
+    name: "Windows Permissions"
+    tactics: ["Defense Impairment"]
+    mitigations: ["M1022", "M1026"]
   T1222.002:
     name: "Linux and Mac Permissions"
     tactics: ["Defense Impairment"]

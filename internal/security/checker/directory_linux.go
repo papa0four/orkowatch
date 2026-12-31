@@ -68,14 +68,15 @@ func sssdOwner(fsys fs.FS) serviceOwner {
 func recordClientPaths(r *report, rule registry.FindingKey, files *fspath.Files, readErr error, absent string, control pathControl) {
 	controlled := newControlledPaths(control)
 	controlled.addWalked(files, "/")
+	judged := controlled.judge()
 	switch missing := errors.Is(readErr, fs.ErrNotExist); {
-	case missing && len(controlled.evidence()) == 0 && controlled.unread() == "":
+	case missing && judged.clear():
 		r.inconclusive(finding.ResultNotChecked, absent, rule)
 		return
 	case readErr != nil && !missing:
 		r.inconclusive(finding.ResultError, fmt.Sprintf("the configuration could not be read: %v", fspath.Cause(readErr)), rule)
 	}
-	controlled.conclude(r, rule)
+	judged.conclude(r, rule)
 }
 
 // The directories the Linux families install a shared library in: Arch and

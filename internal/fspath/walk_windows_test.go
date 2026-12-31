@@ -31,8 +31,8 @@ func TestHostPathsFollowFollowsAJunction(t *testing.T) {
 		t.Fatalf("HostPaths.Follow through a junction = %q, %v; want %q", trail.File, err, file)
 	}
 	for _, step := range trail.Steps {
-		if step.Path == junction && step.Link == "" {
-			t.Errorf("the junction is a step that holds no link: %+v", step)
+		if step.Path == junction && step.Link != filepath.Dir(file) {
+			t.Errorf("the junction is a step that holds %q, want %q", step.Link, filepath.Dir(file))
 		}
 	}
 }

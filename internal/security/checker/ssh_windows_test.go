@@ -60,7 +60,10 @@ func TestSavedSessions(t *testing.T) {
 	}
 }
 
-// On a host with the OpenSSH server, each of its four rules rests on OpenSSH
+// sshRulesOfWindows is how many rules of the SSH check Windows defines.
+const sshRulesOfWindows = 5
+
+// On a host with the OpenSSH server, each of its rules rests on OpenSSH
 // for Windows; on one without it they do not apply and rest on nothing.
 func TestWindowsSSHRulesRestOnTheServer(t *testing.T) {
 	checker := NewSSHChecker(registry.OSContext{Platform: registry.PlatformWindows}, func(context.Context) Listeners { return Listeners{} })
@@ -81,8 +84,8 @@ func TestWindowsSSHRulesRestOnTheServer(t *testing.T) {
 			t.Errorf("%s (%s) rests on %+v, want %+v", condition.Key, condition.Result, condition.RestsOn, want)
 		}
 	}
-	if rules != 4 {
-		t.Errorf("%d ssh rules concluded, want 4: %+v", rules, result.Conditions)
+	if rules != sshRulesOfWindows {
+		t.Errorf("%d ssh rules concluded, want %d: %+v", rules, sshRulesOfWindows, result.Conditions)
 	}
 }
 

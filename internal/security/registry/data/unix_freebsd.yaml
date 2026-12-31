@@ -129,7 +129,9 @@ users.pam_path_controlled:
     or not they hold a file, since a file put there is read. A directory with
     the sticky bit that everyone can write is not reported for that: on
     FreeBSD an account can remove, rename, or replace only what it owns there,
-    so each entry is judged by its own owner.
+    so each entry is judged by its own owner. Where a file is looked for in
+    one, or a name is missing from it, it is reported, since any account can
+    add one.
   impact: >
     The account that controls a file can rewrite it, and the account that
     controls a directory can rename what is in it and put its own file or
@@ -533,7 +535,8 @@ ssh.config_path_controlled:
     directory with the sticky bit that everyone can write
     is not reported for that: on FreeBSD an account can remove, rename, or
     replace only what it owns there, so each entry is judged by its own
-    owner.
+    owner. Where a file is looked for in one, or a name is missing from it,
+    it is reported, since any account can add one.
   impact: >
     The account that controls a file can rewrite it, and the account that
     controls a directory can rename what is in it and put its own file or
@@ -770,7 +773,9 @@ permissions.path_controlled:
     component of. A directory with the
     sticky bit that everyone can write, as /tmp is, is not reported for
     that: on FreeBSD an account can remove, rename, or replace only what it
-    owns there, so each entry is judged by its own owner.
+    owns there, so each entry is judged by its own
+    owner. Where a name is missing from one, it is reported, since any
+    account can add it.
   impact: >
     The account that controls a directory can rename what is in it and put
     its own file or link under the same name, and the owner of a link's

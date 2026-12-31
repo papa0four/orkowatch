@@ -52,6 +52,12 @@ type (
 	nullokShips map[registry.Distro][]string
 )
 
+// clear reports whether every component was judged and none is controlled by
+// another account.
+func (j controlJudgment) clear() bool {
+	return len(j.held) == 0 && j.unread == ""
+}
+
 // checkPAMPaths records the rule on who controls the files the host's PAM
 // library reads. Every chain is read, which walks each policy file and each
 // module a rule names, and each component of each walk is judged: the
@@ -70,14 +76,15 @@ func judgePAMPaths(r *report, pam hostPAM, control pathControl) {
 	stack := readPAMStack(pam, nil)
 	controlled := newControlledPaths(control)
 	controlled.addWalked(pam.files, "/")
-	if len(pam.services()) == 0 && len(controlled.evidence()) == 0 && controlled.unread() == "" {
+	judged := controlled.judge()
+	if len(pam.services()) == 0 && judged.clear() {
 		r.inconclusive(finding.ResultNotApplicable, noPAMPolicy, rule)
 		return
 	}
 	if unjudged := slices.Concat(stack.unseen, stack.unjudged); len(unjudged) > 0 {
 		r.inconclusive(finding.ResultError, "part of the PAM configuration could not be judged: "+strings.Join(unjudged, "; "), rule)
 	}
-	controlled.conclude(r, rule)
+	judged.conclude(r, rule)
 }
 
 // readPAMUnix reads what lib's policies ask of pam_unix. admits reports

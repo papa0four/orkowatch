@@ -274,6 +274,8 @@ func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 			},
 			keyboardPasswords: true,
 		}
+	case osCtx.Platform == registry.PlatformWindows:
+		return sshdPlatform{pathControlled: ruleSSHPathControlled}
 	default:
 		return sshdPlatform{}
 	}
@@ -520,6 +522,20 @@ func (p *sshdParser) walkIncludeDir(within string) {
 	p.files.Walk(fspath.GlobDir(within))
 }
 
+// judgePaths records rule, where the platform defines it, by who controls
+// each component of every path the parser walked. Nothing was walked where
+// the configuration was on no volume that could be read.
+func (p *sshdParser) judgePaths(ctx context.Context, r *report, rule registry.FindingKey) {
+	if rule == "" {
+		return
+	}
+	controlled := newControlledPaths(hostPathControl(ctx))
+	if p.files != nil {
+		controlled.addWalked(p.files, p.root)
+	}
+	controlled.judge().conclude(r, rule)
+}
+
 // includeFile reads the file name leads to on the parser's volume as one
 // included file, whose settings are at the file that holds them. A file
 // already being read would be read again without end, which sshd also
@@ -721,7 +737,7 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	directives := platform.directives()
 	all := append(platform.directives(), platform.pathControlled)
 	p, main, err := openSSHDConfig(ctx, path, filepath.Dir(path))
-	defer func() { newSSHDPaths(ctx, platform.pathControlled).conclude(r, p.files, p.root) }()
+	defer func() { p.judgePaths(ctx, r, platform.pathControlled) }()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.observed(ruleSSHDNoConfig, evidence(finding.KindFile, path))

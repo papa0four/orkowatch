@@ -110,6 +110,30 @@ func TestFollowNamesALinkToNowhereAndALinkToItself(t *testing.T) {
 	}
 }
 
+// A walk that ends for want of a name says which directory it was looked for
+// in and whether the path goes on from it, for a name of the path and one a
+// link gives, and says nothing where it ends otherwise.
+func TestFollowSaysWhereANameIsAbsent(t *testing.T) {
+	for name, want := range map[string]Absent{
+		"etc/pam.d/absent":        {In: "etc/pam.d"},
+		"etc/alias/absent/deeper": {In: "etc/pam.d", Directory: true},
+		"etc/absent/":             {In: "etc", Directory: true},
+		"absent":                  {In: "."},
+		"etc/pam.d/nowhere":       {In: "etc/pam.d"},
+		"etc/pam.d/far":           {In: "etc", Directory: true},
+		"etc/pam.d/real":          {},
+		"etc/pam.d/real/more":     {},
+		"etc/pam.d/itself":        {},
+	} {
+		if trail, err := Follow(walked, name); trail.Absent != want {
+			t.Errorf("Follow(%q) is absent %+v, want %+v; %v", name, trail.Absent, want, err)
+		}
+	}
+	if on := (Trail{Absent: Absent{In: "etc", Directory: true}}).OnHost("/"); on.Absent.In != HostPath("/", "etc") || !on.Absent.Directory {
+		t.Errorf("on the host %+v", on.Absent)
+	}
+}
+
 func TestFollowNamesOnlyALinksOwnTextALinkToNowhere(t *testing.T) {
 	// etc/alias is a good link, so a name that is absent below it is absent,
 	// and the link leads somewhere.

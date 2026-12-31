@@ -1,6 +1,6 @@
 //go:build linux || darwin || freebsd || openbsd || netbsd
 
-// internal/security/checker/pathcontrol_test.go
+// internal/security/checker/pathcontrol_unix_test.go
 
 package checker
 
@@ -176,6 +176,16 @@ func TestControlledPaths(t *testing.T) {
 			fsys:  fstest.MapFS{"etc/first": ownedLink("second", byRoot), "etc/second": ownedLink("second", byRoot)},
 			reads: []string{"etc/first"},
 		},
+		"a name missing from a sticky directory everyone can write": {
+			fsys:  fstest.MapFS{"tmp": {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Sys: byRoot}},
+			reads: []string{"tmp/conf"},
+			want:  map[string]string{"tmp": controlEveryone},
+		},
+		"root's link to a name missing from a sticky directory everyone can write": {
+			fsys:  fstest.MapFS{"etc/conf": ownedLink("/tmp/absent/conf", byRoot), "tmp": {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Sys: byRoot}},
+			reads: []string{"etc/conf"},
+			want:  map[string]string{"tmp": controlEveryone},
+		},
 		"a path that is not there": {
 			fsys:  fstest.MapFS{"etc/passwd": rootFile()},
 			reads: []string{"etc/absent"},
@@ -189,7 +199,8 @@ func TestControlledPaths(t *testing.T) {
 		}
 		got := map[string]string{}
 		var group string
-		for _, e := range held.evidence() {
+		judged := held.judge()
+		for _, e := range judged.held {
 			got[e.Subject] = factValue(e, finding.FactAccess)
 			group += factValue(e, finding.FactGroup)
 		}
@@ -199,8 +210,8 @@ func TestControlledPaths(t *testing.T) {
 		if group != tc.group {
 			t.Errorf("%s: group %q, want %q", name, group, tc.group)
 		}
-		if unread := held.unread(); unread != "" {
-			t.Errorf("%s: %s", name, unread)
+		if judged.unread != "" {
+			t.Errorf("%s: %s", name, judged.unread)
 		}
 	}
 }
@@ -217,7 +228,7 @@ func TestControlledPathsHoldAComponentOnce(t *testing.T) {
 		trail, err := fspath.Follow(fsys, read)
 		held.add("/"+read, trail, err)
 	}
-	got := held.evidence()
+	got := held.judge().held
 	if len(got) != 2 || got[0].Subject != "etc" || got[1].Subject != "etc/shadow" {
 		t.Fatalf("evidence %+v, want etc and etc/shadow once each", got)
 	}
@@ -246,11 +257,12 @@ func TestControlledPathsOwnerNotKnown(t *testing.T) {
 		}
 		held.add("/etc/app/conf", trail, nil)
 	}
-	if got := held.evidence(); len(got) != 0 {
-		t.Errorf("evidence %+v, want none", got)
+	judged := held.judge()
+	if len(judged.held) != 0 {
+		t.Errorf("evidence %+v, want none", judged.held)
 	}
-	if unread := held.unread(); unread != "the owner could not be determined of etc/app" {
-		t.Errorf("unread %q", unread)
+	if want := "who controls it could not be determined: etc/app (its owner could not be read)"; judged.unread != want {
+		t.Errorf("unread %q, want %q", judged.unread, want)
 	}
 }
 
@@ -268,11 +280,11 @@ func TestControlledPathsNameAWalkCutShort(t *testing.T) {
 		}
 		held.add("/"+read, trail, err)
 	}
-	if unread := held.unread(); unread != "" {
+	if unread := held.judge().unread; unread != "" {
 		t.Errorf("walks that went as far as there is: %q", unread)
 	}
 	held.add("/etc/app/conf", fspath.Trail{}, refused)
-	if unread := held.unread(); unread != "not walked to its end: /etc/app/conf (permission denied)" {
+	if unread := held.judge().unread; unread != "not walked to its end: /etc/app/conf (permission denied)" {
 		t.Errorf("unread %q", unread)
 	}
 }
@@ -370,10 +382,34 @@ func controlledBy(files *fspath.Files) (access, source map[string]string) {
 	controlled := newControlledPaths(testControl())
 	controlled.addWalked(files, "/")
 	access, source = map[string]string{}, map[string]string{}
-	for _, e := range controlled.evidence() {
+	for _, e := range controlled.judge().held {
 		access[e.Subject], source[e.Subject] = factValue(e, finding.FactAccess), factValue(e, finding.FactSource)
 	}
 	return access, source
+}
+
+// A sticky directory everyone can write is held where a reader looks for
+// files in it, whether it was asked for before or after a file in it, and not
+// where it is only gone through.
+func TestAWalkedStickyDirectoryIsListed(t *testing.T) {
+	sticky := &fstest.MapFile{Mode: fs.ModeDir | fs.ModeSticky | 0o777, Sys: byRoot}
+	for name, tc := range map[string]struct {
+		asked []string
+		want  map[string]string
+	}{
+		"gone through":            {[]string{"tmp/conf"}, map[string]string{}},
+		"listed":                  {[]string{"tmp"}, map[string]string{"/tmp": controlEveryone}},
+		"gone through and listed": {[]string{"tmp/conf", "tmp"}, map[string]string{"/tmp": controlEveryone}},
+		"listed and gone through": {[]string{"tmp", "tmp/conf"}, map[string]string{"/tmp": controlEveryone}},
+	} {
+		files := fspath.In(rootOwned(fstest.MapFS{"tmp": sticky, "tmp/conf": rootFile()}))
+		for _, asked := range tc.asked {
+			files.Walk(asked)
+		}
+		if access, _ := controlledBy(files); !maps.Equal(access, tc.want) {
+			t.Errorf("%s: held %v, want %v", name, access, tc.want)
+		}
+	}
 }
 
 // Linux-PAM's reader walks what libpam opens: each service directory that is

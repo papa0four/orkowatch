@@ -5,6 +5,8 @@ package fspath
 import (
 	"context"
 	"io/fs"
+	"path/filepath"
+	"strings"
 )
 
 // HostPaths walks paths of the host for one reader. Each volume is read
@@ -43,8 +45,8 @@ func (p *HostPaths) Follow(name string) (Trail, error) {
 	return trail.OnHost(root), err
 }
 
-// OnHost is the trail of a walk in Host(root), in paths of the host. A trail
-// that led to no file names none.
+// OnHost is the trail of a walk in Host(root), in paths of the host, what
+// each link holds among them. A trail that led to no file names none.
 func (t Trail) OnHost(root string) Trail {
 	onHost := func(name string) string {
 		if name == "" {
@@ -52,9 +54,17 @@ func (t Trail) OnHost(root string) Trail {
 		}
 		return HostPath(root, name)
 	}
-	on := Trail{File: onHost(t.File), Dead: onHost(t.Dead), Steps: make([]Step, len(t.Steps))}
+	on := Trail{
+		File: onHost(t.File), Dead: onHost(t.Dead), Steps: make([]Step, len(t.Steps)),
+		Absent: Absent{In: onHost(t.Absent.In), Directory: t.Absent.Directory},
+	}
 	for i, step := range t.Steps {
 		step.Path = onHost(step.Path)
+		if whole, ok := strings.CutPrefix(step.Link, "/"); ok {
+			step.Link = HostPath(root, whole)
+		} else {
+			step.Link = filepath.FromSlash(step.Link)
+		}
 		on.Steps[i] = step
 	}
 	return on

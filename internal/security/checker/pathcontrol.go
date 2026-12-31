@@ -1,213 +1,163 @@
-//go:build linux || darwin || freebsd || openbsd || netbsd
-
 // internal/security/checker/pathcontrol.go
 
 package checker
 
 import (
-	"context"
 	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
 
-	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
 
-// How another account controls a component of a path, as evidence states it.
+// What a program looks for in a directory it goes through, beyond the next
+// component of the path, which is there. Whoever can add a name decides what
+// the program finds.
 const (
-	controlOwner    = "not owned by root"
-	controlGroup    = "group-writable"
-	controlEveryone = "world-writable"
+	// seeksFile is set where a new file would be read: the program lists the
+	// directory for files, or a file of the name it asks for is not there.
+	seeksFile soughtIn = 1 << iota
+
+	// seeksDirectory is set where a directory of the name the path goes on
+	// from is not there.
+	seeksDirectory
 )
 
 type (
-	// pathControl judges whether an account other than root controls a
-	// component of a path: the root directory, each directory and link met
-	// from there, and the file. Whoever controls one decides what a program
-	// that reads the path as root is given, whatever the file itself allows.
-	pathControl struct {
-		groups  hostGroups
-		regular func(uid uint32) bool
-		owner   fileOwner
-		service serviceOwner
+	// soughtIn is what a program looks for in a directory.
+	soughtIn uint8
+
+	// componentControl is a platform's judgment of who controls a component
+	// of a path. of returns the facts that say how an account the system does
+	// not trust controls step, in which sought is looked for, and none where
+	// no such account does. Its error is why part of that is not known, which
+	// may stand beside the facts of what is.
+	componentControl interface {
+		of(step fspath.Step, sought soughtIn) ([]finding.Fact, error)
 	}
 
-	// serviceOwner is the account a program runs as, whose own
-	// configuration directory, and what is under it, a system ships as that
-	// account's. It controls nothing there that it was not given.
-	serviceOwner struct {
-		uid   uint32
-		dir   string
-		known bool
-	}
-
-	// controlledPaths gathers the components another account controls over
-	// the paths one check reads, each component once however many paths pass
-	// through it. unknown is each component whose owner could not be read,
-	// and cut each path whose walk was cut short with why: neither is judged
-	// in full, so neither lets the rule pass.
+	// controlledPaths gathers the components of the paths one check reads:
+	// the root directory, each directory and link met from there, and the
+	// file, each once however many paths pass through it. Whoever controls
+	// one decides what a program that reads the path is given, whatever the
+	// file itself allows. cut is each path whose walk was cut short, with why.
 	controlledPaths struct {
-		control pathControl
+		control componentControl
 		order   []string
-		held    map[string]*controlledComponent
-		unknown []string
+		met     map[string]*pathComponent
 		cut     []string
 	}
 
-	// controlledComponent is one component, how it is controlled, and the
+	// pathComponent is one component, what is looked for in it, and the
 	// paths read through it.
-	controlledComponent struct {
-		facts []finding.Fact
-		reads []string
+	pathComponent struct {
+		step   fspath.Step
+		sought soughtIn
+		reads  []string
+	}
+
+	// controlJudgment is what the components came to: the evidence of each
+	// another account controls, in the order met, and what could not be
+	// judged, empty where all was.
+	controlJudgment struct {
+		held   []finding.Evidence
+		unread string
 	}
 )
 
-// hostOwner is who owns a file of the host.
-func hostOwner(info fs.FileInfo) (uid, gid uint32, ok bool) {
-	uid, gid, _, ok = fileIdentity(info)
-	return uid, gid, ok
+// newControlledPaths returns no component yet, to be judged by control.
+func newControlledPaths(control componentControl) *controlledPaths {
+	return &controlledPaths{control: control, met: map[string]*pathComponent{}}
 }
 
-// hostPathControl judges by the host's own groups and accounts.
-func hostPathControl(ctx context.Context) pathControl {
-	return pathControl{groups: readHostGroups(ctx), regular: regularAccount(), owner: hostOwner}
-}
-
-// owns reports whether uid is the service account and path its directory or
-// under it.
-func (s serviceOwner) owns(path string, uid uint32) bool {
-	return s.known && uid == s.uid && fspath.Within(path, s.dir)
-}
-
-// newControlledPaths returns no component yet, judged by control.
-func newControlledPaths(control pathControl) *controlledPaths {
-	return &controlledPaths{control: control, held: map[string]*controlledComponent{}}
-}
-
-// of reports how an account other than root controls what has this mode and
-// owner, naming the group where it is by the group, and nothing where none
-// does.
-//
-// The owner of anything can change its mode, so an owner that is not trusted,
-// which is any but root and the service account in its own directory, has it
-// whatever the mode. A group has what the mode gives it only where it
-// holds a regular account. The write bits of a directory with the sticky bit
-// are not counted: there an account removes, renames, and replaces only what
-// it owns, so each entry is judged by its own owner. A link has no mode of
-// its own to judge.
-func (c pathControl) of(mode fs.FileMode, trusted bool, gid uint32) (how []string, group string) {
-	if !trusted {
-		how = append(how, controlOwner)
-	}
-	if mode&fs.ModeSymlink != 0 || mode.IsDir() && mode&fs.ModeSticky != 0 {
-		return how, ""
-	}
-	if mode.Perm()&groupWrite != 0 {
-		if held := c.groups.held(gid, c.regular); !held.trusted() {
-			how, group = append(how, controlGroup), held.String()
-		}
-	}
-	if mode.Perm()&otherWrite != 0 {
-		how = append(how, controlEveryone)
-	}
-	return how, group
-}
-
-// add judges each component of the trail that reading led through, whose
+// add gathers each component of the trail that reading led through, whose
 // walk ended with err. A trail that ends where nothing is, or at a link to
-// nothing, is judged as far as it goes: the components that are there decide
-// who can put a file there. One cut short by anything else has components
-// that were not seen, so the path is named as not walked. A component whose
-// owner cannot be read is named as unread and not judged.
+// nothing, goes as far as there is, and the directory the name is not in is
+// one it is looked for in. One cut short by anything else has components
+// that were not seen, so the path is named as not walked.
 func (c *controlledPaths) add(reading string, trail fspath.Trail, err error) {
 	if fspath.Unfinished(err) {
 		c.cut = append(c.cut, fmt.Sprintf("%s (%v)", reading, fspath.Cause(err)))
 	}
 	for _, step := range trail.Steps {
-		uid, gid, ok := c.control.owner(step.Info)
-		if !ok {
-			if !slices.Contains(c.unknown, step.Path) {
-				c.unknown = append(c.unknown, step.Path)
-			}
-			continue
+		component, met := c.met[step.Path]
+		if !met {
+			component = &pathComponent{step: step}
+			c.met[step.Path] = component
+			c.order = append(c.order, step.Path)
 		}
-		trusted := uid == rootUID || c.control.service.owns(step.Path, uid)
-		how, group := c.control.of(step.Info.Mode(), trusted, gid)
-		if len(how) == 0 {
-			continue
+		if !slices.Contains(component.reads, reading) {
+			component.reads = append(component.reads, reading)
 		}
-		c.hold(step.Path, reading,
-			fact(finding.FactDescription, componentKind(step)),
-			fact(finding.FactMode, formatMode(step.Info.Mode())),
-			fact(finding.FactUID, account.FormatID(uid)),
-			fact(finding.FactGroup, group),
-			fact(finding.FactAccess, strings.Join(how, ", ")))
+	}
+	if absent := trail.Absent; absent.Directory {
+		c.seek(absent.In, seeksDirectory)
+	} else {
+		c.seek(absent.In, seeksFile)
 	}
 }
 
-// addWalked judges every path files walked under root, a volume of the host:
-// each name a reader asked for, whether or not it led to a file.
+// addWalked gathers every path files walked under root, a volume of the host:
+// each name a reader asked for, whether or not it led to a file. A reader
+// asks for a directory to look for files in it.
 func (c *controlledPaths) addWalked(files *fspath.Files, root string) {
 	for walked := range files.Walks() {
-		c.add(fspath.HostPath(root, walked.Name), walked.Trail.OnHost(root), walked.Err)
+		trail := walked.Trail.OnHost(root)
+		c.add(fspath.HostPath(root, walked.Name), trail, walked.Err)
+		c.seek(trail.File, seeksFile)
 	}
 }
 
-// hold records a component, or one more path read through one already held.
-func (c *controlledPaths) hold(path, reading string, facts ...finding.Fact) {
-	component, held := c.held[path]
-	if !held {
-		component = &controlledComponent{facts: facts}
-		c.held[path] = component
-		c.order = append(c.order, path)
-	}
-	if !slices.Contains(component.reads, reading) {
-		component.reads = append(component.reads, reading)
+// seek records what is looked for in the component at path, where it is a
+// directory.
+func (c *controlledPaths) seek(path string, sought soughtIn) {
+	if component, met := c.met[path]; met && component.step.Info.IsDir() {
+		component.sought |= sought
 	}
 }
 
-// evidence is each component held, in the order met, with the paths it is a
-// component of.
-func (c *controlledPaths) evidence() []finding.Evidence {
-	var entries []finding.Evidence
+// judge judges each component once.
+func (c *controlledPaths) judge() controlJudgment {
+	var judged controlJudgment
+	var unknown []string
 	for _, path := range c.order {
-		component := c.held[path]
-		facts := append(component.facts[:len(component.facts):len(component.facts)],
-			fact(finding.FactSource, strings.Join(component.reads, ", ")))
-		entries = append(entries, evidence(finding.KindFile, path, facts...))
+		component := c.met[path]
+		facts, err := c.control.of(component.step, component.sought)
+		if err != nil {
+			unknown = append(unknown, fmt.Sprintf("%s (%v)", path, err))
+		}
+		if len(facts) == 0 {
+			continue
+		}
+		facts = append([]finding.Fact{fact(finding.FactDescription, componentKind(component.step))}, facts...)
+		facts = append(facts, fact(finding.FactSource, strings.Join(component.reads, ", ")))
+		judged.held = append(judged.held, evidence(finding.KindFile, path, facts...))
 	}
-	return entries
-}
-
-// conclude records rule by what was held: a finding where another account
-// controls a component, an error where an owner could not be read or a path
-// was not walked to its end, and a pass where none is so.
-func (c *controlledPaths) conclude(r *report, rule registry.FindingKey) {
-	if held := c.evidence(); len(held) > 0 {
-		r.observed(rule, held...)
-	}
-	if unread := c.unread(); unread != "" {
-		r.inconclusive(finding.ResultError, unread, rule)
-	}
-	r.pass(rule)
-}
-
-// unread says which components had an owner that could not be read and
-// which paths were not walked to their end, and is empty where there is
-// neither.
-func (c *controlledPaths) unread() string {
 	var unread []string
-	if len(c.unknown) > 0 {
-		unread = append(unread, "the owner could not be determined of "+strings.Join(c.unknown, ", "))
+	if len(unknown) > 0 {
+		unread = append(unread, "who controls it could not be determined: "+strings.Join(unknown, ", "))
 	}
 	if len(c.cut) > 0 {
 		unread = append(unread, "not walked to its end: "+strings.Join(c.cut, ", "))
 	}
-	return strings.Join(unread, "; ")
+	judged.unread = strings.Join(unread, "; ")
+	return judged
+}
+
+// conclude records rule by the judgment: a finding where another account
+// controls a component, an error where that could not be determined of one
+// or a path was not walked to its end, and a pass where none is so.
+func (j controlJudgment) conclude(r *report, rule registry.FindingKey) {
+	if len(j.held) > 0 {
+		r.observed(rule, j.held...)
+	}
+	if j.unread != "" {
+		r.inconclusive(finding.ResultError, j.unread, rule)
+	}
+	r.pass(rule)
 }
 
 // componentKind names what a component is, a link with what it holds.

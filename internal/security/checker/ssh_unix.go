@@ -7,7 +7,6 @@ package checker
 import (
 	"context"
 
-	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
@@ -16,34 +15,6 @@ import (
 // sshdConfigPath is where OpenSSH reads its server configuration on every
 // Unix-like platform; macOS resolves it through the /private symlink.
 const sshdConfigPath = "/etc/ssh/sshd_config"
-
-// sshdPaths judges who controls each component of the path to every file
-// sshd reads, where the platform defines the rule that reports it.
-type sshdPaths struct {
-	rule registry.FindingKey
-	held *controlledPaths
-}
-
-// newSSHDPaths returns the judgment recorded under rule, or one that judges
-// nothing where rule is empty.
-func newSSHDPaths(ctx context.Context, rule registry.FindingKey) sshdPaths {
-	if rule == "" {
-		return sshdPaths{}
-	}
-	return sshdPaths{rule: rule, held: newControlledPaths(hostPathControl(ctx))}
-}
-
-// conclude records the rule by every path files walked under root. files is
-// nil where the configuration was on no volume that could be read.
-func (s sshdPaths) conclude(r *report, files *fspath.Files, root string) {
-	if s.held == nil {
-		return
-	}
-	if files != nil {
-		s.held.addWalked(files, root)
-	}
-	s.held.conclude(r, s.rule)
-}
 
 // UnixSSHChecker implements SSHChecker for Unix-like systems. listeners
 // returns the host's sockets, from which where sshd listens is recorded.

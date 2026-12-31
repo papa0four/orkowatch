@@ -34,11 +34,22 @@ type Step struct {
 // on the way to it, in the order they were met, the root of the file system
 // first: whoever controls the root controls every name under it. Dead is the
 // link the walk ended at with ErrNowhere or ErrLoop, which is the one whose
-// text names what is not there and not always the last link met.
+// text names what is not there and not always the last link met. Absent is
+// where the walk ended for want of a name.
 type Trail struct {
-	File  string
-	Steps []Step
-	Dead  string
+	File   string
+	Steps  []Step
+	Dead   string
+	Absent Absent
+}
+
+// Absent is a name a walk did not find: In is the directory it was looked for
+// in, which is among the steps, and Directory is set where the path goes on
+// from it, so that only a directory of that name leads any further. The zero
+// value is a walk that ended for no such reason.
+type Absent struct {
+	In        string
+	Directory bool
 }
 
 // Follow walks name in fsys one element at a time and returns where it leads.
@@ -101,6 +112,7 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 		}
 		next := path.Join(at, element)
 		info, err := fsys.Lstat(next)
+		trail.Absent = absentIn(at, pending, err)
 		switch {
 		case err != nil && fromLink && errors.Is(err, fs.ErrNotExist):
 			return dead(gave, nowhere{})
@@ -134,6 +146,15 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 	}
 	trail.File = at
 	return trail, nil
+}
+
+// absentIn is the name a walk did not find in the directory at, with pending
+// the elements after it, where err says it is not there.
+func absentIn(at string, pending []string, err error) Absent {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return Absent{}
+	}
+	return Absent{In: at, Directory: len(pending) > 0}
 }
 
 // Unfinished reports whether err ended a walk with more of its path left

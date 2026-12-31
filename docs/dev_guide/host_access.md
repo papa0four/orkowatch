@@ -167,7 +167,8 @@ Two rules judge a directory, and they differ on purpose:
   lead back to one another are `ErrLoop`; and one that leads out from under the root
   read is `ErrOutside`. `Trail.Dead` is the link a walk ended at with `ErrNowhere` or
   `ErrLoop`, which is the one whose text names what is not there and not always the
-  last link met, and `Trail.Reached` describes what the trail leads to. Two periods in
+  last link met, `Trail.Absent` is the directory a name was not found in and whether the
+  path goes on from it, and `Trail.Reached` describes what the trail leads to. Two periods in
   a name or in what a link holds go up from where the walk has led, never above the
   root, and a period stays where it is. Nothing is reduced before the walk on Unix,
   where two periods after a link go up from where the link leads; on Windows, which

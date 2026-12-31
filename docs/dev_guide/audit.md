@@ -432,7 +432,8 @@ is listed as the word.
 |---|---|---|
 | `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
 | `permissions_unix.go` | Unix | `UnixPermissionChecker`, the six rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
-| `pathcontrol.go` | Unix | `pathControl`, which judges who controls a component of a path, `controlledPaths`, which gathers each such component once, and `hostOwner` |
+| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`soughtIn`), `componentControl`, a platform's judgment of one, and `controlJudgment`, what they came to |
+| `pathcontrol_unix.go`, `pathcontrol_windows.go` | Unix; windows | `pathControl`, which judges a component by its owner and mode, with `hostOwner`; `aclControl`, which judges it by its access control list |
 | `scan_apart_unix.go` | Unix | `ApartCommand`, `WalkApart`, and `readApart`: the second owatch process that walks the filesystems a program serves, and what it sends back |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
@@ -449,7 +450,7 @@ is listed as the word.
 | `accountdb.go` | linux, freebsd, openbsd, netbsd | `nameServiceKnows`, which asks the name service for an identifier no local file holds, and `readHostGroups` and `fileGroups`, which read the group file |
 | `permissions_windows.go` | windows | `WindowsPermissionChecker`, its five rule keys, `plan`, `scanACLs`, `judgeGrants`, `checkNetworkShares` |
 | `volumes_windows.go` | windows | `readVolumes`, the kind of each volume, and `planVolumes`, which makes a `volumeScan` of them |
-| `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by |
+| `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by, and `aclRightsOf`, what a descriptor lets each account do |
 | `netapi_windows.go` | windows | The Network Management API calls, shared with the users check: `localShares` here |
 
 The path the check scans is `Options.FilePermsPath`, empty for the whole system.
@@ -468,11 +469,12 @@ account other than root controls is `rulePathControlled`, with the paths read th
 as `source`. `pathControl.of` counts an owner that is not trusted (root, and for a check that names one the service account in its own directory), write given to a group
 that holds a regular account, and write given to everyone. The write bits of a directory
 with the sticky bit are not counted, since an account there removes and replaces only
-what it owns, and a link is judged by its owner alone. A component whose owner cannot be
+what it owns, unless a file is looked for in it or a name is missing from it
+(`Trail.Absent`), which any account can then add. A link is judged by its owner alone. A component whose owner cannot be
 read leaves the rule `error`, and so does a path whose walk was cut short
 (`fspath.Unfinished`), named with why: under a directory this run cannot enter there are
 components it did not see. The rules on the SSH, PAM, nslcd, and SSSD paths are concluded
-the same way (`controlledPaths.conclude`). A critical path that is a link to nothing, or to itself, is
+the same way (`controlJudgment.conclude`). A critical path that is a link to nothing, or to itself, is
 not an absent path: the mode and owner rules are `error` and name the link
 (`Trail.Dead`).
 
@@ -617,8 +619,8 @@ an administrative share is `ruleAdminShare`, which rests on the component
 | File | Build | Owns |
 |---|---|---|
 | `ssh.go` | every | `SSHChecker`, the parser (`openSSHDConfig`, `sshdParser` and its `parse`, `splitSSHDLine`), `sshdHost`, `sshdAt`, `sshdVerdictOf`, `sshdRelease`, `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the seven rule keys the configuration decides, three on every platform and four a platform names in its `sshdPlatform` |
-| `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath`, `hostSSHD`, `sshdPaths` |
-| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `sshdBinary`, `hostSSHD`, `checkPuTTY`, and the `sshdPaths` that judges nothing |
+| `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath`, `hostSSHD` |
+| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `sshdBinary`, `hostSSHD`, `checkPuTTY` |
 
 The configuration is read and judged by the same code on every platform.
 `openSSHDConfig` walks the path once through `fspath.Files` and reads the file the walk
@@ -667,15 +669,15 @@ was not read and an acceptance that was not determined are each narrated, so a h
 whose sshd cannot be run states both.
 
 `checkSSHDConfig` observes `ruleSSHDNoConfig` when there is no file and marks the
-directive rules `notchecked`. On Linux and FreeBSD (`sshdPlatform.pathControlled`)
-`sshdPaths` judges every path the parser's `fspath.Files` walked (`Files.Walks`,
+directive rules `notchecked`. On Linux, FreeBSD, and Windows (`sshdPlatform.pathControlled`)
+`sshdParser.judgePaths` judges every path the parser's `fspath.Files` walked (`Files.Walks`,
 `controlledPaths.addWalked`): the configuration, each file it includes, and the
 directory each `Include` pattern matches in (`fspath.GlobDir`, walked whether or not it
 holds a file). A component another account controls is
 `ruleSSHPathControlled`, the file itself included. A reader never hands a path to the
 judgment itself, so no file it found is left out. A configuration that was not read to
 the end, or that sshd refuses, may include files that were not seen, so the rule is not
-passed on it. Windows judges nothing here. Otherwise it judges `PermitRootLogin` and
+passed on it. Otherwise it judges `PermitRootLogin` and
 `PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
 platform judges beyond them. Linux has rules for the two directives being unset
 (`rootLoginUnset`, `passwordAuthUnset`). FreeBSD states sshd's defaults there, judges
@@ -683,6 +685,22 @@ platform judges beyond them. Linux has rules for the two directives being unset
 platform has the zero `sshdPlatform`. A configuration that was not read to the end is
 `error` on every directive rule that did not fail (`sshJudge.unread`): what was not
 read may set a directive, so a pass on the part that was read would not hold.
+
+On Windows `aclControl.of` judges each component by its owner and by what its access
+control list gives an account other than SYSTEM, Administrators, and TrustedInstaller.
+`aclRightsOf` reads the list as Windows decides it: in order, the first entry to grant
+or deny a right being the one that holds, with an owner able to change the permissions
+unless an entry for OWNER RIGHTS says otherwise. A test compares it with `AccessCheck`.
+The rights to delete the component, change its permissions, or take ownership of it
+count on any (`rightsOnAny`), writing or appending data on a file, and deleting what is
+in it on a directory. On a link or a junction the rights that write what it holds count
+as well (`rightsToRedirect`): a standard account on Windows 10 used each of them to have
+one lead to its own directory. Windows gives every account the right to add a directory
+to the root of the volume and to `C:\ProgramData`, and neither replaces what is there,
+so adding counts only where what is added would be found (`controlRights`): a file in a
+directory an `Include` lists, and the file or directory a path lacks. Where such a
+directory is empty it can be made a junction itself, so the rights that do that count
+too. An entry that holds under a condition is not evaluated and leaves the rule `error`.
 
 Each directive finding carries how far the server can be reached: `sshdListening`
 keeps the listening TCP sockets on the ports the configuration names and records
