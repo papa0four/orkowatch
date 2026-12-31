@@ -220,7 +220,7 @@ func TestRecordNslcdRules(t *testing.T) {
 		"packaged server on the host": {nslcdHost(true, true, "uri ldap://127.0.0.1/"), ruleNslcdLogins, finding.ResultPass, ""},
 		// A server on the host can refer nslcd to another one, as nslcd 0.9.10
 		// was seen to follow with each of these settings.
-		"lookups by a server on the host":             {nslcdHost(true, true, "uri ldap://127.0.0.1/"), ruleNslcdLookups, finding.ResultUnknown, "/etc/nslcd.conf:1 names a server on the host, nslcd follows a referral"},
+		"lookups by a server on the host":             {nslcdHost(true, true, "uri ldap://127.0.0.1/"), ruleNslcdLookups, finding.ResultUnknown, "/etc/nslcd.conf:1 names a server on the host, nslcd follows referrals"},
 		"lookups by a socket":                         {nslcdHost(true, true, "uri ldapi:///"), ruleNslcdLookups, finding.ResultUnknown, "referral"},
 		"referrals off":                               {nslcdHost(true, true, "uri ldapi:/// ldap://localhost/ ldap://[::1]/ ldap:///", "referrals OFF"), ruleNslcdLookups, finding.ResultPass, ""},
 		"referrals on after off":                      {nslcdHost(true, true, "uri ldap://localhost/", "referrals no", "referrals yes"), ruleNslcdLookups, finding.ResultUnknown, "referral"},

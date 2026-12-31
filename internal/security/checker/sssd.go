@@ -27,6 +27,9 @@ const (
 	ruleSSSDPaths       registry.FindingKey = "users.sssd_config_path_controlled"
 )
 
+// sssdDiscovery in a list of servers has SSSD discover some (sssd-ldap(5)).
+const sssdDiscovery = "_srv_"
+
 // sssdAccountName is the user and group SSSD 2.10.0 and later runs as.
 const sssdAccountName = "sssd"
 
@@ -229,13 +232,15 @@ func (j sssdJudge) undecided(section, key string) string {
 
 // ldapClear judges whether a domain's identity lookups reach an LDAP server
 // unencrypted: a server named ldap:// with ldap_id_use_start_tls false, which
-// is the default before SSSD 2.10.0 (sssd-ldap(5)). A connection to a server
-// on the host itself does not leave it, but SSSD was seen to follow a referral
-// from one to another server in clear, which it does unless ldap_referrals is
-// false, and whether a server gives one is not in the configuration. With no
-// server named SSSD discovers them, and with a
-// SASL mechanism the security layer it negotiates may protect the connection;
-// neither is read from this configuration.
+// is the default before SSSD 2.10.0 (sssd-ldap(5)). With no server named, or
+// _srv_ among them, SSSD discovers them, and with a SASL mechanism the
+// security layer it negotiates may protect the connection; neither is read
+// from this configuration.
+//
+// A connection to a server on the host does not leave it and one by ldaps is
+// encrypted, but either server can refer SSSD to another. StartTLS was seen to
+// cover the second connection only where the first used it, which one by ldaps
+// does not.
 func (j sssdJudge) ldapClear(d sssdDomain) bool {
 	if d.id != "ldap" || d.foreign() {
 		return false
@@ -248,56 +253,87 @@ func (j sssdJudge) ldapClear(d sssdDomain) bool {
 		return true
 	}
 	startTLS, known, reason := j.boolean(d.section, key, sssdRunsAsServiceUser(j.version))
-	switch {
-	case !known:
+	if !known {
 		j.r.inconclusive(finding.ResultUnknown, reason, ruleSSSDLDAPClear)
 		return true
-	case startTLS:
-		j.r.pass(ruleSSSDLDAPClear)
+	}
+	servers, reason := j.servers(d.section)
+	if reason != "" {
+		j.r.inconclusive(finding.ResultUnknown, reason, ruleSSSDLDAPClear)
 		return true
 	}
 
-	var servers []string
-	var inClear, onHost bool
-	for _, option := range []string{"ldap_uri", "ldap_backup_uri"} {
-		if j.config.undecided(d.section, option) {
-			j.r.inconclusive(finding.ResultUnknown, j.undecided(d.section, option), ruleSSSDLDAPClear)
-			return true
-		}
-		set, _ := j.config.get(d.section, option)
-		for _, uri := range strings.Split(set.value, ",") {
-			if uri = strings.TrimSpace(uri); uri != "" {
-				servers = append(servers, uri)
-				reach := ldapReachOf(uri)
-				inClear = inClear || reach == ldapInClear
-				onHost = onHost || reach == ldapOnHost
-			}
-		}
-	}
 	_, sasl := j.config.get(d.section, "ldap_sasl_mech")
 	switch {
-	case len(servers) == 0:
-		j.r.inconclusive(finding.ResultUnknown, fmt.Sprintf(
-			"[%s] names no ldap_uri, so SSSD discovers its servers and how it connects to them is not in the configuration", d.section),
-			ruleSSSDLDAPClear)
-	case !inClear && onHost:
-		j.referred(d)
-	case !inClear:
+	case startTLS && servers.other == "" && !servers.reached[ldapOverTLS]:
 		j.r.pass(ruleSSSDLDAPClear)
-	case sasl:
+	case !startTLS && servers.reached[ldapInClear] && sasl:
 		j.r.inconclusive(finding.ResultUnknown, fmt.Sprintf(
 			"[%s] sets ldap_sasl_mech, and whether the SASL security layer protects its ldap:// connection is not in the configuration", d.section),
 			ruleSSSDLDAPClear)
-	default:
+	case !startTLS && servers.reached[ldapInClear]:
 		use := j.setting(d.section, key)
 		use.Facts = append(use.Facts, fact(finding.FactVersion, j.version.text))
 		j.r.observed(ruleSSSDLDAPClear, use, j.setting(d.section, "ldap_uri"), j.setting(d.section, "ldap_backup_uri"))
+	case servers.other != "":
+		j.r.inconclusive(finding.ResultUnknown, fmt.Sprintf(
+			"[%s] names the server %q, which is not a URI sssd-ldap(5) describes, so how SSSD connects is not known", d.section, servers.other),
+			ruleSSSDLDAPClear)
+	case !startTLS && servers.discovered:
+		j.r.inconclusive(finding.ResultUnknown, fmt.Sprintf(
+			"[%s] has SSSD discover its servers, and how it connects to them is not in the configuration", d.section),
+			ruleSSSDLDAPClear)
+	default:
+		j.referred(d)
 	}
 	return true
 }
 
-// referred concludes the rule on lookups in clear for a domain whose server is
-// on the host, by whether SSSD follows a referral from it.
+// sssdServers is what a domain's ldap_uri and ldap_backup_uri name: how each
+// server is reached, whether SSSD discovers any, and the first of a form
+// sssd-ldap(5) does not give.
+type sssdServers struct {
+	reached    map[ldapReach]bool
+	discovered bool
+	other      string
+}
+
+// servers reads the servers of the domain in section, or says why which of
+// them SSSD uses is not known. "If neither option is specified, service
+// discovery is enabled", and _srv_ in a list has SSSD discover servers beside
+// the ones named (sssd-ldap(5)).
+func (j sssdJudge) servers(section string) (servers sssdServers, reason string) {
+	servers.reached = map[ldapReach]bool{}
+	var named bool
+	for _, option := range []string{"ldap_uri", "ldap_backup_uri"} {
+		if j.config.undecided(section, option) {
+			return servers, j.undecided(section, option)
+		}
+		set, _ := j.config.get(section, option)
+		for _, uri := range strings.Split(set.value, ",") {
+			if uri = strings.TrimSpace(uri); uri == "" {
+				continue
+			}
+			named = true
+			switch reach := ldapReachOf(uri); {
+			case uri == sssdDiscovery:
+				servers.discovered = true
+			case reach == ldapUnrecognized && servers.other == "":
+				servers.other = uri
+			default:
+				servers.reached[reach] = true
+			}
+		}
+	}
+	servers.discovered = servers.discovered || !named
+	return servers, ""
+}
+
+// referred concludes the rule on lookups in clear for a domain whose own
+// connections send nothing in clear off the host, by whether SSSD follows a
+// referral. It was seen to connect to the server a referral names as the
+// referral says, in clear for ldap:// and over TLS for ldaps://, so with
+// referrals followed the servers decide it.
 func (j sssdJudge) referred(d sssdDomain) {
 	follows, known, reason := j.boolean(d.section, "ldap_referrals", true)
 	switch {
@@ -305,7 +341,7 @@ func (j sssdJudge) referred(d sssdDomain) {
 		j.r.inconclusive(finding.ResultUnknown, reason, ruleSSSDLDAPClear)
 	case follows:
 		j.r.inconclusive(finding.ResultUnknown, fmt.Sprintf(
-			"[%s] names a server on the host, SSSD follows a referral from it to another server in clear unless ldap_referrals is false, and whether the server gives one is not in the configuration",
+			"SSSD follows referrals for [%s] since ldap_referrals is not false, one that names an ldap:// server is followed in clear, and whether its servers give one is not in the configuration",
 			d.section), ruleSSSDLDAPClear)
 	default:
 		j.r.pass(ruleSSSDLDAPClear)

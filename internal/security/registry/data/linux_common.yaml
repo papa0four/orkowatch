@@ -1005,8 +1005,9 @@ users.nslcd_lookups_unencrypted:
     enough, and a later ssl off does not undo an earlier on or start_tls. A
     connection to a server on a loopback address, localhost, or an ldapi
     socket does not leave the host, but such a server can refer nslcd to
-    another one, which nslcd follows in clear unless referrals is off: with
-    referrals followed the rule is unknown there, and otherwise it passes.
+    another one, and nslcd follows a referral to an ldap:// server in clear.
+    The configuration does not say whether a server gives one, so the rule is
+    unknown there unless referrals is off.
   impact: >
     An attacker on the network path between the host and the server can read
     the account data the host looks up, and can alter the answers: the user
@@ -1544,9 +1545,11 @@ users.sssd_ldap_id_unencrypted:
     A domain SSSD serves takes its identities from an LDAP server off the
     host, named with an ldap:// URI, while ldap_id_use_start_tls is false. A
     connection to a server on a loopback address or localhost does not leave
-    the host, but such a server can refer SSSD to another one, which SSSD
-    follows in clear unless ldap_referrals is false: with referrals followed
-    the rule is unknown there, and otherwise it passes. sssd-ldap(5) says the
+    the host, and one by ldaps:// is encrypted, but either server can refer
+    SSSD to another one, and SSSD follows a referral to an ldap:// server in
+    clear, from an ldaps:// server whatever ldap_id_use_start_tls says. The
+    configuration does not say whether a server gives one, so the rule is
+    unknown there unless ldap_referrals is false. sssd-ldap(5) says the
     option "Specifies that the id_provider connection must also use tls to
     protect the channel", that true "is strongly recommended for security
     reasons", and that "Even if the LDAP server is used only as an identity
@@ -1559,8 +1562,9 @@ users.sssd_ldap_id_unencrypted:
     and group identifiers, group memberships, home directories and shells the
     host acts on.
   resolution: >
-    Set ldap_id_use_start_tls = true in the domain section, or name the
-    servers with ldaps:// URIs, and restart SSSD.
+    Name the servers with ldap:// URIs and set ldap_id_use_start_tls = true in
+    the domain section, or name them with ldaps:// URIs and set
+    ldap_referrals = false, and restart SSSD.
   references:
     - source: NIST
       id: "SC-8"

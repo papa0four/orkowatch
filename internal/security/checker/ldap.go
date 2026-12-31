@@ -165,7 +165,7 @@ func (j nslcdJudge) unencrypted(key registry.FindingKey, wiring []finding.Eviden
 	case j.unknown(key):
 	case !encrypted && len(j.clear) == 0 && len(j.onHost) > 0 && referable && j.config.follows():
 		j.r.inconclusive(finding.ResultUnknown, fmt.Sprintf(
-			"%s names a server on the host, nslcd follows a referral from it to another server in clear unless referrals is off, and whether the server gives one is not in the configuration",
+			"%s names a server on the host, nslcd follows referrals since referrals is not off, one that names an ldap:// server is followed in clear, and whether the server gives one is not in the configuration",
 			strings.Join(j.onHost, ", ")), key)
 	case encrypted || len(j.clear) == 0:
 		j.r.pass(key)
