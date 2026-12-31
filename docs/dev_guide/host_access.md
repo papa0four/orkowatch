@@ -187,13 +187,17 @@ Two rules judge a directory, and they differ on purpose:
   its own `Files`.
 - `Files` (`files.go`, made by `In`) finds and reads the files of one file system for
   one reader. `Find` walks a name once and keeps where it led, a failure as well, and
-  names the file by the file itself: on a host by its volume and file number, as
-  `os.SameFile` compares them, read at the walk and never kept beyond the run. A link
+  names the file by the file itself: on a host by its volume and file number, its
+  `identity` (`identity.go`), read at the walk for every name and never kept beyond the
+  run. On Unix `lstat` states it; on Windows the path is opened to read it
+  (`identity_windows.go`), within the bound as every other read, which is why
+  `os.SameFile`, which opens it at the first comparison and without a bound, is not used. A link
   and a hard link are so the file they lead to, known by where the first name that
-  reached it led. A name asked again costs a lookup, and the first sight of a path a
-  comparison with each file found before it. `Read` reads the file whole within the
+  reached it led. Files are looked up by their identity, so what a name costs does not
+  grow with the files found before it. `Read` reads the file whole within the
   bound, refuses what is no regular file, and fails with `ErrChanged` where the file
-  opened is not the one the walk met. `List` lists a directory for what is sought in it,
+  opened is not the one the walk met, or with the reason where the walk could not read
+  which file it met. `List` lists a directory for what is sought in it,
   files or directories, and `Search` records the same of one that is not listed. `Walks`
   yields each name asked for and each directory searched (`Walked`)
   with the trail its walk took, as much of it as was walked, the error it ended
@@ -408,8 +412,9 @@ its own number of workers (`scanWorkers`).
   up on at the bound, refused with every name under it from then on, and its file closed
   without being waited for, while other names are read (`bounded_test.go`), that `Files` knows a file by each of its
   names, walks a name once, lists a directory where a link to it leads, and refuses a
-  file replaced since it was found
-  (`files_test.go`), that
+  file replaced since it was found, by whichever name it was found
+  (`files_test.go`), that an identity is one for two names where `os.SameFile` says they
+  are one file (`identity_test.go`, `identity_windows_test.go`), that
   `Glob` matches as glob(3) does, orders whole paths, records where it looked, reports a directory it could not search, and passes over a loop only when told to
   (`glob_test.go`, `glob_unix_test.go`), what `Cause` returns, that
   `Real` resolves links and keeps the system's reason, and that `Within` compares on

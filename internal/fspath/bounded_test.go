@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -20,8 +22,9 @@ import (
 const testBound = 50 * time.Millisecond
 
 // The names of the file system the tests stall: hungDir does not answer when
-// described, hungFile answers until what it holds is read, and fineName
-// answers.
+// described, hungFile answers until what it holds is read, hungIdentity
+// answers until it is asked which file it is, hungOpen until it is opened, and
+// fineName answers.
 const (
 	hungDir   = "mnt/share"
 	underHung = hungDir + "/dir/file"
@@ -29,11 +32,16 @@ const (
 	hungFile  = "etc/hung"
 	fineName  = "etc/fine"
 	fineText  = "read"
+
+	hungIdentity = "etc/unidentified"
+	hungOpen     = "etc/unopened"
 )
 
 type (
-	// stalled is a file system where describing hungDir, and reading what
-	// is opened at hungFile, does not answer until release is closed.
+	// stalled is a file system where describing hungDir, reading what is
+	// opened at hungFile, identifying hungIdentity, and opening hungOpen do
+	// not answer until release is closed. Each of its files has its place
+	// among their names for its number.
 	stalled struct {
 		fstest.MapFS
 		release chan struct{}
@@ -65,6 +73,27 @@ func (s *stalled) Open(name string) (fs.File, error) {
 	return stalledFile{File: file, release: s.release}, nil
 }
 
+func (s *stalled) identity(name string, _ fs.FileInfo) (identity, error) {
+	if name == hungIdentity {
+		s.asked.Add(1)
+		<-s.release
+	}
+	at := slices.Index(slices.Sorted(maps.Keys(s.MapFS)), name)
+	return identity{number: uint64(at)}, nil // #nosec G115 -- the place of a name the test planted
+}
+
+func (s *stalled) openFile(name string) (fs.File, identity, error) {
+	if name == hungOpen {
+		<-s.release
+	}
+	file, err := s.Open(name)
+	if err != nil {
+		return nil, identity{}, err
+	}
+	id, err := s.identity(name, nil)
+	return file, id, err
+}
+
 func (f stalledFile) Read(p []byte) (int, error) {
 	<-f.release
 	return f.File.Read(p)
@@ -81,7 +110,9 @@ func stalledFS(ctx context.Context, t *testing.T) (*stalled, bounded) {
 	t.Helper()
 	held := &fstest.MapFile{Data: []byte(fineText)}
 	s := &stalled{
-		MapFS:   fstest.MapFS{underHung: held, besideIt: held, hungFile: held, fineName: held},
+		MapFS: fstest.MapFS{
+			underHung: held, besideIt: held, hungFile: held, fineName: held, hungIdentity: held, hungOpen: held,
+		},
 		release: make(chan struct{}),
 	}
 	t.Cleanup(func() { close(s.release) })
@@ -146,6 +177,33 @@ func TestBoundedGivesUpOnAQuietName(t *testing.T) {
 		if data, err := b.ReadFile(name); err != nil || string(data) != fineText {
 			t.Errorf("%s, which %s is not above: %q, %v", name, hungDir, data, err)
 		}
+	}
+}
+
+// A file that does not answer which file it is, or does not open, is given up
+// on at the bound and is not read, and one whose content does not answer is
+// given up on as it is read. Another file is read as before.
+func TestFilesGiveUpOnAQuietFile(t *testing.T) {
+	s, b := stalledFS(t.Context(), t)
+	files := In(b)
+	for _, name := range []string{hungIdentity, hungOpen, hungFile} {
+		found, err := files.Find(name)
+		if err != nil || found.File != name {
+			t.Errorf("%s is known as %q, %v", name, found.File, err)
+		}
+		if data, err := files.Read(found); !errors.Is(err, treewalk.ErrNoAnswer) {
+			t.Errorf("%s read as %q, %v; want ErrNoAnswer", name, data, err)
+		}
+	}
+	if asked := s.asked.Load(); asked != 1 {
+		t.Errorf("%s was asked which file it is %d times, want once", hungIdentity, asked)
+	}
+	found, err := files.Find(fineName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := files.Read(found); err != nil || string(data) != fineText {
+		t.Errorf("%s read as %q, %v", fineName, data, err)
 	}
 }
 

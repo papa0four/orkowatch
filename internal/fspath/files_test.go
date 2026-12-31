@@ -131,13 +131,18 @@ func TestFilesWalkANameOnce(t *testing.T) {
 	}
 }
 
-// A file put at the path after the walk is not read as the file found.
+// A file put at the path after the walk is not read as the file found, by the
+// first name that led there or by another.
 func TestFilesRefuseAFileReplacedSinceItWasFound(t *testing.T) {
 	root, file := planted(t)
 	files := In(Host(t.Context(), root))
-	found, err := files.Find("dir/real")
-	if err != nil {
-		t.Fatal(err)
+	names := []string{"dir/real", "dir/./real", "dir/../dir/real"}
+	for _, name := range names {
+		if found, err := files.Find(name); err != nil || found.File != names[0] {
+			t.Fatalf("%s is known as %q, %v; want %q", name, found.File, err, names[0])
+		} else if data, err := files.Read(found); err != nil || string(data) != plantedRule {
+			t.Fatalf("%s read as %q, %v before it was replaced", name, data, err)
+		}
 	}
 
 	// The new file exists beside the old before it takes its name, so the
@@ -149,8 +154,14 @@ func TestFilesRefuseAFileReplacedSinceItWasFound(t *testing.T) {
 	if err := os.Rename(swapped, file); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := files.Read(found); !errors.Is(err, ErrChanged) {
-		t.Errorf("the file put in its place read as %q, %v; want ErrChanged", data, err)
+	for _, name := range names {
+		found, err := files.Find(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err := files.Read(found); !errors.Is(err, ErrChanged) {
+			t.Errorf("the file put in its place read by %s as %q, %v; want ErrChanged", name, data, err)
+		}
 	}
 }
 

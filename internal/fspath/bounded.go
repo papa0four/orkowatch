@@ -15,12 +15,16 @@ import (
 )
 
 type (
-	// reader is a file system as a reader of a host's files uses one.
+	// reader is a file system as a reader of a host's files uses one. A file
+	// of it has an identity: identity reads that of what is at a name, and
+	// openFile that of the regular file it opens.
 	reader interface {
 		fs.ReadLinkFS
 		fs.ReadFileFS
 		fs.ReadDirFS
 		fs.StatFS
+		identity(name string, info fs.FileInfo) (identity, error)
+		openFile(name string) (fs.File, identity, error)
 	}
 
 	// bounded holds each read of fsys to bound, so a path on a filesystem
@@ -52,6 +56,12 @@ type (
 		in   bounded
 		name string
 		left atomic.Bool
+	}
+
+	// identified is an open file and which file it is.
+	identified struct {
+		file fs.File
+		id   identity
 	}
 
 	// answer is what a read returned.
@@ -123,6 +133,24 @@ func (b bounded) Open(name string) (fs.File, error) {
 		return nil, err
 	}
 	return &boundedFile{File: file, in: b, name: name}, nil
+}
+
+// openFile opens the regular file name leads to. What is read from it is
+// bounded as well.
+func (b bounded) openFile(name string) (fs.File, identity, error) {
+	opened, err := within(b, "open", name, func() (identified, error) {
+		file, id, err := b.fsys.openFile(name)
+		return identified{file: file, id: id}, err
+	})
+	if err != nil {
+		return nil, identity{}, err
+	}
+	return &boundedFile{File: opened.file, in: b, name: name}, opened.id, nil
+}
+
+// identity reads which file name is.
+func (b bounded) identity(name string, info fs.FileInfo) (identity, error) {
+	return within(b, "identify", name, func() (identity, error) { return b.fsys.identity(name, info) })
 }
 
 // ReadFile reads name whole, held to the bound as one read.
