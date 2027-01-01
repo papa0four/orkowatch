@@ -364,10 +364,11 @@ where the released beta was run.
   distributions it covers. On OpenBSD 8.0, `owatch osinfo`, `owatch listeners`, and
   the firewall check of `owatch audit` were run and work, and the other commands say what
   they can't do there. On an Intel Mac with macOS 15.8.5, the install script, `owatch
-  osinfo`, and the users check of `owatch audit` were run and work; matching with
-  vulnerabilities, `owatch software`, and `owatch all` have not been run on a Mac. On
-  NetBSD 11.1, `owatch osinfo`, `owatch all`, and `owatch data status` were run and work,
-  and the other commands say what they can't do there.
+  data refresh`, `owatch osinfo`, `owatch software`, `owatch all`, and the users check of
+  `owatch audit` were run and work, and the system and its applications were matched with
+  vulnerabilities; owatch has not been run on Apple silicon. On NetBSD 11.1, `owatch
+  osinfo`, `owatch all`, and `owatch data status` were run and work, and the other
+  commands say what they can't do there.
 - **Network mounts.** The rules on network mounts go by the host's own mount
   table, on Linux and FreeBSD. They do not see that a disk image, a
   container's root, or a FUSE filesystem over other directories is itself
